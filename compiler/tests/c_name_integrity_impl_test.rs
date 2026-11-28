@@ -1531,6 +1531,234 @@ export func libRed(): i32 {
     assert!(!built.status.success(), "the C build must reject the missing member");
 }
 
+// ---------------------------------------------------------------------------
+// Generated symbols
+// ---------------------------------------------------------------------------
+
+/// Emits a multi-file program for `profile` through the compiler library,
+/// entry file first. Returns the scratch directory, the unit's path, and the
+/// compiler's exit status; the unit exists only when the status is 0.
+fn emit_files(tag: &str, profile: &str, files: &[(&str, &str)]) -> (ScratchDir, PathBuf, i32) {
+    let scratch = ScratchDir::new(tag);
+    let mut args = vec![
+        "--profile".to_owned(),
+        profile.to_owned(),
+        "-o".to_owned(),
+        scratch.path().join("out.c").display().to_string(),
+    ];
+    for (name, text) in files {
+        let path = scratch.path().join(name);
+        std::fs::write(&path, text).expect("write a source file");
+        args.push(path.display().to_string());
+    }
+    let status = clc::driver::run(args);
+    let c_path = scratch.path().join("out.c");
+    (scratch, c_path, status)
+}
+
+/// A renamed user symbol whose `__user` candidate is itself an emitted helper
+/// moves past it: `module box; func alloc` spells the runtime's
+/// `cl_box_alloc`, and its candidate `cl_box_alloc__user` is the Box helper
+/// of a boxed struct named `user`, so the function becomes
+/// `cl_box_alloc__user_`. The program builds and runs on every leg.
+#[test]
+fn should_move_a_renamed_symbol_past_an_emitted_helper_when_its_suffix_meets_one() {
+    let main = r#"module Renamed;
+
+import { println } from std.io;
+import { boxNew, boxWith } from std.mem;
+import { alloc } from box;
+
+struct user {
+    a: i32;
+}
+
+func main(): i32 {
+    let b: Box<user> = boxNew<user>(user { a: 4 });
+    let n: i32 = 0;
+    boxWith(b, [borrow n] (u: user) => { n = u.a; });
+    println($"{alloc()} {n}");
+    return 0;
+}
+"#;
+    let lib = "module box;\n\nexport func alloc(): i32 {\n    return 6;\n}\n";
+    let files = [("main.clo", main), ("box.clo", lib)];
+    let (_scratch, c_path, status) = emit_files("past-helper", "host", &files);
+    assert_eq!(status, 0, "the program must compile");
+    let c = std::fs::read_to_string(&c_path).expect("read the emitted C");
+    let found = identifiers(&c);
+    assert!(
+        found.contains("cl_box_alloc__user") && found.contains("cl_box_alloc__user_"),
+        "the helper keeps `cl_box_alloc__user` and the user function moves to `cl_box_alloc__user_`"
+    );
+    assert_eq!(run_host_c("past-helper", &c), "6 4\n");
+    for (profile, crt) in [("hosted-amiga", "nix20"), ("hosted-amiga-13", "nix13")] {
+        let (_scratch, c_path, status) = emit_files("past-helper-amiga", profile, &files);
+        assert_eq!(status, 0, "{profile}: the program must compile");
+        let c = std::fs::read_to_string(&c_path).expect("read the emitted C");
+        if let Some(output) = run_m68k_c("past-helper", &c, crt) {
+            assert_eq!(output, "6 4\n", "{profile}");
+        }
+    }
+}
+
+/// An `ffi` literal is a fixed C symbol and cannot be renamed, so one that
+/// spells a symbol the program emits — a generic instance, a struct's or a
+/// slice's zero helper, a fixed prelude helper, a lifted lambda, the hook
+/// support, trampoline, and wrapper, or a module initializer — is rejected
+/// with `E11101` at the declaration, with help that names the generated
+/// symbol; one that spells a runtime function keeps the runtime help; a
+/// helper spelling the program does not emit stays legal.
+#[test]
+fn should_reject_an_ffi_symbol_when_it_spells_an_emitted_instance_or_helper() {
+    let program = |ffi: &str, items: &str, body: &str| {
+        format!(
+            "module FfiMeets;\n\nffi c {{\n    func {ffi}(): i32;\n    func apply(borrow cb: func(i32): i32, value: i32): i32;\n}}\n\n\
+             struct Rec {{\n    a: i32;\n}}\n\n{items}\n\
+             func main(): i32 {{\n    let k: i32 = {ffi}();\n    {body}\n    return k;\n}}\n"
+        )
+    };
+    let instance = "func get<T>(v: T): T {\n    return v;\n}\n";
+    let moved = "let r: Rec = Rec { a: 1 };\n    let s: Rec = r;\n    if (s.a == 0) { }";
+    let generic = "let g: i32 = get<i32>(1);\n    if (g == 0) { }";
+    let lambda = "let f: func(i32): i32 = (x: i32) => x + 1;\n    if (f(1) == 0) { }";
+    let hook = "let n: i32 = 1;\n    if (apply([n] (x: i32) => x + n, 1) == 0) { }";
+    let slice = "func count(xs: u8[]): i32 {\n    return i32(len(xs));\n}\n";
+    // A slice type in any signature makes the unit emit its zero helper.
+    let used_slice = "if (k == 1) { }";
+    // `Some(true)`: rejected with the generated-symbol help; `Some(false)`:
+    // rejected with the runtime help; `None`: accepted.
+    for (ffi, items, body, expected) in [
+        ("cl_get__i32", instance, generic, Some(true)),
+        ("cl_zero_ClRec", "", moved, Some(true)),
+        ("cl_string_view", "", moved, Some(true)),
+        ("cl_lambda_0", "", lambda, Some(true)),
+        ("cl_hook_env_find", "", hook, Some(true)),
+        ("cl_hookwrap_0", "", hook, Some(true)),
+        ("cl_hooktramp_0", "", hook, Some(true)),
+        ("cl_zero_ClSlice_u8", slice, used_slice, Some(true)),
+        ("cl_init_FfiMeets", "", moved, Some(true)),
+        ("cl_free", "", moved, Some(false)),
+        ("cl_box_alloc__u8", "", moved, None),
+    ] {
+        let rejected = expected.is_some();
+        let source = program(ffi, items, body);
+        let scratch = ScratchDir::new("ffi-meets");
+        let path = scratch.path().join("main.clo");
+        std::fs::write(&path, &source).expect("write the program");
+        let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+            .args(["--profile", "host", "-o"])
+            .arg(scratch.path().join("out.c"))
+            .arg(&path)
+            .output()
+            .expect("run clc");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            stderr.contains("E11101"),
+            rejected,
+            "`ffi {ffi}`: expected E11101 {}; stderr:\n{stderr}\nsource:\n{source}",
+            if rejected { "" } else { "to be absent" }
+        );
+        if let Some(generated) = expected {
+            let help = if generated {
+                "the compiler generates a C symbol of this name"
+            } else {
+                "the runtime or an embedded module already declares this C symbol"
+            };
+            assert!(
+                stderr.contains(help),
+                "`ffi {ffi}`: the help must say {help:?}; stderr:\n{stderr}"
+            );
+        } else {
+            assert_eq!(output.status.code(), Some(0), "`ffi {ffi}` must compile; stderr:\n{stderr}");
+        }
+    }
+}
+
+/// The hook support the emitter writes for a capturing C hook
+/// (`cl_hook_env_push`, `cl_hook_env_pop`, `cl_hook_env_find`,
+/// `cl_hook_env_top`, the trampoline, and the wrapper) is kept apart from a
+/// module function spelled like one of them: `module hook; func env_find`
+/// takes the `__user` suffix, and the program links against the host hook
+/// fixture and runs.
+#[test]
+fn should_keep_hook_support_apart_when_a_module_function_spells_it() {
+    let main = r#"module HookMeets;
+
+import { println } from std.io;
+import { env_find } from hook;
+
+ffi c {
+    func cl_fixture_apply(borrow cb: func(i32): i32, value: i32): i32;
+}
+
+func main(): i32 {
+    let base: i32 = 10;
+    let applied: i32 = cl_fixture_apply([base] (x: i32) => x + base, 5);
+    println($"{applied} {env_find()}");
+    return 0;
+}
+"#;
+    let lib = "module hook;\n\nexport func env_find(): i32 {\n    return 7;\n}\n";
+    let (scratch, c_path, status) =
+        emit_files("hook-meets", "host", &[("main.clo", main), ("hook.clo", lib)]);
+    assert_eq!(status, 0, "the program must compile");
+    let c = std::fs::read_to_string(&c_path).expect("read the emitted C");
+    let found = identifiers(&c);
+    assert!(
+        found.contains("cl_hook_env_find") && found.contains("cl_hook_env_find__user"),
+        "the hook support keeps `cl_hook_env_find` and the module function takes `__user`"
+    );
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hook_fixture_host.c");
+    let program = scratch.path().join("program");
+    let built = Command::new("cc")
+        .args(["-std=c99", "-O0", "-g", "-Wall", "-Wextra", "-Werror", "-o"])
+        .arg(&program)
+        .arg(&c_path)
+        .arg(&fixture)
+        .output()
+        .expect("run cc");
+    assert!(
+        built.status.success(),
+        "the host C compiler rejected the emitted C:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let run = Command::new("timeout").arg("30").arg(&program).output().expect("run the program");
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "15 7\n");
+}
+
+/// The rename loop ends with distinct spellings when several user functions
+/// share one `__user` chain: `ClRec` (which spells the zero helper of
+/// `struct Rec`), `ClRec__user`, and `ClRec__user_` in `module zero` each take
+/// a free spelling, and the program builds and runs.
+#[test]
+fn should_end_the_rename_loop_when_user_symbols_share_a_suffix_chain() {
+    let main = r#"module Chain;
+
+import { println } from std.io;
+import { ClRec, ClRec__user, ClRec__user_ } from zero;
+
+struct Rec {
+    a: i32;
+}
+
+func main(): i32 {
+    let r: Rec = Rec { a: 4 };
+    let s: Rec = r;
+    println($"{ClRec()} {ClRec__user()} {ClRec__user_()} {s.a}");
+    return 0;
+}
+"#;
+    let lib = "module zero;\n\nexport func ClRec(): i32 {\n    return 1;\n}\n\n\
+               export func ClRec__user(): i32 {\n    return 2;\n}\n\n\
+               export func ClRec__user_(): i32 {\n    return 3;\n}\n";
+    let (_scratch, c_path, status) =
+        emit_files("chain", "host", &[("main.clo", main), ("zero.clo", lib)]);
+    assert_eq!(status, 0, "the program must compile");
+    let c = std::fs::read_to_string(&c_path).expect("read the emitted C");
+    assert_eq!(run_host_c("chain", &c), "1 2 3 4\n");
+}
+
 /// Every name the rc24 toolchain's hosted legs define or declare is in the
 /// committed list. The case runs only with `CLORRAINE_RC24_ROOT` set, and a
 /// set but unusable root fails rather than skips.

@@ -203,7 +203,7 @@ impl<'a> Emitter<'a> {
         self.check_stack_frame(function, info.decl.name_span);
 
         let symbol = match &instance {
-            Some((_, key)) => format!("cl_{}__{}", info.decl.name, key),
+            Some((_, key)) => self.instance_symbol(&info.decl.name, key),
             None => self.function_symbol(&info.module, &info.decl.name),
         };
         let signature = self.signature_with_symbol(&info.module, &info.decl, &self.subst, &symbol);

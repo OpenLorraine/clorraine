@@ -19,3 +19,13 @@
 | RV-010 | 2 | MINOR | compiler/src/codegen/expr.rs | fixed |
 | RV-011 | 2 | MINOR | compiler/tests/c_name_integrity_impl_test.rs | fixed |
 | RV-012 | 2 | MINOR | verification-process | fixed |
+| RV-013 | 3 | MAJOR | compiler/tests/c_name_integrity_impl_test.rs | fixed |
+| RV-014 | 3 | MINOR | docs/known-limitations.md | fixed |
+| RV-015 | 3 | MINOR | compiler/src/codegen/program.rs | fixed |
+| RV-016 | 3 | MINOR | compiler/src/codegen.rs | fixed |
+| RV-017 | 3 | MINOR | compiler/src/codegen.rs | fixed |
+| RV-018 | 3 | MINOR | docs/known-limitations.md | fixed |
+| RV-019 | 3 | MAJOR | compiler/tests/c_name_integrity_impl_test.rs | fixed |
+| RV-020 | 3 | MINOR | compiler/src/codegen.rs | fixed |
+| RV-021 | 3 | MINOR | docs/known-limitations.md | fixed |
+| RV-022 | 3 | MINOR | docs/known-limitations.md | fixed |

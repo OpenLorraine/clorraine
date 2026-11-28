@@ -1,0 +1,9 @@
+module NameIntegrity.StringHelper;
+
+import { println } from std.io;
+
+func main(): i32 {
+    let v: i32 = string.view(1);
+    println($"{v}");
+    return 0;
+}

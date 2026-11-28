@@ -1,0 +1,17 @@
+module NameIntegrity.GenericBox;
+
+import { println } from std.io;
+import { boxNew, boxWith } from std.mem;
+
+func box_alloc<T>(v: T): T {
+    return v;
+}
+
+func main(): i32 {
+    let a: i32 = box_alloc<i32>(7);
+    let b: Box<i32> = boxNew<i32>(8);
+    let n: i32 = 0;
+    boxWith(b, [borrow n] (v: i32) => { n = v; });
+    println($"{a} {n}");
+    return 0;
+}

@@ -1295,7 +1295,7 @@ impl<'a> Emitter<'a> {
                     .iter()
                     .map(type_key)
                     .collect();
-                format!("cl_{name}__{}", keys.join("_"))
+                self.instance_symbol(name, &keys.join("_"))
             };
             return format!("{symbol}({argument_list})");
         }

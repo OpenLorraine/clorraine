@@ -166,27 +166,58 @@ header or shim change adds one.
 
 ### Runtime symbols and generated helpers
 
-The compiler mangles a user definition to `cl_<module>_<name>`. The runtime
-shim and some generated helpers use the same `cl_` namespace, so a legal source
-name could emit two conflicting C definitions. The emitter now checks every
-user function and global against the file-scope names the selected profile
-shim defines and against the generated helpers (`cl_init_*`,
-`cl_zero_ClSlice_*`, and `cl_lambda_*`). A colliding declaration gets a
-deterministic `__user` suffix, and the suffix grows until it misses every other
-user spelling. Non-colliding declarations keep their ordinary symbol, so the
-change only affects names that previously failed the strict C build.
+The compiler mangles a user definition to `cl_<module>_<name>` and a generic
+function instance to `cl_<function>__<typekey>`. The runtime shim and the
+emitter's own helpers use the same `cl_` namespace, so a legal source name
+could emit two conflicting C definitions. The emitter checks every user
+function and global against the names the selected profile's shim defines, the
+helpers it writes into every unit (`cl_str`, `cl_string_view`, `cl_zero_ClStr`),
+the generated helper families (Box helpers `cl_box_alloc__*` and
+`cl_box_drop__*`, zero helpers `cl_zero_Cl*`, lifted lambdas `cl_lambda_*`,
+hook support `cl_hook_*`), the initializer `cl_init_<module>` of each module
+in the program, and the instance family `cl_<g>__` of every declared generic
+function `g`. A colliding
+declaration gets a deterministic `__user` suffix, and the suffix grows until it
+misses every runtime name, emitted helper, instance, and other user spelling.
+Generic instance symbols are assigned once before emission, in the order the
+compiler discovers the instances: an instance that would meet a helper, a
+runtime name, or an earlier instance's symbol takes the same suffix.
+A declaration or instance outside these families and sets keeps its ordinary
+symbol. One whose spelling enters a reserved family takes the suffix even when
+the program emits no matching helper or instance (a generic `box_alloc<i32>` in
+a program without a `Box<i32>` is `cl_box_alloc__i32__user`), so a program that
+already built can see such symbols renamed; nothing else changes.
 
 | Source shape | Ordinary symbol | Emitted symbol |
 |---|---|---|
 | `module socket; func open` | `cl_socket_open` | `cl_socket_open__user` |
 | `module zero; func ClSlice_u8` | `cl_zero_ClSlice_u8` | `cl_zero_ClSlice_u8__user` |
 | `module init; func foo` beside module `foo` | `cl_init_foo` | `cl_init_foo__user` |
+| `module get; func _Point` beside `get<Point>` | `cl_get__Point` | `cl_get__Point__user` |
+| `module box; func alloc__i32` beside a `Box<i32>` | `cl_box_alloc__i32` | `cl_box_alloc__i32__user` |
+| `module zero; func ClRec` beside `struct Rec` | `cl_zero_ClRec` | `cl_zero_ClRec__user` |
+| `module string; func view` | `cl_string_view` | `cl_string_view__user` |
+| generic `box_alloc<T>` at `i32` beside a `Box<i32>` | `cl_box_alloc__i32` | `cl_box_alloc__i32__user` |
+| generic `get__Holder<T>` at `i32` beside `get<Holder<i32>>` | `cl_get__Holder__i32` | the later instance: `cl_get__Holder__i32__user` |
+
+Because the order of discovery picks which of two colliding instances is
+renamed, an unrelated call can change which one carries the suffix. Emitted
+names are not an ABI, and the result is the same for the same program.
 
 An explicit `ffi` name is a literal C symbol and is never renamed. Re-declaring
 a public standard-library prototype with the same shape is allowed; a different
-shape, or a binding to an internal shim helper, is rejected with `E11101` at
-the declaration. The regression tests emit and cross-build the `socket.open`
-and `zero.ClSlice_u8` shapes, and a unit test pins the `init.foo` rename.
+shape, a binding to an internal shim helper, or a name the emitter defines for
+this program (a generic instance, a fixed prelude helper, or an emitted Box,
+zero, lambda, or hook helper) is rejected with `E11101` at the declaration. A
+helper spelling the program does not emit (`cl_box_alloc__u8` with no
+`Box<u8>`) stays legal. An `ffi` literal that spells one of the program's own
+mangled function or global symbols (`ffi c { func cl_Main_helper(…) }` beside
+`func helper` in `module Main`) is not checked: a different shape fails the C
+build with conflicting types, and the same shape binds the `ffi` call to the
+user's function. The regression tests build and run the instance, Box,
+zero, string, and lambda shapes on host and both hosted-amiga profiles and the
+hook shape on host, emit and cross-build the `socket.open` and `zero.ClSlice_u8` shapes, and a unit
+test pins the `init.foo` rename.
 
 ## 8. Compiler edge cases outside the robustness closeout
 
@@ -262,8 +293,8 @@ C-hook trampoline surfaces.
 | Hook generics | A capturing hook inside a generic function body is `E10400`; a per-instance trampoline is not part of v1.1. | Move the hook into a non-generic function. |
 | Hook signature set | Views, slices, fixed arrays, borrowed move-only structs, and fixed-array returns are `E10210`; a function-pointer callback return is also rejected because the `ffi` prototype cannot spell it. | Use scalar, `bool`, enum, `raw`, `cstring`, handle, non-generic struct, or function-pointer parameters; return a scalar, enum, `raw`, handle, or non-generic struct. |
 | Hook capture/move | A capturing hook that borrows a binding the same call moves is `E10030`. | Copy the value into the callback before the call, or move the callback before the `take`. |
-| Hook symbol names | Generated `cl_hooktramp_*`, `cl_hookwrap_*`, and `cl_hook_env_*` names are not reserved against user `ffi` declarations. | Avoid declaring an `ffi` symbol with one of those prefixes. |
-| Box helper names | Generated `cl_box_alloc__<key>` and `cl_box_drop__<key>` names are not reserved against user `ffi` declarations. | Avoid declaring an `ffi` symbol with those prefixes. |
+| Hook symbol names | An `ffi` declaration that spells a hook trampoline, wrapper, or `cl_hook_env_*` helper the program emits is rejected with `E11101`; one the program does not emit is legal and would meet a helper a later edit adds. | Avoid declaring an `ffi` symbol with the `cl_hook` prefixes. |
+| Box helper names | An `ffi` declaration that spells a `cl_box_alloc__<key>` or `cl_box_drop__<key>` helper the program emits is rejected with `E11101`; one the program does not emit is legal and would meet a helper a later edit adds. | Avoid declaring an `ffi` symbol with those prefixes. |
 | Box in a C-facing struct | `E10105` rejects a Box at the top of an FFI type (and inside raw/array/function types), but a non-generic struct with a Box field crosses by value; the C side then owns a Box it cannot release. | Keep Box fields out of structs that cross the FFI boundary. |
 | `boxWith` capture-lend | The callable-bound `boxWith` path shares the pre-existing borrow-checker hole where a callback borrows a box and mutates it through another capture during the call; the read can use freed storage. This is the same pre-existing capture-lend defect recorded in the v1.1 findings ledger, not a new Box rule. | Do not mutate a box through one capture while another capture reads it during the same callback. |
 

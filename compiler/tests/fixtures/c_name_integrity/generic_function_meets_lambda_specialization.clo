@@ -1,0 +1,19 @@
+module NameIntegrity.GenericLambda;
+
+import { println } from std.io;
+
+func wrap<T>(v: T): T {
+    let id: func(T): T = (x: T) => x;
+    return id(v);
+}
+
+func lambda_0<T>(v: T): T {
+    return v;
+}
+
+func main(): i32 {
+    wrap<i32>(3);
+    let r: i32 = lambda_0<i32>(9);
+    println($"{r}");
+    return 0;
+}

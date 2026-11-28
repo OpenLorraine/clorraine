@@ -21,14 +21,27 @@
 //! line of the compile matrix, where a redefined macro is only a warning and
 //! would silently change a value.
 //!
+//! Functions and generic instances share one C namespace with the symbols the
+//! backend generates for itself. A user function is `cl_<module>_<name>` and a
+//! generic instance is `cl_<function>__<typekey>`, while the per-type Box
+//! allocation and drop helpers, the struct zero helpers, the lifted-lambda
+//! specializations, and the fixed string helpers such as `cl_string_view`
+//! carry the same `cl_` prefix. A program whose function, module name, or
+//! generic instance spells the same symbol as a generated helper, or two of
+//! whose instances spell the same symbol, still builds with one C definition
+//! per symbol and prints exactly what its source says.
+//!
 //! Every fixture is a valid program. The front end must accept it with no
 //! diagnostic at all, so a failure always comes from the emitted C or from the
-//! program's output, never from a rejected source.
+//! program's output, never from a rejected source. A program of several files
+//! keeps them in a fixture directory of its own, and every file is passed on
+//! one compiler command line with the entry file first.
 //!
-//! Two guards pin behaviour that must not change: a name outside every escape
-//! class keeps its exact source spelling and the emission stays
-//! byte-identical, and an `ffi` function used as a function value still calls
-//! the real C symbol.
+//! Three guards pin behaviour that must not change: a name outside every
+//! escape class keeps its exact source spelling and the emission stays
+//! byte-identical, an `ffi` function used as a function value still calls the
+//! real C symbol, and a function that collides with nothing keeps its ordinary
+//! `cl_<module>_<name>` symbol.
 //!
 //! The m68k legs need `m68k-amigaos-gcc` and `vamos`, and the vbcc leg needs
 //! `vc`. Each leg skips itself with a `skip:` note when its tools are absent,
@@ -85,6 +98,12 @@ fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/c_name_integrity")
         .join(name)
+}
+
+/// The files of a multi-file program in the fixture directory `dir`, in the
+/// order given; the entry file comes first.
+fn fixture_program(dir: &str, files: &[&str]) -> Vec<PathBuf> {
+    files.iter().map(|file| fixture(&format!("{dir}/{file}"))).collect()
 }
 
 /// Decodes tool output as text, dropping the carriage returns `vamos` writes.
@@ -671,6 +690,116 @@ fn should_print_member_values_in_the_release_build_when_enum_constant_spellings_
 }
 
 // ---------------------------------------------------------------------------
+// Function symbols, generic instances, and generated helpers
+// ---------------------------------------------------------------------------
+
+/// The instance `get<Point>` of the entry module and the exported function
+/// `_Point` of module `get` both spell `cl_get__Point`; the program prints the
+/// instance's result field and the function's result, `1 102`.
+#[test]
+fn should_build_and_run_on_every_leg_when_a_generic_instance_spells_an_imported_underscored_function() {
+    assert_legs(
+        "instance-meets-underscored-function",
+        &fixture_program("generic_key_meets_underscored_function", &["main.clo", "get.clo"]),
+        "1 102\n",
+        RUN_LEGS,
+    );
+}
+
+/// The instance `get<Point>` and the function `Point` of module `get_`,
+/// imported as `viaGet`, both spell `cl_get__Point`; the program prints
+/// `1 102`.
+#[test]
+fn should_build_and_run_on_every_leg_when_a_generic_instance_spells_a_function_of_a_trailing_underscore_module() {
+    assert_legs(
+        "instance-meets-trailing-underscore-module",
+        &fixture_program("generic_key_meets_trailing_underscore_module", &["main.clo", "get_.clo"]),
+        "1 102\n",
+        RUN_LEGS,
+    );
+}
+
+/// The function `alloc__i32` of module `box` spells `cl_box_alloc__i32`, the
+/// allocation helper of the program's `Box<i32>`; the box's value read back
+/// through `boxWith` and the function's result print `41 2`.
+#[test]
+fn should_build_and_run_on_every_leg_when_a_module_function_spells_the_box_allocation_helper() {
+    assert_legs(
+        "function-meets-box-helper",
+        &fixture_program("module_function_meets_box_helper", &["main.clo", "box.clo"]),
+        "41 2\n",
+        RUN_LEGS,
+    );
+}
+
+/// The function `ClRec` of module `zero` spells `cl_zero_ClRec`, the zero
+/// helper of the struct `Rec`; a `Rec` holding 1 is moved to a second binding
+/// and then taken by a function, and the program prints the call's result and
+/// the moved value's field, `5 1`.
+#[test]
+fn should_build_and_run_on_every_leg_when_a_module_function_spells_a_struct_zero_helper() {
+    assert_legs(
+        "function-meets-zero-helper",
+        &fixture_program("module_function_meets_zero_helper", &["main.clo", "zero.clo"]),
+        "5 1\n",
+        RUN_LEGS,
+    );
+}
+
+/// The instance `box_alloc<i32>` spells `cl_box_alloc__i32`, the allocation
+/// helper of the program's `Box<i32>`; the instance's result and the box's
+/// value print `7 8`.
+#[test]
+fn should_build_and_run_on_every_leg_when_a_generic_instance_spells_the_box_allocation_helper() {
+    assert_legs(
+        "instance-meets-box-helper",
+        &[fixture("generic_function_meets_box_helper.clo")],
+        "7 8\n",
+        RUN_LEGS,
+    );
+}
+
+/// The program's only lambda sits in the generic `wrap<T>`, so its
+/// specialization for `wrap<i32>` is spelled like the instance `lambda_0<i32>`
+/// of a user generic, `cl_lambda_0__i32`; the program prints `lambda_0(9)`,
+/// which is 9.
+#[test]
+fn should_build_and_run_on_every_leg_when_a_generic_instance_spells_a_lifted_lambda_specialization() {
+    assert_legs(
+        "instance-meets-lambda",
+        &[fixture("generic_function_meets_lambda_specialization.clo")],
+        "9\n",
+        RUN_LEGS,
+    );
+}
+
+/// The instance `get<Holder<i32>>` and the instance `get__Holder<i32>` of a
+/// second generic both spell `cl_get__Holder__i32`; the two calls return 1 and
+/// 2, and the program prints `1 2`.
+#[test]
+fn should_build_and_run_on_every_leg_when_two_generic_instances_spell_the_same_symbol() {
+    assert_legs(
+        "instances-share-a-spelling",
+        &[fixture("generic_instances_share_a_spelling.clo")],
+        "1 2\n",
+        RUN_LEGS,
+    );
+}
+
+/// The function `view` of module `string` spells `cl_string_view`, one of
+/// the emitter's fixed string helpers; the program prints `string.view(1)`,
+/// which is 2.
+#[test]
+fn should_build_and_run_on_every_leg_when_a_module_function_spells_a_fixed_string_helper() {
+    assert_legs(
+        "function-meets-string-helper",
+        &fixture_program("module_function_meets_string_helper", &["main.clo", "string.clo"]),
+        "2\n",
+        RUN_LEGS,
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Behaviour that must not change
 // ---------------------------------------------------------------------------
 
@@ -717,4 +846,34 @@ fn should_call_the_c_symbol_when_an_ffi_function_is_used_as_a_function_value() {
         "5\n",
         &[Leg::Host],
     );
+}
+
+/// The non-generic `helper` of module `Main` collides with nothing, so every
+/// profile names it `cl_Main_helper` as a whole identifier and gives it no
+/// other spelling that starts with that symbol.
+#[test]
+fn should_keep_the_module_function_symbol_when_a_function_collides_with_nothing() {
+    let sources = [fixture("plain_function_symbol.clo")];
+    for profile in [Profile::Host, Profile::HostedAmiga, Profile::HostedAmiga13] {
+        let tag = format!("plain-function-{}", profile.name());
+        let scratch = ScratchDir::new(&tag);
+        let c_path = scratch.path().join("out.c");
+        let bytes = emit_bytes(&tag, profile, &sources, &c_path);
+        let c = String::from_utf8_lossy(&bytes);
+        let tokens = identifier_tokens(&c);
+        assert!(
+            tokens.contains("cl_Main_helper"),
+            "{tag}: the emitted C does not name the function `helper` `cl_Main_helper`"
+        );
+        let mut renamed: Vec<&str> = tokens
+            .iter()
+            .copied()
+            .filter(|token| *token != "cl_Main_helper" && token.starts_with("cl_Main_helper"))
+            .collect();
+        renamed.sort_unstable();
+        assert!(
+            renamed.is_empty(),
+            "{tag}: the emitted C gives the function `helper` another spelling: {renamed:?}"
+        );
+    }
 }

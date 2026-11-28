@@ -1,0 +1,23 @@
+module NameIntegrity.GenericKeys;
+
+import { println } from std.io;
+
+struct Holder<T> {
+    v: T;
+}
+
+func get<T>(x: T): i32 {
+    return 1;
+}
+
+func get__Holder<T>(x: T): i32 {
+    return 2;
+}
+
+func main(): i32 {
+    let h: Holder<i32> = Holder<i32> { v: 4 };
+    let a: i32 = get<Holder<i32>>(h);
+    let b: i32 = get__Holder<i32>(5);
+    println($"{a} {b}");
+    return 0;
+}

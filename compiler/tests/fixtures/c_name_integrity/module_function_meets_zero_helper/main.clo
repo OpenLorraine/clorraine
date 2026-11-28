@@ -1,0 +1,20 @@
+module NameIntegrity.ZeroHelper;
+
+import { println } from std.io;
+
+struct Rec {
+    a: i32;
+}
+
+func keep(take r: Rec): i32 {
+    return r.a;
+}
+
+func main(): i32 {
+    let first: Rec = Rec { a: 1 };
+    let second: Rec = first;
+    let a: i32 = keep(second);
+    let five: i32 = zero.ClRec();
+    println($"{five} {a}");
+    return 0;
+}

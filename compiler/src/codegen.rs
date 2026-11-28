@@ -116,6 +116,28 @@ pub(super) struct Emitter<'a> {
     /// The collision suffix must not land on another user declaration, so the
     /// renamed candidate is checked against this set as well.
     user_symbols: BTreeSet<String>,
+    /// The instance prefix `cl_<function>__` of every declared generic
+    /// function.
+    ///
+    /// A user function or global whose spelling enters one of these families
+    /// could meet a generic instance, so it takes the `__user` suffix.
+    generic_prefixes: BTreeSet<String>,
+    /// Every helper symbol the emitter writes for this program: the fixed
+    /// prelude helpers, the Box helpers per element key, the zero helper of
+    /// every struct unit and slice, each lifted lambda and specialization, and
+    /// the hook support.
+    ///
+    /// The rename loops check this exact set, so a renamed candidate never
+    /// lands on a real helper, while a family prefix alone never loops.
+    generated_symbols: BTreeSet<String>,
+    /// The C symbol of every generic function instance, keyed by the
+    /// function's name and the instance's type key.
+    ///
+    /// Assigned once before emission, in monomorphization order, so every
+    /// prototype, definition, call, and reference spells an instance alike.
+    instance_symbols: BTreeMap<(String, String), String>,
+    /// The values of [`Self::instance_symbols`], for the exact-set checks.
+    instance_symbol_set: BTreeSet<String>,
     /// `ffi` signatures keyed by their declaring module and name.
     ///
     /// The module is part of the key so a module-qualified call reaches that
@@ -406,6 +428,10 @@ impl<'a> Emitter<'a> {
             bodies: BTreeMap::new(),
             reserved_symbols: BTreeSet::new(),
             user_symbols: BTreeSet::new(),
+            generic_prefixes: BTreeSet::new(),
+            generated_symbols: BTreeSet::new(),
+            instance_symbols: BTreeMap::new(),
+            instance_symbol_set: BTreeSet::new(),
             ffi_functions: BTreeMap::new(),
             current_module: String::new(),
             globals: BTreeMap::new(),
@@ -519,6 +545,8 @@ impl<'a> Emitter<'a> {
         }
         self.bodies = body_index(&self.ownership.functions);
         self.collect_reserved_symbols();
+        self.collect_generated_symbols();
+        self.assign_instance_symbols();
         self.check_ffi_collisions();
     }
 
@@ -527,9 +555,11 @@ impl<'a> Emitter<'a> {
     ///
     /// An `ffi` name is a literal C symbol, so it cannot be renamed the way a
     /// user function can. Re-declaring a public stdlib prototype with the same
-    /// shape is harmless and allowed; a different shape, or a binding to an
-    /// internal shim helper, would make the translation unit fail to compile.
-    /// Report it at the declaration instead.
+    /// shape is harmless and allowed; a different shape, a binding to an
+    /// internal shim helper, or a name the emitter defines for this program
+    /// (a generic instance, a fixed prelude helper, or an emitted Box, zero,
+    /// lambda, or hook helper) would make the translation unit fail to
+    /// compile. Report it at the declaration instead.
     fn check_ffi_collisions(&mut self) {
         let mut embedded: BTreeMap<String, String> = BTreeMap::new();
         for ((module, _), signature) in &self.ffi_functions {
@@ -552,27 +582,48 @@ impl<'a> Emitter<'a> {
             {
                 continue;
             }
-            let conflict = if let Some(expected) = embedded.get(&signature.name) {
-                *expected != self.ffi_signature(signature)
+            // A clash with the runtime or an embedded module is cured by
+            // importing that module; a clash with a symbol the compiler
+            // generates for this program is not, so the help names the cause.
+            let cause = if let Some(expected) = embedded.get(&signature.name) {
+                (*expected != self.ffi_signature(signature)).then_some(false)
+            } else if self.is_module_initializer(&signature.name) {
+                Some(true)
+            } else if self.reserved_symbols.contains(&signature.name) {
+                Some(false)
+            } else if self.is_emitted_symbol(&signature.name) {
+                Some(true)
             } else {
-                self.reserved_symbols.contains(&signature.name)
+                None
             };
-            if conflict {
-                conflicts.push((module.clone(), signature.name.clone(), signature.name_span));
+            if let Some(generated) = cause {
+                conflicts.push((module.clone(), signature.name.clone(), signature.name_span, generated));
             }
         }
-        for (module, name, span) in conflicts {
+        for (module, name, span, generated) in conflicts {
+            let help = if generated {
+                "the compiler generates a C symbol of this name for this program (a generic instance or a generated helper), so a C function of this name cannot be bound"
+            } else {
+                "the runtime or an embedded module already declares this C symbol; import the standard-library module instead"
+            };
             self.diagnostics.push(
                 crate::diag::Diagnostic::error(
                     "E11101",
                     format!("duplicate declaration of '{name}' in module '{module}'"),
                     span,
                 )
-                .with_help(
-                    "the runtime or an embedded module already declares this C symbol; import the standard-library module instead",
-                ),
+                .with_help(help),
             );
         }
+    }
+
+    /// True when `symbol` is the generated initializer `cl_init_<module>` of
+    /// one of the program's modules.
+    fn is_module_initializer(&self, symbol: &str) -> bool {
+        self.loaded
+            .modules
+            .values()
+            .any(|module| symbol == format!("cl_init_{}", mangle_module(&module.name)))
     }
 
     /// Records the C names the runtime and generated helpers define.
@@ -603,30 +654,126 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// True when an unsuffixed spelling belongs to the runtime or a generated
-    /// helper.
+    /// Records the emitter's own symbols for this program, before emission.
     ///
-    /// The two prefixes cover helpers whose exact name depends on the used
-    /// slice element types and lambda sites, which are not all known when the
-    /// symbol table is built.
-    fn is_reserved_symbol(&self, symbol: &str) -> bool {
+    /// The instance families come from every declared generic function; the
+    /// exact helper set comes from what the program will emit.
+    fn collect_generated_symbols(&mut self) {
+        self.generic_prefixes = self
+            .functions
+            .values()
+            .filter(|info| !info.decl.type_params.is_empty())
+            .map(|info| format!("cl_{}__", info.decl.name))
+            .collect();
+        self.generated_symbols = self.generated_helper_symbols();
+    }
+
+    /// Assigns every generic instance its C symbol, in monomorphization order.
+    ///
+    /// An instance keeps the `cl_<function>__<key>` spelling unless that
+    /// spelling enters a helper family, is a runtime or fixed prelude name, is
+    /// an emitted helper, or was already given to an earlier instance (a
+    /// generic struct's key holds `__`, so `get<Holder<i32>>` and
+    /// `get__Holder<i32>` spell one symbol). Such an instance takes the
+    /// `__user` suffix, grown with `_` until it misses every exact set. The
+    /// order is the ownership stage's discovery order, so the result is
+    /// stable for a given program.
+    fn assign_instance_symbols(&mut self) {
+        let mut assigned: BTreeMap<(String, String), String> = BTreeMap::new();
+        let mut taken: BTreeSet<String> = BTreeSet::new();
+        for instance in self.ownership.monomorphization.instances() {
+            let key = self.instance_typekey(&instance.args);
+            let id = (instance.function.clone(), key);
+            if assigned.contains_key(&id) {
+                continue;
+            }
+            let base = format!("cl_{}__{}", id.0, id.1);
+            let symbol = if self.is_generated_spelling(&base) || taken.contains(&base) {
+                let mut candidate = format!("{base}__user");
+                while self.is_taken_symbol(&candidate) || taken.contains(&candidate) {
+                    candidate.push('_');
+                }
+                candidate
+            } else {
+                base
+            };
+            taken.insert(symbol.clone());
+            assigned.insert(id, symbol);
+        }
+        self.instance_symbol_set = taken;
+        self.instance_symbols = assigned;
+    }
+
+    /// The C symbol of one generic function instance.
+    ///
+    /// Every prototype, definition, call, and reference reads the map built
+    /// before emission, so they agree; an instance the map does not hold keeps
+    /// the ordinary spelling.
+    pub(super) fn instance_symbol(&self, function: &str, key: &str) -> String {
+        self.instance_symbols
+            .get(&(function.to_owned(), key.to_owned()))
+            .cloned()
+            .unwrap_or_else(|| format!("cl_{function}__{key}"))
+    }
+
+    /// True when a spelling belongs to the runtime, a fixed prelude helper, an
+    /// emitted helper, or one of the generated helper families.
+    ///
+    /// The families cover the Box, zero, lambda, and hook helpers whatever the
+    /// program emits, so a generic named `box_alloc` or `lambda_0` never
+    /// meets a helper that only a later change to the program would add.
+    fn is_generated_spelling(&self, symbol: &str) -> bool {
         self.reserved_symbols.contains(symbol)
-            || symbol.starts_with("cl_zero_ClSlice_")
-            || symbol.starts_with("cl_lambda_")
+            || FIXED_PRELUDE_HELPERS.contains(&symbol)
+            || self.generated_symbols.contains(symbol)
+            || GENERATED_HELPER_FAMILIES
+                .iter()
+                .any(|family| symbol.starts_with(family))
+    }
+
+    /// True when an unsuffixed user spelling must take the `__user` suffix.
+    ///
+    /// It does when it belongs to the runtime or a generated helper, or when
+    /// it enters a declared generic function's instance family and so could
+    /// meet one of its instances.
+    fn is_reserved_symbol(&self, symbol: &str) -> bool {
+        self.is_generated_spelling(symbol)
+            || self
+                .generic_prefixes
+                .iter()
+                .any(|prefix| symbol.starts_with(prefix.as_str()))
     }
 
     /// True when a renamed candidate is already taken.
     ///
-    /// The candidate carries a `__user` suffix, so it cannot equal a generated
-    /// helper name even when its base shared the helper's prefix. Only the
-    /// exact runtime set and the other user spellings can take it.
+    /// Only exact sets can take a candidate: the runtime set, the other user
+    /// spellings, the `ffi` names, the fixed and emitted helpers, and the
+    /// instance symbols. A family prefix is not checked here, so the suffix
+    /// loop always ends, and a candidate equal to a real helper moves on
+    /// (`module box; func alloc` spells the runtime's `cl_box_alloc`, and its
+    /// candidate `cl_box_alloc__user` is the Box helper of a boxed struct
+    /// named `user`).
     fn is_taken_symbol(&self, symbol: &str) -> bool {
-        self.reserved_symbols.contains(symbol)
+        self.is_emitted_symbol(symbol)
             || self.user_symbols.contains(symbol)
             || self
                 .ffi_functions
                 .values()
                 .any(|signature| signature.name == symbol)
+    }
+
+    /// True for an exact symbol the unit defines apart from the user's own
+    /// declarations: a runtime name, a fixed prelude helper, an emitted
+    /// helper, or a generic instance.
+    ///
+    /// An `ffi` literal cannot be renamed, so one that spells such a symbol is
+    /// rejected; a family prefix alone does not count, so a helper spelling
+    /// the program does not emit stays legal.
+    fn is_emitted_symbol(&self, symbol: &str) -> bool {
+        self.reserved_symbols.contains(symbol)
+            || FIXED_PRELUDE_HELPERS.contains(&symbol)
+            || self.generated_symbols.contains(symbol)
+            || self.instance_symbol_set.contains(symbol)
     }
     /// The folded value of every member of `decl`, in declaration order.
     ///
@@ -1433,6 +1580,22 @@ fn is_reserved_identifier(name: &str) -> bool {
     name.starts_with("__")
         || (bytes.first() == Some(&b'_') && bytes.get(1).is_some_and(u8::is_ascii_uppercase))
 }
+
+/// The helpers the emitter writes into every unit's prelude, whatever the
+/// program uses.
+const FIXED_PRELUDE_HELPERS: [&str; 5] = [
+    "cl_str",
+    "cl_string_view",
+    "cl_zero_ClStr",
+    "cl_string_ptr",
+    "cl_string_len",
+];
+
+/// The prefixes of the generated helper families: Box allocation and drop
+/// helpers per element key, zero helpers per struct and slice, lifted lambdas
+/// and their specializations, and the hook support.
+const GENERATED_HELPER_FAMILIES: [&str; 5] =
+    ["cl_box_alloc__", "cl_box_drop__", "cl_zero_Cl", "cl_lambda_", "cl_hook_"];
 
 /// The names the emitted unit's headers and runtime define or declare at file
 /// scope on any supported toolchain: macros of both kinds, typedefs,

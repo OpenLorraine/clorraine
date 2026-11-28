@@ -1,0 +1,5 @@
+module zero;
+
+export func ClRec(): i32 {
+    return 5;
+}

@@ -1,0 +1,13 @@
+module NameIntegrity.BoxHelper;
+
+import { println } from std.io;
+import { boxNew, boxWith } from std.mem;
+
+func main(): i32 {
+    let b: Box<i32> = boxNew<i32>(41);
+    let n: i32 = 0;
+    boxWith(b, [borrow n] (v: i32) => { n = v; });
+    let k: i32 = box.alloc__i32(1);
+    println($"{n} {k}");
+    return 0;
+}

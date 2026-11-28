@@ -1,0 +1,5 @@
+module string;
+
+export func view(x: i32): i32 {
+    return x + 1;
+}

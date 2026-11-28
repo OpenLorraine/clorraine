@@ -986,11 +986,8 @@ impl<'a> Emitter<'a> {
                 continue;
             };
             let subst = self.instance_subst(info.decl, &instance.args);
-            let symbol = format!(
-                "cl_{}__{}",
-                instance.function,
-                self.instance_typekey(&instance.args)
-            );
+            let symbol =
+                self.instance_symbol(&instance.function, &self.instance_typekey(&instance.args));
             lines.push(format!(
                 "{};",
                 self.signature_with_symbol(&info.module, info.decl, &subst, &symbol)
@@ -4863,14 +4860,49 @@ impl<'a> Emitter<'a> {
             symbols.push(self.function_symbol(&info.module, &info.decl.name));
         }
         for instance in self.ownership.monomorphization.instances() {
-            symbols.push(format!(
-                "cl_{}__{}",
-                instance.function,
-                self.instance_typekey(&instance.args)
-            ));
+            symbols.push(
+                self.instance_symbol(&instance.function, &self.instance_typekey(&instance.args)),
+            );
         }
         for emission in self.lifted_emissions() {
             symbols.push(emission.symbol());
+        }
+        symbols
+    }
+
+    /// Every helper symbol this program's unit will define, computed before
+    /// emission from the same sources the emission phases read: the Box helper
+    /// pair of each boxed element key, the zero helper of every struct unit
+    /// and slice element, every lifted lambda and specialization, and, when
+    /// any hook wrapper exists, the environment-stack support, each
+    /// trampoline, and each wrapper.
+    pub(super) fn generated_helper_symbols(&self) -> BTreeSet<String> {
+        let mut symbols: BTreeSet<String> = BTreeSet::new();
+        for element in self.ownership.monomorphization.boxes() {
+            let key = type_key(element);
+            symbols.insert(format!("cl_box_alloc__{key}"));
+            symbols.insert(format!("cl_box_drop__{key}"));
+        }
+        for unit in self.struct_units() {
+            symbols.insert(format!("cl_zero_{}", unit.symbol));
+        }
+        for (key, _) in self.slice_element_types() {
+            symbols.insert(format!("cl_zero_ClSlice_{key}"));
+        }
+        for emission in self.lifted_emissions() {
+            symbols.insert(emission.symbol());
+        }
+        let wrappers = &self.ownership.hook_wrappers;
+        if !wrappers.is_empty() {
+            for name in ["cl_hook_env_top", "cl_hook_env_push", "cl_hook_env_pop", "cl_hook_env_find"] {
+                symbols.insert(name.to_owned());
+            }
+            for wrapper in wrappers {
+                symbols.insert(wrapper.name.clone());
+                for callback in &wrapper.callbacks {
+                    symbols.insert(self.hook_trampoline_symbol(callback));
+                }
+            }
         }
         symbols
     }

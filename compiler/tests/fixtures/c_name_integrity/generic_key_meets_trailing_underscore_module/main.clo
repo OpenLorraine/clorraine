@@ -1,0 +1,18 @@
+module NameIntegrity.TrailingModule;
+
+import { println } from std.io;
+import { Point as viaGet } from get_;
+
+struct Point {
+    x: i32;
+}
+
+func get<T>(v: T): T {
+    return v;
+}
+
+func main(): i32 {
+    let p: Point = get<Point>(Point { x: 1 });
+    println($"{p.x} {viaGet(2)}");
+    return 0;
+}

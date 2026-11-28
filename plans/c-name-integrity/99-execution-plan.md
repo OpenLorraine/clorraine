@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-11-28 13:41
-> **Progress**: 20/44 tasks (45%)
+> **Last Updated**: 2026-11-28 16:10
+> **Progress**: 28/44 tasks (64%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -196,31 +196,63 @@ literal field, unreachable from source because a literal lists every field, E102
 
 ## Phase 3: Generated symbols
 
-> **Phase baseline tree**: _(recorded by exec-plan)_
+> **Phase baseline tree**: 6f98e09aad09a70acc76431c3a0df2dcff115a69 (after Phase 2 commit `4240d4de`)
+> **Expected modification set**: `compiler/tests/c_name_integrity_{spec,impl}_test.rs`, `compiler/tests/fixtures/c_name_integrity/`, `compiler/src/codegen.rs`, `compiler/src/codegen/{program,expr,function,drop}.rs`, pinned impl tests under `compiler/tests/`, `docs/known-limitations.md`, `site/guide/known-limitations.md`, this plan folder · scope mode: strict
 > **Reasoning**: high — symbol reservation with loops that must terminate and stay exact.
 
 ### Step 3.1: Specification tests
 
 **Reference**: [07](07-testing-strategy.md) ST-12..ST-17, ST-26, ST-27 · [03-02](03-02-generated-symbols.md) · AR-3, AR-8, AR-20
 
-- [ ] 3.1.1 [spec-author] Add the ST-12..ST-17, ST-26, ST-27 fixtures and spec tests (multi-file sources passed together to `clc`) — `compiler/tests/c_name_integrity_spec_test.rs`, `compiler/tests/fixtures/c_name_integrity/`
-- [ ] 3.1.2 Red phase: run the declared spec file; record ST-12..ST-16, ST-26, ST-27 failing (ST-16 (b) with the duplicate `cl_lambda_0__i32`), ST-17 passing (guard)
+- [x] 3.1.1 [spec-author] Add the ST-12..ST-17, ST-26, ST-27 fixtures and spec tests (multi-file sources passed together to `clc`) — `compiler/tests/c_name_integrity_spec_test.rs`, `compiler/tests/fixtures/c_name_integrity/` ✅ (completed: 2026-11-28 15:51; delegated to the spec-test-author role, implementation-blind; nine tests (ST-16 as two), five multi-file fixture folders, four single files)
+- [x] 3.1.2 Red phase: run the declared spec file; record ST-12..ST-16, ST-26, ST-27 failing (ST-16 (b) with the duplicate `cl_lambda_0__i32`), ST-17 passing (guard) ✅ (completed: 2026-11-28 15:51; 14 passed, 8 failed on every leg: conflicting types for `cl_get__Point` (ST-12, ST-13), `cl_box_alloc__i32` (ST-14, ST-16 a), `cl_zero_ClRec` (ST-15), `cl_get__Holder__i32` (ST-26), `cl_string_view` (ST-27), and `redefinition of cl_lambda_0__i32` (ST-16 b); ST-17 passes)
 
 ### Step 3.2: Implementation
 
 **Reference**: [03-02 §Proposed Changes](03-02-generated-symbols.md#proposed-changes) · AR-20
 
-- [ ] 3.2.1 Build the instance symbol map before emission in monomorphization order (earlier instances, helper families, shim set, fixed prelude helpers) and route the four sites through it — `compiler/src/codegen.rs`, `codegen/{program,expr,function}.rs`
-- [ ] 3.2.2 Add the trigger families and the fixed prelude names; build the exact generated sets (zero helpers per emitted struct unit plus `cl_zero_ClStr`); make `is_taken_symbol`, the instance loop, and `check_ffi_collisions` use them — `compiler/src/codegen.rs`
-- [ ] 3.2.3 Green phase: ST-1..ST-17, ST-25..ST-27 pass
+- [x] 3.2.1 Build the instance symbol map before emission in monomorphization order (earlier instances, helper families, shim set, fixed prelude helpers) and route the four sites through it — `compiler/src/codegen.rs`, `codegen/{program,expr,function}.rs` ✅ (completed: 2026-11-28 15:55; `assign_instance_symbols` builds `instance_symbols` in `collect`, in monomorphization order; prototypes, definitions, calls, and private references read it through `instance_symbol`)
+- [x] 3.2.2 Add the trigger families and the fixed prelude names; build the exact generated sets (zero helpers per emitted struct unit plus `cl_zero_ClStr`); make `is_taken_symbol`, the instance loop, and `check_ffi_collisions` use them — `compiler/src/codegen.rs` ✅ (completed: 2026-11-28 15:55; `generic_prefixes`, `GENERATED_HELPER_FAMILIES` (`cl_box_alloc__`, `cl_box_drop__`, `cl_zero_Cl`, `cl_lambda_`, `cl_hook_`), `FIXED_PRELUDE_HELPERS` (`cl_str`, `cl_string_view`, `cl_zero_ClStr`, plus the always-written `cl_string_ptr`/`cl_string_len` prototypes), and the exact `generated_symbols` from `generated_helper_symbols` (Box pairs per key, zero helpers per struct unit and slice, lifted symbols, hook support); `is_reserved_symbol`, `is_taken_symbol`, the instance loop, and `check_ffi_collisions` use them)
+- [x] 3.2.3 Green phase: ST-1..ST-17, ST-25..ST-27 pass ✅ (completed: 2026-11-28 15:55; spec file 22 passed; `cargo test --workspace --no-fail-fast` rc=0 with no pin change)
 
 ### Step 3.3: Implementation tests and hardening
 
-- [ ] 3.3.1 Add impl tests: every generated family in the exact sets, a `__user` candidate equal to a real helper (an unmoved `struct Rec__user` beside `module zero; func ClRec`), an `ffi` literal equal to an instance or an emitted helper (E11101), loop termination; update and list pins — `compiler/tests/c_name_integrity_impl_test.rs`
-- [ ] 3.3.2 Known limitations: re-evaluate both files; add the §7 instance and helper rows and narrow the §11 "Hook symbol names" and "Box helper names" rows
-- [ ] 3.3.3 Phase gate: `make check`
+- [x] 3.3.1 Add impl tests: every generated family in the exact sets, a `__user` candidate equal to a real helper (an unmoved `struct Rec__user` beside `module zero; func ClRec`), an `ffi` literal equal to an instance or an emitted helper (E11101), loop termination; update and list pins — `compiler/tests/c_name_integrity_impl_test.rs` ✅ (completed: 2026-11-28 16:03; four cases: a `__user` candidate equal to an emitted helper (`module box; func alloc` spells the shim's `cl_box_alloc`, whose candidate `cl_box_alloc__user` is the Box helper of a boxed `struct user`, so the function becomes `cl_box_alloc__user_`; prints `6 4` on host, nix20, nix13), `ffi` literals spelling an instance, a zero helper, and a fixed prelude helper (E11101) and an unemitted Box helper (legal), hook support beside `module hook; func env_find` (host, linked with the hook fixture, `15 7`), and the `ClRec`/`ClRec__user`/`ClRec__user_` loop; every family also has a spec case (instances ST-12/13/26, Box ST-14/16a, zero ST-15, lambda ST-16b, prelude ST-27). Runtime note (mechanical): the plan's `struct Rec__user` cannot meet `cl_zero_ClRec__user`, because a struct name holding `__` is length-prefixed (`Clu9_Rec__user`), so the Box case stands in for it. The first run found `check_ffi_collisions` missing the fixed prelude set; fixed by one `is_emitted_symbol` predicate. No pins changed)
+- [x] 3.3.2 Known limitations: re-evaluate both files; add the §7 instance and helper rows and narrow the §11 "Hook symbol names" and "Box helper names" rows ✅ (completed: 2026-11-28 16:03; §7 "Runtime symbols and generated helpers" rewritten for the families, the instance map and its order, six new rows, and the `ffi` rule; §11 rows narrowed to helpers the program does not emit; site summary has no symbol rows, unchanged)
+- [x] 3.3.3 Phase gate: `make check` ✅ (completed: 2026-11-28 16:10; rc=0, 165 suites ok, fuzz 28 cases 0 failures)
 
 **Verify (gate)**: `make check`
+
+**Review (2026-11-28)**: correctness reviewer (general agent with the brief), memory-safety
+auditor, emission-integrity auditor, in parallel on the phase diff from baseline `6f98e09a`.
+Memory safety: no finding (owning instances, colliding Box/zero/lambda/hook shapes, a four-way
+instance chain in four discovery orders, all clean under ASan and on vamos; a misroute mutation was
+caught). Emission: no non-colliding program changed over the corpus and 5,428 captured test
+programs; every difference a collision rename fixing a base build failure; MINOR-1 (the §7
+"non-colliding … keep their symbol" sentence is false for family-only spellings) and MINOR-2 (a
+doc comment split around the new function), the same as RV-014 and RV-015. Correctness: RV-013
+major (the slice-zero, lifted-lambda, and hook-support exact sets were pinned by no test; a mutant
+without them let `ffi cl_lambda_0` silently run the lifted lambda); RV-014..RV-017 minor (the §7
+sentence, the split doc comment, a false `Rec__user` doc example, and E11101 help that advised
+importing a stdlib module for a generated-symbol clash). Auto-design rulings (fix baseline
+`35629034`): RV-013 fixed by three `ffi` rows (`cl_lambda_0`, `cl_hook_env_find` in a capturing-hook
+program, `cl_zero_ClSlice_u8` with a `u8[]` signature), each caught by its own single-family mutant
+in a copy of the tree; RV-014 fixed (§7 now says a family spelling takes the suffix even without a
+matching helper); RV-015 fixed (the function moved above `lifted_emissions`' doc); RV-016 fixed (the
+Box example); RV-017 fixed (the help names the generated symbol when that is the cause, asserted by
+the test); RV-018 (pre-existing: an `ffi` literal equal to one of the program's own mangled symbols
+fails the C build) recorded in §7. Re-review (correctness reviewer, once, on the fix diff):
+RV-014..RV-016 resolved, RV-017 resolved for the phase's generated symbols; RV-013 only partly:
+RV-019 major (the hook wrapper and trampoline entries were still unpinned; a mutant without them
+lets `ffi cl_hooktramp_0` bind to the generated trampoline); RV-020 minor (`cl_init_<module>` clashes
+still got the stdlib-import help, and the runtime side of the help split was unpinned); RV-021 minor
+(§7 listed `cl_init_*` as a family; it is an exact set); RV-022 minor (the same-shape `ffi` literal
+binds to the user's function rather than failing). The re-review cap is spent, so auto-design
+selected one technical correction and no third pass ran: `cl_hookwrap_0` and `cl_hooktramp_0` rows
+(a copy-based mutant without the wrapper loop is caught on `cl_hookwrap_0`); `is_module_initializer`
+classifies `cl_init_<module>` as generated before the runtime branch, with a `cl_init_FfiMeets` row
+(generated help) and a `cl_free` row (runtime help); §7 corrected for RV-021 and RV-022.
+`make check` rc=0 after the correction.
 
 ---
 
