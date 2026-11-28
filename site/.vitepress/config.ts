@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 
-import { defineConfig } from "vitepress";
+import { defineConfig, type HeadConfig } from "vitepress";
+
+import { isoPostDate } from "./theme/blog-date";
 
 /**
  * The canonical editor grammar is the single source for Clorraine syntax
@@ -17,6 +19,60 @@ const clorraineGrammar = JSON.parse(
 // Shiki derives the primary language id from the grammar name (`Clorraine`).
 // The lowercase aliases are what fenced code blocks and editors use.
 clorraineGrammar.aliases = ["clorraine", "clo"];
+
+/** The link-preview text every page uses, except blog posts. */
+const SITE_SOCIAL = {
+  title: "Clorraine — a safe systems language for the Amiga",
+  ogDescription:
+    "Rust-style ownership and modern tooling for 68K Amiga programming, with plain C99 output for the toolchains and emulators you already use.",
+  twitterDescription:
+    "Rust-style ownership, plain C99 output, native 68K. Developer preview.",
+};
+
+/**
+ * Builds the Open Graph and Twitter tags that differ per page. A blog post
+ * previews as an article with its own title and description, so a shared post
+ * link shows the post rather than the site; every other page keeps the site's
+ * preview text.
+ */
+function socialTags(
+  relativePath: string,
+  frontmatter: Record<string, unknown>,
+): HeadConfig[] {
+  const isPost =
+    relativePath.startsWith("blog/") && relativePath !== "blog/index.md";
+  if (!isPost) {
+    return [
+      ["meta", { property: "og:type", content: "website" }],
+      ["meta", { property: "og:title", content: SITE_SOCIAL.title }],
+      ["meta", { property: "og:description", content: SITE_SOCIAL.ogDescription }],
+      ["meta", { name: "twitter:title", content: SITE_SOCIAL.title }],
+      ["meta", { name: "twitter:description", content: SITE_SOCIAL.twitterDescription }],
+    ];
+  }
+  const title = String(frontmatter.title ?? SITE_SOCIAL.title);
+  const description = String(frontmatter.description ?? SITE_SOCIAL.ogDescription);
+  const tags: HeadConfig[] = [
+    ["meta", { property: "og:type", content: "article" }],
+    ["meta", { property: "og:title", content: title }],
+    ["meta", { property: "og:description", content: description }],
+    ["meta", { name: "twitter:title", content: title }],
+    ["meta", { name: "twitter:description", content: description }],
+  ];
+  if (frontmatter.date) {
+    tags.push([
+      "meta",
+      {
+        property: "article:published_time",
+        content: isoPostDate(frontmatter.date as string | Date),
+      },
+    ]);
+  }
+  if (frontmatter.author) {
+    tags.push(["meta", { property: "article:author", content: String(frontmatter.author) }]);
+  }
+  return tags;
+}
 
 /**
  * Public documentation site for Clorraine.
@@ -53,29 +109,16 @@ export default defineConfig({
     return [
       ["link", { rel: "canonical", href: pageUrl }],
       ["meta", { property: "og:url", content: pageUrl }],
+      ...socialTags(pageData.relativePath, pageData.frontmatter),
     ];
   },
+  // The per-page preview tags (type, title, description) come from
+  // `socialTags` in `transformHead`; only the shared ones are listed here.
   head: [
     ["link", { rel: "icon", href: "/clorraine/favicon.svg", type: "image/svg+xml" }],
     ["meta", { name: "theme-color", content: "#0b0f14" }],
     ["meta", { name: "author", content: "OpenLorraine" }],
-    ["meta", { property: "og:type", content: "website" }],
     ["meta", { property: "og:site_name", content: "Clorraine" }],
-    [
-      "meta",
-      {
-        property: "og:title",
-        content: "Clorraine — a safe systems language for the Amiga",
-      },
-    ],
-    [
-      "meta",
-      {
-        property: "og:description",
-        content:
-          "Rust-style ownership and modern tooling for 68K Amiga programming, with plain C99 output for the toolchains and emulators you already use.",
-      },
-    ],
     [
       "meta",
       {
@@ -94,21 +137,6 @@ export default defineConfig({
       },
     ],
     ["meta", { name: "twitter:card", content: "summary_large_image" }],
-    [
-      "meta",
-      {
-        name: "twitter:title",
-        content: "Clorraine — a safe systems language for the Amiga",
-      },
-    ],
-    [
-      "meta",
-      {
-        name: "twitter:description",
-        content:
-          "Rust-style ownership, plain C99 output, native 68K. Developer preview.",
-      },
-    ],
     [
       "meta",
       {
@@ -135,6 +163,7 @@ export default defineConfig({
       { text: "Examples", link: "/examples/", activeMatch: "/examples/" },
       { text: "Project", link: "/project/brief", activeMatch: "/project/" },
       { text: "Reference", link: "/reference/cli", activeMatch: "/reference/" },
+      { text: "Blog", link: "/blog/", activeMatch: "/blog/" },
       {
         text: "GitHub",
         link: "https://github.com/OpenLorraine/clorraine",

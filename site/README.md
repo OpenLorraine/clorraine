@@ -56,11 +56,42 @@ production URL.
   types, generics, lambdas, and MMIO pages were compiled and run with the
   driver; the ownership page's rejection is the documented compile-fail case.
 
+## Blog
+
+Posts live in `blog/`, one Markdown file each. The file name is the URL slug:
+`blog/lorraine-again.md` is published at `/blog/lorraine-again`. The blog
+index lists every post newest first from its front matter, through the data
+loader in `.vitepress/theme/blog.data.ts`, so publishing a post is adding one
+file:
+
+```md
+---
+title: "Post title"
+description: "One sentence for the index card and search results."
+date: 2026-11-28
+author: Your name
+lastUpdated: false
+---
+```
+
+`date` is required; the build fails without it. The theme puts a link back to
+the index, the date, and the author above each post's title. Posts follow the
+content rules above.
+
 ## Assets
 
 - Screenshots are derived from `docs/amiga-sdk/*.png`, the First Light, Boing,
   and Prism Copperline captures, and the Kickstart 3.1 GUI and shell captures;
   they live in `public/screenshots/`.
+- `hello-intro.webp` is a real FS-UAE capture of the installer's Amiga hello
+  (`share/clorraine/examples/hello-amiga.clo`), run with the installer's own
+  command on an A1200/Kickstart 3.1 under a private Xvfb display. The
+  `vscode-*.webp` images are real captures of VS Code with the Marketplace
+  extension, taken in an isolated profile: the `clorraine new` starter project
+  and `examples/ownership-fail.clo`. They are captured at 1x in a 686-px-wide
+  window, the width of a figure in the article column, so the browser shows
+  them pixel for pixel; a wider capture is scaled down and its text blurs.
+  Re-take them when the editor or the intro changes visibly.
 - The social preview is `public/og.png` (1200×630).
 - The logo and favicon are `public/logo.svg` and `public/favicon.svg`.
 - Inter and JetBrains Mono are served locally from

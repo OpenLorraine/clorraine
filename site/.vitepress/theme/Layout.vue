@@ -2,6 +2,8 @@
 import DefaultTheme from "vitepress/theme-without-fonts";
 import { withBase } from "vitepress";
 
+import BlogPostMeta from "./components/BlogPostMeta.vue";
+
 const { Layout } = DefaultTheme;
 </script>
 
@@ -21,6 +23,9 @@ const { Layout } = DefaultTheme;
           </a>
         </div>
       </div>
+    </template>
+    <template #doc-before>
+      <BlogPostMeta />
     </template>
   </Layout>
 </template>

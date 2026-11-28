@@ -7,6 +7,7 @@ import type { Theme } from "vitepress";
 import DocFigure from "./components/DocFigure.vue";
 import ExampleCard from "./components/ExampleCard.vue";
 import AmigaPlayer from "./components/AmigaPlayer.vue";
+import BlogIndex from "./components/BlogIndex.vue";
 import HomePage from "./components/HomePage.vue";
 import Layout from "./Layout.vue";
 import PartnerCTA from "./components/PartnerCTA.vue";
@@ -27,6 +28,7 @@ export default {
     app.component("DocFigure", DocFigure);
     app.component("ExampleCard", ExampleCard);
     app.component("AmigaPlayer", AmigaPlayer);
+    app.component("BlogIndex", BlogIndex);
     app.component("HomePage", HomePage);
     app.component("PartnerCTA", PartnerCTA);
     app.component("StatusBadge", StatusBadge);
