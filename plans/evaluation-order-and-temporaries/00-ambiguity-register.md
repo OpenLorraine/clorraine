@@ -1,0 +1,321 @@
+# Ambiguity Register: Evaluation Order and Temporaries
+
+> **Status**: ✅ GATE PASSED — all 26 items resolved (AR-1, AR-2 from the user's invocation; AR-3..AR-7 by the user on 2026-11-28; AR-8..AR-26 delegated by `--auto-design`, provenance below; no complexity escalation)
+> **Last Updated**: 2026-11-28 22:33
+> **Mode**: `--auto-design` (policy version 1, root invocation `ad-eot-eca2bb29`); scope mode strict
+> **Baseline**: `main` at `a995cd87`
+
+| # | Category | Ambiguity / Gap | Options Presented | User Decision | Status |
+|---|----------|-----------------|-------------------|---------------|--------|
+| 1 | Scope | Planning target | issue #41 as filed / a subset | **User (invocation):** `make-plan evaluation-order-and-temporaries` for theme issue #41, which closes ASM-WS1-002 (DEF-583, #55), ASM-WS2-001 (DEF-584, #56), ASM-WS3-003 (DEF-602, #74) | ✅ Resolved |
+| 2 | Scope | Commit behaviour of this planning run | ask / commit the plan and push | **User (invocation):** `--auto-commit` — commit and push the finished plan documents; plan execution is a separate `exec-plan` run | ✅ Resolved |
+| 3 | Behavioral (reserved: language semantics) | When a temporary created in an `if`/`while`/`do`/`for` condition, a `for` step clause, or a `switch` scrutinee drops; spec/04 §3 says only "end of that statement" (assessment SQ-WS2-1) | A) after each evaluation of the condition, scrutinee, or step, before the body / B) at the end of the whole statement (after the taken branch; per iteration in loops) | **User:** A — "After the condition"; recorded in the plan and in the user docs, `spec/` unchanged ("Plan and user docs") | ✅ Resolved |
+| 4 | Scope (reserved) | Include the recorded use-after-free where a reassignment's right side reads a view of the old value (`let v: str = s; s = stringOf(v);`) | include / leave for a later plan | **User:** include it — the right side is evaluated before the old value is released | ✅ Resolved |
+| 5 | Scope (reserved) | Module-level initializers (`cl_init_<module>`, a separate walk) keep the wrong argument order, late temporary drops, and raw value-position `++` (CV-1, CV-14, CV-24) | all three fixes / order and increments only / exclude | **User:** all three fixes in the initializer walk | ✅ Resolved |
+| 6 | Scope (reserved) | Breadth of the order fix beyond "two or more effectful positions": hoisted runtime checks; reads of state a later operand changes (globals, address-taken locals, views, `take` moves, captures); volatile accesses; compound assignment's old-value read (CV-4, CV-10, CV-11, CV-14, CV-22, CV-32) | every order spec/04 §3 fixes / only the issue's trigger | **User:** every order spec/04 §3 fixes | ✅ Resolved |
+| 7 | Scope (reserved) | Adjacent defects in the rewritten code: (a) `unsafe { (*q)++; }` emits no code; (b) a nested generated owner behind a view stored in a loop is a use-after-free after the loop; (c) `assert(cond, msg)` evaluates `msg` before `cond` | include each / leave each | **User:** include (a) and (b); leave (c), which gets a known-limitations row and is reported for filing | ✅ Resolved |
+| 8 | Technical | How generated owners (`__cl_ownedN`) reach statement-end release while every program accepted today stays accepted and memory-correct (CV-3, CV-7, CV-8, CV-16, CV-17, CV-25, CV-30) | A) provenance walks / B) adopt into the receiving binding's scope / C) type-based per statement / C′) type-based with transfer and return clauses / D) convert to `__cl_tmpN` | **AI — delegated by --auto-design:** C′ — a statement whose full expression stores, `take`-passes, or returns a value that can hold a view or `raw` pointer keeps today's owner placement; every other statement releases its owners at its end, newest first | ✅ Resolved |
+| 9 | Technical | The operand-ordering rule and the stability test (CV-4, CV-10, CV-11, CV-12, CV-14, CV-20, CV-21, CV-22, CV-28) | A) one-sided "later operand observable" / A′) symmetric conflict rule / B″) pin every non-stable operand when any is an effect / C) full A-normal form / D) issue trigger only | **AI — delegated by --auto-design:** A′ with the E/T/S/R classifier | ✅ Resolved |
+| 10 | Technical | The IR form of a value-position integer `++`/`--` and its place (CV-18, CV-19) | `Unary` gains a temp / a `Materialize` over the update with an unsigned fill / a new `ValueKind` | **AI — delegated by --auto-design:** a `Materialize` whose fill renders the unsigned two-step form; the place's pointer or index is pinned first | ✅ Resolved |
+| 11 | Edge cases | Where "statement end" falls for an element-loop iterable and a `for` init clause (CV-2, CV-15) | loop statement end / header drain | **AI — delegated by --auto-design:** the iterable's owners release after the loop statement; a `for` init clause is its own statement under AR-8 | ✅ Resolved |
+| 12 | Behavioral | `return e` and `defer` ordering (CV-6) | return temporaries before the scope's defers / after them | **AI — delegated by --auto-design:** a `return` statement's temporaries and owners release after the value is stored and before the cleanup ladder (defers and locals); each `defer`-body statement releases its own at its end | ✅ Resolved |
+| 13 | Naming | Terms and C spellings for the four temporary families (CV-23) | keep the existing spellings / rename | **AI — delegated by --auto-design:** keep `__cl_tmpN`, `__cl_ownedN`, `__cl_itmpN`, and their numbering; define the terms in 01 | ✅ Resolved |
+| 14 | Technical | Where the new code lives (CV-24) | new focused submodules / extend the large files | **AI — delegated by --auto-design:** `own/sequencing.rs` (classifier and pin decision), `own/statement_owners.rs` (AR-8 classification and drain), `codegen/updates.rs` (update fills) | ✅ Resolved |
+| 15 | Technical | Pin form per context and the deferred-fill interleaving (CV-12, CV-20) | per-context pins with eager settling of deferred fills / defer every pin | **AI — delegated by --auto-design:** eager statement pins in eager contexts, deferred fills in guarded and loop contexts, and a bare deferred `Materialize` settled at its own position | ✅ Resolved |
+| 16 | Process | Verification gates (CV-26) | per AGENTS.md / plus `make verify` | **AI — delegated by --auto-design:** phase gates per 99; final gate `make verify` plus `make asan`, `make ubsan`, `make corpus-amiga`, `make bench`/`bench-compare`, `make bench-compile`, `make toolchain-check` (rc24) | ✅ Resolved |
+| 17 | Non-functional | Size and instruction policy (CV-28) | minimal pins, existing guard / broad pins with a recorded cost | **AI — delegated by --auto-design:** AR-9's rule leaves the benchmark hot loops unpinned; `make bench-compare` keeps its 1% guard; a breach is escalated to the user; `-O0` size is recorded, not gated | ✅ Resolved |
+| 18 | Non-functional | Frame growth from function-scope temporaries on 4 KB Amiga stacks (CV-29) | slot reuse / block-scoped pins / measure and document | **AI — delegated by --auto-design:** no slot reuse; measure the `-O0` frame change on the examples and demos; document only if a program grows past the existing W10004 threshold | ✅ Resolved |
+| 19 | Integration | Boundary with the single-drop-authority plan (CV-31) | remove redundant codegen releases now / leave them | **AI — delegated by --auto-design:** leave codegen's derived releases (null-safe no-ops for released owners); record the count for that plan | ✅ Resolved |
+| 20 | UX | User-facing docs that change (CV-5, CV-33) | known limitations only / plus the site pages that show the old drop | **AI — delegated by --auto-design:** known limitations (both files), `site/examples/hello.md`, a "when temporaries drop" paragraph in `site/language/ownership.md`, one evaluation-order sentence in `site/language/from-c.md` | ✅ Resolved |
+| 21 | Stakeholder | Immutable spec tests that pin generated names, numbering, labels, and phrases (CV-30) | design constraint / ask for a ruling | **AI — delegated by --auto-design:** design constraint; a spec test that would change stops the task for a user ruling | ✅ Resolved |
+| 22 | Technical | vbcc coverage for the new forms (CV-27) | vbcc build-only leg in the new spec suite / extend the shape fixture / static argument | **AI — delegated by --auto-design:** a vbcc build-only leg in the new spec suite, following the existing pattern | ✅ Resolved |
+| 23 | Non-functional | Compile-time criterion (CV-34) | `--limit` against base / advisory | **AI — delegated by --auto-design:** `compile_time.py compare --limit 10` against base at 21 runs on min-CPU; the deep-chain stack threshold is probed before and after and recorded | ✅ Resolved |
+| 24 | Technical | How AR-7b is fixed | owner outlives the view / E10030 like the single-level form | **AI — delegated by --auto-design:** E10030, the existing rule for the single-level form | ✅ Resolved |
+| 25 | Technical | Pre-existing defects the hunt and challengers found that no AR includes (an `E10035` message naming `__cl_owned0`; an 11-byte leak in `xs.push(stringOf("xy"))` on `Array<str>`; plus AR-7c) | known-limitations rows / ignore | **AI — delegated by --auto-design:** a known-limitations row each (AGENTS.md prime directive) and a list in the plan summary for filing | ✅ Resolved |
+| 26 | Process | Test file names and legs | per the project's feature-suite convention | **AI — delegated by --auto-design:** `compiler/tests/evaluation_order_and_temporaries_{spec,impl}_test.rs`; legs host debug and release, `RDC_ASAN`, `RDC_UBSAN`, hosted-amiga and hosted-amiga-13 under `vamos`, vbcc build-only; m68k and vbcc legs skip without the SDK | ✅ Resolved |
+
+## Coverage Map
+
+> **Coverage**: 4/4 clusters · 12/12 categories · 34 candidates (all material; merged into AR-5..AR-26) · 9 residual limits · Effort: high/xhigh→unavailable · Independence: uniform-effort
+> **Freshness**: Coverage as of 2026-11-28 22:10; artifacts issue #41 and #55/#56/#74, the assessment probes WS1/WS2/WS3, `spec/04`, `spec/05`, `spec/17`, `compiler/src/own/`, `compiler/src/codegen/`, `compiler/tests/`, `benchmarks/`, `examples/`, `docs/`, `site/`
+
+| Cluster | Area | Examined | Not examined / limit | Candidates | Notes / limit | Confidence |
+|---------|------|----------|----------------------|------------|---------------|------------|
+| C1 Product and scope | ordered constructs, docs, strict-scope boundary | spec/04 §3, spec/05, the module-init path, about 20 host probes, docs and site pages | vbcc runtime (build-only); m68k legs for its own probes | 6 (CV-1..CV-6 → AR-5, AR-11, AR-8, AR-6, AR-20, AR-12) | general agent with the preflight-auditor brief | high |
+| C2 Behavior and edges | view escape, release events, stable rule, guarded pins, loops | `own/` producers, liveness, about 40 host ASan/UBSan probes, immutable lifetime spec tests | m68k, vbcc, freestanding, FS-UAE; lambdas and `defer` bodies lightly | 9 (CV-7..CV-15 → AR-8, AR-7, AR-9, AR-6, AR-15, AR-5, AR-11) | no spec test pins condition-temporary timing (bears on AR-3) | high |
+| C3 Technical and data | release IR, adoption, update IR form, fill order, naming, module layout | the IR, `own/`, `codegen/`, 9 host probes, file sizes | m68k; full loop-condition fill interleaving | 9 (CV-16..CV-24 → AR-8, AR-10, AR-15, AR-5, AR-9, AR-13, AR-14) | out of cluster: AR-7a, AR-7c, an index guard/read race (in AR-6) | high |
+| C4 Risk and stakeholders | memory safety, m68k size and stack, vbcc, gates, the single-drop-authority plan, docs | emission counts over benchmarks/corpus/examples, synthetic m68k size and frame probes, gate sources, spec-test pins | post-change emission unmeasured; FS-UAE and `make bench` not run; `-O0` slot sharing unverified | 10 (CV-25..CV-34 → AR-8, AR-16, AR-22, AR-17, AR-18, AR-21, AR-19, AR-6, AR-20, AR-23) | predictions, not measurements | medium |
+
+**Source note:** CV numbering is run-wide in cluster order (C1 → CV-1..CV-6, C2 → CV-7..CV-15, C3 → CV-16..CV-24, C4 → CV-25..CV-34). No Discovery keys. Residual limits: vbcc runtime, m68k probes, FS-UAE, `make bench`, lambdas and `defer` bodies, full loop-fill interleaving, post-change emission, `-O0` slot sharing, the rc24 install.
+
+### Resolution Notes
+
+**AR-1:** Authority: the user's invocation. Re-run on `a995cd87` (2026-11-28 21:30, release `clc`):
+probes WS1/021 and 066 print `2 1` and `321` on host, hosted-amiga, and hosted-amiga-13 (debug
+and release); probes WS2/219, 226, 227, 228, 229, 246, 247, and 260 show owned temporaries
+released at scope end (260 reads 0 bytes back); probe WS3/310 reports a UBSan signed overflow at
+`return ++y;`. Probe WS2/248 (E10026) belongs to the front-end plan and is not in this plan.
+
+**AR-2:** Authority: the user's invocation. `--auto-commit` is not a make-plan option; it is read
+as permission to commit and push the plan artifacts once the plan is complete. It grants nothing
+for plan execution.
+
+**AR-3:** Authority: the user (2026-11-28, question round). Options shown: A "Drop right after
+each evaluation of the condition, scrutinee or step, before the body runs … Matches Rust and C++
+full expressions"; B "after the taken branch; loops at the end of each iteration … the literal
+reading for `if`". Hardening: a blind design challenger (Rust Reference temporary scopes; the
+stdlib `Lock` and `File` handles; `else if` accumulation; `do`/`while` irregularity) recommended
+A, confidence high. Consequence: a condition, scrutinee, or step expression is a full expression;
+its temporaries and owners drop when that evaluation completes, in reverse creation order, before
+the body runs or control leaves the statement, and again on every evaluation. The `for` init
+clause is a statement of its own (AR-11). Where it is written: this register,
+`site/language/ownership.md` (AR-20). `spec/` is unchanged.
+
+**AR-4:** Authority: the user. The right side of an assignment is evaluated before the old value
+of the target is released (spec/04 §3 assignment row), which removes the `docs/known-limitations.md`
+§8 row for `s = stringOf(v)`. Evidence (C1): the emitted C is
+`if (s) { FreeString(s); } s = NULL; s = cl_std_text_stringOf(v);`.
+
+**AR-5:** Authority: the user. The initializer walk (`compiler/src/codegen/program.rs:1140-1176`,
+`:2902-3027`, "A module initializer has no IR function body") gets the AR-9 order rule, a release
+of each initializer's `__cl_itmpN` owners after that initializer's own store, and the AR-10
+unsigned increment.
+
+**AR-6:** Authority: the user. Every ordered construct of spec/04 §3 follows AR-9, including the
+hoisted-guard, read-versus-effect, move, view, address-taken, capture, volatile, and
+compound-assignment shapes.
+
+**AR-7:** Authority: the user (multiple choice). (a) the place-less arm of `check_update`
+(`compiler/src/own/expr.rs:4666-4674`) only evaluates the operand, so a statement update through a
+dereference emits nothing; it is fixed in Phase 1. (b) fixed per AR-24 in Phase 3. (c) not fixed;
+AR-25.
+
+**AR-8:** Authority: AI — delegated by --auto-design.
+Eligibility: compiler mechanism inside the frozen spec, the AR-18 (`runtime-value-integrity`) and
+AR-B2 (`eval-emission-integrity`) user rulings, and the confirmed scope; it neither rejects nor
+newly accepts any program.
+Objective: statement-end release in reverse creation order (spec/04 §3, spec/17:80, D5, PF-040)
+with no new use-after-free and no change to today's accept/reject set.
+Decision: classify each full expression (a `let` initializer, an expression statement, `return e`,
+a condition, scrutinee, or step, a `for` init clause, an element-loop iterable). If it stores a
+value whose type can hold a view or a `raw` pointer into a binding, element, or field, passes
+such a value to a `take` parameter (instantiated type), or returns one, every generated owner it
+created keeps today's placement and timing. Otherwise each such owner joins the per-statement
+release list (newest first) with a recorded release event for its binding, leaves its scope's
+ladder list, and is copied onto early edges and `Return.releases`. Owners keep their
+`__cl_ownedN` spelling and are declared in every lowering pass. Inside generic bodies a type that
+mentions a type parameter counts as able to hold a view.
+Evidence: owners are generated locals moved to the body scope (`compiler/src/own/lower.rs:7171-7186`);
+statement temporaries already drain with release events (`compiler/src/own.rs:2222-2295`); the
+challenger measured that owners behind call-carried views have no loan the checker can see, so a
+missed escape is a silent use-after-free (a `defer { v = bytes(stringOf(..)); }` probe), that a
+provenance walk misses a `func`-value callee (`own/lower.rs:4677-4679`), and that
+`xs.push(take toCString(stringOf("r")))` keeps a view without any store; immutable tests
+`codegen_run_spec_test.rs:1141-1155, 1355-1396`, `non_lexical_lifetimes_spec_test.rs` (21 `held`
+programs), `slice_temporary_integrity_spec_test.rs:1177`, the "a compiler-generated owner" phrase,
+`conditional_projection_residue_spec_test.rs:3284-3314`.
+Rejected alternatives: A (provenance walks give no "unknown" signal and miss shapes); B (moves
+owners into nested scopes, breaks the inner-block-then-outer-read shape silently); C as first
+written (misses `take` transfers and `raw`); D (breaks the `__cl_owned0` pin and the generated-owner
+phrase; temporaries have no place state for partial move-outs).
+Strongest counterargument: coarse — a statement that stores a view keeps unrelated owners (a
+`File`, a `Tok`) until today's release point, which still departs from spec/04 §3 for that
+statement.
+Confidence: Med-High — a transfer path outside the three clauses would change it.
+Hardening: blind design challenger (xhigh) recommended this rule (C′) over A–D; adopted unchanged.
+The coarse case is a residual row in `docs/known-limitations.md` (AR-20).
+Policy version: 1 · Root invocation ID: ad-eot-eca2bb29
+Reopen triggers: an accepted program that becomes a use-after-free or gains a diagnostic under the
+rule; a view-transfer path outside the three clauses; a spec test that changes.
+
+**AR-9:** Authority: AI — delegated by --auto-design.
+Eligibility: compiler mechanism that implements AR-6 within spec/04 §3.
+Objective: every observable order matches source order with the fewest pins.
+Decision: classify each operand from the AST before lowering: E (call, closure call, intrinsic
+other than `sizeof`, `offsetof`, `len`, `embed`, `++`/`--`, assignment, template, volatile access, a consumed or writably
+lent non-duplicable place, a `borrow` capture), T (a run-time index; `/` or `%` unless the divisor is a
+constant other than `0` and, for a signed type, `-1`; a float-to-integer conversion), S (literal, folded constant, or a by-value duplicable
+local or parameter that is never address-taken in the function and that no operand of the
+construct updates, moves, lends writably, or captures; pure non-trapping operators, members, and
+casts over S), R (every other read: globals, views, raw dereferences, lent-parameter projections,
+values of generic type). Operand *i* (never the last) is pinned when some later operand *j* has
+(*i* is E and *j* is not S) or (*i* is not S and *j* is E); a T operand never counts as S. Today's
+pin triggers (`contains_update`, statement-fill positions, hook callbacks) stay. A value operand
+pins its value; a place operand (a lend, `take`, an index or member base, an assignment target)
+pins only its location. Compound assignment treats the old-value read as the operand before the
+right side. The rule covers call callee, receiver, and arguments; closure-call and intrinsic
+arguments; non-short-circuit binary operands; index base and index; struct and array literal
+operands; assignment and compound assignment; and, through AR-5, the initializer walk.
+Evidence: `pair(next(), counter + 0)` → `1 0` defeats the one-sided rule; `pair(counter + 0,
+next())` → `1 1`; `g += bumpG()` → 111; `pair(say(1), xs[i])` traps first; `pairv(len(s), eat(take
+s))`, `pairv(i32(v[0]), setFirst(borrow buf))`, `pair(x, poke(&x))`, a `borrow` capture, owned
+`ps2(mkS(), dig(mkS()))`, and the module-level forms (C2, C3, challenger probes); capturing closures
+cannot be bound or passed as plain `func` (E10404, E10400) and globals cannot be lent (E10038), so
+only `&` needs a whole-function scan.
+Rejected alternatives: A (one-sided, unsound); B″ (sound, more pins after the last effect: about
+47 example lines); C (rewrites every expression kind, largest debug size and stack); D (leaves the
+AR-6 shapes broken).
+Strongest counterargument: correctness rests on the S verdict; a wrong S silently reorders.
+Confidence: High that A′ beats A/C/D; Med-High against B″ — the measured `-O0` size difference
+would change it.
+Hardening: blind design challenger (xhigh) found the one-sided rule unsound and proposed A′;
+adopted. The aliasing spec tests (07) are the oracle for the S verdict.
+Policy version: 1 · Root invocation ID: ad-eot-eca2bb29
+Reopen triggers: a wrong-order program under the rule; a `make bench-compare` breach traced to pins.
+
+**AR-10:** Authority: AI — delegated by --auto-design.
+Eligibility: IR and codegen mechanism for AR-1's DEF-602 within spec/04 §5 and spec/17 §14.
+Decision: a value-position `++`/`--` on an integer place lowers to a `Materialize` whose value is
+the update; its fill renders `t = P; P = (T)((uN)t ± 1u)` for postfix (value `t`) and
+`t = (T)((uN)P ± 1u); P = t` for prefix, with `unsigned int` for types narrower than 32 bits, like
+the existing binary path (`compiler/src/codegen/expr.rs:1066-1100`). In a guarded or loop context
+the fill is the existing comma form. The place's pointer or run-time index is pinned first with
+the existing helpers (`pin_operand_location`, `pin_deref_projection`), so `(*p())++` calls `p`
+once. Floats keep the C operator (no overflow undefined behaviour).
+Evidence: `codegen/expr.rs:807-810` renders raw `++(x)`; the renderer cannot allocate;
+`Materialize` already means "a value stored into a compiler temporary … yielding the temporary"
+(`compiler/src/ir.rs:295-345`); probe `(*p())++` (C3); C4 measured that the comma forms build
+warning-free on host GCC 15.2, m68k GCC 16.2.0b, and vbcc, and are UBSan-clean at `INT_MAX` and on
+`i8`.
+Rejected alternatives: a temp field on `Unary` (76 match sites in 11 files); a new `ValueKind`
+(more surface); a per-type C helper (a call per update on vbcc).
+Strongest counterargument: three fill sites must learn the update form.
+Confidence: High. Hardening: in-context layers; no challenger (reversible, contained).
+Policy version: 1 · Root invocation ID: ad-eot-eca2bb29
+Reopen triggers: a fill site that cannot express the form; a vbcc warning.
+
+**AR-11:** Authority: AI — delegated by --auto-design. Eligibility: edge-case mechanism; only one
+viable option for the iterable. Decision: an element-loop iterable's owners release after the
+loop statement (today's iterable temporary already does, `compiler/src/own/loops.rs:745-781`); a
+`for` init clause is a full expression under AR-8 (a view-storing `let` keeps its owners).
+Evidence: `for (b in bytes(stringOf("hi")))` reads `__cl_owned0` in the body (C1). Rejected: a
+header drain (frees what the body reads). Confidence: High. Policy version: 1 · Root
+ad-eot-eca2bb29 · Reopen: a loop header shape outside both.
+
+**AR-12:** Authority: AI — delegated by --auto-design. Eligibility: derived from spec/04 §3 and
+spec/05 §15; the existing `__cl_tmpN` path already releases return temporaries before the ladder
+(`compiler/src/codegen/cleanup.rs:374-536`, `:734-743`). Decision: a `return` statement's
+temporaries and owners release after the value is stored, before defers and locals; each
+statement inside a `defer` body releases its own at its end, in every ladder copy. Evidence:
+probe `work()` prints `drop 8` after the defer today (C1). Rejected: after the defers (contradicts
+statement end and reverse creation order). Confidence: High. Policy version: 1 · Root
+ad-eot-eca2bb29 · Reopen: a spec test that pins the old order.
+
+**AR-13:** Authority: AI — delegated by --auto-design. Decision: terms — *statement temporary*
+(`__cl_tmpN`, a `TempId`), *generated owner* (`__cl_ownedN`, a generated local), *module-init
+temporary* (`__cl_itmpN`), *pin* (evaluate an operand into a temporary at its own position).
+Evidence: spec tests pin the spellings and the two phrases (`conditional_projection_residue_spec_test.rs:10345,
+10496, 10524, 19140, 19172`; `codegen_run_spec_test.rs:1384`). Rejected: renaming owners to
+`__cl_tmpN` (breaks them). Confidence: High. Policy version: 1 · Root ad-eot-eca2bb29 · Reopen:
+none expected.
+
+**AR-14:** Authority: AI — delegated by --auto-design. Decision: new submodules in the existing
+`impl FunctionChecker` / `impl Emitter` split pattern: `compiler/src/own/sequencing.rs` (E/T/S/R
+classifier, pin decision; also called by the initializer walk), `compiler/src/own/statement_owners.rs`
+(AR-8 classification and owner drain), `compiler/src/codegen/updates.rs` (update fill rendering).
+Evidence: `own/lower.rs` 7,568 lines, `own/expr.rs` 5,648, `codegen/function.rs` 5,666,
+`codegen/program.rs` 5,371, `codegen/guards.rs` 2,285; precedent `own/instance_check.rs`. `order`
+is avoided as a name because it already means registration order (`compiler/src/ir.rs:480-483`).
+Confidence: Med (the split may follow the code during execution). Policy version: 1 · Root
+ad-eot-eca2bb29 · Reopen: a module whose content fits better in an existing file under 700 lines.
+
+**AR-15:** Authority: AI — delegated by --auto-design. Decision: in an eager context a pin is a
+statement emitted at the operand's own position; inside an `&&`/`||` right operand, a `?:` arm, or
+a loop condition the pin is a deferred `Materialize` filled in tree order (`emit_guards`, the
+loop prefill); a bare deferred `Materialize` produced in an eager context (`own/lower.rs:405-412`,
+`own/call.rs:715-731`, `materialize_guard_operand`) is settled at its own position through the
+emitter's fill path (`prefilled_materializations`, `compiler/src/codegen/guards.rs:519-591`).
+Owned operands are bound at their own position, not in the call's later mode pass
+(`own/call.rs:704-710`); an adopted pin is not released. Evidence: `three(c ? len(m[next()]) : 0,
+next(), 0)` would reorder under mixed pins (C3); `t() && pairv(next(), next()) == 12` and the
+`while` form reverse today (C2). Rejected: deferring every pin (changes eager emission widely).
+Confidence: Med-High. Policy version: 1 · Root ad-eot-eca2bb29 · Reopen: an order regression in a
+guarded or loop shape.
+
+**AR-16:** Authority: AI — delegated by --auto-design (testing strategy; commands from `AGENTS.md`
+and the `Makefile`, all with `IMAGE=clorraine-sdk:windows-cli`). Phase gates per 99; the final
+gate runs `make verify` (it includes `make check`, `bench-shape`, every FS-UAE leg,
+`differential`, `corpus-fs-uae`, `run-fault-amiga`) because only those legs run the 113 owned
+temporaries in 26 example programs on target (C4), plus `make asan`, `make ubsan`,
+`make corpus-amiga`, `make bench`, `make bench-base COMMIT=a995cd87`, `make bench-compare`,
+`make bench-compile` (AR-23), and `make toolchain-check TOOLCHAIN=$HOME/.local/share/clorraine/toolchains/rc24`.
+Precedent: `eval-emission-integrity` AR-B14 (`make verify` at close-out). Reopen: a leg that
+cannot run on this host.
+
+**AR-17:** Authority: AI — delegated by --auto-design. Decision: AR-9 pins nothing in the
+benchmark hot loops (no effectful later operand); `make bench-compare` keeps its 1% instruction and
+`.text` guard (`tools/perf/bench.py:681-688`); a breach is a finding escalated to the user, never
+waived here. The `-O0` (`m68k_debug`) size change is recorded in the phase notes. Evidence: C4
+counts (no value-position update and no call with two effectful operands in `benchmarks/` or the
+corpus; GCC and vbcc `-O2` neutral to pins). Policy version: 1 · Root ad-eot-eca2bb29 · Reopen: a
+guard breach.
+
+**AR-18:** Authority: AI — delegated by --auto-design. Decision: no temporary-slot reuse (no new
+machinery); the final phase measures the `-O0` frame of every example and demo before and after;
+a function that crosses the existing W10004 warning threshold gets a known-limitations note.
+Evidence: 250 pins grow a frame by 1,000 bytes at `-O0` (C4); AR-9's rule pins rarely (76 of 2,136
+example calls under the broader draft). Rejected: slot reuse (new allocator machinery). Policy
+version: 1 · Root ad-eot-eca2bb29 · Reopen: a demo or example over the threshold.
+
+**AR-19:** Authority: AI — delegated by --auto-design. Decision: codegen's derived releases
+(`codegen/guards.rs:455-498`, `codegen/function.rs:1896-1931`, `codegen/cleanup.rs:693-743`) stay;
+for a released owner they are null-safe no-ops. The final phase records how many remain for the
+single-drop-authority plan. Evidence: drops zero their place (`compiler/src/codegen/drop.rs:27-39`).
+Rejected: removing them here (that plan's scope). Policy version: 1 · Root ad-eot-eca2bb29 ·
+Reopen: a bench breach caused by them.
+
+**AR-20:** Authority: AI — delegated by --auto-design (AGENTS.md "Docs follow the code").
+Decision: `docs/known-limitations.md` (remove the AR-4 row; add rows for the AR-8 coarse case, a
+temporary `cstring` handed to an API that keeps the pointer — `openScreen`'s title,
+`stdlib/std.amiga.intuition.clo:108-111`, and `CreatePort`'s name, `stdlib/std.amiga.exec.clo:143-144`
+— and the AR-25 defects; re-check §2's loop-condition text); `site/guide/known-limitations.md`
+re-evaluated; `site/examples/hello.md` (`:64-109` shows and describes the exit-path release);
+`site/language/ownership.md` gains a short "when temporaries drop" paragraph carrying AR-3;
+`site/language/from-c.md` gains one sentence that operands evaluate left to right. Rejected: a
+README or status-page note (the changelog is written at release time). Policy version: 1 · Root
+ad-eot-eca2bb29 · Reopen: another page that states the old behaviour.
+
+**AR-21:** Authority: AI — delegated by --auto-design. Decision: the immutable spec tests that pin
+generated spellings, numbering, labels, and phrases (`slice_temporary_integrity_spec_test.rs:1177`,
+`def_backlog_closeout_spec_test.rs:615,622,628`, `def_backlog_completion_spec_test.rs:702-767`,
+`def_raw_store_integrity_spec_test.rs:729`, `codegen_run_spec_test.rs:1141-1155, 1355-1396`,
+`stage_spec_test.rs:1490-1494, 2621`, `non_lexical_lifetimes_spec_test.rs`, the phrase tests in
+AR-13) are design constraints listed in each phase's acceptance; a task that would change one
+stops and asks the user. Impl-test pins change only for the intended emission change
+(AGENTS.md). Policy version: 1 · Root ad-eot-eca2bb29 · Reopen: a spec test in conflict with the
+spec text itself.
+
+**AR-22:** Authority: AI — delegated by --auto-design. Decision: the spec suite carries a vbcc
+build-only leg (`vbcc +aos68k -c99 -O2 -cpu=68000`, no warnings) for the increment, order, and
+owner programs, following `compiler/tests/c_name_integrity_spec_test.rs:395-442`. Rejected:
+editing the shape fixture (tooling change); the static argument. Policy version: 1 · Root
+ad-eot-eca2bb29 · Reopen: vbcc missing from the image.
+
+**AR-23:** Authority: AI — delegated by --auto-design. Decision: `make bench-compile`, then
+`compile_time.py compare --limit 10 --metric min_cpu_ns` against the `a995cd87` compiler at 21
+runs per side (the method the `c-name-integrity` final gate used); a left-associated
+effectful-operand chain is probed before and after and the stack-overflow threshold recorded in
+the phase notes (no new generated workload). Policy version: 1 · Root ad-eot-eca2bb29 · Reopen: a
+threshold drop that makes an existing test overflow.
+
+**AR-24:** Authority: AI — delegated by --auto-design (mechanism for the user's AR-7b choice).
+Decision: a view stored past its statement whose backing is a nested generated owner reports
+`E10030`, as its single-level form does. Evidence: `while (i < 2) { u = stringOf($"m{i}"); … }
+println(u);` is accepted and an ASan heap-use-after-free (`__cl_owned1` released on the loop
+`continue` path); `u = stringOf("m")` and `u = clone(stringOf("m"))` report `E10030` (probe
+2026-11-28 22:20); AR-18 (`runtime-value-integrity`) rules a use of a view of a released
+temporary after its statement is `E10030`; `conditional_projection_residue_spec_test.rs:3284-3314`
+expects it for a loop element store. Rejected: keeping the owner alive past the loop (diverges from
+the single-level rule). Confidence: High. Policy version: 1 · Root ad-eot-eca2bb29 · Reopen: a
+nested shape that is memory-correct today and would gain the error.
+
+**AR-25:** Authority: AI — delegated by --auto-design (AGENTS.md prime directive). Defects found
+during planning and not fixed here: AR-7c (`assert` message before condition); `E10035` text
+"cannot return a view of local '__cl_owned0'" names a generated owner; `xs.push(stringOf("xy"))` on
+`Array<str>` leaks 11 bytes. Each gets a `docs/known-limitations.md` row in Phase 5 and is listed
+in the plan summary for filing. Policy version: 1 · Root ad-eot-eca2bb29.
+
+**AR-26:** Authority: AI — delegated by --auto-design (testing strategy; the project's
+`<feature>_spec_test.rs` / `<feature>_impl_test.rs` convention). Programs, including the `Tok`
+helper module, are written inline into the scratch folder at test time. Policy version: 1 · Root
+ad-eot-eca2bb29.
