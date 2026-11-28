@@ -1759,6 +1759,176 @@ func main(): i32 {
     assert_eq!(run_host_c("chain", &c), "1 2 3 4\n");
 }
 
+// ---------------------------------------------------------------------------
+// Line mapping
+// ---------------------------------------------------------------------------
+
+/// The top-level items in the part of a unit the `#line` rule covers that
+/// are not immediately preceded by a directive (blank lines and comments
+/// skipped), and how many items the scan found.
+///
+/// The covered part starts after the unit's first `#line` and ends before the
+/// first `#line 1 "compiler/runtime/…"` (the appended runtime files map
+/// themselves). An item is a line at brace depth zero that starts a function
+/// definition (its next significant line is `{`), a struct definition
+/// (`struct X {`), or a file-scope object (a declaration ending in `;` that is
+/// not a prototype, typedef, or `extern`).
+fn uncovered_items(c: &str) -> (Vec<String>, usize) {
+    let lines: Vec<&str> = c.lines().collect();
+    let Some(first) = lines.iter().position(|line| line.starts_with("#line ")) else {
+        return (vec!["the unit has no #line directive".to_owned()], 0);
+    };
+    let end = lines
+        .iter()
+        .position(|line| line.starts_with("#line 1 \"compiler/runtime/"))
+        .unwrap_or(lines.len());
+    let significant = |index: usize| {
+        let line = lines[index].trim();
+        !line.is_empty() && !line.starts_with("/*") && !line.starts_with('*') && !line.starts_with("//")
+    };
+    let mut depth: i64 = 0;
+    let mut missing = Vec::new();
+    let mut items = 0;
+    for index in first + 1..end {
+        let line = lines[index];
+        let trimmed = line.trim();
+        if depth == 0 && significant(index) && !trimmed.starts_with('#') && !trimmed.starts_with('{') && !trimmed.starts_with('}') {
+            let next = (index + 1..end).find(|&next| significant(next)).map(|next| lines[next].trim());
+            let function = next == Some("{") && !trimmed.ends_with(';');
+            let structure = trimmed.starts_with("struct ") && trimmed.ends_with('{');
+            let object = trimmed.ends_with(';')
+                && !trimmed.ends_with(");")
+                && !trimmed.starts_with("typedef ")
+                && !trimmed.starts_with("extern ");
+            if function || structure || object {
+                items += 1;
+                let previous = (first..index).rev().find(|&before| significant(before));
+                let mapped = previous.is_some_and(|before| lines[before].starts_with("#line "));
+                if !mapped {
+                    missing.push(format!("line {}: {trimmed}", index + 1));
+                }
+            }
+        }
+        depth += line.matches('{').count() as i64 - line.matches('}').count() as i64;
+    }
+    (missing, items)
+}
+
+/// Every top-level item a unit writes after its first `#line` is preceded by
+/// its own directive, on every profile: one corpus program per profile and a
+/// program with a capturing C hook, whose environment-stack support,
+/// trampoline, and wrapper are items too. The appended runtime files each
+/// start with their own `#line 1`.
+#[test]
+fn should_map_every_top_level_item_when_emitting_each_profile() {
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../spec/tests/corpus");
+    for (profile, program) in [
+        ("host", "buffer-container"),
+        ("hosted-amiga", "string-parser"),
+        ("hosted-amiga-13", "file-copier"),
+        ("freestanding", "freestanding"),
+    ] {
+        let source = std::fs::read_to_string(corpus.join(program).join("program.clo"))
+            .unwrap_or_else(|err| panic!("cannot read the {program} corpus program: {err}"));
+        let c = emit_program(&format!("lines-{profile}"), profile, &source);
+        let (missing, items) = uncovered_items(&c);
+        assert!(items >= 3, "{profile} ({program}): the scan found only {items} items");
+        assert!(
+            missing.is_empty(),
+            "{profile} ({program}): {} items have no #line:\n{}",
+            missing.len(),
+            missing.join("\n")
+        );
+        let runtime: Vec<&str> = c
+            .lines()
+            .filter(|line| line.starts_with("#line 1 \"compiler/runtime/"))
+            .collect();
+        let expected = if profile == "hosted-amiga" { 7 } else { 0 };
+        assert_eq!(runtime.len(), expected, "{profile}: runtime file directives {runtime:?}");
+    }
+    let hook = r#"module HookLines;
+
+ffi c {
+    func cl_fixture_apply(borrow cb: func(i32): i32, value: i32): i32;
+}
+
+func main(): i32 {
+    let base: i32 = 10;
+    return cl_fixture_apply([base] (x: i32) => x + base, 5) - 15;
+}
+"#;
+    let c = emit_program("lines-hook", "host", hook);
+    assert!(c.contains("struct ClHookEnvNode {"), "the hook support is emitted");
+    let (missing, items) = uncovered_items(&c);
+    assert!(items >= 7, "the hook scan found only {items} items");
+    assert!(missing.is_empty(), "hook items have no #line:\n{}", missing.join("\n"));
+}
+
+/// Each lifted lambda's `#line` names its own lambda's line when capturing
+/// and capture-less lambdas mix: module-level lambdas declared before `main`
+/// (one a function value, one invoked in its initializer), capture-less
+/// lambdas on either side of a capturing one, and a lambda in a `defer`
+/// block, which is lowered once per exit. The ownership stage numbers the
+/// lifted functions, and it numbers a capture-less lambda apart from the
+/// capturing ones.
+#[test]
+fn should_map_each_lifted_lambda_to_its_own_line_when_lambdas_mix() {
+    let source = r#"module LambdaLines;
+
+import { println } from std.io;
+
+let global: func(i32): i32 = (y: i32) => y * 2;
+let three: i32 = (() => 3)();
+
+func main(): i32 {
+    let base: i32 = 10;
+    let first: func(i32): i32 = (x: i32) => x + 1;
+    let a: i32 = ([base] (w: i32) => w + base)(1);
+    let second: func(i32): i32 = (z: i32) => z * 3;
+    defer {
+        let d: func(i32): i32 = (q: i32) => q + 4;
+        println($"{d(1)}");
+    }
+    println($"{global(1)} {first(1)} {a} {second(1)} {three}");
+    return 0;
+}
+"#;
+    for profile in ["host", "hosted-amiga"] {
+        let c = emit_program(&format!("lambda-lines-{profile}"), profile, source);
+        let lines: Vec<&str> = c.lines().collect();
+        for (param, line) in [
+            ("i32 y)", 5),
+            ("(void)", 6),
+            ("i32 x)", 10),
+            ("i32 w)", 11),
+            ("i32 z)", 12),
+            ("i32 q)", 14),
+        ] {
+            let headers: Vec<usize> = lines
+                .iter()
+                .enumerate()
+                .filter(|(_, text)| text.starts_with("static ") && text.contains("cl_lambda_") && text.ends_with(param))
+                .map(|(index, _)| index)
+                .collect();
+            assert!(!headers.is_empty(), "{profile}: no lifted lambda definition ending in `{param}`");
+            for header in headers {
+                let previous = (0..header)
+                    .rev()
+                    .find(|&index| !lines[index].trim().is_empty())
+                    .map(|index| lines[index])
+                    .unwrap_or_default();
+                assert!(
+                    previous.starts_with(&format!("#line {line} ")),
+                    "{profile}: the lambda ending in `{param}` must follow `#line {line}`, found {previous:?}"
+                );
+            }
+        }
+        if profile == "host" {
+            assert_eq!(run_host_c("lambda-lines", &c), "2 2 11 3 3\n5\n");
+        }
+    }
+}
+
 /// Every name the rc24 toolchain's hosted legs define or declare is in the
 /// committed list. The case runs only with `CLORRAINE_RC24_ROOT` set, and a
 /// set but unusable root fails rather than skips.

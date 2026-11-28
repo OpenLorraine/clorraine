@@ -178,10 +178,11 @@ impl Checker<'_, '_> {
         captures: &[crate::ast::Capture],
         params: &[crate::ast::LambdaParam],
         body: &LambdaBody,
-        _span: Span,
+        span: Span,
     ) -> Ty {
         let id = self.next_closure_id;
         self.next_closure_id += 1;
+        self.lambda_spans.push((id, span));
 
         let mut infos: Vec<CaptureInfo> = Vec::new();
         for capture in captures {

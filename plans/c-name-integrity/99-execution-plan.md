@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-11-28 16:10
-> **Progress**: 28/44 tasks (64%)
+> **Last Updated**: 2026-11-28 17:42
+> **Progress**: 36/44 tasks (82%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -258,31 +258,62 @@ classifies `cl_init_<module>` as generated before the runtime branch, with a `cl
 
 ## Phase 4: Line mapping
 
-> **Phase baseline tree**: _(recorded by exec-plan)_
+> **Phase baseline tree**: f757095422366ce7a2502d00fd916b0d2cde6240 (after Phase 3 commit `a6796469`)
+> **Expected modification set**: `compiler/tests/c_name_integrity_{spec,impl}_test.rs`, `compiler/src/profile.rs`, `compiler/src/codegen.rs`, `compiler/src/codegen/{program,function,cleanup}.rs`, `compiler/src/sema/mod.rs`, `compiler/src/types/mod.rs` (and any sema site that builds a `ClosureSite`), pinned impl tests under `compiler/tests/`, `docs/known-limitations.md`, `site/guide/known-limitations.md`, this plan folder · scope mode: strict
 > **Reasoning**: medium — directive placement plus a new profile accessor for the suffix.
 
 ### Step 4.1: Specification tests
 
 **Reference**: [07](07-testing-strategy.md) ST-18..ST-20 · [03-03](03-03-line-mapping.md) · AR-9, AR-21
 
-- [ ] 4.1.1 [spec-author] Add the ST-18..ST-20 spec tests — `compiler/tests/c_name_integrity_spec_test.rs`
-- [ ] 4.1.2 Red phase: run the declared spec file; record ST-18..ST-20 failing
+- [x] 4.1.1 [spec-author] Add the ST-18..ST-20 spec tests — `compiler/tests/c_name_integrity_spec_test.rs` ✅ (completed: 2026-11-28 17:26; delegated to the spec-test-author role, implementation-blind; fixture `line_mapping.clo` (`twice` line 5, `thrice` 9, `main` 13, lambda 15) and a documented top-level-item scanner)
+- [x] 4.1.2 Red phase: run the declared spec file; record ST-18..ST-20 failing ✅ (completed: 2026-11-28 17:26; 22 passed, 3 failed: ST-18 the entry stub, every function header, and the lambda follow `}` with no directive; ST-19 no `#line 1 "compiler/runtime/…"`; ST-20 GCC names `line_mapping.clo:4967`)
 
 ### Step 4.2: Implementation
 
 **Reference**: [03-03 §Proposed Changes](03-03-line-mapping.md#proposed-changes) · AR-21
 
-- [ ] 4.2.1 Add the suffix-pieces accessor beside the unchanged `shim_suffix()` (same `include_str!` constants, join-equality unit test) and write `#line 1 "compiler/runtime/<file>"` before each named piece in the emitter's suffix step — `compiler/src/profile.rs`, `compiler/src/codegen.rs`
-- [ ] 4.2.2 Record the lambda span on `ClosureSite` and the hook lambda span on its hook call site; write the per-item `#line` for initializers, functions and instances, lifted lambdas, hook support, and the entry stub — `compiler/src/sema/mod.rs`, `compiler/src/types/mod.rs`, `compiler/src/codegen/{program,function}.rs`
-- [ ] 4.2.3 Green phase: ST-1..ST-20, ST-25..ST-27 pass; `stage_spec_test`, `windows_cli_spec_test`, and `amiga_optional_spec_test` still pass
+- [x] 4.2.1 Add the suffix-pieces accessor beside the unchanged `shim_suffix()` (same `include_str!` constants, join-equality unit test) and write `#line 1 "compiler/runtime/<file>"` before each named piece in the emitter's suffix step — `compiler/src/profile.rs`, `compiler/src/codegen.rs` ✅ (completed: 2026-11-28 17:35; `SuffixPiece` and `shim_suffix_pieces()` in `profile.rs`; the pieces are the one source and `shim_suffix()` joins them once into a static, keeping its `&'static str` signature and bytes without embedding the files twice; `emit_shim_suffix` writes `#line 1 "compiler/runtime/<file>"` before each named piece; join-and-order unit test)
+- [x] 4.2.2 Record the lambda span on `ClosureSite` and the hook lambda span on its hook call site; write the per-item `#line` for initializers, functions and instances, lifted lambdas, hook support, and the entry stub — `compiler/src/sema/mod.rs`, `compiler/src/types/mod.rs`, `compiler/src/codegen/{program,function}.rs` ✅ (completed: 2026-11-28 17:35; `#line` before each module initializer (the module declaration, through a new `load::Module::decl_span`), function and instance header (`FuncDecl.span`), lifted lambda, hook trampoline and wrapper (the callback lambda), the env-stack items (the first hook lambda, repeated), and the entry stub (`main`); mechanism notes below)
+- [x] 4.2.3 Green phase: ST-1..ST-20, ST-25..ST-27 pass; `stage_spec_test`, `windows_cli_spec_test`, and `amiga_optional_spec_test` still pass ✅ (completed: 2026-11-28 17:35; spec file 25 passed; stage 25, windows_cli 32, amiga_optional 56 passed; `cargo test --workspace --no-fail-fast` rc=0 with no pin change)
 
 ### Step 4.3: Implementation tests and hardening
 
-- [ ] 4.3.1 Add the every-item-has-a-directive impl test over one corpus program per profile; update and list pins — `compiler/tests/c_name_integrity_impl_test.rs`
-- [ ] 4.3.2 Known limitations: re-evaluate both files; add the runtime-file `#line` mapping and its debugger residual to §7
-- [ ] 4.3.3 Phase gate: `make check`; `make corpus-amiga`
+- [x] 4.3.1 Add the every-item-has-a-directive impl test over one corpus program per profile; update and list pins — `compiler/tests/c_name_integrity_impl_test.rs` ✅ (completed: 2026-11-28 17:36; buffer-container (host), string-parser (hosted-amiga), file-copier (hosted-amiga-13), freestanding, and a capturing-hook program; each scan finds a floor of items; seven runtime directives on hosted-amiga only; no pins changed)
+- [x] 4.3.2 Known limitations: re-evaluate both files; add the runtime-file `#line` mapping and its debugger residual to §7 ✅ (completed: 2026-11-28 17:36; §7 "Line mapping of emitted C" with the runtime-file and pre-first-`#line` limits; site summary has no line-mapping row, unchanged)
+- [x] 4.3.3 Phase gate: `make check`; `make corpus-amiga` ✅ (completed: 2026-11-28 17:42; `make check` rc=0, 165 suites, fuzz 0 failures; `make corpus-amiga` rc=0, all portable programs match on hosted-amiga)
 
 **Verify (gate)**: `make check && make corpus-amiga`
+
+**Review (2026-11-28)**: correctness reviewer (general agent with the brief), memory-safety
+auditor, emission-integrity auditor, amiga-platform-reviewer, in parallel on the phase diff from
+baseline `f7570954`. Amiga: no finding (suffix byte-identical after removing the directives; GCC
+and vbcc name each runtime file and line for an injected error in all seven files; `-g` debug info
+and gdb name the runtime files; release executables unchanged). Memory safety: no finding (10,546
+units byte-identical to base once `#line` is removed; ASan unchanged); pre-existing: a reassignment
+that reads a view of the old value is a heap use-after-free (recorded in §8). Correctness and
+emission: RV-023 major (both reviewers: a capture-less lambda's `#line` came from a sema map keyed
+by a different numbering, so mixed, initializer, `defer`, and multi-file programs got another
+lambda's line, another file, or none); RV-024 major (the vbcc warning-free checks in
+`corpus-amiga.sh` and `bench-shape.sh` matched only the program's file name, so warnings in the
+runtime files, now attributed to `compiler/runtime/…`, went unseen; the amigaguide and rtg checks
+were already blind to the suffix on base, reported, not changed under strict scope); RV-025 minor
+(§7 overclaimed hoisted-declaration lines). Auto-design rulings (fix baseline `fe3cb952`): RV-023
+fixed by `ir::Function::lambda_span`, with a regression case mixing module-level, capturing,
+capture-less, initializer, and `defer` lambdas on host and hosted-amiga; RV-024 fixed by matching
+`compiler/runtime/` too; RV-025 fixed in §7, with the pre-existing initializer-lambda body mapping
+recorded. `docker/scripts/{corpus-amiga,bench-shape}.sh` and `compiler/src/{ir,own/lower}.rs` join
+the phase's modification set. Re-review (correctness reviewer, once, on the fix diff): RV-023
+and RV-025 resolved (a three-file probe with `defer`, loop, nested, generic, and initializer
+lambdas maps all 17 lifted lambdas to their own line and file; the new case fails on the pre-fix
+tree); RV-024 resolved for the runtime files; RV-026 major (the file-copier check still missed a
+warning in a stdlib function header, now attributed to `stdlib/std.*.clo`); RV-027 minor (the
+initializer-lambda row was too narrow). The re-review cap is spent, so auto-design selected one
+correction and no third pass ran: both checks match `\.clo"|compiler/runtime/` (any `.clo`
+source or runtime file, not an NDK header), with a corrected comment; the §7 row reworded. Gate
+after the correction: `make check` rc=0, `make corpus-amiga` rc=0 (every vbcc leg warning-free),
+`make bench-shape` rc=0. The amigaguide and rtg vbcc checks, already blind to their program body
+and the suffix on base, are reported, not changed (strict scope).
 
 ---
 
@@ -419,6 +450,18 @@ reviewed against a stable base.
     `__cl_tmp0_1`), the local `__env` → `__env_0` (was `__env_1`).
   - `codegen_ownership_impl_test.rs:381`: doc comment `cl_int` → `int_0`.
   - No test pins a stdlib parameter spelling (`index`, `socket`); none failed.
+- Phase 4 mechanism notes (implementation mechanism, same behaviour as 03-03): a lifted lambda
+  carries its own span on `ir::Function::lambda_span`, set in `lift_lambda` from the lambda
+  expression (corrected after review RV-023: a first version looked the span up in a sema map by
+  the lifted site number, but the ownership stage numbers a capture-less lambda's site apart from
+  sema's, so mixed programs got another lambda's line or none); `sema` records every lambda's span
+  in `SemaOutput::lambda_spans`, which the hook trampolines, wrappers, and env-stack items read by
+  their callback's closure id (a capturing lambda's sema site), so the hook call site needs no span
+  field; module initializers use a
+  new `load::Module::decl_span` (the first file's `module` declaration), because the merged
+  module did not keep it — `compiler/src/load/mod.rs` joins the phase's modification set;
+  `shim_suffix()` is the join of the pieces (one source, a static `OnceLock`) instead of a second
+  `concat!`, which would embed every runtime file twice.
 - Pins updated, Phase 2 (enum constants emitted as values; no spec-test pin changed):
   - `compiler_robustness_impl_test.rs`: `should_emit_folded_enum_members` (`#define E_A 5`/`E_B 6`
     → `(i32)((5))`/`(i32)((6))`, no `#define E_`); `should_emit_in_range_enum_macros` renamed

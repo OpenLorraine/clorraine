@@ -12,20 +12,58 @@ const HOST_SHIM: &str = include_str!("../runtime/shim_host.c");
 /// The C runtime shim source of the hosted-amiga profile.
 const HOSTED_AMIGA_SHIM: &str = include_str!("../runtime/shim_hosted_amiga.c");
 
+/// One piece of a runtime suffix: a file under `compiler/runtime/` with its
+/// name, or a literal separator between files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SuffixPiece {
+    /// The runtime file's name, or `None` for a separator.
+    pub file: Option<&'static str>,
+    /// The piece's text, exactly as it is appended.
+    pub text: &'static str,
+}
+
 /// The hosted-amiga 2.0+ and optional suffixes, appended after the generated
-/// program. Keeping them after the user code prevents the OS headers' macros
-/// from rewriting user identifiers.
-const HOSTED_AMIGA_SUFFIX: &str = concat!(
-    include_str!("../runtime/shim_hosted_amiga_20.c"),
-    include_str!("../runtime/shim_hosted_amiga_optional.c"),
-    include_str!("../runtime/shim_hosted_amiga_optional_ui.c"),
-    include_str!("../runtime/shim_hosted_amiga_optional_services.c"),
-    include_str!("../runtime/shim_hosted_amiga_optional_net.c"),
-    "\n/* Picasso96 RTG definitions, embedded before the RTG shim. */\n",
-    include_str!("../runtime/picasso96.h"),
-    "\n",
-    include_str!("../runtime/shim_hosted_amiga_optional_rtg.c"),
-);
+/// program, in order. Keeping them after the user code prevents the OS
+/// headers' macros from rewriting user identifiers. The emitter maps each
+/// named file to its own lines; the joined text is [`Profile::shim_suffix`].
+const HOSTED_AMIGA_SUFFIX_PIECES: &[SuffixPiece] = &[
+    SuffixPiece {
+        file: Some("shim_hosted_amiga_20.c"),
+        text: include_str!("../runtime/shim_hosted_amiga_20.c"),
+    },
+    SuffixPiece {
+        file: Some("shim_hosted_amiga_optional.c"),
+        text: include_str!("../runtime/shim_hosted_amiga_optional.c"),
+    },
+    SuffixPiece {
+        file: Some("shim_hosted_amiga_optional_ui.c"),
+        text: include_str!("../runtime/shim_hosted_amiga_optional_ui.c"),
+    },
+    SuffixPiece {
+        file: Some("shim_hosted_amiga_optional_services.c"),
+        text: include_str!("../runtime/shim_hosted_amiga_optional_services.c"),
+    },
+    SuffixPiece {
+        file: Some("shim_hosted_amiga_optional_net.c"),
+        text: include_str!("../runtime/shim_hosted_amiga_optional_net.c"),
+    },
+    SuffixPiece {
+        file: None,
+        text: "\n/* Picasso96 RTG definitions, embedded before the RTG shim. */\n",
+    },
+    SuffixPiece {
+        file: Some("picasso96.h"),
+        text: include_str!("../runtime/picasso96.h"),
+    },
+    SuffixPiece {
+        file: None,
+        text: "\n",
+    },
+    SuffixPiece {
+        file: Some("shim_hosted_amiga_optional_rtg.c"),
+        text: include_str!("../runtime/shim_hosted_amiga_optional_rtg.c"),
+    },
+];
 
 /// The C runtime shim source of the freestanding profile.
 const FREESTANDING_SHIM: &str = include_str!("../runtime/shim_freestanding.c");
@@ -143,8 +181,23 @@ impl Profile {
     /// sees the 2.0 headers or symbols.
     pub fn shim_suffix(self) -> &'static str {
         match self {
-            Profile::HostedAmiga => HOSTED_AMIGA_SUFFIX,
+            Profile::HostedAmiga => {
+                static JOINED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+                JOINED.get_or_init(|| HOSTED_AMIGA_SUFFIX_PIECES.iter().map(|piece| piece.text).collect())
+            }
             Profile::Host | Profile::HostedAmiga13 | Profile::Freestanding => "",
+        }
+    }
+
+    /// The pieces of [`Self::shim_suffix`], in order.
+    ///
+    /// Joining the pieces' texts gives exactly `shim_suffix()`. The emitter
+    /// writes them one by one so each runtime file starts with its own
+    /// `#line`; every profile without a suffix has no pieces.
+    pub fn shim_suffix_pieces(self) -> &'static [SuffixPiece] {
+        match self {
+            Profile::HostedAmiga => HOSTED_AMIGA_SUFFIX_PIECES,
+            Profile::Host | Profile::HostedAmiga13 | Profile::Freestanding => &[],
         }
     }
 
@@ -288,6 +341,29 @@ mod tests {
         assert!(Profile::HostedAmiga13.shim_suffix().is_empty());
         assert!(Profile::Host.shim_suffix().is_empty());
         assert!(Profile::Freestanding.shim_suffix().is_empty());
+    }
+
+    #[test]
+    fn the_suffix_pieces_join_to_the_suffix_in_file_order() {
+        let pieces = Profile::HostedAmiga.shim_suffix_pieces();
+        let joined: String = pieces.iter().map(|piece| piece.text).collect();
+        assert_eq!(joined, Profile::HostedAmiga.shim_suffix());
+        let files: Vec<&str> = pieces.iter().filter_map(|piece| piece.file).collect();
+        assert_eq!(
+            files,
+            [
+                "shim_hosted_amiga_20.c",
+                "shim_hosted_amiga_optional.c",
+                "shim_hosted_amiga_optional_ui.c",
+                "shim_hosted_amiga_optional_services.c",
+                "shim_hosted_amiga_optional_net.c",
+                "picasso96.h",
+                "shim_hosted_amiga_optional_rtg.c",
+            ]
+        );
+        for profile in [Profile::Host, Profile::HostedAmiga13, Profile::Freestanding] {
+            assert!(profile.shim_suffix_pieces().is_empty());
+        }
     }
 
     #[test]

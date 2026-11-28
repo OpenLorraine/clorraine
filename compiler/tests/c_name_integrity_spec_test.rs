@@ -31,6 +31,14 @@
 //! whose instances spell the same symbol, still builds with one C definition
 //! per symbol and prints exactly what its source says.
 //!
+//! The emitted C also carries `#line` directives, so the C compiler's
+//! diagnostics and debug information name real lines. After the first `#line`
+//! of a unit, every top-level function, struct, and file-scope object of the
+//! program is preceded by a directive that names its own declaration, and on
+//! `hosted-amiga` each runtime file appended after the program starts with
+//! `#line 1` naming that file, so an error in the appended runtime names the
+//! runtime file instead of the last Clorraine line.
+//!
 //! Every fixture is a valid program. The front end must accept it with no
 //! diagnostic at all, so a failure always comes from the emitted C or from the
 //! program's output, never from a rejected source. A program of several files
@@ -61,6 +69,9 @@ const VAMOS_TIMEOUT_SECS: &str = "120";
 
 /// How many lines of a failing tool's output a failure message quotes.
 const EXCERPT_LINES: usize = 40;
+
+/// How many unmapped top-level items a line-mapping failure lists by name.
+const LISTED_ITEMS: usize = 20;
 
 /// Temporary directory that removes itself when the test finishes.
 struct ScratchDir {
@@ -529,6 +540,335 @@ fn enum_macro_failures(tag: &str, sources: &[PathBuf], header_macros: &[&str], c
     failures
 }
 
+/// The runtime files `hosted-amiga` appends after the program, in order; each
+/// lives under `compiler/runtime/` and is named so by its `#line 1`.
+const HOSTED_AMIGA_SUFFIX: &[&str] = &[
+    "shim_hosted_amiga_20.c",
+    "shim_hosted_amiga_optional.c",
+    "shim_hosted_amiga_optional_ui.c",
+    "shim_hosted_amiga_optional_services.c",
+    "shim_hosted_amiga_optional_net.c",
+    "picasso96.h",
+    "shim_hosted_amiga_optional_rtg.c",
+];
+
+/// The prefix of the `#line` directive that starts an appended runtime file.
+const RUNTIME_DIRECTIVE_PREFIX: &str = "#line 1 \"compiler/runtime/";
+
+/// The first line of the runtime file `file` under `compiler/runtime/`.
+fn runtime_first_line(file: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime").join(file);
+    let content = std::fs::read_to_string(&path)
+        .unwrap_or_else(|err| panic!("cannot read {}: {err}", path.display()));
+    content.lines().next().unwrap_or_default().to_owned()
+}
+
+/// `text` written as a C string literal, quotes included: `\` and `"` are
+/// escaped with a backslash, and any other byte outside printable ASCII is a
+/// three-digit octal escape.
+fn c_string_literal(text: &str) -> String {
+    let mut literal = String::from("\"");
+    for byte in text.bytes() {
+        match byte {
+            b'\\' => literal.push_str("\\\\"),
+            b'"' => literal.push_str("\\\""),
+            0x20..=0x7e => literal.push(byte as char),
+            _ => literal.push_str(&format!("\\{byte:03o}")),
+        }
+    }
+    literal.push('"');
+    literal
+}
+
+/// True when `line` is a `#line` directive, whatever the spacing around `#`.
+fn is_line_directive(line: &str) -> bool {
+    line.trim_start()
+        .strip_prefix('#')
+        .map(str::trim_start)
+        .and_then(|rest| rest.strip_prefix("line"))
+        .is_some_and(|rest| rest.starts_with([' ', '\t']))
+}
+
+/// The kinds of top-level item the line-mapping rule covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ItemKind {
+    /// A function definition: a declarator ending in `)` followed by a body.
+    Function,
+    /// A struct definition `struct Name { ... }` that is not part of a typedef.
+    Struct,
+    /// A file-scope object definition, with or without an initializer.
+    Object,
+}
+
+/// One top-level item of an emitted C unit.
+#[derive(Debug)]
+struct Item {
+    /// What the item defines.
+    kind: ItemKind,
+    /// Zero-based index of the line the item starts on.
+    line: usize,
+    /// The item's text before its body or its terminating `;`, without
+    /// comments and with whitespace collapsed to single spaces.
+    header: String,
+}
+
+impl Item {
+    /// The declared name of a function definition: the identifier just before
+    /// the first `(` of its header.
+    fn declarator_name(&self) -> &str {
+        let before = self.header.split('(').next().unwrap_or_default().trim_end();
+        let start = before
+            .rfind(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+            .map_or(0, |index| index + 1);
+        &before[start..]
+    }
+}
+
+/// What the scanner learns about one line of an emitted C unit.
+#[derive(Debug, Default)]
+struct LineFacts {
+    /// True when the line is a preprocessor directive or the continuation of
+    /// one.
+    directive: bool,
+    /// The line's C text with comments removed and the contents of string and
+    /// character literals blanked, so braces inside them are not counted.
+    code: String,
+}
+
+/// An emitted C unit split into per-line facts and its top-level items.
+struct ScannedUnit {
+    lines: Vec<LineFacts>,
+    items: Vec<Item>,
+}
+
+/// Removes comments from one line and blanks literal contents, carrying an
+/// open `/* ... */` comment across lines in `in_comment`.
+fn strip_line(line: &str, in_comment: &mut bool) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let mut code = String::new();
+    let mut index = 0;
+    while index < chars.len() {
+        let ch = chars[index];
+        let next = chars.get(index + 1).copied();
+        if *in_comment {
+            if ch == '*' && next == Some('/') {
+                *in_comment = false;
+                code.push(' ');
+                index += 2;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        match ch {
+            '/' if next == Some('*') => {
+                *in_comment = true;
+                index += 2;
+            }
+            '/' if next == Some('/') => break,
+            '"' | '\'' => {
+                code.push(ch);
+                index += 1;
+                while index < chars.len() && chars[index] != ch {
+                    index += if chars[index] == '\\' { 2 } else { 1 };
+                }
+                code.push(ch);
+                index += 1;
+            }
+            _ => {
+                code.push(ch);
+                index += 1;
+            }
+        }
+    }
+    code
+}
+
+/// Classifies the header of a top-level construct that opens a `{` at file
+/// scope; `None` for a typedef, an enum, a union, or anything else the rule
+/// does not cover.
+fn classify_braced(header: &str) -> Option<ItemKind> {
+    let tokens: Vec<&str> = header.split_whitespace().collect();
+    if tokens.first() == Some(&"typedef") {
+        None
+    } else if header.contains('=') {
+        Some(ItemKind::Object)
+    } else if header.ends_with(')') {
+        Some(ItemKind::Function)
+    } else if tokens.len() == 2 && tokens[0] == "struct" {
+        Some(ItemKind::Struct)
+    } else {
+        None
+    }
+}
+
+/// Classifies a file-scope declaration that ends in `;` without a body;
+/// `None` for a typedef, an `extern` declaration, a prototype (or any other
+/// declarator ending in `)`), and a forward `struct`, `union`, or `enum`
+/// declaration.
+fn classify_declaration(header: &str) -> Option<ItemKind> {
+    let tokens: Vec<&str> = header.split_whitespace().collect();
+    match tokens.first() {
+        None | Some(&"typedef") | Some(&"extern") => None,
+        Some(_) if header.contains('=') => Some(ItemKind::Object),
+        Some(_) if header.ends_with(')') => None,
+        Some(first) if tokens.len() == 2 && ["struct", "union", "enum"].contains(first) => None,
+        Some(_) => Some(ItemKind::Object),
+    }
+}
+
+/// Scans an emitted C unit for its top-level items.
+///
+/// The scanner is deliberately small and conservative. Preprocessor lines
+/// (and their `\` continuations) are skipped, comments are removed, and
+/// literal contents are blanked. Outside every brace, it gathers each
+/// construct up to its body's `{` or its terminating `;`. A construct with a
+/// body is a function definition when its header ends in `)`, a struct
+/// definition when it is exactly `struct Name`, and an object definition when
+/// its header holds `=`; a construct without a body is an object definition
+/// unless it is a typedef, an `extern` declaration, a prototype, or a forward
+/// declaration. A function body ends at its closing `}`; any other braced
+/// construct ends at the `;` after its closing brace.
+fn scan_c(c: &str) -> ScannedUnit {
+    let mut lines = Vec::new();
+    let mut in_comment = false;
+    let mut continues_directive = false;
+    for line in c.lines() {
+        if continues_directive || (!in_comment && line.trim_start().starts_with('#')) {
+            continues_directive = line.ends_with('\\');
+            // A comment opened on a directive line still hides the lines after.
+            strip_line(line, &mut in_comment);
+            lines.push(LineFacts { directive: true, code: String::new() });
+            continue;
+        }
+        let code = strip_line(line, &mut in_comment);
+        lines.push(LineFacts { directive: false, code });
+    }
+
+    let mut items = Vec::new();
+    let mut depth = 0usize;
+    let mut chunk = String::new();
+    let mut chunk_line = 0usize;
+    // Set when the construct being gathered has opened its body: `Some(true)`
+    // for a function, which ends at its closing brace, and `Some(false)` for
+    // anything else, which ends at the following `;`.
+    let mut opened: Option<bool> = None;
+    for (index, facts) in lines.iter().enumerate() {
+        for ch in facts.code.chars() {
+            match ch {
+                '{' => {
+                    if depth == 0 && opened.is_none() {
+                        let header = chunk.split_whitespace().collect::<Vec<_>>().join(" ");
+                        let kind = classify_braced(&header);
+                        if let Some(kind) = kind {
+                            items.push(Item { kind, line: chunk_line, header });
+                        }
+                        opened = Some(kind == Some(ItemKind::Function));
+                    }
+                    depth += 1;
+                }
+                '}' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 && opened == Some(true) {
+                        opened = None;
+                        chunk.clear();
+                    }
+                }
+                ';' if depth == 0 => {
+                    if opened.is_none() {
+                        let header = chunk.split_whitespace().collect::<Vec<_>>().join(" ");
+                        if let Some(kind) = classify_declaration(&header) {
+                            items.push(Item { kind, line: chunk_line, header });
+                        }
+                    }
+                    opened = None;
+                    chunk.clear();
+                }
+                _ if depth == 0 && opened.is_none() => {
+                    if chunk.trim().is_empty() && !ch.is_whitespace() {
+                        chunk.clear();
+                        chunk_line = index;
+                    }
+                    chunk.push(ch);
+                }
+                _ => {}
+            }
+        }
+        if depth == 0 && opened.is_none() {
+            chunk.push(' ');
+        }
+    }
+    ScannedUnit { lines, items }
+}
+
+impl ScannedUnit {
+    /// Index of the nearest line before `line` that holds a directive or C
+    /// text; blank lines and comment-only lines are passed over.
+    fn preceding_significant(&self, line: usize) -> Option<usize> {
+        (0..line)
+            .rev()
+            .find(|&index| self.lines[index].directive || !self.lines[index].code.trim().is_empty())
+    }
+
+    /// The zero-based line range the line-mapping rule covers: after the first
+    /// `#line` directive and before the first `#line 1` that names a runtime
+    /// file, or the end of the unit when there is none.
+    fn mapped_region(&self, text: &[&str]) -> (usize, usize) {
+        let directive = |index: &usize| self.lines[*index].directive;
+        let start = (0..text.len())
+            .filter(directive)
+            .find(|&index| is_line_directive(text[index]))
+            .unwrap_or(text.len());
+        let end = (0..text.len())
+            .filter(directive)
+            .find(|&index| text[index].trim_start().starts_with(RUNTIME_DIRECTIVE_PREFIX))
+            .unwrap_or(text.len());
+        (start, end)
+    }
+
+    /// The items whose first line lies inside the mapped region.
+    fn mapped_items(&self, text: &[&str]) -> Vec<&Item> {
+        let (start, end) = self.mapped_region(text);
+        self.items.iter().filter(|item| item.line > start && item.line < end).collect()
+    }
+}
+
+/// The function definitions among `items` that `matches` selects; a failure
+/// when there is not exactly one.
+fn single_function<'a>(
+    items: &[&'a Item],
+    what: &str,
+    matches: impl Fn(&Item) -> bool,
+) -> Result<&'a Item, String> {
+    let found: Vec<&Item> = items
+        .iter()
+        .copied()
+        .filter(|item| item.kind == ItemKind::Function && matches(*item))
+        .collect();
+    match found.as_slice() {
+        [item] => Ok(*item),
+        _ => Err(format!(
+            "expected one definition of {what} in the mapped region, found {}: {:?}",
+            found.len(),
+            found.iter().map(|item| &item.header).collect::<Vec<_>>()
+        )),
+    }
+}
+
+/// Checks that `item` is immediately preceded, ignoring blank lines and
+/// comments, by exactly the directive `expected`.
+fn check_directive(unit: &ScannedUnit, text: &[&str], what: &str, item: &Item, expected: &str) -> Result<(), String> {
+    let found = unit.preceding_significant(item.line).map(|index| text[index].trim());
+    if found == Some(expected) {
+        return Ok(());
+    }
+    Err(format!(
+        "{what} (`{}`, emitted line {}) must follow `{expected}`, but follows {found:?}",
+        item.header,
+        item.line + 1
+    ))
+}
+
 // ---------------------------------------------------------------------------
 // Names that C reserves or that the emitted unit already declares
 // ---------------------------------------------------------------------------
@@ -876,4 +1216,212 @@ fn should_keep_the_module_function_symbol_when_a_function_collides_with_nothing(
             "{tag}: the emitted C gives the function `helper` another spelling: {renamed:?}"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Line mapping of top-level items and the appended runtime
+// ---------------------------------------------------------------------------
+
+/// On `hosted-amiga`, every top-level function, struct, and file-scope object
+/// after the unit's first `#line` and before its first runtime `#line 1` is
+/// immediately preceded, ignoring blank lines and comments, by a `#line`.
+/// In `line_mapping.clo`, `twice` is declared on line 5, `thrice` on line 9,
+/// `main` on line 13, and the lambda taking `liftedArg` sits on line 15; so
+/// `cl_Lines_twice`, `cl_Lines_thrice`, `cl_Lines_main`, the entry stub
+/// `int main(void)`, and the lambda's lifted function follow exactly
+/// `#line 5`, `#line 9`, `#line 13`, `#line 13`, and `#line 15` naming that
+/// file as it was given to the compiler.
+#[test]
+fn should_precede_every_top_level_item_with_a_line_directive_naming_its_declaration_when_emitting_hosted_amiga() {
+    let tag = "line-items";
+    let source = fixture("line_mapping.clo");
+    let scratch = ScratchDir::new(tag);
+    let c_path = scratch.path().join("out.c");
+    let bytes = emit_bytes(tag, Profile::HostedAmiga, &[source.clone()], &c_path);
+    let c = String::from_utf8_lossy(&bytes);
+    let text: Vec<&str> = c.lines().collect();
+    let unit = scan_c(&c);
+    let items = unit.mapped_items(&text);
+    let mut failures = Vec::new();
+    let root = c_string_literal(source.to_str().expect("a UTF-8 fixture path"));
+    let expectations: [(&str, &dyn Fn(&Item) -> bool, u32); 5] = [
+        ("the entry stub `int main(void)`", &|item: &Item| item.declarator_name() == "main", 13),
+        ("the function `twice`", &|item: &Item| item.declarator_name() == "cl_Lines_twice", 5),
+        ("the function `thrice`", &|item: &Item| item.declarator_name() == "cl_Lines_thrice", 9),
+        ("the function `main`", &|item: &Item| item.declarator_name() == "cl_Lines_main", 13),
+        (
+            "the lifted lambda taking `liftedArg`",
+            &|item: &Item| identifier_tokens(&item.header).contains("liftedArg"),
+            15,
+        ),
+    ];
+    for (what, matches, line) in expectations {
+        let expected = format!("#line {line} {root}");
+        let outcome = single_function(&items, what, matches)
+            .and_then(|item| check_directive(&unit, &text, what, item, &expected));
+        if let Err(message) = outcome {
+            failures.push(message);
+        }
+    }
+    let unmapped: Vec<String> = items
+        .iter()
+        .filter_map(|item| {
+            let found = unit.preceding_significant(item.line).map(|index| text[index]);
+            (!found.is_some_and(is_line_directive)).then(|| {
+                format!(
+                    "the {:?} `{}` (emitted line {}) follows {found:?}, not a `#line` directive",
+                    item.kind,
+                    item.header,
+                    item.line + 1
+                )
+            })
+        })
+        .collect();
+    let total = failures.len() + unmapped.len();
+    failures.extend(unmapped.iter().take(LISTED_ITEMS).cloned());
+    if unmapped.len() > LISTED_ITEMS {
+        failures.push(format!("... and {} more unmapped items", unmapped.len() - LISTED_ITEMS));
+    }
+    assert!(
+        failures.is_empty(),
+        "{tag}: {total} line-mapping checks failed:\n\n{}",
+        failures.join("\n\n")
+    );
+}
+
+/// On `hosted-amiga`, the runtime appended after the program starts with
+/// `#line 1 "compiler/runtime/shim_hosted_amiga_20.c"`, the first runtime
+/// directive of the unit, which comes after the entry stub. Each file of the
+/// suffix then has its own `#line 1 "compiler/runtime/<file>"`, in the order
+/// the files are appended, and the line after each directive is that file's
+/// first line.
+#[test]
+fn should_start_each_appended_runtime_file_with_its_own_line_directive_when_emitting_hosted_amiga() {
+    let tag = "line-suffix";
+    let scratch = ScratchDir::new(tag);
+    let c_path = scratch.path().join("out.c");
+    let bytes = emit_bytes(tag, Profile::HostedAmiga, &[fixture("line_mapping.clo")], &c_path);
+    let c = String::from_utf8_lossy(&bytes);
+    let text: Vec<&str> = c.lines().collect();
+    let unit = scan_c(&c);
+    let mut failures = Vec::new();
+    let stub: Vec<usize> = unit
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Function && item.declarator_name() == "main")
+        .map(|item| item.line)
+        .collect();
+    let program_end = match stub.as_slice() {
+        [line] => *line,
+        _ => {
+            failures.push(format!("expected one entry stub `int main(void)`, found {}", stub.len()));
+            0
+        }
+    };
+    let first_suffix = format!("{RUNTIME_DIRECTIVE_PREFIX}{}\"", HOSTED_AMIGA_SUFFIX[0]);
+    match text.iter().position(|line| line.starts_with(RUNTIME_DIRECTIVE_PREFIX)) {
+        None => failures.push(format!("the unit has no runtime directive; expected `{first_suffix}`")),
+        Some(index) => {
+            if text[index].trim_end() != first_suffix {
+                failures.push(format!(
+                    "the first runtime directive is `{}` (emitted line {}), not `{first_suffix}`",
+                    text[index],
+                    index + 1
+                ));
+            }
+            if index < program_end {
+                failures.push(format!(
+                    "the first runtime directive (emitted line {}) comes before the entry stub (emitted line {})",
+                    index + 1,
+                    program_end + 1
+                ));
+            }
+        }
+    }
+    let mut from = program_end;
+    for file in HOSTED_AMIGA_SUFFIX {
+        let directive = format!("{RUNTIME_DIRECTIVE_PREFIX}{file}\"");
+        let Some(offset) = text[from..].iter().position(|line| line.trim_end() == directive) else {
+            failures.push(format!(
+                "no `{directive}` after emitted line {}, where the previous suffix file starts",
+                from + 1
+            ));
+            continue;
+        };
+        let at = from + offset;
+        let first = runtime_first_line(file);
+        let next = text.get(at + 1).copied();
+        if next != Some(first.as_str()) {
+            failures.push(format!(
+                "`{directive}` (emitted line {}) is followed by {next:?}, not the first line of {file}, {first:?}",
+                at + 1
+            ));
+        }
+        from = at + 1;
+    }
+    assert!(
+        failures.is_empty(),
+        "{tag}: {} suffix checks failed:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
+}
+
+/// An invalid C line, `int cl_bad = ;`, appended at the end of a
+/// `hosted-amiga` unit sits inside the last appended runtime file, so when
+/// m68k GCC compiles the unit, its error names
+/// `compiler/runtime/shim_hosted_amiga_optional_rtg.c`, never a `.clo` file.
+/// The unit itself builds cleanly on every leg of this suite, so every error
+/// comes from the appended line. Skips with a `skip:` note when
+/// `m68k-amigaos-gcc` is absent.
+#[test]
+fn should_name_the_last_runtime_file_in_the_error_when_m68k_gcc_rejects_a_line_appended_to_a_hosted_amiga_unit() {
+    let tag = "line-runtime-error";
+    if !tool_available("m68k-amigaos-gcc") {
+        eprintln!("skip: {tag}: m68k-amigaos-gcc is absent; the case did not run");
+        return;
+    }
+    let scratch = ScratchDir::new(tag);
+    let c_path = scratch.path().join("out.c");
+    let bytes = emit_bytes(tag, Profile::HostedAmiga, &[fixture("line_mapping.clo")], &c_path);
+    let mut c = String::from_utf8_lossy(&bytes).into_owned();
+    if !c.ends_with('\n') {
+        c.push('\n');
+    }
+    c.push_str("int cl_bad = ;\n");
+    let bad_path = scratch.path().join("bad.c");
+    std::fs::write(&bad_path, &c).unwrap_or_else(|err| panic!("{tag}: cannot write {}: {err}", bad_path.display()));
+    let built = Command::new("m68k-amigaos-gcc")
+        .args(["-std=c99", "-mcrt=nix20", "-m68000", "-fwrapv", "-c", "-o"])
+        .arg(scratch.path().join("bad.o"))
+        .arg(&bad_path)
+        .current_dir(scratch.path())
+        .output()
+        .expect("failed to spawn m68k-amigaos-gcc");
+    let stderr = text(&built.stderr);
+    assert!(
+        !built.status.success(),
+        "{tag}: m68k-amigaos-gcc accepted the unit with `int cl_bad = ;` appended; stderr:\n{}",
+        excerpt(&stderr)
+    );
+    let errors: Vec<&str> = stderr.lines().filter(|line| line.contains(": error: ")).collect();
+    assert!(
+        !errors.is_empty(),
+        "{tag}: m68k-amigaos-gcc failed without an error diagnostic; stderr:\n{}",
+        excerpt(&stderr)
+    );
+    let expected = format!("compiler/runtime/{}:", HOSTED_AMIGA_SUFFIX[HOSTED_AMIGA_SUFFIX.len() - 1]);
+    let misplaced: Vec<&str> = errors
+        .iter()
+        .copied()
+        .filter(|line| {
+            let location = &line[..line.find(": error: ").unwrap_or(0)];
+            !location.starts_with(&expected) || location.contains(".clo")
+        })
+        .collect();
+    assert!(
+        misplaced.is_empty(),
+        "{tag}: the error for the appended line must name `{expected}`, but these errors name another file:\n{}",
+        misplaced.join("\n")
+    );
 }

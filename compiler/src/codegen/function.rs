@@ -207,6 +207,9 @@ impl<'a> Emitter<'a> {
             None => self.function_symbol(&info.module, &info.decl.name),
         };
         let signature = self.signature_with_symbol(&info.module, &info.decl, &self.subst, &symbol);
+        // The header and the hoisted declarations belong to the `func` line;
+        // the body's statements map their own lines.
+        self.emit_line_directive(info.decl.span);
         self.push(&signature);
         self.push("{");
         self.emit_local_declarations(function);
@@ -301,6 +304,12 @@ impl<'a> Emitter<'a> {
             None => format!("cl_lambda_{site}"),
         };
         let signature = self.lifted_signature(function, site, capturing, &symbol);
+        // The lifted function carries its lambda's span: the ownership stage
+        // numbers a capture-less lambda's site on its own, so the site number
+        // does not name a semantic lambda site.
+        if let Some(span) = function.lambda_span {
+            self.emit_line_directive(span);
+        }
         self.push(&signature);
         self.push("{");
         self.emit_local_declarations(function);

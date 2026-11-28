@@ -75,6 +75,14 @@ pub struct SemaOutput {
     /// The ownership and emission stages read this instead of re-deriving the
     /// capture list and its modes from the source.
     pub closures: BTreeMap<usize, ClosureSite>,
+    /// The source span of every lambda expression, keyed by its semantic site
+    /// id.
+    ///
+    /// The emitter maps the hook support a capturing hook lambda needs to the
+    /// lambda's line through its closure's site id. A lifted function carries
+    /// its own lambda span, because the ownership stage numbers a
+    /// capture-less lambda's site separately.
+    pub lambda_spans: BTreeMap<usize, Span>,
     /// Lambda bodies that return or consume a by-value capture whose type
     /// still mentions a type parameter.
     ///
@@ -500,6 +508,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
     let mut expr_types: HashMap<usize, Ty> = HashMap::new();
     let mut type_casts: BTreeSet<usize> = BTreeSet::new();
     let mut closures: BTreeMap<usize, ClosureSite> = BTreeMap::new();
+    let mut lambda_spans: BTreeMap<usize, Span> = BTreeMap::new();
     let mut capture_moves: Vec<CaptureMoveRequirement> = Vec::new();
     let mut opaque_projections: Vec<OpaqueProjection> = Vec::new();
     let mut opaque_indexes: Vec<OpaqueIndex> = Vec::new();
@@ -518,6 +527,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
         checker.check_module();
         next_closure_id = checker.next_closure_id;
         closures.extend(checker.closures.drain(..).map(|site| (site.id, site)));
+        lambda_spans.extend(checker.lambda_spans.drain(..));
         capture_moves.extend(checker.capture_moves.drain(..));
         opaque_projections.extend(checker.opaque_projections.drain(..));
         opaque_indexes.extend(checker.opaque_indexes.drain(..));
@@ -536,6 +546,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
         type_casts,
         hook_calls,
         closures,
+        lambda_spans,
         capture_moves,
         opaque_projections,
         opaque_indexes,
@@ -670,6 +681,8 @@ struct Checker<'a, 'd> {
     next_closure_id: usize,
     /// The captured bindings of each capturing lambda, in site order.
     closures: Vec<ClosureSite>,
+    /// The span of every lambda expression checked, with its site id.
+    lambda_spans: Vec<(usize, Span)>,
     /// Lambda bodies that return or consume a by-value capture whose type
     /// still mentions a type parameter, in check order.
     capture_moves: Vec<CaptureMoveRequirement>,
@@ -775,6 +788,7 @@ impl<'a, 'd> Checker<'a, 'd> {
             type_casts: BTreeSet::new(),
             next_closure_id,
             closures: Vec::new(),
+            lambda_spans: Vec::new(),
             capture_moves: Vec::new(),
             opaque_projections: Vec::new(),
             opaque_indexes: Vec::new(),

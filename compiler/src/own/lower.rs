@@ -918,7 +918,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ),
             _ => (Vec::new(), Ty::void()),
         };
-        self.lift_lambda(site, params, &param_tys, ret.clone(), body);
+        self.lift_lambda(site, expr.span, params, &param_tys, ret.clone(), body);
 
         let captures = if capturing {
             self.lower_captures(site, expr.span)
@@ -965,7 +965,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     .collect();
                 let ret = (*signature.returns).clone();
                 sites.push((expr as *const Expr as usize, site));
-                self.lift_lambda(site, params, &param_tys, ret, body);
+                self.lift_lambda(site, expr.span, params, &param_tys, ret, body);
             }
             return;
         }
@@ -1571,6 +1571,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     fn lift_lambda(
         &mut self,
         site: usize,
+        span: Span,
         params: &'a [LambdaParam],
         param_tys: &[Ty],
         ret: Ty,
@@ -1818,6 +1819,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         function.temps = self.temps.clone();
         function.module = self.module.name.clone();
         function.lambda_site = Some(site);
+        function.lambda_span = Some(span);
         function.enclosing = Some(self.decl.name.clone());
         let generated = self.generated_owner_ids();
         liveness::check(

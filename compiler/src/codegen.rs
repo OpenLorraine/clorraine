@@ -855,8 +855,28 @@ impl<'a> Emitter<'a> {
         self.emit_entry_stub();
         // The 2.0+ Workbench/icon/expansion shim follows the user program so
         // its headers' macros cannot rewrite user identifiers.
-        self.out.push_str(self.profile.shim_suffix());
+        self.emit_shim_suffix();
         self.out
+    }
+
+    /// Appends the profile's runtime suffix, each runtime file starting with
+    /// its own `#line 1 "compiler/runtime/<file>"`.
+    ///
+    /// The suffix follows the program, so without a directive its lines would
+    /// be attributed to the last source line the program mapped. A separator
+    /// between files is written before the next file's directive, so every
+    /// file's lines are counted from its own first line.
+    fn emit_shim_suffix(&mut self) {
+        for piece in self.profile.shim_suffix_pieces() {
+            if let Some(file) = piece.file {
+                if !self.out.is_empty() && !self.out.ends_with('\n') {
+                    self.out.push('\n');
+                }
+                let path = c_string_body(&format!("compiler/runtime/{file}"));
+                self.out.push_str(&format!("#line 1 \"{path}\"\n"));
+            }
+            self.out.push_str(piece.text);
+        }
     }
 
     // -- shared helpers ------------------------------------------------------
@@ -993,6 +1013,17 @@ impl<'a> Emitter<'a> {
         let line = self.line_of(span);
         let path = c_string_body(self.path_of(span));
         self.push(&format!("#line {line} \"{path}\""));
+    }
+
+    /// Writes the `#line` directive of the hook support a capturing hook
+    /// lambda needs: the lambda expression's line.
+    ///
+    /// `site` is the semantic lambda site a hook callback's closure carries;
+    /// every such site records its span.
+    pub(super) fn emit_lambda_line_directive(&mut self, site: usize) {
+        if let Some(span) = self.sema.lambda_spans.get(&site).copied() {
+            self.emit_line_directive(span);
+        }
     }
 
     /// The mangled symbol of a module-level binding.

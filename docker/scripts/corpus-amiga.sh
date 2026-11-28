@@ -100,7 +100,11 @@ if ! retry_vbcc "${vbcc_log}" "${VC}" "${VBCC_FLAGS[@]}" \
     echo "corpus-amiga: file-copier: vbcc build failed" >&2
     cat "${vbcc_log}" >&2
     status=1
-elif grep -i 'warning' "${vbcc_log}" | grep -q 'program\.c'; then
+# The emitted C maps the program's and the standard library's lines to their
+# `.clo` sources and the appended runtime files to `compiler/runtime/<file>`, so
+# a warning in the emitted C names a `.clo` file or a runtime file; a warning
+# in an NDK header names the header and is not the emitted C's.
+elif grep -i 'warning' "${vbcc_log}" | grep -Eq '\.clo"|compiler/runtime/'; then
     echo "corpus-amiga: file-copier: vbcc emitted warnings in the emitted C" >&2
     status=1
 else

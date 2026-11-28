@@ -1,0 +1,19 @@
+module Lines;
+
+import { println } from std.io;
+
+func twice(twiceArg: i32): i32 {
+    return twiceArg * 2;
+}
+
+func thrice(thriceArg: i32): i32 {
+    return thriceArg * 3;
+}
+
+func main(): i32 {
+    let a: i32 = twice(2);
+    let bump: func(i32): i32 = (liftedArg: i32) => liftedArg + 1;
+    let b: i32 = thrice(bump(a));
+    println($"{a} {b}");
+    return 0;
+}

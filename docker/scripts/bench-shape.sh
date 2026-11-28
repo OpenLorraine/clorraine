@@ -61,7 +61,11 @@ if ! run_vbcc; then
         exit 1
     fi
 fi
-if grep -i 'warning' "${OUTDIR}/vbcc.log" | grep -q 'shapes\.c'; then
+# The emitted C maps the program's and the standard library's lines to their
+# `.clo` sources and the appended runtime files to `compiler/runtime/<file>`, so
+# a warning in the emitted C names a `.clo` file or a runtime file; a warning
+# in an NDK header names the header and is not the emitted C's.
+if grep -i 'warning' "${OUTDIR}/vbcc.log" | grep -Eq '\.clo"|compiler/runtime/'; then
     echo "bench-shape: vbcc emitted warnings in the emitted C" >&2
     cat "${OUTDIR}/vbcc.log" >&2
     exit 1

@@ -86,6 +86,11 @@ pub struct Module {
     /// module. The emitter uses this to tell runtime FFI declarations from
     /// user code that must not redeclare them.
     pub embedded: bool,
+    /// The span of the first contributing file's `module` declaration.
+    ///
+    /// The emitter maps the module's generated initializer to this line, the
+    /// source line the initializer belongs to.
+    pub decl_span: Span,
 }
 
 impl Module {
@@ -144,6 +149,8 @@ struct Group {
     items: Vec<Item>,
     /// True when every contributing file is an embedded library module.
     embedded: bool,
+    /// The first contributing file's `module` declaration span.
+    decl_span: Option<Span>,
 }
 
 /// Builds the module table from the parsed files.
@@ -179,6 +186,7 @@ pub fn load_with_entry_check(
             check_reserved_declarations(&program.items, diagnostics);
         }
         group.files.push(file);
+        group.decl_span.get_or_insert(program.module.span);
         group.embedded |= program.embedded;
         group.imports.extend(program.imports);
         group.items.extend(program.items);
@@ -210,6 +218,7 @@ pub fn load_with_entry_check(
                 decls,
                 items: group.items,
                 embedded: group.embedded,
+                decl_span: group.decl_span.unwrap_or_default(),
             },
         );
     }

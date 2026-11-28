@@ -677,6 +677,14 @@ pub struct Function {
     /// name is derived from the site. The marker tells the emitter to take the
     /// lifted path rather than look the body up by a declaration name.
     pub lambda_site: Option<usize>,
+    /// The span of the lambda expression a lifted function came from, or
+    /// `None` for a declared function.
+    ///
+    /// The emitter maps the lifted function to the lambda's line. The span is
+    /// recorded where the lambda is lifted, under the same site number the
+    /// lifted function carries, so it never depends on how another stage
+    /// numbers lambda sites.
+    pub lambda_span: Option<Span>,
     /// The declared function this lifted function came from, or `None` for a
     /// declared function.
     ///
@@ -723,6 +731,7 @@ impl Builder {
                 blocks: vec![entry],
                 entry: 0,
                 lambda_site: None,
+                lambda_span: None,
                 enclosing: None,
             },
             current: 0,

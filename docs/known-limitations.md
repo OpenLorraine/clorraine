@@ -219,6 +219,26 @@ zero, string, and lambda shapes on host and both hosted-amiga profiles and the
 hook shape on host, emit and cross-build the `socket.open` and `zero.ClSlice_u8` shapes, and a unit
 test pins the `init.foo` rename.
 
+### Line mapping of emitted C
+
+Every top-level item the compiler writes after the unit's first `#line` (each
+module initializer, function and generic instance, lifted lambda, hook
+trampoline, wrapper, and environment-stack helper, and the entry stub) starts
+with its own `#line`, naming the `module` declaration, the `func` line, the
+lambda's line, or the root `main` declaration, so a C diagnostic in a
+function header names that line. On
+`hosted-amiga`, each appended runtime file starts with
+`#line 1 "compiler/runtime/<file>"` (`shim_hosted_amiga_20.c` through
+`shim_hosted_amiga_optional_rtg.c`), so a diagnostic or a debugger frame in the
+runtime names the runtime file and line instead of the last Clorraine line.
+
+| Limit | Effect | Guidance |
+|---|---|---|
+| Runtime files are not on your disk | The `compiler/runtime/` paths name files in the Clorraine source tree, which an installed toolchain does not ship, so a debugger shows the file and line of a runtime frame but no source text | Read the runtime file in the Clorraine repository at the matching version |
+| Hoisted declarations | A function's hoisted local declarations follow its header, so their lines are counted on from the `func` line and a diagnostic in one can name a later source line | Read the emitted C at the reported line, or the function's `func` line |
+| Statements of a lambda lifted from a module initializer | A lambda spelled in a module-level initializer, a function value or an invoked lambda (`let g: i32 = (() => 3)();`), starts at its own line, but its body's statements map to line 1 of the program's first source file, as before | Declare a named function, or move the lambda into a function |
+| The prefix runtime and the declarations before the first `#line` | The prefix shim, typedefs, prototypes, and globals keep the C file's own line numbers, as before | Read the emitted C at the reported line |
+
 ## 8. Compiler edge cases outside the robustness closeout
 
 The robustness closeout fixed the six recorded latent defects and the enum
@@ -250,6 +270,7 @@ cases.
 | A `for borrow` alias over volatile storage, or a `borrow` call argument taken from a volatile field | The borrow conversion or the call argument discards the `volatile` qualifier before the fill; the strict build rejects it. | Access the volatile storage through its original lvalue or an explicit volatile intrinsic. |
 | Two modules that declare enums of the same name | The emitter keeps one declaration per enum name, so a member both declare reads the kept declaration's value (`Color.Red` can print the other module's `Red`); a member only the other declaration holds fails the C build with an undeclared `__cl_undeclared_Color_Blue`; and a member only the first module (in module-name order) declares can be rejected in that module with `E10212`. | Give enums unique names across the program's modules. |
 | A module-qualified or alias-imported enum member (`Probe.Lib.Mode.Auto`, `import { Flag as F }` then `F.Lo`) | The front end accepts it, but the emitter writes the dotted name into the C, so every leg fails the build with an undeclared identifier. | Import the enum under its own name and write `Mode.Auto`. |
+| A reassignment whose right side reads a view of the old value (`let v: str = s; s = stringOf(v);`) | The emitted store releases the old value before it evaluates the right side, so the right side reads freed memory; a sanitizer build reports a heap use-after-free and a plain build can copy garbage. | Build the new value into a separate local first, then assign it. |
 | `offsetof` under vbcc | vbcc's headers do not declare `offsetof` for the emitted unit, so a hosted-amiga program that uses `offsetof` fails the vbcc build with an implicit declaration; m68k GCC builds it. | Use m68k GCC for a program that needs `offsetof`. |
 
 The enum member policy uses the target ABI layout for `sizeof`, so an enum

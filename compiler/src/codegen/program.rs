@@ -1143,6 +1143,11 @@ impl<'a> Emitter<'a> {
         // resolution applies; the map must not leak from the last emitted body.
         self.resolved_temp_types.clear();
         for module_name in self.init_order() {
+            // The initializer belongs to the module's declaration line, so its
+            // header and any statement before the first mapped one point there.
+            if let Some(span) = self.loaded.module(&module_name).map(|module| module.decl_span) {
+                self.emit_line_directive(span);
+            }
             self.push(&format!(
                 "static void cl_init_{}(void)",
                 mangle_module(&module_name)
@@ -4580,12 +4585,26 @@ impl<'a> Emitter<'a> {
         if wrappers.is_empty() {
             return;
         }
+        // The environment-stack support exists for the program's hook
+        // lambdas, so each of its items is mapped to the first one's line.
+        let first_site = wrappers
+            .first()
+            .and_then(|wrapper| wrapper.callbacks.first())
+            .map(|callback| callback.closure.id);
+        let support_line = |emitter: &mut Self| {
+            if let Some(site) = first_site {
+                emitter.emit_lambda_line_directive(site);
+            }
+        };
+        support_line(self);
         self.push("struct ClHookEnvNode {");
         self.push("    unsigned long id;");
         self.push("    void *env;");
         self.push("    struct ClHookEnvNode *prev;");
         self.push("};");
+        support_line(self);
         self.push("static struct ClHookEnvNode *cl_hook_env_top;");
+        support_line(self);
         self.push(
             "static void cl_hook_env_push(struct ClHookEnvNode *node, unsigned long id, void *env)",
         );
@@ -4595,10 +4614,12 @@ impl<'a> Emitter<'a> {
         self.push("    node->prev = cl_hook_env_top;");
         self.push("    cl_hook_env_top = node;");
         self.push("}");
+        support_line(self);
         self.push("static void cl_hook_env_pop(struct ClHookEnvNode *node)");
         self.push("{");
         self.push("    cl_hook_env_top = node->prev;");
         self.push("}");
+        support_line(self);
         self.push("static void *cl_hook_env_find(unsigned long id)");
         self.push("{");
         self.push("    struct ClHookEnvNode *node = cl_hook_env_top;");
@@ -4654,6 +4675,7 @@ impl<'a> Emitter<'a> {
     /// Writes the trampoline that finds its environment and calls the lambda.
     fn emit_hook_trampoline(&mut self, callback: &HookCallback) {
         let signature = self.hook_trampoline_signature(callback);
+        self.emit_lambda_line_directive(callback.closure.id);
         self.push(&format!("static {signature}"));
         self.push("{");
         self.push(&format!(
@@ -4738,6 +4760,9 @@ impl<'a> Emitter<'a> {
     fn emit_hook_wrapper(&mut self, wrapper: &HookWrapper) {
         let signature =
             self.ffi_function_declarator(&wrapper.returns, self.hook_wrapper_params(wrapper), &wrapper.name);
+        if let Some(callback) = wrapper.callbacks.first() {
+            self.emit_lambda_line_directive(callback.closure.id);
+        }
         self.push(&format!("static {signature}"));
         self.push("{");
         if !wrapper.returns.is_void() {
@@ -4830,6 +4855,10 @@ impl<'a> Emitter<'a> {
         // `sizeof`, which is portable: both GCC and vbcc accept it, whereas a
         // bare `(void)fn;` cast is flagged by vbcc as a no-effect statement.
         let references = self.private_function_references();
+        // The entry stub stands for the program's `main` declaration.
+        if let Some(span) = self.resolve_function("main").map(|info| info.decl.span) {
+            self.emit_line_directive(span);
+        }
         self.push("int main(void)");
         self.push("{");
         for line in inits {

@@ -29,3 +29,8 @@
 | RV-020 | 3 | MINOR | compiler/src/codegen.rs | fixed |
 | RV-021 | 3 | MINOR | docs/known-limitations.md | fixed |
 | RV-022 | 3 | MINOR | docs/known-limitations.md | fixed |
+| RV-023 | 4 | MAJOR | compiler/src/codegen/function.rs | fixed |
+| RV-024 | 4 | MAJOR | docker/scripts | fixed |
+| RV-025 | 4 | MINOR | docs/known-limitations.md | fixed |
+| RV-026 | 4 | MAJOR | docker/scripts/corpus-amiga.sh | fixed |
+| RV-027 | 4 | MINOR | docs/known-limitations.md | fixed |
