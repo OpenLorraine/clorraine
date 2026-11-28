@@ -25,8 +25,10 @@ earlier one (AR-9), releases each generated owner at its statement's end unless 
 hands a view onward (AR-8), drops condition temporaries right after each evaluation (AR-3, the
 user's ruling), lowers value-position updates through the unsigned form (AR-10), evaluates an
 assignment's right side before releasing the old value (AR-4), and applies all three to module
-initializers (AR-5). It also fixes a silently dropped `(*q)++;` statement and rejects a loop
-use-after-free with `E10030` (AR-7, AR-24). No spec chapter or spec test changes.
+initializers (AR-5). It also fixes a silently dropped `(*q)++;` statement, rejects a loop
+use-after-free with `E10030` (AR-7, AR-24), evaluates an `assert` condition before its message
+(AR-27), and stops `E10035` from naming a generated owner (AR-28). No spec chapter or spec test
+changes.
 
 ## Minimum-Sufficient Baseline
 
@@ -100,6 +102,7 @@ let v: u8[] = bytes(stringOf("hi"));   // a stored view keeps its backing alive 
 | Owner release | Statement end unless the statement hands a view onward (AR-8) |
 | Value-position updates | `Materialize` with an unsigned fill (AR-10) |
 | Module initializers | All three rules (AR-5, user) |
+| `assert` | Condition, then message, always evaluated (AR-27, user) |
 | Final gate | `make verify` plus sanitizers, corpus, bench, compile time, rc24 (AR-16) |
 
 ## Specialist Agents

@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-11-28 22:33
-> **Progress**: 0/47 tasks (0%)
+> **Last Updated**: 2026-11-28 23:00
+> **Progress**: 0/49 tasks (0%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -21,12 +21,12 @@ Five phases: value-position updates (03-01), evaluation order (03-02), statement
 | Phase | Title | Tasks |
 | ----- | ----- | ----- |
 | 1 | Value-position updates | 9 |
-| 2 | Evaluation order | 13 |
-| 3 | Statement-end release | 12 |
+| 2 | Evaluation order | 14 |
+| 3 | Statement-end release | 13 |
 | 4 | Module initializers | 8 |
 | 5 | Docs, measurements, final gate | 5 |
 
-**Total: 47 tasks across 5 phases**
+**Total: 49 tasks across 5 phases**
 
 > **⚠️ EXECUTION RULE — APPLIES TO EVERY AGENT EXECUTING THIS PLAN:**
 >
@@ -111,14 +111,14 @@ shim, an FS-UAE gate, or a golden (03-05 §Error Handling).
 
 ### Step 2.1: Specification tests
 
-**Reference**: [07](07-testing-strategy.md) ST-8..ST-25 · [03-02](03-02-evaluation-order.md) · AR-4, AR-6, AR-9, AR-15
+**Reference**: [07](07-testing-strategy.md) ST-8..ST-25, ST-46 · [03-02](03-02-evaluation-order.md) · AR-4, AR-6, AR-9, AR-15, AR-27
 
-- [ ] 2.1.1 [spec-author] Write ST-8..ST-25 (07 legs; ST-11 on host and hosted-amiga) — `compiler/tests/evaluation_order_and_temporaries_spec_test.rs`
+- [ ] 2.1.1 [spec-author] Write ST-8..ST-25 and ST-46 (07 legs; ST-11 and ST-46(b) on host and hosted-amiga) — `compiler/tests/evaluation_order_and_temporaries_spec_test.rs`
 - [ ] 2.1.2 Red phase: run the declared spec file; record the failures and the GCC-luck passes 07 lists (ST-18, ST-25, parts of ST-4/ST-9)
 
 ### Step 2.2: Implementation
 
-**Reference**: [03-02 §Proposed Changes](03-02-evaluation-order.md#proposed-changes) · AR-4, AR-9, AR-14, AR-15
+**Reference**: [03-02 §Proposed Changes](03-02-evaluation-order.md#proposed-changes) · AR-4, AR-9, AR-14, AR-15, AR-27
 
 - [ ] 2.2.1 Add the E/T/S/R classifier, the construct write facts, the function's address-taken set, and `pin_positions`, with unit tests per class — `compiler/src/own/sequencing.rs`, `compiler/src/own.rs`
 - [ ] 2.2.2 Apply the rule to calls (callee, receiver, arguments; owned arguments bound at their own position), closure calls, and intrinsic arguments — `compiler/src/own/call.rs`, `compiler/src/own/lower.rs`
@@ -126,7 +126,8 @@ shim, an FS-UAE gate, or a golden (03-05 §Error Handling).
 - [ ] 2.2.4 Apply the rule to assignment and compound assignment (location, old-value read, right side) — `compiler/src/own/statements.rs`, `compiler/src/own/expr.rs`
 - [ ] 2.2.5 Use deferred pins in guarded and loop contexts and settle a bare deferred `Materialize` at its own position — `compiler/src/own/lower.rs`, `compiler/src/codegen/guards.rs`
 - [ ] 2.2.6 Evaluate an assignment's right side before releasing the old value, in the ownership record and the emitter (AR-4) — `compiler/src/codegen/function.rs`, `compiler/src/own/statements.rs`
-- [ ] 2.2.7 Green phase: ST-8..ST-25 pass on every leg; the AR-21 spec tests pass
+- [ ] 2.2.7 Lower `assert` so the condition is pinned before the message, the message is evaluated on every path, and the guard tests the pinned condition (AR-27) — `compiler/src/own/lower.rs`, `compiler/src/codegen/function.rs`
+- [ ] 2.2.8 Green phase: ST-8..ST-25 and ST-46 pass on every leg; the AR-21 spec tests pass
 
 ### Step 2.3: Implementation tests and hardening
 
@@ -138,7 +139,7 @@ shim, an FS-UAE gate, or a golden (03-05 §Error Handling).
 - [ ] 2.3.4 Phase gate passes
 
 **Deliverables**:
-- [ ] ST-8..ST-25 green; probes WS1/021 and 066 print their expected output
+- [ ] ST-8..ST-25 and ST-46 green; probes WS1/021 and 066 print their expected output
 - [ ] All verification passing
 
 **Verify (gate)**: `make check && make asan && make ubsan && make corpus-amiga`
@@ -148,26 +149,27 @@ shim, an FS-UAE gate, or a golden (03-05 §Error Handling).
 ## Phase 3: Statement-end release
 
 > **Phase baseline tree**: _(recorded by the exec-plan skill)_
-> **Expected modification set**: `compiler/tests/evaluation_order_and_temporaries_{spec,impl}_test.rs`, `compiler/src/ir.rs`, `compiler/src/own.rs`, `compiler/src/own/{statement_owners,statements,loops,lower,call,liveness}.rs`, `compiler/src/codegen/{function,cleanup,guards}.rs`, impl suites whose `__cl_owned` placement pins change, `docs/known-limitations.md`, `site/guide/known-limitations.md`, this plan folder · scope mode: strict
+> **Expected modification set**: `compiler/tests/evaluation_order_and_temporaries_{spec,impl}_test.rs`, `compiler/src/ir.rs`, `compiler/src/own.rs`, `compiler/src/own/{statement_owners,statements,loops,lower,call,liveness,instance_check}.rs`, `compiler/src/codegen/{function,cleanup,guards}.rs`, impl suites whose `__cl_owned` placement pins change, `docs/known-limitations.md`, `site/guide/known-limitations.md`, this plan folder · scope mode: strict
 > **Reasoning**: xhigh — memory-safety critical: an early release behind an unseen view is a silent use-after-free.
 
 ### Step 3.1: Specification tests
 
-**Reference**: [07](07-testing-strategy.md) ST-26..ST-40 · [03-03](03-03-statement-temporaries.md) · AR-3, AR-8, AR-11, AR-12, AR-24
+**Reference**: [07](07-testing-strategy.md) ST-26..ST-40, ST-47 · [03-03](03-03-statement-temporaries.md) · AR-3, AR-8, AR-11, AR-12, AR-24, AR-28
 
-- [ ] 3.1.1 [spec-author] Write ST-26..ST-40 (07 legs; ST-38 compile-only; ST-31 on host and hosted-amiga) — `compiler/tests/evaluation_order_and_temporaries_spec_test.rs`
+- [ ] 3.1.1 [spec-author] Write ST-26..ST-40 and ST-47 (07 legs; ST-38 and ST-47 compile-only; ST-31 on host and hosted-amiga) — `compiler/tests/evaluation_order_and_temporaries_spec_test.rs`
 - [ ] 3.1.2 Red phase: run the declared spec file; record the failures (ST-37 passes today as a regression guard)
 
 ### Step 3.2: Implementation
 
-**Reference**: [03-03 §Proposed Changes](03-03-statement-temporaries.md#proposed-changes) · AR-3, AR-8, AR-11, AR-12, AR-13, AR-19, AR-24
+**Reference**: [03-03 §Proposed Changes](03-03-statement-temporaries.md#proposed-changes) · AR-3, AR-8, AR-11, AR-12, AR-13, AR-19, AR-24, AR-28
 
 - [ ] 3.2.1 Let release entries, early-edge copies, and `Return.releases` name a generated owner's place; render them null-safely — `compiler/src/ir.rs`, `compiler/src/own.rs`, `compiler/src/codegen/function.rs`, `compiler/src/codegen/cleanup.rs`
 - [ ] 3.2.2 Add the owner floor, the view-carrying classification, and the drain (owner leaves its scope's cleanup order, release event recorded, owners declared in every pass), wired into `check_stmt` — `compiler/src/own/statement_owners.rs`, `compiler/src/own/statements.rs`, `compiler/src/own/lower.rs`
 - [ ] 3.2.3 Drain conditions, scrutinees, and `for` steps after each evaluation (AR-3); remove the do-while condition-release copies (`append_condition_releases`), which hold nothing once conditions drain; codegen's derived re-fill releases stay (AR-19) — `compiler/src/own/statements.rs`, `compiler/src/own/loops.rs`
 - [ ] 3.2.4 Drain `for` init clauses, element-loop iterables after the loop, `return` before the ladder, and each `defer`-body statement (AR-11, AR-12) — `compiler/src/own/loops.rs`, `compiler/src/own/statements.rs`, `compiler/src/codegen/cleanup.rs`
 - [ ] 3.2.5 Locate why a nested owner behind a loop-carried view loses its loan, then record it so `E10030` reports as for the single-level form (AR-24) — `compiler/src/own/lower.rs`, `compiler/src/own/liveness.rs`
-- [ ] 3.2.6 Green phase: ST-26..ST-40 pass on every leg; ST-1..ST-25 and the AR-21 spec tests pass
+- [ ] 3.2.6 Make the local-owner judgment name the user local a returned view derives through instead of a generated owner (AR-28) — `compiler/src/own/statements.rs`, `compiler/src/own/instance_check.rs`
+- [ ] 3.2.7 Green phase: ST-26..ST-40 and ST-47 pass on every leg; ST-1..ST-25, ST-46, and the AR-21 spec tests pass
 
 ### Step 3.3: Implementation tests and hardening
 
@@ -179,7 +181,7 @@ shim, an FS-UAE gate, or a golden (03-05 §Error Handling).
 - [ ] 3.3.4 Phase gate passes
 
 **Deliverables**:
-- [ ] ST-26..ST-40 green; probes WS2/219, 226, 227, 228, 229, 246, 247, 260 print their expected output
+- [ ] ST-26..ST-40 and ST-47 green; probes WS2/219, 226, 227, 228, 229, 246, 247, 260 print their expected output
 - [ ] All verification passing
 
 **Verify (gate)**: `make check && make asan && make ubsan && make corpus-amiga && make run-fault-amiga`
@@ -205,7 +207,7 @@ shim, an FS-UAE gate, or a golden (03-05 §Error Handling).
 
 - [ ] 4.2.1 Add `classify_value` and apply the pin rule in `materialize_init_value` — `compiler/src/own/sequencing.rs`, `compiler/src/codegen/program.rs`
 - [ ] 4.2.2 Release each initializer's module-init temporaries after its own store (view-carrying ones keep the function-end release) and render initializer updates through the update fills — `compiler/src/codegen/program.rs`, `compiler/src/codegen/updates.rs`
-- [ ] 4.2.3 Green phase: ST-41..ST-45 pass on every leg; ST-1..ST-40 and the AR-21 spec tests pass
+- [ ] 4.2.3 Green phase: ST-41..ST-45 pass on every leg; ST-1..ST-40, ST-46, ST-47, and the AR-21 spec tests pass
 
 ### Step 4.3: Implementation tests and hardening
 
@@ -247,10 +249,10 @@ shim, an FS-UAE gate, or a golden (03-05 §Error Handling).
 **Reference**: [03-05 §Final gate](03-05-docs-and-gates.md#final-gate-ar-16-ar-17-ar-23), [§Close-out](03-05-docs-and-gates.md#close-out) · AR-16
 
 - [ ] 5.3.1 Final gate: `make verify`, `make asan`, `make ubsan`, `make corpus-amiga`, `make bench` + `make bench-base COMMIT=a995cd87` + `make bench-compare`, `make bench-compile` + the 21-run `compile_time.py compare --limit 10 --metric min_cpu_ns` against `a995cd87`, `make toolchain-check TOOLCHAIN=$HOME/.local/share/clorraine/toolchains/rc24`
-- [ ] 5.3.2 Close out: roadmap rows (the plan, DEF-583, DEF-584, DEF-602) and the index status; issues #41, #55, #56, #74 are closed only with the user's approval, and the AR-25 defects are listed for filing — `plans/00-roadmap.md`, `plans/evaluation-order-and-temporaries/00-index.md`
+- [ ] 5.3.2 Close out: roadmap rows (the plan, DEF-583, DEF-584, DEF-602) and the index status; issues #41, #55, #56, #74 are closed only with the user's approval, and the AR-25 push leak is listed for filing — `plans/00-roadmap.md`, `plans/evaluation-order-and-temporaries/00-index.md`
 
 **Deliverables**:
-- [ ] ST-1..ST-45 green; docs and notices updated; final gate green
+- [ ] ST-1..ST-47 green; docs and notices updated; final gate green
 - [ ] Measurements recorded
 
 **Verify (gate)**: the AR-16 matrix in 5.3.1
@@ -271,7 +273,7 @@ Phase 4 (initializers: reuses the classifier, the update fills, and the AR-8 tes
 Phase 5 (docs, measurements, final gate)
 ```
 
-Within a phase, tasks run in the listed order; 2.2.1 precedes 2.2.2–2.2.5, 3.2.1 precedes 3.2.2–3.2.5.
+Within a phase, tasks run in the listed order; 2.2.1 precedes 2.2.2–2.2.7, 3.2.1 precedes 3.2.2–3.2.6.
 
 ---
 

@@ -166,12 +166,20 @@ b: i32 = say(9);` prints `say 9` before `drop 1`; `let b: i32 = a++;` overflows 
 ### External Dependencies
 - The SDK image `clorraine-sdk:windows-cli` (GCC, m68k GCC, vbcc, `vamos`, FS-UAE for `make verify`).
 
+### Gap 8: `assert` evaluates its message first
+**Current Behavior:** `assert(counter == 0, $"message {next()}");` traps with `E11213`: the message's
+template pieces are pinned before the condition, and the emitter renders only the condition
+(`codegen/function.rs:1336-1344`). **Required Behavior:** FR-11. **Fix Required:** 03-02 §assert.
+
+### Gap 9: `E10035` names a generated owner
+**Current Behavior:** `ys[0] = mk("xy").v; return ys[0];` reports "cannot return a view of local
+'__cl_owned0'" (the local-owner judgment, `own/statements.rs:2390-2410`,
+`own/instance_check.rs:1371`). **Required Behavior:** FR-12. **Fix Required:** 03-03 §E10035.
+
 ## Out of scope, found while planning (AR-25)
 
-- `assert(cond, msg)` evaluates `msg` before `cond` (`codegen/function.rs:1336-1344`).
-- `E10035` reports "cannot return a view of local '__cl_owned0'" for a returned view of
-  `mk("xy").v`.
-- `xs.push(stringOf("xy"))` on an `Array<str>` leaks 11 bytes.
+- `xs.push(stringOf("xy"))` on an `Array<str>` leaks 11 bytes; the leak is what keeps a caller's
+  later read of the pushed view valid, so it waits for the single-drop-authority plan.
 
 ## Risks and Concerns
 

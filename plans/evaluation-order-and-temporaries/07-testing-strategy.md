@@ -75,8 +75,9 @@ Legs: host debug and release, UBSan, hosted-amiga, hosted-amiga-13, vbcc build-o
 
 ### Evaluation order (03-02)
 
-Legs: host debug and release, ASan, hosted-amiga, hosted-amiga-13, vbcc build-only (ST-11 runs on
-host and hosted-amiga only, since it faults).
+Legs: host debug and release, ASan, hosted-amiga, hosted-amiga-13, vbcc build-only (ST-11 and
+ST-46(b) run on host and hosted-amiga only, since they fault). ST-46 is numbered after the release
+cases because it was added in the follow-up round.
 
 | #     | Input / Scenario | Expected Output / Behavior | Source |
 |-------|------------------|----------------------------|--------|
@@ -98,11 +99,12 @@ host and hosted-amiga only, since it faults).
 | ST-23 | `first<T>(a: T, b: T): T { return a; }`: `counter = 0; println($"{first<i32>(next(), next())}");`; `run<T>(x: T): i32 { return three(next(), next(), 0); }`: `counter = 0; println($"{run<i32>(0)}");` | `1`, `120` | spec/04 §3; spec/09 generics; FR-1 |
 | ST-24 | `let s: String = stringOf("abc"); let v: str = s; s = stringOf(v); println(s);` and the same reassignment twice in a loop | `abc` (and `abc` after the loop); ASan clean: no use-after-free, no leak | spec/04 §3 assignment row (right side before the old value drops); FR-2; AR-4 |
 | ST-25 | `let ys: i32[4] = [0, 0, 0, 0]; counter = 0; ys[next()] = next() * 10;` print all four | `0 20 0 0` | spec/04 §3 assignment row (target location, then right side); FR-1 |
+| ST-46 | (a) `counter = 0; assert(counter == 0, $"message {next()}"); println($"after {counter}");` (b) a separate program: `assert(say(1) == 0, $"m {say(2)}");` | (a) `after 1`, exit 0; (b) `say 1`, `say 2`, then the run ends with runtime fault `E11213` | spec/04 §11 (`assert` is callable as a free function), §3 call row; spec/14 E11213; FR-11; AR-27 |
 
 ### Statement-end release (03-03)
 
-Legs: host debug and release, ASan, hosted-amiga, hosted-amiga-13, vbcc build-only (ST-38 is a
-compile-only rejection; ST-31 runs on host and hosted-amiga).
+Legs: host debug and release, ASan, hosted-amiga, hosted-amiga-13, vbcc build-only (ST-38 and
+ST-47 are compile-only rejections; ST-31 runs on host and hosted-amiga).
 
 | #     | Input / Scenario | Expected Output / Behavior | Source |
 |-------|------------------|----------------------------|--------|
@@ -121,6 +123,7 @@ compile-only rejection; ST-31 runs on host and hosted-amiga).
 | ST-38 | (a) `let u: str = "init"; let i: i32 = 0; while (i < 2) { u = stringOf($"m{i}"); i = i + 1; } println(u);` (b) the same with `ys[i] = stringOf($"n{i}")` on a `str[2]` read after the loop (c) inside a loop, `let v: str = stringOf($"n{i}"); if (i == 0) { w = v; }`, `w` read after the loop | each is rejected with `E10030` "borrow of a compiler-generated owner does not live long enough"; no C is written | FR-6; AR-24 (the single-level forms already report `E10030`) |
 | ST-39 | `let i: u8 = 0; while (i < 2) { println($"{idOf(tok(i))}"); i = i + 1; } println("end");` | `0`, `drop 0`, `1`, `drop 1`, `end` | spec/04 §3; FR-3 |
 | ST-40 | `let r: bool = false && idOf(tok(1)) == 1; println($"{r}"); let q: u8 = true ? 7 : idOf(tok(2)); println($"{q}");` | `false`, `7` (no `drop` line); ASan clean | spec/04 §3 (`&&`, `?:` evaluate one side); FR-3; AR-8 |
+| ST-47 | `struct Box { v: String; }`, `mk(s: str): Box { return Box { v: stringOf(s) }; }`; `f(x: str): str { let ys: str[1] = [x]; ys[0] = mk("xy").v; return ys[0]; }` | rejected with exactly one `E10035` "cannot return a view of local 'ys'"; no diagnostic text contains `__cl_`; no C is written | spec/14 E10035 (`cannot return a view of local '{name}'`); FR-12; AR-28 |
 
 ### Module initializers (03-04)
 
@@ -146,8 +149,8 @@ Legs: host debug and release, ASan, UBSan, hosted-amiga, hosted-amiga-13, vbcc b
 | Test File | ST Cases Covered | Component |
 | --------- | ---------------- | --------- |
 | `compiler/tests/evaluation_order_and_temporaries_spec_test.rs` | ST-1..ST-7 | 03-01 |
-| same file | ST-8..ST-25 | 03-02 |
-| same file | ST-26..ST-40 | 03-03 |
+| same file | ST-8..ST-25, ST-46 | 03-02 |
+| same file | ST-26..ST-40, ST-47 | 03-03 |
 | same file | ST-41..ST-45 | 03-04 |
 
 Red-phase notes the author records: ST-4 (first two lines), ST-9 (`next() - next()`), ST-18,

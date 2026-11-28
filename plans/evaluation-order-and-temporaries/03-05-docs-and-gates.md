@@ -17,7 +17,7 @@ change makes stale. Phase 5 makes the complete pass:
 
 | File | Change |
 |---|---|
-| `docs/known-limitations.md` §8 | remove the row "A reassignment whose right side reads a view of the old value" (fixed, AR-4); add a row for the AR-8 coarse case (a statement that stores a view keeps every owner it created until today's release point); add a row for a temporary `cstring` handed to an API that keeps the pointer (`openScreen`'s title, `stdlib/std.amiga.intuition.clo:108-111`; `CreatePort`'s name, `stdlib/std.amiga.exec.clo:143-144`) — "pass a named local that outlives the screen or port"; add the three AR-25 rows (`assert` message order, the `E10035` generated-owner name, the `Array<str>` push leak); add a row only if AR-18's frame measurement finds a function past W10004 |
+| `docs/known-limitations.md` §8 | remove the row "A reassignment whose right side reads a view of the old value" (fixed, AR-4); add a row for the AR-8 coarse case (a statement that stores a view keeps every owner it created until today's release point); add a row for a temporary `cstring` handed to an API that keeps the pointer (`openScreen`'s title, `stdlib/std.amiga.intuition.clo:108-111`; `CreatePort`'s name, `stdlib/std.amiga.exec.clo:143-144`) — "pass a named local that outlives the screen or port"; add the AR-25 row for the `Array<str>` push leak (filed for the single-drop-authority plan); add a row only if AR-18's frame measurement finds a function past W10004 |
 | `docs/known-limitations.md` §2 | re-check the loop-condition text (GCC 15 split) against the new condition form |
 | `site/guide/known-limitations.md` | re-evaluate; add a summary row only for a row that changes what a user must do (the retained-`cstring` row) |
 | `site/examples/hello.md` | regenerate the C excerpt (`:64-90`) and correct ":92" ("released once, on the exit path") and ":109" ("released at scope exit") to the statement-end release |
@@ -49,7 +49,7 @@ left-associated effectful-chain stack-overflow threshold before and after (AR-23
 
 - `plans/00-roadmap.md`: the plan row and DEF-583, DEF-584, DEF-602 move to Done.
 - `00-index.md` status.
-- Issues #41, #55, #56, #74 are closed only with the user's approval; the AR-25 defects are listed
+- Issues #41, #55, #56, #74 are closed only with the user's approval; the AR-25 push leak is listed
   for the user to file.
 
 ## Error Handling

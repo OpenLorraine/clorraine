@@ -60,6 +60,10 @@ Per AR-13:
   temporaries after that initializer's own store hold in `cl_init_<module>` (AR-5).
 - [ ] **FR-10 Docs.** The documents listed in AR-20 and the known-limitations rows of AR-8, AR-20,
   and AR-25 are updated in the phase that changes the behaviour.
+- [ ] **FR-11 `assert` order.** `assert(cond, msg)` evaluates `cond`, then `msg`, and `msg` is
+  evaluated whether or not `cond` holds; a passing assertion never traps (AR-27).
+- [ ] **FR-12 `E10035` names a user local.** A returned view that derives through a named local
+  reports `E10035` with that local's name; no diagnostic names a generated `__cl_` spelling (AR-28).
 
 ### Should Have
 
@@ -68,8 +72,8 @@ Per AR-13:
 
 ### Won't Have (Out of Scope)
 
-- `assert` message evaluation order (AR-7c; a known-limitations row, AR-25).
-- The `E10035` generated-owner name in its message and the `Array<str>` push leak (AR-25).
+- The `Array<str>` push leak (AR-25; a known-limitations row, filed for the single-drop-authority plan).
+- Evaluating an `assert` message only on failure (AR-27; a spec change).
 - Removing codegen's derived releases (AR-19); full A-normal form; an IR conflict validator;
   temporary-slot reuse (00 §Excluded machinery).
 - The spec/04 §3 fill row and the "statement pure conditional fill" limitation (strict scope).
@@ -109,14 +113,16 @@ reads only source text; there is no network, credential, or user-data surface.
 | Reassignment use-after-free | include / leave | include | user | AR-4 |
 | Module initializers | all / order and increments / exclude | all | user | AR-5 |
 | Order breadth | every spec/04 §3 order / issue trigger | every order | user | AR-6 |
-| Adjacent defects | (a), (b), (c) | (a) and (b) | user | AR-7 |
+| Adjacent defects | (a), (b), (c) | all three | user (c in a follow-up round) | AR-7, AR-27 |
+| `assert` message | always / only on failure | always, after the condition | user | AR-27 |
+| `E10035` wording and the push leak | fix / leave | fix the wording; leave the leak | user | AR-25, AR-28 |
 
 > **Traceability:** every technical decision is an AR entry in `00-ambiguity-register.md`
 > (AR-8..AR-26, delegated by `--auto-design` with provenance).
 
 ## Acceptance Criteria
 
-1. [ ] ST-1..ST-45 pass on every leg that 07 names for them (07).
+1. [ ] ST-1..ST-47 pass on every leg that 07 names for them (07).
 2. [ ] The assessment probes WS1/021, 066, WS2/219, 226, 227, 228, 229, 246, 247, 260, and
    WS3/310 print their expected output (AR-1).
 3. [ ] The AR-21 spec tests and every other existing spec test pass unchanged.

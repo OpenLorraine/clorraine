@@ -8,7 +8,8 @@
 Every ordered construct of spec/04 §3 must evaluate its operands in source order in the emitted C
 (AR-6). The design classifies operands once, pins only where a later operand conflicts with an
 earlier one (AR-9), uses the pin form that matches the context (AR-15), and evaluates an
-assignment's right side before the old value is released (AR-4). Behaviour: ST-8..ST-25.
+assignment's right side before the old value is released (AR-4). Behaviour: ST-8..ST-25 and
+ST-46.
 
 ## Architecture
 
@@ -85,6 +86,14 @@ emitted in the consuming statement's guard pass) runs after that pin. An index r
 base is not S and whose later operand is E pins the index first, so the check and the read use
 the same value (`pair(xs[gi], bumpi())`).
 
+#### `assert` (AR-27)
+
+`assert(cond, msg)` is an intrinsic call with two operands, `cond` then `msg`, under the same rule:
+a non-S `cond` is pinned (into a `bool` statement temporary) before an E `msg` is evaluated; `msg`
+is evaluated on every path, then the guard tests the pinned condition and traps with `E11213`. The
+emitter's assert rendering (`codegen/function.rs:1336-1344`) tests the pinned value instead of
+re-reading the condition.
+
 #### Assignment order (AR-4)
 
 `emit_assign` (`codegen/function.rs:1777-1931`) evaluates the right side before it releases the
@@ -138,10 +147,10 @@ __cl_tmp1 = cl_Probe_Main_counter;
 | A pin inside a guarded or loop context | deferred fill, never an eager statement | AR-15 |
 | A spec test that would change | stop the task and ask the user | AR-21 |
 
-> **Traceability:** AR-4, AR-6, AR-9, AR-14, AR-15, AR-21.
+> **Traceability:** AR-4, AR-6, AR-9, AR-14, AR-15, AR-21, AR-27.
 
 ## Testing Requirements
-- Spec: ST-8..ST-25 (07), on host debug and release, sanitizers, hosted-amiga, hosted-amiga-13, and
+- Spec: ST-8..ST-25 and ST-46 (07), on host debug and release, sanitizers, hosted-amiga, hosted-amiga-13, and
   vbcc build-only.
 - Impl: the emitted order for shapes GCC orders by luck (struct compound literals, binary
   operands, volatile reads, intrinsic arguments); the classifier table per class; no pin in the

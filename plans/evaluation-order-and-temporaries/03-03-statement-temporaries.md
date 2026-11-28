@@ -9,7 +9,7 @@ Generated owners must drop at the end of the full expression that created them, 
 creation order (spec/04 §3, spec/17:80), without making any program accepted today unsafe or
 rejected (AR-8). Conditions release right after each evaluation (AR-3); loops, `return`, and
 `defer` follow AR-11 and AR-12; a loop-carried view of a nested owner reports `E10030` (AR-24).
-Behaviour: ST-26..ST-40.
+Behaviour: ST-26..ST-40 and ST-47.
 
 ## Architecture
 
@@ -89,6 +89,15 @@ producing call has nested generated owners in its arguments, so liveness reports
 for the single-level form (`u = stringOf("m")`). The first task of this step locates why the nested
 form loses the loan (the probe in 02 §Gap 4 is its red test) before changing it.
 
+#### `E10035` names a user local (AR-28)
+
+The local-owner judgment at a `return` (`own/statements.rs:2390-2410`, and its generic-instance
+twin `own/instance_check.rs:1371`) takes its name from the binding that owns the view. When that
+binding is a generated owner, it names instead the user local the returned value derives through
+(the `ys` of `ys[0] = mk("xy").v; return ys[0];`), as the existing rule does for
+`let names: str[1] = [mk().v]; return names;`. With no such local the site is already the
+generated-owner `E10030`. The code, count, and position of every other report are unchanged.
+
 #### Interaction with the order rule
 
 Pins of owned operands (03-02 §Pin form) create owners at their own position; they join the same
@@ -132,10 +141,10 @@ filled where the store, `take`, and return sites are lowered.
 | A runtime fault mid-statement | no ladder, no drain (spec/05 §15) | AR-8 |
 | A spec test that would change | stop the task and ask the user | AR-21 |
 
-> **Traceability:** AR-3, AR-8, AR-11, AR-12, AR-13, AR-19, AR-21, AR-24.
+> **Traceability:** AR-3, AR-8, AR-11, AR-12, AR-13, AR-19, AR-21, AR-24, AR-28.
 
 ## Testing Requirements
-- Spec: ST-26..ST-40 (07) on host debug and release, `RDC_ASAN`, `RDC_UBSAN`, hosted-amiga and
+- Spec: ST-26..ST-40 and ST-47 (07) on host debug and release, `RDC_ASAN`, `RDC_UBSAN`, hosted-amiga and
   hosted-amiga-13 under `vamos`, vbcc build-only.
 - Impl: one release per owner per path; no ladder rung for a drained owner; the early-edge copies;
   the speculative-pass owner identity; the AR-8 classification per clause; the updated pins.

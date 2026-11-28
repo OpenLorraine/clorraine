@@ -1,7 +1,7 @@
 # Ambiguity Register: Evaluation Order and Temporaries
 
-> **Status**: ✅ GATE PASSED — all 26 items resolved (AR-1, AR-2 from the user's invocation; AR-3..AR-7 by the user on 2026-11-28; AR-8..AR-26 delegated by `--auto-design`, provenance below; no complexity escalation)
-> **Last Updated**: 2026-11-28 22:33
+> **Status**: ✅ GATE PASSED — all 28 items resolved (AR-1, AR-2 from the user's invocation; AR-3..AR-7 by the user on 2026-11-28; AR-27, AR-28 and the AR-7/AR-25 updates by the user in a follow-up round the same day; AR-8..AR-26 delegated by `--auto-design`, provenance below; no complexity escalation)
+> **Last Updated**: 2026-11-28 23:00
 > **Mode**: `--auto-design` (policy version 1, root invocation `ad-eot-eca2bb29`); scope mode strict
 > **Baseline**: `main` at `a995cd87`
 
@@ -13,7 +13,7 @@
 | 4 | Scope (reserved) | Include the recorded use-after-free where a reassignment's right side reads a view of the old value (`let v: str = s; s = stringOf(v);`) | include / leave for a later plan | **User:** include it — the right side is evaluated before the old value is released | ✅ Resolved |
 | 5 | Scope (reserved) | Module-level initializers (`cl_init_<module>`, a separate walk) keep the wrong argument order, late temporary drops, and raw value-position `++` (CV-1, CV-14, CV-24) | all three fixes / order and increments only / exclude | **User:** all three fixes in the initializer walk | ✅ Resolved |
 | 6 | Scope (reserved) | Breadth of the order fix beyond "two or more effectful positions": hoisted runtime checks; reads of state a later operand changes (globals, address-taken locals, views, `take` moves, captures); volatile accesses; compound assignment's old-value read (CV-4, CV-10, CV-11, CV-14, CV-22, CV-32) | every order spec/04 §3 fixes / only the issue's trigger | **User:** every order spec/04 §3 fixes | ✅ Resolved |
-| 7 | Scope (reserved) | Adjacent defects in the rewritten code: (a) `unsafe { (*q)++; }` emits no code; (b) a nested generated owner behind a view stored in a loop is a use-after-free after the loop; (c) `assert(cond, msg)` evaluates `msg` before `cond` | include each / leave each | **User:** include (a) and (b); leave (c), which gets a known-limitations row and is reported for filing | ✅ Resolved |
+| 7 | Scope (reserved) | Adjacent defects in the rewritten code: (a) `unsafe { (*q)++; }` emits no code; (b) a nested generated owner behind a view stored in a loop is a use-after-free after the loop; (c) `assert(cond, msg)` evaluates `msg` before `cond` | include each / leave each | **User:** include (a) and (b); (c) was first left out, then included in the follow-up round (AR-27) | ✅ Resolved |
 | 8 | Technical | How generated owners (`__cl_ownedN`) reach statement-end release while every program accepted today stays accepted and memory-correct (CV-3, CV-7, CV-8, CV-16, CV-17, CV-25, CV-30) | A) provenance walks / B) adopt into the receiving binding's scope / C) type-based per statement / C′) type-based with transfer and return clauses / D) convert to `__cl_tmpN` | **AI — delegated by --auto-design:** C′ — a statement whose full expression stores, `take`-passes, or returns a value that can hold a view or `raw` pointer keeps today's owner placement; every other statement releases its owners at its end, newest first | ✅ Resolved |
 | 9 | Technical | The operand-ordering rule and the stability test (CV-4, CV-10, CV-11, CV-12, CV-14, CV-20, CV-21, CV-22, CV-28) | A) one-sided "later operand observable" / A′) symmetric conflict rule / B″) pin every non-stable operand when any is an effect / C) full A-normal form / D) issue trigger only | **AI — delegated by --auto-design:** A′ with the E/T/S/R classifier | ✅ Resolved |
 | 10 | Technical | The IR form of a value-position integer `++`/`--` and its place (CV-18, CV-19) | `Unary` gains a temp / a `Materialize` over the update with an unsigned fill / a new `ValueKind` | **AI — delegated by --auto-design:** a `Materialize` whose fill renders the unsigned two-step form; the place's pointer or index is pinned first | ✅ Resolved |
@@ -31,8 +31,10 @@
 | 22 | Technical | vbcc coverage for the new forms (CV-27) | vbcc build-only leg in the new spec suite / extend the shape fixture / static argument | **AI — delegated by --auto-design:** a vbcc build-only leg in the new spec suite, following the existing pattern | ✅ Resolved |
 | 23 | Non-functional | Compile-time criterion (CV-34) | `--limit` against base / advisory | **AI — delegated by --auto-design:** `compile_time.py compare --limit 10` against base at 21 runs on min-CPU; the deep-chain stack threshold is probed before and after and recorded | ✅ Resolved |
 | 24 | Technical | How AR-7b is fixed | owner outlives the view / E10030 like the single-level form | **AI — delegated by --auto-design:** E10030, the existing rule for the single-level form | ✅ Resolved |
-| 25 | Technical | Pre-existing defects the hunt and challengers found that no AR includes (an `E10035` message naming `__cl_owned0`; an 11-byte leak in `xs.push(stringOf("xy"))` on `Array<str>`; plus AR-7c) | known-limitations rows / ignore | **AI — delegated by --auto-design:** a known-limitations row each (AGENTS.md prime directive) and a list in the plan summary for filing | ✅ Resolved |
+| 25 | Scope | Pre-existing defects found by the hunt and the challengers (the `assert` message order, an `E10035` message naming `__cl_owned0`, an 11-byte leak in `xs.push(stringOf("xy"))` on `Array<str>`) | fix here / known-limitations row and filing | **User (follow-up round):** fix the first two here (AR-27, AR-28); the push leak stays out: a known-limitations row, filed for the single-drop-authority plan | ✅ Resolved |
 | 26 | Process | Test file names and legs | per the project's feature-suite convention | **AI — delegated by --auto-design:** `compiler/tests/evaluation_order_and_temporaries_{spec,impl}_test.rs`; legs host debug and release, `RDC_ASAN`, `RDC_UBSAN`, hosted-amiga and hosted-amiga-13 under `vamos`, vbcc build-only; m68k and vbcc legs skip without the SDK | ✅ Resolved |
+| 27 | Behavioral (reserved: language semantics) | `assert(cond, msg)` evaluates `msg` before `cond`, so a passing assertion with an effectful message can trap; whether `msg` is evaluated always or only on failure | always, after the condition / only on failure (a spec change) | **User:** always, after the condition (normal call semantics; spec unchanged) | ✅ Resolved |
+| 28 | UX & presentation | `E10035` names the generated owner `__cl_owned0` (`ys[0] = mk("xy").v; return ys[0];`) | follow the existing spec-test rule / leave | **User:** fix it, following the existing spec-test rule (mechanism read from that rule in AR-28's note) | ✅ Resolved |
 
 ## Coverage Map
 
@@ -309,11 +311,35 @@ expects it for a loop element store. Rejected: keeping the owner alive past the 
 the single-level rule). Confidence: High. Policy version: 1 · Root ad-eot-eca2bb29 · Reopen: a
 nested shape that is memory-correct today and would gain the error.
 
-**AR-25:** Authority: AI — delegated by --auto-design (AGENTS.md prime directive). Defects found
-during planning and not fixed here: AR-7c (`assert` message before condition); `E10035` text
-"cannot return a view of local '__cl_owned0'" names a generated owner; `xs.push(stringOf("xy"))` on
-`Array<str>` leaks 11 bytes. Each gets a `docs/known-limitations.md` row in Phase 5 and is listed
-in the plan summary for filing. Policy version: 1 · Root ad-eot-eca2bb29.
+**AR-25:** Authority: the user (follow-up round, 2026-11-28). The `assert` order and the `E10035`
+name are fixed here (AR-27, AR-28). The `Array<str>` push leak stays out: in
+`fill(borrow xs) { xs.push(stringOf("xy")); }` the caller later reads the pushed view, which is
+valid only because the `String` is never freed (probe 2026-11-28 22:55, LeakSanitizer 11 bytes,
+no use-after-free); a safe fix rejects such pushes or tracks the owner through the container, a
+language decision for the single-drop-authority plan. It gets a `docs/known-limitations.md` row in
+Phase 5 and is listed for filing.
+
+**AR-27:** Authority: the user. `assert` is an intrinsic "callable as free functions" (spec/04
+§11), so its arguments follow the call row of spec/04 §3: the condition, then the message, and
+the message is evaluated whether or not the condition holds. Evidence (probe 2026-11-28 22:52):
+`assert(counter == 0, $"message {next()}");` traps with `E11213` today because the message's
+template pieces are pinned before the condition and the emitter renders only the condition
+(`compiler/src/codegen/function.rs:1336-1344`). Mechanism (delegated): `assert`'s two arguments go
+through the AR-9 rule like any intrinsic call, so a non-S condition is pinned before an E message.
+Evaluating the message only on failure was rejected because it needs a spec change.
+
+**AR-28:** Authority: the user chose to fix the message by the existing spec-test rule;
+mechanism AI — delegated by --auto-design. The rule (`conditional_projection_residue_spec_test.rs:1953-1961`,
+`:2039-2063`, `:912-930`): one `E10030` when the backing is compiler-generated and no named local
+carries the view, one `E10035` naming the local when the view derives from a named local. Probes
+(2026-11-28 22:58): `return mk("xy").v;` reports the generated-owner `E10030` (correct);
+`let b: str = mk("xy").v; return b;` reports `E10035` for `'b'` (correct);
+`ys[0] = mk("xy").v; return ys[0];` reports `E10035` for `'__cl_owned0'`. Decision: when the
+local-owner judgment finds a generated owner, it names the user local the returned view derives
+through (`'ys'`), as in the `names` precedent; with no such local it stays the generated-owner
+`E10030`. No diagnostic text names a `__cl_` spelling. Correction disclosed: the question round
+described the fix as "report as E10030"; the full rule gives `E10035` naming `ys` for this shape.
+Policy version: 1 · Root ad-eot-eca2bb29 · Reopen: a spec test that expects otherwise.
 
 **AR-26:** Authority: AI — delegated by --auto-design (testing strategy; the project's
 `<feature>_spec_test.rs` / `<feature>_impl_test.rs` convention). Programs, including the `Tok`
