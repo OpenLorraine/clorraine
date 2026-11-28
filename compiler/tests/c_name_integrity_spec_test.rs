@@ -39,6 +39,16 @@
 //! `#line 1` naming that file, so an error in the appended runtime names the
 //! runtime file instead of the last Clorraine line.
 //!
+//! The `clorraine` driver keeps a user's absolute paths out of the C it
+//! builds. It names each source that lies inside its working folder by its
+//! path relative to that folder, with `/` separators, so a `#line` names
+//! `main.clo` or `sub/lib.clo` and the same project gives the same bytes
+//! whether the command line spells the path absolute or relative; a source
+//! outside the folder keeps the spelling it was given. `clc` itself keeps each
+//! path exactly as its command line spells it. These cases write their
+//! projects into an absolute scratch folder, and the driver cases skip with a
+//! `skip:` note when the host C compiler `cc` is absent.
+//!
 //! Every fixture is a valid program. The front end must accept it with no
 //! diagnostic at all, so a failure always comes from the emitted C or from the
 //! program's output, never from a rejected source. A program of several files
@@ -1423,5 +1433,328 @@ fn should_name_the_last_runtime_file_in_the_error_when_m68k_gcc_rejects_a_line_a
         misplaced.is_empty(),
         "{tag}: the error for the appended line must name `{expected}`, but these errors name another file:\n{}",
         misplaced.join("\n")
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Source paths the `clorraine` driver passes to the compiler
+// ---------------------------------------------------------------------------
+
+/// The entry file of a one-file driver project; it prints one line.
+const DRIVER_MAIN_SOURCE: &str = r#"module paths.app;
+
+import { println } from std.io;
+
+func main(): i32 {
+    println("paths");
+    return 0;
+}
+"#;
+
+/// The entry file of a driver project split across the working folder and a
+/// folder beside it: it calls `inside` from `sub/lib.clo` and `outside` from
+/// `other/x.clo`, and prints `1 2`.
+const DRIVER_SPLIT_MAIN_SOURCE: &str = r#"module paths.app;
+
+import { println } from std.io;
+import { inside } from paths.lib;
+import { outside } from other.x;
+
+func main(): i32 {
+    let a: i32 = inside();
+    let b: i32 = outside();
+    println($"{a} {b}");
+    return 0;
+}
+"#;
+
+/// The module of the split project that lies inside the working folder.
+const DRIVER_INSIDE_SOURCE: &str = r#"module paths.lib;
+
+export func inside(): i32 {
+    return 1;
+}
+"#;
+
+/// The module of the split project that lies outside the working folder.
+const DRIVER_OUTSIDE_SOURCE: &str = r#"module other.x;
+
+export func outside(): i32 {
+    return 2;
+}
+"#;
+
+/// True when the host C compiler that `clorraine build -p host` runs is on
+/// PATH; otherwise prints a `skip:` note so the case does not run.
+fn host_cc_available(tag: &str) -> bool {
+    if tool_available("cc") {
+        return true;
+    }
+    eprintln!("skip: {tag}: the host C compiler `cc` is absent; the case did not run");
+    false
+}
+
+/// The canonical absolute path of a scratch directory, so every path built on
+/// it spells the driver's working folder exactly as the system reports it.
+fn absolute_root(scratch: &ScratchDir) -> PathBuf {
+    std::fs::canonicalize(scratch.path())
+        .unwrap_or_else(|err| panic!("cannot resolve {}: {err}", scratch.path().display()))
+}
+
+/// Writes `source` to `relative` under `root`, creating its folders, and
+/// returns the file's path.
+fn write_source(root: &Path, relative: &str, source: &str) -> PathBuf {
+    let path = root.join(relative);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .unwrap_or_else(|err| panic!("cannot create {}: {err}", parent.display()));
+    }
+    std::fs::write(&path, source).unwrap_or_else(|err| panic!("cannot write {}: {err}", path.display()));
+    path
+}
+
+/// A scratch path as the text a command line carries.
+fn path_text(path: &Path) -> &str {
+    path.to_str().expect("a UTF-8 scratch path")
+}
+
+/// Runs `clorraine build -p host` on `sources` with `project` as the driver's
+/// working folder and returns the bytes of the C it wrote.
+///
+/// The build must exit 0. The C is read from
+/// `build/clorraine/<stem>/host/<stem>.c` under `project`, where `<stem>` is
+/// the first source's file stem.
+fn driver_build_host(tag: &str, project: &Path, sources: &[&str]) -> Vec<u8> {
+    assert!(!sources.is_empty(), "{tag}: no source file");
+    let output = Command::new(env!("CARGO_BIN_EXE_clorraine"))
+        .args(["build", "-p", "host"])
+        .args(sources)
+        .current_dir(project)
+        .stdin(Stdio::null())
+        .output()
+        .expect("failed to spawn the clorraine driver");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{tag}: `clorraine build -p host {}` failed; stdout:\n{}\nstderr:\n{}",
+        sources.join(" "),
+        excerpt(&text(&output.stdout)),
+        excerpt(&text(&output.stderr))
+    );
+    let stem = Path::new(sources[0])
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .expect("a first source with a UTF-8 file stem");
+    let c_path = project
+        .join("build")
+        .join("clorraine")
+        .join(stem)
+        .join("host")
+        .join(format!("{stem}.c"));
+    std::fs::read(&c_path)
+        .unwrap_or_else(|err| panic!("{tag}: cannot read the driver's C at {}: {err}", c_path.display()))
+}
+
+/// The file operand of every `#line` directive in `c`, as written: a C string
+/// literal with its quotes and escapes. A directive without a file operand
+/// contributes nothing.
+fn line_directive_files(c: &str) -> Vec<&str> {
+    c.lines()
+        .filter(|line| is_line_directive(line))
+        .filter_map(|line| {
+            let rest = line.trim_start().strip_prefix('#')?.trim_start().strip_prefix("line")?;
+            let file = rest.trim_start().trim_start_matches(|ch: char| ch.is_ascii_digit()).trim();
+            file.starts_with('"').then_some(file)
+        })
+        .collect()
+}
+
+/// The distinct `#line` file operands of `c`, sorted, for a failure message.
+fn distinct_line_files(c: &str) -> Vec<&str> {
+    let mut files = line_directive_files(c);
+    files.sort_unstable();
+    files.dedup();
+    files
+}
+
+/// One message per spelling of `path` that `c` holds: the raw text, and the
+/// escaped text a C string literal carries when that differs. Each message
+/// names the first emitted line that holds the spelling.
+fn path_leaks(c: &str, path: &str) -> Vec<String> {
+    let literal = c_string_literal(path);
+    let escaped = &literal[1..literal.len() - 1];
+    let mut spellings = vec![path];
+    if escaped != path {
+        spellings.push(escaped);
+    }
+    spellings
+        .into_iter()
+        .filter_map(|spelling| {
+            let (index, line) = c.lines().enumerate().find(|(_, line)| line.contains(spelling))?;
+            Some(format!(
+                "the emitted C holds the absolute path `{spelling}` on emitted line {}: {line:?}",
+                index + 1
+            ))
+        })
+        .collect()
+}
+
+/// Built as `clorraine build -p host <abs>/proj/main.clo` from the working
+/// folder `<abs>/proj`, the entry file lies inside that folder, so the C the
+/// driver writes names it `main.clo` in a `#line` directive and holds the
+/// absolute scratch root `<abs>` nowhere.
+#[test]
+fn should_name_the_entry_file_relative_to_the_working_folder_when_the_driver_is_given_its_absolute_path() {
+    let tag = "driver-absolute-entry";
+    if !host_cc_available(tag) {
+        return;
+    }
+    let scratch = ScratchDir::new(tag);
+    let root = absolute_root(&scratch);
+    let project = root.join("proj");
+    let main = write_source(&project, "main.clo", DRIVER_MAIN_SOURCE);
+    let bytes = driver_build_host(tag, &project, &[path_text(&main)]);
+    let c = String::from_utf8_lossy(&bytes);
+    let mut failures = Vec::new();
+    let expected = c_string_literal("main.clo");
+    if !line_directive_files(&c).contains(&expected.as_str()) {
+        failures.push(format!(
+            "no `#line` directive names {expected}; the directives name {:?}",
+            distinct_line_files(&c)
+        ));
+    }
+    failures.extend(path_leaks(&c, path_text(&root)));
+    assert!(
+        failures.is_empty(),
+        "{tag}: {} path checks failed:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
+}
+
+/// The same one-file project built from `<abs>/proj` once as
+/// `clorraine build -p host <abs>/proj/main.clo` and once as
+/// `clorraine build -p host main.clo` gives byte-identical C, so the spelling
+/// of an inside path on the command line never reaches the unit.
+#[test]
+fn should_write_identical_c_when_the_driver_is_given_the_absolute_or_the_relative_entry_path() {
+    let tag = "driver-identical-c";
+    if !host_cc_available(tag) {
+        return;
+    }
+    let scratch = ScratchDir::new(tag);
+    let root = absolute_root(&scratch);
+    let project = root.join("proj");
+    let main = write_source(&project, "main.clo", DRIVER_MAIN_SOURCE);
+    let absolute = driver_build_host(tag, &project, &[path_text(&main)]);
+    let artifacts = project.join("build");
+    std::fs::remove_dir_all(&artifacts)
+        .unwrap_or_else(|err| panic!("{tag}: cannot remove {}: {err}", artifacts.display()));
+    let relative = driver_build_host(tag, &project, &["main.clo"]);
+    if absolute == relative {
+        return;
+    }
+    let absolute_text = String::from_utf8_lossy(&absolute);
+    let relative_text = String::from_utf8_lossy(&relative);
+    let mut absolute_lines = absolute_text.lines();
+    let mut relative_lines = relative_text.lines();
+    let mut line = 1;
+    let difference = loop {
+        match (absolute_lines.next(), relative_lines.next()) {
+            (Some(left), Some(right)) if left == right => line += 1,
+            (left, right) => break (left, right),
+        }
+    };
+    panic!(
+        "{tag}: the C for the absolute and the relative entry path differs; first at emitted line {line}: \
+         absolute {:?}, relative {:?}",
+        difference.0, difference.1
+    );
+}
+
+/// From the working folder `<abs>/proj`, `main.clo` imports from `sub/lib.clo`,
+/// inside the folder, and from `<abs>/other/x.clo`, outside it. Built as
+/// `clorraine build -p host` with all three absolute paths, the C names the
+/// inside files `main.clo` and `sub/lib.clo` in its `#line` directives, with a
+/// `/` separator, and names the outside file `<abs>/other/x.clo`, the spelling
+/// it was given; the working folder `<abs>/proj` appears nowhere.
+#[test]
+fn should_name_inside_sources_relative_and_keep_outside_sources_as_given_when_the_driver_builds_a_split_project() {
+    let tag = "driver-split-project";
+    if !host_cc_available(tag) {
+        return;
+    }
+    let scratch = ScratchDir::new(tag);
+    let root = absolute_root(&scratch);
+    let project = root.join("proj");
+    let main = write_source(&project, "main.clo", DRIVER_SPLIT_MAIN_SOURCE);
+    let lib = write_source(&project, "sub/lib.clo", DRIVER_INSIDE_SOURCE);
+    let outside = write_source(&root, "other/x.clo", DRIVER_OUTSIDE_SOURCE);
+    let bytes = driver_build_host(tag, &project, &[path_text(&main), path_text(&lib), path_text(&outside)]);
+    let c = String::from_utf8_lossy(&bytes);
+    let files = line_directive_files(&c);
+    let mut failures = Vec::new();
+    for expected in ["main.clo", "sub/lib.clo", path_text(&outside)] {
+        let literal = c_string_literal(expected);
+        if !files.contains(&literal.as_str()) {
+            failures.push(format!(
+                "no `#line` directive names {literal}; the directives name {:?}",
+                distinct_line_files(&c)
+            ));
+        }
+    }
+    failures.extend(path_leaks(&c, path_text(&project)));
+    assert!(
+        failures.is_empty(),
+        "{tag}: {} path checks failed:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
+}
+
+/// `clc` itself keeps each path exactly as its command line spells it: run
+/// from `<abs>` as `clc --profile host -o <abs>/out.c <abs>/main.clo`, the C
+/// names the entry file `<abs>/main.clo` in its `#line` directives and never
+/// `main.clo`.
+#[test]
+fn should_keep_the_absolute_spelling_in_line_directives_when_clc_is_given_an_absolute_path() {
+    let tag = "clc-absolute-entry";
+    let scratch = ScratchDir::new(tag);
+    let root = absolute_root(&scratch);
+    let main = write_source(&root, "main.clo", DRIVER_MAIN_SOURCE);
+    let c_path = root.join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args(["--profile", "host", "-o"])
+        .arg(&c_path)
+        .arg(&main)
+        .current_dir(&root)
+        .stdin(Stdio::null())
+        .output()
+        .expect("failed to spawn the compiler binary");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{tag}: the front end rejected the program; stderr:\n{}",
+        text(&output.stderr)
+    );
+    assert!(
+        output.stderr.is_empty(),
+        "{tag}: the program must compile with zero diagnostics; stderr:\n{}",
+        text(&output.stderr)
+    );
+    let bytes = std::fs::read(&c_path)
+        .unwrap_or_else(|err| panic!("{tag}: cannot read {}: {err}", c_path.display()));
+    let c = String::from_utf8_lossy(&bytes);
+    let files = line_directive_files(&c);
+    let absolute = c_string_literal(path_text(&main));
+    let relative = c_string_literal("main.clo");
+    assert!(
+        files.contains(&absolute.as_str()),
+        "{tag}: no `#line` directive names {absolute}; the directives name {:?}",
+        distinct_line_files(&c)
+    );
+    assert!(
+        !files.contains(&relative.as_str()),
+        "{tag}: a `#line` directive names {relative}, not the command-line spelling {absolute}"
     );
 }

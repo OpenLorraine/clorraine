@@ -124,6 +124,10 @@ fn invoke(options: Options, marker: &str, search_path: &OsStr) -> i32 {
             }
         };
     }
+    let options = Options {
+        files: working_folder_sources(&options.files),
+        ..options
+    };
     let native = match environment::resolve_sdk(&options, marker) {
         Ok(native) => native,
         Err(error) => {
@@ -166,6 +170,50 @@ fn invoke(options: Options, marker: &str, search_path: &OsStr) -> i32 {
             unreachable!("setup and new are handled before resolution")
         }
     }
+}
+
+/// The source paths as `build`, `run`, and `emit` read and name them.
+///
+/// A source inside the working folder is passed relative to it with `/`
+/// separators, so the emitted C and the diagnostics name it the same way
+/// wherever the project sits, and its absolute path never reaches the C. A
+/// source outside the folder, one that cannot be resolved, and one whose
+/// spelling is not UTF-8 are passed as given, so a missing file still reaches
+/// the compiler's read error under the name the user wrote.
+fn working_folder_sources(files: &[String]) -> Vec<String> {
+    let os = HostOs::current();
+    let folder = std::env::current_dir()
+        .and_then(std::fs::canonicalize)
+        .ok()
+        .and_then(|folder| folder.to_str().map(|text| platform::display_path(os, text)));
+    files
+        .iter()
+        .map(|file| {
+            folder
+                .as_deref()
+                .and_then(|folder| inside_spelling(os, folder, file))
+                .unwrap_or_else(|| file.clone())
+        })
+        .collect()
+}
+
+/// The working-folder-relative spelling of one existing source file.
+///
+/// Only the directory that holds the file is canonicalized; the file name
+/// stays as written, so a symbolic link keeps the name the user gave it and
+/// the program's artifact directory keeps the same stem.
+fn inside_spelling(os: HostOs, folder: &str, file: &str) -> Option<String> {
+    let path = Path::new(file);
+    if !std::fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let name = path.file_name()?;
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let source = std::fs::canonicalize(parent).ok()?.join(name);
+    platform::relative_source_path(os, folder, &platform::display_path(os, source.to_str()?))
 }
 
 /// The compilers one invocation builds with.

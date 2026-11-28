@@ -1635,13 +1635,33 @@ const C_NAMES: &str = include_str!("codegen/c_names.txt");
 
 /// True for a name in the committed list of unit names.
 ///
-/// The list is parsed once into a sorted slice and probed by binary search.
+/// The list is sorted by bytes, so the embedded text is binary-searched in
+/// place by line: nothing is parsed or allocated when the compiler starts,
+/// which would otherwise cost every compile a split of the whole list.
 fn is_listed_c_name(name: &str) -> bool {
-    static NAMES: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
-    NAMES
-        .get_or_init(|| C_NAMES.lines().filter(|line| !line.is_empty()).collect())
-        .binary_search(&name)
-        .is_ok()
+    let text = C_NAMES.as_bytes();
+    let name = name.as_bytes();
+    // Every line that starts before `low` sorts below `name`; every line that
+    // starts at or after `high` sorts above it.
+    let (mut low, mut high) = (0, text.len());
+    while low < high {
+        let middle = low + (high - low) / 2;
+        let start = text[low..middle]
+            .iter()
+            .rposition(|&byte| byte == b'\n')
+            .map_or(low, |index| low + index + 1);
+        let end = text[start..high]
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .map_or(high, |index| start + index);
+        let line = text[start..end].strip_suffix(b"\r").unwrap_or(&text[start..end]);
+        match line.cmp(name) {
+            std::cmp::Ordering::Equal => return !line.is_empty(),
+            std::cmp::Ordering::Less => low = (end + 1).min(high),
+            std::cmp::Ordering::Greater => high = start,
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -1708,6 +1728,25 @@ mod tests {
     fn an_empty_name_still_yields_a_valid_identifier() {
         assert_eq!(sanitize_identifier(""), "_0");
         assert_eq!(source_c_name(""), "_0");
+    }
+
+    #[test]
+    fn the_in_place_search_finds_exactly_the_listed_names() {
+        let listed: BTreeSet<&str> = C_NAMES.lines().collect();
+        assert!(listed.len() > 1000, "the list is read whole");
+        for name in &listed {
+            assert!(is_listed_c_name(name), "{name} is listed");
+            for neighbour in [format!("{name}_"), format!("_{name}"), name[..name.len() - 1].to_owned()] {
+                assert_eq!(
+                    is_listed_c_name(&neighbour),
+                    listed.contains(neighbour.as_str()),
+                    "{neighbour:?} beside {name}"
+                );
+            }
+        }
+        assert!(!is_listed_c_name(""));
+        assert!(!is_listed_c_name("\u{1}"));
+        assert!(!is_listed_c_name("\u{7f}"));
     }
 
     #[test]

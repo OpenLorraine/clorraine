@@ -239,6 +239,28 @@ runtime names the runtime file and line instead of the last Clorraine line.
 | Statements of a lambda lifted from a module initializer | A lambda spelled in a module-level initializer, a function value or an invoked lambda (`let g: i32 = (() => 3)();`), starts at its own line, but its body's statements map to line 1 of the program's first source file, as before | Declare a named function, or move the lambda into a function |
 | The prefix runtime and the declarations before the first `#line` | The prefix shim, typedefs, prototypes, and globals keep the C file's own line numbers, as before | Read the emitted C at the reported line |
 
+### Source paths in emitted C
+
+`clorraine build`, `run`, and `emit` pass each source that lies inside the
+working folder to the compiler relative to that folder, with `/` separators,
+so the `#line` directives and the diagnostics name `main.clo` or
+`sub/lib.clo` wherever the project sits, and the same project gives the same C
+whether a source is named by its absolute path (as the VS Code extension does)
+or relatively. The folder and the directory that holds each source are
+resolved first, so `../proj/main.clo` run from `proj` is `main.clo`; the file
+name stays as written, so a symbolic link keeps its own name. A relative name
+that starts with `-` is written `./-name.clo`. On Windows, `\` and `/` both
+separate and the comparison ignores ASCII case; those rules are tested through
+the path function on Linux, and the driver has not yet run them on a Windows
+host, where an unresolved source falls back to the spelling given.
+
+| Limit | Effect | Guidance |
+|---|---|---|
+| A source outside the working folder | Passed as given, so an absolute path to it still reaches the `#line` directives | Run the driver from a folder that holds every source |
+| `clc` called directly | `clc` keeps every path exactly as its command line spells it, absolute ones included | Pass relative paths to `clc`, or use the driver |
+| A missing or unresolvable source | Passed as given, so the read error names the spelling you wrote | Fix the path |
+| Debug builds record the C compiler's folder | A `-g` object still holds the absolute folder the C compiler ran in (DWARF `DW_AT_comp_dir`), even though every `#line` is relative | Strip debug information before you share a debug build |
+
 ## 8. Compiler edge cases outside the robustness closeout
 
 The robustness closeout fixed the six recorded latent defects and the enum

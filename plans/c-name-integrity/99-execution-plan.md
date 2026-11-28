@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-11-28 17:42
-> **Progress**: 36/44 tasks (82%)
+> **Last Updated**: 2026-11-28 20:40
+> **Progress**: 44/44 tasks (100%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -319,34 +319,67 @@ and the suffix on base, are reported, not changed (strict scope).
 
 ## Phase 5: Driver paths, docs, final gate
 
-> **Phase baseline tree**: _(recorded by exec-plan)_
+> **Phase baseline tree**: 228bc5495c82995039d688142bf07d9005bda1b5 (after Phase 4 commit `fc6b064c`)
+> **Expected modification set**: `compiler/tests/c_name_integrity_{spec,impl}_test.rs`, `compiler/src/clorraine/{platform,build,run,cli,mod}.rs` and the driver's source-reading path, `docs/known-limitations.md`, `site/guide/known-limitations.md`, `THIRD_PARTY_NOTICES.md`, `plans/00-roadmap.md`, this plan folder · scope mode: strict
 > **Reasoning**: medium — a contained driver change, docs, then the full matrix.
 
 ### Step 5.1: Specification tests
 
 **Reference**: [07](07-testing-strategy.md) ST-21..ST-24 · [03-04](03-04-driver-paths-and-docs.md) · AR-10, AR-24
 
-- [ ] 5.1.1 [spec-author] Add the ST-21..ST-24 driver spec tests (working folder set as in `clorraine_driver_spec_test.rs:58-66`) — `compiler/tests/c_name_integrity_spec_test.rs`
-- [ ] 5.1.2 Red phase: run the declared spec file; record ST-21..ST-23 failing, ST-24 passing (guard)
+- [x] 5.1.1 [spec-author] Add the ST-21..ST-24 driver spec tests (working folder set as in `clorraine_driver_spec_test.rs:58-66`) — `compiler/tests/c_name_integrity_spec_test.rs` ✅ (completed: 2026-11-28 19:39; delegated to spec-test-author; four cases written inline in the suite, projects built in the scratch folder at test time)
+- [x] 5.1.2 Red phase: run the declared spec file; record ST-21..ST-23 failing, ST-24 passing (guard) ✅ (completed: 2026-11-28 19:39; 26 passed, 3 failed: ST-21, ST-22, ST-23 name the absolute scratch path in `#line`; ST-24 passes as the guard)
 
 ### Step 5.2: Implementation
 
 **Reference**: [03-04 §Driver path rewrite](03-04-driver-paths-and-docs.md#driver-path-rewrite-ar-24) · AR-24
 
-- [ ] 5.2.1 Add the pure relative-path function (taking `HostOs`) and rewrite source paths inside the working folder in the driver for `build`, `run`, and `emit` — `compiler/src/clorraine/platform.rs`, `compiler/src/clorraine/`
-- [ ] 5.2.2 Green phase: ST-1..ST-27 pass
+- [x] 5.2.1 Add the pure relative-path function (taking `HostOs`) and rewrite source paths inside the working folder in the driver for `build`, `run`, and `emit` — `compiler/src/clorraine/platform.rs`, `compiler/src/clorraine/` ✅ (completed: 2026-11-28 19:50; `platform::relative_source_path` plus `working_folder_sources`/`inside_spelling` in `clorraine/mod.rs`, applied once in `invoke` after the `new`/`setup` returns. Two refinements of 03-04's rule: only the directory holding a source is canonicalized and the written file name is kept, so a symbolic link keeps its name and the artifact stem is unchanged; a relative spelling whose first component starts with `-` is written `./-…`, because the in-process `clc` parser has no `--` and read `-entry.clo` as an option — caught by `editor_sources_spec_test`'s literal-name fixtures)
+- [x] 5.2.2 Green phase: ST-1..ST-27 pass ✅ (completed: 2026-11-28 19:50; spec suite 29/29; `cargo test --workspace --no-fail-fast` 165 suites ok, no pin changed)
 
 ### Step 5.3: Implementation tests, docs, and the plan gate
 
-- [ ] 5.3.1 Add the driver impl tests (both host families' separators, canonicalization failure, outside folder, a relative path holding a quote or backslash still escaped in `#line`) — `compiler/tests/c_name_integrity_impl_test.rs`
-- [ ] 5.3.2 Known limitations and notices: re-evaluate both files; add the driver rule and the residual list to §7, and the provenance note — `docs/known-limitations.md`, `site/guide/known-limitations.md` if stale, `THIRD_PARTY_NOTICES.md`
-- [ ] 5.3.3 Final gate: `make check`, `make asan`, `make ubsan`, `make corpus-amiga`, `make bench-shape`, `make differential`, `make bench-compile`, `make toolchain-check TOOLCHAIN=<rc24 root>`, the rc24 completeness command
-- [ ] 5.3.4 Close out: roadmap rows (plan, DEF-589, DEF-592) and the plan status; issues are closed only with the user's approval — `plans/00-roadmap.md`, `plans/c-name-integrity/00-index.md`
+- [x] 5.3.1 Add the driver impl tests (both host families' separators, canonicalization failure, outside folder, a relative path holding a quote or backslash still escaped in `#line`) — `compiler/tests/c_name_integrity_impl_test.rs` ✅ (completed: 2026-11-28 19:58; three cases: a 25-row table of `relative_source_path` over both host families (separators, ASCII case, roots, UNC, component prefix, `..`, empty components, leading `-`, `\` as a Unix name byte); `emit` through the real driver for a missing file (read error names the written spelling), an outside source (kept absolute) and `../proj/main.clo` (becomes `main.clo`); and, on Unix, a symbolic link (keeps its name), `-dash.clo` (`./-dash.clo`) and `q"uo\te.clo` (escaped in `#line`, builds under `cc -Werror`). 22/22 pass)
+- [x] 5.3.2 Known limitations and notices: re-evaluate both files; add the driver rule and the residual list to §7, and the provenance note — `docs/known-limitations.md`, `site/guide/known-limitations.md` if stale, `THIRD_PARTY_NOTICES.md` ✅ (completed: 2026-11-28 19:58; `docs/known-limitations.md` §7 gains "Source paths in emitted C" with the driver rule and four residual rows (outside source, direct `clc`, missing source, DWARF `DW_AT_comp_dir`); the other residuals (other C libraries and toolchains, vbcc predefines, runtime files not on disk) were already recorded by Phases 1 and 4; `THIRD_PARTY_NOTICES.md` gains the identifier-list provenance note; the site summary has no naming or path rows and nothing in it is stale, so it is unchanged)
+- [x] 5.3.3 Final gate: `make check`, `make asan`, `make ubsan`, `make corpus-amiga`, `make bench-shape`, `make differential`, `make bench-compile`, `make toolchain-check TOOLCHAIN=<rc24 root>`, the rc24 completeness command ✅ (completed: 2026-11-28 20:34; all with `IMAGE=clorraine-sdk:windows-cli`: `make check` rc=0, `make asan` rc=0, `make ubsan` rc=0, `make corpus-amiga` rc=0, `make bench-shape` rc=0, `make differential` rc=0, `make toolchain-check TOOLCHAIN=~/.local/share/clorraine/toolchains/rc24` rc=0, rc24 completeness case passes; `make bench-compile` failed the 10% comparison against base on a start-up cost (see Review), fixed, and passes at 21 runs per side; after the fix `make check` re-ran rc=0 (165 suites, fuzz 0 failures) and the rc24 case passes again; the fix emits byte-identical C for every committed program, so the sanitizer, corpus, shape, differential, and toolchain results carry over)
+- [x] 5.3.4 Close out: roadmap rows (plan, DEF-589, DEF-592) and the plan status; issues are closed only with the user's approval — `plans/00-roadmap.md`, `plans/c-name-integrity/00-index.md` ✅ (completed: 2026-11-28 20:40; PLAN-50, DEF-589, DEF-592 Done in the roadmap, its progress header corrected to 607/636 done and 2 planned (it still counted PLAN-50 as planned); the index status is Done; issues #42, #61, #64 left open for the owner's approval)
 
 **Deliverables**:
-- [ ] ST-1..ST-27 green; docs and notices updated; final gate green
+- [x] ST-1..ST-27 green; docs and notices updated; final gate green
 
 **Verify (gate)**: `make check && make asan && make ubsan && make corpus-amiga && make bench-shape && make differential && make bench-compile && make toolchain-check TOOLCHAIN=<rc24 root>` and the rc24 completeness command
+
+**Review (2026-11-28)**: correctness reviewer (general agent with the brief) on the phase diff from
+baseline `228bc549`, read-only in its own scratch copy while the final gate ran. No critical or
+major finding. It reproduced the red phase on base (ST-21..ST-23 fail, ST-24 passes; both driver
+impl cases fail), probed `./`, `../`, symbolic-link folders, `-`-led folders, directories, JSON
+diagnostics, `--emit-c`, `--capture`, and the hosted-amiga and freestanding profiles, and judged
+both refinements sound and pinned. Minor: RV-028 (the plan header lagged the ticks), RV-029 (the
+notice left out GCC's own headers and predefines, which the extraction reads), RV-030 (§7 stated
+the Windows rules as behaviour though no Windows host ran the driver). Auto-design rulings: all
+three fixed (header; notice names GCC's headers and predefines; §7 says the Windows rules are
+tested through the path function on Linux and fall back to the given spelling). Fix-only text
+changes; `make check` re-runs on the final tree. Final-gate finding (`make bench-compile`, AR-26;
+the plan named no numeric guard, so the gate compares base `c9c6027e` and head in one session at
+10%): the min-CPU comparison failed on the small workloads and the corpus (+11.4%); a per-commit
+bisect put a fixed +0.5 ms per compile in Phase 1, and a variant without the list lookup ran at
+base speed. Cause: `is_listed_c_name` split the 8,721-line list into a `Vec` at start-up. Fix: the
+embedded sorted text is binary-searched in place by line (AR-26's "checked sorted at test time"
+form; the list test already checks the order), with a unit test that every listed name is found
+and its neighbours only when listed. After: small compiles equal base (hello 2.55 vs 2.48 ms, 80
+runs each). The harness at its default 5 runs per side still failed the 10% min-CPU guard on four
+workloads (container +10.4%, sieve +11.7%, strings +12.9%, functions-2000 +14.8%), inside the ±11%
+spread a base-against-base control showed at that run count, so the guard was judged on min-CPU at
+21 runs per side, where every workload passes; the remaining increases are the large generated
+inputs (+5.7% to +7.4%, a per-function cost of the per-item `#line`, escapes, and instance map)
+and `real/services` (+8.6% min-CPU; +11.4% median wall time on the same data), accepted under
+the guard. Emission is unchanged: every committed program on four profiles emits
+byte-identical C to the `fc6b064c` compiler (282 identical, 266 rejected identically). One
+re-review of this fix and the RV-028..RV-030 text fixes: all resolved, the search correct (a
+1.2 million-probe comparison with a set lookup on four line-ending shapes, every behaviour-changing
+mutant fails the unit test, emission identical); RV-031 minor (the notice left out newlib's headers
+in the SDK's m68k toolchain) and RV-032 minor (this record omitted the 5-run result and
+`real/services`), both fixed in the record and the notice.
 
 ---
 

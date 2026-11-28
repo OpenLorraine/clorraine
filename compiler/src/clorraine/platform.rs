@@ -103,6 +103,56 @@ pub(crate) fn is_path_like(os: HostOs, text: &str) -> bool {
     }
 }
 
+/// The path of `source` relative to `folder`, when the source lies inside it.
+///
+/// Both arguments are canonical spellings without the Windows verbatim
+/// prefix. The result joins the remaining components with `/`, which every
+/// host reads, so the emitted C names a source inside the working folder the
+/// same way wherever the folder is. Windows splits on `\` and `/` and compares
+/// components without regard to ASCII case; Unix splits only on `/`, so a `\`
+/// stays a byte of the file name. A source outside the folder, the folder
+/// itself, or a spelling with an empty, `.`, or `..` component yields `None`,
+/// and the caller keeps the spelling it was given. A result whose first
+/// component starts with `-` is written `./-…`, so the compiler's command
+/// line never reads it as an option.
+///
+/// ```
+/// use clc::clorraine::platform::{relative_source_path, HostOs};
+/// assert_eq!(relative_source_path(HostOs::Unix, "/p", "/p/sub/a.clo").as_deref(), Some("sub/a.clo"));
+/// assert_eq!(relative_source_path(HostOs::Windows, r"C:\P", r"c:\p\sub\a.clo").as_deref(), Some("sub/a.clo"));
+/// assert_eq!(relative_source_path(HostOs::Unix, "/p", "/p/-a.clo").as_deref(), Some("./-a.clo"));
+/// assert_eq!(relative_source_path(HostOs::Unix, "/p", "/q/a.clo"), None);
+/// ```
+pub fn relative_source_path(os: HostOs, folder: &str, source: &str) -> Option<String> {
+    let separators: &[char] = match os {
+        HostOs::Windows => &['\\', '/'],
+        HostOs::Unix => &['/'],
+    };
+    // Trailing separators are dropped, so a root folder (`/`, `C:\`) is the
+    // prefix of every path on its volume.
+    let folder: Vec<&str> = folder.trim_end_matches(separators).split(separators).collect();
+    let source: Vec<&str> = source.split(separators).collect();
+    if source.len() <= folder.len() {
+        return None;
+    }
+    let same = |left: &str, right: &str| match os {
+        HostOs::Windows => left.eq_ignore_ascii_case(right),
+        HostOs::Unix => left == right,
+    };
+    if !folder.iter().zip(&source).all(|(left, right)| same(left, right)) {
+        return None;
+    }
+    let rest = &source[folder.len()..];
+    if rest.iter().any(|part| matches!(*part, "" | "." | "..")) {
+        return None;
+    }
+    let joined = rest.join("/");
+    if joined.starts_with('-') {
+        return Some(format!("./{joined}"));
+    }
+    Some(joined)
+}
+
 /// The CLI's config file, from the host's environment variables.
 ///
 /// `var` looks one variable up, so callers pass the process environment and

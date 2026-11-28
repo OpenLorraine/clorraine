@@ -81,6 +81,19 @@ The full P96 varargs macro forms and the PIP/overlay and palette APIs are
 omitted. The vbcc branch uses plain prototypes; the compiler's `amiga.lib` provides the
 P96 stubs for the build-only corpus leg.
 
+## C identifier list
+
+`compiler/src/codegen/c_names.txt` is a sorted list of the identifiers that the
+C headers the emitted code includes define or declare. It was read from the
+headers of host glibc, MinGW-w64, the AmigaOS NDK 3.2 and 1.3 includes, libnix,
+the newlib C library headers installed with the SDK's m68k toolchain, the vbcc
+m68k target headers, and the rc24 toolchain, from the headers and
+predefined macros of GCC itself (the SDK's host and m68k GCC), and from this
+project's own runtime shims. Only the identifier names are kept, so the
+compiler can avoid them in the C it writes; the list contains no declarations,
+definitions, comments, or other text from those headers, which remain the
+property of their respective authors under their own terms.
+
 ## Copperline browser build
 
 `site/public/copperline/pkg/` contains an unmodified copy of the Copperline

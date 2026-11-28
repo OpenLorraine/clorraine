@@ -34,3 +34,9 @@
 | RV-025 | 4 | MINOR | docs/known-limitations.md | fixed |
 | RV-026 | 4 | MAJOR | docker/scripts/corpus-amiga.sh | fixed |
 | RV-027 | 4 | MINOR | docs/known-limitations.md | fixed |
+| RV-028 | 5 | MINOR | plans/c-name-integrity/99-execution-plan.md | fixed |
+| RV-029 | 5 | MINOR | THIRD_PARTY_NOTICES.md | fixed |
+| RV-030 | 5 | MINOR | docs/known-limitations.md | fixed |
+| GATE-1 | 5 | MAJOR | compiler/src/codegen.rs (`make bench-compile`: start-up split of the name list) | fixed |
+| RV-031 | 5 | MINOR | THIRD_PARTY_NOTICES.md | fixed |
+| RV-032 | 5 | MINOR | plans/c-name-integrity/99-execution-plan.md | fixed |

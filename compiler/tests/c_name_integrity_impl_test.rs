@@ -1929,6 +1929,171 @@ func main(): i32 {
     }
 }
 
+/// The working-folder-relative spelling follows each host family's path
+/// rules: Windows splits on both separators and ignores ASCII case, Unix
+/// splits only on `/` and keeps a `\` as a file-name byte, a folder is a
+/// prefix by whole components, and a first component that starts with `-`
+/// gains `./` so it never reads as an option.
+#[test]
+fn should_spell_a_source_inside_the_folder_by_each_host_familys_rules() {
+    use clc::clorraine::platform::{relative_source_path, HostOs};
+    let cases: [(HostOs, &str, &str, Option<&str>); 25] = [
+        (HostOs::Unix, "/p", "/p/a.clo", Some("a.clo")),
+        (HostOs::Unix, "/p", "/p/sub/a.clo", Some("sub/a.clo")),
+        (HostOs::Unix, "/p/", "/p/a.clo", Some("a.clo")),
+        (HostOs::Unix, "/", "/a.clo", Some("a.clo")),
+        (HostOs::Unix, "/p", "/p/a\\b.clo", Some("a\\b.clo")),
+        (HostOs::Unix, "/p", "/p/-a.clo", Some("./-a.clo")),
+        (HostOs::Unix, "/p", "/p/sub/-a.clo", Some("sub/-a.clo")),
+        (HostOs::Unix, "/p", "/p/a\"b.clo", Some("a\"b.clo")),
+        (HostOs::Unix, "/p", "/pq/a.clo", None),
+        (HostOs::Unix, "/p", "/P/a.clo", None),
+        (HostOs::Unix, "/p", "/p", None),
+        (HostOs::Unix, "/p", "/q/a.clo", None),
+        (HostOs::Unix, "/p", "/p/../a.clo", None),
+        (HostOs::Unix, "/p", "/p//a.clo", None),
+        (HostOs::Windows, r"C:\p", r"C:\p\a.clo", Some("a.clo")),
+        (HostOs::Windows, r"C:\P", r"c:\p\sub\a.clo", Some("sub/a.clo")),
+        (HostOs::Windows, r"C:\p", "C:/p/sub/a.clo", Some("sub/a.clo")),
+        (HostOs::Windows, r"C:\p", r"C:\p\a\b.clo", Some("a/b.clo")),
+        (HostOs::Windows, r"C:\", r"C:\a.clo", Some("a.clo")),
+        (HostOs::Windows, r"\\srv\share", r"\\srv\share\a.clo", Some("a.clo")),
+        (HostOs::Windows, r"C:\p", r"C:\p\-a.clo", Some("./-a.clo")),
+        (HostOs::Windows, r"C:\p", r"D:\p\a.clo", None),
+        (HostOs::Windows, r"C:\p", r"C:\pq\a.clo", None),
+        (HostOs::Windows, r"\\srv\share", r"C:\srv\share\a.clo", None),
+        (HostOs::Windows, r"C:\p", r"C:\p\..\a.clo", None),
+    ];
+    for (os, folder, source, expected) in cases {
+        assert_eq!(
+            relative_source_path(os, folder, source).as_deref(),
+            expected,
+            "{os:?}: {source:?} under {folder:?}"
+        );
+    }
+}
+
+/// Runs `clorraine emit -p host -o <out> <sources>` with `folder` as the
+/// working folder; returns the exit code, the emitted C, and stderr.
+fn driver_emit(folder: &Path, out: &Path, sources: &[&str]) -> (Option<i32>, String, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_clorraine"))
+        .args(["emit", "-p", "host", "-o"])
+        .arg(out)
+        .args(sources)
+        .current_dir(folder)
+        .output()
+        .expect("failed to spawn the clorraine driver");
+    let c = std::fs::read_to_string(out).unwrap_or_default();
+    (output.status.code(), c, String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+/// The file operand of every `#line` directive, as the C spells it.
+fn line_files(c: &str) -> BTreeSet<&str> {
+    c.lines()
+        .filter_map(|line| line.strip_prefix("#line "))
+        .filter_map(|rest| rest.split_once(' ').map(|(_, file)| file))
+        .collect()
+}
+
+/// A program that prints one line; its file name is free.
+const DRIVER_PROGRAM: &str =
+    "module Paths;\n\nimport { println } from std.io;\n\nfunc main(): i32 {\n    println(\"ok\");\n    return 0;\n}\n";
+
+/// The `emit` command rewrites only sources it can resolve inside the working
+/// folder: a missing file reaches the compiler's read error under the
+/// spelling the user wrote, a source outside the folder keeps its absolute
+/// spelling, and a `../` spelling that leads back inside becomes relative.
+#[test]
+fn should_keep_the_given_spelling_when_the_driver_cannot_place_a_source_inside_the_folder() {
+    let scratch = ScratchDir::new("driver-paths");
+    let root = std::fs::canonicalize(scratch.path()).expect("canonical scratch folder");
+    let project = root.join("proj");
+    let other = root.join("other");
+    std::fs::create_dir_all(&project).expect("project folder");
+    std::fs::create_dir_all(&other).expect("outside folder");
+    std::fs::write(project.join("main.clo"), DRIVER_PROGRAM).expect("inside source");
+    std::fs::write(other.join("x.clo"), DRIVER_PROGRAM).expect("outside source");
+    let out = root.join("out.c");
+
+    let missing = project.join("missing.clo");
+    let missing = missing.to_str().expect("UTF-8 scratch path");
+    let (code, _, stderr) = driver_emit(&project, &out, &[missing]);
+    assert_ne!(code, Some(0), "a missing source must fail");
+    assert!(
+        stderr.contains(missing),
+        "the read error must name the spelling the user wrote ({missing}); stderr:\n{stderr}"
+    );
+
+    let outside = other.join("x.clo");
+    let outside = outside.to_str().expect("UTF-8 scratch path");
+    let (code, c, stderr) = driver_emit(&project, &out, &[outside]);
+    assert_eq!(code, Some(0), "outside source; stderr:\n{stderr}");
+    let quoted = format!("\"{outside}\"");
+    assert!(
+        line_files(&c).contains(quoted.as_str()),
+        "an outside source keeps its absolute spelling; the directives name {:?}",
+        line_files(&c)
+    );
+
+    let (code, c, stderr) = driver_emit(&project, &out, &["../proj/main.clo"]);
+    assert_eq!(code, Some(0), "parent spelling; stderr:\n{stderr}");
+    assert!(
+        line_files(&c).contains("\"main.clo\""),
+        "a spelling that leads back inside is relative; the directives name {:?}",
+        line_files(&c)
+    );
+    assert!(!c.contains(root.to_str().expect("UTF-8 scratch path")), "no absolute path in the C");
+}
+
+/// A relative spelling keeps the file name the user wrote: a symbolic link is
+/// named as the link, a name that starts with `-` is written `./-…` and still
+/// reaches the compiler as a file, and a name holding `"` and `\` is escaped
+/// in the `#line` directive, so the unit still builds.
+#[cfg(unix)]
+#[test]
+fn should_name_the_written_file_when_the_driver_spells_a_source_relative_to_the_folder() {
+    let scratch = ScratchDir::new("driver-names");
+    let root = std::fs::canonicalize(scratch.path()).expect("canonical scratch folder");
+    let out = root.join("out.c");
+    std::fs::create_dir_all(root.join("real")).expect("target folder");
+    std::fs::write(root.join("real/real.clo"), DRIVER_PROGRAM).expect("link target");
+    std::os::unix::fs::symlink(root.join("real/real.clo"), root.join("link.clo")).expect("symbolic link");
+    std::fs::write(root.join("-dash.clo"), DRIVER_PROGRAM).expect("dash source");
+    std::fs::write(root.join("q\"uo\\te.clo"), DRIVER_PROGRAM).expect("quoted source");
+
+    let cases = [
+        ("link.clo", "\"link.clo\""),
+        ("-dash.clo", "\"./-dash.clo\""),
+        ("q\"uo\\te.clo", "\"q\\\"uo\\\\te.clo\""),
+    ];
+    for (name, directive) in cases {
+        let absolute = root.join(name);
+        let absolute = absolute.to_str().expect("UTF-8 scratch path");
+        let (code, c, stderr) = driver_emit(&root, &out, &[absolute]);
+        assert_eq!(code, Some(0), "{name}: stderr:\n{stderr}");
+        assert!(
+            line_files(&c).contains(directive),
+            "{name}: expected a `#line` naming {directive}; the directives name {:?}",
+            line_files(&c)
+        );
+        assert!(!c.contains(root.to_str().expect("UTF-8 scratch path")), "{name}: no absolute path in the C");
+        if name.contains('"') && tool_available("cc") {
+            let object = root.join("out.o");
+            let build = Command::new("cc")
+                .args(["-std=c99", "-Wall", "-Wextra", "-Werror", "-c", "-o"])
+                .arg(&object)
+                .arg(&out)
+                .output()
+                .expect("spawn cc");
+            assert!(
+                build.status.success(),
+                "{name}: the escaped directive must build; stderr:\n{}",
+                String::from_utf8_lossy(&build.stderr)
+            );
+        }
+    }
+}
+
 /// Every name the rc24 toolchain's hosted legs define or declare is in the
 /// committed list. The case runs only with `CLORRAINE_RC24_ROOT` set, and a
 /// set but unusable root fails rather than skips.
