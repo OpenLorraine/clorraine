@@ -92,7 +92,7 @@ impl<'a> Emitter<'a> {
                 continue;
             }
             let base = suffix_base(c_name);
-            self.emit_drop_expr(&format!("{base}.{field}"), &field_ty);
+            self.emit_drop_expr(&format!("{base}.{}", super::member_c_name(&field)), &field_ty);
         }
     }
 
@@ -233,7 +233,7 @@ impl<'a> Emitter<'a> {
                 continue;
             }
             let base = suffix_base(c_name);
-            parts.push(self.drop_expr_text(&format!("{base}.{field}"), &field_ty)?);
+            parts.push(self.drop_expr_text(&format!("{base}.{}", super::member_c_name(&field)), &field_ty)?);
         }
         if parts.is_empty() {
             Some("0".to_owned())

@@ -63,10 +63,11 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 let base_c = self.deref_base(base, self.value(base));
+                let member = super::member_c_name(name);
                 if matches!(base_ty.kind, TyKind::Raw(_)) {
-                    format!("{base_c}->{name}")
+                    format!("{base_c}->{member}")
                 } else {
-                    format!("{base_c}.{name}")
+                    format!("{base_c}.{member}")
                 }
             }
             ValueKind::Index { base, index } => {
@@ -203,10 +204,11 @@ impl<'a> Emitter<'a> {
                         }
                     }
                     let through_raw = matches!(ty.kind, TyKind::Raw(_));
+                    let member = super::member_c_name(field);
                     text = if through_raw {
-                        format!("{text}->{field}")
+                        format!("{text}->{member}")
                     } else {
-                        format!("{text}.{field}")
+                        format!("{text}.{member}")
                     };
                     ty = self.field_type(&ty, field);
                 }
@@ -261,10 +263,11 @@ impl<'a> Emitter<'a> {
             PlaceBase::EnvField {
                 field, by_pointer, ..
             } => {
+                let member = super::member_c_name(field);
                 if *by_pointer {
-                    format!("(*__env->{field})")
+                    format!("(*__env->{member})")
                 } else {
-                    format!("(__env->{field})")
+                    format!("(__env->{member})")
                 }
             }
             // The temporary holds the address of the aliased element, so the
@@ -581,8 +584,20 @@ impl<'a> Emitter<'a> {
             return "0".to_owned();
         };
         let rest = segments[1..].join(".");
-        if self.enums.contains_key(first) {
-            return format!("{first}_{rest}");
+        // An enum member is its folded value, parenthesized so a negative
+        // value stays one operand. The literal has the same C type and stays
+        // an integer constant expression, so it serves a case label, an array
+        // extent, and a static initializer alike.
+        if let Some(info) = self.enums.get(first) {
+            // A member the emitted enum does not hold (two modules declaring
+            // enums of one name, which the emitter does not tell apart) is
+            // written as a reserved name that nothing in the unit declares, so
+            // the C build always fails instead of reading a plausible wrong
+            // value, a same-named local, or a header macro.
+            return match info.values.iter().find(|(member, _)| *member == rest) {
+                Some((_, value)) => format!("({value})"),
+                None => format!("__cl_undeclared_{first}_{rest}"),
+            };
         }
         // A single-segment name that resolves to a function is a function
         // value: a bare identifier names the function (there is no `&`), so it
@@ -632,7 +647,7 @@ impl<'a> Emitter<'a> {
         if rest.is_empty() {
             base
         } else {
-            format!("{base}.{rest}")
+            format!("{base}.{}", super::member_path(segments[1..].iter().map(String::as_str)))
         }
     }
 
@@ -687,7 +702,8 @@ impl<'a> Emitter<'a> {
         Some((id.clone(), self.substitute(&info.ty)))
     }
 
-    /// The module-level binding a dotted name names, with its field path.
+    /// The module-level binding a dotted name names, with its field path
+    /// already spelled as C members.
     ///
     /// A name whose head is a module-level binding names that binding with
     /// its fields (`h.call`); otherwise the leading segments spell the
@@ -715,7 +731,10 @@ impl<'a> Emitter<'a> {
                 .iter()
                 .find(|(id, _)| id.module == module && &id.name == name)
             {
-                return Some((id.clone(), segments[split + 1..].join(".")));
+                return Some((
+                    id.clone(),
+                    super::member_path(segments[split + 1..].iter().map(String::as_str)),
+                ));
             }
         }
         let head = |id: &crate::ir::GlobalId| &id.name == first;
@@ -724,7 +743,7 @@ impl<'a> Emitter<'a> {
             .iter()
             .find(|(id, _)| head(id) && id.module == self.current_module)
         {
-            return Some((id.clone(), rest.join(".")));
+            return Some((id.clone(), super::member_path(rest.iter().map(String::as_str))));
         }
         let mut candidates = self.globals.iter().filter(|(id, _)| head(id));
         let head_match = match candidates.next() {
@@ -732,7 +751,7 @@ impl<'a> Emitter<'a> {
             None => None,
         };
         if let Some((id, _)) = head_match {
-            return Some((id.clone(), rest.join(".")));
+            return Some((id.clone(), super::member_path(rest.iter().map(String::as_str))));
         }
         None
     }
@@ -1382,10 +1401,11 @@ impl<'a> Emitter<'a> {
                         // A copied capture is the field itself; a borrow
                         // capture holds the enclosing frame's address, so the
                         // call dereferences the field first.
+                        let member = super::member_c_name(callee);
                         return Some(match capture.mode {
-                            CaptureMode::Copy => format!("(__env->{callee})"),
+                            CaptureMode::Copy => format!("(__env->{member})"),
                             CaptureMode::ReadOnlyBorrow | CaptureMode::WriteBorrow => {
-                                format!("(*__env->{callee})")
+                                format!("(*__env->{member})")
                             }
                         });
                     }

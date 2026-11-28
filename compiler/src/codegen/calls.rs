@@ -493,7 +493,11 @@ impl Emitter<'_> {
                         .first()
                         .and_then(offsetof_field_name)
                         .unwrap_or_default();
-                    format!("offsetof({}, {})", c_type(&ty, &self.sema.table), field)
+                    format!(
+                        "offsetof({}, {})",
+                        c_type(&ty, &self.sema.table),
+                        super::member_c_name(&field)
+                    )
                 }
                 None => "0".to_owned(),
             },

@@ -1507,7 +1507,8 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("enumctl", scoped);
-    assert_contains("enumctl", &emitted, "e = E_B;");
+    // An enum member is emitted as its folded value.
+    assert_contains("enumctl", &emitted, "e = (1);");
     assert_contains("enumctl", &emitted, "return (i32)(e);");
 
     let qualified = r#"module spec.cc.impl.enumqual;

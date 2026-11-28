@@ -1561,7 +1561,7 @@ impl<'a> Emitter<'a> {
         // fields are zeroed afterwards; zeroing has no side effects.
         for (field, value) in fields {
             let field_ty = self.field_type(ty, field);
-            let sub = format!("{target_c}.{field}");
+            let sub = format!("{target_c}.{}", super::member_c_name(field));
             if field_ty.is_fixed_array() {
                 if let ValueKind::ArrayLit { elements, fill } = &value.kind {
                     if let Some(stored) = self.array_assign_expr(&sub, &field_ty, elements, fill) {
@@ -1636,7 +1636,7 @@ impl<'a> Emitter<'a> {
                 continue;
             }
             let field_ty = self.field_type(ty, field);
-            let sub = format!("{target_c}.{field}");
+            let sub = format!("{target_c}.{}", super::member_c_name(field));
             // C cannot assign an array, so an omitted fixed-array field is
             // zeroed through its address; every other omitted field takes its
             // empty state as a store.

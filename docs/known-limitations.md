@@ -121,21 +121,32 @@ use `p96RectFill`.
 
 ## 7. C names: source names, runtime symbols, and generated helpers
 
-### Locals and parameters
+### Source names: locals, parameters, fields, and captures
 
 A Clorraine identifier can be a C keyword (`int`, `restrict`, `_Bool`), an
 identifier C reserves for the implementation (`__LINE__`, `_Pragma`, any name
 that starts with `__` or with `_` and a capital letter), or a name that the
 emitted unit's headers and runtime define or declare (`NULL`, `EOF`, `errno`,
 `memcpy`, `MEMF_CHIP`, `SysBase`, `textPen`, `FreeString`). The emitter writes
-such a local or parameter with a stable `_0` suffix: `int` becomes `int_0`,
-`EOF` becomes `EOF_0`, and `EOF_2` (whose root is escaped) becomes `EOF_2_0`.
-Every other name keeps its source spelling, and a shadowed or duplicate name
-still takes the `_1`, `_2`, … counter, which steps over header names. This
-replaces the old `cl_` prefix for keywords, so a keyword local that used to be
-`cl_int` is now `int_0`. Compiler-generated locals (`__cl_tmp0`, `__env`,
-`__cl_ret`, the generated owners `__cl_owned<N>`) keep their spellings; a
-source local spelled like one of them is escaped like any reserved name.
+such a local, parameter, struct field, or captured binding with a stable `_0`
+suffix: `int` becomes `int_0`, `EOF` becomes `EOF_0`, and `EOF_2` (whose root
+is escaped) becomes `EOF_2_0`. Every other name keeps its source spelling, and
+a shadowed or duplicate local still takes the `_1`, `_2`, … counter, which
+steps over header names. This replaces the old `cl_` prefix for keywords, so a
+keyword local that used to be `cl_int` is now `int_0`. Compiler-generated
+locals (`__cl_tmp0`, `__env`, `__cl_ret`, the generated owners
+`__cl_owned<N>`) keep their spellings; a source local spelled like one of them
+is escaped like any reserved name. A field is spelled the same way at its
+definition and at every access, including raw-pointer reads, `offsetof`, and
+drops; the members of the runtime's own structs (a view's `ptr` and `len`, a
+callable's `fn` and `env`) are in no escape class and keep their spelling.
+
+An enum constant is not a C macro. Each use of `Enum.Member` is emitted as its
+folded value in parentheses (`INT.MAX` is `(1)`), so a constant spelled like a
+header macro (`enum INT { MAX }` against `INT_MAX`), a local (`Color_Red`
+beside `enum Color { Red }`), or another enum's constant (`enum A_B { C }`
+beside `enum A { B_C }`) no longer collides. The emitted C keeps each enum's
+`typedef` but no longer names its constants.
 
 The header and runtime names are a committed list,
 `compiler/src/codegen/c_names.txt`, built into `clc` so emission does not
@@ -149,7 +160,6 @@ header or shim change adds one.
 
 | Limit | Effect | Guidance |
 |---|---|---|
-| Struct fields, closure captures, and enum constants | They still reach C with their source spelling, so a field named `long` or `EOF`, a captured local named `int`, or an enum whose constant spells a header macro (`enum INT { MAX }` is `INT_MAX`) can fail the C build. A local spelled like one of the program's enum constants (`Color_Red` beside `enum Color { Red }`) is also rewritten by the constant's macro | Rename the field, capture, enum member, or local |
 | Other C libraries and toolchains | The list covers the legs above; a host build against another C library or another compiler can still meet a macro the list does not hold | Use the SDK image or the rc24 toolchain, or rename the local |
 | vbcc predefined macros | vbcc cannot print its own predefines. Every predefine found by probing `vbccm68k` on the compile matrix's line is reserved-shaped (`__VBCC__`, `__M68000`, `__INTSIZE`, …) and escaped by that rule; a non-reserved predefine nobody has found would be missed | Rename a local that a vbcc predefine rewrites |
 | A local spelled like one of the program's own symbols | A local named like a mangled function or global (`cl_Main_helper`) or a generated type (`ClPoint`, `ClSlice_u8`) is not escaped and hides that symbol inside its function | Do not name locals with the `cl_` or `Cl` prefixes |
@@ -207,9 +217,12 @@ cases.
 | A member or element of a by-value struct or conditional rvalue used as a prefix row (`make().r`) | The row-temporary fill takes the address of the rvalue, which C rejects. | Bind the rvalue to a local first, then use its member or element. |
 | A struct-literal prefix element with a fixed-array field, into a volatile array | The struct-field store path does not carry the outer target's volatile qualifier, so it may emit `memcpy` into volatile storage. | Fill the field element by element. |
 | A `for borrow` alias over volatile storage, or a `borrow` call argument taken from a volatile field | The borrow conversion or the call argument discards the `volatile` qualifier before the fill; the strict build rejects it. | Access the volatile storage through its original lvalue or an explicit volatile intrinsic. |
+| Two modules that declare enums of the same name | The emitter keeps one declaration per enum name, so a member both declare reads the kept declaration's value (`Color.Red` can print the other module's `Red`); a member only the other declaration holds fails the C build with an undeclared `__cl_undeclared_Color_Blue`; and a member only the first module (in module-name order) declares can be rejected in that module with `E10212`. | Give enums unique names across the program's modules. |
+| A module-qualified or alias-imported enum member (`Probe.Lib.Mode.Auto`, `import { Flag as F }` then `F.Lo`) | The front end accepts it, but the emitter writes the dotted name into the C, so every leg fails the build with an undeclared identifier. | Import the enum under its own name and write `Mode.Auto`. |
+| `offsetof` under vbcc | vbcc's headers do not declare `offsetof` for the emitted unit, so a hosted-amiga program that uses `offsetof` fails the vbcc build with an implicit declaration; m68k GCC builds it. | Use m68k GCC for a program that needs `offsetof`. |
 
 The enum member policy uses the target ABI layout for `sizeof`, so an enum
-macro agrees with the runtime C `sizeof`. A value-position `const` that reads
+member's emitted value agrees with the runtime C `sizeof`. A value-position `const` that reads
 `sizeof` still stays a runtime place; only a constant context folds it.
 
 ## 9. CI is host-only

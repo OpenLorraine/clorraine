@@ -12,6 +12,15 @@
 //! cases also build the `hosted-amiga` unit with vbcc, the second m68k
 //! toolchain.
 //!
+//! The same holds in every other position a source name reaches C. A struct
+//! field or a closure-capture field spelled like a C keyword or a header name
+//! builds and reads back exactly what was stored. An enum member is an
+//! emitted constant, never a C macro, so an `<Enum>_<Member>` spelling that
+//! equals a header macro, a local, or another enum's constant still builds
+//! and prints the member's value. One enum case also builds with the release
+//! line of the compile matrix, where a redefined macro is only a warning and
+//! would silently change a value.
+//!
 //! Every fixture is a valid program. The front end must accept it with no
 //! diagnostic at all, so a failure always comes from the emitted C or from the
 //! program's output, never from a rejected source.
@@ -123,6 +132,35 @@ impl Profile {
     }
 }
 
+/// The line of the compile matrix a run leg builds the emitted C with.
+#[derive(Clone, Copy, Debug)]
+enum Build {
+    /// The debug line: `-O0 -g` with the strict warnings as errors.
+    Debug,
+    /// The release line: `-O2`, unused sections collected, and stripped, with
+    /// no `-Werror`, so a warning the debug line rejects reaches the program.
+    Release,
+}
+
+impl Build {
+    /// The optimization, warning, and link flags of this line; they follow
+    /// `-std=c99` and the target flags.
+    fn flags(self) -> &'static [&'static str] {
+        match self {
+            Build::Debug => &["-O0", "-g", "-Wall", "-Wextra", "-Werror"],
+            Build::Release => &["-O2", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", "-s"],
+        }
+    }
+
+    /// The suffix that keeps this line's files and leg names apart.
+    fn suffix(self) -> &'static str {
+        match self {
+            Build::Debug => "",
+            Build::Release => "-release",
+        }
+    }
+}
+
 /// One leg of the compile matrix a case is checked on.
 #[derive(Clone, Copy, Debug)]
 enum Leg {
@@ -134,10 +172,19 @@ enum Leg {
     HostedAmiga13,
     /// Build the `hosted-amiga` unit with vbcc; build-only.
     Vbcc,
+    /// The host leg built with the release line.
+    HostRelease,
+    /// The `hosted-amiga` leg built with the release line.
+    HostedAmigaRelease,
+    /// The `hosted-amiga-13` leg built with the release line.
+    HostedAmiga13Release,
 }
 
 /// The three profiles every run case builds and runs on.
 const RUN_LEGS: &[Leg] = &[Leg::Host, Leg::HostedAmiga, Leg::HostedAmiga13];
+
+/// The three run legs built with the release line instead of the debug line.
+const RELEASE_RUN_LEGS: &[Leg] = &[Leg::HostRelease, Leg::HostedAmigaRelease, Leg::HostedAmiga13Release];
 
 /// The three run legs plus the vbcc build of the `hosted-amiga` unit.
 const RUN_AND_VBCC_LEGS: &[Leg] = &[Leg::Host, Leg::HostedAmiga, Leg::HostedAmiga13, Leg::Vbcc];
@@ -225,47 +272,60 @@ fn run_bounded(program: &Path, dir: &Path) -> Result<Output, String> {
         .map_err(|err| format!("host: cannot collect the program output: {err}"))
 }
 
-/// The host leg: emit, build with `cc -std=c99 -O0 -g -Wall -Wextra -Werror`,
-/// run, and compare stdout and the exit status.
-fn host_leg(scratch: &ScratchDir, tag: &str, sources: &[PathBuf], expected: &str) -> Result<(), String> {
-    let c_path = scratch.path().join("host.c");
+/// The host leg: emit, build with `cc -std=c99` and the flags of `build`
+/// (`-O0 -g -Wall -Wextra -Werror` for the debug line), run, and compare
+/// stdout and the exit status.
+fn host_leg(
+    scratch: &ScratchDir,
+    tag: &str,
+    build: Build,
+    sources: &[PathBuf],
+    expected: &str,
+) -> Result<(), String> {
+    let leg = format!("host{}", build.suffix());
+    let c_path = scratch.path().join(format!("{leg}.c"));
     emit(tag, Profile::Host, sources, &c_path);
-    let program = scratch.path().join("host-program");
+    let program = scratch.path().join(format!("{leg}-program"));
     let built = Command::new("cc")
-        .args(["-std=c99", "-O0", "-g", "-Wall", "-Wextra", "-Werror", "-o"])
+        .arg("-std=c99")
+        .args(build.flags())
+        .arg("-o")
         .arg(&program)
         .arg(&c_path)
         .output()
         .expect("failed to spawn the host C compiler");
     if !built.status.success() {
         return Err(format!(
-            "host: the C compiler rejected the emitted C:\n{}",
+            "{leg}: the C compiler rejected the emitted C:\n{}",
             excerpt(&text(&built.stderr))
         ));
     }
     let run = run_bounded(&program, scratch.path())?;
-    check_run("host", run.status.code(), &text(&run.stdout), &text(&run.stderr), expected)
+    check_run(&leg, run.status.code(), &text(&run.stdout), &text(&run.stderr), expected)
 }
 
-/// An m68k leg: emit for `profile`, build with the debug line of the compile
-/// matrix and the given libnix runtime, run under a bounded `vamos` in the
-/// program's directory, and compare stdout and the exit status.
+/// An m68k leg: emit for `profile`, build with the `build` line of the
+/// compile matrix and the given libnix runtime, run under a bounded `vamos`
+/// in the program's directory, and compare stdout and the exit status.
 fn m68k_leg(
     scratch: &ScratchDir,
     tag: &str,
     profile: Profile,
     crt: &str,
+    build: Build,
     sources: &[PathBuf],
     expected: &str,
 ) -> Result<(), String> {
-    let leg = profile.name();
+    let leg = format!("{}{}", profile.name(), build.suffix());
     let c_path = scratch.path().join(format!("{leg}.c"));
     emit(tag, profile, sources, &c_path);
     let binary = scratch.path().join(format!("{leg}-program"));
     let built = Command::new("m68k-amigaos-gcc")
         .arg("-std=c99")
         .arg(format!("-mcrt={crt}"))
-        .args(["-m68000", "-fwrapv", "-O0", "-g", "-Wall", "-Wextra", "-Werror", "-o"])
+        .args(["-m68000", "-fwrapv"])
+        .args(build.flags())
+        .arg("-o")
         .arg(&binary)
         .arg(&c_path)
         .args(["-lamiga", "-lm"])
@@ -285,7 +345,7 @@ fn m68k_leg(
         .stdin(Stdio::null())
         .output()
         .expect("failed to spawn vamos");
-    check_run(leg, run.status.code(), &text(&run.stdout), &text(&run.stderr), expected)
+    check_run(&leg, run.status.code(), &text(&run.stdout), &text(&run.stderr), expected)
 }
 
 /// The vbcc leg: emit for `hosted-amiga` and build it with the vbcc line of
@@ -328,28 +388,43 @@ fn vbcc_leg(scratch: &ScratchDir, tag: &str, sources: &[PathBuf]) -> Result<(), 
     ))
 }
 
-/// Checks `sources` on every leg in `legs` and fails with every failing leg.
+/// Checks `sources` on every leg in `legs` and returns one message per
+/// failing leg.
 ///
-/// A run leg must build under the strict flags, exit 0, and print exactly
-/// `expected`; the vbcc leg must build. The m68k legs skip with a `skip:` note
-/// when `m68k-amigaos-gcc` or `vamos` is absent, and the vbcc leg when `vc` is
-/// absent. Every leg runs even after an earlier one fails, so one report names
-/// every leg the case breaks on.
-fn assert_legs(tag: &str, sources: &[PathBuf], expected: &str, legs: &[Leg]) {
+/// A run leg must build with its line of the compile matrix, exit 0, and
+/// print exactly `expected`; the vbcc leg must build. The m68k legs skip with
+/// a `skip:` note when `m68k-amigaos-gcc` or `vamos` is absent, and the vbcc
+/// leg when `vc` is absent. Every leg runs even after an earlier one fails, so
+/// the result names every leg the case breaks on.
+fn leg_failures(tag: &str, sources: &[PathBuf], expected: &str, legs: &[Leg]) -> Vec<String> {
     let scratch = ScratchDir::new(tag);
     let m68k = tool_available("m68k-amigaos-gcc") && tool_available("vamos");
     let vbcc = tool_available("vc");
     let mut failures = Vec::new();
     for &leg in legs {
         let outcome = match leg {
-            Leg::Host => host_leg(&scratch, tag, sources, expected),
-            Leg::HostedAmiga | Leg::HostedAmiga13 if !m68k => {
+            Leg::Host => host_leg(&scratch, tag, Build::Debug, sources, expected),
+            Leg::HostRelease => host_leg(&scratch, tag, Build::Release, sources, expected),
+            Leg::HostedAmiga
+            | Leg::HostedAmiga13
+            | Leg::HostedAmigaRelease
+            | Leg::HostedAmiga13Release
+                if !m68k =>
+            {
                 eprintln!("skip: {tag}: m68k-amigaos-gcc or vamos is absent; the {leg:?} leg did not run");
                 Ok(())
             }
-            Leg::HostedAmiga => m68k_leg(&scratch, tag, Profile::HostedAmiga, "nix20", sources, expected),
+            Leg::HostedAmiga => {
+                m68k_leg(&scratch, tag, Profile::HostedAmiga, "nix20", Build::Debug, sources, expected)
+            }
             Leg::HostedAmiga13 => {
-                m68k_leg(&scratch, tag, Profile::HostedAmiga13, "nix13", sources, expected)
+                m68k_leg(&scratch, tag, Profile::HostedAmiga13, "nix13", Build::Debug, sources, expected)
+            }
+            Leg::HostedAmigaRelease => {
+                m68k_leg(&scratch, tag, Profile::HostedAmiga, "nix20", Build::Release, sources, expected)
+            }
+            Leg::HostedAmiga13Release => {
+                m68k_leg(&scratch, tag, Profile::HostedAmiga13, "nix13", Build::Release, sources, expected)
             }
             Leg::Vbcc if !vbcc => {
                 eprintln!("skip: {tag}: vc is absent; the vbcc leg did not run");
@@ -361,6 +436,13 @@ fn assert_legs(tag: &str, sources: &[PathBuf], expected: &str, legs: &[Leg]) {
             failures.push(message);
         }
     }
+    failures
+}
+
+/// Checks `sources` on every leg in `legs`, as `leg_failures` does, and fails
+/// with every failing leg.
+fn assert_legs(tag: &str, sources: &[PathBuf], expected: &str, legs: &[Leg]) {
+    let failures = leg_failures(tag, sources, expected, legs);
     assert!(
         failures.is_empty(),
         "{tag}: {} of {} legs failed:\n\n{}",
@@ -376,6 +458,56 @@ fn identifier_tokens(c: &str) -> HashSet<&str> {
     c.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
         .filter(|token| token.chars().next().is_some_and(|first| !first.is_ascii_digit()))
         .collect()
+}
+
+/// The names of the macros a C text defines: the identifier after `define`
+/// on every `#define` directive line, whatever the spacing around the `#`.
+fn defined_macros(c: &str) -> Vec<&str> {
+    c.lines()
+        .filter_map(|line| {
+            let directive = line.trim_start().strip_prefix('#')?.trim_start();
+            let rest = directive.strip_prefix("define")?;
+            if !rest.starts_with(|ch: char| ch == ' ' || ch == '\t') {
+                return None;
+            }
+            let rest = rest.trim_start();
+            let end = rest
+                .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+                .unwrap_or(rest.len());
+            Some(&rest[..end])
+        })
+        .collect()
+}
+
+/// Emits `sources` for every profile and returns one message per `#define`
+/// that turns an enum member into a C macro: a macro named exactly like a
+/// header macro in `header_macros`, which redefines that header macro, or a
+/// macro whose name starts with an enum constant spelling in `constants`,
+/// under any suffix.
+fn enum_macro_failures(tag: &str, sources: &[PathBuf], header_macros: &[&str], constants: &[&str]) -> Vec<String> {
+    let mut failures = Vec::new();
+    for profile in [Profile::Host, Profile::HostedAmiga, Profile::HostedAmiga13] {
+        let leg = format!("{tag}-emit-{}", profile.name());
+        let scratch = ScratchDir::new(&leg);
+        let c_path = scratch.path().join("out.c");
+        let bytes = emit_bytes(&leg, profile, sources, &c_path);
+        let c = String::from_utf8_lossy(&bytes);
+        for name in defined_macros(&c) {
+            if header_macros.contains(&name) {
+                failures.push(format!(
+                    "{}: the emitted C redefines the header macro `{name}` for an enum member",
+                    profile.name()
+                ));
+            }
+            if let Some(constant) = constants.iter().find(|constant| name.starts_with(**constant)) {
+                failures.push(format!(
+                    "{}: the emitted C writes the enum constant `{constant}` as the C macro `{name}`",
+                    profile.name()
+                ));
+            }
+        }
+    }
+    failures
 }
 
 // ---------------------------------------------------------------------------
@@ -456,6 +588,85 @@ fn should_pass_arguments_when_parameters_are_named_after_c_macros_and_qualifiers
         &[fixture("parameter_and_lambda_names.clo")],
         "6 5\n",
         RUN_LEGS,
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Struct fields, closure captures, and enum constants
+// ---------------------------------------------------------------------------
+
+/// Struct fields named `long`, `int`, `EOF`, `errno`, `restrict`,
+/// `detailPen`, and `int_0` are built in literals, copied, held in
+/// module-level values, and read back field by field, and `long` is read once
+/// more through a `raw` pointer; the program prints `3 21 2`.
+#[test]
+fn should_read_back_every_field_on_every_leg_when_struct_fields_are_named_after_c_keywords_and_header_names() {
+    assert_legs(
+        "field-names",
+        &[fixture("field_names.clo")],
+        "3 21 2\n",
+        RUN_LEGS,
+    );
+}
+
+/// A lambda captures locals `int` and `EOF` by value and is invoked in place,
+/// after a lambda that captures `restrict` by `borrow` writes through it; the
+/// program prints 12.
+#[test]
+fn should_run_the_closure_on_every_leg_when_captured_bindings_are_named_after_c_keywords_and_macros() {
+    assert_legs(
+        "capture-names",
+        &[fixture("capture_names.clo")],
+        "12\n",
+        RUN_LEGS,
+    );
+}
+
+/// Enums `INT` and `MEMF` give the constant spellings `INT_MIN`, `INT_MAX`,
+/// `MEMF_PUBLIC`, and `MEMF_CHIP`, which are C and NDK header macros, and the
+/// same function has locals `INT_MAX` and `MEMF_CHIP`. The program prints
+/// `1 1 7 8`, and no emission writes an enum member as a C macro.
+#[test]
+fn should_print_member_values_without_c_macros_when_enum_constants_are_spelled_like_header_macros() {
+    let tag = "enum-macros";
+    let sources = [fixture("enum_macro_names.clo")];
+    let mut failures = leg_failures(tag, &sources, "1 1 7 8\n", RUN_LEGS);
+    failures.extend(enum_macro_failures(
+        tag,
+        &sources,
+        &["INT_MAX", "MEMF_CHIP"],
+        &["INT_MIN", "INT_MAX", "MEMF_PUBLIC", "MEMF_CHIP"],
+    ));
+    assert!(
+        failures.is_empty(),
+        "{tag}: {} checks failed:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
+}
+
+/// The constant spelling of `Color.Red` equals the local `Color_Red`, and
+/// `A_B.C` and `A.B_C` share the spelling `A_B_C`; the debug build prints
+/// `7 0 0 1`.
+#[test]
+fn should_print_member_values_on_every_leg_when_enum_constant_spellings_match_a_local_or_each_other() {
+    assert_legs(
+        "enum-spellings",
+        &[fixture("enum_constant_spellings.clo")],
+        "7 0 0 1\n",
+        RUN_LEGS,
+    );
+}
+
+/// The same program built with the release line, which does not turn a
+/// redefined macro into an error, still prints `7 0 0 1`.
+#[test]
+fn should_print_member_values_in_the_release_build_when_enum_constant_spellings_match_a_local_or_each_other() {
+    assert_legs(
+        "enum-spellings-release",
+        &[fixture("enum_constant_spellings.clo")],
+        "7 0 0 1\n",
+        RELEASE_RUN_LEGS,
     );
 }
 

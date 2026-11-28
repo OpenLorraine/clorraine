@@ -12,3 +12,10 @@
 | RV-004 | 1 | MINOR | docs/known-limitations.md | fixed |
 | RV-005 | 1 | MINOR | sanitizer-coverage | accepted |
 | SR-005 | 1 | MINOR | plans/c-name-integrity/03-01-source-names.md | fixed |
+| RV-006 | 2 | MAJOR | compiler/src/codegen/expr.rs | fixed |
+| RV-007 | 2 | MINOR | compiler/tests/c_name_integrity_impl_test.rs | fixed |
+| RV-008 | 2 | MINOR | compiler/src/{consts/mod.rs,sema/items.rs} | fixed |
+| RV-009 | 2 | MINOR | docs/known-limitations.md | fixed |
+| RV-010 | 2 | MINOR | compiler/src/codegen/expr.rs | fixed |
+| RV-011 | 2 | MINOR | compiler/tests/c_name_integrity_impl_test.rs | fixed |
+| RV-012 | 2 | MINOR | verification-process | fixed |

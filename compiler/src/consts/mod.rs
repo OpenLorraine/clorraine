@@ -539,7 +539,7 @@ impl<'a> ConstFolder<'a> {
             if let Some(declaring) = self.loaded.module(module_name) {
                 // A member expression is evaluated in the enum's declaring
                 // module and with the target ABI layout, because the emitted
-                // macro must agree with the runtime `sizeof` the C compiler
+                // value must agree with the runtime `sizeof` the C compiler
                 // spells. The emitter uses the same rule.
                 let saved_module = self.module;
                 let saved_extents = self.extents;

@@ -59,10 +59,14 @@ pub(super) struct GlobalInfo {
 
 /// A user enum with its declaration.
 pub(super) struct EnumInfo<'a> {
-    /// The module that declares the enum.
-    pub(super) module: String,
     /// The declaration.
     pub(super) decl: &'a EnumDecl,
+    /// Each member's folded value, in declaration order.
+    ///
+    /// A member use is emitted as its value, never as a C macro: a macro named
+    /// `<Enum>_<Member>` would rewrite every later token of that spelling, a
+    /// header's own macro of the same name, a local, or another enum's member.
+    pub(super) values: Vec<(String, i128)>,
 }
 
 /// One cleanup activation that is currently emitting.
@@ -482,10 +486,13 @@ impl<'a> Emitter<'a> {
                         self.structs.entry(decl.name.clone()).or_insert(decl);
                     }
                     Item::Enum(decl) => {
-                        self.enums.entry(decl.name.clone()).or_insert(EnumInfo {
-                            module: module.name.clone(),
-                            decl,
-                        });
+                        if !self.enums.contains_key(&decl.name) {
+                            let values = self.enum_member_values(module, decl);
+                            self.enums.insert(
+                                decl.name.clone(),
+                                EnumInfo { decl, values },
+                            );
+                        }
                     }
                     Item::GlobalLet(decl) => {
                         self.record_global(
@@ -621,6 +628,32 @@ impl<'a> Emitter<'a> {
                 .values()
                 .any(|signature| signature.name == symbol)
     }
+    /// The folded value of every member of `decl`, in declaration order.
+    ///
+    /// The sequence is folded with the declaring module's folder. The checker
+    /// already rejected a non-constant or out-of-range member; the literal
+    /// fallback keeps emission total if it is reached through a diagnostic
+    /// path.
+    fn enum_member_values(&self, module: &Module, decl: &EnumDecl) -> Vec<(String, i128)> {
+        let mut folder = crate::consts::ConstFolder::new(&self.sema.table, module, self.loaded);
+        if let Some(values) = folder.enum_member_values(&decl.name) {
+            return values;
+        }
+        let mut next: i128 = 0;
+        decl.members
+            .iter()
+            .map(|member| {
+                let value = member
+                    .value
+                    .as_ref()
+                    .and_then(crate::types::int_literal_value)
+                    .unwrap_or(next);
+                next = value + 1;
+                (member.name.clone(), value)
+            })
+            .collect()
+    }
+
     fn record_global(
         &mut self,
         module: &Module,
@@ -1263,13 +1296,38 @@ fn first_free_spelling(base: String, taken: impl Fn(&str) -> bool, source: bool)
     candidate
 }
 
-/// The C spelling of a local or parameter name the program wrote.
+/// The C spelling of a name the program wrote: a local, a parameter, a struct
+/// field, or a captured binding.
 ///
 /// The name is sanitized and then escaped with [`escape_c_name`], so a name C
 /// or the unit's headers would read differently gets the stable `_0` suffix
 /// and every other name keeps its source spelling.
 pub(super) fn source_c_name(name: &str) -> String {
     escape_c_name(&sanitize_identifier(name))
+}
+
+/// The C spelling of a member: a struct field or a closure environment's
+/// capture field.
+///
+/// Every place that writes a member name after `.` or `->`, or as the field
+/// of `offsetof`, spells it here, so a struct definition and every access to
+/// it agree without knowing the struct's type. The spelling is the escaped
+/// source name and takes no counter: member names are unique within their
+/// struct, and the escape is injective. The members of the runtime's own
+/// structs (a view's `ptr` and `len`, a callable's `fn` and `env`) are in no
+/// escape class, so they pass through unchanged.
+pub(super) fn member_c_name(name: &str) -> String {
+    source_c_name(name)
+}
+
+/// A dotted member path (`a.b.c`) with every segment spelled by
+/// [`member_c_name`].
+pub(super) fn member_path<'s>(segments: impl IntoIterator<Item = &'s str>) -> String {
+    segments
+        .into_iter()
+        .map(member_c_name)
+        .collect::<Vec<_>>()
+        .join(".")
 }
 
 /// The escaped spelling of a C identifier.

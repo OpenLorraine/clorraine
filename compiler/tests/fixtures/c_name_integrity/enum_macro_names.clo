@@ -1,0 +1,23 @@
+module NameIntegrity.EnumMacros;
+
+import { println } from std.io;
+
+enum INT : i32 {
+    MIN,
+    MAX,
+}
+
+enum MEMF : u32 {
+    PUBLIC,
+    CHIP,
+}
+
+func main(): i32 {
+    let INT_MAX: i32 = 7;
+    let MEMF_CHIP: i32 = 8;
+    let firstsAreZero: bool = i32(INT.MIN) == 0 && u32(MEMF.PUBLIC) == 0;
+    let maxValue: i32 = firstsAreZero ? i32(INT.MAX) : -1;
+    let chipValue: u32 = u32(MEMF.CHIP);
+    println($"{maxValue} {chipValue} {INT_MAX} {MEMF_CHIP}");
+    return 0;
+}

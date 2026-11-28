@@ -1,0 +1,37 @@
+module NameIntegrity.Fields;
+
+import { println } from std.io;
+
+struct Gps {
+    lat: i32;
+    long: i32;
+}
+
+struct S {
+    int: i32;
+    EOF: i32;
+    errno: i32;
+    restrict: i32;
+    detailPen: i32;
+    int_0: i32;
+}
+
+let home: Gps = Gps { lat: 1, long: 2 };
+let held: S = S { int: 1, EOF: 2, errno: 3, restrict: 4, detailPen: 5, int_0: 6 };
+
+func main(): i32 {
+    let g: Gps = Gps { lat: 1, long: 2 };
+    let h: Gps = g;
+    let s: S = S { int: 1, EOF: 2, errno: 3, restrict: 4, detailPen: 5, int_0: 6 };
+    let t: S = s;
+    let p: raw Gps = unsafe &g;
+    let viaPointer: i32 = unsafe p.long;
+    let fieldsHold: bool = h.lat == 1 && h.long == 2
+        && home.lat == 1 && home.long == 2
+        && t.int == 1 && t.EOF == 2 && t.errno == 3 && t.restrict == 4 && t.detailPen == 5 && t.int_0 == 6
+        && held.int == 1 && held.EOF == 2 && held.errno == 3 && held.restrict == 4 && held.detailPen == 5 && held.int_0 == 6;
+    let gpsSum: i32 = fieldsHold ? h.lat + h.long : -1;
+    let sSum: i32 = fieldsHold ? t.int + t.EOF + t.errno + t.restrict + t.detailPen + t.int_0 : -1;
+    println($"{gpsSum} {sSum} {viaPointer}");
+    return 0;
+}

@@ -1,0 +1,25 @@
+module NameIntegrity.EnumSpellings;
+
+import { println } from std.io;
+
+enum Color : u8 {
+    Red,
+}
+
+enum A_B : i32 {
+    C,
+}
+
+enum A : i32 {
+    X,
+    B_C,
+}
+
+func main(): i32 {
+    let Color_Red: i32 = 7;
+    let red: u8 = u8(Color.Red);
+    let single: i32 = i32(A_B.C);
+    let second: i32 = i32(A.B_C);
+    println($"{Color_Red} {red} {single} {second}");
+    return 0;
+}

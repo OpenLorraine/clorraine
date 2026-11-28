@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-11-28 12:28
-> **Progress**: 10/44 tasks (23%)
+> **Last Updated**: 2026-11-28 13:41
+> **Progress**: 20/44 tasks (45%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -135,33 +135,62 @@ SR-005 minor (the 03-01 vbcc row was stale) fixed in the plan doc.
 
 ## Phase 2: Fields, captures, enum constants
 
-> **Phase baseline tree**: _(recorded by exec-plan)_
+> **Phase baseline tree**: 7e42ce9f83b26a18b89f72be409e38a27b19cd6a (after Phase 1 commit `e42730c2`)
+> **Expected modification set**: `compiler/tests/c_name_integrity_{spec,impl}_test.rs`, `compiler/tests/fixtures/c_name_integrity/`, `compiler/src/codegen.rs`, `compiler/src/codegen/{program,expr,drop,guards,calls,function,cleanup}.rs`, pinned impl tests under `compiler/tests/` (incl. `compiler_robustness_impl_test.rs`, `checker_conformance_impl_test.rs`), `docs/known-limitations.md`, `site/guide/known-limitations.md`, this plan folder · scope mode: strict
 > **Reasoning**: high — many emission sites must spell one member name the same way.
 
 ### Step 2.1: Specification tests
 
 **Reference**: [07](07-testing-strategy.md) ST-7..ST-10 · [03-01](03-01-source-names.md) · AR-2, AR-15, AR-16, AR-18
 
-- [ ] 2.1.1 [spec-author] Add the ST-7..ST-10 fixtures and spec tests (ST-10 in the default and `--release` builds) — `compiler/tests/c_name_integrity_spec_test.rs`, `compiler/tests/fixtures/c_name_integrity/`
-- [ ] 2.1.2 Red phase: run the declared spec file; record ST-7..ST-10 failing
+- [x] 2.1.1 [spec-author] Add the ST-7..ST-10 fixtures and spec tests (ST-10 in the default and `--release` builds) — `compiler/tests/c_name_integrity_spec_test.rs`, `compiler/tests/fixtures/c_name_integrity/` ✅ (completed: 2026-11-28 13:24; delegated to the spec-test-author role, implementation-blind; four fixtures, five tests (ST-10 default and release); ST-7 also checks both module-level structs field by field, ST-8 also writes a `borrow` capture named `restrict`, ST-9 also checks every profile's emission for enum `#define`s)
+- [x] 2.1.2 Red phase: run the declared spec file; record ST-7..ST-10 failing ✅ (completed: 2026-11-28 13:24; 8 passed, 5 failed: ST-7 `two or more data types` (field `long`/`int`) and the `EOF` macro; ST-8 the capture struct's `int`/`restrict` fields; ST-9 `"INT_MIN"`/`"INT_MAX"`/`"MEMF_CHIP"` redefined and four enum `#define`s on every profile; ST-10 default `"A_B_C" redefined` and the `Color_Red` macro in the local's declaration; ST-10 release the `Color_Red` build error)
 
 ### Step 2.2: Implementation
 
 **Reference**: [03-01 §Source-name entry point](03-01-source-names.md#source-name-entry-point-ar-17) · AR-16, AR-18
 
-- [ ] 2.2.1 Add the member-spelling helper; spell struct members through it at the definition (`program.rs:886-889`, names at `:954`) and the expression sites (`expr.rs:66-70,205-210,583-636,711-735`) — `compiler/src/codegen/{program,expr}.rs`
-- [ ] 2.2.2 Spell members through the helper at every other site (drops, guards, `offsetof`, `program.rs:1468,1551,2781`, `function.rs:3148`); record the grep of `\.\{|->\{|offsetof` over `compiler/src/codegen/` and its result in the notes as the site audit — `compiler/src/codegen/{drop,guards,calls,function,program}.rs`
-- [ ] 2.2.3 Spell capture fields through the helper at the environment definition and every capture read — `compiler/src/codegen/{program,expr,function}.rs`
-- [ ] 2.2.4 Emit each enum constant use as its parenthesized folded value and remove the `#define` loop; update the seven enum-spelling pins (`compiler_robustness_impl_test.rs:449-450,465-466,576-577`, `checker_conformance_impl_test.rs:1510`) — `compiler/src/codegen/{program,expr}.rs`, `compiler/tests/{compiler_robustness,checker_conformance}_impl_test.rs`
-- [ ] 2.2.5 Green phase: ST-1..ST-11, ST-25 pass
+- [x] 2.2.1 Add the member-spelling helper; spell struct members through it at the definition (`program.rs:886-889`, names at `:954`) and the expression sites (`expr.rs:66-70,205-210,583-636,711-735`) — `compiler/src/codegen/{program,expr}.rs` ✅ (completed: 2026-11-28 13:30; `member_c_name` and `member_path` in `codegen.rs`; the struct definition (`program.rs`), `ValueKind::Member`, `Projection::Field`, and the local and global dotted paths (`expr.rs`) spell members through it)
+- [x] 2.2.2 Spell members through the helper at every other site (drops, guards, `offsetof`, `program.rs:1468,1551,2781`, `function.rs:3148`); record the grep of `\.\{|->\{|offsetof` over `compiler/src/codegen/` and its result in the notes as the site audit — `compiler/src/codegen/{drop,guards,calls,function,program}.rs` ✅ (completed: 2026-11-28 13:30; drops (`drop.rs:95,236`), literal field stores (`guards.rs:1564,1639`), `offsetof` (`calls.rs:497`, also the constant-context lowering, which reaches the same renderer), projection accessors (`program.rs:1522`), initializer and statement field stores (`program.rs:2752`, `function.rs:3157`); site audit in the notes)
+- [x] 2.2.3 Spell capture fields through the helper at the environment definition and every capture read — `compiler/src/codegen/{program,expr,function}.rs` ✅ (completed: 2026-11-28 13:30; the environment struct field (`program.rs` closure declarations), `PlaceBase::EnvField` reads, and the func-typed capture callee (`expr.rs`); environment literals are positional)
+- [x] 2.2.4 Emit each enum constant use as its parenthesized folded value and remove the `#define` loop; update the seven enum-spelling pins (`compiler_robustness_impl_test.rs:449-450,465-466,576-577`, `checker_conformance_impl_test.rs:1510`) — `compiler/src/codegen/{program,expr}.rs`, `compiler/tests/{compiler_robustness,checker_conformance}_impl_test.rs` ✅ (completed: 2026-11-28 13:30; each enum keeps its folded member values on `EnumInfo` (folded once in `collect`); `path()` writes `(<value>)`; `emit_enum` writes only the typedef; seven pins updated, listed in the notes)
+- [x] 2.2.5 Green phase: ST-1..ST-11, ST-25 pass ✅ (completed: 2026-11-28 13:30; spec file 13 passed, 0 failed; `cargo test --workspace --no-fail-fast` rc=0 after the seven enum pins)
 
 ### Step 2.3: Implementation tests and hardening
 
-- [ ] 2.3.1 Add impl tests: keyword-named and class-3 fields through every member form (07 list) built with the strict host and m68k flags; a capture through each capture site; update and list pins — `compiler/tests/c_name_integrity_impl_test.rs`
-- [ ] 2.3.2 Known limitations: re-evaluate both files; update §7 for fields, captures, and enum constants emitted as values
-- [ ] 2.3.3 Phase gate: `make check`
+- [x] 2.3.1 Add impl tests: keyword-named and class-3 fields through every member form (07 list) built with the strict host and m68k flags; a capture through each capture site; update and list pins — `compiler/tests/c_name_integrity_impl_test.rs` ✅ (completed: 2026-11-28 13:35; two cases: every member form plus copy, func-typed, and borrow captures (`13 4 13 5 8 4 30 12 7 9` on host, nix20, nix13; the emitted C shows `rows.register_0[0]`, `FreeString(owner.int_0)`, `offsetof(ClInner, EOF_0)`, `(__env->register_0)(x)`, `(*__env->restrict_0)`), and the runtime members `ptr`/`len`/`fn`/`env` kept by the escape; no further pins)
+- [x] 2.3.2 Known limitations: re-evaluate both files; update §7 for fields, captures, and enum constants emitted as values ✅ (completed: 2026-11-28 13:35; §7 part retitled "Source names: locals, parameters, fields, and captures", fields and captures described, enum constants emitted as values, the fields/captures/enum limit row removed; §8's "an enum macro agrees with `sizeof`" corrected to the emitted value; site summary re-read: no naming rows, its enum bullets stay true, unchanged)
+- [x] 2.3.3 Phase gate: `make check` ✅ (completed: 2026-11-28 13:41; `make check IMAGE=clorraine-sdk:windows-cli` rc=0, 165 suites ok, fuzz 28 cases 0 failures)
 
 **Verify (gate)**: `make check`
+
+**Review (2026-11-28)**: correctness reviewer (general agent with the brief), memory-safety
+auditor, emission-integrity auditor, in parallel on the phase diff from baseline `7e42ce9f`.
+Memory safety: no finding (sibling owned fields `int`/`int_0` probed under ASan; a deliberate
+wrong-member mutation was caught). Emission: 20,328 base/head emissions, every difference an
+intended member spelling or enum value; one MINOR, the same root as RV-006. Correctness: RV-006
+major (an enum member the emitter's same-named enum lacks became a silent `(0)`, where base failed
+the C build); RV-007 minor (the member-form test reached 10 of 18 member sites); RV-008 minor (two
+comments still named the enum macros). Auto-design rulings (fix baseline `842266f2`): RV-006 fixed
+by keeping the undeclared `<Enum>_<Member>` spelling for a missing member, with a regression case;
+RV-007 fixed by adding module-initializer, func-typed-field, conditional-literal, and qualified
+shapes, mutation-checked: the projection accessor and the module-initializer field store are now
+caught; the `path()` field branches, the guarded literal stores (`guards.rs:1564,1639`), and the
+drop-expression form (`drop.rs:236`) are reached by no source form found and stay covered by
+inspection and the two auditors' sweeps, and the test's doc comment names only what it proves;
+RV-008 fixed; RV-009 (the pre-existing enum and vbcc `offsetof` defects both auditors found) recorded
+in `docs/known-limitations.md` §8. Re-review (correctness reviewer, once, on the fix diff):
+RV-006 and RV-008 resolved; RV-010 minor (a missing member's `<Enum>_<Member>` spelling could still
+meet a same-named local or header macro) fixed by writing it as `__cl_undeclared_<Enum>_<Member>`,
+which nothing declares, with the regression case beside a local `Color_Blue`, and the §8 row
+corrected (with the `E10212` case); RV-011 minor (`guards.rs:1564` and `drop.rs:236` are reachable:
+a view-array struct literal and an owned struct literal with a guarded field in a short-circuit
+operand) fixed by adding both shapes, mutation-checked as caught; RV-012 minor (the mutation script
+restored files with their old timestamps, so cargo kept a library built from the last mutant)
+fixed by touching the restored files, a fresh rebuild before every later run, and a script that
+updates the timestamp on restore. Still unreached and covered by inspection: the `path()` field
+branches (`expr.rs` local dotted path and `global_binding_path`) and `guards.rs:1639` (an omitted
+literal field, unreachable from source because a literal lists every field, E10203).
 
 ---
 
@@ -329,7 +358,17 @@ reviewed against a stable base.
   candidate that is a C keyword or a listed name. Reserved-shaped candidates are not skipped:
   an escaped reserved name stays reserved-shaped by design (`__LINE___0`), so skipping class 2
   would never terminate.
-- Member-site audit (2.2.2): _(recorded during execution)_
+- Member-site audit (2.2.2): `grep -nE '\.\{|->\{|offsetof' compiler/src/codegen/*.rs compiler/src/codegen.rs`
+  after the change gives 26 lines: every member write (`drop.rs:95,236`, `expr.rs:68,70,209,211`
+  (`ValueKind::Member`, `Projection::Field`), `expr.rs:268,270,1403,1405` (captures),
+  `expr.rs:647` (local dotted path), `function.rs:3157`, `guards.rs:1564,1639`,
+  `program.rs:1522,2752`, `calls.rs:497` (`offsetof`)) spells the member through
+  `member_c_name`/`member_path`; `expr.rs:635` joins a global's field path that
+  `global_binding_path` already spelled with `member_path`; the rest are comments, the
+  `offsetof` intrinsic name, its field-name extractor, and `program.rs:4206` (a module-qualified
+  lookup key, not C). The struct definition (`program.rs` `emit_struct_definitions`) and the
+  closure environment definition use `declarator(…, &member_c_name(…))`; struct and environment
+  literals are positional and carry no member names.
 - Pins updated, Phase 1 (each a source name that is now escaped by design; no spec-test pin
   changed):
   - `compiler/src/codegen.rs` unit tests: `cl_int`/`cl_return`/`cl_while` → `int_0`/`return_0`/
@@ -348,3 +387,10 @@ reviewed against a stable base.
     `__cl_tmp0_1`), the local `__env` → `__env_0` (was `__env_1`).
   - `codegen_ownership_impl_test.rs:381`: doc comment `cl_int` → `int_0`.
   - No test pins a stdlib parameter spelling (`index`, `socket`); none failed.
+- Pins updated, Phase 2 (enum constants emitted as values; no spec-test pin changed):
+  - `compiler_robustness_impl_test.rs`: `should_emit_folded_enum_members` (`#define E_A 5`/`E_B 6`
+    → `(i32)((5))`/`(i32)((6))`, no `#define E_`); `should_emit_in_range_enum_macros` renamed
+    `should_emit_in_range_enum_values`, its program reads both members (`(i32)((254))`,
+    `(i32)((255))`); `should_emit_a_cross_module_enum_member` (`#define E_A 3`/`E_B 4` →
+    `(i32)((3))`/`(i32)((4))`).
+  - `checker_conformance_impl_test.rs:1510`: `e = E_B;` → `e = (1);`.

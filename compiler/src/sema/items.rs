@@ -95,7 +95,7 @@ impl Checker<'_, '_> {
             // members: a later non-integer member must not hide an earlier
             // out-of-range value. The enum member policy is the target ABI,
             // so the extent folder supplies the same `sizeof` layout the
-            // emitted macro and the walk use.
+            // emitted value and the walk use.
             if let TyKind::Scalar(scalar) = backing.kind {
                 if let Some(folded) = self.extent_folder.integer_in(value, &backing) {
                     if !int_fits(folded, scalar) {

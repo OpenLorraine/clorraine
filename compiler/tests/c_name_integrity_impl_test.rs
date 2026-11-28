@@ -1310,6 +1310,227 @@ func main(): i32 {
     }
 }
 
+/// The members of the runtime's own structs keep their spelling: a view's
+/// `ptr` and `len` and a callable's `fn` and `env` are written by the runtime
+/// and the emitter alike, so the member escape must leave them unchanged.
+#[test]
+fn should_keep_runtime_member_spellings_when_members_are_escaped() {
+    for member in ["ptr", "len", "fn", "env"] {
+        assert_eq!(
+            clc::codegen::escape_c_name(member),
+            member,
+            "the runtime member `{member}` must not be escaped"
+        );
+    }
+}
+
+/// Fields named after C keywords (`int`, `register`, `long`) and a header
+/// macro (`EOF`), and captures named `EOF`, `register`, and `restrict`, reach
+/// C through the program's member forms: value and raw-pointer reads,
+/// projection stores, nested and module-level field paths, calls through a
+/// func-typed field (of a local, of a module-level struct, and module
+/// qualified), the drop of an owned field, fixed-array field stores in a
+/// function and in a module initializer, an owned field read out of a fresh
+/// call result in a module initializer, conditional stores of struct
+/// literals, struct literals with a view-array field or a guarded field
+/// passed in a short-circuit operand (stored, and released, field by field),
+/// `offsetof`, and a copy, func-typed, and borrow capture. Any
+/// member the emitter wrote with its source spelling would be a C syntax
+/// error under the strict builds.
+#[test]
+fn should_spell_every_member_form_when_fields_and_captures_are_escaped() {
+    let source = r#"module Members;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+
+struct Inner {
+    int: i32;
+    EOF: i32;
+}
+
+struct Outer {
+    register: i32;
+    long: Inner;
+}
+
+struct Owner {
+    int: String;
+    EOF: i32;
+}
+
+struct Rows {
+    register: i32[3];
+    EOF: i32;
+}
+
+struct Calls {
+    register: func(i32): i32;
+}
+
+struct Views {
+    int: str[2];
+    EOF: i32;
+}
+
+func viewsLen(v: Views): i32 {
+    return i32(len(v.int[0])) + i32(len(v.int[1])) + v.EOF;
+}
+
+func ownerLen(take o: Owner): i32 {
+    return i32(len(o.int)) + o.EOF;
+}
+
+func triple(x: i32): i32 {
+    return x * 3;
+}
+
+func rowTotal(r: Rows): i32 {
+    return r.register[0] + r.register[1] + r.register[2] + r.EOF;
+}
+
+let held: Outer = Outer { register: 1, long: Inner { int: 2, EOF: 3 } };
+let table: Rows = Rows { register: [1, 2, 3], EOF: 4 };
+let callsHeld: Calls = Calls { register: triple };
+
+func viaRaw(p: raw Inner): i32 {
+    return unsafe p.int + unsafe p.EOF;
+}
+
+func makeOwner(): Owner {
+    return Owner { int: stringOf("xy"), EOF: 30 };
+}
+
+let movedName: str = makeOwner().int;
+
+func main(): i32 {
+    let o: Outer = Outer { register: 4, long: Inner { int: 5, EOF: 6 } };
+    o.long.int = 7;
+    o.register += 1;
+    let nested: i32 = o.long.int + o.long.EOF;
+    let global: i32 = held.long.EOF + held.register;
+    let viaPointer: i32 = viaRaw(unsafe &o.long);
+    let owner: Owner = Owner { int: stringOf("abc"), EOF: 2 };
+    let owned: i32 = i32(len(owner.int)) + owner.EOF;
+    let rows: Rows = Rows { register: [1, 2, 3], EOF: 4 };
+    let rowSum: i32 = rows.register[0] + rows.register[2] + rows.EOF;
+    let offset: usize = offsetof(Inner, EOF);
+    let fresh: i32 = makeOwner().EOF;
+    let EOF: Outer = o;
+    let viaEof: i32 = ([EOF] (x: i32) => x + EOF.long.EOF + EOF.register)(1);
+    let register: func(i32): i32 = (x: i32) => x * 2;
+    let viaRegister: i32 = ([register] (x: i32) => register(x) + 1)(3);
+    let restrict: i32 = 0;
+    ([borrow restrict] () => { restrict = 9; })();
+    let calls: Calls = Calls { register: triple };
+    let viaLocalField: i32 = calls.register(2);
+    let viaGlobalField: i32 = callsHeld.register(3);
+    let xs: i32[3] = [7, 8, 9];
+    let i: i32 = 2;
+    let picked: Rows = (i > 0) ? Rows { register: [xs[i], 2, 3], EOF: 5 } : table;
+    let pickedSum: i32 = picked.register[0] + picked.EOF;
+    let tableSum: i32 = table.register[1] + table.EOF;
+    owner = (i > 0) ? Owner { int: stringOf("qq"), EOF: 7 } : makeOwner();
+    let reowned: i32 = i32(len(owner.int)) + owner.EOF;
+    let viaQualified: i32 = Members.callsHeld.register(4);
+    let guarded: bool = (i > 0) && rowTotal(Rows { register: [xs[i], 2, 3], EOF: 5 }) == 19;
+    let viewed: bool = (i > 0) && viewsLen(Views { int: ["ab", "c"], EOF: 1 }) == 4;
+    let dropped: bool = (i > 0) && ownerLen(Owner { int: stringOf("abc"), EOF: xs[i] }) == 12;
+    println($"{nested} {global} {viaPointer} {owned} {rowSum} {i32(offset)} {fresh} {viaEof} {viaRegister} {restrict}");
+    println($"{viaLocalField} {viaGlobalField} {pickedSum} {i32(len(movedName))} {tableSum} {reowned} {viaQualified} {guarded} {viewed} {dropped}");
+    return 0;
+}
+"#;
+    let expected = "13 4 13 5 8 4 30 12 7 9\n6 9 14 2 6 9 12 true true true\n";
+    let c = emit_program("members", "host", source);
+    for (definition, members) in [
+        ("struct ClInner {", &["int_0", "EOF_0"][..]),
+        ("struct ClOuter {", &["register_0", "long_0"][..]),
+        ("struct ClOwner {", &["int_0", "EOF_0"][..]),
+        ("struct ClRows {", &["register_0", "EOF_0"][..]),
+    ] {
+        let start = c
+            .find(definition)
+            .unwrap_or_else(|| panic!("no `{definition}` in the emitted C"));
+        let body = &c[start..start + c[start..].find("};").expect("the definition ends")];
+        let found = identifiers(body);
+        for member in members {
+            assert!(found.contains(member), "`{definition}` lacks the member `{member}`:\n{body}");
+        }
+    }
+    assert_eq!(run_host_c("members", &c), expected);
+    for (profile, crt) in [("hosted-amiga", "nix20"), ("hosted-amiga-13", "nix13")] {
+        let amiga = emit_program(&format!("members-{profile}"), profile, source);
+        if let Some(output) = run_m68k_c(&format!("members-{profile}"), &amiga, crt) {
+            assert_eq!(output, expected, "{profile}");
+        }
+    }
+}
+
+/// Two modules that declare enums of one name are not told apart by the
+/// emitter, so a member that only the other declaration holds has no value
+/// to emit. It must be written as a name nothing in the unit declares and
+/// fail the C build, never compile to a plausible wrong value such as `(0)`,
+/// even beside a local spelled `Color_Blue`.
+#[test]
+fn should_fail_the_c_build_when_an_enum_member_is_missing_from_the_emitted_enum() {
+    let scratch = ScratchDir::new("enum-dup");
+    let main = scratch.path().join("main.clo");
+    let lib = scratch.path().join("lib.clo");
+    std::fs::write(
+        &main,
+        r#"module Probe.DupMain;
+
+import { println } from std.io;
+import { libRed } from Probe.DupLib;
+
+enum Color : u8 { Red = 1, Blue = 2, }
+
+func main(): i32 {
+    let Color_Blue: u8 = 99;
+    println($"{i32(u8(Color.Blue))} {libRed()} {i32(Color_Blue)}");
+    return 0;
+}
+"#,
+    )
+    .expect("write main.clo");
+    std::fs::write(
+        &lib,
+        r#"module Probe.DupLib;
+
+export enum Color : u8 { Red = 10, }
+
+export func libRed(): i32 {
+    return i32(u8(Color.Red));
+}
+"#,
+    )
+    .expect("write lib.clo");
+    let c_path = scratch.path().join("out.c");
+    let status = clc::driver::run(vec![
+        "--profile".to_owned(),
+        "host".to_owned(),
+        "-o".to_owned(),
+        c_path.display().to_string(),
+        main.display().to_string(),
+        lib.display().to_string(),
+    ]);
+    assert_eq!(status, 0, "the front end accepts both declarations");
+    let c = std::fs::read_to_string(&c_path).expect("read the emitted C");
+    let main_text = function_text(&c, "cl_Probe_DupMain_main");
+    assert!(
+        identifiers(main_text).contains("__cl_undeclared_Color_Blue"),
+        "the missing member must be a name nothing declares:\n{main_text}"
+    );
+    let built = Command::new("cc")
+        .args(["-std=c99", "-O0", "-Wall", "-Wextra", "-Werror", "-c", "-o"])
+        .arg(scratch.path().join("out.o"))
+        .arg(&c_path)
+        .output()
+        .expect("run cc");
+    assert!(!built.status.success(), "the C build must reject the missing member");
+}
+
 /// Every name the rc24 toolchain's hosted legs define or declare is in the
 /// committed list. The case runs only with `CLORRAINE_RC24_ROOT` set, and a
 /// set but unusable root fails rather than skips.

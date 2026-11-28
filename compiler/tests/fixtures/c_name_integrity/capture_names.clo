@@ -1,0 +1,13 @@
+module NameIntegrity.Captures;
+
+import { println } from std.io;
+
+func main(): i32 {
+    let int: i32 = 5;
+    let EOF: i32 = 6;
+    let restrict: i32 = 0;
+    ([borrow restrict] () => { restrict = 1; })();
+    let result: i32 = ([int, EOF] (x: i32) => x + int + EOF)(restrict);
+    println($"{result}");
+    return 0;
+}

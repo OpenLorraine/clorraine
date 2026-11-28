@@ -446,24 +446,27 @@ func main(): i32 {
 }
 "#,
     );
-    assert_contains("enum-macro-pin", &emitted, "#define E_A 5");
-    assert_contains("enum-macro-pin", &emitted, "#define E_B 6");
+    // Each member use is its folded value; no member is a C macro.
+    assert_contains("enum-macro-pin", &emitted, "(i32)((5))");
+    assert_contains("enum-macro-pin", &emitted, "(i32)((6))");
+    assert_absent("enum-macro-pin", &emitted, "#define E_");
 }
 
 #[test]
-fn should_emit_in_range_enum_macros() {
+fn should_emit_in_range_enum_values() {
     let emitted = emit(
         "enum-in-range-pin",
         r#"
 module fuzz.EnumInRangePin;
 enum E: u8 { A = 254, B }
 func main(): i32 {
-    return i32(E.B);
+    return i32(E.A) - i32(E.B) + 1;
 }
 "#,
     );
-    assert_contains("enum-in-range-pin", &emitted, "#define E_A 254");
-    assert_contains("enum-in-range-pin", &emitted, "#define E_B 255");
+    assert_contains("enum-in-range-pin", &emitted, "(i32)((254))");
+    assert_contains("enum-in-range-pin", &emitted, "(i32)((255))");
+    assert_absent("enum-in-range-pin", &emitted, "#define E_");
 }
 
 #[test]
@@ -573,8 +576,9 @@ func main(): i32 {
         ],
         "main.clo",
     );
-    assert_contains("enum-cross-module-pin", &emitted, "#define E_A 3");
-    assert_contains("enum-cross-module-pin", &emitted, "#define E_B 4");
+    assert_contains("enum-cross-module-pin", &emitted, "(i32)((3))");
+    assert_contains("enum-cross-module-pin", &emitted, "(i32)((4))");
+    assert_absent("enum-cross-module-pin", &emitted, "#define E_");
 }
 
 // ---------------------------------------------------------------------------

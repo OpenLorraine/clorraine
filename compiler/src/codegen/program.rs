@@ -750,7 +750,8 @@ impl<'a> Emitter<'a> {
                     CaptureMode::Copy => captured,
                     CaptureMode::ReadOnlyBorrow | CaptureMode::WriteBorrow => Ty::raw(captured),
                 };
-                self.push(&format!("    {};", declarator(&ty, field, &self.sema.table)));
+                let member = super::member_c_name(field);
+                self.push(&format!("    {};", declarator(&ty, &member, &self.sema.table)));
             }
             self.push("};");
             // The field's declarator shares the lifted function's signature
@@ -842,19 +843,15 @@ impl<'a> Emitter<'a> {
         self.push("");
     }
 
-    /// Writes the enum typedefs and member macros.
+    /// Writes the enum typedefs.
     ///
     /// An enum typedef precedes every struct definition (a field may name an
     /// enum), every slice typedef (an element may be an enum), and every
     /// function body that reads an enum value.
     pub(super) fn emit_enum_typedefs(&mut self) {
-        let enums: Vec<(String, &'a EnumDecl)> = self
-            .enums
-            .values()
-            .map(|info| (info.module.clone(), info.decl))
-            .collect();
-        for (module, decl) in enums {
-            self.emit_enum(&module, decl);
+        let enums: Vec<&'a EnumDecl> = self.enums.values().map(|info| info.decl).collect();
+        for decl in enums {
+            self.emit_enum(decl);
         }
     }
 
@@ -886,7 +883,8 @@ impl<'a> Emitter<'a> {
             self.push(&format!("struct {} {{", unit.symbol));
             for (name, ty, volatile) in &unit.fields {
                 let qualifier = if *volatile { "volatile " } else { "" };
-                self.push(&format!("    {qualifier}{};", declarator(ty, name, &self.sema.table)));
+                let member = super::member_c_name(name);
+                self.push(&format!("    {qualifier}{};", declarator(ty, &member, &self.sema.table)));
             }
             self.push("};");
             // The empty value of a struct is a zeroed temporary returned
@@ -960,44 +958,17 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Writes the enum constants as macros over the backing integer type.
-    pub(super) fn emit_enum(&mut self, module: &str, decl: &EnumDecl) {
+    /// Writes the typedef of one enum over its backing integer type.
+    ///
+    /// No member is written as a macro: each use is emitted as its folded
+    /// value.
+    pub(super) fn emit_enum(&mut self, decl: &EnumDecl) {
         let backing = resolve_ty(&decl.backing, &[], &self.sema.table);
         self.push(&format!(
             "typedef {} Cl{};",
             c_type(&backing, &self.sema.table),
             crate::types::type_component(&decl.name)
         ));
-        // Fold the member sequence with the declaring module's folder. The
-        // checker already rejected a non-constant or out-of-range member; the
-        // literal fallback keeps emission total if it is reached through a
-        // diagnostic path.
-        let folded = self.loaded.module(module).and_then(|declaring| {
-            let mut folder =
-                crate::consts::ConstFolder::new(&self.sema.table, declaring, self.loaded);
-            folder.enum_member_values(&decl.name)
-        });
-        let members: Vec<(String, i128)> = match folded {
-            Some(values) => values,
-            None => {
-                let mut next: i128 = 0;
-                decl.members
-                    .iter()
-                    .map(|member| {
-                        let value = member
-                            .value
-                            .as_ref()
-                            .and_then(crate::types::int_literal_value)
-                            .unwrap_or(next);
-                        next = value + 1;
-                        (member.name.clone(), value)
-                    })
-                    .collect()
-            }
-        };
-        for (member, value) in members {
-            self.push(&format!("#define {}_{member} {value}", decl.name));
-        }
         self.push("");
     }
 
@@ -1548,7 +1519,7 @@ impl<'a> Emitter<'a> {
         accessors
             .iter()
             .map(|accessor| match accessor {
-                ProjectionAccessor::Member(name) => format!(".{name}"),
+                ProjectionAccessor::Member(name) => format!(".{}", super::member_c_name(name)),
                 ProjectionAccessor::Index(index) => format!("[{}]", self.value(index)),
             })
             .collect()
@@ -2778,7 +2749,7 @@ impl<'a> Emitter<'a> {
     ) {
         for (field_name, field) in fields {
             let field_ty = self.substitute(&field.ty);
-            let field_c = format!("{target_c}.{field_name}");
+            let field_c = format!("{target_c}.{}", super::member_c_name(field_name));
             let field_select = select.field(field_name);
             if field_ty.is_fixed_array() {
                 // A view-array field in a module initializer reads fresh
