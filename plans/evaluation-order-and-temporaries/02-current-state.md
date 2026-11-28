@@ -44,8 +44,10 @@ Line numbers are at `a995cd87`. Behaviour was observed with the release `clc` in
 
 - **Generated owners** (`__cl_ownedN`) are generated locals moved to the function body scope by
   `move_binding_to_body_scope` (`own/lower.rs:7171-7186`) from `materialize_owned_argument`
-  (`:6779-7095`), guard carriers (`:7049`), and literal-read bases (`:4818`), with callers at
-  `own/call.rs:547, 554, 673, 680, 708` and `own/lower.rs:205, 2997, 3495, 5184-5216, 5723`. The
+  (`:6779-7095`), guard carriers (`:7049`), literal-read bases (`:4818`), and view backings
+  (`adopt_view_backings`, `:5357-5361`, called from `own/call.rs:643` and `own/lower.rs:453`),
+  with callers at `own/call.rs:547, 554, 673, 680, 708` and `own/lower.rs:205, 2997, 3495,
+  5184-5216, 5723`. The
   comment "a fresh call result owns its storage only until the statement ends"
   (`own/lower.rs:5178-5180`) does not hold. They are released by the body scope's ladder
   (`compiler/src/own.rs:1411-1475`, `compiler/src/codegen/cleanup.rs`); in a loop each re-fill
@@ -60,8 +62,14 @@ Line numbers are at `a995cd87`. Behaviour was observed with the release `clc` in
 - **Conditions today.** `if` and `switch` drain after the join (after the taken branch); a `while`
   condition temporary is released when the condition is re-filled and after the loop; `do`/`while`
   copies condition releases onto body returns (`own/loops.rs:190-265`); `for` init and step
-  drain per clause (`own/loops.rs:279-406`); the element-loop iterable releases after the loop
-  (`own/loops.rs:745-781`).
+  drain per clause (`own/loops.rs:279-406`); the element-loop iterable's temporary releases after
+  the loop on the normal path (`own/loops.rs:745-781`), but it is a pending release
+  (`materialize_value_type`, `own/lower.rs:4906-4909`), so `check_continue`, `check_break`
+  (`own/statements.rs:1855-1890`), and the return path also release it on every early edge
+  (`own.rs:2253-2262`), even a `continue` that stays in the loop (Gap 10). A loop header that
+  holds statements takes the flat label-and-`goto` form (`loop_shape`, `own/loops.rs:834-850`);
+  only a header with no statements keeps the structured `while (1)` shape
+  (`codegen/control.rs:146-180`).
 - **Return and defer.** `return e` stores the value, releases statement temporaries, runs the
   deferred inline cleanup, then jumps to the ladder (`codegen/cleanup.rs:374-536`, `:734-743`).
   Owners inside a `defer` body stay in the defer block's scope (`own/lower.rs:7172-7177`).
@@ -70,9 +78,20 @@ Line numbers are at `a995cd87`. Behaviour was observed with the release `clc` in
   (`own.rs:1435-1442`). Owners behind call-carried views carry no loan on the binding that holds
   the view, so the body-scope placement is what keeps them safe today (AR-8 evidence).
 - **Module initializers** are not lowered through `own/` ("A module initializer has no IR function
-  body", `compiler/src/codegen/program.rs:1142-1143`); their walk binds only fixed-array or owned
-  results (`:2943-2991`), names locals `__cl_itmpN`, and releases them at the end of the whole
-  init function (`:1167-1172`).
+  body", `compiler/src/codegen/program.rs:1142-1143`); the walk lowers through codegen's
+  `lower_global` (`:3794`), binds only fixed-array or owned results (`:2943-2991`), and names
+  locals `__cl_itmpN`. When the global's type stores view storage
+  (`init_retain_owners = stores_view_storage(declared)`, `:1236-1241`, `:2855-2873`) its owners
+  are retained for the whole program and residual fields of a member projection are freed inline
+  (`:1285-1291`); every other init owner is released at the end of the whole init function
+  (`:1167-1172`). Impure index, divisor, and cast operands are already stored at their position
+  (`:2902-2925`), and literal elements are stored one by one in source order.
+- **The view test** `may_carry_view` (`own/lower.rs:4557-4569`) recurses only through struct
+  fields, so `Array<str>` (`struct Array<T> { data: Buffer; count: usize; }`,
+  `stdlib/std.mem.clo:23-26`) and handles are not view-carrying; the borrow checker's lifetime
+  candidate set `is_lend_candidate` (`compiler/src/borrow.rs:108-125`) does include handles, `raw`,
+  `cstring`, `Box`, and `Array`. A callee may store a lent view argument into a writable-lend
+  parameter (`add(borrow xs: Array<str>, v: str) { xs.push(v); }` is accepted).
 
 ### Increments
 
@@ -92,6 +111,9 @@ Line numbers are at `a995cd87`. Behaviour was observed with the release `clc` in
 | `compiler/src/own/sequencing.rs` (new) | — | E/T/S/R classifier and pin decision (03-02) |
 | `compiler/src/own/statement_owners.rs` (new) | — | view-carrying classification and owner drain (03-03) |
 | `compiler/src/codegen/updates.rs` (new) | — | update fill rendering (03-01) |
+| `compiler/src/borrow.rs` | lifetime-elision candidates | the shared lend-capable predicate (03-03, 03-04) |
+| `compiler/src/own/flow.rs` | scopes and flow state | a scope's own releases (the element-loop iterable, 03-03) |
+| `compiler/src/own/tests.rs` | own unit tests | the `Release.temp` matches (03-03) |
 | `compiler/src/own/lower.rs` | value lowering, pins, owners | route pins through the classifier; owners to the drain; value updates |
 | `compiler/src/own/call.rs` | call lowering | classifier pins; owned arguments bound at their position |
 | `compiler/src/own/expr.rs` | stores, updates, compound assignment | old-value pin; place-less update arm |
@@ -143,19 +165,28 @@ b: i32 = say(9);` prints `say 9` before `drop 1`; `let b: i32 = a++;` overflows 
 ## Test pins
 
 - Immutable spec tests that constrain the design (AR-21): `codegen_run_spec_test.rs:1141-1155,
-  1355-1396`; `non_lexical_lifetimes_spec_test.rs` (21 `held` programs);
+  1355-1396`; `non_lexical_lifetimes_spec_test.rs` (its `held` programs: 33 `let held` bindings);
+  `def_zero_critical_spec_test.rs:474-499` (pins `__cl_itmp1.a = NULL;` and
+  `FreeString(__cl_itmp1.b)` for a module-level member read of a struct-literal result);
   `slice_temporary_integrity_spec_test.rs:1177`; `def_backlog_closeout_spec_test.rs:615, 622, 628`;
   `def_backlog_completion_spec_test.rs:702-767`; `def_raw_store_integrity_spec_test.rs:729`;
   `stage_spec_test.rs:1490-1494, 2621`; `conditional_projection_residue_spec_test.rs:3284-3314,
   10345, 10496, 10524, 19140, 19172`; `checker_conformance_spec_test.rs:1893`;
   `def_zero_emission_spec_test.rs:605`. No spec test pins `++`/`--` text or condition-temporary
   timing.
-- Impl-test pins that may change for the intended emission: `(i)++` in 33 lines of
-  `conditional_projection_integrity_impl_test.rs`, `module_initializer_integrity_impl_test.rs`,
-  `conditional_projection_residue_impl_test.rs`; `__cl_owned` in 292 places across 22 impl suites
-  (largest: `conditional_projection_residue_impl_test.rs` 80, `callable_release_integrity_impl_test.rs`
-  42, `def_backlog_closeout_impl_test.rs` 16, `call_value_integrity_impl_test.rs` 14); the ladder
-  pin `def_backlog_closeout_impl_test.rs:882-918`.
+- Impl-test pins that may change for the intended emission: a raw update spelling (`)++`) in 33
+  lines (30 of them `(i)++`) of `conditional_projection_integrity_impl_test.rs` (6),
+  `module_initializer_integrity_impl_test.rs` (1), `conditional_projection_residue_impl_test.rs`
+  (26); `__cl_owned` in 280 places across 18 `*_impl_test.rs` suites (largest:
+  `conditional_projection_residue_impl_test.rs` 80, `callable_release_integrity_impl_test.rs` 42,
+  `def_backlog_closeout_impl_test.rs` 16, `call_value_integrity_impl_test.rs` 14); the ladder pin
+  `def_backlog_closeout_impl_test.rs:882-918`. Twelve more `__cl_owned` occurrences sit in four
+  spec suites (`callable_release_integrity`, `codegen_run`, `conditional_projection_residue`,
+  `slice_temporary_integrity`); those files are immutable and are never part of a pin sweep.
+- Existing spec tests over updates that must keep their single report:
+  `eval_emission_integrity_spec_test.rs:625-635, 1166-1213` and
+  `store_emission_integrity_spec_test.rs:713-742` (rejections of update writes through `const`
+  and `str` views).
 
 ## Dependencies
 
@@ -176,17 +207,37 @@ template pieces are pinned before the condition, and the emitter renders only th
 '__cl_owned0'" (the local-owner judgment, `own/statements.rs:2390-2410`,
 `own/instance_check.rs:1371`). **Required Behavior:** FR-12. **Fix Required:** 03-03 §E10035.
 
+### Gap 10: An element-loop iterable is released on `continue` and before the body's `defer`
+**Current Behavior:** `for (borrow t in two()) { … continue; … }` over a `Tok[2]` call result
+frees the array at the `continue` and segfaults on the next iteration; a `return` inside the body
+frees it before the body's `defer` reads `t` (probes, 2026-11-29, ST-48(a), (b), (f)).
+**Required Behavior:** FR-5. **Fix Required:** 03-03 §Element-loop iterables.
+
 ## Out of scope, found while planning (AR-25)
 
 - `xs.push(stringOf("xy"))` on an `Array<str>` leaks 11 bytes; the leak is what keeps a caller's
   later read of the pushed view valid, so it waits for the single-drop-authority plan.
 
+Found by the preflight (listed for filing; not changed by this plan):
+
+- Two accepted use-after-frees that keep today's placement: a `defer` body storing a view of a
+  temporary into a local a later `defer` reads, and a lambda with a `borrow` capture storing a
+  view of a temporary into the captured local (a `docs/known-limitations.md` row in Phase 3).
+- A callee may store a lent parameter into a writable-lend parameter (`add` above), against
+  BR-5; the view-carrying rule's clause (iv) keeps such statements safe.
+- A writable lend of a duplicable fixed array (`setFirst(borrow buf)` on a `u8[2]`, W10001)
+  writes through to the caller's array, though spec/03 and spec/06 say a lend of a duplicable
+  value affects a copy; read-only fixed-array parameters are passed by pointer as well.
+- A loop that reassigns `s` from a view of `s` is rejected with `E10031`, while the same two
+  statements outside a loop are accepted.
+- `Array<u8[]>` emits C that names an undefined type `ClSlice_u8`.
+
 ## Risks and Concerns
 
 | Risk | Likelihood | Impact | Mitigation |
 | ---- | ---------- | ------ | ---------- |
-| An owner released early behind an unseen view (silent use-after-free) | Med | High | AR-8's coarse classification; ASan spec cases for every view-carrying shape (ST-37); `make asan` per phase |
-| A wrong "stable" verdict reorders silently | Med | High | aliasing spec cases ST-12..ST-16; the classifier is conservative (R for anything not provably S) |
+| An owner released early behind an unseen view (silent use-after-free) | Med | High | AR-8's coarse classification with four clauses and the shared lend-capable test; ASan spec cases for every view-carrying shape found (ST-37(a)–(l), ST-48); `make asan` per phase; the m68k-only handle shapes pinned by an emitted-C impl test |
+| A wrong "stable" verdict reorders silently | Med | High | S only for scalar locals and parameters; aliasing spec cases ST-12..ST-16 and ST-49; R for anything not provably S |
 | An immutable spec test changes | Med | Med | AR-21: stop and ask |
 | Debug code size and stack growth | Low | Med | AR-9 pins rarely; AR-17/AR-18 measurements |
 | Wide impl-pin churn | High | Low | pins update only for the intended emission change, per suite, in the phase that changes it |

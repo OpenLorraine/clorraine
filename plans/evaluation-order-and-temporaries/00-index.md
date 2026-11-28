@@ -27,8 +27,9 @@ user's ruling), lowers value-position updates through the unsigned form (AR-10),
 assignment's right side before releasing the old value (AR-4), and applies all three to module
 initializers (AR-5). It also fixes a silently dropped `(*q)++;` statement, rejects a loop
 use-after-free with `E10030` (AR-7, AR-24), evaluates an `assert` condition before its message
-(AR-27), and stops `E10035` from naming a generated owner (AR-28). No spec chapter or spec test
-changes.
+(AR-27), stops `E10035` from naming a generated owner (AR-28), and stops an element loop from
+freeing its iterable on `continue` (AR-11 as amended by the preflight). No spec chapter or spec
+test changes.
 
 ## Minimum-Sufficient Baseline
 
@@ -36,14 +37,19 @@ changes.
 statement end: lower effectful subexpressions into ordered temporaries (A-normal form), give owned
 temporaries statement scope, and emit value-position `++`/`--` through the unsigned form", closing
 ASM-WS1-002, ASM-WS2-001, ASM-WS3-003 (AR-1), widened by the user to the order shapes of AR-6, the
-reassignment of AR-4, module initializers (AR-5), and AR-7a/b.
+reassignment of AR-4, module initializers (AR-5), AR-7a/b, the `assert` order (AR-27), and the
+`E10035` name (AR-28).
 **Smallest viable design:** one AST operand classifier with a symmetric pin rule that reuses the
 existing at-position pins and deferred `Materialize` fills (03-02); the existing per-statement
-release list extended to name generated owners, with one per-statement classification (03-03); a
-`Materialize` fill for value-position updates (03-01); the same classifier and a per-initializer
-release in the initializer walk (03-04). It reuses `pin_update_value`, `pin_operand_location`,
-`materialize_owned_argument`, the `pending_releases` drain, `emit_guards`, and the unsigned binary
-rendering.
+release list extended to name generated owners, with one per-statement view-carrying
+classification over a shared lend-capable type test, and the element-loop iterable released by
+the loop's own scope (03-03); value-position updates pinned at their position and rendered in the
+unsigned form (03-01); the same pin rule and a per-initializer release in the initializer walk,
+on its existing retained-owner test (03-04); `assert`'s message evaluated by the emitter (03-02);
+the local-owner judgment naming the user local (03-03). It reuses `pin_update_value`,
+`pin_operand_location`, `materialize_owned_argument`, the `pending_releases` drain, the scope
+ladder, `emit_guards`, `is_lend_candidate`'s leaf set, `stores_view_storage`, and the unsigned
+binary rendering.
 **Excluded machinery:** full A-normal form of every expression (AR-9); an IR validator for
 conflicting inline operands (behavioural and emitted-C tests instead, AR-9); temporary-slot reuse
 (AR-18); a new compile-time workload or shape-fixture edit (AR-22, AR-23); removing codegen's
@@ -99,8 +105,10 @@ let v: u8[] = bytes(stringOf("hi"));   // a stored view keeps its backing alive 
 | -------- | ------- |
 | Condition temporaries | Drop after each evaluation, before the body (AR-3, user) |
 | Order breadth | Every order spec/04 §3 fixes (AR-6, user), symmetric conflict rule (AR-9) |
-| Owner release | Statement end unless the statement hands a view onward (AR-8) |
-| Value-position updates | `Materialize` with an unsigned fill (AR-10) |
+| Owner release | Statement end unless the statement stores, returns, `take`-passes, or writably lends a view, pointer, or handle (AR-8 as amended) |
+| Element-loop iterable | Released by the loop's own scope: on exit, `break`, and `return`, never on `continue` (AR-11 as amended) |
+| Stable operands | Only scalar locals and parameters never taken with `&` (AR-9 as amended) |
+| Value-position updates | Pinned at their position with an unsigned rendering; `Materialize` only in guarded and loop contexts (AR-10 as amended) |
 | Module initializers | All three rules (AR-5, user) |
 | `assert` | Condition, then message, always evaluated (AR-27, user) |
 | Final gate | `make verify` plus sanitizers, corpus, bench, compile time, rc24 (AR-16) |
@@ -120,11 +128,11 @@ lowering) and memory safety; the project already carries `semantics-reviewer`,
 
 - `compiler/src/own/sequencing.rs` (new), `compiler/src/own/statement_owners.rs` (new),
   `compiler/src/codegen/updates.rs` (new)
-- `compiler/src/own/{lower,call,expr,statements,loops,liveness}.rs`, `compiler/src/own.rs`,
-  `compiler/src/ir.rs`
-- `compiler/src/codegen/{expr,guards,function,cleanup,program}.rs`
+- `compiler/src/own/{lower,call,expr,statements,loops,liveness,instance_check,flow,tests}.rs`,
+  `compiler/src/own.rs`, `compiler/src/ir.rs`, `compiler/src/borrow.rs`
+- `compiler/src/codegen/{expr,guards,function,cleanup,program}.rs`, `compiler/src/codegen.rs`
 - `compiler/tests/evaluation_order_and_temporaries_{spec,impl}_test.rs` (new); impl-test pins in
   the suites listed in 02 §Test pins
 - `docs/known-limitations.md`, `site/guide/known-limitations.md`, `site/examples/hello.md`,
-  `site/language/ownership.md`, `site/language/from-c.md`
+  `site/language/ownership.md`
 - `plans/00-roadmap.md`

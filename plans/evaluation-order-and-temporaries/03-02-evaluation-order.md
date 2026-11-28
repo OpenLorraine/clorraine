@@ -8,8 +8,8 @@
 Every ordered construct of spec/04 §3 must evaluate its operands in source order in the emitted C
 (AR-6). The design classifies operands once, pins only where a later operand conflicts with an
 earlier one (AR-9), uses the pin form that matches the context (AR-15), and evaluates an
-assignment's right side before the old value is released (AR-4). Behaviour: ST-8..ST-25 and
-ST-46.
+assignment's right side before the old value is released (AR-4). Behaviour: ST-8..ST-25, ST-46,
+ST-49, and ST-50.
 
 ## Architecture
 
@@ -28,11 +28,20 @@ lowered:
 |---|---|
 | **E** effect | a call or closure call; an intrinsic call other than `sizeof`, `offsetof`, `len`, and `embed` (spec/04 §11: `panic`, `assert`, `readVolatile*`, `writeVolatile*` are E; `len(x)` takes the class of `x`); `++`/`--`; an assignment; a template; a read or write of a `volatile` field or `volatile` module `let`; a `take` of a non-duplicable place; a writable lend (`borrow`, judged by the callee's declared mode, since call-site markers are optional) of a non-duplicable place; a lambda with a `borrow` capture |
 | **T** trap | a run-time index (E11211); `/` or `%` unless the divisor is a constant other than `0` and, for a signed type, `-1` (E11210); a float-to-integer conversion (E11212) |
-| **S** stable | a literal; a folded constant; a by-value read of a duplicable local or parameter that is never address-taken (`&x`) anywhere in the function and that no operand of the same construct updates, assigns, moves, lends writably, or captures; a pure, non-trapping operator, member, or cast whose parts are all S |
-| **R** read | every other operand: globals, views, raw dereferences, lent-parameter projections, values of a generic type |
+| **S** stable | a literal; a folded constant; a by-value read of a scalar (integer, float, `bool`, enum) local or parameter that is never the operand of `&` anywhere in the function and that no operand of the same construct updates, assigns, moves, lends writably, or captures; a pure, non-trapping operator or cast whose parts are all S |
+| **R** read | every other operand: globals, views, raw dereferences, lent-parameter projections, values of a generic type, and every member or element read of an aggregate (a struct, a fixed array, a fixed-array parameter, which C receives as a pointer) |
 
 An operand containing an E anywhere is E; otherwise one containing a T is T; otherwise it is S only
-if every part is S, else R. T never counts as S.
+if every part is S, else R. T never counts as S. Restricting S to scalars keeps the address check
+to one form: a scalar is reachable through a pointer only by `&x`, while an aggregate's storage is
+also reached by `&s.a`, `&xs[0]`, a `raw` cast of the array, or a fixed-array parameter (ST-49).
+
+The classifier is a `FunctionChecker` method, because the table needs sema facts: a call whose
+callee is a type name is a cast, recognised through `sema.type_casts` (`own/lower.rs:20-28,
+186-190`), and is T for a float-to-integer conversion and otherwise the class of its operand (the
+existing type-free predicates count every `ExprKind::Call` as an effect, `own/call.rs:1477-1481`);
+writable lends are judged by the callee's declared parameter modes; duplicability, `volatile`
+fields, and generic types come from sema as well.
 
 #### Pin rule (AR-9)
 
@@ -72,8 +81,10 @@ Generic bodies and their instances use the same rule; a value of a generic type 
 
 A bare deferred `Materialize` that reaches an eager context (`own/lower.rs:405-412`,
 `own/call.rs:715-731`, `materialize_guard_operand`) and is pinned is **settled at its own
-position**: the emitter fills it there through its existing fill path
-(`prefilled_materializations`, `codegen/guards.rs:519-591`) instead of in the consuming
+position**: the emitter fills it there through its existing prefill path (the
+`prefilled_materializations` set, `compiler/src/codegen.rs:254`, read by
+`is_prefilled_materialization`, `codegen/guards.rs:519`, and filled by
+`prefill_loop_condition_materializations`, `:538`) instead of in the consuming
 statement's guard pass, so a later operand's pin cannot run first. Owned operands are bound at
 their own position instead of in the call's later mode pass (`own/call.rs:704-710`); a pinned
 value that the consumer adopts is not released by the statement drain.
@@ -89,19 +100,26 @@ the same value (`pair(xs[gi], bumpi())`).
 #### `assert` (AR-27)
 
 `assert(cond, msg)` is an intrinsic call with two operands, `cond` then `msg`, under the same rule:
-a non-S `cond` is pinned (into a `bool` statement temporary) before an E `msg` is evaluated; `msg`
-is evaluated on every path, then the guard tests the pinned condition and traps with `E11213`. The
-emitter's assert rendering (`codegen/function.rs:1336-1344`) tests the pinned value instead of
-re-reading the condition.
+a non-S `cond` is pinned (into a `bool` statement temporary) before an E `msg` is evaluated. Today
+the emitter's assert rendering (`codegen/function.rs:1336-1344`) renders only `args[0]`, so a
+message that is not a template is never evaluated (`assert(true, msgOf())` never calls `msgOf`).
+The rendering therefore changes too: after the condition it evaluates `msg` on every path — its
+guards, the value itself (discarded), and the release of an owned `String` it creates — then
+tests the condition (the pinned value when one exists) and traps with `E11213`. A message whose
+own evaluation faults now faults although the condition holds (`assert(z == 0, $"bad {10 / z}")`
+with `z == 0` faults with `E11210`, ST-46(d)); that follows from AR-27's ruling that the message
+is always evaluated.
 
 #### Assignment order (AR-4)
 
 `emit_assign` (`codegen/function.rs:1777-1931`) evaluates the right side before it releases the
 target's old value whenever the right side is not S: the value is stored into a temporary, the old
 value is released, then the temporary is stored. The existing `__cl_save` path (right side names
-the target) stays; `stage_spec_test.rs:2621`'s save-free shape stays save-free because its right
-side is S. The ownership pass records the same order, so liveness sees the release after the right
-side's reads.
+the target) stays. `stage_spec_test.rs:2602-2623` (`b = Box<String> { value: b.value };`) must
+stay free of `__cl_save`: its right side moves a field out of the target, so it is not S and takes
+the temporary-first path, and that path never writes a save copy (the moved field is already
+empty when the old value is released). An impl test pins that shape. The ownership pass records
+the same order, so liveness sees the release after the right side's reads.
 
 ## Implementation Details
 
@@ -111,19 +129,23 @@ side's reads.
 // compiler/src/own/sequencing.rs
 /// How an operand constrains the order of its siblings.
 pub(crate) enum OperandClass { Effect, Trap, Stable, Read }
-/// The class of one operand expression within its construct.
-pub(crate) fn classify(expr: &Expr, siblings: &ConstructWrites, function: &FunctionFacts) -> OperandClass;
+/// The class of one operand expression within its construct (a `FunctionChecker` method).
+fn classify(&self, expr: &Expr, siblings: &ConstructWrites, function: &FunctionFacts) -> OperandClass;
 /// Which operands of a construct must be pinned, by position.
 pub(crate) fn pin_positions(classes: &[OperandClass]) -> Vec<bool>;
 ```
 
 `ConstructWrites` holds the locals the construct's operands update, assign, move, lend writably,
-or capture; `FunctionFacts` holds the function's address-taken locals (one walk per function).
-Names are final at execution if the code suggests better ones (AR-14).
+or capture; `FunctionFacts` holds the scalar locals that are the operand of `&` anywhere in the
+function (one walk per function). `OperandClass` and `pin_positions` are re-exported from
+`compiler/src/own.rs` for the initializer walk (03-04); the module itself stays private like the
+other `own/` submodules (`own.rs:43-54`). Names are final at execution if the code suggests better
+ones (AR-14).
 
 ### Integration Points
 - Each construct's lowering calls `pin_positions` and then its existing per-operand pin helper.
-- The initializer walk (03-04) calls `classify` and `pin_positions` with its own facts.
+- The initializer walk (03-04) calls its own `classify_value` and the re-exported
+  `pin_positions`.
 
 ## Code Examples
 
@@ -150,8 +172,10 @@ __cl_tmp1 = cl_Probe_Main_counter;
 > **Traceability:** AR-4, AR-6, AR-9, AR-14, AR-15, AR-21, AR-27.
 
 ## Testing Requirements
-- Spec: ST-8..ST-25 and ST-46 (07), on host debug and release, sanitizers, hosted-amiga, hosted-amiga-13, and
-  vbcc build-only.
+- Spec: ST-8..ST-25, ST-46, ST-49, and ST-50 (07) on every leg of 07 §Legs.
 - Impl: the emitted order for shapes GCC orders by luck (struct compound literals, binary
-  operands, volatile reads, intrinsic arguments); the classifier table per class; no pin in the
-  benchmark hot loops (`flags[i] == 1`, `total * 31 + u32(table[i])`); the updated pins.
+  operands, volatile reads, intrinsic arguments, the callee before its arguments, the dot
+  receiver); the classifier table per class and construct; the hot-loop bodies of
+  `benchmarks/sieve` and `benchmarks/local-table` contain no pin or temporary that the `a995cd87`
+  compiler's emission of the same loop lacks (the sieve already pins `__cl_tmp0 = j;` for
+  `flags[j] = 0` today); the updated pins.
