@@ -1,7 +1,7 @@
 # C Name Integrity Implementation Plan
 
 > **Feature**: Emit valid C whatever the source names are: escape source names that C keywords, reserved identifiers, or header and shim names would break; keep generated instance and helper symbols apart from user symbols; give every emitted region a true `#line`; keep absolute paths out of driver-built C
-> **Status**: Done — 44/44 tasks; final gate green (2026-11-28); issues #42, #61, #64 await the owner's approval to close
+> **Status**: Done — 44/44 tasks; final gate green (2026-11-28); issues #42, #61, #64 closed with the owner's approval and #91 commented (2026-11-28)
 > **Created**: 2026-11-28
 > **Implements**: none (standalone plan; no RD) — closes DEF-589, DEF-592 and theme issue #42 (findings #61, #64; ASM-WS3-005 and ASM-WS3-006 in #91)
 > **CodeOps Artifact Schema**: 1
