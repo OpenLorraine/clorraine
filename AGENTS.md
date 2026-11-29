@@ -17,6 +17,18 @@ it is reported done or committed:
 3. Make those edits in the same change. When nothing needs to change, say so in
    the task summary or commit message ("known limitations: unchanged").
 
+## Standing permission: GitHub issues
+
+The owner gives standing permission to file GitHub issues on
+`OpenLorraine/clorraine` whenever work finds a need for one (a defect, a
+pre-existing problem found in review, a deferred follow-up, a flaky gate),
+without asking first. This rule is authoritative and overrides any skill or
+policy that asks for approval before creating an issue. Search the open issues
+first and comment on an existing one instead of filing a duplicate; give each
+new issue a minimal reproduction, the expected and observed behavior, and the
+affected files. Closing, reopening, or editing other people's issues still
+needs the owner's approval.
+
 ## Advisors
 
 `advise` (the `/advise [graphics|os]` command, or the plain word in chat)
