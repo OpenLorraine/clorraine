@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-11-29 13:01
-> **Progress**: 7/145 tasks (5%)
+> **Last Updated**: 2026-11-29 13:28
+> **Progress**: 8/145 tasks (6%)
 > **CodeOps Artifact Schema**: 1
 
 ## Implementation Phases
@@ -99,7 +99,7 @@ and, when needed, its example in `examples/amiga/course/NN/`.
 - [x] 1.3.1 Check the actual audio and display teardown and rerun paths — `tests/a500-pilot.impl.test.md`. ✅ (completed: 2026-11-29 12:43)
 - [x] 1.3.2 Verify the development candidate on Linux and record the existing Paddle gate comparison — `tests/a500-pilot.impl.test.md`. ✅ (completed: 2026-11-29 12:50)
 - [x] 1.3.3 Verify and review lesson 03 source and assets. Build the source-only integration candidate and check that lesson 03 is absent as both a direct route and a sitemap entry. Record the durable public source revision after authorized integration — `examples/amiga/course/03/` (AR-1, AR-16). ✅ (completed: 2026-11-29 13:01)
-- [ ] 1.3.4 Independently rehearse on Linux from the reachable source pin with the exact released installer; verify and publish the page and index link together once ready — `site/course/03.md`, `site/course/index.md` (AR-16).
+- [!] 1.3.4 Independently rehearse on Linux from the reachable source pin with the exact released installer; verify and publish the page and index link together once ready — `site/course/03.md`, `site/course/index.md` (AR-16). Blocked: owner redistribution clearance for the two exact WebMs. Independent rehearsal and private publication dry run passed.
 
 **Verify**: `make sdk-a500-paddle`, `make site-check`, ST-01, ST-03 and applicable ST-07/37, `make verify`.
 
@@ -107,10 +107,18 @@ and, when needed, its example in `examples/amiga/course/NN/`.
 
 > **Lenses**: Amiga target, events and cleanup, learner walkthrough
 > **Reasoning**: high — the installed runner skips Workbench and a static capture cannot prove repaint
+> **Authorized checkpoint**: Phase 2 can proceed while task 1.3.4 waits
+> for owner clearance (AR-19). Phase 3 still follows both pilots.
+> **Phase baseline tree**: e563856ba37aa48a78d02814a71f2d419c818603
+> **Scope mode**: strict
+> **Expected modification set**: Workbench procedures and evidence under
+> `plans/amiga-course/tests/`, phase and roadmap records, lesson 51 and its
+> source/assets, and curriculum and applicable first-release status.
+> Update both known-limitations pages for any confirmed user-facing limit.
 
 ### Step 2.1: Specification Tests
 
-- [ ] 2.1.1 [spec-author] Write ST-04 and ST-06 and the applicable ST-07/37 checks — `tests/workbench-pilot.spec.test.md`.
+- [x] 2.1.1 [spec-author] Write ST-04 and ST-06 and the applicable ST-07/37 checks — `tests/workbench-pilot.spec.test.md`. ✅ (completed: 2026-11-29 13:28)
 - [ ] 2.1.2 Run red from the released tools with normal licensed Workbench boot, scratch directory drive and guest Shell launch. Probe guest expose, true size change and learner-controlled redraw with the smallest Clorraine window; record the first failure — `tests/workbench-pilot.spec.test.md` (GAP-02).
 
 ### Step 2.2: Implementation

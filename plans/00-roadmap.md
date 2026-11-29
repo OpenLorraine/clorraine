@@ -4,7 +4,7 @@
 > **Status**: Active
 > **Created**: 2026-09-17
 > **Last Updated**: 2026-11-29
-> **Progress**: 607/638 rows done; 1 active; 6 planned; 21 backlog; 0 blocked; 1 deferred; 2 Parked
+> **Progress**: 607/639 rows done; 0 active; 6 planned; 21 backlog; 1 blocked; 2 deferred; 2 Parked
 > **CodeOps Artifact Schema**: 1
 
 ## Legend
@@ -667,7 +667,8 @@
 | ↳ DEF-562 | Real Ubuntu package-name grammar ruling | — | [Decision](v1.2.0-release-installer/00-ambiguity-register.md) | Done | ✅ | 2026-11-18 | user approved package-only grammar and tests; source IDs/pins/dependencies unchanged; implementation remains PLAN-45 |
 | ↳ DEF-561 | Native-object format and lock-order ruling | — | [Decision](v1.2.0-release-installer/00-ambiguity-register.md) | Done | ✅ | 2026-11-18 | user approved AR-34; accurate Amiga-object records/tests and 91-task producer-first order; implementation remains PLAN-45 |
 | ↳ DEF-560 | libamiga legal review — user-owned | — | [Evidence](../tools/distribution/inputs/licence-review.md) | Deferred | ⏸️ | 2026-11-17 | user owns legalities; nonblocking local implementation; no licence-clearance claim or public promotion |
-| PLAN-52 | Clorraine Amiga Developer course | [REQ-AMIGA-COURSE](amiga-course/01-requirements.md) | [amiga-course](amiga-course/00-index.md) | Executing | 🔄 | 2026-11-29 | A500 paddle and Workbench repaint pilots |
+| PLAN-52 | Clorraine Amiga Developer course | [REQ-AMIGA-COURSE](amiga-course/01-requirements.md) | [amiga-course](amiga-course/00-index.md) | ⛔ Blocked (was: Executing) | ⛔ | 2026-11-29 | Lesson 03 waits on DEF-613; independent Workbench pilot proceeds |
+| ↳ DEF-613 | Lesson 03 capture clearance | — | [Candidate evidence](amiga-course/tests/a500-pilot.impl.test.md#private-source-only-candidate) | Deferred | ⏸️ | 2026-11-29 | Owner redistribution decision for two exact WebMs |
 
 | T-01 | Publish the v1.2.0 developer preview | — | [public-preview-v1.2.0](public-preview-v1.2.0/99-execution-plan.md) | Done | ✅ | 2026-11-25 | 27/27; exciting first run: banner, demo-scene Amiga hello, `clorraine new` starter with VS Code run button, KS2+ display fix; v1.2.0 prerelease recreated; docs/site frozen |
 | T-05 | VS Code Marketplace extension and the v1.3.0 release | — | [vscode-marketplace-v1.3.0](vscode-marketplace-v1.3.0/99-execution-plan.md) | Done | ✅ | 2026-11-27 | 55/55; `openlorraine.clorraine` 1.3.0 on the Visual Studio Marketplace (Trusted Publishing, run 46040096710); installers install/update by ID; portable starter tasks; four-asset release; v1.3.0 pre-release with Windows 11 x64 and the crash-safety fixes; Linux and Windows acceptance passed; #38/#57/#59/#60/#65 closed; follow-ups #97 (Open VSX), #98 |
