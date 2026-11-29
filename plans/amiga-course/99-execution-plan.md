@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-11-29 08:39
-> **Progress**: 0/145 tasks (0%)
+> **Last Updated**: 2026-11-29 11:47
+> **Progress**: 1/145 tasks (1%)
 > **CodeOps Artifact Schema**: 1
 
 ## Implementation Phases
@@ -76,10 +76,16 @@ and, when needed, its example in `examples/amiga/course/NN/`.
 
 > **Lenses**: Amiga target, learner walkthrough, audio lifetime
 > **Reasoning**: high — first clean-host path to a different guest than the installer default
+> **Phase baseline tree**: 81e1d5a627b0ea132e23d01a65e223b703c042c0
+> **Scope mode**: strict
+> **Expected modification set**: A500 procedures and evidence under
+> `plans/amiga-course/tests/`, phase and roadmap records, lesson 03 and its
+> source/assets, the curriculum index, and first-release status in the site's
+> configuration, homepage, and public roadmap.
 
 ### Step 1.1: Specification Tests
 
-- [ ] 1.1.1 [spec-author] Write ST-01 and ST-03 and the applicable ST-07/37 checks — `tests/a500-pilot.spec.test.md`.
+- [x] 1.1.1 [spec-author] Write ST-01 and ST-03 and the applicable ST-07/37 checks — `tests/a500-pilot.spec.test.md`. ✅ (completed: 2026-11-29 11:47)
 - [ ] 1.1.2 Run red from the released tools using the local A500 boot floppy staging route in the target spec; record setup prerequisites and the first failed step or baseline pass — `tests/a500-pilot.spec.test.md`.
 
 ### Step 1.2: Implementation
