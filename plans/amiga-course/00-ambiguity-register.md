@@ -1,7 +1,7 @@
 ## Ambiguity Register: Clorraine Amiga Developer — Zero to Hero
 
-> **Status**: ✅ GATE PASSED — all 17 items resolved
-> **Last Updated**: 2026-11-29 08:23 CET
+> **Status**: ✅ GATE PASSED — 17 preflight items and one runtime item resolved
+> **Last Updated**: 2026-11-29 12:38 CET
 
 **Planning target:** The full visual-first Amiga development course for experienced programmers, with all learner examples and labs in Clorraine. The [public curriculum preview](../../site/course/index.md) is the current, numbered topic inventory.
 
@@ -30,6 +30,7 @@
 | 15 | Feature | What learners implement in the ProTracker playback lab | Compose and integrate a tune; also write the replay logic for the course module. | User accepted the recommendation: learners compose and integrate a tune and verify timing, sound-effect interaction and cleanup. Writing the replay engine is outside the exercise. Prove the smallest Clorraine route under AR-14. | ✅ Resolved |
 | 16 | Learner experience | When verified lessons become public | Per-lesson publication as soon as ready; publish verified batches after both pilots; publish a complete edition at once. | The user said to “publish lessons as soon as any is ok to publish”. Publish each usable, verified lesson when it is ready, without waiting for its batch, the other pilot, or the full edition. Keep unfinished lessons marked planned. | ✅ Resolved |
 | 17 | Non-functional | Evidence required to pass the pilot milestone | Independent clean-host rehearsals, with learner platform coverage governed by AR-2. | Independently rehearse both pilots from the written steps on Linux. On A500/KS1.3 PAL, an edit changes the paddle lab's visible and audible result. On A1200/KS3.1 in booted Workbench, an edit changes the window's output, which redraws after uncover and resize; the window closes and reopens in the same guest session. Each pilot can publish when its own checks pass (AR-16). | ✅ Resolved |
+| 18 | Technical (runtime) | The released A500 `audioPlay` path accepts the write but leaves the volume at zero. | Set playback parameters with the public `audioControl` call; or scope a runtime repair for a later product release. | AI — delegated by `--auto-design`: use `audioControl` after a successful `audioPlay` and rerun the full lesson. | ✅ Resolved |
 
 ### Resolution notes
 
@@ -50,6 +51,7 @@
 - **AR-15:** A ProTracker `.mod` stores instruments as samples and music as patterns of notes and effects. Replay code turns those patterns into timed Paula playback. The [audio API](../../stdlib/std.amiga.audio.clo#L53) plays individual samples. Teaching integration lets learners put music and sound effects into a program while learning about timing and channel limits. Writing the replayer would add parsing and playback semantics to the lesson. No player implementation or dependency has been selected.
 - **AR-16:** Publication is per lesson. Apply the evidence and media checks in AR-4, AR-6, and AR-10 to the lesson and its advertised routes, and make its required prerequisites available. The [Pages workflow](../../.github/workflows/docs.yml#L3) deploys site changes from `main` when Pages is enabled.
 - **AR-17:** `make sdk-a500-paddle` and `make sdk-a1200-workbench` provide baseline target evidence. The [Workbench gate](../../Makefile#L394) uses fixture-driven coverage. It does not prove that a learner can start Workbench, launch the rebuilt program, or perform the repaint exercise. Linux rehearsals must still cover the complete learner workflow and both named guests.
+- **AR-18 (runtime, 2026-11-29):** **Authority:** AI — delegated by `--auto-design`, policy v1, invocation `amiga-course-20261129-1142`. **Eligibility and objective:** A lesson implementation mechanism within the existing Clorraine and released-tool scope; preserve an audible cue at each demonstrated return and normal teardown. **Evidence:** The isolated `audioPlay` probe reported success with a channel mask of 15, but the FS-UAE debugger showed `AUD0VOL=0` and the isolated emulator playback stream was silent. A variant using `audioControl` after `audioPlay` produced a tone near 520 Hz with the same guest and sample. **Rejected alternative:** A runtime repair would require separate product scope and a new released installer before it could qualify this lesson. **Strongest counterargument:** A short cue may expire before the explicit parameter command applies. **Confidence:** Medium until the original, edited and active-close tests pass. **Hardening:** Compared controlled captures from the same guest with and without the existing public call; the independent lesson walkthrough still applies. **Reopen trigger:** A missed short cue, wrong pitch, failed active close or failed repeat on the pinned route.
 
 The independent discovery review supported one course plan with staged lesson batches and separately scoped product prerequisites. It recommended two review briefs per batch: Amiga technical verification and a learner walkthrough. Evaluate the need for a reusable teaching skill after the pilot reviews, when recurring authoring problems can be identified.
 

@@ -328,3 +328,40 @@ prompt after `paddle: closed`. `DF0:paddle` returned to the court after
 the floppy load, without resetting or changing the emulator process.
 This run established the draft's build, boot, normal close and same-session
 relaunch route. It did not compare the hit cues or exercise active teardown.
+
+## Developer acceptance — 2026-11-29
+
+The author's cold boots used the released installer and named FS-UAE
+target above. All three variants built without warnings and used separate
+locally staged OFS floppies. An isolated PulseAudio monitor was first
+checked with a known 495 Hz tone. For the rally captures, floppy sounds
+were muted, and the monitor received only the named emulator's output.
+
+| Build | Source SHA-256 | Hunk SHA-256 |
+|---|---|---|
+| Original | `6786da51c9e20e8738baade588b28f6ca04819284c8703cffbc2939577b62cb7` | `40f38ef77fb4e00966334c2f532f35f6fb85a3fc5ebde3e93f6ffc1aa9d657e6` |
+| Edited | `0775a2130052c564ad6c153fc6c115b13d7be378c279ad8d04abb37b821d4abb` | `b1c25674f18939fff6f0913eacfcba6e82dcdb6bc983b79afcd891a00d8155b2` |
+| Long | `8e813e686e21ea07ab7923275276bec19e57e7f1424beeeea39853f0d350232a` | `00cd8f1eff2507698c3884aa6fa7729fb6b8f0c9010b8eeb62a6e4f3da49c703` |
+
+| Case | Developer result |
+|---|---|
+| ST-01 | **Pass.** Keyboard steering and guest paddle returns were visible. The paddle changed from captured RGB `(255, 255, 255)` to `(68, 255, 153)`. Five original and four edited cues matched a sampled visible return within 0.40 s. Median pitch was 518.72 Hz originally and 259.11 Hz after editing period 428 to 856. Each run used the same guest. |
+| ST-03 | **Pass.** The first uninterrupted long cue occupied about 7.96 s. In the checked run, the cue was active when Right Ctrl was pressed about 1.8 s after onset and ceased about 0.2 s later. After `paddle: closed` and the `1>` prompt, `DF0:paddle` relaunched in the same guest and a second hit emitted a tone. A separate trace of that same Hunk proved completion before release, as detailed below. |
+| ST-07 / ST-37 | Pending the reviewed, publicly pinned source and the publication candidate. |
+
+For the lifecycle trace, use the debug Hunk and its `m68k-amigaos-objdump -d`
+output. On FS-UAE 3.2.35, start with `--console-debugger=1` and use F12+D
+while the long cue is active. `e` showed `AUD0PER=$0358`, `AUD0VOL=$0020`
+and channel 0 DMA active. Find the `_cl_sample_free` prologue with
+`s 4e55ffec2f0e2b6d0008fffc6760700ed0adfffc2f00 0 c80000`; in this
+boot it placed `.text` at `$00C077D0`. Set `f` breakpoints at the
+relocated offsets `$a2ba` (Exec `WaitIO`), `$a2be` (return) and `$a8d4`
+(`FreeMem`). Resume with `g` and press normal Right Ctrl. `r` at `WaitIO`
+gave A1=`$00C07538`; the longword at A1+34 was `$00010170`, the write's
+sample buffer. Remove each hit breakpoint with `f` before proceeding.
+The `WaitIO` return was 0 with DMA off. At `FreeMem`, A1 was the same
+`$00010170` and D0 was 512. Stepping over the call with `z` confirmed it
+returned. Addresses apply to this Hunk and boot only.
+
+The earlier silent request was reproduced and cleared for this lesson using
+the existing public API. See the [isolated audio probe](a500-audio-settings.md).

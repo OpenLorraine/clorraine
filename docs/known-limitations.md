@@ -416,6 +416,11 @@ Drops are still skipped on a fault, panic, or break. The limits are:
   exits normally and leaves the break pending for the Shell.
 - **Aborting device I/O.** A break during device I/O aborts the request and waits for it to come
   back. A device that cannot abort the command finishes it first, so the break is delayed.
+- **Audio playback settings on Kickstart 1.3.** With Clorraine v1.3.0 on an
+  FS-UAE 3.2.35 A500 with Kickstart 1.3 rev 34.5, `audioPlay` accepted a sample
+  but left the channel volume at zero. Calling `audioControl` with the desired
+  period and volume after a successful `audioPlay` produced the expected
+  tone. This observation is limited to that emulated target and release.
 - **Where Ctrl-C comes from.** From the keyboard, a program started from a Shell receives Ctrl-C
   only through the console window that started it; a key pressed in the program's own Intuition
   window or console unit is not a break. The `Break` command sends the same signal.

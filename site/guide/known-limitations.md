@@ -51,6 +51,9 @@ edge cases and their workarounds, is
   `std.amiga.exec.createTask` may use arithmetic, module-level scalars, and
   `reportTaskResult`; it must not call DOS, Intuition, `std.io`, allocate, drop an
   owning value, or block. Use a message port and a DOS process for that work.
+- **An accepted audio request can be silent on Kickstart 1.3.** On the
+  FS-UAE A500 with Clorraine v1.3.0, calling `audioControl` immediately after
+  a successful `audioPlay` applied the sample's period and volume.
 - **Some optional services are narrower than their APIs.** Clipboard opens its
   unit for each read or write, and a read can still hold off later writes while
   another program keeps the unit open. Each operation may load the clipboard
