@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-11-29 12:40
-> **Progress**: 4/145 tasks (3%)
+> **Last Updated**: 2026-11-29 12:43
+> **Progress**: 5/145 tasks (3%)
 > **CodeOps Artifact Schema**: 1
 
 ## Implementation Phases
@@ -96,7 +96,7 @@ and, when needed, its example in `examples/amiga/course/NN/`.
 
 ### Step 1.3: Implementation Tests & Hardening
 
-- [ ] 1.3.1 Check the actual audio and display teardown and rerun paths — `tests/a500-pilot.impl.test.md`.
+- [x] 1.3.1 Check the actual audio and display teardown and rerun paths — `tests/a500-pilot.impl.test.md`. ✅ (completed: 2026-11-29 12:43)
 - [ ] 1.3.2 Verify the development candidate on Linux and record the existing Paddle gate comparison — `tests/a500-pilot.impl.test.md`.
 - [ ] 1.3.3 Verify and review lesson 03 source and assets, then record their durable public revision after authorized integration — `examples/amiga/course/03/` (AR-1, AR-16).
 - [ ] 1.3.4 Independently rehearse on Linux from the reachable source pin with the exact released installer; verify and publish the page and index link together once ready — `site/course/03.md`, `site/course/index.md` (AR-16).
