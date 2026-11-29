@@ -280,3 +280,30 @@ An unrelated verified lesson remains eligible to publish in each variant;
 verify that it remains available in the proposed output if one exists.
 If none exists at the first-release checkpoint, record that this control is
 pending rather than claiming an observed independent publication.
+
+## Baseline evidence — 2026-11-29
+
+This was the author's baseline run in a fresh HOME on Ubuntu 26.04.1 LTS,
+Linux x86_64, glibc 2.43. The independent learner run is still pending.
+
+| Input | Verified value |
+|---|---|
+| Released installer | v1.3.0, verified with the release `SHA256SUMS`; installer SHA-256 `fd50b736a2de6f9e70d3b68028be7f51e2e5c8e50517f9b2213446f18b88050b` |
+| Installed CLI and toolchain | `clorraine 1.3.0`; fresh interactive install downloaded and configured AmigaDev `16.2-rc24`, matching the [archive pin](../../../docs/linux-cli.md#requirements) |
+| Floppy tool and emulator | `xdftool` from PyPI amitools 0.10.0 in a Python virtual environment; Ubuntu FS-UAE package `3.2.35-2`, executable 3.2.35 |
+| Effective guest | A500, 68000, OCS, licensed Kickstart 1.3 rev 34.5, PAL at 50 Hz, 512 KiB chip RAM, 512 KiB slow RAM, no fast RAM |
+| Seed | [`examples/amiga/paddle.clo` at `d3f5cf84`](https://github.com/OpenLorraine/clorraine/blob/d3f5cf840eeefe4579bc40c31cbc2836400debfd/examples/amiga/paddle.clo), SHA-256 `23ab5c392299d00e2a0115c4dae8b7d75017c7039fe1605aa5b0e076df170469` |
+| Built and staged program | `hosted-amiga-13` Hunk executable, SHA-256 `e1be714d45e7faa8428baf57fd14aae24951cee9abbf8a6889a78dc451fe959f`; extracted DF0 copy byte-identical |
+| Local floppy | OFS `PADDLE`, local `boot1x`, both listed startup files contain `DF0:paddle`; SHA-256 `6f106102933202bef5a98842850489706301df75f5810b2abab927e47e285a3d` identifies this private run only |
+| Site preview | Coming Soon baseline `a0ee3273`, built with Node 24.21.0 and npm 11.19.0 |
+
+| Case | Baseline outcome |
+|---|---|
+| ST-01 | **Red.** The released tools built and staged the seed; a cold FS-UAE boot from DF0 reached the blue court, white paddle and orange ball. There were no lesson instructions for the two edits or their expected result. The successful boot does not establish cue-at-hit audio, the edit or the rebuild. |
+| ST-03 | **Red.** The long-cue fixture and its normal close and lifecycle observation instructions were absent. Active teardown and same-session relaunch remain unproved. |
+| ST-07 | **Red.** The production course index showed Coming Soon and the planned lesson title; no lesson 03 page or ready link was present. |
+| ST-37, all variants | **Blocked at control.** There was no verified learner route to mutate. No negative payload or link ruling was exercised. |
+
+The headless recording attempt with a file-only audio sink did not complete.
+The successful boot used PulseAudio output on a private X display and
+created an OpenAL context. It supplied visual boot evidence only.

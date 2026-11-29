@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-11-29 11:47
-> **Progress**: 1/145 tasks (1%)
+> **Last Updated**: 2026-11-29 11:54
+> **Progress**: 2/145 tasks (1%)
 > **CodeOps Artifact Schema**: 1
 
 ## Implementation Phases
@@ -86,7 +86,7 @@ and, when needed, its example in `examples/amiga/course/NN/`.
 ### Step 1.1: Specification Tests
 
 - [x] 1.1.1 [spec-author] Write ST-01 and ST-03 and the applicable ST-07/37 checks — `tests/a500-pilot.spec.test.md`. ✅ (completed: 2026-11-29 11:47)
-- [ ] 1.1.2 Run red from the released tools using the local A500 boot floppy staging route in the target spec; record setup prerequisites and the first failed step or baseline pass — `tests/a500-pilot.spec.test.md`.
+- [x] 1.1.2 Run red from the released tools using the local A500 boot floppy staging route in the target spec; record setup prerequisites and the first failed step or baseline pass — `tests/a500-pilot.spec.test.md`. ✅ (completed: 2026-11-29 11:54)
 
 ### Step 1.2: Implementation
 
