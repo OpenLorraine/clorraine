@@ -28,6 +28,7 @@ Internal planning records are not published here.
 
 | Item | Why it matters |
 |---|---|
+| [Clorraine Amiga Developer course](/course/) | A hands-on path from a first Amiga program to a demo, a game, or a native Workbench app. The planned curriculum is available now. |
 | macOS installer | Linux x86_64 and Windows 11 x64 are supported; macOS is on the way |
 | VS Code extension on Open VSX | Install the editor support in VSCodium and other Open VSX editors |
 | Clearer NDK setup and diagnostics | Make the Amiga boundary easier to understand |

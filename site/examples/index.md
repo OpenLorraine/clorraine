@@ -6,8 +6,8 @@ description: "First Light, Prism, and Boing: live Amiga programs written in Clor
 # Examples
 
 These are real programs from the repository. Three of them run live in your
-browser. Clorraine Studio is a native Intuition program shown from a real A1200
-capture, and the remaining programs are the acceptance tests that prove the
+browser. Clorraine Studio is a native Intuition program shown in a Workbench
+screen capture. The technical demos are the acceptance tests that prove the
 Amiga SDK surface.
 
 <div class="cl-example-grid">

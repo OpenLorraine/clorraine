@@ -13,8 +13,8 @@ images.
 
 <DocFigure
   src="/screenshots/gui31-showcase.png"
-  alt="Clorraine Studio on a real Kickstart 3.1 Workbench screen: the Workbench backdrop with Ram Disk and CNEXT icons, and the Clorraine Studio window with text gadgets, a string field, and a Build button."
-  caption="Real A1200 / Kickstart 3.1 Workbench 3.1 screen. The grey/blue palette, icons, and window frame belong to Workbench; the application sets no colours."
+  alt="The Clorraine Studio window on Workbench 3.1, with text gadgets, a string field, and a Build button. Ram Disk and CNEXT icons appear on the backdrop."
+  caption="Captured from the Workbench 3.1 screen on an A1200 / Kickstart 3.1 setup. The capture record does not specify emulation or physical hardware. Workbench supplies the palette, icons, and window frame."
 />
 
 ## What it exercises

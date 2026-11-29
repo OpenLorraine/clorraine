@@ -132,6 +132,10 @@ cd my-game &amp;&amp; code .</code></pre>
             an A500. The player restores a saved machine state, so the demo
             starts without waiting for an operating system boot.
           </p>
+          <a class="cl-text-link" :href="withBase('/course/')">
+            Coming soon: Clorraine Amiga Developer
+            <span aria-hidden="true">→</span>
+          </a>
         </header>
 
         <div class="cl-feature">

@@ -20,7 +20,7 @@ const clorraineGrammar = JSON.parse(
 // The lowercase aliases are what fenced code blocks and editors use.
 clorraineGrammar.aliases = ["clorraine", "clo"];
 
-/** The link-preview text every page uses, except blog posts. */
+/** The fallback text for social previews. */
 const SITE_SOCIAL = {
   title: "Clorraine — a safe systems language for the Amiga",
   ogDescription:
@@ -30,10 +30,8 @@ const SITE_SOCIAL = {
 };
 
 /**
- * Builds the Open Graph and Twitter tags that differ per page. A blog post
- * previews as an article with its own title and description, so a shared post
- * link shows the post rather than the site; every other page keeps the site's
- * preview text.
+ * Builds social previews. Blog articles and the course preview use their own
+ * descriptions when shared; other pages use the site's default text.
  */
 function socialTags(
   relativePath: string,
@@ -41,24 +39,22 @@ function socialTags(
 ): HeadConfig[] {
   const isPost =
     relativePath.startsWith("blog/") && relativePath !== "blog/index.md";
-  if (!isPost) {
-    return [
-      ["meta", { property: "og:type", content: "website" }],
-      ["meta", { property: "og:title", content: SITE_SOCIAL.title }],
-      ["meta", { property: "og:description", content: SITE_SOCIAL.ogDescription }],
-      ["meta", { name: "twitter:title", content: SITE_SOCIAL.title }],
-      ["meta", { name: "twitter:description", content: SITE_SOCIAL.twitterDescription }],
-    ];
-  }
-  const title = String(frontmatter.title ?? SITE_SOCIAL.title);
-  const description = String(frontmatter.description ?? SITE_SOCIAL.ogDescription);
+  const usesPageText = isPost || relativePath === "course/index.md";
+  const title = usesPageText
+    ? String(frontmatter.title ?? SITE_SOCIAL.title)
+    : SITE_SOCIAL.title;
+  const description = usesPageText
+    ? String(frontmatter.description ?? SITE_SOCIAL.ogDescription)
+    : SITE_SOCIAL.ogDescription;
   const tags: HeadConfig[] = [
-    ["meta", { property: "og:type", content: "article" }],
+    ["meta", { property: "og:type", content: isPost ? "article" : "website" }],
     ["meta", { property: "og:title", content: title }],
     ["meta", { property: "og:description", content: description }],
     ["meta", { name: "twitter:title", content: title }],
-    ["meta", { name: "twitter:description", content: description }],
+    ["meta", { name: "twitter:description", content: usesPageText ? description : SITE_SOCIAL.twitterDescription }],
   ];
+  if (!isPost) return tags;
+
   if (frontmatter.date) {
     tags.push([
       "meta",
@@ -203,6 +199,7 @@ export default defineConfig({
           text: "Amiga",
           items: [
             { text: "Overview", link: "/amiga/" },
+            { text: "Developer course (coming soon)", link: "/course/" },
             { text: "Profiles", link: "/amiga/profiles" },
             { text: "SDK coverage", link: "/amiga/sdk-coverage" },
             { text: "Emulator workflow", link: "/amiga/emulator" },
