@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-11-29 11:54
-> **Progress**: 2/145 tasks (1%)
+> **Last Updated**: 2026-11-29 12:09
+> **Progress**: 3/145 tasks (2%)
 > **CodeOps Artifact Schema**: 1
 
 ## Implementation Phases
@@ -90,7 +90,7 @@ and, when needed, its example in `examples/amiga/course/NN/`.
 
 ### Step 1.2: Implementation
 
-- [ ] 1.2.1 Write and stage lesson 03 using the pilot contract; prove the A500 route in Clorraine — `site/course/03.md`, `examples/amiga/course/03/` (GAP-01).
+- [x] 1.2.1 Write and stage lesson 03 using the pilot contract; prove the A500 route in Clorraine — `site/course/03.md`, `examples/amiga/course/03/` (GAP-01). ✅ (completed: 2026-11-29 12:09)
 - [ ] 1.2.2 Run the pilot cases green with the lesson source and named guest — `tests/a500-pilot.spec.test.md`.
 
 ### Step 1.3: Implementation Tests & Hardening

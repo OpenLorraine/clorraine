@@ -307,3 +307,24 @@ Linux x86_64, glibc 2.43. The independent learner run is still pending.
 The headless recording attempt with a file-only audio sink did not complete.
 The successful boot used PulseAudio output on a private X display and
 created an OpenAL context. It supplied visual boot evidence only.
+
+## Draft route evidence — 2026-11-29
+
+The lesson's staging commands built and wrote three local floppies without
+compiler warnings. The author's run used the host, installer, toolchain
+and guest in the baseline table above, with keyboard joystick on port 1.
+The original draft source SHA-256 was
+`1e4385700647aa04782e9339da71497cdd59df6dcf65f83467a03812b10cc605`.
+
+| Build | Hunk executable SHA-256 |
+|---|---|
+| Original | `c6f072d0d8b9b008104488fe6005bd8c3741433ce9351cc9868e828c8c8e83bd` |
+| Edited palette and period | `017418906a8d8a3f2a8cd8aed55c51d82b5cc30bd29cd618326cc120b20e2235` |
+| Long cue | `f5e1267e428ac650a783cd8d0d59032b5cead1b821b6f0239b0ba58cbcb59573` |
+
+The original draft cold-booted from DF0 and rendered a moving ball and
+paddle inside the blue court. Right Ctrl returned to the AmigaDOS `1>`
+prompt after `paddle: closed`. `DF0:paddle` returned to the court after
+the floppy load, without resetting or changing the emulator process.
+This run established the draft's build, boot, normal close and same-session
+relaunch route. It did not compare the hit cues or exercise active teardown.
