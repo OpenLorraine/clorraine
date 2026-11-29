@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-11-29 13:28
-> **Progress**: 8/145 tasks (6%)
+> **Last Updated**: 2026-11-29 13:42
+> **Progress**: 9/145 tasks (6%)
 > **CodeOps Artifact Schema**: 1
 
 ## Implementation Phases
@@ -119,20 +119,20 @@ and, when needed, its example in `examples/amiga/course/NN/`.
 ### Step 2.1: Specification Tests
 
 - [x] 2.1.1 [spec-author] Write ST-04 and ST-06 and the applicable ST-07/37 checks — `tests/workbench-pilot.spec.test.md`. ✅ (completed: 2026-11-29 13:28)
-- [ ] 2.1.2 Run red from the released tools with normal licensed Workbench boot, scratch directory drive and guest Shell launch. Probe guest expose, true size change and learner-controlled redraw with the smallest Clorraine window; record the first failure — `tests/workbench-pilot.spec.test.md` (GAP-02).
+- [x] 2.1.2 Run red from the released tools with normal licensed Workbench boot, scratch directory drive and guest Shell launch. Probe guest expose, true size change and learner-controlled redraw with the smallest Clorraine window; record the first failure — `tests/workbench-pilot.spec.test.md` (GAP-02). ✅ (completed: 2026-11-29 13:42; expected red confirmed)
 
 ### Step 2.2: Implementation
 
-- [ ] 2.2.1 Write lesson 51 and its edit, expose, resize and close path — `site/course/51.md`, `examples/amiga/course/51/` (GAP-01/02/07).
-- [ ] 2.2.2 Run the pilot cases green with the lesson source and named guest — `tests/workbench-pilot.spec.test.md`.
+- [!] 2.2.1 Write lesson 51 and its edit, expose, resize and close path — `site/course/51.md`, `examples/amiga/course/51/` (GAP-01/02/07). Blocked: separately approved SDK support for exposure-driven drawing and native Workbench window resize (GAP-02, AR-20).
+- [!] 2.2.2 Run the pilot cases green with the lesson source and named guest — `tests/workbench-pilot.spec.test.md`. Blocked: lesson 51 and a passing ST-38 rerun (2.2.1).
 
 ### Step 2.3: Implementation Tests & Hardening
 
-- [ ] 2.3.1 Check the app's actual redraw, message handling and resource release paths — `tests/workbench-pilot.impl.test.md`.
-- [ ] 2.3.2 Verify the development candidate on Linux and record the Workbench gate comparison — `tests/workbench-pilot.impl.test.md`.
-- [ ] 2.3.3 Verify and review lesson 51 source and assets, then record their durable public revision after authorized integration — `examples/amiga/course/51/` (AR-1, AR-16).
-- [ ] 2.3.4 Independently rehearse on Linux from the reachable source pin with the exact released installer; verify and publish the page and the A1200 lesson label and A500 route correction from the target spec — `site/course/51.md`, `site/course/index.md` (AR-6, AR-16).
-- [ ] 2.3.5 Review the two pilot walkthroughs for repeated authoring issues and record whether a reusable teaching skill would address them — pilot review evidence.
+- [!] 2.3.1 Check the app's actual redraw, message handling and resource release paths — `tests/workbench-pilot.impl.test.md`. Blocked: working lesson 51 redraw and resize (2.2.2).
+- [!] 2.3.2 Verify the development candidate on Linux and record the Workbench gate comparison — `tests/workbench-pilot.impl.test.md`. Blocked: verified lesson 51 candidate (2.3.1).
+- [!] 2.3.3 Verify and review lesson 51 source and assets, then record their durable public revision after authorized integration — `examples/amiga/course/51/` (AR-1, AR-16). Blocked: verified lesson 51 source and assets (2.3.2).
+- [!] 2.3.4 Independently rehearse on Linux from the reachable source pin with the exact released installer; verify and publish the page and the A1200 lesson label and A500 route correction from the target spec — `site/course/51.md`, `site/course/index.md` (AR-6, AR-16). Blocked: public source pin (2.3.3) and a released SDK that passes ST-38.
+- [!] 2.3.5 Review the two pilot walkthroughs for repeated authoring issues and record whether a reusable teaching skill would address them — pilot review evidence. Blocked: the independent Workbench walkthrough (2.3.4).
 
 **Verify**: `make sdk-a1200-workbench`, `make site-check`, ST-04, ST-06 and applicable ST-07/37, `make verify`.
 
@@ -364,6 +364,9 @@ and, when needed, its example in `examples/amiga/course/NN/`.
 
 Phases 1 and 2 precede Phase 3. Phase 4 and the classic systems work in Phase 5
 use the foundations. Lesson 39 also needs the earlier game exercises.
+The open Phase 1 and Phase 2 publication gates hold the start of Phase 3
+(3.1.1) and the phases that depend on it. GAP-02's A1200 result does not
+substitute for lesson 39's separate A500 redraw proof (5.2.8, ST-15).
 Phase 6 uses Phase 5 and the ILBM foundation, and Phase 7 uses earlier
 graphics and audio proof. In Phase 8, lessons 95–97 need earlier verified
 examples for their advertised routes. Each capstone needs its own verified

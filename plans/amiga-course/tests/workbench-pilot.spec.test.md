@@ -296,3 +296,62 @@ lesson exists yet, record that independent-publication observation as pending.
   walkthrough results separately. Use the written instructions without
   author assistance. When finished, close the app and FS-UAE and clean
   up the scratch directory after retaining permitted evidence.
+
+## Released-tool baseline and ST-38 reproduction — 2026-11-29
+
+ST-04.1 passed. Clorraine v1.3.0 and AmigaDev 16.2-rc24 (`16.2.1b`) were
+installed into an empty HOME on Ubuntu 26.04.1 x86_64 (glibc 2.43) using
+the v1.3.0 `install.sh` (SHA-256
+`fd50b736a2de6f9e70d3b68028be7f51e2e5c8e50517f9b2213446f18b88050b`).
+FS-UAE 3.2.35 (`3.2.35-2`) booted the licensed Workbench 3.1 floppy on
+A1200/68020/AGA, PAL 50 Hz, 2048 KiB chip RAM and no fast or slow RAM.
+The guest Shell's `Version` reported Kickstart 40.68 and Workbench 40.42.
+The ROM SHA-1 was `e21545723fe8374e91342617604f1b3d703094f1`; the floppy
+SHA-256 was `24dbf267a7f7b01757025fa682a173cef4092a915eff36a5844b264c13fc729c`.
+The normal floppy startup reached the desktop. In Workbench's Execute
+Command dialog, `NewShell` opened a guest Shell. Creating, reading and
+deleting a test file there proved `Sandbox:` was writable.
+
+Lesson 51 had no source fixture at baseline (ST-04.2). The separate
+[minimal Clorraine probe](repaint-probe.clo) tested the event path:
+
+```sh
+clorraine build -p hosted-amiga repaint-probe.clo
+cp build/clorraine/repaint-probe/hosted-amiga/repaint-probe "$RUN/Sandbox/"
+sed 's/START_WIDTH: i32 = 272;/START_WIDTH: i32 = 0;/' repaint-probe.clo > repaint-zero.clo
+clorraine build -p hosted-amiga repaint-zero.clo
+cp build/clorraine/repaint-zero/hosted-amiga/repaint-zero "$RUN/Sandbox/"
+```
+
+| Variant | Source SHA-256 | Staged executable SHA-256 |
+|---|---|---|
+| `repaint-probe` | `de8fff50912b3733307b4c75ba83945b97b3aced2c5455b7bc76edf3d9942368` | `05fd8990463736df30feb979ec85a6b8d067073bef4bce73208f8a38407e0ffb` |
+| `repaint-zero` | `4bb502cac00426f97a32b4a3525e35adaf54f83cc56b6f0789bf7301ebc4a18e` | `c7440fa1f03b85cb023aee7b3ae6e9a81413d9c4aaaffda703f39e34939adc1e` |
+
+In the guest, run `Sandbox:repaint-probe >Sandbox:events.txt`.
+The probe logs public events and paint calls; close the window to flush
+its redirected output. The bottom-right marker alternates between two
+pens so an actual paint changes both the log and the window.
+
+| Check | Expected | Observed with the released tools |
+|---|---|---|
+| Positive control | A key input reaches Clorraine and the paint function changes the marker. | A key produced event `5`, `probe paint 2 size 264x99`, and changed the marker from white to black. |
+| ST-04.3, uncover | Bringing the drawing back into view runs the program's exposure redraw. | Sending the probe behind the overlapping Shell hid the marker. Lowering the Workbench desktop window afterwards revealed it. The marker was white before cover and white after uncover; the log contained only initial `paint 1`, focus events (`6`/`7`) and close (`1`). The pixels returned without a learner paint. |
+| ST-04.4, native resize | A guest sizing gadget changes the drawable dimensions and the learner paints at the new size. | The probe had no sizing gadget. Dragging its lower-right corner left the border and `264x99` drawing dimensions unchanged. |
+| ST-06, baseline only | A normal close, a zero-width launch, then a valid relaunch work in the same session. | The close gadget printed `probe: closed`. `Sandbox:repaint-zero` printed `probe: window geometry rejected`; running the valid probe again opened and closed it in the same Workbench session. |
+
+The [released wrapper's Workbench open path](../../../compiler/runtime/shim_hosted_amiga.c#L1983)
+does not request the sizing gadget or `IDCMP_NEWSIZE`. Its
+[event loop](../../../compiler/runtime/shim_hosted_amiga.c#L3259)
+acknowledges `IDCMP_REFRESHWINDOW` internally. The public API provides
+neither a refresh-driven drawing hook nor a resizable Workbench window.
+Repainting on focus or repeatedly repainting with a timer cannot supply
+the missing guest resize and does not establish an exposure-driven redraw.
+
+**Disposition:** GAP-01's normal Workbench launch route is demonstrated.
+GAP-02 is a required SDK capability for lesson 51; the Clorraine SDK
+maintainer owns its separate scope decision. After an approved change,
+repeat this reproduction with its supported refresh and resize path, then
+run all of ST-04 and ST-06 on the actual lesson. A fix must ship before the
+independent released-tool learner run. The probe is diagnostic only;
+no lesson source, captured OS pixels, or licensed media is published.

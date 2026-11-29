@@ -494,3 +494,15 @@ is rendered into a small chip-memory raster and copied for the visible part.
   `Text()` does. It is proven on Kickstart 1.3 with the ROM topaz font only;
   right-to-left (`FPF_REVPATH`) and kerned disk fonts are measured by the same
   rule but have no target run.
+
+## 19. Public Workbench windows have no learner-controlled refresh or sizing
+
+In v1.3.0, `std.amiga.intuition.openWorkbenchWindow` opens a fixed-size
+window without a sizing gadget or `IDCMP_NEWSIZE` events.
+`waitEvent` and `pollEvent` acknowledge `IDCMP_REFRESHWINDOW` internally
+without returning a refresh event to Clorraine. On a normally booted
+FS-UAE A1200 with Kickstart and Workbench 3.1, drawing pixels returned
+when the overlapping window moved behind the app, but the app did not
+paint again. An application can draw for its own input events; the
+public interface does not support exposure-driven repaint or native
+Workbench window resize.

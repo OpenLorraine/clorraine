@@ -1,0 +1,50 @@
+//! Observe the events and drawable geometry of a normally booted Workbench window.
+module probe.WorkbenchRepaint;
+
+import { windowClear, windowFill } from std.amiga.graphics;
+import { EVENT_CLOSE, EVENT_KEY, Window, WindowEvent, closeWindow,
+         openWorkbenchWindow, waitEvent, windowHeight, windowWidth } from std.amiga.intuition;
+import { println } from std.io;
+import { String, stringOf, toCString } from std.text;
+
+const START_WIDTH: i32 = 272;
+
+/// Show a marker at the bottom-right of the drawable area. Alternate its pen
+/// so a new paint can be distinguished from retained pixels.
+func paint(borrow window: Window, width: i32, height: i32, count: i32): void {
+    windowClear(window, 0);
+    windowFill(window, 12, 12, width - 13, height - 13, 3);
+    windowFill(window, width - 42, height - 42, width - 15, height - 15, u8(1 + (count % 2)));
+    println($"probe paint {count} size {width}x{height}");
+}
+
+func main(): i32 {
+    let title: String = stringOf("Repaint probe");
+    let window: Window? = openWorkbenchWindow(68, 50, START_WIDTH, 112, toCString(title));
+    if (window == null) {
+        println("probe: window geometry rejected");
+        return 1;
+    }
+    let width: i32 = windowWidth(window);
+    let height: i32 = windowHeight(window);
+    let draws: i32 = 1;
+    paint(window, width, height, draws);
+    while (true) {
+        let event: WindowEvent = waitEvent(window);
+        let currentWidth: i32 = windowWidth(window);
+        let currentHeight: i32 = windowHeight(window);
+        println($"probe event {event.kind} size {currentWidth}x{currentHeight}");
+        if (event.kind == EVENT_CLOSE) {
+            break;
+        }
+        if (event.kind == EVENT_KEY || currentWidth != width || currentHeight != height) {
+            width = currentWidth;
+            height = currentHeight;
+            draws = draws + 1;
+            paint(window, width, height, draws);
+        }
+    }
+    closeWindow(window);
+    println("probe: closed");
+    return 0;
+}

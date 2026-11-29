@@ -54,6 +54,10 @@ edge cases and their workarounds, is
 - **An accepted audio request can be silent on Kickstart 1.3.** On the
   FS-UAE A500 with Clorraine v1.3.0, calling `audioControl` immediately after
   a successful `audioPlay` applied the sample's period and volume.
+- **Workbench windows are fixed-size in v1.3.0.** `openWorkbenchWindow`
+  provides no sizing gadget. `waitEvent` and `pollEvent` consume refresh
+  notifications internally, so applications cannot redraw in response
+  to exposure through those functions. This was verified on A1200/KS3.1.
 - **Some optional services are narrower than their APIs.** Clipboard opens its
   unit for each read or write, and a read can still hold off later writes while
   another program keeps the unit open. Each operation may load the clipboard
