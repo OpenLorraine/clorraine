@@ -242,6 +242,15 @@ acceptance gate. `make check` and `make verify` remain authoritative.
 
 ## CodeOps
 
+- File or reuse a GitHub issue in `OpenLorraine/clorraine` for each
+  confirmed product defect or missing capability that requires a separate
+  fix. Record a minimal reproduction, expected and actual results, the
+  affected work, and how to verify the fix. Apply the repository's type
+  and priority labels (`bug` for defects, `priority:P1` for high-priority
+  blockers, `priority:P0` for urgent fixes that meet its criteria). Link
+  the issue from blocked tasks and keep independent work moving. The owner
+  has authorized filing and labelling these issues without asking again;
+  implementation scope remains a separate decision.
 - Layout: **flat** — feature plans live at `plans/<feature>/99-execution-plan.md`;
   the roadmap is `plans/00-roadmap.md`. There is no nested `codeops/features/`
   tree; `codeops/` holds the specialist check state and the specialist briefs.
