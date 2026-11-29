@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-11-29 12:43
-> **Progress**: 5/145 tasks (3%)
+> **Last Updated**: 2026-11-29 12:50
+> **Progress**: 6/145 tasks (4%)
 > **CodeOps Artifact Schema**: 1
 
 ## Implementation Phases
@@ -97,8 +97,8 @@ and, when needed, its example in `examples/amiga/course/NN/`.
 ### Step 1.3: Implementation Tests & Hardening
 
 - [x] 1.3.1 Check the actual audio and display teardown and rerun paths — `tests/a500-pilot.impl.test.md`. ✅ (completed: 2026-11-29 12:43)
-- [ ] 1.3.2 Verify the development candidate on Linux and record the existing Paddle gate comparison — `tests/a500-pilot.impl.test.md`.
-- [ ] 1.3.3 Verify and review lesson 03 source and assets, then record their durable public revision after authorized integration — `examples/amiga/course/03/` (AR-1, AR-16).
+- [x] 1.3.2 Verify the development candidate on Linux and record the existing Paddle gate comparison — `tests/a500-pilot.impl.test.md`. ✅ (completed: 2026-11-29 12:50)
+- [ ] 1.3.3 Verify and review lesson 03 source and assets. Build the source-only integration candidate and check that lesson 03 is absent as both a direct route and a sitemap entry. Record the durable public source revision after authorized integration — `examples/amiga/course/03/` (AR-1, AR-16).
 - [ ] 1.3.4 Independently rehearse on Linux from the reachable source pin with the exact released installer; verify and publish the page and index link together once ready — `site/course/03.md`, `site/course/index.md` (AR-16).
 
 **Verify**: `make sdk-a500-paddle`, `make site-check`, ST-01, ST-03 and applicable ST-07/37, `make verify`.

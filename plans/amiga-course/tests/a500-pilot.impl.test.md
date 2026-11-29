@@ -32,3 +32,17 @@ developer acceptance. Verify the close sequence in two runs:
 The addresses are observations from the specified Hunk and one cold boot.
 These checks exercise normal close. The repository's existing failure-path
 and legacy Paddle gates keep their own inputs and assertions.
+
+## Linux development candidate and legacy gate
+
+| Check on 2026-11-29 | Result and scope |
+|---|---|
+| Released installer and learner build | The fresh Linux HOME installed v1.3.0 and rc24; original, edited and long variants built as `hosted-amiga-13` Hunk executables and staged on separate local disks. |
+| Development guest | The developer runs and matching binary hashes are in [the acceptance record](a500-pilot.spec.test.md#developer-acceptance--2026-11-29). ST-01 and ST-03 passed. |
+| Production site build | `make site-check` passed, including the local unlinked lesson draft and its Clorraine source include. |
+| Existing `make sdk-a500-paddle` | Passed inside the Windows-capable SDK's full gate on a private X display: `a500-paddle-smoke: OK`. The legacy seed's held frame and report line matched its two existing goldens. |
+
+The legacy comparison is a separate baseline. It does not prove an audible
+cue at contact, the learner's edits, active close, or the released-tool
+setup. Full project acceptance, the independent rehearsal and publication
+remain separate checks.
