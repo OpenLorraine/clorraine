@@ -1,0 +1,160 @@
+//! An A500 paddle game. Move the paddle with the joystick and press fire
+//! to leave the game and return to the AmigaDOS prompt.
+
+module example.CoursePaddle;
+
+import { Screen, openScreen } from std.amiga.intuition;
+import { clear, fill, setColor } from std.amiga.graphics;
+import { Audio, Sample, audioControl, audioPlay, audioStop, freeAudio, freeSample,
+         newSample, openAudio } from std.amiga.audio;
+import { JOY_FIRE, JOY_LEFT, JOY_RIGHT, readJoystick } from std.amiga.input;
+import { Timer, openTimer, timerWait } from std.amiga.timer;
+import { println } from std.io;
+import { slice } from std.mem;
+import { String, stringOf, toCString } from std.text;
+
+const WIDTH: i32 = 320;
+const HEIGHT: i32 = 256;
+const WALL: i32 = 8;
+const TOP: i32 = 40;
+const PADDLE_Y: i32 = 220;
+const PADDLE_W: i32 = 48;
+const BALL: i32 = 8;
+const AUDIO_CHANNEL: u8 = 0;
+const HIT_VOLUME: u8 = 32;
+const HIT_PERIOD: u16 = 428;
+const HIT_CYCLES: u16 = 1;
+
+/// Draws the parts of the court that stay fixed during a rally.
+func drawCourt(borrow screen: Screen): void {
+    clear(screen, 0);
+    fill(screen, 0, TOP - WALL, WIDTH - 1, TOP - 1, 1);
+    fill(screen, 0, TOP, WALL - 1, HEIGHT - 1, 1);
+    fill(screen, WIDTH - WALL, TOP, WIDTH - 1, HEIGHT - 1, 1);
+}
+
+/// Paints the two moving pieces, or erases them when both pens are black.
+func drawPieces(borrow screen: Screen, paddleX: i32, ballX: i32, ballY: i32,
+                paddlePen: u8, ballPen: u8): void {
+    fill(screen, paddleX, PADDLE_Y, paddleX + PADDLE_W - 1, PADDLE_Y + 7, paddlePen);
+    fill(screen, ballX, ballY, ballX + BALL - 1, ballY + BALL - 1, ballPen);
+}
+
+/// Copies a square wave into an audio sample that can outlive this function.
+func makeCue(): Sample? {
+    let data: u8[512] = [; 0];
+    let i: i32 = 0;
+    while (i < 512) {
+        // The two byte values represent +64 and -64 as signed samples.
+        data[usize(i)] = u8(64 + (i / 8 % 2) * 128);
+        i = i + 1;
+    }
+    return newSample(slice(data, 0, 512), HIT_PERIOD, HIT_VOLUME, HIT_CYCLES);
+}
+
+/// Opens the game screen, runs the rally and stops the cue before returning.
+/// Returns false if the screen could not be opened.
+func play(borrow audio: Audio, borrow cue: Sample, borrow timer: Timer): bool {
+    let title: String = stringOf("Clorraine Paddle");
+    let screen: Screen? = openScreen(WIDTH, HEIGHT, 2, toCString(title));
+    if (screen == null) {
+        return false;
+    }
+    setColor(screen, 0, 0, 0, 0);
+    setColor(screen, 1, 0, 64, 192);
+    setColor(screen, 2, 255, 255, 255);
+    setColor(screen, 3, 255, 64, 0);
+
+    let ballX: i32 = 160;
+    let ballY: i32 = 100;
+    let velocityX: i32 = 2;
+    let velocityY: i32 = 2;
+    let paddleX: i32 = 136;
+    drawCourt(screen);
+    drawPieces(screen, paddleX, ballX, ballY, 2, 3);
+    while (true) {
+        timerWait(timer, 1);
+        let input: u8 = readJoystick(1);
+        if ((input & JOY_FIRE) != 0) {
+            break;
+        }
+        // Erase only the previous positions, so the walls stay visible
+        // even while the Amiga is scanning the picture.
+        drawPieces(screen, paddleX, ballX, ballY, 0, 0);
+        if ((input & JOY_LEFT) != 0) {
+            paddleX = paddleX - 4;
+        } else if ((input & JOY_RIGHT) != 0) {
+            paddleX = paddleX + 4;
+        } else {
+            // With the stick centred, the paddle tracks the ball so the
+            // first rally is easy to observe before trying manual control.
+            paddleX = ballX - PADDLE_W / 2;
+        }
+        if (paddleX < WALL) {
+            paddleX = WALL;
+        }
+        if (paddleX > WIDTH - WALL - PADDLE_W) {
+            paddleX = WIDTH - WALL - PADDLE_W;
+        }
+
+        ballX = ballX + velocityX;
+        ballY = ballY + velocityY;
+        if (ballX < WALL || ballX > WIDTH - WALL - BALL) {
+            velocityX = -velocityX;
+            ballX = ballX + velocityX;
+        }
+        if (ballY < TOP) {
+            ballY = TOP;
+            velocityY = -velocityY;
+        }
+        if (ballY > PADDLE_Y - BALL) {
+            if (ballX + BALL > paddleX && ballX < paddleX + PADDLE_W) {
+                ballY = PADDLE_Y - BALL;
+                velocityY = -velocityY;
+                // Apply the playback settings explicitly on Kickstart 1.3.
+                // A busy channel keeps playing with its current settings.
+                if (audioPlay(audio, AUDIO_CHANNEL, cue)) {
+                    audioControl(audio, AUDIO_CHANNEL, HIT_PERIOD, HIT_VOLUME);
+                }
+            } else {
+                ballX = 160;
+                ballY = 100;
+                velocityX = 2;
+                velocityY = 2;
+            }
+        }
+        drawPieces(screen, paddleX, ballX, ballY, 2, 3);
+    }
+    // audio.device may still read the chip-memory sample after a hit.
+    // Collect the outstanding playback before the caller frees the cue.
+    audioStop(audio, AUDIO_CHANNEL);
+    return true;
+}
+
+/// Starts the game and reports a failed resource open to the guest console.
+func main(): i32 {
+    let cue: Sample? = makeCue();
+    if (cue == null) {
+        println("paddle: could not allocate the hit sample");
+        return 1;
+    }
+    let audio: Audio? = openAudio(4);
+    if (audio == null) {
+        println("paddle: could not open audio.device");
+        return 1;
+    }
+    let timer: Timer? = openTimer();
+    if (timer == null) {
+        println("paddle: could not open timer.device");
+        return 1;
+    }
+    let played: bool = play(audio, cue, timer);
+    freeAudio(audio);
+    freeSample(cue);
+    if (!played) {
+        println("paddle: could not open the game screen");
+        return 1;
+    }
+    println("paddle: closed");
+    return 0;
+}
