@@ -1833,7 +1833,10 @@ func main(): i32 {
         "nullguardflatindex: the call index must fill exactly once; emitted C:\n{emitted}"
     );
     assert_eq!(
-        count(emitted, "__cl_tmp0 = (i)++"),
+        count(
+            emitted,
+            "__cl_tmp0 = i;\n    i = (i32)((u32)__cl_tmp0 + (u32)1);"
+        ),
         1,
         "nullguardflatindex: the update index must fill exactly once; emitted C:\n{emitted}"
     );

@@ -1,7 +1,7 @@
 # Ambiguity Register: Evaluation Order and Temporaries
 
-> **Status**: ✅ GATE PASSED — all 28 items resolved (AR-1, AR-2 from the user's invocation; AR-3..AR-7 by the user on 2026-11-28; AR-27, AR-28 and the AR-7/AR-25 updates by the user in a follow-up round the same day; AR-8..AR-26 delegated by `--auto-design`, provenance below; no complexity escalation)
-> **Last Updated**: 2026-11-29 (preflight amendments: AR-5, AR-8..AR-12, AR-14..AR-24, AR-26, AR-27 reopened or refined and re-resolved; see §Preflight amendments)
+> **Status**: ✅ GATE PASSED — all 28 items resolved (AR-1, AR-2 from the user's invocation; AR-3..AR-7 by the user on 2026-11-28; AR-27, AR-28 and the AR-7/AR-25 updates by the user in a follow-up round the same day; AR-8..AR-26 delegated by `--auto-design`, provenance below; no complexity escalation); runtime items AR-29 and AR-30 resolved during execution (delegated, provenance in their notes)
+> **Last Updated**: 2026-11-29 (preflight amendments: AR-5, AR-8..AR-12, AR-14..AR-24, AR-26, AR-27 reopened or refined and re-resolved; see §Preflight amendments. Execution adds runtime items from AR-29, root invocation `ad-ep-eot-7f3a91c2`)
 > **Mode**: `--auto-design` (policy version 1, root invocation `ad-eot-eca2bb29`); scope mode strict
 > **Baseline**: `main` at `a995cd87`
 
@@ -35,6 +35,8 @@
 | 26 | Process | Test file names and legs | per the project's feature-suite convention | **AI — delegated by --auto-design:** `compiler/tests/evaluation_order_and_temporaries_{spec,impl}_test.rs`; legs host debug and release, `RDC_ASAN`, `RDC_UBSAN`, hosted-amiga and hosted-amiga-13 under `vamos`, vbcc build-only; m68k and vbcc legs skip without the SDK _(amended by preflight PF-012, PF-013, PF-014, PF-021; §Preflight amendments)_ | ✅ Resolved |
 | 27 | Behavioral (reserved: language semantics) | `assert(cond, msg)` evaluates `msg` before `cond`, so a passing assertion with an effectful message can trap; whether `msg` is evaluated always or only on failure | always, after the condition / only on failure (a spec change) | **User:** always, after the condition (normal call semantics; spec unchanged) _(amended by preflight PF-009; §Preflight amendments)_ | ✅ Resolved |
 | 28 | UX & presentation | `E10035` names the generated owner `__cl_owned0` (`ys[0] = mk("xy").v; return ys[0];`) | follow the existing spec-test rule / leave | **User:** fix it, following the existing spec-test rule (mechanism read from that rule in AR-28's note) | ✅ Resolved |
+| 29 | Process (runtime) | `--auto-commit` says commit and push after each verified task, but tasks 1.1.1, 2.1.1, 3.1.1, and 4.1.1 add spec tests that are red until their phase's implementation lands, so a per-task push would put a red `make check` on `main` | per task / per phase after the gate and review | **AI — delegated by --auto-design:** one commit and push per phase, after the phase gate and the phase review, plus follow-up commits for review fixes (see note) | ✅ Resolved |
+| 30 | Technical (runtime) | Task 1.3.1 showed `while (i + id(i++) < 3)` reading the left `i` after the update: a call argument's location pin (`pin_operand_location` → `settle_projection_base`) settles a deferred `Materialize` into a statement whenever `defer_move_outs == 0`, also inside a loop condition, so the now-deferred update ran in the loop head ahead of the condition's earlier per-iteration fill (and the loop lost its structured shape) | settle only in eager contexts / keep the update a bare `Unary` in loop conditions / special-case update arguments in `own/call.rs` | **AI — delegated by --auto-design:** keep an integer update's fill deferred inside a loop condition: `settle_projection_base` does not settle a loop-condition `Materialize` whose value is an update; every other fill settles as before (narrowed after the Phase 1 review, see note) | ✅ Resolved |
 
 ## Coverage Map
 
@@ -345,6 +347,45 @@ Policy version: 1 · Root ad-eot-eca2bb29 · Reopen: a spec test that expects ot
 `<feature>_spec_test.rs` / `<feature>_impl_test.rs` convention). Programs, including the `Tok`
 helper module, are written inline into the scratch folder at test time. Policy version: 1 · Root
 ad-eot-eca2bb29.
+
+**AR-29 (runtime, exec-plan 2026-11-29):** Authority: AI — delegated by --auto-design.
+Eligibility: implementation sequencing of the commit operation the user authorized
+(`--auto-commit`); it changes no product behaviour, scope, or gate. Objective: every pushed
+commit leaves `main` green while the work is committed and pushed promptly. Decision: commit and
+push once per phase, after the phase gate passes and the phase review's findings are resolved;
+review fixes are follow-up commits. Evidence: the spec tasks add red cases by design (07
+§Red-phase notes); the `c-name-integrity` plan ran `--auto-commit` the same way ("one commit and
+push per phase … so `main` never carries a red spec test", its 99 §Rules); `.github/workflows/check.yml`
+runs `cargo test --workspace` on push. Rejected alternatives: per task (pushes a red suite);
+`#[ignore]` on red cases until green (edits the oracle's run state). Strongest counterargument: a
+crash mid-phase leaves the phase's work uncommitted (the files stay on disk and the plan marks
+say where it stopped). Confidence: High. Hardening: in-context; reversible. Policy version: 1 ·
+Root invocation ID: ad-ep-eot-7f3a91c2 · Reopen triggers: the user asks for per-task commits.
+
+**AR-30 (runtime, exec-plan 2026-11-29):** Authority: AI — delegated by --auto-design.
+Eligibility: compiler mechanism inside AR-15 (a deferred fill is settled at its own position only
+in an eager context; guarded and loop contexts keep deferred fills in tree order); a necessary
+correction of a regression the Phase 1 change exposed, no scope change. Objective: FR-1 order in
+loop conditions with no new pin form and no change for programs without `++`/`--`. Decision (as
+narrowed after the Phase 1 review): `settle_projection_base` (`compiler/src/own/lower.rs`) does
+not settle a `Materialize` whose value is an integer update while `in_loop_condition` holds; every
+other deferred fill settles exactly as at `a995cd87`. The first form (no settling at all inside a
+loop condition) reordered `while (f3(arr()[bump() % 4], arr3(), c) < …)` to arr3, arr, bump (review
+finding SR-002): a later by-value fixed-array argument is still a loop-head statement, so every
+argument before it must settle too. An update inside a loop condition was always a per-iteration
+fill before this plan (base `pin_update_value` → `materialize_loop_condition_operand`), so the
+narrowed rule keeps base behaviour for every shape; mixed shapes such as
+`f(i++, arr()[bump()])` in a loop condition stay misordered as on base and belong to task 2.2.5. Evidence: the impl pin `should_fill_an_updating_loop_condition_per_iteration`
+failed with `__cl_tmp1 = i; i = …; __cl_tmp0 = i;` in a flat `goto` loop; after the change the loop
+is `while (1) { __cl_tmp0 = i; __cl_tmp1 = i; i = …; … }` again; the function's own doc already
+exempts guarded operands for the same reason. Rejected alternatives: no settling at all inside a loop
+condition (the first form; SR-002); keeping a raw `Unary` update in loop conditions (leaves the
+signed C operator there, against FR-7); a special case for update
+arguments in `own/call.rs` (the same defect stays for any deferred argument fill in a loop
+condition). Strongest counterargument: other loop-condition shapes that settled a fill before now
+keep it deferred, which can move their impl pins. Confidence: High. Hardening: in-context;
+reversible; the full gate and the phase review check the blast radius. Policy version: 1 · Root
+invocation ID: ad-ep-eot-7f3a91c2 · Reopen triggers: an order regression in a loop condition.
 
 ## Preflight amendments
 

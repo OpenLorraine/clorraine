@@ -292,6 +292,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     }
                 }
             }
+            // A generic body's update has a type parameter's type; it takes the
+            // same path, and the emitter picks the instance's width (or keeps
+            // the C operator for a float instance).
+            ExprKind::Unary { op, operand } if op.is_update() && (ty.is_integer() || ty.is_param()) => {
+                return self.lower_integer_update(*op, operand, ty);
+            }
             ExprKind::Unary { op, operand } => ValueKind::Unary {
                 op: *op,
                 operand: Box::new(self.lower_value(operand)),
@@ -2778,7 +2784,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // spelling, so its updating part settles through the deferred
             // fill: the update completes at its source position on the path
             // that evaluates the operand, and the enclosing expression reads
-            // the filled temporary instead of an unsequenced update.
+            // the filled temporary instead of an unsequenced update. A scalar
+            // that already fills its own temporary there (an integer update)
+            // is settled at that position, so a second copy adds nothing.
+            if matches!(value.kind, ValueKind::Materialize { .. })
+                && self.sema.table.duplicable(&value.ty)
+            {
+                return value;
+            }
             return self.materialize_guard_operand(value);
         }
         if self.in_loop_condition {
@@ -2815,6 +2828,44 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         };
         self.emit(Statement::Assign { target, value });
         Value::new(ty, ValueKind::Temp(temp))
+    }
+
+    /// Lowers a `++`/`--` on an integer place whose result is read.
+    ///
+    /// In a generic body the place's type is a type parameter; the update is
+    /// lowered the same way, and the emitter renders each instance with its
+    /// own width, or with the C operator for a float instance.
+    ///
+    /// The update always stores its result into a fresh statement temporary,
+    /// and the consumer reads the temporary, so the emitter can spell the
+    /// update through the unsigned form (signed overflow is undefined in C,
+    /// while the language wraps `++` at the limit). The temporary is never the
+    /// enclosing assignment's target: `y = y++` must store the old value, not
+    /// read back the one the update wrote.
+    ///
+    /// The emitter renders the place once as a read and once as a write, so
+    /// a pointer that is not a stable local (`(*pick(q))++`) is pinned first
+    /// and evaluated once. An element index needs no pin: a side-effecting
+    /// index already fills its own temporary once, through the guards of the
+    /// statement that performs the update.
+    ///
+    /// The pin follows the context, as [`Self::pin_update_value`] chooses it:
+    /// an eagerly evaluated update is a statement at its own position, so
+    /// later operands' pins run after it; inside a short-circuit right side, a
+    /// `?:` arm, or a loop condition it is a deferred fill on the path that
+    /// evaluates it, and the pointer pin defers with it.
+    fn lower_integer_update(&mut self, op: UnaryOp, operand: &'a Expr, ty: Ty) -> Value {
+        let place = self.lower_value(operand);
+        let deferred = self.defer_move_outs > 0 || self.in_loop_condition;
+        let place = self.pin_deref_projection(place, deferred);
+        let update = Value::new(
+            ty,
+            ValueKind::Unary {
+                op,
+                operand: Box::new(place),
+            },
+        );
+        self.pin_update_value(update)
     }
 
     /// Pins one literal operand at its source position when the literal
@@ -3260,7 +3311,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// when a separate index statement must follow the base, the fill is emitted
     /// here first. A guarded operand keeps its deferred form — its fill and its
     /// index already share one comma expression inside the guard, in the right
-    /// order.
+    /// order. Inside a loop condition an integer update keeps its deferred
+    /// form too: an update there is always a per-iteration fill, and the
+    /// condition's earlier operands that it can affect are per-iteration fills
+    /// of the same kind, so settling the update into a loop-head statement
+    /// would run it ahead of them.
     pub(super) fn settle_projection_base(&mut self, value: Value) -> Value {
         match value.kind {
             ValueKind::Member { base, name } => {
@@ -3291,6 +3346,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 value_move_outs,
                 adopting: _,
             } if self.defer_move_outs == 0
+                && !(self.in_loop_condition
+                    && matches!(&inner.kind, ValueKind::Unary { op, .. } if op.is_update()))
                 && move_outs.is_empty()
                 && value_move_outs.is_empty() => {
                 let place = Place {
@@ -5007,7 +5064,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// through the same address it read. A chain that does not root at a raw
     /// dereference, or one whose projected value does not own, is returned
     /// unchanged.
-    fn pin_deref_projection(&mut self, value: Value, defer: bool) -> Value {
+    pub(super) fn pin_deref_projection(&mut self, value: Value, defer: bool) -> Value {
         match value.kind {
             ValueKind::Unary {
                 op: UnaryOp::Deref,

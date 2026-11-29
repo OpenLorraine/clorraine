@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-11-29 (preflight amendments, `00-preflight-report.md`)
-> **Progress**: 0/49 tasks (0%)
+> **Last Updated**: 2026-11-29 04:15 (executing Phase 1)
+> **Progress**: 9/49 tasks (18%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -56,6 +56,9 @@ user. Impl-test pins change only for the intended emission change. No plan or re
 identifier enters source, tests, or doc comments. Before each phase's gate, re-read
 `docs/known-limitations.md` and `site/guide/known-limitations.md` (prime directive).
 
+**Commits** (`--auto-commit`, AR-29): one commit and push per phase after its gate and review, so
+`main` never carries a red spec test; review fixes are follow-up commits.
+
 **Review per phase** (AGENTS.md §CodeOps): Phases 1–4 — correctness reviewer (general agent with
 `.opencode/agents/correctness-reviewer.md`), `memory-safety-auditor`, `emission-integrity-auditor`,
 and `semantics-reviewer` (general agent with `.opencode/agents/semantics-reviewer.md`, with the
@@ -67,39 +70,67 @@ shim, an FS-UAE gate, or a golden (03-05 §Error Handling).
 
 ## Phase 1: Value-position updates
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
-> **Expected modification set**: `compiler/tests/evaluation_order_and_temporaries_{spec,impl}_test.rs`, `compiler/src/own/{lower,expr}.rs`, `compiler/src/codegen/{updates,guards,expr,function}.rs`, `compiler/src/codegen.rs` (module list), the impl suites that pin `(i)++` (02 §Test pins), `docs/known-limitations.md`, `site/guide/known-limitations.md`, this plan folder · scope mode: strict
+> **Phase baseline tree**: ed9c1a85c708b4b64a50df10b994e39b8e7bd3bc (at `6c9d8614`)
+> **Expected modification set**: `compiler/tests/evaluation_order_and_temporaries_{spec,impl}_test.rs`, `compiler/src/own/{lower,expr}.rs`, `compiler/src/codegen/{updates,guards,expr,function}.rs`, `compiler/src/codegen/control.rs` (the `for` step header; added at execution), `compiler/src/codegen.rs` (module list), the impl suites that pin `(i)++` (02 §Test pins), `docs/known-limitations.md`, `site/guide/known-limitations.md`, this plan folder · scope mode: strict
 > **Reasoning**: high — compiler-semantics change to the update lowering and three renderers.
 
 ### Step 1.1: Specification tests
 
 **Reference**: [07](07-testing-strategy.md) ST-1..ST-7, ST-51 · [03-01](03-01-updates.md) · AR-7, AR-10, AR-22, AR-26
 
-- [ ] 1.1.1 [spec-author] Write ST-1..ST-7 and ST-51 with the legs of 07 §Legs, including the suite's own sanitizer controls, `-no-pie` sanitizer links, and the stub-free sequence helpers ST-4 and ST-51 use (`pair`, `three`; 07 §Fixtures) — `compiler/tests/evaluation_order_and_temporaries_spec_test.rs`
-- [ ] 1.1.2 Red phase: run the declared spec file plain, with `RDC_ASAN=1`, and with `RDC_UBSAN=1` (07 §Test Slices); record the failures (expected: ST-1, ST-2, ST-5, ST-7 under UBSan only; ST-6 by value) and the cases already green today (ST-3, ST-4, ST-51, 07 §Red-phase notes)
+- [x] 1.1.1 [spec-author] Write ST-1..ST-7 and ST-51 with the legs of 07 §Legs, including the suite's own sanitizer controls, `-no-pie` sanitizer links, and the stub-free sequence helpers ST-4 and ST-51 use (`pair`, `three`; 07 §Fixtures) — `compiler/tests/evaluation_order_and_temporaries_spec_test.rs` ✅ (completed: 2026-11-29 04:17; written inline after the spec-test-author dispatch stopped on a usage limit before writing anything — the author is therefore not implementation-blind; expectations copied verbatim from 07)
+- [x] 1.1.2 Red phase: run the declared spec file plain, with `RDC_ASAN=1`, and with `RDC_UBSAN=1` (07 §Test Slices); record the failures (expected: ST-1, ST-2, ST-5, ST-7 under UBSan only; ST-6 by value) and the cases already green today (ST-3, ST-4, ST-51, 07 §Red-phase notes) ✅ (completed: 2026-11-29 04:17; run on a clean `6c9d8614` worktree, because the main tree already held the implementation: plain 8 passed / 1 failed, ASan 8/1, UBSan 4/5; the statement update through a dereference fails by value on every run and every run leg (`0`, `0 0`, `-2147483648`); the wrap, i32 value, dereference value, and `&&` cases fail under UBSan only, each with `signed integer overflow: 2147483647 + 1`; the narrow-width, position, and global-read cases pass today as guards; both sanitizer activation controls pass; the m68k and vbcc legs ran)
 
 ### Step 1.2: Implementation
 
 **Reference**: [03-01 §Proposed Changes](03-01-updates.md#proposed-changes) · AR-10, AR-15
 
-- [ ] 1.2.1 Pin every value-position integer `++`/`--` into a fresh statement temporary — an eager `Statement::Assign` at the update's own position, the existing `Materialize` in guarded and loop contexts — pinning the place's pointer or run-time index first; floats unchanged — `compiler/src/own/lower.rs`
-- [ ] 1.2.2 Render an update into its temporary at the eager store, the guarded comma form, and the loop-condition prefill through `update_fill_statements` / `update_fill_expression` — `compiler/src/codegen/updates.rs`, `compiler/src/codegen/function.rs`, `compiler/src/codegen/guards.rs`, `compiler/src/codegen.rs`
-- [ ] 1.2.3 Lower a statement update through a dereference as the unsigned compound store through the pinned pointer, with `pin_deref_projection` made `pub(super)` (AR-7a) — `compiler/src/own/expr.rs`, `compiler/src/own/lower.rs`
-- [ ] 1.2.4 Green phase: ST-1..ST-7 and ST-51 pass on every leg (all three runs); the existing update spec tests of 02 §Test pins keep their single report
+- [x] 1.2.1 Pin every value-position integer `++`/`--` into a fresh statement temporary — an eager `Statement::Assign` at the update's own position, the existing `Materialize` in guarded and loop contexts — pinning the place's pointer or run-time index first; floats unchanged — `compiler/src/own/lower.rs` ✅ (completed: 2026-11-29 04:18; implemented 2026-11-29 04:17; verified by the green phase in 1.2.4; `lower_integer_update` pins the update through `pin_update_value` (an eager `Statement::Assign`, or the deferred fill in guarded and loop contexts) after pinning a non-stable deref pointer; an element index is not pinned, since a side-effecting index already fills its temporary once through the update statement's guards (mechanical refinement); a scalar that is already a deferred fill is not re-wrapped by a guarded binary pin)
+- [x] 1.2.2 Render an update into its temporary at the eager store, the guarded comma form, and the loop-condition prefill through `update_fill_statements` / `update_fill_expression` — `compiler/src/codegen/updates.rs`, `compiler/src/codegen/function.rs`, `compiler/src/codegen/guards.rs`, `compiler/src/codegen.rs` ✅ (completed: 2026-11-29 04:18; implemented 2026-11-29 04:17; verified by the green phase in 1.2.4; `codegen/updates.rs` (`integer_update`, `update_fill_statements`, `update_fill_expression`) rendered at the eager store (`function.rs`), the guarded comma fill and the statement fill that the loop prefill also uses (`guards.rs`), and the `for` step header (`control.rs`))
+- [x] 1.2.3 Lower a statement update through a dereference as the unsigned compound store through the pinned pointer, with `pin_deref_projection` made `pub(super)` (AR-7a) — `compiler/src/own/expr.rs`, `compiler/src/own/lower.rs` ✅ (completed: 2026-11-29 04:18; implemented 2026-11-29 04:17; verified by the green phase in 1.2.4; `emit_deref_update` writes through the pinned pointer with the compound read-modify-write)
+- [x] 1.2.4 Green phase: ST-1..ST-7 and ST-51 pass on every leg (all three runs); the existing update spec tests of 02 §Test pins keep their single report ✅ (completed: 2026-11-29 04:18; plain, `RDC_ASAN=1`, and `RDC_UBSAN=1`: 9 passed, 0 failed each, every leg incl. both `vamos` profiles and vbcc; `eval_emission_integrity_spec_test` 68 passed and `store_emission_integrity_spec_test` 32 passed, unchanged; probe WS3/310 under the probe runner with `--sanitize`: 8 pass, 0 fail)
 
 ### Step 1.3: Implementation tests and hardening
 
 **Reference**: [07 §Implementation Tests](07-testing-strategy.md#implementation-tests-edge-cases-internals) · AR-21
 
-- [ ] 1.3.1 Write the update impl tests (each fill site and width, a volatile field read once and written once, no raw integer `++(`/`)++` in the emitted corpus and examples) and update the `(i)++` pins for the intended change — `compiler/tests/evaluation_order_and_temporaries_impl_test.rs`, the three suites in 02 §Test pins
-- [ ] 1.3.2 Known limitations: re-evaluate both files for this phase — `docs/known-limitations.md`, `site/guide/known-limitations.md`
-- [ ] 1.3.3 Phase gate passes
+- [x] 1.3.1 Write the update impl tests (each fill site and width, a volatile field read once and written once, no raw integer `++(`/`)++` in the emitted corpus and examples) and update the `(i)++` pins for the intended change — `compiler/tests/evaluation_order_and_temporaries_impl_test.rs`, the three suites in 02 §Test pins ✅ (completed: 2026-11-29 04:25; `evaluation_order_and_temporaries_impl_test` 9 cases (every width eager, the guarded and `?:` comma form with one temporary, the loop and `do` prefill, the `for` header, the dereferenced-call pointer pinned once as value and statement, the float operator kept, a volatile overlay field read once and written once, determinism, and a corpus-and-examples sweep with no raw `++(`/`)++`/`--(`/`)--`); 11 pins updated for the intended spelling in `conditional_projection_integrity_impl_test.rs` (2), `conditional_projection_residue_impl_test.rs` (8), `module_initializer_integrity_impl_test.rs` (1, the ordinary function `fromupdate`); the four suites pass)
+- [x] 1.3.2 Known limitations: re-evaluate both files for this phase — `docs/known-limitations.md`, `site/guide/known-limitations.md` ✅ (completed: 2026-11-29 04:25; both files re-read: no row describes the value-position `++`/`--` overflow or the dropped `(*q)++;`, and §2 (the GCC 15 loop-condition split) is unaffected; known limitations unchanged for Phase 1)
+- [x] 1.3.3 Phase gate passes ✅ (completed: 2026-11-29 04:33; `make check IMAGE=clorraine-sdk:windows-cli` exit 0 (167 suites ok; fuzz smoke 28 cases, 0 failures) and `make ubsan` exit 0 (13 suites, the new spec suite included))
 
 **Deliverables**:
-- [ ] ST-1..ST-7 and ST-51 green; probe WS3/310 passes under the probe runner with `--sanitize` (01 acceptance criterion 2)
-- [ ] All verification passing
+- [x] ST-1..ST-7 and ST-51 green; probe WS3/310 passes under the probe runner with `--sanitize` (01 acceptance criterion 2)
+- [x] All verification passing
 
 **Verify (gate)**: `make check && make ubsan`
+
+**Notes (Phase 1)**: the spec-test-author dispatch stopped on a usage limit before writing
+anything, so the orchestrator wrote the suite inline from 07 (not implementation-blind; the red
+phase ran on a clean `6c9d8614` worktree because the main tree already held the implementation).
+Mechanical refinement: an element index is not pinned for a value-position update (a
+side-effecting index already fills its temporary once through the update statement's guards).
+Runtime AR-30 (loop-condition settling) and AR-29 (per-phase commits).
+
+**Review (2026-11-29)**: correctness reviewer (general agent with the brief), memory-safety
+auditor, emission-integrity auditor, and semantics reviewer (general agent with the brief), in
+parallel on the phase diff from baseline `ed9c1a85`. Findings: RV-001/SR-001 (also emission F-1)
+🟠 a statement update through a dereferenced element ran a side-effecting index twice; SR-002 🟠
+the first form of AR-30 reordered a no-update loop condition (`f3(arr()[bump() % 4], arr3(), c)`);
+RV-004 (emission F-2) 🟠 a generic body's `return y++` kept the raw C operator (also on base,
+inside FR-7); RV-002 🟡 the corpus sweep is only a regression guard; RV-003 🟡 roadmap row stale.
+Memory safety: no finding; the guarded-pin change removes a base double free in a generic
+instance. Auto-design rulings: all fixed (fix baseline `90ad3560`): `pin_store_target` in
+`emit_deref_update`, AR-30 narrowed to integer-update fills, the pinned path for type-parameter
+updates, three impl cases (`should_pin_the_index_once_…`, `should_wrap_at_the_instance_width_…`,
+`should_keep_argument_order_when_a_loop_condition_settles_without_an_update`), the sweep's doc
+comment, the roadmap row. Pre-existing defects found by the reviewers are in 02 §Out of scope.
+Re-review (once, on the fix diff: semantics reviewer and emission-integrity auditor): SR-001,
+SR-002, RV-001/F-1, and RV-004/F-2 resolved with evidence (`2 2 2 1`; `log=123` in `while`, `do`,
+`for`; `probe.min1` exit 110; integer generic instances unsigned, float instances keep the C
+operator); no new finding; the corpus emission is byte-identical to base apart from the intended
+shapes. Gate after the fixes: `make check` exit 0 (167 suites, fuzz smoke 28/0) and `make ubsan`
+exit 0 (13 suites). Three loop-condition mixed-order shapes the re-review confirmed as
+pre-existing (an update or read before a loop-head statement) join the Phase 2 red set.
 
 ---
 
@@ -133,7 +164,7 @@ shim, an FS-UAE gate, or a golden (03-05 §Error Handling).
 
 **Reference**: [07 §Implementation Tests](07-testing-strategy.md#implementation-tests-edge-cases-internals) · AR-17, AR-21
 
-- [ ] 2.3.1 Write the order impl tests (classifier per class and construct row, the benchmark hot-loop bodies gain no pin or temporary, emitted order for the GCC-luck shapes including the callee before its arguments and the dot receiver, volatile reads, intrinsic arguments, deferred-fill settling, no `__cl_save` for `b = Box<String> { value: b.value };`, determinism) — `compiler/tests/evaluation_order_and_temporaries_impl_test.rs`
+- [ ] 2.3.1 Write the order impl tests (classifier per class and construct row, the benchmark hot-loop bodies gain no pin or temporary, emitted order for the GCC-luck shapes including the callee before its arguments and the dot receiver, volatile reads, intrinsic arguments, deferred-fill settling, a direct read before an update inside a guarded or loop operand, no `__cl_save` for `b = Box<String> { value: b.value };`, determinism) — `compiler/tests/evaluation_order_and_temporaries_impl_test.rs`
 - [ ] 2.3.2 Update the existing impl pins that the intended order change moves, suite by suite, with the reason in each changed assertion's comment, in batches of at most five suites recorded in the notes — the impl suites under `compiler/tests/`
 - [ ] 2.3.3 Known limitations: remove the reassignment row (AR-4); re-evaluate both files — `docs/known-limitations.md`, `site/guide/known-limitations.md`
 - [ ] 2.3.4 Phase gate passes

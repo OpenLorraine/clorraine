@@ -232,6 +232,20 @@ Found by the preflight (listed for filing; not changed by this plan):
   statements outside a loop are accepted.
 - `Array<u8[]>` emits C that names an undefined type `ClSlice_u8`.
 
+Found by the Phase 1 review (present at `6c9d8614`; listed for filing unless a later phase fixes
+them, re-checked after Phases 2 and 3):
+
+- A guarded update next to an owned projection is a double free:
+  `if (go && blen(mkarr(i)[id(i++) % 2]) + i < 5)` (`mkarr: String[2]`) and
+  `go ? blen(mk(i++).v) : 0` copy the element or member handle into a second released temporary.
+- A guarded projection of an owning call result leaks the call's value (`c && mk(i).n > 2`).
+- A `len()` argument over a fresh call root in a loop condition leaks once per iteration
+  (`while (i32(len(mkh(n).arr[0])) + n < 5)`).
+- A structured outer loop around an inner loop that takes the flat `goto` form is emitted with an
+  empty outer `while` and does not terminate.
+- A direct read of a variable before its update inside a guarded or loop operand reads the updated
+  value (`c && i + i++ == 2` is `false`); this is FR-1 ground and Phase 2 covers it (task 2.3.1).
+
 ## Risks and Concerns
 
 | Risk | Likelihood | Impact | Mitigation |

@@ -33,6 +33,7 @@ mod init;
 mod program;
 mod render;
 mod types;
+mod updates;
 
 use cleanup::Action;
 use types::{declarator, function_declarator, is_pointer_param, mangle_module, type_key};

@@ -4670,9 +4670,44 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.reject_structural_len_target(operand);
                     return;
                 }
+                // A raw dereference (`(*q)++`, `(*p()).x--`) names the
+                // pointee, so the update writes through it exactly as
+                // `*q += 1` does.
+                if raw_deref_store_target(operand).is_some() {
+                    self.emit_deref_update(operand, binary, &ty, one);
+                    return;
+                }
                 self.eval(operand);
             }
         }
+    }
+
+    /// Lowers an increment or decrement statement through a raw dereference.
+    ///
+    /// The store reads and writes the pointee through one address, so a
+    /// pointer that is not a stable local (`(*pick(q))++`) is evaluated once,
+    /// before the read, and its effects run exactly once. The address and the
+    /// read both name the place, so every element index on the way is pinned
+    /// first as well (`(*p).xs[next()]++` calls `next` once), exactly as a
+    /// compound store target is. The successor is the same unsigned
+    /// read-modify-write a compound assignment emits, so the update wraps at
+    /// the limit.
+    fn emit_deref_update(&mut self, operand: &'a Expr, binary: BinaryOp, ty: &Ty, one: Value) {
+        let place = self.lower_value(operand);
+        let place = self.pin_deref_projection(place, false);
+        let place = self.pin_store_target(place);
+        let pointer = Value::new(
+            ty.clone(),
+            ValueKind::Unary {
+                op: UnaryOp::AddressOf,
+                operand: Box::new(place.clone()),
+            },
+        );
+        let stored = self.combine(binary, place, one, ty);
+        self.emit(Statement::StorePointer {
+            pointer,
+            value: stored,
+        });
     }
 
     /// Routes an update used as a value through the statement-form write

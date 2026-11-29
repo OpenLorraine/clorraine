@@ -288,7 +288,20 @@ impl<'a> Emitter<'a> {
                                 target.address, target.bytes
                             ));
                         }
-                        _ => self.push(&format!("    {destination} = {};", self.value(inner))),
+                        // An integer update reads and writes its place once,
+                        // through the unsigned form, and leaves its result in
+                        // the temporary; the loop-condition prefill reaches
+                        // this fill too.
+                        _ => match self.integer_update(inner) {
+                            Some(update) => {
+                                for statement in self.update_fill_statements(&destination, &update) {
+                                    self.push(&format!("    {statement}"));
+                                }
+                            }
+                            None => {
+                                self.push(&format!("    {destination} = {};", self.value(inner)))
+                            }
+                        },
                         }
                     }
                 }
@@ -2065,7 +2078,13 @@ impl<'a> Emitter<'a> {
                                 .unwrap_or_else(|| {
                                     format!("({destination} = {})", self.value(inner))
                                 }),
-                            _ => format!("({destination} = {})", self.value(inner)),
+                            // An integer update reads and writes its place
+                            // once, through the unsigned form, and leaves its
+                            // result in the temporary.
+                            _ => match self.integer_update(inner) {
+                                Some(update) => self.update_fill_expression(&destination, &update),
+                                None => format!("({destination} = {})", self.value(inner)),
+                            },
                         },
                     };
                     out.push(stored);

@@ -551,9 +551,12 @@ impl<'a> Emitter<'a> {
             .statements
             .iter()
             .filter_map(|instr| match &instr.statement {
-                Statement::Assign { target, value } => {
-                    Some(format!("{} = {}", self.place(target), self.value(value)))
-                }
+                // A value-position integer update keeps its unsigned
+                // read-once, write-once form inside the header.
+                Statement::Assign { target, value } => match self.integer_update(value) {
+                    Some(update) => Some(self.update_fill_expression(&self.place(target), &update)),
+                    None => Some(format!("{} = {}", self.place(target), self.value(value))),
+                },
                 _ => None,
             })
             .collect::<Vec<String>>()

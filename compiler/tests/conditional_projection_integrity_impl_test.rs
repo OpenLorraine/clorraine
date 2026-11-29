@@ -1009,26 +1009,30 @@ func main(): i32 {
 
 /// A shared update pins both operands so the C has one defined order.
 ///
-/// The update stores its old value first, then the other operand's read stores
-/// the value its position sees; a call argument does the same, and the update
-/// alone in a wider expression still pins so its side effect runs where it is
-/// written. No rendered expression carries an inline update beside another
-/// access to its place.
+/// The update stores its old value first and then writes the successor
+/// through the unsigned form, then the other operand's read stores the value
+/// its position sees; a call argument does the same, and the update alone in
+/// a wider expression still pins so its side effect runs where it is written.
+/// No rendered expression carries an inline update beside another access to
+/// its place, and no raw C `++` remains.
 #[test]
 fn should_pin_a_shared_postfix_update_in_order() {
     let tag = "postfixseq";
     let emitted = emit_host(tag, POSTFIX_ORDER_SOURCE);
-    assert_follows(tag, &emitted, "__cl_tmp0 = (i)++;", "__cl_tmp1 = i;");
-    assert_follows(tag, &emitted, "__cl_tmp2 = i;", "__cl_tmp3 = (i)++;");
-    assert_follows(tag, &emitted, "__cl_tmp4 = (i)++;", "__cl_tmp5 = i;");
+    assert_follows(tag, &emitted, "__cl_tmp0 = i;", "i = (i32)((u32)__cl_tmp0 + (u32)1);");
+    assert_follows(tag, &emitted, "i = (i32)((u32)__cl_tmp0 + (u32)1);", "__cl_tmp1 = i;");
+    assert_follows(tag, &emitted, "__cl_tmp2 = i;", "__cl_tmp3 = i;");
+    assert_follows(tag, &emitted, "__cl_tmp3 = i;", "i = (i32)((u32)__cl_tmp3 + (u32)1);");
+    assert_follows(tag, &emitted, "__cl_tmp4 = i;", "i = (i32)((u32)__cl_tmp4 + (u32)1);");
+    assert_follows(tag, &emitted, "i = (i32)((u32)__cl_tmp4 + (u32)1);", "__cl_tmp5 = i;");
     assert_contains(
         tag,
         &emitted,
         "n = cl_spec_cpiimpl_postfixseq_f(__cl_tmp4, __cl_tmp5);",
     );
-    assert_contains(tag, &emitted, "__cl_tmp6 = (i)++;");
+    assert_follows(tag, &emitted, "__cl_tmp6 = i;", "i = (i32)((u32)__cl_tmp6 + (u32)1);");
     assert_contains(tag, &emitted, "m = (i32)((u32)__cl_tmp6 * (u32)2);");
-    assert_absent(tag, &emitted, "(u32)(i)++");
+    assert_absent(tag, &emitted, "(i)++");
 }
 
 /// A fixed-array projection of a call result.
@@ -1142,8 +1146,9 @@ func main(): i32 {
 }
 "#;
 
-/// A standalone update, an update initializer, and a same-typed conditional
-/// keep their spellings byte-identically.
+/// A standalone update and a same-typed conditional keep their spellings
+/// byte-identically, and an update initializer stores its old value into a
+/// temporary and writes the successor through the unsigned form.
 #[test]
 fn should_keep_the_untouched_update_spellings_byte_identical() {
     let tag = "emissioncontrol";
@@ -1153,6 +1158,7 @@ fn should_keep_the_untouched_update_spellings_byte_identical() {
         "{tag}: the two emissions differ; first:\n{first}\nsecond:\n{second}"
     );
     assert_contains(tag, &first, "i = (i32)((u32)i + (u32)1);");
-    assert_contains(tag, &first, "j = (i)++;");
+    assert_follows(tag, &first, "__cl_tmp0 = i;", "i = (i32)((u32)__cl_tmp0 + (u32)1);");
+    assert_follows(tag, &first, "i = (i32)((u32)__cl_tmp0 + (u32)1);", "j = __cl_tmp0;");
     assert_contains(tag, &first, "(c ? a : b)");
 }

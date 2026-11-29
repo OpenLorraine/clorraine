@@ -741,6 +741,18 @@ impl<'a> Emitter<'a> {
                 self.push(&format!("    {target_c} = {value_c};"));
             }
             Statement::Assign { target, value } => {
+                // A value-position integer update stores its result into a
+                // fresh temporary at its own position; the place is read and
+                // written once, through the unsigned form.
+                if let Some(update) = self.integer_update(value) {
+                    self.emit_line_directive(span);
+                    self.emit_guards(update.place);
+                    let target_c = self.place(target);
+                    for statement in self.update_fill_statements(&target_c, &update) {
+                        self.push(&format!("    {statement}"));
+                    }
+                    return;
+                }
                 if let ValueKind::ArrayLit { elements, fill } = &value.kind {
                     let ty = self.substitute(&target.ty);
                     if matches!(&ty.kind, TyKind::Array { extents, .. } if extents.iter().all(Option::is_some))

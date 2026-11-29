@@ -3247,18 +3247,20 @@ fn should_pin_an_assignment_target_and_its_updating_side() {
     let tag = "implassigntarget";
     let (_scratch, emitted) = emit_host(tag, ASSIGN_TARGET_SOURCE);
     let body = function_body(tag, &emitted, "cl_spec_cprimpl_implassigntarget_main(void)\n{");
-    assert_follows(tag, body, "__cl_tmp0 = i;", "__cl_tmp1 = (i)++;");
+    assert_follows(tag, body, "__cl_tmp0 = i;", "__cl_tmp1 = i;");
+    assert_follows(tag, body, "__cl_tmp1 = i;", "i = (i32)((u32)__cl_tmp1 + (u32)1);");
     assert_contains(tag, body, "*(&(arr[__cl_tmp0])) = __cl_tmp1;");
-    assert_follows(tag, body, "__cl_tmp2 = (i)++;", "i = __cl_tmp2;");
-    assert_follows(tag, body, "__cl_tmp3 = i;", "__cl_tmp4 = (i)++;");
+    assert_follows(tag, body, "__cl_tmp2 = i;", "i = (i32)((u32)__cl_tmp2 + (u32)1);");
+    assert_follows(tag, body, "i = (i32)((u32)__cl_tmp2 + (u32)1);", "i = __cl_tmp2;");
+    assert_follows(tag, body, "__cl_tmp3 = i;", "__cl_tmp4 = i;");
+    assert_follows(tag, body, "__cl_tmp4 = i;", "i = (i32)((u32)__cl_tmp4 + (u32)1);");
     assert_follows(
         tag,
         body,
-        "__cl_tmp4 = (i)++;",
+        "i = (i32)((u32)__cl_tmp4 + (u32)1);",
         "i = (i32)((u32)__cl_tmp3 + (u32)__cl_tmp4);",
     );
-    assert_absent(tag, body, "*(&(arr[i])) = (i)++;");
-    assert_absent(tag, body, "i = (i32)((u32)i + (u32)(i)++);");
+    assert_absent(tag, body, "(i)++");
 }
 
 /// A literal's updating operands pin at their source position.
@@ -3273,12 +3275,16 @@ fn should_pin_update_containing_literal_operands_in_source_order() {
     let tag = "impliteralorder";
     let (_scratch, emitted) = emit_host(tag, LITERAL_ORDER_SOURCE);
     let body = function_body(tag, &emitted, "cl_spec_cprimpl_impliteralorder_main(void)\n{");
-    assert_follows(tag, body, "__cl_tmp0 = (i)++;", "__cl_tmp1 = i;");
+    assert_follows(tag, body, "__cl_tmp0 = i;", "i = (i32)((u32)__cl_tmp0 + (u32)1);");
+    assert_follows(tag, body, "i = (i32)((u32)__cl_tmp0 + (u32)1);", "__cl_tmp1 = i;");
     assert_follows(tag, body, "__cl_tmp1 = i;", "p = (ClP){ __cl_tmp0, __cl_tmp1 };");
-    assert_follows(tag, body, "__cl_tmp2 = (j)++;", "__cl_tmp3 = j;");
+    assert_follows(tag, body, "__cl_tmp2 = j;", "j = (i32)((u32)__cl_tmp2 + (u32)1);");
+    assert_follows(tag, body, "j = (i32)((u32)__cl_tmp2 + (u32)1);", "__cl_tmp3 = j;");
     assert_follows(tag, body, "__cl_tmp3 = j;", "xs[0] = __cl_tmp2;");
     assert_contains(tag, body, "xs[1] = __cl_tmp3;");
     assert_absent(tag, body, "p = (ClP){ (i)++, i };");
+    assert_absent(tag, body, "(i)++");
+    assert_absent(tag, body, "(j)++");
 }
 
 /// A dot receiver with an update pins at argument position zero.
@@ -3292,7 +3298,8 @@ fn should_pin_an_updating_dot_receiver_before_its_arguments() {
     let tag = "impldotreceiver";
     let (_scratch, emitted) = emit_host(tag, DOT_RECEIVER_SOURCE);
     let body = function_body(tag, &emitted, "cl_spec_cprimpl_impldotreceiver_main(void)\n{");
-    assert_follows(tag, body, "__cl_tmp0 = (i)++;", "__cl_tmp1 = i;");
+    assert_follows(tag, body, "__cl_tmp0 = i;", "i = (i32)((u32)__cl_tmp0 + (u32)1);");
+    assert_follows(tag, body, "i = (i32)((u32)__cl_tmp0 + (u32)1);", "__cl_tmp1 = i;");
     assert_follows(
         tag,
         body,
@@ -3315,11 +3322,12 @@ fn should_fill_an_updating_loop_condition_per_iteration() {
     let (_scratch, emitted) = emit_host(tag, LOOP_COND_UPDATE_SOURCE);
     let body = function_body(tag, &emitted, "cl_spec_cprimpl_implloopcond_main(void)\n{");
     assert_follows(tag, body, "while (1) {", "__cl_tmp0 = i;");
-    assert_follows(tag, body, "__cl_tmp0 = i;", "__cl_tmp1 = (i)++;");
+    assert_follows(tag, body, "__cl_tmp0 = i;", "__cl_tmp1 = i;");
+    assert_follows(tag, body, "__cl_tmp1 = i;", "i = (i32)((u32)__cl_tmp1 + (u32)1);");
     assert_follows(
         tag,
         body,
-        "__cl_tmp1 = (i)++;",
+        "i = (i32)((u32)__cl_tmp1 + (u32)1);",
         "__cl_tmp2 = cl_spec_cprimpl_implloopcond_id(__cl_tmp1);",
     );
     assert_follows(
@@ -3357,12 +3365,18 @@ fn should_bind_an_owning_argument_before_a_later_update() {
         tag,
         body,
         "__cl_owned0 = cl_spec_cprimpl_implowningarg_g();",
-        "__cl_tmp0 = (cl_spec_cprimpl_implowningarg_i)++;",
+        "__cl_tmp0 = cl_spec_cprimpl_implowningarg_i;",
     );
     assert_follows(
         tag,
         body,
-        "__cl_tmp0 = (cl_spec_cprimpl_implowningarg_i)++;",
+        "__cl_tmp0 = cl_spec_cprimpl_implowningarg_i;",
+        "cl_spec_cprimpl_implowningarg_i = (i32)((u32)__cl_tmp0 + (u32)1);",
+    );
+    assert_follows(
+        tag,
+        body,
+        "cl_spec_cprimpl_implowningarg_i = (i32)((u32)__cl_tmp0 + (u32)1);",
         "__cl_tmp1 = cl_spec_cprimpl_implowningarg_f(__cl_owned0, __cl_tmp0);",
     );
     assert_follows(
@@ -5024,7 +5038,12 @@ fn should_settle_the_guarded_operands_updating_parts() {
         &emitted,
         "cl_spec_cprimpl_implguardsettle_guardAnd(bool g)\n{",
     );
-    assert_on_line_of(tag, guard_and, "(g &&", "__cl_tmp0 = (i)++");
+    assert_on_line_of(
+        tag,
+        guard_and,
+        "(g &&",
+        "(__cl_tmp0 = i, i = (i32)((u32)__cl_tmp0 + (u32)1))",
+    );
     assert_on_line_of(
         tag,
         guard_and,
@@ -5037,7 +5056,12 @@ fn should_settle_the_guarded_operands_updating_parts() {
         &emitted,
         "cl_spec_cprimpl_implguardsettle_ternary(bool c)\n{",
     );
-    assert_on_line_of(tag, ternary, "(c ?", "__cl_tmp0 = (i)++");
+    assert_on_line_of(
+        tag,
+        ternary,
+        "(c ?",
+        "(__cl_tmp0 = i, i = (i32)((u32)__cl_tmp0 + (u32)1))",
+    );
     assert_on_line_of(
         tag,
         ternary,
@@ -5087,7 +5111,8 @@ fn should_pin_an_array_fill_once_before_the_element_stores() {
         &emitted,
         "cl_spec_cprimpl_implfillpin_fillOnce(void)\n{",
     );
-    assert_follows(tag, filled, "__cl_tmp0 = (i)++;", "xs[0] = __cl_tmp0;");
+    assert_follows(tag, filled, "__cl_tmp0 = i;", "i = (i32)((u32)__cl_tmp0 + (u32)1);");
+    assert_follows(tag, filled, "i = (i32)((u32)__cl_tmp0 + (u32)1);", "xs[0] = __cl_tmp0;");
     assert_contains(tag, filled, "xs[1] = __cl_tmp0;");
     assert_contains(tag, filled, "xs[2] = __cl_tmp0;");
     assert_absent(tag, filled, "xs[0] = (i)++;");
@@ -5131,7 +5156,8 @@ fn should_lower_a_bare_raw_deref_store() {
     let (_scratch, emitted) = emit_host(tag, RAW_STORE_SOURCE);
     let body = function_body(tag, &emitted, "cl_spec_cprimpl_implrawstore_main(void)\n{");
     assert_contains(tag, body, "*(&(*(q))) = 9;");
-    assert_follows(tag, body, "__cl_tmp0 = (i)++;", "*(&(*(r))) = __cl_tmp0;");
+    assert_follows(tag, body, "__cl_tmp0 = i;", "i = (i32)((u32)__cl_tmp0 + (u32)1);");
+    assert_follows(tag, body, "i = (i32)((u32)__cl_tmp0 + (u32)1);", "*(&(*(r))) = __cl_tmp0;");
     assert_absent(tag, body, "*(r) = (i)++;");
     assert_contains(tag, body, "v = *(q);");
     assert_contains(tag, body, "p->v = 7;");
