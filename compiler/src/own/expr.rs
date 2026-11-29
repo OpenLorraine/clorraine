@@ -2199,6 +2199,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 if compound.is_some() {
                     self.read_place(id, &projections, target.span);
                 }
+                let mut loop_escape_reported = false;
                 if is_view_like(&target_ty)
                     || is_view_like(&self.ty(value))
                     || (projections.is_empty() && self.is_out_slot_binding(id))
@@ -2246,7 +2247,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     }
                     if !caller_slot {
                         if let Some(PlaceTarget::Local(target_id, _)) = self.place_target(target) {
-                            self.check_generated_loop_owner_escape(
+                            loop_escape_reported = self.check_generated_loop_owner_escape(
                                 value,
                                 target_id,
                                 target.span,
@@ -2378,6 +2379,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     let place = self.target_place(&PlaceTarget::Local(id, projections.clone()));
                     self.emit_assigned(target, place, &target_ty, value, compound)
                 };
+                // The store was rejected as a loop escape before its fresh root
+                // was bound; the owners the lowered value reads are that
+                // escape's owners, so their liveness report is withheld.
+                if loop_escape_reported && self.report_diagnostics {
+                    if let Some(lowered) = &lowered {
+                        let owners = self.lowered_owner_bindings(lowered);
+                        self.reported_escape_owners.extend(owners);
+                    }
+                }
                 if projections.is_empty() {
                     self.bind_value(id, &target_ty, value, lowered.as_ref(), target.span);
                 } else if compound.is_none()
@@ -3680,11 +3690,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// Rejects a view of a compiler-generated owner escaping a loop body.
     ///
-    /// A loop body's generated owner is released on the back edge, but the
-    /// ordinary liveness pass lets a view stored into an outer binding outlive
-    /// it. The equivalent block form is rejected, so a view store whose source
-    /// names a generated owner from an enclosing loop scope reports `E10030`.
-    /// A target inside the same or a deeper scope keeps the view legal.
+    /// A loop body's generated owner is released on the back edge, so a view
+    /// stored into an outer binding outlives it. The equivalent block form is
+    /// rejected, so a view store whose source names a generated owner from an
+    /// enclosing loop scope reports `E10030` at the store. A target inside the
+    /// same or a deeper scope keeps the view legal. Returns true when the
+    /// store is reported; the owners it names are then withheld from the
+    /// liveness report, so the escape keeps one report.
     fn check_generated_loop_owner_escape(
         &mut self,
         value: &Expr,
@@ -3693,9 +3705,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     ) -> bool {
         let target_scope = self.bindings[target_id].scope;
         // A view-returning call whose argument reads a fresh call root can
-        // expose that root's generated owner on the loop back-edge. The loan
-        // graph does not carry this shape across the loop join, so reject the
-        // direct store when the target lives outside the loop body.
+        // expose that root's generated owner on the loop back-edge, so the
+        // direct store is rejected when the target lives outside the loop
+        // body. The root is bound only when the store is lowered, so the
+        // caller records the owner after lowering it.
         if self
             .scopes
             .last()
@@ -3747,6 +3760,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 "finish the use before the owner's scope ends",
                 span,
             );
+            if self.report_diagnostics {
+                self.reported_escape_owners.insert(owner_id);
+            }
             return true;
         }
         false

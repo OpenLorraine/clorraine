@@ -16,6 +16,7 @@ use crate::span::Span;
 use crate::types::Ty;
 
 use super::liveness::{LoanId, LoanOwner};
+use super::statement_owners::PendingRelease;
 
 /// What a binding is: a local, a parameter, or a `borrow T?` out-parameter.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -158,6 +159,14 @@ pub(super) struct Scope {
     pub(super) names: BTreeMap<String, usize>,
     /// Binding indices in declaration order, for reverse drop emission.
     pub(super) order: Vec<usize>,
+    /// Releases the scope's cleanup runs besides its bindings' drops, each
+    /// with its cleanup registration.
+    ///
+    /// An element loop's iterable temporary, and the generated owners its
+    /// expression made, live until control leaves the loop statement, so they
+    /// are released by the cleanup of the scope around the whole loop: on the
+    /// normal exit, on `break`, and on `return`, but not on `continue`.
+    pub(super) releases: Vec<(u32, PendingRelease)>,
 }
 
 /// The flow-sensitive state of one place.

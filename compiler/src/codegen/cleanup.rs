@@ -726,19 +726,15 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Drops every statement temporary a return carries, in list order.
+    /// Drops every statement temporary and generated owner a return carries,
+    /// in list order.
     ///
     /// The checker records the releases newest first, and each drop is
-    /// null-safe and empties its temporary, so an unevaluated guarded path
+    /// null-safe and empties its place, so an unevaluated guarded path
     /// releases nothing and a second drop would be a no-op.
     fn emit_temp_releases(&mut self, releases: &[ir::Release]) {
         for release in releases {
-            let place = ir::Place {
-                base: ir::PlaceBase::Temp(release.temp),
-                projections: Vec::new(),
-                ty: release.ty.clone(),
-            };
-            self.emit_drop(&place);
+            self.emit_drop(&release.place());
         }
     }
 

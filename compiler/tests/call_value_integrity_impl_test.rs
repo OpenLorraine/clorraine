@@ -1619,8 +1619,9 @@ func main(): i32 {
     );
 }
 
-/// A guarded do/while is flag-first: the body runs once, then the guards and
-/// the test sit at the top where the fall-through and `continue` reach them.
+/// A guarded do/while runs the body once first; the guards and the test sit in
+/// the condition block the body's fall-through and `continue` reach, and the
+/// stored test is released before it branches back to the body.
 #[test]
 fn should_run_a_first_flagged_pass_when_a_do_while_condition_has_guards() {
     let source = r#"module impl.cvi.p4dowhile;
@@ -1643,10 +1644,42 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("cviimpl-p4dowhile", source);
-    assert_contains("cviimpl-p4dowhile", &emitted, "i32 __cl_first_1 = 0;");
-    assert_contains("cviimpl-p4dowhile", &emitted, "if (__cl_first_1) {");
-    assert_contains("cviimpl-p4dowhile", &emitted, "if (!(((");
-    assert_contains("cviimpl-p4dowhile", &emitted, "__cl_first_1 = 1;");
+    let main = after(
+        "cviimpl-p4dowhile",
+        &emitted,
+        "static i32 cl_impl_cvi_p4dowhile_main(void)\n{",
+    );
+    let body = after("cviimpl-p4dowhile", main, "__cl_b1:");
+    let guards = after(
+        "cviimpl-p4dowhile",
+        body,
+        "i = (i32)((u32)i + (u32)1);",
+    );
+    let guards = after("cviimpl-p4dowhile", guards, "goto __cl_b2;");
+    let guards = after("cviimpl-p4dowhile", guards, "__cl_b2:");
+    let test = after(
+        "cviimpl-p4dowhile",
+        guards,
+        "cl_impl_cvi_p4dowhile_mk(__cl_tmp0);",
+    );
+    let release = after(
+        "cviimpl-p4dowhile",
+        test,
+        "__cl_tmp1 = ((cl_impl_cvi_p4dowhile_vlen(cl_string_view(__cl_tmp0[0])) == 2) && (i < 3));",
+    );
+    let release = &release[..release
+        .find("if (__cl_tmp1) goto __cl_b1; else goto __cl_b3;")
+        .expect("cviimpl-p4dowhile: the stored test must branch back to the body")];
+    assert_contains(
+        "cviimpl-p4dowhile",
+        release,
+        "if (__cl_tmp0[0]) { FreeString(__cl_tmp0[0]); }",
+    );
+    assert_contains(
+        "cviimpl-p4dowhile",
+        release,
+        "if (__cl_tmp0[1]) { FreeString(__cl_tmp0[1]); }",
+    );
     assert!(
         !emitted.contains("do {"),
         "cviimpl-p4dowhile: a guarded do/while must not keep the bottom test"
@@ -1673,7 +1706,7 @@ func main(): i32 {
 }
 
 /// A growable guard operand whose element needs no drop releases its buffer
-/// and resets its count as an expression before re-materializing.
+/// before re-materializing it, on the path that evaluates the operand.
 #[test]
 fn should_drop_a_growable_guard_operand_before_rematerializing_it() {
     let source = r#"module impl.cvi.p4grow;
@@ -1696,22 +1729,43 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("cviimpl-p4grow", source);
-    // The loop condition splits its `&&` operands, so the growable fill and
-    // its previous-value release are statements before the right test.
+    // The left operand is stored and tested first; on the path that
+    // evaluates the right operand, the previous buffers are released and the
+    // growable fill runs, as statements, before the right operand's test.
+    let lines: Vec<&str> = emitted
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with("#line"))
+        .collect();
+    let condition = [
+        "__cl_tmp1 = (i < 3);",
+        "if (__cl_tmp1) {",
+        "if (__cl_tmp0[0].data) { FreeBuffer(__cl_tmp0[0].data); }",
+        "__cl_tmp0[0].data = NULL;",
+        "if (__cl_tmp0[1].data) { FreeBuffer(__cl_tmp0[1].data); }",
+        "__cl_tmp0[1].data = NULL;",
+        "cl_impl_cvi_p4grow_growable(__cl_tmp0);",
+        "__cl_tmp1 = (__cl_tmp0[0].count > 0);",
+        "}",
+    ];
+    assert!(
+        lines.windows(condition.len()).any(|window| window == condition),
+        "cviimpl-p4grow: the split condition must drop, fill, and test in order; emitted C:\n{emitted}"
+    );
+    let rest = after("cviimpl-p4grow", &emitted, "__cl_tmp1 = (__cl_tmp0[0].count > 0);");
+    // The operand is released after each evaluation, before the branch.
+    let release = &rest[..rest
+        .find("if (__cl_tmp1) goto __cl_b2; else goto __cl_b3;")
+        .expect("cviimpl-p4grow: the stored condition must choose the branch")];
     assert_contains(
         "cviimpl-p4grow",
-        &emitted,
+        release,
         "if (__cl_tmp0[0].data) { FreeBuffer(__cl_tmp0[0].data); }",
     );
     assert_contains(
         "cviimpl-p4grow",
-        &emitted,
-        "cl_impl_cvi_p4grow_growable(__cl_tmp0);",
-    );
-    assert_contains(
-        "cviimpl-p4grow",
-        &emitted,
-        "if (!((__cl_tmp0[0].count > 0))) break;",
+        release,
+        "if (__cl_tmp0[1].data) { FreeBuffer(__cl_tmp0[1].data); }",
     );
 }
 
@@ -1719,10 +1773,10 @@ func main(): i32 {
 /// value through the hoisted statement-form drop.
 ///
 /// The element loop has no expression form, so the guard's re-store cannot
-/// carry the drop; the enclosing construct emits it as a statement before the
-/// guarded store. The element's release site therefore appears once in the
-/// hoist and once in the scope cleanup, and the guard still stores through its
-/// temporary.
+/// carry the drop; it runs as a statement before the guarded store, on the
+/// path that evaluates the right `&&` operand. The element's release site
+/// therefore appears once in the hoist and once in the release after the
+/// stored condition, and the guard still stores through its temporary.
 #[test]
 fn should_release_the_previous_element_when_a_growable_guard_element_needs_a_drop() {
     let source = r#"module impl.cvi.p4growstr;
@@ -1746,16 +1800,39 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("cviimpl-p4growstr", source);
-    assert_contains(
-        "cviimpl-p4growstr",
-        &emitted,
-        "cl_impl_cvi_p4growstr_grow(__cl_tmp0);",
-    );
-    assert_contains("cviimpl-p4growstr", &emitted, "if (__cl_tmp0[0].data) {");
-    let release_sites = emitted.matches("__cl_tmp0[0].count = 0;").count();
+    let store = "__cl_tmp1 = (__cl_tmp0[0].count > 0);";
+    let at = emitted
+        .find(store)
+        .unwrap_or_else(|| panic!("cviimpl-p4growstr: the emitted C does not contain {store:?}"));
+    let (before, rest) = emitted.split_at(at);
+    // The left operand is stored and tested first; the hoisted drop and the
+    // fill run only on the path that evaluates the right operand.
+    let hoist = &before[before
+        .rfind("__cl_tmp1 = (i < 2);")
+        .expect("cviimpl-p4growstr: the left operand must be stored first")..];
     assert!(
-        release_sites >= 2,
-        "cviimpl-p4growstr: the previous element must be released before the re-store \
+        hoist.contains("if (__cl_tmp1) {")
+            && hoist.find("if (__cl_tmp0[0].data) {") < hoist.find("cl_impl_cvi_p4growstr_grow(__cl_tmp0);"),
+        "cviimpl-p4growstr: the drop must precede the fill inside the right operand's path; emitted C:\n{emitted}"
+    );
+    assert_contains("cviimpl-p4growstr", hoist, "if (__cl_tmp0[0].data) {");
+    assert_eq!(
+        hoist.matches("__cl_tmp0[0].count = 0;").count(),
+        1,
+        "cviimpl-p4growstr: the previous element must be released before the re-store"
+    );
+    let release = &rest[..rest
+        .find("if (__cl_tmp1) goto __cl_b2; else goto __cl_b3;")
+        .expect("cviimpl-p4growstr: the stored condition must choose the branch")];
+    assert_eq!(
+        release.matches("__cl_tmp0[0].count = 0;").count(),
+        1,
+        "cviimpl-p4growstr: the element must be released after the condition store"
+    );
+    let release_sites = emitted.matches("__cl_tmp0[0].count = 0;").count();
+    assert_eq!(
+        release_sites, 2,
+        "cviimpl-p4growstr: the hoist and the post-store release are the only release sites \
          (found {release_sites} release sites)"
     );
     assert!(

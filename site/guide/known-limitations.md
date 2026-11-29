@@ -83,6 +83,10 @@ appear in the validation corpus. Examples include:
   volatile storage and fail the strict build.
 - A module `const` that does not fold in a `case` label is rejected by the C
   compiler.
+- A `cstring` made from a temporary and passed to an API that keeps the
+  pointer, such as an `openScreen` title or a `createPublicPort` name, lives
+  only until the function that opened the screen or port returns. Keep the
+  text in a named `String` that outlives the screen or port.
 
 Each case has a workaround in the
 [authoritative limitations document](https://github.com/OpenLorraine/clorraine/blob/main/docs/known-limitations.md).
@@ -102,9 +106,10 @@ If you hit one, a minimal reproduction in an issue is valuable.
 
 - AddressSanitizer child programs in the SDK image may need a non-PIE link.
   `make asan` handles this automatically.
-- A known GCC 15 loop-condition warning can appear for `for`, `do-while`, or
-  conditions whose operands are calls. The emitted C remains valid C99 and GCC
-  12 in the SDK image accepts it.
+- A known false `-Werror=sequence-point` warning from host GCC 15 and the SDK's
+  m68k GCC 16.2 can appear for some `for`, `do-while`, `||`, or `if`
+  conditions whose operands are calls. The emitted C remains valid C99 and
+  host GCC 12 accepts it.
 - Benchmark instruction counts are guest CPU instructions, not cycle counts.
   They are useful for deterministic comparisons, not for claiming hardware
   performance.

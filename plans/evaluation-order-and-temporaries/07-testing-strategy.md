@@ -203,6 +203,20 @@ preflight added it.
 | ST-47 | `struct Box { v: String; }`, `mk(s: str): Box { return Box { v: stringOf(s) }; }`; `f(x: str): str { let ys: str[1] = [x]; ys[0] = mk("xy").v; return ys[0]; }`; `main` calls `println(f("q"))` and returns 0 | rejected with exactly one `E10035` "cannot return a view of local 'ys'"; no diagnostic text contains `__cl_`; no C is written | spec/14 E10035 (`cannot return a view of local '{name}'`); FR-12; AR-28 |
 | ST-48 | Element-loop iterables on every exit (`two(): Tok[2] { return [tok(1), tok(2)]; }`, `wrap2(v: str): str[2] { return [v, v]; }`): (a) `let n: i32 = 0; for (borrow t in two()) { n = n + 1; if (n == 1) { continue; } println($"use {idOf(t)}"); } println("end");` (b) `f(): u8 { for (borrow t in two()) { defer { println($"defer {idOf(t)}"); } return idOf(t); } return 0; }`, `println($"{f()}");` (c) `for (borrow t in two()) { if (idOf(t) == 1) { break; } } println("end");` (d) `let n: i32 = 0; for (e in wrap2(view(stringOf("hello")))) { n = n + 1; if (n == 1) { continue; } println(e); } println("end");` (e) `g(): i32 { for (e in wrap2(view(stringOf("hello")))) { defer { println(e); } return 1; } return 0; }`, `println($"{g()}");` (f) `for (e in wrap2(view(stringOf("ab")))) { for (borrow t in two()) { if (idOf(t) == 1) { continue; } break; } println(e); }` | (a) `use 2`, `drop 1`, `drop 2`, `end`; (b) `defer 1`, `drop 1`, `drop 2`, `1`; (c) `drop 1`, `drop 2`, `end`; (d) `hello`, `end`; (e) `hello`, `1`; (f) `drop 1`, `drop 2`, `ab`, `drop 1`, `drop 2`, `ab`; every leg ASan clean | spec/04 §3 (a temporary lives to the end of its statement; the loop body is inside the loop statement); spec/05 §15 (`continue` does not leave the loop; `break` and `return` run the ladder); spec/08 §6 (elements drop first to last); FR-5; AR-11 as amended |
 
+Added after the Phase 3 review (runtime AR-37), same legs; each reproduction was a heap
+use-after-free on the reviewed head and runs clean on the Phase 2 compiler:
+
+| #     | Input / Scenario | Expected Output / Behavior | Source |
+|-------|------------------|----------------------------|--------|
+| ST-68 | `applyTwice<F: func(str): void>(f: F)` calls `f(view(stringOf("first")))` then `f(view(stringOf("second")))`; `main` passes `[borrow outer] (s: str) => { println(outer); outer = s; }` | `init`, `first` | spec/04 §3; AR-8 (no new use-after-free); AR-37 (1) |
+| ST-69 | `st(w: W, v: str)` with `struct W { p: raw str; }` writes `*w.p = v`; `sa(ps: raw str[1], v: str)` writes `*ps[0] = v`; each is called with `view(stringOf(...))` and the target read after | `after`, `hello`, `arr` | AR-8 (iv); AR-36 (1); AR-37 (2) |
+| ST-70 | `main` sets a module `let gp: raw str` to `&w`; `st(v: str)` writes `*gp = v`; `st(view(stringOf("hello")))`, then `println(w)` | `hello` | AR-8; AR-37 (3) |
+| ST-71 | `for (borrow b in bytes(stringOf("hi"))) { p = unsafe &b; }`, then `*p` read after the loop | `105` | AR-11; AR-37 (4) |
+| ST-72 | An inner `while` whose condition releases a temporary (`lenOf(stringOf("ab"))`), nested in a `while`, a C `for`, an element loop with `continue`, and a `do-while` | `while 6`, `for 4`, `in 103`, `do 4` | spec/04 §3; AR-37 (8) |
+| ST-73 | `st(v)` stores `raw u8(toCString(v))` through a module `raw PB` that `main` points at its local `pb` (`struct PB { p: raw u8; }`); `*pb.p` read after the call | `after`, `104` | AR-8; AR-37 (3), (7) |
+| ST-74 | A pointer to view storage made in another function: `aim(borrow xs)` sets a module `raw Array<str>`; `main` sets `gp = &target` and `work()` calls `st(view(...))` then reads `*gp`; `gp = addrOf(borrow arr)` returns `&a[1]` | `after`, `hello`; `hello`; `hello` | AR-8; AR-37 (7) |
+| ST-75 | `while (k < 2) { let j: u8 = 0; while (idOf(tok(j)) < 2) { j = j + 1; } k = k + 1; }` | `drop 0`, `drop 1`, `drop 2` twice, then `end` | spec/04 §3; AR-3; AR-37 (8) |
+
 ### Module initializers (03-04)
 
 Legs: every leg.
@@ -228,7 +242,7 @@ Legs: every leg.
 | --------- | ---------------- | --------- |
 | `compiler/tests/evaluation_order_and_temporaries_spec_test.rs` | ST-1..ST-7, ST-51 | 03-01 |
 | same file | ST-8..ST-25, ST-46, ST-49, ST-50, ST-52..ST-67 | 03-02 |
-| same file | ST-26..ST-40, ST-47, ST-48 | 03-03 |
+| same file | ST-26..ST-40, ST-47, ST-48, ST-68..ST-75 | 03-03 |
 | same file | ST-41..ST-45 | 03-04 |
 
 **Red-phase notes** (host, release `clc`, at `a995cd87`; the author records the observed result of

@@ -343,7 +343,8 @@ func main(): i32 {
 }
 
 /// A statement temporary is released on every path that leaves its statement,
-/// not only on the first return edge.
+/// not only on the first return edge: the `if` condition is stored first and
+/// the temporary is released before the branch, so both arms find it released.
 #[test]
 fn should_release_a_statement_temporary_on_every_path() {
     let source = r#"module impl.rvi.paths;
@@ -358,22 +359,38 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("rviimpl-paths", source);
-    let branch = after("rviimpl-paths", &emitted, "if ((cl_impl_rvi_paths_vlen(");
+    let stored = after(
+        "rviimpl-paths",
+        &emitted,
+        "__cl_tmp1 = (cl_impl_rvi_paths_vlen(cl_string_view(__cl_tmp0[0])) == 99);",
+    );
+    let branch_at = stored
+        .find("if (__cl_tmp1) {")
+        .unwrap_or_else(|| panic!("rviimpl-paths: the stored condition does not choose the branch"));
+    let release = &stored[..branch_at];
     assert_contains(
         "rviimpl-paths",
-        branch,
+        release,
         "if (__cl_tmp0[0]) { FreeString(__cl_tmp0[0]); }",
     );
-    let fallthrough = after("rviimpl-paths", branch, "} else {");
     assert_contains(
         "rviimpl-paths",
-        fallthrough,
-        "if (__cl_tmp0[0]) { FreeString(__cl_tmp0[0]); }",
+        release,
+        "if (__cl_tmp0[1]) { FreeString(__cl_tmp0[1]); }",
     );
+    // Neither the early return nor the fall-through releases it again.
+    let arms = &stored[branch_at..];
+    let arms = &arms[..arms.find("\n}\n").unwrap_or(arms.len())];
+    assert!(
+        !arms.contains("FreeString(__cl_tmp0["),
+        "rviimpl-paths: a path after the branch must not release the temporary again"
+    );
+    assert_contains("rviimpl-paths", arms, "return 1;");
+    assert_contains("rviimpl-paths", arms, "return 0;");
 }
 
 /// A loop header temporary releases its previous value before the loop stores
-/// the next one.
+/// the next one, and releases the stored value after each test.
 #[test]
 fn should_release_a_loop_header_temporary_before_rematerializing_it() {
     let source = r#"module impl.rvi.loophead;
@@ -389,7 +406,7 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("rviimpl-loophead", source);
-    let head = after("rviimpl-loophead", &emitted, "while (1) {");
+    let head = after("rviimpl-loophead", &emitted, "__cl_b1:");
     let drop = head
         .find("if (__cl_tmp0[0]) { FreeString(__cl_tmp0[0]); }")
         .unwrap_or_else(|| panic!("rviimpl-loophead: the loop head does not release the old temporary"));
@@ -399,6 +416,29 @@ func main(): i32 {
     assert!(
         drop < store,
         "rviimpl-loophead: the old value must be released before the new one is stored"
+    );
+    // The test is stored, then the temporary is released before the branch.
+    let test = "__cl_tmp1 = ((cl_impl_rvi_loophead_vlen(cl_string_view(__cl_tmp0[0])) == 2) && (i < 3));";
+    let tested = head
+        .find(test)
+        .unwrap_or_else(|| panic!("rviimpl-loophead: the loop head does not store its test"));
+    assert!(
+        store < tested,
+        "rviimpl-loophead: the test must read the re-materialized temporary"
+    );
+    let tail = &head[tested + test.len()..];
+    let tail = &tail[..tail
+        .find("if (__cl_tmp1) goto __cl_b2; else goto __cl_b3;")
+        .unwrap_or_else(|| panic!("rviimpl-loophead: the stored test does not choose the branch"))];
+    assert_contains(
+        "rviimpl-loophead",
+        tail,
+        "if (__cl_tmp0[0]) { FreeString(__cl_tmp0[0]); }",
+    );
+    assert_contains(
+        "rviimpl-loophead",
+        tail,
+        "if (__cl_tmp0[1]) { FreeString(__cl_tmp0[1]); }",
     );
 }
 

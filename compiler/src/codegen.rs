@@ -266,6 +266,10 @@ pub(super) struct Emitter<'a> {
     /// test reads it outside. Such a nested conditional keeps its inline
     /// guarded spelling.
     pub(super) prefill_branch_depth: usize,
+    /// The temporary a flat loop's branch tests, while its header block is
+    /// emitted: the condition stored into it splits like a structured loop
+    /// header's (see `emit_split_condition_store`).
+    pub(super) split_condition_temp: Option<crate::ir::TempId>,
     /// Parameters rendered as a pointer because they are a writable lend of a
     /// non-duplicable struct; a member access on one dereferences first.
     pub(super) pointer_params: BTreeSet<String>,
@@ -458,6 +462,7 @@ impl<'a> Emitter<'a> {
             prefilled_materializations: BTreeSet::new(),
             value_aliases: BTreeMap::new(),
             prefill_branch_depth: 0,
+            split_condition_temp: None,
             pointer_params: BTreeSet::new(),
             scope_actions: BTreeMap::new(),
             rungs: Vec::new(),

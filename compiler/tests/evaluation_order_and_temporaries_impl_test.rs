@@ -1015,3 +1015,379 @@ fn should_check_a_plain_element_store_once_when_its_right_side_emits_no_statemen
     let checks = body[..store].matches("cl_trap(\"E11211\"").count();
     assert_eq!(checks, 1, "{tag}: one bounds check before the store:\n{body}");
 }
+
+// ---------------------------------------------------------------------------
+// Statement-end release of compiler-generated owners
+// ---------------------------------------------------------------------------
+
+/// One function per release placement: a loop-body statement whose owner
+/// drains, an element loop over a fresh iterable, `return` and `defer`-body
+/// drains, statements that hand a view or a handle onward (a stored view, a
+/// writable lend, a `take` in a condition, a struct holding a `cstring`), and
+/// results whose types cannot hold a view (`i32[4]`, a struct of scalars).
+const DRAIN_SOURCE: &str = r#"module spec.eotimpl.drain;
+
+import { println } from std.io;
+import { String, stringOf, bytes, toCString } from std.text;
+import { Array, arrayNew } from std.mem;
+
+struct H {
+    c: cstring;
+    n: usize;
+}
+
+struct P {
+    a: i32;
+    b: i32;
+}
+
+func mkS(n: i32): String {
+    return stringOf("s");
+}
+
+func two(): String[2] {
+    return [stringOf("a"), stringOf("b")];
+}
+
+func four(s: str): i32[4] {
+    return [1, 2, 3, i32(len(s))];
+}
+
+func pt(s: str): P {
+    return P { a: i32(len(s)), b: 0 };
+}
+
+func view(s: String): str {
+    return s;
+}
+
+func add(borrow xs: Array<str>, v: str): void {
+    xs.push(v);
+}
+
+func pushed(borrow xs: Array<str>, take v: str): bool {
+    xs.push(v);
+    return true;
+}
+
+func lent(): u8 {
+    let xs: Array<str> = arrayNew<str>();
+    add(borrow xs, view(stringOf("hello")));
+    println("next");
+    return xs.get(0)[0][0];
+}
+
+func taken(): u8 {
+    let ys: Array<str> = arrayNew<str>();
+    if (pushed(borrow ys, view(stringOf("hello")))) {
+        println("body");
+    }
+    return ys.get(0)[0][0];
+}
+
+func early(n: i32): i32 {
+    let k: i32 = n;
+    if (k > 0) {
+        return i32(len(mkS(k)));
+    }
+    return 0;
+}
+
+func deferred(): i32 {
+    defer {
+        println(mkS(7));
+        println("after");
+    }
+    return 1;
+}
+
+func paths(n: i32): i32 {
+    let i: i32 = 0;
+    while (i < n) {
+        println(mkS(i));
+        if (i == 2) {
+            break;
+        }
+        if (i == 1) {
+            i = i + 2;
+            continue;
+        }
+        if (i == 5) {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+func iterate(): i32 {
+    let n: i32 = 0;
+    for (borrow s in two()) {
+        if (len(s) == 0) {
+            continue;
+        }
+        if (n == 5) {
+            break;
+        }
+        n = n + 1;
+    }
+    return n;
+}
+
+func stored(): u8 {
+    let d: u8[] = bytes(stringOf("hello"));
+    println("next");
+    return d[0];
+}
+
+func mixed(): usize {
+    let h: H = H { c: toCString(stringOf("alpha")), n: len(mkS(1)) };
+    println("next");
+    return h.n;
+}
+
+func scalars(): i32 {
+    let xs: i32[4] = four(mkS(2));
+    let p: P = pt(mkS(3));
+    println("next");
+    return xs[3] + p.a;
+}
+
+func main(): i32 {
+    return paths(3) + iterate() + i32(stored()) + i32(mixed()) + scalars() + i32(lent()) + i32(taken()) + early(1) + deferred();
+}
+"#;
+
+/// The emitted C of the drain program with its `#line` directives removed.
+fn drain_emitted(tag: &str) -> String {
+    without_line_directives(&emit(tag, "host", DRAIN_SOURCE))
+}
+
+#[test]
+fn should_release_a_drained_owner_once_per_path_when_a_loop_body_statement_makes_it() {
+    let tag = "drainpaths";
+    let emitted = drain_emitted(tag);
+    let body = function_body(tag, &emitted, "cl_spec_eotimpl_drain_paths(i32 n)\n{");
+    // The owner is released right after its statement, so `break`,
+    // `continue`, and `return` leave the loop with nothing left to release.
+    assert_contains(
+        tag,
+        body,
+        "cl_std_io_println(cl_string_view(__cl_owned0));\n    if (__cl_owned0) { FreeString(__cl_owned0); }\n    __cl_owned0 = NULL;\n    if ((i == 2)) {\n    break;",
+    );
+    assert_contains(tag, body, "    continue;\n    } else {");
+    assert_contains(tag, body, "    return 1;\n    } else {");
+    // The store's own release of the previous value and the statement-end
+    // release are the only two; the drained owner has no exit rung.
+    assert_eq!(body.matches("FreeString(__cl_owned0)").count(), 2, "{tag}: release count:\n{body}");
+    assert_absent(tag, body, "__cl_c1:");
+    // The loop's checking passes and the emitted pass name the same owner.
+    assert_absent(tag, body, "__cl_owned1");
+}
+
+#[test]
+fn should_release_the_element_loop_iterable_on_break_and_exit_but_not_on_continue() {
+    let tag = "drainiterable";
+    let emitted = drain_emitted(tag);
+    let body = function_body(tag, &emitted, "cl_spec_eotimpl_drain_iterate(void)\n{");
+    let release = "    if (__cl_tmp2[0]) { FreeString(__cl_tmp2[0]); }\n    __cl_tmp2[0] = NULL;\n    if (__cl_tmp2[1]) { FreeString(__cl_tmp2[1]); }\n    __cl_tmp2[1] = NULL;\n";
+    assert_contains(tag, body, "len == 0)) {\n    continue;\n    } else {");
+    assert_contains(tag, body, &format!("if ((n == 5)) {{\n{release}    break;"));
+    assert_contains(tag, body, &format!("    continue;\n    }}\n{release}    __cl_ret = n;"));
+    // The fill's release of the previous contents, `break`, and the normal
+    // exit: three, and none on the `continue` edge.
+    assert_eq!(body.matches("FreeString(__cl_tmp2[0])").count(), 3, "{tag}: release count:\n{body}");
+}
+
+#[test]
+fn should_release_the_return_and_defer_statement_owners_before_the_next_step() {
+    let tag = "drainreturn";
+    let emitted = drain_emitted(tag);
+    let early = function_body(tag, &emitted, "cl_spec_eotimpl_drain_early(i32 n)\n{");
+    // The returned value is stored, then the statement's owner is released,
+    // then the function returns.
+    assert_contains(
+        tag,
+        early,
+        "i32 __cl_return_1 = (i32)((cl_string_view(__cl_owned0)).len);\n    if (__cl_owned0) { FreeString(__cl_owned0); }\n    __cl_owned0 = NULL;\n        return __cl_return_1;",
+    );
+    let deferred = function_body(tag, &emitted, "cl_spec_eotimpl_drain_deferred(void)\n{");
+    // Each statement of a `defer` body releases its own owners.
+    assert_contains(
+        tag,
+        deferred,
+        "cl_std_io_println(cl_string_view(__cl_owned0));\n    if (__cl_owned0) { FreeString(__cl_owned0); }\n    __cl_owned0 = NULL;\n    cl_std_io_println(cl_str(\"after\"));",
+    );
+}
+
+#[test]
+fn should_keep_the_owner_until_the_function_ends_when_a_statement_hands_a_view_onward() {
+    let tag = "drainviews";
+    let emitted = drain_emitted(tag);
+    // A stored view, a writable lend of a place that can hold views, and a
+    // `take` of a view in a condition keep the owner on the exit ladder.
+    for (name, rung) in [("stored(void)", "__cl_c1:"), ("lent(void)", "__cl_c2:"), ("taken(void)", "__cl_c2:")] {
+        let body = function_body(tag, &emitted, &format!("cl_spec_eotimpl_drain_{name}\n{{"));
+        assert_contains(tag, body, &format!("{rung}\n    if (__cl_owned0) {{ FreeString(__cl_owned0); }}"));
+        assert_eq!(body.matches("FreeString(__cl_owned0)").count(), 2, "{tag}: {name} release count:\n{body}");
+    }
+    // A statement that stores a `cstring` keeps every owner it made, the
+    // unrelated `mkS(1)` result included, in reverse creation order.
+    let mixed = function_body(tag, &emitted, "cl_spec_eotimpl_drain_mixed(void)\n{");
+    assert_contains(
+        tag,
+        mixed,
+        "__cl_c1:\n    if (__cl_owned1) { FreeString(__cl_owned1); }\n    __cl_owned1 = NULL;\n    if (__cl_owned0) { FreeString(__cl_owned0); }",
+    );
+}
+
+#[test]
+fn should_release_the_owner_after_the_statement_when_the_result_cannot_hold_a_view() {
+    let tag = "drainscalars";
+    let emitted = drain_emitted(tag);
+    let body = function_body(tag, &emitted, "cl_spec_eotimpl_drain_scalars(void)\n{");
+    assert_contains(
+        tag,
+        body,
+        "cl_zero(&__cl_call_1);\n    }\n    if (__cl_owned0) { FreeString(__cl_owned0); }\n    __cl_owned0 = NULL;",
+    );
+    assert_contains(
+        tag,
+        body,
+        "p = cl_spec_eotimpl_drain_pt(cl_string_view(__cl_owned1));\n    if (__cl_owned1) { FreeString(__cl_owned1); }\n    __cl_owned1 = NULL;\n    cl_std_io_println(cl_str(\"next\"));",
+    );
+    assert_absent(tag, body, "__cl_c1:");
+}
+
+/// A screen title made from a temporary: the statement stores the returned
+/// handle, so the title's owner stays until the function ends.
+const SCREEN_SOURCE: &str = r#"module spec.eotimpl.screen;
+
+import { println } from std.io;
+import { toCString, stringOf } from std.text;
+import { Screen, openScreen } from std.amiga.intuition;
+
+func main(): i32 {
+    let s: Screen? = openScreen(320, 200, 2, toCString(stringOf("T")));
+    println("opened");
+    return 0;
+}
+"#;
+
+#[test]
+fn should_keep_the_title_owner_on_the_ladder_when_a_statement_stores_a_screen() {
+    let tag = "drainscreen";
+    let emitted = without_line_directives(&emit(tag, "hosted-amiga", SCREEN_SOURCE));
+    let body = function_body(tag, &emitted, "cl_spec_eotimpl_screen_main(void)\n{");
+    assert_contains(
+        tag,
+        body,
+        "s = cl_std_amiga_intuition_openScreen(320, 200, 2u, cl_std_text_toCString(cl_string_view(__cl_owned0)));\n    cl_std_io_println(cl_str(\"opened\"));",
+    );
+    // The screen is closed first; its title is released after it.
+    let close = body.find("cl_close_screen(s);").unwrap_or_else(|| panic!("{tag}: no close:\n{body}"));
+    let release = body.rfind("FreeString(__cl_owned0)").unwrap_or_else(|| panic!("{tag}: no release:\n{body}"));
+    assert!(close < release, "{tag}: the title is released before the screen closes:\n{body}");
+}
+
+#[test]
+fn should_emit_the_drain_programs_byte_identically_when_compiled_twice() {
+    for (tag, profile, source) in [("drain-twice", "host", DRAIN_SOURCE), ("screen-twice", "hosted-amiga", SCREEN_SOURCE)] {
+        let scratch = ScratchDir::new(tag);
+        let path = scratch.path().join("main.clo");
+        std::fs::write(&path, source).expect("write the program");
+        let first = try_emit_file(&scratch, profile, &path).expect("accepted");
+        let second = try_emit_file(&scratch, profile, &path).expect("accepted");
+        assert!(first == second, "{tag}: the two emissions differ");
+    }
+}
+
+/// An earlier owner in a loop body no longer shifts the owners the checking
+/// passes declare, so a loop-carried view of a later statement's owner is
+/// still seen and rejected once.
+const DRIFT_SOURCE: &str = r#"module spec.eotimpl.drift;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+
+func name(): String {
+    return stringOf("n");
+}
+
+func main(): i32 {
+    let u: str = "x";
+    let i: i32 = 0;
+    while (i < 2) {
+        println($"x{name()}");
+        u = stringOf("m");
+        i = i + 1;
+    }
+    println(u);
+    return 0;
+}
+"#;
+
+#[test]
+fn should_report_one_e10030_when_an_earlier_owner_precedes_a_loop_carried_view() {
+    let tag = "drift";
+    let scratch = ScratchDir::new(tag);
+    let path = scratch.path().join("main.clo");
+    std::fs::write(&path, DRIFT_SOURCE).expect("write the program");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args(["--profile", "host", "-o"])
+        .arg(scratch.path().join("out.c"))
+        .arg(&path)
+        .output()
+        .expect("failed to spawn the compiler binary");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_ne!(output.status.code(), Some(0), "{tag}: the program must be rejected");
+    assert_eq!(stderr.matches("error E10030").count(), 1, "{tag}: one report expected:\n{stderr}");
+    assert_absent(tag, &stderr, "__cl_");
+}
+
+/// A flat loop whose condition drains keeps the structured header's split:
+/// the left operand is stored and tested, and the right side's conditional
+/// receiver fills its temporary in a statement, never inside the callable
+/// designator.
+const FLAT_SPLIT_SOURCE: &str = r#"module spec.eotimpl.flatsplit;
+
+import { String, stringOf } from std.text;
+
+struct H {
+    call: func(i32): i32;
+    s: String;
+}
+
+func addTen(x: i32): i32 {
+    return x + 10;
+}
+
+func mkH(): H {
+    return H { call: addTen, s: stringOf("mk") };
+}
+
+func looped(c: bool, take a: H, k: i32): i32 {
+    let n: i32 = 0;
+    let i: i32 = 0;
+    while (i < k && (c ? mkH() : a).call(5) > 0) {
+        n = n + 1;
+        i = i + 1;
+    }
+    return n;
+}
+
+func main(): i32 {
+    let a: H = H { call: addTen, s: stringOf("aa") };
+    return looped(true, a, 1) - 1;
+}
+"#;
+
+#[test]
+fn should_split_a_draining_flat_loop_condition_before_the_callable_designator() {
+    let tag = "flatsplit";
+    let emitted = without_line_directives(&emit(tag, "host", FLAT_SPLIT_SOURCE));
+    let body = function_body(tag, &emitted, "cl_spec_eotimpl_flatsplit_looped(bool c, ClH a, i32 k)\n{");
+    assert_contains(tag, body, "    __cl_tmp1 = (i < k);\n    if (__cl_tmp1) {\n    bool __cl_loopcond_1 = c;");
+    assert_contains(tag, body, "    __cl_tmp0 = cl_spec_eotimpl_flatsplit_mkH();\n    } else {\n    }\n    __cl_tmp1 = (((__cl_loopcond_1 ? __cl_tmp0 : a).call)(5) > 0);\n    }");
+    assert_absent(tag, body, "(__cl_tmp0 = ");
+}

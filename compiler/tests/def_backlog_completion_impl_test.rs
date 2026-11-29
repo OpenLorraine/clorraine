@@ -571,46 +571,69 @@ func main(): i32 {
 }
 "#;
 
-/// An early return in a do-while body releases the condition's temporary.
+/// The emitted C without its `#line` markers, so adjacent statements can be
+/// pinned as one fragment.
+fn without_line_markers(emitted: &str) -> String {
+    emitted
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("#line"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The text between the end of `start` and the next `end`.
+fn between<'a>(tag: &str, text: &'a str, start: &str, end: &str) -> &'a str {
+    let from = text
+        .find(start)
+        .unwrap_or_else(|| panic!("{tag}: the emitted C does not contain {start:?}"))
+        + start.len();
+    let to = text[from..]
+        .find(end)
+        .unwrap_or_else(|| panic!("{tag}: {end:?} does not follow {start:?}"));
+    &text[from..from + to]
+}
+
+/// An early return in a do-while body leaves no condition temporary behind.
 ///
-/// The condition stores the made array in a function-scope temporary. The
-/// return block must release it before returning, and the loop's exit drain
-/// keeps its own release for the fall-through path, so the temporary appears
-/// three times: the re-store drop, the early return's release, and the exit
-/// drain. A clean run returns `2`; releasing on only one of the paths would
-/// leak or double-release.
+/// The condition stores the made array in a function-scope temporary and
+/// releases it right after the test value is stored, before branching back to
+/// the body, so the early return has nothing left to release. The temporary
+/// appears twice: the re-store drop and the release after the test. A clean
+/// run returns `2`; a path without the release would leak.
 #[test]
 fn should_release_the_condition_temporary_at_an_early_return() {
     let emitted = emit_host("dowhile-return", DO_WHILE_EARLY_RETURN);
     assert_eq!(
         count_occurrences(&emitted, "FreeBuffer(__cl_tmp0.data)"),
-        3,
-        "dowhile-return: expected the re-store drop, the return's release, and the exit drain"
+        2,
+        "dowhile-return: expected the re-store drop and the release after the test"
     );
-    let return_at = emitted
-        .find("return __cl_return_1;")
-        .expect("dowhile-return: the early return must be emitted");
-    let before = &emitted[..return_at];
-    let released = before
-        .rfind("FreeBuffer(__cl_tmp0.data)")
-        .expect("dowhile-return: the release must precede the return");
-    let zeroed = before
-        .rfind("__cl_tmp0.data = NULL;")
-        .expect("dowhile-return: the release must clear the temporary");
-    assert!(
-        released < zeroed,
-        "dowhile-return: the temporary's storage must be freed before the pointer is cleared"
+    let cleaned = without_line_markers(&emitted);
+    assert_contains(
+        "dowhile-return",
+        &cleaned,
+        "    if ((i == 2)) {\n    return i;\n    } else {",
+    );
+    let released = between(
+        "dowhile-return",
+        &cleaned,
+        "__cl_tmp1 = (__cl_tmp0.count > 0);",
+        "if (__cl_tmp1) goto __cl_b1; else goto __cl_b3;",
+    );
+    assert_eq!(
+        released,
+        "\n    if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }\n    __cl_tmp0.data = NULL;\n    ",
+        "dowhile-return: the stored test must free the temporary, then clear it, before the branch"
     );
     let output = run_memory("dowhile-return-run", DO_WHILE_EARLY_RETURN);
     assert_exit("dowhile-return-run", &output, 2);
 }
 
-/// A nested do-while return carries both loops' condition releases.
+/// A nested do-while return leaves neither loop's condition temporary behind.
 ///
-/// The inner condition stores its array first and the outer condition stores
-/// its own after the inner loop finishes a pass, so the return block lists the
-/// outer release ahead of the inner one (newest first), and each loop's exit
-/// drain still releases its own temporary on the fall-through paths.
+/// Each loop's condition stores its own array and releases it right after its
+/// test value is stored, before branching, so neither array is owned while a
+/// body runs and the return inside the inner body carries no release.
 #[test]
 fn should_release_both_condition_temporaries_at_a_nested_early_return() {
     let source = r#"module impl.dbc.dwnext;
@@ -638,28 +661,42 @@ func main(): i32 {
 "#;
     let emitted = emit_host("dowhile-nested", source);
     assert_eq!(
-        count_occurrences(&emitted, "FreeBuffer(__cl_tmp1.data)"),
-        3,
-        "dowhile-nested: the outer condition's re-store drop, return release, and exit drain"
+        count_occurrences(&emitted, "FreeBuffer(__cl_tmp2.data)"),
+        2,
+        "dowhile-nested: the outer condition's re-store drop and release after its test"
     );
     assert_eq!(
         count_occurrences(&emitted, "FreeBuffer(__cl_tmp0.data)"),
-        3,
-        "dowhile-nested: the inner condition's re-store drop, return release, and exit drain"
+        2,
+        "dowhile-nested: the inner condition's re-store drop and release after its test"
     );
-    let return_at = emitted
-        .find("return __cl_return_1;")
-        .expect("dowhile-nested: the early return must be emitted");
-    let before = &emitted[..return_at];
-    let outer = before
-        .rfind("__cl_tmp1.data = NULL;")
-        .expect("dowhile-nested: the outer condition's release must precede the return");
-    let inner = before
-        .rfind("__cl_tmp0.data = NULL;")
-        .expect("dowhile-nested: the inner condition's release must precede the return");
-    assert!(
-        outer < inner,
-        "dowhile-nested: the outer condition's newer temporary is released first"
+    let cleaned = without_line_markers(&emitted);
+    assert_contains(
+        "dowhile-nested",
+        &cleaned,
+        "    if (((i == 2) && (j == 2))) {\n    return 2;\n    } else {",
+    );
+    let outer = between(
+        "dowhile-nested",
+        &cleaned,
+        "__cl_tmp3 = ((__cl_tmp2.count > 0) && (i < 2));",
+        "if (__cl_tmp3) goto __cl_b1; else goto __cl_b3;",
+    );
+    assert_eq!(
+        outer,
+        "\n    if (__cl_tmp2.data) { FreeBuffer(__cl_tmp2.data); }\n    __cl_tmp2.data = NULL;\n    ",
+        "dowhile-nested: the outer test must release its array before the branch"
+    );
+    let inner = between(
+        "dowhile-nested",
+        &cleaned,
+        "__cl_tmp1 = ((__cl_tmp0.count > 0) && (j < 2));",
+        "if (__cl_tmp1) goto __cl_b4; else goto __cl_b6;",
+    );
+    assert_eq!(
+        inner,
+        "\n    if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }\n    __cl_tmp0.data = NULL;\n    ",
+        "dowhile-nested: the inner test must release its array before the branch"
     );
     let output = run_memory("dowhile-nested-run", source);
     assert_exit("dowhile-nested-run", &output, 2);

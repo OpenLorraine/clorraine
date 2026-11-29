@@ -1,6 +1,6 @@
 # Ambiguity Register: Evaluation Order and Temporaries
 
-> **Status**: ✅ GATE PASSED — all 28 items resolved (AR-1, AR-2 from the user's invocation; AR-3..AR-7 by the user on 2026-11-28; AR-27, AR-28 and the AR-7/AR-25 updates by the user in a follow-up round the same day; AR-8..AR-26 delegated by `--auto-design`, provenance below; no complexity escalation); runtime items AR-29..AR-35 resolved during execution (delegated, provenance in their notes; AR-33 amended after the Phase 2 review)
+> **Status**: ✅ GATE PASSED — all 28 items resolved (AR-1, AR-2 from the user's invocation; AR-3..AR-7 by the user on 2026-11-28; AR-27, AR-28 and the AR-7/AR-25 updates by the user in a follow-up round the same day; AR-8..AR-26 delegated by `--auto-design`, provenance below; no complexity escalation); runtime items AR-29..AR-37 resolved during execution (delegated, provenance in their notes; AR-33 amended after the Phase 2 review)
 > **Last Updated**: 2026-11-29 (preflight amendments: AR-5, AR-8..AR-12, AR-14..AR-24, AR-26, AR-27 reopened or refined and re-resolved; see §Preflight amendments. Execution adds runtime items from AR-29, root invocation `ad-ep-eot-7f3a91c2`)
 > **Mode**: `--auto-design` (policy version 1, root invocation `ad-eot-eca2bb29`); scope mode strict
 > **Baseline**: `main` at `a995cd87`
@@ -531,6 +531,66 @@ one does. Evidence: ST-62..ST-67 and impl case `reviewconstoverlay` (each reprod
 the re-reviewed head); `cargo test --workspace` exit 0. Left documented (pre-existing, base
 behaves the same): a store through a view reassigned by its own index, a struct literal with a
 fixed-array field read as a value, and the unsafe-only reaches of the global-`raw` row.
+
+**AR-36 (runtime, exec-plan 2026-11-29, Phase 3 implementation):** Authority: AI — delegated by
+--auto-design. Where 03-03 was silent, the drain keeps today's placement whenever the
+classification is unsure: (1) any `raw` argument is view-carrying whatever its pointee; (2) a
+lambda with a `borrow` capture, an unknown callee mode or type, and a mode list that does not match
+the arguments are view-carrying; (3) an element loop whose element type is lend-capable treats its
+iterable as view-carrying (the body may copy an element that views the iterable's backing into an
+outer place); (4) a view-carrying condition or init keeps today's timing for its temporaries as well as its
+owners (moving those temporaries would newly reject accepted programs with `E10030` or open a
+use-after-free); an iterable's temporaries are always releases of the loop scope; (5) a loop whose condition drains takes the flat `goto`
+form, because storing the value and draining puts statements in the head; (6) owners are declared in
+every pass (task 3.2.5): aligning the passes' binding ids alone reports `E10030` twice in three
+immutable `v1_production_readiness_review2_spec_test` cases, so the explicit loop-owner escape
+check records the owners it reported and liveness skips them (rejected: deleting the explicit
+check, which moves `rr1-loop-escape-local`'s report from `v = inner` to `let inner`). Rejected alternatives: following the design clauses literally (a missed
+escape path is a silent use-after-free); a codegen drain inside the structured `while (1)` loop
+(more code for a shape no benchmark loop has). Strongest counterargument: the cautious readings
+keep some temporaries alive to the end of scope that the spec would release at the statement end.
+Confidence: Medium. Reopen trigger: an accepted program whose owner is released late only because
+of readings (1)–(3), or a hot loop whose condition creates an owner. Evidence: the plan spec suite
+72/74 on plain, ASan, and UBSan (the two failures are 3.2.5 and 3.2.6); 33 moved impl pins, each
+compiled with both compilers and run under ASan, UBSan, and LeakSanitizer with identical output.
+
+**AR-37 (runtime, exec-plan 2026-11-29, Phase 3 review fixes):** Authority: AI — delegated by
+--auto-design. The Phase 3 review found accepted programs that the drain turned into
+use-after-frees (memory-safety F1–F3, semantics SR-001, correctness RV-001); each got a delegated
+fix that keeps today's placement: (1) every operand of a call through a callable value (a local,
+parameter, module binding, or field of function, closure, or type-parameter type, or a callee
+expression that is not a name) is judged with an unknown mode, since the target may be a closure
+that stores what it is handed into a `borrow` capture; (2) an operand whose type holds a `raw`
+pointer at any depth (fields, elements, boxes, type arguments; a type parameter or unknown type
+counts) is view-carrying; (3) in a function that takes the address of storage able to hold a view,
+every call's operands are judged with an unknown mode; (4) an element loop whose element's address
+the function takes treats its iterable as view-carrying. Also: (5) a `return` truncates its own
+pending releases once its edge carries them (no no-op release on the join path); (6) a flat loop
+header that stores a `left && right` condition whose right side fills a temporary splits it like
+the structured `while` header (left stored and tested, the right side's fills as statements), so
+GCC 15 accepts it again under `-Werror` (the debug build's flags). The re-review found
+unsafe reaches that no call site shows (a pointer another function stored in a module `raw`
+global, an address `main` takes before another function's call, an address a helper returns, a
+`raw u8` into a view's bytes stored through a pointer to a struct). **Ruled by the user
+(2026-11-29): the whole-program rule.** (7) When the program's own code (any non-embedded module)
+has an expression of type `raw T` whose `T` can hold a view or a pointer, or a `raw` cast of a view,
+every call in the program judges its operands with an unknown mode, so those programs keep today's
+placement everywhere; the embedded standard library is audited and exports no such pointer, so its
+casts do not count (`ProgramInfo::launders_view_pointers`, `borrow::can_hold_view`,
+`borrow::can_hold_pointer`). Rule (3) also counts storage that can hold a pointer. Outside the
+guarantee stays only what 01 §Security names: a contracted `ffi` function. (8) The emission audit
+found that a draining inner loop, now in the flat form, hung or failed to compile inside a
+structured outer loop (an existing emitter defect, reachable from ordinary code after this phase):
+a loop whose body made a flat loop takes the flat form too (`settle_loop_shape`), which also fixes
+the pre-existing owner-making inner-condition shapes. (9) A loop condition whose only pending
+entries free nothing (a generated owner with no drop) is not stored or drained, so the loop keeps
+its structured form.
+Rejected alternatives: a whole-program or interprocedural unsafe-write analysis (complexity
+escalation); counting every handle operand (makes ST-26's `idOf(tok(7))` view-carrying).
+Strongest counterargument: (1), (3), and (7) keep owners to the function's end in code that
+never stores a view. Confidence: Medium. Reopen trigger: an accepted program with no contracted
+`ffi` pointer that the drain turns into a use-after-free. Evidence: ST-68..ST-75 and impl cases
+`drift` and `flatsplit` (each reproduction failed on the reviewed head).
 
 ## Preflight amendments
 

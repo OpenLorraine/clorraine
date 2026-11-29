@@ -62,16 +62,15 @@ Kickstart 1.3 smoke gate still checks the same output line:
 ## The generated C
 
 The compiler emits one C99 translation unit. This is a trimmed excerpt of the
-`main` body; line directives, temporary names, and the platform shim are
+`main` body; line directives, a few no-op lines, and the platform shim are
 omitted for readability:
 
 ```c
 static i32 cl_demo_Hello_main(void)
 {
     ClStr who = {0};
-    ClString __cl_owned0 = 0;
-    ClString __cl_tmp0 = 0;
-    i32 __cl_ret = 0;
+    ClString __cl_owned0 = NULL;
+    ClString __cl_tmp0 = NULL;
 
     who = cl_str("Amiga");
     __cl_tmp0 = cl_text_str((who).ptr, (who).len);
@@ -82,16 +81,16 @@ static i32 cl_demo_Hello_main(void)
             cl_str_part_bytes((const u8 *)", from Clorraine!", 17u)
         }, 3u);
     cl_std_io_println(cl_string_view(__cl_owned0));
-
-    __cl_ret = 0;
     if (__cl_owned0) { FreeString(__cl_owned0); }
-    return __cl_ret;
+    __cl_owned0 = NULL;
+
+    return 0;
 }
 ```
 
-The owned string is released once, on the exit path. The call to
-`cl_std_io_println` is a direct C call. There is no interpreter and no
-ownership runtime in the generated program.
+The owned string is released once, at the end of the `println` statement that
+made it. The call to `cl_std_io_println` is a direct C call. There is no
+interpreter and no ownership runtime in the generated program.
 
 To read the whole file:
 
@@ -106,7 +105,7 @@ clorraine emit examples/hello/hello.clo -p host -o build/hello.c
 | Modules and imports | `module demo.Hello;` and `import { println } from std.io;` |
 | A borrowed string view | `let who: str = "Amiga";` |
 | String interpolation | `$"Hello, {who}, from Clorraine!"` |
-| An owned temporary | The interpolated string, released at scope exit |
+| An owned temporary | The interpolated string, released when its statement ends |
 | The entry point | `func main(): i32` |
 
 Next: [the string parser](/examples/string-parser) shows loops, enums, and

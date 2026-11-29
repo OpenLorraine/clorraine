@@ -937,7 +937,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // its deferred form.
         if self.defer_move_outs == 0
             && !self.in_loop_condition
-            && !self.speculative_lowering
             && self.materialize_owned_temporaries
             && !is_view_like(&value.ty)
             && self.sema.table.duplicable(&value.ty)
@@ -1825,6 +1824,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let saved_temps = std::mem::take(&mut self.temps);
         let saved_destinations = std::mem::take(&mut self.destination_temps);
         let saved_releases = std::mem::take(&mut self.pending_releases);
+        let saved_created_owners = std::mem::take(&mut self.created_owners);
         let saved_exits = std::mem::take(&mut self.exits);
         let saved_defers = std::mem::take(&mut self.defer_entries);
         let saved_events = std::mem::take(&mut self.events);
@@ -1840,6 +1840,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let saved_registration = self.next_registration;
         let saved_owned_temp = self.next_owned_temp;
         let saved_parked = std::mem::take(&mut self.rolled_back_generated);
+        let saved_escape_owners = std::mem::take(&mut self.reported_escape_owners);
         let saved_returns = self.returns.clone();
         let saved_current_span = self.current_span;
         let saved_elision_candidate = self.elision_candidate.clone();
@@ -1894,7 +1895,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.record_release_events(&releases);
                     self.terminate(Terminator::Return {
                         value: None,
-                        releases,
+                        releases: Self::ir_releases(&releases),
                     });
                 }
             }
@@ -1941,7 +1942,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     }
                     self.terminate(Terminator::Return {
                         value: Some(returned),
-                        releases,
+                        releases: Self::ir_releases(&releases),
                     });
                 }
                 // The cleanup, when it ran, already emitted the scope's drops;
@@ -1957,7 +1958,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.record_release_events(&releases);
                     self.terminate(Terminator::Return {
                         value: None,
-                        releases,
+                        releases: Self::ir_releases(&releases),
                     });
                 }
             }
@@ -1992,11 +1993,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             &self.events,
             &self.binding_names,
             &generated,
+            &self.reported_escape_owners,
             self.diagnostics,
         );
-        // Only a discarded speculative pass skips the record: that pass lowers
-        // the body with owned-temporary materialization suppressed, and its IR
-        // is re-lowered by the real pass. A `defer` registration lowering also
+        // Only a discarded speculative pass skips the record: its IR is
+        // re-lowered by the real pass. A `defer` registration lowering also
         // reports no diagnostics but emits its own IR, so its record — the one
         // the emitted body's call sites reference — must be kept.
         if !self.speculative_lowering {
@@ -2010,6 +2011,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.temps = saved_temps;
         self.destination_temps = saved_destinations;
         self.pending_releases = saved_releases;
+        self.created_owners = saved_created_owners;
         self.exits = saved_exits;
         self.defer_entries = saved_defers;
         self.events = saved_events;
@@ -2025,6 +2027,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.next_registration = saved_registration;
         self.next_owned_temp = saved_owned_temp;
         self.rolled_back_generated = saved_parked;
+        self.reported_escape_owners = saved_escape_owners;
         self.returns = saved_returns;
         self.current_span = saved_current_span;
         self.elision_candidate = saved_elision_candidate;
@@ -5906,7 +5909,6 @@ fn pointer_capture_needed(&self, value: &Value) -> bool {
                     && !is_view(&value.ty)
                     && !value.ty.is_unknown();
                 let arm_fill = self.conditional_needs_arm_fill(&value)
-                    && !self.speculative_lowering
                     && self.materialize_owned_temporaries;
                 if self.conditional_has_ownerless_projection_arm(&value) {
                     if arm_fill {
@@ -6007,7 +6009,6 @@ fn pointer_capture_needed(&self, value: &Value) -> bool {
         // temporary that aliases the place arm or leaks the root's other
         // fields.
         if self.conditional_root_needs_arm_fill(&value)
-            && !self.speculative_lowering
             && self.materialize_owned_temporaries
             && !value.ty.is_unknown()
         {
@@ -7114,24 +7115,29 @@ fn pointer_capture_needed(&self, value: &Value) -> bool {
         }
     }
 
-    /// Binds an unnamed owned call result so the scope cleanup can release it.
+    /// Binds an unnamed owned call result so it can be released.
     ///
     /// A call result the callee only borrows is owned by the caller, but an
     /// unnamed temporary has no binding to drop, so it leaks. The value is
-    /// bound to a compiler-created local; the scope's normal cleanup releases
-    /// it. A `take` argument is skipped because the callee owns it, and a
-    /// duplicable or view value owns nothing to release. The speculative passes
-    /// and a deferred block are skipped: their bindings do not survive into the
-    /// function's local list.
+    /// bound to a compiler-created local, a generated owner. A `take` argument
+    /// is skipped because the callee owns it, and a duplicable or view value
+    /// owns nothing to release. A deferred block is skipped: its bindings do
+    /// not survive into the function's local list. A speculative loop pass
+    /// declares the owner too, so every pass over the body numbers its
+    /// bindings alike: a view owner bound after this one (the scoped owner of
+    /// the call that reads it) then names the same binding in the loop's
+    /// entry state as in the real pass, and its loan reaches a use after the
+    /// loop.
     ///
-    /// The binding is placed in the function body scope rather than the scope
-    /// of the statement that produced it. A view derived from the value (for
-    /// example a slice or byte view stored in an outer struct) can outlive the
-    /// block that produced it, and a drop at the block's end would free the
-    /// storage while the view still points at it. The body scope's cleanup
-    /// outlives every such view. A loop still assigns the one temporary each
-    /// iteration, and the assignment releases the previous value, so the wider
-    /// scope does not accumulate storage.
+    /// The owner is released at the end of the full expression that made it,
+    /// unless that full expression hands a lend onward (see
+    /// `statement_owners`). In that case the binding stays in the function body
+    /// scope rather than the scope of the statement that produced it: a view
+    /// derived from the value (for example a slice or byte view stored in an
+    /// outer struct) can outlive the block that produced it, and the body
+    /// scope's cleanup outlives every such view. A loop still assigns the one
+    /// owner each iteration, and the assignment releases the previous value,
+    /// so the wider scope does not accumulate storage.
     pub(super) fn materialize_owned_argument(&mut self, mut value: Value, take: bool) -> Value {
         // A raw-deref read's pointer expression is read again when the
         // pointee is emptied after the call, so an impure pointer is bound
@@ -7283,7 +7289,6 @@ fn pointer_capture_needed(&self, value: &Value) -> bool {
         if matches!(value.kind, ValueKind::Conditional { .. })
             && self.conditional_borrows_place(&value)
             && self.conditional_needs_arm_fill(&value)
-            && !self.speculative_lowering
             && self.materialize_owned_temporaries
             && !value.ty.is_unknown()
         {
@@ -7300,7 +7305,6 @@ fn pointer_capture_needed(&self, value: &Value) -> bool {
             || is_view(&value.ty)
             || self.projects_from_place(&value)
             || self.projects_from_conditional_borrow(&value)
-            || self.speculative_lowering
             || !self.materialize_owned_temporaries
             || value.ty.is_unknown()
         {
@@ -7465,11 +7469,11 @@ fn pointer_capture_needed(&self, value: &Value) -> bool {
     /// last use and the liveness pass rejects a view that escapes the scope
     /// (`E10030`), exactly as it rejects an escaped view of a named local.
     ///
-    /// Unlike [`Self::materialize_owned_argument`], the binding is declared
-    /// even in a speculative pass that reports no diagnostics: the view's
-    /// owner and provenance must be the same in every pass over the body, or
-    /// the loan a loop's entry state carries would name a different owner than
-    /// the real pass creates. A body retained for a deferred registration and
+    /// The binding is declared even in a speculative pass that reports no
+    /// diagnostics, as an argument owner is: the view's owner and provenance
+    /// must be the same in every pass over the body, or the loan a loop's
+    /// entry state carries would name a different owner than the real pass
+    /// creates. A body retained for a deferred registration and
     /// an unknown type are returned unchanged.
     pub(super) fn materialize_scoped_owner(&mut self, value: Value) -> Value {
         if self.projects_from_place(&value)

@@ -215,6 +215,26 @@ fn assert_on_line_of(tag: &str, emitted: &str, anchor: &str, needle: &str) {
     );
 }
 
+/// Asserts `release` runs after the text `store` and before the next `next`.
+///
+/// A statement's generated owners and temporaries are released when its full
+/// expression ends: after an `if` condition is stored and before the stored
+/// value chooses the branch, or after a `return` value is stored and before
+/// the function returns.
+fn assert_released_between(tag: &str, emitted: &str, store: &str, release: &str, next: &str) {
+    let start = emitted
+        .find(store)
+        .unwrap_or_else(|| panic!("{tag}: {store:?} is missing; emitted C:\n{emitted}"));
+    let after = &emitted[start + store.len()..];
+    let end = after.find(next).unwrap_or_else(|| {
+        panic!("{tag}: {next:?} does not follow {store:?}; emitted C:\n{emitted}")
+    });
+    assert!(
+        after[..end].contains(release),
+        "{tag}: {release:?} must run between {store:?} and {next:?}; emitted C:\n{emitted}"
+    );
+}
+
 /// Emits one program twice from one source path, returning both texts.
 ///
 /// Both emissions share the source path so the `#line` facts agree and the
@@ -815,10 +835,11 @@ fn should_fill_and_empty_the_guarded_take_carrier() {
 /// A literal receiver field binds its projected root inside the guard.
 ///
 /// The field's value projects a fresh call root, so the guard expression binds
-/// the root, moves the member through the adopting carrier the field stores,
-/// and releases the root's un-moved `w` field. The adopting carrier gets no
-/// reassigned-value release — the field owns the value — while the receiver's
-/// own reassigned-value release stays.
+/// the root and moves the member through the adopting carrier the field
+/// stores; the root's un-moved `w` field is released after the condition is
+/// stored, before the branch. The adopting carrier gets no reassigned-value
+/// release — the field owns the value — while the receiver's own
+/// reassigned-value release stays.
 #[test]
 fn should_bind_the_receiver_fields_root_inside_the_guard() {
     let tag = "fieldroot";
@@ -827,7 +848,7 @@ fn should_bind_the_receiver_fields_root_inside_the_guard() {
     assert_on_line_of(
         tag,
         body,
-        "if ((g && ((",
+        "__cl_tmp3 = (g && ((",
         "(__cl_tmp0 = cl_spec_cpr_fieldroot_mkBox())",
     );
     assert_contains(tag, body, "(__cl_tmp1 = __cl_tmp0.v), (__cl_tmp0.v = NULL)");
@@ -842,7 +863,13 @@ fn should_bind_the_receiver_fields_root_inside_the_guard() {
         "(__cl_tmp2.s ? (FreeString(__cl_tmp2.s), __cl_tmp2.s = NULL) : 0)",
     );
     assert_absent(tag, body, "__cl_tmp1 ?");
-    assert_contains(tag, body, "if (__cl_tmp0.w) { FreeString(__cl_tmp0.w); }");
+    assert_released_between(
+        tag,
+        body,
+        "__cl_tmp3 = (g && ((",
+        "if (__cl_tmp0.w) { FreeString(__cl_tmp0.w); }",
+        "if (__cl_tmp3) {",
+    );
 }
 
 /// The direct arm spellings keep their pinned shapes: the moved `take`
@@ -926,7 +953,7 @@ fn should_not_hoist_the_adopting_carriers_statement_form_drop() {
     let (_scratch, emitted) = emit_host(tag, GUARDED_ARRAY_FIELD_SOURCE);
     let body = function_body(tag, &emitted, "cl_spec_cpr_statereuse_use(bool g, i32 k)\n{");
     assert_contains(tag, body, "ClArray__String __cl_tmp1 = {0};");
-    assert_on_line_of(tag, body, "if ((g && ((", "(__cl_tmp1 = __cl_tmp0.data)");
+    assert_on_line_of(tag, body, "__cl_tmp3 = (g && ((", "(__cl_tmp1 = __cl_tmp0.data)");
     assert_absent(tag, body, "if (__cl_tmp1.data) {");
     assert_absent(tag, body, "cl_buffer_ptr(__cl_tmp1.data)");
 }
@@ -1182,7 +1209,7 @@ fn should_move_a_conditional_projection_into_a_receiver_field() {
         &emitted,
         "cl_spec_cpr_fieldcondguarded_use(bool c, ClBox a, bool g)\n{",
     );
-    assert_on_line_of(tag, body, "if ((g && ((", "(__cl_tmp1 = a.v, (a.v = NULL))");
+    assert_on_line_of(tag, body, "__cl_tmp3 = (g && ((", "(__cl_tmp1 = a.v, (a.v = NULL))");
     assert_contains(
         tag,
         body,
@@ -1363,7 +1390,7 @@ fn should_fill_the_deferred_conditional_carriers() {
         &emitted,
         "cl_spec_cpr_guardedfieldcond_use(bool c, ClBox a, bool g)\n{",
     );
-    assert_on_line_of(tag, body, "if ((g && ((", "(__cl_tmp1 = a.v, (a.v = NULL))");
+    assert_on_line_of(tag, body, "__cl_tmp3 = (g && ((", "(__cl_tmp1 = a.v, (a.v = NULL))");
     assert_contains(
         tag,
         body,
@@ -2640,42 +2667,46 @@ func main(): i32 {
 ///
 /// The loop-condition walk materializes the conditional's chosen arm into the
 /// carrier temporary, so the literal's `s` field must not also get its own
-/// temporary: the carrier's field is the single owner and it releases at the
-/// loop edge. The pin therefore expects the arm stored straight into the
-/// carrier and no `__cl_tmp1` (the per-field temporary and its release).
+/// temporary: each arm is built in its own local and stored whole into the
+/// carrier, inside the branch that evaluates the right `&&` side. The stored
+/// test is the only other temporary, and the carrier's field is released after
+/// each test, before the branch.
 #[test]
 fn should_store_a_loop_condition_literal_arm_wholesale() {
     let tag = "loopcondwalk";
     let (_scratch, emitted) = emit_host(tag, LOOP_COND_WALK_SOURCE);
     let body = function_body(tag, &emitted, "cl_spec_cprimpl_loopcondwalk_use(bool c)\n{");
-    assert_contains(
-        tag,
-        body,
-        "__cl_arm_2.call = cl_spec_cprimpl_loopcondwalk_addOne;",
+    assert_contains(tag, body, "__cl_tmp1 = (i < 1);\n    if (__cl_tmp1) {");
+    for (arm, text) in [("__cl_arm_2", "x"), ("__cl_arm_3", "y")] {
+        assert_contains(
+            tag,
+            body,
+            &format!("{arm}.call = cl_spec_cprimpl_loopcondwalk_addOne;"),
+        );
+        assert_contains(
+            tag,
+            body,
+            &format!("{arm}.s = cl_std_text_stringOf(cl_str(\"{text}\"));"),
+        );
+        assert_contains(tag, body, &format!("__cl_tmp0 = {arm};"));
+    }
+    // The only other temporary is the stored test itself.
+    assert_contains(tag, body, "bool __cl_tmp1 = 0;");
+    assert_absent(tag, body, "ClString __cl_tmp");
+    assert_absent(tag, body, "__cl_tmp2");
+    // The fill releases the previous iteration's field first, and the stored
+    // test releases the current one: two sites.
+    assert_eq!(
+        body.matches("if (__cl_tmp0.s) { FreeString(__cl_tmp0.s); }").count(),
+        2,
+        "{tag}: the carrier's field must be released at exactly two sites; body:\n{body}"
     );
-    assert_contains(
+    assert_released_between(
         tag,
         body,
-        "__cl_arm_2.s = cl_std_text_stringOf(cl_str(\"x\"));",
-    );
-    assert_contains(tag, body, "__cl_tmp0 = __cl_arm_2;");
-    assert_contains(
-        tag,
-        body,
-        "__cl_arm_3.call = cl_spec_cprimpl_loopcondwalk_addOne;",
-    );
-    assert_contains(
-        tag,
-        body,
-        "__cl_arm_3.s = cl_std_text_stringOf(cl_str(\"y\"));",
-    );
-    assert_contains(tag, body, "__cl_tmp0 = __cl_arm_3;");
-    assert_absent(tag, body, "__cl_tmp1");
-    assert_release_after(
-        tag,
-        body,
-        "break;",
+        "__cl_tmp1 = ((__cl_tmp0.call)(5) > 0);",
         "if (__cl_tmp0.s) { FreeString(__cl_tmp0.s); }",
+        "if (__cl_tmp1) goto __cl_b2; else goto __cl_b3;",
     );
 }
 
@@ -10159,38 +10190,41 @@ fn should_fill_the_owning_conditional_carrier_inside_its_guard() {
         "cl_spec_cprimpl_guardcarrier_use(bool g, bool ok)\n{",
     );
     assert_contains(tag, body, "ClOuter __cl_owned0 = {0};");
-    assert_on_line_of(tag, body, "if ((g &&", "(__cl_owned0 =");
+    assert_on_line_of(tag, body, "__cl_tmp2 = (g &&", "(__cl_owned0 =");
     assert_on_line_of(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp2 = (g &&",
         "cl_spec_cprimpl_guardcarrier_consume(__cl_owned0)",
     );
     assert_on_line_before(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp2 = (g &&",
         "__cl_owned0.tag ? (FreeString(__cl_owned0.tag)",
         "(__cl_owned0 =",
     );
     assert_on_line_before(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp2 = (g &&",
         "(__cl_owned0 =",
         "cl_spec_cprimpl_guardcarrier_consume(__cl_owned0)",
     );
     assert_absent(tag, body, "ClOuter __cl_save_");
     assert_absent(tag, body, "if (__cl_save_");
-    assert_contains(
+    assert_released_between(
         tag,
         body,
+        "__cl_tmp2 = (g &&",
         "if (__cl_owned0.tag) { FreeString(__cl_owned0.tag); }",
+        "if (__cl_tmp2) {",
     );
 }
 
 /// A loop re-fills the carrier: each evaluated fill drops the previous value
-/// once, and the scope releases the last value after the loop.
+/// once, and each evaluation releases its value after the condition is stored,
+/// before the branch, so nothing is released after the loop.
 #[test]
 fn should_re_drop_and_re_release_the_loop_carrier() {
     let tag = "guardcarrierloop";
@@ -10203,14 +10237,14 @@ fn should_re_drop_and_re_release_the_loop_carrier() {
     assert_on_line_before(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp2 = (g &&",
         "__cl_owned0.tag ? (FreeString(__cl_owned0.tag)",
         "(__cl_owned0 =",
     );
     assert_on_line_before(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp2 = (g &&",
         "(__cl_owned0 =",
         "cl_spec_cprimpl_guardcarrierloop_consume(__cl_owned0)",
     );
@@ -10226,13 +10260,20 @@ fn should_re_drop_and_re_release_the_loop_carrier() {
             .matches("if (__cl_owned0.tag) { FreeString(__cl_owned0.tag); }")
             .count(),
         1,
-        "the scope must release the last carrier exactly once; body:\n{body}"
+        "the condition must release the carrier at exactly one site; body:\n{body}"
     );
     assert_occurs_before(
         tag,
         body,
         "while ((i < 2))",
         "if (__cl_owned0.tag) { FreeString(__cl_owned0.tag); }",
+    );
+    assert_released_between(
+        tag,
+        body,
+        "__cl_tmp2 = (g &&",
+        "if (__cl_owned0.tag) { FreeString(__cl_owned0.tag); }",
+        "if (__cl_tmp2) {",
     );
     let exit = run_host_c(tag, &scratch, &emitted);
     assert_eq!(
@@ -10256,7 +10297,7 @@ fn should_skip_the_guarded_carrier_calls_on_the_false_path() {
         exit, 0,
         "the skipped guard must not call an arm; exit {exit}"
     );
-    assert_on_line_of(tag, body, "if ((g &&", "(__cl_owned0 =");
+    assert_on_line_of(tag, body, "__cl_tmp2 = (g &&", "(__cl_owned0 =");
     assert_absent(tag, body, "ClOuter __cl_save_");
 }
 
@@ -10274,7 +10315,7 @@ fn should_keep_a_guarded_field_source_on_the_evaluated_path() {
     assert_on_line_of(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp1 = (g &&",
         ".s = *(q), (*(q) = NULL)",
     );
     assert_absent(tag, body, ".s = *(q);");
@@ -10299,7 +10340,7 @@ fn should_keep_a_guarded_element_source_on_the_evaluated_path() {
     assert_on_line_of(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp0 = (g &&",
         "(__cl_owned0[0] = *(q), (*(q) = NULL))",
     );
     assert_absent(tag, body, "ClString __cl_save_");
@@ -10395,13 +10436,13 @@ fn should_pin_the_owned_literal_field_move_at_every_storage_position() {
     assert_on_line_of(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp0 = (g &&",
         ".s = s, (s = NULL)",
     );
     assert_on_line_of(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp0 = (g &&",
         ".s = t, (t = NULL)",
     );
     assert_absent(tag, body, "(ClBox){ s }");
@@ -10414,13 +10455,13 @@ fn should_pin_the_owned_literal_field_move_at_every_storage_position() {
     assert_on_line_of(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp2 = (g &&",
         ".s = *(q), (*(q) = NULL)",
     );
     assert_on_line_of(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp2 = (g &&",
         ".s = *(r), (*(r) = NULL)",
     );
 
@@ -10432,13 +10473,13 @@ fn should_pin_the_owned_literal_field_move_at_every_storage_position() {
     assert_on_line_of(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp0 = (g &&",
         ".s = h.s, (h.s = NULL)",
     );
     assert_on_line_of(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp0 = (g &&",
         ".s = k.s, (k.s = NULL)",
     );
 
@@ -10450,13 +10491,13 @@ fn should_pin_the_owned_literal_field_move_at_every_storage_position() {
     assert_on_line_of(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp0 = (g &&",
         ".inner.s = s, (s = NULL)",
     );
     assert_on_line_of(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp0 = (g &&",
         ".inner.s = t, (t = NULL)",
     );
 
@@ -10468,25 +10509,25 @@ fn should_pin_the_owned_literal_field_move_at_every_storage_position() {
     assert_on_line_of(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp0 = (g &&",
         ".ss[0] = a, (a = NULL)",
     );
     assert_on_line_of(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp0 = (g &&",
         ".ss[1] = b, (b = NULL)",
     );
     assert_on_line_of(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp0 = (g &&",
         ".ss[0] = c, (c = NULL)",
     );
     assert_on_line_of(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp0 = (g &&",
         ".ss[1] = d, (d = NULL)",
     );
 
@@ -10498,7 +10539,7 @@ fn should_pin_the_owned_literal_field_move_at_every_storage_position() {
     assert_on_line_of(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp0 = (g &&",
         ".s = s, (s = NULL)",
     );
     assert_absent(tag, body, "(ClBox){ s }");
@@ -10554,7 +10595,7 @@ fn should_pin_the_owned_literal_field_move_positions() {
     assert_on_line_of(
         tag,
         body,
-        "if ((g ||",
+        "__cl_tmp0 = (g ||",
         ".s = s, (s = NULL)",
     );
 
@@ -10566,7 +10607,7 @@ fn should_pin_the_owned_literal_field_move_positions() {
     assert_on_line_of(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp0 = (g &&",
         ".s = s, (s = NULL)",
     );
 
@@ -10628,16 +10669,24 @@ fn should_pin_the_ternary_arm_carrier_destination() {
     assert_on_line_of(
         tag,
         body,
-        "__cl_ret = (g ?",
+        "i32 __cl_return_1 = (g ?",
         "(cl_spec_cprimpl_m7ternarycarrierimpl_n1(__cl_tmp0.names)), (ClOuter){ __cl_tmp0, ",
     );
     assert_on_line_of(
         tag,
         body,
-        "__cl_ret = (g ?",
+        "i32 __cl_return_1 = (g ?",
         "(cl_spec_cprimpl_m7ternarycarrierimpl_n2(__cl_tmp1.names)), (ClOuter){ __cl_tmp1, ",
     );
-    assert_on_line_of(tag, body, "__cl_ret = (g ?", "(__cl_owned0 =");
+    assert_on_line_of(tag, body, "i32 __cl_return_1 = (g ?", "(__cl_owned0 =");
+    // The carrier is released once the returned value is stored.
+    assert_released_between(
+        tag,
+        body,
+        "i32 __cl_return_1 = (g ?",
+        "if (__cl_owned0.tag) { FreeString(__cl_owned0.tag); }",
+        "return __cl_return_1;",
+    );
     assert_absent(tag, body, "cl_spec_cprimpl_m7ternarycarrierimpl_n1()");
     assert_absent(tag, body, "cl_spec_cprimpl_m7ternarycarrierimpl_n2()");
     let exit = run_host_c(tag, &scratch, &emitted);
@@ -10838,13 +10887,13 @@ fn should_pin_a_guarded_literal_conditional_field_arm() {
     assert_on_line_of(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp0 = (g &&",
         "(__cl_owned0.s = x, (x = NULL))",
     );
     assert_on_line_of(
         tag,
         body,
-        "if ((g &&",
+        "__cl_tmp0 = (g &&",
         "(__cl_owned0.s = y, (y = NULL))",
     );
     assert_absent(tag, body, "(ClHolder){ (flag ?");
@@ -10890,7 +10939,7 @@ fn should_pin_the_guarded_literal_conditional_field_positions() {
     assert_on_line_of(
         tag,
         body,
-        "if ((g ||",
+        "__cl_tmp0 = (g ||",
         "(__cl_owned0.s = x, (x = NULL))",
     );
 
@@ -14282,8 +14331,8 @@ func main(): i32 {
 /// An inline owning read-base literal binds at body scope and releases once.
 ///
 /// `p447impl` reads `.s` from an inline `G` literal; the literal is stored in
-/// `__cl_owned0` so the view outlives the read, and the scope release frees the
-/// fields exactly once.
+/// `__cl_owned0` so the view outlives the read, and the release after the
+/// returned value is stored frees the fields exactly once.
 #[test]
 fn should_bind_the_inline_read_base_literal_at_body_scope() {
     let tag = "p447impl";
@@ -14319,7 +14368,22 @@ func main(): i32 {
         body,
         "__cl_owned0 = (ClG){ __cl_tmp0, cl_std_text_stringOf(cl_str(\"x\")) };",
     );
-    assert_contains(tag, body, "__cl_ret = (i32)((cl_string_view(__cl_owned0.s)).len);");
+    let read = "i32 __cl_return_1 = (i32)((cl_string_view(__cl_owned0.s)).len);";
+    assert_contains(tag, body, read);
+    let released = &body[body.find(read).unwrap() + read.len()..];
+    let released = &released[..released.find("return __cl_return_1;").unwrap_or_else(|| {
+        panic!("{tag}: the read value must be returned; body:\n{body}")
+    })];
+    for field in [
+        "if (__cl_owned0.s) { FreeString(__cl_owned0.s); }",
+        "if (__cl_owned0.tag) { FreeString(__cl_owned0.tag); }",
+    ] {
+        assert_eq!(
+            released.matches(field).count(),
+            1,
+            "{tag}: {field:?} must run once after the read; body:\n{body}"
+        );
+    }
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the read must run");
 }
 

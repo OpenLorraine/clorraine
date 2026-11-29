@@ -21,6 +21,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.switch_to(head);
         let body_block = self.new_block();
         let exit = self.new_block();
+        let flat_before = self.flat_loops;
 
         let pre = self.state.clone();
         let floor = self.scopes.len();
@@ -53,17 +54,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.in_loop_condition_check = true;
         self.eval(&decl.condition);
         self.in_loop_condition_check = saved_condition_check;
-        let saved_loop_condition = self.in_loop_condition;
-        let saved_statements = self.loop_condition_statements;
-        self.in_loop_condition = true;
-        self.loop_condition_statements = self.loop_condition_needs_statements(&decl.condition);
-        let mut condition = self.lower_value(&decl.condition);
-        self.in_loop_condition = saved_loop_condition;
-        self.loop_condition_statements = saved_statements;
-        self.materialize_owned_calls(&mut condition);
-        if Self::contains_discard_then(&condition) {
-            condition = self.materialize_loop_condition_operand(condition);
-        }
+        let condition = self.lower_loop_condition(&decl.condition);
         // The condition may move an owner, so the state after evaluating it is
         // the exit state on the false path, not the head state.
         let condition_state = self.state.clone();
@@ -87,6 +78,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if !body_terminated {
             self.terminate(Terminator::Goto(head));
         }
+        self.settle_loop_shape(head, flat_before);
         let frame = self.exits.pop().expect("loop frame");
         let always_true = condition_is_true(&decl.condition);
         self.state = loop_exit_state(condition_state, post, body_terminated, always_true, &frame);
@@ -95,6 +87,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// Checks a `do ... while` loop, whose body runs at least once.
     pub(super) fn check_do_while(&mut self, decl: &'a crate::ast::DoWhileStmt) {
+        let flat_before = self.flat_loops;
         let body_block = self.new_block();
         self.terminate(Terminator::Goto(body_block));
         let condition_block = self.new_block();
@@ -161,17 +154,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.in_loop_condition_check = true;
         self.eval(&decl.condition);
         self.in_loop_condition_check = saved_condition_check;
-        let saved_loop_condition = self.in_loop_condition;
-        let saved_statements = self.loop_condition_statements;
-        self.in_loop_condition = true;
-        self.loop_condition_statements = self.loop_condition_needs_statements(&decl.condition);
-        let mut condition = self.lower_value(&decl.condition);
-        self.in_loop_condition = saved_loop_condition;
-        self.loop_condition_statements = saved_statements;
-        self.materialize_owned_calls(&mut condition);
-        if Self::contains_discard_then(&condition) {
-            condition = self.materialize_loop_condition_operand(condition);
-        }
+        let condition = self.lower_loop_condition(&decl.condition);
+        // A condition that is not view-carrying has already released what it
+        // made, so only a view-carrying one leaves releases for the body's
+        // returns to copy.
         self.append_condition_releases(body_block, body_floor, release_floor);
         let shape = self.loop_shape(
             LoopKind::DoWhile,
@@ -185,12 +171,51 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             on_false: exit,
             shape,
         });
+        self.settle_loop_shape(condition_block, flat_before);
         let frame = self.exits.pop().expect("loop frame");
         // The condition may move an owner, so the state after evaluating it is
         // the exit state on the false path.
         let condition_state = self.state.clone();
         self.state = join_breaks(condition_state, &frame);
         self.switch_to(exit);
+    }
+
+    /// Lowers a loop condition in the current (head or condition) block.
+    ///
+    /// The condition is a full expression evaluated before every iteration:
+    /// unless it hands a lend onward, the temporaries and generated owners it
+    /// made are released after each evaluation, before the body runs and
+    /// before control leaves the loop. The value is then stored in a `bool`
+    /// temporary first, which puts statements in the loop head, so such a loop
+    /// takes the flat label-and-`goto` form. A view-carrying condition keeps
+    /// its owners on the cleanup ladder and its temporaries pending, released
+    /// when re-filled and after the loop as before.
+    fn lower_loop_condition(&mut self, condition: &'a Expr) -> Value {
+        let floor = self.owner_floor();
+        let saved_loop_condition = self.in_loop_condition;
+        let saved_statements = self.loop_condition_statements;
+        self.in_loop_condition = true;
+        self.loop_condition_statements = self.loop_condition_needs_statements(condition);
+        let mut lowered = self.lower_value(condition);
+        self.in_loop_condition = saved_loop_condition;
+        self.loop_condition_statements = saved_statements;
+        self.materialize_owned_calls(&mut lowered);
+        if Self::contains_discard_then(&lowered) {
+            lowered = self.materialize_loop_condition_operand(lowered);
+        }
+        self.drain_condition(floor, condition, lowered)
+    }
+
+    /// Checks one expression clause of a `for` header (an init expression or
+    /// a step) as a statement and full expression of its own: its effect runs
+    /// once, and what it made is released at its end unless it hands a lend
+    /// onward.
+    fn check_for_clause(&mut self, expression: &'a Expr) {
+        let floor = self.owner_floor();
+        self.check_expr_statement(expression);
+        let carries = self.full_expression_carries_view(expression);
+        self.settle_full_expression(floor, carries);
+        self.drain_pending_releases(floor.releases);
     }
 
     /// Sends a do-while condition's new releases to the body's returns.
@@ -256,13 +281,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return;
         }
         returns.sort_unstable();
-        let releases: Vec<Release> = self.pending_releases[release_floor..]
+        let releases: Vec<PendingRelease> = self.pending_releases[release_floor..]
             .iter()
             .rev()
             .cloned()
             .collect();
         let current = self.builder.current();
-        self.builder.append_return_releases(&returns, &releases);
+        self.builder
+            .append_return_releases(&returns, &Self::ir_releases(&releases));
         for block in &returns {
             self.switch_to(*block);
             self.record_release_events(&releases);
@@ -277,20 +303,33 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// so the entry state joins the pre-state, which covers the zero-iteration
     /// case.
     pub(super) fn check_for_c(&mut self, decl: &'a ForCStmt) {
+        let flat_before = self.flat_loops;
         let floor = self.scopes.len();
         self.push_scope(decl.span);
+        // A `let` or `const` init is a full expression of its own: unless it
+        // stores a lend-capable value, what it made is released before the
+        // first test. A view-carrying one keeps its owners on the cleanup
+        // ladder and its temporaries pending until the loop statement ends.
         match &decl.init {
-            Some(ForInit::Let(binding)) => self.check_let(binding),
-            Some(ForInit::Const(binding)) => self.check_const(binding),
+            Some(ForInit::Let(binding)) => {
+                let init_floor = self.owner_floor();
+                self.check_let(binding);
+                let carries = self.let_carries_view(binding);
+                self.drain_full_expression(init_floor, carries);
+            }
+            Some(ForInit::Const(binding)) => {
+                let init_floor = self.owner_floor();
+                self.check_const(binding);
+                let carries = self.const_carries_view(binding);
+                self.drain_full_expression(init_floor, carries);
+            }
             Some(ForInit::Expr(expressions)) => {
                 // Each written expression is a statement, so a template, call,
                 // conditional, or increment runs its effect once before the
                 // first test. A discarded owned result binds a statement
                 // temporary that the drain releases before the loop head.
                 for expression in expressions {
-                    let release_floor = self.pending_releases.len();
-                    self.check_expr_statement(expression);
-                    self.drain_pending_releases(release_floor);
+                    self.check_for_clause(expression);
                 }
             }
             None => {}
@@ -342,9 +381,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 checker.state = state;
                 checker.switch_to(step_block);
                 for step in &decl.step {
-                    let release_floor = checker.pending_releases.len();
-                    checker.check_expr_statement(step);
-                    checker.drain_pending_releases(release_floor);
+                    checker.check_for_clause(step);
                 }
             }
             checker.exits.pop();
@@ -359,20 +396,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             self.eval(condition);
         }
         let condition = match &decl.condition {
-            Some(condition) => {
-                let saved_loop_condition = self.in_loop_condition;
-                let saved_statements = self.loop_condition_statements;
-                self.in_loop_condition = true;
-                self.loop_condition_statements = self.loop_condition_needs_statements(condition);
-                let mut lowered = self.lower_value(condition);
-                self.in_loop_condition = saved_loop_condition;
-                self.loop_condition_statements = saved_statements;
-                self.materialize_owned_calls(&mut lowered);
-                if Self::contains_discard_then(&lowered) {
-                    lowered = self.materialize_loop_condition_operand(lowered);
-                }
-                lowered
-            }
+            Some(condition) => self.lower_loop_condition(condition),
             None => Value::bool(Ty::boolean(), true),
         };
         // The condition may move an owner, so the state after evaluating it is
@@ -409,9 +433,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             self.state = Self::merge(self.state.clone(), state);
         }
         for step in &decl.step {
-            let release_floor = self.pending_releases.len();
-            self.check_expr_statement(step);
-            self.drain_pending_releases(release_floor);
+            self.check_for_clause(step);
         }
         if !self.is_terminated() {
             self.terminate(Terminator::Goto(head));
@@ -427,6 +449,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             BranchShape::Plain
         };
         self.builder.set_branch_shape(head, shape);
+        self.settle_loop_shape(head, flat_before);
         let frame = self.exits.pop().expect("loop frame");
         let always_true = decl
             .condition
@@ -536,6 +559,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// one iteration is seen as moved in the next. The loop may run zero times,
     /// so the exit joins the pre-loop state.
     pub(super) fn check_for_in(&mut self, decl: &'a ForInStmt) {
+        let flat_before = self.flat_loops;
         let iterable_ty = self.eval(&decl.iterable);
         // The null literal's shape has no element sequence at all, so the loop
         // reports the null rule instead of reaching the emitter. A nullable
@@ -666,6 +690,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ty: Ty::usize_ty(),
         };
         let index_value = Value::new(Ty::usize_ty(), ValueKind::Temp(index_temp));
+        let iterable_floor = self.owner_floor();
         let iterable = self.lower_value(&decl.iterable);
         // A whole-array conditional iterable reads the selected arm in place
         // (an exclusive element view per iteration), so no arm becomes
@@ -673,6 +698,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // element and projection spellings keep their own marks where the
         // emission moves the selected storage.
         let iterable = self.materialize_for_in_iterable(&decl.iterable, iterable);
+        // The iterable lives until control leaves the loop statement: its
+        // temporaries, and the owners it made unless it is view-carrying,
+        // become releases of the loop's own scope instead of pending releases
+        // a `continue` or an early `return` would run.
+        let carries = self.iterable_carries_view(&decl.iterable, &element, &decl.name);
+        self.settle_full_expression(iterable_floor, carries);
+        self.move_releases_to_scope(iterable_floor, floor);
         self.emit(Statement::Assign {
             target: index_place.clone(),
             value: Value::new(Ty::usize_ty(), ValueKind::Int(0)),
@@ -743,9 +775,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if !self.is_terminated() {
             self.terminate(Terminator::Goto(head));
         }
+        self.settle_loop_shape(head, flat_before);
         let frame = self.exits.pop().expect("loop frame");
         self.state = join_breaks(entry, &frame);
         self.switch_to(exit);
+        // The normal exit closes the loop scope at its end marker, so its
+        // cleanup (the iterable's releases) runs here even when an early
+        // `return` also gave the scope a rung of the cleanup ladder.
+        let loop_scope = &self.scopes[floor];
+        if !loop_scope.order.is_empty() || !loop_scope.releases.is_empty() {
+            let scope = loop_scope.id;
+            self.emit(Statement::ScopeEnd { scope });
+        }
         self.pop_scope();
     }
 
@@ -832,6 +873,22 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// runs once per test, which the printed `while`/`for` header cannot carry.
     fn block_has_statements(&self, block: BlockId) -> bool {
         !self.builder.function().blocks[block].statements.is_empty()
+    }
+
+    /// Makes a finished loop flat when its body made a flat loop.
+    ///
+    /// The emitter prints a flat loop's labelled blocks after the walk that
+    /// reaches them, so inside a structured C loop they would land outside
+    /// it and the outer loop would lose its body. A loop whose body made a
+    /// flat loop since `before` therefore takes the flat form as well, and a
+    /// flat loop counts toward every loop around it.
+    fn settle_loop_shape(&mut self, head: BlockId, before: usize) {
+        if self.flat_loops > before {
+            self.builder.set_branch_shape(head, BranchShape::Plain);
+        }
+        if self.builder.is_plain_branch(head) {
+            self.flat_loops += 1;
+        }
     }
 
     /// The structured shape of a loop, or `Plain` when C cannot print it.

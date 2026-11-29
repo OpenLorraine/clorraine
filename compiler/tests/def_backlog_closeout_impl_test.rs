@@ -1314,13 +1314,13 @@ func main(): i32 {
     );
 }
 
-/// A deferred return releases the condition's materialized temporary.
+/// A deferred return leaves the loop with the condition's temporary released.
 ///
-/// The do-while condition materializes an array after each completed pass. The
-/// body's deferred return on the second pass leaves the loop without testing
-/// the condition again, so the previous pass's array is still owned and must
-/// be released on that return. The emitted release sits between the deferred
-/// return's assignment and its return.
+/// The do-while condition materializes an array after each completed pass and
+/// releases it right after the test value is stored, before branching back to
+/// the body. The body's deferred return on the second pass leaves the loop
+/// without testing the condition again, so nothing is still owned there and
+/// the return carries no release of its own.
 #[test]
 fn should_release_the_condition_temporary_when_a_deferred_return_leaves_the_loop() {
     let source = r#"module impl.closeout.deferrelease;
@@ -1347,10 +1347,31 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("defer-release", source);
+    let cleaned: String = emitted
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("#line"))
+        .collect::<Vec<_>>()
+        .join("\n");
     assert_contains(
         "defer-release",
-        &emitted,
-        "    __cl_ret = i;\n    if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }\n    __cl_tmp0.data = NULL;\n    return __cl_ret;",
+        &cleaned,
+        "    __cl_tmp1 = ((__cl_tmp0.count > 0) && (i < 2));\n    if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }\n    __cl_tmp0.data = NULL;\n    if (__cl_tmp1) goto __cl_b1; else goto __cl_b3;",
+    );
+    assert_contains(
+        "defer-release",
+        &cleaned,
+        "    if ((i == 2)) {\n    __cl_ret = i;\n    return __cl_ret;",
+    );
+    let main = &cleaned[cleaned
+        .find("static i32 cl_impl_closeout_deferrelease_main(void)\n{")
+        .expect("defer-release: the emitted C must define main")..];
+    let main = &main[..main.find("\n}\n").expect("defer-release: main must close")];
+    assert_eq!(
+        main
+            .matches("if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }")
+            .count(),
+        2,
+        "defer-release: only the re-store drop and the post-test release free the array"
     );
     let output = run_host("defer-release-run", source);
     assert_eq!(
@@ -1365,8 +1386,8 @@ func main(): i32 {
 ///
 /// The walk that sends the condition's releases to the body's returns,
 /// including a deferred return that never fires, must stay inside the loop.
-/// The post-loop return keeps exactly the exit path's release before it; no
-/// second release is appended to the return itself.
+/// The exit path's only release is the one after the stored test, before the
+/// branch; no release is appended to the post-loop return itself.
 #[test]
 fn should_not_append_a_condition_release_to_a_return_after_the_loop() {
     let source = r#"module impl.closeout.deferoutside;
@@ -1405,7 +1426,18 @@ func main(): i32 {
     assert_contains(
         "defer-outside",
         &cleaned,
-        "    __cl_tmp0.data = NULL;\n    __cl_ret = (i32)((u32)i * (u32)10);\n    return __cl_ret;",
+        "    __cl_tmp1 = ((__cl_tmp0.count > 0) && (i < 5));\n    if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }\n    __cl_tmp0.data = NULL;\n    if (__cl_tmp1) goto __cl_b1; else goto __cl_b3;\n__cl_b3:\n    __cl_ret = (i32)((u32)i * (u32)10);\n    return __cl_ret;",
+    );
+    let drain = &cleaned[cleaned
+        .find("static i32 cl_impl_closeout_deferoutside_drain(void)\n{")
+        .expect("defer-outside: the emitted C must define drain")..];
+    let drain = &drain[..drain.find("\n}\n").expect("defer-outside: drain must close")];
+    assert_eq!(
+        drain
+            .matches("if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }")
+            .count(),
+        2,
+        "defer-outside: only the re-store drop and the post-test release free the array"
     );
     let output = run_host("defer-outside-run", source);
     assert_eq!(

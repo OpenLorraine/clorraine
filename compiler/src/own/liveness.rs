@@ -176,13 +176,15 @@ fn terminator_successors(terminator: &Terminator) -> Vec<BlockId> {
 /// `events` is the walk's log for this function, `names` maps a binding index
 /// to its written name for diagnostics, `generated` names the compiler-created
 /// owner bindings, whose messages use a display phrase instead of the
-/// compiler's spelling, and every reported error keeps the version 1 code,
+/// compiler's spelling, `escaped` names the owners whose escape the walk has
+/// already reported, and every reported error keeps the version 1 code,
 /// message, help, and span.
 pub(super) fn check(
     function: &ir::Function,
     events: &[LoanEvent],
     names: &BTreeMap<usize, String>,
     generated: &BTreeSet<usize>,
+    escaped: &BTreeSet<usize>,
     diagnostics: &mut Diagnostics,
 ) {
     if events.is_empty() {
@@ -190,7 +192,7 @@ pub(super) fn check(
     }
     let analysis = Analysis::build(&successors(function), events);
     let live = analysis.regions();
-    analysis.report(events, &live, names, generated, diagnostics);
+    analysis.report(events, &live, names, generated, escaped, diagnostics);
 }
 
 /// The reachability facts the rules are decided against.
@@ -281,12 +283,17 @@ impl Analysis {
     }
 
     /// Reports every conflict and every loan that outlives its owner.
+    ///
+    /// A loan of an owner in `escaped` is not reported as outliving it: the
+    /// walk already rejected that owner's escape at the store that hands the
+    /// view out, and one escape keeps one report.
     fn report(
         &self,
         events: &[LoanEvent],
         live: &BTreeMap<LoanId, BTreeSet<Position>>,
         names: &BTreeMap<usize, String>,
         generated: &BTreeSet<usize>,
+        escaped: &BTreeSet<usize>,
         diagnostics: &mut Diagnostics,
     ) {
         for event in events {
@@ -333,6 +340,9 @@ impl Analysis {
         }
         let mut reported: BTreeSet<(u32, u32)> = BTreeSet::new();
         for (loan, owner) in &self.owners {
+            if matches!(owner, LoanOwner::Binding(id) if escaped.contains(id)) {
+                continue;
+            }
             if !self.escapes_owner(loan, *owner) {
                 continue;
             }
@@ -691,7 +701,14 @@ mod tests {
         let analysis = Analysis::build(successors, events);
         let live = analysis.regions();
         let mut diagnostics = Diagnostics::new(false, None);
-        analysis.report(events, &live, &names(), &BTreeSet::new(), &mut diagnostics);
+        analysis.report(
+            events,
+            &live,
+            &names(),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &mut diagnostics,
+        );
         diagnostics
             .items()
             .iter()

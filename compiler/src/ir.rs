@@ -65,19 +65,49 @@ pub type ScopeId = usize;
 /// Index of a compiler-created temporary inside a function.
 pub type TempId = u32;
 
-/// One compiler temporary released at the end of the statement that made it.
+/// The storage a [`Release`] frees.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReleaseTarget {
+    /// A statement temporary (`__cl_tmpN`).
+    Temp(TempId),
+    /// A generated owner's place (`__cl_ownedN`): a compiler-created local
+    /// that holds an owned value one full expression made.
+    Owner(Place),
+}
+
+/// One compiler temporary or generated owner released at the end of the
+/// statement that made it.
 ///
 /// A destination materialization stores a value into a temporary the statement
 /// reads; once the statement finishes, the temporary's value is dead and its
-/// storage must be released. The release travels on the statement list (or on
-/// the terminator that leaves the statement) rather than in the scope cleanup,
-/// because a scope-collected drop would run at the end of the whole scope.
+/// storage must be released. A generated owner that binds an unnamed owned
+/// value is released the same way when no view of it outlives the statement.
+/// The release travels on the statement list (or on the terminator that leaves
+/// the statement) rather than in the scope cleanup, because a scope-collected
+/// drop would run at the end of the whole scope.
 #[derive(Clone, Debug)]
 pub struct Release {
-    /// The temporary released.
-    pub temp: TempId,
-    /// The temporary's type, needed to drop its value.
+    /// The storage released.
+    pub target: ReleaseTarget,
+    /// The released value's type, needed to drop it.
     pub ty: Ty,
+}
+
+impl Release {
+    /// The place the release drops: the temporary itself, or the owner's
+    /// place. The drop is null-safe and empties the place, so a release that
+    /// runs twice on one path, or on a path that never filled the storage,
+    /// frees nothing.
+    pub fn place(&self) -> Place {
+        match &self.target {
+            ReleaseTarget::Temp(temp) => Place {
+                base: PlaceBase::Temp(*temp),
+                projections: Vec::new(),
+                ty: self.ty.clone(),
+            },
+            ReleaseTarget::Owner(place) => place.clone(),
+        }
+    }
 }
 
 /// The permission a [`Statement::Borrow`] records.
@@ -482,13 +512,14 @@ pub enum Statement {
         /// shared with `defer` entries so a scope's cleanup can interleave.
         order: u32,
     },
-    /// Release a statement temporary inline, where statement execution reaches
-    /// it.
+    /// Release a statement temporary or a generated owner inline, where
+    /// statement execution reaches it.
     ///
     /// A destination materialization's value lives only for the statement that
     /// created it, so its release is emitted in place rather than routed into
     /// a scope's cleanup ladder. The release is null-safe, so an unevaluated
-    /// guarded path leaves the temporary empty and the release is a no-op.
+    /// guarded path leaves the temporary or owner empty and the release is a
+    /// no-op.
     ReleaseTemp(Release),
     /// A registered cleanup entry. The referenced block holds the deferred
     /// statements and joins the scope's ladder in registration order.
@@ -579,8 +610,8 @@ pub enum Terminator {
     Return {
         /// The returned value, when the function returns one.
         value: Option<Value>,
-        /// Statement temporaries released after the value is evaluated, in
-        /// reverse creation order.
+        /// Statement temporaries and generated owners released after the value
+        /// is evaluated, in reverse creation order.
         releases: Vec<Release>,
     },
     /// No successor; only reachable in a malformed graph.
@@ -832,6 +863,17 @@ impl Builder {
     /// A three-clause `for` record can only be classified after its step block
     /// is lowered, so the checker sets the shape once the step is known. A
     /// block that does not end in a branch is left untouched.
+    /// True when `block` ends in a branch printed in the flat form.
+    pub fn is_plain_branch(&self, block: BlockId) -> bool {
+        matches!(
+            self.function.blocks[block].terminator,
+            Terminator::Branch {
+                shape: BranchShape::Plain,
+                ..
+            }
+        )
+    }
+
     pub fn set_branch_shape(&mut self, block: BlockId, shape: BranchShape) {
         if let Terminator::Branch {
             shape: current, ..
@@ -848,8 +890,9 @@ impl Builder {
     /// temporaries the condition stores. The caller passes only the condition's
     /// new releases, in newest-first order; each listed block that ends in a
     /// return receives them ahead of its existing list, which keeps the list
-    /// newest-first. A release the block already carries is skipped, so one
-    /// temporary is never released twice on the same path.
+    /// newest-first. A release the block already carries (the same temporary
+    /// or owner place) is skipped, so one value is never released twice on the
+    /// same path.
     pub fn append_return_releases(&mut self, blocks: &[BlockId], releases: &[Release]) {
         for block in blocks {
             let Some(entry) = self.function.blocks.get_mut(*block as usize) else {
@@ -867,7 +910,7 @@ impl Builder {
                 let known = existing
                     .iter()
                     .chain(prepend.iter())
-                    .any(|current| current.temp == release.temp);
+                    .any(|current| current.target == release.target);
                 if !known {
                     prepend.push(release.clone());
                 }

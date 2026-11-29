@@ -132,13 +132,32 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// pending until that statement ends. A statement that leaves through a
     /// terminator carries its releases itself, so the drain here finds nothing
     /// left.
+    ///
+    /// A `let`, `const`, or expression statement is one full expression: the
+    /// generated owners it made join the drain unless it hands a lend onward
+    /// (see `statement_owners`). A compound statement closes the full
+    /// expressions in its header itself, and `return` closes its value before
+    /// the cleanup ladder.
     pub(super) fn check_stmt(&mut self, stmt: &'a Stmt) {
         self.current_span = stmt_span(stmt);
         let release_floor = self.pending_releases.len();
+        let owner_floor = self.owner_floor();
         match stmt {
-            Stmt::Let(decl) => self.check_let(decl),
-            Stmt::Const(decl) => self.check_const(decl),
-            Stmt::Expr(expr) => self.check_expr_statement(expr),
+            Stmt::Let(decl) => {
+                self.check_let(decl);
+                let carries = self.let_carries_view(decl);
+                self.settle_full_expression(owner_floor, carries);
+            }
+            Stmt::Const(decl) => {
+                self.check_const(decl);
+                let carries = self.const_carries_view(decl);
+                self.settle_full_expression(owner_floor, carries);
+            }
+            Stmt::Expr(expr) => {
+                self.check_expr_statement(expr);
+                let carries = self.full_expression_carries_view(expr);
+                self.settle_full_expression(owner_floor, carries);
+            }
             Stmt::If(decl) => self.check_if(decl),
             Stmt::While(decl) => self.check_while(decl),
             Stmt::DoWhile(decl) => self.check_do_while(decl),
@@ -155,6 +174,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.unsafe_depth -= 1;
             }
             Stmt::Block(block) => self.check_block(block),
+        }
+        // A `return` carries every pending release on its own edge, and what
+        // it created is reachable only on that edge, so its entries are done:
+        // left pending, an enclosing statement would release them again, as
+        // no-ops, on its other paths.
+        if matches!(stmt, Stmt::Return { .. }) && self.is_terminated() {
+            self.pending_releases.truncate(release_floor);
         }
         self.drain_pending_releases(release_floor);
     }
@@ -1379,7 +1405,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let then_block = self.new_block();
         let else_block = self.new_block();
         let join = self.new_block();
+        // The condition is a full expression: what it made is released once
+        // its value is known, before either branch runs.
+        let floor = self.owner_floor();
         let condition = self.lower_value(&decl.condition);
+        let condition = self.drain_condition(floor, &decl.condition, condition);
         self.terminate(Terminator::Branch {
             condition,
             on_true: then_block,
@@ -1731,7 +1761,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// pre-switch state as an exit path.
     pub(super) fn check_switch(&mut self, decl: &'a SwitchStmt) {
         self.eval(&decl.scrutinee);
+        // The scrutinee is a full expression: what it made is released once
+        // its value is known, before a clause is chosen.
+        let floor = self.owner_floor();
         let scrutinee = self.lower_value(&decl.scrutinee);
+        let scrutinee = self.drain_condition(floor, &decl.scrutinee, scrutinee);
         let pre = self.state.clone();
         let floor = self.scopes.len();
         let exit = self.new_block();
@@ -2131,8 +2165,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// moved value is `E10020`. The evaluated value runs before the statement
     /// temporaries it read are released: the terminator carries a copy of the
     /// pending releases, while the pending list stays for the statement's
-    /// other paths.
+    /// other paths. The returned value is a full expression: unless it hands a
+    /// lend to the caller, the generated owners it made join that copy, so they
+    /// are released once the value is stored and before the cleanup ladder
+    /// runs the function's `defer` blocks and locals.
     pub(super) fn check_return(&mut self, value: Option<&'a Expr>, span: Span) {
+        let owner_floor = self.owner_floor();
         if let Some(value) = value {
             // A view-element array return binds its elements as views, so the
             // evaluation must not consume an owned element source: each
@@ -2210,8 +2248,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         Some(Provenance::Param(_))
                     );
                     if !aliases_param {
+                        let named = self.reported_local_owner(value, id);
                         self.view_return_local_owner =
-                            Some(self.bindings[id].name.clone());
+                            Some(self.bindings[named].name.clone());
                     }
                 } else if !param_backed
                     && self.place_target(value).is_none()
@@ -2441,7 +2480,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // site.
             if let Some(id) = local_view_owner {
                 if temp_loans.is_empty() {
-                    let name = self.bindings[id].name.clone();
+                    let named = self.reported_local_owner(value, id);
+                    let name = self.bindings[named].name.clone();
                     self.error(
                         "E10035",
                         format!("cannot return a view of local '{name}'"),
@@ -2458,6 +2498,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     span,
                 );
             }
+            let carries = self.return_carries_view(value);
+            self.settle_full_expression(owner_floor, carries);
             self.emit_return_cleanup();
             let releases = self.pending_release_copies();
             self.record_release_events(&releases);
@@ -2466,15 +2508,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             self.terminate(Terminator::Return {
                 value: Some(lowered),
-                releases,
+                releases: Self::ir_releases(&releases),
             });
         } else {
+            self.settle_full_expression(owner_floor, false);
             self.emit_return_cleanup();
             let releases = self.pending_release_copies();
             self.record_release_events(&releases);
             self.terminate(Terminator::Return {
                 value: None,
-                releases,
+                releases: Self::ir_releases(&releases),
             });
         }
     }

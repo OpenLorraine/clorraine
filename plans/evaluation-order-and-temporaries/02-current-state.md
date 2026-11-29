@@ -266,6 +266,25 @@ Found by the Phase 2 review (present at `911f87c1`; listed for filing):
   the later argument first.
 - A discarded pure expression statement (`names[j];`) drops its bounds check.
 
+Found by the Phase 3 review (pre-existing; the use-after-frees and the leak have
+`docs/known-limitations.md` §8 rows):
+
+- A C `for` loop whose `let` init views a statement temporary releases it on `continue`
+  (use-after-free on the next iteration), the C-`for` twin of the element-loop iterable fix.
+- A callee that pushes a view of its own temporary into a writable-lent array leaves the caller a
+  dangling element.
+- A `return c ? P { a: 1 } : P { a: mkK(7).n };` leaks the `mkK(7)` root when `K` holds a handle.
+- A false `E10021` for a `let` in a nested C `for` whose conditions make temporaries and whose
+  inner body continues.
+- A generic callable-bound closure that stores a view the generic callee made outlives the
+  callee's temporary.
+
+- vbcc's `vc +aos68k` misses the image's configuration at random with `No config file!` when
+  `VBCC` is unset (16 of 400 runs; 0 of 400 with `+/opt/amiga/bin/vc.config`); the other suites and
+  `docker/scripts/corpus-amiga.sh` still retry once instead of naming the file.
+- A freestanding unit (`template_placeholder_residuals_iii_spec_test.rs:1173`) fails to build on
+  both compilers (`FreeString` / `cl_text_i32` undeclared).
+
 ## Risks and Concerns
 
 | Risk | Likelihood | Impact | Mitigation |

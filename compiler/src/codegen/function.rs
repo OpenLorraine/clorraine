@@ -1313,12 +1313,7 @@ impl<'a> Emitter<'a> {
             }
             Statement::ReleaseTemp(release) => {
                 self.emit_line_directive(span);
-                let place = crate::ir::Place {
-                    base: crate::ir::PlaceBase::Temp(release.temp),
-                    projections: Vec::new(),
-                    ty: release.ty.clone(),
-                };
-                self.emit_drop(&place);
+                self.emit_drop(&release.place());
             }
             Statement::Guards { checks } => {
                 self.emit_line_directive(span);
@@ -2114,6 +2109,14 @@ impl<'a> Emitter<'a> {
             }
         }
         if !self.emits_drop(&ty) {
+            if matches!(target.base, PlaceBase::Temp(temp) if Some(temp) == self.split_condition_temp)
+                && target.projections.is_empty()
+            {
+                let target_c = self.place(target);
+                if self.emit_split_condition_store(&target_c, value) {
+                    return;
+                }
+            }
             self.emit_guards(value);
             let target_c = self.place(target);
             let lowered = self.store_text(value, &ty);
@@ -5197,7 +5200,23 @@ fn unread_locals(
                         note_place(place, &mut read);
                     }
                 }
+                // A generated owner released at its statement's end is read by
+                // that release, exactly as a scope drop reads it.
+                Statement::ReleaseTemp(release) => {
+                    let place = release.place();
+                    if drop_reads(&place.ty) {
+                        note_place(&place, &mut read);
+                    }
+                }
                 _ => {}
+            }
+        }
+        if let Terminator::Return { releases, .. } = &block.terminator {
+            for release in releases {
+                let place = release.place();
+                if drop_reads(&place.ty) {
+                    note_place(&place, &mut read);
+                }
             }
         }
         match &block.terminator {

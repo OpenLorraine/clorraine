@@ -13,16 +13,17 @@ A direct AddressSanitizer build of a compiler-generated program outside `make as
 `-no-pie` if it hits the startup failure. This is a build-environment requirement, not a language
 or code-generation defect.
 
-## 2. The GCC 15 loop-condition split covers only top-level `while` `&&`
+## 2. The GCC 15 loop-condition split covers only top-level `&&` loop conditions
 
-Host GCC 15.2 can report a false `-Werror=sequence-point` diagnostic for a loop condition whose
-place-borrowing receiver is a call or a conditional. The compiler splits a top-level `while`
-condition joined by `&&`: the right side becomes two tests, a boolean local freezes the arm
-condition, and the arm fill runs before the callable designator. The split does not cover `for`,
-`do-while`, or conditions whose operands are calls or re-associated; those can still show the
-base-identical GCC 15 warning. GCC 12.2, the version in the SDK image, accepts the same C. This is
-a build-quality limitation, not a semantic difference: the emitted C remains valid C99 and the
-program's behavior is unchanged.
+Host GCC 15.2 and the SDK image's m68k GCC 16.2 can report a false `-Werror=sequence-point`
+diagnostic for a loop condition whose place-borrowing receiver is a call or a conditional. The
+compiler splits a top-level `&&` loop condition whose right side fills a temporary: the left side
+is stored and tested first, and the right side's fills run as statements before the callable
+designator. Every `while` is split this way, and so is a `do-while` or `for` whose condition
+releases a temporary after each evaluation. The split does not cover other `do-while` and `for`
+conditions, `||`, nested `&&`, a fill on the left side, or an `if` condition; those can still show
+the base-identical warning. Host GCC 12.2 accepts the same C. This is a build-quality limitation,
+not a semantic difference: the emitted C remains valid C99 and the program's behavior is unchanged.
 
 ## 3. Exec worker tasks have no DOS process context
 
@@ -295,6 +296,15 @@ cases.
 | A struct literal with a fixed-array field read as a value (`Q { xs: [say(2), 1], c: 100 / d }.c`), or a struct literal inside a short-circuit right side, a `?:` arm, or a loop condition with no statement-filled operand, when it has two or more effectful owned fields written in declaration order, or a fixed-array field (`c && use(Box { v: mkA(), w: mkB() })`) | The literal is emitted as one C compound literal, so the order of its fields is left to the C compiler (host and m68k GCC evaluate them left to right), and with a fixed-array field a later field's runtime check (a division or index check) runs before the earlier fields' effects. Other literals and operands are emitted in source order. | Bind the fields to locals first, or build the literal in a statement of its own. |
 | An owned reassignment whose right side reaches the destination's old value only through unsafe code: a `raw` pointer kept in a global (`unsafe { gp = &s; }`, then `s = peek()` where `peek` reads `*gp`), or a string or array view made from an opaque handle (a file, a window, a user handle) | The old value is released before the right side runs, so the right side reads an empty value (the slot is cleared first), not freed memory. A right side that reads the destination, a view of a `String` or array it owns, a parameter that may alias it, or a pointer argument to it is evaluated before the release. | Read the value into a local before the assignment. |
 | A store through a string or array view whose index reassigns the view (`v[f()] = 50`, where `f` assigns `v` a different view) | The store writes through the view as it is after the index runs. A read (`v[f()]`) uses the view as it was before the index. | Compute the index into a local first. |
+| A statement that stores, returns, or `take`-passes a view, pointer, or handle, or writably lends one, into a place that outlives the statement (`let d: u8[] = bytes(stringOf("hello"));`, `let h: H = H { c: toCString(stringOf("alpha")) };`, `xs.push(take v)`, `return h;`); also any call that passes a value holding a `raw` pointer or a value of a type parameter (in a generic function), a call through a function value, closure, or callable type parameter, a lambda with a `borrow` capture, any call in a function that takes the address of a view, every call in a program whose own code (not the standard library) handles a `raw` pointer to storage that can hold a view or a pointer, or casts a view to `raw`, and an element loop whose element can hold a view or whose element's address is taken | Every compiler-generated owner the statement creates (an unnamed `String` or handle result, an owned argument) stays alive until the function returns, instead of being released when the statement ends; in a loop, each iteration releases the previous iteration's owner when it makes the next one. The owners only live longer; other statements release their temporaries when they end. | To release a temporary early, bind it to a local inside its own block. |
+| A temporary `cstring` passed to an API that keeps the pointer: `openScreen`'s title, `createPublicPort`'s name (`openScreen(320, 200, 3, toCString(stringOf("T")))`) | The statement stores the returned handle, so the string behind the title is kept until the function that opened the screen or port returns. A screen or port that outlives that function (one returned to the caller, for example) points at released memory. | Keep the title in a named `String` that outlives the screen or port, and pass `toCString` of it. |
+| A `defer` body that stores a view of a temporary into an outer local that a later `defer` reads (`defer { println(v); } defer { v = view(stringOf("x")); }`) | Accepted. The temporary is released at the end of its `defer` statement, so the later read is a use-after-free. | Store an owned `String` in the outer local, not a view. |
+| A lambda with a `borrow` capture that stores a view of a temporary into the captured local (`([borrow v] () => { v = stringOf("x"); return 0; })()`, or a view a generic callee makes and passes to the closure) | Accepted. The temporary is released when the statement that made it ends (or when that callee returns), so a later read of `v` is a use-after-free. | Store an owned `String` in the captured local, not a view. |
+| A loop condition or loop-body statement that passes a view of a temporary to a call that keeps it (`while (pushed(borrow ys, view(stringOf("x"))))`, where `pushed` pushes its `take` argument into `ys`; `add(borrow xs, view(stringOf($"s{i}")))` in a loop body) | The owner behind the view is released when the statement runs again, so a view stored by an earlier iteration points at released memory. | Store owned values (`Array<String>`), or make the value in the loop body. |
+| A C `for` loop whose `let` init views a statement temporary, with a `continue` in the body (`for (let d: u8[] = bytes(two()[1]); i < 2; i = i + 1) { if (i == 0) { continue; } ... }`) | The `continue` releases the init's temporary, so the next iteration reads released memory. | Bind the owner to a local before the loop. |
+| A function that pushes a view of its own temporary into a writable-lent array (`xs.push(view(stringOf("x")))` or `add(borrow xs, view(stringOf("x")))` inside `fill(borrow xs: Array<str>)`, also from a generic function) | The temporary is released inside the callee, so the caller's later read of the element is a use-after-free. | Push owned values (`Array<String>`), or pass the text in from the caller. |
+| An owning call result compared with `null` (`if (maybe(5) != null)`, `openScreen(..., toCString(stringOf("C"))) != null`) | The result is never released (a leak of the handle or the screen); a temporary title it was given is released after the condition. | Bind the result to a local and test the local. |
+| A `return` of a `?:` whose arm reads a field of an owning call result (`return c ? P { a: 1 } : P { a: mkK(7).n };`, `K` holding a handle) | The call result is not released (a leak of the handle). | Bind the call result to a local first. |
 | `offsetof` under vbcc | vbcc's headers do not declare `offsetof` for the emitted unit, so a hosted-amiga program that uses `offsetof` fails the vbcc build with an implicit declaration; m68k GCC builds it. | Use m68k GCC for a program that needs `offsetof`. |
 
 The enum member policy uses the target ABI layout for `sizeof`, so an enum

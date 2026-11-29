@@ -11,7 +11,9 @@
 //! Each case is one complete program with its own `main` that returns 0. The
 //! program is written into a scratch folder at test time, compiled with `clc`,
 //! and run; the observable is its standard output and exit status. Warnings
-//! from the front end are allowed; an error diagnostic fails the case.
+//! from the front end are allowed; an error diagnostic fails the case. A
+//! compile-only case is the exception: it asserts that the front end rejects
+//! the program with exactly one named error and writes no C.
 //!
 //! The evaluation-order cases link a small C probe stub on every leg. It lets
 //! a program flush standard output, so the lines printed before a runtime
@@ -421,18 +423,28 @@ fn m68k_leg(scratch: &ScratchDir, leg: Leg, profile: Profile, crt: &str, build: 
     }
 }
 
+/// The SDK image's vbcc configuration. Named explicitly, it is always read;
+/// found through `vc`'s own lookup for `+aos68k` (with `VBCC` unset), it is
+/// missed at random with `No config file!`.
+const VBCC_CONFIG: &str = "/opt/amiga/bin/vc.config";
+
 /// The vbcc leg: emit for `hosted-amiga` and build it, with any extra C
 /// files, with vbcc. Only the exit status counts, because the NDK headers
-/// carry vbcc warnings of their own. vbcc sometimes reports `No config file!`
-/// on its first run in a fresh container; that failure is retried once.
+/// carry vbcc warnings of their own. The image's configuration is named when
+/// it exists; a `No config file!` failure is still retried once.
 fn vbcc_leg(scratch: &ScratchDir, build: &Build) -> Result<(), String> {
     let c_path = scratch.path().join("vbcc.c");
     emit("vbcc", Profile::HostedAmiga, &build.sources, &c_path)?;
     let binary = scratch.path().join("vbcc-program");
+    let config = if Path::new(VBCC_CONFIG).is_file() {
+        format!("+{VBCC_CONFIG}")
+    } else {
+        "+aos68k".to_owned()
+    };
     let attempt = || {
         Command::new("vc")
+            .arg(&config)
             .args([
-                "+aos68k",
                 "-c99",
                 "-O2",
                 "-cpu=68000",
@@ -513,7 +525,14 @@ fn assert_program(tag: &str, program: &str, expected: &str) {
 /// fails with every failing leg. Every leg runs even after an earlier one
 /// fails, so the message names every leg the case breaks on.
 fn assert_build(tag: &str, scratch: &ScratchDir, build: &Build, expect: Expect<'_>) {
-    let legs = active_legs(tag);
+    assert_build_on_legs(tag, scratch, build, expect, &active_legs(tag));
+}
+
+/// Runs `build` on the given legs, checks each run against `expect`, and
+/// fails with every failing leg. A case that runs on only part of the matrix
+/// passes the active legs it keeps; every listed leg runs even after an
+/// earlier one fails.
+fn assert_build_on_legs(tag: &str, scratch: &ScratchDir, build: &Build, expect: Expect<'_>, legs: &[Leg]) {
     let failures: Vec<String> = legs
         .iter()
         .filter_map(|&leg| {
@@ -2381,4 +2400,1408 @@ struct H {
 "#,
     );
     assert_probe_program("raw-store-target-fault", &program, &[], Expect::Fault { stdout: "", code: "E11211" });
+}
+
+// ---------------------------------------------------------------------------
+// Statement-end release
+// ---------------------------------------------------------------------------
+
+/// Runs a program that makes `Tok` handles: it links the probe stub and
+/// passes the `Probe.Tok` module beside the entry file.
+fn assert_tok_program(tag: &str, program: &str, expect: Expect<'_>) {
+    assert_probe_program(tag, program, &[("tok.clo", TOK_MODULE)], expect);
+}
+
+/// Runs one part of a case made of several programs and returns its tag
+/// when the part fails, so the case can run every part before it fails. The
+/// part's own failure message is printed when it fails.
+fn failed_part<'a>(tag: &'a str, check: impl FnOnce()) -> Option<&'a str> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(check))
+        .err()
+        .map(|_| tag)
+}
+
+/// Fails a case made of several programs with the tag of every failing part.
+fn assert_no_failed_parts(case: &str, failed: &[&str]) {
+    assert!(
+        failed.is_empty(),
+        "{case}: {} part(s) failed: {}",
+        failed.len(),
+        failed.join(", ")
+    );
+}
+
+/// The profiles a compile-only case is checked on. The front end must judge
+/// the program the same way for every target of the matrix.
+const REJECTION_PROFILES: [Profile; 3] = [Profile::Host, Profile::HostedAmiga, Profile::HostedAmiga13];
+
+/// Checks one compiler run against the rejection contract of
+/// `assert_rejected` and describes the first promise it breaks.
+fn check_rejection(profile: Profile, output: &Output, c_path: &Path, code: &str, message: &str) -> Result<(), String> {
+    let name = profile.name();
+    let stderr = text(&output.stderr);
+    if output.status.code() == Some(0) {
+        return Err(format!(
+            "{name}: the front end accepted a program it must reject; stderr:\n{}",
+            excerpt(&stderr)
+        ));
+    }
+    let errors: Vec<&str> = stderr.lines().filter(|line| line.contains("error E")).collect();
+    let marker = format!("error {code}: ");
+    if errors.len() != 1 || !errors[0].contains(&marker) {
+        return Err(format!(
+            "{name}: expected exactly one error, {code}, got {}; stderr:\n{}",
+            errors.len(),
+            excerpt(&stderr)
+        ));
+    }
+    if !errors[0].contains(message) {
+        return Err(format!(
+            "{name}: expected the {code} report to say {message:?}, got {:?}",
+            errors[0]
+        ));
+    }
+    if stderr.contains("__cl_") {
+        return Err(format!(
+            "{name}: a diagnostic names a compiler-generated `__cl_` spelling; stderr:\n{}",
+            excerpt(&stderr)
+        ));
+    }
+    if c_path.exists() {
+        return Err(format!("{name}: a rejected program must not write a C file"));
+    }
+    Ok(())
+}
+
+/// Compiles `program` for every profile of the matrix and asserts that the
+/// front end rejects it each time: a non-zero exit, exactly one error, the
+/// `error <code>:` report, whose line contains `message`, no
+/// compiler-generated `__cl_` spelling anywhere in the diagnostics, and no C
+/// file written. Warnings are allowed.
+fn assert_rejected(tag: &str, program: &str, code: &str, message: &str) {
+    let scratch = ScratchDir::new(tag);
+    let source = write_scratch_file(tag, &scratch, "main.clo", program);
+    let failures: Vec<String> = REJECTION_PROFILES
+        .iter()
+        .filter_map(|&profile| {
+            let c_path = scratch.path().join(format!("{}.c", profile.name()));
+            let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+                .args(["--profile", profile.name(), "-o"])
+                .arg(&c_path)
+                .arg(&source)
+                .output()
+                .expect("failed to spawn the compiler binary");
+            check_rejection(profile, &output, &c_path, code, message).err()
+        })
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{tag}: {} of {} profiles failed:\n\n{}",
+        failures.len(),
+        REJECTION_PROFILES.len(),
+        failures.join("\n\n")
+    );
+}
+
+/// A temporary handle made for an argument is released at the end of the
+/// statement that made it: after the call that reads it has printed, and
+/// before the next statement runs.
+#[test]
+fn should_release_a_temporary_before_the_next_statement_when_an_argument_makes_one() {
+    let program = sequence_program(
+        &[],
+        "import { tok, idOf } from Probe.Tok;\n",
+        r#"
+    println($"{idOf(tok(7))}");
+    println("next");
+    println("end");
+"#,
+    );
+    assert_tok_program("release-argument-temporary", &program, Expect::Output("7\ndrop 7\nnext\nend\n"));
+}
+
+/// The temporaries one statement makes are released together when the
+/// statement ends, in reverse creation order, before the next statement runs.
+#[test]
+fn should_release_temporaries_in_reverse_creation_order_when_the_statement_ends() {
+    let program = sequence_program(
+        &[],
+        r#"
+import { Tok, tok, idOf } from Probe.Tok;
+
+func sum2(a: Tok, b: Tok): u8 {
+    return idOf(a) + idOf(b);
+}
+"#,
+        r#"
+    let n: u8 = sum2(tok(1), tok(2));
+    println($"{n}");
+    println("end");
+"#,
+    );
+    assert_tok_program("release-reverse-order", &program, Expect::Output("drop 2\ndrop 1\n3\nend\n"));
+}
+
+/// The right operand of `&&` runs only when the left operand is true, so its
+/// temporary handle exists only then, and it is released at the end of the
+/// statement that holds the `&&`, before the result is used.
+#[test]
+fn should_make_and_release_the_right_operand_temporary_only_when_and_evaluates_it() {
+    let program = r#"module Probe.Main;
+
+import { println } from std.io;
+import { Tok, tok, idOf } from Probe.Tok;
+
+func check(c: bool): void {
+    let ok: bool = c && idOf(tok(3)) == 3;
+    if (ok) {
+        println("yes");
+    } else {
+        println("no");
+    }
+}
+
+func main(): i32 {
+    check(false);
+    check(true);
+    println("end");
+    return 0;
+}
+"#;
+    assert_tok_program("release-short-circuit", program, Expect::Output("no\ndrop 3\nyes\nend\n"));
+}
+
+/// Only the chosen `?:` arm runs, so only its temporary handle is made, and
+/// it is released at the end of the statement, before the next one prints.
+#[test]
+fn should_release_only_the_chosen_arm_temporary_when_a_conditional_picks_an_arm() {
+    let program = r#"module Probe.Main;
+
+import { println } from std.io;
+import { Tok, tok, idOf } from Probe.Tok;
+
+func pick(c: bool): void {
+    let n: u8 = c ? idOf(tok(1)) : idOf(tok(2));
+    println($"{n}");
+}
+
+func main(): i32 {
+    pick(true);
+    pick(false);
+    println("end");
+    return 0;
+}
+"#;
+    assert_tok_program("release-conditional-arm", program, Expect::Output("drop 1\n1\ndrop 2\n2\nend\n"));
+}
+
+/// Reading one field of a struct call result releases the whole temporary
+/// struct at the end of the statement, its fields in declaration order.
+#[test]
+fn should_release_the_whole_call_result_when_one_of_its_fields_is_read() {
+    let program = r#"module Probe.Main;
+
+import { println } from std.io;
+import { Tok, tok, idOf } from Probe.Tok;
+
+struct Pair {
+    a: Tok;
+    b: Tok;
+}
+
+func makePair(x: u8, y: u8): Pair {
+    return Pair { a: tok(x), b: tok(y) };
+}
+
+func main(): i32 {
+    let n: u8 = idOf(makePair(1, 2).b);
+    println($"{n}");
+    println("end");
+    return 0;
+}
+"#;
+    assert_tok_program("release-projected-result", program, Expect::Output("drop 1\ndrop 2\n2\nend\n"));
+}
+
+/// A file handle made as a temporary argument is closed when its statement
+/// ends, so the bytes written through it are on disk before a later
+/// statement reopens the file and reads them back. The program writes its
+/// file into its working folder, the scratch folder. It runs on the host
+/// legs and on `hosted-amiga`; the vbcc leg builds the same `hosted-amiga`
+/// unit.
+#[test]
+fn should_close_a_temporary_file_when_its_statement_ends() {
+    let tag = "release-temporary-file";
+    let program = r#"module Probe.Main;
+
+import { File, createFile, openFile, readFile, writeBytes, println, MODE_OLDFILE } from std.io;
+import { String, stringOf, bytes } from std.text;
+import { Buffer, bufferNew, bufferBytes } from std.mem;
+
+func mk(path: cstring): File {
+    let f: File? = createFile(path);
+    if (f != null) {
+        return f;
+    }
+    assert(false, "create");
+    return mk(path);
+}
+
+func main(): i32 {
+    let data: String = stringOf("hello");
+    let w: i32 = writeBytes(mk("temp-file.txt"), bytes(data));
+    println($"wrote {w}");
+    let g: File? = openFile("temp-file.txt", MODE_OLDFILE);
+    if (g == null) {
+        println("open failed");
+        return 1;
+    }
+    let buf: Buffer? = bufferNew(16);
+    if (buf == null) {
+        return 1;
+    }
+    let got: i32 = readFile(g, borrow bufferBytes(buf));
+    println($"read {got}");
+    return 0;
+}
+"#;
+    let scratch = ScratchDir::new(tag);
+    let source = write_scratch_file(tag, &scratch, "main.clo", program);
+    let build = Build { sources: vec![source], c_files: Vec::new() };
+    let legs: Vec<Leg> = active_legs(tag)
+        .into_iter()
+        .filter(|leg| !matches!(leg, Leg::HostedAmiga13))
+        .collect();
+    assert_build_on_legs(tag, &scratch, &build, Expect::Output("wrote 5\nread 5\n"), &legs);
+}
+
+/// A temporary made by an `if` condition inside a loop is released right
+/// after the condition is tested, so it is gone before `break` leaves the
+/// loop and releases the body's local.
+#[test]
+fn should_release_the_condition_temporary_before_break_when_a_loop_body_breaks() {
+    let program = r#"module Probe.Main;
+
+import { println } from std.io;
+import { Tok, tok, idOf } from Probe.Tok;
+
+func main(): i32 {
+    let i: u8 = 0;
+    while (true) {
+        let t: Tok = tok(i);
+        if (idOf(tok(i + 50)) == 51) {
+            break;
+        }
+        i = i + 1;
+    }
+    println("end");
+    return 0;
+}
+"#;
+    assert_tok_program(
+        "release-before-break",
+        program,
+        Expect::Output("drop 50\ndrop 0\ndrop 51\ndrop 1\nend\n"),
+    );
+}
+
+/// Temporaries made by an `if` condition, a `switch` scrutinee, or an
+/// `else if` condition are released right after it is evaluated, before the
+/// chosen body runs.
+#[test]
+fn should_release_condition_temporaries_before_the_body_when_an_if_or_switch_tests() {
+    let program = sequence_program(
+        &[],
+        "import { tok, idOf } from Probe.Tok;\n",
+        r#"
+    if (idOf(tok(3)) == 3) {
+        println("body");
+    }
+    println("after");
+    switch (idOf(tok(4))) {
+        case 4:
+            println("four");
+            break;
+        default:
+            println("other");
+    }
+    if (idOf(tok(5)) == 0) {
+        println("a");
+    } else if (idOf(tok(6)) == 6) {
+        println("b");
+    }
+"#,
+    );
+    assert_tok_program(
+        "release-if-switch-condition",
+        &program,
+        Expect::Output("drop 3\nbody\nafter\ndrop 4\nfour\ndrop 5\ndrop 6\nb\n"),
+    );
+}
+
+/// Temporaries made by a `while` or `do`/`while` condition, a `for` init
+/// clause, a `for` condition, or a `for` step are released right after each
+/// evaluation: before the body runs, before the next test, and before the
+/// loop ends.
+#[test]
+fn should_release_loop_condition_and_step_temporaries_after_each_evaluation() {
+    let program = sequence_program(
+        &[],
+        "import { tok, idOf } from Probe.Tok;\n",
+        r#"
+    let i: u8 = 0;
+    while (idOf(tok(i)) < 2) {
+        println($"body {i}");
+        i = i + 1;
+    }
+    println("after");
+    let j: u8 = 0;
+    do {
+        println($"do {j}");
+        j = j + 1;
+    } while (idOf(tok(j)) < 2);
+    for (let k: u8 = idOf(tok(10)); idOf(tok(k)) < 12; k = k + idOf(tok(1))) {
+        println($"for {k}");
+    }
+"#,
+    );
+    assert_tok_program(
+        "release-loop-condition",
+        &program,
+        Expect::Output(concat!(
+            "drop 0\nbody 0\ndrop 1\nbody 1\ndrop 2\nafter\n",
+            "do 0\ndrop 1\ndo 1\ndrop 2\n",
+            "drop 10\ndrop 10\nfor 10\ndrop 1\ndrop 11\nfor 11\ndrop 1\ndrop 12\n",
+        )),
+    );
+}
+
+/// A `return` releases its value's temporaries once the value is stored,
+/// before the function's `defer` blocks and locals run in reverse
+/// registration order; a statement inside a `defer` block releases its own
+/// temporaries at its end.
+#[test]
+fn should_release_return_and_defer_temporaries_at_the_end_of_their_own_statement() {
+    let program = sequence_program(
+        &[],
+        r#"
+import { Tok, tok, idOf } from Probe.Tok;
+
+func f(): u8 {
+    let t: Tok = tok(1);
+    defer {
+        println("defer");
+    }
+    return idOf(tok(2));
+}
+
+func g(): void {
+    defer {
+        let z: u8 = idOf(tok(9));
+        println("in defer");
+    }
+    println("body");
+}
+"#,
+        r#"
+    println($"{f()}");
+    g();
+"#,
+    );
+    assert_tok_program(
+        "release-return-defer",
+        &program,
+        Expect::Output("drop 2\ndefer\ndrop 1\n2\nbody\ndrop 9\nin defer\n"),
+    );
+}
+
+/// An element loop over the bytes of a temporary string keeps the string
+/// alive for the whole loop and releases it once, after the loop.
+#[test]
+fn should_keep_the_temporary_iterable_alive_for_the_whole_element_loop() {
+    let program = sequence_program(
+        &[],
+        "import { stringOf, bytes } from std.text;\n",
+        r#"
+    for (b in bytes(stringOf("hi"))) {
+        println($"{b}");
+    }
+    println("after");
+"#,
+    );
+    assert_program("release-element-loop-string", &program, "104\n105\nafter\n");
+}
+
+/// `printBytes(c)` prints the bytes of a zero-terminated text as decimal
+/// values on one line, separated by single spaces. The standard library has
+/// no helper that turns a `cstring` into a `str`, so it walks the text
+/// through a raw pointer.
+const PRINT_BYTES: &str = r#"
+func printBytes(c: cstring): void {
+    let i: usize = 0;
+    let b: u8 = 0;
+    unsafe {
+        b = *(raw u8(c) + i);
+    }
+    while (b != 0) {
+        if (i > 0) {
+            print(" ");
+        }
+        print($"{b}");
+        i = i + 1;
+        unsafe {
+            b = *(raw u8(c) + i);
+        }
+    }
+    println("");
+}
+"#;
+
+/// A statement that keeps a view of a temporary string past its own end —
+/// by binding it, assigning it in an inner block, passing it through a
+/// function value, storing it in a struct field, an array element, a
+/// growable array, or through a raw pointer, passing it to a `take`
+/// parameter, returning it inside a value, lending a growable array writably
+/// to a call that keeps it, or assigning it in a `for` step — keeps the
+/// string alive while the view is read. Each read sees the text, and the
+/// program reads no released memory and leaks nothing.
+#[test]
+fn should_keep_the_owner_alive_when_a_statement_keeps_a_view_of_a_temporary() {
+    let print_bytes_text = format!("import {{ print }} from std.io;\nimport {{ stringOf, toCString }} from std.text;\n\nstruct H {{\n    c: cstring;\n}}\n{PRINT_BYTES}");
+    let print_bytes_array = format!("import {{ print }} from std.io;\nimport {{ stringOf, toCString }} from std.text;\nimport {{ Array, arrayNew, push, get }} from std.mem;\n{PRINT_BYTES}");
+    let parts: [(&str, &[Helper], &str, &str, &str); 13] = [
+        (
+            "keep-owner-let",
+            &[],
+            "import { stringOf, bytes } from std.text;\n",
+            r#"
+    let d: u8[] = bytes(stringOf("hello"));
+    println($"{d[0]}");
+"#,
+            "104\n",
+        ),
+        (
+            "keep-owner-inner-assign",
+            &[],
+            "import { stringOf, bytes } from std.text;\n",
+            r#"
+    let w: u8[] = bytes(stringOf("hi"));
+    {
+        w = bytes(stringOf("bye"));
+    }
+    println($"{w[0]}");
+"#,
+            "98\n",
+        ),
+        (
+            "keep-owner-function-value",
+            &[],
+            r#"
+import { stringOf, bytes } from std.text;
+
+func same(x: u8[]): u8[] {
+    return x;
+}
+"#,
+            r#"
+    let f: func(u8[]): u8[] = same;
+    let v: u8[] = f(bytes(stringOf("xq")));
+    println($"{v[0]}");
+"#,
+            "120\n",
+        ),
+        (
+            "keep-owner-inner-let",
+            &[],
+            "import { stringOf, bytes } from std.text;\n",
+            r#"
+    let outer: u8[] = bytes(stringOf("a"));
+    {
+        let d2: u8[] = bytes(stringOf("xy"));
+        outer = d2;
+    }
+    println($"{outer[0]}");
+"#,
+            "120\n",
+        ),
+        (
+            "keep-owner-cstring",
+            &[],
+            &print_bytes_text,
+            r#"
+    let a: cstring = toCString(stringOf("alpha"));
+    let h: H = H { c: toCString(stringOf("alpha")) };
+    let cs: cstring[2] = [toCString(stringOf("alpha")), toCString(stringOf("beta"))];
+    printBytes(a);
+    printBytes(h.c);
+    printBytes(cs[0]);
+    printBytes(cs[1]);
+"#,
+            "97 108 112 104 97\n97 108 112 104 97\n97 108 112 104 97\n98 101 116 97\n",
+        ),
+        (
+            "keep-owner-cstring-push",
+            &[],
+            &print_bytes_array,
+            r#"
+    let xs: Array<cstring> = arrayNew<cstring>();
+    xs.push(take toCString(stringOf("r")));
+    printBytes(get(xs, 0)[0]);
+"#,
+            "114\n",
+        ),
+        (
+            "keep-owner-writable-lend",
+            &[Helper::View],
+            r#"
+import { stringOf } from std.text;
+import { Array, arrayNew, push, get } from std.mem;
+
+func add(borrow xs: Array<str>, v: str): void {
+    xs.push(v);
+}
+"#,
+            r#"
+    let xs: Array<str> = arrayNew<str>();
+    add(borrow xs, view(stringOf("hello")));
+    println("after");
+    println(xs.get(0)[0]);
+"#,
+            "after\nhello\n",
+        ),
+        (
+            "keep-owner-take-condition",
+            &[Helper::View],
+            r#"
+import { stringOf } from std.text;
+import { Array, arrayNew, push, get } from std.mem;
+
+func pushed(borrow xs: Array<str>, take v: str): bool {
+    xs.push(v);
+    return true;
+}
+"#,
+            r#"
+    let ys: Array<str> = arrayNew<str>();
+    if (pushed(borrow ys, view(stringOf("hello")))) {
+        println("body");
+    }
+    println(ys.get(0)[0]);
+"#,
+            "body\nhello\n",
+        ),
+        (
+            "keep-owner-returned-array",
+            &[Helper::View],
+            r#"
+import { stringOf } from std.text;
+import { Array, arrayNew, push, get } from std.mem;
+
+func one(v: str): Array<str> {
+    let xs: Array<str> = arrayNew<str>();
+    xs.push(v);
+    return xs;
+}
+"#,
+            r#"
+    let ys: Array<str> = one(view(stringOf("hello")));
+    println("after");
+    println(ys.get(0)[0]);
+"#,
+            "after\nhello\n",
+        ),
+        (
+            "keep-owner-raw-store",
+            &[Helper::View],
+            "import { stringOf } from std.text;\n",
+            r#"
+    let v: str = "init";
+    let p: raw str = unsafe &v;
+    unsafe {
+        *p = view(stringOf("hello"));
+    }
+    println(v);
+"#,
+            "hello\n",
+        ),
+        (
+            "keep-owner-raw-argument",
+            &[Helper::View],
+            r#"
+import { stringOf } from std.text;
+
+func st(p: raw str, v: str): void {
+    unsafe {
+        *p = v;
+    }
+}
+"#,
+            r#"
+    let w: str = "init";
+    let q: raw str = unsafe &w;
+    st(q, view(stringOf("hello")));
+    println(w);
+"#,
+            "hello\n",
+        ),
+        (
+            "keep-owner-for-step",
+            &[Helper::View],
+            "import { stringOf } from std.text;\n",
+            r#"
+    let u: str = "init";
+    for (let i: i32 = 0; i < 3; u = view(stringOf($"s{i}"))) {
+        println(u);
+        i = i + 1;
+    }
+    println(u);
+"#,
+            "init\ns1\ns2\ns3\n",
+        ),
+        (
+            "keep-owner-iterable-lend",
+            &[Helper::View],
+            r#"
+import { stringOf } from std.text;
+import { Array, arrayNew, push, get } from std.mem;
+
+func pushGet(borrow xs: Array<str>, v: str): i32[2] {
+    xs.push(v);
+    return [1, 2];
+}
+"#,
+            r#"
+    let outer: Array<str> = arrayNew<str>();
+    for (x in pushGet(borrow outer, view(stringOf("a")))) {
+        println($"{x}");
+    }
+    println(outer.get(0)[0]);
+"#,
+            "1\n2\na\n",
+        ),
+    ];
+    let failed: Vec<&str> = parts
+        .iter()
+        .filter_map(|&(tag, helpers, declarations, body, expected)| {
+            failed_part(tag, || assert_program(tag, &sequence_program(helpers, declarations, body), expected))
+        })
+        .collect();
+    assert_no_failed_parts("keep-owner", &failed);
+}
+
+/// A view stored past its statement inside a loop, whose backing string is
+/// converted from a call result that itself has temporary arguments, would
+/// outlive that string. The program is rejected with one `E10030` and no C
+/// is written, whether the view goes into a local declared before the loop,
+/// an array element read after the loop, or a local bound inside the loop
+/// and copied out.
+#[test]
+fn should_reject_a_loop_carried_view_when_its_string_is_made_from_a_call_with_temporaries() {
+    let parts = [
+        (
+            "reject-loop-view-local",
+            r#"
+    let u: str = "init";
+    let i: i32 = 0;
+    while (i < 2) {
+        u = stringOf($"m{i}");
+        i = i + 1;
+    }
+    println(u);
+"#,
+        ),
+        (
+            "reject-loop-view-element",
+            r#"
+    let ys: str[2] = ["a", "b"];
+    let i: i32 = 0;
+    while (i < 2) {
+        ys[i] = stringOf($"n{i}");
+        i = i + 1;
+    }
+    println(ys[0]);
+"#,
+        ),
+        (
+            "reject-loop-view-copied",
+            r#"
+    let w: str = "init";
+    let i: i32 = 0;
+    while (i < 2) {
+        let v: str = stringOf($"n{i}");
+        if (i == 0) {
+            w = v;
+        }
+        i = i + 1;
+    }
+    println(w);
+"#,
+        ),
+    ];
+    let failed: Vec<&str> = parts
+        .iter()
+        .filter_map(|&(tag, body)| {
+            failed_part(tag, || {
+                assert_rejected(
+                    tag,
+                    &sequence_program(&[], "import { stringOf } from std.text;\n", body),
+                    "E10030",
+                    "borrow of a compiler-generated owner does not live long enough",
+                )
+            })
+        })
+        .collect();
+    assert_no_failed_parts("reject-loop-view", &failed);
+}
+
+/// A temporary made in a loop body statement is released at the end of that
+/// statement on every iteration.
+#[test]
+fn should_release_the_temporary_on_every_iteration_when_a_loop_body_statement_makes_one() {
+    let program = sequence_program(
+        &[],
+        "import { tok, idOf } from Probe.Tok;\n",
+        r#"
+    let i: u8 = 0;
+    while (i < 2) {
+        println($"{idOf(tok(i))}");
+        i = i + 1;
+    }
+    println("end");
+"#,
+    );
+    assert_tok_program("release-each-iteration", &program, Expect::Output("0\ndrop 0\n1\ndrop 1\nend\n"));
+}
+
+/// A skipped `&&` right operand or `?:` arm makes no temporary, so nothing is
+/// released and no release line is printed.
+#[test]
+fn should_make_no_temporary_when_a_short_circuit_or_conditional_skips_the_operand() {
+    let program = sequence_program(
+        &[],
+        "import { tok, idOf } from Probe.Tok;\n",
+        r#"
+    let r: bool = false && idOf(tok(1)) == 1;
+    println($"{r}");
+    let q: u8 = true ? 7 : idOf(tok(2));
+    println($"{q}");
+"#,
+    );
+    assert_tok_program("release-skipped-operand", &program, Expect::Output("false\n7\n"));
+}
+
+/// A returned view that derives through a named local array is rejected
+/// with one `E10035` that names that local, no diagnostic shows a
+/// compiler-generated spelling, and no C is written.
+#[test]
+fn should_name_the_user_local_when_a_returned_view_derives_through_it() {
+    let program = sequence_program(
+        &[],
+        r#"
+import { String, stringOf } from std.text;
+
+struct Box {
+    v: String;
+}
+
+func mk(s: str): Box {
+    return Box { v: stringOf(s) };
+}
+
+func f(x: str): str {
+    let ys: str[1] = [x];
+    ys[0] = mk("xy").v;
+    return ys[0];
+}
+"#,
+        r#"
+    println(f("q"));
+"#,
+    );
+    assert_rejected("return-view-local-name", &program, "E10035", "cannot return a view of local 'ys'");
+}
+
+/// `two()` returns two fresh handles; an element loop over it owns them as a
+/// temporary iterable.
+const TWO_TOKS: &str = r#"
+func two(): Tok[2] {
+    return [tok(1), tok(2)];
+}
+"#;
+
+/// `wrap2(v)` returns two copies of the view `v`; an element loop over a
+/// call with a temporary string argument keeps that string alive.
+const WRAP2: &str = r#"
+func wrap2(v: str): str[2] {
+    return [v, v];
+}
+"#;
+
+/// An element loop's temporary iterable lives as long as the loop statement:
+/// `continue` keeps it, and it is released once, its elements first to last,
+/// when control leaves the loop — at the loop's end, on `break`, and on
+/// `return` after the body's `defer` has run. An inner loop's exit releases
+/// only its own iterable, never the enclosing loop's.
+#[test]
+fn should_keep_the_iterable_until_control_leaves_the_element_loop() {
+    let tok_import = "import { Tok, tok, idOf } from Probe.Tok;\n";
+    let continue_toks = format!("{tok_import}{TWO_TOKS}");
+    let return_toks = format!(
+        "{tok_import}{TWO_TOKS}{}",
+        r#"
+func f(): u8 {
+    for (borrow t in two()) {
+        defer {
+            println($"defer {idOf(t)}");
+        }
+        return idOf(t);
+    }
+    return 0;
+}
+"#
+    );
+    let view_import = "import { stringOf } from std.text;\n";
+    let continue_views = format!("{view_import}{WRAP2}");
+    let return_views = format!(
+        "{view_import}{WRAP2}{}",
+        r#"
+func g(): i32 {
+    for (e in wrap2(view(stringOf("hello")))) {
+        defer {
+            println(e);
+        }
+        return 1;
+    }
+    return 0;
+}
+"#
+    );
+    let nested = format!("{tok_import}{view_import}{TWO_TOKS}{WRAP2}");
+    let tok_module: &[(&str, &str)] = &[("tok.clo", TOK_MODULE)];
+    let parts: [(&str, &[Helper], &str, &[(&str, &str)], &str, &str); 6] = [
+        (
+            "iterable-continue",
+            &[],
+            &continue_toks,
+            tok_module,
+            r#"
+    let n: i32 = 0;
+    for (borrow t in two()) {
+        n = n + 1;
+        if (n == 1) {
+            continue;
+        }
+        println($"use {idOf(t)}");
+    }
+    println("end");
+"#,
+            "use 2\ndrop 1\ndrop 2\nend\n",
+        ),
+        (
+            "iterable-return-defer",
+            &[],
+            &return_toks,
+            tok_module,
+            r#"
+    println($"{f()}");
+"#,
+            "defer 1\ndrop 1\ndrop 2\n1\n",
+        ),
+        (
+            "iterable-break",
+            &[],
+            &continue_toks,
+            tok_module,
+            r#"
+    for (borrow t in two()) {
+        if (idOf(t) == 1) {
+            break;
+        }
+    }
+    println("end");
+"#,
+            "drop 1\ndrop 2\nend\n",
+        ),
+        (
+            "iterable-view-continue",
+            &[Helper::View],
+            &continue_views,
+            &[],
+            r#"
+    let n: i32 = 0;
+    for (e in wrap2(view(stringOf("hello")))) {
+        n = n + 1;
+        if (n == 1) {
+            continue;
+        }
+        println(e);
+    }
+    println("end");
+"#,
+            "hello\nend\n",
+        ),
+        (
+            "iterable-view-return-defer",
+            &[Helper::View],
+            &return_views,
+            &[],
+            r#"
+    println($"{g()}");
+"#,
+            "hello\n1\n",
+        ),
+        (
+            "iterable-nested-exit",
+            &[Helper::View],
+            &nested,
+            tok_module,
+            r#"
+    for (e in wrap2(view(stringOf("ab")))) {
+        for (borrow t in two()) {
+            if (idOf(t) == 1) {
+                continue;
+            }
+            break;
+        }
+        println(e);
+    }
+"#,
+            "drop 1\ndrop 2\nab\ndrop 1\ndrop 2\nab\n",
+        ),
+    ];
+    let failed: Vec<&str> = parts
+        .iter()
+        .filter_map(|&(tag, helpers, declarations, modules, body, expected)| {
+            failed_part(tag, || {
+                assert_probe_program(
+                    tag,
+                    &sequence_program(helpers, declarations, body),
+                    modules,
+                    Expect::Output(expected),
+                )
+            })
+        })
+        .collect();
+    assert_no_failed_parts("element-loop-iterable", &failed);
+}
+
+// ---------------------------------------------------------------------------
+// Owners a callee can still reach after the statement
+// ---------------------------------------------------------------------------
+
+/// A call through a callable type parameter may reach a closure that stores
+/// the view it is handed in a `borrow` capture, so the view's owner lives on
+/// past the call: the second call reads the first view.
+#[test]
+fn should_keep_the_owner_alive_when_a_generic_callable_may_store_the_view() {
+    assert_program(
+        "generic-callable-keeps-owner",
+        r#"module Probe.Main;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+
+func view(s: String): str {
+    return s;
+}
+
+func applyTwice<F: func(str): void>(f: F): void {
+    f(view(stringOf("first")));
+    f(view(stringOf("second")));
+}
+
+func main(): i32 {
+    let outer: str = "init";
+    applyTwice([borrow outer] (s: str) => {
+        println(outer);
+        outer = s;
+    });
+    return 0;
+}
+"#,
+        "init\nfirst\n",
+    );
+}
+
+/// A `raw` pointer inside a struct or fixed-array argument lets the callee
+/// store the view it is lent, so the view's owner lives on past the call.
+#[test]
+fn should_keep_the_owner_alive_when_a_struct_or_array_argument_holds_a_raw_pointer() {
+    assert_program(
+        "nested-raw-keeps-owner",
+        r#"module Probe.Main;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+
+struct W {
+    p: raw str;
+}
+
+func view(s: String): str {
+    return s;
+}
+
+func st(w: W, v: str): void {
+    unsafe {
+        *w.p = v;
+    }
+}
+
+func sa(ps: raw str[1], v: str): void {
+    unsafe {
+        *ps[0] = v;
+    }
+}
+
+func main(): i32 {
+    let target: str = "init";
+    let w: W = W { p: unsafe &target };
+    st(w, view(stringOf("hello")));
+    println("after");
+    println(target);
+    let t2: str = "init";
+    let ps: raw str[1] = [unsafe &t2];
+    sa(ps, view(stringOf("arr")));
+    println(t2);
+    return 0;
+}
+"#,
+        "after\nhello\narr\n",
+    );
+}
+
+/// When the function takes the address of a view, a callee may store a lent
+/// view through a pointer the call does not pass, so the owner lives on.
+#[test]
+fn should_keep_the_owner_alive_when_the_function_takes_the_address_of_a_view() {
+    assert_program(
+        "address-taken-view-keeps-owner",
+        r#"module Probe.Main;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+
+let gp: raw str = unsafe raw str(0);
+
+func view(s: String): str {
+    return s;
+}
+
+func st(v: str): void {
+    unsafe {
+        *gp = v;
+    }
+}
+
+func main(): i32 {
+    let w: str = "init";
+    unsafe {
+        gp = &w;
+    }
+    st(view(stringOf("hello")));
+    println(w);
+    return 0;
+}
+"#,
+        "hello\n",
+    );
+}
+
+/// The address of a `borrow` element may outlive the loop, so the
+/// iterable's owner lives on past it.
+#[test]
+fn should_keep_the_iterable_owner_alive_when_the_body_takes_an_element_address() {
+    assert_program(
+        "element-address-keeps-iterable",
+        r#"module Probe.Main;
+
+import { println } from std.io;
+import { String, stringOf, bytes } from std.text;
+
+func main(): i32 {
+    let p: raw u8 = unsafe raw u8(0);
+    let v: u8 = 0;
+    for (borrow b in bytes(stringOf("hi"))) {
+        p = unsafe &b;
+    }
+    unsafe {
+        v = *p;
+    }
+    println($"{v}");
+    return 0;
+}
+"#,
+        "105\n",
+    );
+}
+
+/// An inner loop whose condition releases a temporary after each evaluation
+/// keeps every enclosing loop intact: each outer form runs its body and ends.
+#[test]
+fn should_run_every_enclosing_loop_when_an_inner_loop_condition_releases_a_temporary() {
+    assert_program(
+        "nested-draining-loops",
+        r#"module Probe.Main;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+
+func lenOf(s: String): i32 {
+    return i32(len(s));
+}
+
+func main(): i32 {
+    let n: i32 = 0;
+    let k: i32 = 0;
+    while (k < 2) {
+        let i: i32 = 0;
+        while (i < 3 && lenOf(stringOf("ab")) == 2) {
+            i = i + 1;
+            n = n + 1;
+        }
+        k = k + 1;
+    }
+    println($"while {n}");
+    n = 0;
+    for (let m: i32 = 0; m < 2; m = m + 1) {
+        let i: i32 = 0;
+        while (lenOf(stringOf("ab")) > i) {
+            i = i + 1;
+            n = n + 1;
+        }
+    }
+    println($"for {n}");
+    n = 0;
+    let xs: i32[2] = [1, 2];
+    for (x in xs) {
+        let i: i32 = 0;
+        while (lenOf(stringOf("ab")) > i) {
+            i = i + 1;
+            if (i == 1) {
+                continue;
+            }
+            n = n + x;
+        }
+        if (x == 1) {
+            continue;
+        }
+        n = n + 100;
+    }
+    println($"in {n}");
+    n = 0;
+    let d: i32 = 0;
+    do {
+        let i: i32 = 0;
+        while (lenOf(stringOf("ab")) > i) {
+            i = i + 1;
+            n = n + 1;
+        }
+        d = d + 1;
+    } while (d < 2);
+    println($"do {n}");
+    return 0;
+}
+"#,
+        "while 6\nfor 4\nin 103\ndo 4\n",
+    );
+}
+
+/// A pointer into a view's bytes, stored through a pointer to storage that
+/// holds a `raw` field, keeps the view's owner alive past the call.
+#[test]
+fn should_keep_the_owner_alive_when_a_callee_stores_a_pointer_into_the_view() {
+    assert_program(
+        "stored-byte-pointer-keeps-owner",
+        r#"module Probe.Main;
+
+import { println } from std.io;
+import { String, stringOf, toCString } from std.text;
+
+struct PB {
+    p: raw u8;
+}
+
+let gpp: raw PB = unsafe raw PB(0);
+
+func view(s: String): str {
+    return s;
+}
+
+func st(v: str): void {
+    unsafe {
+        (*gpp).p = raw u8(toCString(v));
+    }
+}
+
+func main(): i32 {
+    let pb: PB = PB { p: unsafe raw u8(0) };
+    let b: u8 = 0;
+    unsafe {
+        gpp = &pb;
+    }
+    st(view(stringOf("hello")));
+    println("after");
+    unsafe {
+        b = *pb.p;
+    }
+    println($"{b}");
+    return 0;
+}
+"#,
+        "after\n104\n",
+    );
+}
+
+/// A pointer to view storage made in one function and written through in
+/// another keeps the written view's owner alive: a pointer a helper stores
+/// in a module global, an address `main` takes before another function's
+/// call, and an address a helper returns.
+#[test]
+fn should_keep_the_owner_alive_when_another_function_made_the_pointer() {
+    let parts: [(&str, &str, &str); 3] = [
+        (
+            "pointer-from-setter",
+            r#"module Probe.Main;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+import { Array, arrayNew } from std.mem;
+
+let gpa: raw Array<str> = unsafe raw Array<str>(0);
+
+func view(s: String): str {
+    return s;
+}
+
+func aim(borrow xs: Array<str>): void {
+    unsafe {
+        gpa = &xs;
+    }
+}
+
+func st(v: str): void {
+    unsafe {
+        (*gpa).push(v);
+    }
+}
+
+func main(): i32 {
+    let xs: Array<str> = arrayNew<str>();
+    aim(borrow xs);
+    st(view(stringOf("hello")));
+    println("after");
+    println(xs.get(0)[0]);
+    return 0;
+}
+"#,
+            "after\nhello\n",
+        ),
+        (
+            "pointer-across-functions",
+            r#"module Probe.Main;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+
+let gp: raw str = unsafe raw str(0);
+
+func view(s: String): str {
+    return s;
+}
+
+func st(v: str): void {
+    unsafe {
+        *gp = v;
+    }
+}
+
+func work(): void {
+    st(view(stringOf("hello")));
+    unsafe {
+        println(*gp);
+    }
+}
+
+func main(): i32 {
+    let target: str = "init";
+    unsafe {
+        gp = &target;
+    }
+    work();
+    return 0;
+}
+"#,
+            "hello\n",
+        ),
+        (
+            "pointer-returned",
+            r#"module Probe.Main;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+
+let gp: raw str = unsafe raw str(0);
+
+func view(s: String): str {
+    return s;
+}
+
+func addrOf(borrow a: str[2]): raw str {
+    return unsafe &a[1];
+}
+
+func st(v: str): void {
+    unsafe {
+        *gp = v;
+    }
+}
+
+func main(): i32 {
+    let arr: str[2] = ["a", "b"];
+    gp = addrOf(borrow arr);
+    st(view(stringOf("hello")));
+    println(arr[1]);
+    return 0;
+}
+"#,
+            "hello\n",
+        ),
+    ];
+    let failed: Vec<&str> = parts
+        .iter()
+        .filter_map(|(tag, program, expected)| failed_part(tag, || assert_program(tag, program, expected)))
+        .collect();
+    assert_no_failed_parts("pointer-from-elsewhere", &failed);
+}
+
+/// An inner loop whose condition makes and releases a handle runs inside a
+/// structured outer loop and releases each handle once per evaluation.
+#[test]
+fn should_release_each_condition_handle_once_when_an_inner_loop_tests_a_fresh_handle() {
+    let program = format!(
+        r#"module Probe.Main;
+
+import {{ println }} from std.io;
+import {{ Tok, tok, idOf }} from Probe.Tok;
+
+func main(): i32 {{
+    let k: i32 = 0;
+    while (k < 2) {{
+        let j: u8 = 0;
+        while (idOf(tok(j)) < 2) {{
+            j = j + 1;
+        }}
+        k = k + 1;
+    }}
+    println("end");
+    return 0;
+}}
+"#
+    );
+    assert_tok_program(
+        "nested-handle-condition",
+        &program,
+        Expect::Output("drop 0\ndrop 1\ndrop 2\ndrop 0\ndrop 1\ndrop 2\nend\n"),
+    );
 }

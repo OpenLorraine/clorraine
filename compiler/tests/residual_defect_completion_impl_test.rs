@@ -53,6 +53,16 @@ fn run_clc(args: &[String]) -> Output {
         .expect("failed to spawn the compiler binary")
 }
 
+/// The emitted C without its `#line` markers, so adjacent statements can be
+/// pinned as one fragment.
+fn without_line_markers(emitted: &str) -> String {
+    emitted
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("#line"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Emits one host-profile program and asserts the front end accepted it.
 ///
 /// Returns the emitted translation unit. These cases are about what the
@@ -972,9 +982,11 @@ func main(): i32 {
 
 /// A guarded element releases its previous buffer before the re-store.
 ///
-/// The loop condition splits its `&&` operands, so the growable element's
-/// previous value is released by a statement before the right test. The
-/// element's count needs no separate reset.
+/// The loop condition's left operand is stored and tested first; on the path
+/// that evaluates the right operand, the element's previous buffer is released
+/// and the store runs, as statements inside that path, never hoisted before
+/// the left test. The statement release after the stored condition frees the
+/// element before the branch.
 #[test]
 fn should_release_a_guarded_element_before_its_restore() {
     let source = r#"module impl.rdc.noopdrop;
@@ -998,18 +1010,27 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("noopdrop", source);
+    let guarded = "    __cl_tmp1 = (i < 2);\n    if (__cl_tmp1) {\n    \
+                   if (__cl_tmp0[0].data) { FreeBuffer(__cl_tmp0[0].data); }\n    \
+                   __cl_tmp0[0].data = NULL;\n    \
+                   if (__cl_tmp0[1].data) { FreeBuffer(__cl_tmp0[1].data); }\n    \
+                   __cl_tmp0[1].data = NULL;\n    \
+                   cl_impl_rdc_noopdrop_grow(__cl_tmp0);\n";
+    assert_contains("noopdrop", &without_line_markers(&emitted), guarded);
+    let store = "__cl_tmp1 = (__cl_tmp0[0].count > 0);";
+    assert_contains("noopdrop", &emitted, store);
+    let rest = &emitted[emitted.find(store).unwrap() + store.len()..];
+    let release = &rest[..rest
+        .find("if (__cl_tmp1) goto __cl_b2; else goto __cl_b3;")
+        .expect("noopdrop: the stored condition must choose the branch")];
     assert_contains(
         "noopdrop",
-        &emitted,
+        release,
         "if (__cl_tmp0[0].data) { FreeBuffer(__cl_tmp0[0].data); }",
     );
     assert!(
-        !emitted.contains("(__cl_tmp0[0].data ? (FreeBuffer("),
-        "noopdrop: the inline expression drop is replaced by the statement fill"
-    );
-    assert!(
         !emitted.contains("__cl_tmp0[0].count = 0;"),
-        "noopdrop: the element count needs no separate reset"
+        "noopdrop: an expression-form drop must not be hoisted"
     );
     let output = run_memory("noopdrop-run", source);
     assert_exit("noopdrop-run", &output, 2);

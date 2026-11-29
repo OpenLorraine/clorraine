@@ -92,6 +92,17 @@ A moved value is not dropped by the source scope. The destination owns it. The
 compiler tracks move state through branches and loops, so a value moved on one
 path is not treated as live on another.
 
+### When temporaries drop
+
+An owned value that no binding holds, such as the result of `stringOf(...)`
+passed straight to `println`, is a temporary. It is released at the end of the
+statement that made it, in reverse creation order. An `if` or `while`
+condition, a `switch` scrutinee, and a `for` step release their temporaries
+right after each evaluation, before the body runs. When a statement may hand
+a view onward (it stores a view, pointer, or handle into a binding that
+outlives it, or passes one to a call that could keep it), the temporaries it
+made stay alive until the function returns instead.
+
 ## Borrows
 
 A `borrow` parameter receives writable access without ownership:

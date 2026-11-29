@@ -52,12 +52,14 @@ mod lower;
 mod loops;
 mod place;
 mod sequencing;
+mod statement_owners;
 mod statements;
 
 use flow::{
     Binding, BindingKind, DeferEntry, ExitFrame, FlowState, LiteralViews, PlaceState, PlaceTarget,
     Scope,
 };
+use statement_owners::{CreatedOwner, PendingRelease};
 use liveness::{AccessKind, LoanEvent, LoanEventKind, LoanId, LoanOrigin, LoanOwner, Position};
 
 #[cfg(test)]
@@ -330,7 +332,8 @@ pub fn check(
     sema: &SemaOutput,
     diagnostics: &mut Diagnostics,
 ) -> OwnershipOutput {
-    let program = ProgramInfo::collect(loaded, &sema.table);
+    let mut program = ProgramInfo::collect(loaded, &sema.table);
+    program.launders_view_pointers = program::launders_view_pointers(loaded, sema);
     let deleter_identities: BTreeMap<String, program::DeleterRef> = program
         .handles
         .iter()
@@ -769,10 +772,16 @@ struct FunctionChecker<'a, 'd> {
     /// fresh call.
     ///
     /// The generated owner is released on the loop back-edge; a later store of
-    /// this local into an outer binding needs the explicit loop-escape check
-    /// because the ordinary loan graph does not carry the call-returned view
-    /// across the loop join.
+    /// this local into an outer binding takes the explicit loop-escape check,
+    /// which reports at the store that hands the view out.
     call_view_locals: BTreeSet<usize>,
+    /// Generated owners whose escape from a loop body the walk has reported.
+    ///
+    /// The explicit loop-escape check reports at the store that hands the
+    /// view out, while the loan graph sees the same escape at the loan's
+    /// creation. One escape keeps one report, so the liveness pass withholds
+    /// its own report for these owners.
+    reported_escape_owners: BTreeSet<usize>,
     /// Where the struct literal currently being evaluated lands, which
     /// decides whether a caller-backed view field may remain: a frame
     /// destination and a return keep it, every other destination keeps
@@ -863,16 +872,22 @@ struct FunctionChecker<'a, 'd> {
     /// still render their phrase; an id a later binding has since taken is
     /// dropped from the report's set by comparing it against the live table.
     rolled_back_generated: BTreeSet<usize>,
-    /// Destination temporaries of the statement currently being checked, in
-    /// creation order.
+    /// Destination temporaries and released generated owners of the statement
+    /// currently being checked, in creation order.
     ///
     /// A value stored into a compiler temporary to be read later in the same
     /// statement owns its storage only until the statement ends. Every
     /// destination materialization whose type needs a drop joins this list, and
     /// the statement's end drains it in reverse creation order. Transfer
     /// temporaries (a take-call result, an aggregate-literal adoption) never
-    /// join: their destination already owns the value.
-    pending_releases: Vec<Release>,
+    /// join: their destination already owns the value. A generated owner joins
+    /// at its creation position when its full expression turns out not to hand
+    /// a lend onward.
+    pending_releases: Vec<PendingRelease>,
+    /// The generated owners the full expressions being checked created, in
+    /// creation order; each full expression owns the entries above the floor
+    /// it opened.
+    created_owners: Vec<CreatedOwner>,
     /// Nesting depth of the operands that are evaluated only conditionally.
     ///
     /// Inside a `&&`/`||` right operand or a `?:` arm, a call's `take`
@@ -885,6 +900,9 @@ struct FunctionChecker<'a, 'd> {
     /// A scalar read of such a local is never stable, because any call can
     /// change it through the pointer; the operand classifier reads this set.
     address_taken: BTreeSet<String>,
+    /// How many loops so far took the flat label-and-`goto` form; a loop
+    /// whose body raises it is flat too.
+    flat_loops: usize,
     /// True while lowering a loop condition whose lowering emits loop-head
     /// statements anyway (a call argument with no C value form, or a
     /// projection of a call result).
@@ -1165,6 +1183,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             view_array_literal_depth: 0,
             view_destination_adopts: true,
             call_view_locals: BTreeSet::new(),
+            reported_escape_owners: BTreeSet::new(),
             literal_views: LiteralViews::Escaping,
             discarded_conditional: false,
             discarded_literal_field: false,
@@ -1186,8 +1205,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             next_owned_temp: 0,
             rolled_back_generated: BTreeSet::new(),
             pending_releases: Vec::new(),
+            created_owners: Vec::new(),
             defer_move_outs: 0,
             address_taken: BTreeSet::new(),
+            flat_loops: 0,
             loop_condition_statements: false,
             literal_leaf_pins: None,
             in_loop_condition: false,
@@ -1294,6 +1315,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             &self.events,
             &self.binding_names,
             &generated,
+            &self.reported_escape_owners,
             self.diagnostics,
         );
         (
@@ -1447,6 +1469,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 CleanupAction::Release(*id),
             ));
         }
+        for (registration, release) in &self.scopes[scope_index].releases {
+            actions.push((
+                *registration,
+                CleanupAction::ScopeRelease(release.clone(), *registration),
+            ));
+        }
         for entry in self.defer_entries.iter().rev() {
             // Deeper scopes' entries can still sit above this scope's on the
             // stack (their cleanup kept them), so the scan collects every
@@ -1480,6 +1508,30 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     }
                     self.state.places.remove(&id);
                     self.state.loans.remove(&id);
+                }
+                CleanupAction::ScopeRelease(release, order) => {
+                    let span = self.current_span;
+                    self.record_event(
+                        LoanEventKind::Release {
+                            owner: release.owner,
+                        },
+                        span,
+                    );
+                    let emits = match release.owner {
+                        LoanOwner::Binding(id) => {
+                            self.state.places.remove(&id);
+                            self.state.loans.remove(&id);
+                            self.bindings.get(id).is_some_and(|binding| binding.needs_drop)
+                        }
+                        LoanOwner::Temp(_) => true,
+                    };
+                    if emits {
+                        self.emit(Statement::Drop {
+                            place: release.release.place(),
+                            scope: scope_id,
+                            order,
+                        });
+                    }
                 }
                 CleanupAction::Defer(block, registration) => {
                     // A deferred block's own return path re-enters the
@@ -1555,6 +1607,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let saved_defers = self.defer_entries.len();
         let saved_temps = self.temps.len();
         let saved_releases = self.pending_releases.len();
+        let saved_owners = self.created_owners.len();
         let saved_anchor = self.defer_anchor;
         if self.defer_anchor.is_none() {
             self.defer_anchor = Some(anchor);
@@ -1593,6 +1646,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.temps.truncate(saved_temps);
         self.destination_temps.truncate(saved_temps);
         self.pending_releases.truncate(saved_releases);
+        self.created_owners.truncate(saved_owners);
         // A temporary the deferred block materialized is no longer a binding,
         // so its state must not be inherited by a later local that reuses the
         // id.
@@ -1637,6 +1691,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let saved_exits = self.exits.len();
         let saved_temps = self.temps.len();
         let saved_releases = self.pending_releases.clone();
+        let saved_created_owners = self.created_owners.clone();
         let saved_owned_temp = self.next_owned_temp;
         let saved_report = self.report_diagnostics;
         let saved_speculative = self.speculative_lowering;
@@ -1684,6 +1739,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.temps.truncate(saved_temps);
         self.destination_temps.truncate(saved_temps);
         self.pending_releases = saved_releases;
+        self.created_owners = saved_created_owners;
         // A speculative body may bind view owners; the real pass declares them
         // again, so the numbering restarts and the emitted names stay stable.
         self.next_owned_temp = saved_owned_temp;
@@ -1715,7 +1771,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// never enters the scope's name map: a source binding can never resolve
     /// to generated storage, so a source local spelled like a generated owner
     /// (`__cl_owned<N>`) keeps its own identity. Every use of the generated
-    /// binding goes through its binding id.
+    /// binding goes through its binding id. The owner is recorded as made by
+    /// the current full expression, which decides at its end whether the owner
+    /// is released there or keeps its cleanup entry.
     fn declare_generated_local(&mut self, name: &str, ty: Ty, span: Span) -> usize {
         let needs_drop = self.owns_drop(&ty) || self.maybe_owns(&ty);
         let id = self.declare(
@@ -1729,6 +1787,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             false,
         );
         self.bindings[id].generated = true;
+        self.note_created_owner(id);
         id
     }
 
@@ -2237,9 +2296,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// enclosing construct, so a second owning binding for the same value would
     /// free it twice.
     fn has_pending_release(&self, temp: ir::TempId, ty: &Ty) -> bool {
-        self.pending_releases
-            .iter()
-            .any(|release| release.temp == temp && &release.ty == ty)
+        self.pending_releases.iter().any(|pending| {
+            pending.release.target == ir::ReleaseTarget::Temp(temp) && &pending.release.ty == ty
+        })
     }
 
     /// Registers a destination temporary for release at the statement's end.
@@ -2250,10 +2309,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// release, so the storage dies with the statement that created it.
     fn register_pending_release(&mut self, temp: ir::TempId, ty: &Ty) {
         if self.owns_drop(ty) || self.maybe_owns(ty) {
-            self.pending_releases.push(Release {
-                temp,
-                ty: ty.clone(),
-            });
+            self.pending_releases.push(PendingRelease::temp(temp, ty.clone()));
         }
     }
 
@@ -2279,8 +2335,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// An edge that leaves the statement early carries a copy of the pending
     /// releases; the pending list itself stays for the statement's other
     /// paths, and the null-safe drops make the overlap harmless.
-    fn pending_release_copies(&self) -> Vec<Release> {
+    fn pending_release_copies(&self) -> Vec<PendingRelease> {
         self.pending_releases.iter().rev().cloned().collect()
+    }
+
+    /// The IR releases a terminator carries for a copied pending list.
+    fn ir_releases(pending: &[PendingRelease]) -> Vec<Release> {
+        pending.iter().map(|entry| entry.release.clone()).collect()
     }
 
     /// Emits the pending releases on an edge that leaves early.
@@ -2290,20 +2351,30 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
-    /// Emits one statement-temporary release and records it for the liveness
-    /// pass.
+    /// Emits one statement-temporary or generated-owner release and records
+    /// it for the liveness pass.
     ///
-    /// The release event names the temporary as an owner, so a view derived
-    /// from it is rejected when a later use has no release-free path.
-    fn release_temp(&mut self, release: Release) {
+    /// The release event names the temporary or the owner's binding, so a
+    /// view derived from it is rejected when a later use has no release-free
+    /// path. A released owner also leaves the flow state, exactly as a scope
+    /// drop removes its binding; an owner whose type needs no drop records the
+    /// event but emits nothing.
+    fn release_temp(&mut self, pending: PendingRelease) {
         let span = self.current_span;
         self.record_event(
             LoanEventKind::Release {
-                owner: LoanOwner::Temp(release.temp),
+                owner: pending.owner,
             },
             span,
         );
-        self.emit(Statement::ReleaseTemp(release));
+        if let LoanOwner::Binding(id) = pending.owner {
+            self.state.places.remove(&id);
+            self.state.loans.remove(&id);
+            if !self.bindings.get(id).is_some_and(|binding| binding.needs_drop) {
+                return;
+            }
+        }
+        self.emit(Statement::ReleaseTemp(pending.release));
     }
 
     /// Records the release events a return's copied release list states.
@@ -2311,12 +2382,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// The return terminator carries the releases to the emitter; the liveness
     /// pass needs the same facts at the return's position, before the view use
     /// a returned temporary derivation would record.
-    fn record_release_events(&mut self, releases: &[Release]) {
+    fn record_release_events(&mut self, releases: &[PendingRelease]) {
         let span = self.current_span;
         for release in releases {
             self.record_event(
                 LoanEventKind::Release {
-                    owner: LoanOwner::Temp(release.temp),
+                    owner: release.owner,
                 },
                 span,
             );
@@ -2370,6 +2441,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 enum CleanupAction<'a> {
     /// Release a binding and emit its drop.
     Release(usize),
+    /// Release one of the scope's own entries (an element loop's iterable
+    /// temporary or owner) and emit its drop, tagged with its registration.
+    ScopeRelease(PendingRelease, u32),
     /// Check a deferred block on the exit edge, identified by its registration
     /// so a running check can be recognized.
     Defer(&'a Block, u32),

@@ -118,6 +118,25 @@ fn function_section<'a>(tag: &str, text: &'a str, start: &str) -> &'a str {
     &rest[..end]
 }
 
+/// The statements from `start` up to, not including, the next `end`.
+///
+/// Each line is trimmed, and blank lines and `#line` markers are dropped, so a
+/// case can pin the exact statement order of one emitted block.
+fn statements_between<'a>(tag: &str, text: &'a str, start: &str, end: &str) -> Vec<&'a str> {
+    let from = text
+        .find(start)
+        .unwrap_or_else(|| panic!("{tag}: the emitted C does not contain {start:?}"));
+    let rest = &text[from..];
+    let to = rest
+        .find(end)
+        .unwrap_or_else(|| panic!("{tag}: {end:?} does not follow {start:?}"));
+    rest[..to]
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("#line"))
+        .collect()
+}
+
 /// Compiles `source` and returns the compiler output.
 ///
 /// Used by the rejection cases, which assert the diagnostic and that no
@@ -369,24 +388,45 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("rdhimpl-p3while", source);
-    // A materialized operand cannot live in the header, so the loop becomes
-    // `while (1)` with the store, the previous-value drop, and the test inside.
-    assert_contains("rdhimpl-p3while", &emitted, "while (1) {");
+    // A materialized operand cannot live in the header, so the loop takes the
+    // label-and-goto form: the previous-value drop, the store, the stored test,
+    // and the release sit in the condition block before the branch.
+    assert_absent("rdhimpl-p3while", &emitted, "while (1) {");
     let calls = emitted.matches("cl_impl_rdh_p3while_grow()").count();
     assert_eq!(calls, 1, "rdhimpl-p3while: the condition call runs once");
-    assert_contains(
+    let main = function_section(
         "rdhimpl-p3while",
         &emitted,
-        "if (!(((__cl_tmp0.count > 0) && (i < 3)))) break;",
+        "static i32 cl_impl_rdh_p3while_main(void)\n{",
     );
-    // Each re-store drops the previous value and the last value is released.
+    assert_eq!(
+        statements_between(
+            "rdhimpl-p3while",
+            main,
+            "__cl_b1:",
+            "if (__cl_tmp1) goto __cl_b2; else goto __cl_b3;",
+        ),
+        [
+            "__cl_b1:",
+            "if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }",
+            "__cl_tmp0.data = NULL;",
+            "__cl_tmp0 = cl_impl_rdh_p3while_grow();",
+            "__cl_tmp1 = ((__cl_tmp0.count > 0) && (i < 3));",
+            "if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }",
+            "__cl_tmp0.data = NULL;",
+        ],
+        "rdhimpl-p3while: the re-store drop, the store, the test, then the release"
+    );
+    // Each re-store drops the previous value and each value is released after
+    // its test, so no release follows the loop.
     let drops = emitted
         .matches("if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }")
         .count();
-    assert_eq!(drops, 2, "rdhimpl-p3while: one re-store drop and one final release");
+    assert_eq!(drops, 2, "rdhimpl-p3while: one re-store drop and one release after the test");
 }
 
-/// An unguarded `do while` holding an owned call takes the flag-first form.
+/// An unguarded `do while` holding an owned call runs the body first, then
+/// re-stores, tests, and releases the call result in its condition block.
 #[test]
 fn should_run_a_first_flagged_pass_when_an_unguarded_do_while_holds_an_owned_call() {
     let source = r#"module impl.rdh.p3dowhile;
@@ -408,18 +448,40 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("rdhimpl-p3do", source);
-    assert_contains("rdhimpl-p3do", &emitted, "i32 __cl_first_1 = 0;");
-    assert_contains("rdhimpl-p3do", &emitted, "for (;;) {");
-    assert_contains("rdhimpl-p3do", &emitted, "if (__cl_first_1) {");
-    assert_contains("rdhimpl-p3do", &emitted, "__cl_first_1 = 1;");
-    assert_contains(
+    let main = function_section(
         "rdhimpl-p3do",
         &emitted,
-        "if (!(((__cl_tmp0.count > 0) && (i < 3)))) break;",
+        "static i32 cl_impl_rdh_p3dowhile_main(void)\n{",
     );
+    // The body block comes first and falls through to the condition block,
+    // which branches back to the body.
+    assert_eq!(
+        statements_between("rdhimpl-p3do", main, "__cl_b1:", "__cl_b2:"),
+        ["__cl_b1:", "i = (i32)((u32)i + (u32)1);", "goto __cl_b2;"],
+        "rdhimpl-p3do: the body must run before the first test"
+    );
+    assert_eq!(
+        statements_between(
+            "rdhimpl-p3do",
+            main,
+            "__cl_b2:",
+            "if (__cl_tmp1) goto __cl_b1; else goto __cl_b3;",
+        ),
+        [
+            "__cl_b2:",
+            "if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }",
+            "__cl_tmp0.data = NULL;",
+            "__cl_tmp0 = cl_impl_rdh_p3dowhile_grow();",
+            "__cl_tmp1 = ((__cl_tmp0.count > 0) && (i < 3));",
+            "if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }",
+            "__cl_tmp0.data = NULL;",
+        ],
+        "rdhimpl-p3do: the re-store drop, the store, the test, then the release"
+    );
+    assert_absent("rdhimpl-p3do", &emitted, "do {");
 }
 
-/// An owned call in a `for` condition moves the test into the body.
+/// An owned call in a `for` condition moves the test into a condition block.
 #[test]
 fn should_release_a_for_condition_call_when_it_owns_the_result() {
     let source = r#"module impl.rdh.p3for;
@@ -440,13 +502,37 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("rdhimpl-p3for", source);
-    // The step still prints in the header; the condition moved into the body.
-    assert_contains("rdhimpl-p3for", &emitted, "for (; ; i = (i32)((u32)i + (u32)1)) {");
-    assert_contains(
+    // The condition block stores and releases the call result before the
+    // branch; the step has its own block, which loops back to the condition.
+    let main = function_section(
         "rdhimpl-p3for",
         &emitted,
-        "if (!(((__cl_tmp0.count > 0) && (i < 3)))) break;",
+        "static i32 cl_impl_rdh_p3for_main(void)\n{",
     );
+    assert_eq!(
+        statements_between(
+            "rdhimpl-p3for",
+            main,
+            "__cl_b1:",
+            "if (__cl_tmp1) goto __cl_b2; else goto __cl_b4;",
+        ),
+        [
+            "__cl_b1:",
+            "if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }",
+            "__cl_tmp0.data = NULL;",
+            "__cl_tmp0 = cl_impl_rdh_p3for_grow();",
+            "__cl_tmp1 = ((__cl_tmp0.count > 0) && (i < 3));",
+            "if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }",
+            "__cl_tmp0.data = NULL;",
+        ],
+        "rdhimpl-p3for: the re-store drop, the store, the test, then the release"
+    );
+    assert_eq!(
+        statements_between("rdhimpl-p3for", main, "__cl_b3:", "__cl_b4:"),
+        ["__cl_b3:", "i = (i32)((u32)i + (u32)1);", "goto __cl_b1;"],
+        "rdhimpl-p3for: the step runs after the body and returns to the test"
+    );
+    assert_absent("rdhimpl-p3for", &emitted, "for (; ;");
 }
 
 /// A condition call that owns nothing keeps the inline header spelling.
@@ -507,22 +593,47 @@ func main(): i32 {
         calls, 1,
         "rdhimpl-p3fixedstr: the fixed-array condition call writes one temp"
     );
-    // The condition splits its `&&` operands, so the previous row is emptied
-    // by a statement before the right test.
-    assert_contains(
+    // The left operand is stored and tested first; only on the path that
+    // evaluates the right operand is the previous row emptied and the fill
+    // run, as statements. The value is released after each test, before the
+    // branch.
+    let main = function_section(
         "rdhimpl-p3fixedstr",
         &emitted,
-        "if (__cl_tmp0[0]) { FreeString(__cl_tmp0[0]); }",
+        "static i32 cl_impl_rdh_p3fixedstr_main(void)\n{",
     );
-    assert_contains("rdhimpl-p3fixedstr", &emitted, "__cl_tmp0[0] = NULL;");
-    // One release empties the previous iteration and one releases the final
-    // value after the loop.
+    assert_eq!(
+        statements_between(
+            "rdhimpl-p3fixedstr",
+            main,
+            "__cl_b1:",
+            "if (__cl_tmp1) goto __cl_b2; else goto __cl_b3;",
+        ),
+        [
+            "__cl_b1:",
+            "__cl_tmp1 = (i < 2);",
+            "if (__cl_tmp1) {",
+            "if (__cl_tmp0[0]) { FreeString(__cl_tmp0[0]); }",
+            "__cl_tmp0[0] = NULL;",
+            "if (__cl_tmp0[1]) { FreeString(__cl_tmp0[1]); }",
+            "__cl_tmp0[1] = NULL;",
+            "cl_impl_rdh_p3fixedstr_mkstr(__cl_tmp0);",
+            "__cl_tmp1 = ((cl_string_view(__cl_tmp0[0])).len == 2);",
+            "}",
+            "if (__cl_tmp0[0]) { FreeString(__cl_tmp0[0]); }",
+            "__cl_tmp0[0] = NULL;",
+            "if (__cl_tmp0[1]) { FreeString(__cl_tmp0[1]); }",
+            "__cl_tmp0[1] = NULL;",
+        ],
+        "rdhimpl-p3fixedstr: the fill runs on the right operand's path and the release follows the stored test"
+    );
+    // The fill's drop of the previous row and the release after the test.
     let releases = emitted
         .matches("if (__cl_tmp0[0]) { FreeString(__cl_tmp0[0]); }")
         .count();
     assert_eq!(
         releases, 2,
-        "rdhimpl-p3fixedstr: the fixed-array temp has one refill and one final release"
+        "rdhimpl-p3fixedstr: the fixed-array temp has two release sites"
     );
 }
 

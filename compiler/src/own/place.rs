@@ -1368,6 +1368,31 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         owners
     }
 
+    /// The binding a local-owner report names for a returned view.
+    ///
+    /// A compiler-generated owner (`__cl_ownedN`) has no written name a reader
+    /// could place, so the report names the user local the returned value
+    /// derives through instead: the view root whose loans or provenance reach
+    /// that owner. A written owner names itself, and a generated owner that no
+    /// user local reaches keeps its own binding.
+    pub(super) fn reported_local_owner(&self, expr: &Expr, owner: usize) -> usize {
+        if !self.bindings[owner].generated {
+            return owner;
+        }
+        let mut roots = BTreeSet::new();
+        self.expr_view_roots(expr, &mut roots);
+        roots
+            .into_iter()
+            .filter(|root| !self.bindings[*root].generated)
+            .find(|root| {
+                self.binding_loan_owners(*root)
+                    .contains(&LoanOwner::Binding(owner))
+                    || Self::storage_atoms(&self.place_provenance(*root))
+                        .contains(&Provenance::Local(owner))
+            })
+            .unwrap_or(owner)
+    }
+
     /// The owners a place's recorded view positions name.
     ///
     /// A store that reads a place reads the storage that place's positions

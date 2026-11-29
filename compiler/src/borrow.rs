@@ -125,6 +125,137 @@ pub fn is_lend_candidate(ty: &Ty) -> bool {
     }
 }
 
+/// How deep [`is_lend_capable`] looks through nested types before it gives up
+/// and answers `true`.
+///
+/// A struct cannot contain itself by value, so a real type never reaches this
+/// depth; the bound only keeps a malformed type from recursing without end,
+/// and the cautious answer keeps such a type safe.
+const LEND_CAPABLE_DEPTH: usize = 32;
+
+/// True when a value of this type can hold a view, a pointer, or a handle,
+/// that is, when it can keep a lend of other storage alive after the
+/// statement that produced it.
+///
+/// The leaves are `str`, `static str`, `cstring`, slices `T[]`, `raw T`, every
+/// handle (the built-in `String` included), and `Box<T>`. The test looks
+/// through fixed-array elements, the substituted fields of a struct, `T?`, and
+/// every type argument of a generic instance, so a struct with a handle field
+/// is lend-capable, and so is every growable `Array<T>` through its buffer
+/// handle. A type that mentions a type parameter, or one the checker could not
+/// resolve, counts as lend-capable because its instance may be. Scalars,
+/// enums, function pointers, and closures are not; neither is a fixed array
+/// or a struct built only from them.
+///
+/// `fields` returns a struct type's fields with its type arguments
+/// substituted, or an empty list for an unknown struct; the caller supplies it
+/// because the struct table lives outside this module.
+///
+/// # Example
+///
+/// ```ignore
+/// let no_fields = |_: &Ty, _: &str| Vec::new();
+/// assert!(is_lend_capable(&Ty::handle("String"), &no_fields));
+/// assert!(!is_lend_capable(&Ty::array(Ty::i32_ty(), vec![Some(4)]), &no_fields));
+/// ```
+pub fn is_lend_capable(ty: &Ty, fields: &dyn Fn(&Ty, &str) -> Vec<(String, Ty)>) -> bool {
+    lend_capable_within(ty, fields, 0)
+}
+
+/// True when storage of type `ty` can hold a view: a string or array view,
+/// or a field, element, boxed value, or type argument that is one.
+///
+/// An owned handle, a scalar, and a `raw` pointer cannot; a type parameter or
+/// an unknown type may. `fields` returns a struct instance's fields.
+pub fn can_hold_view(ty: &Ty, fields: &dyn Fn(&Ty, &str) -> Vec<(String, Ty)>) -> bool {
+    can_hold_view_within(ty, fields, 0)
+}
+
+/// [`can_hold_view`] at a given nesting depth.
+fn can_hold_view_within(ty: &Ty, fields: &dyn Fn(&Ty, &str) -> Vec<(String, Ty)>, depth: usize) -> bool {
+    if depth > LEND_CAPABLE_DEPTH || is_view_like(ty) {
+        return true;
+    }
+    match &ty.kind {
+        TyKind::Param(_) | TyKind::Unknown => true,
+        TyKind::Array { element, .. } => can_hold_view_within(element, fields, depth + 1),
+        TyKind::Box(inner) => can_hold_view_within(inner, fields, depth + 1),
+        TyKind::Struct(name, args) => {
+            args.iter().any(|arg| can_hold_view_within(arg, fields, depth + 1))
+                || fields(ty, name)
+                    .iter()
+                    .any(|(_, field)| can_hold_view_within(field, fields, depth + 1))
+        }
+        _ => false,
+    }
+}
+
+/// True when storage of type `ty` can hold a `raw` pointer, directly or in a
+/// field, element, boxed value, or type argument. Such a pointer can point
+/// into a view's bytes. `fields` returns a struct instance's fields.
+pub fn can_hold_pointer(ty: &Ty, fields: &dyn Fn(&Ty, &str) -> Vec<(String, Ty)>) -> bool {
+    can_hold_pointer_within(ty, fields, 0)
+}
+
+/// [`can_hold_pointer`] at a given nesting depth.
+fn can_hold_pointer_within(
+    ty: &Ty,
+    fields: &dyn Fn(&Ty, &str) -> Vec<(String, Ty)>,
+    depth: usize,
+) -> bool {
+    if depth > LEND_CAPABLE_DEPTH {
+        return true;
+    }
+    match &ty.kind {
+        TyKind::Raw(_) | TyKind::Param(_) | TyKind::Unknown => true,
+        TyKind::Array { element, .. } => can_hold_pointer_within(element, fields, depth + 1),
+        TyKind::Box(inner) => can_hold_pointer_within(inner, fields, depth + 1),
+        TyKind::Struct(name, args) => {
+            args.iter().any(|arg| can_hold_pointer_within(arg, fields, depth + 1))
+                || fields(ty, name)
+                    .iter()
+                    .any(|(_, field)| can_hold_pointer_within(field, fields, depth + 1))
+        }
+        _ => false,
+    }
+}
+
+/// [`is_lend_capable`] at a given nesting depth.
+fn lend_capable_within(
+    ty: &Ty,
+    fields: &dyn Fn(&Ty, &str) -> Vec<(String, Ty)>,
+    depth: usize,
+) -> bool {
+    if depth > LEND_CAPABLE_DEPTH {
+        return true;
+    }
+    match &ty.kind {
+        TyKind::Str
+        | TyKind::StaticStr
+        | TyKind::CString
+        | TyKind::Raw(_)
+        | TyKind::Handle(_)
+        | TyKind::Box(_)
+        | TyKind::Param(_)
+        | TyKind::Unknown => true,
+        TyKind::Array { element, .. } => {
+            ty.is_slice() || lend_capable_within(element, fields, depth + 1)
+        }
+        TyKind::Struct(name, args) => {
+            args.iter()
+                .any(|arg| lend_capable_within(arg, fields, depth + 1))
+                || fields(ty, name)
+                    .iter()
+                    .any(|(_, field)| lend_capable_within(field, fields, depth + 1))
+        }
+        TyKind::Void
+        | TyKind::Scalar(_)
+        | TyKind::Enum(_)
+        | TyKind::Func(_)
+        | TyKind::Closure(_) => false,
+    }
+}
+
 /// True for an owning handle type, whose value must be released.
 pub fn is_handle(ty: &Ty) -> bool {
     matches!(ty.kind, TyKind::Handle(_) | TyKind::Box(_))
@@ -251,6 +382,29 @@ mod tests {
         assert!(is_view(&slice));
         assert!(!is_nullable_capable(&fixed));
         assert!(is_nullable_capable(&slice));
+    }
+
+    #[test]
+    fn a_lend_capable_type_is_a_view_pointer_or_handle_or_holds_one() {
+        let no_fields = |_: &Ty, _: &str| Vec::new();
+        let pair_fields = |_: &Ty, name: &str| match name {
+            "Scalars" => vec![("a".to_owned(), Ty::i32_ty())],
+            "Holder" => vec![("h".to_owned(), Ty::handle("Buffer"))],
+            _ => Vec::new(),
+        };
+        assert!(is_lend_capable(&Ty::handle("String"), &no_fields));
+        assert!(is_lend_capable(&Ty::raw(Ty::i32_ty()), &no_fields));
+        assert!(is_lend_capable(&Ty::array(Ty::i32_ty(), vec![None]), &no_fields));
+        assert!(!is_lend_capable(&Ty::array(Ty::i32_ty(), vec![Some(4)]), &no_fields));
+        assert!(is_lend_capable(&Ty::array(Ty::handle("Tok"), vec![Some(2)]), &no_fields));
+        assert!(!is_lend_capable(&Ty::struct_("Scalars"), &pair_fields));
+        assert!(is_lend_capable(&Ty::struct_("Holder"), &pair_fields));
+        assert!(is_lend_capable(
+            &Ty::struct_with("Scalars", vec![Ty::handle("String")]),
+            &pair_fields
+        ));
+        assert!(is_lend_capable(&Ty::unknown(), &no_fields));
+        assert!(!is_lend_capable(&Ty::boolean(), &no_fields));
     }
 
     #[test]

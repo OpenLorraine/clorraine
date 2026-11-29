@@ -114,6 +114,11 @@ pub struct ProgramInfo<'a> {
     /// A recorded const is never folded: an accepted `unsafe &N` can mutate
     /// the storage between two reads, so a literal would change the program.
     pub address_taken_consts: BTreeSet<GlobalId>,
+    /// True when the program's own code (not the embedded standard library)
+    /// handles a pointer to storage that can hold a view. Unsafe code can
+    /// then store a lent view through a pointer a call does not pass, so
+    /// every call keeps the owners it makes until the function returns.
+    pub launders_view_pointers: bool,
 }
 
 impl<'a> ProgramInfo<'a> {
@@ -128,6 +133,7 @@ impl<'a> ProgramInfo<'a> {
             structs: BTreeMap::new(),
             globals: BTreeMap::new(),
             address_taken_consts: BTreeSet::new(),
+            launders_view_pointers: false,
         };
         for module in loaded.modules.values() {
             for item in &module.items {
@@ -1166,6 +1172,81 @@ fn report_illegal_nullable(ty: &Ty, span: Span, diagnostics: &mut Diagnostics) {
         )
         .with_help("`?` applies to handles, `raw`, `cstring`, and views"),
     );
+}
+
+/// True when a non-embedded module handles a pointer to storage that can
+/// hold a view or a pointer: any expression of type `raw T` whose `T` can
+/// hold one (a `&`, a `raw` cast, a call or a binding that yields such a
+/// pointer), or a `raw` cast of a view ([`ProgramInfo::launders_view_pointers`]).
+///
+/// The embedded standard library is audited to keep lent views inside the
+/// call that receives them, and exports no such pointer, so its own pointer
+/// casts do not count.
+pub(super) fn launders_view_pointers(loaded: &Loaded, sema: &SemaOutput) -> bool {
+    let fields = |ty: &Ty, name: &str| -> Vec<(String, Ty)> {
+        sema.table
+            .struct_fields(name)
+            .unwrap_or(&[])
+            .iter()
+            .map(|(field, declared)| {
+                let field_ty = sema
+                    .table
+                    .instance_field(ty, field)
+                    .unwrap_or_else(|| declared.clone());
+                (field.clone(), field_ty)
+            })
+            .collect()
+    };
+    let recorded = |expr: &Expr| sema.expr_types.get(&(expr as *const Expr as usize)).cloned();
+    let mut found = false;
+    let mut visit = |expr: &Expr| {
+        if found {
+            return;
+        }
+        let pointee = match recorded(expr).map(|ty| ty.kind) {
+            Some(TyKind::Raw(inner)) => Some(*inner),
+            Some(_) => return,
+            None => None,
+        };
+        // A `raw` cast of a view points into the view's bytes.
+        if let ExprKind::RawCast { value, .. } = &expr.kind {
+            if recorded(value).is_none_or(|ty| crate::borrow::is_view_like(&ty)) {
+                found = true;
+                return;
+            }
+        }
+        let pointee = match (&expr.kind, pointee) {
+            (_, Some(pointee)) => Some(pointee),
+            (
+                ExprKind::Unary {
+                    op: UnaryOp::AddressOf,
+                    operand,
+                },
+                None,
+            ) => recorded(operand),
+            (ExprKind::RawCast { .. }, None) => None,
+            _ => return,
+        };
+        // A pointer whose pointee the type stage did not record is assumed to
+        // reach one; storage that can hold a pointer can hold one into a
+        // view's bytes.
+        found = pointee.is_none_or(|ty| {
+            crate::borrow::can_hold_view(&ty, &fields) || crate::borrow::can_hold_pointer(&ty, &fields)
+        });
+    };
+    for module in loaded.modules.values().filter(|module| !module.embedded) {
+        for item in &module.items {
+            match item {
+                Item::Func(decl) | Item::Comptime(decl) => {
+                    super::sequencing::visit_block_exprs(&decl.body, &mut visit);
+                }
+                Item::GlobalLet(decl) => super::sequencing::visit_expr_tree(&decl.value, &mut visit),
+                Item::GlobalConst(decl) => super::sequencing::visit_expr_tree(&decl.value, &mut visit),
+                _ => {}
+            }
+        }
+    }
+    found
 }
 
 /// Collects every module const whose address is taken in the program.

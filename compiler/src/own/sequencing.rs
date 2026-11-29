@@ -173,7 +173,7 @@ fn collect_writes(expr: &Expr, names: &mut BTreeSet<String>) {
 
 /// Calls `visit` on every direct child expression of `expr`, except a
 /// lambda's body.
-fn for_each_child<'e>(expr: &'e Expr, mut visit: impl FnMut(&'e Expr)) {
+pub(super) fn for_each_child<'e>(expr: &'e Expr, mut visit: impl FnMut(&'e Expr)) {
     match &expr.kind {
         ExprKind::Call { callee, args, .. } => {
             visit(callee);
@@ -253,114 +253,117 @@ fn for_each_child<'e>(expr: &'e Expr, mut visit: impl FnMut(&'e Expr)) {
 /// by any call, so its read is never stable anywhere in the function.
 pub(super) fn address_taken_names(block: &Block) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
-    address_taken_in_block(block, &mut names);
+    visit_block_exprs(block, &mut |expr| {
+        if let ExprKind::Unary {
+            op: UnaryOp::AddressOf,
+            operand,
+        } = &expr.kind
+        {
+            if let Some(name) = root_name(operand) {
+                names.insert(name.to_owned());
+            }
+        }
+    });
     names
 }
 
-/// Walks every statement of a block for [`address_taken_names`].
-fn address_taken_in_block(block: &Block, names: &mut BTreeSet<String>) {
+/// Calls `visit` on every expression of `block`, nested ones and lambda
+/// bodies included, each before its operands.
+pub(super) fn visit_block_exprs(block: &Block, visit: &mut dyn FnMut(&Expr)) {
     for statement in &block.statements {
-        address_taken_in_stmt(statement, names);
+        visit_stmt_exprs(statement, visit);
     }
 }
 
-/// Walks one statement for [`address_taken_names`].
-fn address_taken_in_stmt(statement: &Stmt, names: &mut BTreeSet<String>) {
+/// Walks one statement for [`visit_block_exprs`].
+fn visit_stmt_exprs(statement: &Stmt, visit: &mut dyn FnMut(&Expr)) {
     match statement {
         Stmt::Let(decl) => {
             if let Some(value) = &decl.value {
-                address_taken_in_expr(value, names);
+                visit_expr_tree(value, visit);
             }
         }
-        Stmt::Const(decl) => address_taken_in_expr(&decl.value, names),
-        Stmt::Expr(expr) => address_taken_in_expr(expr, names),
-        Stmt::If(decl) => address_taken_in_if(decl, names),
+        Stmt::Const(decl) => visit_expr_tree(&decl.value, visit),
+        Stmt::Expr(expr) => visit_expr_tree(expr, visit),
+        Stmt::If(decl) => visit_if_exprs(decl, visit),
         Stmt::While(decl) => {
-            address_taken_in_expr(&decl.condition, names);
-            address_taken_in_block(&decl.body, names);
+            visit_expr_tree(&decl.condition, visit);
+            visit_block_exprs(&decl.body, visit);
         }
         Stmt::DoWhile(decl) => {
-            address_taken_in_block(&decl.body, names);
-            address_taken_in_expr(&decl.condition, names);
+            visit_block_exprs(&decl.body, visit);
+            visit_expr_tree(&decl.condition, visit);
         }
         Stmt::ForC(decl) => {
             match &decl.init {
                 Some(ForInit::Let(init)) => {
                     if let Some(value) = &init.value {
-                        address_taken_in_expr(value, names);
+                        visit_expr_tree(value, visit);
                     }
                 }
-                Some(ForInit::Const(init)) => address_taken_in_expr(&init.value, names),
+                Some(ForInit::Const(init)) => visit_expr_tree(&init.value, visit),
                 Some(ForInit::Expr(expressions)) => {
                     for expression in expressions {
-                        address_taken_in_expr(expression, names);
+                        visit_expr_tree(expression, visit);
                     }
                 }
                 None => {}
             }
             if let Some(condition) = &decl.condition {
-                address_taken_in_expr(condition, names);
+                visit_expr_tree(condition, visit);
             }
             for step in &decl.step {
-                address_taken_in_expr(step, names);
+                visit_expr_tree(step, visit);
             }
-            address_taken_in_block(&decl.body, names);
+            visit_block_exprs(&decl.body, visit);
         }
         Stmt::ForIn(decl) => {
-            address_taken_in_expr(&decl.iterable, names);
-            address_taken_in_block(&decl.body, names);
+            visit_expr_tree(&decl.iterable, visit);
+            visit_block_exprs(&decl.body, visit);
         }
         Stmt::Return { value, .. } => {
             if let Some(value) = value {
-                address_taken_in_expr(value, names);
+                visit_expr_tree(value, visit);
             }
         }
         Stmt::Switch(decl) => {
-            address_taken_in_expr(&decl.scrutinee, names);
+            visit_expr_tree(&decl.scrutinee, visit);
             for clause in &decl.clauses {
                 if let SwitchLabel::Case(value) = &clause.label {
-                    address_taken_in_expr(value, names);
+                    visit_expr_tree(value, visit);
                 }
                 for statement in &clause.statements {
-                    address_taken_in_stmt(statement, names);
+                    visit_stmt_exprs(statement, visit);
                 }
             }
         }
         Stmt::Defer(block) | Stmt::Unsafe(block) | Stmt::Block(block) => {
-            address_taken_in_block(block, names);
+            visit_block_exprs(block, visit);
         }
         Stmt::Break(_) | Stmt::Continue(_) => {}
     }
 }
 
-/// Walks an `if` and its `else if` chain for [`address_taken_names`].
-fn address_taken_in_if(decl: &crate::ast::IfStmt, names: &mut BTreeSet<String>) {
-    address_taken_in_expr(&decl.condition, names);
-    address_taken_in_block(&decl.then_block, names);
+/// Walks an `if` and its `else if` chain for [`visit_block_exprs`].
+fn visit_if_exprs(decl: &crate::ast::IfStmt, visit: &mut dyn FnMut(&Expr)) {
+    visit_expr_tree(&decl.condition, visit);
+    visit_block_exprs(&decl.then_block, visit);
     match &decl.else_branch {
-        Some(ElseBranch::If(nested)) => address_taken_in_if(nested, names),
-        Some(ElseBranch::Block(block)) => address_taken_in_block(block, names),
+        Some(ElseBranch::If(nested)) => visit_if_exprs(nested, visit),
+        Some(ElseBranch::Block(block)) => visit_block_exprs(block, visit),
         None => {}
     }
 }
 
-/// Walks one expression, lambda bodies included, for [`address_taken_names`].
-fn address_taken_in_expr(expr: &Expr, names: &mut BTreeSet<String>) {
+/// Visits an expression, then its operands, entering lambda bodies.
+pub(super) fn visit_expr_tree(expr: &Expr, visit: &mut dyn FnMut(&Expr)) {
+    visit(expr);
     match &expr.kind {
-        ExprKind::Unary {
-            op: UnaryOp::AddressOf,
-            operand,
-        } => {
-            if let Some(name) = root_name(operand) {
-                names.insert(name.to_owned());
-            }
-            address_taken_in_expr(operand, names);
-        }
         ExprKind::Lambda { body, .. } => match body {
-            LambdaBody::Expr(inner) => address_taken_in_expr(inner, names),
-            LambdaBody::Block(block) => address_taken_in_block(block, names),
+            LambdaBody::Expr(inner) => visit_expr_tree(inner, visit),
+            LambdaBody::Block(block) => visit_block_exprs(block, visit),
         },
-        _ => for_each_child(expr, |child| address_taken_in_expr(child, names)),
+        _ => for_each_child(expr, |child| visit_expr_tree(child, visit)),
     }
 }
 

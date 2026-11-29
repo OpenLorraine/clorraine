@@ -583,8 +583,9 @@ func main(): i32 {
 /// A callable-bound parameter call uses the bound's parameters and modes.
 ///
 /// The monomorphized instance carries the bound's signature as its instance
-/// key, and the owned temporary argument binds to a scope owner the cleanup
-/// releases before the value crosses as a lend.
+/// key. The call goes through a callable value, which may be a closure that
+/// keeps what it is handed, so the owned temporary argument binds to a scope
+/// owner the cleanup releases once, after the result is stored.
 #[test]
 fn should_release_an_owned_temporary_at_a_callable_bound_parameter() {
     let source = r#"module spec.cri.impl.paramleak;
@@ -609,7 +610,21 @@ func main(): i32 {
         &emitted,
         "static i32 cl_wrap__fn_String__i32(i32 (*f)(ClString))",
     );
-    assert_contains("paramleak", &emitted, "__cl_ret = f(__cl_owned0);");
+    let call = "__cl_ret = f(__cl_owned0);";
+    assert_contains("paramleak", &emitted, call);
+    let rest = &emitted[emitted.find(call).unwrap() + call.len()..];
+    let ladder = &rest[..rest.find("return __cl_ret;").unwrap_or_else(|| {
+        panic!("paramleak: the stored result must be returned; emitted C:\n{emitted}")
+    })];
+    assert!(
+        ladder.contains("__cl_c1:"),
+        "paramleak: the owner must be released by the scope cleanup; emitted C:\n{emitted}"
+    );
+    assert_eq!(
+        count(ladder, "if (__cl_owned0) { FreeString(__cl_owned0); }"),
+        1,
+        "paramleak: the owner must be released once after the call; emitted C:\n{emitted}"
+    );
 }
 
 /// A closure call binds its owned temporary argument for caller-side release.

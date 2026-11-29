@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-11-29 09:51 (Phase 2 done and reviewed)
-> **Progress**: 23/49 tasks (47%)
+> **Last Updated**: 2026-11-29 15:53 (Phase 3 complete)
+> **Progress**: 36/49 tasks (73%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -201,7 +201,7 @@ the five reverted impl suites are byte-identical to `911f87c1`, and no existing 
 
 ## Phase 3: Statement-end release
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Phase baseline tree**: d3938b5ecd45d2516275d66774f57fe8b736323d (after Phase 2 commit `5ba8b5aa`)
 > **Expected modification set**: `compiler/tests/evaluation_order_and_temporaries_{spec,impl}_test.rs`, `compiler/src/ir.rs`, `compiler/src/borrow.rs`, `compiler/src/own.rs`, `compiler/src/own/{statement_owners,statements,loops,lower,call,liveness,instance_check,flow,tests}.rs`, `compiler/src/codegen/{function,cleanup,guards}.rs`, impl suites whose `__cl_owned` placement pins change, `docs/known-limitations.md`, `site/guide/known-limitations.md`, `site/examples/hello.md`, `site/language/ownership.md`, this plan folder · scope mode: strict
 > **Reasoning**: xhigh — memory-safety critical: an early release behind an unseen view is a silent use-after-free.
 
@@ -209,35 +209,57 @@ the five reverted impl suites are byte-identical to `911f87c1`, and no existing 
 
 **Reference**: [07](07-testing-strategy.md) ST-26..ST-40, ST-47, ST-48 · [03-03](03-03-statement-temporaries.md) · AR-3, AR-8, AR-11, AR-12, AR-24, AR-28
 
-- [ ] 3.1.1 [spec-author] Write ST-26..ST-40, ST-47, and ST-48 (07 legs; ST-38 and ST-47 compile-only; ST-31 on host and hosted-amiga) — `compiler/tests/evaluation_order_and_temporaries_spec_test.rs`
-- [ ] 3.1.2 Red phase: the three runs of 07 §Test Slices; record the failures and the already-green regression guards (ST-36, all of ST-37, ST-40, ST-48(c)–(e))
+- [x] 3.1.1 [spec-author] Write ST-26..ST-40, ST-47, and ST-48 (07 legs; ST-38 and ST-47 compile-only; ST-31 on host and hosted-amiga) — `compiler/tests/evaluation_order_and_temporaries_spec_test.rs` ✅ (completed: 2026-11-29 10:40; delegated to the spec-test-author role, implementation-blind; 17 tests (ST-37 13 parts, ST-38 3 parts, ST-48 6 parts); helpers `assert_build_on_legs` (ST-31 runs host legs and hosted-amiga, vbcc build kept), `assert_tok_program`, `assert_no_failed_parts`, and the compile-only `assert_rejected` (host, hosted-amiga, hosted-amiga-13: exactly one error with the named code, no C written, no `__cl_` in any diagnostic); the probe programs' unused `show` import dropped; no existing test changed)
+- [x] 3.1.2 Red phase: the three runs of 07 §Test Slices; record the failures and the already-green regression guards (ST-36, all of ST-37, ST-40, ST-48(c)–(e)) ✅ (completed: 2026-11-29 10:40; plain, ASan, and UBSan agree: 60 passed, 14 failed; green as 07 lists: ST-36, ST-37(a)–(m), ST-40, ST-48(c)–(e); red: ST-26..ST-35 and ST-39 (releases at scope end, e.g. ST-26 `7,next,end,drop 7`), ST-31 `read 0` on every run leg, ST-38(a)–(c) accepted, ST-47 `E10035` naming `__cl_owned0`, ST-48(a)(b) host segfault / ASan SEGV / UBSan null load, m68k `use 0`, ST-48(f) host only; logs `build/tmp/eot/p3-red-{plain,asan,ubsan}.log`)
 
 ### Step 3.2: Implementation
 
 **Reference**: [03-03 §Proposed Changes](03-03-statement-temporaries.md#proposed-changes) · AR-3, AR-8, AR-11, AR-12, AR-13, AR-19, AR-24, AR-28
 
-- [ ] 3.2.1 Let release entries, early-edge copies, and `Return.releases` name a generated owner's place, updating every `Release.temp` consumer of 03-03 §Integration Points; render them null-safely — `compiler/src/ir.rs`, `compiler/src/own.rs`, `compiler/src/own/loops.rs`, `compiler/src/own/tests.rs`, `compiler/src/codegen/function.rs`, `compiler/src/codegen/cleanup.rs`
-- [ ] 3.2.2 Add the shared lend-capable predicate, the owner floor, the view-carrying classification (clauses (i)–(iv)), and the drain (owner leaves its scope's cleanup order, release event recorded, owners declared in every pass), wired into `check_stmt` — `compiler/src/borrow.rs`, `compiler/src/own/statement_owners.rs`, `compiler/src/own/statements.rs`, `compiler/src/own/lower.rs`
-- [ ] 3.2.3 Drain non-view-carrying conditions, scrutinees, and `for` steps after each evaluation, storing the value first only when something drains (AR-3, AR-8); remove the do-while condition-release copies (`append_condition_releases`) unless a view-carrying condition still needs them; codegen's derived re-fill releases stay (AR-19) — `compiler/src/own/statements.rs`, `compiler/src/own/loops.rs`
-- [ ] 3.2.4 Drain `for` init clauses, `return` before the ladder, and each `defer`-body statement; make the element-loop iterable's temporary and owners releases of the loop's own scope, so `break`, `return`, and the normal exit release them and `continue` does not, except that a view-carrying iterable's owners keep today's placement (AR-11, AR-12) — `compiler/src/own/loops.rs`, `compiler/src/own/flow.rs`, `compiler/src/own.rs`, `compiler/src/own/statements.rs`, `compiler/src/codegen/cleanup.rs`
-- [ ] 3.2.5 Locate why a nested owner behind a loop-carried view loses its loan, then record it so `E10030` reports as for the single-level form (AR-24) — `compiler/src/own/lower.rs`, `compiler/src/own/liveness.rs`
-- [ ] 3.2.6 Make the local-owner judgment name the user local a returned view derives through instead of a generated owner (AR-28) — `compiler/src/own/statements.rs`, `compiler/src/own/instance_check.rs`
-- [ ] 3.2.7 Green phase: ST-26..ST-40, ST-47, and ST-48 pass on every leg (all three runs); ST-1..ST-25, ST-46, ST-49..ST-67, and the AR-21 spec tests pass
+- [x] 3.2.1 Let release entries, early-edge copies, and `Return.releases` name a generated owner's place, updating every `Release.temp` consumer of 03-03 §Integration Points; render them null-safely — `compiler/src/ir.rs`, `compiler/src/own.rs`, `compiler/src/own/loops.rs`, `compiler/src/own/tests.rs`, `compiler/src/codegen/function.rs`, `compiler/src/codegen/cleanup.rs` ✅ (completed: 2026-11-29 11:45; implemented 2026-11-29 11:45; verified by the green phase in 3.2.7; delegated executor; `ReleaseTarget { Temp, Owner(Place) }` with `Release::place()`, deduplicated by target; the checker's pending list holds `PendingRelease { release, owner }` so the release event names `Binding(id)` or `Temp(t)`; codegen drops and zeroes `release.place()`; an owner release counts as a read for `unread_locals`)
+- [x] 3.2.2 Add the shared lend-capable predicate, the owner floor, the view-carrying classification (clauses (i)–(iv)), and the drain (owner leaves its scope's cleanup order, release event recorded, owners declared in every pass), wired into `check_stmt` — `compiler/src/borrow.rs`, `compiler/src/own/statement_owners.rs`, `compiler/src/own/statements.rs`, `compiler/src/own/lower.rs` ✅ (completed: 2026-11-29 11:45; implemented 2026-11-29 11:45; verified by the green phase in 3.2.7; delegated executor; `is_lend_capable` beside `is_lend_candidate` with unit tests; owners logged with their position among the pending temporaries and drained in reverse creation order, interleaved with temporaries; view-carrying test over the AST, the callee's declared modes, and the dot receiver; delegated reading (AR-36): any `raw` argument, a `borrow`-capture lambda, an unknown mode or type, and a lend-capable element type count as view-carrying; owners are not declared in speculative passes yet (doing so double-reports E10030 in three immutable tests; moved to 3.2.5))
+- [x] 3.2.3 Drain non-view-carrying conditions, scrutinees, and `for` steps after each evaluation, storing the value first only when something drains (AR-3, AR-8); remove the do-while condition-release copies (`append_condition_releases`) unless a view-carrying condition still needs them; codegen's derived re-fill releases stay (AR-19) — `compiler/src/own/statements.rs`, `compiler/src/own/loops.rs` ✅ (completed: 2026-11-29 11:45; implemented 2026-11-29 11:45; verified by the green phase in 3.2.7; delegated executor; `drain_condition` for `if`, `else if`, `switch`, `while`, `do`, and the `for` condition and steps: the value is stored first only when something drains; `append_condition_releases` is a no-op unless the condition is view-carrying; a loop whose condition drains takes the flat `goto` form (AR-36))
+- [x] 3.2.4 Drain `for` init clauses, `return` before the ladder, and each `defer`-body statement; make the element-loop iterable's temporary and owners releases of the loop's own scope, so `break`, `return`, and the normal exit release them and `continue` does not, except that a view-carrying iterable's owners keep today's placement (AR-11, AR-12) — `compiler/src/own/loops.rs`, `compiler/src/own/flow.rs`, `compiler/src/own.rs`, `compiler/src/own/statements.rs`, `compiler/src/codegen/cleanup.rs` ✅ (completed: 2026-11-29 11:45; implemented 2026-11-29 11:45; verified by the green phase in 3.2.7; delegated executor; `for` init clauses drain (a `let` init by the `let` rule); `return` hands its owners to `Return.releases`, before the defers and locals; each `defer`-body statement drains; the element-loop iterable's temporaries and non-view-carrying owners are `Scope.releases` of the loop scope, emitted as its `Drop`, with a `ScopeEnd` on the normal exit (fixes the ST-48(a), (b), (f) segfaults))
+- [x] 3.2.5 Locate why a nested owner behind a loop-carried view loses its loan, then record it so `E10030` reports as for the single-level form (AR-24) — `compiler/src/own/lower.rs`, `compiler/src/own/liveness.rs` ✅ (completed: 2026-11-29 12:55; implemented 2026-11-29 12:48; delegated executor; root cause: the loop's speculative passes and its real pass gave the scoped owner different binding ids (`materialize_owned_argument` and four arm/root fills returned early under `speculative_lowering`), so the exit state carried a loan the real pass never created and `escapes_owner` could not see it; any earlier owner in the loop body drifted the ids the same way; fix: owners are declared in every pass (`own/lower.rs`), and the explicit loop-owner escape check records the owners it reported (`reported_escape_owners`) so liveness does not report `E10030` twice (AR-36 (6)); 13 newly rejected shapes, each a heap use-after-free on the base compiler; no emitted-C or diagnostic change over 201 corpus programs)
+- [x] 3.2.6 Make the local-owner judgment name the user local a returned view derives through instead of a generated owner (AR-28) — `compiler/src/own/statements.rs`, `compiler/src/own/instance_check.rs` ✅ (completed: 2026-11-29 12:55; implemented 2026-11-29 12:48; delegated executor; `reported_local_owner` (`own/place.rs`) names the user view root whose loans or provenance reach a generated owner; used by the declaration `E10035` and the generic-instance `view_return_local_owner` (`own/statements.rs`); `instance_check.rs` unchanged; ST-47 reports `'ys'`, other positions and forms unchanged)
+- [x] 3.2.7 Green phase: ST-26..ST-40, ST-47, and ST-48 pass on every leg (all three runs); ST-1..ST-25, ST-46, ST-49..ST-67, and the AR-21 spec tests pass ✅ (completed: 2026-11-29 12:55; plain 74/74, `RDC_ASAN=1` 74/74, `RDC_UBSAN=1` 74/74 (logs `build/tmp/eot/g-*.log`, 12:25–12:47); one first ASan run failed a vbcc leg of ST-48 with `vc: No config file!` (toolchain configuration, not a sanitizer report), passed alone and on a full rerun; `cargo test --workspace --no-fail-fast`: every `*_spec_test.rs` suite passes, 33 impl failures in 8 suites, the intended placement change (3.3.2))
 
 ### Step 3.3: Implementation tests and hardening
 
 **Reference**: [07 §Implementation Tests](07-testing-strategy.md#implementation-tests-edge-cases-internals) · AR-8, AR-21
 
-- [ ] 3.3.1 Write the drain impl tests (one release per owner per path, no ladder rung for a drained owner, the loop-scope iterable releases, speculative-pass identity, each AR-8 clause and type-test leaf including the hosted-amiga `openScreen` emit, the coarse mixed statement) — `compiler/tests/evaluation_order_and_temporaries_impl_test.rs`
-- [ ] 3.3.2 Update the existing `__cl_owned` placement pins for the intended change, suite by suite, in batches of at most five `*_impl_test.rs` suites recorded in the notes (the four spec suites with `__cl_owned` text are never edited) — the impl suites in 02 §Test pins
-- [ ] 3.3.3 Docs: add the coarse-case row, the retained-`cstring` row, and the two existing use-after-free rows (03-05 §Documentation, Phase 3); re-check §2's loop-condition text; correct `site/examples/hello.md` and add the "When temporaries drop" paragraph to `site/language/ownership.md`; run `make site-check`; re-evaluate both known-limitations files — `docs/known-limitations.md`, `site/guide/known-limitations.md`, `site/examples/hello.md`, `site/language/ownership.md`
-- [ ] 3.3.4 Phase gate passes
+- [x] 3.3.1 Write the drain impl tests (one release per owner per path, no ladder rung for a drained owner, the loop-scope iterable releases, speculative-pass identity, each AR-8 clause and type-test leaf including the hosted-amiga `openScreen` emit, the coarse mixed statement) — `compiler/tests/evaluation_order_and_temporaries_impl_test.rs` ✅ (completed: 2026-11-29 13:10; seven tests over `DRAIN_SOURCE` (host) and `SCREEN_SOURCE` (hosted-amiga): one release per owner per path with no exit rung and one owner name across the loop's passes (`drainpaths`); the element-loop iterable released on `break` and the normal exit, not on `continue` (`drainiterable`); the `return` and `defer`-body drains (`drainreturn`); a stored view, a writable lend, a `take` in a condition, and the coarse mixed statement keep their owners on the ladder (`drainviews`); `i32[4]` and a struct of scalars drain (`drainscalars`); the `openScreen` title owner released after the screen closes (`drainscreen`); determinism; plan impl suite 31/31; the drain assertions fail on the Phase 2 compiler, the placement-kept ones pass there by design; observed: a `return` drain inside an `if` leaves a no-op release of the never-set owner on the other exit path)
+- [x] 3.3.2 Update the existing `__cl_owned` placement pins for the intended change, suite by suite, in batches of at most five `*_impl_test.rs` suites recorded in the notes (the four spec suites with `__cl_owned` text are never edited) — the impl suites in 02 §Test pins ✅ (completed: 2026-11-29 14:40; delegated pin updater; batch 1 (5 suites, 9 tests): `call_value_integrity` 3, `callable_release_integrity` 1, `def_backlog_closeout` 2, `def_backlog_completion` 2, `residual_defect_completion` 1; batch 2 (3 suites, 24 tests): `residual_defect_hardening` 4, `runtime_value_integrity` 2, `conditional_projection_residue` 18; categories: a condition stored, released, then branched on; a draining loop in the flat form; a condition temporary released after each evaluation; `return` releasing before the ladder (`__cl_return_N`); every program compiled with both compilers and run under ASan, UBSan, and LeakSanitizer with identical output; one assertion removed without a counterpart (the newest-first order at a nested early return, which no longer releases anything); two tests stopped on a host GCC 15 `-Werror=sequence-point` regression in a flat loop condition, fixed in codegen (AR-37 (6)) and passing with their original assertions; `loopcondwalk` re-pinned for the restored split; the four spec suites with `__cl_owned` text untouched)
+- [x] 3.3.3 Docs: add the coarse-case row, the retained-`cstring` row, and the two existing use-after-free rows (03-05 §Documentation, Phase 3); re-check §2's loop-condition text; correct `site/examples/hello.md` and add the "When temporaries drop" paragraph to `site/language/ownership.md`; run `make site-check`; re-evaluate both known-limitations files — `docs/known-limitations.md`, `site/guide/known-limitations.md`, `site/examples/hello.md`, `site/language/ownership.md` ✅ (completed: 2026-11-29 13:10; `docs/known-limitations.md` §8: five rows (the coarse case; the retained-`cstring` title or port name; the `defer`-store and `borrow`-capture use-after-frees; a view-carrying loop condition that frees the previous iteration's owner), each reproduced on head and the Phase 2 compiler; §2: a draining loop condition is emitted as a flat loop, so the GCC 15 split does not apply; `site/guide/known-limitations.md`: the retained-`cstring` bullet; `site/examples/hello.md`: regenerated excerpt and the statement-end release text; `site/language/ownership.md`: "When temporaries drop"; `make site-check` exit 0; the executor's C-style `for` init leak did not reproduce and is not documented)
+- [x] 3.3.4 Phase gate passes ✅ (completed: 2026-11-29 15:53; on the final tree: `make check` exit 0 (167 suites, fuzz smoke 28/0), `make asan` exit 0 (39 suites), `make ubsan` exit 0 (13 suites); `make corpus-amiga` exit 0 (every portable program matches on hosted-amiga) and `make run-fault-amiga` exit 0 (16 on hosted-amiga, 15 on hosted-amiga-13) on the same compiler source; an earlier run failed `check` and `ubsan` only on the vbcc `No config file!` flake, whose cause is now fixed in the suite's vbcc leg)
 
 **Deliverables**:
-- [ ] ST-26..ST-40, ST-47, and ST-48 green; probes WS2/219, 226, 227, 228, 229, 246, 247, 260 pass under the probe runner (01 acceptance criterion 2)
-- [ ] All verification passing
+- [x] ST-26..ST-40, ST-47, ST-48, and ST-68..ST-75 green (ST-68..ST-75 added by the phase review and its re-review, runtime AR-37); probes WS2/219, 226, 227, 228, 229, 246, 247, 260 pass under the probe runner (01 acceptance criterion 2)
+- [x] All verification passing
 
 **Verify (gate)**: `make check && make asan && make ubsan && make corpus-amiga && make run-fault-amiga`
+
+**Review (2026-11-29)**: correctness reviewer (general agent with the brief), memory-safety
+auditor, emission-integrity auditor, and semantics reviewer (general agent with the brief), in
+parallel, on `build/tmp/eot/review/phase3.diff` (reviewed tree `faed5d2f`). Findings (ledger
+`05-findings.md`): 🔴 MS3-F1 (a call through a callable type parameter drained an owner a
+`[borrow]` closure kept), SR3-001 (a `raw` pointer inside a struct or array argument), EI3-001 (a
+draining inner loop in the flat form hung or failed to compile inside a structured loop); 🟠
+MS3-F2/RV3-001 (same root as SR3-001), EI3-002 and the pin update's GCC 15 / m68k GCC 16.2
+`-Werror=sequence-point` regression; 🟡 MS3-F3, RV3-002..RV3-005, SR3-002, EI3-003..EI3-005.
+Auto-design rulings (runtime AR-36, AR-37 (1)–(6), (8), (9)) fixed them; ST-68..ST-71 and impl cases
+`drift` and `flatsplit` added. Re-review (once per reviewer; memory, semantics, and correctness on
+`phase3-fix.diff`, tree `72ce294c`; emission on `phase3-fixall.diff`, tree `d56a85cc`): every
+first-round 🔴/🟠 resolved with evidence; residuals — RV3-007 (the nested-loop hang, seen by
+correctness), RV3-006 (a pointer into a view's bytes stored through a pointer to a struct), SR3-R1
+and MS3-R1 (unsafe reaches no call site shows: a pointer another function made) — fixed by the
+user's ruling for the whole-program rule (AR-37 (7)) and by AR-37 (3), (8), with ST-72..ST-75, no
+further re-review (policy); the re-review's 🟡 items are fixed. Pre-existing defects the reviewers
+found are in 02 §Out of scope and, where users can hit them, `docs/known-limitations.md` §8. Test
+integrity: every new spec reproduction fails on the reviewed head and passes on head (the
+reviewers ran each on both); the 33 pin updates were read hunk by hunk by the correctness re-review
+and none is weakened; no existing spec test changed. The plan suite's vbcc leg now names the image's
+`vc.config` (`vc`'s own `+aos68k` lookup misses it at random: 16/400 runs, 0/400 named).
 
 ---
 
@@ -260,7 +282,7 @@ the five reverted impl suites are byte-identical to `911f87c1`, and no existing 
 
 - [ ] 4.2.1 Add `classify_value` next to `init_operand_is_pure` and apply the shared `pin_positions` rule in `materialize_init_value` to the constructs the walk leaves in one C expression; an operand the walk already emits as its own statement in source order is not pinned — `compiler/src/codegen/program.rs`
 - [ ] 4.2.2 Apply the three release categories of 03-04 (retained unchanged; view-carrying but not retained keep the function-end release; every other initializer's owners released after its own store) and render initializer updates through the update fills — `compiler/src/codegen/program.rs`, `compiler/src/codegen/updates.rs`
-- [ ] 4.2.3 Green phase: ST-41..ST-45 pass on every leg (all three runs); ST-1..ST-40, ST-46..ST-67, and the AR-21 spec tests pass, `def_zero_critical_spec_test.rs:474-499` included
+- [ ] 4.2.3 Green phase: ST-41..ST-45 pass on every leg (all three runs); ST-1..ST-40, ST-46..ST-75, and the AR-21 spec tests pass, `def_zero_critical_spec_test.rs:474-499` included
 
 ### Step 4.3: Implementation tests and hardening
 
@@ -305,7 +327,7 @@ the five reverted impl suites are byte-identical to `911f87c1`, and no existing 
 - [ ] 5.3.2 Close out: roadmap rows (the plan, DEF-583, DEF-584, DEF-602) and the index status; issues #41, #55, #56, #74 are closed only with the user's approval, and the AR-25 push leak and the defects in 02 §Out of scope are listed for filing — `plans/00-roadmap.md`, `plans/evaluation-order-and-temporaries/00-index.md`
 
 **Deliverables**:
-- [ ] ST-1..ST-67 green; docs updated; final gate green
+- [ ] ST-1..ST-75 green; docs updated; final gate green
 - [ ] Measurements recorded
 
 **Verify (gate)**: 5.1.1 and the AR-16 matrix in 5.3.1

@@ -890,7 +890,7 @@ fn a_destination_temporary_joins_the_statement_release_set() {
         demo.blocks.iter().any(|block| block
             .statements
             .iter()
-            .any(|instr| matches!(&instr.statement, Statement::ReleaseTemp(release) if release.temp == 0))),
+            .any(|instr| matches!(&instr.statement, Statement::ReleaseTemp(release) if release.target == crate::ir::ReleaseTarget::Temp(0)))),
         "expected the statement end to release the materialized temporary"
     );
 }
@@ -921,7 +921,10 @@ fn a_take_call_result_temporary_is_emptied_by_its_adoption() {
         .iter()
         .flat_map(|block| block.statements.iter())
         .filter_map(|instr| match &instr.statement {
-            Statement::ReleaseTemp(release) => Some(release.temp),
+            Statement::ReleaseTemp(release) => match release.target {
+                crate::ir::ReleaseTarget::Temp(temp) => Some(temp),
+                crate::ir::ReleaseTarget::Owner(_) => None,
+            },
             _ => None,
         })
         .collect();

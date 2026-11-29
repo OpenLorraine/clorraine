@@ -179,6 +179,43 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// Stores a flat loop header's `left && right` condition into `target`
+    /// in two steps when the right side fills a temporary.
+    ///
+    /// This is the structured `while` header's split: the left operand is
+    /// stored and tested first, and only on the path that evaluates the right
+    /// side are its fills run as statements, so no fill nests inside a
+    /// callable designator (GCC 15 reports that as a sequence-point
+    /// violation). Returns false when the value does not have that shape.
+    pub(super) fn emit_split_condition_store(&mut self, target: &str, value: &Value) -> bool {
+        let ValueKind::Binary {
+            op: crate::ast::BinaryOp::LogicalAnd,
+            left,
+            right,
+        } = &value.kind
+        else {
+            return false;
+        };
+        if !ir::value_has_materialize(right) {
+            return false;
+        }
+        self.prefilled_materializations.clear();
+        self.value_aliases.clear();
+        self.prefill_branch_depth = 0;
+        self.emit_guards(left);
+        let left_c = self.value(left);
+        self.push(&format!("    {target} = {left_c};"));
+        self.push(&format!("    if ({target}) {{"));
+        self.prefill_loop_condition_materializations(right);
+        self.emit_guards(right);
+        let right_c = self.value(right);
+        self.push(&format!("    {target} = {right_c};"));
+        self.push("    }");
+        self.prefilled_materializations.clear();
+        self.value_aliases.clear();
+        true
+    }
+
     /// Emits the reachable body and then the cleanup ladder.
     fn emit_regions(&mut self, function: &'a ir::Function, has_cleanup: bool) {
         let empty = BTreeSet::new();
@@ -263,7 +300,22 @@ impl<'a> Emitter<'a> {
                 ),
                 _ => false,
             };
+            // A flat branch on a temporary is a loop header whose condition
+            // was stored so its temporaries can be released before the test.
+            let enclosing_split = self.split_condition_temp;
+            self.split_condition_temp = match &function.blocks[current].terminator {
+                Terminator::Branch {
+                    condition,
+                    shape: BranchShape::Plain,
+                    ..
+                } => match &condition.kind {
+                    ValueKind::Temp(temp) => Some(*temp),
+                    _ => None,
+                },
+                _ => None,
+            };
             let (jump, deferred_inline) = self.emit_block_body(function, current, jump_out, ctx);
+            self.split_condition_temp = enclosing_split;
             let (terminator, span) = {
                 let block = &function.blocks[current];
                 (&block.terminator, block.terminator_span)
