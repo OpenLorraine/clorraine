@@ -63,6 +63,9 @@ pub struct GlobalInfo<'a> {
     pub ty: Ty,
     /// True for a `const`, which may not be assigned.
     pub is_const: bool,
+    /// True for a `volatile` module `let`, whose every read and write is an
+    /// access the program must perform in source order.
+    pub volatile: bool,
     /// The initializer of a `const`, for the typed read fold.
     pub const_init: Option<&'a Expr>,
     /// Span of the name.
@@ -163,6 +166,7 @@ impl<'a> ProgramInfo<'a> {
                                     .cloned()
                                     .unwrap_or_else(Ty::unknown),
                                 is_const: false,
+                                volatile: decl.volatile,
                                 const_init: None,
                                 span: decl.name_span,
                             },
@@ -178,6 +182,7 @@ impl<'a> ProgramInfo<'a> {
                                     .cloned()
                                     .unwrap_or_else(Ty::unknown),
                                 is_const: true,
+                                volatile: false,
                                 const_init: Some(&decl.value),
                                 span: decl.name_span,
                             },

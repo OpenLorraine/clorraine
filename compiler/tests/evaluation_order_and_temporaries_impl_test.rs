@@ -575,3 +575,443 @@ fn should_keep_argument_order_when_a_loop_condition_settles_without_an_update() 
         "{tag}: expected arr, then bump, then arr3:\n{body}"
     );
 }
+
+/// Operands of every ordered construct, one function each: calls (effects,
+/// a stable local, a global read, a member read, a cast, a nested call, a
+/// trapping index, reads only), a binary operator, a struct literal, a dot
+/// receiver, a callee value, a volatile read, `assert`, a settled divisor, a
+/// guarded read before an update, and two owned assignments.
+const ORDER_SOURCE: &str = r#"module spec.eotimpl.order;
+
+import { String, stringOf } from std.text;
+
+struct S { a: i32; b: i32; }
+struct Box<T> { value: T; }
+
+let counter: i32 = 0;
+volatile let vol: i32 = 0;
+
+func next(): i32 {
+    counter = counter + 1;
+    return counter;
+}
+
+func pair(a: i32, b: i32): i32 {
+    return a * 10 + b;
+}
+
+func one(a: i32): i32 {
+    return a;
+}
+
+func plus(a: i32, b: i32): i32 {
+    return a + b;
+}
+
+func pick(n: i32): func(i32): i32 {
+    return one;
+}
+
+func effects(): i32 {
+    return pair(next(), next());
+}
+
+func stableLocal(x: i32): i32 {
+    return pair(x, next());
+}
+
+func globalRead(): i32 {
+    return pair(counter + 0, next());
+}
+
+func memberRead(s: S): i32 {
+    return pair(s.a, next());
+}
+
+func castIsNotCall(n: i32): i32 {
+    return pair(i32(n), n);
+}
+
+func callIsEffect(n: i32): i32 {
+    return pair(one(n), next());
+}
+
+func indexTrap(xs: i32[4], i: i32): i32 {
+    return pair(xs[i], next());
+}
+
+func readsOnly(x: i32, y: i32): i32 {
+    return pair(x + y, x * y);
+}
+
+func binaryRead(): i32 {
+    return counter + next();
+}
+
+func literalFields(): S {
+    return S { a: next(), b: next() };
+}
+
+func receiverFirst(): i32 {
+    return next().plus(next());
+}
+
+func calleeFirst(): i32 {
+    return pick(1)(next());
+}
+
+func volatileRead(): i32 {
+    return unsafe pair(vol + 0, next());
+}
+
+func assertOrder(): void {
+    assert(counter == 0, $"m {next()}");
+}
+
+func settleDivisor(d: i32): i32 {
+    return pair(10 / one(d), next());
+}
+
+func guardedRead(c: bool): bool {
+    let i: i32 = 1;
+    return c && i + i++ == 2;
+}
+
+func boxMove(): i32 {
+    let b: Box<String> = Box<String> { value: stringOf("x") };
+    b = Box<String> { value: b.value };
+    return 0;
+}
+
+func viewAssign(): i32 {
+    let s: String = stringOf("abc");
+    let v: str = s;
+    s = stringOf(v);
+    s = stringOf("plain");
+    return 0;
+}
+
+func main(): i32 {
+    return 0;
+}
+"#;
+
+/// The body of `spec.eotimpl.order`'s function `name`, without `#line` lines.
+fn order_body(emitted: &str, name: &str) -> String {
+    let start = emitted
+        .find(&format!("cl_spec_eotimpl_order_{name}("))
+        .and_then(|first| emitted[first + 1..].find(&format!("cl_spec_eotimpl_order_{name}(")).map(|second| first + 1 + second))
+        .unwrap_or_else(|| panic!("order: no definition of {name}:\n{emitted}"));
+    let text = &emitted[start..];
+    let open = text.find("\n{").expect("a function body") + 2;
+    let end = text[open..].find("\n}").expect("a closing brace") + open;
+    text[open..end].to_owned()
+}
+
+#[test]
+fn should_pin_only_the_call_arguments_a_later_effect_could_reorder() {
+    let tag = "orderargs";
+    let emitted = without_line_directives(&emit(tag, "host", ORDER_SOURCE));
+    let effects = order_body(&emitted, "effects");
+    assert_contains(tag, &effects, "    __cl_tmp0 = cl_spec_eotimpl_order_next();\n    return cl_spec_eotimpl_order_pair(__cl_tmp0, cl_spec_eotimpl_order_next());");
+    // A scalar parameter nothing else writes is stable: no copy.
+    let stable = order_body(&emitted, "stableLocal");
+    assert_absent(tag, &stable, "__cl_tmp");
+    assert_contains(tag, &stable, "pair(x, cl_spec_eotimpl_order_next())");
+    let global = order_body(&emitted, "globalRead");
+    assert_contains(tag, &global, "__cl_tmp0 = (i32)((u32)cl_spec_eotimpl_order_counter + (u32)0);");
+    // A member read of an aggregate is never stable.
+    let member = order_body(&emitted, "memberRead");
+    assert_contains(tag, &member, "    __cl_tmp0 = s.a;\n    return cl_spec_eotimpl_order_pair(__cl_tmp0, cl_spec_eotimpl_order_next());");
+    // A call that names a type is a conversion, not an effect.
+    let cast = order_body(&emitted, "castIsNotCall");
+    assert_absent(tag, &cast, "__cl_tmp");
+    let nested = order_body(&emitted, "callIsEffect");
+    assert_contains(tag, &nested, "__cl_tmp0 = cl_spec_eotimpl_order_one(n);");
+    // A trapping index is checked and read before the later call.
+    let index = order_body(&emitted, "indexTrap");
+    let check = index.find("cl_trap(\"E11211\"").expect("the bounds check");
+    let read = index.find("= xs[__cl_tmp0];").expect("the element read");
+    let call = index.find("cl_spec_eotimpl_order_next()").expect("the later call");
+    assert!(check < read && read < call, "{tag}: check, read, then call:\n{index}");
+    let reads = order_body(&emitted, "readsOnly");
+    assert_absent(tag, &reads, "__cl_tmp");
+}
+
+#[test]
+fn should_evaluate_each_construct_left_to_right_when_a_later_operand_has_an_effect() {
+    let tag = "orderconstructs";
+    let emitted = without_line_directives(&emit(tag, "host", ORDER_SOURCE));
+    let binary = order_body(&emitted, "binaryRead");
+    assert_contains(tag, &binary, "    __cl_tmp0 = cl_spec_eotimpl_order_counter;\n    return (i32)((u32)__cl_tmp0 + (u32)cl_spec_eotimpl_order_next());");
+    // A C compound literal leaves its initializers' order unspecified.
+    let literal = order_body(&emitted, "literalFields");
+    assert_contains(tag, &literal, "    __cl_tmp0 = cl_spec_eotimpl_order_next();\n    return (ClS){ __cl_tmp0, cl_spec_eotimpl_order_next() };");
+    let receiver = order_body(&emitted, "receiverFirst");
+    assert_contains(tag, &receiver, "    __cl_tmp0 = cl_spec_eotimpl_order_next();\n    return cl_spec_eotimpl_order_plus(__cl_tmp0, cl_spec_eotimpl_order_next());");
+    // The callee value is evaluated before the arguments.
+    let callee = order_body(&emitted, "calleeFirst");
+    assert_contains(tag, &callee, "    __cl_tmp0 = cl_spec_eotimpl_order_pick(1);\n    return (__cl_tmp0)(cl_spec_eotimpl_order_next());");
+    // A volatile global read is an access of its own, done in order.
+    let volatile = order_body(&emitted, "volatileRead");
+    assert_contains(tag, &volatile, "__cl_tmp0 = (i32)((u32)cl_spec_eotimpl_order_vol + (u32)0);");
+    // A pinned divisor is filled and checked at its own position.
+    let divisor = order_body(&emitted, "settleDivisor");
+    let fill = divisor.find("__cl_tmp0 = cl_spec_eotimpl_order_one(d);").expect("the divisor fill");
+    let guard = divisor.find("cl_trap(\"E11210\"").expect("the division check");
+    let later = divisor.find("cl_spec_eotimpl_order_next()").expect("the later call");
+    assert!(fill < guard && guard < later, "{tag}: fill, check, then the later call:\n{divisor}");
+}
+
+#[test]
+fn should_test_the_condition_after_evaluating_the_message_when_lowering_assert() {
+    let tag = "orderassert";
+    let emitted = without_line_directives(&emit(tag, "host", ORDER_SOURCE));
+    let body = order_body(&emitted, "assertOrder");
+    let condition = body.find("__cl_tmp0 = (cl_spec_eotimpl_order_counter == 0);").expect("the pinned condition");
+    let message = body.find("cl_spec_eotimpl_order_next();").expect("the message's call");
+    let test = body.find("if (!(__cl_tmp0)) cl_trap(\"E11213\"").expect("the assertion test");
+    assert!(condition < message && message < test, "{tag}: condition, message, then test:\n{body}");
+    // The message's owned text is released on the passing path too.
+    assert!(body.matches("if (__cl_tmp2) { FreeString(__cl_tmp2); }").count() >= 2, "{tag}:\n{body}");
+}
+
+#[test]
+fn should_fill_a_direct_read_first_when_a_guarded_operand_updates_it() {
+    let tag = "orderguarded";
+    let emitted = without_line_directives(&emit(tag, "host", ORDER_SOURCE));
+    let body = order_body(&emitted, "guardedRead");
+    assert_contains(
+        tag,
+        &body,
+        "(c && (((__cl_tmp0 = i), (__cl_tmp1 = i, i = (i32)((u32)__cl_tmp1 + (u32)1)), (__cl_tmp2 = (i32)((u32)__cl_tmp0 + (u32)__cl_tmp1))), (__cl_tmp2 == 2)))",
+    );
+}
+
+#[test]
+fn should_release_the_old_value_after_a_right_side_that_reaches_it() {
+    let tag = "orderassign";
+    let emitted = without_line_directives(&emit(tag, "host", ORDER_SOURCE));
+    let body = order_body(&emitted, "viewAssign");
+    // The right side reads a view of the old value, so it runs first.
+    assert_contains(
+        tag,
+        &body,
+        "        ClString __cl_new_1 = cl_std_text_stringOf(v);\n    if (s) { FreeString(s); }\n    s = NULL;\n        s = __cl_new_1;",
+    );
+    // A right side that reads no storage keeps the release-first store.
+    assert_contains(tag, &body, "    if (s) { FreeString(s); }\n    s = NULL;\n    s = cl_std_text_stringOf(cl_str(\"plain\"));");
+    // Moving a field out of the target needs no save copy.
+    let moved = order_body(&emitted, "boxMove");
+    assert_absent(tag, &moved, "__cl_save");
+}
+
+/// The benchmark loops that the order rule must leave alone: the sieve keeps
+/// its one existing index pin and the local table gains none.
+#[test]
+fn should_add_no_pin_to_the_benchmark_hot_loops() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let sieve = std::fs::read_to_string(root.join("benchmarks/sieve/program.clo")).expect("read the sieve");
+    let emitted = without_line_directives(&emit("sieve", "host", &sieve));
+    let body = function_body("sieve", &emitted, "cl_bench_Sieve_sieveOnce(void)\n{");
+    let stores: Vec<&str> = body
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("__cl_tmp") && line.contains(" = ") && !line.ends_with(" = 0;"))
+        .collect();
+    assert_eq!(stores, vec!["__cl_tmp0 = j;"], "sieve: only the existing pin:\n{body}");
+    let table = std::fs::read_to_string(root.join("benchmarks/local-table/program.clo")).expect("read the table");
+    let emitted = emit("localtable", "host", &table);
+    assert_absent("localtable", &emitted, "__cl_tmp");
+}
+
+#[test]
+fn should_emit_the_order_program_byte_identically_when_compiled_twice() {
+    let scratch = ScratchDir::new("order-twice");
+    let path = scratch.path().join("main.clo");
+    std::fs::write(&path, ORDER_SOURCE).expect("write the program");
+    let first = try_emit_file(&scratch, "host", &path).expect("accepted");
+    let second = try_emit_file(&scratch, "host", &path).expect("accepted");
+    assert!(first == second, "order: the two emissions differ");
+}
+
+/// Fixed-array literals whose elements emit statements of their own while
+/// they are lowered: struct-literal elements with two effectful fields, call
+/// elements with two effectful arguments, and nested rows of plain calls.
+const LITERAL_LEAVES_SOURCE: &str = r#"module spec.eotimpl.leaves;
+
+struct P { a: i32; b: i32; }
+
+let counter: i32 = 0;
+
+func s(n: i32): i32 {
+    counter = counter * 10 + n;
+    return n;
+}
+
+func f(a: i32, b: i32): i32 {
+    return a * 10 + b;
+}
+
+func structs(): i32 {
+    let xs: P[2] = [P { a: s(1), b: s(2) }, P { a: s(3), b: s(4) }];
+    return xs[0].a + xs[1].b;
+}
+
+func calls(): i32 {
+    let ys: i32[2] = [f(s(1), s(2)), f(s(3), s(4))];
+    return ys[0] + ys[1];
+}
+
+func rows(): i32 {
+    let g: i32[2][2] = [[s(1), s(2)], [s(3), s(4)]];
+    return g[0][0] + g[1][1];
+}
+
+func main(): i32 {
+    return structs() + calls() + rows();
+}
+"#;
+
+/// The positions of the calls `s(1)` … `s(4)` in a function body, in order.
+fn call_positions(body: &str) -> Vec<usize> {
+    (1..=4)
+        .map(|n| {
+            body.find(&format!("cl_spec_eotimpl_leaves_s({n})"))
+                .unwrap_or_else(|| panic!("leaves: s({n}) is missing:\n{body}"))
+        })
+        .collect()
+}
+
+#[test]
+fn should_evaluate_fixed_array_literal_leaves_in_order_when_an_element_emits_statements() {
+    let tag = "leaves";
+    let emitted = without_line_directives(&emit(tag, "host", LITERAL_LEAVES_SOURCE));
+    for name in ["structs", "calls", "rows"] {
+        let body = function_body(tag, &emitted, &format!("cl_spec_eotimpl_leaves_{name}(void)\n{{"));
+        let positions = call_positions(body);
+        assert!(
+            positions.windows(2).all(|pair| pair[0] < pair[1]),
+            "{tag}: {name} must evaluate s(1) to s(4) in source order:\n{body}"
+        );
+    }
+    // The first leaf is pinned because a later leaf emits statements of its
+    // own while it is lowered.
+    for name in ["structs", "calls"] {
+        let body = function_body(tag, &emitted, &format!("cl_spec_eotimpl_leaves_{name}(void)\n{{"));
+        assert_contains(tag, body, "__cl_tmp0 = cl_spec_eotimpl_leaves_s(1);");
+    }
+    // A row of plain calls is stored element by element and needs no pin.
+    let rows = function_body(tag, &emitted, "cl_spec_eotimpl_leaves_rows(void)\n{");
+    assert_absent(tag, rows, "__cl_tmp");
+}
+
+/// A compound element assignment whose right side could change the element,
+/// volatile overlay reads through a local pointer and through a `const raw`
+/// register base written as paths, and a plain element store.
+const REVIEW_SOURCE: &str = r#"module spec.eotimpl.review;
+
+struct Regs { a: volatile u16; b: volatile u16; }
+
+let garr: i32[2] = [10, 10];
+let gi: i32 = 0;
+
+func setArr(): i32 {
+    garr[0] = 100;
+    return 1;
+}
+
+func two(a: u16, b: u16): i32 {
+    return i32(a) + i32(b);
+}
+
+func compound(): i32 {
+    garr[gi] += setArr();
+    return garr[0];
+}
+
+func overlay(): i32 {
+    let regs: raw Regs = raw Regs(0x00DFF000);
+    let z: i32 = 0;
+    unsafe {
+        z = two(regs.a, regs.b);
+    }
+    return z;
+}
+
+const CUSTOM: raw Regs = raw Regs(0x00DFF000);
+
+func poke(): u16 {
+    unsafe {
+        CUSTOM.a = 1;
+    }
+    return 0;
+}
+
+func constOverlay(): i32 {
+    let z: i32 = 0;
+    unsafe {
+        z = two(CUSTOM.a, poke());
+        z = two(CUSTOM.a, CUSTOM.b);
+    }
+    return z;
+}
+
+func plainStore(i: i32): i32 {
+    let ys: i32[4] = [1, 2, 3, 4];
+    ys[i] = 7;
+    return ys[i];
+}
+
+func main(): i32 {
+    return compound() + overlay() + constOverlay() + plainStore(1);
+}
+"#;
+
+#[test]
+fn should_read_the_old_element_first_when_a_compound_right_side_can_change_it() {
+    let tag = "reviewcompound";
+    let emitted = without_line_directives(&emit(tag, "host", REVIEW_SOURCE));
+    let body = function_body(tag, &emitted, "cl_spec_eotimpl_review_compound(void)\n{");
+    assert_contains(tag, body, "__cl_tmp1 = cl_spec_eotimpl_review_garr[__cl_tmp0];");
+    assert_contains(
+        tag,
+        body,
+        "= (i32)((u32)__cl_tmp1 + (u32)cl_spec_eotimpl_review_setArr());",
+    );
+}
+
+#[test]
+fn should_read_overlay_fields_in_order_when_the_path_starts_at_a_local_pointer() {
+    let tag = "reviewoverlay";
+    let emitted = without_line_directives(&emit(tag, "host", REVIEW_SOURCE));
+    let body = function_body(tag, &emitted, "cl_spec_eotimpl_review_overlay(void)\n{");
+    assert_contains(tag, body, "    __cl_tmp0 = regs->a;\n    z = cl_spec_eotimpl_review_two(__cl_tmp0, regs->b);");
+}
+
+#[test]
+fn should_read_overlay_fields_in_order_when_the_path_starts_at_a_const_register_base() {
+    let tag = "reviewconstoverlay";
+    let emitted = without_line_directives(&emit(tag, "host", REVIEW_SOURCE));
+    let body = function_body(tag, &emitted, "cl_spec_eotimpl_review_constOverlay(void)\n{");
+    assert_contains(
+        tag,
+        body,
+        "    __cl_tmp0 = cl_spec_eotimpl_review_CUSTOM->a;\n    z = cl_spec_eotimpl_review_two(__cl_tmp0, cl_spec_eotimpl_review_poke());",
+    );
+    assert_contains(
+        tag,
+        body,
+        "    __cl_tmp1 = cl_spec_eotimpl_review_CUSTOM->a;\n    z = cl_spec_eotimpl_review_two(__cl_tmp1, cl_spec_eotimpl_review_CUSTOM->b);",
+    );
+}
+
+#[test]
+fn should_check_a_plain_element_store_once_when_its_right_side_emits_no_statements() {
+    let tag = "reviewplainstore";
+    let emitted = without_line_directives(&emit(tag, "host", REVIEW_SOURCE));
+    let body = function_body(tag, &emitted, "cl_spec_eotimpl_review_plainStore(i32 i)\n{");
+    let store = body.find("= 7;").expect("the store");
+    let checks = body[..store].matches("cl_trap(\"E11211\"").count();
+    assert_eq!(checks, 1, "{tag}: one bounds check before the store:\n{body}");
+}

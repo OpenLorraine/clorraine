@@ -246,6 +246,26 @@ them, re-checked after Phases 2 and 3):
 - A direct read of a variable before its update inside a guarded or loop operand reads the updated
   value (`c && i + i++ == 2` is `false`); this is FR-1 ground and Phase 2 covers it (task 2.3.1).
 
+Found by the Phase 2 review (present at `911f87c1`; listed for filing):
+
+- `ok.assert(msg)` is rejected with `E10212`, though spec/04 §11 says intrinsics are callable as
+  free functions, so dot-call works.
+- A local used only inside a nested store target's index (`grid[d + 5][say(1)] = 3`) is reported
+  unused (`W10000`).
+- vbcc rejects a postfix on a compound literal (`(ClInner){…}.row[0]`, in `readDirect`).
+- A guarded struct literal with a fixed-array field is one C compound literal: a later field's
+  check runs before the earlier fields' effects (`docs/known-limitations.md` §8).
+- A right side that reaches the destination's old value only through a `raw` pointer kept in a
+  global still runs after the release and reads an empty value (`docs/known-limitations.md` §8).
+- A store through a view whose index reassigns the view stores through the new view
+  (`docs/known-limitations.md` §8); the read form is ordered.
+- The checker accepts a shared lend of `x.f` together with a writable lend of `x` in one call
+  (`g(x, x.s)`, `h(ys, ys[0])`), which spec/16 §3 rejects as E10032; the emitter evaluates such a
+  right side before the release, but a loop over the writable lend can still read a freed value.
+- A read-lent owned dereference with an impure pointer (`useS(*(pickP(p)), next())`, unsafe) runs
+  the later argument first.
+- A discarded pure expression statement (`names[j];`) drops its bounds check.
+
 ## Risks and Concerns
 
 | Risk | Likelihood | Impact | Mitigation |

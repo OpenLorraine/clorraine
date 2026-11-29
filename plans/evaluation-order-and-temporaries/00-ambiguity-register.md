@@ -1,6 +1,6 @@
 # Ambiguity Register: Evaluation Order and Temporaries
 
-> **Status**: ✅ GATE PASSED — all 28 items resolved (AR-1, AR-2 from the user's invocation; AR-3..AR-7 by the user on 2026-11-28; AR-27, AR-28 and the AR-7/AR-25 updates by the user in a follow-up round the same day; AR-8..AR-26 delegated by `--auto-design`, provenance below; no complexity escalation); runtime items AR-29 and AR-30 resolved during execution (delegated, provenance in their notes)
+> **Status**: ✅ GATE PASSED — all 28 items resolved (AR-1, AR-2 from the user's invocation; AR-3..AR-7 by the user on 2026-11-28; AR-27, AR-28 and the AR-7/AR-25 updates by the user in a follow-up round the same day; AR-8..AR-26 delegated by `--auto-design`, provenance below; no complexity escalation); runtime items AR-29..AR-35 resolved during execution (delegated, provenance in their notes; AR-33 amended after the Phase 2 review)
 > **Last Updated**: 2026-11-29 (preflight amendments: AR-5, AR-8..AR-12, AR-14..AR-24, AR-26, AR-27 reopened or refined and re-resolved; see §Preflight amendments. Execution adds runtime items from AR-29, root invocation `ad-ep-eot-7f3a91c2`)
 > **Mode**: `--auto-design` (policy version 1, root invocation `ad-eot-eca2bb29`); scope mode strict
 > **Baseline**: `main` at `a995cd87`
@@ -37,6 +37,10 @@
 | 28 | UX & presentation | `E10035` names the generated owner `__cl_owned0` (`ys[0] = mk("xy").v; return ys[0];`) | follow the existing spec-test rule / leave | **User:** fix it, following the existing spec-test rule (mechanism read from that rule in AR-28's note) | ✅ Resolved |
 | 29 | Process (runtime) | `--auto-commit` says commit and push after each verified task, but tasks 1.1.1, 2.1.1, 3.1.1, and 4.1.1 add spec tests that are red until their phase's implementation lands, so a per-task push would put a red `make check` on `main` | per task / per phase after the gate and review | **AI — delegated by --auto-design:** one commit and push per phase, after the phase gate and the phase review, plus follow-up commits for review fixes (see note) | ✅ Resolved |
 | 30 | Technical (runtime) | Task 1.3.1 showed `while (i + id(i++) < 3)` reading the left `i` after the update: a call argument's location pin (`pin_operand_location` → `settle_projection_base`) settles a deferred `Materialize` into a statement whenever `defer_move_outs == 0`, also inside a loop condition, so the now-deferred update ran in the loop head ahead of the condition's earlier per-iteration fill (and the loop lost its structured shape) | settle only in eager contexts / keep the update a bare `Unary` in loop conditions / special-case update arguments in `own/call.rs` | **AI — delegated by --auto-design:** keep an integer update's fill deferred inside a loop condition: `settle_projection_base` does not settle a loop-condition `Materialize` whose value is an update; every other fill settles as before (narrowed after the Phase 1 review, see note) | ✅ Resolved |
+| 31 | Testing (runtime) | The Phase 1 reviews found order shapes inside FR-1 that no ST case covers: a loop-condition operand that must run before a later loop-head statement (a settled index base or a by-value fixed-array argument), and a direct read before an update inside a guarded or loop operand (`c && i + i++ == 2` is `false` today) | add spec cases / add impl tests only / leave | **AI — delegated by --auto-design:** add ST-52 and ST-53 to Phase 2's spec set (see note) | ✅ Resolved |
+| 32 | Technical (runtime) | ST-52 and ST-53 stay red with deferred pins alone: a loop condition's later argument with no C value form is bound by a loop-head statement that runs before an earlier operand's per-iteration fill, and a guarded pin of a pure read is a no-op | statement pins for a loop condition that emits head statements anyway, and a forced deferred fill for a guarded pure read / defer the head statements into the prefill | **AI — delegated by --auto-design:** the first option (see note) | ✅ Resolved |
+| 33 | Technical (runtime) | AR-4's mechanism (evaluate every non-stable right side before releasing the old value) breaks the immutable `codegen_run_spec_test.rs:488-515` (`assignment_drops_the_old_value`: `f = OpenFile();` must print `open, close, open, close`, "Assigning to a live owned target releases the old value first") | release first unless the right side can reach the old value / temporary first for every non-stable right side (needs a spec-test change) | **AI — delegated by --auto-design:** release first unless the right side reads storage that can reach the old value (a view, pointer, or handle, a loop alias, or any read when the destination is a global); surfaced to the owner (see note) | ✅ Resolved |
+| 34 | Technical (runtime) | The pin sweep found (1) a fixed-array literal whose element emits pins while it is lowered runs those pins ahead of an earlier element's store-time parts (`[P { a: s(1), b: s(2) }, P { a: s(3), b: s(4) }]` ran `1324`), and (2) an owning element store through a pointer released the old element before a right side that may reach it (a pinned view in a temporary, or any call when the container is not local) | flattened leaf pins and the save path for such element stores / leave both | **AI — delegated by --auto-design:** the first option (see note) | ✅ Resolved |
 
 ## Coverage Map
 
@@ -386,6 +390,147 @@ condition). Strongest counterargument: other loop-condition shapes that settled 
 keep it deferred, which can move their impl pins. Confidence: High. Hardening: in-context;
 reversible; the full gate and the phase review check the blast radius. Policy version: 1 · Root
 invocation ID: ad-ep-eot-7f3a91c2 · Reopen triggers: an order regression in a loop condition.
+
+**AR-31 (runtime, exec-plan 2026-11-29):** Authority: AI — delegated by --auto-design.
+Eligibility: testing strategy inside FR-1 and AR-15 (no product, scope, or spec change; no existing
+case changes). Objective: the spec suite is the oracle for every FR-1 context the reviews showed
+broken. Decision: ST-52 (three loop-condition shapes, from the Phase 1 semantics re-review) and
+ST-53 (four guarded and loop shapes, from the Phase 1 correctness review's PE-1) join Phase 2's
+spec, red, and green sets; acceptance criterion 1 reads ST-1..ST-53. Evidence: the re-review
+probes print `f4 0 0 1`, `two 1 0` (head = base); PE-1 prints `false` for `c && i + i++ == 2`.
+Rejected alternatives: impl tests only (emitted-C text does not judge behaviour; the spec suite
+is where FR-1 is pinned); leaving them (the phase would ship knowing an FR-1 context is broken).
+Strongest counterargument: the spec set grows during execution. Confidence: High. Hardening:
+in-context. Policy version: 1 · Root invocation ID: ad-ep-eot-7f3a91c2 · Reopen triggers: a case
+the front end rejects for an unrelated reason (reported, never rewritten).
+
+**AR-32 (runtime, exec-plan 2026-11-29):** Authority: AI — delegated by --auto-design.
+Eligibility: compiler mechanism inside AR-15 (pin form per context). Objective: FR-1 order in loop
+conditions and guarded operands (ST-52, ST-53) with no new pin form. Decision: (1) a loop condition
+whose lowering emits loop-head statements anyway — an eagerly evaluated call argument or dot
+receiver with no C value form (`argument_needs_statement_position`), or an element or member of a
+by-value fixed-array call result — is lowered with statement pins (`loop_condition_statements`):
+its pins and settles become head statements in source order, which rerun before every test
+because such a loop already takes the flat `goto` form; every other loop condition keeps deferred
+per-iteration fills; (2) a guarded pin of a pure, copyable scalar read is a forced deferred fill
+(`materialize_forced`), so `c && i + i++ == 2` reads `i` first. Evidence: before the change ST-52(a)
+printed `arr 10` before `say 0` (the argument's `__cl_ownedN` binding was a head statement) and
+ST-53 printed `false 2`; after it ST-1..ST-53 pass on every leg in all three runs. Rejected
+alternatives: moving the head statements into the prefill (the owned-argument and fixed-array
+bindings have no deferred form; a large change); statement pins for every loop condition
+(flattens every loop with a pin, and orders badly against the deferred owned-call fills
+`materialize_owned_calls` creates). Strongest counterargument: a nested shape whose head statement
+comes from a construct the predicate does not see keeps the base mixing. Confidence: Med-High.
+Hardening: in-context; the phase review checks loop-condition shapes. Policy version: 1 · Root
+invocation ID: ad-ep-eot-7f3a91c2 · Reopen triggers: a loop-condition order regression; a loop that
+loses its structured shape without needing head statements.
+
+**AR-33 (runtime, exec-plan 2026-11-29; surfaced to the owner):** Authority: AI — delegated by
+--auto-design. Eligibility: compiler mechanism for the user's AR-4 ruling ("include" the recorded
+use-after-free of a right side that reads a view of the old value); constrained by AR-21 (an
+immutable spec test may not change). Objective: the AR-4 use-after-free fixed, every spec test
+unchanged. Decision: `emit_assign` releases the old value first, as spec/03 O3 says ("Assignment
+drops the live old value of the target first, then stores the new value"), unless the right side
+can reach the old value: it reads a place or temporary whose type can hold a view, a pointer, or a
+handle (anything but scalars and fixed arrays or structs built only from them), or the destination
+is not a local (a global, a pointer target, a loop alias). Then the right side is evaluated into a
+`__cl_new` scratch local, the old value is released, and the scratch value is stored. Evidence:
+the plan's broader form ("every right side that is not stable") made `f = OpenFile();` print
+`open, open, close, close`, failing `codegen_run_spec_test.rs:488-515`; with this rule that test
+and ST-24 (`s = stringOf(v)`, ASan clean, `abc`) both pass; spec/04 §3 says only that the old value
+"is dropped before the store". Rejected alternatives: the broader form (needs a spec-test change,
+which is reserved); triggering only on named view bindings (misses a view the order pins already
+copied into a `__cl_tmpN`). Strongest counterargument: AR-4's wording reads "the right side is
+evaluated before the old value is released" for every right side; with this rule a right side
+that cannot observe the old value (a call over constants) still runs after the release, so a
+deleter's effects come first there, exactly as the immutable test requires. Confidence: High.
+Hardening: in-context; surfaced in the session summary for the owner. Policy version: 1 · Root
+invocation ID: ad-ep-eot-7f3a91c2 · Reopen triggers: the owner prefers the broader order (it needs
+the spec-test change); an accepted program whose right side reaches the old value through storage
+this rule does not count.
+
+**AR-34 (runtime, exec-plan 2026-11-29):** Authority: AI — delegated by --auto-design.
+Eligibility: compiler mechanism inside FR-1, FR-2, and AR-33; necessary corrections of problems the
+Phase 2 change exposed. Decision: (1) the outermost fixed-array literal in an eager context decides
+order pins over all of its leaf elements at once (nested rows flattened, `literal_leaf_pins`): a
+non-stable leaf is pinned whole when a later leaf may emit statements while it is lowered (its own
+order pins, an update, an effectful template part, an owned call argument's binding); rows are
+never copied, and a leaf's own nested literals decide their own pins; (2) `StorePointer` keeps the
+old element alive until the right side has run (its existing save path) also when the right side
+reads storage that can reach the element and the element belongs to a local or temporary, or, for
+any other container, whenever the right side is not a constant — the AR-33 rule for element stores.
+Evidence: the executor's probe (`1324` against `1234` at base); after the change `p 1234`, `q 1234`,
+`f 12 34`, `g 1 2 3 4`, `r 123456`, `h 1 2 3 3` on host `-O0`/`-O2` under ASan and UBSan; the
+rejected first form (pin any leaf before an effectful leaf) added a temporary to every literal with
+two calls and moved 19 more pins. Rejected alternatives: per-field stores for struct elements
+(emitter machinery); leaving the element-store order (a pinned view argument would reach freed
+memory). Strongest counterargument: the may-emit-statements predicate mirrors the pin sites and must
+follow them if they change. Confidence: Med-High. Hardening: in-context; impl test
+`should_evaluate_fixed_array_literal_leaves_in_order_when_an_element_emits_statements`; the phase
+review checks literal shapes. Policy version: 1 · Root invocation ID: ad-ep-eot-7f3a91c2 · Reopen
+triggers: a fixed-array literal evaluated out of order; a pin site added without the predicate.
+
+**AR-33 (amended after the Phase 2 review, SR-006):** the "can reach the old value" test is
+narrowed. A read counts only when its type can hold a view or a pointer: a string or array view, a
+`cstring`, a `raw` pointer, a closure, a type parameter, or an aggregate that holds one (owned
+handles, boxes of such types, function pointers, and `static str` no longer count; a recursive
+struct is walked once). Every destination but a global is treated as a local: a parameter, an
+out-slot, a capture, and a loop alias are reachable only through what the right side reads, since a
+global cannot be lent. A store through a `raw` pointer or into a global keeps the save path for
+any right side that is not a constant. Evidence: the review's `a = mk2(4, b)` (an unrelated `Tok`),
+`a = mk(idOf(b) + 3)`, and the `borrow Tok?` out-parameter flipped to right-side-first at the
+reviewed head; after the change they release first again, as at `911f87c1` and as spec/06 §4
+states for out-parameters (ST-61 `drop 3`, `mk 4 5`, `drop 19`, `mk 20`), while every AR-4 view
+shape and a right side that names the destination itself (`a = stringOf(a)`, `a = mk2(4, a)`,
+`ss[0] = mk2(5, ss[0])`, the existing `__cl_save` path) stay ASan clean. Strongest
+counterargument: a right side that reaches the old value through a global `raw` pointer to an
+address-taken local still releases first (unsafe code; the slot is cleared, so it reads an empty
+value, not freed memory). Confidence: Med-High. Reopen triggers: unchanged, plus an accepted safe
+program whose right side reaches the old value through a handle.
+
+**AR-35 (runtime, exec-plan 2026-11-29, Phase 2 review fixes):** Authority: AI — delegated by
+--auto-design. Eligibility: necessary corrections of 🔴/🟠 review findings inside FR-1, FR-2,
+FR-11, AR-4, AR-27, and AR-34; no spec change and no new pin form. Decisions: (1) a guarded order
+pin of a non-duplicable or maybe-owning place, member, element, or dereference read leaves it a
+read of its container (a copy into an owning temporary freed the element twice); (2) a writable
+lend or a `take` of a duplicable value binds a copy, so it pins like any value; only a
+non-duplicable lend keeps its location and only a moving `take` keeps its place; (3) the AR-34
+may-emit-statements predicate also counts a call argument or dot receiver with no C value form;
+(4) an index base that is a view descriptor is copied; (5) an `assert` message with no effect still
+runs its runtime checks (lowered as a discarded value); (6) a literal operand in a statement-mode
+loop condition pins as in an eager context; (7) an element store's bounds check runs at the target's
+position whenever the right side emits statements of its own; a compound element assignment pins
+the old element when the right side could change it; a nested element target settles its base
+before its index; (8) a path `regs.a` whose head is a local overlay pointer is an effect; (9) a
+deferred loop condition settles no `Materialize` into a loop-head statement; (10) a struct-literal
+store whose type needs a release builds into a scratch local unless the store is stable. Evidence:
+each review reproduction fails on the reviewed state and passes after the change (ST-54..ST-61,
+impl cases `reviewcompound`, `reviewoverlay`, `reviewplainstore`); ASan and UBSan clean. Left as a
+documented limitation (pre-existing, base behaves the same): SR-005, a guarded struct literal with
+a fixed-array field (row widened in `docs/known-limitations.md` §8). Strongest counterargument: the
+predicates of (3), (7), and (9) mirror pin sites and must follow them. Confidence: Med-High.
+Hardening: one re-review of the fix diff. Policy version: 1 · Root invocation ID:
+ad-ep-eot-7f3a91c2 · Reopen triggers: a guarded or loop-condition order regression; a bounds check
+after a right-side effect.
+
+**AR-35 (continued, after the Phase 2 re-review):** the single re-review found residuals of the
+same findings; each got a delegated fix with no further re-review (policy): (11) an owned store
+into a parameter or captured destination evaluates the right side first when it reads a
+parameter, a capture, or a temporary whose type could carry or reach the old value (the caller may
+lend the old value alongside, `g(x, x.s)`, which the checker accepts); (12) string and array views
+count as reaching only when the destination's type can be viewed (`String`, `Buffer`, fixed arrays,
+boxes, and aggregates or type parameters holding them), so reopening an opaque handle through a
+view parameter (spec/06 §4 `openInto`) releases first again; (13) a path through an overlay struct
+rooted at a module `const raw` or `let` base is an effect, and a path through any `raw` pointer is
+never Stable; (14) the may-emit-statements predicate counts the callable value's and dot receiver's
+order pins; (15) the raw-dereference element store emits the target's bounds check at the target
+position like the plain store; (16) an `assert` condition with its own runtime check is stored
+before the message's checks; (17) an indexed fixed-array literal pins its copyable elements before
+the index; (18) a fixed-array `take` or writable lend keeps its place under a pin, as an unpinned
+one does. Evidence: ST-62..ST-67 and impl case `reviewconstoverlay` (each reproduction failed on
+the re-reviewed head); `cargo test --workspace` exit 0. Left documented (pre-existing, base
+behaves the same): a store through a view reassigned by its own index, a struct literal with a
+fixed-array field read as a value, and the unsafe-only reaches of the global-`raw` row.
 
 ## Preflight amendments
 

@@ -570,11 +570,15 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("sti-impl8", source);
-    assert_contains("sti-impl8", &emitted, "__cl_return_1.w = first();");
-    assert_before("sti-impl8", &emitted, "__cl_return_1.w = first();", "make(__cl_tmp0);");
-    assert_contains("sti-impl8", &emitted, "__cl_tmp2 = __cl_tmp0[__cl_tmp1];");
+    // The earlier field's call is stored in a temporary before the later
+    // field's call runs, which renumbers the later temporaries; `first()`
+    // still runs before `make()`.
+    assert_contains("sti-impl8", &emitted, "__cl_tmp0 = first();");
+    assert_before("sti-impl8", &emitted, "__cl_tmp0 = first();", "make(__cl_tmp1);");
+    assert_contains("sti-impl8", &emitted, "__cl_return_1.w = __cl_tmp0;");
+    assert_contains("sti-impl8", &emitted, "__cl_tmp3 = __cl_tmp1[__cl_tmp2];");
     // A duplicable element copies: the source slot keeps its value.
-    assert_absent("sti-impl8", &emitted, "cl_zero(&__cl_tmp0[__cl_tmp1]);");
+    assert_absent("sti-impl8", &emitted, "cl_zero(&__cl_tmp1[__cl_tmp2]);");
     let output = run_host("sti-impl8-run", source);
     assert_exit("sti-impl8-run", &output, 42);
 }
@@ -904,13 +908,16 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("sti-impl17", source);
+    // The `out` literal's elements are now evaluated in source order, which
+    // pins each element's first field and then the element itself before the
+    // next element, so the store index is a later temporary (`__cl_tmp7`).
     assert_contains(
         "sti-impl17",
         &emitted,
-        "if ((*(&(out[__cl_tmp0]))).a) { FreeString((*(&(out[__cl_tmp0]))).a); }",
+        "if ((*(&(out[__cl_tmp7]))).a) { FreeString((*(&(out[__cl_tmp7]))).a); }",
     );
-    assert_contains("sti-impl17", &emitted, "(*(&(out[__cl_tmp0]))).a = NULL;");
-    assert_absent("sti-impl17", &emitted, "*(&(out[__cl_tmp0])).a");
+    assert_contains("sti-impl17", &emitted, "(*(&(out[__cl_tmp7]))).a = NULL;");
+    assert_absent("sti-impl17", &emitted, "*(&(out[__cl_tmp7])).a");
     let output = run_host("sti-impl17-run", source);
     assert_exit("sti-impl17-run", &output, 3);
 }

@@ -1933,6 +1933,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         operand: Box::new(projected.clone()),
                     },
                 );
+                // The target's bounds check runs at the target's position when
+                // the right side emits statements of its own, as for a plain
+                // element store; a compound store's old-value read checks it
+                // there already.
+                if compound.is_none() && (pin || self.may_emit_statements(value)) {
+                    self.emit(Statement::Guards {
+                        checks: vec![pointer.clone()],
+                    });
+                }
                 // A raw-deref read on the right side names its pointer through
                 // a dereference, not a place walk; mark those bindings used
                 // before lowering the value.
@@ -1941,8 +1950,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     Some(binary) => {
                         // The compound store reads the selected storage through
                         // that same address, before the side runs; an updating
-                        // side materializes the read first.
-                        let element = if pin {
+                        // side, or one that could change the storage,
+                        // materializes the read first.
+                        let pin_read = self.operand_pins(&[(target, None), (value, None)])[0];
+                        let element = if pin || pin_read {
                             self.pin_update_value(projected)
                         } else {
                             projected
@@ -2365,7 +2376,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         return;
                     }
                     let place = self.target_place(&PlaceTarget::Local(id, projections.clone()));
-                    self.emit_assigned(place, &target_ty, value, compound)
+                    self.emit_assigned(target, place, &target_ty, value, compound)
                 };
                 if projections.is_empty() {
                     self.bind_value(id, &target_ty, value, lowered.as_ref(), target.span);
@@ -2608,7 +2619,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             return;
                         }
                         let place = self.target_place(&PlaceTarget::Global(id, projections));
-                        let _ = self.emit_assigned(place, &target_ty, value, compound);
+                        let _ = self.emit_assigned(target, place, &target_ty, value, compound);
                     }
                 }
                 self.view_destination_adopts = saved_adopts;
@@ -4819,6 +4830,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// Emits the store for an assignment, plain or compound.
     fn emit_assigned(
         &mut self,
+        target: &'a Expr,
         place: Place,
         ty: &Ty,
         value: &'a Expr,
@@ -4831,10 +4843,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // contains an update, the read and the whole side travel
                 // through statement temporaries in that order, so the emitted
                 // C has one defined sequence instead of one unsequenced store
-                // expression.
+                // expression. The read is also stored first whenever the right
+                // side could change it (`g += bumpG()` reads `g` before the
+                // call).
                 let pin = super::lower::contains_update(value);
+                let pin_read = self.operand_pins(&[(target, None), (value, None)])[0];
                 let left = Value::place(place.clone());
-                let left = if pin { self.pin_update_value(left) } else { left };
+                let left = if pin || pin_read { self.pin_update_value(left) } else { left };
                 let right = self.lower_value(value);
                 let right = if pin { self.pin_update_value(right) } else { right };
                 self.emit_compound_store(binary, place, ty, left, right.clone());
@@ -5113,7 +5128,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return None;
         };
         let element_ty = self.ty(target);
+        let pin_base = self.operand_pins(&[(base, None), (index, None)])[0];
         let base_value = self.lower_value(base);
+        // The base's location evaluates before the index: a nested element
+        // (`grid[idx(0)][idx(1)]`) settles its own index here when the index
+        // could reorder it, and a read-modify-write settles any deferred part
+        // of the base so the address and the read evaluate it once.
+        let base_value = if pin_base || (shared && !super::lower::is_pure_value(&base_value)) {
+            self.pin_operand_location(base_value)
+        } else {
+            base_value
+        };
         // An assignment through a conditional base materializes it, which
         // moves the chosen owned arm.
         self.mark_read_conditional_move(base);
@@ -5184,7 +5209,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             if skip_transfer {
                 return None;
             }
-            return self.emit_assigned(place, &element_ty, value, compound);
+            return self.emit_assigned(target, place, &element_ty, value, compound);
         }
         // The target's location evaluates before the right-hand side, so its
         // base and index are always pinned: a call in the right-hand side may
@@ -5203,12 +5228,25 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             });
             return None;
         }
+        // The target's bounds check belongs to the target's position: when
+        // the right-hand side emits statements of its own while it is lowered
+        // (its order pins, an update), the check runs first, here. The store
+        // repeats it on the settled index, which reads only temporaries; a
+        // right-hand side with no statements keeps the single check at the
+        // store, which already precedes every effect of the value.
+        if pin || self.may_emit_statements(value) {
+            self.emit(Statement::Guards {
+                checks: vec![pointer.clone()],
+            });
+        }
         let mut prepared_view = None;
         let stored = match compound {
             Some(binary) => {
                 // The element's current value is read before the side runs, so
-                // an updating side materializes it first.
-                let element = if pin {
+                // an updating side, or one that could change the element,
+                // materializes it first.
+                let pin_read = self.operand_pins(&[(target, None), (value, None)])[0];
+                let element = if pin || pin_read {
                     self.pin_update_value(element)
                 } else {
                     element

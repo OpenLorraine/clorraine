@@ -78,6 +78,8 @@ Generic bodies and their instances use the same rule; a value of a generic type 
 | Eager (statement level) | a statement at the operand's own position (`pin_update_value` style `Statement::Assign`; `Adopt` for an adopted copy; `materialize_owned_argument` for an owned value) |
 | `&&`/`||` right operand, `?:` arm | a deferred `Materialize`, filled in tree order by the guarded comma form |
 | Loop condition (`while`, `do`, `for` middle) | a deferred fill re-run on every evaluation (`materialize_loop_condition_operand`) |
+| Loop condition that emits loop-head statements anyway (runtime AR-32) | a head statement at the operand's own position; the flat loop reruns its head before every test |
+| Guarded pure scalar read (runtime AR-32) | a forced deferred fill (`materialize_forced`) |
 
 A bare deferred `Materialize` that reaches an eager context (`own/lower.rs:405-412`,
 `own/call.rs:715-731`, `materialize_guard_operand`) and is pinned is **settled at its own
@@ -108,18 +110,32 @@ guards, the value itself (discarded), and the release of an owned `String` it cr
 tests the condition (the pinned value when one exists) and traps with `E11213`. A message whose
 own evaluation faults now faults although the condition holds (`assert(z == 0, $"bad {10 / z}")`
 with `z == 0` faults with `E11210`, ST-46(d)); that follows from AR-27's ruling that the message
-is always evaluated.
+is always evaluated. _(Execution note: the ownership pass evaluates the message through the
+existing discarded-expression lowering — guards, effects, the release of an owned result — after
+the pinned condition and before the `assert` statement, so the emitter's rendering of the
+condition test stays as it is.)_
 
 #### Assignment order (AR-4)
 
-`emit_assign` (`codegen/function.rs:1777-1931`) evaluates the right side before it releases the
-target's old value whenever the right side is not S: the value is stored into a temporary, the old
-value is released, then the temporary is stored. The existing `__cl_save` path (right side names
-the target) stays. `stage_spec_test.rs:2602-2623` (`b = Box<String> { value: b.value };`) must
-stay free of `__cl_save`: its right side moves a field out of the target, so it is not S and takes
-the temporary-first path, and that path never writes a save copy (the moved field is already
-empty when the old value is released). An impl test pins that shape. The ownership pass records
-the same order, so liveness sees the release after the right side's reads.
+_(As amended at execution by runtime AR-33.)_ `emit_assign` (`codegen/function.rs`) evaluates the
+right side before it releases the target's old value whenever the right side can reach the old
+value — it reads a place or temporary whose type can hold a view, a pointer, or a handle, or the
+destination is not a local: the value is stored into a `__cl_new` scratch local, the old value is
+released, then the scratch value is stored. A right side that cannot reach the old value (a call
+over constants, `f = OpenFile();`) keeps today's release-first order, which spec/03 O3 states and
+`codegen_run_spec_test.rs:488-515` pins. The existing `__cl_save` path (right side names the
+target) stays. `stage_spec_test.rs:2602-2623` (`b = Box<String> { value: b.value };`) must stay
+free of `__cl_save`. The ownership pass records no old-value release before the right side's
+reads, so it needs no change.
+
+_(Narrowed after the Phase 2 review, runtime AR-33 amendment and AR-35 (11), (12).)_ A read counts
+only when its type can hold a view or a pointer (owned handles, boxes of such types, function
+pointers, and `static str` do not), and a string or array view counts only when the destination's
+type can be viewed (`String`, `Buffer`, fixed arrays, boxes, and aggregates holding them). Every
+destination but a global is reachable only through what the value reads, except that a parameter
+or captured destination also waits for a right side that reads a parameter, capture, or temporary
+whose type could carry or reach the old value (the caller may have lent the old value alongside).
+A struct-literal store that is not stable builds into a `__cl_lit_N` scratch local the same way.
 
 ## Implementation Details
 

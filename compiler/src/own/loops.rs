@@ -54,9 +54,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.eval(&decl.condition);
         self.in_loop_condition_check = saved_condition_check;
         let saved_loop_condition = self.in_loop_condition;
+        let saved_statements = self.loop_condition_statements;
         self.in_loop_condition = true;
+        self.loop_condition_statements = self.loop_condition_needs_statements(&decl.condition);
         let mut condition = self.lower_value(&decl.condition);
         self.in_loop_condition = saved_loop_condition;
+        self.loop_condition_statements = saved_statements;
         self.materialize_owned_calls(&mut condition);
         if Self::contains_discard_then(&condition) {
             condition = self.materialize_loop_condition_operand(condition);
@@ -159,9 +162,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.eval(&decl.condition);
         self.in_loop_condition_check = saved_condition_check;
         let saved_loop_condition = self.in_loop_condition;
+        let saved_statements = self.loop_condition_statements;
         self.in_loop_condition = true;
+        self.loop_condition_statements = self.loop_condition_needs_statements(&decl.condition);
         let mut condition = self.lower_value(&decl.condition);
         self.in_loop_condition = saved_loop_condition;
+        self.loop_condition_statements = saved_statements;
         self.materialize_owned_calls(&mut condition);
         if Self::contains_discard_then(&condition) {
             condition = self.materialize_loop_condition_operand(condition);
@@ -355,9 +361,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let condition = match &decl.condition {
             Some(condition) => {
                 let saved_loop_condition = self.in_loop_condition;
+                let saved_statements = self.loop_condition_statements;
                 self.in_loop_condition = true;
+                self.loop_condition_statements = self.loop_condition_needs_statements(condition);
                 let mut lowered = self.lower_value(condition);
                 self.in_loop_condition = saved_loop_condition;
+                self.loop_condition_statements = saved_statements;
                 self.materialize_owned_calls(&mut lowered);
                 if Self::contains_discard_then(&lowered) {
                     lowered = self.materialize_loop_condition_operand(lowered);

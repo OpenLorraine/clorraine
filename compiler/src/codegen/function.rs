@@ -1060,6 +1060,7 @@ impl<'a> Emitter<'a> {
                     } else if value_reads_named_binding(value)
                         || value_reads_alias(value)
                         || value_moves_pointee(value)
+                        || self.element_store_reads_old_value(pointer, value)
                     {
                         // The pointer addresses the container the element
                         // belongs to, so a right-hand side that reads a named
@@ -1786,6 +1787,233 @@ impl<'a> Emitter<'a> {
         self.push(&format!("        {target_c} = {lowered};"));
     }
 
+    /// True when an owning store's value cannot observe the destination's
+    /// old value, so the old value may be released before the value is
+    /// evaluated (the language releases the old value, then stores the new
+    /// one).
+    ///
+    /// The old value can only be reached through storage that holds a view, a
+    /// pointer, or a handle into it, so a value that reads no such storage —
+    /// a call over constants, a literal, a read of scalars — cannot observe
+    /// the release. A global destination is visible to every call, so any
+    /// value other than a bare constant is evaluated first there; every other
+    /// destination is reachable only through what the value reads.
+    fn store_value_is_stable(&self, target: &Place, value: &Value) -> bool {
+        if store_value_is_constant(value) {
+            return true;
+        }
+        // A local, a compiler temporary, a parameter (a lent slot is always a
+        // caller's frame storage, because a global cannot be lent), a
+        // captured binding, and a loop alias are reachable only through what
+        // the value reads; a global is visible to any call.
+        if matches!(target.base, PlaceBase::Global(_)) {
+            return false;
+        }
+        // A string or array view can lead only to storage a view can be
+        // taken of; an opaque handle such as a file has none, so reopening
+        // one (`f = openFile(toCString(path), …)`) still closes it first.
+        let views = self.type_viewable(&self.resolved_place_ty(target));
+        // A parameter or a captured binding may be the same storage as
+        // another argument the caller lent alongside it (`g(x, x.s)` passes
+        // the old `x.s` handle as `c`), so a value that reads a parameter, a
+        // capture, or a temporary copied from one, whose type could carry the
+        // old value or reach it, is evaluated first there.
+        let may_alias = |ty: &Ty| self.type_reaches_storage(ty, views) || self.type_holds_handle(ty);
+        if matches!(target.base, PlaceBase::Param(_) | PlaceBase::EnvField { .. })
+            && value_reads_with(
+                value,
+                &|place| {
+                    matches!(place.base, PlaceBase::Param(_) | PlaceBase::EnvField { .. })
+                        && may_alias(&self.resolved_place_ty(place))
+                },
+                &|temp| may_alias(&self.resolved_value_ty(temp)),
+            )
+        {
+            return false;
+        }
+        !self.value_reads_reaching_storage(value, views)
+    }
+
+    /// True when a value of `ty` holds an owned handle or box (directly, in a
+    /// fixed array, or in a struct field or type argument), so a copy of it
+    /// may be the very handle another binding owns. A type parameter or an
+    /// unknown type is assumed to hold one.
+    fn type_holds_handle(&self, ty: &Ty) -> bool {
+        self.type_holds_handle_in(ty, &mut Vec::new())
+    }
+
+    /// The walk behind [`Self::type_holds_handle`]; `visiting` breaks
+    /// recursion through a recursive struct.
+    fn type_holds_handle_in(&self, ty: &Ty, visiting: &mut Vec<Ty>) -> bool {
+        let ty = self.substitute(ty);
+        match &ty.kind {
+            TyKind::Handle(_) | TyKind::Box(_) | TyKind::Param(_) | TyKind::Unknown => true,
+            TyKind::Array { element, extents } if extents.iter().all(Option::is_some) => {
+                self.type_holds_handle_in(element, visiting)
+            }
+            TyKind::Struct(name, args) => {
+                if visiting.contains(&ty) {
+                    return false;
+                }
+                visiting.push(ty.clone());
+                let holds = args.iter().any(|arg| self.type_holds_handle_in(arg, visiting))
+                    || self
+                        .sema
+                        .table
+                        .struct_fields(name)
+                        .unwrap_or(&[])
+                        .iter()
+                        .any(|(field, _)| {
+                            self.sema
+                                .table
+                                .instance_field(&ty, field)
+                                .is_none_or(|field_ty| self.type_holds_handle_in(&field_ty, visiting))
+                        });
+                visiting.pop();
+                holds
+            }
+            _ => false,
+        }
+    }
+
+    /// True when an owning store through `pointer` must evaluate `value`
+    /// before it releases the element's old value.
+    ///
+    /// The rule matches [`Self::store_value_is_stable`]: an element of frame
+    /// storage is reachable only through what the value reads, so only a
+    /// value that reads storage able to reach it (a pinned view argument in a
+    /// temporary, for example) waits; an element of a global or behind a
+    /// `raw` pointer is visible to any call, so every value but a constant
+    /// waits.
+    fn element_store_reads_old_value(&self, pointer: &Value, value: &Value) -> bool {
+        if store_value_is_constant(value) {
+            return false;
+        }
+        if pointer_targets_local_storage(pointer) {
+            self.value_reads_reaching_storage(value, true)
+        } else {
+            true
+        }
+    }
+
+    /// True when `value` reads a place or compiler temporary (a pinned view
+    /// argument, for example) whose type can reach other storage (see
+    /// [`Self::type_reaches_storage`]); with `views` false, string and array
+    /// views do not count.
+    fn value_reads_reaching_storage(&self, value: &Value, views: bool) -> bool {
+        value_reads_with(
+            value,
+            &|place| self.type_reaches_storage(&self.resolved_place_ty(place), views),
+            &|temp| self.type_reaches_storage(&self.resolved_value_ty(temp), views),
+        )
+    }
+
+    /// True when a view can be taken of storage a value of `ty` owns: a
+    /// `String` or `Buffer`, a fixed array (a slice of it), a box, or an
+    /// aggregate, closure, or type parameter that may hold one.
+    ///
+    /// Any other owned handle (a file, a window, a user handle) is opaque:
+    /// safe code cannot derive a string or array view from it.
+    fn type_viewable(&self, ty: &Ty) -> bool {
+        self.type_viewable_in(ty, &mut Vec::new())
+    }
+
+    /// The walk behind [`Self::type_viewable`]; `visiting` breaks recursion
+    /// through a recursive struct.
+    fn type_viewable_in(&self, ty: &Ty, visiting: &mut Vec<Ty>) -> bool {
+        let ty = self.substitute(ty);
+        match &ty.kind {
+            TyKind::Scalar(_)
+            | TyKind::Enum(_)
+            | TyKind::Void
+            | TyKind::Func(_)
+            | TyKind::StaticStr => false,
+            TyKind::Handle(name) => name == "String" || name == "Buffer",
+            TyKind::Struct(name, args) => {
+                if visiting.contains(&ty) {
+                    return false;
+                }
+                visiting.push(ty.clone());
+                let viewable = args.iter().any(|arg| self.type_viewable_in(arg, visiting))
+                    || self
+                        .sema
+                        .table
+                        .struct_fields(name)
+                        .unwrap_or(&[])
+                        .iter()
+                        .any(|(field, _)| {
+                            self.sema
+                                .table
+                                .instance_field(&ty, field)
+                                .is_none_or(|field_ty| self.type_viewable_in(&field_ty, visiting))
+                        });
+                visiting.pop();
+                viewable
+            }
+            _ => true,
+        }
+    }
+
+    /// True when a value of `ty` can hold a view or a pointer, and so can
+    /// lead to storage it does not own: a string or array view, a `cstring`,
+    /// a `raw` pointer, a closure, or an aggregate that holds one.
+    ///
+    /// Scalars, enums, owned handles and boxes, function pointers, and fixed
+    /// arrays and structs built only from them cannot. A type parameter or an
+    /// unknown type is assumed to reach storage, and a generic instance counts
+    /// its type arguments as well as its fields (a growable array of views
+    /// stores them behind a handle).
+    fn type_reaches_storage(&self, ty: &Ty, views: bool) -> bool {
+        self.type_reaches_storage_in(ty, views, &mut Vec::new())
+    }
+
+    /// The walk behind [`Self::type_reaches_storage`]; `visiting` holds the
+    /// struct instances on the current path, so a recursive type (a boxed
+    /// list node) is examined once.
+    fn type_reaches_storage_in(&self, ty: &Ty, views: bool, visiting: &mut Vec<Ty>) -> bool {
+        let ty = self.substitute(ty);
+        match &ty.kind {
+            // A string or array view, when views do not count.
+            TyKind::Str | TyKind::CString if !views => false,
+            TyKind::Array { extents, .. } if !views && extents.iter().any(Option::is_none) => false,
+            // An owned handle or box is unique, a function pointer names code,
+            // and a static string names static storage: none of them can lead
+            // to a binding's value.
+            TyKind::Scalar(_)
+            | TyKind::Enum(_)
+            | TyKind::Void
+            | TyKind::Handle(_)
+            | TyKind::Func(_)
+            | TyKind::StaticStr => false,
+            TyKind::Box(inner) => self.type_reaches_storage_in(inner, views, visiting),
+            TyKind::Array { element, extents } if extents.iter().all(Option::is_some) => {
+                self.type_reaches_storage_in(element, views, visiting)
+            }
+            TyKind::Struct(name, args) => {
+                if visiting.contains(&ty) {
+                    return false;
+                }
+                visiting.push(ty.clone());
+                let reaches = args.iter().any(|arg| self.type_reaches_storage_in(arg, views, visiting))
+                    || self
+                        .sema
+                        .table
+                        .struct_fields(name)
+                        .unwrap_or(&[])
+                        .iter()
+                        .any(|(field, _)| {
+                            self.sema
+                                .table
+                                .instance_field(&ty, field)
+                                .is_none_or(|field_ty| self.type_reaches_storage_in(&field_ty, views, visiting))
+                        });
+                visiting.pop();
+                reaches
+            }
+            _ => true,
+        }
+    }
+
     fn emit_assign(&mut self, span: crate::span::Span, target: &Place, value: &Value) {
         let ty = self.resolved_place_ty(target);
         self.emit_line_directive(span);
@@ -1905,13 +2133,30 @@ impl<'a> Emitter<'a> {
                 && (value_reads_named_binding(value) || value_reads_alias(value)))
             || (matches!(target.base, PlaceBase::DerefTemp { .. })
                 && (value_reads_named_binding(value) || value_reads_alias(value)));
-        if !reads_target {
-            // The right-hand side does not read the target, so the old value
-            // is released before the right-hand side is evaluated.
+        if !reads_target && self.store_value_is_stable(target, value) {
+            // A value that cannot reach the old value through any storage it
+            // reads may run after the release (`f = OpenFile()` closes the old
+            // file first).
             self.emit_drop(target);
             self.emit_guards(value);
             let lowered = self.store_text(value, &ty);
             self.push(&format!("    {target_c} = {lowered};"));
+        } else if !reads_target {
+            // A right-hand side that may reach the old value is evaluated
+            // before the release (`s = stringOf(v)` with `v` a view of `s`
+            // must read `v` first): the new value waits in a scratch local,
+            // the old value is released, and the scratch value is stored.
+            let fresh = self.unique_local("__cl_new");
+            self.push("    {");
+            self.emit_guards(value);
+            let lowered = self.store_text(value, &ty);
+            self.push(&format!(
+                "        {} = {lowered};",
+                declarator(&ty, &fresh, &self.sema.table)
+            ));
+            self.emit_drop(target);
+            self.push(&format!("        {target_c} = {fresh};"));
+            self.push("    }");
         } else {
             // The right-hand side reads the target (`f = dup(borrow f)`), so the
             // old value must survive until the right-hand side has been
@@ -3137,9 +3382,13 @@ impl<'a> Emitter<'a> {
         fields: &[(String, Value)],
     ) {
         let target_c = self.place(target);
-        let reads_target = fields
-            .iter()
-            .any(|(_, field)| value_reads_base(field, target));
+        // A field that reads the target, or (for an owning type) one that may
+        // reach the old value through what it reads, is built before the old
+        // value is released, as a whole-value store is.
+        let reads_target = fields.iter().any(|(_, field)| {
+            value_reads_base(field, target)
+                || (self.needs_drop(ty) && !self.store_value_is_stable(target, field))
+        });
         if !reads_target {
             self.emit_drop(target);
             self.emit_struct_literal_fields(&target_c, ty, fields);
@@ -5316,62 +5565,119 @@ fn target_object_text(target_c: &str) -> &str {
     }
 }
 
+/// True when a stored value is a constant or a function name, which reads
+/// no storage at all.
+fn store_value_is_constant(value: &Value) -> bool {
+    matches!(
+        value.kind,
+        ValueKind::Int(_)
+            | ValueKind::Float(_)
+            | ValueKind::Char(_)
+            | ValueKind::Bool(_)
+            | ValueKind::Null
+            | ValueKind::Str(_)
+            | ValueKind::Path(_)
+    )
+}
+
+/// True when a store pointer is the address of a member or element chain
+/// rooted in storage no global names: a local, a temporary, a parameter, a
+/// capture, a loop alias, or the pointee of a lent parameter — not a global
+/// and not the pointee of a `raw` pointer.
+fn pointer_targets_local_storage(pointer: &Value) -> bool {
+    fn rooted_locally(value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Place(place) => !matches!(place.base, PlaceBase::Global(_)),
+            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => rooted_locally(base),
+            ValueKind::Temp(_) => true,
+            // A lent parameter's storage is a caller's frame (a global cannot
+            // be lent); a `raw` pointer may point anywhere.
+            ValueKind::Unary {
+                op: UnaryOp::Deref,
+                operand,
+            } => {
+                !matches!(operand.ty.kind, TyKind::Raw(_))
+                    && matches!(&operand.kind, ValueKind::Place(place) if matches!(place.base, PlaceBase::Param(_)))
+            }
+            _ => false,
+        }
+    }
+    match &pointer.kind {
+        ValueKind::Unary {
+            op: UnaryOp::AddressOf,
+            operand,
+        } => rooted_locally(operand),
+        _ => false,
+    }
+}
+
 /// Walks a value and reports whether any place it reads matches `matches`.
 fn value_reads_place(value: &Value, matches: &dyn Fn(&Place) -> bool) -> bool {
+    value_reads_with(value, matches, &|_| false)
+}
+
+/// The walk behind [`value_reads_place`]: true when some place in `value`
+/// satisfies `matches`, or some compiler temporary it reads satisfies
+/// `temps`.
+fn value_reads_with(
+    value: &Value,
+    matches: &dyn Fn(&Place) -> bool,
+    temps: &dyn Fn(&Value) -> bool,
+) -> bool {
     match &value.kind {
         ValueKind::Place(place) => matches(place),
         ValueKind::DiscardThen { effects, value } => {
-            value_reads_place(effects, matches) || value_reads_place(value, matches)
+            value_reads_with(effects, matches, temps) || value_reads_with(value, matches, temps)
         }
-        ValueKind::Member { base, .. } => value_reads_place(base, matches),
+        ValueKind::Member { base, .. } => value_reads_with(base, matches, temps),
         ValueKind::Index { base, index } => {
-            value_reads_place(base, matches) || value_reads_place(index, matches)
+            value_reads_with(base, matches, temps) || value_reads_with(index, matches, temps)
         }
-        ValueKind::Unary { operand, .. } => value_reads_place(operand, matches),
+        ValueKind::Unary { operand, .. } => value_reads_with(operand, matches, temps),
         ValueKind::Binary { left, right, .. } => {
-            value_reads_place(left, matches) || value_reads_place(right, matches)
+            value_reads_with(left, matches, temps) || value_reads_with(right, matches, temps)
         }
-        ValueKind::Cast { value: inner, .. } => value_reads_place(inner, matches),
+        ValueKind::Cast { value: inner, .. } => value_reads_with(inner, matches, temps),
         ValueKind::Conditional {
             condition,
             then_value,
             else_value,
         } => {
-            value_reads_place(condition, matches)
-                || value_reads_place(then_value, matches)
-                || value_reads_place(else_value, matches)
+            value_reads_with(condition, matches, temps)
+                || value_reads_with(then_value, matches, temps)
+                || value_reads_with(else_value, matches, temps)
         }
         ValueKind::StructLit { fields, .. } => fields
             .iter()
-            .any(|(_, field)| value_reads_place(field, matches)),
+            .any(|(_, field)| value_reads_with(field, matches, temps)),
         ValueKind::ArrayLit { elements, fill } => {
             elements
                 .iter()
-                .any(|element| value_reads_place(element, matches))
+                .any(|element| value_reads_with(element, matches, temps))
                 || fill
                     .as_deref()
-                    .is_some_and(|fill| value_reads_place(fill, matches))
+                    .is_some_and(|fill| value_reads_with(fill, matches, temps))
         }
         ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
             ValuePiece::Literal(_) => false,
-            ValuePiece::Placeholder { value: inner, .. } => value_reads_place(inner, matches),
+            ValuePiece::Placeholder { value: inner, .. } => value_reads_with(inner, matches, temps),
         }),
         ValueKind::Call {
             args, receiver, ..
         } => {
             receiver
                 .as_deref()
-                .is_some_and(|receiver| value_reads_place(receiver, matches))
-                || args.iter().any(|arg| value_reads_place(arg, matches))
+                .is_some_and(|receiver| value_reads_with(receiver, matches, temps))
+                || args.iter().any(|arg| value_reads_with(arg, matches, temps))
         }
-        ValueKind::Intrinsic { args, .. } => args.iter().any(|arg| value_reads_place(arg, matches)),
-        ValueKind::Materialize { value: inner, .. } => value_reads_place(inner, matches),
+        ValueKind::Intrinsic { args, .. } => args.iter().any(|arg| value_reads_with(arg, matches, temps)),
+        ValueKind::Materialize { value: inner, .. } => value_reads_with(inner, matches, temps),
         ValueKind::Closure { captures, .. } => {
-            captures.iter().any(|capture| value_reads_place(capture, matches))
+            captures.iter().any(|capture| value_reads_with(capture, matches, temps))
         }
         ValueKind::ClosureCall { callable, args } => {
-            value_reads_place(callable, matches)
-                || args.iter().any(|arg| value_reads_place(arg, matches))
+            value_reads_with(callable, matches, temps)
+                || args.iter().any(|arg| value_reads_with(arg, matches, temps))
         }
         ValueKind::Int(_)
         | ValueKind::Float(_)
@@ -5380,8 +5686,8 @@ fn value_reads_place(value: &Value, matches: &dyn Fn(&Place) -> bool) -> bool {
         | ValueKind::Null
         | ValueKind::Str(_)
         | ValueKind::Path(_)
-        | ValueKind::Aggregate
-        | ValueKind::Temp(_) => false,
+        | ValueKind::Aggregate => false,
+        ValueKind::Temp(_) => temps(value),
     }
 }
 

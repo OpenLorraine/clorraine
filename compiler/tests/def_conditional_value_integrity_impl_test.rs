@@ -430,19 +430,21 @@ func main(): i32 {
 "#,
     );
     let body = function_body(tag, &emitted, "cl_spec_condval_mixedbase475_main(void)\n{");
-    assert_contains(tag, body, "__cl_tmp1.name = cl_std_text_stringOf(cl_str(\"aa\"));");
+    // The first literal's first field is stored in a temporary before its
+    // later sibling's call, so the arm's temporaries are numbered one higher.
+    assert_contains(tag, body, "__cl_tmp2.name = cl_std_text_stringOf(cl_str(\"aa\"));");
     assert_contains(
         tag,
         body,
-        "memcpy(&(__cl_tmp2), &(other.row), sizeof(__cl_tmp2));",
+        "memcpy(&(__cl_tmp3), &(other.row), sizeof(__cl_tmp3));",
     );
     assert_contains(
         tag,
         body,
-        "memcpy(&(__cl_tmp2), &(__cl_tmp1.row), sizeof(__cl_tmp2));",
+        "memcpy(&(__cl_tmp3), &(__cl_tmp2.row), sizeof(__cl_tmp3));",
     );
-    assert_contains(tag, body, "if (__cl_tmp1.name) { FreeString(__cl_tmp1.name); }");
-    assert_contains(tag, body, "if (__cl_tmp1.tag) { FreeString(__cl_tmp1.tag); }");
+    assert_contains(tag, body, "if (__cl_tmp2.name) { FreeString(__cl_tmp2.name); }");
+    assert_contains(tag, body, "if (__cl_tmp2.tag) { FreeString(__cl_tmp2.tag); }");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 3);
 }
 
@@ -635,13 +637,16 @@ func main(): i32 {
 "#,
     );
     let body = function_body(tag, &emitted, "cl_spec_condval_order479a_main(void)\n{");
+    // The earlier field's call is stored in its own temporary before the later
+    // field's call, then copied into the literal's temporary; source order
+    // still holds.
     assert_before(
         tag,
         body,
-        "__cl_tmp0.tag = cl_spec_condval_order479a_tagOf()",
-        "__cl_tmp0.inner.names = cl_spec_condval_order479a_n1()",
+        "(((__cl_tmp0 = cl_spec_condval_order479a_tagOf())), __cl_tmp1.tag = __cl_tmp0)",
+        "__cl_tmp1.inner.names = cl_spec_condval_order479a_n1()",
     );
-    assert_contains(tag, body, "cl_spec_condval_order479a_useOuter(__cl_tmp0)");
+    assert_contains(tag, body, "cl_spec_condval_order479a_useOuter(__cl_tmp1)");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0);
 
     let fill_tag = "order479fill";
@@ -669,10 +674,18 @@ func main(): i32 {
         &emitted,
         "cl_spec_condval_order479fill_main(void)\n{",
     );
+    // The earlier field's call is stored in a temporary before the later
+    // field's call, then copied into the fill value; source order still holds.
+    assert_before(
+        fill_tag,
+        body,
+        "__cl_tmp0 = cl_spec_condval_order479fill_tagOf();",
+        "__cl_fill_1.tag = __cl_tmp0;",
+    );
     assert_follows(
         fill_tag,
         body,
-        "__cl_fill_1.tag = cl_spec_condval_order479fill_tagOf();",
+        "__cl_fill_1.tag = __cl_tmp0;",
         "__cl_fill_1.inner = (ClInner){ cl_spec_condval_order479fill_n1() };",
     );
     assert_eq!(run_host_c(fill_tag, &scratch, &emitted), 0);

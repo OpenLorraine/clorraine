@@ -51,6 +51,7 @@ mod liveness;
 mod lower;
 mod loops;
 mod place;
+mod sequencing;
 mod statements;
 
 use flow::{
@@ -878,6 +879,30 @@ struct FunctionChecker<'a, 'd> {
     /// move-out must not run eagerly: it is carried on the materialized value
     /// and emitted on the evaluated path instead.
     defer_move_outs: u32,
+    /// The written names that are the operand of `&` anywhere in the
+    /// function body, lambda bodies included.
+    ///
+    /// A scalar read of such a local is never stable, because any call can
+    /// change it through the pointer; the operand classifier reads this set.
+    address_taken: BTreeSet<String>,
+    /// True while lowering a loop condition whose lowering emits loop-head
+    /// statements anyway (a call argument with no C value form, or a
+    /// projection of a call result).
+    ///
+    /// Such a loop already takes the flat label-and-`goto` form, whose head
+    /// block reruns before every test, so the condition's pins become head
+    /// statements too: every operand then settles in source order, instead of
+    /// a deferred per-iteration fill running after a later head statement.
+    loop_condition_statements: bool,
+    /// The order pins of a fixed-array literal's leaf elements, in source
+    /// order, while the literal and its nested rows are lowered.
+    ///
+    /// A fixed-array literal is stored element by element after all of its
+    /// elements are lowered, so a pin emitted inside one element would run
+    /// ahead of an earlier element's unpinned parts; the outermost literal
+    /// therefore decides the pins over all its leaves (nested rows flattened)
+    /// at once, and each leaf takes its flag in turn.
+    literal_leaf_pins: Option<std::collections::VecDeque<bool>>,
     /// True while a loop condition is being lowered.
     ///
     /// A loop condition has its own owned-call materialization and release
@@ -1162,6 +1187,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             rolled_back_generated: BTreeSet::new(),
             pending_releases: Vec::new(),
             defer_move_outs: 0,
+            address_taken: BTreeSet::new(),
+            loop_condition_statements: false,
+            literal_leaf_pins: None,
             in_loop_condition: false,
             in_loop_condition_check: false,
             eager_conditional_arm: false,
@@ -1229,6 +1257,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let returns = self.returns.clone();
         self.check_nullable_decl(&returns, self.decl.name_span);
         self.elision_prelude();
+        self.address_taken = sequencing::address_taken_names(&self.decl.body);
         self.push_scope(self.decl.body.span);
         for param in &self.decl.params {
             self.declare_param(param);

@@ -154,8 +154,53 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // A conditional base is materialized into a temporary by the
                 // read path, and that store moves the chosen owned arm.
                 self.mark_read_conditional_move(base);
+                let pin_base = self.operand_pins(&[(base, None), (index, None)])[0];
                 let base = self.lower_value(base);
                 let base = self.materialize_literal_read_base(base);
+                // The base evaluates before the index. When the index could
+                // change it, the base pins only its location — a store or a
+                // move through the element must still name the base's storage —
+                // a view descriptor is copied, and a call result with copyable
+                // elements is evaluated once, here, instead of with the
+                // consuming statement's guards.
+                let base = if pin_base {
+                    if matches!(base.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. })
+                        && self.sema.table.duplicable(&ty)
+                    {
+                        let base = self.materialize_guard_operand(base);
+                        self.settle_projection_base(base)
+                    } else if is_view_like(&base.ty) && !base.ty.is_fixed_array() {
+                        // A view base is a copyable descriptor: the copy still
+                        // names the same storage, so a store or read through
+                        // the element is unchanged, and an index that
+                        // reassigns the view no longer redirects the access.
+                        self.pin_update_value(base)
+                    } else if matches!(base.kind, ValueKind::ArrayLit { .. })
+                        && self.sema.table.duplicable(&ty)
+                    {
+                        // A fixed-array literal has no location to keep: its
+                        // element stores run where the access reads it, after
+                        // the index. Each copyable element is pinned here, in
+                        // order, so the elements evaluate before the index.
+                        let Value { ty: base_ty, kind } = base;
+                        let ValueKind::ArrayLit { elements, fill } = kind else {
+                            unreachable!("the base was matched as an array literal");
+                        };
+                        let elements = elements
+                            .into_iter()
+                            .map(|element| self.pin_update_value(element))
+                            .collect();
+                        let fill = fill.map(|fill| Box::new(self.pin_update_value(*fill)));
+                        Value {
+                            ty: base_ty,
+                            kind: ValueKind::ArrayLit { elements, fill },
+                        }
+                    } else {
+                        self.pin_operand_location(base)
+                    }
+                } else {
+                    base
+                };
                 let index = self.lower_value(index);
                 let base = self.materialize_guard_operand(base);
                 let base = self.materialize_read_place(base);
@@ -194,14 +239,29 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     cast
                 } else if self.is_closure_callee(callee) {
                     let callable = self.lower_value(callee);
+                    // The arguments run left to right: an argument that a
+                    // later one could observe or change is pinned where it
+                    // stands. The callable itself is a closure value, which
+                    // has no copyable C form, so it keeps its spelling.
+                    let operands: Vec<(&Expr, Option<Mode>)> = std::iter::once((callee.as_ref(), None))
+                        .chain(args.iter().map(|arg| (&arg.value, None)))
+                        .collect();
+                    let pins = self.operand_pins(&operands);
                     // A closure's parameters are unmarked, so they are
                     // read-only lends exactly like a module function's: an
                     // owned temporary argument binds to a scope owner the
                     // cleanup releases, since the lifted function never does.
                     let values: Vec<Value> = args
                         .iter()
-                        .map(|arg| {
+                        .zip(&pins[1..])
+                        .map(|(arg, pin)| {
                             let value = self.lower_value(&arg.value);
+                            let value = if *pin {
+                                let value = self.pin_operand_location(value);
+                                self.pin_update_value(value)
+                            } else {
+                                value
+                            };
                             self.materialize_owned_argument(value, false)
                         })
                         .collect();
@@ -312,6 +372,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // their spelling and their deferred move-outs.
                 let pin_updates = !matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr)
                     && (contains_update(left) || contains_update(right));
+                // The left operand also pins where the right one could
+                // observe or change it (`counter + next()` reads `counter`
+                // first).
+                let pin_left = !matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr)
+                    && self.operand_pins(&[(left, None), (right, None)])[0];
                 // A division guard re-reads both operands, so a
                 // side-effecting one is stored once and the guard and the
                 // operation share it.
@@ -321,7 +386,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // update or read inside the right operand must not reorder
                 // the left one, so the temporary is emitted here rather than
                 // after both operands are lowered.
-                let left = if pin_updates {
+                let left = if pin_updates || pin_left {
                     self.pin_update_value(left)
                 } else {
                     left
@@ -435,8 +500,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     || fields
                         .iter()
                         .any(|field| contains_template_placeholder(&field.value));
+                // A field also pins where a later field could observe or
+                // change it: a C compound literal leaves its initializers'
+                // order unspecified.
+                let field_operands: Vec<(&Expr, Option<Mode>)> =
+                    fields.iter().map(|field| (&field.value, None)).collect();
+                let field_pins = self.operand_pins(&field_operands);
                 let mut lowered = Vec::with_capacity(fields.len());
-                for field in fields {
+                for (position, field) in fields.iter().enumerate() {
                     let value = self.lower_value(&field.value);
                     // An owning raw-deref field moves its pointee: the pointer
                     // fill defers to this field's own store, so an earlier
@@ -535,7 +606,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     } else {
                         self.consume_place(value)
                     };
-                    let value = if pin_fields {
+                    let order_pin = field_pins[position] && self.literal_operand_pinnable(&value);
+                    let value = if pin_fields || order_pin {
                         self.pin_literal_operand(value)
                     } else {
                         value
@@ -566,7 +638,42 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let pin_elements = elements.iter().any(contains_update)
                     || elements.iter().any(contains_template_placeholder)
                     || fill.as_deref().is_some_and(contains_template_placeholder);
-                ValueKind::ArrayLit {
+                // A view-array literal is one C initializer list, whose order C
+                // leaves unspecified, so an element pins where a later element
+                // (or the fill) could observe or change it. A fixed-array
+                // literal is stored element by element once all its elements
+                // are lowered, so the outermost one decides the pins over every
+                // leaf element of it and its nested rows at once: a leaf is
+                // evaluated whole, here, when a later leaf would emit statements
+                // of its own while it is lowered.
+                let fixed = ty.is_fixed_array();
+                let eager = self.defer_move_outs == 0
+                    && (!self.in_loop_condition || self.loop_condition_statements);
+                let element_pins = if fixed {
+                    Vec::new()
+                } else {
+                    let element_operands: Vec<(&Expr, Option<Mode>)> = elements
+                        .iter()
+                        .chain(fill.as_deref())
+                        .map(|element| (element, None))
+                        .collect();
+                    self.operand_pins(&element_operands)
+                };
+                // A nested row keeps consuming its outer literal's queue; any
+                // other literal installs its own (or none) and restores the
+                // enclosing state once it is built.
+                let row_context = fixed && self.literal_leaf_pins.is_some();
+                let saved_leaf_pins = if row_context {
+                    None
+                } else {
+                    self.literal_leaf_pins.take()
+                };
+                if !row_context && fixed && eager {
+                    let mut leaves = Vec::new();
+                    self.collect_fixed_literal_leaves(elements, fill.as_deref(), &mut leaves);
+                    self.literal_leaf_pins = Some(self.literal_leaf_pins(&leaves).into_iter().collect());
+                }
+                let kind = ValueKind::ArrayLit {
                     // As for a struct literal, a deferred operand leaves its
                     // element sources in place; the arm's store moves the
                     // chosen source and empties it. A view-element array keeps
@@ -579,8 +686,22 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     // because a C brace list's element order is unspecified.
                     elements: elements
                         .iter()
-                        .map(|element| {
+                        .enumerate()
+                        .map(|(position, element)| {
+                            let row = fixed && self.is_fixed_array_literal(element);
+                            // A nested row consumes the leaf pins itself; a
+                            // leaf lowers without them, so a literal inside it
+                            // decides its own.
+                            let leaf_pin = if fixed && !row {
+                                self.next_literal_leaf_pin()
+                            } else {
+                                false
+                            };
+                            let held = if row { None } else { self.literal_leaf_pins.take() };
                             let value = self.lower_value(element);
+                            if !row {
+                                self.literal_leaf_pins = held;
+                            }
                             // An owning raw-deref element moves its pointee:
                             // the pointer fill defers to this element's own
                             // store, so an earlier sibling's read still runs
@@ -639,7 +760,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             } else {
                                 self.consume_place(value)
                             };
-                            if pin_elements {
+                            let order_pin = (leaf_pin || element_pins.get(position).copied().unwrap_or(false))
+                                && self.literal_operand_pinnable(&value);
+                            if pin_elements || order_pin {
                                 self.pin_literal_operand(value)
                             } else {
                                 value
@@ -647,7 +770,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         })
                         .collect(),
                     fill: fill.as_ref().map(|fill| {
+                        let row = fixed && self.is_fixed_array_literal(fill);
+                        let leaf_pin = if fixed && !row {
+                            self.next_literal_leaf_pin()
+                        } else {
+                            false
+                        };
+                        let held = if row { None } else { self.literal_leaf_pins.take() };
                         let lowered = self.lower_value(fill);
+                        if !row {
+                            self.literal_leaf_pins = held;
+                        }
                         // The fill's value copies to every remaining element, so
                         // a fill whose evaluation must happen once — an
                         // updating fill, or a view element that reads fresh
@@ -658,14 +791,19 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         // per-evaluation fill, so it never becomes a statement
                         // on a path the guard skips.
                         let needs_pin = contains_update(fill)
-                            || (is_view_like(&ty) && self.view_element_needs_binding(&lowered));
+                            || (is_view_like(&ty) && self.view_element_needs_binding(&lowered))
+                            || (leaf_pin && self.literal_operand_pinnable(&lowered));
                         if needs_pin {
                             Box::new(self.pin_update_value(lowered))
                         } else {
                             Box::new(lowered)
                         }
                     }),
+                };
+                if !row_context {
+                    self.literal_leaf_pins = saved_leaf_pins;
                 }
+                kind
             }
             ExprKind::Unsafe(inner) => return self.lower_value(inner),
             ExprKind::IntrinsicCall { name, args } => {
@@ -722,9 +860,22 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
                 let mut values = Vec::new();
                 let mut type_arg = None;
+                // The expression arguments run left to right, exactly as a
+                // call's do: one that a later argument could observe or change
+                // is pinned where it stands (`assert`'s condition before an
+                // effectful message, for example).
+                let operands: Vec<(&Expr, Option<Mode>)> = args
+                    .iter()
+                    .filter_map(|arg| match arg {
+                        IntrinsicArg::Expr(inner) => Some((inner, None)),
+                        IntrinsicArg::Type(_) => None,
+                    })
+                    .collect();
+                let mut pins = self.operand_pins(&operands).into_iter();
                 for arg in args {
                     match arg {
                         IntrinsicArg::Expr(inner) => {
+                            let pin = pins.next().unwrap_or(false);
                             // `offsetof`'s second argument is a field spelling,
                             // not a value read. Keeping it as a path avoids
                             // asking the place walk for a binding of the same
@@ -750,6 +901,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                                 value
                             } else {
                                 self.bind_intrinsic_argument(value)
+                            };
+                            let value = if pin {
+                                let value = self.pin_operand_location(value);
+                                self.pin_update_value(value)
+                            } else {
+                                value
                             };
                             values.push(value);
                         }
@@ -1679,6 +1836,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let saved_defer = self.defer_anchor;
         let saved_move_outs = self.defer_move_outs;
         let saved_loop_condition = self.in_loop_condition;
+        let saved_loop_condition_statements = self.loop_condition_statements;
         let saved_registration = self.next_registration;
         let saved_owned_temp = self.next_owned_temp;
         let saved_parked = std::mem::take(&mut self.rolled_back_generated);
@@ -1698,6 +1856,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // it.
         self.defer_move_outs = 0;
         self.in_loop_condition = false;
+        self.loop_condition_statements = false;
         self.eager_conditional_arm = false;
         self.returns = ret.clone();
         // The elision judgment belongs to the enclosing function, not to a
@@ -1862,6 +2021,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.defer_anchor = saved_defer;
         self.defer_move_outs = saved_move_outs;
         self.in_loop_condition = saved_loop_condition;
+        self.loop_condition_statements = saved_loop_condition_statements;
         self.next_registration = saved_registration;
         self.next_owned_temp = saved_owned_temp;
         self.rolled_back_generated = saved_parked;
@@ -1991,6 +2151,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// result materializes into a statement temporary the guard fills on that
     /// arm's path, so the statement's release frees exactly the arm that ran.
     pub(super) fn lower_discarded(&mut self, expr: &'a Expr) {
+        self.lower_discarded_with(expr, false);
+    }
+
+    /// Lowers a discarded expression, keeping a pure value's runtime checks
+    /// when `keep_checks` is set.
+    ///
+    /// An `assert` message is evaluated on every path, so an index or a
+    /// division in a message that has no other effect still traps there.
+    pub(super) fn lower_discarded_with(&mut self, expr: &'a Expr, keep_checks: bool) {
         let conditional = matches!(&expr.kind, ExprKind::Conditional { .. });
         if conditional {
             self.discard_conditional_depth += 1;
@@ -2000,6 +2169,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             self.discard_conditional_depth -= 1;
         }
         if is_pure_value(&value) {
+            if keep_checks && crate::ir::value_needs_guards(&value) {
+                self.emit(Statement::Discard { value });
+            }
             return;
         }
         // A bare call or template result has no literal field to materialize,
@@ -2792,10 +2964,68 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             {
                 return value;
             }
+            // A read of owned storage (an element, a member, a dereference)
+            // is lent, not owned: copying it into a temporary that the
+            // statement releases would free the value the container still
+            // owns. It keeps its place, exactly as an eager pin leaves it.
+            if (!self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty))
+                && matches!(
+                    value.kind,
+                    ValueKind::Place(_)
+                        | ValueKind::Member { .. }
+                        | ValueKind::Index { .. }
+                        | ValueKind::Unary {
+                            op: UnaryOp::Deref,
+                            ..
+                        }
+                )
+            {
+                return value;
+            }
+            // A pure scalar read keeps its position too: a later operand on
+            // the same path may change what it reads (`c && i + i++ == 2`),
+            // so it is copied by a forced deferred fill. A constant and a
+            // filled temporary have no position to lose.
+            if is_pure_value(&value)
+                && self.sema.table.duplicable(&value.ty)
+                && !value.ty.is_fixed_array()
+                && !matches!(
+                    value.kind,
+                    ValueKind::Int(_)
+                        | ValueKind::Float(_)
+                        | ValueKind::Char(_)
+                        | ValueKind::Str(_)
+                        | ValueKind::Bool(_)
+                        | ValueKind::Null
+                        | ValueKind::Temp(_)
+                )
+            {
+                return self.materialize_forced(value, false);
+            }
             return self.materialize_guard_operand(value);
         }
-        if self.in_loop_condition {
+        if self.in_loop_condition && !self.loop_condition_statements {
             return self.materialize_loop_condition_operand(value);
+        }
+        // An eagerly evaluated operand that already defers its fill (a
+        // side-effecting index or divisor) would otherwise be filled by the
+        // consuming statement's guards, after every later operand's pin; it is
+        // settled here instead, at its own position.
+        if let ValueKind::Materialize {
+            temp: Some(_),
+            destination: None,
+            move_outs,
+            value_move_outs,
+            ..
+        } = &value.kind
+        {
+            if move_outs.is_empty()
+                && value_move_outs.is_empty()
+                && self.sema.table.duplicable(&value.ty)
+            {
+                return self.settle_projection_base(value);
+            }
+            return value;
         }
         if !(self.sema.table.duplicable(&value.ty)
             || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update()))
@@ -2856,7 +3086,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// evaluates it, and the pointer pin defers with it.
     fn lower_integer_update(&mut self, op: UnaryOp, operand: &'a Expr, ty: Ty) -> Value {
         let place = self.lower_value(operand);
-        let deferred = self.defer_move_outs > 0 || self.in_loop_condition;
+        let deferred = self.defer_move_outs > 0
+            || (self.in_loop_condition && !self.loop_condition_statements);
         let place = self.pin_deref_projection(place, deferred);
         let update = Value::new(
             ty,
@@ -2866,6 +3097,56 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             },
         );
         self.pin_update_value(update)
+    }
+
+    /// Collects the leaf elements of a fixed-array literal in source order:
+    /// a nested fixed-array literal (a row) contributes its own leaves, and a
+    /// fill comes after the elements it follows.
+    fn collect_fixed_literal_leaves(
+        &self,
+        elements: &'a [Expr],
+        fill: Option<&'a Expr>,
+        leaves: &mut Vec<&'a Expr>,
+    ) {
+        for element in elements.iter().chain(fill) {
+            match &element.kind {
+                ExprKind::ArrayLiteral { elements, fill } if self.is_fixed_array_literal(element) => {
+                    self.collect_fixed_literal_leaves(elements, fill.as_deref(), leaves);
+                }
+                _ => leaves.push(element),
+            }
+        }
+    }
+
+    /// True when `expr` is an array literal of a fixed-array type, which is
+    /// stored element by element.
+    fn is_fixed_array_literal(&self, expr: &Expr) -> bool {
+        matches!(expr.kind, ExprKind::ArrayLiteral { .. }) && self.ty(expr).is_fixed_array()
+    }
+
+    /// The next leaf's order pin from the enclosing fixed-array literal, or
+    /// no pin when there is none (a guarded or loop context).
+    fn next_literal_leaf_pin(&mut self) -> bool {
+        self.literal_leaf_pins
+            .as_mut()
+            .and_then(|pins| pins.pop_front())
+            .unwrap_or(false)
+    }
+
+    /// True when an order pin may store this literal operand in a temporary.
+    ///
+    /// A fixed-array operand keeps its element-wise store (a copy through a
+    /// temporary would also drop a `volatile` qualifier), and inside a guarded
+    /// or loop context only a copyable, non-owning operand is pinned: an owned
+    /// operand there would be released by the deferred fill while the literal
+    /// also owns it.
+    fn literal_operand_pinnable(&self, value: &Value) -> bool {
+        if value.ty.is_fixed_array() {
+            return false;
+        }
+        let eager = self.defer_move_outs == 0
+            && (!self.in_loop_condition || self.loop_condition_statements);
+        eager || (self.sema.table.duplicable(&value.ty) && !self.maybe_owns(&value.ty))
     }
 
     /// Pins one literal operand at its source position when the literal
@@ -2882,7 +3163,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// stays inline; a value that already names a place keeps its consuming
     /// move, and a guarded operand keeps its deferred fill.
     fn pin_literal_operand(&mut self, value: Value) -> Value {
-        if self.defer_move_outs > 0 || self.in_loop_condition {
+        if self.defer_move_outs > 0 || (self.in_loop_condition && !self.loop_condition_statements) {
             return self.pin_update_value(value);
         }
         if self.sema.table.duplicable(&value.ty)
@@ -3311,11 +3592,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// when a separate index statement must follow the base, the fill is emitted
     /// here first. A guarded operand keeps its deferred form — its fill and its
     /// index already share one comma expression inside the guard, in the right
-    /// order. Inside a loop condition an integer update keeps its deferred
-    /// form too: an update there is always a per-iteration fill, and the
-    /// condition's earlier operands that it can affect are per-iteration fills
-    /// of the same kind, so settling the update into a loop-head statement
-    /// would run it ahead of them.
+    /// order. A loop condition without loop-head statements keeps it too: its
+    /// fills all run together, in tree order, before every test, so a
+    /// statement settled into the loop head would run ahead of an earlier
+    /// operand's fill. A loop condition that needs loop-head statements anyway
+    /// lowers its pins as head statements and settles here as an eager
+    /// context does.
     pub(super) fn settle_projection_base(&mut self, value: Value) -> Value {
         match value.kind {
             ValueKind::Member { base, name } => {
@@ -3346,8 +3628,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 value_move_outs,
                 adopting: _,
             } if self.defer_move_outs == 0
-                && !(self.in_loop_condition
-                    && matches!(&inner.kind, ValueKind::Unary { op, .. } if op.is_update()))
+                && !(self.in_loop_condition && !self.loop_condition_statements)
                 && move_outs.is_empty()
                 && value_move_outs.is_empty() => {
                 let place = Place {

@@ -184,7 +184,9 @@ func main(): i32 {
 fn should_move_the_place_arms_member_into_an_adopting_temporary() {
     let tag = "armstoreplace";
     let emitted = emit_host(tag, STORE_SOURCE);
-    assert_follows(tag, &emitted, "__cl_tmp1 = a.v;", "a.v = NULL;");
+    // The struct literal's first field is stored first, which renumbers the
+    // temporaries.
+    assert_follows(tag, &emitted, "__cl_tmp2 = a.v;", "a.v = NULL;");
 }
 
 /// A store binds the fresh arm's call root and empties the moved member.
@@ -196,12 +198,14 @@ fn should_move_the_place_arms_member_into_an_adopting_temporary() {
 fn should_bind_and_empty_the_fresh_arms_root_before_the_store() {
     let tag = "armstorefresh";
     let emitted = emit_host(tag, STORE_SOURCE);
+    // The struct literal's first field is stored first, which renumbers the
+    // temporaries.
     assert_contains(
         tag,
         &emitted,
-        "__cl_tmp2 = cl_spec_cpiimpl_armstore_mkBox();",
+        "__cl_tmp3 = cl_spec_cpiimpl_armstore_mkBox();",
     );
-    assert_follows(tag, &emitted, "__cl_tmp3 = __cl_tmp2.v;", "__cl_tmp2.v = NULL;");
+    assert_follows(tag, &emitted, "__cl_tmp4 = __cl_tmp3.v;", "__cl_tmp3.v = NULL;");
 }
 
 /// A store selects between the two adopting temporaries and releases the
@@ -214,8 +218,10 @@ fn should_select_between_the_two_adopting_temporaries() {
     let tag = "armstoreselect";
     let emitted = emit_host(tag, STORE_SOURCE);
     assert_contains(tag, &emitted, "ClString __cl_save_1 = s;");
-    assert_contains(tag, &emitted, "s = __cl_tmp1;");
-    assert_contains(tag, &emitted, "s = __cl_tmp3;");
+    // The struct literal's first field is stored first, which shifts the
+    // adopting temporaries' numbers by one.
+    assert_contains(tag, &emitted, "s = __cl_tmp2;");
+    assert_contains(tag, &emitted, "s = __cl_tmp4;");
     assert_contains(tag, &emitted, "if (__cl_save_1) { FreeString(__cl_save_1); }");
 }
 
@@ -228,11 +234,13 @@ fn should_select_between_the_two_adopting_temporaries() {
 fn should_release_the_fresh_arms_un_moved_field_after_the_store() {
     let tag = "armstorerelease";
     let emitted = emit_host(tag, STORE_SOURCE);
+    // The temporaries are renumbered because the struct literal's first field
+    // is stored first.
     let moved_out = emitted
-        .find("__cl_tmp3 = __cl_tmp2.v;")
+        .find("__cl_tmp4 = __cl_tmp3.v;")
         .expect("the fresh arm's member moves out");
     let released = emitted
-        .rfind("if (__cl_tmp2.w) { FreeString(__cl_tmp2.w); }")
+        .rfind("if (__cl_tmp3.w) { FreeString(__cl_tmp3.w); }")
         .expect("the fresh root's sibling field releases");
     assert!(
         released > moved_out,
@@ -315,13 +323,15 @@ func main(): i32 {
 fn should_move_the_member_out_for_a_projecting_return() {
     let tag = "armreturn";
     let emitted = emit_host(tag, RETURN_SOURCE);
-    assert_follows(tag, &emitted, "__cl_tmp1 = a.v;", "a.v = NULL;");
+    // The struct literal's first field is stored first, which renumbers the
+    // temporaries.
+    assert_follows(tag, &emitted, "__cl_tmp2 = a.v;", "a.v = NULL;");
     assert_contains(
         tag,
         &emitted,
-        "__cl_tmp2 = cl_spec_cpiimpl_armreturn_mkBox();",
+        "__cl_tmp3 = cl_spec_cpiimpl_armreturn_mkBox();",
     );
-    assert_follows(tag, &emitted, "__cl_tmp3 = __cl_tmp2.v;", "__cl_tmp2.v = NULL;");
+    assert_follows(tag, &emitted, "__cl_tmp4 = __cl_tmp3.v;", "__cl_tmp3.v = NULL;");
     assert_contains(tag, &emitted, "__cl_ret = ");
 }
 

@@ -1309,7 +1309,10 @@ func main(): i32 {
     );
     assert_contains("cviimpl-p3borrow", &emitted, "bump(&(e));");
     assert_contains("cviimpl-p3borrow", &emitted, "void (*run)(ClEntity *);");
-    assert_contains("cviimpl-p3borrow", &emitted, "(ops.run)(&(e));");
+    // The writable lend of `e` is an effect, so the field's func value is read
+    // into a temporary first; the call still passes the address.
+    assert_contains("cviimpl-p3borrow", &emitted, "__cl_tmp0 = ops.run;");
+    assert_contains("cviimpl-p3borrow", &emitted, "(__cl_tmp0)(&(e));");
 }
 
 /// A func-type `borrow` parameter spells by value when the borrowed struct is

@@ -1832,10 +1832,18 @@ func main(): i32 {
 "#;
     let emitted = emit_host("ffiresultsum", source);
     assert_contains("ffiresultsum", &emitted, "LONG Count(void);");
+    // Each call is an effect, so every earlier operand is stored before the
+    // next call runs; each partial sum still emits the explicit 32-bit wrap.
+    assert_contains("ffiresultsum", &emitted, "__cl_tmp0 = Count();");
     assert_contains(
         "ffiresultsum",
         &emitted,
-        "n = (i32)((u32)(i32)((u32)Count() + (u32)Other()) + (u32)More());",
+        "__cl_tmp1 = (i32)((u32)__cl_tmp0 + (u32)Other());",
+    );
+    assert_contains(
+        "ffiresultsum",
+        &emitted,
+        "n = (i32)((u32)__cl_tmp1 + (u32)More());",
     );
 }
 

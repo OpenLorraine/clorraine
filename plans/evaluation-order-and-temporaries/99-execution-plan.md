@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-11-29 04:15 (executing Phase 1)
-> **Progress**: 9/49 tasks (18%)
+> **Last Updated**: 2026-11-29 09:51 (Phase 2 done and reviewed)
+> **Progress**: 23/49 tasks (47%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -136,44 +136,66 @@ pre-existing (an update or read before a loop-head statement) join the Phase 2 r
 
 ## Phase 2: Evaluation order
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
-> **Expected modification set**: `compiler/tests/evaluation_order_and_temporaries_{spec,impl}_test.rs`, `compiler/src/own.rs` (module list and re-exports), `compiler/src/own/{sequencing,lower,call,expr,statements}.rs`, `compiler/src/codegen/{guards,function}.rs`, impl suites whose order pins change, `docs/known-limitations.md`, `site/guide/known-limitations.md`, this plan folder · scope mode: strict
+> **Phase baseline tree**: 3cd85ae0b7a747eb5e8e2ecd8a7bf123b9b0acce (after Phase 1 commit `911f87c1`)
+> **Expected modification set**: `compiler/tests/evaluation_order_and_temporaries_{spec,impl}_test.rs`, `compiler/src/own.rs` (module list and re-exports), `compiler/src/own/{sequencing,lower,call,expr,statements}.rs`, `compiler/src/own/loops.rs` and `compiler/src/own/program.rs` (added at execution: the loop-condition statement flag and the `volatile` global flag), `compiler/src/codegen/function.rs` (`codegen/guards.rs` was planned and needed no change), impl suites whose order pins change, `docs/known-limitations.md`, `site/guide/known-limitations.md`, this plan folder · scope mode: strict
 > **Reasoning**: xhigh — adversarial ordering rule; a wrong stability verdict silently reorders.
 
 ### Step 2.1: Specification tests
 
-**Reference**: [07](07-testing-strategy.md) ST-8..ST-25, ST-46, ST-49, ST-50, §Fixtures · [03-02](03-02-evaluation-order.md) · AR-4, AR-6, AR-9, AR-15, AR-27
+**Reference**: [07](07-testing-strategy.md) ST-8..ST-25, ST-46, ST-49, ST-50, ST-52, ST-53, §Fixtures · [03-02](03-02-evaluation-order.md) · AR-4, AR-6, AR-9, AR-15, AR-27
 
-- [ ] 2.1.1 [spec-author] Build the probe stub, the Tok module, and the sequence helpers of 07 §Fixtures and smoke-test the stub on host, both `vamos` profiles, and vbcc; then write ST-8..ST-25, ST-46, ST-49, and ST-50 (07 legs; the fault cases with the per-leg observable of 07 §Legs) — `compiler/tests/evaluation_order_and_temporaries_spec_test.rs`
-- [ ] 2.1.2 Red phase: the three runs of 07 §Test Slices; record the failures (ST-24 is reliably red under ASan; its plain result is undefined, record it) and the already-green cases 07 lists (ST-9 except its first line, ST-11(c), the second half of ST-17, ST-18, ST-21, ST-25)
+- [x] 2.1.1 [spec-author] Build the probe stub, the Tok module, and the sequence helpers of 07 §Fixtures and smoke-test the stub on host, both `vamos` profiles, and vbcc; then write ST-8..ST-25, ST-46, ST-49, ST-50, ST-52, and ST-53 (07 legs; the fault cases with the per-leg observable of 07 §Legs) — `compiler/tests/evaluation_order_and_temporaries_spec_test.rs` ✅ (completed: 2026-11-29 05:44; delegated to the spec-test-author role, implementation-blind; probe stub `probe_stub.c` linked on every leg (host `cc`, m68k GCC, vbcc), `Probe.Tok` over the stub through an `ffi` block, sequence helpers written per program, a fixture smoke test on every leg, 34 case tests; harness gained multi-source builds, extra C files, and per-leg fault checks; no existing test or expectation changed)
+- [x] 2.1.2 Red phase: the three runs of 07 §Test Slices; record the failures (ST-24 is reliably red under ASan; its plain result is undefined, record it) and the already-green cases 07 lists (ST-9 except its first line, ST-11(c), the second half of ST-17, ST-18, ST-21, ST-25) ✅ (completed: 2026-11-29 05:44; plain, ASan, and UBSan agree: the 8 value-update tests, the sanitizer control, the smoke test, and the guards ST-11(c), ST-18, ST-21, ST-25 pass; ST-52(b) also passes today (a postfix argument already updates at its position; kept as a guard against a late or single update); every other new case fails by value or fault on every run leg (ST-8 `2 1`/`321`, ST-9 first line `4`, ST-10, ST-11(a)(b) fault without `say 1`, ST-12 `20 0`, ST-13 `0 7`, ST-14 `90 1`, ST-15, ST-16, ST-17 `111`, ST-19, ST-20 `2 2`, ST-22 `210`, ST-23, ST-24 (garbage plain, heap-use-after-free under ASan), ST-46(a)–(d), ST-49(a)–(d) `10 0`, ST-50 `21`, ST-52(a)(c), ST-53); orchestrator spot check plain: 15 passed, 28 failed)
 
 ### Step 2.2: Implementation
 
 **Reference**: [03-02 §Proposed Changes](03-02-evaluation-order.md#proposed-changes) · AR-4, AR-9, AR-14, AR-15, AR-27
 
-- [ ] 2.2.1 Add the E/T/S/R classifier as a `FunctionChecker` method (S only for scalar locals and parameters; a type-name call is a cast), the construct write facts, the function's `&`-operand set, and `pin_positions`, with unit tests per class; declare `mod sequencing;` and re-export `OperandClass` and `pin_positions` — `compiler/src/own/sequencing.rs`, `compiler/src/own.rs`
-- [ ] 2.2.2 Apply the rule to calls (callee, receiver, arguments; owned arguments bound at their own position), closure calls, and intrinsic arguments — `compiler/src/own/call.rs`, `compiler/src/own/lower.rs`
-- [ ] 2.2.3 Apply the rule to binary operands, index base and index, and struct and array literal operands — `compiler/src/own/lower.rs`
-- [ ] 2.2.4 Apply the rule to assignment and compound assignment (location, old-value read, right side) — `compiler/src/own/statements.rs`, `compiler/src/own/expr.rs`
-- [ ] 2.2.5 Use deferred pins in guarded and loop contexts and settle a bare deferred `Materialize` at its own position — `compiler/src/own/lower.rs`, `compiler/src/codegen/guards.rs`
-- [ ] 2.2.6 Evaluate an assignment's right side before releasing the old value, in the ownership record and the emitter (AR-4) — `compiler/src/codegen/function.rs`, `compiler/src/own/statements.rs`
-- [ ] 2.2.7 Lower `assert` so the condition is pinned before the message, and make the emitter evaluate the message on every path (its guards, the discarded value, the release of an owned `String`) before it tests the condition (AR-27) — `compiler/src/own/lower.rs`, `compiler/src/codegen/function.rs`
-- [ ] 2.2.8 Green phase: ST-8..ST-25, ST-46, ST-49, and ST-50 pass on every leg (all three runs); ST-1..ST-7, ST-51, and the AR-21 spec tests pass
+- [x] 2.2.1 Add the E/T/S/R classifier as a `FunctionChecker` method (S only for scalar locals and parameters; a type-name call is a cast), the construct write facts, the function's `&`-operand set, and `pin_positions`, with unit tests per class; declare `mod sequencing;` and re-export `OperandClass` and `pin_positions` — `compiler/src/own/sequencing.rs`, `compiler/src/own.rs` ✅ (completed: 2026-11-29 06:48; implemented 2026-11-29 05:48; verified by the green phase in 2.2.8; the `OperandClass`/`pin_positions` re-export from `own.rs` moves to Phase 4, where the initializer walk first uses it — an unused re-export warns; `GlobalInfo` gains `volatile` in `own/program.rs`, added to the phase's set)
+- [x] 2.2.2 Apply the rule to calls (callee, receiver, arguments; owned arguments bound at their own position), closure calls, and intrinsic arguments — `compiler/src/own/call.rs`, `compiler/src/own/lower.rs` ✅ (completed: 2026-11-29 06:48; implemented 2026-11-29 05:59; verified by the green phase in 2.2.8; `call_operand_pins` (callable or dot receiver, then arguments, with the callee's modes) feeds the existing per-position pin path; closure-call arguments and intrinsic arguments pin through `operand_pins`)
+- [x] 2.2.3 Apply the rule to binary operands, index base and index, and struct and array literal operands — `compiler/src/own/lower.rs` ✅ (completed: 2026-11-29 06:48; implemented 2026-11-29 05:59; verified by the green phase in 2.2.8; binary left operand, index base (location for a fixed array, evaluated once for a call result, copied for a view), struct-literal fields, and array-literal elements and fill)
+- [x] 2.2.4 Apply the rule to assignment and compound assignment (location, old-value read, right side) — `compiler/src/own/statements.rs`, `compiler/src/own/expr.rs` ✅ (completed: 2026-11-29 06:48; implemented 2026-11-29 05:59; verified by the green phase in 2.2.8; compound assignment pins the old-value read when the right side could change it (`emit_assigned`, and the raw-dereference compound path); plain targets already pin their location)
+- [x] 2.2.5 Use deferred pins in guarded and loop contexts and settle a bare deferred `Materialize` at its own position — `compiler/src/own/lower.rs`, `compiler/src/codegen/guards.rs` ✅ (completed: 2026-11-29 06:48; implemented 2026-11-29 05:59; verified by the green phase in 2.2.8; an eager pin of a bare deferred scalar fill settles at its position; a guarded pin of a pure scalar read is a forced deferred fill (fixes `c && i + i++ == 2`); a loop condition that emits head statements anyway lowers its pins as head statements (runtime AR-32))
+- [x] 2.2.6 Evaluate an assignment's right side before releasing the old value, in the ownership record and the emitter (AR-4) — `compiler/src/codegen/function.rs`, `compiler/src/own/statements.rs` ✅ (completed: 2026-11-29 06:48; implemented 2026-11-29 06:12; verified by the green phase in 2.2.8; `emit_assign` releases first only for a stable value (a constant, or a bare move or copy of a place or temporary that cannot point into storage); every other owning store evaluates into a `__cl_new` scratch local, releases the old value, then stores; the `__cl_save` path is unchanged; the ownership pass records no old-value release before the right side, so it needed no change)
+- [x] 2.2.7 Lower `assert` so the condition is pinned before the message, and make the emitter evaluate the message on every path (its guards, the discarded value, the release of an owned `String`) before it tests the condition (AR-27) — `compiler/src/own/lower.rs`, `compiler/src/codegen/function.rs` ✅ (completed: 2026-11-29 06:48; implemented 2026-11-29 06:12; verified by the green phase in 2.2.8; the condition is pinned when the message could observe or change it, the message runs through the discarded-expression lowering (guards, effects, release of an owned result) on every path, and the `assert` statement then tests the condition — the emitter's rendering is unchanged (mechanical: the same behaviour without a new emitter path))
+- [x] 2.2.8 Green phase: ST-8..ST-25, ST-46, ST-49, ST-50, ST-52, and ST-53 pass on every leg (all three runs); ST-1..ST-7, ST-51, and the AR-21 spec tests pass ✅ (completed: 2026-11-29 06:48; the spec suite passes 43/43 plain, under `RDC_ASAN=1`, and under `RDC_UBSAN=1`, every leg; a full `cargo test --workspace --no-fail-fast` shows every spec suite and the library unit tests passing (including `codegen_run_spec_test`'s old-value release order, `conditional_projection_residue_spec_test`, `nested_fill_compaction_spec_test`, `slice_temporary_integrity_spec_test`, and the classifier unit tests); the failures left are 53 impl-test pins in 14 suites, task 2.3.2)
 
 ### Step 2.3: Implementation tests and hardening
 
 **Reference**: [07 §Implementation Tests](07-testing-strategy.md#implementation-tests-edge-cases-internals) · AR-17, AR-21
 
-- [ ] 2.3.1 Write the order impl tests (classifier per class and construct row, the benchmark hot-loop bodies gain no pin or temporary, emitted order for the GCC-luck shapes including the callee before its arguments and the dot receiver, volatile reads, intrinsic arguments, deferred-fill settling, a direct read before an update inside a guarded or loop operand, no `__cl_save` for `b = Box<String> { value: b.value };`, determinism) — `compiler/tests/evaluation_order_and_temporaries_impl_test.rs`
-- [ ] 2.3.2 Update the existing impl pins that the intended order change moves, suite by suite, with the reason in each changed assertion's comment, in batches of at most five suites recorded in the notes — the impl suites under `compiler/tests/`
-- [ ] 2.3.3 Known limitations: remove the reassignment row (AR-4); re-evaluate both files — `docs/known-limitations.md`, `site/guide/known-limitations.md`
-- [ ] 2.3.4 Phase gate passes
+- [x] 2.3.1 Write the order impl tests (classifier per class and construct row, the benchmark hot-loop bodies gain no pin or temporary, emitted order for the GCC-luck shapes including the callee before its arguments and the dot receiver, volatile reads, intrinsic arguments, deferred-fill settling, a direct read before an update inside a guarded or loop operand, no `__cl_save` for `b = Box<String> { value: b.value };`, determinism) — `compiler/tests/evaluation_order_and_temporaries_impl_test.rs` ✅ (completed: 2026-11-29 06:54; seven cases in `evaluation_order_and_temporaries_impl_test.rs` over one program with a function per shape: call arguments per class (effects, stable scalar, global, member, cast, nested call, trapping index checked and read before the later call, reads only), binary, struct compound literal, dot receiver, callee value, volatile global, settled divisor, `assert` order and message release, guarded direct read before an update, the owned-assignment order with and without a reachable old value and no `__cl_save` for the field move, the sieve and local-table hot loops (only the existing `__cl_tmp0 = j;`), determinism; the suite passes 19/19)
+- [x] 2.3.2 Update the existing impl pins that the intended order change moves, suite by suite, with the reason in each changed assertion's comment, in batches of at most five suites recorded in the notes — the impl suites under `compiler/tests/` ✅ (completed: 2026-11-29 07:44; batch 1 (delegated executor, all 14 failing suites: `borrow_generic_integrity`, `call_value_integrity`, `callable_release_integrity`, `checker_conformance`, `conditional_projection_integrity`, `conditional_projection_residue`, `def_backlog_closeout`, `def_backlog_completion`, `def_conditional_value_integrity`, `generated_c_robustness`, `runtime_value_integrity`, `slice_temporary_integrity`, `template_placeholder_residuals`, `template_placeholder_residuals_ii`): 45 pins updated with a reason comment, 7 cleared by the narrowed temporary-destination rule; the executor flagged one real regression (a fixed-array literal of struct literals ran element 1's first field before element 0's second, `1324`), fixed by the leaf rule of runtime AR-34; batch 2 (orchestrator): the two pins the AR-34 fixes moved (`conditional_projection_residue` element store through a pointer now saves first; `slice_temporary_integrity` sti-impl17 renumbered); `cargo test --workspace --no-fail-fast` exit 0, 167 binaries)
+- [x] 2.3.3 Known limitations: remove the reassignment row (AR-4); re-evaluate both files — `docs/known-limitations.md`, `site/guide/known-limitations.md` ✅ (completed: 2026-11-29 06:55; `docs/known-limitations.md` §8: the reassignment row removed; one row added for an owned-field struct literal in declaration order inside a short-circuit right side or a `?:` arm, still one C compound literal (GCC evaluates it left to right; pinning owned fields there would need an adopting deferred fill); §2 unaffected; the site summary lists neither row and is unchanged)
+- [x] 2.3.4 Phase gate passes ✅ (completed: 2026-11-29 09:51; on the final tree after the review fixes: `make check` exit 0 (167 suites, fuzz smoke 28/0), `make asan` exit 0 (39 suites), `make ubsan` exit 0 (13 suites), `make corpus-amiga` exit 0 (all portable programs match on hosted-amiga); the plan spec suite passes 57/57, the impl suite 24/24)
 
 **Deliverables**:
-- [ ] ST-8..ST-25, ST-46, ST-49, and ST-50 green; probes WS1/021 and 066 pass under the probe runner (01 acceptance criterion 2)
-- [ ] All verification passing
+- [x] ST-8..ST-25, ST-46, ST-49, ST-50, and ST-52..ST-67 green (ST-54..ST-67 added by the phase review and its re-review, runtime AR-35); probes WS1/021 and 066 pass under the probe runner (01 acceptance criterion 2)
+- [x] All verification passing
 
 **Verify (gate)**: `make check && make asan && make ubsan && make corpus-amiga`
+
+**Review (2026-11-29)**: correctness reviewer (general agent with the brief), memory-safety
+auditor, emission-integrity auditor, and semantics reviewer (general agent with the brief), in
+parallel, on `build/tmp/eot/review/phase2.diff` (reviewed tree `e6495eb5`). Findings (ledger
+`05-findings.md`): 🔴 MS-001/RV2-001, a guarded order pin copied a lent owned element into an
+owning temporary (double free); 🟠 MS-002 (struct-literal store use-after-free), RV2-002..RV2-005,
+SR2-001..SR2-006, EI2-001 (element-store bounds check after right-side effects); 🟡 RV2-006..008.
+Auto-design rulings (runtime AR-35 and the AR-33 amendment): all fixed except SR2-005 (a guarded
+struct literal with a fixed-array field; pre-existing, base same), which is a widened
+`docs/known-limitations.md` §8 row, surfaced to the owner; ST-54..ST-61 added. Re-review (once, on
+`build/tmp/eot/review/phase2-fix.diff`, tree `e3134512`, all four reviewers): every first-round
+🔴/🟠 resolved with evidence, with residuals of the same findings — MS2-R1/RV2-009 (a parameter or
+captured destination aliasing a lent argument, reopened by the AR-33 narrowing), RV2-010 (callee and
+receiver pins missing from the may-emit-statements predicate), SR2-R1 (overlay path from a module
+`const raw` base), SR2-R2 (a view-reading reopen of an opaque handle evaluated first), EI2-R1 (the
+raw-dereference element store), and the indexed-literal order (MS2-IDX, a Phase 2 regression) —
+each fixed by a delegated ruling (AR-35 (11)–(18)) with ST-62..ST-67 and impl case
+`reviewconstoverlay`, no further re-review (policy); the re-review's 🟡 items are fixed, accepted
+(EI2-R2), or documented. Pre-existing defects the reviewers found are in 02 §Out of scope. Test
+integrity: every new spec reproduction fails on the state it guards (reviewed or re-reviewed head),
+the five reverted impl suites are byte-identical to `911f87c1`, and no existing spec test changed.
+`cargo test --workspace` exit 0 on the final tree; the gate result is recorded on task 2.3.4.
 
 ---
 
@@ -200,7 +222,7 @@ pre-existing (an update or read before a loop-head statement) join the Phase 2 r
 - [ ] 3.2.4 Drain `for` init clauses, `return` before the ladder, and each `defer`-body statement; make the element-loop iterable's temporary and owners releases of the loop's own scope, so `break`, `return`, and the normal exit release them and `continue` does not, except that a view-carrying iterable's owners keep today's placement (AR-11, AR-12) — `compiler/src/own/loops.rs`, `compiler/src/own/flow.rs`, `compiler/src/own.rs`, `compiler/src/own/statements.rs`, `compiler/src/codegen/cleanup.rs`
 - [ ] 3.2.5 Locate why a nested owner behind a loop-carried view loses its loan, then record it so `E10030` reports as for the single-level form (AR-24) — `compiler/src/own/lower.rs`, `compiler/src/own/liveness.rs`
 - [ ] 3.2.6 Make the local-owner judgment name the user local a returned view derives through instead of a generated owner (AR-28) — `compiler/src/own/statements.rs`, `compiler/src/own/instance_check.rs`
-- [ ] 3.2.7 Green phase: ST-26..ST-40, ST-47, and ST-48 pass on every leg (all three runs); ST-1..ST-25, ST-46, ST-49..ST-51, and the AR-21 spec tests pass
+- [ ] 3.2.7 Green phase: ST-26..ST-40, ST-47, and ST-48 pass on every leg (all three runs); ST-1..ST-25, ST-46, ST-49..ST-67, and the AR-21 spec tests pass
 
 ### Step 3.3: Implementation tests and hardening
 
@@ -238,7 +260,7 @@ pre-existing (an update or read before a loop-head statement) join the Phase 2 r
 
 - [ ] 4.2.1 Add `classify_value` next to `init_operand_is_pure` and apply the shared `pin_positions` rule in `materialize_init_value` to the constructs the walk leaves in one C expression; an operand the walk already emits as its own statement in source order is not pinned — `compiler/src/codegen/program.rs`
 - [ ] 4.2.2 Apply the three release categories of 03-04 (retained unchanged; view-carrying but not retained keep the function-end release; every other initializer's owners released after its own store) and render initializer updates through the update fills — `compiler/src/codegen/program.rs`, `compiler/src/codegen/updates.rs`
-- [ ] 4.2.3 Green phase: ST-41..ST-45 pass on every leg (all three runs); ST-1..ST-40, ST-46..ST-51, and the AR-21 spec tests pass, `def_zero_critical_spec_test.rs:474-499` included
+- [ ] 4.2.3 Green phase: ST-41..ST-45 pass on every leg (all three runs); ST-1..ST-40, ST-46..ST-67, and the AR-21 spec tests pass, `def_zero_critical_spec_test.rs:474-499` included
 
 ### Step 4.3: Implementation tests and hardening
 
@@ -283,7 +305,7 @@ pre-existing (an update or read before a loop-head statement) join the Phase 2 r
 - [ ] 5.3.2 Close out: roadmap rows (the plan, DEF-583, DEF-584, DEF-602) and the index status; issues #41, #55, #56, #74 are closed only with the user's approval, and the AR-25 push leak and the defects in 02 §Out of scope are listed for filing — `plans/00-roadmap.md`, `plans/evaluation-order-and-temporaries/00-index.md`
 
 **Deliverables**:
-- [ ] ST-1..ST-51 green; docs updated; final gate green
+- [ ] ST-1..ST-67 green; docs updated; final gate green
 - [ ] Measurements recorded
 
 **Verify (gate)**: 5.1.1 and the AR-16 matrix in 5.3.1

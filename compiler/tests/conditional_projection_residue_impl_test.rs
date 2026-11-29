@@ -2516,8 +2516,10 @@ fn should_report_once_at_an_already_rejected_view_store() {
 fn should_write_a_for_alias_element_through_its_iterable_address() {
     let tag = "aliaslocal";
     let (_scratch, emitted) = emit_host(tag, ALIAS_LOCAL_SOURCE);
-    assert_contains(tag, &emitted, "(*__cl_tmp1) = cl_string_view(b.v);");
-    assert_contains(tag, &emitted, "__cl_tmp1 = &(xs[__cl_tmp0]);");
+    // The struct literal's first field is stored in a temporary first, so the
+    // loop's index and address temporaries are numbered one higher.
+    assert_contains(tag, &emitted, "(*__cl_tmp2) = cl_string_view(b.v);");
+    assert_contains(tag, &emitted, "__cl_tmp2 = &(xs[__cl_tmp1]);");
 }
 
 /// A struct literal's view field and its assignment twin store element by
@@ -3247,7 +3249,11 @@ fn should_pin_an_assignment_target_and_its_updating_side() {
     let tag = "implassigntarget";
     let (_scratch, emitted) = emit_host(tag, ASSIGN_TARGET_SOURCE);
     let body = function_body(tag, &emitted, "cl_spec_cprimpl_implassigntarget_main(void)\n{");
-    assert_follows(tag, body, "__cl_tmp0 = i;", "__cl_tmp1 = i;");
+    // The target's bounds check runs at the target's position, before the
+    // updating right side; the store repeats it on the pinned index.
+    let check = "if ((__cl_tmp0 < 0) || ((usize)(__cl_tmp0) >= (usize)(3))) cl_trap(\"E11211\", \"index out of range\");";
+    assert_follows(tag, body, "__cl_tmp0 = i;", check);
+    assert_follows(tag, body, check, "__cl_tmp1 = i;");
     assert_follows(tag, body, "__cl_tmp1 = i;", "i = (i32)((u32)__cl_tmp1 + (u32)1);");
     assert_contains(tag, body, "*(&(arr[__cl_tmp0])) = __cl_tmp1;");
     assert_follows(tag, body, "__cl_tmp2 = i;", "i = (i32)((u32)__cl_tmp2 + (u32)1);");
@@ -3592,7 +3598,9 @@ fn should_copy_a_runtime_index_view_element_store() {
     let tag = "implruntimestore";
     let (_scratch, emitted) = emit_host(tag, RUNTIME_STORE_SOURCE);
     let body = function_body(tag, &emitted, "cl_spec_cprimpl_implruntimestore_pick(i32 k)\n{");
-    assert_contains(tag, body, "*(&(xs[__cl_tmp0])) = cl_string_view(b.v);");
+    // The struct literal's first field is stored in a temporary first, so the
+    // index temporary is numbered one higher.
+    assert_contains(tag, body, "*(&(xs[__cl_tmp1])) = cl_string_view(b.v);");
     assert_absent(tag, body, "= b.v;");
     assert_rejected(tag, RUNTIME_STORE_LOOP_SOURCE, "E10030", 1);
     assert_rejected_at_line(tag, RUNTIME_STORE_MUTATION_SOURCE, "E10031", 1, 11);
@@ -5044,11 +5052,13 @@ fn should_settle_the_guarded_operands_updating_parts() {
         "(g &&",
         "(__cl_tmp0 = i, i = (i32)((u32)__cl_tmp0 + (u32)1))",
     );
+    // The later `i` read is pinned too: inside the guard it becomes a deferred
+    // fill placed after the update, and the call reads both temporaries.
     assert_on_line_of(
         tag,
         guard_and,
         "(g &&",
-        "cl_spec_cprimpl_implguardsettle_f(__cl_tmp0, i)",
+        "(__cl_tmp1 = i), (__cl_tmp2 = cl_spec_cprimpl_implguardsettle_f(__cl_tmp0, __cl_tmp1))",
     );
     assert_absent(tag, guard_and, "_f((i)++, i)");
     let ternary = function_body(
@@ -5062,11 +5072,12 @@ fn should_settle_the_guarded_operands_updating_parts() {
         "(c ?",
         "(__cl_tmp0 = i, i = (i32)((u32)__cl_tmp0 + (u32)1))",
     );
+    // Inside the arm the later `i` read is a deferred fill after the update.
     assert_on_line_of(
         tag,
         ternary,
         "(c ?",
-        "cl_spec_cprimpl_implguardsettle_f(__cl_tmp0, i)",
+        "(__cl_tmp1 = i)), cl_spec_cprimpl_implguardsettle_f(__cl_tmp0, __cl_tmp1)",
     );
     assert_absent(tag, ternary, "_f((i)++, i)");
     let plain = function_body(
@@ -6021,12 +6032,17 @@ fn should_move_the_conditional_take_member_into_the_carrier_per_arm() {
 #[test]
 fn should_empty_the_owned_deref_store_source_through_its_own_address() {
     let tag = "derefreadowner";
+    // The raw-deref read can reach the old value, so it is read into a
+    // scratch local before the destination's old value is released; the
+    // source is still emptied right after the store.
     let (_scratch, emitted) = emit_host(tag, DEREF_READ_SOURCE);
-    assert_follows(tag, &emitted, "v = *(q);", "*(q) = NULL;");
+    assert_contains(tag, &emitted, "ClString __cl_new_1 = *(q);");
+    assert_follows(tag, &emitted, "v = __cl_new_1;\n    }", "*(q) = NULL;");
 
     let struct_tag = "derefreadstruct";
     let (_scratch, emitted) = emit_host(struct_tag, DEREF_READ_STRUCT_SOURCE);
-    assert_follows(struct_tag, &emitted, "v = *(p);", "cl_zero(&*(p));");
+    assert_contains(struct_tag, &emitted, "ClS __cl_new_1 = *(p);");
+    assert_follows(struct_tag, &emitted, "v = __cl_new_1;\n    }", "cl_zero(&*(p));");
 
     let impure = "derefreadimpure";
     let (_scratch, emitted) = emit_host(impure, DEREF_READ_IMPURE_SOURCE);
@@ -6045,7 +6061,8 @@ fn should_empty_the_owned_deref_store_source_through_its_own_address() {
         1,
         "the impure pointer must evaluate exactly once in the body; body:\n{body}"
     );
-    assert_follows(impure, body, "v = *(__cl_tmp0);", "*(__cl_tmp0) = NULL;");
+    assert_contains(impure, body, "ClString __cl_new_1 = *(__cl_tmp0);");
+    assert_follows(impure, body, "v = __cl_new_1;\n    }", "*(__cl_tmp0) = NULL;");
 }
 
 /// The conditional take's carrier shape and the deref store's emptied pointee
@@ -9373,7 +9390,10 @@ fn should_pin_the_owning_deref_store_materialization() {
         1,
         "the impure pointer must evaluate once in the store; body:\n{body}"
     );
-    assert_follows(tag, body, "v = *(__cl_tmp0);", "*(__cl_tmp0) = NULL;");
+    // The raw-deref read is read into a scratch local before `v`'s old value
+    // is released; the pointee is still emptied right after the store.
+    assert_contains(tag, body, "ClString __cl_new_1 = *(__cl_tmp0);");
+    assert_follows(tag, body, "v = __cl_new_1;\n    }", "*(__cl_tmp0) = NULL;");
 }
 
 /// The owning deref return evaluates its pointer once and reads and empties
@@ -9649,18 +9669,30 @@ fn should_pin_the_literal_sibling_order_before_a_deref_fill() {
         &emitted,
         "cl_spec_cprimpl_dereforderfield_main(void)\n{",
     );
+    // The global read is stored in a temporary before the later sibling's
+    // call, so the pointer temporary is numbered one higher.
     assert_occurs_before(
         field,
         body,
-        "v.a = cl_spec_cprimpl_dereforderfield_counter;",
-        "__cl_tmp0 = cl_bump__String(rp, rq);",
+        "__cl_tmp0 = cl_spec_cprimpl_dereforderfield_counter;",
+        "__cl_tmp1 = cl_bump__String(rp, rq);",
+    );
+    // The later field reads through a raw pointer, which can reach `v`'s old
+    // value, so the literal is built field by field in a scratch local and
+    // stored after `v`'s old fields are released.
+    assert_occurs_before(
+        field,
+        body,
+        "__cl_lit_1.a = __cl_tmp0;",
+        "__cl_tmp1 = cl_bump__String(rp, rq);",
     );
     assert_occurs_before(
         field,
         body,
-        "__cl_tmp0 = cl_bump__String(rp, rq);",
-        "v.b = *(__cl_tmp0);",
+        "__cl_tmp1 = cl_bump__String(rp, rq);",
+        "__cl_lit_1.b = *(__cl_tmp1);",
     );
+    assert_occurs_before(field, body, "v.b = NULL;", "v = __cl_lit_1;");
 
     let element = "dereforderarray";
     let (_scratch, emitted) = emit_host(element, DEREF_ORDER_ELEMENT_SOURCE);
@@ -10590,17 +10622,20 @@ fn should_pin_the_ternary_arm_carrier_destination() {
         &emitted,
         "cl_spec_cprimpl_m7ternarycarrierimpl_use(bool g, bool ok)\n{",
     );
+    // The inner literal has an effect and a later field call follows, so each
+    // arm builds it in its own inner temporary (the call's hidden destination)
+    // and the outer literal reads that temporary.
     assert_on_line_of(
         tag,
         body,
         "__cl_ret = (g ?",
-        "cl_spec_cprimpl_m7ternarycarrierimpl_n1(__cl_tmp0.inner.names)",
+        "(cl_spec_cprimpl_m7ternarycarrierimpl_n1(__cl_tmp0.names)), (ClOuter){ __cl_tmp0, ",
     );
     assert_on_line_of(
         tag,
         body,
         "__cl_ret = (g ?",
-        "cl_spec_cprimpl_m7ternarycarrierimpl_n2(__cl_tmp1.inner.names)",
+        "(cl_spec_cprimpl_m7ternarycarrierimpl_n2(__cl_tmp1.names)), (ClOuter){ __cl_tmp1, ",
     );
     assert_on_line_of(tag, body, "__cl_ret = (g ?", "(__cl_owned0 =");
     assert_absent(tag, body, "cl_spec_cprimpl_m7ternarycarrierimpl_n1()");
@@ -11589,15 +11624,17 @@ fn should_keep_the_in_scope_composite_copy_emissions() {
     assert_contains(tag, body, "out2[0] = (c ? xs[0] : zs[1]);");
     assert_contains(tag, body, "g[0][0] = xs[0];");
     assert_contains(tag, body, "g[0][1] = xs[1];");
+    // The struct literal's first field is stored in a temporary first, so the
+    // run-time row's index temporary is numbered one higher.
     assert_contains(
         tag,
         body,
-        "memcpy(&((*(&(grid2[__cl_tmp0])))), &(xs), sizeof((*(&(grid2[__cl_tmp0])))));",
+        "memcpy(&((*(&(grid2[__cl_tmp1])))), &(xs), sizeof((*(&(grid2[__cl_tmp1])))));",
     );
     assert_contains(
         tag,
         body,
-        "memcpy(&((*(&(grid2[__cl_tmp0])))), &(zs), sizeof((*(&(grid2[__cl_tmp0])))));",
+        "memcpy(&((*(&(grid2[__cl_tmp1])))), &(zs), sizeof((*(&(grid2[__cl_tmp1])))));",
     );
     assert_contains(tag, body, "s4 = grid2[1][0];");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the reads must run");
@@ -12458,9 +12495,12 @@ func main(): i32 {
 "#,
     );
     let body = function_body(tag, &emitted, "cl_spec_cprimpl_p437store_main(void)\n{");
-    assert_contains(tag, body, "v = (*(p)).s;");
+    // The member read through the pointer can reach the old value, so it is
+    // read into a scratch local before `v`'s old value is released; the
+    // member is still emptied right after the store.
+    assert_contains(tag, body, "ClString __cl_new_1 = (*(p)).s;");
     assert_contains(tag, body, "(*(p)).s = NULL;");
-    assert_follows(tag, body, "v = (*(p)).s;", "(*(p)).s = NULL;");
+    assert_follows(tag, body, "v = __cl_new_1;\n    }", "(*(p)).s = NULL;");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the store must run");
 
     let tag = "p437impure";
@@ -12497,9 +12537,11 @@ func main(): i32 {
         body,
         "__cl_tmp0 = cl_spec_cprimpl_p437impure_alt(p, q);",
     );
-    assert_contains(tag, body, "v = (*(__cl_tmp0)).s;");
+    // The member read through the pinned pointer is read into a scratch local
+    // before `v`'s old value is released.
+    assert_contains(tag, body, "ClString __cl_new_1 = (*(__cl_tmp0)).s;");
     assert_contains(tag, body, "(*(__cl_tmp0)).s = NULL;");
-    assert_follows(tag, body, "v = (*(__cl_tmp0)).s;", "(*(__cl_tmp0)).s = NULL;");
+    assert_follows(tag, body, "v = __cl_new_1;\n    }", "(*(__cl_tmp0)).s = NULL;");
     assert_eq!(
         body.matches("cl_spec_cprimpl_p437impure_alt(").count(),
         1,
@@ -12566,9 +12608,12 @@ func main(): i32 {
 "#,
     );
     let body = function_body(tag, &emitted, "cl_spec_cprimpl_p437field_main(void)\n{");
-    assert_contains(tag, body, "h.t = (*(p)).s;");
+    // The field reads through a raw pointer, which can reach the old value,
+    // so the literal is built in a scratch local before `h`'s old fields are
+    // released; the member is still emptied right after the field store.
     assert_contains(tag, body, "(*(p)).s = NULL;");
-    assert_follows(tag, body, "h.t = (*(p)).s;", "(*(p)).s = NULL;");
+    assert_follows(tag, body, "__cl_lit_1.t = (*(p)).s;", "(*(p)).s = NULL;");
+    assert_follows(tag, body, "h.t = NULL;", "h = __cl_lit_1;");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the field must run");
 
     let tag = "p437take";
@@ -12932,12 +12977,14 @@ func main(): i32 {
         .lines()
         .find(|line| line.contains("ok = (g && "))
         .unwrap_or_else(|| panic!("{tag}: the guarded take is missing; body:\n{body}"));
+    // The two struct literals each store their first field in a temporary
+    // first, so the pinned pointer is numbered two higher.
     assert!(
-        guarded.contains("cl_spec_cprimpl_p441member_eat((*(__cl_tmp0)).name)"),
+        guarded.contains("cl_spec_cprimpl_p441member_eat((*(__cl_tmp2)).name)"),
         "{tag}: the taken member must read through the pinned pointer; line:\n{guarded}"
     );
     assert!(
-        guarded.contains("((*(__cl_tmp0)).name = NULL)"),
+        guarded.contains("((*(__cl_tmp2)).name = NULL)"),
         "{tag}: the taken member must empty inside the guard; line:\n{guarded}"
     );
     assert!(
@@ -14018,21 +14065,24 @@ func main(): i32 {
         &emitted,
         "cl_spec_cprimpl_p446ternimpl_use(bool g, bool ok)\n{",
     );
+    // The inner literal has an effect and a later field call follows, so each
+    // arm fills its own inner temporary first and the arm's outer literal is
+    // then stored into the carrier, which the call receives.
     assert_contains(
         tag,
         body,
-        "cl_spec_cprimpl_p446ternimpl_n1(__cl_tmp0.inner.names)",
+        "(__cl_tmp2 = ((cl_spec_cprimpl_p446ternimpl_n1(__cl_tmp0.names)), (ClOuter){ __cl_tmp0, ",
     );
     assert_contains(
         tag,
         body,
-        "cl_spec_cprimpl_p446ternimpl_n2(__cl_tmp0.inner.names)",
+        "(__cl_tmp2 = ((cl_spec_cprimpl_p446ternimpl_n2(__cl_tmp1.names)), (ClOuter){ __cl_tmp1, ",
     );
     assert_contains(tag, body, "x = (g ? ");
     assert_contains(
         tag,
         body,
-        "cl_spec_cprimpl_p446ternimpl_consumeO(__cl_tmp0)",
+        "cl_spec_cprimpl_p446ternimpl_consumeO(__cl_tmp2)",
     );
     assert_eq!(
         body.matches("cl_spec_cprimpl_p446ternimpl_n1(").count(),
@@ -14122,11 +14172,15 @@ func main(): i32 {
         &emitted,
         "cl_spec_cprimpl_p445ownedfieldimpl_use(bool ok)\n{",
     );
-    assert_contains(tag, body, "ClInner __cl_save_1 = o.inner;");
+    // The field reads `existing`, whose view row can reach other storage, so
+    // the literal is built in a scratch local first; `o`'s old fields are
+    // released before the scratch value is stored.
+    assert_contains(tag, body, "ClInner __cl_save_1 = __cl_lit_1.inner;");
     assert_contains(tag, body, "ClInner __cl_arm_1 = {0};");
-    assert_contains(tag, body, "o.inner = __cl_arm_1;");
-    assert_contains(tag, body, "o.inner = existing;");
+    assert_contains(tag, body, "__cl_lit_1.inner = __cl_arm_1;");
+    assert_contains(tag, body, "__cl_lit_1.inner = existing;");
     assert_contains(tag, body, "cl_zero(&existing);");
+    assert_follows(tag, body, "o.inner.tag = NULL;", "o = __cl_lit_1;");
     assert_contains(tag, body, "if (__cl_save_1.tag) { FreeString(__cl_save_1.tag); }");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the field must run");
 
@@ -14163,11 +14217,14 @@ func main(): i32 {
         &emitted,
         "cl_spec_cprimpl_p446orderimpl_use(bool g, bool ok)\n{",
     );
+    // The inner literal has an effect and a later field call follows, so it
+    // is built in its own temporary and copied into the outer temporary
+    // before the tag call runs.
     let inner = body
-        .find("cl_spec_cprimpl_p446orderimpl_n1(__cl_tmp0.inner.names)")
+        .find("((cl_spec_cprimpl_p446orderimpl_n1(__cl_tmp0.names)), __cl_tmp1.inner = __cl_tmp0)")
         .unwrap_or_else(|| panic!("{tag}: the inner call is missing; body:\n{body}"));
     let tag_store = body
-        .find("__cl_tmp0.tag = cl_spec_cprimpl_p446orderimpl_tagOf(),")
+        .find("__cl_tmp1.tag = cl_spec_cprimpl_p446orderimpl_tagOf(),")
         .unwrap_or_else(|| panic!("{tag}: the tag store is missing; body:\n{body}"));
     assert!(
         inner < tag_store,
@@ -14254,10 +14311,13 @@ func main(): i32 {
         body.trim_start().starts_with("ClG __cl_owned0 = {0};"),
         "{tag}: the literal must bind at body scope; body:\n{body}"
     );
+    // The first field's call is stored before the second field's call runs,
+    // and the literal reads that temporary.
+    assert_contains(tag, body, "__cl_tmp0 = cl_std_text_stringOf(cl_str(\"aa\"));");
     assert_contains(
         tag,
         body,
-        "__cl_owned0 = (ClG){ cl_std_text_stringOf(cl_str(\"aa\")), cl_std_text_stringOf(cl_str(\"x\")) };",
+        "__cl_owned0 = (ClG){ __cl_tmp0, cl_std_text_stringOf(cl_str(\"x\")) };",
     );
     assert_contains(tag, body, "__cl_ret = (i32)((cl_string_view(__cl_owned0.s)).len);");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the read must run");

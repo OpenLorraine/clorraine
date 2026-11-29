@@ -490,8 +490,11 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("fieldtake", source);
+    // The taken argument is an effect, so the field's func value is read into
+    // a temporary first and the call goes through that stored value.
+    assert_contains("fieldtake", &emitted, "__cl_tmp0 = h.call;");
     let call = emitted
-        .find("__cl_tmp0 = (h.call)(s);")
+        .find("__cl_tmp1 = (__cl_tmp0)(s);")
         .expect("fieldtake: the call must go through the field's own value");
     assert_move_out_follows("fieldtake", &emitted, call);
 }
@@ -748,6 +751,13 @@ func main(): i32 {
 "#;
     let emitted = emit_host("defercall", source);
     assert_contains("defercall", &emitted, "ClString __cl_owned0 = NULL;");
+    // The global's old value is read before the call on the right, which may
+    // change it, so the left operand is stored first.
+    assert_contains(
+        "defercall",
+        &emitted,
+        "__cl_tmp0 = cl_spec_cri_impl_defercall_total;",
+    );
     assert_contains(
         "defercall",
         &emitted,
@@ -756,7 +766,7 @@ func main(): i32 {
     assert_contains(
         "defercall",
         &emitted,
-        "cl_spec_cri_impl_defercall_total = (i32)((u32)cl_spec_cri_impl_defercall_total + (u32)f(__cl_owned0));",
+        "cl_spec_cri_impl_defercall_total = (i32)((u32)__cl_tmp0 + (u32)f(__cl_owned0));",
     );
     assert_contains(
         "defercall",

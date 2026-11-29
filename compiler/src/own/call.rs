@@ -505,13 +505,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     .or_else(|| self.callee_modes(&name)),
             }
         };
+        // Strict left-to-right order: the callable value, the dot receiver,
+        // and each argument is pinned where a later operand could observe or
+        // change it (see `operand_pins`). The positions line up with the
+        // operands as written: the callable or dot receiver first, then the
+        // arguments.
+        let (receiver_pin, argument_pins) =
+            self.call_operand_pins(callee, args, receiver.is_some(), modes.as_deref());
         // The callee expression of a func-field call is that call's position
         // zero: its element locations settle before the written arguments, so
         // a receiver index that updates a later argument's place runs first.
         let receiver = match receiver {
-            Some(value) if pin_updates || receiver_self_pin => {
+            Some(value) if pin_updates || receiver_self_pin || receiver_pin => {
                 let value = self.pin_operand_location(value);
-                Some(if receiver_self_pin && !pin_updates {
+                Some(if (receiver_self_pin || receiver_pin) && !pin_updates {
                     self.pin_update_value(value)
                 } else {
                     value
@@ -526,7 +533,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // and an owning receiver binds at the same position exactly as
                 // a written argument does. A `take` receiver moves to the
                 // callee, so it keeps its place.
-                let value = if pin_updates || receiver_self_pin {
+                let pin_receiver = pin_updates || receiver_self_pin || receiver_pin;
+                let value = if pin_receiver {
                     self.pin_operand_location(value)
                 } else {
                     value
@@ -540,16 +548,31 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // statement before the loop) and a guarded operand keeps its
                 // deferred spelling. The eager ownership binding has to be a
                 // statement, so it runs only where a statement has a position.
-                let eager_binding = self.defer_move_outs == 0 && !self.in_loop_condition;
-                let value = if pin_updates || receiver_self_pin {
-                    if take {
+                let eager_binding = self.defer_move_outs == 0
+                    && (!self.in_loop_condition || self.loop_condition_statements);
+                // A `take` of a duplicable value copies, so it pins like any
+                // value; only a moving `take` keeps its place.
+                let moving_take = take && self.lends_in_place(&value.ty);
+                let value = if pin_receiver {
+                    if moving_take {
                         if eager_binding && modes.is_some() {
                             self.materialize_owned_argument(value, true)
                         } else {
                             value
                         }
                     } else {
-                        let value = self.pin_update_value(value);
+                        // A lent receiver is a place operand: an order pin
+                        // keeps only its location (see the arguments below).
+                        let lend = modes
+                            .as_ref()
+                            .and_then(|modes| modes.first())
+                            .is_some_and(|mode| *mode == Mode::Borrow)
+                            && self.lends_in_place(&value.ty);
+                        let value = if lend && !pin_updates && !receiver_self_pin {
+                            value
+                        } else {
+                            self.pin_update_value(value)
+                        };
                         if eager_binding && modes.is_some() {
                             self.materialize_owned_argument(value, false)
                         } else {
@@ -578,6 +601,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             let pin_store = effect_positions[position + 1..]
                 .iter()
                 .any(|needs| *needs);
+            let pin_argument = pin_updates || pin_store || argument_pins[position];
             let value = self.lower_value(&arg.value);
             // An accepted capturing callback is a two-word value that cannot
             // reach the C function pointer directly. Materialize it into a
@@ -648,7 +672,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // The argument's element locations settle at its own position, so
             // an indexed place argument's index update runs before a later
             // argument's pin instead of at the call's guards.
-            let value = if pin_updates || pin_store {
+            let value = if pin_argument {
                 self.pin_operand_location(value)
             } else {
                 value
@@ -662,9 +686,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // eager argument binds here, at its own position. The update pin
             // runs for every update-bearing argument: under a loop condition it
             // defers to the per-iteration fill.
-            let eager_binding = self.defer_move_outs == 0 && !self.in_loop_condition;
-            let value = if pin_updates || pin_store {
-                if take {
+            let eager_binding = self.defer_move_outs == 0
+                && (!self.in_loop_condition || self.loop_condition_statements);
+            // A `take` of a duplicable value copies, so it pins like any
+            // value; only a moving `take` keeps its place.
+            let moving_take = take && self.lends_in_place(&value.ty);
+            let value = if pin_argument {
+                if moving_take {
                     // A `take` argument moves to the callee, so the plain pin
                     // would hide the caller's slot; its ownership-safe
                     // binding (the move carrier or the argument temporary)
@@ -675,7 +703,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         value
                     }
                 } else {
-                    let value = self.pin_update_value(value);
+                    // A writable lend of a non-duplicable value is a place
+                    // operand: the callee writes the caller's storage, so an
+                    // order pin keeps only its location, never a copy. A lend
+                    // of a duplicable value binds a copy, so it pins like any
+                    // value.
+                    let lend = modes
+                        .as_ref()
+                        .and_then(|modes| modes.get(position))
+                        .is_some_and(|mode| *mode == Mode::Borrow)
+                        && self.lends_in_place(&value.ty);
+                    let value = if lend && !pin_updates && !pin_store {
+                        value
+                    } else {
+                        self.pin_update_value(value)
+                    };
                     if eager_binding && modes.is_some() {
                         self.materialize_owned_argument(value, false)
                     } else {
@@ -799,6 +841,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         call
     }
 
+    /// True when a `take` or writable-lend operand of type `ty` keeps its
+    /// place under an order pin instead of binding a copy: a value that is
+    /// not duplicable or may own, and a fixed array, which the callee always
+    /// receives by address, pinned or not.
+    fn lends_in_place(&self, ty: &Ty) -> bool {
+        !self.sema.table.duplicable(ty) || self.maybe_owns(ty) || ty.is_fixed_array()
+    }
+
     /// True when an argument is filled by a statement before the call runs.
     ///
     /// Such an argument has no C value expression: a fixed-array value, an
@@ -806,7 +856,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// stores can fill. The conservative literal answer keeps the simpler
     /// rule: a struct or array literal may need the statement store, and its
     /// fill runs at the argument's own position.
-    fn argument_needs_statement_position(&self, expr: &Expr) -> bool {
+    pub(super) fn argument_needs_statement_position(&self, expr: &Expr) -> bool {
         let ty = self.ty(expr);
         if ty.is_fixed_array() && !is_place_expression(expr) {
             return true;

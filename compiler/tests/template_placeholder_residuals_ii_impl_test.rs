@@ -356,8 +356,14 @@ func main(): i32 {
 }
 "#;
     let c = emitted_profile("aggsame", "host", same);
+    // The first field's call is stored in a temporary before the second
+    // field's call runs; the aggregate still uses one initializer.
     assert!(
-        c.contains("p = (ClP){ cl_spec_tprii_it10a_mark(1), cl_spec_tprii_it10a_mark(2) }"),
+        c.contains("__cl_tmp0 = cl_spec_tprii_it10a_mark(1);"),
+        "the same-order aggregate did not store its first field first:\n{c}"
+    );
+    assert!(
+        c.contains("p = (ClP){ __cl_tmp0, cl_spec_tprii_it10a_mark(2) }"),
         "the same-order aggregate lost its initializer:\n{c}"
     );
 
@@ -373,8 +379,14 @@ func main(): i32 {
 }
 "#;
     let c = emitted_profile("aggrev", "host", reversed);
+    // The earlier field's call is stored in a temporary before the later
+    // field's call runs, then copied into its field.
+    assert!(
+        c.contains("__cl_tmp0 = cl_spec_tprii_it10b_mark(2);"),
+        "the reversed aggregate did not store b's call first:\n{c}"
+    );
     let second = c
-        .find("p.b = cl_spec_tprii_it10b_mark(2);")
+        .find("p.b = __cl_tmp0;")
         .expect("the reversed aggregate did not store b first");
     let first = c
         .find("p.a = cl_spec_tprii_it10b_mark(1);")

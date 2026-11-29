@@ -146,6 +146,37 @@ later (the follow-up round and the preflight).
 | ST-49 | `struct S { a: i32; b: i32; }`, `poke` as in ST-15: (a) `let s: S = S { a: 1, b: 2 }; let p: raw i32 = unsafe &s.a; pair(s.a, poke(p));` (b) `let xs: i32[2] = [1, 2]; let q: raw i32 = unsafe &xs[0]; pair(xs[0], poke(q));` (c) `let ys: i32[2] = [1, 2]; let r: raw i32 = unsafe raw i32(ys); pair(ys[0], poke(r));` (d) `g(zs: i32[2], p: raw i32): void { pair(zs[0], poke(p)); }` called as `let ws: i32[2] = [1, 2]; let w: raw i32 = unsafe raw i32(ws); g(ws, w);` | `1 0` for each | spec/04 §3; FR-1; AR-9 (a member or element read is never stable) |
 | ST-50 | `plus(a: i32, b: i32): i32 { return a * 10 + b; }`; `counter = 0; println($"{next().plus(next())}");` then `counter = 0; println($"{one(next()).plus(next())}");` | `12`, `12` | spec/04 §3 call row; §8 (`x.f(y)` is `f(x, y)`); FR-1 |
 
+
+Added during execution (runtime AR-31), same legs as the rows above; `say`, `two`, and `sayArr` are
+sequence helpers: `two(a: i32, b: i32): i32` prints `$"two {a} {b}"` and returns `a + b`;
+`sayArr(n: i32): i32[2]` prints `$"arr {n}"`, calls `probe_flush()`, and returns `[n, n]`;
+`pick2(a: i32, b: i32[2]): i32` returns `a + b[0]`.
+
+| #     | Input / Scenario | Expected Output / Behavior | Source |
+|-------|------------------|----------------------------|--------|
+| ST-52 | Loop-condition operands before a later loop-head statement, one program each: (a) `let k: i32 = 0; while (pick2(say(k), sayArr(k + 10)) < 11) { k = k + 1; } println("end");` (b) `let i: i32 = 0; while (pick2(i++, sayArr(i)) < 3) { } println($"end {i}");` (c) `let j: i32 = 0; while (two(j, sayArr(j++)[0]) < 3) { } println($"end {j}");` | (a) `say 0`, `arr 10`, `say 1`, `arr 11`, `end`; (b) `arr 1`, `arr 2`, `end 2`; (c) `arr 0`, `two 0 0`, `arr 1`, `two 1 1`, `arr 2`, `two 2 2`, `end 3` | spec/04 §3 (arguments left to right, an index base before its index, re-evaluated on every test); FR-1; AR-15 |
+| ST-53 | A direct read before an update inside a guarded or loop operand: `let i: i32 = 1; let c: bool = true; let r: bool = c && i + i++ == 2;` print `r i`; `let j: i32 = 1; let q: bool = !c || two(j, j++) == 2;` print `q j`; `let xs: i32[3] = [5, 6, 7]; let m: i32 = 0; let v: i32 = c ? xs[m] + xs[m++] + xs[m] : 0;` print `v m`; `let n: i32 = 0; let w: i32 = 1; while (n < 1 && w + w++ == 2) { n = n + 1; }` print `n w` | `true 2`, `two 1 1`, `true 2`, `16 1`, `1 2` | spec/04 §3 (left to right; `&&`, `||`, `?:` evaluate an operand only when needed, and then in order); FR-1; AR-15 |
+
+Added after the Phase 2 review and its re-review (runtime AR-35), same legs; each reproduction failed on the
+reviewed state (ASan double free, wrong value, wrong release order, or no fault):
+
+| #     | Input / Scenario | Expected Output / Behavior | Source |
+|-------|------------------|----------------------------|--------|
+| ST-54 | An owned element or member as a read-only argument followed by an effectful argument in a `?:` arm, a `&&` right side, a dot receiver, a generic instance, and a guarded loop condition (`c ? useS(ss[i], next()) : 0`, `c && useS(ss[idx()], next()) > 0`, `useS(mkP().a, next())`, `useS(mkArrS()[idx()], next())`, `ss[i].useS(next())`, `use<String>(ss[i], next())`, `while (k < 1 && useS(ss[i], next()) > 0)`) | `useS b 1`, `useS b 2`, `useS p 3`, `useS y 4`, `useS b 5`, `useS b 7`, `1 true 3 4 5 6 1`; ASan clean | spec/04 §3; spec/03 (a read-only lend does not move); FR-1 |
+| ST-55 | A lend or `take` of a duplicable value before an effectful argument: `showI(borrow x, …)`, `showT(take x, …)` with a `borrow`-capture lambda that sets `x = 1`, `showT(x, x++)`, `showB(borrow p, …)` with a duplicable struct | `0 1`, `0 1`, `0 0`, `0 1` | spec/03 and spec/06 (a lend of a duplicable value binds a copy); spec/04 §3; FR-1 |
+| ST-56 | `[g + 0, pick2(1, sayArr(bumpG()))]`, `[g + 0, sum2([1, bumpG()])]`, and `v[([borrow v] () => { v = "xyz"; return 1; })()]` with `v = "abc"` | `10 2`, `10 2`, `98` | spec/04 §3 (elements in order; index: base, then index); FR-1 |
+| ST-57 | `assert(true, ms[j])` and `assert(false, ms[j])` with `ms: str[2]`, `j = 5` | each faults with `E11211` before any output | spec/04 §11; FR-11; AR-27 |
+| ST-58 | `b = B { s: stringOf(v), xs: [3, 4] }` where `v` is a view of `b.s` and `B` has a fixed-array field | `abc`; ASan clean | spec/04 §3; FR-2; AR-4 |
+| ST-59 | `xs[i] = two(say(1), say(2))` with `xs: i32[2]`, `i = 5` | faults with `E11211` before any output | spec/04 §3 (target location, then right side); FR-1 |
+| ST-60 | `grid[say(0)][say(1)] += 5`, `grid[say(0)][say(1)]++`, `[g + 0, sayArr(bumpG()).first()]`, `while (k < 1 && three(say(k), zs[say(k + 10) % 2], say(k + 20)) > 0)`, and the unguarded `while (three(say(k), …) < 0)` | `say 0`, `say 1`, `say 0`, `say 1`, `6`, `arr 1`, `0 1`, `say 0`, `say 10`, `say 20`, `say 1`, `say 11`, `say 21` | spec/04 §3 (index: base, then index; elements in order); FR-1; AR-32 |
+| ST-61 | `a = mk(4, b)` with an unrelated `Tok b`, and `t = mkOne(20)` through a `borrow Tok?` parameter | `drop 3`, `mk 4 5`, `drop 19`, `mk 20`, `end`, `drop 20`, `drop 5`, `drop 4` | spec/03 O3; spec/06 §4 (out-parameter drops first); AR-33 |
+| ST-62 | `g(x, x.s)` and `x.rename(x.s)` where the callee stores `cloneS(c)` into `b.s`; a `borrow`-capture lambda storing `cloneS(c)` into `w.v`, called with `w.v` | `old`, `old`, `cap`; ASan clean | spec/04 §3; FR-2; AR-4, AR-33 |
+| ST-63 | `[g + 0, getF(1)(g + 0)]` (`getF` adds 100) and `[g + 0, bumpG().plus(g + 0)]` (`bumpG` adds 1000) | `getF 1`, `10 111`, `bump`, `10 1010` | spec/04 §3 (callable, receiver, then arguments; elements in order); FR-1 |
+| ST-64 | `xs[i] = getF(2)(g + 0)` and `xs[i] = bumpG().plus(g + 0)` with `i = 5` | each faults with `E11211` before any output | spec/04 §3; FR-1 |
+| ST-65 | `[say(1), say(2)][say(3) - say(3)]`; `assert(10 / z == 1, names[j])` with `z = 0`, `j = 5` | `say 1`, `say 2`, `say 3`, `say 3`, `1`; the assert faults with `E11210` | spec/04 §3, §11; FR-1, FR-11 |
+| ST-66 | `reopen(t, "p")` storing `mk(20, path)` into a `borrow Tok?`; `u = mk(4, v)` with a `str v` | `drop 19`, `mk 20 p`, `drop 3`, `mk 4 q`, `end`, `drop 4`, `drop 20` | spec/06 §4; spec/03 O3; AR-33 |
+| ST-67 | `(*q).xs[i] = two(say(1), say(2))` with `i = 5` through a `raw` pointer | faults with `E11211` before any output | spec/04 §3; FR-1 |
+
 ### Statement-end release (03-03)
 
 Legs: every leg (ST-38 and ST-47 are compile-only rejections; ST-31 runs on host and
@@ -196,7 +227,7 @@ Legs: every leg.
 | Test File | ST Cases Covered | Component |
 | --------- | ---------------- | --------- |
 | `compiler/tests/evaluation_order_and_temporaries_spec_test.rs` | ST-1..ST-7, ST-51 | 03-01 |
-| same file | ST-8..ST-25, ST-46, ST-49, ST-50 | 03-02 |
+| same file | ST-8..ST-25, ST-46, ST-49, ST-50, ST-52..ST-67 | 03-02 |
 | same file | ST-26..ST-40, ST-47, ST-48 | 03-03 |
 | same file | ST-41..ST-45 | 03-04 |
 
@@ -214,7 +245,7 @@ each case):
   emitted order pinned by impl tests instead.
 - Red today by value or fault: every other case, including ST-46(c) (the message is never
   evaluated), ST-46(d) (exits 0 today), ST-48(a), (b), and (f) (the owned iterable is freed on
-  `continue` or before the body's `defer`; a segfault today), ST-49 (`10 0`), and ST-50 (`21`).
+  `continue` or before the body's `defer`; a segfault today), ST-49 (`10 0`), ST-50 (`21`), and ST-52 and ST-53 (added at execution; red on `911f87c1` per the Phase 1 review probes).
 
 ### Implementation Tests (edge cases, internals)
 

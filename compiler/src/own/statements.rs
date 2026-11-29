@@ -281,7 +281,48 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.emit(Statement::MoveOutValue { value });
                 }
             }
-            ExprKind::IntrinsicCall { name, args } if name == "assert" || name == "panic" => {
+            ExprKind::IntrinsicCall { name, args } if name == "assert" => {
+                // `assert(cond, msg)` evaluates like a call: the condition,
+                // then the message, and the message runs whether or not the
+                // condition holds. The condition is stored first when the
+                // message could observe or change it; the message then runs
+                // as a discarded expression (its runtime checks, its effects,
+                // and the release of an owned result), and the assertion tests
+                // the condition last.
+                let operands: Vec<&'a Expr> = args
+                    .iter()
+                    .filter_map(|arg| match arg {
+                        IntrinsicArg::Expr(inner) => Some(inner),
+                        IntrinsicArg::Type(_) => None,
+                    })
+                    .collect();
+                let pins = self.operand_pins(
+                    &operands.iter().map(|expr| (*expr, None)).collect::<Vec<_>>(),
+                );
+                let mut condition = None;
+                for (position, operand) in operands.iter().enumerate() {
+                    if position == 0 {
+                        let value = self.lower_value(operand);
+                        // A condition with a runtime check of its own is also
+                        // stored first: the message's checks run before the
+                        // assertion statement, and the condition's must run
+                        // before them.
+                        let pin = pins[0]
+                            || (operands.len() > 1 && crate::ir::value_needs_guards(&value));
+                        condition = Some(if pin { self.pin_update_value(value) } else { value });
+                    } else {
+                        self.lower_discarded_with(operand, true);
+                    }
+                }
+                self.emit(Statement::Call {
+                    callee: "assert".to_owned(),
+                    type_args: Vec::new(),
+                    args: condition.into_iter().collect(),
+                    receiver: None,
+                    result: None,
+                });
+            }
+            ExprKind::IntrinsicCall { name, args } if name == "panic" => {
                 let name = name.clone();
                 let args = args
                     .iter()

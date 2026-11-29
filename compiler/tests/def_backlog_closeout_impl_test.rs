@@ -418,10 +418,16 @@ func main(): i32 {
 "#;
     let emitted = emit_host("slice-store", source);
     assert_absent("slice-store", &emitted, "Unknown");
+    // The element read is built in a scratch local before `s`'s old value is
+    // released; the store still happens before the slot is emptied.
+    let store = "ClString __cl_new_1 = (__cl_tmp1).ptr[__cl_tmp2];\n    \
+                 if (s) { FreeString(s); }\n    \
+                 s = NULL;\n        \
+                 s = __cl_new_1;";
     assert_before(
         "slice-store",
         &emitted,
-        "s = (__cl_tmp1).ptr[__cl_tmp2];",
+        store,
         "(__cl_tmp1).ptr[__cl_tmp2] = NULL;",
     );
     assert_contains(
