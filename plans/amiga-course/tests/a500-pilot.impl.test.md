@@ -46,3 +46,43 @@ The legacy comparison is a separate baseline. It does not prove an audible
 cue at contact, the learner's edits, active close, or the released-tool
 setup. Full project acceptance, the independent rehearsal and publication
 remain separate checks.
+
+## Public source handoff
+
+- `make verify` passed with the pinned SDK and private X display before
+  the verified checkpoints were pushed. The source-only branch uses the
+  same compiler, runtime, SDK files and verification commands.
+- The published [immutable Clorraine source](https://github.com/OpenLorraine/clorraine/blob/ddbdf1076bbc62b76699cbc919e6f4664c358b11/examples/amiga/course/03/paddle.clo)
+  was retrieved over HTTPS and matched the reviewed source byte for byte
+  (SHA-256 `6786da51c9e20e8738baade588b28f6ca04819284c8703cffbc2939577b62cb7`).
+- The exercise synthesizes its graphics and sample in Clorraine and has no
+  separate learner assets. The source-only branch does not contain the
+  lesson page or the private recordings. Its production site build passed
+  with neither a lesson 03 route nor a sitemap entry.
+
+## Private source-only candidate
+
+The export of `5ba8b5aa` with the reviewed `paddle.clo` and the two
+candidate clips passed `make site-check`. It contains no lesson 03 page
+and neither a lesson 03 route nor a `/course/03` sitemap entry. The
+reviewed published candidate must repeat these checks.
+
+The clips use the exact original and edited builds from the developer
+acceptance. They contain the drawn court only during the rally, cropped
+to 664 × 460 to omit the guest pointer and emulator controls. Audio is
+from the isolated emulator playback stream with floppy sounds muted.
+No executable, boot floppy, ROM or state is part of either candidate.
+Both exact WebM files played in headless Chromium; a separate decode
+confirmed the frames and the change in cue pitch. Redistribution
+clearance and integration are still pending.
+
+| Candidate | Bytes | SHA-256 | Decoded evidence |
+|---|---:|---|---|
+| `paddle-original.webm` | 60,139 | `0ada0751485c02f0c7d89cab8aa59c263439026145fe2eb685472a0851bd6880` | White paddle, 133 frames, about 517.5 Hz |
+| `paddle-edited.webm` | 62,010 | `aeccfce79d1806f57c0dfa614727896e62d746550ca4940eff192a7c00388bba` | Mint-green paddle, 145 frames, about 260.2 Hz |
+
+An independent technical check matched both hashes and the decoded
+frame counts. It measured approximately 517.8 Hz and 259.3 Hz. The
+reviewed frames showed the court, ball and paddle; the audio also has
+a brief low-frequency onset. The review did not grant redistribution
+clearance.
