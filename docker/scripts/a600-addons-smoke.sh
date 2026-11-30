@@ -278,5 +278,15 @@ if [ "${colors}" -lt 2 ] 2>/dev/null; then
     echo "a600-addons-smoke: the intuition capture is blank" >&2
     exit 1
 fi
+# The demo's fourth gadget is an integer field at 8,88, which GadTools draws
+# at screen 12..91 x 99..118 (its window-border offset is +4,+11). A built
+# gadget draws its frame there, so the region has at least two colours; the
+# last gadget of a chain that was never attached leaves it blank.
+convert "${work}/intuition.png" -crop 160x40+24+198 +repage "${work}/integer.png"
+integer_colors="$(identify -format '%k' "${work}/integer.png" 2>/dev/null || echo 0)"
+if [ "${integer_colors}" -lt 2 ] 2>/dev/null; then
+    echo "a600-addons-smoke: the integer gadget is not drawn (${integer_colors} colour in its region)" >&2
+    exit 1
+fi
 
 echo "a600-addons-smoke: OK (${expected_exec}; ${expected_cmd}; ${expected_locale}; ${expected_rexx}; ${expected_ser}; ${expected_par}; ${expected_gt}; ${expected_asl}; ${expected_clipiff})"

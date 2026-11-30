@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-01 00:03
-> **Progress**: 22/57 tasks (39%)
+> **Last Updated**: 2026-12-01 00:42
+> **Progress**: 33/57 tasks (58%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -267,15 +267,15 @@ Rules for every task:
 
 ## Phase 3: Intuition
 
-> **Phase baseline tree**: _(recorded by exec-plan)_
+> **Phase baseline tree**: 8a1971cc05fbc4facdff4e2c0c6165fcabb42d83 (commit `bcdf0cf1`)
 > **Reasoning**: high — new host-window capture evidence and layout rules checked independently before their goldens exist.
 
 ### Step 3.1: Specification tests
 
 **Reference**: [07](07-testing-strategy.md) ST-13..ST-17, ST-24 · [03-06 §Gate-script changes](03-06-gates-and-docs.md#gate-script-changes), [§Menu and pointer captures](03-06-gates-and-docs.md#menu-and-pointer-captures) · AR-8, AR-14..AR-16, AR-32
 
-- [ ] 3.1.1 [spec-author] Write `menu-limits`, its ST-24 entry and A500 case (ST-15) — `examples/robustness/protocol/menu-limits.clo`, `compiler/tests/amiga_protocol_spec_test.rs`, `docker/scripts/a500-fault-cleanup-smoke.sh`
-- [ ] 3.1.2 [spec-author] Add the pointer and menu captures to the GUI gate, after the About leg, following 03-06 §Menu and pointer captures:
+- [x] 3.1.1 [spec-author] Write `menu-limits`, its ST-24 entry and A500 case (ST-15) — `examples/robustness/protocol/menu-limits.clo`, `compiler/tests/amiga_protocol_spec_test.rs`, `docker/scripts/a500-fault-cleanup-smoke.sh` ✅ (completed: 2026-12-01 00:19)
+- [x] 3.1.2 [spec-author] Add the pointer and menu captures to the GUI gate, after the About leg, following 03-06 §Menu and pointer captures: ✅ (completed: 2026-12-01 00:19)
   - Intuition's keyboard controls and no host warps;
   - each crop retaken until two in a row match;
   - the pixel mapping;
@@ -286,26 +286,52 @@ Rules for every task:
   keyboard controls nor host mouse with an input grab gives identical runs, mark this task `[!]`
   and stop for an owner ruling. Write the one-off rule-check script under `build/tmp`.
   File: `docker/scripts/a500-gui-smoke.sh`
-- [ ] 3.1.3 [spec-author] Add the integer-gadget region check (ST-16, crop `160x40+24+198`) — `docker/scripts/a600-addons-smoke.sh`
-- [ ] 3.1.4 Red phase: the spec suite and `make sdk-a500-fault-cleanup sdk-a600-addons`, plus `CAPTURE_GOLDEN=1 make sdk-a500-gui` (the red crops go to the rule check and are not committed; restore `docs/amiga-sdk/` afterwards). Record ST-15 and ST-16 failing, and the rule check failing on the ST-13/ST-14 crops (overlapping headers and items; pointer row 0 lost)
+- [x] 3.1.3 [spec-author] Add the integer-gadget region check (ST-16, crop `160x40+24+198`) — `docker/scripts/a600-addons-smoke.sh` ✅ (completed: 2026-12-01 00:19)
+- [x] 3.1.4 Red phase: the spec suite and `make sdk-a500-fault-cleanup sdk-a600-addons`, plus `CAPTURE_GOLDEN=1 make sdk-a500-gui` (the red crops go to the rule check and are not committed; restore `docs/amiga-sdk/` afterwards). Record ST-15 and ST-16 failing, and the rule check failing on the ST-13/ST-14 crops (overlapping headers and items; pointer row 0 lost) ✅ (completed: 2026-12-01 00:19)
+
+> **Feasibility and red phase (3.1.2, 3.1.4), 2026-12-01:**
+> - **Keyboard controls (AR-35):** Intuition's keyboard controls did not move the pointer or
+>   press the menu button on FS-UAE/KS1.3, and the 640x256 `--crop=1` window did not show the
+>   bar. So the gate uses the named fallback: host mouse under `--initial-input-grab=1` in a
+>   640x512 window with `--zoom=640x512`.
+> - **Feasibility:** two full `CAPTURE_GOLDEN=1` runs gave identical crops (pointer, File,
+>   Help: AE 0). The red crops were not committed, and `docs/amiga-sdk/` was restored.
+> - **ST-13 rule check, red:** only `Help` is drawn, at x 0, over `File`; the menu box is a
+>   one-glyph box.
+> - **ST-14 rule check, red:** stray pointer pixels below the arrow.
+> - **ST-15:** `menulimits: ok menus 12 long true` (red). **ST-16:** the integer-gadget region
+>   has 1 colour (red).
+> - Spec suite 2/2; every other leg passes.
 
 ### Step 3.2: Implementation
 
 **Reference**: [03-03](03-03-intuition.md) · AR-8, AR-14, AR-16, AR-32
 
-- [ ] 3.2.1 Menu layout from the screen font, with the command-character width in the key column, the AR-32 refusals measured on the drawn menu box (`BarHBorder`, `MenuHBorder`, `MenuVBorder`), and empty headers keeping their place; update the menu pins for the intended change; menu docs — `compiler/runtime/shim_hosted_amiga.c`, `compiler/tests/amiga_intuition_impl_test.rs`, `stdlib/std.amiga.intuition.clo`
-- [ ] 3.2.2 72-byte arrow pointer image; a frame wait between `ClearPointer` and freeing the image; update the pointer pins for the intended change — `compiler/runtime/shim_hosted_amiga.c`, `compiler/tests/amiga_intuition_impl_test.rs`
-- [ ] 3.2.3 GadTools `count + 1`, no `== 0` tests, partial-build cleanup; `buildGadgets` doc — `compiler/runtime/shim_hosted_amiga_optional_ui.c`, `stdlib/std.amiga.gadtools.clo`
-- [ ] 3.2.4 Green phase. ST-15, ST-16 and ST-17 pass, and the rule check passes on the new crops. Then:
+- [x] 3.2.1 Menu layout from the screen font, with the command-character width in the key column, the AR-32 refusals measured on the drawn menu box (`BarHBorder`, `MenuHBorder`, `MenuVBorder`), and empty headers keeping their place; update the menu pins for the intended change; menu docs — `compiler/runtime/shim_hosted_amiga.c`, `compiler/tests/amiga_intuition_impl_test.rs`, `stdlib/std.amiga.intuition.clo` ✅ (completed: 2026-12-01 00:28)
+- [x] 3.2.2 72-byte arrow pointer image; a frame wait between `ClearPointer` and freeing the image; update the pointer pins for the intended change — `compiler/runtime/shim_hosted_amiga.c`, `compiler/tests/amiga_intuition_impl_test.rs` ✅ (completed: 2026-12-01 00:28)
+- [x] 3.2.3 GadTools `count + 1`, no `== 0` tests, partial-build cleanup; `buildGadgets` doc — `compiler/runtime/shim_hosted_amiga_optional_ui.c`, `stdlib/std.amiga.gadtools.clo` ✅ (completed: 2026-12-01 00:28)
+- [x] 3.2.4 Green phase. ST-15, ST-16 and ST-17 pass, and the rule check passes on the new crops. Then: ✅ (completed: 2026-12-01 00:28)
   - write the crops with `CAPTURE_GOLDEN=1 make sdk-a500-gui` as
     `docs/amiga-sdk/a500-gui-{pointer,menu-file,menu-help}.png`;
   - rerun `make sdk-a500-gui` for ST-13 and ST-14 (AE 0) and ST-11;
   - record the results here.
 
+> **Green phase (3.2.4), 2026-12-01:**
+> - `CAPTURE_GOLDEN=1 make sdk-a500-gui` wrote `a500-gui-{pointer,menu-file,menu-help}.png`, and
+>   the rerun compares AE 0 (ST-13, ST-14); the native `a500-gui.png` is unchanged (ST-11).
+> - ST-15 `menulimits: ok menus 8 long false`. ST-16: the integer-gadget region is drawn. ST-17:
+>   `gt: ok gad 4`, `boopsi: ok val 42`.
+> - **Rule check (one-off script, deleted), for the gate's topaz 9 (AR-36):**
+>   - headers side by side: `File` highlight 1..60, `Help` 61..120;
+>   - items 11 apart, command characters whole, menu box about 100 wide;
+>   - pointer: 16 rows of the arrow, 0 pixels below row 15. **Pass.**
+> - Found: the labels are invisible (pen 1 on a pen-1 box), which predates the fix; filed as
+>   #142.
+
 ### Step 3.3: Implementation tests, docs, and hardening
 
-- [ ] 3.3.1 Write the phase's function-scoped impl pins — `compiler/tests/amiga_protocol_impl_test.rs`
-- [ ] 3.3.2 Docs for this phase:
+- [x] 3.3.1 Write the phase's function-scoped impl pins — `compiler/tests/amiga_protocol_impl_test.rs` ✅ (completed: 2026-12-01 00:28)
+- [x] 3.3.2 Docs for this phase: ✅ (completed: 2026-12-01 00:29)
   - both known-limitations files, the Phase 3 rows of 03-06 §Docs, then `make sdk-registry`;
   - the site's GUI page and screenshots page and the README name the Build and Quit buttons;
   - recapture `gui31-showcase.png` (1280×512, four colours, same framing) from an A1200/KS3.1
@@ -315,10 +341,20 @@ Rules for every task:
   `docs/amiga-sdk/registry.tsv`, `docs/amiga-sdk/coverage.md`, `AGENTS.md`,
   `site/examples/gui.md`, `site/amiga/screenshots.md`, `site/public/screenshots/gui31-showcase.png`,
   `README.md`, `docker/scripts/a500-gui-smoke.sh` (its header comment)
-- [ ] 3.3.3 Phase gate: `make check`, `make site-check`, `make sdk-a500-gui sdk-a500-fault-cleanup sdk-a600-addons sdk-a1200-ks30-addons`; then the phase review
+- [x] 3.3.3 Phase gate: `make check`, `make site-check`, `make sdk-a500-gui sdk-a500-fault-cleanup sdk-a600-addons sdk-a1200-ks30-addons`; then the phase review ✅ (completed: 2026-12-01 00:42)
+
+> **Phase gate (3.3.3), 2026-12-01:** `make check` 169 suites, 4753 passed, 0 failed;
+> `make site-check` OK. Green-phase runs on the final runtime: `sdk-a500-gui`,
+> `sdk-a500-fault-cleanup`, `sdk-a600-addons`, `sdk-a1200-ks30-addons` OK (later changes: docs
+> only).
+> **Review:** correctness reviewer (general agent with the project brief): no findings in the
+> phase; one older defect (GadTools labels) filed as #143. `amiga-platform-reviewer`: SR-001
+> minor (the bottom-edge refusal has no target run; now stated in known limitations).
+> Questions answered: the item refusal is conservative (stated); 2.0+ menus are scoped to 1.3
+> evidence in §21; the nix13 include tree is NDK 3.2 (filed #144).
 
 **Deliverables**:
-- [ ] ST-13..ST-17 green; three new GUI goldens checked against the rules; Phase 3 docs and site current
+- [x] ST-13..ST-17 green; three new GUI goldens checked against the rules; Phase 3 docs and site current
 
 **Task verify**: `make check`
 **Verify (gate)**: as 3.3.3

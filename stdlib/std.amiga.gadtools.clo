@@ -76,6 +76,8 @@ export func addInteger(borrow list: GadgetList, id: i32, value: i32,
 /// Creates the gadgets, adds them to the window, and refreshes.
 ///
 /// Returns false on a null/empty/already-built list or a creation failure.
+/// A failed build frees the gadgets it had created, so the list can be built
+/// again.
 export func buildGadgets(borrow list: GadgetList): bool {
     return cl_gt_build(list);
 }

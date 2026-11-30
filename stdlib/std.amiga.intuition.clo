@@ -235,9 +235,14 @@ export func windowString(borrow window: Window, id: i32,
 
 /// Appends a menu header and returns its zero-based index, or -1 on failure.
 ///
-/// The title is copied (at most 64 bytes). The strip is attached and refreshed
-/// after the add; no submenus, checkmarks, toggles, or command keys are part of
-/// this surface.
+/// The title is copied (at most 64 bytes). Headers are laid out side by side
+/// from the screen font: each is the title's width plus one character width
+/// of padding on each side, starting where the previous header ends, measured
+/// from the menu bar's origin. A header that would end past the screen's width
+/// returns -1. A header gets onto the bar with its first item; until then it is
+/// not shown, but it keeps its place, so later headers start after it.
+/// Submenus, checkmarks, and toggles are not part of this surface; command keys
+/// are, through `addMenuItemKey`.
 export func addMenu(borrow window: Window, title: cstring): i32 {
     return cl_window_add_menu(window, title);
 }
@@ -246,9 +251,12 @@ export func addMenu(borrow window: Window, title: cstring): i32 {
 /// success.
 ///
 /// The label is copied (at most 64 bytes); `id` must be at least 1 and unique
-/// within the window. A selection delivers `EVENT_MENU` with that id. An
-/// invalid menu index, a duplicate id, an over-long label, or an allocation
-/// failure returns `false` with no partial item.
+/// within the window. A selection delivers `EVENT_MENU` with that id. Items
+/// are stacked one line of the screen font apart and share the width of the
+/// widest label. An invalid menu index, a duplicate id, an over-long label, an
+/// item that would make the drawn menu box pass the screen's right or bottom
+/// edge, or an allocation failure returns `false` with no partial item and the
+/// menu unchanged.
 export func addMenuItem(borrow window: Window, menu: i32, label: cstring,
                         id: i32): bool {
     return cl_window_add_menu_item(window, menu, label, id);
@@ -257,7 +265,8 @@ export func addMenuItem(borrow window: Window, menu: i32, label: cstring,
 /// Appends an enabled textual item with a keyboard command key.
 ///
 /// `key` is the ASCII command key; the item is invoked with the right Amiga
-/// key plus that character. The label, id, and error behavior are the same as
+/// key plus that character, which the menu shows in a column after the
+/// labels. The label, id, layout, and error behavior are the same as
 /// `addMenuItem`. The command key is useful when the menu bar is not visible
 /// (for example on a custom screen or in an automated smoke).
 export func addMenuItemKey(borrow window: Window, menu: i32, label: cstring,

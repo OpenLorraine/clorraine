@@ -39,8 +39,8 @@ they prove a bitplane, collision, or palette path rather than a visual style.
 
 <DocFigure
   src="/screenshots/gui31-showcase.png"
-  alt="Clorraine Studio on a real Kickstart 3.1 Workbench screen, with the Workbench icons and a native window containing text gadgets, a string field, and a Build button."
-  caption="A1200 · Kickstart 3.1 · the real Workbench 3.1 screen. Intuition supplies the grey/blue palette, icons, frame, and font; the application sets no colours."
+  alt="Clorraine Studio on a real Kickstart 3.1 Workbench screen, with the Workbench icon and a native window containing text gadgets, a string field, and Build and Quit buttons."
+  caption="A1200 · Kickstart 3.1 · the real Workbench 3.1 screen, saved with the native screen capture. Intuition supplies the grey/blue palette, icon, frame, and font; the application sets no colours."
 />
 
 ## ILBM viewer

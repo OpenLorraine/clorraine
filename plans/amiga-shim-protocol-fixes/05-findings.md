@@ -9,3 +9,5 @@
 | SR-003 | 2 | MINOR | docs/amiga-sdk/registry.tsv | fixed |
 | SA-001 | 2 | MINOR | compiler/runtime/shim_hosted_amiga.c | fixed |
 | RV-001 | 2 | MINOR | docs/known-limitations.md, registry.tsv, docker/scripts/a600-addons-smoke.sh | fixed |
+| SR-001 | 3 | MINOR | docs/known-limitations.md | fixed |
+| RV-001 | 3 | MINOR | compiler/runtime/shim_hosted_amiga_optional_ui.c | deferred |

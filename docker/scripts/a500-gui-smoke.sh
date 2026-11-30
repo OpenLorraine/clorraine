@@ -6,8 +6,17 @@
 # GUI demo from a clean ADF under FS-UAE configured as an A500, drives it with
 # the host keyboard on a private Xvfb display inside the SDK image, and compares
 # the app's native screen capture to the committed golden. No emulator window is
-# shown on the user's desktop; the artifact comes from the
-# Amiga bitmap, not from a host-window screenshot.
+# shown on the user's desktop; that artifact comes from the Amiga bitmap.
+#
+# The menus and the mouse pointer are not in the bitmap: Intuition shows the
+# pointer as a hardware sprite and lays the menus out at run time. After the
+# About leg the gate therefore also crops three host-window captures and
+# compares them with committed goldens: the arrow pointer homed to the
+# screen's top-left, and the File and Help menus held open with the right
+# mouse button. The pointer is driven with host mouse motion under FS-UAE's
+# input grab (Intuition's Amiga+cursor keys did not move it on this setup).
+# Each crop is retaken until two in a row match. `CAPTURE_GOLDEN=1` writes the
+# three crop goldens instead of comparing them.
 #
 # The app writes `DF0:gui.cscr` before the event loop, one `DF0:gui-*`
 # handshake file per transition, and `DF0:gui.txt` after a clean Quit. The raw
@@ -26,6 +35,10 @@ cd "${repo_dir}"
 
 binary="${1:-build/clorraine/gui/hosted-amiga-13/gui}"
 golden="${repo_dir}/docs/amiga-sdk/a500-gui.png"
+pointer_golden="${repo_dir}/docs/amiga-sdk/a500-gui-pointer.png"
+menu_file_golden="${repo_dir}/docs/amiga-sdk/a500-gui-menu-file.png"
+menu_help_golden="${repo_dir}/docs/amiga-sdk/a500-gui-menu-help.png"
+capture_golden="${CAPTURE_GOLDEN:-0}"
 work="${repo_dir}/build/amiga-sdk/gui-smoke"
 work_rel="${work#"${repo_dir}/"}"
 adf="${work_rel}/a500-gui.adf"
@@ -41,6 +54,15 @@ fi
 if [ ! -f "${golden}" ]; then
     echo "a500-gui-smoke: missing golden frame: ${golden}" >&2
     exit 2
+fi
+if [ "${capture_golden}" != "1" ]; then
+    for crop_golden in "${pointer_golden}" "${menu_file_golden}" "${menu_help_golden}"; do
+        if [ ! -f "${crop_golden}" ]; then
+            echo "a500-gui-smoke: missing crop golden: ${crop_golden}" >&2
+            echo "a500-gui-smoke: run with CAPTURE_GOLDEN=1 once" >&2
+            exit 2
+        fi
+    done
 fi
 if [ ! -f "${docker_dir}/.env" ]; then
     echo "a500-gui-smoke: docker/.env is missing; run 'make -C docker init'" >&2
@@ -126,9 +148,11 @@ if ! xdftool list | grep -q ' startup-sequence'; then
     exit 1
 fi
 
-# The private Xvfb display shows no window on the user's desktop. Scale 1 and
-# crop 1 keep the host window at the native 640x256 size; the app capture is the
-# artifact, so host scaling never affects the golden.
+# The private Xvfb display shows no window on the user's desktop. The 640x512
+# window with the 640x512 zoom shows the screen's top-left at (0,0), each
+# lowres pixel as 2x2 host pixels, so the menu bar and the pointer are inside
+# the window. The input grab lets host mouse motion drive the Amiga pointer.
+# The app's own capture is unaffected by the window.
 docker run --rm --name "${container}" \
     -e DISPLAY="${xvfb_display}" \
     -e SDL_VIDEO_X11_XINPUT2=0 \
@@ -140,10 +164,10 @@ docker run --rm --name "${container}" \
     --kickstart-file="/work/${rom}" \
     --floppy-drive-0="/work/${adf}" \
     --writable-floppy-images=1 \
-    --window-width=640 --window-height=256 \
+    --window-width=640 --window-height=512 \
     --window-border=0 \
-    --scale-x=1 --scale-y=1 \
-    --crop=1 \
+    --zoom=640x512 \
+    --initial-input-grab=1 \
     --floppy-drive-speed=0 \
     > "${work}/fs-uae.log" 2>&1 &
 runner=$!
@@ -247,6 +271,72 @@ if ! grep -aq "gui-about" "${repo_dir}/${adf}" 2>/dev/null; then
     exit 1
 fi
 
+# Host-window crops of the pointer and the two menus. Screen pixel (x, y) is
+# host pixel (2x, 2y). A relative host motion of 16 units moves the Amiga
+# pointer 4 screen pixels, so the moves below are in steps of 16, one per
+# frame or more. From homing to the last crop nothing else moves the pointer.
+window_shot="${work}/window.png"
+# Capture the FS-UAE window and crop `<w>x<h>+<x>+<y>` to `$2`; retake until
+# two crops in a row match, at most ten times.
+stable_crop() {
+    local geometry="$1" out="$2" previous="${work}/previous-crop.png" size metric tries
+    rm -f "${previous}" "${out}"
+    for tries in $(seq 1 10); do
+        sleep 0.5
+        window="$(xdotool search --name 'FS-UAE' 2>/dev/null | tail -1 || true)"
+        if ! import -window "${window}" "${window_shot}" 2>/dev/null; then
+            continue
+        fi
+        size="$(identify -format '%wx%h' "${window_shot}" 2>/dev/null || true)"
+        if [ "${size}" != "640x512" ]; then
+            echo "a500-gui-smoke: unexpected FS-UAE window size: ${size:-unknown} (pinned 640x512)" >&2
+            exit 1
+        fi
+        convert "${window_shot}" -crop "${geometry}" +repage "${out}"
+        if [ -f "${previous}" ]; then
+            metric="$(compare -metric AE "${out}" "${previous}" null: 2>&1 || true)"
+            if [ "${metric%% *}" = "0" ]; then
+                return 0
+            fi
+        fi
+        cp "${out}" "${previous}"
+    done
+    echo "a500-gui-smoke: the crop ${geometry} never settled in ${tries} tries" >&2
+    exit 1
+}
+# Relative pointer motion in steps of 16 units.
+move_right() {
+    local steps="$1"
+    for _ in $(seq 1 "${steps}"); do
+        xdotool mousemove_relative -- 16 0
+        sleep 0.1
+    done
+}
+window="$(xdotool search --name 'FS-UAE' 2>/dev/null | tail -1 || true)"
+xdotool windowfocus --sync "${window}" || true
+sleep 0.5
+# Home the pointer: it clamps at the screen's top-left. The arrow's hot spot
+# is its top-left pixel, so the image starts at (0, 0).
+for _ in $(seq 1 12); do
+    xdotool mousemove_relative -- -200 -200
+    sleep 0.1
+done
+# The pointer crop covers 16 x 20 screen pixels: the 16 image rows and four
+# rows below, which must show nothing of the pointer.
+stable_crop 32x40+0+0 "${work}/pointer.png"
+# Hold the right button and move to x 16 (inside File), then to x 64 (inside
+# Help). Each menu crop covers 160 x 50 screen pixels from the top-left.
+xdotool mousedown 3
+sleep 0.5
+move_right 4
+stable_crop 320x100+0+0 "${work}/menu-file.png"
+move_right 12
+stable_crop 320x100+0+0 "${work}/menu-help.png"
+# Release over the bar, where no item is highlighted; the demo ignores the
+# empty menu event that produces.
+xdotool mouseup 3
+sleep 1
+
 for _ in $(seq 1 8); do
     press "Menu" "q"
     sleep 1
@@ -317,4 +407,23 @@ if [ "${metric}" != "0" ]; then
     exit 1
 fi
 
-echo "a500-gui-smoke: OK (frame: ${golden}; line: ${actual})"
+if [ "${capture_golden}" = "1" ]; then
+    cp "${work}/pointer.png" "${pointer_golden}"
+    cp "${work}/menu-file.png" "${menu_file_golden}"
+    cp "${work}/menu-help.png" "${menu_help_golden}"
+    echo "a500-gui-smoke: captured ${pointer_golden}, ${menu_file_golden}, and ${menu_help_golden}"
+else
+    for pair in "pointer.png:${pointer_golden}" "menu-file.png:${menu_file_golden}" \
+                "menu-help.png:${menu_help_golden}"; do
+        crop="${work}/${pair%%:*}"
+        crop_golden="${pair#*:}"
+        metric="$(compare -metric AE "${crop}" "${crop_golden}" null: 2>&1 || true)"
+        metric="${metric%% *}"
+        if [ "${metric}" != "0" ]; then
+            echo "a500-gui-smoke: ${pair%%:*} differs from its golden (${metric} pixels); kept at ${crop}" >&2
+            exit 1
+        fi
+    done
+fi
+
+echo "a500-gui-smoke: OK (frame: ${golden}; pointer and menu crops; line: ${actual})"

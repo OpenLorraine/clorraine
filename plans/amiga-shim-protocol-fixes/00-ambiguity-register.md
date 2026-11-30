@@ -1,6 +1,6 @@
 ## Ambiguity Register: Amiga shim protocol fixes
 
-> **Status**: ✅ GATE PASSED — all 34 items resolved (AR-33 and AR-34 added during execution)
+> **Status**: ✅ GATE PASSED — all 36 items resolved (AR-33..AR-36 added during execution)
 > **Last Updated**: 2026-11-30 19:22 (preflight amendments: AR-5, AR-27 by the owner; delegated notes on AR-4, AR-12, AR-13, AR-15, AR-18, AR-23, AR-31, AR-32; see [00-preflight-report.md](00-preflight-report.md))
 
 | # | Category | Ambiguity / Gap | Options Presented | User Decision | Status |
@@ -39,6 +39,8 @@
 | 32 | Edge case (authoring) | #78: an item box that would extend past the screen (64-byte labels; many items) | Reject the item / clamp the width | User chose **Reject the item**: `addMenuItem`/`addMenuItemKey` return false and leave the menu unchanged when header `LeftEdge` + item width > screen width, or item `TopEdge` + height > screen height − bar height − 1; docs say so | ✅ Resolved |
 | 33 | Technical (runtime) | The A500 fault-cleanup gate writes every probe to a copy of the Workbench 1.3.5 HDF, which has 25 KB free; the plan's new fixture and probes (about 280 KB over Phases 1–4) do not fit | Delete unused applications from the disposable copy / put the probes on the DF1 capture disk | Authority: AI — delegated by --auto-design (see the AR-33 note) — **the gate deletes six applications no probe uses from its HDF copy** | ✅ Resolved |
 | 34 | Technical (runtime) | ST-5's probe printed an impossible count: on A600/KS3.1, nonvolatile.library 40 `DeleteNV` returns with D2 changed (`0xFFFFFFFE`), so `deleteNonvolatile` corrupts a caller's register local | Register barrier in `cl_nv_delete` / change the probe so nothing is live across the call | Authority: AI — delegated by --auto-design (see the AR-34 note) — **`cl_nv_delete` names D2 as clobbered right after the call, so GCC saves and restores it** | ✅ Resolved |
+| 35 | Technical (runtime) | The GUI crops of 03-06 assume the 640x256 `--crop=1` window shows the menu bar and that Intuition's Amiga+cursor and Amiga+Alt keys drive the pointer; on FS-UAE/KS1.3 neither held | Pin a 640x512 window with `--zoom=640x512` and drive the pointer with host mouse motion under `--initial-input-grab=1` (the plan's named fallback) / stop for an owner ruling | Authority: AI — delegated by --auto-design (see the AR-35 note) — **640x512 window and zoom; host mouse with input grab; 16-unit steps** | ✅ Resolved |
+| 36 | Technical (runtime) | ST-13's expected numbers (headers 48 wide, items 10 apart, width 80) assume topaz 8, but the GUI gate boots a bare ADF with no `system-configuration`, so the screen font is Kickstart 1.3's default topaz 9 (10 px wide, 9 high) | Evaluate the same rules for the observed font / change the gate's boot disk to set topaz 8 | Authority: AI — delegated by --auto-design (see the AR-36 note) — **the rule check uses the gate's actual screen font: headers 60 wide, Help at 60, items 11 apart, item width 96** | ✅ Resolved |
 
 ## Coverage Map
 
@@ -102,6 +104,68 @@ scratch. The stub calls the C dispatch through A1, then `moveq #0,d0` sets Z bef
 - **Memory map.** The FS-UAE A500 already has 512 KB slow RAM; `--slow-memory=512` pins that
   default.
 - **Break path.** `cl_device_close` frees the bounce after the request is reaped.
+
+**AR-36 (runtime, delegated):**
+- Authority: AI — delegated by --auto-design
+- Eligibility: testing strategy (an oracle's environment assumption). FR-8's rule ("laid out from
+  the screen font") is unchanged; only the font-derived numbers differ.
+- Objective: ST-13 checks the layout rule on the gate as it runs.
+- Decision: the rule check uses the GUI gate's screen font, the 1.3 ROM default topaz 9
+  (TxWidth 10, TxHeight 9). That gives `File` 0..59 and `Help` from 60 (each `TextLength` + 2 ×
+  10), items 11 apart, and item width `max(50, 40) + 20 + (16 + 10) = 96`; the command characters
+  are drawn whole. `menu-limits` (ST-15) runs on the Workbench 1.3.5 HDF, whose
+  `system-configuration` selects topaz 8, and keeps its literal `menus 8`.
+- Evidence: the bar title `Clorraine` in the committed `a500-gui.png` is 10 px per character,
+  and the green crops agree:
+  - the `File` highlight spans screen x 1..60 and the `Help` highlight 61..120;
+  - the command-key images sit on rows 15–20 and 26–31;
+  - the menu box is about 100 px wide (96 plus 2 × `MenuHBorder`);
+  - nothing of the pointer shows below row 15.
+- Rejected alternative: give the GUI boot disk a `system-configuration` with topaz 8 (it changes
+  the existing native golden's title-bar font and adds licensed-media handling to a bare-ADF
+  gate).
+- Strongest counterargument: the oracle numbers in 07 were written for topaz 8; restating them is
+  only valid because the rule, not the number, is the requirement (FR-8).
+- Confidence: High.
+- Policy version: 1 · Root invocation ID: ad-ex-asp-5c2e91a7
+- Reopen triggers: the GUI gate boots with a different default font.
+- Also found: the item labels are invisible because their pen equals the menu box's pen
+  (pre-existing; outside FR-8). Filed as issue #142 and recorded as a known limitation.
+
+**AR-35 (runtime, delegated):**
+- Authority: AI — delegated by --auto-design
+- Eligibility: testing strategy (gate mechanics). It is within AR-15's recorded fallback (host
+  mouse with an input grab); no product behaviour or scope change.
+- Objective: reproducible host-window crops of the pointer and both menus on `sdk-a500-gui`.
+- Decision:
+  - The GUI gate's FS-UAE window becomes 640x512 with `--zoom=640x512`, so screen (x, y) is host
+    (2x, 2y) with no offset, and gains `--initial-input-grab=1`.
+  - After the About leg the gate homes the pointer with twelve `mousemove_relative -200 -200`,
+    crops the pointer (32x40+0+0), and holds button 3.
+  - It moves right in 16-unit steps (4 screen pixels each): 4 steps to x 16 for `File`, then 12
+    more to x 64 for `Help`. It crops 320x100+0+0 each time, then releases over the bar.
+  - The native CSCR compare is unaffected by the window.
+- Evidence (exploratory runs, uncommitted scripts):
+  - `--crop=1` at 640x256 showed the screen only from about line 57, and an 800x300 window
+    without crop kept the aspect ratio and cut the top too.
+  - Left Amiga + Shift + cursor and single Amiga+cursor taps did not move the pointer
+    measurably. Menu, Super_L, and Super_R with Alt_R or Alt_L never opened the menu bar; the
+    `Alt_R` keysym exists in the Xvfb keymap.
+  - With the grab, relative motion moved the pointer linearly (16 units → 4 screen pixels), and
+    button 3 opened the menu bar.
+  - Feasibility: two full `CAPTURE_GOLDEN=1` runs gave identical pointer and menu crops (AE 0);
+    the pre-fix crops show `Help` drawn over `File` at x 0 and stray pointer pixels below the
+    arrow.
+- Rejected alternatives: keep the keyboard controls (they did not reach Intuition); a native
+  CSCR capture while a menu is open (needs a change to the demo; the pointer is a sprite and is
+  not in the bitmap).
+- Strongest counterargument: host mouse motion depends on FS-UAE's mouse scaling; a changed
+  FS-UAE build could move the targets. The two-in-a-row retake, the window-size check, and the
+  goldens catch that as a failure, not a false pass.
+- Confidence: High — would change if a repeat run's crops differ.
+- Hardening: two identical feasibility runs; no challenger (test-only, reversible).
+- Policy version: 1 · Root invocation ID: ad-ex-asp-5c2e91a7
+- Reopen triggers: a crop that does not settle, or golden drift with no runtime change.
 
 **AR-34 (runtime, delegated):**
 - Authority: AI — delegated by --auto-design

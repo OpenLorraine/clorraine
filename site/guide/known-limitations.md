@@ -65,6 +65,9 @@ edge cases and their workarounds, is
   `layerClear`, and `layerText` wait for the blitter; `layerMove`,
   `layerSize`, `newLayer`, and `freeLayer` do not yet (issue #141). Screen
   captures hold the drawing queued before the call.
+- **Menu item labels are invisible on custom screens** (issue #142). Menus are
+  laid out from the screen font and refused when they would pass the screen,
+  but the labels share the menu box's pen; command keys still work.
 - **Interrupt handlers never claim an interrupt.** The servers behind
   `addHandler` and `addPortHandler` always let later servers run, so a ports
   handler runs on every level-2 interrupt no higher server claims and must be

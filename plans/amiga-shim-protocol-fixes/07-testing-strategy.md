@@ -94,6 +94,13 @@ the `make check` part of the 2026-11-30 final gate of the previous plan, on `c91
 |---|---|---|---|
 | ST-24 | every probe in `examples/robustness/protocol/`, built with `clc` on its profile and `m68k-amigaos-gcc` (`nix13` for `hosted-amiga-13`, `nix20` for `hosted-amiga`) at debug `-Werror` and release | zero diagnostics; both builds succeed | AR-28 |
 
+> **Runtime amendment (AR-36):** the GUI gate's screen font is the 1.3 ROM default topaz 9,
+> so ST-13's numbers become: headers 60 wide (`Help` at 60), items 11 apart, item width 96.
+
+> **Runtime amendment (AR-35):** ST-13 and ST-14 drive the pointer with host mouse motion
+> under FS-UAE's input grab and hold the right mouse button, in a 640x512 window with
+> `--zoom=640x512`; the expected geometry is unchanged.
+
 **Red-phase expectations:**
 - **Fail before the fix:**
   - ST-1 and ST-2: V far below T; on PORTS too where N > 0

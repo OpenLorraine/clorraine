@@ -126,6 +126,12 @@ host-window screenshot `site/public/screenshots/gui31-showcase.png` shows the sa
 
 ## Menu and pointer captures
 
+> **Runtime amendment (AR-35):** the keyboard controls below did not reach Intuition on
+> FS-UAE/KS1.3, and the 640x256 `--crop=1` window did not show the menu bar. The gate uses the
+> named fallback instead: a 640x512 window with `--zoom=640x512` (screen (x, y) is host
+> (2x, 2y)), host mouse motion under `--initial-input-grab=1` in 16-unit steps (4 screen
+> pixels), and button 3 as the menu button. The procedure is otherwise unchanged.
+
 **Decision per AR-15, made reproducible at preflight (PF-005):** the three host-window crops are
 taken after the demo's About leg (`gui-about`) and before its Quit leg. By then the string
 gadget activated at `gui.clo:213` is no longer active and no requester is open.

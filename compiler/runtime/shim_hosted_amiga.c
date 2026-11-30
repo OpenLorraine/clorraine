@@ -1759,9 +1759,7 @@ void cl_close_screen(void *screen_handle)
 #define CL_WINDOW_TEXT_MAX 64
 #define CL_WINDOW_BODY_MAX 28
 #define CL_ALERT_MESSAGE_MAX (CL_WINDOW_BODY_MAX + 5)
-#define CL_WINDOW_POINTER_BYTES 64
-#define CL_MENU_HEIGHT 11
-#define CL_MENU_WIDTH 48
+#define CL_WINDOW_POINTER_BYTES 72
 
 typedef struct cl_window_event {
     LONG kind;        /* EVENT_* */
@@ -2048,6 +2046,9 @@ static void cl_window_destroy(cl_window *handle)
     cl_window_free_gadgets(handle);
     cl_window_free_menus(handle);
     if (handle->pointer != NULL) {
+        /* ClearPointer took effect for the next frame; wait it out so sprite
+         * DMA has moved to the default image before the chip memory goes. */
+        WaitTOF();
         FreeMem(handle->pointer, CL_WINDOW_POINTER_BYTES);
     }
     if (handle->title != NULL) {
@@ -2717,21 +2718,120 @@ static BOOL cl_window_menu_set(cl_window *handle)
     return SetMenuStrip(handle->window, head);
 }
 
+/* Menu geometry comes from the screen's font, which Intuition uses for the
+ * menu bar and for item text with no font of its own. The padding on each
+ * side of a title or label is one character width of that font, and a line
+ * is the font height plus two pixels. */
+static WORD cl_menu_pad(struct Screen *screen)
+{
+    return (WORD)screen->RastPort.TxWidth;
+}
+
+static WORD cl_menu_line(struct Screen *screen)
+{
+    return (WORD)(screen->RastPort.TxHeight + 2);
+}
+
+/* Pixel width of `text` in the screen's font. */
+static WORD cl_menu_text_width(struct Screen *screen, const char *text, ULONG length)
+{
+    return (WORD)TextLength(&screen->RastPort, (STRPTR)text, length);
+}
+
+/* Widen the running label and command-key widths for one item. */
+static void cl_menu_measure_item(struct Screen *screen, const cl_menu_item_node *node,
+                                 WORD *label, WORD *key, BOOL *keyed)
+{
+    WORD width = cl_menu_text_width(screen, node->label_text,
+                                    (ULONG)strlen(node->label_text));
+
+    if (width > *label) {
+        *label = width;
+    }
+    if ((node->item->Flags & COMMSEQ) != 0) {
+        char command = (char)node->item->Command;
+        width = cl_menu_text_width(screen, &command, 1);
+        *keyed = TRUE;
+        if (width > *key) {
+            *key = width;
+        }
+    }
+}
+
+/* The width every item box of `menu` shares: the widest label plus the
+ * padding on both sides, plus a command-key column when any item has a key.
+ * The column holds Intuition's Amiga-key image (wider on a hires screen) and
+ * the widest command character. `extra` is an item about to be added, or
+ * NULL. */
+static WORD cl_menu_item_width(struct Screen *screen, const cl_menu_node *menu,
+                               const cl_menu_item_node *extra)
+{
+    const cl_menu_item_node *node;
+    WORD label = 0;
+    WORD key = 0;
+    BOOL keyed = FALSE;
+    WORD width;
+
+    for (node = menu->items; node != NULL; node = node->next) {
+        cl_menu_measure_item(screen, node, &label, &key, &keyed);
+    }
+    if (extra != NULL) {
+        cl_menu_measure_item(screen, extra, &label, &key, &keyed);
+    }
+    width = (WORD)(label + 2 * cl_menu_pad(screen));
+    if (keyed) {
+        width = (WORD)(width + key
+                       + ((screen->ViewPort.Modes & HIRES) != 0 ? COMMWIDTH : LOWCOMMWIDTH));
+    }
+    return width;
+}
+
+/* Give every item of `menu` the shared width. The strip is detached. */
+static void cl_menu_set_item_widths(cl_menu_node *menu, WORD width)
+{
+    cl_menu_item_node *node;
+
+    for (node = menu->items; node != NULL; node = node->next) {
+        node->item->Width = width;
+    }
+}
+
 /* Append a menu header. Returns its zero-based index, or -1 on failure.
  *
- * The header is not attached until it has at least one item: Intuition does
- * not accept a menu with an empty FirstItem chain. The header is linked into
- * the Menu.NextMenu chain by the first addMenuItem call. */
+ * Headers sit side by side: each is its title's width plus a character width
+ * of padding on each side, starting where the previous header ends, measured
+ * from the bar's origin. A header that would end past the screen's width is
+ * refused before anything is allocated. A header with no items is not
+ * attached (Intuition does not accept a menu with an empty FirstItem chain),
+ * but it keeps its place in the bar. The header is linked into the
+ * Menu.NextMenu chain by the first addMenuItem call. */
 LONG cl_window_add_menu(void *window_handle, char *title)
 {
     cl_window *handle = (cl_window *)window_handle;
+    struct Screen *screen;
     cl_menu_node *node;
-    cl_menu_node *tail;
+    cl_menu_node *tail = NULL;
     struct Menu *menu;
     char *title_copy;
     LONG index = 0;
+    WORD left = 0;
+    WORD width;
 
     if (handle == NULL || handle->window == NULL || title == NULL) {
+        return -1;
+    }
+    screen = handle->window->WScreen;
+    for (node = handle->menus; node != NULL; node = node->next) {
+        tail = node;
+        left = (WORD)(node->menu->LeftEdge + node->menu->Width);
+        index++;
+    }
+    if (strlen(title) > CL_WINDOW_TEXT_MAX) {
+        return -1;
+    }
+    width = (WORD)(cl_menu_text_width(screen, title, (ULONG)strlen(title))
+                   + 2 * cl_menu_pad(screen));
+    if ((LONG)left + (LONG)width > (LONG)screen->Width) {
         return -1;
     }
     title_copy =
@@ -2754,42 +2854,48 @@ LONG cl_window_add_menu(void *window_handle, char *title)
     node->title = title_copy;
     menu->MenuName = (STRPTR)title_copy;
     menu->Flags = MENUENABLED;
-    menu->LeftEdge = (WORD)(index * CL_MENU_WIDTH);
-    menu->Width = CL_MENU_WIDTH;
-    menu->Height = CL_MENU_HEIGHT;
+    menu->LeftEdge = left;
+    menu->Width = width;
+    menu->Height = cl_menu_line(screen);
     menu->FirstItem = NULL;
     menu->NextMenu = NULL;
 
-    tail = handle->menus;
     if (tail == NULL) {
         handle->menus = node;
     } else {
-        index = 1;
-        while (tail->next != NULL) {
-            tail = tail->next;
-            index++;
-        }
         tail->next = node;
     }
     return index;
 }
 
-/* Append a textual, enabled menu item. Returns FALSE on failure. */
+/* Append a textual, enabled menu item. Returns FALSE on failure.
+ *
+ * Items are stacked one line apart under their header and share one width.
+ * Intuition draws the menu box around the item boxes with the screen's menu
+ * borders on each side, under the header at its place in the bar; an item
+ * that would make that box pass the screen's right or bottom edge is refused
+ * and the menu is left unchanged. */
 static BOOL cl_window_add_menu_item_internal(void *window_handle,
                                             LONG menu_index, char *label,
                                             LONG id, LONG key, BOOL has_key)
 {
     cl_window *handle = (cl_window *)window_handle;
+    struct Screen *screen;
     cl_menu_node *menu;
     cl_menu_item_node *node;
     cl_menu_item_node *tail;
     struct MenuItem *item;
     struct IntuiText *text;
     char *label_text;
+    WORD line;
+    WORD top = 0;
+    WORD width;
 
     if (handle == NULL || handle->window == NULL || label == NULL || id < 1) {
         return FALSE;
     }
+    screen = handle->window->WScreen;
+    line = cl_menu_line(screen);
     menu = cl_window_find_menu(handle, menu_index);
     if (menu == NULL) {
         return FALSE;
@@ -2825,15 +2931,18 @@ static BOOL cl_window_add_menu_item_internal(void *window_handle,
     text->FrontPen = 1;
     text->BackPen = 0;
     text->DrawMode = JAM1;
-    text->LeftEdge = 0;
-    text->TopEdge = 0;
+    text->LeftEdge = cl_menu_pad(screen);
+    text->TopEdge = 1;
     text->ITextFont = NULL;
     text->IText = (STRPTR)label_text;
     text->NextText = NULL;
 
+    for (tail = menu->items; tail != NULL; tail = tail->next) {
+        top = (WORD)(top + line);
+    }
     item->NextItem = NULL;
-    item->Width = CL_MENU_WIDTH;
-    item->Height = CL_MENU_HEIGHT;
+    item->TopEdge = top;
+    item->Height = line;
     item->Flags = ITEMTEXT | ITEMENABLED;
     if (has_key) {
         item->Flags |= COMMSEQ;
@@ -2844,6 +2953,15 @@ static BOOL cl_window_add_menu_item_internal(void *window_handle,
     item->SelectFill = NULL;
     item->SubItem = NULL;
     item->NextSelect = 0;
+
+    width = cl_menu_item_width(screen, menu, node);
+    if ((LONG)screen->BarHBorder + (LONG)menu->menu->LeftEdge + (LONG)width
+            + 2L * (LONG)screen->MenuHBorder > (LONG)screen->Width
+        || (LONG)top + (LONG)line + 2L * (LONG)screen->MenuVBorder
+            > (LONG)screen->Height - ((LONG)screen->BarHeight + 1L)) {
+        cl_window_free_menu_item(node);
+        return FALSE;
+    }
 
     cl_window_menu_detach(handle);
     if (menu->items == NULL) {
@@ -2857,6 +2975,7 @@ static BOOL cl_window_add_menu_item_internal(void *window_handle,
         tail->next = node;
         tail->item->NextItem = item;
     }
+    cl_menu_set_item_widths(menu, width);
     cl_window_menu_link(handle);
     if (!cl_window_menu_set(handle)) {
         if (menu->items == node) {
@@ -2872,6 +2991,7 @@ static BOOL cl_window_add_menu_item_internal(void *window_handle,
                 previous->item->NextItem = NULL;
             }
         }
+        cl_menu_set_item_widths(menu, cl_menu_item_width(screen, menu, NULL));
         cl_window_menu_link(handle);
         (void)cl_window_menu_set(handle);
         cl_window_free_menu_item(node);
@@ -3007,9 +3127,11 @@ void cl_show_alert(char *body)
     FreeMem(message, CL_ALERT_MESSAGE_MAX);
 }
 
-/* A 16x16, two-plane pointer. Color 0 is transparent, color 1 is the white
- * interior (plane 0), and color 2 is the black outline (plane 1). Intuition
- * reads 16 rows of two words: plane 0 then plane 1. */
+/* The arrow pointer: 16 rows of two words, plane 0 then plane 1. Color 0 is
+ * transparent, color 1 the white interior, and color 2 the black outline. A
+ * sprite image also needs two control words before the rows and two zero
+ * words after them, so the chip copy is CL_WINDOW_POINTER_BYTES (72) bytes:
+ * control, the 64 bytes of rows, terminator. */
 static const UWORD cl_window_pointer_template[32] = {
     0x0000, 0x8000, 0x0000, 0xC000, 0x4000, 0xA000, 0x6000, 0x9000,
     0x7000, 0x8800, 0x7800, 0x8400, 0x7C00, 0x8200, 0x7E00, 0x8100,
@@ -3017,8 +3139,8 @@ static const UWORD cl_window_pointer_template[32] = {
     0x7E00, 0x81F0, 0x6C00, 0x9200, 0x4600, 0xA900, 0x0600, 0xC900,
 };
 
-/* Install or clear the built-in pointer. The image is allocated in chip memory
- * on first show and kept until the window closes. */
+/* Install or clear the built-in arrow pointer. The image is allocated in chip
+ * memory on first show and kept until the window closes. */
 void cl_window_set_pointer(void *window_handle, BOOL show)
 {
     cl_window *handle = (cl_window *)window_handle;
@@ -3039,8 +3161,8 @@ void cl_window_set_pointer(void *window_handle, BOOL show)
         if (handle->pointer == NULL) {
             return;
         }
-        memcpy(handle->pointer, cl_window_pointer_template,
-               CL_WINDOW_POINTER_BYTES);
+        memcpy(handle->pointer + 2, cl_window_pointer_template,
+               sizeof cl_window_pointer_template);
     }
     SetPointer(handle->window, handle->pointer, 16, 16, 0, 0);
     handle->pointer_shown = 1;

@@ -559,3 +559,34 @@ that reaches them.
   pointer is not observable that way; the free order rests on source-order
   tests, and the A500 walker and `sprite-close` probe are regression guards
   (they passed before the fix too).
+
+## 21. Classic menus
+
+Menus built with `addMenu`, `addMenuItem`, and `addMenuItemKey` are laid out
+from the screen's font: headers side by side, items one line apart with one
+shared width, and a command-key column when an item has a key. A header that
+would end past the screen's width is refused (`addMenu` returns -1), and so is
+an item whose drawn menu box would pass the screen's right or bottom edge. The
+limits:
+
+- **Item labels are invisible on custom screens** (issue #142). The label is
+  drawn in pen 1, the pen Intuition fills the menu box with on a screen opened
+  by `openScreen`, so only the command-key column shows. The items still work
+  from the mouse and from their command keys.
+- **No submenus, checkmarks, or toggles.**
+- **A header that ends within the bar's border of the screen's edge** can be
+  drawn slightly clipped in the title bar; the refusal measures the header
+  from the bar's origin.
+- **The item refusals are conservative.** They count the bar's and the menu's
+  borders on both sides, so an item can be refused a few pixels before its box
+  would really reach the edge. The right-edge refusal and the bar refusal are
+  checked on Kickstart 1.3 by the fault-cleanup gate; the bottom-edge refusal
+  has source tests only.
+- **GadTools text and string gadgets** also draw their content as a clipped
+  label at the window's left edge (issue #143).
+- The layout is proven on Kickstart 1.3 with the ROM topaz fonts (the GUI gate
+  boots with the 60-column topaz 9, the fault-cleanup gate's Workbench with
+  topaz 8).
+
+GadTools gadget lists attach, draw, and remove every gadget the program adds;
+a build that fails part-way frees what it created and can be retried.

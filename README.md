@@ -67,7 +67,7 @@ toolchain setup asks for administrator approval. See the
 | ![A chrome ball above a neon sunset grid](site/public/screenshots/boing.webp) | ![A lighthouse and the sun over a dithered sea](site/public/screenshots/first-light.webp) |
 | **A500 · 32 colours · play in the browser** | **A500 · 16 colours · play in the browser** |
 | **Prism** | **Clorraine Studio** |
-| ![A brick grid, paddle, and ball in an arcade frame](site/public/screenshots/prism.webp) | ![The Clorraine Studio window on a Workbench 3.1 screen](site/public/screenshots/gui31-showcase.png) |
+| ![A brick grid, paddle, and ball in an arcade frame](site/public/screenshots/prism.webp) | ![The Clorraine Studio window, with Build and Quit buttons, on a Workbench 3.1 screen](site/public/screenshots/gui31-showcase.png) |
 | **A500 · arcade · keyboard or joystick** | **A1200 · Kickstart 3.1 · native Workbench** |
 
 [Play the A500 demos in your browser →](https://openlorraine.github.io/clorraine/examples/)

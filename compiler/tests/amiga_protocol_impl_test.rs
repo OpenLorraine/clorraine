@@ -278,3 +278,146 @@ fn sprites_are_blanked_and_waited_out_before_their_screen_or_image_goes() {
         ],
     );
 }
+
+/// Menus are laid out from the screen font: headers side by side from the
+/// bar's origin, counting headers that have no items yet, with a refusal
+/// before any allocation when the bar would pass the screen; items stacked
+/// one line apart with one shared width that includes the command-key
+/// column; and an item refused when the drawn menu box, with the screen's
+/// menu borders, would pass the screen's right or bottom edge.
+#[test]
+fn menus_are_laid_out_from_the_screen_font_and_refused_past_the_screen() {
+    let source = shim("shim_hosted_amiga.c");
+    assert_absent("shim", &source, "CL_MENU_WIDTH");
+    assert_absent("shim", &source, "CL_MENU_HEIGHT");
+    let width = body(
+        &source,
+        "static WORD cl_menu_item_width(struct Screen *screen, const cl_menu_node *menu,\n                               const cl_menu_item_node *extra)",
+    );
+    assert_order(
+        "item-width",
+        width,
+        &[
+            "for (node = menu->items; node != NULL; node = node->next) {",
+            "cl_menu_measure_item(screen, extra, &label, &key, &keyed);",
+            "width = (WORD)(label + 2 * cl_menu_pad(screen));",
+            "if (keyed) {",
+            "(screen->ViewPort.Modes & HIRES) != 0 ? COMMWIDTH : LOWCOMMWIDTH",
+        ],
+    );
+    let measure = body(
+        &source,
+        "static void cl_menu_measure_item(struct Screen *screen, const cl_menu_item_node *node,\n                                 WORD *label, WORD *key, BOOL *keyed)",
+    );
+    assert_order(
+        "measure",
+        measure,
+        &["cl_menu_text_width(screen, node->label_text,", "(node->item->Flags & COMMSEQ) != 0", "cl_menu_text_width(screen, &command, 1);"],
+    );
+    assert_order(
+        "text-width",
+        body(&source, "static WORD cl_menu_text_width(struct Screen *screen, const char *text, ULONG length)"),
+        &["TextLength(&screen->RastPort, (STRPTR)text, length)"],
+    );
+    let add_menu = body(&source, "LONG cl_window_add_menu(void *window_handle, char *title)");
+    assert_order(
+        "add-menu",
+        add_menu,
+        &[
+            "for (node = handle->menus; node != NULL; node = node->next) {",
+            "left = (WORD)(node->menu->LeftEdge + node->menu->Width);",
+            "+ 2 * cl_menu_pad(screen));",
+            "if ((LONG)left + (LONG)width > (LONG)screen->Width) {",
+            "return -1;",
+            "title_copy =",
+            "menu->LeftEdge = left;",
+            "menu->Width = width;",
+        ],
+    );
+    let add_item = body(
+        &source,
+        "static BOOL cl_window_add_menu_item_internal(void *window_handle,\n                                            LONG menu_index, char *label,\n                                            LONG id, LONG key, BOOL has_key)",
+    );
+    assert_order(
+        "add-item",
+        add_item,
+        &[
+            "text->LeftEdge = cl_menu_pad(screen);",
+            "text->TopEdge = 1;",
+            "top = (WORD)(top + line);",
+            "item->TopEdge = top;",
+            "item->Height = line;",
+            "width = cl_menu_item_width(screen, menu, node);",
+            "(LONG)screen->BarHBorder + (LONG)menu->menu->LeftEdge + (LONG)width",
+            "+ 2L * (LONG)screen->MenuHBorder > (LONG)screen->Width",
+            "(LONG)top + (LONG)line + 2L * (LONG)screen->MenuVBorder",
+            "> (LONG)screen->Height - ((LONG)screen->BarHeight + 1L)",
+            "cl_window_free_menu_item(node);",
+            "return FALSE;",
+            "cl_window_menu_detach(handle);",
+            "cl_menu_set_item_widths(menu, width);",
+            "cl_window_menu_link(handle);",
+            "cl_menu_set_item_widths(menu, cl_menu_item_width(screen, menu, NULL));",
+        ],
+    );
+}
+
+/// The arrow pointer is a full sprite image: 72 bytes in chip memory, two
+/// control words, the 16 template rows copied from word 2, and two zero
+/// terminator words. A closing window clears the pointer and waits a frame
+/// before the image is freed.
+#[test]
+fn the_arrow_pointer_is_a_whole_sprite_image_freed_after_a_frame() {
+    let source = shim("shim_hosted_amiga.c");
+    assert!(source.contains("#define CL_WINDOW_POINTER_BYTES 72"), "the pointer image is 72 bytes");
+    assert_order(
+        "set-pointer",
+        body(&source, "void cl_window_set_pointer(void *window_handle, BOOL show)"),
+        &[
+            "AllocMem(CL_WINDOW_POINTER_BYTES,",
+            "MEMF_CHIP | MEMF_CLEAR",
+            "memcpy(handle->pointer + 2, cl_window_pointer_template,",
+            "sizeof cl_window_pointer_template);",
+            "SetPointer(handle->window, handle->pointer, 16, 16, 0, 0);",
+        ],
+    );
+    assert_order(
+        "destroy",
+        body(&source, "static void cl_window_destroy(cl_window *handle)"),
+        &["ClearPointer(handle->window);", "CloseWindow(handle->window);", "WaitTOF();", "FreeMem(handle->pointer, CL_WINDOW_POINTER_BYTES);"],
+    );
+}
+
+/// A GadTools chain is the context gadget plus one gadget per item, so it is
+/// added, refreshed, and removed with `count + 1`; `AddGList` is not tested
+/// for failure; and a build that fails part-way frees the partial chain so it
+/// can be retried.
+#[test]
+fn gadtools_builds_add_and_remove_the_whole_chain() {
+    let source = shim("shim_hosted_amiga_optional_ui.c");
+    let build = body(&source, "BOOL cl_gt_build(void *handle)");
+    assert_order(
+        "build",
+        build,
+        &[
+            "previous = CreateGadgetA(",
+            "if (previous == NULL) {",
+            "FreeGadgets(list->glist);",
+            "list->glist = NULL;",
+            "list->items[index].gadget = NULL;",
+            "return FALSE;",
+            "(void)AddGList(list->window, list->glist, -1, (LONG)list->count + 1, NULL);",
+            "RefreshGList(list->glist, list->window, NULL, (LONG)list->count + 1);",
+            "list->built = 1;",
+        ],
+    );
+    assert_absent("build", build, "NULL) == 0");
+    assert_order(
+        "free",
+        body(&source, "void cl_gt_free(void *handle)"),
+        &["RemoveGList(list->window, list->glist, (LONG)list->count + 1);"],
+    );
+    let attach = body(&source, "BOOL cl_boopsi_attach(void *handle_void, void *window_handle)");
+    assert_order("boopsi", attach, &["(void)AddGList(window->window, (struct Gadget *)handle->object, -1, 1, NULL);"]);
+    assert_absent("boopsi", attach, "NULL) == 0");
+}

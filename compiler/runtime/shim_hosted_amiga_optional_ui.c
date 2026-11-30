@@ -243,14 +243,20 @@ BOOL cl_gt_build(void *handle)
         previous = CreateGadgetA(item->kind, previous, &item->ng,
                                  item->tags);
         if (previous == NULL) {
+            /* Free the partial chain so a later build starts clean. */
+            FreeGadgets(list->glist);
+            list->glist = NULL;
+            for (index = 0; index < list->count; index++) {
+                list->items[index].gadget = NULL;
+            }
             return FALSE;
         }
         item->gadget = previous;
     }
-    if (AddGList(list->window, list->glist, -1, (LONG)list->count, NULL) == 0) {
-        return FALSE;
-    }
-    RefreshGList(list->glist, list->window, NULL, (LONG)list->count);
+    /* The chain is the context gadget plus one gadget per item. AddGList
+     * returns the position it used and cannot fail. */
+    (void)AddGList(list->window, list->glist, -1, (LONG)list->count + 1, NULL);
+    RefreshGList(list->glist, list->window, NULL, (LONG)list->count + 1);
     GT_RefreshWindow(list->window, NULL);
     list->built = 1;
     return TRUE;
@@ -266,7 +272,7 @@ void cl_gt_free(void *handle)
     }
     cl_res_remove(&list->res);
     if (list->built) {
-        RemoveGList(list->window, list->glist, (LONG)list->count);
+        RemoveGList(list->window, list->glist, (LONG)list->count + 1);
     }
     if (list->glist != NULL) {
         FreeGadgets(list->glist);
@@ -576,10 +582,8 @@ BOOL cl_boopsi_attach(void *handle_void, void *window_handle)
         window == NULL || window->window == NULL) {
         return FALSE;
     }
-    if (AddGList(window->window, (struct Gadget *)handle->object, -1, 1,
-                 NULL) == 0) {
-        return FALSE;
-    }
+    /* AddGList returns the position it used and cannot fail. */
+    (void)AddGList(window->window, (struct Gadget *)handle->object, -1, 1, NULL);
     if (handle->owner != window) {
         cl_window_retain_ui(window);
         cl_window_release_ui(handle->owner);

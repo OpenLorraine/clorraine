@@ -111,15 +111,15 @@ acceptance gate. `make check` and `make verify` remain authoritative.
 | `make sdk-a500-paddle` | Build the audio/input paddle game for `hosted-amiga-13`, see the live court on the A500/KS1.3 run, and compare the hit/audio/input line |
 | `make sdk-a500-text` | Build the scrolling text/layers demo for `hosted-amiga-13`, see the held layer frame on the A500/KS1.3 run, and compare the measured text line |
 | `make sdk-a500-assets` | Build the ILBM viewer for `hosted-amiga-13` in release mode, see the held image frame on the A500/KS1.3 run, and compare the DOS/asset report line |
-| `make sdk-a500-gui` | Build the Intuition GUI demo for `hosted-amiga-13`, drive it headlessly on Xvfb with the Amiga-key shortcuts, and compare its native screen capture and report line |
+| `make sdk-a500-gui` | Build the Intuition GUI demo for `hosted-amiga-13`, drive it headlessly on Xvfb with the Amiga-key shortcuts, compare its native screen capture and report line, then compare three host-window crops (the arrow pointer and the File and Help menus, driven with the host mouse under FS-UAE's input grab) with their goldens; `CAPTURE_GOLDEN=1` rewrites the crop goldens |
 | `make sdk-a500-exec` | Build the Exec demo for `hosted-amiga-13`, boot it on the A500/KS1.3, and compare the report line and the 620x22 line golden |
-| `make sdk-a500-fault-cleanup` | Build the fault-cleanup probes and the test-only walker for `hosted-amiga-13`, boot A500/KS1.3 with the Workbench 1.3.5 HDF and a per-run capture ADF in DF1, send Ctrl-C with `xdotool` to the two break probes, and assert that each probe leaves the walker's system state unchanged; every case starts in `SYS:`; the interrupt case runs `irq-probe` under the test-only `irq-chain` fixture and asserts that the fixture's lower servers ran on every pass; `blit-race` and `sprite-close` check the layer blitter wait and the sprite blank at screen close; the last case, the `text-clip` crash-safety probe, also checks free chip memory and compares its six edge-clipped text copies with a reference in the native capture |
+| `make sdk-a500-fault-cleanup` | Build the fault-cleanup probes and the test-only walker for `hosted-amiga-13`, boot A500/KS1.3 with the Workbench 1.3.5 HDF and a per-run capture ADF in DF1, send Ctrl-C with `xdotool` to the two break probes, and assert that each probe leaves the walker's system state unchanged; every case starts in `SYS:`; the interrupt case runs `irq-probe` under the test-only `irq-chain` fixture and asserts that the fixture's lower servers ran on every pass; `blit-race` and `sprite-close` check the layer blitter wait and the sprite blank at screen close; `menu-limits` checks the menu bar and item refusals; the last case, the `text-clip` crash-safety probe, also checks free chip memory and compares its six edge-clipped text copies with a reference in the native capture |
 | `make sdk-advanced-build` | Build the Workbench and services demos plus the two test-only Workbench fixtures and the test-only interrupt-chain fixture |
 | `make sdk-a600-services` | Build the advanced demos/fixtures, boot A600/KS2.05, start the ROM Workbench, and assert the Workbench and services report lines |
 | `make sdk-a1200-workbench` | Build the advanced demos/fixtures, boot A1200/KS3.1, assert the report lines, assert the capture's default palette, and compare the native Workbench capture and AppIcon crop goldens |
 | `make sdk-bundle9-build` | Build the release Bundle 9 hosted-amiga demos |
 | `make sdk-a500-diskfont` | Build the diskfont demo for `hosted-amiga-13`, boot A500/KS1.3 with the Workbench 1.3.5 HDF, and assert `diskfont: ok h 12` |
-| `make sdk-a600-addons` | Boot A600/KS2.05, assert the Exec/args/services/intuition lines, drive the ASL requester on Xvfb, assert the intuition capture's default palette, then run the `clip-iff` crash-safety probe on the 2.04 clipboard device and wait for the startup-sequence's `done.txt` |
+| `make sdk-a600-addons` | Boot A600/KS2.05, assert the Exec/args/services/intuition lines, drive the ASL requester on Xvfb, assert the intuition capture's default palette and that its integer gadget is drawn, then run the `clip-iff` crash-safety probe on the 2.04 clipboard device and wait for the startup-sequence's `done.txt` |
 | `make sdk-a600-ks31-addons` | Boot A600/KS3.1 and assert `ll: ok v 40`, `nv: ok n 23 size 30`, and the zero-padding line `nvpad: ok size 30 pad 0` |
 | `make sdk-a1200-ks30-addons` | Boot A1200/KS3.0, assert `pool: ok 1` and `boopsi: ok val 42`, assert the capture's default palette, and compare the BOOPSI capture |
 | `make sdk-a1200-addons` | Boot A1200/KS3.1 with Workbench and the host echo peer, assert the datatypes, network, and AmigaGuide lines, then run the six crash-safety probes from `examples/robustness/crash-safety/` (`clip-raw` before `clip-iff`, while the clipboard unit is still empty; `text-offscreen` last of them) and the `card-twice` protocol probe, then `irq-probe` under the test-only `irq-chain` fixture, and wait for the startup-sequence's `done.txt` |
@@ -220,9 +220,13 @@ acceptance gate. `make check` and `make verify` remain authoritative.
   outputs the corpus pins; it is not an independent signal. The CI workflow is
   host-only, so m68k-only tests skip themselves without the SDK toolchain.
 - `make sdk-a500-gui` runs FS-UAE on a private Xvfb display and drives the demo
-  with Amiga-key shortcuts; it does not open a window on the desktop. The
+  with Amiga-key shortcuts; it does not open a window on the desktop. The main
   artifact is the app's native `CSCR` capture, converted by
-  `docker/scripts/cscr2png.py`, not a host-window screenshot.
+  `docker/scripts/cscr2png.py`. The pointer and menus are not in that bitmap,
+  so the gate also compares three host-window crops: a 640x512 window with
+  `--zoom=640x512` (screen pixel = 2x2 host pixels), the pointer moved by host
+  mouse motion under `--initial-input-grab=1`, each crop retaken until two in
+  a row match.
 - Bundle 9's `sdk-a500-diskfont`, `sdk-a600-addons`, `sdk-a600-ks31-addons`,
   `sdk-a1200-ks30-addons`, and `sdk-a1200-addons` gates install the licensed
   Workbench media into clean directory HDs. The A1200/KS3.1 gate starts

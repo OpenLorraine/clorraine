@@ -6,15 +6,15 @@ description: "Clorraine Studio: a native Intuition window built from standard Ga
 # Intuition GUI
 
 **Clorraine Studio** is the native Intuition showcase: a normal Workbench
-window with text gadgets, a string field, and a Build button. The window opens
+window with text gadgets, a string field, and Build and Quit buttons. The window opens
 on the default public screen. Intuition draws the frame, title bar, close
 gadget, palette, and font; the program defines no colours and no custom gadget
 images.
 
 <DocFigure
   src="/screenshots/gui31-showcase.png"
-  alt="Clorraine Studio on a real Kickstart 3.1 Workbench screen: the Workbench backdrop with Ram Disk and CNEXT icons, and the Clorraine Studio window with text gadgets, a string field, and a Build button."
-  caption="Real A1200 / Kickstart 3.1 Workbench 3.1 screen. The grey/blue palette, icons, and window frame belong to Workbench; the application sets no colours."
+  alt="Clorraine Studio on a real Kickstart 3.1 Workbench screen: the Workbench backdrop with the CNEXT icon, and the Clorraine Studio window with text gadgets, a string field, and Build and Quit buttons."
+  caption="Real A1200 / Kickstart 3.1 Workbench 3.1 screen, saved with the runtime's native screen capture. The grey/blue palette, icon, and window frame belong to Workbench; the application sets no colours."
 />
 
 ## What it exercises
@@ -23,7 +23,7 @@ images.
 |---|---|
 | Screen | The default public screen (Workbench) through `openWorkbenchWindow` |
 | Window | Native Kickstart 3.1 frame, drag bar, depth gadget, and close gadget |
-| Gadgets | GadTools text labels, a string field, and a Build button |
+| Gadgets | GadTools text labels, a string field, and Build and Quit buttons |
 | Menu | The source also attaches a Project menu with Build and Quit items |
 | Colours | None set by the application; Intuition's `DrawInfo` owns them |
 | Event loop | `gadgetWaitEvent` until the close gadget or a Quit action |
@@ -78,8 +78,8 @@ Workbench 3.1 setup instead.
 
 - The title bar, borders, depth gadget, and close gadget are Intuition's, not a
   toolkit drawn by the application.
-- The string field accepts typed text, and the Build button shows the normal
-  pressed state.
+- The string field accepts typed text, and the Build and Quit buttons show the
+  normal pressed state.
 - The palette is whatever the Workbench screen uses. The grey/blue colours in
   the capture are the Workbench 3.1 default, not an application theme.
 - The event loop is a normal `while` loop over `gadgetWaitEvent`; closing the

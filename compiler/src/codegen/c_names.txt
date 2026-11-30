@@ -7585,7 +7585,13 @@ cl_map_raw_key
 cl_memcmp
 cl_memcpy
 cl_menu_item_node
+cl_menu_item_width
+cl_menu_line
+cl_menu_measure_item
 cl_menu_node
+cl_menu_pad
+cl_menu_set_item_widths
+cl_menu_text_width
 cl_message
 cl_message_payload
 cl_msg_port_recorded

@@ -74,6 +74,7 @@ CASES=(
     "irq-probe|-|ok|-|irq"
     "blit-race|blitrace: ok last true same true|ok|-"
     "sprite-close|spriteclose: ok|ok|chip"
+    "menu-limits|menulimits: ok menus 8 long false|ok|-"
     "text-clip|textclip: ok w 32 h 8|ok|chip"
 )
 
