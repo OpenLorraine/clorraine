@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-11-30 09:30 (Phase 4 complete)
-> **Progress**: 44/49 tasks (90%)
+> **Last Updated**: 2026-11-30 15:40 (complete)
+> **Progress**: 49/49 tasks (100%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -320,7 +320,7 @@ test changed; `def_zero_critical_spec_test.rs:474-499` unchanged and green.
 
 ## Phase 5: Measurements, docs, final gate
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Phase baseline tree**: `ace6ba05e5b92a88d414966276435db58c66139f` (2026-11-30, after `cc923ac5`)
 > **Expected modification set**: `docs/known-limitations.md`, `site/guide/known-limitations.md`, the site pages of Phase 3 (only if the re-check finds them stale), `plans/00-roadmap.md`, this plan folder · scope mode: strict
 > **Reasoning**: medium — measurements, the final docs pass, and the full gate matrix.
 
@@ -328,25 +328,25 @@ test changed; `def_zero_critical_spec_test.rs:474-499` unchanged and green.
 
 **Reference**: [03-05 §Final gate](03-05-docs-and-gates.md#final-gate-ar-16-ar-17-ar-23) · AR-17, AR-18, AR-23
 
-- [ ] 5.1.1 Run `make bench`, `make bench-base COMMIT=a995cd87`, `make bench-compare` (1% guard; a breach is escalated to the user), and the compile-time comparison of 03-05 §Final gate step 4 (release compilers at `a995cd87` and head, 21 runs each, `compare --limit 10 --metric min_cpu_ns`)
-- [ ] 5.1.2 Record the `m68k_debug` size change per benchmark, the `-O0` frames of every program under `examples/` (base `build/perf/base-clc` against head), and the effectful-chain stack threshold of both release compilers, with the methods of 03-05 §Final gate — this plan folder (notes below)
+- [x] 5.1.1 Run `make bench`, `make bench-base COMMIT=a995cd87`, `make bench-compare` (1% guard; a breach is escalated to the user), and the compile-time comparison of 03-05 §Final gate step 4 (release compilers at `a995cd87` and head, 21 runs each, `compare --limit 10 --metric min_cpu_ns`) ✅ (completed: 2026-11-30 11:10; `make bench` exit 0; `make bench-base COMMIT=a995cd87` exit 0; `make bench-compare` exit 0 (1% guard passed: generated C +0.1% at most, m68k instruction counts identical, outputs identical); compile time (release compilers, 21 runs each, `compare --limit 10 --metric min_cpu_ns`) breached the limit reproducibly on two synthetic inputs — `generated/mixed-4000` +12.8% / +12.2% (515 → 578 ms) and `generated/calls-4000` +10.7% / +11.0% — over two runs in opposite order; `generated/statements-4000` +9.2%, `functions-*` +4–7%, `corpus` +2.1% / −0.6%, real programs within noise (±15–23% swings in both directions on 3–50 ms inputs); **accepted by the user (2026-11-30)**, follow-up issue #118 (cross-linked with #53, #82))
+- [x] 5.1.2 Record the `m68k_debug` size change per benchmark, the `-O0` frames of every program under `examples/` (base `build/perf/base-clc` against head), and the effectful-chain stack threshold of both release compilers, with the methods of 03-05 §Final gate — this plan folder (notes below) ✅ (completed: 2026-11-30 11:10; **Size (AR-17):** `m68k_debug` text per benchmark: container +36 B (+0.03%), moves +16, strings +16, local-table, lookup, matrix, sieve −12, text-scan −8; `m68k_release` text identical for all eight; instruction counts identical. **Frames (AR-18):** 100 example units on `hosted-amiga` and `hosted-amiga-13` (24 per side skipped identically: 2.0+ programs on 1.3 and the compile-fail sample) — no function's `-O0` frame grows by more than 64 bytes; per-unit totals −4 to +100 bytes, +712 bytes over all units; the only `W10004` is `graphics/cube` `drawScene` (1445 bytes) on both compilers. **Stack threshold (AR-23):** the largest `next() + … + next()` chain each release compiler compiles at `ulimit -s` 8192: `a995cd87` 1170 terms, head 1220)
 
 ### Step 5.2: Documentation
 
 **Reference**: [03-05 §Documentation](03-05-docs-and-gates.md#documentation-ar-20-ar-25) · AR-20, AR-25
 
-- [ ] 5.2.1 Complete the known-limitations pass (the AR-25 push-leak row; a W10004 row only if 5.1.2 finds a function past the threshold), re-check every doc edit of Phases 2–3 against the final code, re-evaluate the site summary, and run `make site-check` if `site/` changed — `docs/known-limitations.md`, `site/guide/known-limitations.md`
+- [x] 5.2.1 Complete the known-limitations pass (the AR-25 push-leak row; a W10004 row only if 5.1.2 finds a function past the threshold), re-check every doc edit of Phases 2–3 against the final code, re-evaluate the site summary, and run `make site-check` if `site/` changed — `docs/known-limitations.md`, `site/guide/known-limitations.md` ✅ (completed: 2026-11-30 11:30; `docs/known-limitations.md` §8: the AR-25 push-leak row (issue #119, still reproduced on the final compiler: 11 bytes); no W10004 row (5.1.2 found no new report); every Phase 2–4 row re-checked against the final code (each phase's reviewers confirmed them, and Phase 4 touched only the rows it updated); §2 accurate; `site/guide/known-limitations.md` re-evaluated, unchanged; `site/examples/hello.md`'s excerpt still matches the emitted `main`; no `site/` change in Phase 5, so no `make site-check`)
 
 ### Step 5.3: Final gate and close-out
 
 **Reference**: [03-05 §Final gate](03-05-docs-and-gates.md#final-gate-ar-16-ar-17-ar-23), [§Close-out](03-05-docs-and-gates.md#close-out) · AR-16
 
-- [ ] 5.3.1 Final gate: `make verify`, `make asan`, `make ubsan`, `make corpus-amiga`, `make toolchain-check TOOLCHAIN=$HOME/.local/share/clorraine/toolchains/rc24`, and the probe runner of 01 acceptance criterion 2 for every listed probe (the bench and compile-time steps passed in 5.1.1)
-- [ ] 5.3.2 Close out: roadmap rows (the plan, DEF-583, DEF-584, DEF-602) and the index status; issues #41, #55, #56, #74 are closed only with the user's approval, and the AR-25 push leak and the defects in 02 §Out of scope that still reproduce on the final compiler are filed as GitHub issues (standing permission, AGENTS.md; search first, one issue per defect, with a reproduction), each issue number recorded in 02 — `plans/00-roadmap.md`, `plans/evaluation-order-and-temporaries/00-index.md`
+- [x] 5.3.1 Final gate: `make verify`, `make asan`, `make ubsan`, `make corpus-amiga`, `make toolchain-check TOOLCHAIN=$HOME/.local/share/clorraine/toolchains/rc24`, and the probe runner of 01 acceptance criterion 2 for every listed probe (the bench and compile-time steps passed in 5.1.1) ✅ (completed: 2026-11-30 15:40; on `cc923ac5` plus the Phase 5 docs: `make verify` exit 0 (`make check` 180 groups, fuzz smoke 28/0, bench-shape, every FS-UAE leg, differential, corpus-fs-uae, run-fault-amiga 16 + 15), `make asan` exit 0 (39 suites), `make ubsan` exit 0 (13 suites), `make corpus-amiga` exit 0, `make toolchain-check TOOLCHAIN=$HOME/.local/share/clorraine/toolchains/rc24` exit 0; acceptance criterion 2: all eleven probes pass under their runner with `--sanitize` (WS1 16/16, WS2 34/34, WS3 8/8 lines); bench and compile time per 5.1.1)
+- [x] 5.3.2 Close out: roadmap rows (the plan, DEF-583, DEF-584, DEF-602) and the index status; issues #41, #55, #56, #74 are closed only with the user's approval, and the AR-25 push leak and the defects in 02 §Out of scope that still reproduce on the final compiler are filed as GitHub issues (standing permission, AGENTS.md; search first, one issue per defect, with a reproduction), each issue number recorded in 02 — `plans/00-roadmap.md`, `plans/evaluation-order-and-temporaries/00-index.md` ✅ (completed: 2026-11-30 15:40; roadmap rows (PLAN-51, DEF-583, DEF-584, DEF-602) and the index status set to Done; with the user's approval (2026-11-30) issues #41, #55, #56, and #74 closed with comments naming the four phase commits and the residual issues; the AR-25 push leak and every 02 §Out of scope defect that still reproduces are filed (#119, #120–#138, #139, #140; comment on #115; four entries fixed by the plan; the vbcc optimizer crash not reproduced, not filed), each number recorded in 02 and in its `docs/known-limitations.md` row)
 
 **Deliverables**:
-- [ ] ST-1..ST-89 green; docs updated; final gate green
-- [ ] Measurements recorded
+- [x] ST-1..ST-89 green; docs updated; final gate green
+- [x] Measurements recorded
 
 **Verify (gate)**: 5.1.1 and the AR-16 matrix in 5.3.1
 

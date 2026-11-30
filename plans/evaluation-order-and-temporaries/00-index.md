@@ -1,7 +1,7 @@
 # Evaluation Order and Temporaries Implementation Plan
 
 > **Feature**: Evaluate every operand in source order, release temporaries at the end of their statement, and emit value-position `++`/`--` without signed overflow
-> **Status**: Planning Complete
+> **Status**: Done (2026-11-30; commits `911f87c1`, `5ba8b5aa`, `710dcbdf`, `cc923ac5`, and the close-out commit)
 > **Created**: 2026-11-28
 > **Implements**: none (standalone plan; no RD) — closes DEF-583, DEF-584, DEF-602 and theme issue #41 (findings #55, #56, #74)
 > **CodeOps Artifact Schema**: 1

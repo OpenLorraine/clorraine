@@ -142,14 +142,14 @@ there is no network, credential, or user-data surface.
 
 ## Acceptance Criteria
 
-1. [ ] ST-1..ST-89 pass on every leg that 07 names for them (07).
-2. [ ] The assessment probes WS1/021, 066, WS2/219, 226, 227, 228, 229, 246, 247, 260, and
+1. [x] ST-1..ST-89 pass on every leg that 07 names for them (07).
+2. [x] The assessment probes WS1/021, 066, WS2/219, 226, 227, 228, 229, 246, 247, 260, and
    WS3/310 pass under their own runner with the sanitizer lines, in the SDK container:
    `mkdir -p build/tmp/assessment/WS2` (probe 260 writes there), then
    `python3 plans/independent-assessment/probes/WS1/probe.py plans/independent-assessment/probes/<WS> --clc target/release/clc --sanitize --only <ids>`
    for each workstream, on the profiles each `.expected` file names (AR-1). WS3/310's defect shows
    only under `--sanitize`.
-3. [ ] The AR-21 spec tests and every other existing spec test pass unchanged.
+3. [x] The AR-21 spec tests and every other existing spec test pass unchanged.
 4. [ ] The final gate of AR-16 passes, with the bench and compile-time criteria above.
 5. [ ] The documents of AR-20 and the rows of AR-8, AR-20, AR-25 are updated; both
    known-limitations files are re-evaluated in every phase (AGENTS.md prime directive).

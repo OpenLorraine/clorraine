@@ -657,6 +657,13 @@ orchestrator to choose the best option for both and accepted that choice.
   and the fix would rework the guarded fill machinery under strict scope. Rejected: fixing it here
   (complexity escalation for a pre-existing defect).
 
+**AR-23 outcome (owner ruling, 2026-11-30):** the compile-time criterion (`--limit 10`, min CPU, 21
+runs against `a995cd87`) failed reproducibly on `generated/mixed-4000` (+12%) and
+`generated/calls-4000` (+11%) while real programs and the corpus stayed within noise and the m68k
+code was unchanged. The user accepted the cost and asked for a follow-up (issue #118) instead of an
+optimization round in this plan. The stack threshold rose from 1170 to 1220 terms, so AR-23's
+reopen trigger did not fire.
+
 ## Preflight amendments
 
 Preflight (`00-preflight-report.md`, `--auto-design`, policy version 1, root invocation

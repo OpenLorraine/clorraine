@@ -216,85 +216,85 @@ frees it before the body's `defer` reads `t` (probes, 2026-11-29, ST-48(a), (b),
 ## Out of scope, found while planning (AR-25)
 
 - `xs.push(stringOf("xy"))` on an `Array<str>` leaks 11 bytes; the leak is what keeps a caller's
-  later read of the pushed view valid, so it waits for the single-drop-authority plan.
+  later read of the pushed view valid, so it waits for the single-drop-authority plan. Filed as issue #119.
 
 Found by the preflight (listed for filing; not changed by this plan):
 
 - Two accepted use-after-frees that keep today's placement: a `defer` body storing a view of a
   temporary into a local a later `defer` reads, and a lambda with a `borrow` capture storing a
-  view of a temporary into the captured local (a `docs/known-limitations.md` row in Phase 3).
+  view of a temporary into the captured local (a `docs/known-limitations.md` row in Phase 3). Filed as issues #121 (the `defer` store) and #122 (the `borrow` capture).
 - A callee may store a lent parameter into a writable-lend parameter (`add` above), against
-  BR-5; the view-carrying rule's clause (iv) keeps such statements safe.
+  BR-5; the view-carrying rule's clause (iv) keeps such statements safe. Filed as issue #120.
 - A writable lend of a duplicable fixed array (`setFirst(borrow buf)` on a `u8[2]`, W10001)
   writes through to the caller's array, though spec/03 and spec/06 say a lend of a duplicable
-  value affects a copy; read-only fixed-array parameters are passed by pointer as well.
+  value affects a copy; read-only fixed-array parameters are passed by pointer as well. Filed as issue #123.
 - A loop that reassigns `s` from a view of `s` is rejected with `E10031`, while the same two
-  statements outside a loop are accepted.
-- `Array<u8[]>` emits C that names an undefined type `ClSlice_u8`.
+  statements outside a loop are accepted. Filed as issue #124.
+- `Array<u8[]>` emits C that names an undefined type `ClSlice_u8`. Filed as issue #125.
 
 Found by the Phase 1 review (present at `6c9d8614`; listed for filing unless a later phase fixes
 them, re-checked after Phases 2 and 3):
 
 - A guarded update next to an owned projection is a double free:
   `if (go && blen(mkarr(i)[id(i++) % 2]) + i < 5)` (`mkarr: String[2]`) and
-  `go ? blen(mk(i++).v) : 0` copy the element or member handle into a second released temporary.
-- A guarded projection of an owning call result leaks the call's value (`c && mk(i).n > 2`).
+  `go ? blen(mk(i++).v) : 0` copy the element or member handle into a second released temporary. Fixed by the plan; both shapes, in an `if` and a `while` condition and as a `?:` value, print the right values and are ASan, UBSan, and LeakSanitizer clean at `cc923ac5`.
+- A guarded projection of an owning call result leaks the call's value (`c && mk(i).n > 2`). Covered by issue #115 (comment).
 - A `len()` argument over a fresh call root in a loop condition leaks once per iteration
-  (`while (i32(len(mkh(n).arr[0])) + n < 5)`).
+  (`while (i32(len(mkh(n).arr[0])) + n < 5)`). Fixed by the plan; the loop prints `4` and is LeakSanitizer clean at `cc923ac5`.
 - A structured outer loop around an inner loop that takes the flat `goto` form is emitted with an
-  empty outer `while` and does not terminate.
+  empty outer `while` and does not terminate. Fixed by the plan; a structured `while` around a draining inner `while`, and a C `for` around a `while` around an element loop over a call result, terminate with the right totals at `cc923ac5`.
 - A direct read of a variable before its update inside a guarded or loop operand reads the updated
-  value (`c && i + i++ == 2` is `false`); this is FR-1 ground and Phase 2 covers it (task 2.3.1).
+  value (`c && i + i++ == 2` is `false`); this is FR-1 ground and Phase 2 covers it (task 2.3.1). Fixed by the plan; `c && i + i++ == 2` is `true`, also in a `while` condition, at `cc923ac5`.
 
 Found by the Phase 2 review (present at `911f87c1`; listed for filing):
 
 - `ok.assert(msg)` is rejected with `E10212`, though spec/04 §11 says intrinsics are callable as
-  free functions, so dot-call works.
+  free functions, so dot-call works. Filed as issue #126.
 - A local used only inside a nested store target's index (`grid[d + 5][say(1)] = 3`) is reported
-  unused (`W10000`).
+  unused (`W10000`). Filed as issue #127.
 - vbcc rejects a postfix on a compound literal (`(ClInner){…}.row[0]`, in `readDirect`); filed as issue #113.
 - A guarded struct literal with a fixed-array field is one C compound literal: a later field's
-  check runs before the earlier fields' effects (`docs/known-limitations.md` §8).
+  check runs before the earlier fields' effects (`docs/known-limitations.md` §8). Filed as issue #128.
 - A right side that reaches the destination's old value only through a `raw` pointer kept in a
-  global still runs after the release and reads an empty value (`docs/known-limitations.md` §8).
+  global still runs after the release and reads an empty value (`docs/known-limitations.md` §8). Filed as issue #129.
 - A store through a view whose index reassigns the view stores through the new view
-  (`docs/known-limitations.md` §8); the read form is ordered.
+  (`docs/known-limitations.md` §8); the read form is ordered. Filed as issue #130.
 - The checker accepts a shared lend of `x.f` together with a writable lend of `x` in one call
   (`g(x, x.s)`, `h(ys, ys[0])`), which spec/16 §3 rejects as E10032; the emitter evaluates such a
-  right side before the release, but a loop over the writable lend can still read a freed value.
+  right side before the release, but a loop over the writable lend can still read a freed value. Filed as issue #131.
 - A read-lent owned dereference with an impure pointer (`useS(*(pickP(p)), next())`, unsafe) runs
-  the later argument first.
-- A discarded pure expression statement (`names[j];`) drops its bounds check.
+  the later argument first. Filed as issue #132.
+- A discarded pure expression statement (`names[j];`) drops its bounds check. Filed as issue #133.
 
 Found by the Phase 3 review (pre-existing; the use-after-frees and the leak have
 `docs/known-limitations.md` §8 rows):
 
 - A C `for` loop whose `let` init views a statement temporary releases it on `continue`
-  (use-after-free on the next iteration), the C-`for` twin of the element-loop iterable fix.
+  (use-after-free on the next iteration), the C-`for` twin of the element-loop iterable fix. Filed as issue #134.
 - A callee that pushes a view of its own temporary into a writable-lent array leaves the caller a
-  dangling element.
-- A `return c ? P { a: 1 } : P { a: mkK(7).n };` leaks the `mkK(7)` root when `K` holds a handle.
+  dangling element. Filed as issue #135.
+- A `return c ? P { a: 1 } : P { a: mkK(7).n };` leaks the `mkK(7)` root when `K` holds a handle. Filed as issue #136.
 - A false `E10021` for a `let` in a nested C `for` whose conditions make temporaries and whose
-  inner body continues.
+  inner body continues. Filed as issue #137.
 - A generic callable-bound closure that stores a view the generic callee made outlives the
-  callee's temporary.
+  callee's temporary. Filed as issue #122.
 
 - vbcc's `vc +aos68k` misses the image's configuration at random with `No config file!` when
   `VBCC` is unset (16 of 400 runs; 0 of 400 with `+/opt/amiga/bin/vc.config`); the other suites and
   `docker/scripts/corpus-amiga.sh` still retry once instead of naming the file. Filed as issue #103.
 - A freestanding unit (`template_placeholder_residuals_iii_spec_test.rs:1173`) fails to build on
-  both compilers (`FreeString` / `cl_text_i32` undeclared).
+  both compilers (`FreeString` / `cl_text_i32` undeclared). Filed as issue #138.
 
 - A struct literal with a fixed-array field, or with two or more effectful owned fields, inside a
   short-circuit right side, a `?:` arm, or a loop condition, or read as a value, is one C compound
   literal: its field order is the C compiler's, and a later field's runtime check can run before
   an earlier field's effect (`c && show(Q { xs: [say(1), 1], c: 100 / d })`); documented in
-  `docs/known-limitations.md` §8 and kept by the owner's ruling, to be filed at close-out.
+  `docs/known-limitations.md` §8 and kept by the owner's ruling, to be filed at close-out. Filed as issue #128.
 
 - The Phase 4 semantics re-review saw `vbccm68k` crash in its optimizer on a `slice` in a `while`
   condition and a `for` header, on every compiler (m68k GCC builds and runs it); a minimal
   `while (first(slice<u8>(xs, i, 4)) > 0)` builds clean at `-O0` and `-O2`, so it is not filed
-  until close-out reproduces it.
+  until close-out reproduces it. Not reproduced at close-out: the minimal form and `slice` reads in `while` and `for` conditions, a `for` init and step, and over a fresh `String`'s bytes build clean with vbcc at `-O2` and `-O3` at `cc923ac5`; not filed.
 
 ## Risks and Concerns
 
