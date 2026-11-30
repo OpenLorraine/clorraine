@@ -52,6 +52,7 @@ mod lower;
 mod loops;
 mod place;
 mod sequencing;
+pub(crate) use sequencing::{pin_positions, OperandClass};
 mod statement_owners;
 mod statements;
 
@@ -103,6 +104,12 @@ pub struct OwnershipOutput {
     /// Each wrapper is emitted once and called from the hook call site; the
     /// emitter also uses the record to render the environment extras.
     pub hook_wrappers: Vec<HookWrapper>,
+    /// True when the program's own code handles a pointer to storage that
+    /// can hold a view or a pointer, so unsafe code may keep a lent view
+    /// through a pointer no call passes. Every call then keeps the owners it
+    /// makes until its function returns, and every module initializer keeps
+    /// its owners until the init function ends.
+    pub launders_view_pointers: bool,
 }
 
 /// One capturing callback of a generated hook wrapper.
@@ -643,6 +650,7 @@ pub fn check(
         init_lambdas,
         deleter_identities,
         hook_wrappers,
+        launders_view_pointers: program.launders_view_pointers,
     }
 }
 

@@ -1177,7 +1177,8 @@ fn report_illegal_nullable(ty: &Ty, span: Span, diagnostics: &mut Diagnostics) {
 /// True when a non-embedded module handles a pointer to storage that can
 /// hold a view or a pointer: any expression of type `raw T` whose `T` can
 /// hold one (a `&`, a `raw` cast, a call or a binding that yields such a
-/// pointer), or a `raw` cast of a view ([`ProgramInfo::launders_view_pointers`]).
+/// pointer), or a `raw` cast of a view or a `String`
+/// ([`ProgramInfo::launders_view_pointers`]).
 ///
 /// The embedded standard library is audited to keep lent views inside the
 /// call that receives them, and exports no such pointer, so its own pointer
@@ -1208,9 +1209,12 @@ pub(super) fn launders_view_pointers(loaded: &Loaded, sema: &SemaOutput) -> bool
             Some(_) => return,
             None => None,
         };
-        // A `raw` cast of a view points into the view's bytes.
+        // A `raw` cast of a view points into the view's bytes, and so does a
+        // cast of a `String`, whose bytes a view of it reads. Any other
+        // handle's storage is opaque to the program.
         if let ExprKind::RawCast { value, .. } = &expr.kind {
-            if recorded(value).is_none_or(|ty| crate::borrow::is_view_like(&ty)) {
+            let string = |ty: &Ty| matches!(&ty.kind, TyKind::Handle(name) if name == "String");
+            if recorded(value).is_none_or(|ty| crate::borrow::is_view_like(&ty) || string(&ty)) {
                 found = true;
                 return;
             }

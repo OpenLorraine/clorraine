@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-11-29 15:53 (Phase 3 complete)
-> **Progress**: 36/49 tasks (73%)
+> **Last Updated**: 2026-11-30 09:30 (Phase 4 complete)
+> **Progress**: 44/49 tasks (90%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -265,38 +265,56 @@ and none is weakened; no existing spec test changed. The plan suite's vbcc leg n
 
 ## Phase 4: Module initializers
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
-> **Expected modification set**: `compiler/tests/evaluation_order_and_temporaries_{spec,impl}_test.rs`, the initializer impl suites whose pins the intended change moves, `compiler/src/codegen/{program,updates}.rs`, `docs/known-limitations.md`, `site/guide/known-limitations.md`, this plan folder (`compiler/src/own.rs` and `compiler/src/borrow.rs` are used, not changed) · scope mode: strict
+> **Phase baseline tree**: `88d7544b7cd3d130752b358f0acd37a15d46dc5e` (2026-11-29 15:55, after `710dcbdf`)
+> **Expected modification set**: `compiler/tests/evaluation_order_and_temporaries_{spec,impl}_test.rs`, the initializer impl suites whose pins the intended change moves, `compiler/src/codegen/{program,updates}.rs`, `docs/known-limitations.md`, `site/guide/known-limitations.md`, this plan folder (`compiler/src/own.rs` and `compiler/src/borrow.rs` are used, not changed) _(at execution: `compiler/src/own.rs` (the re-export and the ownership output's whole-program flag), `compiler/src/codegen.rs` (`init_fill_rows`), `compiler/src/own/program.rs` and `compiler/src/own/call.rs` (review fixes AR-38 (14), (17)) also changed)_ · scope mode: strict
 > **Reasoning**: high — compiler-semantics change in a separate emitter walk.
 
 ### Step 4.1: Specification tests
 
 **Reference**: [07](07-testing-strategy.md) ST-41..ST-45 · [03-04](03-04-module-initializers.md) · AR-5
 
-- [ ] 4.1.1 [spec-author] Write ST-41..ST-45 (07 legs) — `compiler/tests/evaluation_order_and_temporaries_spec_test.rs`
-- [ ] 4.1.2 Red phase: the three runs of 07 §Test Slices; record the failures (ST-44 only under UBSan)
+- [x] 4.1.1 [spec-author] Write ST-41..ST-45 (07 legs) — `compiler/tests/evaluation_order_and_temporaries_spec_test.rs` ✅ (completed: 2026-11-29 16:45; delegated to the spec-test-author role, implementation-blind; five tests in a new "Module initializers" section (`sequence_program` with the `Counter`, `Next`, `Three`, `Say` helpers; ST-43 through `assert_tok_program`; ST-44 through the plain wrap path, whose UBSan leg fails on any report); readings: initializers within a module run in source order (spec/10 §6 orders whole modules only; 03-04 states source order), `counter` is the helper global declared before the initializers)
+- [x] 4.1.2 Red phase: the three runs of 07 §Test Slices; record the failures (ST-44 only under UBSan) ✅ (completed: 2026-11-29 16:45; plain 83/4, ASan 83/4, UBSan 82/5; red: ST-41 `210` (arguments right to left), ST-42 `110`, ST-43 `say 9, drop 1, main 1 9` (released at the end of the init function), ST-45 `210`, on every running leg; ST-44 green plain and ASan, red only under UBSan (`signed integer overflow: 2147483647 + 1`), as 07 states; every existing test green)
 
 ### Step 4.2: Implementation
 
 **Reference**: [03-04 §Proposed Changes](03-04-module-initializers.md#proposed-changes) · AR-5, AR-8, AR-9, AR-10
 
-- [ ] 4.2.1 Add `classify_value` next to `init_operand_is_pure` and apply the shared `pin_positions` rule in `materialize_init_value` to the constructs the walk leaves in one C expression; an operand the walk already emits as its own statement in source order is not pinned — `compiler/src/codegen/program.rs`
-- [ ] 4.2.2 Apply the three release categories of 03-04 (retained unchanged; view-carrying but not retained keep the function-end release; every other initializer's owners released after its own store) and render initializer updates through the update fills — `compiler/src/codegen/program.rs`, `compiler/src/codegen/updates.rs`
-- [ ] 4.2.3 Green phase: ST-41..ST-45 pass on every leg (all three runs); ST-1..ST-40, ST-46..ST-75, and the AR-21 spec tests pass, `def_zero_critical_spec_test.rs:474-499` included
+- [x] 4.2.1 Add `classify_value` next to `init_operand_is_pure` and apply the shared `pin_positions` rule in `materialize_init_value` to the constructs the walk leaves in one C expression; an operand the walk already emits as its own statement in source order is not pinned — `compiler/src/codegen/program.rs` ✅ (completed: 2026-11-29 18:20; implemented 2026-11-29; delegated executor; `own.rs` re-exports `OperandClass` and `pin_positions`; `codegen/program.rs`: `classify_value` (an emitter method: volatile globals and overlay fields are effects; a field or constant of an init local is stable) next to `init_operand_is_pure`, `init_operand_classes`, `pin_init_operand`; `materialize_init_value` pins the callee and arguments, closure calls, intrinsic arguments, an index base, a non-short-circuit binary's left side, and a struct literal kept as one compound literal; guarded contexts take the walk's existing guarded form; a fixed-array literal takes `materialize_init_fixed_literal`, which pins earlier non-stable elements before a later element the fill binds first (issue #104; new `Emitter` field `init_fill_rows`); AR-38)
+- [x] 4.2.2 Apply the three release categories of 03-04 (retained unchanged; view-carrying but not retained keep the function-end release; every other initializer's owners released after its own store) and render initializer updates through the update fills — `compiler/src/codegen/program.rs`, `compiler/src/codegen/updates.rs` ✅ (completed: 2026-11-29 18:20; implemented 2026-11-29; delegated executor; `emit_init_functions` releases each initializer's owners newest first after its store unless `init_keeps_owners` (retained globals unchanged; a lend-capable global, in practice a `raw` pointer or an aggregate holding one, keeps the end-of-function release); `store_init_update` renders updates through `integer_update` / `update_fill_statements` (`updates.rs` unchanged))
+- [x] 4.2.3 Green phase: ST-41..ST-45 pass on every leg (all three runs); ST-1..ST-40, ST-46..ST-75, and the AR-21 spec tests pass, `def_zero_critical_spec_test.rs:474-499` included ✅ (completed: 2026-11-29 18:20; plan spec suite 90/90 on plain, `RDC_ASAN=1`, and `RDC_UBSAN=1` (ST-41..ST-45 and ST-76..ST-78 added for #104); `cargo test --workspace --no-fail-fast` exit 0 (167 groups); `def_zero_critical_spec_test` 21/21 unchanged; `module_initializer_integrity_spec_test` 66/66, `constant_array_*` suites pass, also under ASan (and UBSan for the spec suites))
 
 ### Step 4.3: Implementation tests and hardening
 
 **Reference**: [07 §Implementation Tests](07-testing-strategy.md#implementation-tests-edge-cases-internals)
 
-- [ ] 4.3.1 Write the initializer impl tests (order, the three release categories, no pin for an operand the walk already emits as its own statement) and update any initializer pin the intended change moves — `compiler/tests/evaluation_order_and_temporaries_impl_test.rs`, the initializer impl suites
-- [ ] 4.3.2 Known limitations: re-evaluate both files — `docs/known-limitations.md`, `site/guide/known-limitations.md`
-- [ ] 4.3.3 Phase gate passes
+- [x] 4.3.1 Write the initializer impl tests (order, the three release categories, no pin for an operand the walk already emits as its own statement) and update any initializer pin the intended change moves — `compiler/tests/evaluation_order_and_temporaries_impl_test.rs`, the initializer impl suites ✅ (completed: 2026-11-29 18:20; initializer impl cases in the plan impl suite (40/40): operand order, release after the store, the kept-owners category, the update fill, the element-order fill (fail on the Phase 3 compiler), the element-by-element no-pin guard and determinism (pass there by design); one moved pin, `module_initializer_integrity_impl_test::should_bind_a_lambda_valued_global_to_the_lifted_identity` (the callable global is read at its own position before an effectful argument))
+- [x] 4.3.2 Known limitations: re-evaluate both files — `docs/known-limitations.md`, `site/guide/known-limitations.md` ✅ (completed: 2026-11-29 18:20; `docs/known-limitations.md` §8: the coarse row gains the module-level `raw`-holding `let`; new rows for a module `raw` pointer into its own initializer's temporary (pre-existing use-after-free, reproduced on the Phase 3 compiler), #106 (a fixed-array literal argument in an initializer is invalid C), and #108 (a view initializer reading one field of a fresh struct leaks the other fields); lifted: #104 and the fill and nested-row orders; `site/guide/known-limitations.md` unchanged (no row changes what a user must do there))
+- [x] 4.3.3 Phase gate passes ✅ (completed: 2026-11-30 09:30; on the final tree: `make check` exit 0 (167 suites; fuzz smoke cases=28 host=28 sanitizer=16 target=16 failures=0), `make asan` exit 0 (39 suites), `make ubsan` exit 0 (13 suites); two earlier runs failed only on executor edits in progress and were discarded)
 
 **Deliverables**:
-- [ ] ST-41..ST-45 green
-- [ ] All verification passing
+- [x] ST-41..ST-45 and ST-76..ST-89 green (ST-76..ST-89 added during the phase, its review, and its re-review, runtime AR-38)
+- [x] All verification passing
 
 **Verify (gate)**: `make check && make asan && make ubsan`
+
+**Review (2026-11-29/30)**: correctness reviewer (general agent with the brief), memory-safety
+auditor, emission-integrity auditor, and semantics reviewer (general agent with the brief), in
+parallel, on `build/tmp/eot/review/phase4.diff` (reviewed tree `fe81795c`). Findings (ledger
+`05-findings.md`): 🔴 RV4-001/SR4-001 (an initializer released a temporary a `raw` pointer in a
+view-laundering program still reached); 🟠 SR4-003 (an update through a dereferenced call ran the
+call twice), EI4-F1 (`false` on freestanding), and the order gaps RV4-P1..P3 / EI4-F2..F4 /
+SR4-002 and EI4-P1 (function-body `slice` arguments) that the Phase 3 compiler shares; 🟡
+RV4-002/SR4-004, RV4-003, EI4-P2, SR4-PE2. The memory-safety audit was clean. Auto-design rulings
+(runtime AR-38 (9)–(18)) fixed them all; ST-79..ST-87 added. Re-review (once per reviewer, on
+`phase4-fix.diff`, tree `f7c38629`): every first-round 🔴/🟠 resolved with evidence; residuals — a
+double free when a pinned owning literal then moved (MS4-R1, 🔴) and a pre-existing silent
+omission of a `?:`-arm field-by-field literal's checks (RV4-R1, 🟠, issue #116) — fixed by AR-38
+(19), (20) with ST-88, ST-89, no further re-review (policy). Pre-existing defects the reviews
+found are filed (#106, #108–#117, comments on #106, #108, #110) and documented in
+`docs/known-limitations.md` §8. Test integrity: every new spec case fails on the state it guards
+(reviewed head or base) and passes on head; the moved pins keep their run checks; no existing spec
+test changed; `def_zero_critical_spec_test.rs:474-499` unchanged and green.
 
 ---
 
@@ -324,10 +342,10 @@ and none is weakened; no existing spec test changed. The plan suite's vbcc leg n
 **Reference**: [03-05 §Final gate](03-05-docs-and-gates.md#final-gate-ar-16-ar-17-ar-23), [§Close-out](03-05-docs-and-gates.md#close-out) · AR-16
 
 - [ ] 5.3.1 Final gate: `make verify`, `make asan`, `make ubsan`, `make corpus-amiga`, `make toolchain-check TOOLCHAIN=$HOME/.local/share/clorraine/toolchains/rc24`, and the probe runner of 01 acceptance criterion 2 for every listed probe (the bench and compile-time steps passed in 5.1.1)
-- [ ] 5.3.2 Close out: roadmap rows (the plan, DEF-583, DEF-584, DEF-602) and the index status; issues #41, #55, #56, #74 are closed only with the user's approval, and the AR-25 push leak and the defects in 02 §Out of scope are listed for filing — `plans/00-roadmap.md`, `plans/evaluation-order-and-temporaries/00-index.md`
+- [ ] 5.3.2 Close out: roadmap rows (the plan, DEF-583, DEF-584, DEF-602) and the index status; issues #41, #55, #56, #74 are closed only with the user's approval, and the AR-25 push leak and the defects in 02 §Out of scope that still reproduce on the final compiler are filed as GitHub issues (standing permission, AGENTS.md; search first, one issue per defect, with a reproduction), each issue number recorded in 02 — `plans/00-roadmap.md`, `plans/evaluation-order-and-temporaries/00-index.md`
 
 **Deliverables**:
-- [ ] ST-1..ST-75 green; docs updated; final gate green
+- [ ] ST-1..ST-89 green; docs updated; final gate green
 - [ ] Measurements recorded
 
 **Verify (gate)**: 5.1.1 and the AR-16 matrix in 5.3.1

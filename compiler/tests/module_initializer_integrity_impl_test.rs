@@ -239,7 +239,8 @@ func main(): i32 {
 ///
 /// The global's initializer is a lambda value, so the lifted function is its
 /// C value exactly as a body lambda's would be, and the later call reaches it
-/// through the global.
+/// through the global. The call reads the global before its effectful
+/// argument runs, so the callable is read into an init local first.
 #[test]
 fn should_bind_a_lambda_valued_global_to_the_lifted_identity() {
     let source = r#"module spec.mii.impl.lambdavalue;
@@ -262,17 +263,22 @@ func main(): i32 {
     assert_contains(
         "lambdavalue",
         &emitted,
-        "ClString __cl_itmp0 = cl_std_text_stringOf(cl_str(\"abc\"));",
+        "i32 (*__cl_itmp0)(ClString) = cl_spec_mii_impl_lambdavalue_f;",
     );
     assert_contains(
         "lambdavalue",
         &emitted,
-        "cl_spec_mii_impl_lambdavalue_g = (cl_spec_mii_impl_lambdavalue_f)(__cl_itmp0);",
+        "ClString __cl_itmp1 = cl_std_text_stringOf(cl_str(\"abc\"));",
     );
     assert_contains(
         "lambdavalue",
         &emitted,
-        "if (__cl_itmp0) { FreeString(__cl_itmp0); }",
+        "cl_spec_mii_impl_lambdavalue_g = (__cl_itmp0)(__cl_itmp1);",
+    );
+    assert_contains(
+        "lambdavalue",
+        &emitted,
+        "if (__cl_itmp1) { FreeString(__cl_itmp1); }",
     );
 }
 
@@ -879,36 +885,38 @@ func main(): i32 {
 }
 "#;
 
-/// A guarded owned bind releases inside its decision block.
+/// A guarded owned bind releases once, after its initializer's store.
 ///
-/// The `&&` right side declares its owned temporary inside the block that
-/// guards it, so the block ends with the null-guarded release in reverse
-/// order; the unguarded bind beside it keeps the end-of-init release, and the
-/// guarded bind has exactly one release outside nothing.
+/// The `&&` decision stores once, and the right side's owned temporary is
+/// declared empty beside the initializer's other owners and filled under the
+/// decision, so it releases with them after the global is stored: once, and
+/// null-guarded for the untaken path. The unguarded bind beside it releases
+/// after its own store.
 #[test]
-fn should_release_a_guarded_initializer_bind_inside_its_block() {
+fn should_release_a_guarded_initializer_bind_once_after_its_store() {
     let emitted = emit_host("guardbind", GUARD_BIND_SOURCE);
     assert_contains(
         "guardbind",
         &emitted,
         concat!(
-            "    if (cl_spec_mii_impl_guardbind_yes) {\n",
-            "    ClString __cl_itmp1 = cl_std_text_stringOf(cl_str(\"ab\"));\n",
-            "        __cl_itmp0 = (cl_spec_mii_impl_guardbind_firstByte(__cl_itmp1) == 97);\n",
-            "    if (__cl_itmp1) { FreeString(__cl_itmp1); }\n",
-            "    __cl_itmp1 = NULL;\n",
-            "    }",
+            "    bool __cl_itmp1 = cl_spec_mii_impl_guardbind_yes;\n",
+            "    ClString __cl_itmp2 = NULL;\n",
+            "    if (__cl_itmp1) { __cl_itmp2 = cl_std_text_stringOf(cl_str(\"ab\")); }\n",
+            "    if (__cl_itmp1) { __cl_itmp0 = (cl_spec_mii_impl_guardbind_firstByte(__cl_itmp2) == 97); }\n",
+            "    cl_spec_mii_impl_guardbind_hit = __cl_itmp0;\n",
+            "    if (__cl_itmp2) { FreeString(__cl_itmp2); }\n",
+            "    __cl_itmp2 = NULL;\n",
         ),
     );
     assert_eq!(
-        count(&emitted, "if (__cl_itmp1)"),
+        count(&emitted, "FreeString(__cl_itmp2)"),
         1,
-        "guardbind: the guarded bind must release once, inside its block"
+        "guardbind: the guarded bind must release once, after its store"
     );
     assert_contains(
         "guardbind",
         &emitted,
-        "if (__cl_itmp2) { FreeString(__cl_itmp2); }",
+        "if (__cl_itmp3) { FreeString(__cl_itmp3); }",
     );
 }
 
@@ -990,7 +998,7 @@ fn should_re_emit_the_resolved_call_and_guard_programs_byte_identically() {
         (
             "guardbind",
             GUARD_BIND_SOURCE,
-            "if (__cl_itmp1) { FreeString(__cl_itmp1); }",
+            "if (__cl_itmp2) { FreeString(__cl_itmp2); }",
         ),
     ] {
         let (first, second) = emit_twice(tag, source);

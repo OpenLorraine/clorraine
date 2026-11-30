@@ -3805,3 +3805,685 @@ func main(): i32 {{
         Expect::Output("drop 0\ndrop 1\ndrop 2\ndrop 0\ndrop 1\ndrop 2\nend\n"),
     );
 }
+
+// ---------------------------------------------------------------------------
+// Module initializers
+// ---------------------------------------------------------------------------
+
+/// A module-level initializer runs before `main` and follows the same
+/// evaluation order as any other expression: its call arguments run left to
+/// right, so the digits of `three` show the first `next` call before the
+/// second.
+#[test]
+fn should_evaluate_arguments_left_to_right_when_a_module_initializer_calls_with_effects() {
+    let program = sequence_program(
+        &[Helper::Next, Helper::Three],
+        "let g: i32 = three(next(), next(), 0);\n",
+        r#"
+    println($"{g}");
+"#,
+    );
+    assert_probe_program("init-call-arguments", &program, &[], Expect::Output("120\n"));
+}
+
+/// A plain global read as an argument of a module initializer takes its
+/// value at its own position: a later argument that updates the global does
+/// not change the earlier read.
+#[test]
+fn should_read_a_plain_global_at_its_position_when_a_later_initializer_argument_updates_it() {
+    let program = sequence_program(
+        &[Helper::Next, Helper::Three],
+        "let h: i32 = three(counter + 0, next(), 0);\n",
+        r#"
+    println($"{h}");
+"#,
+    );
+    assert_probe_program("init-plain-read", &program, &[], Expect::Output("10\n"));
+}
+
+/// A temporary handle made inside a module initializer lives to the end of
+/// that initializer, like a temporary of any statement: it is released after
+/// its global is stored and before the next initializer runs.
+#[test]
+fn should_release_the_temporary_before_the_next_initializer_when_a_module_initializer_makes_one() {
+    let program = sequence_program(
+        &[Helper::Say],
+        r#"
+import { tok, idOf } from Probe.Tok;
+
+let a: u8 = idOf(tok(1));
+let b: i32 = say(9);
+"#,
+        r#"
+    println($"main {a} {b}");
+"#,
+    );
+    assert_tok_program("init-temporary-release", &program, Expect::Output("drop 1\nsay 9\nmain 1 9\n"));
+}
+
+/// A postfix update read by a module initializer yields the old value and
+/// stores the new one, wrapping at the `i32` limit without a signed overflow
+/// in the emitted C, so the sanitizer build reports nothing.
+#[test]
+fn should_yield_the_old_value_and_wrap_when_a_module_initializer_reads_an_update() {
+    let program = sequence_program(
+        &[],
+        r#"
+let a: i32 = 2147483647;
+let b: i32 = a++;
+"#,
+        r#"
+    println($"{b} {a}");
+"#,
+    );
+    assert_program("init-update-wrap", &program, "2147483647 -2147483648\n");
+}
+
+/// The chosen arm of a conditional in a module initializer evaluates its
+/// call arguments left to right, the same as in any other expression.
+#[test]
+fn should_evaluate_arguments_in_order_when_a_module_initializer_call_is_a_conditional_arm() {
+    let program = sequence_program(
+        &[Helper::Next, Helper::Three],
+        r#"
+let flag: bool = true;
+let q: i32 = flag ? three(next(), next(), 0) : 0;
+"#,
+        r#"
+    println($"{q}");
+"#,
+    );
+    assert_probe_program("init-guarded-arguments", &program, &[], Expect::Output("120\n"));
+}
+
+/// A fixed-array literal in a module initializer evaluates its elements left
+/// to right, as it does in a function body: a plain global read between two
+/// calls takes its value at its own position.
+#[test]
+fn should_read_each_array_element_at_its_position_when_a_module_initializer_literal_has_effects() {
+    let program = sequence_program(
+        &[Helper::Next],
+        "let g: i32[3] = [next(), counter, next()];\n",
+        r#"
+    println($"{g[0]} {g[1]} {g[2]}");
+"#,
+    );
+    assert_probe_program("init-array-elements", &program, &[], Expect::Output("1 1 2\n"));
+}
+
+/// The rows of a nested array literal in a module initializer are one run of
+/// elements in source order: a read in the first row happens before the
+/// second row's call.
+#[test]
+fn should_read_each_nested_row_element_at_its_position_when_a_module_initializer_literal_has_effects() {
+    let program = sequence_program(
+        &[Helper::Next],
+        "let m: i32[2][2] = [[next(), counter], [next(), counter]];\n",
+        r#"
+    println($"{m[0][0]} {m[0][1]} {m[1][0]} {m[1][1]}");
+"#,
+    );
+    assert_probe_program("init-nested-rows", &program, &[], Expect::Output("1 1 2 2\n"));
+}
+
+/// The struct elements of an array literal in a module initializer evaluate
+/// their fields in source order, element after element: the first element's
+/// read happens before the second element's call.
+#[test]
+fn should_evaluate_struct_elements_in_order_when_a_module_initializer_array_holds_literals() {
+    let program = sequence_program(
+        &[Helper::Next],
+        r#"
+struct P {
+    a: i32;
+    b: i32;
+}
+
+let ps: P[2] = [P { a: next(), b: counter }, P { a: next(), b: counter }];
+"#,
+        r#"
+    println($"{ps[0].a} {ps[0].b} {ps[1].a} {ps[1].b}");
+"#,
+    );
+    assert_probe_program("init-struct-elements", &program, &[], Expect::Output("1 1 2 2\n"));
+}
+
+/// The struct elements of an array literal in a module initializer evaluate
+/// their fields in source order, element after element: the second
+/// element's read of the global happens after the first element's call.
+#[test]
+fn should_evaluate_each_struct_element_after_the_previous_one_when_a_module_initializer_array_reads_and_calls() {
+    let program = sequence_program(
+        &[Helper::Next],
+        r#"
+struct P {
+    a: i32;
+    b: i32;
+}
+
+let ps: P[2] = [P { a: counter, b: next() }, P { a: counter, b: next() }];
+"#,
+        r#"
+    println($"{ps[0].a} {ps[0].b} {ps[1].a} {ps[1].b}");
+"#,
+    );
+    assert_probe_program("init-struct-elements-read", &program, &[], Expect::Output("0 1 1 2\n"));
+}
+
+/// A program whose own code keeps a pointer into a view's bytes keeps every
+/// module initializer's temporaries until module initialization ends, as a
+/// function body keeps a call's temporaries until it returns: a later
+/// initializer reads the string through the kept pointer.
+#[test]
+fn should_keep_initializer_temporaries_alive_when_the_program_keeps_a_pointer_into_a_view() {
+    let program = sequence_program(
+        &[Helper::View],
+        r#"
+import { stringOf, toCString } from std.text;
+
+let gp: raw u8 = raw u8(0);
+
+func stash(v: str): i32 {
+    unsafe {
+        gp = raw u8(toCString(v));
+    }
+    return 1;
+}
+
+func peek(): u8 {
+    let v: u8 = 0;
+    if (usize(gp) != 0) {
+        unsafe {
+            v = *gp;
+        }
+    }
+    return v;
+}
+
+let n: i32 = stash(view(stringOf("held")));
+let c: u8 = peek();
+"#,
+        r#"
+    println($"{n} {c}");
+"#,
+    );
+    assert_probe_program("init-kept-view-pointer", &program, &[], Expect::Output("1 104\n"));
+}
+
+/// A program whose own code keeps a pointer into a `String`'s storage keeps
+/// the temporaries of every module initializer until module initialization
+/// ends, and of every statement until its function returns: the pointer the
+/// initializer kept and the one the function body kept both read live
+/// storage of the same shape.
+#[test]
+fn should_keep_temporaries_alive_when_the_program_keeps_a_pointer_into_a_string() {
+    let program = sequence_program(
+        &[],
+        r#"
+import { String, stringOf } from std.text;
+
+let gp: raw u8 = raw u8(0);
+
+func keep(s: String): i32 {
+    unsafe {
+        gp = raw u8(s);
+    }
+    return 1;
+}
+
+func peek(): u8 {
+    let v: u8 = 0;
+    if (usize(gp) != 0) {
+        unsafe {
+            v = *gp;
+        }
+    }
+    return v;
+}
+
+let n: i32 = keep(stringOf("hello"));
+let m: u8 = peek();
+"#,
+        r#"
+    let k: i32 = keep(stringOf("hello"));
+    let same: bool = m == peek();
+    println($"{n} {k} {same}");
+"#,
+    );
+    assert_probe_program("init-kept-string-pointer", &program, &[], Expect::Output("1 1 true\n"));
+}
+
+/// A field read through a pointer in a module initializer's array literal
+/// takes its value at its own position, before a later element's call
+/// changes the storage the pointer reaches.
+#[test]
+fn should_read_through_a_pointer_at_its_position_when_a_later_initializer_element_writes_the_target() {
+    let program = sequence_program(
+        &[],
+        r#"
+struct G {
+    a: i32;
+}
+
+let g: G = G { a: 1 };
+
+func getp(): raw G {
+    return unsafe &g;
+}
+
+func bump(): i32 {
+    g.a = 10;
+    return 0;
+}
+
+let r: i32[2] = [unsafe getp().a, bump()];
+"#,
+        r#"
+    println($"{r[0]} {r[1]} {g.a}");
+"#,
+    );
+    assert_probe_program("init-pointer-element", &program, &[], Expect::Output("1 0 10\n"));
+}
+
+/// An effect in an earlier field or element of a module initializer's
+/// literal runs before a later field's or element's runtime check, so its
+/// output appears before the fault, as in a function body; fields written in
+/// an order that differs from the declaration run in the written order.
+#[test]
+fn should_run_an_earlier_effect_before_a_later_check_when_a_module_initializer_literal_faults() {
+    let structs = r#"
+struct Q {
+    xs: i32[2];
+    k: i32;
+}
+
+struct Q3 {
+    a: i32;
+    b: i32;
+    xs: i32[2];
+}
+
+struct P {
+    a: i32;
+    b: i32;
+}
+"#;
+    let cases = [
+        ("init-check-element-index", "let arr: i32[2] = [1, 2];\nlet kk: i32 = 5;\nlet q: Q = Q { xs: [say(1), arr[kk]], k: 1 };\n", "q.k", "E11211"),
+        ("init-check-field-index", "let arr: i32[2] = [1, 2];\nlet kk: i32 = 5;\nlet q: Q3 = Q3 { a: say(1), b: arr[kk], xs: [0, 0] };\n", "q.a", "E11211"),
+        ("init-check-element-division", "let zz: i32 = 0;\nlet q: Q = Q { xs: [say(1), 100 / zz], k: 1 };\n", "q.k", "E11210"),
+        ("init-check-field-division", "let zz: i32 = 0;\nlet q: Q3 = Q3 { a: say(1), b: 100 / zz, xs: [0, 0] };\n", "q.a", "E11210"),
+        ("init-check-later-field", "let arr: i32[2] = [1, 2];\nlet kk: i32 = 5;\nlet q: Q = Q { xs: [say(1), 2], k: arr[kk] };\n", "q.k", "E11211"),
+        ("init-check-reordered-fields", "let arr: i32[2] = [1, 2];\nlet kk: i32 = 5;\nlet q: P = P { b: say(1), a: arr[kk] };\n", "q.a", "E11211"),
+    ];
+    let mut failed = Vec::new();
+    for (tag, declaration, read, code) in cases {
+        let declarations = format!("{structs}\n{declaration}");
+        let body = format!("    println($\"{{{read}}}\");\n");
+        let program = sequence_program(&[Helper::Say], &declarations, &body);
+        failed.extend(failed_part(tag, || {
+            assert_probe_program(tag, &program, &[], Expect::Fault { stdout: "say 1\n", code })
+        }));
+    }
+    assert_no_failed_parts("init-check-order", &failed);
+}
+
+/// A struct literal argument of a module initializer's call that owns a
+/// `String` is read at its own position like any other argument, written
+/// directly, chosen by a conditional, or written as the receiver of a dot
+/// call.
+#[test]
+fn should_read_an_owning_struct_argument_at_its_position_when_a_module_initializer_call_has_effects() {
+    let declarations = r#"
+import { String, stringOf } from std.text;
+
+struct S {
+    s: String;
+    n: i32;
+}
+
+func score(s: S, k: i32): i32 {
+    return s.n * 10 + k;
+}
+"#;
+    let cases = [
+        ("init-owned-literal-read", "let u: i32 = score(S { s: stringOf(\"x\"), n: counter }, next());\n", "1"),
+        ("init-owned-literal-effect", "let u: i32 = score(S { s: stringOf(\"x\"), n: next() }, counter + 0);\n", "11"),
+        (
+            "init-owned-literal-conditional",
+            "let flag: bool = true;\nlet u: i32 = score(flag ? S { s: stringOf(\"x\"), n: counter } : S { s: stringOf(\"y\"), n: 7 }, next());\n",
+            "1",
+        ),
+        ("init-owned-literal-receiver", "let u: i32 = S { s: stringOf(\"x\"), n: counter }.score(next());\n", "1"),
+    ];
+    let mut failed = Vec::new();
+    for (tag, declaration, expected) in cases {
+        let program = sequence_program(&[Helper::Next], &format!("{declarations}\n{declaration}"), "    println($\"{u}\");\n");
+        let expected = format!("{expected}\n");
+        failed.extend(failed_part(tag, || {
+            assert_probe_program(tag, &program, &[], Expect::Output(&expected))
+        }));
+    }
+    assert_no_failed_parts("init-owned-literal", &failed);
+}
+
+/// A postfix update through a dereferenced call in a module initializer
+/// calls the function once and wraps at the `i32` limit.
+#[test]
+fn should_call_once_and_wrap_when_a_module_initializer_updates_through_a_dereferenced_call() {
+    let program = sequence_program(
+        &[],
+        r#"
+let x: i32 = 2147483647;
+let calls: i32 = 0;
+
+func pp(): raw i32 {
+    calls = calls + 1;
+    return unsafe &x;
+}
+
+let a: i32 = unsafe (*pp())++;
+"#,
+        r#"
+    println($"{a} {x} {calls}");
+"#,
+    );
+    assert_program("init-update-through-call", &program, "2147483647 -2147483648 1\n");
+}
+
+/// A prefix update through a dereferenced call in a conditional arm, and a
+/// postfix update of a field reached through a dereferenced call, each call
+/// their function once in a module initializer.
+#[test]
+fn should_call_once_when_a_module_initializer_updates_a_guarded_or_member_place_through_a_call() {
+    let program = sequence_program(
+        &[],
+        r#"
+struct V {
+    v: i32;
+}
+
+let x: i32 = 2147483647;
+let vv: V = V { v: 5 };
+let calls: i32 = 0;
+let flag: bool = true;
+
+func pp(): raw i32 {
+    calls = calls + 1;
+    return unsafe &x;
+}
+
+func ps(): raw V {
+    calls = calls + 1;
+    return unsafe &vv;
+}
+
+let b: i32 = flag ? unsafe ++(*pp()) : 0;
+let c: i32 = unsafe (*ps()).v++;
+"#,
+        r#"
+    println($"{b} {x} {c} {vv.v} {calls}");
+"#,
+    );
+    assert_program("init-update-guarded-member", &program, "-2147483648 -2147483648 5 6 2\n");
+}
+
+/// The view-builder intrinsics evaluate their arguments left to right: a
+/// read before an argument whose call changes it takes its value at its own
+/// position, in a function body and in a module initializer.
+#[test]
+fn should_read_a_view_builder_argument_at_its_position_when_a_later_argument_has_an_effect() {
+    let program = sequence_program(
+        &[],
+        r#"
+import { slice } from std.mem;
+import { toCString } from std.text;
+
+let lo: usize = 1;
+
+func bump(): usize {
+    lo = lo + 1;
+    return 2;
+}
+
+let gp: raw u8 = unsafe raw u8(toCString("abcdef"));
+
+func swap(): usize {
+    unsafe {
+        gp = raw u8(toCString("uvwxyz"));
+    }
+    return 3;
+}
+
+let w: str = unsafe std.mem.rawStr(raw u8(gp), swap());
+"#,
+        r#"
+    let xs: i32[4] = [1, 2, 3, 4];
+    let v: i32[] = slice(xs, lo + 0, bump());
+    println($"{len(v)} {v[0]} {w}");
+"#,
+    );
+    assert_program("view-builder-arguments", &program, "1 2 abc\n");
+}
+
+/// A temporary made in the condition of a module initializer's conditional
+/// lives to the end of that initializer, like any temporary of the
+/// initializer: it is released after the chosen arm runs and the global is
+/// stored, as a function body releases it at the end of its statement.
+#[test]
+fn should_release_a_condition_temporary_after_the_store_when_a_module_initializer_short_circuits() {
+    let program = sequence_program(
+        &[Helper::Say],
+        r#"
+import { tok, idOf } from Probe.Tok;
+
+let off: bool = false;
+let q: i32 = (off || idOf(tok(17)) == 17) ? say(18) : 0;
+let r: i32 = (!off && idOf(tok(19)) == 19) ? say(20) : 0;
+"#,
+        r#"
+    println($"main {q} {r}");
+"#,
+    );
+    assert_tok_program(
+        "init-condition-temporary",
+        &program,
+        Expect::Output("say 18\ndrop 17\nsay 20\ndrop 19\nmain 18 20\n"),
+    );
+}
+
+/// An owning struct literal that a module initializer reads at its own
+/// position and then moves into an enclosing literal stored element by
+/// element or field by field is released exactly once, in the order a
+/// function body releases the same expression's temporaries: as an array
+/// element, as a field of a nested literal, as a conditional element, with
+/// the enclosing fields written out of declaration order, and under a
+/// conditional.
+#[test]
+fn should_release_each_handle_once_when_a_module_initializer_moves_an_owning_literal_it_read_early() {
+    let structs = r#"
+import { Tok, tok, idOf } from Probe.Tok;
+
+struct PN {
+    t: Tok;
+    n: i32;
+}
+
+struct T4 {
+    ps: PN[2];
+    k: i32;
+}
+
+struct W {
+    q: PN;
+    m: i32;
+}
+
+struct O2 {
+    w: W;
+    xs: i32[2];
+}
+"#;
+    let t4_id = r#"
+func t4Id(t: T4): i32 {
+    return i32(idOf(t.ps[0].t)) * 1000 + i32(idOf(t.ps[1].t)) * 100 + t.ps[0].n * 10 + t.ps[1].n + t.k * 10000;
+}
+"#;
+    let o2_id = r#"
+func o2Id(o: O2): i32 {
+    return i32(idOf(o.w.q.t)) * 100 + o.w.q.n * 10 + o.w.m;
+}
+"#;
+    let flag = "let flag: bool = true;\n";
+    let cases = [
+        (
+            "init-moved-owning-element",
+            t4_id,
+            "",
+            "t4Id(T4 { ps: [PN { t: tok(1), n: next() }, PN { t: tok(2), n: next() }], k: 0 })",
+            "drop 1\ndrop 2\ninit 1212\ndrop 1\ndrop 2\nbody 1212\n",
+        ),
+        (
+            "init-moved-owning-nested-field",
+            o2_id,
+            "",
+            "o2Id(O2 { w: W { q: PN { t: tok(1), n: next() }, m: next() }, xs: [1, 2] })",
+            "drop 1\ninit 112\ndrop 1\nbody 112\n",
+        ),
+        (
+            "init-moved-owning-conditional-element",
+            t4_id,
+            flag,
+            "t4Id(T4 { ps: [flag ? PN { t: tok(2), n: next() } : PN { t: tok(3), n: 0 }, PN { t: tok(4), n: next() }], k: 0 })",
+            "drop 2\ndrop 4\ninit 2412\ndrop 2\ndrop 4\nbody 2412\n",
+        ),
+        (
+            "init-moved-owning-reordered-fields",
+            t4_id,
+            "",
+            "t4Id(T4 { k: next(), ps: [PN { t: tok(1), n: next() }, PN { t: tok(2), n: next() }] })",
+            "drop 1\ndrop 2\ninit 11223\ndrop 1\ndrop 2\nbody 11223\n",
+        ),
+        (
+            "init-moved-owning-guarded",
+            t4_id,
+            flag,
+            "flag ? t4Id(T4 { ps: [PN { t: tok(1), n: next() }, PN { t: tok(2), n: next() }], k: 0 }) : 0",
+            "drop 1\ndrop 2\ninit 1212\ndrop 1\ndrop 2\nbody 1212\n",
+        ),
+    ];
+    let mut failed = Vec::new();
+    for (tag, helper, extra, expression, expected) in cases {
+        let declarations = format!("{structs}{helper}\n{extra}let x: i32 = {expression};\n");
+        let body = format!(
+            "    println($\"init {{x}}\");\n    counter = 0;\n    let y: i32 = {expression};\n    println($\"body {{y}}\");\n"
+        );
+        let program = sequence_program(&[Helper::Next], &declarations, &body);
+        failed.extend(failed_part(tag, || assert_tok_program(tag, &program, Expect::Output(expected))));
+    }
+    assert_no_failed_parts("init-moved-owning-literal", &failed);
+}
+
+/// An owning struct literal holding `String`s that a module initializer
+/// reads early and then moves into an array element frees each string
+/// once, as the same expression does in a function body.
+#[test]
+fn should_free_each_string_once_when_a_module_initializer_moves_an_owning_literal_it_read_early() {
+    let program = sequence_program(
+        &[Helper::Next],
+        r#"
+import { String, stringOf } from std.text;
+
+struct PS {
+    s: String;
+    n: i32;
+}
+
+struct T5 {
+    ps: PS[2];
+    k: i32;
+}
+
+func t5Len(t: T5): i32 {
+    return i32(len(t.ps[0].s)) + i32(len(t.ps[1].s)) + t.k + t.ps[1].n - t.ps[0].n;
+}
+
+let x: i32 = t5Len(T5 { ps: [PS { s: stringOf("a"), n: next() }, PS { s: stringOf("bb"), n: next() }], k: 0 });
+"#,
+        r#"
+    counter = 0;
+    let y: i32 = t5Len(T5 { ps: [PS { s: stringOf("a"), n: next() }, PS { s: stringOf("bb"), n: next() }], k: 0 });
+    println($"{x} {y}");
+"#,
+    );
+    assert_probe_program("init-moved-owning-string", &program, &[], Expect::Output("4 4\n"));
+}
+
+/// A struct or array literal in a branch of a module initializer's
+/// conditional checks each field's index, divisor, and float conversion
+/// where the field is stored, on the chosen branch, as a function body does:
+/// a literal stored field by field in a `?:` arm, a nested literal in an arm,
+/// a conditional struct field, and a conditional fixed-array field whose
+/// earlier element prints first.
+#[test]
+fn should_check_each_field_when_a_module_initializer_stores_a_literal_in_a_conditional_branch() {
+    let structs = r#"
+struct P {
+    a: i32;
+    b: i32;
+}
+
+struct Q {
+    xs: i32[2];
+    k: i32;
+}
+
+struct R2 {
+    p: P;
+    xs: i32[2];
+}
+
+let flag: bool = true;
+let arr: i32[2] = [1, 2];
+let kk: i32 = 5;
+let zz: i32 = 0;
+let fz: f32 = 1.0e30;
+"#;
+    let cases: [(&str, &[Helper], &str, &str, &str, &str); 6] = [
+        ("init-arm-field-index", &[], "let g: P = flag ? P { b: arr[kk], a: 1 } : P { a: 0, b: 0 };\n", "g.a", "", "E11211"),
+        ("init-arm-field-division", &[], "let g: P = flag ? P { b: 100 / zz, a: 1 } : P { a: 0, b: 0 };\n", "g.a", "", "E11210"),
+        ("init-arm-field-float", &[], "let g: P = flag ? P { b: i32(fz), a: 1 } : P { a: 0, b: 0 };\n", "g.a", "", "E11212"),
+        (
+            "init-arm-nested-literal",
+            &[],
+            "let g: R2 = flag ? R2 { p: P { b: arr[kk], a: 1 }, xs: [0, 0] } : R2 { p: P { a: 0, b: 0 }, xs: [0, 0] };\n",
+            "g.p.a",
+            "",
+            "E11211",
+        ),
+        (
+            "init-conditional-struct-field",
+            &[],
+            "let g: R2 = R2 { xs: [0, 0], p: flag ? P { b: arr[kk], a: 1 } : P { a: 0, b: 0 } };\n",
+            "g.p.a",
+            "",
+            "E11211",
+        ),
+        (
+            "init-conditional-array-field",
+            &[Helper::Say],
+            "let g: Q = Q { xs: flag ? [say(1), arr[kk]] : [0, 0], k: 1 };\n",
+            "g.k",
+            "say 1\n",
+            "E11211",
+        ),
+    ];
+    let mut failed = Vec::new();
+    for (tag, helpers, declaration, read, stdout, code) in cases {
+        let program = sequence_program(helpers, &format!("{structs}\n{declaration}"), &format!("    println($\"{{{read}}}\");\n"));
+        failed.extend(failed_part(tag, || {
+            assert_probe_program(tag, &program, &[], Expect::Fault { stdout, code })
+        }));
+    }
+    assert_no_failed_parts("init-branch-field-checks", &failed);
+}

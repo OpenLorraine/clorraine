@@ -57,9 +57,11 @@ categories:
 1. **Retained** (`init_retain_owners`): unchanged — retained for the program, residual fields freed
    inline after the store.
 2. **View-carrying but not retained**: the global's type is lend-capable under the shared
-   predicate of 03-03 (for example `let a: Array<str> = one(view(stringOf("x")));`, whose
-   `stores_view_storage` is false): its owners keep today's release at the end of the init
-   function, so a later initializer that reads the global still sees live storage.
+   predicate of 03-03 but `stores_view_storage` is false. _(Corrected at execution by runtime
+   AR-38: a module-level `let` must be duplicable, so `Array<str>` is rejected with `E11106`; the
+   reachable types are `raw` pointers and duplicable structs or arrays that hold one, for example
+   `let p: raw u8 = …;`.)_ Its owners keep today's release at the end of the init function, so a
+   later initializer that reads the global still sees live storage.
 3. **Everything else**: the owners the initializer created are released newest first right after
    that initializer's own store.
 

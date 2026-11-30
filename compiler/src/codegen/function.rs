@@ -2581,6 +2581,9 @@ impl<'a> Emitter<'a> {
             self.push(&format!("    if ({condition_c}) {{"));
             let saved_fill_guards = self.init_fill_guards_emitted;
             self.init_fill_guards_emitted = false;
+            // A module initializer never walks an arm eagerly, so the arm's
+            // element stores run their own checks too.
+            let saved_walked_guards = std::mem::replace(&mut self.init_walked_guards, false);
             self.emit_fixed_array_assign_arm(
                 target,
                 ty,
@@ -2598,6 +2601,7 @@ impl<'a> Emitter<'a> {
             );
             self.push("    }");
             self.init_fill_guards_emitted = saved_fill_guards;
+            self.init_walked_guards = saved_walked_guards;
             return;
         }
         // The old target must survive until the chosen arm has been stored,
@@ -2679,6 +2683,9 @@ impl<'a> Emitter<'a> {
         }
         let saved_fill_guards = self.init_fill_guards_emitted;
         self.init_fill_guards_emitted = false;
+        // A module initializer never walks an arm eagerly, so the arm's
+        // element stores run their own checks too.
+        let saved_walked_guards = std::mem::replace(&mut self.init_walked_guards, false);
         self.emit_fixed_array_assign_arm(
             target,
             ty,
@@ -2696,6 +2703,7 @@ impl<'a> Emitter<'a> {
         );
         self.push("        }");
         self.init_fill_guards_emitted = saved_fill_guards;
+        self.init_walked_guards = saved_walked_guards;
         // An arm-time take records the flag only while the chosen arm runs;
         // clear the consumed save subrange after the branch as the scalar
         // conditional store does.
@@ -3195,11 +3203,15 @@ impl<'a> Emitter<'a> {
         self.push(&format!("    if ({condition_c}) {{"));
         let saved_fill_guards = self.init_fill_guards_emitted;
         self.init_fill_guards_emitted = false;
+        // A module initializer never walks an arm eagerly, so the arm's
+        // element stores run their own checks too.
+        let saved_walked_guards = std::mem::replace(&mut self.init_walked_guards, false);
         self.emit_struct_value_store_arm(target_c, ty, then_value);
         self.push("    } else {");
         self.emit_struct_value_store_arm(target_c, ty, else_value);
         self.push("    }");
         self.init_fill_guards_emitted = saved_fill_guards;
+        self.init_walked_guards = saved_walked_guards;
     }
 
     /// Stores one arm of a duplicable struct conditional into the target.

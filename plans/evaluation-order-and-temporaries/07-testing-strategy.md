@@ -228,6 +228,20 @@ Legs: every leg.
 | ST-43 | Module-level `let a: u8 = idOf(tok(1)); let b: i32 = say(9);`; `main` prints `$"main {a} {b}"` | `drop 1`, `say 9`, `main 1 9` | spec/04 §3; FR-9; AR-5 |
 | ST-44 | Module-level `let a: i32 = 2147483647; let b: i32 = a++;`; `main` prints `b a` | `2147483647 -2147483648`; no UBSan report | spec/04 §5; FR-7, FR-9; AR-5 |
 | ST-45 | Module-level `let flag: bool = true; let q: i32 = flag ? three(next(), next(), 0) : 0;`; `main` prints `q` | `120` | spec/04 §3; FR-9; AR-5, AR-15 |
+| ST-76 | Module-level `let g: i32[3] = [next(), counter, next()];` (added by runtime AR-38, issue #104) | `1 1 2` | spec/04 §3 (array elements in order); FR-9 |
+| ST-77 | Module-level `let g: i32[2][2] = [[next(), counter], [next(), counter]];` | `1 1 2 2` | spec/04 §3; FR-9 |
+| ST-78 | Module-level array of struct literals `[P { a: next(), b: counter }, P { a: next(), b: counter }]` | `1 1 2 2` | spec/04 §3; FR-9 |
+| ST-79 | Module-level `[P { a: counter, b: next() }, P { a: counter, b: next() }]` (added by the Phase 4 review, runtime AR-38 (18)) | `0 1 1 2` | spec/04 §3; FR-9 |
+| ST-80 | A program whose `stash(v: str)` keeps `raw u8(toCString(v))` in a module `raw` global; `let n = stash(view(stringOf("held")));` then `let c = peek();` reads through it | `1 104`; ASan clean | AR-8; AR-37 (7); AR-38 (9) |
+| ST-81 | `keep(s: String)` keeps `raw u8(s)`; the module read equals the function-body read of a second `"hello"` | `1 1 true` | AR-37 (7); AR-38 (14) |
+| ST-82 | `let r: i32[2] = [unsafe getp().a, bump()];` where `bump` changes `gp.a` | the body's value (`1`) | spec/04 §3; AR-38 (10) |
+| ST-83 | Six literals whose later element or field traps (bounds, division) after an earlier `say(…)`, including fields out of declaration order (`P { b: say(5), a: xs[bad] }`) | `say …` first, then the fault | spec/04 §3; spec/05 §15; AR-38 (11) |
+| ST-84 | `use(S { s: stringOf("x"), n: counter }, next())` and its conditional and dot-receiver forms | the function body's values | spec/04 §3; AR-38 (12) |
+| ST-85 | `let a: i32 = unsafe (*pp())++;` at `INT_MAX`; guarded `++(*pp())` and `(*ps()).v++` | `pp` called once; wraps; no UBSan report | spec/04 §5; AR-10; AR-38 (13) |
+| ST-86 | `slice(xs, lo + 0, bump())` in a function body and `rawStr` arguments in an initializer | length 1; writes reach `xs` | spec/04 §3; FR-1; AR-38 (17) |
+| ST-87 | `(off \|\| idOf(tok(17)) == 17) ? say(18) : 0` in an initializer | `say 18`, then `drop 17` | spec/04 §3; AR-38 (16) |
+| ST-88 | Owning struct literals (`Tok` and `String` fields) with an inline effect, moved into a struct's fixed-array field, a nested compound field, a conditional element, reordered outer fields, and under a guard (runtime AR-38 (19)) | each `drop N` once, in the function body's order; ASan clean | AR-8; AR-38 (19) |
+| ST-89 | A `?:`-arm struct literal stored field by field with an out-of-range index, a division by zero, or a float-to-integer field; a nested literal; conditional struct and fixed-array fields (issue #116) | the stdout before the fault, then `E11211`/`E11210`/`E11212`, as in a function body | spec/05 §15; AR-38 (20) |
 
 > **Authoring rule:** where a program above needs a spelling the spec writes differently (a
 > capture list, a `raw` cast, a stdlib helper to print a `cstring`), the spec-test author uses the
@@ -243,7 +257,7 @@ Legs: every leg.
 | `compiler/tests/evaluation_order_and_temporaries_spec_test.rs` | ST-1..ST-7, ST-51 | 03-01 |
 | same file | ST-8..ST-25, ST-46, ST-49, ST-50, ST-52..ST-67 | 03-02 |
 | same file | ST-26..ST-40, ST-47, ST-48, ST-68..ST-75 | 03-03 |
-| same file | ST-41..ST-45 | 03-04 |
+| same file | ST-41..ST-45, ST-76..ST-89 | 03-04 |
 
 **Red-phase notes** (host, release `clc`, at `a995cd87`; the author records the observed result of
 each case):

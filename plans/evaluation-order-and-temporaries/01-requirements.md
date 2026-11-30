@@ -142,7 +142,7 @@ there is no network, credential, or user-data surface.
 
 ## Acceptance Criteria
 
-1. [ ] ST-1..ST-75 pass on every leg that 07 names for them (07).
+1. [ ] ST-1..ST-89 pass on every leg that 07 names for them (07).
 2. [ ] The assessment probes WS1/021, 066, WS2/219, 226, 227, 228, 229, 246, 247, 260, and
    WS3/310 pass under their own runner with the sanitizer lines, in the SDK container:
    `mkdir -p build/tmp/assessment/WS2` (probe 260 writes there), then

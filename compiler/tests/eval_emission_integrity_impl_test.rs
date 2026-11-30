@@ -408,7 +408,8 @@ func main(): i32 {
 }
 
 /// A short-circuit operand's bind is guarded by the left operand, and it runs
-/// only on the decided path.
+/// only on the decided path. The left operand's decision is stored once, and
+/// the bind runs under it.
 #[test]
 fn should_guard_a_short_circuit_bind_by_the_left_operand() {
     let skipped = r#"module spec.eei.shortcircuit;
@@ -436,9 +437,9 @@ func main(): i32 {
         &emitted,
         &[
             "bool __cl_itmp0 = 0;",
-            "if (cl_spec_eei_shortcircuit_f()) {",
-            "cl_spec_eei_shortcircuit_mk(__cl_itmp1);",
-            "__cl_itmp0 = (__cl_itmp1[0] == 1);",
+            "bool __cl_itmp1 = cl_spec_eei_shortcircuit_f();",
+            "if (__cl_itmp1) {\n        cl_spec_eei_shortcircuit_mk(__cl_itmp2);",
+            "if (__cl_itmp1) { __cl_itmp0 = (__cl_itmp2[0] == 1); }",
             "cl_spec_eei_shortcircuit_x = __cl_itmp0;",
         ],
     );

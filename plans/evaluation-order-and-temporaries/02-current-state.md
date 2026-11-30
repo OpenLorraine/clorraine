@@ -252,7 +252,7 @@ Found by the Phase 2 review (present at `911f87c1`; listed for filing):
   free functions, so dot-call works.
 - A local used only inside a nested store target's index (`grid[d + 5][say(1)] = 3`) is reported
   unused (`W10000`).
-- vbcc rejects a postfix on a compound literal (`(ClInner){…}.row[0]`, in `readDirect`).
+- vbcc rejects a postfix on a compound literal (`(ClInner){…}.row[0]`, in `readDirect`); filed as issue #113.
 - A guarded struct literal with a fixed-array field is one C compound literal: a later field's
   check runs before the earlier fields' effects (`docs/known-limitations.md` §8).
 - A right side that reaches the destination's old value only through a `raw` pointer kept in a
@@ -281,9 +281,20 @@ Found by the Phase 3 review (pre-existing; the use-after-frees and the leak have
 
 - vbcc's `vc +aos68k` misses the image's configuration at random with `No config file!` when
   `VBCC` is unset (16 of 400 runs; 0 of 400 with `+/opt/amiga/bin/vc.config`); the other suites and
-  `docker/scripts/corpus-amiga.sh` still retry once instead of naming the file.
+  `docker/scripts/corpus-amiga.sh` still retry once instead of naming the file. Filed as issue #103.
 - A freestanding unit (`template_placeholder_residuals_iii_spec_test.rs:1173`) fails to build on
   both compilers (`FreeString` / `cl_text_i32` undeclared).
+
+- A struct literal with a fixed-array field, or with two or more effectful owned fields, inside a
+  short-circuit right side, a `?:` arm, or a loop condition, or read as a value, is one C compound
+  literal: its field order is the C compiler's, and a later field's runtime check can run before
+  an earlier field's effect (`c && show(Q { xs: [say(1), 1], c: 100 / d })`); documented in
+  `docs/known-limitations.md` §8 and kept by the owner's ruling, to be filed at close-out.
+
+- The Phase 4 semantics re-review saw `vbccm68k` crash in its optimizer on a `slice` in a `while`
+  condition and a `for` header, on every compiler (m68k GCC builds and runs it); a minimal
+  `while (first(slice<u8>(xs, i, 4)) > 0)` builds clean at `-O0` and `-O2`, so it is not filed
+  until close-out reproduces it.
 
 ## Risks and Concerns
 

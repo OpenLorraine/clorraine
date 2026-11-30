@@ -13,7 +13,7 @@ use crate::ast::{
 };
 use crate::ir::{GlobalId, Place, PlaceBase, Projection, Statement, Terminator, Value, ValueKind, ValuePiece};
 use crate::load::Module;
-use crate::own::{HookCallback, HookWrapper};
+use crate::own::{pin_positions, HookCallback, HookWrapper, OperandClass};
 use crate::profile::Profile;
 use crate::types::{resolve_ty, resolve_ty_folded, substitute_instance, view_type, CaptureMode, Ty, TyKind, TypeTable};
 
@@ -1162,10 +1162,24 @@ impl<'a> Emitter<'a> {
             // symbol, signature, or parameter modes.
             self.current_module = module_name.clone();
             for (name, value) in self.global_init_order(&module_name) {
+                let floor = self.init_owners.len();
                 self.emit_global_init(&module_name, &name, value);
+                // An initializer's temporaries live to the end of that
+                // initializer, like those of any statement: they release
+                // newest first right after its own store, before the next
+                // initializer runs. A global that can hold a view or a handle
+                // may still reach what they own, so its owners keep the
+                // release at the function's end.
+                if !self.init_keeps_owners(&module_name, &name) {
+                    let owners = self.init_owners.split_off(floor);
+                    for (owner, ty) in owners.into_iter().rev() {
+                        self.emit_drop_expr(&owner, &ty);
+                    }
+                }
             }
-            // Release every owning init temporary in reverse creation order.
-            // A local an untaken conditional path left zero drops nothing.
+            // Release the kept owning init temporaries in reverse creation
+            // order. A local an untaken conditional path left zero drops
+            // nothing.
             let owners = std::mem::take(&mut self.init_owners);
             for (name, ty) in owners.into_iter().rev() {
                 self.emit_drop_expr(&name, &ty);
@@ -1173,6 +1187,44 @@ impl<'a> Emitter<'a> {
             self.push("}");
             self.push("");
         }
+    }
+
+    /// True when the initializer just emitted keeps its owners until the end
+    /// of the init function.
+    ///
+    /// A global whose type stores view storage retains its initializer's
+    /// storage for the program, and the few owners such an initializer still
+    /// registers free residual fields at the function's end. A global whose
+    /// type can hold a view, a pointer, or a handle
+    /// ([`crate::borrow::is_lend_capable`]) may keep a lend of what the
+    /// owners hold even when nothing is retained, so a later initializer that
+    /// reads it still sees live storage. Every other global holds only
+    /// copied bytes. An unknown global keeps its owners, and so does every
+    /// initializer of a program whose own code handles a pointer to view or
+    /// pointer storage: unsafe code can keep a lent view through a pointer
+    /// no initializer stores, exactly as a call in a function body can.
+    fn init_keeps_owners(&self, module_name: &str, name: &str) -> bool {
+        if self.init_retain_owners || self.ownership.launders_view_pointers {
+            return true;
+        }
+        let Some(global) = self.globals.get(&GlobalId::new(module_name, name)) else {
+            return true;
+        };
+        let table = &self.sema.table;
+        let fields = |ty: &Ty, struct_name: &str| -> Vec<(String, Ty)> {
+            let TyKind::Struct(_, args) = &ty.kind else {
+                return Vec::new();
+            };
+            let Some(declared) = table.struct_fields(struct_name) else {
+                return Vec::new();
+            };
+            let params = table.struct_type_params(struct_name).unwrap_or(&[]);
+            declared
+                .iter()
+                .map(|(field, field_ty)| (field.clone(), substitute_instance(field_ty, params, args)))
+                .collect()
+        };
+        crate::borrow::is_lend_capable(&self.substitute(&global.ty), &fields)
     }
 
     /// The constant projection steps from a literal root to a stored value.
@@ -1620,7 +1672,8 @@ impl<'a> Emitter<'a> {
         let (condition, then_guard, else_guard) = match stored_init_read_name(condition) {
             Some(name) => ((**condition).clone(), name.clone(), format!("!{name}")),
             None => {
-                let (name, read) = self.materialize_init_local(condition, outer_guard, "false");
+                let zero = self.empty_state(&condition.ty);
+                let (name, read) = self.materialize_init_local(condition, outer_guard, &zero);
                 (read, name.clone(), format!("!{name}"))
             }
         };
@@ -2068,8 +2121,13 @@ impl<'a> Emitter<'a> {
     /// local's assignment carries its enclosing guard. Every other form is
     /// safe to render per element.
     fn prepare_fill_value(&mut self, value: &Value, guard: Option<&str>) -> Value {
-        let value = self.materialize_init_value(value, guard);
-        self.prepare_walked_fill_value(&value, guard)
+        // The literals this fill binds element by element walk their elements
+        // in source order with the bindings at their own positions.
+        let outer = std::mem::take(&mut self.init_fill_rows);
+        collect_fill_rows(value, &mut self.init_fill_rows);
+        let walked = self.materialize_init_value(value, guard);
+        self.init_fill_rows = outer;
+        self.prepare_walked_fill_value(&walked, guard)
     }
 
     /// Applies the fill discipline to a value the walk already prepared.
@@ -2092,7 +2150,10 @@ impl<'a> Emitter<'a> {
                 // evaluation.
                 let (local_name, local) = match stored_init_read_name(condition) {
                     Some(name) => (name, (**condition).clone()),
-                    None => self.materialize_init_local(condition, guard, "false"),
+                    None => {
+                        let zero = self.empty_state(&condition.ty);
+                        self.materialize_init_local(condition, guard, &zero)
+                    }
                 };
                 let then_guard = match guard {
                     Some(enclosing) => format!("{enclosing} && {local_name}"),
@@ -2739,8 +2800,10 @@ impl<'a> Emitter<'a> {
     /// array field, a nested literal that needs stores recurses field by
     /// field, an owned conditional branches through the conditional move, and
     /// every other field stores as one assignment with the view wrap its
-    /// destination drives. The guards are not emitted here: the walk already
-    /// placed each operand's guard where the operand was evaluated.
+    /// destination drives. An eagerly walked literal's operands already had
+    /// their runtime checks placed where the walk evaluated them; under a
+    /// branch guard the walk places none, so each field's checks run here,
+    /// right before its own store inside the guarded block.
     fn emit_init_literal_fields(
         &mut self,
         target_c: &str,
@@ -2815,6 +2878,9 @@ impl<'a> Emitter<'a> {
                     );
                     continue;
                 }
+            }
+            if !self.init_walked_guards {
+                self.emit_guards(field);
             }
             let lowered = self.store_text(field, &field_ty);
             self.push(&format!("    {field_c} = {lowered};"));
@@ -2942,9 +3008,16 @@ impl<'a> Emitter<'a> {
                 // the value, so the guard has to read a place.
                 let modes = self.call_param_modes(callee, receiver.as_deref());
                 let expected = self.call_expected_types(callee, receiver.as_deref());
-                let receiver = receiver
-                    .as_deref()
-                    .map(|inner| Box::new(self.materialize_init_value(inner, guard)));
+                // Strict left-to-right order: the callable value, when the
+                // call goes through one, and then each argument is pinned
+                // where a later operand could observe or change it.
+                let operands: Vec<&Value> = receiver.as_deref().into_iter().chain(args).collect();
+                let classes = self.init_operand_classes(&operands);
+                let receiver = receiver.as_deref().map(|inner| {
+                    let walked = self.materialize_init_value(inner, guard);
+                    Box::new(self.pin_init_operand(walked, &classes[1..], guard))
+                });
+                let first_arg = usize::from(receiver.is_some());
                 let mut written: Vec<Value> = Vec::new();
                 for (index, arg) in args.iter().enumerate() {
                     let consumed = modes.as_ref().and_then(|modes| modes.get(index))
@@ -2962,7 +3035,8 @@ impl<'a> Emitter<'a> {
                         }
                         _ => walked,
                     };
-                    written.push(prepared);
+                    let later = &classes[first_arg + index + 1..];
+                    written.push(self.pin_init_operand(prepared, later, guard));
                     self.init_skip_owner_binding = restore;
                 }
                 let args = written;
@@ -2994,7 +3068,10 @@ impl<'a> Emitter<'a> {
                 // A closure value carries its own parameter modes, exactly as
                 // a func-typed global or field does.
                 let modes = self.call_param_modes("", Some(callable));
-                let callable = Box::new(self.materialize_init_value(callable, guard));
+                let operands: Vec<&Value> = std::iter::once(&**callable).chain(args).collect();
+                let classes = self.init_operand_classes(&operands);
+                let walked = self.materialize_init_value(callable, guard);
+                let callable = Box::new(self.pin_init_operand(walked, &classes[1..], guard));
                 let mut written: Vec<Value> = Vec::new();
                 for (index, arg) in args.iter().enumerate() {
                     let consumed = modes.as_ref().and_then(|modes| modes.get(index))
@@ -3003,7 +3080,8 @@ impl<'a> Emitter<'a> {
                     if consumed {
                         self.init_skip_owner_binding = true;
                     }
-                    written.push(self.materialize_init_value(arg, guard));
+                    let walked = self.materialize_init_value(arg, guard);
+                    written.push(self.pin_init_operand(walked, &classes[index + 2..], guard));
                     self.init_skip_owner_binding = restore;
                 }
                 let rewritten = Value::new(
@@ -3030,10 +3108,14 @@ impl<'a> Emitter<'a> {
                 args,
                 type_arg,
             } => {
-                let mut args: Vec<Value> = args
-                    .iter()
-                    .map(|arg| self.materialize_init_value(arg, guard))
-                    .collect();
+                let operands: Vec<&Value> = args.iter().collect();
+                let classes = self.init_operand_classes(&operands);
+                let mut walked_args: Vec<Value> = Vec::with_capacity(args.len());
+                for (index, arg) in args.iter().enumerate() {
+                    let walked = self.materialize_init_value(arg, guard);
+                    walked_args.push(self.pin_init_operand(walked, &classes[index + 1..], guard));
+                }
+                let mut args = walked_args;
                 if name == "slice" {
                     // The rendered view builder reads its offset operands
                     // twice, so an operand with effects stores once, on the
@@ -3061,16 +3143,20 @@ impl<'a> Emitter<'a> {
                 )
             }
             ValueKind::Index { base, index } => {
+                let index_class = [self.classify_value(index)];
                 let base = self.materialize_init_value(base, guard);
                 // The bounds guard and the access both render the base, so an
                 // impure base (a call returning a view) stores once here and
                 // both read the stored value. A fixed-array base keeps its
                 // spelling: C cannot assign an array to a temporary, and the
-                // element access reads it through the array's decay.
+                // element access reads it through the array's decay. A view
+                // base that an effectful index could change is read here, at
+                // its own position.
                 let base = if base.ty.is_fixed_array() {
                     base
                 } else {
-                    self.store_impure_init_operand(&base, guard)
+                    let base = self.store_impure_init_operand(&base, guard);
+                    self.pin_init_operand(base, &index_class, guard)
                 };
                 let index = self.materialize_init_value(index, guard);
                 let index = self.store_impure_init_operand(&index, guard);
@@ -3092,13 +3178,22 @@ impl<'a> Emitter<'a> {
                     name: name.clone(),
                 },
             ),
-            ValueKind::Unary { op, operand } => Value::new(
-                value.ty.clone(),
-                ValueKind::Unary {
-                    op: *op,
-                    operand: Box::new(self.materialize_init_value(operand, guard)),
-                },
-            ),
+            ValueKind::Unary { op, operand } => {
+                let walked = Value::new(
+                    value.ty.clone(),
+                    ValueKind::Unary {
+                        op: *op,
+                        operand: Box::new(self.materialize_init_value(operand, guard)),
+                    },
+                );
+                // An integer update whose result is read stores through the
+                // update fill, so the place is read and written once and the
+                // arithmetic wraps in the unsigned type of the same width.
+                if self.integer_update(&walked).is_some() {
+                    return self.store_init_update(&walked, guard);
+                }
+                walked
+            }
             ValueKind::Binary { op, left, right } => {
                 if matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr)
                     && self.init_value_needs_materialization(right)
@@ -3135,21 +3230,26 @@ impl<'a> Emitter<'a> {
                         "    {} = {zero};",
                         declarator(&value.ty, &name, &self.sema.table)
                     ));
-                    self.push(&format!("    if ({decision}) {{"));
-                    // An owned bind the right side declares lives in this
-                    // decision block, so its release runs at the block's end:
-                    // the end-of-init release pass stands outside the block
-                    // and could not name it. The binds keep their reverse
-                    // creation order, and the untaken path releases nothing.
-                    let declared_here = self.init_owners.len();
-                    let right = self.materialize_init_value(right, None);
-                    let rendered = self.value(&right);
-                    self.push(&format!("        {name} = {rendered};"));
-                    let block_owners: Vec<(String, Ty)> = self.init_owners.split_off(declared_here);
-                    for (owner, ty) in block_owners.into_iter().rev() {
-                        self.emit_drop_expr(&owner, &ty);
-                    }
-                    self.push("    }");
+                    // The decision stores once, unless it reads only stable
+                    // parts, so the right side's statements cannot change it.
+                    // The right side then walks under it like a conditional's
+                    // arm: its binds are declared where the initializer's
+                    // other owners are, so they release with them, after the
+                    // initializer's own store, and an untaken path leaves them
+                    // empty.
+                    let decision = if self.classify_value(&left) == OperandClass::Stable {
+                        decision
+                    } else {
+                        let decided = self.next_init_local();
+                        self.push(&format!(
+                            "    {} = {decision};",
+                            declarator(&Ty::boolean(), &decided, &self.sema.table)
+                        ));
+                        decided
+                    };
+                    let right = self.materialize_init_value(right, Some(&decision));
+                    let rendered = self.guarded_value(&right);
+                    self.push(&format!("    if ({decision}) {{ {name} = {rendered}; }}"));
                     return Value::new(
                         value.ty.clone(),
                         ValueKind::Place(Place {
@@ -3159,6 +3259,8 @@ impl<'a> Emitter<'a> {
                         }),
                     );
                 }
+                let lazy = matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr);
+                let right_class = [self.classify_value(right)];
                 let left = self.materialize_init_value(left, guard);
                 // The division guard renders the dividend too, so an impure
                 // dividend stores once before the guard and the operation
@@ -3167,6 +3269,15 @@ impl<'a> Emitter<'a> {
                     self.store_impure_init_operand(&left, guard)
                 } else {
                     left
+                };
+                // C leaves the order of a binary operator's operands
+                // unspecified, so a left operand that the right one could
+                // observe or change is read at its own position. A
+                // short-circuit operator already orders its operands.
+                let left = if lazy {
+                    left
+                } else {
+                    self.pin_init_operand(left, &right_class, guard)
                 };
                 let right = if matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr) {
                     // Nothing in the right side needs preparing, so the lazy
@@ -3238,7 +3349,10 @@ impl<'a> Emitter<'a> {
                 // A part binds or stores, so the condition stores once and
                 // each part runs under its branch guard: the binds and stores
                 // reach the parts only on the chosen path.
-                let (local_name, local) = self.materialize_init_local(&condition, guard, "false");
+                // The guarded store starts from the type's empty state: the
+                // freestanding profile declares no `false`.
+                let zero = self.empty_state(&condition.ty);
+                let (local_name, local) = self.materialize_init_local(&condition, guard, &zero);
                 let (then_guard, else_guard) = match guard {
                     Some(enclosing) => (
                         format!("{enclosing} && {local_name}"),
@@ -3268,6 +3382,9 @@ impl<'a> Emitter<'a> {
                     },
                 )
             }
+            ValueKind::ArrayLit { .. } if self.is_fixed_literal(value) => {
+                self.materialize_init_fixed_literal(value, guard)
+            }
             ValueKind::ArrayLit { elements, fill } => Value::new(
                 value.ty.clone(),
                 ValueKind::ArrayLit {
@@ -3286,6 +3403,14 @@ impl<'a> Emitter<'a> {
                 // receives its own field selection just below; every other
                 // literal sees Whole and keeps the previous retention rule.
                 let select = std::mem::replace(&mut self.init_select, ViewSelect::Whole);
+                // A literal left as one C compound literal evaluates its
+                // fields in an order C leaves unspecified, so a field that a
+                // later field could observe or change is read at its own
+                // position; a literal stored field by field already runs its
+                // fields in order.
+                let compound = self.init_literal_stays_compound(name, fields);
+                let operands: Vec<&Value> = fields.iter().map(|(_, field)| field).collect();
+                let classes = self.init_operand_classes(&operands);
                 let mut walked_fields: Vec<(String, Value)> = Vec::with_capacity(fields.len());
                 for (index, (field_name, field_value)) in fields.iter().enumerate() {
                     let field_select = select.field(field_name);
@@ -3313,6 +3438,15 @@ impl<'a> Emitter<'a> {
                         !init_operand_is_pure(later)
                             || self.init_value_needs_materialization(later)
                     });
+                    // An eager later field's runtime check is a statement its
+                    // walk emits, so an earlier effect stores before it and a
+                    // failing check cannot run first.
+                    let later_check = guard.is_none()
+                        && fields[index + 1..]
+                            .iter()
+                            .any(|(_, later)| self.init_value_emits_check(later));
+                    let later_effect = later_effect
+                        || (later_check && self.classify_value(&walked) == OperandClass::Effect);
                     let already_stored = stored_init_read_name(&walked).is_some();
                     let constant = matches!(
                         walked.kind,
@@ -3354,6 +3488,11 @@ impl<'a> Emitter<'a> {
                             self.push(&format!("    {move_out};"));
                         }
                         local
+                    } else {
+                        walked
+                    };
+                    let walked = if compound {
+                        self.pin_init_operand(walked, &classes[index + 1..], guard)
                     } else {
                         walked
                     };
@@ -3459,6 +3598,442 @@ impl<'a> Emitter<'a> {
         let zero = self.empty_state(&value.ty);
         let (_, local) = self.materialize_init_local(value, guard, &zero);
         local
+    }
+
+    /// The order classes of a construct's operands, before the walk prepares
+    /// them.
+    ///
+    /// Every statement a later operand's walk emits runs ahead of the
+    /// construct itself, so a later operand is judged by its whole value.
+    fn init_operand_classes(&self, operands: &[&Value]) -> Vec<OperandClass> {
+        operands
+            .iter()
+            .map(|operand| self.classify_value(operand))
+            .collect()
+    }
+
+    /// True when the walk can store an operand the order rule pins.
+    ///
+    /// A fixed-array value has no C assignment form, and its storage does not
+    /// move. A value that owns storage is stored when the store registers no
+    /// owner (a view destination retains it, or a consuming callee frees it),
+    /// or when its stored copy can take over everything it owns
+    /// ([`Self::init_pin_takes_over`]). A fresh owned result needs no pin
+    /// anyway, because the walk binds it where it stands. A value of unknown
+    /// type has no declarator.
+    fn init_pin_applies(&self, value: &Value) -> bool {
+        let ty = self.substitute(&value.ty);
+        let unregistered = self.init_retain_owners || self.init_skip_owner_binding;
+        !ty.is_fixed_array()
+            && !ty.is_unknown()
+            && (!self.needs_drop(&ty) || unregistered || self.init_pin_takes_over(value))
+    }
+
+    /// True when the stored copy of an owning value can become the only
+    /// owner of everything it holds.
+    ///
+    /// A struct literal holds its owned fields; each one is an init local or
+    /// a field of one, which the copy moves out of, a fresh result nothing
+    /// else owns, a null, or a nested literal of the same kind. A conditional
+    /// between such values moves only its chosen arm's sources, so its
+    /// condition must be a stored value when any arm has a source to move.
+    /// Any other owned part (storage the walk did not make) keeps the value
+    /// unpinned.
+    fn init_pin_takes_over(&self, value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::StructLit { fields, .. } => fields.iter().all(|(_, field)| {
+                !self.needs_drop(&self.substitute(&field.ty)) || self.init_pin_field_moves(field)
+            }),
+            ValueKind::Null => true,
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                self.init_pin_takes_over(then_value)
+                    && self.init_pin_takes_over(else_value)
+                    && (self.classify_value(condition) == OperandClass::Stable
+                        || (!self.init_pin_has_sources(then_value) && !self.init_pin_has_sources(else_value)))
+            }
+            _ => false,
+        }
+    }
+
+    /// True when an owned field of a struct literal can move into the
+    /// literal's stored copy.
+    fn init_pin_field_moves(&self, field: &Value) -> bool {
+        match &field.kind {
+            ValueKind::StructLit { .. } => self.init_pin_takes_over(field),
+            ValueKind::Null
+            | ValueKind::Call { .. }
+            | ValueKind::ClosureCall { .. }
+            | ValueKind::Template(_)
+            | ValueKind::Intrinsic { .. } => true,
+            _ => self.init_local_projection(field),
+        }
+    }
+
+    /// True when an owning value reads storage its stored copy must empty:
+    /// an init local or a field of one, here or in a nested literal or arm.
+    fn init_pin_has_sources(&self, value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::StructLit { fields, .. } => fields.iter().any(|(_, field)| {
+                self.needs_drop(&self.substitute(&field.ty)) && self.init_pin_has_sources(field)
+            }),
+            ValueKind::Conditional {
+                then_value,
+                else_value,
+                ..
+            } => self.init_pin_has_sources(then_value) || self.init_pin_has_sources(else_value),
+            _ => self.init_local_projection(value),
+        }
+    }
+
+    /// Empties the storage an owning value's stored copy took over.
+    ///
+    /// The copy is the registered owner, so each init local or field of one
+    /// that the value read is emptied right after the store, on the same
+    /// path; a conditional empties only its chosen arm's sources. A consumer
+    /// that later moves the copy then empties the only owner, and one that
+    /// lends it leaves the copy's single release.
+    fn emit_init_pin_moves(&mut self, value: &Value, guard: Option<&str>) {
+        if !self.init_pin_has_sources(value) {
+            return;
+        }
+        if let ValueKind::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } = &value.kind
+        {
+            let condition = self.value(condition);
+            let (then_guard, else_guard) = match guard {
+                Some(enclosing) => (
+                    format!("{enclosing} && ({condition})"),
+                    format!("{enclosing} && !({condition})"),
+                ),
+                None => (format!("({condition})"), format!("!({condition})")),
+            };
+            self.emit_init_pin_moves(then_value, Some(&then_guard));
+            self.emit_init_pin_moves(else_value, Some(&else_guard));
+            return;
+        }
+        let ty = self.substitute(&value.ty);
+        match guard {
+            Some(enclosing) => {
+                self.push(&format!("    if ({enclosing}) {{"));
+                self.emit_arm_source_moves(value, &ty);
+                self.push("    }");
+            }
+            None => self.emit_arm_source_moves(value, &ty),
+        }
+    }
+
+    /// Stores a walked operand the order rule pins, at its own position.
+    ///
+    /// The operand is judged by what its walk left inline: a part the walk
+    /// already stored ran at its own position. `later` holds the classes of
+    /// the construct's later operands. A pinned operand stores into a fresh
+    /// init local; under a branch guard the store runs only on the guarded
+    /// path, and an operand the walk cannot store keeps its form.
+    fn pin_init_operand(
+        &mut self,
+        value: Value,
+        later: &[OperandClass],
+        guard: Option<&str>,
+    ) -> Value {
+        if !init_operand_pinned(self.classify_value(&value), later) || !self.init_pin_applies(&value) {
+            return value;
+        }
+        let zero = self.empty_state(&value.ty);
+        let (_, local) = self.materialize_init_local(&value, guard, &zero);
+        // An owning value's copy is registered as its owner (unless a view
+        // destination retains it or a consuming callee frees it), so the
+        // storage the value read moves into the copy and has one owner,
+        // whatever later consumes the copy.
+        let unregistered = self.init_retain_owners || self.init_skip_owner_binding;
+        if !unregistered && self.needs_drop(&value.ty) {
+            self.emit_init_pin_moves(&value, guard);
+        }
+        local
+    }
+
+    /// True when the walk would pin some operand of a construct.
+    ///
+    /// A lazily evaluated position asks before anything is emitted, so its
+    /// guard is structured whenever a pin would have to run under it.
+    fn init_operands_need_pins(&self, operands: &[&Value]) -> bool {
+        let classes = self.init_operand_classes(operands);
+        pin_positions(&classes)
+            .into_iter()
+            .zip(operands)
+            .any(|(pinned, operand)| pinned && self.init_pin_applies(operand))
+    }
+
+    /// True when a struct literal stays one C compound literal after the walk.
+    ///
+    /// The walk binds a nested literal that needs statements into an init
+    /// local of its own, so only the reasons that survive the walk count: a
+    /// source order that differs from the declaration order, a fixed-array
+    /// field, and an owned field that is a conditional or moves a raw pointee.
+    fn init_literal_stays_compound(&self, name: &str, fields: &[(String, Value)]) -> bool {
+        if self.struct_literal_order_differs(name, fields) {
+            return false;
+        }
+        !fields.iter().any(|(_, field)| {
+            let field_ty = self.substitute(&field.ty);
+            field_ty.is_fixed_array()
+                || (self.needs_drop(&field_ty)
+                    && (matches!(field.kind, ValueKind::Conditional { .. })
+                        || super::function::value_moves_pointee(field)))
+        })
+    }
+
+    /// Stores a value-position integer update into a fresh init local.
+    ///
+    /// The update fill reads and writes the place once and computes the
+    /// successor in the unsigned type of the same width, so an update at the
+    /// limit wraps instead of overflowing a signed C type. Under a branch
+    /// guard the fill runs only on the guarded path, after the place's own
+    /// guards; on the eager path the walk already emitted them.
+    fn store_init_update(&mut self, value: &Value, guard: Option<&str>) -> Value {
+        let Some(update) = self.integer_update(value) else {
+            return value.clone();
+        };
+        // The fill reads and writes the place, so a pointer an effect yields
+        // is evaluated once, at the update's position, before the fill.
+        let place = self.pin_init_update_place(update.place, guard);
+        let update = super::updates::IntegerUpdate {
+            place: &place,
+            ..update
+        };
+        let ty = update.ty.clone();
+        let name = self.next_init_local();
+        let zero = self.empty_state(&ty);
+        let fills = self.update_fill_statements(&name, &update);
+        self.push(&format!(
+            "    {} = {zero};",
+            declarator(&ty, &name, &self.sema.table)
+        ));
+        match guard {
+            Some(enclosing) => {
+                self.push(&format!("    if ({enclosing}) {{"));
+                self.emit_guards(update.place);
+                for fill in fills {
+                    self.push(&format!("        {fill}"));
+                }
+                self.push("    }");
+            }
+            None => {
+                for fill in fills {
+                    self.push(&format!("    {fill}"));
+                }
+            }
+        }
+        Value::new(
+            ty.clone(),
+            ValueKind::Place(Place {
+                base: PlaceBase::Local(name),
+                projections: Vec::new(),
+                ty,
+            }),
+        )
+    }
+
+    /// Stores the parts of an updated place that the update fill would
+    /// otherwise evaluate twice.
+    ///
+    /// The fill spells the place once as a read and once as a write target,
+    /// so a dereferenced pointer that an effect yields (`(*p())++`) stores into
+    /// an init local first. The walk already stored an impure index or view
+    /// base, so the rest of the place keeps its spelling.
+    fn pin_init_update_place(&mut self, place: &Value, guard: Option<&str>) -> Value {
+        match &place.kind {
+            ValueKind::Unary {
+                op: UnaryOp::Deref,
+                operand,
+            } => {
+                let operand = self.pin_init_update_place(operand, guard);
+                let operand = if init_operand_is_pure(&operand) && self.classify_value(&operand) != OperandClass::Effect {
+                    operand
+                } else {
+                    let zero = self.empty_state(&operand.ty);
+                    let (_, local) = self.materialize_init_local(&operand, guard, &zero);
+                    local
+                };
+                Value::new(
+                    place.ty.clone(),
+                    ValueKind::Unary {
+                        op: UnaryOp::Deref,
+                        operand: Box::new(operand),
+                    },
+                )
+            }
+            ValueKind::Member { base, name } => Value::new(
+                place.ty.clone(),
+                ValueKind::Member {
+                    base: Box::new(self.pin_init_update_place(base, guard)),
+                    name: name.clone(),
+                },
+            ),
+            ValueKind::Index { base, index } => Value::new(
+                place.ty.clone(),
+                ValueKind::Index {
+                    base: Box::new(self.pin_init_update_place(base, guard)),
+                    index: index.clone(),
+                },
+            ),
+            _ => place.clone(),
+        }
+    }
+
+    /// True when a value is a fixed-array literal.
+    fn is_fixed_literal(&self, value: &Value) -> bool {
+        matches!(value.kind, ValueKind::ArrayLit { .. }) && self.substitute(&value.ty).is_fixed_array()
+    }
+
+    /// The elements of a fixed-array literal in source order, with each
+    /// nested row literal's elements in its place.
+    ///
+    /// A nested row is stored element by element with the rest of the
+    /// literal, so its elements order against the outer ones directly.
+    fn fixed_literal_leaves<'v>(&self, value: &'v Value, leaves: &mut Vec<&'v Value>) {
+        let ValueKind::ArrayLit { elements, fill } = &value.kind else {
+            return;
+        };
+        for part in elements.iter().chain(fill.as_deref()) {
+            if self.is_fixed_literal(part) {
+                self.fixed_literal_leaves(part, leaves);
+            } else {
+                leaves.push(part);
+            }
+        }
+    }
+
+    /// For each element of a fixed-array literal, the classes of the later
+    /// elements that emit statements before any element is stored.
+    ///
+    /// The walk's own statements (a binding, a stored operand, a pin, and,
+    /// in an eager position, a runtime check) run where the element is
+    /// walked; in a module array fill the fill also binds each call and
+    /// conditional element ahead of the element stores. Either runs before
+    /// an earlier element's inline read or effect. The order rule only asks
+    /// whether some later class is not stable and whether some is an effect,
+    /// so each list is that summary — a read for the first, an effect for
+    /// the second — which keeps a long table linear.
+    fn fixed_literal_binders(
+        &self,
+        leaves: &[&Value],
+        fill_row: bool,
+        eager: bool,
+    ) -> Vec<Vec<OperandClass>> {
+        let mut binders = vec![Vec::new(); leaves.len()];
+        let (mut later_unstable, mut later_effect) = (false, false);
+        for position in (0..leaves.len()).rev() {
+            if later_unstable {
+                binders[position].push(OperandClass::Read);
+            }
+            if later_effect {
+                binders[position].push(OperandClass::Effect);
+            }
+            let leaf = leaves[position];
+            if self.init_value_needs_materialization(leaf)
+                || (fill_row && init_fill_binds(leaf))
+                || (eager && self.init_value_emits_check(leaf))
+            {
+                let class = self.classify_value(leaf);
+                later_unstable |= class != OperandClass::Stable;
+                later_effect |= class == OperandClass::Effect;
+            }
+        }
+        binders
+    }
+
+    /// Walks a fixed-array literal whose elements are stored one by one.
+    ///
+    /// An element that a later element's statements could observe or change
+    /// is stored at its own position first, by the same order rule as every
+    /// other construct. In a module array fill each element is also prepared
+    /// where it stands, so the fill's bindings keep the elements' order
+    /// instead of running before every element the walk stores.
+    fn materialize_init_fixed_literal(&mut self, value: &Value, guard: Option<&str>) -> Value {
+        let fill_row = self.init_fill_rows.contains(&value_address(value));
+        let mut leaves = Vec::new();
+        self.fixed_literal_leaves(value, &mut leaves);
+        let binders = self.fixed_literal_binders(&leaves, fill_row, guard.is_none());
+        let mut position = 0;
+        self.walk_fixed_literal_row(value, guard, fill_row, &binders, &mut position)
+    }
+
+    /// Walks one row of a fixed-array literal; `position` counts the elements
+    /// walked so far across the whole literal.
+    fn walk_fixed_literal_row(
+        &mut self,
+        value: &Value,
+        guard: Option<&str>,
+        fill_row: bool,
+        binders: &[Vec<OperandClass>],
+        position: &mut usize,
+    ) -> Value {
+        let ValueKind::ArrayLit { elements, fill } = &value.kind else {
+            return self.materialize_init_value(value, guard);
+        };
+        let mut walked_elements = Vec::with_capacity(elements.len());
+        for element in elements {
+            walked_elements.push(self.walk_fixed_literal_part(element, guard, fill_row, binders, position));
+        }
+        let fill = fill
+            .as_deref()
+            .map(|fill| Box::new(self.walk_fixed_literal_part(fill, guard, fill_row, binders, position)));
+        Value::new(
+            value.ty.clone(),
+            ValueKind::ArrayLit {
+                elements: walked_elements,
+                fill,
+            },
+        )
+    }
+
+    /// Walks one element or nested row of a fixed-array literal.
+    fn walk_fixed_literal_part(
+        &mut self,
+        part: &Value,
+        guard: Option<&str>,
+        fill_row: bool,
+        binders: &[Vec<OperandClass>],
+        position: &mut usize,
+    ) -> Value {
+        if self.is_fixed_literal(part) {
+            return self.walk_fixed_literal_row(part, guard, fill_row, binders, position);
+        }
+        let walked = self.materialize_init_value(part, guard);
+        let walked = if fill_row {
+            self.prepare_walked_fill_value(&walked, guard)
+        } else {
+            walked
+        };
+        let later = binders.get(*position).map(Vec::as_slice).unwrap_or(&[]);
+        *position += 1;
+        self.pin_init_operand(walked, later, guard)
+    }
+
+    /// True when the walk would store some element of a fixed-array literal
+    /// in a module array fill ahead of a later element's binding.
+    ///
+    /// Outside a fill every later statement is the walk's own, which the
+    /// elements' own answers already report.
+    fn fixed_literal_needs_pins(&self, value: &Value) -> bool {
+        if !self.is_fixed_literal(value) || !self.init_fill_rows.contains(&value_address(value)) {
+            return false;
+        }
+        let mut leaves = Vec::new();
+        self.fixed_literal_leaves(value, &mut leaves);
+        // The answer structures a lazily evaluated position, whose walk runs
+        // under a guard and embeds its checks.
+        let binders = self.fixed_literal_binders(&leaves, true, false);
+        leaves.iter().zip(&binders).any(|(leaf, later)| {
+            init_operand_pinned(self.classify_value(leaf), later) && self.init_pin_applies(leaf)
+        })
     }
 
     /// True when a module-initializer placeholder is copied into the builder.
@@ -3573,48 +4148,60 @@ impl<'a> Emitter<'a> {
     /// — a conditional's arms or a short-circuit right operand — needs its
     /// guard structured, without emitting anything. The predicate mirrors the
     /// walk's own triggers: a fixed-array call result, an impure index, index
-    /// base, dividend, divisor, or cast operand, and the same recursively. A
-    /// part the walk would leave alone answers `false`, so its lazy form keeps
-    /// its spelling.
+    /// base, dividend, divisor, or cast operand, an operand the order rule
+    /// pins, an integer update whose result is read, and the same
+    /// recursively. A part the walk would leave alone answers `false`, so its
+    /// lazy form keeps its spelling.
     fn init_value_needs_materialization(&self, value: &Value) -> bool {
         match &value.kind {
             ValueKind::Call { args, receiver, .. } => {
+                let operands: Vec<&Value> = receiver.as_deref().into_iter().chain(args).collect();
                 self.substitute(&value.ty).is_fixed_array()
                     || self.init_result_needs_binding(&value.ty)
                     || receiver
                         .as_deref()
                         .is_some_and(|receiver| self.init_value_needs_materialization(receiver))
                     || args.iter().any(|arg| self.init_value_needs_materialization(arg))
+                    || self.init_operands_need_pins(&operands)
             }
             ValueKind::ClosureCall { callable, args } => {
+                let operands: Vec<&Value> = std::iter::once(&**callable).chain(args).collect();
                 self.substitute(&value.ty).is_fixed_array()
                     || self.init_result_needs_binding(&value.ty)
                     || self.init_value_needs_materialization(callable)
                     || args.iter().any(|arg| self.init_value_needs_materialization(arg))
+                    || self.init_operands_need_pins(&operands)
             }
             ValueKind::Intrinsic { name, args, .. } => {
                 // The walk stores an impure slice operand at the construction
                 // site, so a lazily evaluated view whose offset is impure
                 // needs the same structured guard as any other store.
+                let operands: Vec<&Value> = args.iter().collect();
                 args.iter().any(|arg| self.init_value_needs_materialization(arg))
                     || (name == "slice"
                         && args
                             .iter()
                             .any(|arg| !init_operand_is_pure(arg) && !arg.ty.is_fixed_array()))
+                    || self.init_operands_need_pins(&operands)
             }
             ValueKind::Index { base, index } => {
                 self.init_value_needs_materialization(base)
                     || self.init_value_needs_materialization(index)
                     || !init_operand_is_pure(base) && !base.ty.is_fixed_array()
                     || !init_operand_is_pure(index)
+                    || (!base.ty.is_fixed_array() && self.init_operands_need_pins(&[&**base, &**index]))
             }
             ValueKind::Member { base, .. } => self.init_value_needs_materialization(base),
-            ValueKind::Unary { operand, .. } => self.init_value_needs_materialization(operand),
+            ValueKind::Unary { operand, .. } => {
+                self.integer_update(value).is_some() || self.init_value_needs_materialization(operand)
+            }
             ValueKind::Binary { op, left, right } => {
                 self.init_value_needs_materialization(left)
                     || self.init_value_needs_materialization(right)
                     || (matches!(op, BinaryOp::Div | BinaryOp::Rem)
                         && (!init_operand_is_pure(left) || !init_operand_is_pure(right)))
+                    || (!matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr)
+                        && self.init_operands_need_pins(&[&**left, &**right]))
             }
             ValueKind::Cast { value: inner, .. } => {
                 self.init_value_needs_materialization(inner) || !init_operand_is_pure(inner)
@@ -3632,10 +4219,13 @@ impl<'a> Emitter<'a> {
                 // A literal whose fields need statements is bound into an init
                 // local wherever it stands, so a lazily evaluated position
                 // prepares it like a call that writes through a destination.
+                let operands: Vec<&Value> = fields.iter().map(|(_, field)| field).collect();
                 self.struct_literal_needs_stores(name, fields)
                     || fields
                         .iter()
                         .any(|(_, field)| self.init_value_needs_materialization(field))
+                    || (self.init_literal_stays_compound(name, fields)
+                        && self.init_operands_need_pins(&operands))
             }
             ValueKind::ArrayLit { elements, fill } => {
                 elements
@@ -3644,6 +4234,7 @@ impl<'a> Emitter<'a> {
                     || fill
                         .as_deref()
                         .is_some_and(|fill| self.init_value_needs_materialization(fill))
+                    || self.fixed_literal_needs_pins(value)
             }
             ValueKind::Template(pieces) => {
                 self.init_result_needs_binding(&value.ty)
@@ -5216,6 +5807,349 @@ fn stored_init_read_name(value: &Value) -> Option<String> {
     match &place.base {
         PlaceBase::Local(name) if name.starts_with("__cl_itmp") => Some(name.clone()),
         _ => None,
+    }
+}
+
+impl<'a> Emitter<'a> {
+    /// The class of an initializer operand, from its lowered value.
+    ///
+    /// The walk orders an initializer's operands with the same rule as a
+    /// function body ([`crate::own::pin_positions`]), but it reads lowered
+    /// values instead of source expressions:
+    ///
+    /// - an **effect** is a call, a closure call, a template, an update, an
+    ///   intrinsic other than `sizeof`, `offsetof`, `len`, and `embed`, or a
+    ///   volatile access (a `volatile` global or an overlay field);
+    /// - a **trap** is a run-time index, a `/` or `%` whose divisor is not a
+    ///   constant other than `0` and `-1`, or a float-to-integer conversion;
+    /// - a **stable** value is a literal, a `const` global, a function or enum
+    ///   member, a capture-less lambda, or an init local some step already
+    ///   stored (or a field or constant element of one), and any pure,
+    ///   non-trapping operator or cast over stable parts;
+    /// - every other value, a global's read included, is a **read**: the
+    ///   initializer runs once, so the cautious class costs little.
+    ///
+    /// An effect anywhere makes the whole value one, then a trap; the value is
+    /// stable only when every part is.
+    fn classify_value(&self, value: &Value) -> OperandClass {
+        use OperandClass::*;
+        match &value.kind {
+            ValueKind::Int(_)
+            | ValueKind::Float(_)
+            | ValueKind::Char(_)
+            | ValueKind::Bool(_)
+            | ValueKind::Null
+            | ValueKind::Str(_)
+            | ValueKind::Path(_) => Stable,
+            ValueKind::Place(place) => self.classify_init_place(place),
+            // A field or constant element of an init local is as stable as
+            // the local: no other operand can name or lend it.
+            ValueKind::Member { base, .. } if self.init_local_projection(value) => self.classify_value(base),
+            ValueKind::Member { base, .. } => {
+                if self.init_reaches_overlay(&self.substitute(&base.ty)) {
+                    Effect
+                } else {
+                    self.classify_value(base).join(Read)
+                }
+            }
+            ValueKind::Index { base, index } => {
+                let parts = self.classify_value(base).join(self.classify_value(index));
+                match (self.init_index_in_range(base, index), self.init_local_projection(value)) {
+                    (true, true) => parts,
+                    (true, false) => parts.join(Read),
+                    (false, _) => parts.join(Trap),
+                }
+            }
+            ValueKind::Unary { op, operand } => match op {
+                _ if op.is_update() => Effect,
+                UnaryOp::Not | UnaryOp::BitNot | UnaryOp::Neg => self.classify_value(operand),
+                _ => self.classify_value(operand).join(Read),
+            },
+            ValueKind::Binary { op, left, right } => {
+                let parts = self.classify_value(left).join(self.classify_value(right));
+                if matches!(op, BinaryOp::Div | BinaryOp::Rem) && !safe_init_divisor(right) {
+                    parts.join(Trap)
+                } else {
+                    parts
+                }
+            }
+            ValueKind::Cast { value: inner, .. } => {
+                let class = self.classify_value(inner);
+                let target = self.substitute(&value.ty);
+                let source = self.substitute(&inner.ty);
+                if target.is_integer() && source.is_numeric() && !source.is_integer() {
+                    class.join(Trap)
+                } else {
+                    class
+                }
+            }
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => self
+                .classify_value(condition)
+                .join(self.classify_value(then_value))
+                .join(self.classify_value(else_value)),
+            ValueKind::StructLit { fields, .. } => fields
+                .iter()
+                .fold(Stable, |class, (_, field)| class.join(self.classify_value(field))),
+            ValueKind::ArrayLit { elements, fill } => elements
+                .iter()
+                .chain(fill.as_deref())
+                .fold(Stable, |class, element| class.join(self.classify_value(element))),
+            ValueKind::Intrinsic { name, args, .. } => match name.as_str() {
+                "sizeof" | "offsetof" | "embed" => Stable,
+                "len" => args.first().map_or(Stable, |arg| self.classify_value(arg)),
+                _ => Effect,
+            },
+            // A module initializer's lambda captures nothing, so its value is
+            // the lifted function's identity.
+            ValueKind::Closure { captures, .. } => captures
+                .iter()
+                .fold(Stable, |class, capture| class.join(self.classify_value(capture))),
+            ValueKind::Call { .. }
+            | ValueKind::ClosureCall { .. }
+            | ValueKind::Template(_)
+            | ValueKind::Materialize { .. }
+            | ValueKind::DiscardThen { .. } => Effect,
+            ValueKind::Temp(_) | ValueKind::Aggregate => Read,
+        }
+    }
+
+    /// The class of a place an initializer reads.
+    ///
+    /// An init local the walk stored is written once, before any operand
+    /// reads it, and a `const` global never changes, so both are stable; a
+    /// `volatile` global or a path through an overlay struct is an access in
+    /// its own right; any other place is a read.
+    fn classify_init_place(&self, place: &Place) -> OperandClass {
+        match &place.base {
+            PlaceBase::Local(_) if place_reads_init_local(place) => OperandClass::Stable,
+            PlaceBase::Global(id) => {
+                let Some(global) = self.globals.get(id) else {
+                    return OperandClass::Read;
+                };
+                if global.volatile || self.init_path_reaches_overlay(&global.ty, &place.projections) {
+                    return OperandClass::Effect;
+                }
+                let constant = self
+                    .loaded
+                    .module(&id.module)
+                    .and_then(|module| module.decl(&id.name))
+                    .is_some_and(|decl| decl.kind == crate::load::DeclKind::Const);
+                if constant && place.projections.is_empty() {
+                    OperandClass::Stable
+                } else {
+                    OperandClass::Read
+                }
+            }
+            _ => OperandClass::Read,
+        }
+    }
+
+    /// True when a value reads a field or constant element of an init local
+    /// without stepping through a pointer.
+    ///
+    /// A `raw` pointer or a box the local holds points at storage another
+    /// operand can change, so a read through one is an ordinary read.
+    fn init_local_projection(&self, value: &Value) -> bool {
+        let through_pointer =
+            |base: &Value| matches!(self.substitute(&base.ty).kind, TyKind::Raw(_) | TyKind::Box(_));
+        match &value.kind {
+            ValueKind::Place(place) => place_reads_init_local(place),
+            ValueKind::Member { base, .. } => !through_pointer(base) && self.init_local_projection(base),
+            ValueKind::Index { base, index } => {
+                matches!(index.kind, ValueKind::Int(_)) && !through_pointer(base) && self.init_local_projection(base)
+            }
+            _ => false,
+        }
+    }
+
+    /// True when an index is a constant inside a fixed array's extent, so the
+    /// access needs no bounds check.
+    fn init_index_in_range(&self, base: &Value, index: &Value) -> bool {
+        match (&index.kind, &self.substitute(&base.ty).kind) {
+            (ValueKind::Int(position), TyKind::Array { extents, .. }) => extents
+                .first()
+                .copied()
+                .flatten()
+                .is_some_and(|extent| u128::try_from(*position).is_ok_and(|at| at < extent as u128)),
+            _ => false,
+        }
+    }
+
+    /// True when walking a value in an eager position emits a runtime check
+    /// as a statement of its own: a bounds check of a run-time index, a
+    /// division check of a divisor that can fault, a float-to-integer range
+    /// check, or a view-construction check. A lazily evaluated part (a
+    /// short-circuit right side, a conditional's arms) embeds its checks and
+    /// is not examined.
+    fn init_value_emits_check(&self, value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Index { base, index } => {
+                !self.init_index_in_range(base, index)
+                    || self.init_value_emits_check(base)
+                    || self.init_value_emits_check(index)
+            }
+            ValueKind::Binary {
+                op: BinaryOp::LogicalAnd | BinaryOp::LogicalOr,
+                left,
+                ..
+            } => self.init_value_emits_check(left),
+            ValueKind::Binary { op, left, right } => {
+                (matches!(op, BinaryOp::Div | BinaryOp::Rem) && !safe_init_divisor(right))
+                    || self.init_value_emits_check(left)
+                    || self.init_value_emits_check(right)
+            }
+            ValueKind::Cast { value: inner, .. } => {
+                let target = self.substitute(&value.ty);
+                let source = self.substitute(&inner.ty);
+                (target.is_integer() && source.is_numeric() && !source.is_integer())
+                    || self.init_value_emits_check(inner)
+            }
+            ValueKind::Intrinsic { name, args, .. } => {
+                name == "slice" || args.iter().any(|arg| self.init_value_emits_check(arg))
+            }
+            ValueKind::Conditional { condition, .. } => self.init_value_emits_check(condition),
+            ValueKind::Call { args, receiver, .. } => receiver
+                .as_deref()
+                .into_iter()
+                .chain(args)
+                .any(|part| self.init_value_emits_check(part)),
+            ValueKind::ClosureCall { callable, args } => std::iter::once(&**callable)
+                .chain(args)
+                .any(|part| self.init_value_emits_check(part)),
+            ValueKind::Member { base, .. } => self.init_value_emits_check(base),
+            ValueKind::Unary { operand, .. } => self.init_value_emits_check(operand),
+            ValueKind::StructLit { fields, .. } => fields.iter().any(|(_, field)| self.init_value_emits_check(field)),
+            ValueKind::ArrayLit { elements, fill } => elements
+                .iter()
+                .chain(fill.as_deref())
+                .any(|element| self.init_value_emits_check(element)),
+            ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
+                ValuePiece::Placeholder { value, .. } => self.init_value_emits_check(value),
+                ValuePiece::Literal(_) => false,
+            }),
+            _ => false,
+        }
+    }
+
+    /// True when a global path steps through an overlay struct, whose fields
+    /// may be hardware registers that every access can change.
+    fn init_path_reaches_overlay(&self, root: &Ty, projections: &[Projection]) -> bool {
+        let mut ty = self.substitute(root);
+        for projection in projections {
+            if self.init_reaches_overlay(&ty) {
+                return true;
+            }
+            let base = match &ty.kind {
+                TyKind::Raw(inner) => (**inner).clone(),
+                _ => ty.clone(),
+            };
+            ty = match projection {
+                Projection::Field(field) => match self.sema.table.instance_field(&base, field) {
+                    Some(next) => self.substitute(&next),
+                    None => return false,
+                },
+                Projection::Element(_) | Projection::ElementTemp(_) => base.iterated_element(),
+            };
+        }
+        false
+    }
+
+    /// True when a member read's base is an overlay struct or a pointer to
+    /// one.
+    fn init_reaches_overlay(&self, base: &Ty) -> bool {
+        match &base.kind {
+            TyKind::Struct(name, _) => self.sema.table.is_overlay(name),
+            TyKind::Raw(inner) => self.init_reaches_overlay(inner),
+            _ => false,
+        }
+    }
+}
+
+/// True when the order rule pins an operand of class `earlier` ahead of
+/// later operands of the classes `later` (see [`pin_positions`]).
+fn init_operand_pinned(earlier: OperandClass, later: &[OperandClass]) -> bool {
+    let mut classes = Vec::with_capacity(later.len() + 1);
+    classes.push(earlier);
+    classes.extend_from_slice(later);
+    pin_positions(&classes)[0]
+}
+
+/// True when a place is an init local the walk stored.
+///
+/// A projection recorded on the place carries no step types, so it could
+/// step through a pointer; only the bare local counts.
+fn place_reads_init_local(place: &Place) -> bool {
+    place.projections.is_empty() && matches!(&place.base, PlaceBase::Local(name) if name.starts_with("__cl_itmp"))
+}
+
+/// The address that identifies one node of a value being walked.
+fn value_address(value: &Value) -> usize {
+    value as *const Value as usize
+}
+
+/// Records the array literals a module array fill prepares element by
+/// element: the literals the fill preparation descends into, through
+/// conditional arms, projection bases, and call operands, exactly as
+/// `prepare_walked_fill_value` does.
+fn collect_fill_rows(value: &Value, rows: &mut BTreeSet<usize>) {
+    match &value.kind {
+        ValueKind::ArrayLit { elements, fill } => {
+            rows.insert(value_address(value));
+            for part in elements.iter().chain(fill.as_deref()) {
+                collect_fill_rows(part, rows);
+            }
+        }
+        ValueKind::Conditional {
+            then_value,
+            else_value,
+            ..
+        } => {
+            collect_fill_rows(then_value, rows);
+            collect_fill_rows(else_value, rows);
+        }
+        ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => collect_fill_rows(base, rows),
+        ValueKind::Call { args, receiver, .. } => {
+            for part in receiver.as_deref().into_iter().chain(args) {
+                collect_fill_rows(part, rows);
+            }
+        }
+        ValueKind::ClosureCall { callable, args } => {
+            for part in std::iter::once(&**callable).chain(args) {
+                collect_fill_rows(part, rows);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// True when a module array fill's preparation binds part of an element by a
+/// statement before the elements are stored: a call or closure call, a
+/// conditional's condition, and a run-time index, here or in a projection
+/// base or nested row.
+fn init_fill_binds(value: &Value) -> bool {
+    match &value.kind {
+        ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Conditional { .. } => true,
+        ValueKind::Index { base, index } => init_fill_binds(base) || !init_operand_is_pure(index),
+        ValueKind::Member { base, .. } => init_fill_binds(base),
+        ValueKind::ArrayLit { elements, fill } => elements.iter().chain(fill.as_deref()).any(init_fill_binds),
+        _ => false,
+    }
+}
+
+/// True when a lowered divisor is a constant that cannot fault: not `0`, and
+/// not `-1`, which overflows a signed minimum.
+fn safe_init_divisor(divisor: &Value) -> bool {
+    match &divisor.kind {
+        ValueKind::Int(value) => *value != 0 && *value != -1,
+        ValueKind::Unary {
+            op: UnaryOp::Neg,
+            operand,
+        } => matches!(operand.kind, ValueKind::Int(value) if value != 0 && value != 1),
+        _ => false,
     }
 }
 

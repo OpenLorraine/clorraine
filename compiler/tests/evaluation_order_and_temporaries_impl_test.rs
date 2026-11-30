@@ -1391,3 +1391,652 @@ fn should_split_a_draining_flat_loop_condition_before_the_callable_designator() 
     assert_contains(tag, body, "    __cl_tmp0 = cl_spec_eotimpl_flatsplit_mkH();\n    } else {\n    }\n    __cl_tmp1 = (((__cl_loopcond_1 ? __cl_tmp0 : a).call)(5) > 0);\n    }");
     assert_absent(tag, body, "(__cl_tmp0 = ");
 }
+
+// ---------------------------------------------------------------------------
+// Module initializers
+// ---------------------------------------------------------------------------
+
+/// Module initializers in source order: calls whose arguments a later effect
+/// could reorder, one under a conditional, a temporary `String` whose global
+/// is a scalar, a view global that keeps its temporary for the program, a
+/// `raw` global that keeps its temporary to the end of the init function,
+/// and an update whose result is read. The `raw` global points at a module
+/// byte, so the program keeps no pointer into a view or a `String`.
+const INIT_SOURCE: &str = r#"module spec.eotimpl.init;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+
+let counter: i32 = 0;
+let anchor: u8 = 0;
+
+func next(): i32 {
+    counter = counter + 1;
+    return counter;
+}
+
+func three(a: i32, b: i32, c: i32): i32 {
+    return a * 100 + b * 10 + c;
+}
+
+func size(s: String): i32 {
+    return i32(len(s));
+}
+
+func view(s: String): str {
+    return s;
+}
+
+func address(s: String): raw u8 {
+    return unsafe &anchor;
+}
+
+let g: i32 = three(next(), next(), 0);
+let h: i32 = three(counter + 0, next(), 0);
+let flag: bool = true;
+let q: i32 = flag ? three(next(), next(), 0) : 0;
+let n: i32 = size(stringOf("abc"));
+let v: str = view(stringOf("kept"));
+let p: raw u8 = address(stringOf("held"));
+let after: i32 = next();
+let b: i32 = counter++;
+
+func main(): i32 {
+    println($"{g} {h} {q} {n} {v} {after} {b}");
+    return 0;
+}
+"#;
+
+/// The body of the program's init function, without `#line` directives.
+fn init_body(tag: &str, source: &str, module: &str) -> String {
+    let emitted = without_line_directives(&emit(tag, "host", source));
+    function_body(tag, &emitted, &format!("static void cl_init_{module}(void)\n{{"))
+        .to_owned()
+}
+
+/// The init local a statement binds `call` into.
+fn bound_local(tag: &str, body: &str, call: &str) -> String {
+    let store = body
+        .lines()
+        .find(|line| line.ends_with(&format!(" = {call};")))
+        .unwrap_or_else(|| panic!("{tag}: nothing binds {call:?}:\n{body}"));
+    let name = store
+        .split(" = ")
+        .next()
+        .and_then(|declaration| declaration.split_whitespace().last())
+        .unwrap_or_else(|| panic!("{tag}: no local in {store:?}"));
+    name.to_owned()
+}
+
+#[test]
+fn should_read_each_initializer_operand_at_its_position_when_a_later_operand_has_an_effect() {
+    let tag = "initorder";
+    let body = init_body(tag, INIT_SOURCE, "spec_eotimpl_init");
+    // The first call runs before the second; a global read runs before the
+    // call that changes it.
+    assert_contains(
+        tag,
+        &body,
+        "    i32 __cl_itmp0 = cl_spec_eotimpl_init_next();\n    cl_spec_eotimpl_init_g = cl_spec_eotimpl_init_three(__cl_itmp0, cl_spec_eotimpl_init_next(), 0);",
+    );
+    assert_contains(
+        tag,
+        &body,
+        "    i32 __cl_itmp1 = (i32)((u32)cl_spec_eotimpl_init_counter + (u32)0);\n    cl_spec_eotimpl_init_h = cl_spec_eotimpl_init_three(__cl_itmp1, cl_spec_eotimpl_init_next(), 0);",
+    );
+    // Under a conditional the pin runs only on the chosen arm's path.
+    assert_contains(
+        tag,
+        &body,
+        "    bool __cl_itmp2 = cl_spec_eotimpl_init_flag;\n    i32 __cl_itmp3 = 0;\n    if (__cl_itmp2) { __cl_itmp3 = cl_spec_eotimpl_init_next(); }\n    cl_spec_eotimpl_init_q = (__cl_itmp2 ? cl_spec_eotimpl_init_three(__cl_itmp3, cl_spec_eotimpl_init_next(), 0) : 0);",
+    );
+}
+
+#[test]
+fn should_release_a_scalar_initializer_temporary_right_after_its_store() {
+    let tag = "initrelease";
+    let body = init_body(tag, INIT_SOURCE, "spec_eotimpl_init");
+    let owner = bound_local(tag, &body, "cl_std_text_stringOf(cl_str(\"abc\"))");
+    // The owner is released after its own global is stored and before the
+    // next initializer runs, and nowhere else.
+    assert_contains(
+        tag,
+        &body,
+        &format!(
+            "    cl_spec_eotimpl_init_n = cl_spec_eotimpl_init_size({owner});\n    if ({owner}) {{ FreeString({owner}); }}\n    {owner} = NULL;\n    cl_spec_eotimpl_init_v = "
+        ),
+    );
+    assert_eq!(body.matches(&format!("FreeString({owner})")).count(), 1, "{tag}: release count:\n{body}");
+}
+
+#[test]
+fn should_keep_the_view_and_pointer_initializer_owners_as_before() {
+    let tag = "initkept";
+    let body = init_body(tag, INIT_SOURCE, "spec_eotimpl_init");
+    // A view global retains its temporary for the program: the call stays
+    // inline and nothing releases it.
+    assert_contains(
+        tag,
+        &body,
+        "    cl_spec_eotimpl_init_v = cl_spec_eotimpl_init_view(cl_std_text_stringOf(cl_str(\"kept\")));",
+    );
+    // A `raw` global may point into its temporary, so the owner is released
+    // once, at the end of the init function, after every later initializer.
+    let owner = bound_local(tag, &body, "cl_std_text_stringOf(cl_str(\"held\"))");
+    let release = format!("    if ({owner}) {{ FreeString({owner}); }}\n    {owner} = NULL;");
+    assert!(
+        body.ends_with(&release),
+        "{tag}: the pointer global's owner must be released last:\n{body}"
+    );
+    assert_eq!(body.matches(&format!("FreeString({owner})")).count(), 1, "{tag}: release count:\n{body}");
+    assert_eq!(body.matches("FreeString(").count(), 2, "{tag}: release count:\n{body}");
+}
+
+#[test]
+fn should_store_an_initializer_update_through_the_unsigned_fill() {
+    let tag = "initupdate";
+    let body = init_body(tag, INIT_SOURCE, "spec_eotimpl_init");
+    let update = body
+        .find("cl_spec_eotimpl_init_b = ")
+        .unwrap_or_else(|| panic!("{tag}: no store of b:\n{body}"));
+    let temp = body[update..]
+        .trim_start_matches("cl_spec_eotimpl_init_b = ")
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(temp.starts_with("__cl_itmp"), "{tag}: b must read an init local, not {temp:?}:\n{body}");
+    assert_contains(
+        tag,
+        &body,
+        &format!(
+            "    i32 {temp} = 0;\n    {temp} = cl_spec_eotimpl_init_counter;\n    cl_spec_eotimpl_init_counter = (i32)((u32){temp} + (u32)1);\n    cl_spec_eotimpl_init_b = {temp};"
+        ),
+    );
+    assert_absent(tag, &body, ")++");
+}
+
+/// Initializers the walk already emits in source order: a fixed-array
+/// literal stored element by element, a struct literal stored field by field,
+/// and a divisor stored at its own position.
+const INIT_LITERALS_SOURCE: &str = r#"module spec.eotimpl.initliterals;
+
+struct Q {
+    xs: i32[2];
+    k: i32;
+}
+
+let counter: i32 = 0;
+
+func next(): i32 {
+    counter = counter + 1;
+    return counter;
+}
+
+let arr: i32[3] = [next(), next(), 3];
+let lit: Q = Q { xs: [next(), 2], k: next() };
+let d: i32 = 100 / next();
+
+func main(): i32 {
+    return arr[0] + lit.k + d - 25;
+}
+"#;
+
+#[test]
+fn should_add_no_pin_when_an_initializer_literal_is_stored_element_by_element() {
+    let tag = "initliterals";
+    let body = init_body(tag, INIT_LITERALS_SOURCE, "spec_eotimpl_initliterals");
+    assert_contains(
+        tag,
+        &body,
+        "    i32 __cl_itmp0 = cl_spec_eotimpl_initliterals_next();\n    i32 __cl_itmp1 = cl_spec_eotimpl_initliterals_next();\n    cl_spec_eotimpl_initliterals_arr[0] = __cl_itmp0;\n    cl_spec_eotimpl_initliterals_arr[1] = __cl_itmp1;\n    cl_spec_eotimpl_initliterals_arr[2] = 3;",
+    );
+    assert_contains(
+        tag,
+        &body,
+        "    i32 __cl_itmp2[2] = {0};\n    __cl_itmp2[0] = cl_spec_eotimpl_initliterals_next();\n    __cl_itmp2[1] = 2;\n    ClQ __cl_itmp3 = {0};",
+    );
+    assert_contains(tag, &body, "    __cl_itmp3.k = cl_spec_eotimpl_initliterals_next();\n    cl_spec_eotimpl_initliterals_lit = __cl_itmp3;");
+    assert_contains(tag, &body, "    i32 __cl_itmp4 = cl_spec_eotimpl_initliterals_next();\n    if (__cl_itmp4 == 0");
+    assert_contains(tag, &body, "    cl_spec_eotimpl_initliterals_d = (100 / __cl_itmp4);");
+    assert_absent(tag, &body, "__cl_itmp5");
+}
+
+#[test]
+fn should_emit_the_initializer_programs_byte_identically_when_compiled_twice() {
+    for (tag, source) in [
+        ("init-twice", INIT_SOURCE),
+        ("initliterals-twice", INIT_LITERALS_SOURCE),
+        ("initfill-twice", INIT_FILL_SOURCE),
+        ("initreview-twice", INIT_REVIEW_SOURCE),
+        ("initkept-twice", INIT_KEPT_SOURCE),
+        ("initshort-twice", INIT_SHORT_SOURCE),
+        ("inittake-twice", INIT_TAKEOVER_SOURCE),
+        ("initarms-twice", INIT_ARM_CHECKS_SOURCE),
+    ] {
+        let scratch = ScratchDir::new(tag);
+        let path = scratch.path().join("main.clo");
+        std::fs::write(&path, source).expect("write the program");
+        let first = try_emit_file(&scratch, "host", &path).expect("accepted");
+        let second = try_emit_file(&scratch, "host", &path).expect("accepted");
+        assert!(first == second, "{tag}: the two emissions differ");
+    }
+}
+
+/// Module array fills whose elements a later element's binding could
+/// reorder: a global read between two calls, and struct elements whose
+/// fields read the global after a call.
+const INIT_FILL_SOURCE: &str = r#"module spec.eotimpl.initfill;
+
+struct P {
+    a: i32;
+    b: i32;
+}
+
+let counter: i32 = 0;
+
+func next(): i32 {
+    counter = counter + 1;
+    return counter;
+}
+
+let g: i32[3] = [next(), counter, next()];
+let ps: P[2] = [P { a: next(), b: counter }, P { a: next(), b: counter }];
+
+func main(): i32 {
+    return g[0] + g[1] + g[2] + ps[1].b - 8;
+}
+"#;
+
+#[test]
+fn should_store_an_earlier_array_element_before_a_later_element_is_bound() {
+    let tag = "initfill";
+    let body = init_body(tag, INIT_FILL_SOURCE, "spec_eotimpl_initfill");
+    // The fill binds each element at its own position, the global read
+    // included, before any element is stored.
+    assert_contains(
+        tag,
+        &body,
+        "    i32 __cl_itmp0 = cl_spec_eotimpl_initfill_next();\n    i32 __cl_itmp1 = cl_spec_eotimpl_initfill_counter;\n    i32 __cl_itmp2 = cl_spec_eotimpl_initfill_next();\n    cl_spec_eotimpl_initfill_g[0] = __cl_itmp0;\n    cl_spec_eotimpl_initfill_g[1] = __cl_itmp1;\n    cl_spec_eotimpl_initfill_g[2] = __cl_itmp2;",
+    );
+    // A struct element whose fields are pinned stores before the next
+    // element's pin; the last element stays in its store.
+    assert_contains(
+        tag,
+        &body,
+        "    i32 __cl_itmp3 = cl_spec_eotimpl_initfill_next();\n    ClP __cl_itmp4 = (ClP){ __cl_itmp3, cl_spec_eotimpl_initfill_counter };\n    i32 __cl_itmp5 = cl_spec_eotimpl_initfill_next();\n    cl_spec_eotimpl_initfill_ps[0] = __cl_itmp4;\n    cl_spec_eotimpl_initfill_ps[1] = (ClP){ __cl_itmp5, cl_spec_eotimpl_initfill_counter };",
+    );
+}
+
+/// Initializer operands whose order or single evaluation the walk keeps: a
+/// field read through a pointer before a later element's call, a call
+/// element before a later element's bounds check, a conditional between
+/// struct literals that own a `String`, and an update through a
+/// dereferenced call.
+const INIT_REVIEW_SOURCE: &str = r#"module spec.eotimpl.initreview;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+
+struct G {
+    a: i32;
+}
+
+struct Q {
+    xs: i32[2];
+    k: i32;
+}
+
+struct S {
+    s: String;
+    n: i32;
+}
+
+let counter: i32 = 0;
+let g: G = G { a: 1 };
+let arr: i32[2] = [1, 2];
+let kk: i32 = 1;
+let flag: bool = true;
+
+func next(): i32 {
+    counter = counter + 1;
+    return counter;
+}
+
+func getp(): raw G {
+    return unsafe &g;
+}
+
+func score(s: S, k: i32): i32 {
+    return s.n * 10 + k;
+}
+
+let r: i32[2] = [unsafe getp().a, next()];
+let q: Q = Q { xs: [next(), arr[kk]], k: 1 };
+let u: i32 = score(flag ? S { s: stringOf("x"), n: counter } : S { s: stringOf("y"), n: 7 }, next());
+let w: i32 = unsafe (*getp()).a++;
+
+func main(): i32 {
+    println($"{r[0]} {q.k} {u} {w}");
+    return 0;
+}
+"#;
+
+#[test]
+fn should_pin_initializer_reads_through_pointers_and_owning_literals_at_their_positions() {
+    let tag = "initreview";
+    let body = init_body(tag, INIT_REVIEW_SOURCE, "spec_eotimpl_initreview");
+    // A field read through the pointer is stored before the later call.
+    assert_contains(
+        tag,
+        &body,
+        "    ClG *__cl_itmp0 = cl_spec_eotimpl_initreview_getp();\n    i32 __cl_itmp1 = __cl_itmp0->a;\n    i32 __cl_itmp2 = cl_spec_eotimpl_initreview_next();\n    cl_spec_eotimpl_initreview_r[0] = __cl_itmp1;",
+    );
+    // The call element runs before the later element's bounds check.
+    assert_contains(
+        tag,
+        &body,
+        "    i32 __cl_itmp3 = cl_spec_eotimpl_initreview_next();\n    if ((cl_spec_eotimpl_initreview_kk < 0)",
+    );
+    // The conditional between owning literals is read before the later
+    // argument. Its stored copy takes over the chosen arm's `String`, which
+    // is emptied right after the store, so each string has one owner: the
+    // copy's release frees it, and the arm owners' releases find them empty.
+    assert_contains(
+        tag,
+        &body,
+        "    ClS __cl_itmp8 = (__cl_itmp5 ? (ClS){ __cl_itmp6, cl_spec_eotimpl_initreview_counter } : (ClS){ __cl_itmp7, 7 });\n    if ((__cl_itmp5)) {\n    __cl_itmp6 = NULL;\n    }\n    if (!(__cl_itmp5)) {\n    __cl_itmp7 = NULL;\n    }\n    cl_spec_eotimpl_initreview_u = cl_spec_eotimpl_initreview_score(__cl_itmp8, cl_spec_eotimpl_initreview_next());",
+    );
+    assert_eq!(body.matches("FreeString(").count(), 3, "{tag}: release count:\n{body}");
+    assert_eq!(body.matches("FreeString(__cl_itmp8.s)").count(), 1, "{tag}: copy release count:\n{body}");
+    // The update reads and writes through one stored pointer.
+    assert_contains(
+        tag,
+        &body,
+        "    ClG *__cl_itmp9 = cl_spec_eotimpl_initreview_getp();\n    i32 __cl_itmp10 = 0;\n    __cl_itmp10 = (*(__cl_itmp9)).a;\n    (*(__cl_itmp9)).a = (i32)((u32)__cl_itmp10 + (u32)1);",
+    );
+    assert_eq!(body.matches("cl_spec_eotimpl_initreview_getp()").count(), 2, "{tag}: call count:\n{body}");
+}
+
+/// A program that keeps a pointer into a view's bytes.
+const INIT_KEPT_SOURCE: &str = r#"module spec.eotimpl.initkept;
+
+import { println } from std.io;
+import { String, stringOf, toCString } from std.text;
+
+let gp: raw u8 = raw u8(0);
+
+func view(s: String): str {
+    return s;
+}
+
+func stash(v: str): i32 {
+    unsafe {
+        gp = raw u8(toCString(v));
+    }
+    return 1;
+}
+
+func size(s: String): i32 {
+    return i32(len(s));
+}
+
+let n: i32 = stash(view(stringOf("held")));
+let k: i32 = size(stringOf("abc"));
+
+func main(): i32 {
+    println($"{n} {k}");
+    return 0;
+}
+"#;
+
+#[test]
+fn should_keep_every_initializer_owner_to_the_end_when_the_program_keeps_view_pointers() {
+    let tag = "initkeptall";
+    let body = init_body(tag, INIT_KEPT_SOURCE, "spec_eotimpl_initkept");
+    // The scalar global's owner is not released after its store: unsafe code
+    // may still reach the string through the pointer it kept.
+    assert_contains(
+        tag,
+        &body,
+        "    cl_spec_eotimpl_initkept_n = cl_spec_eotimpl_initkept_stash(cl_spec_eotimpl_initkept_view(__cl_itmp0));\n    ClString __cl_itmp1 = ",
+    );
+    assert!(
+        body.ends_with("    if (__cl_itmp1) { FreeString(__cl_itmp1); }\n    __cl_itmp1 = NULL;\n    if (__cl_itmp0) { FreeString(__cl_itmp0); }\n    __cl_itmp0 = NULL;"),
+        "{tag}: both owners must be released at the end, newest first:\n{body}"
+    );
+}
+
+/// A short-circuit condition whose right side makes a temporary.
+const INIT_SHORT_SOURCE: &str = r#"module spec.eotimpl.initshort;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+
+let counter: i32 = 0;
+let off: bool = false;
+
+func next(): i32 {
+    counter = counter + 1;
+    return counter;
+}
+
+func size(s: String): i32 {
+    return i32(len(s));
+}
+
+let q: i32 = (off || size(stringOf("ab")) == 2) ? next() : 0;
+let after: i32 = next();
+
+func main(): i32 {
+    println($"{q} {after}");
+    return 0;
+}
+"#;
+
+#[test]
+fn should_release_a_short_circuit_temporary_after_the_initializer_store() {
+    let tag = "initshort";
+    let body = init_body(tag, INIT_SHORT_SOURCE, "spec_eotimpl_initshort");
+    // The decision is stored once; the right side runs under it, and its
+    // owner is released after the global is stored, before the next
+    // initializer.
+    assert_contains(
+        tag,
+        &body,
+        "    bool __cl_itmp1 = !(cl_spec_eotimpl_initshort_off);\n    ClString __cl_itmp2 = NULL;\n    if (__cl_itmp1) { __cl_itmp2 = cl_std_text_stringOf(cl_str(\"ab\")); }\n    if (__cl_itmp1) { __cl_itmp0 = (cl_spec_eotimpl_initshort_size(__cl_itmp2) == 2); }\n    cl_spec_eotimpl_initshort_q = (__cl_itmp0 ? cl_spec_eotimpl_initshort_next() : 0);\n    if (__cl_itmp2) { FreeString(__cl_itmp2); }\n    __cl_itmp2 = NULL;\n    cl_spec_eotimpl_initshort_after = ",
+    );
+}
+
+/// Initializers whose guarded conditions and pins the freestanding profile
+/// must build: it declares `bool` as a byte and no `true` or `false`.
+const INIT_FREE_SOURCE: &str = r#"module Probe.Free;
+
+let counter: i32 = 0;
+let flag: bool = true;
+let off: bool = false;
+let a: i32 = 5;
+
+struct P {
+    a: i32;
+    b: i32;
+}
+
+func next(): i32 {
+    counter = counter + 1;
+    return counter;
+}
+
+func two(x: i32, y: i32): i32 {
+    return x * 10 + y;
+}
+
+let d1: i32 = flag ? (off ? 0 : two(counter + 0, next())) : 1;
+let d2: i32 = flag ? (off ? 0 : counter + next()) : 1;
+let d3: i32 = flag ? (off ? 0 : P { a: counter, b: next() }.a) : 1;
+let d4: i32 = flag ? (off ? 0 : a++) : 1;
+let d5: i32 = flag ? (off ? 0 : (off ? 1 : a++)) : 1;
+let d6: i32 = flag ? 1 : (off ? 0 : two(counter + 0, next()));
+let d7: P = flag ? (off ? P { a: 1, b: 2 } : P { a: counter, b: next() }) : P { a: 0, b: 0 };
+let d8: i32[2] = flag ? [off ? counter : 2, next()] : [0, 0];
+let d9: bool = flag && (off || next() > 0);
+
+func main(): i32 {
+    let total: i32 = d1 + d2 + d3 + d4 + d5 + d6 + d7.a + d8[0] + a;
+    if (d9) {
+        return total - total;
+    }
+    return 1;
+}
+"#;
+
+#[test]
+fn should_spell_no_boolean_keyword_when_a_freestanding_initializer_stores_a_guarded_condition() {
+    let tag = "initfree";
+    let scratch = ScratchDir::new(tag);
+    let path = scratch.path().join("main.clo");
+    std::fs::write(&path, INIT_FREE_SOURCE).expect("write the program");
+    let emitted = try_emit_file(&scratch, "freestanding", &path).expect("accepted");
+    let body = function_body(tag, &emitted, "static void cl_init_Probe_Free(void)\n{");
+    let words: Vec<&str> = body
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|word| *word == "true" || *word == "false")
+        .collect();
+    assert!(words.is_empty(), "{tag}: the init function spells {words:?}:\n{body}");
+    let c_path = scratch.path().join("out-freestanding.c");
+    let output = Command::new("cc")
+        .args(["-std=c99", "-ffreestanding", "-fno-builtin", "-nostdlib", "-Wall", "-Wextra", "-Werror", "-c", "-o"])
+        .arg(scratch.path().join("out.o"))
+        .arg(&c_path)
+        .output()
+        .expect("failed to spawn the C compiler");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{tag}: the freestanding build failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Owning struct literals an initializer reads early: one that then moves
+/// into an array element, and a conditional between two that a call lends.
+const INIT_TAKEOVER_SOURCE: &str = r#"module spec.eotimpl.inittake;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+
+struct PS {
+    s: String;
+    n: i32;
+}
+
+struct T5 {
+    ps: PS[2];
+    k: i32;
+}
+
+let counter: i32 = 0;
+let flag: bool = true;
+
+func next(): i32 {
+    counter = counter + 1;
+    return counter;
+}
+
+func t5Len(t: T5): i32 {
+    return i32(len(t.ps[0].s)) + i32(len(t.ps[1].s)) + t.k;
+}
+
+func psLen(p: PS, k: i32): i32 {
+    return i32(len(p.s)) + p.n + k;
+}
+
+let x: i32 = t5Len(T5 { ps: [PS { s: stringOf("a"), n: next() }, PS { s: stringOf("bb"), n: next() }], k: 0 });
+let y: i32 = psLen(flag ? PS { s: stringOf("c"), n: counter } : PS { s: stringOf("d"), n: 9 }, next());
+
+func main(): i32 {
+    println($"{x} {y}");
+    return 0;
+}
+"#;
+
+#[test]
+fn should_make_an_early_read_owning_literal_the_owner_of_its_fields() {
+    let tag = "inittake";
+    let body = init_body(tag, INIT_TAKEOVER_SOURCE, "spec_eotimpl_inittake");
+    // The stored copy takes over its field's string, which is emptied right
+    // after the store; the element store then moves the copy out.
+    assert_contains(
+        tag,
+        &body,
+        "    ClPS __cl_itmp1 = (ClPS){ __cl_itmp0, cl_spec_eotimpl_inittake_next() };\n    __cl_itmp0 = NULL;",
+    );
+    assert_contains(tag, &body, "    __cl_itmp3.ps[0] = __cl_itmp1;\n    cl_zero(&__cl_itmp1);");
+    // A conditional's copy takes over only the chosen arm's string.
+    assert_contains(
+        tag,
+        &body,
+        "    ClPS __cl_itmp7 = (__cl_itmp4 ? (ClPS){ __cl_itmp5, cl_spec_eotimpl_inittake_counter } : (ClPS){ __cl_itmp6, 9 });\n    if ((__cl_itmp4)) {\n    __cl_itmp5 = NULL;\n    }\n    if (!(__cl_itmp4)) {\n    __cl_itmp6 = NULL;\n    }",
+    );
+    // Every owner keeps its one null-guarded release; the copies are among
+    // them.
+    assert_contains(tag, &body, "    if (__cl_itmp1.s) { FreeString(__cl_itmp1.s); }");
+    assert_contains(tag, &body, "    if (__cl_itmp7.s) { FreeString(__cl_itmp7.s); }");
+}
+
+/// Literals in a conditional's branches whose fields need runtime checks: a
+/// struct stored field by field in a `?:` arm, and a conditional
+/// fixed-array field of an eagerly stored literal.
+const INIT_ARM_CHECKS_SOURCE: &str = r#"module spec.eotimpl.initarms;
+
+import { println } from std.io;
+
+struct P {
+    a: i32;
+    b: i32;
+}
+
+struct Q {
+    xs: i32[2];
+    k: i32;
+}
+
+let flag: bool = true;
+let arr: i32[2] = [1, 2];
+let kk: i32 = 1;
+
+func say(n: i32): i32 {
+    println($"say {n}");
+    return n;
+}
+
+let p: P = flag ? P { b: arr[kk], a: 1 } : P { a: 0, b: 0 };
+let q: Q = Q { xs: flag ? [say(1), arr[kk]] : [0, 0], k: 1 };
+
+func main(): i32 {
+    println($"{p.b} {q.xs[1]}");
+    return 0;
+}
+"#;
+
+#[test]
+fn should_check_a_field_inside_its_branch_when_an_initializer_arm_stores_a_literal() {
+    let tag = "initarms";
+    let body = init_body(tag, INIT_ARM_CHECKS_SOURCE, "spec_eotimpl_initarms");
+    let check = "    if ((cl_spec_eotimpl_initarms_kk < 0) || ((usize)(cl_spec_eotimpl_initarms_kk) >= (usize)(2))) cl_trap(\"E11211\", \"index out of range\");";
+    // The arm's field-by-field store checks the index right before the
+    // field it guards, inside the arm's block.
+    assert_contains(
+        tag,
+        &body,
+        &format!("    if (__cl_itmp0) {{\n{check}\n    __cl_itmp1.b = cl_spec_eotimpl_initarms_arr[cl_spec_eotimpl_initarms_kk];"),
+    );
+    // A conditional array field checks its element on the chosen branch,
+    // after the earlier element's call.
+    assert_contains(
+        tag,
+        &body,
+        &format!("    if (cl_spec_eotimpl_initarms_flag) {{\n    __cl_itmp2.xs[0] = cl_spec_eotimpl_initarms_say(1);\n{check}\n    __cl_itmp2.xs[1] = cl_spec_eotimpl_initarms_arr[cl_spec_eotimpl_initarms_kk];"),
+    );
+    assert_eq!(body.matches("cl_trap(\"E11211\"").count(), 2, "{tag}: check count:\n{body}");
+}

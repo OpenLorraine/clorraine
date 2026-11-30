@@ -247,6 +247,15 @@ pub(super) struct Emitter<'a> {
     /// store core clears the flag for arm stores; every set is saved and
     /// restored around its walk.
     pub(super) init_fill_guards_emitted: bool,
+    /// The array literals of the module array fill being prepared, by
+    /// address.
+    ///
+    /// The fill binds each call and conditional element of these literals
+    /// into an init local before any element is stored, so the walk prepares
+    /// their elements at their own positions and stores an earlier element
+    /// that a later binding could reorder. The set is filled only while one
+    /// fill's value is walked.
+    pub(super) init_fill_rows: BTreeSet<usize>,
     /// Materializations whose fill was already emitted as a statement.
     ///
     /// A loop condition whose right `&&` operand carries a conditional
@@ -459,6 +468,7 @@ impl<'a> Emitter<'a> {
             init_skip_owner_binding: false,
             init_walked_guards: false,
             init_fill_guards_emitted: false,
+            init_fill_rows: BTreeSet::new(),
             prefilled_materializations: BTreeSet::new(),
             value_aliases: BTreeMap::new(),
             prefill_branch_depth: 0,

@@ -1231,7 +1231,27 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return None;
         }
         let explicit: Vec<Ty> = type_args.iter().map(|arg| self.resolve(arg)).collect();
-        let mut lowered: Vec<Value> = args.iter().map(|arg| self.lower_value(&arg.value)).collect();
+        // The arguments run left to right, exactly as a call's do: one that a
+        // later argument could observe or change is pinned where it stands
+        // (`slice(xs, lo, next())` reads `lo` before `next` runs).
+        let operands: Vec<(&Expr, Option<Mode>)> = args.iter().map(|arg| (&arg.value, None)).collect();
+        let pins = self.operand_pins(&operands);
+        let mut lowered: Vec<Value> = Vec::with_capacity(args.len());
+        for (arg, pin) in args.iter().zip(pins) {
+            let value = self.lower_value(&arg.value);
+            // The view's source is lent to the view, not copied: a pin keeps
+            // only the location of a fixed array, whose storage the view must
+            // point into.
+            let value = if pin && value.ty.is_fixed_array() {
+                self.pin_operand_location(value)
+            } else if pin {
+                let value = self.pin_operand_location(value);
+                self.pin_update_value(value)
+            } else {
+                value
+            };
+            lowered.push(value);
+        }
         if name == "slice" {
             // The slice guard and the slice builder both read the source and
             // the two offsets, so a side-effecting one is stored once.

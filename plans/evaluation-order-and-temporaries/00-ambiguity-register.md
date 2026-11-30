@@ -1,6 +1,6 @@
 # Ambiguity Register: Evaluation Order and Temporaries
 
-> **Status**: ✅ GATE PASSED — all 28 items resolved (AR-1, AR-2 from the user's invocation; AR-3..AR-7 by the user on 2026-11-28; AR-27, AR-28 and the AR-7/AR-25 updates by the user in a follow-up round the same day; AR-8..AR-26 delegated by `--auto-design`, provenance below; no complexity escalation); runtime items AR-29..AR-37 resolved during execution (delegated, provenance in their notes; AR-33 amended after the Phase 2 review)
+> **Status**: ✅ GATE PASSED — all 28 items resolved (AR-1, AR-2 from the user's invocation; AR-3..AR-7 by the user on 2026-11-28; AR-27, AR-28 and the AR-7/AR-25 updates by the user in a follow-up round the same day; AR-8..AR-26 delegated by `--auto-design`, provenance below; no complexity escalation); runtime items AR-29..AR-38 resolved during execution (delegated, provenance in their notes; AR-33 amended after the Phase 2 review)
 > **Last Updated**: 2026-11-29 (preflight amendments: AR-5, AR-8..AR-12, AR-14..AR-24, AR-26, AR-27 reopened or refined and re-resolved; see §Preflight amendments. Execution adds runtime items from AR-29, root invocation `ad-ep-eot-7f3a91c2`)
 > **Mode**: `--auto-design` (policy version 1, root invocation `ad-eot-eca2bb29`); scope mode strict
 > **Baseline**: `main` at `a995cd87`
@@ -425,7 +425,7 @@ Hardening: in-context; the phase review checks loop-condition shapes. Policy ver
 invocation ID: ad-ep-eot-7f3a91c2 · Reopen triggers: a loop-condition order regression; a loop that
 loses its structured shape without needing head statements.
 
-**AR-33 (runtime, exec-plan 2026-11-29; surfaced to the owner):** Authority: AI — delegated by
+**AR-33 (runtime, exec-plan 2026-11-29; surfaced to the owner, confirmed 2026-11-29):** Authority: AI — delegated by
 --auto-design. Eligibility: compiler mechanism for the user's AR-4 ruling ("include" the recorded
 use-after-free of a right side that reads a view of the old value); constrained by AR-21 (an
 immutable spec test may not change). Objective: the AR-4 use-after-free fixed, every spec test
@@ -591,6 +591,71 @@ Strongest counterargument: (1), (3), and (7) keep owners to the function's end i
 never stores a view. Confidence: Medium. Reopen trigger: an accepted program with no contracted
 `ffi` pointer that the drain turns into a use-after-free. Evidence: ST-68..ST-75 and impl cases
 `drift` and `flatsplit` (each reproduction failed on the reviewed head).
+
+**AR-38 (runtime, exec-plan 2026-11-29, Phase 4 implementation):** Authority: AI — delegated by
+--auto-design. Where 03-04 was silent or wrong: (1) an operand is judged by what the walk left
+inline, a later operand by its whole value (no pin before a read the walk already stored); (2)
+`classify_value` is an emitter method so a `volatile` global or overlay field is an effect, as in
+the function path, and a `const` global with no field path, a function or enum path, and a
+capture-less lambda are stable; (3) intrinsic arguments and closure calls are pinned too (AR-9
+lists them); (4) fixed-array values, values of unknown type, and owned values whose store
+registers an owner are never pinned; (5) guarded pins and updates use the walk's existing guarded
+statement form; (6) category 2 of 03-04 is `raw` pointers and duplicable aggregates holding one —
+the document's `Array<str>` example cannot be a module `let` (`E11106`) and is corrected there;
+(7) category 1's residual-field roots keep their release at the end of the init function, as the
+code always did (03-04's "freed inline after the store" describes no existing code); (8) a
+fixed-array or struct literal whose elements are stored one by one pins every earlier non-stable
+element when a later element is bound by a statement first, so
+`let g: i32[3] = [next(), counter, next()];` is `1 1 2` as in a function body (issue #104, found
+by the executor; 03-04's premise that such literals need no pin was false). Rejected alternatives:
+judging every operand by its whole value (redundant pins); leaving #104 for a later plan
+(module-initializer order is this phase's requirement). The Phase 4 review found (4)'s premise false
+and further gaps; each got a delegated fix: (9) an initializer keeps its owners to the end of the
+init function when the program's own code handles view pointers (the user-ruled whole-program rule
+of AR-37 (7), carried to codegen as `OwnershipOutput.launders_view_pointers`), closing a new
+use-after-free; (10) a field or element read is stable only when it never steps through a `raw`
+pointer or a `Box`; (11) a later operand that emits a bounds, division, float-to-integer, or view
+check in an eager position orders the earlier effects before it, in fixed-array literals and
+field-by-field struct literals, in any field order; (12) an owning struct literal, or a conditional
+between such values, is pinned with a copy that registers no owner (its fields have theirs); (13)
+an update through a dereferenced call stores the pointer once; (14) a `raw` cast of a `String`
+counts for the whole-program rule (a pointer into a String's storage), user handles stay excluded;
+(15) the init walk's zero values come from `empty_state`, so the freestanding profile (no `false`)
+builds; (16) a short-circuit's decision is stored once and its right side runs guarded by it, so
+its owners release after the initializer's store; (17) the function path's `slice`, `rawSlice`,
+and `rawStr` arguments take the order pins (a fixed-array source by location only); (18) the
+array-of-structs order case is kept as a guard and a shape the Phase 3 compiler gets wrong is
+added. The single re-review found one more (memory-safety 🔴) and the correctness re-review a
+pre-existing silent check omission (issue #116); delegated fixes, no further re-review: (19) a
+pinned owning literal's copy takes over ownership — it is the registered owner and the literal's
+field sources are emptied right after the store on the same guarded path (only the chosen arm's for
+a conditional), accepted only when every owned field is an init local, a field of one, a fresh
+result, a null, or a nested literal of the same kind — so moving the copy into a field-by-field or
+element-by-element store releases each handle once (rejected: skipping the pin for moving
+consumers, which must recognize every moving consumer, and a miss is a silent double free); (20) a
+field-by-field literal emits each plain field's runtime checks right before the field's store,
+inside its guarded block, and the three conditional element stores of the store core run their
+arms' element checks (function bodies unaffected: the flag is off there). Strongest
+counterargument: (9) and (14) keep owners to the end of initialization in programs that never
+store a view. Confidence: Medium. Reopen trigger: an initializer whose observable order
+differs from the same expression in a function body. Evidence: the plan spec suite (ST-41..ST-45
+and the #104 case), the initializer impl cases, and sanitizer probes against the Phase 3 compiler.
+
+**Owner rulings on the surfaced items (2026-11-29):** Authority: the user, who asked the
+orchestrator to choose the best option for both and accepted that choice.
+- **AR-33 (owned-store order): confirmed as amended.** An owned assignment releases the old value
+  first (spec/03 O3, spec/06 §4, the immutable `codegen_run_spec_test.rs:488-515`), and evaluates
+  the right side first only when it can reach the old value (a view, a `raw` pointer, or a parameter
+  or capture that may alias it). Rejected: right side first for every non-stable value, which needs
+  a spec-test change and opens a new file before closing the old one (`f = createFile(p)`), so an
+  exclusive `MODE_NEWFILE` reopen of the same file fails on AmigaDOS.
+- **SR2-005 (a struct literal with a fixed-array field, or with two or more effectful owned fields,
+  inside a short-circuit right side, a `?:` arm, or a loop condition, or read as a value): kept as
+  the documented limitation** (`docs/known-limitations.md` §8 row and its workaround), filed as a
+  follow-up issue at plan close-out, not fixed in this plan. Reasons: pre-existing (the base
+  compilers behave the same), a narrow shape, host and m68k GCC evaluate the fields left to right,
+  and the fix would rework the guarded fill machinery under strict scope. Rejected: fixing it here
+  (complexity escalation for a pre-existing defect).
 
 ## Preflight amendments
 

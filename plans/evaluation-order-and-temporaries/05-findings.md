@@ -22,7 +22,7 @@
 | SR2-002 | 2 | MAJOR | compiler/src/own/expr.rs | fixed (AR-35 (7)); also fixes the pre-existing P-1 update statement |
 | SR2-003 | 2 | MAJOR | compiler/src/own/sequencing.rs | fixed (AR-35 (8)) |
 | SR2-004 | 2 | MAJOR | compiler/src/own/sequencing.rs | fixed (AR-35 (3)) |
-| SR2-005 | 2 | MAJOR | compiler/src/own/lower.rs | pre-existing (base same); documented limitation, surfaced to the owner |
+| SR2-005 | 2 | MAJOR | compiler/src/own/lower.rs | pre-existing (base same); documented limitation, kept by the owner's ruling (2026-11-29); filed at close-out |
 | SR2-006 | 2 | MAJOR | compiler/src/codegen/function.rs | fixed (AR-33 amended) |
 | EI2-001 | 2 | MAJOR | compiler/src/own/expr.rs | fixed (AR-35 (7)) |
 | EI2-P2 | 2 | MAJOR | compiler/src/own/lower.rs | fixed (AR-35 (9)); pre-existing at base |
@@ -57,3 +57,21 @@
 | RV3-006 | 3 | MAJOR | compiler/src/borrow.rs | fixed (AR-37 (3), (7)); ST-73 |
 | RV3-008 | 3 | MINOR | docs/known-limitations.md | fixed (§2) |
 | MS3-R1 | 3 | MINOR | compiler/src/own/program.rs | fixed (AR-37 (7)); ST-74 |
+| MS4 | 4 | — | memory-safety audit | clean (no Phase 4 defect); pre-existing filed: #109, #110, comments on #106 and #108 |
+| RV4-001 | 4 | CRITICAL | compiler/src/codegen/program.rs | fixed (AR-38 (9)); ST-80 (also SR4-001) |
+| RV4-P1 | 4 | MAJOR | compiler/src/codegen/program.rs | fixed (AR-38 (10)); ST-82 (also EI4-F2) |
+| RV4-P2 | 4 | MAJOR | compiler/src/codegen/program.rs | fixed (AR-38 (11)); ST-83 (also EI4-F4) |
+| RV4-P3 | 4 | MAJOR | compiler/src/codegen/program.rs | fixed (AR-38 (12)); ST-84 (also SR4-002, EI4-F3) |
+| SR4-003 | 4 | MAJOR | compiler/src/codegen/program.rs | fixed (AR-38 (13)); ST-85 |
+| EI4-F1 | 4 | MAJOR | compiler/src/codegen/program.rs | fixed (AR-38 (15)); impl freestanding case |
+| EI4-P1 | 4 | MAJOR | compiler/src/own/call.rs | fixed (AR-38 (17)); ST-86 (pre-existing, function-body order) |
+| EI4-P2 | 4 | MINOR | compiler/src/codegen/program.rs | fixed (AR-38 (16)); ST-87 |
+| SR4-PE2 | 4 | MINOR | compiler/src/own/program.rs | fixed (AR-38 (14)); ST-81 |
+| RV4-002 | 4 | MINOR | compiler/tests/evaluation_order_and_temporaries_spec_test.rs | fixed (AR-38 (18)); ST-79 (also SR4-004, EI4 minor) |
+| RV4-003 | 4 | MINOR | plans/evaluation-order-and-temporaries/99-execution-plan.md | fixed (modification set) |
+| RV4-O1/O2 | 4 | — | pre-existing | filed #111, #112 |
+| SR4-PE1 | 4 | — | pre-existing | filed #113 |
+| MS4-R1 | 4 | CRITICAL | compiler/src/codegen/program.rs | fixed (AR-38 (19)); ST-88 (re-review finding, no further re-review) |
+| RV4-R1 | 4 | MAJOR | compiler/src/codegen/program.rs | fixed (AR-38 (20)); ST-89; issue #116 (pre-existing) |
+| SR4-R | 4 | — | semantics re-review | clean |
+| EI4-R | 4 | — | emission re-review | clean; 🟡 doc wording fixed; pre-existing leaks: comment on #110, issue #117 |
