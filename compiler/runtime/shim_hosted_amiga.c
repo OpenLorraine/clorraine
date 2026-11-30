@@ -3046,6 +3046,14 @@ void cl_window_set_pointer(void *window_handle, BOOL show)
     handle->pointer_shown = 1;
 }
 
+/* `GetRGB32` is a Kickstart 3.0 (V39) call. The 1.3 headers do not declare
+ * it, so the prototype is written here with the 3.x NDK signature; the
+ * capture calls it only when graphics.library is V39 or later. */
+#ifndef GetRGB32
+extern VOID __stdargs GetRGB32(CONST struct ColorMap *cm, ULONG firstcolor, ULONG ncolors,
+                               ULONG *table);
+#endif
+
 /* Native screen-capture format written by cl_screen_save_native:
  *
  *   0  "CSCR"
@@ -3059,7 +3067,14 @@ void cl_window_set_pointer(void *window_handle, BOOL show)
  * The capture stores the raw screen bitmap, so it is the native Amiga image
  * and does not depend on the host window size or emulator scaling. Keeping the
  * bitplanes instead of expanded pixels makes the file small enough to write to
- * a floppy without stalling the UI. */
+ * a floppy without stalling the UI.
+ *
+ * The capture opens graphics itself, because a public-screen capture can be a
+ * program's first library call. It waits for the blitter once before reading
+ * any plane, so it holds the drawing queued before the call; other tasks can
+ * still draw while the planes are written. The colours are read through
+ * graphics (GetRGB32 on V39 and later, GetRGB4 before), not from the
+ * ColorMap's private table, whose layout changed in Kickstart 2.0. */
 BOOL cl_screen_save_native(void *screen_handle, char *path)
 {
     struct Screen *screen = (struct Screen *)screen_handle;
@@ -3067,7 +3082,6 @@ BOOL cl_screen_save_native(void *screen_handle, char *path)
     struct ColorMap *colormap;
     UBYTE header[12];
     UBYTE rgb[3];
-    UBYTE *table;
     FILE *file;
     UWORD width;
     UWORD height;
@@ -3095,7 +3109,6 @@ BOOL cl_screen_save_native(void *screen_handle, char *path)
         || bitmap->BytesPerRow == 0) {
         return FALSE;
     }
-    table = (UBYTE *)colormap->ColorTable;
     width = (UWORD)screen->Width;
     height = (UWORD)screen->Height;
     depth = (UWORD)bitmap->Depth;
@@ -3117,6 +3130,10 @@ BOOL cl_screen_save_native(void *screen_handle, char *path)
     header[10] = (UBYTE)(bytes_per_row >> 8);
     header[11] = (UBYTE)bytes_per_row;
 
+    if (cl_lib_open(&GfxBase, "graphics.library", 33) == NULL) {
+        return FALSE;
+    }
+    WaitBlit();
     file = fopen(path, "wb");
     if (file == NULL) {
         return FALSE;
@@ -3126,19 +3143,20 @@ BOOL cl_screen_save_native(void *screen_handle, char *path)
     }
     for (index = 0; ok && index < colors; index++) {
         if (index < count) {
-            if (colormap->Type == 0) {
-                /* Kickstart 1.3 stores each color as a big-endian 12-bit
-                 * 0x0RGB word, not as three separate bytes. */
-                UWORD color = (UWORD)(((UWORD)table[index * 2] << 8)
-                                      | (UWORD)table[index * 2 + 1]);
+            if (GfxBase->LibNode.lib_Version >= 39) {
+                /* Left-justified 32-bit components; the top byte is the
+                 * 8-bit value. */
+                ULONG rgb32[3];
+                GetRGB32(colormap, (ULONG)index, 1, rgb32);
+                rgb[0] = (UBYTE)(rgb32[0] >> 24);
+                rgb[1] = (UBYTE)(rgb32[1] >> 24);
+                rgb[2] = (UBYTE)(rgb32[2] >> 24);
+            } else {
+                /* A 12-bit 0x0RGB value; each nibble scales to 8 bits. */
+                ULONG color = (ULONG)GetRGB4(colormap, (LONG)index);
                 rgb[0] = (UBYTE)(((color >> 8) & 0x0F) * 17);
                 rgb[1] = (UBYTE)(((color >> 4) & 0x0F) * 17);
                 rgb[2] = (UBYTE)((color & 0x0F) * 17);
-            } else {
-                /* V36 and later use three bytes of four-bit components. */
-                rgb[0] = (UBYTE)((table[index * 3] & 0x0F) * 17);
-                rgb[1] = (UBYTE)((table[index * 3 + 1] & 0x0F) * 17);
-                rgb[2] = (UBYTE)((table[index * 3 + 2] & 0x0F) * 17);
             }
         } else {
             rgb[0] = 0;
@@ -5632,7 +5650,20 @@ static void cl_sprite_move_apply(cl_sprite *sprite)
     }
 }
 
-/* Detach the channel and free the image, blank, and record. */
+/* Point the channel at its blank image, without waiting. The blank's data
+ * words are zero, so nothing shows at the sprite's position. The new image
+ * takes effect at the next frame, so a caller that is about to drop the
+ * screen link or free the visible image waits one frame first. */
+static void cl_sprite_blank(cl_sprite *sprite)
+{
+    ChangeSprite(&sprite->screen->ViewPort, &sprite->simple, sprite->blank);
+}
+
+/* Detach the channel and free the image, blank, and record. The channel is
+ * freed first (on Kickstart 3.1, FreeSprite points it back at graphics' own
+ * null sprite), the display is rebuilt when a screen is still attached, and
+ * one frame passes before the images are freed, so the display no longer
+ * names them when they go. */
 static void cl_sprite_destroy(cl_sprite *sprite, int free_images)
 {
     if (sprite == NULL) {
@@ -5653,6 +5684,9 @@ static void cl_sprite_destroy(cl_sprite *sprite, int free_images)
         sprite->screen = NULL;
     }
     if (free_images) {
+        if (cl_video_ensure_graphics()) {
+            WaitTOF();
+        }
         if (sprite->image != NULL) {
             FreeMem(sprite->image, cl_sprite_image_bytes(sprite->height));
         }
@@ -5753,22 +5787,41 @@ BOOL cl_sprite_attach_screen(void *sprite_handle, void *screen_handle)
     return TRUE;
 }
 
-/* Detach a sprite from its screen before the screen is released. */
+/* Detach a sprite from its screen before the screen is released. The
+ * channel is blanked and a frame passes first, so nothing is left showing;
+ * the channel stays reserved for another screen. */
 void cl_sprite_detach(void *handle)
 {
     cl_sprite *sprite = (cl_sprite *)handle;
 
     if (sprite != NULL && sprite->screen != NULL) {
+        cl_sprite_blank(sprite);
+        if (cl_video_ensure_graphics()) {
+            WaitTOF();
+        }
         cl_sprite_release_mode(sprite);
         sprite->screen = NULL;
     }
 }
 
-/* Detach every channel that belongs to the closing screen. */
+/* Detach every channel that belongs to the closing screen. Each is blanked
+ * first and one frame passes (once, however many there are) before the screen
+ * goes, so sprite DMA no longer reads a visible image through its display. */
 static void cl_sprite_screen_closing(struct Screen *screen)
 {
     int index;
+    int blanked = 0;
 
+    for (index = 0; index < CL_SPRITE_COUNT; index++) {
+        cl_sprite *sprite = cl_sprite_channels[index];
+        if (sprite != NULL && sprite->screen == screen) {
+            cl_sprite_blank(sprite);
+            blanked = 1;
+        }
+    }
+    if (blanked && cl_video_ensure_graphics()) {
+        WaitTOF();
+    }
     for (index = 0; index < CL_SPRITE_COUNT; index++) {
         cl_sprite *sprite = cl_sprite_channels[index];
         if (sprite != NULL && sprite->screen == screen) {
@@ -7188,7 +7241,9 @@ BOOL cl_layer_size(void *handle, LONG dw, LONG dh)
     return FALSE;
 }
 
-/* Fill an inclusive rectangle through the layer's clipped RastPort. */
+/* Fill an inclusive rectangle through the layer's clipped RastPort. The
+ * fill runs on the blitter, so the call waits for it: the program may read
+ * the same bitmap with the CPU as soon as it returns. */
 void cl_layer_fill(void *handle, LONG x1, LONG y1, LONG x2, LONG y2, UBYTE pen)
 {
     cl_layer *layer = (cl_layer *)handle;
@@ -7198,9 +7253,10 @@ void cl_layer_fill(void *handle, LONG x1, LONG y1, LONG x2, LONG y2, UBYTE pen)
     }
     SetAPen(layer->layer->rp, (ULONG)pen);
     RectFill(layer->layer->rp, x1, y1, x2, y2);
+    WaitBlit();
 }
 
-/* Clear the whole layer. */
+/* Clear the whole layer, waiting for the blitter as the fill does. */
 void cl_layer_clear(void *handle, UBYTE pen)
 {
     cl_layer *layer = (cl_layer *)handle;
@@ -7209,9 +7265,11 @@ void cl_layer_clear(void *handle, UBYTE pen)
         return;
     }
     SetRast(layer->layer->rp, (ULONG)pen);
+    WaitBlit();
 }
 
-/* Draw text through the layer's clipped RastPort. */
+/* Draw text through the layer's clipped RastPort, waiting for the blitter
+ * before returning as the fill does. */
 void cl_layer_text(void *handle, void *font_handle, LONG x, LONG y, UBYTE pen,
                    APTR text, ULONG count)
 {
@@ -7230,6 +7288,7 @@ void cl_layer_text(void *handle, void *font_handle, LONG x, LONG y, UBYTE pen,
     SetAPen(rast_port, (ULONG)pen);
     Move(rast_port, x, y);
     (void)Text(rast_port, (STRPTR)text, count);
+    WaitBlit();
     (void)SetFont(rast_port, old_font);
 }
 

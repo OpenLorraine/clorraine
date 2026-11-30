@@ -17,6 +17,10 @@ The PNG is written with the Python standard library only, so the smoke tests do
 not need Pillow. `--scale` enlarges the image with nearest-neighbour sampling,
 which keeps the pixel-art look readable when the 640x256 screen is shown in a
 report.
+
+`--palette N` prints the capture's first N palette entries as `RRGGBB` hex,
+one per line, and writes no PNG; the gates use it to check the colours a
+capture recorded before any golden compare.
 """
 
 from __future__ import annotations
@@ -112,11 +116,23 @@ def main(argv: list[str]) -> int:
         default=1,
         help="nearest-neighbour enlargement factor (default: 1)",
     )
+    parser.add_argument(
+        "--palette",
+        type=int,
+        metavar="N",
+        help="print the first N palette entries as RRGGBB and write no PNG",
+    )
     args = parser.parse_args(argv)
     if args.scale < 1:
         parser.error("--scale must be at least 1")
 
     width, height, depth, bytes_per_row, palette, planes = read_capture(args.capture)
+    if args.palette is not None:
+        if args.palette < 1 or args.palette > len(palette):
+            parser.error(f"--palette must be 1..{len(palette)} for this capture")
+        for red, green, blue in palette[: args.palette]:
+            print(f"{red:02x}{green:02x}{blue:02x}")
+        return 0
     rows = to_rgb_rows(
         width, height, depth, bytes_per_row, palette, planes, args.scale
     )

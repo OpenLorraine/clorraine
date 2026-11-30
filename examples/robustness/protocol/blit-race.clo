@@ -1,0 +1,36 @@
+// Blitter-wait probe for Kickstart 1.3: a layer fill runs on the blitter, and
+// the program reads the same bitmap with the CPU straight after the call. The
+// fill must be finished when layerFill returns, so the last pixel it writes is
+// already set and the bitmap does not change afterwards.
+module robustness.protocol.blit_race;
+
+import { Bitmap, newBitmap, freeBitmap, bitmapPlaneBit, bitmapChecksum }
+    from std.amiga.video;
+import { Layer, newLayer, freeLayer, layerFill } from std.amiga.layers;
+import { delayTicks } from std.amiga.dos;
+import { println } from std.io;
+
+func main(): i32 {
+    let made: Bitmap? = newBitmap(320, 256, 1);
+    if (made == null) {
+        println("blitrace: err bitmap");
+        return 1;
+    }
+    let bitmap: Bitmap = made;
+    let layerMade: Layer? = newLayer(bitmap, 0, 0, 319, 255);
+    if (layerMade == null) {
+        println("blitrace: err layer");
+        return 1;
+    }
+    let layer: Layer = layerMade;
+    layerFill(layer, 0, 0, 319, 255, 1);
+    let last: bool = bitmapPlaneBit(bitmap, 0, 319, 255);
+    let first: u32 = bitmapChecksum(bitmap);
+    delayTicks(2);
+    let second: u32 = bitmapChecksum(bitmap);
+    let same: bool = first == second;
+    freeLayer(layer);
+    freeBitmap(bitmap);
+    println($"blitrace: ok last {last} same {same}");
+    return 0;
+}

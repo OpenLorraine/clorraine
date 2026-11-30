@@ -135,6 +135,10 @@ export func openScreenHires(width: i32, height: i32, depth: u8,
 /// as big-endian 16-bit values, the palette as 8-bit RGB triples, and the
 /// bitplanes. `path` is an AmigaDOS path; the caller must have a writable
 /// volume. Returns `true` on success.
+///
+/// The capture holds the drawing queued before the call: it waits for the
+/// blitter once before it reads the planes. The palette is read through
+/// graphics.library, so it is the screen's real colours on every Kickstart.
 export func saveScreen(borrow screen: Screen, path: cstring): bool {
     return cl_screen_save_native(screen, path);
 }

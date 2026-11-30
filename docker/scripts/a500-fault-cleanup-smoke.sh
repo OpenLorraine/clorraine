@@ -53,9 +53,10 @@ done_marker="fault-cleanup-done"
 # is `fail` when the probe must leave with a failing return code (20, after a
 # fault or a break) and `ok` when it must return normally. The memory column
 # is `chip` for the probes whose free chip and total memory must also come
-# back exactly: device-fault, which loads only ROM-resident code, and
-# text-clip, which must free the temporary raster its clipped text uses;
-# every other probe uses `-`.
+# back exactly: device-fault, which loads only ROM-resident code, text-clip,
+# which must free the temporary raster its clipped text uses, and
+# sprite-close, which drops a screen before the sprite shown on it; every
+# other probe uses `-`.
 # A trailing `break` makes the gate press Ctrl-C once while the probe waits.
 # A trailing `irq` runs the probe under the interrupt-chain fixture; its
 # output is checked against the fixture's counts instead of a literal line.
@@ -71,6 +72,8 @@ CASES=(
     "break-timer|waiting\n***Break|fail|-|break"
     "break-own-mask|waiting\nbreak bit|ok|-|break"
     "irq-probe|-|ok|-|irq"
+    "blit-race|blitrace: ok last true same true|ok|-"
+    "sprite-close|spriteclose: ok|ok|chip"
     "text-clip|textclip: ok w 32 h 8|ok|chip"
 )
 

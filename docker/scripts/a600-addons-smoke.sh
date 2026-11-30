@@ -264,6 +264,14 @@ if ! grep -aq 'asl.txt' "${hd}/asl-path.txt" 2>/dev/null; then
     exit 1
 fi
 
+# The capture must record the Kickstart 2.0-3.1 default palette (0AAA 0000
+# 0FFF 068B) for its first four pens. This gate keeps no golden for the
+# capture; the check guards the colours the capture records.
+palette="$(python3 "${script_dir}/cscr2png.py" "${hd}/a600-intuition.cscr" "${work}/palette.png" --palette 4 | tr '\n' ' ')"
+if [ "${palette}" != "aaaaaa 000000 ffffff 6688bb " ]; then
+    echo "a600-addons-smoke: the capture's palette is '${palette}', not the default 'aaaaaa 000000 ffffff 6688bb'" >&2
+    exit 1
+fi
 python3 "${script_dir}/cscr2png.py" "${hd}/a600-intuition.cscr" "${work}/intuition.png" --scale 2 >/dev/null
 colors="$(identify -format '%k' "${work}/intuition.png" 2>/dev/null || echo 0)"
 if [ "${colors}" -lt 2 ] 2>/dev/null; then

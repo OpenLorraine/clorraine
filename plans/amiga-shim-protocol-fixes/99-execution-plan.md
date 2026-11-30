@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-11-30 23:24
-> **Progress**: 12/57 tasks (21%)
+> **Last Updated**: 2026-12-01 00:03
+> **Progress**: 22/57 tasks (39%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -188,38 +188,77 @@ Rules for every task:
 
 ## Phase 2: Graphics
 
-> **Phase baseline tree**: _(recorded by exec-plan)_
+> **Phase baseline tree**: 57ebeba9a82953def1ec96dc38d29f1833b0155c (commit `92da0fb9`)
 > **Reasoning**: high — goldens are regenerated, so the independent palette and pixel checks must hold before any golden changes.
 
 ### Step 2.1: Specification tests
 
 **Reference**: [07](07-testing-strategy.md) ST-7..ST-12, ST-24, ST-25 · [03-06 §Palette checks](03-06-gates-and-docs.md#palette-checks) · AR-7, AR-13, AR-30
 
-- [ ] 2.1.1 [spec-author] Write the probes `blit-race` (reading the fill's last pixel at once, then the checksums) and `sprite-close`, their ST-24 entries, and their A500 cases (ST-7, ST-12) — `examples/robustness/protocol/`, `compiler/tests/amiga_protocol_spec_test.rs`, `docker/scripts/a500-fault-cleanup-smoke.sh`
-- [ ] 2.1.2 [spec-author] Add `--palette N` to the CSCR converter and the ST-8/ST-9 palette assertions, placed before each golden compare — `docker/scripts/cscr2png.py`, `docker/scripts/a1200-workbench-smoke.sh`, `docker/scripts/a1200-ks30-addons-smoke.sh`, `docker/scripts/a600-addons-smoke.sh`
-- [ ] 2.1.3 Red phase: the spec suite and `make sdk-a500-fault-cleanup sdk-a1200-workbench sdk-a1200-ks30-addons sdk-a600-addons sdk-a1200-addons`. Record ST-8 and ST-9 failing (`aaaa00 …`), ST-7's result, and ST-12 and ST-25 as guards
+- [x] 2.1.1 [spec-author] Write the probes `blit-race` (reading the fill's last pixel at once, then the checksums) and `sprite-close`, their ST-24 entries, and their A500 cases (ST-7, ST-12) — `examples/robustness/protocol/`, `compiler/tests/amiga_protocol_spec_test.rs`, `docker/scripts/a500-fault-cleanup-smoke.sh` ✅ (completed: 2026-11-30 23:33)
+- [x] 2.1.2 [spec-author] Add `--palette N` to the CSCR converter and the ST-8/ST-9 palette assertions, placed before each golden compare — `docker/scripts/cscr2png.py`, `docker/scripts/a1200-workbench-smoke.sh`, `docker/scripts/a1200-ks30-addons-smoke.sh`, `docker/scripts/a600-addons-smoke.sh` ✅ (completed: 2026-11-30 23:33)
+- [x] 2.1.3 Red phase: the spec suite and `make sdk-a500-fault-cleanup sdk-a1200-workbench sdk-a1200-ks30-addons sdk-a600-addons sdk-a1200-addons`. Record ST-8 and ST-9 failing (`aaaa00 …`), ST-7's result, and ST-12 and ST-25 as guards ✅ (completed: 2026-11-30 23:33)
+
+> **Red phase (2.1.3), 2026-11-30:** spec suite 2/2. Gates:
+> - **ST-8 (A1200/KS3.1) and ST-9 (A1200/KS3.0, A600/KS2.05):** red on all three captures,
+>   with palette `aaaa00 00ffff 66bb00 ffffff` against `aaaaaa 000000 ffffff 6688bb`.
+> - **ST-7:** `blitrace: ok last true same true` before the fix. The A500 blitter finished the
+>   full-screen fill before the CPU read it; 07 lists this as a timing race that may pass.
+> - **Guards:** ST-12 `spriteclose: ok` with walker before = after, including chip and mem.
+>   ST-25 (`pub:` line and CSCR header) passes, and every other leg passes.
 
 ### Step 2.2: Implementation
 
 **Reference**: [03-02](03-02-graphics.md) · AR-6, AR-13, AR-23, AR-30
 
-- [ ] 2.2.1 `WaitBlit` at the end of the three layer helpers; in `cl_screen_save_native`, open graphics (FALSE before any file on failure), then `WaitBlit`, before any plane is read; update `region-free.clo`'s comment — `compiler/runtime/shim_hosted_amiga.c`, `examples/robustness/crash-safety/region-free.clo`
-- [ ] 2.2.2 Capture palette through `GetRGB32` (V39+) or `GetRGB4`, with `GetRGB32` declared under `#ifndef` with the exact NDK 3.x prototype; remove the byte-triple branch; update the doc comment at `amiga_intuition_impl_test.rs:619` — `compiler/runtime/shim_hosted_amiga.c`, `compiler/tests/amiga_intuition_impl_test.rs`
-- [ ] 2.2.3 Sprite blank in screen close (every sprite, then one frame wait) and in `spriteDetach`; frame wait before freeing images; sprite docs — `compiler/runtime/shim_hosted_amiga.c`, `stdlib/std.amiga.sprite.clo`
-- [ ] 2.2.4 Green phase. ST-7, the ST-8/ST-9 palette lines, ST-12 and ST-25 pass. Then:
+- [x] 2.2.1 `WaitBlit` at the end of the three layer helpers; in `cl_screen_save_native`, open graphics (FALSE before any file on failure), then `WaitBlit`, before any plane is read; update `region-free.clo`'s comment — `compiler/runtime/shim_hosted_amiga.c`, `examples/robustness/crash-safety/region-free.clo` ✅ (completed: 2026-11-30 23:45)
+- [x] 2.2.2 Capture palette through `GetRGB32` (V39+) or `GetRGB4`, with `GetRGB32` declared under `#ifndef` with the exact NDK 3.x prototype; remove the byte-triple branch; update the doc comment at `amiga_intuition_impl_test.rs:619` — `compiler/runtime/shim_hosted_amiga.c`, `compiler/tests/amiga_intuition_impl_test.rs` ✅ (completed: 2026-11-30 23:45)
+- [x] 2.2.3 Sprite blank in screen close (every sprite, then one frame wait) and in `spriteDetach`; frame wait before freeing images; sprite docs — `compiler/runtime/shim_hosted_amiga.c`, `stdlib/std.amiga.sprite.clo` ✅ (completed: 2026-11-30 23:45)
+- [x] 2.2.4 Green phase. ST-7, the ST-8/ST-9 palette lines, ST-12 and ST-25 pass. Then: ✅ (completed: 2026-11-30 23:45)
   - regenerate the three A1200 goldens with `CAPTURE_GOLDEN=1`;
   - run the ST-10 one-off index-image check;
   - confirm ST-11 (`a500-gui.png` byte-identical);
   - record the results here.
 
+> **Green phase (2.2.4), 2026-11-30:** spec suite 2/2. Gates:
+> - **ST-8:** `CAPTURE_GOLDEN=1 make sdk-a1200-workbench` passed its palette assertion and then
+>   wrote the two goldens; the normal run compares AE 0.
+> - **ST-9:** the same for `a1200-ks30-boopsi.png`; the A600 palette check passes.
+> - **ST-10:** `a1200-workbench.png` 1280x512 and `-icon.png` 160x120 map 3 colours one-to-one
+>   (`00ffff→000000`, `66bb00→ffffff`, `aaaa00→aaaaaa`); `a1200-ks30-boopsi.png` 640x400 maps 2
+>   (`00ffff→000000`, `aaaa00→aaaaaa`). Same size and index image.
+> - **ST-11:** `a500-gui.png` byte-identical; `sdk-a500-gui` OK.
+> - **ST-7:** `blitrace: ok last true same true`. **ST-12:** `spriteclose: ok`, walker equal
+>   including chip and mem. **ST-25:** `sdk-a1200-addons` OK.
+
 ### Step 2.3: Implementation tests, docs, and hardening
 
-- [ ] 2.3.1 Write the phase's function-scoped impl pins, including AR-23's guard and version-check pin and the capture's open → wait → `fopen` order — `compiler/tests/amiga_protocol_impl_test.rs`
-- [ ] 2.3.2 Docs for this phase: both known-limitations files (sprites, the capture, the other layer operations as #141); the Phase 2 rows of 03-06 §Docs; stdlib docs `layers`, `intuition` (`saveScreen`), `workbench` (`savePublicScreen`); then `make sdk-registry` — `docs/known-limitations.md`, `site/guide/known-limitations.md`, `docs/amiga-sdk/registry.tsv`, `docs/amiga-sdk/coverage.md`, `AGENTS.md`, `stdlib/std.amiga.layers.clo`, `stdlib/std.amiga.intuition.clo`, `stdlib/std.amiga.workbench.clo`
-- [ ] 2.3.3 Phase gate: `make check`, `make corpus-amiga` (the `GetRGB32` declaration on vbcc), `make sdk-a500-fault-cleanup sdk-a500-gui sdk-a500-sprites sdk-a500-text sdk-a500-assets sdk-a600-addons sdk-a1200-addons sdk-a1200-workbench sdk-a1200-ks30-addons`; then the phase review
+- [x] 2.3.1 Write the phase's function-scoped impl pins, including AR-23's guard and version-check pin and the capture's open → wait → `fopen` order — `compiler/tests/amiga_protocol_impl_test.rs` ✅ (completed: 2026-11-30 23:45)
+- [x] 2.3.2 Docs for this phase: both known-limitations files (sprites, the capture, the other layer operations as #141); the Phase 2 rows of 03-06 §Docs; stdlib docs `layers`, `intuition` (`saveScreen`), `workbench` (`savePublicScreen`); then `make sdk-registry` — `docs/known-limitations.md`, `site/guide/known-limitations.md`, `docs/amiga-sdk/registry.tsv`, `docs/amiga-sdk/coverage.md`, `AGENTS.md`, `stdlib/std.amiga.layers.clo`, `stdlib/std.amiga.intuition.clo`, `stdlib/std.amiga.workbench.clo` ✅ (completed: 2026-11-30 23:45)
+- [x] 2.3.3 Phase gate: `make check`, `make corpus-amiga` (the `GetRGB32` declaration on vbcc), `make sdk-a500-fault-cleanup sdk-a500-gui sdk-a500-sprites sdk-a500-text sdk-a500-assets sdk-a600-addons sdk-a1200-addons sdk-a1200-workbench sdk-a1200-ks30-addons`; then the phase review ✅ (completed: 2026-12-01 00:03)
+
+> **Phase review, 2026-12-01:** correctness reviewer (general agent with the project brief),
+> `amiga-platform-reviewer`, and `memory-safety-auditor`. **SR-001 (major, delegated ruling):**
+> the claim that a freed sprite channel can keep naming its freed blank buffer was tested with a
+> test-only probe:
+> - On A600/KS3.1 (graphics V40), `copinit` channel 2 reads `sprstop` before, the image when shown,
+>   and the blank when blanked. It is back on `sprstop` after `FreeSprite`, both with the screen
+>   open and after `CloseScreen` (`FreeSprite` alone repoints it).
+> - On A500/KS1.3, `copinit` never names the channel, so that model does not apply;
+>   `SimpleSprites[2]` is 0 after `FreeSprite`.
+>
+> No code change for the hazard; the comments and known limitations now state only what was
+> measured, and 1.3 stays the plan's residual limit 6. The minors SR-002, SR-003, SA-001 and
+> RV-001 are fixed (wording; guards labelled as guards). Ledger: [05-findings.md](05-findings.md).
+
+> **Phase gate (2.3.3), 2026-12-01:** `make check` 169 suites, 4750 passed, 0 failed;
+> `make corpus-amiga` (gcc + vbcc, with the `GetRGB32` declaration) all match;
+> `sdk-a500-sprites`, `sdk-a500-text`, `sdk-a500-assets` OK. Green-phase runs on the final
+> runtime: `sdk-a500-fault-cleanup`, `sdk-a500-gui`, `sdk-a600-addons`, `sdk-a1200-addons`,
+> `sdk-a1200-workbench`, `sdk-a1200-ks30-addons` OK (later changes: comments and docs only).
 
 **Deliverables**:
-- [ ] ST-7..ST-12 and ST-25 green; three goldens regenerated with ST-10 evidence; Phase 2 docs current
+- [x] ST-7..ST-12 and ST-25 green; three goldens regenerated with ST-10 evidence; Phase 2 docs current
 
 **Task verify**: `make check`
 **Verify (gate)**: as 2.3.3

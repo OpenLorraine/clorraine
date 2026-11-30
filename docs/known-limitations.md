@@ -536,3 +536,26 @@ CIA-A server passes on); it cannot claim the interrupt for its own hardware and
 must be short. The A500/Kickstart 1.3 and A1200/Kickstart 3.1 gates run a
 test-only fixture whose servers sit below the program's and count every pass
 that reaches them.
+
+## 20. Graphics: blitter waits, captures, and sprites
+
+- **Blitter waits.** `layerFill`, `layerClear`, and `layerText` return after
+  the blitter has finished, so a CPU read of the same bitmap sees the drawing.
+  `layerMove`, `layerSize`, `newLayer`, and `freeLayer` still return before the
+  blitter finishes (issue #141); a program that reads the bitmap with the CPU
+  right after one of them can see a partial result.
+- **Captures.** `saveScreen` and `savePublicScreen` wait for the blitter once
+  and then write the planes with DOS I/O. They hold the drawing queued before
+  the call; another task drawing on a public screen during the write can show
+  in the file. The palette is read through graphics.library (`GetRGB32` on
+  V39 and later, `GetRGB4` before); the A600/KS2.05, A1200/KS3.0, and
+  A1200/KS3.1 gates assert the default four colours before comparing their
+  goldens.
+- **Sprites.** A sprite is blanked, and a frame passes, when its screen closes
+  or `spriteDetach` runs; freeing a sprite frees its channel, then waits a
+  frame before its images go. On Kickstart 3.1 a test program measured the
+  freed channel pointing back at graphics' own null sprite, both when the
+  screen is still open and when it closed first. On Kickstart 1.3 the channel
+  pointer is not observable that way; the free order rests on source-order
+  tests, and the A500 walker and `sprite-close` probe are regression guards
+  (they passed before the fix too).

@@ -153,7 +153,9 @@ export func replyAppMessage(take message: AppMessage): void {
 /// Returns false for a null/unknown screen or an unwritable path. The capture
 /// may be the program's first Intuition call: the runtime opens
 /// intuition.library for it, and returns false when version 36 or later
-/// cannot be opened.
+/// cannot be opened. It also opens graphics.library itself. The capture holds
+/// the drawing queued before the call; another task, such as Workbench, can
+/// still draw while the file is written.
 export func savePublicScreen(name: cstring, path: cstring): bool {
     return cl_save_public_screen(name, path);
 }

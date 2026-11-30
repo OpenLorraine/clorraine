@@ -171,3 +171,110 @@ fn the_nonvolatile_delete_protects_d2_across_the_library_call() {
         ],
     );
 }
+
+/// The three layer helpers wait for the blitter after their drawing call, so
+/// a CPU read of the same bitmap right after the call sees the finished
+/// drawing. The text helper waits before it restores the font, which does not
+/// blit.
+#[test]
+fn the_layer_helpers_wait_for_the_blitter_before_returning() {
+    let source = shim("shim_hosted_amiga.c");
+    let fill = body(
+        &source,
+        "void cl_layer_fill(void *handle, LONG x1, LONG y1, LONG x2, LONG y2, UBYTE pen)",
+    );
+    assert_order("fill", fill, &["RectFill(layer->layer->rp, x1, y1, x2, y2);", "WaitBlit();\n}"]);
+    let clear = body(&source, "void cl_layer_clear(void *handle, UBYTE pen)");
+    assert_order("clear", clear, &["SetRast(layer->layer->rp, (ULONG)pen);", "WaitBlit();\n}"]);
+    let text = body(
+        &source,
+        "void cl_layer_text(void *handle, void *font_handle, LONG x, LONG y, UBYTE pen,\n                   APTR text, ULONG count)",
+    );
+    assert_order(
+        "text",
+        text,
+        &[
+            "(void)Text(rast_port, (STRPTR)text, count);",
+            "WaitBlit();",
+            "(void)SetFont(rast_port, old_font);\n}",
+        ],
+    );
+}
+
+/// The capture opens graphics itself before it creates the file, waits for
+/// the blitter once before any plane is read, and reads the colours through
+/// graphics: `GetRGB32` only on V39 and later, `GetRGB4` before, and never the
+/// ColorMap's private table.
+#[test]
+fn the_capture_opens_graphics_waits_and_reads_colours_through_graphics() {
+    let source = shim("shim_hosted_amiga.c");
+    assert_order(
+        "getrgb32-declaration",
+        &source,
+        &[
+            "#ifndef GetRGB32",
+            "extern VOID __stdargs GetRGB32(CONST struct ColorMap *cm, ULONG firstcolor, ULONG ncolors,\n                               ULONG *table);",
+            "#endif",
+            "BOOL cl_screen_save_native(void *screen_handle, char *path)",
+        ],
+    );
+    let capture = body(&source, "BOOL cl_screen_save_native(void *screen_handle, char *path)");
+    assert_order(
+        "capture",
+        capture,
+        &[
+            "if (cl_lib_open(&GfxBase, \"graphics.library\", 33) == NULL) {",
+            "return FALSE;",
+            "WaitBlit();",
+            "file = fopen(path, \"wb\");",
+            "if (GfxBase->LibNode.lib_Version >= 39) {",
+            "GetRGB32(colormap, (ULONG)index, 1, rgb32);",
+            "} else {",
+            "GetRGB4(colormap, (LONG)index)",
+            "fwrite(data, 1, plane_bytes, file)",
+        ],
+    );
+    assert_eq!(capture.matches("GetRGB32(").count(), 1, "one guarded GetRGB32 call:\n{capture}");
+    for gone in ["table[index", "colormap->Type", "UBYTE *table"] {
+        assert_absent("capture", capture, gone);
+    }
+}
+
+/// A screen that closes with sprites still on it blanks every one of them,
+/// waits one frame however many there are, and only then drops the link. A
+/// detach blanks and waits before it releases the mode. A destroy frees the
+/// channel, rebuilds the display, and waits a frame before it frees the
+/// images, so sprite DMA never reads freed chip memory.
+#[test]
+fn sprites_are_blanked_and_waited_out_before_their_screen_or_image_goes() {
+    let source = shim("shim_hosted_amiga.c");
+    assert_order(
+        "blank",
+        body(&source, "static void cl_sprite_blank(cl_sprite *sprite)"),
+        &["ChangeSprite(&sprite->screen->ViewPort, &sprite->simple, sprite->blank);"],
+    );
+    let closing = body(&source, "static void cl_sprite_screen_closing(struct Screen *screen)");
+    assert_order(
+        "closing",
+        closing,
+        &["cl_sprite_blank(sprite);", "blanked = 1;", "WaitTOF();", "sprite->owns_sprites_flag = 0;", "sprite->screen = NULL;"],
+    );
+    assert_eq!(closing.matches("WaitTOF()").count(), 1, "one frame wait per close:\n{closing}");
+    assert_order(
+        "detach",
+        body(&source, "void cl_sprite_detach(void *handle)"),
+        &["cl_sprite_blank(sprite);", "WaitTOF();", "cl_sprite_release_mode(sprite);", "sprite->screen = NULL;"],
+    );
+    assert_order(
+        "destroy",
+        body(&source, "static void cl_sprite_destroy(cl_sprite *sprite, int free_images)"),
+        &[
+            "(void)FreeSprite((WORD)sprite->simple.num);",
+            "RethinkDisplay();",
+            "if (free_images) {",
+            "WaitTOF();",
+            "FreeMem(sprite->image, cl_sprite_image_bytes(sprite->height));",
+            "FreeMem(sprite->blank, cl_sprite_image_bytes(sprite->height));",
+        ],
+    );
+}

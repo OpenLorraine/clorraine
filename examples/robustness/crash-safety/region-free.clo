@@ -6,8 +6,9 @@
 // comparison fills both layers' bitmaps and compares their checksums; the
 // result line shows the machine survived the last free.
 //
-// Layer drawing returns before the blitter finishes, so a fill on a scratch
-// bitmap, which waits for the blitter, runs before each checksum.
+// Layer drawing waits for the blitter before it returns. The fill on a
+// scratch bitmap before each checksum is kept so the probe stays identical to
+// its recorded runs.
 module robustness.crash_safety.region_free;
 
 import { Bitmap, newBitmap, freeBitmap, bitmapFill, bitmapChecksum }

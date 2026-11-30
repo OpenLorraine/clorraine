@@ -7788,6 +7788,7 @@ cl_sprite_animation_show
 cl_sprite_animation_show_frame
 cl_sprite_attach
 cl_sprite_attach_screen
+cl_sprite_blank
 cl_sprite_change_image
 cl_sprite_channel
 cl_sprite_channels

@@ -61,16 +61,21 @@ export func layerSize(borrow layer: Layer, dw: i32, dh: i32): bool {
 }
 
 /// Fills an inclusive rectangle in the layer; the layer clip applies.
+///
+/// The call returns after the blitter has finished, so the program may read
+/// the bitmap with the CPU straight away. `layerClear` and `layerText` wait the
+/// same way; `layerMove`, `layerSize`, `newLayer`, and `freeLayer` do not.
 export func layerFill(borrow layer: Layer, x1: i32, y1: i32, x2: i32, y2: i32, pen: u8): void {
     cl_layer_fill(layer, x1, y1, x2, y2, pen);
 }
 
-/// Clears the whole layer to `pen`.
+/// Clears the whole layer to `pen`, returning after the blitter has finished.
 export func layerClear(borrow layer: Layer, pen: u8): void {
     cl_layer_clear(layer, pen);
 }
 
-/// Draws text into the layer; the layer clip applies.
+/// Draws text into the layer; the layer clip applies. The call returns after
+/// the blitter has finished.
 export func layerText(borrow layer: Layer, borrow font: Font, x: i32, y: i32, pen: u8, const text: u8[]): void {
     unsafe {
         cl_layer_text(layer, font, x, y, pen, raw u8(text.ptr), u32(len(text)));

@@ -616,7 +616,7 @@ fn the_requester_alert_and_pointer_calls_are_pinned() {
                   "FreeMem(handle->title, CL_WINDOW_TEXT_MAX + 1)");
 }
 
-/// The 1.3 shim contains no 2.0+ requester, palette, or window call.
+/// The 1.3 shim contains no unguarded 2.0+ requester, palette, or window call.
 #[test]
 fn the_intuition_shim_has_no_20_plus_calls() {
     // The optional suffix is appended after the program, so the 1.3-clean

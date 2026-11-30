@@ -107,16 +107,18 @@ export func spriteHide(borrow sprite: Sprite): void {
 ///
 /// Call this after `openScreen`, `newSprite`, and `setPixels`, and before the
 /// screen is released. The call rebuilds the screen's display list so the
-/// sprite appears. Call `spriteDetach` before freeing the screen; the sprite
-/// handle may outlive the screen afterwards.
+/// sprite appears. When the screen is released while the sprite is still
+/// attached, the channel is blanked and detached first; the sprite handle may
+/// outlive the screen and can be attached to another one.
 export func spriteAttachScreen(borrow sprite: Sprite, borrow screen: Screen): bool {
     return cl_sprite_attach_screen(sprite, screen);
 }
 
 /// Detaches the sprite from its screen or display without freeing it.
 ///
-/// Call this after hiding the sprite and before releasing the screen/display;
-/// the sprite's own drop then has no dangling viewport pointer.
+/// The channel is blanked and one frame passes before the link to the screen
+/// goes, so nothing is left showing; the channel stays reserved and the sprite
+/// can be attached to another screen.
 export func spriteDetach(borrow sprite: Sprite): void {
     cl_sprite_detach(sprite);
 }

@@ -155,6 +155,14 @@ if [ "${boopsi}" != "${expected_boopsi}" ]; then
     exit 1
 fi
 
+# The capture must record the Kickstart 2.0-3.1 default palette (0AAA 0000
+# 0FFF 068B) for its first four pens. This is checked before any golden is
+# compared or rewritten, so a golden can never pin wrong colours.
+palette="$(python3 "${script_dir}/cscr2png.py" "${hd}/a1200-ks30-boopsi.cscr" "${work}/palette.png" --palette 4 | tr '\n' ' ')"
+if [ "${palette}" != "aaaaaa 000000 ffffff 6688bb " ]; then
+    echo "a1200-ks30-addons-smoke: the capture's palette is '${palette}', not the default 'aaaaaa 000000 ffffff 6688bb'" >&2
+    exit 1
+fi
 python3 "${script_dir}/cscr2png.py" "${hd}/a1200-ks30-boopsi.cscr" "${work}/boopsi.png" --scale 2
 colors="$(identify -format '%k' "${work}/boopsi.png" 2>/dev/null || echo 0)"
 if [ "${colors}" -lt 2 ] 2>/dev/null; then

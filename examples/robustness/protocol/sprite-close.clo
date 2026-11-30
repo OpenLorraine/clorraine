@@ -1,0 +1,47 @@
+// Sprite probe for Kickstart 1.3: a sprite shown on a screen outlives the
+// screen. Closing the screen must blank the sprite channel before the screen's
+// display goes, and freeing the sprite afterwards must leave no sprite DMA
+// reading its freed image. The gate's walker checks that the channel, chip
+// memory, and every other system state come back as they were.
+module robustness.protocol.sprite_close;
+
+import { Screen, openScreen } from std.amiga.intuition;
+import { Sprite, newSprite, freeSprite, spriteSetPixels, spriteMove,
+         spriteShow, spriteAttachScreen } from std.amiga.sprite;
+import { delayTicks } from std.amiga.dos;
+import { slice } from std.mem;
+import { println } from std.io;
+
+/// Takes the screen and drops it at the end of the call, so the screen closes
+/// while the sprite is still attached to it.
+func closeFirst(take screen: Screen): void {
+}
+
+func main(): i32 {
+    let made: Sprite? = newSprite(2, 8);
+    if (made == null) {
+        println("spriteclose: err sprite");
+        return 1;
+    }
+    let sprite: Sprite = made;
+    let opened: Screen? = openScreen(320, 200, 2, "Sprite close");
+    if (opened == null) {
+        println("spriteclose: err screen");
+        return 1;
+    }
+    let screen: Screen = opened;
+    let pixels: u8[128] = [; 1];
+    spriteSetPixels(sprite, slice(pixels, 0, 128));
+    spriteMove(sprite, 160, 100);
+    spriteShow(sprite);
+    if (!spriteAttachScreen(sprite, screen)) {
+        println("spriteclose: err attach");
+        return 1;
+    }
+    delayTicks(10);
+    closeFirst(screen);
+    delayTicks(10);
+    freeSprite(sprite);
+    println("spriteclose: ok");
+    return 0;
+}
