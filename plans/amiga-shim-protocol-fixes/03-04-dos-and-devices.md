@@ -36,22 +36,41 @@ static void cl_dos_restore_dir(void *unused); /* CurrentDir(start); UnLock the s
 **Decision per AR-22:** `cl_dos_volumeinfo_new` (`:621`), `cl_dos_current_dir_name` (`:779`), and
 `cl_dos_parent_dir_name` (`:805`) allocate the block with
 `AllocMem(sizeof(struct FileInfoBlock), MEMF_PUBLIC | MEMF_CLEAR)` (longword-aligned by exec) and
-free it on every return path, as `cl_dos_pathinfo_new` does. An allocation failure returns each
-function's existing failure value (NULL, or a count of -1, per its stdlib doc).
+free it on every return path, as `cl_dos_pathinfo_new` does. On an allocation failure:
+- `cl_dos_current_dir_name` and `cl_dos_parent_dir_name` return 0, their existing "nothing
+  copied" value (`:782-797`, `:808-827`; the stdlib docs say "returns the number copied");
+- `cl_dos_volumeinfo_new` needs the block only for its `Examine` fallback name (`:656`). It
+  allocates the block on that path only. If that allocation fails, it keeps its result with an
+  empty name, the same result a failed `Examine` gives today; a successful `Info` is never turned
+  into NULL.
+
+Each pin is function-scoped and asserts that no `struct FileInfoBlock fib;` local remains.
 
 ## Chip memory below V36
 
 **Decision per AR-18:** when `SysBase->LibNode.lib_Version < 36`:
 
 - `cl_device_set_buffer` (`:4264`) allocates `MEMF_CHIP | MEMF_PUBLIC | MEMF_CLEAR`.
-- `cl_device_do_io` (`:4305-4335`), for `length != 0` and
-  `(TypeOfMem(data) & MEMF_CHIP) == 0`: allocate a chip bounce buffer of `length`, copy the
-  caller's bytes in, run the request over it, copy `length` bytes back to the caller (the shim does
-  not know the transfer direction), and free it. The bounce is held in the device record
-  (`device->bounce`, `device->bounce_length`), so the device's existing exit-registry release
-  frees it if a Ctrl-C ends the program inside `cl_wait_io_or_break`.
+- `cl_device_do_io` (`:4310-4333`), for `length != 0` and
+  `(TypeOfMem(data) & MEMF_CHIP) == 0` (`TypeOfMem` is V33; a 0 result, memory in no list, also
+  bounces): allocate a chip bounce buffer of `length`, copy the caller's bytes in, run the
+  request over it, and after the wait returns copy `length` bytes back to the caller (the shim
+  does not know the transfer direction; after a write the bytes are identical) and free it. The
+  bounce is held in the device record (`device->bounce`, `device->bounce_length`).
+- On Ctrl-C inside `cl_wait_io_or_break` (`:322-340`) the request is aborted and reaped before
+  the exit (existing). The device's exit release, `cl_release_device` → `cl_device_close`
+  (`:4142-4171`), today frees only `device->buffer`. It gains: free `device->bounce` (when
+  non-NULL) after the request is reaped and before `CloseDevice`. The normal path and this release
+  are pinned, function-scoped. Ctrl-C during a bounced request has no gate case; its evidence is
+  that pin, recorded in 07.
 - A failed bounce allocation returns -1 without sending the request, as an invalid argument does.
 - At V36 and later, and for chip buffers, both paths are unchanged.
+- The existing pins `amiga_exec_impl_test.rs:427`
+  (`device->buffer = AllocMem(length, MEMF_PUBLIC | MEMF_CLEAR);`) and `:431`
+  (`device->request.io_Data = data;`) change in the same task as the code they pin (4.2.3).
+- A command whose device keeps `io_Data` after the request completes (for example
+  `IND_ADDHANDLER`) was already outside the safe surface, because the caller's slice can be
+  freed later. Below V36 the bounce makes that pointer dangle at once. Known limitations say so.
 - Docs: `deviceSetBuffer` says the buffer is chip memory below Kickstart 2.0;
   `deviceDoIO` says that below Kickstart 2.0 a buffer outside chip memory is copied through chip
   memory, so its bytes are the same after the call. **Ruling per AR-18:** the spec's
@@ -63,9 +82,9 @@ function's existing failure value (NULL, or a count of -1, per its stdlib doc).
 | ---------- | ----------------- | ------ |
 | `Lock` fails | FALSE, nothing changed | AR-17 |
 | Restore record cannot be registered | undo the change, FALSE | AR-17 |
-| FIB allocation fails | the function's existing failure value | AR-22 |
+| FIB allocation fails | name helpers: 0 (nothing copied); volume info: result kept with an empty name | AR-22 |
 | Bounce allocation fails | -1, request not sent | AR-18 |
-| Ctrl-C during a bounced request | request aborted and reaped first (existing), bounce freed by the device release | AR-18 |
+| Ctrl-C during a bounced request | request aborted and reaped first (existing); `cl_device_close` frees the bounce after the reap | AR-18 |
 
 ## Testing Requirements
 ST-18..ST-20 in [07](07-testing-strategy.md).

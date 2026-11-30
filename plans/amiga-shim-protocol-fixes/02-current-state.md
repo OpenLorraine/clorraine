@@ -17,9 +17,10 @@ fixed. "Shim" is `compiler/runtime/shim_hosted_amiga.c` unless a file is named.
 | `compiler/runtime/shim_hosted_amiga_optional.c` | optional suffix | semaphores |
 | `compiler/runtime/shim_hosted_amiga_optional_ui.c` | GadTools, BOOPSI, ASL | gadget counts |
 | `compiler/runtime/shim_hosted_amiga_optional_services.c` | clipboard, NV, commodities, ARexx | clipboard write/clear, NV pad, `MEMF_PUBLIC` |
-| `stdlib/std.amiga.{interrupt,layers,intuition,clipboard,exec,dos,nonvolatile,expansion,sprite}.clo` | wrappers and doc comments | doc comments only |
+| `stdlib/std.amiga.{interrupt,nonvolatile,semaphore,sprite,layers,intuition,gadtools,dos,exec,clipboard,workbench}.clo` | wrappers and doc comments | doc comments only; `std.amiga.expansion.clo` only if ST-4's observed status is non-zero |
+| `spec/appendix-stdlib.md:992` | §14.18 table row for `clipboardClear` ("zero-length clip") | the Rules cell, by owner ruling (AR-5 amendment) |
 | `docker/scripts/*-smoke.sh`, `fault-cleanup-walker.c`, `cscr2png.py`, `Makefile` | FS-UAE gates | probes, checks, goldens |
-| `compiler/tests/amiga_*_impl_test.rs` | pins of shim text | pins that encode the defects change |
+| `compiler/tests/amiga_*_impl_test.rs` | pins of shim text | pins that encode the defects change: `amiga_workbench_impl_test.rs:519-532` (`RemResource`), `:669`, `:689` (the `svc: … status 0 key 1` gate lines); `amiga_exec_impl_test.rs:427` (`device->buffer = AllocMem(length, MEMF_PUBLIC | MEMF_CLEAR);`), `:431` (`device->request.io_Data = data;`); `amiga_intuition_impl_test.rs:455-503`, `:583-615`, and the doc comment at `:619`; the sprite order pins in `amiga_fault_cleanup_impl_test.rs:827-840` and the public-screen order pin in `amiga_crash_safety_impl_test.rs:72-88` still hold |
 
 ### Code Analysis
 
@@ -46,17 +47,24 @@ symptom.
 
 **#77 blitter.** `cl_layer_fill` (`:7177-7186`), `cl_layer_clear` (`:7189-7197`), `cl_layer_text`
 (`:7200-7219`) return without `WaitBlit`. The shim already waits in `cl_video_bitmap_fill`
-(`:4802`), `_blit` (`:4977`), `_blit_masked` (`:5009`), `cl_text_draw_clipped` (`:6950`). CPU
+(`:4802`), `_blit` (`:4977`), `_blit_masked` (`:5009`), `cl_text_draw_clipped` (`:6951`). CPU
 readers of `cl_video_bitmap` (`:4740-5042`) do not wait. `region-free.clo:9-10` works around the
 defect with a scratch `bitmapFill`. `cl_screen_save_native` reads screen planes with the CPU and
-does not wait.
+does not wait. The other layer operations also return without a wait: `MoveLayer` (`:7146`),
+`SizeLayer` (`:7167`), `CreateUpfrontLayer` (`:7062`), `DeleteLayer` (`:7109`); they are outside
+#77 and AR-1, and are filed as issue #141.
 
 **#69 capture colours.** `cl_screen_save_native` (`:3034-3149`) reads `ColorTable` as words when
 `Type == 0` and as byte triples otherwise (`:3122-3126`, with a wrong comment). Goldens recorded
 through the wrong branch: `docs/amiga-sdk/a1200-workbench.png` and `a1200-workbench-icon.png`
 (`a1200-workbench-smoke.sh`, AE 0), `a1200-ks30-boopsi.png` (`a1200-ks30-addons-smoke.sh`, AE 0).
 The A600 capture is only checked for at least two colours (`a600-addons-smoke.sh:267-272`). The
-A500 golden `a500-gui.png` takes the correct branch.
+A500 golden `a500-gui.png` takes the correct branch. `cl_save_public_screen` (`_20.c:533-553`)
+opens only Intuition before it calls `cl_screen_save_native`, and `GfxBase` starts NULL
+(`:1620`); `examples/robustness/crash-safety/pubscreen-wb.clo` makes that capture the program's
+first library call, so today's capture makes no graphics call and any added graphics call must
+open the library first. The NDK 1.3 headers that `hosted-amiga-13` builds against declare
+`GetRGB4` but not `GetRGB32`.
 
 **019h sprites.** `cl_sprite_screen_closing` (`:5753-5765`, called from `cl_release_screen`
 `:1633` before `CloseScreen`) only clears `owns_sprites_flag` and `sprite->screen`.
@@ -90,8 +98,9 @@ it at exit. Only caller: `imageviewer.clo:65`, `:79` (`sdk-a500-assets`).
 (`:535-567`) uses an `AllocMem`'d block.
 
 **014 device buffers.** `cl_device_set_buffer` (`:4264`) allocates `MEMF_PUBLIC | MEMF_CLEAR`;
-`cl_device_do_io` (`:4321-4325`) passes the caller's slice as `io_Data`, then `SendIO` and the
-break-aware wait (`cl_wait_io_or_break`, `:322-336`). `exec-demo.clo:256-284` reads 512 bytes from
+`cl_device_do_io` (`:4310-4333`) passes the caller's slice as `io_Data`, then `SendIO` and the
+break-aware wait (`cl_wait_io_or_break`, `:322-340`). The device's exit release
+(`cl_release_device` → `cl_device_close`, `:4142-4171`) frees only `device->buffer`. `exec-demo.clo:256-284` reads 512 bytes from
 trackdisk and checks only the error code and length.
 
 **#67 clipboard.** `cl_clipboard_write` (`optional_services.c:793-826`) sends the caller's bytes
@@ -125,7 +134,7 @@ close that gap.
 | Risk | Likelihood | Impact | Mitigation |
 | ---- | ---------- | ------ | ---------- |
 | A regenerated golden freezes a wrong fix | Med | High | independent palette and pixel checks first (AR-7, AR-15) |
-| The FS-UAE A500 has no slow RAM, so 014 cannot go red | Med | Med | set the memory option explicitly in the gate (AR-18) |
+| The FS-UAE A500's memory map changes, so 014 cannot go red | Low | Med | the default A500 already has 512 KB slow RAM (`fault-cleanup-walker.c:19-21`); `--slow-memory=512` pins it in the gate (AR-18) |
 | The interrupt stub misbehaves with 68020+ caches | Low | High | A1200/KS3.1 leg of the chain fixture (AR-12) |
-| Host-window crops are flaky | Med | Med | private Xvfb, fixed window geometry, wait for a handshake file before each capture (AR-15) |
+| Host-window crops are flaky | Med | Med | private Xvfb, fixed window geometry, the pointer driven by Intuition's keyboard controls with no host warps, each crop retaken until two in a row match, and two identical runs before any golden (AR-15) |
 | Gate run time grows | High | Low | probes folded into existing boots (AR-24) |

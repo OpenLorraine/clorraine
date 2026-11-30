@@ -34,12 +34,29 @@ data returns false and writes nothing. The module doc's sentence on non-IFF clip
 `FORM`, `00 00 00 04`, `FTXT` through the same write path. **Ruling per AR-5:** this is the spec's
 "empty clip"; the `clipboardClear` doc says so.
 
+**Spec amendment (owner ruling at preflight, PF-008):** the §14.18 table row said
+`clipboardClear(borrow)` → `bool` → "zero-length clip" (`spec/appendix-stdlib.md:992`), which a
+12-byte write would contradict. Task 5.1.2 changes only that Rules cell, to
+"empty FTXT form (`FORM`, size 4, `FTXT`)". The prose at `:984` ("writes an empty clip") and every
+other spec text stay as they are.
+
 ## Programs that change
 
 - `examples/amiga/optional-services.clo:160-174` writes a 24-byte `FORM`(16) `FTXT` `CHRS`(4)
   `clip` clip instead of raw `clip`; its line `clip: ok n 4` is unchanged.
-- `examples/robustness/crash-safety/clip-raw.clo`: its raw writes now return false; its line
-  becomes `clipraw: ok w2 false` and its header comment says raw clips are refused.
+- `examples/robustness/crash-safety/clip-raw.clo` (PF-001). It is the only probe that reads unit
+  0 while it is still empty and then writes; that is the hold-off guard it exists for, because
+  `clip-iff` reads only after its own writes. Its first raw write would now return false, and
+  today the probe then prints `clipraw: err w1` and stops (`:26-29`). It changes in two places:
+  - a refused first write no longer ends it; the result is discarded, as the read counts already
+    are;
+  - its second write becomes the 24-byte `FORM`(16) `FTXT` `CHRS`(4) clip, the same bytes as
+    `clip-iff.clo:34-35`, so the write after the empty-unit read still reaches the device and must
+    return.
+
+  Its line stays `clipraw: ok w2 true`, so no gate assertion, registry row, or AGENTS.md text
+  changes. Its header comment says raw clips are refused and why the second write is an IFF clip.
+  ST-23 becomes a guard; #67's red evidence is `clip-reject`'s `w1` (ST-21).
 - The build-only spec program at `compiler/tests/amiga_optional_spec_test.rs:690-697` is not run
   and is not changed.
 

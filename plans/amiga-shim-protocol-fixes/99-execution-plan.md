@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-11-30 18:04
-> **Progress**: 0/51 tasks (0%)
+> **Last Updated**: 2026-11-30 19:22
+> **Progress**: 0/57 tasks (0%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -13,10 +13,12 @@ Six phases (AR-26):
 2. Graphics: blitter waits (#77), capture colours and goldens (#69), sprites at screen close.
 3. Intuition: menu layout (#78), arrow pointer (#79), GadTools (#70).
 4. DOS and devices: starting directory, `FileInfoBlock`, chip memory below V36.
-5. Clipboard: refuse non-IFF writes (#67), clear with the empty FTXT clip.
-6. Closeout: docs, registry, size evidence, `make verify`.
+5. Clipboard: refuse non-IFF writes (#67), clear with the empty FTXT clip, the spec table cell.
+6. Closeout: final docs pass, registry, size evidence, `make verify`.
 
-Feature phases 1–5 follow the specification-first order. Phase 6 adds no behaviour.
+Feature phases 1–5 follow the specification-first order. Each ends with a docs task, so its commit
+leaves the known limitations, registry rows, and AGENTS.md rows current (AGENTS.md prime
+directive). Phase 6 adds no behaviour.
 
 **🚨 Update this document after EACH completed task!**
 
@@ -26,14 +28,14 @@ Feature phases 1–5 follow the specification-first order. Phase 6 adds no behav
 
 | Phase | Title | Tasks |
 | ----- | ----- | ----- |
-| 1 | Exec and services | 11 |
-| 2 | Graphics | 9 |
-| 3 | Intuition | 10 |
-| 4 | DOS and devices | 9 |
-| 5 | Clipboard | 7 |
+| 1 | Exec and services | 12 |
+| 2 | Graphics | 10 |
+| 3 | Intuition | 11 |
+| 4 | DOS and devices | 10 |
+| 5 | Clipboard | 9 |
 | 6 | Closeout | 5 |
 
-**Total: 51 tasks across 6 phases.**
+**Total: 57 tasks across 6 phases.**
 
 > **⚠️ EXECUTION RULE — APPLIES TO EVERY AGENT EXECUTING THIS PLAN:**
 >
@@ -55,28 +57,36 @@ Feature phases 1–5 follow the specification-first order. Phase 6 adds no behav
 > current means progress is invisible after crashes, context resets, or session handoffs.
 
 Rules for every task:
-- Commits follow the exec-plan commit mode; with `--auto-commit`, one commit and push per phase,
-  after the phase gate and review, so `main` never carries a red gate. Gates run with
+- **Commits.** One commit per phase, in every commit mode, after the phase gate and review, so
+  `main` never carries a red gate. With `--auto-commit` the commit is also pushed.
+- **Docker image.** `make check` and the other `make -C docker exec` steps run with
   `IMAGE=clorraine-sdk:windows-cli` until the shared `clorraine-sdk:dev` image gains the
-  `x86_64-pc-windows-gnu` target.
-- Source, tests, gate scripts, and doc comments restate rationale in plain language. They never
-  cite AR/ST/ASM/DEF identifiers or `plans/` (AGENTS.md).
-- Probe and scratch output goes under `build/tmp`; one-off check scripts live there and are deleted
-  after their result is recorded here.
-- Review dispatch per phase (AR-25): correctness reviewer plus `amiga-platform-reviewer`; phases 2, 4
-  and 5 add the memory-safety auditor. Packets include the blast-radius step (every caller and
-  parallel path of the changed function) and the test-integrity step (an assertion must fail
-  without the fix).
-- FS-UAE gates run on private Xvfb displays, except `sdk-a500-exec` and `sdk-a500-text`, which use
-  the desktop display: check that no interactive FS-UAE window is open first.
-- A red-phase result that differs from 07's expectation is recorded with its evidence; a spec test
-  is never edited to match the code.
+  `x86_64-pc-windows-gnu` target. The FS-UAE gate scripts read `IMAGE` from `docker/.env`
+  (`clorraine-sdk:dev`, which has the m68k toolchain and FS-UAE); the make variable does not
+  reach them.
+- **No plan identifiers.** Source, tests, gate scripts, and doc comments restate rationale in
+  plain language. They never cite AR/ST/ASM/DEF/PF identifiers or `plans/` (AGENTS.md).
+- **Scratch.** Probe and scratch output goes under `build/tmp`. One-off check scripts live there
+  and are deleted after their result is recorded here.
+- **Review.** Each phase gets the dispatch AR-25 names: the correctness reviewer plus
+  `amiga-platform-reviewer`; Phases 2, 4 and 5 add the memory-safety auditor. Packets include
+  the blast-radius step (every caller and parallel path of the changed function) and the
+  test-integrity step (an assertion must fail without the fix).
+- **Displays.** FS-UAE gates run on private Xvfb displays, except `sdk-a500-exec` and
+  `sdk-a500-text`, which use the desktop display: check that no interactive FS-UAE window is open
+  first.
+- **Red results.** A red-phase result that differs from 07's expectation is recorded with its
+  evidence; a spec test is never edited to match the code.
+- **Pins.** An existing impl pin whose text a task changes is updated in that same task, so the
+  task verify stays green.
+- **Spec suite.** Every red and green step also runs
+  `cargo test --test amiga_protocol_spec_test` in the container (ST-24).
 
 ---
 
 ## Phase 1: Exec and services
 
-> **Phase baseline tree**: _(recorded by exec-plan)_
+> **Phase baseline tree**: _(recorded by exec-plan; it is also the size-delta base of 6.1.3)_
 > **Reasoning**: high — the interrupt stub is hand-assembled code on every hosted-amiga build, proven across two machines and two C compilers.
 
 ### Step 1.1: Specification tests
@@ -84,32 +94,52 @@ Rules for every task:
 **Reference**: [07](07-testing-strategy.md) ST-1..ST-6, ST-24 · [03-06 §Probes](03-06-gates-and-docs.md#probes), [§Interrupt-chain fixture](03-06-gates-and-docs.md#interrupt-chain-fixture) · AR-9, AR-12, AR-20, AR-28, AR-31
 
 - [ ] 1.1.1 [spec-author] Write the probes `irq-probe`, `card-twice`, `nv-pad` and the ST-24 build test for them (SDK skip as the crash-safety suite does) — `examples/robustness/protocol/`, `compiler/tests/amiga_protocol_spec_test.rs`
-- [ ] 1.1.2 [spec-author] Write the test-only fixture and wire it: `irq-chain` built for both gates; the A500 case flag that starts it with `Run`; the ST-1 and ST-2 assertions — `docker/scripts/irq-chain.c`, `docker/scripts/a500-fault-cleanup-smoke.sh`, `docker/scripts/a1200-addons-smoke.sh`, `Makefile`
-- [ ] 1.1.3 [spec-author] Add the ST-3 and ST-5 lines to their gates — `docker/scripts/a1200-addons-smoke.sh`, `docker/scripts/a600-ks31-addons-smoke.sh`, `Makefile`
-- [ ] 1.1.4 Red phase: `cargo test --test amiga_protocol_spec_test` (in the container) and `make sdk-a500-fault-cleanup sdk-a1200-addons sdk-a600-ks31-addons`; record ST-1/ST-2 (`missed`, and N per machine for AR-31), ST-3, ST-5 failing, with the existing legs passing
+- [ ] 1.1.2 [spec-author] Write the test-only fixture and wire it:
+  - **Fixture.** `irq-chain` counts inside its −10 servers while the Clorraine node is present,
+    notes the nodes in between, runs its probe with `Execute`, removes its servers, then prints.
+  - **A500.** It is built in the A500 gate's build step. A new `irq` case kind runs it between
+    the walkers and parses both lines with ST-1's assertions; `probe_source()` gains a
+    `protocol/` branch; every case starts with `CD SYS:`.
+  - **A1200.** It is built in the `sdk-advanced-build` recipe and run on `sdk-a1200-addons` with
+    ST-2's assertions.
+
+  Files: `docker/scripts/irq-chain.c`, `docker/scripts/a500-fault-cleanup-smoke.sh`,
+  `docker/scripts/a1200-addons-smoke.sh`, `Makefile`
+- [ ] 1.1.3 [spec-author] Add the ST-3 and ST-5 lines to their gates. `card-twice` and `irq-probe` join a new `PROTOCOL_A1200` list, built by a second `foreach` over `examples/robustness/protocol/` in the `sdk-a1200-addons` recipe; `nv-pad` is built in the `sdk-a600-ks31-addons` recipe — `docker/scripts/a1200-addons-smoke.sh`, `docker/scripts/a600-ks31-addons-smoke.sh`, `Makefile`
+- [ ] 1.1.4 Red phase: `cargo test --test amiga_protocol_spec_test` (in the container) and `make sdk-a500-fault-cleanup sdk-a1200-addons sdk-a600-ks31-addons`. Record ST-1 and ST-2 failing (V against T; N, BP and any `between` lines per machine, for AR-31), ST-3 and ST-5 failing, and the existing legs passing
 
 ### Step 1.2: Implementation
 
 **Reference**: [03-01](03-01-exec-and-services.md) · AR-9..AR-11, AR-20, AR-21
 
-- [ ] 1.2.1 Route both servers through the three-word stub; dispatch functions in `is_Data`; stdlib interrupt doc — `compiler/runtime/shim_hosted_amiga.c`, `stdlib/std.amiga.interrupt.clo`
-- [ ] 1.2.2 Remove both `RemResource` calls — `compiler/runtime/shim_hosted_amiga_20.c`
+- [ ] 1.2.1 Route both servers through the three-word stub; dispatch functions in `is_Data`; stdlib interrupt doc (a PORTS handler runs on every level-2 interrupt no higher-priority server claims, never claims one, and must be short) — `compiler/runtime/shim_hosted_amiga.c`, `stdlib/std.amiga.interrupt.clo`
+- [ ] 1.2.2 Remove both `RemResource` calls; turn the `RemResource` pin into an absence pin — `compiler/runtime/shim_hosted_amiga_20.c`, `compiler/tests/amiga_workbench_impl_test.rs`
 - [ ] 1.2.3 Zero-padded NV store copy; `storeNonvolatile` doc — `compiler/runtime/shim_hosted_amiga_optional_services.c`, `stdlib/std.amiga.nonvolatile.clo`
-- [ ] 1.2.4 `MEMF_PUBLIC` for the semaphore, commodity, and ARexx records; semaphore doc restates the caller rule — `compiler/runtime/shim_hosted_amiga_optional.c`, `compiler/runtime/shim_hosted_amiga_optional_services.c`, `stdlib/std.amiga.semaphore.clo`
-- [ ] 1.2.5 Green phase: ST-1, ST-2, ST-3, ST-5, ST-6, ST-24 pass; run `make sdk-a600-services sdk-a1200-workbench`, check the observed `status` has bit `0x40` clear, then set ST-4's expected lines in both scripts and record the values here
+- [ ] 1.2.4 `MEMF_PUBLIC` at the AR-21 sites (semaphore, `cl_service_strdup`, commodity record, ARexx handle and lifetime record); the semaphore doc restates the caller rule — `compiler/runtime/shim_hosted_amiga_optional.c`, `compiler/runtime/shim_hosted_amiga_optional_services.c`, `stdlib/std.amiga.semaphore.clo`
+- [ ] 1.2.5 Green phase. ST-1, ST-2, ST-3, ST-5, ST-6 and ST-24 pass. Then:
+  - run `make sdk-a600-services sdk-a1200-workbench` and check that the observed `status` has
+    bit `0x40` clear;
+  - set ST-4's expected lines in both scripts, and the `svc:` pins at
+    `amiga_workbench_impl_test.rs:669` and `:689`;
+  - if the status is non-zero, correct the `cardStatus` doc in `std.amiga.expansion.clo:64-66`;
+  - record the values and the AR-31 PORTS status here.
 
-### Step 1.3: Implementation tests and hardening
+  Files: `docker/scripts/a600-services-smoke.sh`, `docker/scripts/a1200-workbench-smoke.sh`,
+  `compiler/tests/amiga_workbench_impl_test.rs`, `stdlib/std.amiga.expansion.clo`
 
-**Reference**: [07 §Implementation Tests](07-testing-strategy.md#implementation-tests)
+### Step 1.3: Implementation tests, docs, and hardening
 
-- [ ] 1.3.1 Write the phase's impl pins; turn the `RemResource` pin into an absence pin — `compiler/tests/amiga_protocol_impl_test.rs`, `compiler/tests/amiga_workbench_impl_test.rs`
-- [ ] 1.3.2 Phase gate: `make check`, `make corpus-amiga` (vbcc builds the shim with the stub), `make sdk-a500-exec sdk-a500-fault-cleanup sdk-a1200-addons sdk-a600-ks31-addons sdk-a600-services sdk-a1200-workbench corpus-fs-uae`; then the phase review
+**Reference**: [07 §Implementation Tests](07-testing-strategy.md#implementation-tests) · [03-06 §Docs](03-06-gates-and-docs.md#docs)
+
+- [ ] 1.3.1 Write the phase's function-scoped impl pins — `compiler/tests/amiga_protocol_impl_test.rs`
+- [ ] 1.3.2 Docs for this phase: re-evaluate both known-limitations files; update the Phase 1 rows of 03-06 §Docs, then run `make sdk-registry` — `docs/known-limitations.md`, `site/guide/known-limitations.md`, `docs/amiga-sdk/registry.tsv`, `docs/amiga-sdk/coverage.md`, `AGENTS.md`, `docker/scripts/a500-fault-cleanup-smoke.sh`, `docker/scripts/a1200-addons-smoke.sh`, `Makefile`
+- [ ] 1.3.3 Phase gate: `make check`, `make corpus-amiga` (vbcc builds the shim with the stub), `make sdk-a500-exec sdk-a500-fault-cleanup sdk-a1200-addons sdk-a600-addons sdk-a600-ks31-addons sdk-a600-services sdk-a1200-workbench corpus-fs-uae`; then the phase review
 
 **Deliverables**:
-- [ ] ST-1..ST-6, ST-24 (phase probes) green; PORTS evidence status recorded (AR-31)
+- [ ] ST-1..ST-6, ST-24 (phase probes) green; PORTS evidence status recorded (AR-31); Phase 1 docs current
 
 **Task verify**: `make check`
-**Verify (gate)**: as 1.3.2
+**Verify (gate)**: as 1.3.3
 
 ---
 
@@ -120,31 +150,36 @@ Rules for every task:
 
 ### Step 2.1: Specification tests
 
-**Reference**: [07](07-testing-strategy.md) ST-7..ST-12, ST-24 · [03-06 §Palette checks](03-06-gates-and-docs.md#palette-checks) · AR-7, AR-13, AR-30
+**Reference**: [07](07-testing-strategy.md) ST-7..ST-12, ST-24, ST-25 · [03-06 §Palette checks](03-06-gates-and-docs.md#palette-checks) · AR-7, AR-13, AR-30
 
-- [ ] 2.1.1 [spec-author] Write the probes `blit-race`, `sprite-close`, their ST-24 entries, and their A500 cases (ST-7, ST-12) — `examples/robustness/protocol/`, `compiler/tests/amiga_protocol_spec_test.rs`, `docker/scripts/a500-fault-cleanup-smoke.sh`
+- [ ] 2.1.1 [spec-author] Write the probes `blit-race` (reading the fill's last pixel at once, then the checksums) and `sprite-close`, their ST-24 entries, and their A500 cases (ST-7, ST-12) — `examples/robustness/protocol/`, `compiler/tests/amiga_protocol_spec_test.rs`, `docker/scripts/a500-fault-cleanup-smoke.sh`
 - [ ] 2.1.2 [spec-author] Add `--palette N` to the CSCR converter and the ST-8/ST-9 palette assertions, placed before each golden compare — `docker/scripts/cscr2png.py`, `docker/scripts/a1200-workbench-smoke.sh`, `docker/scripts/a1200-ks30-addons-smoke.sh`, `docker/scripts/a600-addons-smoke.sh`
-- [ ] 2.1.3 Red phase: `make sdk-a500-fault-cleanup sdk-a1200-workbench sdk-a1200-ks30-addons sdk-a600-addons`; record ST-8/ST-9 failing (`aaaa00 …`), ST-7's result, and ST-12 as a guard
+- [ ] 2.1.3 Red phase: the spec suite and `make sdk-a500-fault-cleanup sdk-a1200-workbench sdk-a1200-ks30-addons sdk-a600-addons sdk-a1200-addons`. Record ST-8 and ST-9 failing (`aaaa00 …`), ST-7's result, and ST-12 and ST-25 as guards
 
 ### Step 2.2: Implementation
 
-**Reference**: [03-02](03-02-graphics.md) · AR-6, AR-13, AR-30
+**Reference**: [03-02](03-02-graphics.md) · AR-6, AR-13, AR-23, AR-30
 
-- [ ] 2.2.1 `WaitBlit` at the end of the three layer helpers and before the capture reads planes; update `region-free.clo`'s comment — `compiler/runtime/shim_hosted_amiga.c`, `examples/robustness/crash-safety/region-free.clo`
-- [ ] 2.2.2 Capture palette through `GetRGB32` (V39+) or `GetRGB4`; remove the byte-triple branch — `compiler/runtime/shim_hosted_amiga.c`
-- [ ] 2.2.3 Sprite blank helper in screen close and `spriteDetach`; frame wait before freeing images; sprite docs — `compiler/runtime/shim_hosted_amiga.c`, `stdlib/std.amiga.sprite.clo`
-- [ ] 2.2.4 Green phase: ST-7, ST-8/ST-9 palette lines, ST-12 pass; then regenerate the three A1200 goldens with `CAPTURE_GOLDEN=1`, run the ST-10 one-off index-image check, and confirm ST-11 (`a500-gui.png` byte-identical); record the results here
+- [ ] 2.2.1 `WaitBlit` at the end of the three layer helpers; in `cl_screen_save_native`, open graphics (FALSE before any file on failure), then `WaitBlit`, before any plane is read; update `region-free.clo`'s comment — `compiler/runtime/shim_hosted_amiga.c`, `examples/robustness/crash-safety/region-free.clo`
+- [ ] 2.2.2 Capture palette through `GetRGB32` (V39+) or `GetRGB4`, with `GetRGB32` declared under `#ifndef` with the exact NDK 3.x prototype; remove the byte-triple branch; update the doc comment at `amiga_intuition_impl_test.rs:619` — `compiler/runtime/shim_hosted_amiga.c`, `compiler/tests/amiga_intuition_impl_test.rs`
+- [ ] 2.2.3 Sprite blank in screen close (every sprite, then one frame wait) and in `spriteDetach`; frame wait before freeing images; sprite docs — `compiler/runtime/shim_hosted_amiga.c`, `stdlib/std.amiga.sprite.clo`
+- [ ] 2.2.4 Green phase. ST-7, the ST-8/ST-9 palette lines, ST-12 and ST-25 pass. Then:
+  - regenerate the three A1200 goldens with `CAPTURE_GOLDEN=1`;
+  - run the ST-10 one-off index-image check;
+  - confirm ST-11 (`a500-gui.png` byte-identical);
+  - record the results here.
 
-### Step 2.3: Implementation tests and hardening
+### Step 2.3: Implementation tests, docs, and hardening
 
-- [ ] 2.3.1 Write the phase's impl pins, including AR-23's version-check pin for `GetRGB32` — `compiler/tests/amiga_protocol_impl_test.rs`
-- [ ] 2.3.2 Phase gate: `make check`, `make sdk-a500-fault-cleanup sdk-a500-gui sdk-a500-sprites sdk-a500-text sdk-a500-assets sdk-a600-addons sdk-a1200-addons sdk-a1200-workbench sdk-a1200-ks30-addons`; then the phase review
+- [ ] 2.3.1 Write the phase's function-scoped impl pins, including AR-23's guard and version-check pin and the capture's open → wait → `fopen` order — `compiler/tests/amiga_protocol_impl_test.rs`
+- [ ] 2.3.2 Docs for this phase: both known-limitations files (sprites, the capture, the other layer operations as #141); the Phase 2 rows of 03-06 §Docs; stdlib docs `layers`, `intuition` (`saveScreen`), `workbench` (`savePublicScreen`); then `make sdk-registry` — `docs/known-limitations.md`, `site/guide/known-limitations.md`, `docs/amiga-sdk/registry.tsv`, `docs/amiga-sdk/coverage.md`, `AGENTS.md`, `stdlib/std.amiga.layers.clo`, `stdlib/std.amiga.intuition.clo`, `stdlib/std.amiga.workbench.clo`
+- [ ] 2.3.3 Phase gate: `make check`, `make corpus-amiga` (the `GetRGB32` declaration on vbcc), `make sdk-a500-fault-cleanup sdk-a500-gui sdk-a500-sprites sdk-a500-text sdk-a500-assets sdk-a600-addons sdk-a1200-addons sdk-a1200-workbench sdk-a1200-ks30-addons`; then the phase review
 
 **Deliverables**:
-- [ ] ST-7..ST-12 green; three goldens regenerated with ST-10 evidence
+- [ ] ST-7..ST-12 and ST-25 green; three goldens regenerated with ST-10 evidence; Phase 2 docs current
 
 **Task verify**: `make check`
-**Verify (gate)**: as 2.3.2
+**Verify (gate)**: as 2.3.3
 
 ---
 
@@ -155,32 +190,56 @@ Rules for every task:
 
 ### Step 3.1: Specification tests
 
-**Reference**: [07](07-testing-strategy.md) ST-13..ST-17, ST-24 · [03-06 §Gate-script changes](03-06-gates-and-docs.md#gate-script-changes), [§Menu and pointer goldens](03-06-gates-and-docs.md#menu-and-pointer-goldens) · AR-8, AR-14..AR-16, AR-32
+**Reference**: [07](07-testing-strategy.md) ST-13..ST-17, ST-24 · [03-06 §Gate-script changes](03-06-gates-and-docs.md#gate-script-changes), [§Menu and pointer captures](03-06-gates-and-docs.md#menu-and-pointer-captures) · AR-8, AR-14..AR-16, AR-32
 
 - [ ] 3.1.1 [spec-author] Write `menu-limits`, its ST-24 entry and A500 case (ST-15) — `examples/robustness/protocol/menu-limits.clo`, `compiler/tests/amiga_protocol_spec_test.rs`, `docker/scripts/a500-fault-cleanup-smoke.sh`
-- [ ] 3.1.2 [spec-author] Add the pointer and menu host-window captures to the GUI gate (ST-13, ST-14), comparing to the new golden paths, and write the one-off rule-check script under `build/tmp` — `docker/scripts/a500-gui-smoke.sh`
-- [ ] 3.1.3 [spec-author] Add the integer-gadget region check (ST-16) — `docker/scripts/a600-addons-smoke.sh`
-- [ ] 3.1.4 Red phase: `make sdk-a500-fault-cleanup sdk-a500-gui sdk-a600-addons`; record ST-15, ST-16 failing and the rule check failing on the ST-13/ST-14 crops (overlapping headers and items; pointer row 0 lost)
+- [ ] 3.1.2 [spec-author] Add the pointer and menu captures to the GUI gate, after the About leg, following 03-06 §Menu and pointer captures:
+  - Intuition's keyboard controls and no host warps;
+  - each crop retaken until two in a row match;
+  - the pixel mapping;
+  - a `CAPTURE_GOLDEN=1` path for the three goldens.
+
+  Run the feasibility check (two identical runs, comparing the menu crops and pointer rows
+  0–15 before the fix; the step counts; `(Xd, Yd)`; which Amiga key 1.3 accepts). If neither the
+  keyboard controls nor host mouse with an input grab gives identical runs, mark this task `[!]`
+  and stop for an owner ruling. Write the one-off rule-check script under `build/tmp`.
+  File: `docker/scripts/a500-gui-smoke.sh`
+- [ ] 3.1.3 [spec-author] Add the integer-gadget region check (ST-16, crop `160x40+24+198`) — `docker/scripts/a600-addons-smoke.sh`
+- [ ] 3.1.4 Red phase: the spec suite and `make sdk-a500-fault-cleanup sdk-a600-addons`, plus `CAPTURE_GOLDEN=1 make sdk-a500-gui` (the red crops go to the rule check and are not committed; restore `docs/amiga-sdk/` afterwards). Record ST-15 and ST-16 failing, and the rule check failing on the ST-13/ST-14 crops (overlapping headers and items; pointer row 0 lost)
 
 ### Step 3.2: Implementation
 
 **Reference**: [03-03](03-03-intuition.md) · AR-8, AR-14, AR-16, AR-32
 
-- [ ] 3.2.1 Menu layout from the screen font, with the AR-32 refusals; menu docs — `compiler/runtime/shim_hosted_amiga.c`, `stdlib/std.amiga.intuition.clo`
-- [ ] 3.2.2 72-byte arrow pointer image — `compiler/runtime/shim_hosted_amiga.c`
+- [ ] 3.2.1 Menu layout from the screen font, with the command-character width in the key column, the AR-32 refusals measured on the drawn menu box (`BarHBorder`, `MenuHBorder`, `MenuVBorder`), and empty headers keeping their place; update the menu pins for the intended change; menu docs — `compiler/runtime/shim_hosted_amiga.c`, `compiler/tests/amiga_intuition_impl_test.rs`, `stdlib/std.amiga.intuition.clo`
+- [ ] 3.2.2 72-byte arrow pointer image; a frame wait between `ClearPointer` and freeing the image; update the pointer pins for the intended change — `compiler/runtime/shim_hosted_amiga.c`, `compiler/tests/amiga_intuition_impl_test.rs`
 - [ ] 3.2.3 GadTools `count + 1`, no `== 0` tests, partial-build cleanup; `buildGadgets` doc — `compiler/runtime/shim_hosted_amiga_optional_ui.c`, `stdlib/std.amiga.gadtools.clo`
-- [ ] 3.2.4 Green phase: ST-15, ST-16, ST-17 pass; the rule check passes on the new crops; commit them as `docs/amiga-sdk/a500-gui-{pointer,menu-file,menu-help}.png` and rerun `make sdk-a500-gui` for ST-13/ST-14 (AE 0) and ST-11; record here
+- [ ] 3.2.4 Green phase. ST-15, ST-16 and ST-17 pass, and the rule check passes on the new crops. Then:
+  - write the crops with `CAPTURE_GOLDEN=1 make sdk-a500-gui` as
+    `docs/amiga-sdk/a500-gui-{pointer,menu-file,menu-help}.png`;
+  - rerun `make sdk-a500-gui` for ST-13 and ST-14 (AE 0) and ST-11;
+  - record the results here.
 
-### Step 3.3: Implementation tests and hardening
+### Step 3.3: Implementation tests, docs, and hardening
 
-- [ ] 3.3.1 Write the phase's impl pins; update the menu and pointer pins for the intended change — `compiler/tests/amiga_protocol_impl_test.rs`, `compiler/tests/amiga_intuition_impl_test.rs`
-- [ ] 3.3.2 Phase gate: `make check`, `make sdk-a500-gui sdk-a500-fault-cleanup sdk-a600-addons sdk-a1200-ks30-addons`; then the phase review
+- [ ] 3.3.1 Write the phase's function-scoped impl pins — `compiler/tests/amiga_protocol_impl_test.rs`
+- [ ] 3.3.2 Docs for this phase:
+  - both known-limitations files, the Phase 3 rows of 03-06 §Docs, then `make sdk-registry`;
+  - the site's GUI page and screenshots page and the README name the Build and Quit buttons;
+  - recapture `gui31-showcase.png` (1280×512, four colours, same framing) from an A1200/KS3.1
+    Workbench run of `gui-showcase`.
+
+  Files: `docs/known-limitations.md`, `site/guide/known-limitations.md`,
+  `docs/amiga-sdk/registry.tsv`, `docs/amiga-sdk/coverage.md`, `AGENTS.md`,
+  `site/examples/gui.md`, `site/amiga/screenshots.md`, `site/public/screenshots/gui31-showcase.png`,
+  `README.md`, `docker/scripts/a500-gui-smoke.sh` (its header comment)
+- [ ] 3.3.3 Phase gate: `make check`, `make site-check`, `make sdk-a500-gui sdk-a500-fault-cleanup sdk-a600-addons sdk-a1200-ks30-addons`; then the phase review
 
 **Deliverables**:
-- [ ] ST-13..ST-17 green; three new GUI goldens checked against the rules
+- [ ] ST-13..ST-17 green; three new GUI goldens checked against the rules; Phase 3 docs and site current
 
 **Task verify**: `make check`
-**Verify (gate)**: as 3.3.2
+**Verify (gate)**: as 3.3.3
 
 ---
 
@@ -193,29 +252,30 @@ Rules for every task:
 
 **Reference**: [07](07-testing-strategy.md) ST-18..ST-20, ST-24 · [03-06 §Gate-script changes](03-06-gates-and-docs.md#gate-script-changes) · AR-17, AR-18
 
-- [ ] 4.1.1 [spec-author] Write `cd-twice`, `cd-fault`, `cd-break`, their ST-24 entries and cases; add the walker's `cd` field — `examples/robustness/protocol/`, `compiler/tests/amiga_protocol_spec_test.rs`, `docker/scripts/fault-cleanup-walker.c`, `docker/scripts/a500-fault-cleanup-smoke.sh`
-- [ ] 4.1.2 [spec-author] Write `chip-io`, its ST-24 entry and case; pin `--slow-memory=512` in the A500 fault-cleanup gate — `examples/robustness/protocol/chip-io.clo`, `compiler/tests/amiga_protocol_spec_test.rs`, `docker/scripts/a500-fault-cleanup-smoke.sh`
-- [ ] 4.1.3 Red phase: `make sdk-a500-fault-cleanup`; record ST-18 failing (`cd` differs) and ST-19's result
+- [ ] 4.1.1 [spec-author] Write `cd-twice`, `cd-fault`, `cd-break` (outputs as ST-18 states), their ST-24 entries and cases; add the walker's `cd` field before `chip` (from `Examine` of `Lock("")`, `?` on failure) — `examples/robustness/protocol/`, `compiler/tests/amiga_protocol_spec_test.rs`, `docker/scripts/fault-cleanup-walker.c`, `docker/scripts/a500-fault-cleanup-smoke.sh`
+- [ ] 4.1.2 [spec-author] Write `chip-io`, its ST-24 entry and its case as the last case; pin `--slow-memory=512` in the A500 fault-cleanup gate — `examples/robustness/protocol/chip-io.clo`, `compiler/tests/amiga_protocol_spec_test.rs`, `docker/scripts/a500-fault-cleanup-smoke.sh`
+- [ ] 4.1.3 Red phase: the spec suite and `make sdk-a500-fault-cleanup`; record ST-18 failing (`cd` differs) and ST-19's result (a crash with no `chipio` line is an accepted red result)
 
 ### Step 4.2: Implementation
 
 **Reference**: [03-04](03-04-dos-and-devices.md) · AR-17, AR-18, AR-22
 
 - [ ] 4.2.1 Starting-directory ownership and exit restore; `setCurrentDir` doc — `compiler/runtime/shim_hosted_amiga.c`, `stdlib/std.amiga.dos.clo`
-- [ ] 4.2.2 `AllocMem` `FileInfoBlock`s in the three DOS helpers — `compiler/runtime/shim_hosted_amiga.c`
-- [ ] 4.2.3 Chip buffers and the bounce below V36; device docs — `compiler/runtime/shim_hosted_amiga.c`, `stdlib/std.amiga.exec.clo`
+- [ ] 4.2.2 `AllocMem` `FileInfoBlock`s in the three DOS helpers (name helpers return 0 on failure; the volume helper allocates on its fallback path only) — `compiler/runtime/shim_hosted_amiga.c`
+- [ ] 4.2.3 Chip buffers and the bounce below V36, with the bounce freed after the wait and in `cl_device_close`; update the pins at `amiga_exec_impl_test.rs:427` and `:431`; device docs — `compiler/runtime/shim_hosted_amiga.c`, `compiler/tests/amiga_exec_impl_test.rs`, `stdlib/std.amiga.exec.clo`
 - [ ] 4.2.4 Green phase: ST-18, ST-19, ST-20 pass
 
-### Step 4.3: Implementation tests and hardening
+### Step 4.3: Implementation tests, docs, and hardening
 
-- [ ] 4.3.1 Write the phase's impl pins — `compiler/tests/amiga_protocol_impl_test.rs`
-- [ ] 4.3.2 Phase gate: `make check`, `make sdk-a500-fault-cleanup sdk-a500-exec sdk-a500-assets run-fault-amiga`; then the phase review
+- [ ] 4.3.1 Write the phase's function-scoped impl pins, including the bounce free in `cl_device_close` (the only evidence for Ctrl-C during a bounced request) — `compiler/tests/amiga_protocol_impl_test.rs`
+- [ ] 4.3.2 Docs for this phase: both known-limitations files (the starting directory, the Workbench-launch row, the chip bounce and the `io_Data` note); the Phase 4 rows of 03-06 §Docs; then `make sdk-registry` — `docs/known-limitations.md`, `site/guide/known-limitations.md`, `docs/amiga-sdk/registry.tsv`, `docs/amiga-sdk/coverage.md`, `AGENTS.md`, `docker/scripts/a500-fault-cleanup-smoke.sh`, `Makefile` (the fault-cleanup comment)
+- [ ] 4.3.3 Phase gate: `make check`, `make sdk-a500-fault-cleanup sdk-a500-exec sdk-a500-assets run-fault-amiga`; then the phase review
 
 **Deliverables**:
-- [ ] ST-18..ST-20 green
+- [ ] ST-18..ST-20 green; Phase 4 docs current
 
 **Task verify**: `make check`
-**Verify (gate)**: as 4.3.2
+**Verify (gate)**: as 4.3.3
 
 ---
 
@@ -226,29 +286,40 @@ Rules for every task:
 
 ### Step 5.1: Specification tests
 
-**Reference**: [07](07-testing-strategy.md) ST-21..ST-24 · AR-4, AR-5
+**Reference**: [07](07-testing-strategy.md) ST-21..ST-24 · [03-05](03-05-clipboard.md) · AR-4, AR-5 (amended)
 
-- [ ] 5.1.1 [spec-author] Write `clip-reject`, its ST-24 entry, and its lines on both gates; set `clip-raw`'s expected line to `clipraw: ok w2 false` — `examples/robustness/protocol/clip-reject.clo`, `compiler/tests/amiga_protocol_spec_test.rs`, `docker/scripts/a1200-addons-smoke.sh`, `docker/scripts/a600-addons-smoke.sh`, `Makefile`
-- [ ] 5.1.2 Red phase: `make sdk-a1200-addons sdk-a600-addons`; record ST-21 and ST-23 failing
+- [ ] 5.1.1 [spec-author] Prepare the probes and gate lines:
+  - write `clip-reject`, its ST-24 entry, and its lines on both gates; it joins
+    `PROTOCOL_A1200` and is built in the `sdk-a600-addons` recipe beside `clip-iff`;
+  - change `clip-raw` so a refused first write no longer ends it and its second write is the
+    24-byte FTXT clip, with the header comment saying why; its line `clipraw: ok w2 true` is
+    unchanged.
+
+  Files: `examples/robustness/protocol/clip-reject.clo`,
+  `examples/robustness/crash-safety/clip-raw.clo`, `compiler/tests/amiga_protocol_spec_test.rs`,
+  `docker/scripts/a1200-addons-smoke.sh`, `docker/scripts/a600-addons-smoke.sh`, `Makefile`
+- [ ] 5.1.2 [spec-author] Amend the §14.18 table cell, by the owner's ruling: the `clipboardClear` Rules cell changes from "zero-length clip" to "empty FTXT form (`FORM`, size 4, `FTXT`)". No other spec text changes; run `./spec/check.sh` — `spec/appendix-stdlib.md`
+- [ ] 5.1.3 Red phase: the spec suite and `make sdk-a1200-addons sdk-a600-addons`; record ST-21 failing and ST-23 holding (a guard)
 
 ### Step 5.2: Implementation
 
 **Reference**: [03-05](03-05-clipboard.md) · AR-4, AR-5
 
 - [ ] 5.2.1 `FORM` check before the write; empty FTXT clear; clipboard docs — `compiler/runtime/shim_hosted_amiga_optional_services.c`, `stdlib/std.amiga.clipboard.clo`
-- [ ] 5.2.2 `optional-services` writes an FTXT clip; `clip-raw`'s header comment — `examples/amiga/optional-services.clo`, `examples/robustness/crash-safety/clip-raw.clo`
+- [ ] 5.2.2 `optional-services` writes an FTXT clip — `examples/amiga/optional-services.clo`
 - [ ] 5.2.3 Green phase: ST-21, ST-22, ST-23 pass
 
-### Step 5.3: Implementation tests and hardening
+### Step 5.3: Implementation tests, docs, and hardening
 
-- [ ] 5.3.1 Write the phase's impl pins — `compiler/tests/amiga_protocol_impl_test.rs`
-- [ ] 5.3.2 Phase gate: `make check`, `make sdk-a1200-addons sdk-a600-addons`; then the phase review
+- [ ] 5.3.1 Write the phase's function-scoped impl pins — `compiler/tests/amiga_protocol_impl_test.rs`
+- [ ] 5.3.2 Docs for this phase: both known-limitations files (§5 clipboard rows, and §4's Clipboard row with the hold-off's new wording); the Phase 5 rows of 03-06 §Docs; then `make sdk-registry` — `docs/known-limitations.md`, `site/guide/known-limitations.md`, `docs/amiga-sdk/registry.tsv`, `docs/amiga-sdk/coverage.md`, `AGENTS.md`, `Makefile` (the A600 clipboard comment)
+- [ ] 5.3.3 Phase gate: `make check`, `make sdk-a1200-addons sdk-a600-addons`; then the phase review
 
 **Deliverables**:
-- [ ] ST-21..ST-23 green
+- [ ] ST-21..ST-23 green; the spec cell amended; Phase 5 docs current
 
 **Task verify**: `make check`
-**Verify (gate)**: as 5.3.2
+**Verify (gate)**: as 5.3.3
 
 ---
 
@@ -257,15 +328,28 @@ Rules for every task:
 > **Phase baseline tree**: _(recorded by exec-plan)_
 > **Reasoning**: medium — docs and evidence; no behaviour change.
 
-### Step 6.1: Docs, evidence, and the plan gate
+### Step 6.1: Final docs pass, evidence, and the plan gate
 
 **Reference**: [03-06 §Docs](03-06-gates-and-docs.md#docs) · AR-24, AR-27, AR-29
 
-- [ ] 6.1.1 Known limitations (docs and site), AGENTS.md's A600 row, and a final pass over every stdlib doc the plan touched — `docs/known-limitations.md`, `site/guide/known-limitations.md`, `AGENTS.md`
-- [ ] 6.1.2 Registry rows; `make sdk-registry` regenerates the coverage page — `docs/amiga-sdk/registry.tsv`, `docs/amiga-sdk/coverage.md`
-- [ ] 6.1.3 Record the release `.text` deltas of `gui`, `scroller`, `exec-demo`, `sprite-demo`, `imageviewer`, `services`, `optional-intuition`, `optional-services`, `workbench` against the plan base (AR-24); `make bench-compare` with an empty `REQUIRE`
+- [ ] 6.1.1 Final pass: both known-limitations files, every AGENTS.md gate row, gate and Makefile comment, and stdlib doc the plan touched; correct anything still stale — `docs/known-limitations.md`, `site/guide/known-limitations.md`, `AGENTS.md`
+- [ ] 6.1.2 Final registry pass; `make sdk-registry` regenerates the coverage page — `docs/amiga-sdk/registry.tsv`, `docs/amiga-sdk/coverage.md`
+- [ ] 6.1.3 Size evidence (AR-24), following the crash-safety plan's method:
+  - run `make bench-base COMMIT=<Phase 1 baseline tree>`, then `make bench` and
+    `make bench-compare` (empty `REQUIRE`);
+  - record the release `.text` at base and head (`-O2`, section GC, measured unstripped) of
+    `gui`, `scroller`, `exec-demo`, `sprite-demo`, `imageviewer` (`hosted-amiga-13`) and
+    `services`, `workbench`, `optional-intuition`, `optional-services`, `optional-nonvolatile`,
+    `optional-exec20`, `optional-boopsi`, `gui-showcase` (`hosted-amiga`).
 - [ ] 6.1.4 Plan gate: `make verify` and `make corpus-amiga`
-- [ ] 6.1.5 Close-out: roadmap rows (DEF-595, DEF-597..DEF-600, DEF-605..DEF-607, the plan row), the index status, and, with the owner's approval, close #67, #69, #70, #71, #72, #77, #78, #79 and tick the six minor items on #92
+- [ ] 6.1.5 Close-out:
+  - update the roadmap rows (DEF-595, DEF-597..DEF-600, DEF-605..DEF-607, the plan row) and the
+    index status;
+  - with the owner's approval, close #67, #69, #70, #71, #72, #77, #78, #79, tick the six minor
+    items on #92, and comment on theme #48 (close it once all its items are done);
+  - file the clipboard text-helper (FTXT) follow-up issue that AR-4 promised, after searching
+    for an existing one;
+  - reference #141 for the remaining layer operations.
 
 **Deliverables**:
 - [ ] Docs, registry, known limitations current; `make verify` green
@@ -277,9 +361,9 @@ Rules for every task:
 ## Dependencies
 
 ```
-Phase 1 (fixture, probe dir, protocol test files)
+Phase 1 (fixture, probe dir, protocol test files, PROTOCOL_A1200)
     ↓
-Phase 2 (palette checks before the Phase 3 A600 region check reuses the capture)
+Phase 2 (palette checks and the capture's graphics open, before Phase 3's A600 region check reuses the capture)
     ↓
 Phase 3 ── Phase 4 ── Phase 5   (independent of each other; run in this order)
     ↓
@@ -294,9 +378,9 @@ Phase 6
 
 1. ✅ All phases completed
 2. ✅ `make verify` and `make corpus-amiga` pass
-3. ✅ No warnings or errors on any leg (`-Werror` gcc, vbcc build)
+3. ✅ No warnings or errors on any leg (`-Werror` gcc nix13 and nix20, vbcc build)
 4. ✅ No dead code: the removed constants and branches are gone, no unused helpers
-5. ✅ No safe program can make the OS or DMA reach memory it does not own through the changed entries
-6. ✅ Documentation updated (FR-17)
+5. ✅ No safe program can make the OS or DMA reach memory it does not own through the changed entries; the remaining layer operations are recorded as #141
+6. ✅ Documentation updated in each phase's commit (FR-17)
 7. ✅ Each phase reviewed per AR-25
 8. ✅ Post-completion project re-analysis (handled by the exec-plan skill)
