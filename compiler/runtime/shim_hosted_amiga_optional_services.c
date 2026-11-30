@@ -31,7 +31,8 @@ static char *cl_service_strdup(const char *text)
         return NULL;
     }
     length = (ULONG)strlen(text) + 1UL;
-    copy = (char *)AllocMem(length, MEMF_ANY | MEMF_CLEAR);
+    /* Commodities and ARexx read these strings from their own tasks. */
+    copy = (char *)AllocMem(length, MEMF_PUBLIC | MEMF_CLEAR);
     if (copy != NULL) {
         memcpy(copy, text, (size_t)length);
     }
@@ -80,7 +81,7 @@ void *cl_commodity_open(char *name, char *title, char *description,
         return NULL;
     }
     commodity = (cl_commodity *)AllocMem(
-        (ULONG)sizeof *commodity, MEMF_ANY | MEMF_CLEAR);
+        (ULONG)sizeof *commodity, MEMF_PUBLIC | MEMF_CLEAR);
     if (commodity == NULL) {
         return NULL;
     }
@@ -463,13 +464,14 @@ void *cl_rexx_create(void *reply_port, char *extension, char *host)
     if (reply_port == NULL || !cl_rexx_open()) {
         return NULL;
     }
+    /* Public memory, like the strings the message points to. */
     handle = (cl_rexx_message *)AllocMem(
-        (ULONG)sizeof *handle, MEMF_ANY | MEMF_CLEAR);
+        (ULONG)sizeof *handle, MEMF_PUBLIC | MEMF_CLEAR);
     if (handle == NULL) {
         return NULL;
     }
     lifetime = (cl_rexx_lifetime *)AllocMem(
-        (ULONG)sizeof *lifetime, MEMF_ANY | MEMF_CLEAR);
+        (ULONG)sizeof *lifetime, MEMF_PUBLIC | MEMF_CLEAR);
     if (lifetime == NULL) {
         FreeMem(handle, (ULONG)sizeof *handle);
         return NULL;
@@ -1226,22 +1228,52 @@ LONG cl_nv_read(void *handle_void, APTR buffer, ULONG length)
     return (LONG)count;
 }
 
+/* StoreNV stores whole ten-byte units. A length that is not a multiple of ten
+ * is stored from a zero-padded copy, so the store never reads past the
+ * caller's bytes and the padding is always zero. A failed copy allocation
+ * fails the store. */
 BOOL cl_nv_store(char *app, char *item, APTR data, ULONG length)
 {
     ULONG units;
+    ULONG padded;
+    UBYTE *copy;
+    BOOL stored;
 
     if (app == NULL || item == NULL || data == NULL || !cl_nv_open()) {
         return FALSE;
     }
     units = (length + 9UL) / 10UL;
-    return StoreNV((STRPTR)app, (STRPTR)item, data, units, TRUE) == 0
+    padded = units * 10UL;
+    if (padded == length) {
+        return StoreNV((STRPTR)app, (STRPTR)item, data, units, TRUE) == 0
+            ? TRUE : FALSE;
+    }
+    copy = (UBYTE *)AllocMem(padded, MEMF_PUBLIC | MEMF_CLEAR);
+    if (copy == NULL) {
+        return FALSE;
+    }
+    memcpy(copy, data, (size_t)length);
+    stored = StoreNV((STRPTR)app, (STRPTR)item, copy, units, TRUE) == 0
         ? TRUE : FALSE;
+    FreeMem(copy, padded);
+    return stored;
 }
 
+/* nonvolatile.library 40 returns from DeleteNV with D2 changed, although a
+ * library call must keep D2-D7 for its caller. The empty asm statement right
+ * after the call tells GCC that D2 is clobbered there, so no value the caller
+ * still needs is kept in D2 across the call: GCC saves and restores it. vbcc
+ * builds have no such barrier. */
 BOOL cl_nv_delete(char *app, char *item)
 {
+    BOOL deleted;
+
     if (app == NULL || item == NULL || !cl_nv_open()) {
         return FALSE;
     }
-    return DeleteNV((STRPTR)app, (STRPTR)item, TRUE) ? TRUE : FALSE;
+    deleted = DeleteNV((STRPTR)app, (STRPTR)item, TRUE) ? TRUE : FALSE;
+#if defined(__GNUC__)
+    __asm volatile ("" : : : "d2");
+#endif
+    return deleted;
 }

@@ -38,10 +38,12 @@ typedef struct cl_semaphore {
 
 void cl_free_semaphore(void *handle);
 
+/* Other tasks read and write the semaphore's lists, so it lives in public
+ * memory. */
 void *cl_create_semaphore(void)
 {
     cl_semaphore *handle = (cl_semaphore *)AllocMem(
-        (ULONG)sizeof *handle, MEMF_ANY | MEMF_CLEAR);
+        (ULONG)sizeof *handle, MEMF_PUBLIC | MEMF_CLEAR);
 
     if (handle == NULL) {
         return NULL;
@@ -55,7 +57,8 @@ void *cl_create_semaphore(void)
 }
 
 /* A semaphore is private to the program and worker tasks cannot block, so
- * freeing one that is still obtained leaves no waiter behind. */
+ * freeing one that is still obtained leaves no waiter behind. The caller must
+ * still release every obtain before freeing it; nothing here checks. */
 void cl_free_semaphore(void *handle)
 {
     if (handle != NULL) {

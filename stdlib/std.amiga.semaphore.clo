@@ -25,7 +25,8 @@ export func createSemaphore(): Semaphore? {
 
 /// Frees a semaphore exactly once.
 ///
-/// The caller must have released every obtain before this call.
+/// The caller must have released every obtain before this call; the runtime
+/// does not check, and freeing an obtained semaphore is a caller error.
 export func freeSemaphore(take semaphore: Semaphore): void {
     cl_free_semaphore(semaphore);
 }

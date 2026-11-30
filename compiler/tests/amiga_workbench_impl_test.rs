@@ -516,7 +516,8 @@ fn the_expansion_shim_walks_the_board_list() {
     }
 }
 
-/// The card resource is optional and its base is assigned before the read.
+/// The card resource is optional, its base is assigned before the read, and
+/// asking for it never removes it from the system.
 #[test]
 fn the_card_resource_is_optional() {
     let shim = shim();
@@ -525,11 +526,14 @@ fn the_card_resource_is_optional() {
         "OpenResource((STRPTR)\"card.resource\")",
         "CardResource = (struct Library *)card;",
         "status = ReadCardStatus();",
-        "RemResource(card);",
         "CardResource = NULL;",
     ] {
         assert_contains("card-shim", &shim, needle);
     }
+    assert!(
+        !shim.contains("RemResource"),
+        "card-shim: a resource has no close; asking for card.resource must never remove it"
+    );
 }
 
 /// The keymap call fills an InputEvent and builds an owned String.

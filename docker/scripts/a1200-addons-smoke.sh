@@ -6,10 +6,14 @@
 # viewer, a TCP echo round-trip, and an AmigaGuide async context. The network
 # leg uses FS-UAE's emulated bsdsocket.library with a host echo peer.
 #
-# The crash-safety probes run after those legs, each redirected to its own
-# file, and the startup-sequence then writes done.txt. A probe that crashes or
-# hangs the machine stops everything after it, so the gate waits for done.txt,
-# then for the HD tree to settle, and reports every missing file by name.
+# The crash-safety and protocol probes run after those legs, each redirected
+# to its own file. Last, the test-only interrupt-chain fixture runs the
+# interrupt probe synchronously with its own servers below the probe's on the
+# VBlank and ports chains; the probe's servers must leave every interrupt
+# unclaimed, so the counts must match (irq-chain-check.sh). The
+# startup-sequence then writes done.txt. A probe that crashes or hangs the
+# machine stops everything after it, so the gate waits for done.txt, then for
+# the HD tree to settle, and reports every missing file by name.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,6 +23,8 @@ cd "${repo_dir}"
 
 # shellcheck disable=SC1091
 . "${script_dir}/workbench-media.sh"
+# shellcheck disable=SC1091
+. "${script_dir}/irq-chain-check.sh"
 
 expected_dt="dt: ok w 320 h 200 depth 4 colors 16"
 expected_net="net: ok send 5 recv 5"
@@ -28,6 +34,8 @@ hd="${work}/hd"
 work_rel="${work#${repo_dir}/}"
 rom="${work}/ks31.rom"
 start_bin="${START_BIN:-build/amiga-sdk/workbench-start}"
+irq_chain_bin="build/amiga-sdk/irq-chain"
+irq_probe_bin="build/clorraine/irq-probe/hosted-amiga/irq-probe"
 container="clorraine-a1200-addons-$$"
 net_port=12345
 xvfb_num=$(( ($$ % 50) + 200 ))
@@ -38,18 +46,21 @@ xvfb_display=":${xvfb_num}"
 xvfb_container="clorraine-$(basename "${BASH_SOURCE[0]}" .sh)-xvfb-$$"
 peer_pid=""
 
-# The crash-safety probes, in run order; text-offscreen runs last because a
-# probe that hangs the machine stops every line after it. clip-raw reads the
-# clipboard while unit 0 still holds no clip: that empty read is the one that
-# used to hold off every later write. Each entry is
+# The crash-safety and protocol probes, in run order; text-offscreen runs
+# last of them because a probe that hangs the machine stops every line after
+# it. clip-raw reads the clipboard while unit 0 still holds no clip: that
+# empty read is the one that used to hold off every later write. card-twice
+# asks for card.resource twice; asking must not remove it. Each entry is
 # `<probe>|<result file>|<expected line>`; the Makefile recipe builds every
-# probe from examples/robustness/crash-safety/ before this script runs.
+# probe from examples/robustness/crash-safety/ and protocol/ before this
+# script runs.
 PROBES=(
     "pubscreen-wb|pub.txt|pub: ok unknown false wb true"
     "region-free|region.txt|region: ok same 3"
     "guide-late|guidelate.txt|guidelate: ok type 0"
     "clip-raw|clipraw.txt|clipraw: ok w2 true"
     "clip-iff|clipiff.txt|clip: ok r1 8 r2 24 r3 24 c 109"
+    "card-twice|card.txt|card: ok a true b true"
     "text-offscreen|text.txt|text: ok after"
 )
 
@@ -70,6 +81,12 @@ for entry in "${PROBES[@]}"; do
     bin="$(probe_bin "${entry%%|*}")"
     if [ ! -f "${bin}" ]; then
         echo "a1200-addons-smoke: missing probe: ${bin}" >&2
+        exit 2
+    fi
+done
+for bin in "${irq_chain_bin}" "${irq_probe_bin}"; do
+    if [ ! -f "${bin}" ]; then
+        echo "a1200-addons-smoke: missing ${bin}; run make sdk-a1200-addons" >&2
         exit 2
     fi
 done
@@ -126,6 +143,9 @@ for entry in "${PROBES[@]}"; do
     name="${entry%%|*}"
     cp "$(probe_bin "${name}")" "${hd}/${name}"
 done
+cp "${irq_chain_bin}" "${hd}/irq-chain"
+cp "${irq_probe_bin}" "${hd}/irq-probe"
+chmod +x "${hd}/irq-chain"
 
 {
     wb_assigns "${hd}"
@@ -140,6 +160,7 @@ EOF
         IFS='|' read -r name file _ <<< "${entry}"
         echo "CNEXT:${name} >CNEXT:${file}"
     done
+    echo "CNEXT:irq-chain >CNEXT:irqchain.txt \"CNEXT:irq-probe >CNEXT:irq.txt\""
     echo "Echo >CNEXT:done.txt \"done\""
 } > "${hd}/s/startup-sequence"
 
@@ -306,6 +327,12 @@ for entry in "${PROBES[@]}"; do
         status=1
     fi
 done
+if [ ! -f "${hd}/irq.txt" ] || [ ! -f "${hd}/irqchain.txt" ]; then
+    echo "a1200-addons-smoke: irq-probe: missing irq.txt or irqchain.txt" >&2
+    status=1
+elif ! irq_chain_check "a1200-addons-smoke: irq-probe" "$(line "${hd}/irq.txt")" "$(line "${hd}/irqchain.txt")"; then
+    status=1
+fi
 if [ "$(head -c 4 "${hd}/pub.cscr" 2>/dev/null)" != "CSCR" ]; then
     echo "a1200-addons-smoke: pubscreen-wb: pub.cscr is not a CSCR capture" >&2
     status=1
@@ -319,4 +346,4 @@ if [ "${status}" -ne 0 ]; then
     exit 1
 fi
 
-echo "a1200-addons-smoke: OK (${expected_dt}; ${expected_net}; ${expected_guide}; ${#PROBES[@]} crash-safety probes)"
+echo "a1200-addons-smoke: OK (${expected_dt}; ${expected_net}; ${expected_guide}; ${#PROBES[@]} probes; the interrupt chain)"

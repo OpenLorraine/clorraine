@@ -426,18 +426,11 @@ UBYTE cl_expansion_board_kind(LONG index)
     return board == NULL ? 0 : board->cd_Rom.er_Type;
 }
 
-/* The optional PCMCIA resource. */
+/* The optional PCMCIA resource. A resource has no close call: it stays in the
+ * system for every other user, so asking for it changes nothing. */
 BOOL cl_card_present(void)
 {
-    APTR card = OpenResource((STRPTR)"card.resource");
-
-    if (card == NULL) {
-        return FALSE;
-    }
-    CardResource = (struct Library *)card;
-    RemResource(card);
-    CardResource = NULL;
-    return TRUE;
+    return OpenResource((STRPTR)"card.resource") != NULL ? TRUE : FALSE;
 }
 
 ULONG cl_card_status(void)
@@ -450,7 +443,6 @@ ULONG cl_card_status(void)
     }
     CardResource = (struct Library *)card;
     status = ReadCardStatus();
-    RemResource(card);
     CardResource = NULL;
     return (ULONG)status;
 }

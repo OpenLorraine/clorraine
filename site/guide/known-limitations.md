@@ -58,8 +58,13 @@ edge cases and their workarounds, is
   system; the behaviour is proven on the Workbench 2.04 and 3.1 devices, and
   3.1.4 and later are untested. Serial, parallel, and printer prove typed
   open/close; datatypes proves parsing but not visible `DTM_DRAW` rendering;
-  network proves a TCP echo through `tcpEcho`. The full list is in the
-  authoritative document.
+  network proves a TCP echo through `tcpEcho`. Nonvolatile stores pad with
+  zeros; vbcc builds do not guard against the 3.1 library's `DeleteNV`
+  changing register D2. The full list is in the authoritative document.
+- **Interrupt handlers never claim an interrupt.** The servers behind
+  `addHandler` and `addPortHandler` always let later servers run, so a ports
+  handler runs on every level-2 interrupt no higher server claims and must be
+  short.
 - **Screen text is clipped by the runtime.** `drawText` on a screen clips at
   the screen edge itself. A color font that does not fit draws nothing, and so
   does text whose visible part is far wider than the screen or that cannot get

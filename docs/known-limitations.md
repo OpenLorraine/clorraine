@@ -51,7 +51,7 @@ The Bundle 9 services are runtime-proven at these baselines:
 | ARexx | A600/KS2.05 | Typed message create/send/receive/reply/reclaim |
 | Clipboard | A600/KS2.05 and A1200/KS3.1 | Whole-clip write and `CMD_UPDATE`; IFF read of part of a clip, exactly the clip, and a larger buffer, each followed by a write that returns (both baselines); a raw write, read, and write on an empty unit (A1200) |
 | Serial/parallel/printer | A600/KS2.05 | Typed open and close; data paths are impl-tested |
-| Nonvolatile | A600/KS3.1 | 23-byte store/get/delete round-trip |
+| Nonvolatile | A600/KS3.1 | 23-byte store/get/delete round-trip; a 23-byte store of a 30-byte array reads back zero padding |
 
 ## 5. Optional-service limits
 
@@ -92,7 +92,9 @@ These are deliberate boundaries, not hidden gaps:
   It compiles under both m68k GCC and vbcc.
 - **Nonvolatile** uses an `nv_location` file pointing at `CNEXT:nonvolatile`.
   `StoreNV` length is in ten-byte units, so a 23-byte payload reads back as a
-  padded 30-byte record.
+  padded 30-byte record; the padding is zero, stored from a copy. The licensed
+  `nonvolatile.library` 40 returns from `DeleteNV` with register D2 changed;
+  GCC builds keep D2 safe across the call, vbcc builds do not.
 - **ARexx** copies the extension and host strings for the packet lifetime and
   deletes each owned argument string directly; it does not call
   `ClearRexxMsg`, which crashed after the reply on the licensed 2.05 library.
@@ -523,3 +525,14 @@ is rendered into a small chip-memory raster and copied for the visible part.
   `Text()` does. It is proven on Kickstart 1.3 with the ROM topaz font only;
   right-to-left (`FPF_REVPATH`) and kerned disk fonts are measured by the same
   rule but have no target run.
+
+## 19. Interrupt servers never claim an interrupt
+
+`addHandler` and `addPortHandler` install servers that always leave the
+interrupt unclaimed, so the system's servers after them on the same chain
+always run. The ports handler therefore runs on every level-2 interrupt that
+no higher-priority server claims (expansion cards, and the CIA-A interrupts the
+CIA-A server passes on); it cannot claim the interrupt for its own hardware and
+must be short. The A500/Kickstart 1.3 and A1200/Kickstart 3.1 gates run a
+test-only fixture whose servers sit below the program's and count every pass
+that reaches them.

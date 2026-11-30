@@ -1,6 +1,6 @@
 ## Ambiguity Register: Amiga shim protocol fixes
 
-> **Status**: ✅ GATE PASSED — all 32 items resolved
+> **Status**: ✅ GATE PASSED — all 34 items resolved (AR-33 and AR-34 added during execution)
 > **Last Updated**: 2026-11-30 19:22 (preflight amendments: AR-5, AR-27 by the owner; delegated notes on AR-4, AR-12, AR-13, AR-15, AR-18, AR-23, AR-31, AR-32; see [00-preflight-report.md](00-preflight-report.md))
 
 | # | Category | Ambiguity / Gap | Options Presented | User Decision | Status |
@@ -37,6 +37,8 @@
 | 30 | Behavioral (authoring) | AR-19 vs the stdlib promise that a detached sprite may outlive its screen; `spriteDetach` leaves the channel live too | Blank, keep channel / keep AR-19 | User chose **Blank, keep channel**: screen close and `spriteDetach` blank the channel on that viewport and `WaitTOF`, then clear the screen link; the channel stays reserved (re-attach allowed); `freeSprite` waits a frame before freeing the chip image. Supersedes AR-19's "FreeSprite at close; later calls no-ops" | ✅ Resolved |
 | 31 | Integration (authoring) | AR-12: on an A500 the CIA-A server above ours claims CIA-A interrupts, so a PORTS counter may never see a call; PORTS red evidence may be impossible | Assert m ≥ n, red where n > 0 / VERTB only | User chose **Assert m ≥ n, red if n > 0**: the Clorraine PORTS handler counts its calls (n), the priority −10 fixture server counts (m); both machines assert m ≥ n and print n; a leg with n > 0 in the red run is PORTS red evidence; if n is 0 on both, PORTS rests on the shared stub's VERTB proof plus an impl pin, recorded in 07 | ✅ Resolved |
 | 32 | Edge case (authoring) | #78: an item box that would extend past the screen (64-byte labels; many items) | Reject the item / clamp the width | User chose **Reject the item**: `addMenuItem`/`addMenuItemKey` return false and leave the menu unchanged when header `LeftEdge` + item width > screen width, or item `TopEdge` + height > screen height − bar height − 1; docs say so | ✅ Resolved |
+| 33 | Technical (runtime) | The A500 fault-cleanup gate writes every probe to a copy of the Workbench 1.3.5 HDF, which has 25 KB free; the plan's new fixture and probes (about 280 KB over Phases 1–4) do not fit | Delete unused applications from the disposable copy / put the probes on the DF1 capture disk | Authority: AI — delegated by --auto-design (see the AR-33 note) — **the gate deletes six applications no probe uses from its HDF copy** | ✅ Resolved |
+| 34 | Technical (runtime) | ST-5's probe printed an impossible count: on A600/KS3.1, nonvolatile.library 40 `DeleteNV` returns with D2 changed (`0xFFFFFFFE`), so `deleteNonvolatile` corrupts a caller's register local | Register barrier in `cl_nv_delete` / change the probe so nothing is live across the call | Authority: AI — delegated by --auto-design (see the AR-34 note) — **`cl_nv_delete` names D2 as clobbered right after the call, so GCC saves and restores it** | ✅ Resolved |
 
 ## Coverage Map
 
@@ -100,6 +102,54 @@ scratch. The stub calls the C dispatch through A1, then `moveq #0,d0` sets Z bef
 - **Memory map.** The FS-UAE A500 already has 512 KB slow RAM; `--slow-memory=512` pins that
   default.
 - **Break path.** `cl_device_close` frees the bounce after the request is reaped.
+
+**AR-34 (runtime, delegated):**
+- Authority: AI — delegated by --auto-design
+- Eligibility: necessary correction (failure design inside an in-scope wrapper); the `nv-pad`
+  probe is the plan's own evidence for the NV store, and a safe program calling
+  `deleteNonvolatile` had a local silently changed. No spec, API, or scope change.
+- Objective: ST-5 passes truthfully, and no NV call changes a caller's registers.
+- Decision: `cl_nv_delete` stores the result, then runs `__asm volatile ("" : : : "d2")` under
+  `__GNUC__`, so no value live across the call sits in D2 and GCC saves and restores it.
+- Evidence: the green run printed `pad 4294967294` and the red `pad 5` (−2 + 7). The release
+  disassembly kept the count in D2 across `cl_nv_delete`, which tail-calls the libamiga glue;
+  the glue is correct. A test-only register probe on A600/KS3.1 (D2–D7 and A4 set to markers
+  around each vector) showed `StoreNV`, `GetCopyNV`, and `FreeNVData` clean and `DeleteNV`
+  returning with D2 = `fffffffe`. With the barrier: `nvpad: ok size 30 pad 0`.
+- Rejected alternatives: change the probe so no value is live across the call (hides a real
+  corruption of user locals); a hand-assembled save stub like the interrupt stub (more code for
+  one register; GCC is the compiler that runs on target).
+- Strongest counterargument: vbcc builds keep the corruption. vbcc output is built, never run
+  (a recorded limitation); the gap is stated in the known limitations.
+- Confidence: High — would change if another NV vector or Kickstart version clobbers more
+  registers.
+- Hardening: target measurement above; no challenger (local, reversible).
+- Policy version: 1 · Root invocation ID: ad-ex-asp-5c2e91a7
+- Reopen triggers: a register probe shows another NV call changing D2–D7 or A2–A6.
+- Also found: `nv-pad` first used `[0xAA; 30]` and `[0; 32]`, which spec §8 reads as a one-element
+  prefix plus a fill of 30 / 32. The probe now uses `[; 0xAA]` and `[; 0]`, as ST-5 describes; the
+  clean red run with the delete fix in place printed `pad 7`.
+
+**AR-33 (runtime, delegated):**
+- Authority: AI — delegated by --auto-design
+- Eligibility: testing strategy (gate mechanics); no product behaviour, scope, or spec change.
+- Objective: the A500 fault-cleanup gate runs every probe the plan adds from `SYS:fc/`.
+- Decision: the gate's HDF commands first delete `AmigaBASIC`, `PCUtil/PCCopy`,
+  `PCUtil/PCFormat`, `Tools/MEmacs`, `Tools/IconEd` and `Utilities/Notepad` from its disposable
+  copy (about 340 KB). No probe, the walker, or the startup-sequence uses them.
+- Evidence: the first red run stopped at `xdftool` with exit 3; `xdftool info` on the gate's
+  copy showed 50 free blocks (25 KB); after the deletes, 1288 blocks (644 KB) are free before
+  the probes are written.
+- Rejected alternatives: probes on the DF1 capture ADF (changes every probe's load path; `chip-io`
+  reads that disk and the host greps it raw for markers); a larger HDF (needs re-partitioning the
+  licensed image).
+- Strongest counterargument: the boot volume differs from the shipped Workbench 1.3.5 layout;
+  only applications that are never loaded are removed, so the system state the walker reads is
+  unchanged.
+- Confidence: High — would change if a later probe needs one of the deleted programs.
+- Hardening: no challenger (reversible, test-only).
+- Policy version: 1 · Root invocation ID: ad-ex-asp-5c2e91a7
+- Reopen triggers: the HDF runs out of space again, or a probe needs a deleted program.
 
 **AR-12, AR-31 (preflight, PF-004, delegated):**
 - **Synchronous run.** The fixture runs the probe itself (`Execute`), then removes its servers,

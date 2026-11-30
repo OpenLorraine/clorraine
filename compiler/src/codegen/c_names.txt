@@ -7757,6 +7757,7 @@ cl_serial_close
 cl_serial_open
 cl_serial_read
 cl_serial_write
+cl_server_stub
 cl_service_strdup
 cl_set_color
 cl_set_disk_object_type

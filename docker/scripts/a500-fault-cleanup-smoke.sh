@@ -12,7 +12,14 @@
 # startup-sequence writes for that probe. A missed press fails the case: the
 # probe runs to its end or never returns, and the end marker never appears. A test-only walker records the system state before and after
 # every probe; the runtime must leave it exactly as it found it, and each
-# probe must print its expected output and leave with its expected rc.
+# probe must print its expected output and leave with its expected rc. Every
+# case starts in SYS:, so no probe inherits a directory an earlier one left.
+#
+# The interrupt case runs the interrupt probe under the test-only chain
+# fixture, whose own servers sit below the probe's on the VBlank and ports
+# chains. The fixture runs the probe synchronously and counts its own calls
+# while the probe's servers are present; the probe's servers must leave every
+# interrupt unclaimed, so the counts must match (irq-chain-check.sh).
 #
 # FS-UAE keeps the HDF locked while it runs, so every walker line, every
 # probe's output, and every rc marker is redirected to a blank capture ADF in
@@ -50,6 +57,8 @@ done_marker="fault-cleanup-done"
 # text-clip, which must free the temporary raster its clipped text uses;
 # every other probe uses `-`.
 # A trailing `break` makes the gate press Ctrl-C once while the probe waits.
+# A trailing `irq` runs the probe under the interrupt-chain fixture; its
+# output is checked against the fixture's counts instead of a literal line.
 CASES=(
     "display-fault|error E11211: index out of range|fail|-"
     "window-fault|error E11211: index out of range|fail|-"
@@ -61,12 +70,17 @@ CASES=(
     "worker-fault-unjoined|error E11211: index out of range\nerror E11210: integer division by zero|fail|-"
     "break-timer|waiting\n***Break|fail|-|break"
     "break-own-mask|waiting\nbreak bit|ok|-|break"
+    "irq-probe|-|ok|-|irq"
     "text-clip|textclip: ok w 32 h 8|ok|chip"
 )
 
-# The source of a probe: the fault-cleanup probes, and the one crash-safety
-# probe this gate runs.
+# The source of a probe: the protocol probes, the fault-cleanup probes, and
+# the one crash-safety probe this gate runs.
 probe_source() {
+    if [ -f "examples/robustness/protocol/$1.clo" ]; then
+        printf 'examples/robustness/protocol/%s.clo' "$1"
+        return
+    fi
     case "$1" in
         text-clip) printf 'examples/robustness/crash-safety/%s.clo' "$1" ;;
         *) printf 'examples/robustness/fault-cleanup/%s.clo' "$1" ;;
@@ -106,6 +120,8 @@ if [ ! -f "${AMIGA_DATA}/hdf/workbench-135.hdf" ]; then
     echo "a500-fault-cleanup-smoke: missing Workbench 1.3.5 HDF under ${AMIGA_DATA}/hdf" >&2
     exit 2
 fi
+# shellcheck disable=SC1091
+. "${script_dir}/irq-chain-check.sh"
 for tool in sha1sum xdotool python3 convert compare identify; do
     command -v "${tool}" >/dev/null 2>&1 \
         || { echo "a500-fault-cleanup-smoke: missing host tool '${tool}'" >&2; exit 2; }
@@ -136,12 +152,15 @@ sdk() {
 rm -rf "${work}"
 mkdir -p "${work}/bin" "${work}/capture"
 
-# Build the walker and every probe for Kickstart 1.3 with the release line of
-# the compile matrix, as the other A500 gates do.
+# Build the walker, the interrupt-chain fixture, and every probe for
+# Kickstart 1.3 with the release line of the compile matrix, as the other A500
+# gates do.
 {
     echo "set -euo pipefail"
     echo "m68k-amigaos-gcc -std=c99 -mcrt=nix13 -m68000 -O2 -Wall -Wextra -Werror -s \\"
     echo "    -o ${work_rel}/bin/walker docker/scripts/fault-cleanup-walker.c"
+    echo "m68k-amigaos-gcc -std=c99 -mcrt=nix13 -m68000 -fwrapv -O2 -Wall -Wextra -Werror -s \\"
+    echo "    -o ${work_rel}/bin/irq-chain docker/scripts/irq-chain.c"
     for entry in "${CASES[@]}"; do
         name="${entry%%|*}"
         echo "./target/debug/clc --profile hosted-amiga-13 -o ${work_rel}/bin/${name}.c \\"
@@ -163,6 +182,7 @@ sdk bash "/work/${work_rel}/build.sh"
         index=$((index + 1))
         id="$(printf '%02d' "${index}")"
         name="${entry%%|*}"
+        echo "CD SYS:"
         echo "SYS:fc/walker >DF1:${id}.wb before"
         if [ "${entry##*|}" = "break" ]; then
             # One unredirected line makes this Shell the console's last
@@ -171,7 +191,15 @@ sdk bash "/work/${work_rel}/build.sh"
             echo "Echo \"fault cleanup: Ctrl-C probe ${id}\""
             echo "Echo >DF1:${id}.go \"break-go-${id}\""
         fi
-        echo "SYS:fc/${name} >DF1:${id}.out"
+        if [ "${entry##*|}" = "irq" ]; then
+            # AmigaDOS 1.x takes a redirection only right after the command
+            # name; the quoted argument is the command the fixture runs.
+            # IF FAIL below sees the fixture's rc; the probe's own result is
+            # its output line, which the fixture's counts are checked against.
+            echo "SYS:fc/irq-chain >DF1:${id}.irq \"SYS:fc/${name} >DF1:${id}.out\""
+        else
+            echo "SYS:fc/${name} >DF1:${id}.out"
+        fi
         echo "IF FAIL"
         echo "  Echo >DF1:${id}.rc \"rc fail\""
         echo "EndIF"
@@ -182,7 +210,12 @@ sdk bash "/work/${work_rel}/build.sh"
 
 cp "${AMIGA_DATA}/hdf/workbench-135.hdf" "${repo_dir}/${hdf_rel}"
 chmod u+w "${repo_dir}/${hdf_rel}"
-hdf_commands=(makedir fc + write "/work/${work_rel}/bin/walker" fc/walker + protect fc/walker +re)
+# The Workbench 1.3.5 volume is nearly full. Six applications no probe uses
+# are deleted from this disposable copy to make room for the probes.
+hdf_commands=(delete AmigaBASIC + delete PCUtil/PCCopy + delete PCUtil/PCFormat
+    + delete Tools/MEmacs + delete Tools/IconEd + delete Utilities/Notepad +)
+hdf_commands+=(makedir fc + write "/work/${work_rel}/bin/walker" fc/walker + protect fc/walker +re)
+hdf_commands+=(+ write "/work/${work_rel}/bin/irq-chain" fc/irq-chain + protect fc/irq-chain +re)
 for entry in "${CASES[@]}"; do
     name="${entry%%|*}"
     hdf_commands+=(+ write "/work/${work_rel}/bin/${name}" "fc/${name}" + protect "fc/${name}" +re)
@@ -319,7 +352,7 @@ index=0
 for entry in "${CASES[@]}"; do
     index=$((index + 1))
     id="$(printf '%02d' "${index}")"
-    IFS='|' read -r name want_raw want_rc want_chip _ <<< "${entry}"
+    IFS='|' read -r name want_raw want_rc want_chip kind <<< "${entry}"
     want_output="$(printf '%b' "${want_raw}")"
     before="$(captured "${id}.wb")"
     output="$(captured "${id}.out")"
@@ -341,7 +374,11 @@ for entry in "${CASES[@]}"; do
         echo "  ${after}" >&2
         case_ok=0
     fi
-    if [ "${output}" != "${want_output}" ]; then
+    if [ "${kind}" = "irq" ]; then
+        if ! irq_chain_check "a500-fault-cleanup-smoke: ${name}" "${output}" "$(captured "${id}.irq")"; then
+            case_ok=0
+        fi
+    elif [ "${output}" != "${want_output}" ]; then
         echo "a500-fault-cleanup-smoke: ${name}: output mismatch" >&2
         echo "  expected: ${want_output}" >&2
         echo "  actual:   ${output}" >&2

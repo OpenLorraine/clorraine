@@ -1,0 +1,34 @@
+// Interrupt-server probe: a VBlank handler and a ports handler count their
+// calls for 100 frames and are then removed. The gates run it under a
+// test-only fixture whose own servers sit lower on the same two chains and
+// count their calls while this program's servers are present. A server must
+// return with the "not handled" flag set so the servers after it still run,
+// so the fixture's VBlank count must equal this program's tick count.
+module robustness.protocol.irq_probe;
+
+import { HandlerToken, addHandler, addPortHandler, removeHandler } from std.amiga.interrupt;
+import { delayTicks } from std.amiga.dos;
+import { println } from std.io;
+
+volatile let ticks: u32 = 0;
+volatile let ports: u32 = 0;
+
+func onTick(): void {
+    ticks = ticks + 1;
+}
+
+func onPort(): void {
+    ports = ports + 1;
+}
+
+func main(): i32 {
+    let vblank: HandlerToken = addHandler(onTick);
+    let port: HandlerToken = addPortHandler(onPort);
+    delayTicks(100);
+    removeHandler(port);
+    removeHandler(vblank);
+    let t: u32 = ticks;
+    let n: u32 = ports;
+    println($"irq: ok ticks {t} ports {n}");
+    return 0;
+}

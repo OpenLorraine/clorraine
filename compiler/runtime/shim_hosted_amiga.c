@@ -923,6 +923,17 @@ static ULONG cl_ports_token;
 
 static ULONG cl_next_token = 1;
 
+/* Exec calls an interrupt server with A1 = is_Data, and a server that returns
+ * with the Z flag clear claims the interrupt, which ends the pass down the
+ * chain. A C function returns with whatever flags its last instruction left,
+ * so each server's is_Code is these three words and its is_Data is the C
+ * dispatch function below: jsr (a1); moveq #0,d0; rts. The stub calls the
+ * dispatch function, then sets Z, so the servers after a Clorraine server
+ * always run. The dispatch function is an ordinary C call and saves the
+ * registers Exec expects a server to keep. */
+static const UWORD cl_server_stub[3] = { 0x4E91, 0x7000, 0x4E75 };
+
+/* The VBlank server's dispatch function, called through the stub. */
 static void cl_vblank_code(void)
 {
     if (cl_vblank_handler != NULL) {
@@ -930,6 +941,10 @@ static void cl_vblank_code(void)
     }
 }
 
+/* The ports server's dispatch function, called through the stub. A handler
+ * cannot report whether its hardware raised the interrupt, so the server
+ * never claims one: the handler runs on every level-2 interrupt that no
+ * higher-priority server claims, and the servers after it still run. */
 static void cl_ports_code(void)
 {
     if (cl_ports_handler != NULL) {
@@ -968,8 +983,8 @@ ULONG cl_add_handler(cl_handler_fn handler)
     cl_vblank_server.is_Node.ln_Type = NT_INTERRUPT;
     cl_vblank_server.is_Node.ln_Pri = 0;
     cl_vblank_server.is_Node.ln_Name = (char *)"clorraine.vblank";
-    cl_vblank_server.is_Data = NULL;
-    cl_vblank_server.is_Code = (VOID (*)())cl_vblank_code;
+    cl_vblank_server.is_Data = (APTR)(ULONG)cl_vblank_code;
+    cl_vblank_server.is_Code = (VOID (*)())(ULONG)cl_server_stub;
     AddIntServer(INTB_VERTB, &cl_vblank_server);
     return cl_vblank_token;
 }
@@ -989,8 +1004,8 @@ ULONG cl_add_port_handler(cl_handler_fn handler)
     cl_ports_server.is_Node.ln_Type = NT_INTERRUPT;
     cl_ports_server.is_Node.ln_Pri = 0;
     cl_ports_server.is_Node.ln_Name = (char *)"clorraine.ports";
-    cl_ports_server.is_Data = NULL;
-    cl_ports_server.is_Code = (VOID (*)())cl_ports_code;
+    cl_ports_server.is_Data = (APTR)(ULONG)cl_ports_code;
+    cl_ports_server.is_Code = (VOID (*)())(ULONG)cl_server_stub;
     AddIntServer(INTB_PORTS, &cl_ports_server);
     return cl_ports_token;
 }

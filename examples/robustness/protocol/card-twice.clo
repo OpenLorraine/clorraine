@@ -1,0 +1,14 @@
+// PCMCIA resource probe: asks twice whether card.resource is present. A
+// resource is never closed, so asking must not remove it from the system;
+// the second call must find it as the first one did.
+module robustness.protocol.card_twice;
+
+import { cardPresent } from std.amiga.expansion;
+import { println } from std.io;
+
+func main(): i32 {
+    let a: bool = cardPresent();
+    let b: bool = cardPresent();
+    println($"card: ok a {a} b {b}");
+    return 0;
+}

@@ -1,0 +1,55 @@
+// Nonvolatile padding probe: stores the first 23 bytes of a 30-byte array
+// whose last seven bytes are 0xAA. The store rounds the length up to ten-byte
+// units, so the item holds 30 bytes; the seven bytes past the caller's slice
+// must be zero padding, never the bytes that follow the slice in memory.
+module robustness.protocol.nv_pad;
+
+import { NonvolatileData, getNonvolatile, freeNonvolatileData,
+         nonvolatileSize, nonvolatileRead, storeNonvolatile,
+         deleteNonvolatile } from std.amiga.nonvolatile;
+import { String, stringOf, toCString } from std.text;
+import { slice } from std.mem;
+import { println } from std.io;
+
+func main(): i32 {
+    let app: String = stringOf("ClProtocol");
+    let item: String = stringOf("nv-pad");
+    let value: u8[30] = [; 0xAA];
+    let i: usize = 0;
+    while (i < 23) {
+        value[i] = u8(65 + i);
+        i = i + 1;
+    }
+    if (!storeNonvolatile(toCString(app), toCString(item), slice(value, 0, 23))) {
+        println("nvpad: err store");
+        return 1;
+    }
+    let found: NonvolatileData? = getNonvolatile(toCString(app), toCString(item));
+    if (found == null) {
+        println("nvpad: err get");
+        return 1;
+    }
+    let stored: NonvolatileData = found;
+    let size: u32 = nonvolatileSize(stored);
+    let buffer: u8[32] = [; 0];
+    let read: i32 = nonvolatileRead(stored, slice(buffer, 0, 32));
+    freeNonvolatileData(stored);
+    if (!deleteNonvolatile(toCString(app), toCString(item))) {
+        println("nvpad: err delete");
+        return 1;
+    }
+    if (read < 30) {
+        println($"nvpad: err read {read}");
+        return 1;
+    }
+    let pad: u32 = 0;
+    let j: usize = 23;
+    while (j < 30) {
+        if (buffer[j] != 0) {
+            pad = pad + 1;
+        }
+        j = j + 1;
+    }
+    println($"nvpad: ok size {size} pad {pad}");
+    return 0;
+}

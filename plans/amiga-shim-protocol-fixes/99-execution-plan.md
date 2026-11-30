@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-11-30 19:22
-> **Progress**: 0/57 tasks (0%)
+> **Last Updated**: 2026-11-30 23:24
+> **Progress**: 12/57 tasks (21%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -86,15 +86,16 @@ Rules for every task:
 
 ## Phase 1: Exec and services
 
-> **Phase baseline tree**: _(recorded by exec-plan; it is also the size-delta base of 6.1.3)_
+> **Phase baseline tree**: c9467dad049c6fc9c60eb6e5e655cb0936e4df31 (commit `8c617014`; it is also the size-delta base of 6.1.3)
+> **Scope mode**: strict · expected modification set: the task target paths below, plus `plans/amiga-shim-protocol-fixes/` and `plans/00-roadmap.md`
 > **Reasoning**: high — the interrupt stub is hand-assembled code on every hosted-amiga build, proven across two machines and two C compilers.
 
 ### Step 1.1: Specification tests
 
 **Reference**: [07](07-testing-strategy.md) ST-1..ST-6, ST-24 · [03-06 §Probes](03-06-gates-and-docs.md#probes), [§Interrupt-chain fixture](03-06-gates-and-docs.md#interrupt-chain-fixture) · AR-9, AR-12, AR-20, AR-28, AR-31
 
-- [ ] 1.1.1 [spec-author] Write the probes `irq-probe`, `card-twice`, `nv-pad` and the ST-24 build test for them (SDK skip as the crash-safety suite does) — `examples/robustness/protocol/`, `compiler/tests/amiga_protocol_spec_test.rs`
-- [ ] 1.1.2 [spec-author] Write the test-only fixture and wire it:
+- [x] 1.1.1 [spec-author] Write the probes `irq-probe`, `card-twice`, `nv-pad` and the ST-24 build test for them (SDK skip as the crash-safety suite does) — `examples/robustness/protocol/`, `compiler/tests/amiga_protocol_spec_test.rs` ✅ (completed: 2026-11-30 22:36)
+- [x] 1.1.2 [spec-author] Write the test-only fixture and wire it: ✅ (completed: 2026-11-30 22:36)
   - **Fixture.** `irq-chain` counts inside its −10 servers while the Clorraine node is present,
     notes the nodes in between, runs its probe with `Execute`, removes its servers, then prints.
   - **A500.** It is built in the A500 gate's build step. A new `irq` case kind runs it between
@@ -105,18 +106,37 @@ Rules for every task:
 
   Files: `docker/scripts/irq-chain.c`, `docker/scripts/a500-fault-cleanup-smoke.sh`,
   `docker/scripts/a1200-addons-smoke.sh`, `Makefile`
-- [ ] 1.1.3 [spec-author] Add the ST-3 and ST-5 lines to their gates. `card-twice` and `irq-probe` join a new `PROTOCOL_A1200` list, built by a second `foreach` over `examples/robustness/protocol/` in the `sdk-a1200-addons` recipe; `nv-pad` is built in the `sdk-a600-ks31-addons` recipe — `docker/scripts/a1200-addons-smoke.sh`, `docker/scripts/a600-ks31-addons-smoke.sh`, `Makefile`
-- [ ] 1.1.4 Red phase: `cargo test --test amiga_protocol_spec_test` (in the container) and `make sdk-a500-fault-cleanup sdk-a1200-addons sdk-a600-ks31-addons`. Record ST-1 and ST-2 failing (V against T; N, BP and any `between` lines per machine, for AR-31), ST-3 and ST-5 failing, and the existing legs passing
+- [x] 1.1.3 [spec-author] Add the ST-3 and ST-5 lines to their gates. `card-twice` and `irq-probe` join a new `PROTOCOL_A1200` list, built by a second `foreach` over `examples/robustness/protocol/` in the `sdk-a1200-addons` recipe; `nv-pad` is built in the `sdk-a600-ks31-addons` recipe — `docker/scripts/a1200-addons-smoke.sh`, `docker/scripts/a600-ks31-addons-smoke.sh`, `Makefile` ✅ (completed: 2026-11-30 22:36)
+- [x] 1.1.4 Red phase: `cargo test --test amiga_protocol_spec_test` (in the container) and `make sdk-a500-fault-cleanup sdk-a1200-addons sdk-a600-ks31-addons`. Record ST-1 and ST-2 failing (V against T; N, BP and any `between` lines per machine, for AR-31), ST-3 and ST-5 failing, and the existing legs passing ✅ (completed: 2026-11-30 22:36)
+
+> **Red phase (1.1.4), 2026-11-30:** `amiga_protocol_spec_test` 2/2 pass (ST-24 guard: the
+> probes were written first). Gates:
+> - **ST-1 (A500/KS1.3):** `irq: ok ticks 104 ports 30`; fixture `irqchain: err absent`, rc fail:
+>   its −10 servers never ran while the Clorraine nodes were present (V = 0, P = 0). Walker
+>   before = after. Red.
+> - **ST-2 (A1200/KS3.1):** `irq: ok ticks 101 ports 23`; fixture `irqchain: err absent`. Red.
+>   The fixture's rc 20 stops the startup-sequence, so `done.txt` is also missing.
+> - **ST-3:** `card: ok a true b false`. Red.
+> - **ST-5:** `nvpad: ok size 30 pad 5` (07 predicted `pad 7`; the count is the non-zero bytes
+>   that followed the slice in memory). Red.
+> - Existing legs: every other A500 case, the A1200 legs and crash-safety probes, and the A600
+>   `ll`/`nv` lines pass.
+> - **Gate fix (AR-33):** the first A500 run stopped at `xdftool` (the HDF copy had 25 KB free);
+>   the gate now deletes six unused applications from its copy.
+>
+> **Task verify (runtime note):** each spec task is verified by the protocol spec suite and its
+> red gates; `make check` runs after each implementation step and at the phase gate, before the
+> phase's single commit.
 
 ### Step 1.2: Implementation
 
 **Reference**: [03-01](03-01-exec-and-services.md) · AR-9..AR-11, AR-20, AR-21
 
-- [ ] 1.2.1 Route both servers through the three-word stub; dispatch functions in `is_Data`; stdlib interrupt doc (a PORTS handler runs on every level-2 interrupt no higher-priority server claims, never claims one, and must be short) — `compiler/runtime/shim_hosted_amiga.c`, `stdlib/std.amiga.interrupt.clo`
-- [ ] 1.2.2 Remove both `RemResource` calls; turn the `RemResource` pin into an absence pin — `compiler/runtime/shim_hosted_amiga_20.c`, `compiler/tests/amiga_workbench_impl_test.rs`
-- [ ] 1.2.3 Zero-padded NV store copy; `storeNonvolatile` doc — `compiler/runtime/shim_hosted_amiga_optional_services.c`, `stdlib/std.amiga.nonvolatile.clo`
-- [ ] 1.2.4 `MEMF_PUBLIC` at the AR-21 sites (semaphore, `cl_service_strdup`, commodity record, ARexx handle and lifetime record); the semaphore doc restates the caller rule — `compiler/runtime/shim_hosted_amiga_optional.c`, `compiler/runtime/shim_hosted_amiga_optional_services.c`, `stdlib/std.amiga.semaphore.clo`
-- [ ] 1.2.5 Green phase. ST-1, ST-2, ST-3, ST-5, ST-6 and ST-24 pass. Then:
+- [x] 1.2.1 Route both servers through the three-word stub; dispatch functions in `is_Data`; stdlib interrupt doc (a PORTS handler runs on every level-2 interrupt no higher-priority server claims, never claims one, and must be short) — `compiler/runtime/shim_hosted_amiga.c`, `stdlib/std.amiga.interrupt.clo` ✅ (completed: 2026-11-30 23:03)
+- [x] 1.2.2 Remove both `RemResource` calls; turn the `RemResource` pin into an absence pin — `compiler/runtime/shim_hosted_amiga_20.c`, `compiler/tests/amiga_workbench_impl_test.rs` ✅ (completed: 2026-11-30 23:03)
+- [x] 1.2.3 Zero-padded NV store copy; `storeNonvolatile` doc; the `DeleteNV` D2 barrier (AR-34) — `compiler/runtime/shim_hosted_amiga_optional_services.c`, `stdlib/std.amiga.nonvolatile.clo` ✅ (completed: 2026-11-30 23:03)
+- [x] 1.2.4 `MEMF_PUBLIC` at the AR-21 sites (semaphore, `cl_service_strdup`, commodity record, ARexx handle and lifetime record); the semaphore doc restates the caller rule — `compiler/runtime/shim_hosted_amiga_optional.c`, `compiler/runtime/shim_hosted_amiga_optional_services.c`, `stdlib/std.amiga.semaphore.clo` ✅ (completed: 2026-11-30 23:03)
+- [x] 1.2.5 Green phase. ST-1, ST-2, ST-3, ST-5, ST-6 and ST-24 pass. Then: ✅ (completed: 2026-11-30 23:03)
   - run `make sdk-a600-services sdk-a1200-workbench` and check that the observed `status` has
     bit `0x40` clear;
   - set ST-4's expected lines in both scripts, and the `svc:` pins at
@@ -127,16 +147,39 @@ Rules for every task:
   Files: `docker/scripts/a600-services-smoke.sh`, `docker/scripts/a1200-workbench-smoke.sh`,
   `compiler/tests/amiga_workbench_impl_test.rs`, `stdlib/std.amiga.expansion.clo`
 
+> **Green phase (1.2.5), 2026-11-30:** spec suite 2/2; gates:
+> - **ST-1 (A500/KS1.3):** `ok ticks 107 vblank 107 ports 30/30 between 1 0`; walker before =
+>   after. One VERTB node sits between: `UAE heart beat` at −10, inserted before the fixture's
+>   node at the same priority.
+> - **ST-2 (A1200/KS3.1):** `ok ticks 101 vblank 101 ports 23/23 between 1 0` (the same UAE node).
+> - **AR-31 PORTS status:** BP = 0 on both machines, so P == N is asserted (30/30, 23/23). The red
+>   run's `err absent` means both chains were cut off at the Clorraine node.
+> - **ST-3:** `card: ok a true b true`. **ST-4:** status observed 0 on A600/KS2.05 and
+>   A1200/KS3.1 (bit `0x40` clear); the `svc:` lines and their pins are unchanged, and the
+>   `cardStatus` doc stays correct.
+> - **ST-5:** `nvpad: ok size 30 pad 0` after AR-34 (the `DeleteNV` D2 barrier) and the probe's
+>   fill-literal correction; clean red `pad 7`. **ST-6:** `nv: ok n 23 size 30`.
+> - `sdk-a600-services` and `sdk-a1200-workbench` pass unchanged.
+
 ### Step 1.3: Implementation tests, docs, and hardening
 
 **Reference**: [07 §Implementation Tests](07-testing-strategy.md#implementation-tests) · [03-06 §Docs](03-06-gates-and-docs.md#docs)
 
-- [ ] 1.3.1 Write the phase's function-scoped impl pins — `compiler/tests/amiga_protocol_impl_test.rs`
-- [ ] 1.3.2 Docs for this phase: re-evaluate both known-limitations files; update the Phase 1 rows of 03-06 §Docs, then run `make sdk-registry` — `docs/known-limitations.md`, `site/guide/known-limitations.md`, `docs/amiga-sdk/registry.tsv`, `docs/amiga-sdk/coverage.md`, `AGENTS.md`, `docker/scripts/a500-fault-cleanup-smoke.sh`, `docker/scripts/a1200-addons-smoke.sh`, `Makefile`
-- [ ] 1.3.3 Phase gate: `make check`, `make corpus-amiga` (vbcc builds the shim with the stub), `make sdk-a500-exec sdk-a500-fault-cleanup sdk-a1200-addons sdk-a600-addons sdk-a600-ks31-addons sdk-a600-services sdk-a1200-workbench corpus-fs-uae`; then the phase review
+- [x] 1.3.1 Write the phase's function-scoped impl pins — `compiler/tests/amiga_protocol_impl_test.rs` ✅ (completed: 2026-11-30 23:03)
+- [x] 1.3.2 Docs for this phase: re-evaluate both known-limitations files; update the Phase 1 rows of 03-06 §Docs, then run `make sdk-registry` — `docs/known-limitations.md`, `site/guide/known-limitations.md`, `docs/amiga-sdk/registry.tsv`, `docs/amiga-sdk/coverage.md`, `AGENTS.md`, `docker/scripts/a500-fault-cleanup-smoke.sh`, `docker/scripts/a1200-addons-smoke.sh`, `Makefile` ✅ (completed: 2026-11-30 23:04)
+- [x] 1.3.3 Phase gate: `make check`, `make corpus-amiga` (vbcc builds the shim with the stub), `make sdk-a500-exec sdk-a500-fault-cleanup sdk-a1200-addons sdk-a600-addons sdk-a600-ks31-addons sdk-a600-services sdk-a1200-workbench corpus-fs-uae`; then the phase review ✅ (completed: 2026-11-30 23:24)
+
+> **Phase gate (1.3.3), 2026-11-30:** `make check` 169 suites, 4747 passed, 0 failed;
+> `make corpus-amiga` (gcc + vbcc) all match; `sdk-a500-exec`, `sdk-a500-fault-cleanup`,
+> `sdk-a1200-addons`, `sdk-a600-addons`, `sdk-a600-ks31-addons`, `sdk-a600-services`,
+> `sdk-a1200-workbench`, `corpus-fs-uae` all OK; no golden changed.
+> **Review:** correctness reviewer (general agent with the project brief; the catalog role is not a
+> subagent type here) and `amiga-platform-reviewer`: 0 critical, 0 major; RV-001, RV-002 minor,
+> fixed ([05-findings.md](05-findings.md)). The platform reviewer's two questions were answered:
+> the AR-31 fallback stays, and the A500 `irq` case now says its rc check sees the fixture.
 
 **Deliverables**:
-- [ ] ST-1..ST-6, ST-24 (phase probes) green; PORTS evidence status recorded (AR-31); Phase 1 docs current
+- [x] ST-1..ST-6, ST-24 (phase probes) green; PORTS evidence status recorded (AR-31); Phase 1 docs current
 
 **Task verify**: `make check`
 **Verify (gate)**: as 1.3.3

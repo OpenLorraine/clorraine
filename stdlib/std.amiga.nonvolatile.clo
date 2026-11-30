@@ -45,6 +45,10 @@ export func nonvolatileRead(borrow data: NonvolatileData,
 }
 
 /// Stores a byte array; the length is rounded up to ten-byte units.
+///
+/// The bytes the rounding adds are zero: the item never holds data from
+/// past the end of `data`. Returns false when the store fails, including when
+/// the padded copy cannot be allocated.
 export func storeNonvolatile(app: cstring, item: cstring,
                              borrow data: u8[]): bool {
     unsafe {

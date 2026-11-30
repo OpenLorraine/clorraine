@@ -17,6 +17,9 @@
 //! `removeHandler` removes whichever slot owns the token. Removing a token is
 //! idempotent: removing it twice is safe.
 //!
+//! Neither server ever claims its interrupt, so the system's own servers
+//! after it on the same chain always run.
+//!
 //! A handler that is still registered when the program exits, normally or
 //! through a fault, panic, or Ctrl-C, is removed by the runtime before the
 //! program's code is unloaded. A fault or panic inside a handler is not
@@ -53,6 +56,12 @@ export func addHandler(hook: func(): void): HandlerToken {
 /// The ports interrupt is `INTB_PORTS` (I/O ports and timers). A previously
 /// registered ports handler is replaced; a VBlank registration is unaffected.
 /// The returned token is removed with the same `removeHandler` call.
+///
+/// A handler cannot tell the system which hardware raised the interrupt, so
+/// the server never claims one: `hook` runs on every level-2 interrupt that no
+/// higher-priority server claims (expansion cards, and the CIA-A interrupts
+/// the CIA-A server passes on), and the servers after it always run. Keep it
+/// short.
 export func addPortHandler(hook: func(): void): HandlerToken {
     return HandlerToken {
         id: cl_add_port_handler(hook),

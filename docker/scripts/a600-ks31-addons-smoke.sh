@@ -2,7 +2,10 @@
 # A600/Kickstart 3.1 lowlevel and nonvolatile smoke.
 #
 # Boots a clean directory HD with the licensed Workbench 3.1 libraries, runs
-# the ReadJoyPort and nonvolatile demos, and asserts the report lines.
+# the ReadJoyPort and nonvolatile demos and the nonvolatile padding probe, and
+# asserts the report lines. The probe stores 23 bytes of a 30-byte array; the
+# seven bytes the store rounds up to must be zero, not the bytes after the
+# caller's slice.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,7 +30,8 @@ xvfb_container="clorraine-$(basename "${BASH_SOURCE[0]}" .sh)-xvfb-$$"
 
 for bin in \
     build/clorraine/optional-lowlevel/hosted-amiga/optional-lowlevel \
-    build/clorraine/optional-nonvolatile/hosted-amiga/optional-nonvolatile; do
+    build/clorraine/optional-nonvolatile/hosted-amiga/optional-nonvolatile \
+    build/clorraine/nv-pad/hosted-amiga/nv-pad; do
     if [ ! -f "${bin}" ]; then
         echo "a600-ks31-addons-smoke: missing binary: ${bin}" >&2
         exit 2
@@ -66,6 +70,7 @@ stage31="$(wb_stage /amiga/adf/amiga-os-310-workbench.adf "${work}/stage31")"
 wb_copy "${stage31}" "${hd}" Libs Devs C Classes
 cp build/clorraine/optional-lowlevel/hosted-amiga/optional-lowlevel "${hd}/optional-lowlevel"
 cp build/clorraine/optional-nonvolatile/hosted-amiga/optional-nonvolatile "${hd}/optional-nonvolatile"
+cp build/clorraine/nv-pad/hosted-amiga/nv-pad "${hd}/nv-pad"
 
 {
     wb_assigns "${hd}"
@@ -73,6 +78,7 @@ cp build/clorraine/optional-nonvolatile/hosted-amiga/optional-nonvolatile "${hd}
 CNEXT:C/AddDataTypes REFRESH QUIET
 CNEXT:optional-lowlevel >CNEXT:ll.txt
 CNEXT:optional-nonvolatile >CNEXT:nv.txt
+CNEXT:nv-pad >CNEXT:nvpad.txt
 EOF
 } > "${hd}/s/startup-sequence"
 
@@ -124,7 +130,7 @@ runner=$!
 
 for _ in $(seq 1 60); do
     sleep 1
-    if [ -f "${hd}/ll.txt" ] && [ -f "${hd}/nv.txt" ]; then
+    if [ -f "${hd}/ll.txt" ] && [ -f "${hd}/nv.txt" ] && [ -s "${hd}/nvpad.txt" ]; then
         break
     fi
 done
@@ -132,7 +138,7 @@ sleep 1
 docker stop -t 8 "${container}" >/dev/null 2>&1 || true
 wait "${runner}" 2>/dev/null || true
 
-for file in ll.txt nv.txt; do
+for file in ll.txt nv.txt nvpad.txt; do
     if [ ! -f "${hd}/${file}" ]; then
         echo "a600-ks31-addons-smoke: missing ${file}" >&2
         tail -20 "${work}/fs-uae.log" >&2 || true
@@ -141,6 +147,7 @@ for file in ll.txt nv.txt; do
 done
 ll="$(tr -d '\r' < "${hd}/ll.txt")"
 nv="$(tr -d '\r' < "${hd}/nv.txt")"
+nvpad="$(tr -d '\r' < "${hd}/nvpad.txt")"
 if [ "${ll}" != "ll: ok v 40" ]; then
     echo "a600-ks31-addons-smoke: lowlevel mismatch: ${ll}" >&2
     exit 1
@@ -149,4 +156,8 @@ if [ "${nv}" != "nv: ok n 23 size 30" ]; then
     echo "a600-ks31-addons-smoke: nonvolatile mismatch: ${nv}" >&2
     exit 1
 fi
-echo "a600-ks31-addons-smoke: OK (${ll}; ${nv})"
+if [ "${nvpad}" != "nvpad: ok size 30 pad 0" ]; then
+    echo "a600-ks31-addons-smoke: nonvolatile padding mismatch: ${nvpad}" >&2
+    exit 1
+fi
+echo "a600-ks31-addons-smoke: OK (${ll}; ${nv}; ${nvpad})"

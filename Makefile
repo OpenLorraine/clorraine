@@ -392,8 +392,9 @@ sdk-a500-fault-cleanup:
 	docker/scripts/a500-fault-cleanup-smoke.sh
 
 # Advanced 2.0+ build: the Workbench and services demos plus the two test-only
-# fixtures. The demos are compiled once with the debug warning line (a
-# developer copy is kept under build/amiga-sdk) and then rebuilt with the
+# Workbench fixtures and the test-only interrupt-chain fixture. The demos are
+# compiled once with the debug warning line (a developer copy is kept under
+# build/amiga-sdk) and then rebuilt with the
 # shipped release flags, which the A600/A1200 gates run. The gates boot
 # A600/KS2.05 and A1200/KS3.1 directory hard drives; the A1200 gate also
 # compares the native Workbench capture.
@@ -403,6 +404,7 @@ sdk-advanced-build:
 	$(DOCKER_MAKE) exec CMD="cargo build --workspace --quiet && ./target/debug/clorraine build --release --profile hosted-amiga examples/amiga/services.clo && ./target/debug/clorraine build --release --profile hosted-amiga examples/amiga/workbench.clo"
 	$(DOCKER_MAKE) exec CMD="m68k-amigaos-gcc -std=c99 -mcrt=nix20 -m68000 -fwrapv -O0 -Wall -Wextra -Werror -o build/amiga-sdk/workbench-start docker/scripts/workbench-start.c -lamiga -lm"
 	$(DOCKER_MAKE) exec CMD="m68k-amigaos-gcc -std=c99 -mcrt=nix20 -m68000 -fwrapv -O0 -Wall -Wextra -Werror -o build/amiga-sdk/workbench-post docker/scripts/workbench-post.c -lamiga -lm"
+	$(DOCKER_MAKE) exec CMD="m68k-amigaos-gcc -std=c99 -mcrt=nix20 -m68000 -fwrapv -O0 -Wall -Wextra -Werror -o build/amiga-sdk/irq-chain docker/scripts/irq-chain.c -lamiga -lm"
 
 sdk-a600-services: sdk-advanced-build
 	docker/scripts/a600-services-smoke.sh build/clorraine/workbench/hosted-amiga/workbench build/clorraine/services/hosted-amiga/services
@@ -424,7 +426,9 @@ sdk-a600-addons: sdk-bundle9-build
 	$(DOCKER_MAKE) exec CMD="./target/debug/clorraine build --release --profile hosted-amiga examples/robustness/crash-safety/clip-iff.clo"
 	docker/scripts/a600-addons-smoke.sh
 
+# The A600/KS3.1 gate also runs the nonvolatile padding probe.
 sdk-a600-ks31-addons: sdk-bundle9-build
+	$(DOCKER_MAKE) exec CMD="./target/debug/clorraine build --release --profile hosted-amiga examples/robustness/protocol/nv-pad.clo"
 	docker/scripts/a600-ks31-addons-smoke.sh
 
 sdk-a1200-ks30-addons: sdk-bundle9-build
@@ -433,9 +437,12 @@ sdk-a1200-ks30-addons: sdk-bundle9-build
 # The A1200 gate also runs the crash-safety probes after its legs: each one
 # calls a stdlib entry on a path that used to crash or hang the machine.
 CRASH_SAFETY_A1200 := pubscreen-wb region-free guide-late clip-raw clip-iff text-offscreen
+# It also runs the protocol probes; irq-probe runs under the interrupt-chain
+# fixture that sdk-advanced-build compiles.
+PROTOCOL_A1200 := card-twice irq-probe
 
 sdk-a1200-addons: sdk-bundle9-build sdk-advanced-build
-	$(DOCKER_MAKE) exec CMD="cargo build --workspace --quiet$(foreach probe,$(CRASH_SAFETY_A1200), && ./target/debug/clorraine build --release --profile hosted-amiga examples/robustness/crash-safety/$(probe).clo)"
+	$(DOCKER_MAKE) exec CMD="cargo build --workspace --quiet$(foreach probe,$(CRASH_SAFETY_A1200), && ./target/debug/clorraine build --release --profile hosted-amiga examples/robustness/crash-safety/$(probe).clo)$(foreach probe,$(PROTOCOL_A1200), && ./target/debug/clorraine build --release --profile hosted-amiga examples/robustness/protocol/$(probe).clo)"
 	docker/scripts/a1200-addons-smoke.sh
 
 sdk-rtg-build:
