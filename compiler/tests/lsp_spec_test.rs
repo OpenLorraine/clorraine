@@ -684,3 +684,106 @@ fn should_complete_module_declarations_from_a_file_with_no_declarations() {
     assert!(labels.contains(&"helper"), "completion was {labels:?}");
     assert_eq!(client.shutdown_and_exit(), 0);
 }
+
+// ---- Deep nesting: the server answers every request ----
+
+/// Reads notifications until the diagnostics for `uri` arrive.
+fn diagnostics_for(client: &mut LspClient, uri: &str) -> Json {
+    loop {
+        let params = client.diagnostics();
+        if params.get("uri").and_then(Json::as_str) == Some(uri) {
+            return params;
+        }
+    }
+}
+
+/// The codes of a diagnostics notification.
+fn diagnostic_codes(params: &Json) -> Vec<String> {
+    diagnostics_array(params)
+        .iter()
+        .filter_map(|diagnostic| diagnostic.get("code").and_then(Json::as_str))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Asserts a request was answered with a result, not an error.
+fn assert_answered(what: &str, response: &Json) {
+    assert!(
+        response.get("error").is_none() && response.get("result").is_some(),
+        "{what} was not answered: {response:?}"
+    );
+}
+
+/// A file whose `main` returns 500,000 opening parentheses and nothing else
+/// reports the nesting error, and the server still answers symbol and hover
+/// requests on it and exits cleanly.
+#[test]
+fn should_answer_requests_on_a_file_that_is_nested_too_deep() {
+    let mut client = LspClient::start();
+    client.initialize("host");
+    let uri = "untitled:deep";
+    let text = format!(
+        "module m;\nfunc main(): i32 {{\n    return {}",
+        "(".repeat(500_000)
+    );
+    client.open(uri, &text);
+    let codes = diagnostic_codes(&diagnostics_for(&mut client, uri));
+    assert!(
+        codes.iter().any(|code| code == "E20009"),
+        "expected the nesting error, saw {codes:?}"
+    );
+    assert_answered("documentSymbol", &client.symbols(uri));
+    assert_answered("hover", &client.at("textDocument/hover", uri, 1, 6));
+    assert_eq!(client.shutdown_and_exit(), 0);
+}
+
+/// Programs nested a thousand levels deep are within the limit: the server
+/// analyzes them without a nesting error and answers symbol, hover, and
+/// definition requests on each.
+#[test]
+fn should_answer_requests_on_programs_at_the_supported_depth() {
+    let mut client = LspClient::start();
+    client.initialize("host");
+    let calls_uri = "untitled:calls";
+    let calls = format!(
+        "module m;\n\nimport {{ println }} from std.io;\nfunc id(x: i32): i32 {{ return x; }}\nfunc main(): i32 {{\n    let x: i32 = {}1{};\n    println($\"{{x}}\");\n    return 0;\n}}\n",
+        "id(".repeat(1000),
+        ")".repeat(1000)
+    );
+    let mut chain = String::new();
+    for index in 0..1000 {
+        if index > 0 {
+            chain.push_str(" else ");
+        }
+        chain.push_str(&format!("if (v == {index}) {{ println(\"{index}\"); }}"));
+    }
+    let arms_uri = "untitled:arms";
+    let arms = format!(
+        "module m;\n\nimport {{ println }} from std.io;\nfunc main(): i32 {{\n    let v: i32 = 999;\n    {chain}\n    return 0;\n}}\n"
+    );
+    client.open(calls_uri, &calls);
+    let codes = diagnostic_codes(&diagnostics_for(&mut client, calls_uri));
+    assert!(
+        !codes.iter().any(|code| code == "E20009"),
+        "nested calls: unexpected nesting error, saw {codes:?}"
+    );
+    client.open(arms_uri, &arms);
+    let codes = diagnostic_codes(&diagnostics_for(&mut client, arms_uri));
+    assert!(
+        !codes.iter().any(|code| code == "E20009"),
+        "else-if chain: unexpected nesting error, saw {codes:?}"
+    );
+    assert_answered("calls documentSymbol", &client.symbols(calls_uri));
+    assert_answered("calls hover", &client.at("textDocument/hover", calls_uri, 3, 5));
+    assert_answered(
+        "calls definition",
+        &client.at("textDocument/definition", calls_uri, 5, 17),
+    );
+    assert_answered("arms documentSymbol", &client.symbols(arms_uri));
+    assert_answered("arms hover", &client.at("textDocument/hover", arms_uri, 4, 8));
+    assert_answered(
+        "arms definition",
+        &client.at("textDocument/definition", arms_uri, 5, 8),
+    );
+    assert_eq!(client.shutdown_and_exit(), 0);
+}

@@ -1,0 +1,833 @@
+//! Specification tests for the front end's limits and checks.
+//!
+//! Each case writes a small Clorraine program, runs the built `clc` (or the
+//! `clorraine` driver) on it as a child process, and asserts the result. The
+//! front end must neither crash nor hang on any input, so every compiler run
+//! has a ten-second limit, and a run that ends by a signal fails the case
+//! instead of passing as a rejection.
+//!
+//! Cases that are accepted also build the emitted C with the strict host
+//! flags and run the program. When `RDC_ASAN` is set, the program is built a
+//! second time with AddressSanitizer and leak detection, and that build is
+//! the one that runs.
+//!
+//! The nesting cases pin the source nesting limit: every level of source
+//! nesting counts once, 1,024 levels are supported, and written types have a
+//! separate limit of 64 levels. Deeper input reports one `E20009` per file,
+//! on every route that parses source, and the compiler drops that file.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+/// How long one compiler run may take before the case fails as a hang.
+const COMPILER_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long one built program may run before the case fails as a hang.
+const RUN_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The first line every nesting-limit report carries.
+const NESTING_REPORT: &str = "error E20009: nesting is deeper than the compiler supports";
+
+/// Temporary directory that removes itself when the test finishes.
+struct ScratchDir {
+    path: PathBuf,
+}
+
+impl ScratchDir {
+    /// Creates a unique directory for one test process and tag.
+    fn new(tag: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "clc-fel-{}-{tag}-{sequence}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path)
+            .unwrap_or_else(|err| panic!("cannot create {}: {err}", path.display()));
+        Self { path }
+    }
+
+    /// Path of the scratch directory.
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Writes `text` to `name` inside the directory and returns its path.
+    fn write(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.path.join(name);
+        std::fs::write(&path, text)
+            .unwrap_or_else(|err| panic!("cannot write {}: {err}", path.display()));
+        path
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// The result of one bounded child process.
+struct Run {
+    /// How the process ended.
+    status: ExitStatus,
+    /// Everything the process wrote to standard output.
+    stdout: String,
+    /// Everything the process wrote to standard error.
+    stderr: String,
+}
+
+impl Run {
+    /// Every diagnostic line (error or warning) on standard error.
+    fn diagnostics(&self) -> Vec<&str> {
+        self.stderr
+            .lines()
+            .filter(|line| line.starts_with("error ") || line.starts_with("warning "))
+            .collect()
+    }
+}
+
+/// The peak resident set size of a running process, in KiB, read from
+/// `/proc/<pid>/status`; `None` where the file does not exist.
+fn peak_rss_kib(pid: u32) -> Option<u64> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmHWM:"))
+        .and_then(|rest| rest.trim().trim_end_matches("kB").trim().parse().ok())
+}
+
+/// Runs `program` with `args` under `limit`, capturing its output in files so
+/// a large diagnostic stream cannot block the child.
+///
+/// The case fails when the process outlives the limit or ends by a signal: a
+/// crash or a hang is never an acceptable answer from the compiler.
+fn run_bounded(tag: &str, program: &Path, args: &[String], limit: Duration) -> Run {
+    let scratch = ScratchDir::new(&format!("{tag}-io"));
+    let stdout_path = scratch.path().join("stdout");
+    let stderr_path = scratch.path().join("stderr");
+    let stdout = std::fs::File::create(&stdout_path).expect("create the stdout capture");
+    let stderr = std::fs::File::create(&stderr_path).expect("create the stderr capture");
+    let started = Instant::now();
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(stdout)
+        .stderr(stderr)
+        .spawn()
+        .unwrap_or_else(|err| panic!("{tag}: cannot spawn {}: {err}", program.display()));
+    let mut peak_kib = None;
+    let status = loop {
+        if let Some(kib) = peak_rss_kib(child.id()) {
+            peak_kib = Some(peak_kib.map_or(kib, |seen: u64| seen.max(kib)));
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < limit => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!(
+                    "{tag}: {} did not finish within {limit:?} (peak resident set {} KiB)",
+                    program.display(),
+                    peak_kib.map_or("unknown".to_owned(), |kib| kib.to_string())
+                );
+            }
+            Err(err) => panic!("{tag}: cannot wait for {}: {err}", program.display()),
+        }
+    };
+    let stdout = std::fs::read(&stdout_path).unwrap_or_default();
+    let stderr = std::fs::read(&stderr_path).unwrap_or_default();
+    let run = Run {
+        status,
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+    };
+    assert!(
+        run.status.code().is_some(),
+        "{tag}: {} ended by a signal ({:?}); stderr tail:\n{}",
+        program.display(),
+        run.status,
+        tail(&run.stderr)
+    );
+    run
+}
+
+/// The last lines of a long output, for failure messages.
+fn tail(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.len().saturating_sub(20);
+    lines[start..].join("\n")
+}
+
+/// Runs the built `clc` with `args` under the compiler time limit.
+fn run_clc(tag: &str, args: &[String]) -> Run {
+    run_bounded(tag, Path::new(env!("CARGO_BIN_EXE_clc")), args, COMPILER_TIMEOUT)
+}
+
+/// Runs the built `clorraine` driver with `args` under the compiler time limit.
+fn run_clorraine(tag: &str, args: &[String]) -> Run {
+    run_bounded(
+        tag,
+        Path::new(env!("CARGO_BIN_EXE_clorraine")),
+        args,
+        COMPILER_TIMEOUT,
+    )
+}
+
+/// Converts string slices to the owned argument vector the runners take.
+fn args(items: &[&str]) -> Vec<String> {
+    items.iter().map(|item| (*item).to_owned()).collect()
+}
+
+/// Compiles `source` for the host profile and returns the scratch directory,
+/// the compiler run, and the path the emitted C would have.
+fn compile(tag: &str, source: &str) -> (ScratchDir, Run, PathBuf) {
+    let scratch = ScratchDir::new(tag);
+    let source_path = scratch.write("main.clo", source);
+    let c_path = scratch.path().join("out.c");
+    let run = run_clc(
+        tag,
+        &[
+            "--profile".to_owned(),
+            "host".to_owned(),
+            "-o".to_owned(),
+            c_path.display().to_string(),
+            source_path.display().to_string(),
+        ],
+    );
+    (scratch, run, c_path)
+}
+
+/// Builds emitted C with the host compiler and the given flags, failing the
+/// case when the C compiler rejects it.
+fn build_c(tag: &str, scratch: &ScratchDir, c_path: &Path, name: &str, flags: &[&str]) -> PathBuf {
+    let program = scratch.path().join(name);
+    let built = Command::new("cc")
+        .args(flags)
+        .arg("-o")
+        .arg(&program)
+        .arg(c_path)
+        .output()
+        .expect("failed to spawn the host C compiler");
+    assert!(
+        built.status.success(),
+        "{tag}: the host C compiler rejected the emitted C ({name}); stderr:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    program
+}
+
+/// Asserts the front end accepts `source`, the emitted C builds under the
+/// strict host flags, and the program exits 0; returns its standard output.
+///
+/// With `RDC_ASAN` set the program also builds with AddressSanitizer and leak
+/// detection, and that build is the one that runs, so the case fails on any
+/// memory error.
+fn accept_and_run(tag: &str, source: &str) -> String {
+    let (scratch, run, c_path) = compile(tag, source);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{tag}: the front end rejected the program; stderr tail:\n{}",
+        tail(&run.stderr)
+    );
+    let strict = build_c(
+        tag,
+        &scratch,
+        &c_path,
+        "prog",
+        &["-std=c99", "-O0", "-g", "-Wall", "-Wextra", "-Werror"],
+    );
+    let (program, env): (PathBuf, &[(&str, &str)]) = if std::env::var_os("RDC_ASAN").is_some() {
+        let sanitized = build_c(
+            tag,
+            &scratch,
+            &c_path,
+            "prog-asan",
+            &["-std=c99", "-O0", "-g", "-fsanitize=address", "-no-pie"],
+        );
+        (sanitized, &[("ASAN_OPTIONS", "detect_leaks=1:symbolize=0")])
+    } else {
+        (strict, &[])
+    };
+    let mut command = Command::new(&program);
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    let output_scratch = ScratchDir::new(&format!("{tag}-run"));
+    let stdout_path = output_scratch.path().join("stdout");
+    let stderr_path = output_scratch.path().join("stderr");
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(std::fs::File::create(&stdout_path).expect("create the stdout capture"))
+        .stderr(std::fs::File::create(&stderr_path).expect("create the stderr capture"))
+        .spawn()
+        .unwrap_or_else(|err| panic!("{tag}: cannot run the program: {err}"));
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < RUN_TIMEOUT => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{tag}: the program did not finish within {RUN_TIMEOUT:?}");
+            }
+            Err(err) => panic!("{tag}: cannot wait for the program: {err}"),
+        }
+    };
+    let stdout = String::from_utf8_lossy(&std::fs::read(&stdout_path).unwrap_or_default()).into_owned();
+    let stderr = String::from_utf8_lossy(&std::fs::read(&stderr_path).unwrap_or_default()).into_owned();
+    assert!(
+        !stderr.contains("AddressSanitizer"),
+        "{tag}: the run reported a memory error; stderr:\n{stderr}"
+    );
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "{tag}: the program did not exit 0; stderr:\n{stderr}"
+    );
+    stdout
+}
+
+/// Asserts a run reported exactly one nesting-limit error and nothing else,
+/// and exited nonzero.
+fn assert_one_nesting_report(tag: &str, run: &Run) {
+    let diagnostics = run.diagnostics();
+    assert_eq!(
+        diagnostics,
+        vec![NESTING_REPORT],
+        "{tag}: expected exactly one nesting report and no other diagnostic; stderr tail:\n{}",
+        tail(&run.stderr)
+    );
+    assert_ne!(
+        run.status.code(),
+        Some(0),
+        "{tag}: a nesting report must fail the run"
+    );
+}
+
+/// Compiles `source` and asserts exactly one nesting-limit report, a nonzero
+/// exit, and no emitted translation unit.
+fn rejects_as_too_deep(tag: &str, source: &str) {
+    let (_scratch, run, c_path) = compile(tag, source);
+    assert_one_nesting_report(tag, &run);
+    assert!(
+        !c_path.exists(),
+        "{tag}: a rejected program must not produce a translation unit"
+    );
+}
+
+/// Parses `source` with `clc --parse-only` and returns the run.
+fn parse_only(tag: &str, source: &str) -> Run {
+    let scratch = ScratchDir::new(tag);
+    let path = scratch.write("main.clo", source);
+    run_clc(
+        tag,
+        &args(&["--profile", "host", "--parse-only", path.to_str().expect("utf-8 path")]),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Source generators. Each builds one complete program, or the body text that
+// a program wraps, at a chosen nesting depth.
+// ---------------------------------------------------------------------------
+
+/// Wraps statements in a host program whose `main` returns 0.
+fn program(declarations: &str, statements: &str) -> String {
+    format!(
+        "module m;\n\nimport {{ println }} from std.io;\n\n{declarations}\nfunc main(): i32 {{\n{statements}    return 0;\n}}\n"
+    )
+}
+
+/// `depth` nested calls of the identity function around `1`.
+fn nested_calls(depth: usize) -> String {
+    format!("{}1{}", "id(".repeat(depth), ")".repeat(depth))
+}
+
+/// A program that binds `depth` nested identity calls and prints the value.
+fn nested_calls_program(depth: usize) -> String {
+    program(
+        "func id(x: i32): i32 { return x; }\n",
+        &format!("    let x: i32 = {};\n    println($\"{{x}}\");\n", nested_calls(depth)),
+    )
+}
+
+/// A program that binds a `+` chain of `terms` ones and prints the sum.
+fn plus_chain_program(terms: usize) -> String {
+    let chain = vec!["1"; terms].join(" + ");
+    program("", &format!("    let x: i32 = {chain};\n    println($\"{{x}}\");\n"))
+}
+
+/// `depth` nested parentheses around `inner`.
+fn parens(depth: usize, inner: &str) -> String {
+    format!("{}{inner}{}", "(".repeat(depth), ")".repeat(depth))
+}
+
+/// A program that binds `depth` nested parentheses around `1` and prints it.
+fn parens_program(depth: usize) -> String {
+    program(
+        "",
+        &format!("    let x: i32 = {};\n    println($\"{{x}}\");\n", parens(depth, "1")),
+    )
+}
+
+/// A program whose `main` holds `depth` nested blocks.
+fn blocks_program(depth: usize) -> String {
+    program("", &format!("    {}{}\n", "{ ".repeat(depth), "} ".repeat(depth)))
+}
+
+/// A program with an `if`/`else if` chain of `arms` arms, each printing its
+/// index, selected by `v = arms - 1`.
+fn else_if_program(arms: usize) -> String {
+    let mut chain = String::new();
+    for index in 0..arms {
+        if index > 0 {
+            chain.push_str(" else ");
+        }
+        chain.push_str(&format!("if (v == {index}) {{ println(\"{index}\"); }}"));
+    }
+    program(
+        "",
+        &format!("    let v: i32 = {};\n    {chain}\n", arms - 1),
+    )
+}
+
+/// The five deep programs at one depth, named for reports and for the
+/// Windows run: nested calls, a `+` chain, parentheses, blocks, and an
+/// `else if` chain.
+fn deep_programs(depth: usize) -> Vec<(&'static str, String)> {
+    vec![
+        ("calls", nested_calls_program(depth)),
+        ("plus-chain", plus_chain_program(depth)),
+        ("parens", parens_program(depth)),
+        ("blocks", blocks_program(depth)),
+        ("else-if", else_if_program(depth)),
+    ]
+}
+
+/// A file whose `main` returns 500,000 opening parentheses and nothing else.
+fn unclosed_parens_file() -> String {
+    format!("module m;\nfunc main(): i32 {{\n    return {}", "(".repeat(500_000))
+}
+
+/// `struct W<T>` plus a function whose parameter has `wrappers` nested `W`
+/// around `i32`, so the written type is `wrappers + 1` levels deep.
+fn wrapped_type_program(wrappers: usize) -> String {
+    let ty = format!("{}i32{}", "W<".repeat(wrappers), ">".repeat(wrappers));
+    program(
+        &format!("struct W<T> {{ v: T; }}\n\nfunc wrapped(w: {ty}): i32 {{ return 0; }}\n"),
+        "",
+    )
+}
+
+/// The left-nested mix: `levels` parenthesis levels, each followed by `terms`
+/// `+ 1` terms, around a leading `1`.
+fn parens_and_chains(levels: usize, terms: usize) -> String {
+    let mut text = "1".to_owned();
+    for _ in 0..levels {
+        text = format!("({text}{})", " + 1".repeat(terms));
+    }
+    text
+}
+
+// ---------------------------------------------------------------------------
+// Nesting at the supported depth is accepted.
+// ---------------------------------------------------------------------------
+
+/// A thousand nested calls are within the limit, so the program compiles,
+/// builds, and prints the innermost value.
+#[test]
+fn should_accept_a_thousand_nested_calls() {
+    let out = accept_and_run("calls1000", &nested_calls_program(1000));
+    assert_eq!(out.trim(), "1");
+}
+
+/// A thousand-term `+` chain is within the limit and prints its sum.
+#[test]
+fn should_accept_a_thousand_term_plus_chain() {
+    let out = accept_and_run("plus1000", &plus_chain_program(1000));
+    assert_eq!(out.trim(), "1000");
+}
+
+/// A thousand nested parentheses are within the limit and print the value.
+#[test]
+fn should_accept_a_thousand_nested_parentheses() {
+    let out = accept_and_run("parens1000", &parens_program(1000));
+    assert_eq!(out.trim(), "1");
+}
+
+/// A thousand nested blocks are within the limit, counting one level for
+/// each brace pair.
+#[test]
+fn should_accept_a_thousand_nested_blocks() {
+    accept_and_run("blocks1000", &blocks_program(1000));
+}
+
+/// A thousand-arm `else if` chain is within the limit and selects its last
+/// arm.
+#[test]
+fn should_accept_a_thousand_arm_else_if_chain() {
+    let out = accept_and_run("elseif1000", &else_if_program(1000));
+    assert_eq!(out.trim(), "999");
+}
+
+// ---------------------------------------------------------------------------
+// Nesting past the limit reports one E20009.
+// ---------------------------------------------------------------------------
+
+/// Each deep construct at 1,100 levels reports exactly one nesting error,
+/// exits nonzero, and leaves no translation unit behind.
+#[test]
+fn should_report_one_nesting_error_when_each_construct_is_too_deep() {
+    for (name, source) in deep_programs(1100) {
+        rejects_as_too_deep(&format!("{name}1100"), &source);
+    }
+}
+
+/// Half a million unclosed parentheses report one nesting error and nothing
+/// else, quickly and without a crash: the parser stops at the limit instead
+/// of recursing through the input or reporting every unclosed parenthesis.
+#[test]
+fn should_report_one_nesting_error_when_parentheses_never_close() {
+    let (_scratch, run, c_path) = compile("unclosed", &unclosed_parens_file());
+    assert_one_nesting_report("unclosed", &run);
+    assert!(!c_path.exists(), "unclosed: no translation unit expected");
+}
+
+/// Deep nesting inside a template placeholder counts with the enclosing
+/// nesting and reports one nesting error.
+#[test]
+fn should_report_one_nesting_error_inside_a_template_placeholder() {
+    let source = program(
+        "",
+        &format!("    println($\"{{{}}}\");\n", parens(1100, "1")),
+    );
+    rejects_as_too_deep("placeholder", &source);
+}
+
+/// A written type of 64 levels is the deepest supported type and compiles.
+#[test]
+fn should_accept_a_written_type_of_sixty_four_levels() {
+    accept_and_run("type64", &wrapped_type_program(63));
+}
+
+/// A written type of 65 levels reports one nesting error.
+#[test]
+fn should_report_one_nesting_error_when_a_written_type_is_sixty_five_levels() {
+    rejects_as_too_deep("type65", &wrapped_type_program(64));
+}
+
+/// Two deep functions in one file report only the first crossing: the
+/// compiler drops the file after one nesting error.
+#[test]
+fn should_report_one_nesting_error_per_file() {
+    let deep = parens(1100, "1");
+    let source = program(
+        &format!("func a(): i32 {{ return {deep}; }}\n\nfunc b(): i32 {{ return {deep}; }}\n"),
+        "",
+    );
+    rejects_as_too_deep("twofunctions", &source);
+}
+
+/// `--parse-only` shares the bound: the unclosed-parentheses file reports one
+/// nesting error and exits nonzero without a crash.
+#[test]
+fn should_report_one_nesting_error_when_only_parsing() {
+    let run = parse_only("parseonly", &unclosed_parens_file());
+    assert_one_nesting_report("parseonly", &run);
+}
+
+/// The documentation generator shares the bound: the unclosed-parentheses
+/// file reports one nesting error without a crash.
+#[test]
+fn should_report_one_nesting_error_when_generating_documentation() {
+    let scratch = ScratchDir::new("doc");
+    let path = scratch.write("main.clo", &unclosed_parens_file());
+    let out = scratch.path().join("docs");
+    let run = run_clorraine(
+        "doc",
+        &args(&[
+            "--doc",
+            "-o",
+            out.to_str().expect("utf-8 path"),
+            path.to_str().expect("utf-8 path"),
+        ]),
+    );
+    assert_eq!(
+        run.diagnostics(),
+        vec![NESTING_REPORT],
+        "doc: expected exactly one nesting report; stderr tail:\n{}",
+        tail(&run.stderr)
+    );
+}
+
+/// `--explain E20009` prints the registry row: the first line and the help.
+#[test]
+fn should_explain_the_nesting_error() {
+    let run = run_clc("explain", &args(&["--explain", "E20009"]));
+    assert_eq!(run.status.code(), Some(0), "explain: stderr:\n{}", run.stderr);
+    assert!(
+        run.stdout.contains(NESTING_REPORT),
+        "explain: the first line is missing:\n{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout.contains(
+            "help: split it into smaller expressions, blocks, or types (`let` bindings, helper functions, `switch`)"
+        ),
+        "explain: the help line is missing:\n{}",
+        run.stdout
+    );
+}
+
+/// Prefix operators count one level each: a thousand of them compile and
+/// print, and 1,100 report one nesting error.
+#[test]
+fn should_bound_prefix_operator_chains() {
+    let minus = |depth: usize| "- ".repeat(depth);
+    let not = |depth: usize| "!".repeat(depth);
+    let source = |depth: usize| {
+        program(
+            "",
+            &format!(
+                "    let x: i32 = {}1;\n    let b: bool = {}true;\n    println($\"{{x}} {{b}}\");\n",
+                minus(depth),
+                not(depth)
+            ),
+        )
+    };
+    let out = accept_and_run("prefix1000", &source(1000));
+    assert_eq!(out.trim(), "1 true");
+    rejects_as_too_deep("prefix1100", &source(1100));
+}
+
+/// Conditional arms count one level each: a thousand nested `?:` compile and
+/// print, and 1,100 report one nesting error.
+#[test]
+fn should_bound_conditional_chains() {
+    let source = |arms: usize| {
+        program(
+            "",
+            &format!(
+                "    let c: bool = true;\n    let x: i32 = {}0;\n    println($\"{{x}}\");\n",
+                "c ? 1 : ".repeat(arms)
+            ),
+        )
+    };
+    let out = accept_and_run("conditional1000", &source(1000));
+    assert_eq!(out.trim(), "1");
+    rejects_as_too_deep("conditional1100", &source(1100));
+}
+
+/// Assignment chains and postfix call chains are bounded while parsing:
+/// 1,100 of either report one nesting error without a crash.
+#[test]
+fn should_bound_assignment_and_postfix_chains_when_only_parsing() {
+    let assignments = program(
+        "",
+        &format!("    let x: i32 = 0;\n    {}1;\n", "x = ".repeat(1100)),
+    );
+    let run = parse_only("assign1100", &assignments);
+    assert_one_nesting_report("assign1100", &run);
+    let calls = program("", &format!("    f{};\n", "()".repeat(1100)));
+    let run = parse_only("postfix1100", &calls);
+    assert_one_nesting_report("postfix1100", &run);
+}
+
+/// A left-nested mix of parentheses and chains whose tree stays within the
+/// limit compiles and prints its sum.
+#[test]
+fn should_accept_a_shallow_mix_of_parentheses_and_chains() {
+    let source = program(
+        "",
+        &format!(
+            "    let x: i32 = {};\n    println($\"{{x}}\");\n",
+            parens_and_chains(20, 20)
+        ),
+    );
+    let out = accept_and_run("mix20", &source);
+    assert_eq!(out.trim(), "401");
+}
+
+/// A left-nested mix whose tree is far deeper than the parser's own descent
+/// reports one nesting error instead of crashing a later stage.
+#[test]
+fn should_report_one_nesting_error_when_chains_build_a_deep_tree() {
+    let source = program(
+        "",
+        &format!(
+            "    let x: i32 = {};\n    println($\"{{x}}\");\n",
+            parens_and_chains(40, 40)
+        ),
+    );
+    rejects_as_too_deep("mix40", &source);
+}
+
+/// Nested array literals parse in time: each `[` is attempted as a lambda at
+/// most once, so a thousand levels parse and 1,100 report one nesting error.
+#[test]
+fn should_parse_nested_array_literals_in_time() {
+    let source = |depth: usize| {
+        program(
+            "",
+            &format!(
+                "    let a = {}1{};\n",
+                "[".repeat(depth),
+                "]".repeat(depth)
+            ),
+        )
+    };
+    let run = parse_only("arrays1000", &source(1000));
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "arrays1000: stderr tail:\n{}",
+        tail(&run.stderr)
+    );
+    let run = parse_only("arrays1100", &source(1100));
+    assert_one_nesting_report("arrays1100", &run);
+}
+
+/// Nested comparisons with index brackets parse in time: a `<` that turns
+/// out to be a comparison is tried as type arguments at most once.
+#[test]
+fn should_parse_nested_comparisons_in_time() {
+    let mut value = "0".to_owned();
+    for _ in 0..400 {
+        value = format!("x < y[{value}]");
+    }
+    let source = program("", &format!("    let v = {value};\n"));
+    let run = parse_only("comparisons400", &source);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "comparisons400: stderr tail:\n{}",
+        tail(&run.stderr)
+    );
+}
+
+/// A type argument that is too deep reports the nesting error even though
+/// the parser reads it speculatively, and no syntax error follows.
+#[test]
+fn should_report_one_nesting_error_for_a_deep_explicit_type_argument() {
+    let ty = format!("{}i32{}", "W<".repeat(64), ">".repeat(64));
+    let source = program(
+        "struct W<T> { v: T; }\n\nfunc id<T>(x: T): T { return x; }\n",
+        &format!("    id<{ty}>(0);\n"),
+    );
+    rejects_as_too_deep("typearg65", &source);
+}
+
+/// Two deep placeholders in one template report one nesting error.
+#[test]
+fn should_report_one_nesting_error_for_two_deep_placeholders() {
+    let deep = parens(1100, "1");
+    let source = program("", &format!("    println($\"{{{deep}}} {{{deep}}}\");\n"));
+    rejects_as_too_deep("placeholders", &source);
+}
+
+/// Templates nested far past the limit are bounded while lexing: the first
+/// nested template reports that nesting is not supported, the depth reports
+/// one nesting error, and nothing else follows.
+#[test]
+fn should_report_one_nesting_error_for_deeply_nested_templates() {
+    let depth = 100_000;
+    let source = program(
+        "",
+        &format!(
+            "    let s = {}1{};\n",
+            "$\"{".repeat(depth),
+            "}\"".repeat(depth)
+        ),
+    );
+    let run = parse_only("templates", &source);
+    let diagnostics = run.diagnostics();
+    assert_eq!(
+        diagnostics,
+        vec![
+            "error E90005: nested templates are not yet supported",
+            NESTING_REPORT
+        ],
+        "templates: expected the nested-template report and one nesting report; stderr tail:\n{}",
+        tail(&run.stderr)
+    );
+    assert_ne!(run.status.code(), Some(0), "templates: the run must fail");
+}
+
+/// Speculative parses inside template placeholders are tried once per
+/// position too: comparisons with index brackets that nest through
+/// placeholders parse in time, and each placeholder reports its problems
+/// once, for the reading the parser keeps.
+#[test]
+fn should_parse_comparisons_nested_through_placeholders_in_time() {
+    let mut through_templates = "0".to_owned();
+    for _ in 0..30 {
+        through_templates = format!("$\"{{a < b[{through_templates}]}}\"");
+    }
+    let source = program("", &format!("    let v = {through_templates};\n"));
+    let run = parse_only("placeholder-templates", &source);
+    let unexpected: Vec<&str> = run
+        .diagnostics()
+        .into_iter()
+        .filter(|line| !line.starts_with("error E90005:"))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "placeholder-templates: only the nested-template report is expected; saw {unexpected:?}"
+    );
+    assert_eq!(
+        run.diagnostics().len(),
+        29,
+        "placeholder-templates: one nested-template report per nested template"
+    );
+
+    let mut inner = "0".to_owned();
+    for _ in 0..150 {
+        inner = format!("x < y[{inner}]");
+    }
+    let mut outer = format!("$\"{{{inner}}}\"");
+    for _ in 0..150 {
+        outer = format!("a < b[{outer}]");
+    }
+    let source = program("", &format!("    let v = {outer};\n"));
+    let run = parse_only("placeholder-comparisons", &source);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "placeholder-comparisons: stderr tail:\n{}",
+        tail(&run.stderr)
+    );
+}
+
+/// Writes the deep inputs the Windows release run uses: the five constructs
+/// at 1,000 levels (accepted) and at 1,100 levels (one nesting error each),
+/// plus a manifest of the expected results, under
+/// `build/tmp/front-end-limits-windows/`.
+#[test]
+#[ignore = "writes the inputs for the manual Windows release run"]
+fn should_write_the_deep_inputs_for_the_windows_run() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../build/tmp/front-end-limits-windows");
+    std::fs::create_dir_all(&dir)
+        .unwrap_or_else(|err| panic!("cannot create {}: {err}", dir.display()));
+    let expected_output = ["1", "1000", "1", "", "999"];
+    let mut manifest = String::new();
+    for ((name, source), output) in deep_programs(1000).into_iter().zip(expected_output) {
+        let file = format!("{name}-1000.clo");
+        std::fs::write(dir.join(&file), source).expect("write an accepted input");
+        manifest.push_str(&format!("{file}\taccept\t{output}\n"));
+    }
+    for (name, source) in deep_programs(1100) {
+        let file = format!("{name}-1100.clo");
+        std::fs::write(dir.join(&file), source).expect("write a rejected input");
+        manifest.push_str(&format!("{file}\tE20009\t\n"));
+    }
+    std::fs::write(dir.join("manifest.tsv"), manifest).expect("write the manifest");
+}

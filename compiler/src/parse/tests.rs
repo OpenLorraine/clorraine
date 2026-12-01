@@ -440,3 +440,358 @@ func main(): i32 {
     };
     assert_eq!(name.to_dotted(), "std.io.open");
 }
+
+// ---------------------------------------------------------------------------
+// Nesting bounds. Inputs at the limit run on a thread with the compiler's
+// stack, never on the test harness's small thread.
+// ---------------------------------------------------------------------------
+
+/// Runs `f` on a thread with the compiler's stack.
+fn on_compiler_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    crate::stack::spawn_with_stack(crate::stack::COMPILER_STACK_BYTES, f)
+        .expect("start the compiler thread")
+}
+
+/// Parses `text` as a function body and returns the height the parser
+/// tracked, the body, and the diagnostic codes.
+fn parse_body_text(text: &str) -> (u32, Block, Vec<String>) {
+    let mut sources = SourceMap::new();
+    let id = sources.add_file("body.clo".to_owned(), text.to_owned());
+    let mut diagnostics = Diagnostics::new(false, None);
+    let (body, height) = Parser::new(&sources, id, &mut diagnostics).parse_body();
+    let codes = diagnostics
+        .items()
+        .iter()
+        .map(|diagnostic| diagnostic.code.to_owned())
+        .collect();
+    (height, body, codes)
+}
+
+/// Parses `text` as one expression one level below a body and returns the
+/// parser for inspection along with the diagnostic codes.
+fn with_expression_parser<R>(text: &str, inspect: impl FnOnce(&mut Parser<'_>) -> R) -> (R, Vec<String>) {
+    let mut sources = SourceMap::new();
+    let id = sources.add_file("expr.clo".to_owned(), text.to_owned());
+    let mut diagnostics = Diagnostics::new(false, None);
+    let result = {
+        let mut parser = Parser::new(&sources, id, &mut diagnostics);
+        parser.depth = 1;
+        let _ = parser.child_expression();
+        inspect(&mut parser)
+    };
+    let codes = diagnostics
+        .items()
+        .iter()
+        .map(|diagnostic| diagnostic.code.to_owned())
+        .collect();
+    (result, codes)
+}
+
+/// The height of a block's contents by a recursive walk of the tree: the
+/// greatest height of its statements, 0 when empty.
+fn walk_block(block: &Block) -> u32 {
+    block.statements.iter().map(walk_stmt).max().unwrap_or(0)
+}
+
+/// A statement's height by a recursive walk; the statement and its block
+/// share one level.
+fn walk_stmt(statement: &Stmt) -> u32 {
+    let inner = match statement {
+        Stmt::Let(binding) => walk_type_opt(binding.ty.as_ref()).max(walk_expr_opt(binding.value.as_ref())),
+        Stmt::Const(binding) => walk_type_opt(binding.ty.as_ref()).max(walk_expr(&binding.value)),
+        Stmt::Expr(expr) => walk_expr(expr),
+        Stmt::If(branch) => walk_if_inner(branch),
+        Stmt::While(stmt) => walk_expr(&stmt.condition).max(walk_block(&stmt.body)),
+        Stmt::DoWhile(stmt) => walk_expr(&stmt.condition).max(walk_block(&stmt.body)),
+        Stmt::ForC(stmt) => {
+            let init = match &stmt.init {
+                Some(ForInit::Let(binding)) => {
+                    1 + walk_type_opt(binding.ty.as_ref()).max(walk_expr_opt(binding.value.as_ref()))
+                }
+                Some(ForInit::Const(binding)) => {
+                    1 + walk_type_opt(binding.ty.as_ref()).max(walk_expr(&binding.value))
+                }
+                Some(ForInit::Expr(exprs)) => exprs.iter().map(walk_expr).max().unwrap_or(0),
+                None => 0,
+            };
+            init.max(walk_expr_opt(stmt.condition.as_ref()))
+                .max(stmt.step.iter().map(walk_expr).max().unwrap_or(0))
+                .max(walk_block(&stmt.body))
+        }
+        Stmt::ForIn(stmt) => walk_expr(&stmt.iterable).max(walk_block(&stmt.body)),
+        Stmt::Return { value, .. } => walk_expr_opt(value.as_ref()),
+        Stmt::Break(_) | Stmt::Continue(_) => 0,
+        Stmt::Switch(stmt) => {
+            let mut height = walk_expr(&stmt.scrutinee);
+            for clause in &stmt.clauses {
+                if let SwitchLabel::Case(label) = &clause.label {
+                    height = height.max(walk_expr(label));
+                }
+                for inner in &clause.statements {
+                    height = height.max(walk_stmt(inner));
+                }
+            }
+            height
+        }
+        Stmt::Defer(block) | Stmt::Unsafe(block) | Stmt::Block(block) => walk_block(block),
+    };
+    1 + inner
+}
+
+/// An `if` arm's children by a recursive walk; a nested `else if` arm is one
+/// level below.
+fn walk_if_inner(branch: &IfStmt) -> u32 {
+    let else_height = match &branch.else_branch {
+        Some(ElseBranch::Block(block)) => walk_block(block),
+        Some(ElseBranch::If(next)) => 1 + walk_if_inner(next),
+        None => 0,
+    };
+    walk_expr(&branch.condition)
+        .max(walk_block(&branch.then_block))
+        .max(else_height)
+}
+
+/// An optional expression's height, 0 when absent.
+fn walk_expr_opt(expr: Option<&Expr>) -> u32 {
+    expr.map_or(0, walk_expr)
+}
+
+/// An optional type's nesting height, 0 when absent.
+fn walk_type_opt(ty: Option<&Type>) -> u32 {
+    ty.map_or(0, walk_type)
+}
+
+/// An expression's height by a recursive walk. Parentheses leave no node, so
+/// the inputs compared with it have none.
+fn walk_expr(expr: &Expr) -> u32 {
+    let children = match &expr.kind {
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Null
+        | ExprKind::Name(_)
+        | ExprKind::Qualified(_)
+        | ExprKind::Error => 0,
+        ExprKind::Call {
+            callee,
+            type_args,
+            args,
+        } => walk_expr(callee)
+            .max(type_args.iter().map(walk_type).max().unwrap_or(0))
+            .max(args.iter().map(|arg| walk_expr(&arg.value)).max().unwrap_or(0)),
+        ExprKind::Index { base, index } => walk_expr(base).max(walk_expr(index)),
+        ExprKind::Member { base, .. } => walk_expr(base),
+        ExprKind::Unary { operand, .. } | ExprKind::Unsafe(operand) => walk_expr(operand),
+        ExprKind::Binary { left, right, .. } => walk_expr(left).max(walk_expr(right)),
+        ExprKind::Assign { target, value, .. } => walk_expr(target).max(walk_expr(value)),
+        ExprKind::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } => walk_expr(condition)
+            .max(walk_expr(then_value))
+            .max(walk_expr(else_value)),
+        ExprKind::Cast { ty, value } | ExprKind::RawCast { ty, value } => {
+            walk_type(ty).max(walk_expr(value))
+        }
+        ExprKind::StructLiteral {
+            type_args, fields, ..
+        } => type_args
+            .iter()
+            .map(walk_type)
+            .max()
+            .unwrap_or(0)
+            .max(fields.iter().map(|field| walk_expr(&field.value)).max().unwrap_or(0)),
+        ExprKind::ArrayLiteral { elements, fill } => elements
+            .iter()
+            .map(walk_expr)
+            .max()
+            .unwrap_or(0)
+            .max(fill.as_deref().map_or(0, walk_expr)),
+        ExprKind::Lambda { params, body, .. } => {
+            let body = match body {
+                LambdaBody::Expr(value) => walk_expr(value),
+                LambdaBody::Block(block) => walk_block(block),
+            };
+            params.iter().map(|param| walk_type(&param.ty)).max().unwrap_or(0).max(body)
+        }
+        ExprKind::IntrinsicCall { args, .. } => args
+            .iter()
+            .map(|arg| match arg {
+                IntrinsicArg::Expr(value) => walk_expr(value),
+                IntrinsicArg::Type(ty) => walk_type(ty),
+            })
+            .max()
+            .unwrap_or(0),
+        ExprKind::Template(pieces) => pieces
+            .iter()
+            .map(|piece| match piece {
+                TemplatePiece::Literal(_) => 0,
+                TemplatePiece::Placeholder(value) => walk_expr(value),
+            })
+            .max()
+            .unwrap_or(0),
+    };
+    1 + children
+}
+
+/// A type's nesting height by a recursive walk, extents included.
+fn walk_type(ty: &Type) -> u32 {
+    let children = match &ty.kind {
+        TypeKind::Void
+        | TypeKind::Scalar(_)
+        | TypeKind::Str
+        | TypeKind::CString
+        | TypeKind::StaticStr
+        | TypeKind::Error => 0,
+        TypeKind::Raw(target) => walk_type(target),
+        TypeKind::Named { args, .. } => args.iter().map(walk_type).max().unwrap_or(0),
+        TypeKind::Array { element, extents } => walk_type(element).max(
+            extents
+                .iter()
+                .map(|extent| extent.size.as_ref().map_or(0, walk_expr))
+                .max()
+                .unwrap_or(0),
+        ),
+        TypeKind::Function { params, returns } => params
+            .iter()
+            .map(|param| walk_type(&param.ty))
+            .max()
+            .unwrap_or(0)
+            .max(walk_type(returns)),
+    };
+    1 + children
+}
+
+#[test]
+fn should_track_the_height_a_recursive_walk_computes() {
+    let bodies = [
+        "{ }",
+        "{ return 0; }",
+        "{ let x: i32 = a + b * c - d; }",
+        "{ let x = f(g(h(1)), 2)[3].v.w; x++; }",
+        "{ { { { } } } let y: W<W<i32>>[n + 1] = W<W<i32>> { v: W<i32> { v: 1 } }; }",
+        "{ if (a) { b = 1; } else if (c) { d = e = f; } else { g(); } }",
+        "{ while (a < b) { for (let i: i32 = 0; i < n; i = i + 1) { x = c ? -i : !d; } } }",
+        "{ for (borrow e in xs) { switch (e) { case 1: f(); default: break; } } }",
+        "{ do { defer { g(); } unsafe { h(); } } while (k); }",
+        "{ const c: i32 = 3; let l = (x: i32) => { return x + c; }; let m = [1, 2; 0]; }",
+        "{ println($\"{a + b} and {f(c)}\"); let s = sizeof(W<raw u8>); let r = raw u8(p); }",
+    ];
+    for text in bodies {
+        let (height, body, codes) = parse_body_text(text);
+        assert!(codes.is_empty(), "{text}: {codes:?}");
+        assert_eq!(height, 1 + walk_block(&body), "{text}");
+    }
+}
+
+#[test]
+fn should_bound_a_left_chain_by_its_height() {
+    // The binary loop never descends for a chain, so only the height check
+    // can stop it: inside a `let` in the body, 1,022 terms reach level
+    // 1,024 and one more term passes it.
+    let chain = |terms: usize| format!("{{ let x = {}; }}", vec!["1"; terms].join(" + "));
+    let (height, body, codes) = on_compiler_stack(move || parse_body_text(&chain(1022)));
+    assert!(codes.is_empty(), "{codes:?}");
+    assert_eq!(height, 1024);
+    assert_eq!(height, 1 + walk_block(&body));
+    let (_, _, codes) = on_compiler_stack(move || parse_body_text(&chain(1023)));
+    assert_eq!(codes, vec!["E20009"]);
+}
+
+#[test]
+fn should_bound_a_shallow_descent_over_a_deep_tree() {
+    // Forty parenthesis levels of forty terms each descend about eighty
+    // levels but build a tree about 1,600 high.
+    let mut text = "1".to_owned();
+    for _ in 0..40 {
+        text = format!("({text}{})", " + 1".repeat(40));
+    }
+    let source = format!("{{ let x = {text}; }}");
+    let (_, body, codes) = on_compiler_stack(move || parse_body_text(&source));
+    assert_eq!(codes, vec!["E20009"]);
+    assert!(body.statements.is_empty(), "the abandoned statement is not built");
+}
+
+#[test]
+fn should_agree_on_the_limit_by_descent_and_by_height() {
+    // Nested calls reach the limit by descent; the deepest accepted input has
+    // a tracked height of exactly the limit.
+    let calls = |depth: usize| format!("{{ let x = {}1{}; }}", "f(".repeat(depth), ")".repeat(depth));
+    let (height, body, codes) = on_compiler_stack(move || parse_body_text(&calls(1021)));
+    assert!(codes.is_empty(), "{codes:?}");
+    assert_eq!(height, MAX_NESTING);
+    assert_eq!(height, 1 + walk_block(&body));
+    let (_, _, codes) = on_compiler_stack(move || parse_body_text(&calls(1022)));
+    assert_eq!(codes, vec!["E20009"]);
+}
+
+#[test]
+fn should_not_repeat_a_speculative_attempt() {
+    let mut text = "0".to_owned();
+    for _ in 0..30 {
+        text = format!("x < y[{text}]");
+    }
+    let (attempts, codes) = with_expression_parser(&text, |parser| parser.attempts.clone());
+    assert!(codes.is_empty(), "{codes:?}");
+    let unique: HashSet<_> = attempts.iter().copied().collect();
+    assert_eq!(unique.len(), attempts.len(), "an attempt was repeated");
+    assert!(attempts.len() <= 2 * 30, "{} attempts", attempts.len());
+}
+
+#[test]
+fn should_record_a_closed_type_list_that_is_a_comparison_as_failed() {
+    let (failed, codes) = with_expression_parser("a < b > c", |parser| {
+        parser.failed_speculations.iter().copied().collect::<Vec<_>>()
+    });
+    assert!(codes.is_empty(), "{codes:?}");
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].kind, SpeculationKind::TypeArgs);
+    assert_eq!(failed[0].pos, 2, "the attempt starts at the `<`, byte 2");
+}
+
+#[test]
+fn should_hand_back_the_nesting_report_from_a_placeholder() {
+    let text = format!("$\"{{{}1{}}}\" ) ) ; }} garbage", "(".repeat(1100), ")".repeat(1100));
+    let ((too_deep, at_end), codes) = on_compiler_stack(move || {
+        with_expression_parser(&text, |parser| (parser.too_deep, parser.at_eof()))
+    });
+    assert!(too_deep, "the enclosing parser stops too");
+    assert!(at_end, "the enclosing parser moves to the end of the input");
+    assert_eq!(codes, vec!["E20009"], "no parser report follows the nesting report");
+}
+
+#[test]
+fn should_report_a_crossing_inside_a_speculative_type_list() {
+    let text = format!("f<{}i32{}>(x) ) ) ;", "W<".repeat(64), ">".repeat(64));
+    let (too_deep, codes) = with_expression_parser(&text, |parser| parser.too_deep);
+    assert!(too_deep);
+    assert_eq!(codes, vec!["E20009"]);
+}
+
+#[test]
+fn should_loop_over_a_long_run_of_misplaced_volatile() {
+    let source = format!(
+        "module m;\n{} func f(): void {{ {} return; }}\n",
+        "volatile ".repeat(50_000),
+        "volatile ".repeat(50_000)
+    );
+    let (program, codes) = parse(&source);
+    assert_eq!(codes.len(), 100_000);
+    assert!(codes.iter().all(|code| code == "E10208"));
+    assert_eq!(first_func(&program).body.statements.len(), 1);
+}
+
+#[test]
+fn should_keep_a_lambda_whose_template_has_a_syntax_error() {
+    // A placeholder's own problems do not decide a speculative attempt: the
+    // lambda is still read as a lambda, and the placeholder's error is
+    // reported once.
+    let (program, codes) =
+        parse("module m;\nfunc main(): i32 {\n    let g = (x: i32) => $\"{x +}\";\n    return 0;\n}\n");
+    assert_eq!(codes, vec!["E20000"]);
+    let value = let_value(first_func(&program), "g");
+    assert!(matches!(value.kind, ExprKind::Lambda { .. }), "the value is not a lambda");
+}

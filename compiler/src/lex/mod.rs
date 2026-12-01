@@ -23,6 +23,12 @@ pub struct Lexer<'a> {
     pos: usize,
     limit: usize,
     diagnostics: &'a mut Diagnostics,
+    /// How many templates enclose the scan position; a template inside a
+    /// placeholder is one level deeper.
+    template_depth: u32,
+    /// Set once templates nested deeper than the compiler supports. From then
+    /// on the scanner reports nothing more and stops at the end of its range.
+    too_deep: bool,
 }
 
 impl<'a> Lexer<'a> {
@@ -35,6 +41,8 @@ impl<'a> Lexer<'a> {
             pos: 0,
             limit: text.len(),
             diagnostics,
+            template_depth: 0,
+            too_deep: false,
         }
     }
 
@@ -53,11 +61,24 @@ impl<'a> Lexer<'a> {
             pos: span.start as usize,
             limit: span.end as usize,
             diagnostics,
+            template_depth: 0,
+            too_deep: false,
         }
     }
 
     /// Tokenizes the whole range and ends with an [`TokenKind::Eof`] token.
-    pub fn lex(mut self) -> Vec<Token> {
+    pub fn lex(self) -> Vec<Token> {
+        self.lex_bounded().0
+    }
+
+    /// Tokenizes the whole range like [`Self::lex`], and also returns
+    /// whether templates nested deeper than the compiler supports.
+    ///
+    /// Templates are scanned recursively, so their nesting is bounded by the
+    /// parser's nesting limit: the first template past it reports `E20009`,
+    /// and the scan stops there. A parser over such a token stream has
+    /// nothing trustworthy to build and starts abandoned.
+    pub fn lex_bounded(mut self) -> (Vec<Token>, bool) {
         let mut tokens = Vec::new();
         loop {
             self.skip_trivia();
@@ -67,7 +88,7 @@ impl<'a> Lexer<'a> {
                     kind: TokenKind::Eof,
                     span: self.span(start, start),
                 });
-                return tokens;
+                return (tokens, self.too_deep);
             }
             let kind = self.scan_token(start);
             tokens.push(Token {
@@ -118,9 +139,12 @@ impl<'a> Lexer<'a> {
         Span::new(self.file, start, end)
     }
 
-    /// Records one diagnostic.
+    /// Records one diagnostic, unless templates already nested too deep:
+    /// the templates left open by the stopped scan would each add a report.
     fn report(&mut self, diagnostic: Diagnostic) {
-        self.diagnostics.push(diagnostic);
+        if !self.too_deep {
+            self.diagnostics.push(diagnostic);
+        }
     }
 
     /// Trivia

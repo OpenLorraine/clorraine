@@ -201,6 +201,7 @@ disabled (T12).
 | E20006 | Reserved built-in name redeclared | `'{name}' is a reserved built-in and cannot be redeclared` | rename the declaration |
 | E20007 | Character literal that is not exactly one byte | `character literal must encode exactly one byte` | use one UTF-8 byte or `\xNN` |
 | E20008 | Syntax copied from another language (`->`, `::`, `#`, `@`, `?.`, `??`) | `'{text}' is not Clorraine syntax` | see the grammar for the Clorraine form |
+| E20009 | Source nesting exceeds the compiler's limit | `nesting is deeper than the compiler supports` | split it into smaller expressions, blocks, or types (`let` bindings, helper functions, `switch`) |
 
 ## 13. Staged features (`E90xxx`)
 

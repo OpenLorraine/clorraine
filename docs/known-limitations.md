@@ -625,3 +625,19 @@ NDK 3.2 headers (issue #144). Only the 1.3 prototypes differ: a 2.0+ structure
 field, flag, or constant in the shared runtime would still compile for 1.3. The
 1.3 boundary is therefore held by source-review tests (for example, no
 unguarded 2.0+ call in the shared shim) and by the A500/Kickstart 1.3 gates.
+
+## 23. Front-end nesting limits
+
+The parser bounds source nesting, so the compiler and the language server
+cannot overflow their stack on deep input. The two nesting limits and the
+stack reservation are design limits with no issue: the bounds stay after the
+recursive stages change. The other rows cite their issues.
+
+| Limit | Effect | Guidance |
+|---|---|---|
+| Source nesting deeper than 1,024 levels | `E20009`, once per file; the compiler drops the file, and the language server keeps the tree up to the limit. Each parenthesis, operand, argument, element, field initializer, `?:` arm, statement with its block, element of an operator or postfix chain, `else if` arm, and nested template is one level; the function body is level 1. | Split the construct: bind parts to `let` locals, move code into helper functions, or use `switch` for a long `else if` chain. |
+| Written types deeper than 64 levels (`W<W<…<i32>…>>`) | `E20009`. The outermost type is level 1; each type argument, array element, `raw` target, and function parameter or result is one more. | Name an intermediate struct instead of nesting type arguments. |
+| The compiler thread's stack | `clc`, `clorraine`, and `clorraine-lsp` reserve 512 MiB of address space for the compiler thread (four times the deepest accepted input's need on a debug build). Memory is committed only as the stack grows, but an address-space limit (`ulimit -v`) or strict overcommit below the reservation makes the binary exit with `error: cannot start the compiler thread: <reason>`. | Raise the address-space limit, or allow overcommit. |
+| A type argument right after `name <` in a comparison (`a < f<W<…<i32>…>>(2)`), or a run of 65 or more `<` comparisons (issue #160) | The parser first tries `f<…>` as type arguments of `a`, which counts the type one level deeper, so a 64-level type argument there reports `E20009`, and so does a long run of `<` comparisons (which would otherwise report a type error). | Put the call in parentheses (`a < (f<…>(2))`), or bind it to a local first. |
+| Deeply nested emitted C on vbcc (issue #50) | vbcc rejects emitted C nested deeper than 128 blocks (C99 guarantees 127), for example a 200-arm `else if` chain; m68k GCC and host GCC accept it. | Build such programs with m68k GCC, or flatten the chain into a `switch` or smaller functions. |
+| Deeply nested emitted C on clang (issue #50) | Clang's default bracket depth is 256 (`-fbracket-depth`), so an expression nested deeper than that within the 1,024-level limit can fail a clang build. This is clang's documented default; it is not run in the gates. | Pass `-fbracket-depth=1024` to clang, or use GCC. |

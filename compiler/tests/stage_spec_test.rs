@@ -30,7 +30,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const UNACCEPTABLE_CODES: &[&str] = &[
     // Lexical and parser diagnoses.
     "E10204", "E10208", "E10501", "E20000", "E20001", "E20002", "E20003", "E20004", "E20005",
-    "E20006", "E20007", "E20008", "E90005",
+    "E20006", "E20007", "E20008", "E20009", "E90005",
     // Name and module diagnoses.
     "E10219", "E11101", "E11102", "E11103", "E11104", "E11105",
     // Type, constant, enum, and template diagnoses. A snippet the in-scope

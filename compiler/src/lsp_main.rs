@@ -13,5 +13,5 @@ fn main() {
         println!("clorraine-lsp {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    std::process::exit(clc::lsp::run_stdio());
+    std::process::exit(clc::stack::run_on_compiler_stack(clc::lsp::run_stdio));
 }

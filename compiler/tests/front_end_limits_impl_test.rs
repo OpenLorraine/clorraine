@@ -1,0 +1,259 @@
+//! Implementation tests for the front end's limits and checks.
+//!
+//! These pin internals behind the specification suite: the per-construct
+//! nesting boundaries, the height and descent bounds the parser keeps, the
+//! one-attempt rule for speculative parses, the large-stack compiler thread,
+//! and the checks that keep instantiation and literal typing bounded. Cases
+//! that run at the nesting limit spawn the binary or run on the compiler's
+//! own large-stack helper, never on the test harness's small thread.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use clc::stack::{spawn_with_stack, COMPILER_STACK_BYTES};
+
+/// Temporary directory that removes itself when the test finishes.
+struct ScratchDir {
+    path: PathBuf,
+}
+
+impl ScratchDir {
+    /// Creates a unique directory for one test process and tag.
+    fn new(tag: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "clc-fel-impl-{}-{tag}-{sequence}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path)
+            .unwrap_or_else(|err| panic!("cannot create {}: {err}", path.display()));
+        Self { path }
+    }
+
+    /// Writes `text` to `name` inside the directory and returns its path.
+    fn write(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.path.join(name);
+        std::fs::write(&path, text)
+            .unwrap_or_else(|err| panic!("cannot write {}: {err}", path.display()));
+        path
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// A program whose `main` holds `body`, after `decls`.
+fn program(decls: &str, body: &str) -> String {
+    format!("module m;\n\n{decls}\nfunc main(): i32 {{\n{body}    return 0;\n}}\n")
+}
+
+/// One counted construct: its name and a generator for a given count.
+type Construct = (&'static str, fn(usize) -> String);
+
+/// The counted constructs with the largest count the parser accepts. Each
+/// count puts the deepest node at exactly level 1,024 (or the written type
+/// at exactly 64 levels); the constructs that cost two levels per
+/// repetition (a call around a literal, a member over a call) stop near 510.
+fn constructs() -> Vec<(Construct, usize)> {
+    fn calls(n: usize) -> String {
+        program("func id(x: i32): i32 { return x; }\n", &format!("    let x: i32 = {}1{};\n", "id(".repeat(n), ")".repeat(n)))
+    }
+    fn plus(n: usize) -> String {
+        program("", &format!("    let x: i32 = {};\n", vec!["1"; n].join(" + ")))
+    }
+    fn parens(n: usize) -> String {
+        program("", &format!("    let x: i32 = {}1{};\n", "(".repeat(n), ")".repeat(n)))
+    }
+    fn blocks(n: usize) -> String {
+        program("", &format!("    {}{}\n", "{ ".repeat(n), "} ".repeat(n)))
+    }
+    fn else_if(n: usize) -> String {
+        let chain: Vec<String> = (0..n).map(|i| format!("if (v == {i}) {{ x = {i}; }}")).collect();
+        program("", &format!("    let v: i32 = 0;\n    let x: i32 = 0;\n    {}\n", chain.join(" else ")))
+    }
+    fn struct_literals(n: usize) -> String {
+        let mut text = "1".to_owned();
+        for _ in 0..n {
+            text = format!("g(S {{ v: {text} }})");
+        }
+        program("struct S { v: i32; }\nfunc g(s: S): i32 { return s.v; }\n", &format!("    let x: i32 = {text};\n"))
+    }
+    fn array_literals(n: usize) -> String {
+        let mut text = "1".to_owned();
+        for _ in 0..n {
+            text = format!("f([{text}])");
+        }
+        program("func f(a: i32[1]): i32 { return a[0]; }\n", &format!("    let x: i32 = {text};\n"))
+    }
+    fn prefix(n: usize) -> String {
+        program("", &format!("    let x: i32 = {}1;\n", "- ".repeat(n)))
+    }
+    fn postfix(n: usize) -> String {
+        program("func id(x: i32): i32 { return x; }\n", &format!("    let x: i32 = 1{};\n", ".id()".repeat(n)))
+    }
+    fn conditional(n: usize) -> String {
+        program("", &format!("    let c: bool = true;\n    let x: i32 = {}0;\n", "c ? 1 : ".repeat(n)))
+    }
+    fn call_field(n: usize) -> String {
+        let mut text = "1".to_owned();
+        for _ in 0..n {
+            text = format!("mk({text}).v");
+        }
+        program("struct S { v: i32; }\nfunc mk(x: i32): S { return S { v: x }; }\n", &format!("    let x: i32 = {text};\n"))
+    }
+    fn assignments(n: usize) -> String {
+        program("", &format!("    let x: i32 = 0;\n    {}1;\n", "x = ".repeat(n)))
+    }
+    fn types(n: usize) -> String {
+        program(&format!("struct W<T> {{ v: T; }}\nfunc wrapped(w: {}i32{}): i32 {{ return 0; }}\n", "W<".repeat(n), ">".repeat(n)), "")
+    }
+    fn array_types(n: usize) -> String {
+        program(&format!("struct W<T> {{ v: T; }}\nfunc wrapped(w: {}i32{}[2]): i32 {{ return 0; }}\n", "W<".repeat(n), ">".repeat(n)), "")
+    }
+    vec![
+        (("calls", calls as fn(usize) -> String), 1021),
+        (("plus-chain", plus), 1022),
+        (("parens", parens), 1021),
+        (("blocks", blocks), 1023),
+        (("else-if", else_if), 1020),
+        (("struct-literals", struct_literals), 510),
+        (("array-literals", array_literals), 510),
+        (("prefix", prefix), 1021),
+        (("postfix", postfix), 510),
+        (("conditional", conditional), 1021),
+        (("call-field", call_field), 510),
+        (("assignments", assignments), 1021),
+        (("types", types), 63),
+        (("array-types", array_types), 62),
+    ]
+}
+
+/// Parses `source` with the built `clc` and returns the exit code and the
+/// diagnostic lines.
+fn parse_only(scratch: &ScratchDir, name: &str, source: &str) -> (Option<i32>, Vec<String>) {
+    let path = scratch.write(name, source);
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args(["--profile", "host", "--parse-only"])
+        .arg(&path)
+        .output()
+        .expect("spawn clc");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let diagnostics = stderr
+        .lines()
+        .filter(|line| line.starts_with("error ") || line.starts_with("warning "))
+        .map(str::to_owned)
+        .collect();
+    (output.status.code(), diagnostics)
+}
+
+#[test]
+fn should_accept_each_construct_at_the_limit_and_reject_one_level_more() {
+    let scratch = ScratchDir::new("boundaries");
+    for ((name, generate), limit) in constructs() {
+        let (code, diagnostics) = parse_only(&scratch, &format!("{name}-ok.clo"), &generate(limit));
+        assert_eq!(code, Some(0), "{name} at {limit}: {diagnostics:?}");
+        let (code, diagnostics) =
+            parse_only(&scratch, &format!("{name}-deep.clo"), &generate(limit + 1));
+        assert_eq!(code, Some(1), "{name} at {}: {diagnostics:?}", limit + 1);
+        assert_eq!(
+            diagnostics,
+            vec!["error E20009: nesting is deeper than the compiler supports"],
+            "{name} at {}",
+            limit + 1
+        );
+    }
+}
+
+#[test]
+fn should_compile_the_worst_constructs_at_the_limit_on_a_quarter_of_the_stack() {
+    // The reservation is four times the measured worst case, so the deepest
+    // accepted inputs of the costliest constructs must pass the whole
+    // pipeline, through emitted C, on a quarter of it.
+    let scratch = ScratchDir::new("margin");
+    let worst = ["calls", "array-literals", "call-field", "struct-literals"];
+    for ((name, generate), limit) in constructs() {
+        if !worst.contains(&name) {
+            continue;
+        }
+        let source = scratch.write(&format!("{name}.clo"), &generate(limit));
+        let c_path = scratch.path.join(format!("{name}.c"));
+        let args = vec![
+            "--profile".to_owned(),
+            "host".to_owned(),
+            "-o".to_owned(),
+            c_path.display().to_string(),
+            source.display().to_string(),
+        ];
+        let status = spawn_with_stack(COMPILER_STACK_BYTES / 4, move || clc::driver::run(args))
+            .expect("start the quarter-size compiler thread");
+        assert_eq!(status, 0, "{name} at the limit");
+        assert!(c_path.exists(), "{name}: no emitted C");
+    }
+}
+
+/// The text of a compiler source file.
+fn source_text(relative: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(relative);
+    std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("cannot read {}: {err}", path.display()))
+}
+
+#[test]
+fn should_start_the_compiler_thread_in_each_binary_entry_point_only() {
+    for entry in ["main.rs", "clorraine_main.rs", "lsp_main.rs"] {
+        assert!(
+            source_text(entry).contains("clc::stack::run_on_compiler_stack("),
+            "{entry} must run on the compiler thread"
+        );
+    }
+    for library in ["driver.rs", "clorraine/mod.rs", "clorraine/build.rs", "lsp/mod.rs", "lsp/server.rs"] {
+        assert!(
+            !source_text(library).contains("run_on_compiler_stack"),
+            "{library} must keep its caller's thread"
+        );
+    }
+}
+
+/// Every `.rs` file under `dir`, recursively.
+fn rust_files(dir: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).expect("list a source directory") {
+        let path = entry.expect("a directory entry").path();
+        if path.is_dir() {
+            rust_files(&path, found);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            found.push(path);
+        }
+    }
+}
+
+#[test]
+fn should_build_every_parser_through_the_bounded_constructor() {
+    // Each route (the compiler, `--parse-only`, `--doc`, the standard-library
+    // loads, and the language server) parses through `Parser::new`, and the
+    // template-placeholder parser through the same shared constructor; both
+    // carry the nesting bound. No code builds a parser by struct literal.
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+    let mut literals = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("read a source file");
+        let relative = file.strip_prefix(&src).unwrap().display().to_string();
+        if relative != "parse/mod.rs" && text.contains("struct Parser") {
+            // Another reader's own parser (the language server's JSON reader).
+            continue;
+        }
+        for (index, line) in text.lines().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.contains("Parser {") && !trimmed.contains("impl") && !trimmed.contains("struct Parser") {
+                literals.push(format!("{relative}:{}", index + 1));
+            }
+        }
+    }
+    assert!(literals.is_empty(), "parser struct literals: {literals:?}");
+    assert!(source_text("parse/expr.rs").contains("Parser::with_tokens("));
+}

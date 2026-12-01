@@ -120,6 +120,15 @@ Each case has a workaround in the
 [authoritative limitations document](https://github.com/OpenLorraine/clorraine/blob/main/docs/known-limitations.md).
 If you hit one, a minimal reproduction in an issue is valuable.
 
+## Nesting limits
+
+| Limit | Guidance |
+|---|---|
+| Source nesting is limited to 1,024 levels and written types to 64 levels; deeper input reports `E20009` once per file | Bind parts to `let` locals, move code into helper functions, or use `switch` for a long `else if` chain |
+| The compiler reserves 512 MiB of address space for its thread; an address-space limit below it stops the binary with "cannot start the compiler thread" | Raise `ulimit -v`, or allow overcommit |
+| A 64-level type argument right after `name <` in a comparison reports `E20009` (issue #160) | Put the call in parentheses, or bind it to a local first |
+| vbcc rejects emitted C nested deeper than 128 blocks, and clang's default bracket depth is 256 (issue #50) | Use m68k GCC or host GCC for deeply nested programs |
+
 ## v1.1 ownership surfaces
 
 | Surface | Limitation |

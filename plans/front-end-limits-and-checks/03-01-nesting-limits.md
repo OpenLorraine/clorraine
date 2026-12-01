@@ -89,7 +89,11 @@ attempts, `types.rs:239-247`, plus the caller's rewind at `expr.rs:422`) exponen
    the LSP workspace index all share the bound.
 5. **Speculation runs once per site** (preflight PF-002). A failed speculative attempt is recorded
    by its start position, its kind (lambda or type arguments), and the parser state it reads
-   (`angle_depth`, `pending_gt`). A recorded failure is not attempted again. A type-argument list that
+   (`angle_depth`, `pending_gt`). A recorded failure is not attempted again. (Execution note: the
+   key holds `angle_depth > 0`, not the depth itself. An attempt reads the depth only through the
+   `>= 2` test at its own list's close, so all starting depths of 1 or more behave alike; keying on
+   the exact depth repeated equivalent attempts at every enclosing depth and left ST-57 cubic,
+   about 38 s at 400 levels in debug.) A type-argument list that
    closes but is rewound by its caller (`parse/expr.rs:422`, where `<` was a comparison after all) is
    recorded as a failure too. While an attempt has already failed (`speculation > 0 &&
    speculation_failed`), the descent check stops descending, so the attempt ends early. Each site is
@@ -178,8 +182,37 @@ attempts, `types.rs:239-247`, plus the caller's rewind at `expr.rs:422`) exponen
 
 ## Measured stack
 
-_(Filled by task 1.2.3. For each construct at the limit: the minimum stack on Linux debug and the
-per-level cost on Windows release, the maximum, and the chosen `COMPILER_STACK_BYTES`.)_
+Measured by task 1.2.3 on the 1.2.2 build, before the helper existed (2026-12-01).
+
+- **Linux debug** (SDK container, `target/debug`): each construct at exactly the limit (the count
+  shown is the largest the parser accepts; one more is E20009), with the smallest main-thread
+  `ulimit -s` (64 KiB steps) with which the full pipeline (`clc --profile host -o out.c`) passes,
+  and the same for `clorraine-lsp` answering `documentSymbol`, `hover`, and `definition` on the
+  file. The LSP walkers never needed more than the compiler; the drop of the maximum-height tree
+  is part of both runs.
+- **Windows release** (`cargo build --release --target x86_64-pc-windows-gnu`, as `make dist`
+  builds it; `clc.exe` SHA-256 `4bc89695…5ada0e08`; `SizeOfStackReserve` 2 MiB): per construct, the
+  largest count that passes and the smallest that overflows (`thread 'main' has overflowed its
+  stack`, exit -1), on an 8-count ladder; the cost bound is 2 MiB ÷ the passing count's levels.
+
+| Construct | Count at limit | Linux debug stack (KiB) | Linux KiB/level | Windows release |
+|---|---|---|---|---|
+| Nested calls `id(id(…))` | 1,021 | 88,190 | 86.1 | passes 176, overflows 184 → ≤ 11.6 KiB/level |
+| Array literals `f([f([…])])` | 510 | 79,038 | 77.2 | passes 96, overflows 104 → ≤ 10.6 KiB/level |
+| Call result field `mk(…).v` | 510 | 76,286 | 74.5 | passes 104, overflows 112 → ≤ 9.8 KiB/level |
+| Struct literals `g(S { v: … })` | 510 | 76,286 | 74.5 | passes 104, overflows 112 → ≤ 9.8 KiB/level |
+| `+` chain | 1,022 | 64,511 | 63.0 | passes 288, overflows 296 → ≤ 7.1 KiB/level |
+| Prefix `- - …` | 1,021 | 64,511 | 63.0 | passes 288, overflows 296 → ≤ 7.1 KiB/level |
+| `?:` chain | 1,021 | 64,511 | 63.0 | passes 288, overflows 296 → ≤ 7.1 KiB/level |
+| Postfix dot-calls `.id()` | 510 | 46,399 | 45.3 | passes 176, overflows 184 → ≤ 5.8 KiB/level |
+| Blocks | 1,023 | 17,471 | 17.1 | passes 344, overflows 352 → ≤ 5.9 KiB/level |
+| Parentheses | 1,021 | 11,711 | 11.4 | passes 728, overflows 736 → ≤ 2.8 KiB/level |
+| `else if` | 1,020 | 4,223 | 4.1 | passes 856, overflows 864 → ≤ 2.4 KiB/level |
+| Written types (64 levels) | 63 `W` | 319 | — | no overflow at the limit |
+
+**Worst per-level cost:** 86.1 KiB (nested calls, Linux debug); the Windows release worst is 11.6
+KiB. `COMPILER_STACK_BYTES` = 86.1 KiB × 1,024 × 4 = 344.5 MiB, rounded up to a power of two:
+**512 MiB** (reserved address space, not committed memory).
 
 ## Testing Requirements
 - **Spec tests:** ST-1..ST-14, ST-50, and ST-51..ST-60 in [07](07-testing-strategy.md).

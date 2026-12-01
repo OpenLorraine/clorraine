@@ -2,7 +2,30 @@
 
 ## [Unreleased]
 
-No changes since v1.3.0.
+### Changed
+
+- Source nesting is bounded. A program may nest 1,024 levels deep (each
+  parenthesis, operand, argument, element, statement with its block, chain
+  element, `else if` arm, and nested template counts one level) and write
+  types 64 levels deep. Deeper input reports `E20009` ("nesting is deeper than
+  the compiler supports") once per file, on every route that parses source
+  (`clc`, `--parse-only`, `clorraine build`/`run`/`emit`/`--doc`, and the
+  language server). Programs nested deeper used to compile in release builds
+  where the stack sufficed; they now fail.
+
+### Fixed
+
+- Deep nesting no longer crashes `clc`, `clorraine`, or `clorraine-lsp` with a
+  stack overflow: the three binaries run the compiler on a thread that reserves
+  512 MiB of stack (address space, not memory), and the parser stops at the
+  nesting limit. A thread that cannot be started reports
+  `error: cannot start the compiler thread: <reason>` and exits 1.
+- Nested array literals and `<` comparisons inside index brackets no longer
+  make the parser exponentially slow: each speculative parse (a lambda at `[`
+  or `(`, type arguments at `<`) is tried at most once per position, including
+  inside template placeholders, and a placeholder's diagnostics are reported
+  once, for the reading the parser keeps (a discarded reading used to report
+  them early or twice).
 
 ## [1.3.0] - 2026-11-27
 

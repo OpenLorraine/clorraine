@@ -70,8 +70,30 @@ impl Parser<'_> {
     /// Declarations
 
     /// Parses one top-level item, or reports and returns `None`.
+    ///
+    /// A misplaced `volatile` is reported and the item after it parsed in a
+    /// loop, so a long run of them cannot recurse.
     pub(super) fn parse_item(&mut self) -> Option<Item> {
-        let exported = self.eat_keyword(Keyword::Export);
+        let mut after_volatile = None;
+        let mut exported = self.eat_keyword(Keyword::Export);
+        while self.at_keyword(Keyword::Volatile)
+            && !matches!(self.kind_at(1), TokenKind::Keyword(Keyword::Let))
+        {
+            self.volatile_here();
+            self.bump();
+            after_volatile = Some(self.pos);
+            exported = self.eat_keyword(Keyword::Export);
+        }
+        let item = self.parse_item_after_modifiers(exported);
+        if item.is_none() && after_volatile == Some(self.pos) {
+            self.bump();
+        }
+        item
+    }
+
+    /// Parses one top-level item once `export` and any misplaced `volatile`
+    /// are consumed.
+    fn parse_item_after_modifiers(&mut self, exported: bool) -> Option<Item> {
         let item = match self.peek_kind() {
             TokenKind::Keyword(Keyword::Func) => Some(Item::Func(self.parse_func(exported))),
             TokenKind::Keyword(Keyword::Comptime) => {
@@ -85,19 +107,8 @@ impl Parser<'_> {
             TokenKind::Keyword(Keyword::Intrinsic) => Some(Item::Intrinsic(self.parse_intrinsic())),
             TokenKind::Keyword(Keyword::Let) => Some(Item::GlobalLet(self.parse_global_let(exported, false))),
             TokenKind::Keyword(Keyword::Volatile) => {
-                if matches!(self.kind_at(1), TokenKind::Keyword(Keyword::Let)) {
-                    self.bump();
-                    Some(Item::GlobalLet(self.parse_global_let(exported, true)))
-                } else {
-                    self.volatile_here();
-                    self.bump();
-                    let before = self.pos;
-                    let item = self.parse_item();
-                    if item.is_none() && self.pos == before {
-                        self.bump();
-                    }
-                    item
-                }
+                self.bump();
+                Some(Item::GlobalLet(self.parse_global_let(exported, true)))
             }
             TokenKind::Keyword(Keyword::Const) => {
                 Some(Item::GlobalConst(self.parse_global_const(exported)))
@@ -157,8 +168,8 @@ impl Parser<'_> {
         let type_params = self.parse_type_params();
         let params = self.parse_params();
         self.expect_punct(Punct::Colon);
-        let returns = self.parse_return_type();
-        let body = self.parse_block();
+        let returns = self.child_return_type().0;
+        let (body, _) = self.parse_body();
         FuncDecl {
             exported,
             name,
@@ -171,6 +182,26 @@ impl Parser<'_> {
         }
     }
 
+    /// Parses a function body, which is nesting level 1, returning it with
+    /// its height.
+    ///
+    /// The body of a function in a file that already passed the nesting
+    /// limit is left empty; that file is dropped or kept truncated.
+    pub(super) fn parse_body(&mut self) -> (Block, u32) {
+        let start = self.current_start();
+        if !self.enter() {
+            let empty = Block {
+                statements: Vec::new(),
+                span: Span::new(self.file, start, start),
+            };
+            return (empty, 1);
+        }
+        let (body, inner) = self.parse_block();
+        self.fits(1 + inner);
+        self.leave();
+        (body, 1 + inner)
+    }
+
     /// Parses `( parameters )`.
     fn parse_params(&mut self) -> Vec<Param> {
         let mut params = Vec::new();
@@ -181,7 +212,7 @@ impl Parser<'_> {
                 let mode = self.parse_mode();
                 let (name, name_span) = self.parse_declared_name(false);
                 self.expect_punct(Punct::Colon);
-                let ty = self.parse_type();
+                let ty = self.child_type().0;
                 params.push(Param {
                     mode,
                     name,
@@ -216,7 +247,7 @@ impl Parser<'_> {
             let (field_name, field_name_span) = self.parse_field_name();
             self.expect_punct(Punct::Colon);
             let volatile = self.eat_keyword(Keyword::Volatile);
-            let ty = self.parse_type();
+            let ty = self.child_type().0;
             self.expect_punct(Punct::Semi);
             fields.push(StructField {
                 name: field_name,
@@ -244,14 +275,14 @@ impl Parser<'_> {
         self.expect_keyword(Keyword::Enum);
         let (name, name_span) = self.parse_declared_name(false);
         self.expect_punct(Punct::Colon);
-        let backing = self.parse_type();
+        let backing = self.child_type().0;
         let mut members = Vec::new();
         self.expect_punct(Punct::LBrace);
         while !self.at_punct(Punct::RBrace) && !self.at_eof() {
             let member_start = self.current_start();
             let (member_name, member_name_span) = self.parse_declared_name(false);
             let value = if self.eat_punct(Punct::Eq) {
-                Some(self.parse_expression())
+                Some(self.child_expression().0)
             } else {
                 None
             };
@@ -325,7 +356,7 @@ impl Parser<'_> {
         let (name, name_span) = self.parse_declared_name(false);
         let params = self.parse_params();
         self.expect_punct(Punct::Colon);
-        let returns = self.parse_return_type();
+        let returns = self.child_return_type().0;
         self.expect_punct(Punct::Semi);
         FuncSignature {
             name,
@@ -350,7 +381,7 @@ impl Parser<'_> {
         let type_params = self.parse_type_params();
         let params = self.parse_params();
         self.expect_punct(Punct::Colon);
-        let returns = self.parse_return_type();
+        let returns = self.child_return_type().0;
         self.expect_punct(Punct::Semi);
         FuncSignature {
             name,
@@ -368,9 +399,9 @@ impl Parser<'_> {
         self.expect_keyword(Keyword::Let);
         let (name, name_span) = self.parse_declared_name(false);
         self.expect_punct(Punct::Colon);
-        let ty = self.parse_type();
+        let ty = self.child_type().0;
         self.expect_punct(Punct::Eq);
-        let value = self.parse_expression();
+        let value = self.child_expression().0;
         self.expect_punct(Punct::Semi);
         GlobalLetDecl {
             exported,
@@ -389,9 +420,9 @@ impl Parser<'_> {
         self.expect_keyword(Keyword::Const);
         let (name, name_span) = self.parse_declared_name(false);
         self.expect_punct(Punct::Colon);
-        let ty = self.parse_type();
+        let ty = self.child_type().0;
         self.expect_punct(Punct::Eq);
-        let value = self.parse_expression();
+        let value = self.child_expression().0;
         self.expect_punct(Punct::Semi);
         GlobalConstDecl {
             exported,

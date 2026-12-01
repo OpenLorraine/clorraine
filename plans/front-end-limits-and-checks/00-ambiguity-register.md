@@ -1,7 +1,7 @@
 ## Ambiguity Register: Front-end limits and checks
 
 > **Status**: ✅ GATE PASSED — all 30 items resolved (AR-4, AR-16, AR-17 superseded by AR-20; AR-21 superseded by AR-28; AR-27..AR-30 are owner rulings from the preflight) (AR-8..AR-19 from the coverage hunt; AR-8, AR-13, AR-14, AR-16, AR-18 refine AR-2, AR-3, AR-6, AR-4, AR-5 on new evidence)
-> **Last Updated**: 2026-12-01 11:54
+> **Last Updated**: 2026-12-01 12:55 (AR-31..AR-33 added during execution)
 
 | # | Category | Ambiguity / Gap | Options Presented | User Decision | Status |
 |---|----------|-----------------|-------------------|---------------|--------|
@@ -35,6 +35,9 @@
 | 28 | Data & state (preflight PF-015; new evidence against AR-21) | AR-21 follows spec/13 §1 (local `const`, module `let` are constant contexts for `embed`), but spec/04 §16 (`:376-379`) says neither is, and owner ruling R-6 (`plans/def-critical-major-closeout/00-ambiguity-register.md` AR-23, 2026-10-24) chose spec/04 | Follow R-6/spec/04 / keep AR-21 and amend spec/04 | User accepted recommendation (preflight, 2026-12-01): **follow R-6 and spec/04: E90006 in spec/04's constant contexts (module `const`, array extent, `case` label, enum member value); a local `const`, a module-level `let`, and every runtime position keep E10213; only the module-`const` assertion and its impl pin are amended; spec/04 §16 is unchanged** | ✅ Resolved |
 | 29 | Behavioral (preflight PF-013; new evidence against AR-20's premise) | AR-20 says the rest of the temporary is released when its statement ends; probes show the compiler releases it at scope or function exit (exactly once, ASan clean); only `return mk().a` releases at its statement | Spec rule + known limitation / implement statement-end release / spec codifies today's release | User accepted recommendation (preflight, 2026-12-01): **the spec keeps the statement-end rule (consistent with PF-040 and spec/17); today's late release is a known limitation (#157); Phase 4's spec tests pin acceptance, exactly-once release, field order, and ASan cleanliness, not the timing; no lowering change and no existing test changes** | ✅ Resolved |
 | 30 | Scope (preflight PF-018) | Nested loops are exponential in the ownership loop fixpoint (`own/loops.rs:28,:76`) far below the nesting limit, but the plan claimed no nesting can hang `clc` | Narrow the claims + known limitation + issue / extend the scope to fix the fixpoint | User accepted recommendation (preflight, 2026-12-01): **narrow FR-1's security sentence and success criterion 5 to the hangs this plan bounds; known-limitations rows and issues #156 (nested loops) and #159 (inferred statement chains)** | ✅ Resolved |
+| 31 | Technical (runtime, delegated) | `--auto-commit` asks for a commit and push after each verified task, but 99 says each phase lands in one commit, and a task commit in the middle of a phase would put red spec tests on `main` (the push CI and `make check` fail) | Commit and push per task / commit and push once per phase, after its gate | Authority: AI — delegated by --auto-design (see the AR-31 note) — **one commit per phase, made and pushed after the phase gate and the review fixes pass; task marks are still updated in real time** | ✅ Resolved |
+| 32 | Technical (runtime, delegated; necessary correction under FR-1) | The lexer recurses once per nested template (`scan_template_body` ↔ `scan_placeholder_body`, `lex/literals.rs:201,281,321`) before the parser runs, so 10,000 nested `$"{` overflow `clc --parse-only` (debug, 8 MB); no parser bound can see it | Bound the lexer's template nesting at `MAX_NESTING` with E20009 / rewrite the nested-template skip as an explicit-stack loop | Authority: AI — delegated by --auto-design (see the AR-32 note) — **the lexer counts template nesting; past 1,024 it reports one E20009, stops lexing, and drops its later diagnostics; the parser then starts abandoned (it builds nothing and reports nothing), so the file reports E20009 once; new case ST-75** | ✅ Resolved |
+| 33 | Technical (runtime, delegated; review RV-001) | Placeholder sub-parsers start with an empty failed-attempt record and absorb their diagnostics even inside a speculative attempt, so comparisons nested through template placeholders stay exponential (30 levels: hours) and leak early syntax errors | Share the record (keyed by byte offset) and let placeholder parse errors fail the enclosing attempt / defer with an issue and narrow the claim | Authority: AI — delegated by --auto-design (see the AR-33 note) — **the memo key is the attempt's byte offset; a placeholder's parser takes the enclosing record and hands it back; inside a speculative attempt the placeholder's diagnostics are held pending, kept if the attempt succeeds and dropped with a discarded reading (re-review RV-005, RV-006: an earlier draft let them fail the attempt, which broke lambda parsing); new case ST-76** | ✅ Resolved |
 
 ## Coverage Map
 
@@ -132,4 +135,53 @@ Hardening: in-context; the spec tests cover both the rejected and the accepted p
 Policy version: 1
 Root invocation ID: r4-plan-20261201
 Reopen triggers: a literal typed by a context outside its full expression
+```
+
+**AR-31 (delegated, runtime):**
+```text
+Authority: AI — delegated by --auto-design
+Eligibility: implementation sequencing; commit permission comes from the user's --auto-commit, not from this policy
+Objective: every commit on main passes its gate; each phase is one reviewable unit
+Decision: one commit per phase, made after the phase gate (make check, make asan) and the review fixes pass, then pushed
+Evidence: 99 Overview ("lands in one commit with its docs"); task 1.1.2 leaves red spec tests by design; .github/workflows/check.yml runs the workspace tests on push
+Rejected alternatives: a commit per task (puts red tests and a failing check on main between tasks)
+Strongest counterargument: a crash mid-phase leaves the phase work uncommitted; the real-time plan marks and the working tree still preserve it
+Confidence: High
+Hardening: in-context
+Policy version: 1
+Root invocation ID: exec-front-end-limits-20261201
+Reopen triggers: the owner asks for per-task commits
+```
+
+**AR-32 (delegated, runtime):**
+```text
+Authority: AI — delegated by --auto-design
+Eligibility: compiler mechanism inside AR-8/AR-9 (the depth bound lives in the shared parse entry and covers every route); a necessary correction, since FR-1 fails without it
+Objective: no source nesting crashes clc, clorraine, or the LSP
+Decision: a template-nesting counter in the lexer, limit MAX_NESTING; the crossing reports E20009 once, moves the lexer to the end of its range, and suppresses its later diagnostics; Parser::new starts abandoned when its lexer crossed
+Evidence: debug clc --parse-only aborts (rc 134) on 10,000 and 100,000 nested templates; every nested template level is already E90005, so no valid program nests templates
+Rejected alternatives: an explicit-stack skip loop (more lexer code for input that is always an error; the parser's placeholder sub-parsers would still re-lex every level)
+Strongest counterargument: a second place that knows the limit; it shares the parser's constant and diagnostic constructor
+Confidence: High
+Hardening: in-context
+Policy version: 1
+Root invocation ID: exec-front-end-limits-20261201
+Reopen triggers: nested templates become legal (E90005 lifted)
+```
+
+**AR-33 (delegated, runtime; review finding RV-001):**
+```text
+Authority: AI — delegated by --auto-design
+Eligibility: compiler mechanism inside 03-01 §Proposed 5 (each speculative site attempted at most once); a necessary correction of a 🟠 finding, not a waiver
+Objective: no nesting makes speculative parsing exponential, including through template placeholders
+Decision: key failed attempts by byte offset; the placeholder parser takes the enclosing record and returns it; inside an attempt its diagnostics are held pending (kept on success, dropped on failure), so they never decide the attempt and are reported once
+Revision: the first draft let placeholder parse errors fail the enclosing attempt; the re-review (RV-005) showed it changed lambda parsing (a lambda with a syntax error in a template re-parsed as a parenthesized expression, 1 → 12 errors), so the pending list replaced it, which also fixed RV-006 (lexer errors repeated per reading)
+Evidence: 20 levels of $"{a < b[…]}" took 15 s with 262,144 diagnostics (base 0.78 s at 16 levels, doubling); after the fix 60 levels take 0.05 s
+Rejected alternatives: issue + narrowed claim (leaves a hang the phase goal excludes)
+Strongest counterargument: one more piece of parser state (the pending list) to keep in step with speculation
+Confidence: High
+Hardening: one re-review of the fix diff
+Policy version: 1
+Root invocation ID: exec-front-end-limits-20261201
+Reopen triggers: parse time faster than quadratic in nesting through placeholders
 ```

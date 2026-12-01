@@ -300,6 +300,7 @@ macros ([Ch 12](12-ffi-contracts.md)).
 | E20006 | an ordinary declaration of a reserved built-in name |
 | E20007 | a character literal that is not exactly one byte |
 | E20008 | syntax copied from another language |
+| E20009 | source nesting deeper than the compiler supports |
 | E10202 | a literal that does not fit the context type |
 
 All message text lives in [Ch 14](14-diagnostics.md).

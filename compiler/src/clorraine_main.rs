@@ -2,5 +2,6 @@
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    std::process::exit(clc::clorraine::run(args));
+    let status = clc::stack::run_on_compiler_stack(move || clc::clorraine::run(args));
+    std::process::exit(status);
 }

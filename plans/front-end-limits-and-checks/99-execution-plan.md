@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-01 11:54
-> **Progress**: 0/40 tasks (0%)
+> **Last Updated**: 2026-12-01 15:27
+> **Progress**: 10/40 tasks (25%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -56,54 +56,74 @@ records the corrections folded in here.
 
 ## Phase 1: Nesting limits
 
-> **Phase baseline tree**: _(recorded by exec-plan)_
+> **Phase baseline tree**: 2bbd7d198ef8d29c6be9e7088ba38dda8442887f (scope: strict; expected set: `compiler/src/parse/`, `compiler/src/analysis.rs`, `compiler/src/{lib,stack,main,clorraine_main,lsp_main}.rs`, `compiler/tests/{front_end_limits_spec,front_end_limits_impl,lsp_spec,compile_fail_spec,stage_spec,dx_tooling_impl}_test.rs`, `spec/01-lexical.md`, `spec/14-diagnostics.md`, `spec/tests/compile-fail/E20009_nesting_too_deep.clo`, `CHANGELOG.md`, `docs/known-limitations.md`, `site/guide/known-limitations.md`, this plan)
 > **Reasoning**: xhigh — parser and entry-point change on every route; tree-height and speculation bounds; stack sizing; adversarial inputs
 
 ### Step 1.1: Specification tests
 
 **Reference**: [03-01](03-01-nesting-limits.md) · AR-2, AR-8..AR-12, AR-22..AR-24 · PF-001..PF-006, PF-017, PF-019
 
-- [ ] 1.1.1 [spec-author] Spec text, registry consumers, and the new suites:
+- [x] 1.1.1 [spec-author] Spec text, registry consumers, and the new suites: ✅ (completed: 2026-12-01 12:55)
   - Spec rows: the E20009 row in `spec/14-diagnostics.md` §12 (AR-11 text) and in the `spec/01-lexical.md` §12 code table.
   - The golden `spec/tests/compile-fail/E20009_nesting_too_deep.clo` (1,100 parentheses inside `main`).
-  - Registry consumers: `"E20009"` in `ASSERTED_CODES` and in `stage_spec_test.rs` `UNACCEPTABLE_CODES`; `dx_tooling_impl_test.rs:53` counts 118 rows.
+  - Registry consumers: `"E20009"` in `ASSERTED_CODES` and in `stage_spec_test.rs` `UNACCEPTABLE_CODES`; `dx_tooling_impl_test.rs:53` counts 118 rows. (Execution note: the unit test `diag/registry.rs:164` pins the same count and moves to 118 too, in 1.2.1.)
   - `compiler/tests/front_end_limits_spec_test.rs`, holding:
     - an `RDC_ASAN` branch, a `try_wait` time limit, `VmHWM` polling, and the source generators;
     - the `#[ignore]` writer of the ST-1..ST-6 inputs for the Windows run;
-    - ST-1..ST-13, ST-50, and ST-51..ST-59.
+    - ST-1..ST-13, ST-50, and ST-51..ST-59; ST-75 added at run time (AR-32).
   - `compiler/tests/front_end_limits_impl_test.rs`, holding its module doc only.
   - ST-14 and ST-60 in `compiler/tests/lsp_spec_test.rs`.
   - Source: 07 §Nesting.
-- [ ] 1.1.2 Red phase: run the new cases on the base compiler. Record which ones crash, hang, or fail, and why. The guard ST-9 passes; the accepted sizes of ST-1..ST-5 may already pass where the stack suffices (ST-5 does), and their failing counterpart is ST-6.
+- [x] 1.1.2 Red phase: run the new cases on the base compiler. Record which ones crash, hang, or fail, and why. The guard ST-9 passes; the accepted sizes of ST-1..ST-5 may already pass where the stack suffices (ST-5 does), and their failing counterpart is ST-6. ✅ (completed: 2026-12-01 12:55)
+  - Spec tests written inline (no structured quality profile, so no spec-author dispatch).
+  - Base debug `clc`, 8 MB main stack. **Stack overflow (rc 134):** ST-1, ST-2, ST-4, ST-6 (calls at 1,100 first), ST-7, ST-8, ST-11, ST-12, ST-13, ST-51, ST-52, ST-54, ST-55, ST-59, and the E20009 golden. **Hang (>10 s):** ST-56 (1,000 nested `[`), ST-57 (400 `x < y[`). **Accepted with no diagnostic:** ST-53 (assignment chain). **Wrong diagnostic:** ST-10 (W10006 only; the 65-level type is accepted), ST-58 (W10006 + E10200; no E20009). **LSP:** ST-14 and ST-60 — the server dies (stdout closed).
+  - ST-75 (added at run time, AR-32): stack overflow on the base.
+  - **Pass before implementation:** ST-9 (guard); ST-3 and ST-5 (the base stack suffices; their failing counterpart is ST-6); ST-50, because `--explain` reads the registry row added in 1.1.1, with no compiler change.
 
 ### Step 1.2: Implementation
 
-- [ ] 1.2.1 Parser bounds — `compiler/src/parse/{mod,expr,stmt,types}.rs`, `compiler/src/analysis.rs` (03-01 §Proposed 1–4):
+- [x] 1.2.1 Parser bounds ✅ (completed: 2026-12-01 13:05; verified with a 1 GiB `ulimit -s`, since the compiler thread arrives in 1.2.4: the new spec suite, LSP, compile-fail, stage, and library unit tests pass; the default-stack workspace run passes every other suite) — `compiler/src/parse/{mod,expr,stmt,types,items}.rs`, `compiler/src/lex/{mod,literals}.rs`, `compiler/src/analysis.rs` (03-01 §Proposed 1–4):
   - the unit of nesting;
   - node heights;
   - the descent counter at every child start;
   - the type levels, with the reset at an extent and the count toward `depth`;
   - E20009 at the first crossing, even while speculating;
   - `too_deep`, which stops building nodes, drops later parser diagnostics, and returns `None` for the abandoned statement;
-  - the template sub-parser hands `too_deep` back to the enclosing parser.
-- [ ] 1.2.2 The failed-speculation memo, keyed by position, kind, `angle_depth`, and `pending_gt`, including the caller's rewind at `parse/expr.rs:422`; and the descent guard while an attempt has already failed (03-01 §Proposed 5) — `compiler/src/parse/{mod,expr,types}.rs`
-- [ ] 1.2.3 Measure the stack on the 1.2.2 build, before the helper exists, and record the table in 03-01 §Measured stack. Any instrumentation stays uncommitted. (03-01 §Proposed 7.)
+  - the template sub-parser hands `too_deep` back to the enclosing parser;
+  - the `volatile` recursion in `parse_statement` and `parse_item` becomes a loop (a recursion cycle with no descent point);
+  - the lexer's template-nesting bound (AR-32).
+- [x] 1.2.2 The failed-speculation memo ✅ (completed: 2026-12-01 13:05; ST-56 and ST-57 pass, 400 levels in 0.6 s debug), keyed by position, kind, `angle_depth`, and `pending_gt`, including the caller's rewind at `parse/expr.rs:422`; and the descent guard while an attempt has already failed (03-01 §Proposed 5) — `compiler/src/parse/{mod,expr,types}.rs`
+- [x] 1.2.3 Measure the stack ✅ (completed: 2026-12-01 13:42; table in 03-01 §Measured stack: worst 86.1 KiB/level, `COMPILER_STACK_BYTES` = 512 MiB; the temporary scripts stayed under `build/tmp`) on the 1.2.2 build, before the helper exists, and record the table in 03-01 §Measured stack. Any instrumentation stays uncommitted. (03-01 §Proposed 7.)
   - **Linux debug:** per construct at exactly the limit, the smallest `ulimit -s` that passes, by binary search on the main thread. Include the LSP walkers and the drop of a maximum-height tree.
   - **Windows release:** the per-level cost from the overflow depth of the `make dist` `clc.exe` on its fixed main-thread stack.
   - **Constant:** compute `COMPILER_STACK_BYTES` (worst per-level cost × 1,024 × 4, rounded up to a power of two MiB).
-- [ ] 1.2.4 `compiler/src/stack.rs` and its use in the three binary entry points only (03-01 §Proposed 6) — `compiler/src/{lib,stack,main,clorraine_main,lsp_main}.rs`:
+- [x] 1.2.4 `compiler/src/stack.rs` ✅ (completed: 2026-12-01 13:44) and its use in the three binary entry points only (03-01 §Proposed 6) — `compiler/src/{lib,stack,main,clorraine_main,lsp_main}.rs`:
   - `spawn_with_stack`, on a thread named `main`, that re-raises a panic;
   - `run_on_compiler_stack`, which on a failed spawn prints `error: cannot start the compiler thread: <reason>` and exits 1;
   - `COMPILER_STACK_BYTES` from 1.2.3.
-- [ ] 1.2.5 Green phase: ST-1..ST-14, ST-50, and ST-51..ST-60 pass. On the Windows test host, the head `make dist` release `clc.exe` passes the ST-1..ST-6 inputs at full stack (03-06 §Gates). Record the Windows table in this task's note.
+- [x] 1.2.5 Green phase: ST-1..ST-14, ST-50, ST-51..ST-60, and ST-75 pass. On the Windows test host, the head `make dist` release `clc.exe` passes the ST-1..ST-6 inputs at full stack (03-06 §Gates). Record the Windows table in this task's note. ✅ (completed: 2026-12-01 13:44)
+  - Linux (debug, default stack): the new spec suite (24 cases, the Windows writer ignored), the two LSP cases, compile-fail (with the E20009 golden), stage, and the library unit tests pass.
+  - Windows (Win11Dev, over SSH; `clc.exe` from `cargo build --release --target x86_64-pc-windows-gnu`, SHA-256 `007887ba9c8145d9aeb5c6d7bf8f41310877786e15e5c00b38ec2c515101af32`; C built with the toolkit's w64devkit GCC, `-std=c99 -O0`):
+
+    | Input | clc exit | E20009 | Program |
+    |---|---|---|---|
+    | calls-1000 | 0 | 0 | exit 0, `1` |
+    | plus-chain-1000 | 0 | 0 | exit 0, `1000` |
+    | parens-1000 | 0 | 0 | exit 0, `1` |
+    | blocks-1000 | 0 | 0 | exit 0, no output |
+    | else-if-1000 | 0 | 0 | exit 0, `999` |
+    | calls-1100, plus-chain-1100, parens-1100, blocks-1100, else-if-1100 | 1 each | 1 each | — |
 
 ### Step 1.3: Implementation tests and gate
 
-- [ ] 1.3.1 Implementation pins (07 §Implementation tests: per-construct boundaries, height and descent, memo, sub-parser, routes, stack helper, the margin test at a quarter of the stack, entry points) — `compiler/tests/front_end_limits_impl_test.rs`, and unit tests in `parse/` and `stack.rs` that run at the limit only on `spawn_with_stack`
-- [ ] 1.3.2 Docs (03-06):
+- [x] 1.3.1 Implementation pins ✅ (completed: 2026-12-01 13:48) (07 §Implementation tests: per-construct boundaries, height and descent, memo, sub-parser, routes, stack helper, the margin test at a quarter of the stack, entry points) — `compiler/tests/front_end_limits_impl_test.rs`, and unit tests in `parse/` and `stack.rs` that run at the limit only on `spawn_with_stack`
+- [x] 1.3.2 Docs (03-06): ✅ (completed: 2026-12-01 13:48; `docs/known-limitations.md` §23 and the site's "Nesting limits" table; no existing row went stale)
   - `CHANGELOG.md` `[Unreleased]`: E20009 and its limits.
   - Known limitations, docs and site: the nesting and type limits with their workarounds (a design limit, no issue); the stack reservation; the vbcc 128-block and clang 256-bracket rows (#50).
-- [ ] 1.3.3 Phase gate: `make check` and `make asan`; an empty base/head emitted-C diff; reviews per 03-06 §Reviews; fix findings; commit
+- [x] 1.3.3 Phase gate: `make check` and `make asan`; an empty base/head emitted-C diff; reviews per 03-06 §Reviews; fix findings; commit ✅ (completed: 2026-12-01 15:27)
+  - Gate on the final tree: `make check` rc 0, `make asan` rc 0 (the new suite runs under ASan); base/head emitted C over the corpus, `examples/`, and `benchmarks/` × four profiles: 89 files, 172 accepted pairs, 0 differences.
+  - Reviews: correctness, semantics (generic fallback agents with the project briefs), memory-safety auditor. Findings and rulings in [05-findings.md](05-findings.md): RV-001 🟠 fixed (AR-33, ST-76); one re-review of the fix found RV-005 🟠 and RV-006 🟡, both fixed; SR-001 🟡 deferred to #160 with a known-limitations row; RV-002, RV-004 fixed; RV-003 accepted.
+  - The SDK image: the local `clorraine-sdk:dev` predated the Windows layer; with the owner's approval it was retagged from `clorraine-sdk:windows-cli` (the old image kept as `clorraine-sdk:dev-2026-10-08`).
 
 **Verify (gate)**: `make check && make asan`
 
@@ -219,7 +239,7 @@ records the corrections folded in here.
 - [ ] 5.1.1 [spec-author]
   - Apply the spec amendments (03-05 §Spec amendments).
   - Add the golden `E90006_embed_staged.clo`.
-  - Registry consumers: `"E90006"` in `ASSERTED_CODES` and in `stage_spec_test.rs` `UNACCEPTABLE_CODES`; the E10214 exclusion reason; `dx_tooling_impl_test.rs:53` counts 119 rows.
+  - Registry consumers: `"E90006"` in `ASSERTED_CODES` and in `stage_spec_test.rs` `UNACCEPTABLE_CODES`; the E10214 exclusion reason; `dx_tooling_impl_test.rs:53` counts 119 rows, and so does the unit test at `diag/registry.rs:164`.
   - Amend the module-`const` test in `def_strict_build_integrity_spec_test.rs` (AR-28).
   - Write ST-45..ST-49 and ST-70..ST-73 in `compiler/tests/front_end_limits_spec_test.rs`.
 - [ ] 5.1.2 Red phase. Record the results: ST-45, ST-49, ST-70..ST-73 and the amended assertion fail on the base; ST-46..ST-48 pass (guards).

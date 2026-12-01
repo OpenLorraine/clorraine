@@ -10,6 +10,17 @@
 //! Recovery is token-based: a syntax error records one `E20000` diagnostic and
 //! the parser skips ahead to the next plausible boundary, so one mistake does
 //! not cascade into a wall of messages.
+//!
+//! Nesting is bounded. Every later stage walks the tree recursively, so the
+//! parser keeps two measures in one unit, a level of source nesting: the
+//! `depth` of its own descent, and the height of every node it builds. A
+//! parenthesis, an operand, an argument, an element, a statement with its
+//! block, each element of a left-associated chain, and each written type level
+//! are one level each. The first input that would pass [`MAX_NESTING`] levels
+//! (or [`MAX_TYPE_NESTING`] written type levels) reports one `E20009`; the
+//! parser then abandons the file: it builds nothing more, reports nothing
+//! more, and moves to the end of the input. The compiler drops the file like
+//! any rejected file, and the language server keeps the truncated tree.
 
 mod expr;
 mod items;
@@ -18,10 +29,61 @@ mod stmt;
 mod tests;
 mod types;
 
+use std::collections::HashSet;
+
 use crate::ast::*;
 use crate::diag::{Diagnostic, Diagnostics};
 use crate::lex::{Keyword, Lexer, Punct, Token, TokenKind};
 use crate::span::{FileId, SourceMap, Span};
+
+/// The deepest source nesting the compiler supports, in levels.
+///
+/// The function body block is level 1. The bound is a design limit: every
+/// later stage recurses over the tree, and the compiler thread's stack is
+/// sized for this many levels with a margin.
+pub const MAX_NESTING: u32 = 1024;
+
+/// The deepest written type the compiler supports, in type levels.
+///
+/// The outermost type is level 1; each type argument, array element, `raw`
+/// target, and function parameter or result is one level deeper.
+pub const MAX_TYPE_NESTING: u32 = 64;
+
+/// The diagnostic for input nested deeper than the compiler supports.
+///
+/// The lexer reports it for nested templates and the parser for every other
+/// construct, so both share this one spelling.
+pub(crate) fn nesting_too_deep(span: Span) -> Diagnostic {
+    Diagnostic::error("E20009", "nesting is deeper than the compiler supports", span).with_help(
+        "split it into smaller expressions, blocks, or types (`let` bindings, helper functions, `switch`)",
+    )
+}
+
+/// Heights of a parsed type, in levels.
+#[derive(Clone, Copy, Debug)]
+struct TypeHeight {
+    /// Written type levels; checked against [`MAX_TYPE_NESTING`].
+    levels: u32,
+    /// Nesting levels, including the expressions inside array extents;
+    /// checked against [`MAX_NESTING`].
+    nesting: u32,
+}
+
+impl TypeHeight {
+    /// The height of a type with no nested type or expression.
+    const LEAF: TypeHeight = TypeHeight {
+        levels: 1,
+        nesting: 1,
+    };
+
+    /// The height of a type one level above `children`.
+    fn over(children: &[TypeHeight]) -> TypeHeight {
+        TypeHeight {
+            levels: 1 + children.iter().map(|child| child.levels).max().unwrap_or(0),
+            nesting: 1 + children.iter().map(|child| child.nesting).max().unwrap_or(0),
+        }
+    }
+}
 
 /// The recursive-descent parser.
 pub struct Parser<'a> {
@@ -40,6 +102,57 @@ pub struct Parser<'a> {
     speculation: usize,
     /// Set when a diagnostic is produced inside a speculative parse.
     speculation_failed: bool,
+    /// The source nesting level of the construct being parsed: the number of
+    /// nesting levels the parser has descended from the item.
+    depth: u32,
+    /// The written type level of the type being parsed; zero outside a type
+    /// and inside an array extent's expression.
+    type_depth: u32,
+    /// Set once the input passed the nesting limit. From then on the parser
+    /// builds nothing more and reports nothing more for this file.
+    too_deep: bool,
+    /// Speculative attempts that already failed, keyed by start position,
+    /// kind, and the parser state the attempt reads; a recorded failure is
+    /// never attempted again.
+    failed_speculations: HashSet<SpeculationKey>,
+    /// Diagnostics of template placeholders parsed inside the running
+    /// speculative attempt. A placeholder's own problems do not decide the
+    /// attempt; they are kept when the attempt succeeds and dropped with a
+    /// discarded reading, so they are reported once, for the reading kept.
+    pending: Vec<Diagnostic>,
+    /// Every speculative attempt started, in order; the parser's unit tests
+    /// read it to check that no attempt is repeated.
+    #[cfg(test)]
+    attempts: Vec<SpeculationKey>,
+}
+
+/// What a speculative parse tries to read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum SpeculationKind {
+    /// A lambda at `(` or `[`.
+    Lambda,
+    /// Explicit type arguments after a name and `<`.
+    TypeArgs,
+}
+
+/// Identifies one speculative attempt: the same attempt from the same state
+/// always gives the same answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct SpeculationKey {
+    /// Byte offset in the file where the attempt starts. A byte offset, not
+    /// a token index, so a template placeholder's parser, which has its own
+    /// token list, shares the record with the parser around it.
+    pos: usize,
+    /// What the attempt reads.
+    kind: SpeculationKind,
+    /// Whether the attempt starts inside an angle-bracket list. The
+    /// type-argument parser reads the depth only to decide whether a `>>`
+    /// may close two lists (depth 2 or more), so an attempt that starts at
+    /// any depth of 1 or more behaves the same; keying on the exact depth
+    /// would repeat equivalent attempts at every enclosing depth.
+    inside_angles: bool,
+    /// The split `>` count the type-argument parser reads.
+    pending_gt: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -48,8 +161,26 @@ impl<'a> Parser<'a> {
     /// Lexical-error tokens stay in the stream so the parser can consume them
     /// as expression atoms and keep the surrounding statement intact; their
     /// diagnostics are already recorded.
+    ///
+    /// When the lexer already passed the nesting limit (templates nested too
+    /// deep), the parser starts abandoned: the file has its one `E20009`.
     pub fn new(sources: &'a SourceMap, file: FileId, diagnostics: &'a mut Diagnostics) -> Self {
-        let tokens = Lexer::new(sources, file, diagnostics).lex();
+        let (tokens, too_deep) = Lexer::new(sources, file, diagnostics).lex_bounded();
+        let mut parser = Self::with_tokens(tokens, sources, file, diagnostics);
+        if too_deep {
+            parser.too_deep = true;
+            parser.pos = parser.tokens.len() - 1;
+        }
+        parser
+    }
+
+    /// A parser over already-lexed tokens, at depth zero.
+    fn with_tokens(
+        tokens: Vec<Token>,
+        sources: &'a SourceMap,
+        file: FileId,
+        diagnostics: &'a mut Diagnostics,
+    ) -> Self {
         Self {
             tokens,
             pos: 0,
@@ -60,6 +191,13 @@ impl<'a> Parser<'a> {
             diagnostics,
             speculation: 0,
             speculation_failed: false,
+            depth: 0,
+            type_depth: 0,
+            too_deep: false,
+            failed_speculations: HashSet::new(),
+            pending: Vec::new(),
+            #[cfg(test)]
+            attempts: Vec::new(),
         }
     }
 
@@ -227,7 +365,14 @@ impl<'a> Parser<'a> {
     /// Diagnostics
 
     /// Records a diagnostic unless a speculative parse is running.
+    ///
+    /// After the nesting limit was crossed nothing more is recorded: the
+    /// constructs left open by the abandoned parse would otherwise each add a
+    /// syntax error at the end of the file.
     fn report(&mut self, diagnostic: Diagnostic) {
+        if self.too_deep {
+            return;
+        }
         if self.speculation > 0 {
             self.speculation_failed = true;
         } else {
@@ -283,22 +428,200 @@ impl<'a> Parser<'a> {
     /// Any diagnostic produced inside marks the attempt as failed; the cursor
     /// is restored and `None` is returned. On success the cursor stays where
     /// the attempt left it.
-    fn speculate<T>(&mut self, parse: impl FnOnce(&mut Self) -> T) -> Option<T> {
+    ///
+    /// A failed attempt is remembered by where it started, what it tried,
+    /// and the parser state it reads, and is never made again: the same
+    /// attempt from the same state always fails the same way. Without this,
+    /// nested constructs that each start an attempt (`[` as a lambda, `<` as
+    /// type arguments) re-parse their contents once per enclosing attempt,
+    /// which is exponential in the nesting.
+    fn speculate<T>(
+        &mut self,
+        kind: SpeculationKind,
+        parse: impl FnOnce(&mut Self) -> T,
+    ) -> Option<T> {
+        let key = SpeculationKey {
+            pos: self.current_start(),
+            kind,
+            inside_angles: self.angle_depth > 0,
+            pending_gt: self.pending_gt,
+        };
+        if self.too_deep || self.failed_speculations.contains(&key) {
+            return None;
+        }
+        #[cfg(test)]
+        self.attempts.push(key);
         let checkpoint = self.pos;
+        let pending_mark = self.pending.len();
         let pending_gt = self.pending_gt;
         self.speculation += 1;
         let previously_failed = self.speculation_failed;
         self.speculation_failed = false;
         let value = parse(self);
-        let failed = self.speculation_failed;
+        let failed = self.speculation_failed || self.too_deep;
         self.speculation -= 1;
         self.speculation_failed = previously_failed;
         if failed {
-            self.pos = checkpoint;
-            self.pending_gt = pending_gt;
+            // An abandoned parse stays at the end of the input; only a
+            // genuinely failed guess rewinds.
+            if !self.too_deep {
+                self.pos = checkpoint;
+                self.pending_gt = pending_gt;
+                self.failed_speculations.insert(key);
+            }
+            self.pending.truncate(pending_mark);
             None
         } else {
+            if self.speculation == 0 {
+                for diagnostic in self.pending.drain(..) {
+                    self.diagnostics.push(diagnostic);
+                }
+            }
             Some(value)
+        }
+    }
+
+    /// Nesting
+
+    /// Enters one level of source nesting for a child construct.
+    ///
+    /// Returns false, without entering, when the parse is abandoned or the
+    /// level would pass [`MAX_NESTING`]; the latter reports the crossing at
+    /// the token that starts the child. A caller that gets false builds an
+    /// error node instead of the child and does not call [`Self::leave`].
+    ///
+    /// Inside a speculative attempt that has already failed the parser stops
+    /// descending too (without a report): the attempt's result is discarded,
+    /// so finishing it early changes nothing but the time it takes.
+    fn enter(&mut self) -> bool {
+        if self.abandoned() {
+            return false;
+        }
+        if self.depth >= MAX_NESTING {
+            let span = self.peek().span;
+            self.cross_limit(span);
+            return false;
+        }
+        self.depth += 1;
+        true
+    }
+
+    /// True when nothing more of the current parse will be kept: the file
+    /// passed the nesting limit, or the running speculative attempt already
+    /// failed.
+    fn abandoned(&self) -> bool {
+        self.too_deep || (self.speculation > 0 && self.speculation_failed)
+    }
+
+    /// Leaves the level a successful [`Self::enter`] entered.
+    fn leave(&mut self) {
+        self.depth -= 1;
+    }
+
+    /// Enters one written type level, which is also one level of source
+    /// nesting. Same contract as [`Self::enter`].
+    fn enter_type(&mut self) -> bool {
+        if self.abandoned() {
+            return false;
+        }
+        if self.type_depth >= MAX_TYPE_NESTING {
+            let span = self.peek().span;
+            self.cross_limit(span);
+            return false;
+        }
+        if !self.enter() {
+            return false;
+        }
+        self.type_depth += 1;
+        true
+    }
+
+    /// Leaves the type level a successful [`Self::enter_type`] entered.
+    fn leave_type(&mut self) {
+        self.type_depth -= 1;
+        self.leave();
+    }
+
+    /// Checks the height of a node about to be built at the current depth.
+    ///
+    /// A node of `height` levels built at level `depth` reaches level
+    /// `depth + height - 1`. Loops build left-nested chains without
+    /// descending, so this check, not the descent bound, is what keeps such a
+    /// tree within the limit. Returns false after reporting the crossing at
+    /// the token that completes the node, which the caller then does not
+    /// build.
+    fn fits(&mut self, height: u32) -> bool {
+        if self.too_deep {
+            return false;
+        }
+        if self.depth.max(1) + height - 1 > MAX_NESTING {
+            let span = self.previous_span();
+            self.cross_limit(span);
+            return false;
+        }
+        true
+    }
+
+    /// Checks a type's written levels and nesting height, like
+    /// [`Self::fits`].
+    fn type_fits(&mut self, height: TypeHeight) -> bool {
+        if self.too_deep {
+            return false;
+        }
+        if self.type_depth.max(1) + height.levels - 1 > MAX_TYPE_NESTING {
+            let span = self.previous_span();
+            self.cross_limit(span);
+            return false;
+        }
+        self.fits(height.nesting)
+    }
+
+    /// Reports the one `E20009` for this file and abandons the parse.
+    ///
+    /// The report is definitive even inside a speculative parse, so it is
+    /// recorded directly rather than through [`Self::report`]; the running
+    /// speculation fails. The cursor moves to the end of the input so every
+    /// loop in the parser ends at once.
+    fn cross_limit(&mut self, span: Span) {
+        if self.too_deep {
+            return;
+        }
+        self.diagnostics.push(nesting_too_deep(span));
+        self.too_deep = true;
+        if self.speculation > 0 {
+            self.speculation_failed = true;
+        }
+        self.pos = self.tokens.len() - 1;
+        self.pending_gt = 0;
+    }
+
+    /// Span of the last consumed token, or of the cursor at the start.
+    fn previous_span(&self) -> Span {
+        if self.pos == 0 {
+            self.peek().span
+        } else {
+            self.tokens[self.pos - 1].span
+        }
+    }
+
+    /// An error expression at the cursor, standing in for a construct the
+    /// parser did not build.
+    fn error_expr(&self) -> Expr {
+        let at = self.current_start();
+        Expr {
+            kind: ExprKind::Error,
+            span: Span::new(self.file, at, at),
+        }
+    }
+
+    /// An error type at the cursor, standing in for a type the parser did not
+    /// build.
+    fn error_type(&self) -> Type {
+        let at = self.current_start();
+        Type {
+            kind: TypeKind::Error,
+            nullable: false,
+            span: Span::new(self.file, at, at),
         }
     }
 

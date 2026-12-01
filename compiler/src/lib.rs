@@ -27,6 +27,7 @@ pub mod profile;
 pub mod resolve;
 pub mod sema;
 pub mod span;
+pub mod stack;
 pub mod stdlib;
 pub mod token;
 pub mod types;

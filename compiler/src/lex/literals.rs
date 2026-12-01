@@ -198,7 +198,35 @@ impl<'a> Lexer<'a> {
     ///
     /// When `report` is cleared the scan only keeps a nested template
     /// balanced; its error was already reported by the outer scan.
+    ///
+    /// A nested template recurses through its placeholder, so the nesting is
+    /// bounded: the template that would pass the nesting limit reports
+    /// `E20009` once and the scan stops at the end of the range.
     fn scan_template_body(&mut self, report: bool) -> (Vec<TemplatePart>, TemplateEnd) {
+        if self.too_deep {
+            self.pos = self.limit;
+            return (Vec::new(), TemplateEnd::Unterminated);
+        }
+        if self.template_depth >= crate::parse::MAX_NESTING {
+            let opener = self.pos.saturating_sub(2);
+            self.diagnostics
+                .push(crate::parse::nesting_too_deep(self.span(opener, self.pos)));
+            self.too_deep = true;
+            self.pos = self.limit;
+            return (Vec::new(), TemplateEnd::Unterminated);
+        }
+        self.template_depth += 1;
+        let scanned = self.scan_template_body_within_limit(report);
+        self.template_depth -= 1;
+        scanned
+    }
+
+    /// Scans a template body once its nesting is known to be within the
+    /// limit; see [`Self::scan_template_body`].
+    fn scan_template_body_within_limit(
+        &mut self,
+        report: bool,
+    ) -> (Vec<TemplatePart>, TemplateEnd) {
         let mut parts: Vec<TemplatePart> = Vec::new();
         let mut literal: Vec<u8> = Vec::new();
         loop {

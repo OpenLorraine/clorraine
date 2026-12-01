@@ -75,6 +75,8 @@
 | ST-57 | `--parse-only` on `let v = x < y[x < y[ … 0 … ]];` with 400 levels | Exit 0, under 10 s | PF-002 |
 | ST-58 | `func id<T>(x: T): T { return x; }`; in `main`, `id<W<…<i32>…>>(w)` with 65 type levels | Exactly one E20009 and no E20000 (the speculative path reports it) | PF-005 |
 | ST-59 | `println($"{((…1…))} {((…1…))}");`, two placeholders each holding 1,100 parentheses | Exactly one E20009 | AR-11, PF-005 |
+| ST-75 | `--parse-only` on `let s = $"{$"{…1…}"}";` with 100,000 nested templates | One E90005 (the first nested template) and exactly one E20009, no other diagnostic, nonzero exit, no signal, under 10 s | AR-32 |
+| ST-76 | `--parse-only` on `let v = $"{a < b[$"{a < b[…0…]}"]}";` with 30 template levels, and on 150 levels of `a < b[` around one placeholder holding 150 levels of `x < y[` | Each under 10 s, no signal; the first reports exactly 29 E90005 lines (one per nested template) and nothing else, the second exits 0 | AR-33 |
 | ST-60 | The LSP: `didOpen` of the ST-1 input and of the ST-5 input; `documentSymbol`, `hover`, and `definition` on each; `shutdown`, `exit` | Every request answered; no E20009; exit code 0 | PF-026 |
 
 ST-61 is unused (retired during the preflight).
@@ -167,7 +169,7 @@ that is at scope or function exit, not at the end of the statement (AR-29; known
 ### Specification tests
 | File | ST cases |
 |---|---|
-| `compiler/tests/front_end_limits_spec_test.rs` | ST-1..ST-13, ST-15..ST-59, ST-62..ST-74 (ST-61 is unused) |
+| `compiler/tests/front_end_limits_spec_test.rs` | ST-1..ST-13, ST-15..ST-59, ST-62..ST-76 (ST-61 is unused) |
 | `compiler/tests/lsp_spec_test.rs` (new cases) | ST-14, ST-60 |
 | `spec/tests/compile-fail/` new goldens | E20009, E90006, E10202 (unannotated) |
 | Amended (AR-28, which supersedes AR-21) | `def_strict_build_integrity_spec_test.rs`: the module-`const` test only |

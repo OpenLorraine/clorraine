@@ -1,48 +1,89 @@
 //! Type parsing.
+//!
+//! Every written type is one type level per nesting step: the outermost type
+//! is level 1, and each type argument, array element, `raw` target, and
+//! function parameter or result is one level deeper. Type levels count
+//! toward the source nesting bound too, and an array extent's expression
+//! starts a fresh type count inside that bound.
 
 use super::*;
 
 impl Parser<'_> {
-    /// Parses a value type: a type atom with an optional `?` suffix.
-    pub(super) fn parse_type(&mut self) -> Type {
-        let start = self.current_start();
-        let kind = self.parse_type_atom();
-        let nullable = self.eat_punct(Punct::Question);
-        Type {
-            kind,
-            nullable,
-            span: self.span_from(start),
+    /// Parses a value type one level below the construct being parsed,
+    /// returning it with its heights.
+    ///
+    /// When the level would pass a limit (or the parse is abandoned) an error
+    /// type stands in for it.
+    pub(super) fn child_type(&mut self) -> (Type, TypeHeight) {
+        if !self.enter_type() {
+            return (self.error_type(), TypeHeight::LEAF);
+        }
+        let (ty, height) = self.parse_type();
+        let fits = self.type_fits(height);
+        self.leave_type();
+        if fits {
+            (ty, height)
+        } else {
+            (self.error_type(), TypeHeight::LEAF)
         }
     }
 
-    /// Parses `void` or a value type.
-    pub(super) fn parse_return_type(&mut self) -> Type {
+    /// Parses a value type: a type atom with an optional `?` suffix.
+    fn parse_type(&mut self) -> (Type, TypeHeight) {
+        let start = self.current_start();
+        let (kind, height) = self.parse_type_atom();
+        let nullable = self.eat_punct(Punct::Question);
+        (
+            Type {
+                kind,
+                nullable,
+                span: self.span_from(start),
+            },
+            height,
+        )
+    }
+
+    /// Parses `void` or a value type one level below the construct being
+    /// parsed.
+    pub(super) fn child_return_type(&mut self) -> (Type, TypeHeight) {
         let start = self.current_start();
         if self.at_keyword(Keyword::Void) {
             self.bump();
-            return Type {
-                kind: TypeKind::Void,
-                nullable: false,
-                span: self.span_from(start),
-            };
+            return (
+                Type {
+                    kind: TypeKind::Void,
+                    nullable: false,
+                    span: self.span_from(start),
+                },
+                TypeHeight::LEAF,
+            );
         }
-        self.parse_type()
+        self.child_type()
     }
 
     /// Parses a type atom and any bracketed extents behind it.
     ///
     /// `raw` binds to the immediately following atom, so `raw u8[4]` becomes
-    /// an array of four raw bytes.
-    fn parse_type_atom(&mut self) -> TypeKind {
-        let (base, base_span) = self.parse_type_atom_base();
+    /// an array of four raw bytes. The element of an array is one type level
+    /// below the array; the atom is parsed before its extents show it to be an
+    /// element, so that level is added to the atom's height afterwards.
+    fn parse_type_atom(&mut self) -> (TypeKind, TypeHeight) {
+        let (base, base_span, base_height) = self.parse_type_atom_base();
         let mut extents = Vec::new();
+        let mut extent_height = 0;
         while self.at_punct(Punct::LBracket) {
             let start = self.current_start();
             self.bump();
             let size = if self.at_punct(Punct::RBracket) {
                 None
             } else {
-                Some(self.parse_expression())
+                // An extent is an expression, so the written type count
+                // starts afresh inside it.
+                let type_depth = std::mem::replace(&mut self.type_depth, 0);
+                let (size, size_height) = self.child_expression();
+                self.type_depth = type_depth;
+                extent_height = extent_height.max(size_height);
+                Some(size)
             };
             self.expect_punct(Punct::RBracket);
             extents.push(Extent {
@@ -51,22 +92,29 @@ impl Parser<'_> {
             });
         }
         if extents.is_empty() {
-            base
+            (base, base_height)
         } else {
-            TypeKind::Array {
-                element: Box::new(Type {
-                    kind: base,
-                    nullable: false,
-                    span: base_span,
-                }),
-                extents,
-            }
+            (
+                TypeKind::Array {
+                    element: Box::new(Type {
+                        kind: base,
+                        nullable: false,
+                        span: base_span,
+                    }),
+                    extents,
+                },
+                TypeHeight {
+                    levels: 1 + base_height.levels,
+                    nesting: 1 + base_height.nesting.max(extent_height),
+                },
+            )
         }
     }
 
     /// Parses one type atom without its extents.
-    fn parse_type_atom_base(&mut self) -> (TypeKind, Span) {
+    fn parse_type_atom_base(&mut self) -> (TypeKind, Span, TypeHeight) {
         let start = self.current_start();
+        let mut height = TypeHeight::LEAF;
         let kind = match self.peek_kind().clone() {
             TokenKind::Keyword(keyword) => {
                 if let Some(scalar) = super::scalar_type_of(keyword) {
@@ -89,9 +137,15 @@ impl Parser<'_> {
                         }
                         Keyword::Raw => {
                             self.bump();
-                            TypeKind::Raw(Box::new(self.parse_raw_target()))
+                            let (target, target_height) = self.child_raw_target();
+                            height = TypeHeight::over(&[target_height]);
+                            TypeKind::Raw(Box::new(target))
                         }
-                        Keyword::Func => self.parse_function_type(),
+                        Keyword::Func => {
+                            let (kind, function_height) = self.parse_function_type();
+                            height = function_height;
+                            kind
+                        }
                         _ => {
                             self.unexpected();
                             TypeKind::Error
@@ -101,14 +155,17 @@ impl Parser<'_> {
             }
             TokenKind::Punct(Punct::LParen) => {
                 self.bump();
-                let kind = self.parse_function_type();
+                let (kind, function_height) = self.parse_function_type();
+                height = function_height;
                 self.expect_punct(Punct::RParen);
                 kind
             }
             TokenKind::Ident(_) => {
                 let name = self.parse_qualified_name();
                 let args = if self.at_punct(Punct::Lt) {
-                    self.parse_type_args()
+                    let (args, args_height) = self.parse_type_args();
+                    height = TypeHeight::over(&[args_height]);
+                    args
                 } else {
                     Vec::new()
                 };
@@ -119,12 +176,29 @@ impl Parser<'_> {
                 TypeKind::Error
             }
         };
-        (kind, self.span_from(start))
+        (kind, self.span_from(start), height)
+    }
+
+    /// Parses the target atom of a `raw` type one type level below the
+    /// construct being parsed.
+    pub(super) fn child_raw_target(&mut self) -> (Type, TypeHeight) {
+        if !self.enter_type() {
+            return (self.error_type(), TypeHeight::LEAF);
+        }
+        let (ty, height) = self.parse_raw_target();
+        let fits = self.type_fits(height);
+        self.leave_type();
+        if fits {
+            (ty, height)
+        } else {
+            (self.error_type(), TypeHeight::LEAF)
+        }
     }
 
     /// Parses the target atom of a `raw` type.
-    pub(super) fn parse_raw_target(&mut self) -> Type {
+    fn parse_raw_target(&mut self) -> (Type, TypeHeight) {
         let start = self.current_start();
+        let mut height = TypeHeight::LEAF;
         let kind = match self.peek_kind().clone() {
             TokenKind::Keyword(keyword) => {
                 if let Some(scalar) = super::scalar_type_of(keyword) {
@@ -144,7 +218,9 @@ impl Parser<'_> {
             TokenKind::Ident(_) => {
                 let name = self.parse_qualified_name();
                 let args = if self.at_punct(Punct::Lt) {
-                    self.parse_type_args()
+                    let (args, args_height) = self.parse_type_args();
+                    height = TypeHeight::over(&[args_height]);
+                    args
                 } else {
                     Vec::new()
                 };
@@ -155,23 +231,28 @@ impl Parser<'_> {
                 TypeKind::Error
             }
         };
-        Type {
-            kind,
-            nullable: false,
-            span: self.span_from(start),
-        }
+        (
+            Type {
+                kind,
+                nullable: false,
+                span: self.span_from(start),
+            },
+            height,
+        )
     }
 
     /// Parses `func(types): return`.
-    fn parse_function_type(&mut self) -> TypeKind {
+    fn parse_function_type(&mut self) -> (TypeKind, TypeHeight) {
         self.expect_keyword(Keyword::Func);
         self.expect_punct(Punct::LParen);
         let mut params = Vec::new();
+        let mut heights = Vec::new();
         if !self.at_punct(Punct::RParen) {
             loop {
                 let start = self.current_start();
                 let mode = self.parse_mode();
-                let ty = self.parse_type();
+                let (ty, ty_height) = self.child_type();
+                heights.push(ty_height);
                 params.push(FunctionTypeParam {
                     mode,
                     ty,
@@ -184,27 +265,39 @@ impl Parser<'_> {
         }
         self.expect_punct(Punct::RParen);
         self.expect_punct(Punct::Colon);
-        let returns = self.parse_return_type();
-        TypeKind::Function {
-            params,
-            returns: Box::new(returns),
-        }
+        let (returns, returns_height) = self.child_return_type();
+        heights.push(returns_height);
+        (
+            TypeKind::Function {
+                params,
+                returns: Box::new(returns),
+            },
+            TypeHeight::over(&heights),
+        )
     }
 
-    /// Parses explicit type arguments `<T, ...>`.
-    pub(super) fn parse_type_args(&mut self) -> Vec<Type> {
+    /// Parses explicit type arguments `<T, ...>`, returning them with their
+    /// greatest heights.
+    pub(super) fn parse_type_args(&mut self) -> (Vec<Type>, TypeHeight) {
         let mut args = Vec::new();
+        let mut height = TypeHeight {
+            levels: 0,
+            nesting: 0,
+        };
         self.expect_punct(Punct::Lt);
         self.angle_depth += 1;
         loop {
-            args.push(self.parse_type());
+            let (arg, arg_height) = self.child_type();
+            height.levels = height.levels.max(arg_height.levels);
+            height.nesting = height.nesting.max(arg_height.nesting);
+            args.push(arg);
             if !self.eat_punct(Punct::Comma) {
                 break;
             }
         }
         self.expect_type_args_close();
         self.angle_depth -= 1;
-        args
+        (args, height)
     }
 
     /// Consumes the `>` that closes a type-argument list.
@@ -235,14 +328,18 @@ impl Parser<'_> {
     ///
     /// Used in expression position, where `<` is type arguments only when the
     /// list closes with `>` directly before `(` or `{`; a close that leaves a
-    /// split angle bracket behind never matches that rule.
-    pub(super) fn try_type_args(&mut self) -> Option<Vec<Type>> {
-        self.speculate(|parser| {
-            let args = parser.parse_type_args();
-            if parser.pending_gt != 0 {
+    /// split angle bracket behind never matches that rule. A list that closes
+    /// before anything else fails the attempt, so the `<` is a comparison and
+    /// the same attempt is never made again.
+    pub(super) fn try_type_args(&mut self) -> Option<(Vec<Type>, u32)> {
+        self.speculate(SpeculationKind::TypeArgs, |parser| {
+            let (args, height) = parser.parse_type_args();
+            if parser.pending_gt != 0
+                || !(parser.at_punct(Punct::LParen) || parser.at_punct(Punct::LBrace))
+            {
                 parser.speculation_failed = true;
             }
-            args
+            (args, height.nesting)
         })
     }
 
@@ -284,7 +381,7 @@ impl Parser<'_> {
         let mut params = Vec::new();
         if !self.at_punct(Punct::RParen) {
             loop {
-                params.push(self.parse_type());
+                params.push(self.child_type().0);
                 if !self.eat_punct(Punct::Comma) {
                     break;
                 }
@@ -292,7 +389,7 @@ impl Parser<'_> {
         }
         self.expect_punct(Punct::RParen);
         self.expect_punct(Punct::Colon);
-        let returns = self.parse_return_type();
+        let returns = self.child_return_type().0;
         CallableBound {
             params,
             returns: Box::new(returns),
