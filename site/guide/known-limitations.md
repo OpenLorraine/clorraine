@@ -25,9 +25,9 @@ edge cases and their workarounds, is
 | Windows: execution policy | Scripts do not run by default; Group Policy takes precedence over the bypass | Run the installer with the one-time `-ExecutionPolicy Bypass` |
 | Windows: administrator step | Installing rc24 asks for UAC approval once | Approve it, or pass `-Toolchain` with an existing rc24 |
 | Windows: toolchain folder | The rc24 compiler cannot run from a path with a space, such as `C:\Program Files` | The installer uses `C:\ProgramData\Clorraine`; pass `-Toolchain` only with a root without spaces |
-| Windows: Clang debug builds | Clang rejects the emitted C under `-Werror` | Use GCC (w64devkit or MSYS2 UCRT64) or set `CLORRAINE_CC` |
+| Windows: Clang debug builds | Clang rejects the emitted C under `-Werror` (#151) | Use GCC (w64devkit or MSYS2 UCRT64) or set `CLORRAINE_CC` |
 | Windows: SSH logons | The rc24 compiler does not start from an SSH logon | Run the CLI in the signed-in desktop session |
-| Windows: interrupted emulator runs | Ctrl+C leaves the FS-UAE window and `%TMP%\clorraine-emulator-*` | Close the window and delete the folder |
+| Windows: interrupted emulator runs | Ctrl+C leaves the FS-UAE window and `%TMP%\clorraine-emulator-*` (#152) | Close the window and delete the folder |
 | Windows: path shapes | UNC workspaces, paths over 260 characters, and a comma in the `%TMP%` path are unsupported | Use a local folder with a short path |
 | Windows: unsigned binaries | SmartScreen or Defender may ask before the first run | Compare the downloads with the release `SHA256SUMS` first |
 | Host-only CI | The GitHub Actions runner does not execute the Amiga legs | Run `make verify` locally for full acceptance |
@@ -92,7 +92,12 @@ edge cases and their workarounds, is
 
 The compiler has a small set of accepted-source edge cases outside the
 robustness closeout. They are pre-existing, are not regressions, and do not
-appear in the validation corpus. Examples include:
+appear in the validation corpus. Most are tracked together in issue #150.
+Examples include:
+
+- Two modules that declare enums of the same name share one C declaration, so
+  a member can read the other module's value (issue #148). Give enums unique
+  names across the program.
 
 - An imported enum or handle type used as a cast can emit a C call instead of a
   cast.
@@ -105,7 +110,7 @@ appear in the validation corpus. Examples include:
 - A `cstring` made from a temporary and passed to an API that keeps the
   pointer, such as an `openScreen` title or a `createPublicPort` name, lives
   only until the function that opened the screen or port returns. Keep the
-  text in a named `String` that outlives the screen or port.
+  text in a named `String` that outlives the screen or port (issue #149).
 
 Each case has a workaround in the
 [authoritative limitations document](https://github.com/OpenLorraine/clorraine/blob/main/docs/known-limitations.md).
