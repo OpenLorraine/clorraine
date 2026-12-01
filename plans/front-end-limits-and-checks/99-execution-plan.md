@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-01 22:29
-> **Progress**: 37/40 tasks (92%)
+> **Last Updated**: 2026-12-01 23:21
+> **Progress**: 39/40 tasks (98%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -265,11 +265,21 @@ records the corrections folded in here.
 
 ## Phase 6: Close-out
 
-> **Phase baseline tree**: _(recorded by exec-plan)_
+> **Phase baseline tree**: bb24982c9a834aee7d078bbfcaece167c5da353d (scope: strict; expected set: `CHANGELOG.md`, `docs/known-limitations.md`, `site/`, `spec/` mirrors, `AGENTS.md`, `plans/00-roadmap.md`, this plan)
 > **Reasoning**: medium — docs and evidence; no behavior change
 
-- [ ] 6.1.1 Final docs pass: `CHANGELOG.md`, both known-limitations files, the spec mirrors, and `AGENTS.md`; nothing stale (03-06 §Docs)
-- [ ] 6.1.2 Plan gate: `make verify`. The final `make dist` Windows release `clc.exe` passes the ST-1..ST-6 inputs on the Windows test host; record its table.
+- [x] 6.1.1 ✅ (completed: 2026-12-01 22:29; CHANGELOG: the `case`-label E10213 change, the place-arm and `take` wording of the field-move entry, consistent bullets; AGENTS.md layout names the new `stack` module; known limitations and the spec mirrors already current from each phase) Final docs pass: `CHANGELOG.md`, both known-limitations files, the spec mirrors, and `AGENTS.md`; nothing stale (03-06 §Docs)
+- [x] 6.1.2 ✅ (completed: 2026-12-01 23:21; `make verify` rc 0 at c6d34bcd plus the 6.1.1 docs edits (the `floors`/`repeat` FAILED lines are the bench harness's negative fixtures). Windows: release `clc.exe` built from c6d34bcd as `make dist` builds it, SHA-256 ea9e6e32598209e5c6b272f28dd42d2c7236f5b44160b1ff7de30a2b27584e50, run on the Windows test host:
+
+  | Input | clc exit | E20009 | Program |
+  |---|---|---|---|
+  | calls-1000 | 0 | 0 | run 0, prints `1` |
+  | plus-chain-1000 | 0 | 0 | run 0, prints `1000` |
+  | parens-1000 | 0 | 0 | run 0, prints `1` |
+  | blocks-1000 | 0 | 0 | run 0, prints nothing |
+  | else-if-1000 | 0 | 0 | run 0, prints `999` |
+  | calls-1100, plus-chain-1100, parens-1100, blocks-1100, else-if-1100 | 1 | 1 | — |
+  ) Plan gate: `make verify`. The final `make dist` Windows release `clc.exe` passes the ST-1..ST-6 inputs on the Windows test host; record its table.
 - [ ] 6.1.3 Close-out, once the phase commits are on `origin/main` (pushing needs the owner's approval) (03-06 §Issue close-out):
   - update the roadmap rows and the index status;
   - with the owner's approval, close #62, #63, and #73, tick the R4 items on #89 and #90, and comment on #43 (closing it), citing the commit hashes.

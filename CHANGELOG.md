@@ -8,8 +8,9 @@
   `staged` status, and `embed` in a constant context (a module `const`, an
   array extent, a `case` label, or an enum member value) reports the new
   staged diagnostic `E90006` ("'embed' is not yet supported") once, instead
-  of `E10224` ("expression is not constant"). `embed` anywhere else still
-  reports `E10213`. Implementing `embed` is tracked in #158.
+  of `E10224` ("expression is not constant"); a `case` label no longer also
+  reports `E10213`. `embed` anywhere else still reports `E10213`.
+  Implementing `embed` is tracked in #158.
 - Source nesting is bounded. A program may nest 1,024 levels deep (each
   parenthesis, operand, argument, element, statement with its block, chain
   element, `else if` arm, and nested template counts one level) and write
@@ -18,24 +19,24 @@
   (`clc`, `--parse-only`, `clorraine build`/`run`/`emit`/`--doc`, and the
   language server). Programs nested deeper used to compile in release builds
   where the stack sufficed; they now fail.
-
 - Instantiation is bounded. A generic function that calls itself with an
   explicit type argument wrapping its own type parameter (`g<W<T>>`,
   `g<T[1]>`, `g<raw T>` inside `g<T>`) reports `E10305`, as an inferred
   growing self-call already did. Explicit concrete arguments (`g<i32>`) and
   permutations (`g<U, T>`) stay allowed; their inferred forms still report
-  `E10305`, as before. An instance whose type arguments are deeper than 96 type levels or
-  hold more than 1,024 type nodes, or a program with more than 4,096 function
-  and struct instances, reports `E10305` too, in the type stage or in the
-  instance collection. Programs that recursed like this used to hang the
+  `E10305`, as before. An instance whose type arguments are deeper than 96
+  type levels or hold more than 1,024 type nodes, or a program with more than
+  4,096 function and struct instances, reports `E10305` too, in the type
+  stage or in the instance collection. Programs that recursed like this used to hang the
   compiler; programs past the caps used to compile.
-
 - The language admits a field moved out of a temporary: `mk().a`,
   `mk().p.a`, `(c ? mk() : mk2()).a`, `Pair { … }.a`, or `(unsafe mk()).a`, as a
   `let` initializer, an argument, a return value, or a field initializer
   (spec chapters 3, 7, 14, and 16, decision O4). The compiler already
-  accepted these; the spec now says so. A nested path of an owned local and
-  an element move (`xs[0].a`, `mka()[0].a`) stay `E10026`.
+  accepted these; the spec now says so. A conditional with an owned-local
+  arm moves out of that local, as before. A nested path of an owned local or
+  a `take` parameter, and an element move (`xs[0].a`, `mka()[0].a`), stay
+  `E10026`.
 - A decimal integer literal that keeps its default `i32` type must fit it.
   `let a = 2147483648;`, `let c = 4294967296;`, an untyped local
   `const C = 3000000000;`, `$"{3000000000}"`, `[3000000000]`, and
