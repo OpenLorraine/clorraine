@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-01 23:21
-> **Progress**: 39/40 tasks (98%)
+> **Last Updated**: 2026-12-01 23:33
+> **Progress**: 40/40 tasks (100%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -280,7 +280,7 @@ records the corrections folded in here.
   | else-if-1000 | 0 | 0 | run 0, prints `999` |
   | calls-1100, plus-chain-1100, parens-1100, blocks-1100, else-if-1100 | 1 | 1 | — |
   ) Plan gate: `make verify`. The final `make dist` Windows release `clc.exe` passes the ST-1..ST-6 inputs on the Windows test host; record its table.
-- [ ] 6.1.3 Close-out, once the phase commits are on `origin/main` (pushing needs the owner's approval) (03-06 §Issue close-out):
+- [x] 6.1.3 ✅ (completed: 2026-12-01 23:33; owner approved; #62, #63, #73 closed citing 26368877, a67b3373, 0369f7dd; ASM-WS1-003 ticked on #89 (c6d34bcd) and ASM-WS2-002 on #90 (a7c444c8); #43 commented with the five-finding table and closed; roadmap rows and index status Done) Close-out, once the phase commits are on `origin/main` (pushing needs the owner's approval) (03-06 §Issue close-out):
   - update the roadmap rows and the index status;
   - with the owner's approval, close #62, #63, and #73, tick the R4 items on #89 and #90, and comment on #43 (closing it), citing the commit hashes.
 

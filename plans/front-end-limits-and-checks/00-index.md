@@ -7,7 +7,7 @@
 > - field moves out of temporaries enter the spec;
 > - `embed` is marked staged with its own diagnostic.
 >
-> **Status**: Plan Preflighted
+> **Status**: Done (2026-12-01; commits 26368877, a67b3373, 0369f7dd, a7c444c8, c6d34bcd, 06916094)
 > **Created**: 2026-12-01
 > **Implements**: none (standalone plan; no RD) — remediation R4, theme #43; closes DEF-590 (#62), DEF-591 (#63), DEF-601 (#73), and the R4 items of #89 (ASM-WS1-003) and #90 (ASM-WS2-002)
 > **CodeOps Artifact Schema**: 1
