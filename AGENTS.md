@@ -91,7 +91,7 @@ acceptance gate. `make check` and `make verify` remain authoritative.
 | `make fuzz-smoke-host` | Host-only fuzzer fallback; no m68k leg |
 | `make fuzz` | Longer local fuzzer run (generated 0–255, full host/sanitizer matrix) |
 | `make differential` | Compare host and hosted-amiga stdout for `buffer-container`, `file-copier`, and `string-parser`; `DIFF_ONLY=1` re-diffs an existing `OUTDIR` |
-| `make verify` | Full acceptance: `check`, `bench-shape`, `sdk-a500-smoke`, `sdk-a500-boing`, `sdk-a500-sprites`, `sdk-a500-paddle`, `sdk-a500-text`, `sdk-a500-assets`, `sdk-a500-gui`, `sdk-a500-exec`, `sdk-a500-fault-cleanup`, `sdk-a600-services`, `sdk-a1200-workbench`, `sdk-a500-diskfont`, `sdk-a600-addons`, `sdk-a600-ks31-addons`, `sdk-a1200-ks30-addons`, `sdk-a1200-addons`, `sdk-a1200-rtg`, `sdk-a4000-rtg-piv`, `differential`, `corpus-fs-uae`, and `run-fault-amiga`; the FS-UAE legs need the SDK X display and the licensed media under `~/amiga` |
+| `make verify` | Full acceptance: `check`, `bench-shape`, `ubsan`, `sdk-a500-smoke`, `sdk-a500-boing`, `sdk-a500-sprites`, `sdk-a500-paddle`, `sdk-a500-text`, `sdk-a500-assets`, `sdk-a500-gui`, `sdk-a500-exec`, `sdk-a500-fault-cleanup`, `sdk-a600-services`, `sdk-a1200-workbench`, `sdk-a500-diskfont`, `sdk-a600-addons`, `sdk-a600-ks31-addons`, `sdk-a1200-ks30-addons`, `sdk-a1200-addons`, `sdk-a1200-rtg`, `sdk-a4000-rtg-piv`, `differential`, `corpus-fs-uae`, and `run-fault-amiga`; the FS-UAE legs need the SDK X display and the licensed media under `~/amiga` |
 | `make corpus-amiga` | Build/run the portable corpus on hosted-amiga (`m68k-amigaos-gcc` + `vamos`); vbcc build-only; build FS-UAE-only programs |
 | `make corpus-fs-uae` | Boot the FS-UAE-only programs and diff captured output |
 | `make run-fault-amiga` | Run the runtime-fault programs under `vamos` on `hosted-amiga` and `hosted-amiga-13` (sixteen and fifteen); fail on any leaked memory or library open |
@@ -118,6 +118,7 @@ acceptance gate. `make check` and `make verify` remain authoritative.
 | `make sdk-a600-services` | Build the advanced demos/fixtures, boot A600/KS2.05, start the ROM Workbench, and assert the Workbench and services report lines |
 | `make sdk-a1200-workbench` | Build the advanced demos/fixtures, boot A1200/KS3.1, assert the report lines, assert the capture's default palette, and compare the native Workbench capture and AppIcon crop goldens |
 | `make sdk-bundle9-build` | Build the release Bundle 9 hosted-amiga demos |
+| `make sdk-rtg-build` | Build the release Picasso96 RTG demo (`optional-rtg`) the two RTG gates boot |
 | `make sdk-a500-diskfont` | Build the diskfont demo for `hosted-amiga-13`, boot A500/KS1.3 with the Workbench 1.3.5 HDF, and assert `diskfont: ok h 12` |
 | `make sdk-a600-addons` | Boot A600/KS2.05, assert the Exec/args/services/intuition lines, drive the ASL requester on Xvfb, assert the intuition capture's default palette and that its integer gadget is drawn, then run the `clip-iff` crash-safety probe and the `clip-reject` protocol probe on the 2.04 clipboard device and wait for the startup-sequence's `done.txt` |
 | `make sdk-a600-ks31-addons` | Boot A600/KS3.1 and assert `ll: ok v 40`, `nv: ok n 23 size 30`, and the zero-padding line `nvpad: ok size 30 pad 0` |
@@ -263,7 +264,7 @@ acceptance gate. `make check` and `make verify` remain authoritative.
   tree; `codeops/` holds the specialist check state and the specialist briefs.
 - Branch: `main` is the integration branch (`origin`:
   `git@github.com:OpenLorraine/clorraine.git`).
-- Specialist coverage: **up to date (2026-11-15)** — 91 plan folders recorded in
+- Specialist coverage: **up to date (2026-12-01)** — 105 plan folders recorded in
   `codeops/specialist-check.json`.
 - Do not run the CodeOps installer from inside this repository: it replaces the
   two customized reviewer briefs (`correctness-reviewer`, `semantics-reviewer`)
