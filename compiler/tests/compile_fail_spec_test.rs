@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// least one golden file in the compile-fail suite. The ownership, borrow, FFI,
 /// and unsafe codes come first; the type, constant, enum, and template codes
 /// follow, grouped with the front-end codes they build on: `E10214` stays out
-/// because data inclusion is staged out; `E10213` is enforced and asserted, and the retired `E10225` has
+/// because data inclusion is staged (`E90006`); `E10213` is enforced and asserted, and the retired `E10225` has
 /// no trigger and no golden. The warning codes come last; a warning golden
 /// exits zero in the default build and nonzero once `--deny-warnings` is set.
 const ASSERTED_CODES: &[&str] = &[
@@ -42,13 +42,13 @@ const ASSERTED_CODES: &[&str] = &[
     "E10501", "E10503", "E10600", "E10601", "E10602", "E10603", "E10604", "E11100",
     "E11101", "E11102", "E11103", "E11104", "E11105", "E11106", "E11200", "E11201", "E20000",
     "E20001", "E20002", "E20003", "E20004", "E20005", "E20006", "E20007", "E20008", "E20009", "E90000",
-    "E90001", "E90005", "W10000", "W10001", "W10002", "W10003", "W10004", "W10006",
+    "E90001", "E90005", "E90006", "W10000", "W10001", "W10002", "W10003", "W10004", "W10006",
 ];
 
 /// Golden codes excluded from the suite because the language feature is staged
 /// out of the MVP; each entry carries the reason shown in the skip report.
 const EXCLUDED_CODES: &[(&str, &str)] = &[
-    ("E10214", "data inclusion is not part of the implemented language subset"),
+    ("E10214", "data inclusion is staged (E90006)"),
 ];
 
 /// One golden file plus the expectations parsed from its annotation lines.

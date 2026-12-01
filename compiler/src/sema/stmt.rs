@@ -289,7 +289,12 @@ impl Checker<'_, '_> {
             self.push_scope();
             if let SwitchLabel::Case(value) = &clause.label {
                 self.require_constant(value, integer_scalar(&scrutinee));
+                // A label is a constant context: the folder above is its one
+                // reporter for a constant-only form such as `embed`.
+                let saved_const_context = self.in_const_context;
+                self.in_const_context = true;
                 self.check_value(value, Some(&scrutinee));
+                self.in_const_context = saved_const_context;
             }
             for statement in &clause.statements {
                 self.check_stmt(statement);

@@ -106,6 +106,8 @@ Examples include:
   volatile storage and fail the strict build.
 - A module `const` that does not fold in a `case` label is rejected by the C
   compiler.
+- Two `case` labels with the same value are accepted, and the C compiler
+  rejects the output (issue #167).
 - A `cstring` made from a temporary and passed to an API that keeps the
   pointer, such as an `openScreen` title or a `createPublicPort` name, lives
   only until the function that opened the screen or port returns. Keep the
@@ -147,6 +149,12 @@ If you hit one, a minimal reproduction in an issue is valuable.
 | `Box<T>` FFI | A direct box crossing is `E10105`; use `boxWith` or a C-facing struct |
 | Capturing closures | Ephemeral and inline-only; they cannot be stored, returned, or captured again |
 | `take` captures | Rejected in v1 |
+
+## Staged language features
+
+| Feature | Limitation |
+|---|---|
+| Data inclusion (`embed`) | Specified but not implemented (issue #158): `embed` reports `E90006` in a constant context and `E10213` elsewhere. Load the asset at run time |
 
 ## Verification limits
 

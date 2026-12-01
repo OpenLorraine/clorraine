@@ -48,3 +48,11 @@
 | RV-004 | 4 | MINOR | front_end_limits_spec_test.rs format! | fixed |
 | RV-005 | 4 | MINOR | known-limitations #157 row: early release depends on an owned argument, not dot syntax (re-review) | fixed |
 | MS-none | 4 | — | memory safety | no findings (the one leak is the existing #110 row) |
+| MS-none | 5 | — | memory safety | no findings; pre-existing duplicate `case` values emit invalid C → #167 with a known-limitations row |
+| SR-001 | 5 | MINOR | `embed` inside a non-constant form reports only E10224 | docs §25 narrowed |
+| SR-002 | 5 | MINOR | ch13 module `let`/local `const` vs ch04 §16; E10213 help; README `staged` wording | pre-existing conflict, owner ruling needed; recorded on #158 |
+| SR-003 | 5 | MINOR | §25 workaround for a module `const` array literal | fixed ("in a `let`") |
+| RV-001 | 5 | MINOR | 99 header progress and time stamp | fixed |
+| RV-002 | 5 | MINOR | folder and `require_constant` doc comments omit E90006 (and E10202) | fixed |
+| RV-003 | 5 | MINOR | another non-constant operand folded first wins over E90006 | docs §25 narrowed |
+| RV-004 | 5 | MINOR | a lambda body in a `case` label inherits the constant context, so its `embed` loses E10213 (E10224 remains) | accepted: same as a module `const` initializer on the base; still rejected, nothing false reported |

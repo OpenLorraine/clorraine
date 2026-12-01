@@ -1,6 +1,6 @@
 # Chapter 13 - Data Inclusion
 
-> **Status:** stable (v1.0)
+> **Status:** staged (v1.0)
 > **Depends on:** Ch 08 (arrays and strings), Ch 14 (diagnostics), Ch 15 (profiles), Ch 17 (codegen)
 > **Grammar:** [grammar.ebnf.md](grammar.ebnf.md) section 7 (intrinsic calls)
 > **Ledger:** GF22 (staged `comptime`), P13 (determinism); [grammar-deltas.md](grammar-deltas.md) sections 3 and 5
@@ -22,6 +22,15 @@ embed_expr = "embed" , "(" , string_literal , [ "," , string_literal ] , ")" ;
 | DI-4 | `embed` is allowed only in a constant context | E10213 |
 | DI-5 | The path is relative to the source file and inside the project root (an absolute path or `..` escape is rejected), and the file must be readable at build time | E10214 |
 | DI-6 | One call embeds one file; directories are not accepted | - |
+
+**Staged.** This chapter specifies `embed`, but the compiler does not implement
+it yet. Until it does, `embed` in a constant context as
+[Ch 04](04-expressions.md) section 16 defines it (a module-level `const`
+initializer, an array extent, a `case` label, an enum member value) reports
+E90006, and `embed` anywhere else reports E10213 (DI-4). The local `const` and
+module-level `let` examples below describe the feature as specified; until it
+lands they report E10213. DI-5 (E10214) applies once the feature is
+implemented.
 
 The optional second string is a caller-chosen label; the grammar accepts it,
 and the ledger assigns it no further semantics. The Blend65 `loadable const`
@@ -123,5 +132,6 @@ profile feature may place data in specific regions (the Amiga appendix).
 | E10214 | an embedded path is absolute or escapes the project root, or the file cannot be read at build time |
 | E10215 | array fill literal without a fixed extent (never raised by `embed`; see Ch 08) |
 | E90001 | `comptime` semantics are staged |
+| E90006 | `embed` in a constant context while data inclusion is staged |
 
 All message text lives in [Ch 14](14-diagnostics.md).

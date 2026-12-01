@@ -1750,10 +1750,9 @@ impl Checker<'_, '_> {
                 self.check_intrinsic_expr_args(args.get(2..).unwrap_or(&[]));
                 Ty::void()
             }
-            // Data inclusion is staged out, so the only implemented response
-            // is the constant-context rule: the runtime positions report the
-            // frozen diagnostic and no translation unit; the module `const`
-            // position keeps the constant folder's own report.
+            // Data inclusion is staged. In a constant context the constant
+            // folder reports the staged diagnostic; every other position
+            // reports the frozen context rule and writes no translation unit.
             "embed" => {
                 self.check_intrinsic_expr_args(args);
                 if !self.in_const_context {

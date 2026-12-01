@@ -7,7 +7,9 @@
 //! type, a shift count is masked to the left operand's width, and the declared
 //! context type is the fallback a bare literal takes. A form the folder cannot
 //! compute is `E10224`; an integer division or remainder by zero, including the
-//! minimum signed value over `-1`, is `E10223`.
+//! minimum signed value over `-1`, is `E10223`; a constant float-to-integer
+//! conversion that does not fit is `E10202`; and an `embed` call, whose data
+//! inclusion is staged, is `E90006`. The first failure in an expression wins.
 //!
 //! The folder only sees module-level names. A name that is a module-level
 //! `const`, or a `const` imported from another module, folds from its
@@ -57,6 +59,9 @@ pub enum ConstError {
     /// A constant float-to-integer conversion that is NaN or outside the
     /// target type's range. The target scalar supplies the E10202 message.
     FloatOutOfRange(Span, ScalarType),
+    /// An `embed` call: data inclusion is specified but not implemented, so
+    /// a constant context reports it as staged instead of not constant.
+    EmbedStaged(Span),
 }
 
 /// Folds the constant expressions of one module.
@@ -112,15 +117,15 @@ impl<'a> ConstFolder<'a> {
         self.fold_value(expr, None).map(|folded| folded.value)
     }
 
-    /// Folds an expression that must be constant, reporting `E10224` or
-    /// `E10223` on failure.
+    /// Folds an expression that must be constant, reporting `E10224`,
+    /// `E10223`, `E10202`, or `E90006` on failure.
     pub fn require(&mut self, expr: &Expr, diagnostics: &mut Diagnostics) {
         let result = self.fold_value(expr, None);
         report(result.err(), diagnostics);
     }
 
-    /// Folds a constant-context expression, reporting `E10224` or `E10223` on
-    /// failure.
+    /// Folds a constant-context expression, reporting `E10224`, `E10223`,
+    /// `E10202`, or `E90006` on failure.
     pub fn require_at(
         &mut self,
         expr: &Expr,
@@ -682,6 +687,7 @@ impl<'a> ConstFolder<'a> {
                 };
                 self.fold_len(inner, span)
             }
+            "embed" => Err(ConstError::EmbedStaged(span)),
             _ => Err(ConstError::NotConstant(span)),
         }
     }
@@ -692,6 +698,9 @@ impl<'a> ConstFolder<'a> {
         match &expr.kind {
             ExprKind::ArrayLiteral { elements, .. } => Ok(usize_value(elements.len())),
             ExprKind::Str(bytes) => Ok(usize_value(bytes.len())),
+            ExprKind::IntrinsicCall { name, .. } if name == "embed" => {
+                Err(ConstError::EmbedStaged(expr.span))
+            }
             ExprKind::Name(name) => {
                 let global = self.table.global(&self.module.name, name).cloned();
                 match global.map(|ty| ty.kind) {
@@ -714,6 +723,11 @@ fn report(error: Option<ConstError>, diagnostics: &mut Diagnostics) {
         Some(ConstError::NotConstant(span)) => diagnostics.push(
             Diagnostic::error("E10224", "expression is not constant", span).with_help(
                 "use literals, `const` bindings, enum members, and supported operators",
+            ),
+        ),
+        Some(ConstError::EmbedStaged(span)) => diagnostics.push(
+            Diagnostic::error("E90006", "'embed' is not yet supported", span).with_help(
+                "load the asset at run time; `embed` is staged for a later release",
             ),
         ),
         Some(ConstError::DivisionByZero(span)) => diagnostics.push(

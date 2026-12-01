@@ -216,6 +216,7 @@ semantic stage reports the code.
 | E90003 | `stores` and `transfers` contracts | `'stores' and 'transfers' contracts are deferred to v2` | model the hand-off with explicit moves and `freedBy` deleters in v1 |
 | E90004 | Pools and arenas | `pools and arenas are deferred to v2` | allocate each value separately and hand ownership off explicitly in v1 |
 | E90005 | Nested templates and extended formatting | `nested templates are not yet supported` | build the value in steps with intermediate `let` bindings |
+| E90006 | `embed` (data inclusion) | `'embed' is not yet supported` | load the asset at run time; `embed` is staged for a later release |
 
 ## 14. Warnings (`W100xx`)
 

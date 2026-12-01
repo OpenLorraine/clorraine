@@ -291,6 +291,7 @@ cases.
 | A non-integer explicit enum member (`A = true`, `A = 1.5`, `A = "x"`) (#150) | The declaration is accepted and the member is emitted as its ordinal; an auto member after it is accepted unchecked. | Use an integer constant expression; cast a bool with `u8(...)` and reject a float or string at the source level. |
 | A runtime integer converted to a handle (`Box(n)`) (#150) | The host 64-bit strict build reports `-Werror=int-to-pointer-cast`; the m68k build accepts it. | Use the handle's constructor or a constant address; the host strict build is the acceptance signal. |
 | A module `const` that does not fold in the body used as a `case` label (#150) | The label emits the mangled symbol and the strict build rejects it as a non-constant case label. A const that folds in the body is accepted. | Use a literal, a const that folds in the body, or a chain of `if` tests. |
+| Two `case` labels that fold to the same value (`case 8:` and `case A * 2:` with `const A: i32 = 4;`) (#167) | Accepted; the C compiler then rejects the translation unit with `duplicate case value`. | Give every label a distinct value. |
 | A constant `MIN / -1` or `MIN % -1` (#150) | The guard traps first, but the C still contains the undefined operation and the strict build may reject it. | Use a non-constant dividend or a guard that the compiler can fold; the runtime trap is the defined behavior. |
 | A statement pure conditional fill (#150) | The value expression, including its condition, is repeated for each element; a volatile condition is read once per element. | Use a temporary condition or a loop when the condition has a side effect. |
 | A module fill that covers no slot with an impure or struct value (#150) | The prepared local is not read; the strict build reports an unused variable. | Ensure the prefix covers at least one slot, or use a statement fill. |
@@ -661,3 +662,13 @@ bounds keep that finite; they are design limits with no issue.
 | A struct value nested more than 32 levels deep that holds an owned value (issue #161) | The value is treated as copyable, so a copy and a move of it free the owned value twice, or a pass to a generic function leaks it. | Keep owned values within 32 levels of nesting; name an intermediate struct. |
 | Emitting a deeply nested owned generic value (`W<W<…<String>…>>` passed to a generic function) (issue #162) | The emitter's storage check walks the type exponentially: 16 levels take about 5 s on a debug build and 20 over 20 s. The same value over `i32` is fast. | Keep owned generic values shallow. |
 | Borrow checks on types deeper than 32 levels | The checks that decide whether a value can hold a view, a pointer, or a handle answer "yes" for a type deeper than 32 levels without looking further. That is safe, but the compiler can keep an owner alive longer than a shallower type would. | Keep value types shallow; name an intermediate struct. |
+
+## 25. Data inclusion (`embed`) is staged
+
+Chapter 13 of the specification describes `embed`, but the compiler does not
+implement it yet (issue #158).
+
+| Position | Effect | Guidance |
+|---|---|---|
+| A constant context: a module-level `const` initializer, an array extent, a `case` label, or an enum member value, including `len(embed(...))` | `E90006` ("'embed' is not yet supported"), once per site. An `embed` inside a form that is not constant anyway (an array or struct literal, a call, a lambda), or next to another part of the same expression that is not constant and is folded first (`f() + len(embed(...))`), reports only that part's `E10224`, and a constant that depends on the staged one reports `E10224` where it is used. | Load the asset at run time, for example with `std.amiga.dos` or `std.iff`, or write the bytes as an array literal in a module-level or local `let` |
+| Anywhere else, including a local `const` and a module-level `let` | `E10213` ("'embed' is only allowed in a constant context"), although the specification's examples use these positions for the finished feature | The same as above |

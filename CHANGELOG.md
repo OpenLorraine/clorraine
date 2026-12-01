@@ -4,6 +4,12 @@
 
 ### Changed
 
+- Data inclusion is marked staged. The specification's chapter 13 now has the
+  `staged` status, and `embed` in a constant context (a module `const`, an
+  array extent, a `case` label, or an enum member value) reports the new
+  staged diagnostic `E90006` ("'embed' is not yet supported") once, instead
+  of `E10224` ("expression is not constant"). `embed` anywhere else still
+  reports `E10213`. Implementing `embed` is tracked in #158.
 - Source nesting is bounded. A program may nest 1,024 levels deep (each
   parenthesis, operand, argument, element, statement with its block, chain
   element, `else if` arm, and nested template counts one level) and write

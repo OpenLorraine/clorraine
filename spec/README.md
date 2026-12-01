@@ -13,7 +13,9 @@ developed in the open under
 ## How to read this specification
 
 * Chapters are numbered and referenced as `Ch NN`.
-* Every chapter states a **Status**: `planned`, `draft`, `reviewed`, `stable`.
+* Every chapter states a **Status**: `planned`, `draft`, `reviewed`, `stable`,
+  or `staged` (specified but not yet implemented; the compiler reports the
+  chapter's `E90xxx` code where the feature is used).
 * Rules carry IDs (for example `OW-3`) and diagnostics carry five-digit
   `Exxxxx`/`Wxxxxx` codes registered in [Ch 14](14-diagnostics.md).
 * The [decision ledger](decisions.md) is authoritative: Phase A decisions,
@@ -77,7 +79,7 @@ guarantees lost with their substitutes.
 | 10 | [Modules](10-modules.md) | stable (v1.0) |
 | 11 | [Memory and resources](11-memory.md) | stable (v1.0) |
 | 12 | [FFI and ownership contracts](12-ffi-contracts.md) | stable (v1.0) |
-| 13 | [Data inclusion](13-data-inclusion.md) | stable (v1.0) |
+| 13 | [Data inclusion](13-data-inclusion.md) | staged (v1.0) |
 | 14 | [Diagnostics registry](14-diagnostics.md) | stable (v1.0) |
 | 15 | [Platform profiles](15-profiles.md) | stable (v1.0) |
 | 16 | [Borrow-checker rules](16-borrow-rules.md) | stable (v1.0) |

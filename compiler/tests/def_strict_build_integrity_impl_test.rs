@@ -257,7 +257,7 @@ func main(): i32 {
 // ---------------------------------------------------------------------------
 
 /// The runtime positions report one E10213 with their span; the module const
-/// keeps E10224; the golden file is rejected.
+/// reports only the staged E90006 at the `embed`; the golden file is rejected.
 #[test]
 fn should_pin_the_embed_context_diagnostics() {
     let local_let = r#"module impl.strict.embedlocal;
@@ -289,9 +289,18 @@ func main(): i32 {
     assert_ne!(output.status.code(), Some(0), "st33const: expected a rejection");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
-        stderr.matches("error E10224:").count(),
+        stderr.matches("error E90006:").count(),
         1,
-        "st33const: expected one E10224; stderr:\n{stderr}"
+        "st33const: expected one E90006; stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("main.clo:3:23"),
+        "st33const: the staged report must land on the embed; stderr:\n{stderr}"
+    );
+    assert_eq!(
+        stderr.matches("error E10224:").count(),
+        0,
+        "st33const: a staged embed must not report E10224; stderr:\n{stderr}"
     );
     assert_eq!(
         stderr.matches("error E10213:").count(),

@@ -250,7 +250,7 @@ functions, so dot-call works (`xs.len()`). They are listed in
 | `sizeof(type)` | `usize` | Constant expression |
 | `offsetof(Type, field)` | `usize` | Constant expression |
 | `len(expr)` | `usize` | Compile-time for fixed arrays (GF14) |
-| `embed("path"[, "key"])` | byte array | Constant context only, E10213; unreadable file E10214 [13-data-inclusion.md](13-data-inclusion.md) |
+| `embed("path"[, "key"])` | byte array | Staged (E90006 in a constant context); constant context only, E10213; unreadable file E10214 [13-data-inclusion.md](13-data-inclusion.md) |
 | `panic(msg)` | never | Aborts without the cleanup ladder (E4) |
 | `assert(cond, msg)` | `void` | A false condition is the runtime fault E11213; aborts without the cleanup ladder (E4); the condition is `bool` |
 | `readVolatile8/16/32(addr)` | integer | Requires `unsafe`, E10604 (T7) |
@@ -358,7 +358,7 @@ compile time. It may use:
 * `sizeof`, `offsetof`, and `len` of fixed things;
 * arithmetic, comparison, and bitwise operators whose operands are constant;
 * scalar casts and integer-to-`raw` casts (`raw T(addr)`, GF6);
-* `embed` results.
+* `embed` results (staged: `embed` reports E90006, [Ch 13](13-data-inclusion.md)).
 
 ```clorraine
 const WIDTH: usize = 4;
@@ -374,7 +374,8 @@ form in a constant context that cannot be folded is E10224. A constant value
 that does not fit its context type is E10202.
 
 Constant contexts are array extents, enum member values, `case` labels,
-module-level `const` initializers, and `embed` arguments. A local `const` may
+module-level `const` initializers, and `embed` arguments (`embed` itself is
+staged, E90006). A local `const` may
 also have a runtime initializer (V2), and a module-level `let` initializer is
 runtime too; neither is a constant context. Only the module-level `const`
 initializer must be constant. The syntax is in

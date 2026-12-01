@@ -1,0 +1,9 @@
+// expect-error E90006
+// trigger: embed in a module-level const initializer, a constant context, while data inclusion is staged
+module tests.compile_fail.E90006;
+
+const LEVEL: u8[16] = embed("assets/logo.bin");   // E90006: embed is staged
+
+func main(): i32 {
+    return 0;
+}

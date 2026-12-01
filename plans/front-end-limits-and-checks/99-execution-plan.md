@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-01 21:14
-> **Progress**: 31/40 tasks (78%)
+> **Last Updated**: 2026-12-01 22:29
+> **Progress**: 37/40 tasks (92%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -234,30 +234,30 @@ records the corrections folded in here.
 
 ## Phase 5: `embed` staged
 
-> **Phase baseline tree**: _(recorded by exec-plan)_
+> **Phase baseline tree**: b4a465c58bf18ad5d5bdfcf0ab90cb2a39944491 (scope: strict; expected set: `spec/{README,04-expressions,13-data-inclusion,14-diagnostics}.md`, `spec/tests/compile-fail/E90006_embed_staged.clo`, `compiler/src/{consts/mod.rs,sema/expr.rs,sema/stmt.rs,sema/items.rs,diag/registry.rs}`, `compiler/tests/{front_end_limits_spec,compile_fail_spec,stage_spec,dx_tooling_impl,def_strict_build_integrity_spec,def_strict_build_integrity_impl}_test.rs`, `CHANGELOG.md`, `docs/known-limitations.md`, `site/guide/known-limitations.md`, this plan)
 > **Reasoning**: medium — spec status and one diagnostic reporter; one authorized oracle amendment
 
 ### Step 5.1: Specification tests
 
 **Reference**: [03-05](03-05-embed-staged.md) · AR-5, AR-18, AR-28 (supersedes AR-21) · PF-015, PF-016
 
-- [ ] 5.1.1 [spec-author]
+- [x] 5.1.1 [spec-author] ✅ (completed: 2026-12-01 21:17; spec check OK, 117 compile-fail tests)
   - Apply the spec amendments (03-05 §Spec amendments).
   - Add the golden `E90006_embed_staged.clo`.
   - Registry consumers: `"E90006"` in `ASSERTED_CODES` and in `stage_spec_test.rs` `UNACCEPTABLE_CODES`; the E10214 exclusion reason; `dx_tooling_impl_test.rs:53` counts 119 rows, and so does the unit test at `diag/registry.rs:164`.
   - Amend the module-`const` test in `def_strict_build_integrity_spec_test.rs` (AR-28).
   - Write ST-45..ST-49 and ST-70..ST-73 in `compiler/tests/front_end_limits_spec_test.rs`.
-- [ ] 5.1.2 Red phase. Record the results: ST-45, ST-49, ST-70..ST-73 and the amended assertion fail on the base; ST-46..ST-48 pass (guards).
+- [x] 5.1.2 ✅ (completed: 2026-12-01 21:17; ST-45, ST-49, ST-71..ST-73, the golden, and the amended module-`const` assertion fail with E10224 (the case label with E10224 and E10213); ST-46..ST-48 pass as guards; ST-70 passes already, because `--explain` reads the registry embedded from the amended spec at build time) Red phase. Record the results: ST-45, ST-49, ST-70..ST-73 and the amended assertion fail on the base; ST-46..ST-48 pass (guards).
 
 ### Step 5.2: Implementation
 
-- [ ] 5.2.1 E90006 from the constant folder wherever it folds an `embed` (module `const`, array extent, `case` label, enum member value, nested `len`). Sema reports E10213 only outside a constant context and sets the context for `case` labels (03-05 §Code). Files: `compiler/src/consts/mod.rs`, `compiler/src/sema/{expr,stmt,items}.rs`.
-- [ ] 5.2.2 Green phase: ST-45..ST-49, ST-70..ST-73, and the amended assertion pass
+- [x] 5.2.1 ✅ (completed: 2026-12-01 21:19; `ConstError::EmbedStaged` from `fold_intrinsic` and `fold_len`, reported as E90006 by the folder's one reporter; sema sets the constant context for `case` labels) E90006 from the constant folder wherever it folds an `embed` (module `const`, array extent, `case` label, enum member value, nested `len`). Sema reports E10213 only outside a constant context and sets the context for `case` labels (03-05 §Code). Files: `compiler/src/consts/mod.rs`, `compiler/src/sema/{expr,stmt,items}.rs`.
+- [x] 5.2.2 ✅ (completed: 2026-12-01 21:19; the six embed tests, the amended module-`const` test, the golden suite, and the stage suite pass) Green phase: ST-45..ST-49, ST-70..ST-73, and the amended assertion pass
 
 ### Step 5.3: Implementation tests and gate
 
-- [ ] 5.3.1 Amend the module-`const` pin and its doc comment in `def_strict_build_integrity_impl_test.rs` (`:259-299`, AR-28), and add a pin for the single report per site. Docs: `CHANGELOG.md`; known limitations (`embed` staged, #158).
-- [ ] 5.3.2 Phase gate: `make check` and `make asan`; an empty base/head emitted-C diff; reviews per 03-06; fix findings; commit
+- [x] 5.3.1 ✅ (completed: 2026-12-01 21:19; the module-`const` pin expects one E90006 at the `embed` and no E10224; a folder unit pin for one E90006 through `len` and `+`; the existing `an_unknown_intrinsic_is_not_constant` pin used `embed` as its example and now uses `readVolatile32`; CHANGELOG, docs §25, site row) Amend the module-`const` pin and its doc comment in `def_strict_build_integrity_impl_test.rs` (`:259-299`, AR-28), and add a pin for the single report per site. Docs: `CHANGELOG.md`; known limitations (`embed` staged, #158).
+- [x] 5.3.2 ✅ (completed: 2026-12-01 22:29; `make check` rc 0, `make asan` rc 0, emitted C 172 pairs, 0 differences; reviews: correctness 4 🟡, semantics 3 🟡, memory safety none; all fixed or recorded in 05; pre-existing duplicate `case` values filed as #167; the ch13/ch04 module-`let` conflict recorded on #158) Phase gate: `make check` and `make asan`; an empty base/head emitted-C diff; reviews per 03-06; fix findings; commit
 
 **Verify (gate)**: `make check && make asan`
 

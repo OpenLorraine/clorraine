@@ -1466,3 +1466,93 @@ fn should_write_the_deep_inputs_for_the_windows_run() {
     }
     std::fs::write(dir.join("manifest.tsv"), manifest).expect("write the manifest");
 }
+
+// ---------------------------------------------------------------------------
+// `embed` is staged
+// ---------------------------------------------------------------------------
+
+/// The staged report for `embed` in a constant context.
+const EMBED_STAGED: &str = "error E90006: 'embed' is not yet supported";
+
+/// The report for `embed` outside a constant context.
+const EMBED_CONTEXT: &str = "error E10213:";
+
+/// Compiles `source` and asserts exactly one error, starting with `expected`,
+/// a nonzero exit, and no translation unit.
+fn rejects_embed_once(tag: &str, source: &str, expected: &str) {
+    let (_scratch, run, c_path) = compile(tag, source);
+    let errors = run.errors();
+    assert_eq!(
+        errors.len(),
+        1,
+        "{tag}: expected exactly one report; stderr tail:\n{}",
+        tail(&run.stderr)
+    );
+    assert!(
+        errors[0].starts_with(expected),
+        "{tag}: expected {expected:?}; saw {errors:?}"
+    );
+    assert_ne!(run.status.code(), Some(0), "{tag}: the report must fail the run");
+    assert!(!c_path.exists(), "{tag}: a rejected program must not produce a translation unit");
+}
+
+/// A module `const` is a constant context, so `embed` there is staged.
+#[test]
+fn should_report_embed_in_a_module_const_as_staged() {
+    let source = "module m;\n\nconst LEVEL: u8[16] = embed(\"assets/logo.bin\");\n\nfunc main(): i32 {\n    return 0;\n}\n";
+    rejects_embed_once("embed-module-const", source, EMBED_STAGED);
+    let nested = "module m;\n\nconst N: usize = len(embed(\"assets/logo.bin\"));\n\nfunc main(): i32 {\n    return 0;\n}\n";
+    rejects_embed_once("embed-module-const-len", nested, EMBED_STAGED);
+}
+
+/// A local `const`, a module-level `let`, and a local `let` are not constant
+/// contexts, so `embed` there keeps its context error.
+#[test]
+fn should_keep_embed_outside_a_constant_context_at_e10213() {
+    let local_const = "module m;\n\nfunc main(): i32 {\n    const DATA: u8[16] = embed(\"assets/logo.bin\");\n    return i32(len(DATA));\n}\n";
+    rejects_embed_once("embed-local-const", local_const, EMBED_CONTEXT);
+    let module_let = "module m;\n\nlet palette: u8[64] = embed(\"assets/logo.bin\");\n\nfunc main(): i32 {\n    return 0;\n}\n";
+    rejects_embed_once("embed-module-let", module_let, EMBED_CONTEXT);
+    let local_let = "module m;\n\nfunc main(): i32 {\n    let data: u8[16] = embed(\"assets/logo.bin\");\n    return i32(len(data));\n}\n";
+    rejects_embed_once("embed-local-let", local_let, EMBED_CONTEXT);
+}
+
+/// `--explain E90006` prints the registry row.
+#[test]
+fn should_explain_the_staged_embed_error() {
+    let run = run_clc("explain-embed", &args(&["--explain", "E90006"]));
+    assert_eq!(run.status.code(), Some(0), "explain: stderr:\n{}", run.stderr);
+    assert!(
+        run.stdout.contains("error E90006: 'embed' is not yet supported"),
+        "explain: the first line is missing:\n{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout.contains("help: load the asset at run time; `embed` is staged for a later release"),
+        "explain: the help line is missing:\n{}",
+        run.stdout
+    );
+}
+
+/// An array extent is a constant context: a struct field's and a local's.
+#[test]
+fn should_report_embed_in_an_array_extent_as_staged() {
+    let field = "module m;\n\nstruct S {\n    d: u8[len(embed(\"assets/logo.bin\"))];\n}\n\nfunc main(): i32 {\n    return 0;\n}\n";
+    rejects_embed_once("embed-field-extent", field, EMBED_STAGED);
+    let local = "module m;\n\nfunc main(): i32 {\n    let a: u8[len(embed(\"assets/logo.bin\"))] = [; 0];\n    return i32(a[0]);\n}\n";
+    rejects_embed_once("embed-local-extent", local, EMBED_STAGED);
+}
+
+/// A `case` label is a constant context.
+#[test]
+fn should_report_embed_in_a_case_label_as_staged() {
+    let source = "module m;\n\nfunc main(): i32 {\n    let n: usize = 3;\n    switch (n) {\n        case len(embed(\"assets/logo.bin\")):\n            return 1;\n        default:\n            return 0;\n    }\n}\n";
+    rejects_embed_once("embed-case", source, EMBED_STAGED);
+}
+
+/// An enum member value is a constant context.
+#[test]
+fn should_report_embed_in_an_enum_member_as_staged() {
+    let source = "module m;\n\nenum E : u32 {\n    A = len(embed(\"assets/logo.bin\")),\n    B\n}\n\nfunc main(): i32 {\n    return 0;\n}\n";
+    rejects_embed_once("embed-enum", source, EMBED_STAGED);
+}

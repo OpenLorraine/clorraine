@@ -176,8 +176,9 @@ impl Checker<'_, '_> {
         self.in_const_context = saved_const_context;
     }
 
-    /// Reports `E10224` or `E10223` when an expression is not foldable at the
-    /// width of its constant context.
+    /// Reports the constant folder's diagnostic (`E10224`, `E10223`, `E10202`,
+    /// or the staged `E90006` for `embed`) when an expression is not foldable at
+    /// the width of its constant context.
     pub(super) fn require_constant(&mut self, expr: &Expr, context: Option<ScalarType>) {
         self.folder.require_at(expr, context, self.diagnostics);
     }

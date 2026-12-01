@@ -324,7 +324,7 @@ func main(): i32 {
 // ---------------------------------------------------------------------------
 
 /// A function-body local `let`/`const` and a module-level `let` report one
-/// E10213; a module `const` keeps only the staged E10224; the non-embed
+/// E10213; a module `const` reports only the staged E90006; the non-embed
 /// constant control builds.
 #[test]
 fn should_reject_embed_outside_a_constant_context() {
@@ -365,9 +365,10 @@ func main(): i32 {
     assert_rejected_once("st33global", &[("main.clo", module_let)], "E10213", &["embed"]);
 }
 
-/// A module `const` keeps only the staged E10224 and no E10213.
+/// A module `const` is a constant context, so `embed` there reports only the
+/// staged E90006: no E10224 and no E10213.
 #[test]
-fn should_keep_the_module_const_embed_at_e10224() {
+fn should_report_the_module_const_embed_as_staged() {
     let module_const = r#"module spec.strict.embedmoduleconst;
 
 const LEVEL: u8[16] = embed("assets/logo.bin");
@@ -380,9 +381,14 @@ func main(): i32 {
     assert_ne!(output.status.code(), Some(0), "st33moduleconst: expected a rejection");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
-        stderr.matches("error E10224:").count(),
+        stderr.matches("error E90006:").count(),
         1,
-        "st33moduleconst: expected one E10224; stderr:\n{stderr}"
+        "st33moduleconst: expected one E90006; stderr:\n{stderr}"
+    );
+    assert_eq!(
+        stderr.matches("error E10224:").count(),
+        0,
+        "st33moduleconst: a staged embed must not report E10224; stderr:\n{stderr}"
     );
     assert_eq!(
         stderr.matches("error E10213:").count(),

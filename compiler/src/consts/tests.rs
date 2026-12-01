@@ -614,7 +614,7 @@ func main(): i32 { return 0; }
 #[test]
 fn an_unknown_intrinsic_is_not_constant() {
     assert!(matches!(
-        fold(&intrinsic("embed", IntrinsicArg::Expr(int(1)))),
+        fold(&intrinsic("readVolatile32", IntrinsicArg::Expr(int(1)))),
         Err(ConstError::NotConstant(_))
     ));
 }
@@ -646,4 +646,33 @@ fn a_raw_cast_of_a_non_integer_is_not_constant() {
         fold(&raw_cast("Regs", boolean(true))),
         Err(ConstError::NotConstant(_))
     ));
+}
+
+#[test]
+fn should_fold_an_embed_as_staged_and_report_it_once() {
+    let embed = || {
+        let path = Expr {
+            kind: ExprKind::Str(b"assets/logo.bin".to_vec()),
+            span: span(),
+        };
+        intrinsic("embed", IntrinsicArg::Expr(path))
+    };
+    assert!(matches!(fold(&embed()), Err(ConstError::EmbedStaged(_))));
+    let length = intrinsic("len", IntrinsicArg::Expr(embed()));
+    assert!(matches!(fold(&length), Err(ConstError::EmbedStaged(_))));
+    let sum = Expr {
+        kind: ExprKind::Binary {
+            op: crate::ast::BinaryOp::Add,
+            left: Box::new(int(1)),
+            right: Box::new(length),
+        },
+        span: span(),
+    };
+    assert!(matches!(fold(&sum), Err(ConstError::EmbedStaged(_))));
+    let codes = with_folder(BASELINE, |folder| {
+        let mut diagnostics = Diagnostics::new(false, None);
+        folder.require_at(&sum, Some(ScalarType::Usize), &mut diagnostics);
+        diagnostics.items().iter().map(|item| item.code).collect::<Vec<_>>()
+    });
+    assert_eq!(codes, vec!["E90006"]);
 }
