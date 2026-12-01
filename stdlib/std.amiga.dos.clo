@@ -177,6 +177,11 @@ export func renameFile(oldPath: cstring, newPath: cstring): bool {
 }
 
 /// Changes the process current directory to `path` and reports success.
+///
+/// The directory the program started in is restored when the program exits,
+/// whether it returns, faults, panics, or is stopped with Ctrl-C, so the
+/// Shell that started it is left where it was. A path that cannot be locked
+/// returns false with nothing changed.
 export func setCurrentDir(path: cstring): bool {
     return cl_dos_set_current_dir(path);
 }

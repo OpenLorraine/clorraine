@@ -7429,6 +7429,7 @@ cl_dos_bytes
 cl_dos_copy_name
 cl_dos_current_dir_name
 cl_dos_delete_file
+cl_dos_dir_changed
 cl_dos_file_length
 cl_dos_lock
 cl_dos_make_dir
@@ -7440,8 +7441,10 @@ cl_dos_pathinfo_name
 cl_dos_pathinfo_new
 cl_dos_pathinfo_size
 cl_dos_rename
+cl_dos_restore_dir
 cl_dos_seek
 cl_dos_set_current_dir
+cl_dos_start_dir
 cl_dos_tell
 cl_dos_text_length
 cl_dos_ticks

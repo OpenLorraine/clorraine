@@ -1,0 +1,13 @@
+// Current-directory probe for Kickstart 1.3: the program changes its directory
+// twice and then faults. The exit after the fault must still put the Shell
+// back in its own directory.
+module robustness.protocol.cd_fault;
+
+import { setCurrentDir } from std.amiga.dos;
+
+func main(): i32 {
+    setCurrentDir("SYS:Devs");
+    setCurrentDir("SYS:L");
+    let zero: i32 = 0;
+    return 10 / zero;   // error E11210: integer division by zero
+}

@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-01 00:42
-> **Progress**: 33/57 tasks (58%)
+> **Last Updated**: 2026-12-01 01:11
+> **Progress**: 43/57 tasks (75%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -363,34 +363,61 @@ Rules for every task:
 
 ## Phase 4: DOS and devices
 
-> **Phase baseline tree**: _(recorded by exec-plan)_
+> **Phase baseline tree**: dfc37a9b205ec2e2971f878048593c1f4d900290 (commit `25447f2d`)
 > **Reasoning**: high — exit-path ordering and a DMA bounce buffer on the break path.
 
 ### Step 4.1: Specification tests
 
 **Reference**: [07](07-testing-strategy.md) ST-18..ST-20, ST-24 · [03-06 §Gate-script changes](03-06-gates-and-docs.md#gate-script-changes) · AR-17, AR-18
 
-- [ ] 4.1.1 [spec-author] Write `cd-twice`, `cd-fault`, `cd-break` (outputs as ST-18 states), their ST-24 entries and cases; add the walker's `cd` field before `chip` (from `Examine` of `Lock("")`, `?` on failure) — `examples/robustness/protocol/`, `compiler/tests/amiga_protocol_spec_test.rs`, `docker/scripts/fault-cleanup-walker.c`, `docker/scripts/a500-fault-cleanup-smoke.sh`
-- [ ] 4.1.2 [spec-author] Write `chip-io`, its ST-24 entry and its case as the last case; pin `--slow-memory=512` in the A500 fault-cleanup gate — `examples/robustness/protocol/chip-io.clo`, `compiler/tests/amiga_protocol_spec_test.rs`, `docker/scripts/a500-fault-cleanup-smoke.sh`
-- [ ] 4.1.3 Red phase: the spec suite and `make sdk-a500-fault-cleanup`; record ST-18 failing (`cd` differs) and ST-19's result (a crash with no `chipio` line is an accepted red result)
+- [x] 4.1.1 [spec-author] Write `cd-twice`, `cd-fault`, `cd-break` (outputs as ST-18 states), their ST-24 entries and cases; add the walker's `cd` field before `chip` (from `Examine` of `Lock("")`, `?` on failure) — `examples/robustness/protocol/`, `compiler/tests/amiga_protocol_spec_test.rs`, `docker/scripts/fault-cleanup-walker.c`, `docker/scripts/a500-fault-cleanup-smoke.sh` ✅ (completed: 2026-12-01 00:48)
+- [x] 4.1.2 [spec-author] Write `chip-io`, its ST-24 entry and its case as the last case; pin `--slow-memory=512` in the A500 fault-cleanup gate — `examples/robustness/protocol/chip-io.clo`, `compiler/tests/amiga_protocol_spec_test.rs`, `docker/scripts/a500-fault-cleanup-smoke.sh` ✅ (completed: 2026-12-01 00:48)
+- [x] 4.1.3 Red phase: the spec suite and `make sdk-a500-fault-cleanup`; record ST-18 failing (`cd` differs) and ST-19's result (a crash with no `chipio` line is an accepted red result) ✅ (completed: 2026-12-01 00:48)
+
+> **Red phase (4.1.3), 2026-12-01:** spec suite 2/2. `sdk-a500-fault-cleanup`:
+> - **ST-18:** `cd-twice`, `cd-fault`, and `cd-break` fail the walker compare (`cd Workbench1.3`
+>   before, `cd l` after), each with its expected output and rc.
+> - **ST-19:** `chipio: ok dos 0 buf 0`. Both reads missed the bootblock; no crash.
+> - Every other case passes with the new `cd` field (irq 102 = 102, ports 29/29).
 
 ### Step 4.2: Implementation
 
 **Reference**: [03-04](03-04-dos-and-devices.md) · AR-17, AR-18, AR-22
 
-- [ ] 4.2.1 Starting-directory ownership and exit restore; `setCurrentDir` doc — `compiler/runtime/shim_hosted_amiga.c`, `stdlib/std.amiga.dos.clo`
-- [ ] 4.2.2 `AllocMem` `FileInfoBlock`s in the three DOS helpers (name helpers return 0 on failure; the volume helper allocates on its fallback path only) — `compiler/runtime/shim_hosted_amiga.c`
-- [ ] 4.2.3 Chip buffers and the bounce below V36, with the bounce freed after the wait and in `cl_device_close`; update the pins at `amiga_exec_impl_test.rs:427` and `:431`; device docs — `compiler/runtime/shim_hosted_amiga.c`, `compiler/tests/amiga_exec_impl_test.rs`, `stdlib/std.amiga.exec.clo`
-- [ ] 4.2.4 Green phase: ST-18, ST-19, ST-20 pass
+- [x] 4.2.1 Starting-directory ownership and exit restore; `setCurrentDir` doc — `compiler/runtime/shim_hosted_amiga.c`, `stdlib/std.amiga.dos.clo` ✅ (completed: 2026-12-01 00:54)
+- [x] 4.2.2 `AllocMem` `FileInfoBlock`s in the three DOS helpers (name helpers return 0 on failure; the volume helper allocates on its fallback path only) — `compiler/runtime/shim_hosted_amiga.c` ✅ (completed: 2026-12-01 00:54)
+- [x] 4.2.3 Chip buffers and the bounce below V36, with the bounce freed after the wait and in `cl_device_close`; update the pins at `amiga_exec_impl_test.rs:427` and `:431`; device docs — `compiler/runtime/shim_hosted_amiga.c`, `compiler/tests/amiga_exec_impl_test.rs`, `stdlib/std.amiga.exec.clo` ✅ (completed: 2026-12-01 00:54)
+- [x] 4.2.4 Green phase: ST-18, ST-19, ST-20 pass ✅ (completed: 2026-12-01 00:54)
+
+> **Green phase (4.2.4), 2026-12-01:** `sdk-a500-fault-cleanup` OK:
+> - `cd-twice`, `cd-fault`, and `cd-break` leave `cd Workbench1.3` (ST-18);
+> - `chipio: ok dos 1 buf 1` with 512 KB of slow RAM pinned (ST-19).
+>
+> `sdk-a500-exec` and `sdk-a500-assets` are unchanged (ST-20).
 
 ### Step 4.3: Implementation tests, docs, and hardening
 
-- [ ] 4.3.1 Write the phase's function-scoped impl pins, including the bounce free in `cl_device_close` (the only evidence for Ctrl-C during a bounced request) — `compiler/tests/amiga_protocol_impl_test.rs`
-- [ ] 4.3.2 Docs for this phase: both known-limitations files (the starting directory, the Workbench-launch row, the chip bounce and the `io_Data` note); the Phase 4 rows of 03-06 §Docs; then `make sdk-registry` — `docs/known-limitations.md`, `site/guide/known-limitations.md`, `docs/amiga-sdk/registry.tsv`, `docs/amiga-sdk/coverage.md`, `AGENTS.md`, `docker/scripts/a500-fault-cleanup-smoke.sh`, `Makefile` (the fault-cleanup comment)
-- [ ] 4.3.3 Phase gate: `make check`, `make sdk-a500-fault-cleanup sdk-a500-exec sdk-a500-assets run-fault-amiga`; then the phase review
+- [x] 4.3.1 Write the phase's function-scoped impl pins, including the bounce free in `cl_device_close` (the only evidence for Ctrl-C during a bounced request) — `compiler/tests/amiga_protocol_impl_test.rs` ✅ (completed: 2026-12-01 00:54)
+- [x] 4.3.2 Docs for this phase: both known-limitations files (the starting directory, the Workbench-launch row, the chip bounce and the `io_Data` note); the Phase 4 rows of 03-06 §Docs; then `make sdk-registry` — `docs/known-limitations.md`, `site/guide/known-limitations.md`, `docs/amiga-sdk/registry.tsv`, `docs/amiga-sdk/coverage.md`, `AGENTS.md`, `docker/scripts/a500-fault-cleanup-smoke.sh`, `Makefile` (the fault-cleanup comment) ✅ (completed: 2026-12-01 00:54)
+- [x] 4.3.3 Phase gate: `make check`, `make sdk-a500-fault-cleanup sdk-a500-exec sdk-a500-assets run-fault-amiga`; then the phase review ✅ (completed: 2026-12-01 01:11)
+
+> **Phase gate (4.3.3), 2026-12-01:**
+> - `make check`: 169 suites, 4756 passed, 0 failed. `make run-fault-amiga`: all faults match
+>   (16 on `hosted-amiga`, 15 on `hosted-amiga-13`).
+> - `sdk-a500-fault-cleanup` OK on the final tree, with the slow-RAM assertion for `chip-io`.
+> - `sdk-a500-exec` and `sdk-a500-assets` are OK from the green run on the final runtime; only
+>   comments and docs changed since.
+>
+> **Review:** correctness reviewer (general agent with the project brief) and the memory-safety
+> auditor found nothing. `amiga-platform-reviewer` raised three minors:
+> - SR-001: the docs now tie the version boundary to trackdisk-class reads and writes, and the
+>   2.0+ raw DMA gap is filed as #145.
+> - SR-002: the walker compares only the directory name; deferred, and stated in known
+>   limitations.
+> - SR-003: the gate now asserts that the A500 has slow RAM for `chip-io`.
 
 **Deliverables**:
-- [ ] ST-18..ST-20 green; Phase 4 docs current
+- [x] ST-18..ST-20 green; Phase 4 docs current
 
 **Task verify**: `make check`
 **Verify (gate)**: as 4.3.3

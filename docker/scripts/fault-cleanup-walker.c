@@ -4,7 +4,7 @@
  * could leave damaged:
  *
  *   <tag> vertb N port 0|1 workers N view sys|other screens N windows N
- *         sprites MASK fonts N chip N mem N
+ *         sprites MASK fonts N cd NAME chip N mem N
  *
  * - vertb: servers on the vertical-blank interrupt chain;
  * - port: 1 while a public port named "ClFaultCleanup" exists;
@@ -15,6 +15,9 @@
  * - sprites: the hardware sprite channels graphics has handed out;
  * - fonts: users of the diamond.font the probes open, 0 when it is not
  *   loaded. A font a program never closed keeps its user;
+ * - cd: the name of the walker's current directory, which is the Shell's,
+ *   since a command runs on the Shell's process; `?` when it cannot be read.
+ *   A program that changed its directory must have put the Shell back;
  * - chip: free chip memory in bytes;
  * - mem: free memory of every kind in bytes. The emulated A500 also has slow
  *   RAM, where the runtime's own structures (copper lists, layers, device
@@ -41,17 +44,46 @@
 #include <exec/memory.h>
 #include <exec/lists.h>
 #include <exec/ports.h>
+#include <dos/dos.h>
 #include <hardware/intbits.h>
 #include <graphics/gfxbase.h>
 #include <graphics/text.h>
 #include <intuition/intuitionbase.h>
 #include <intuition/screens.h>
 #include <proto/exec.h>
+#include <proto/dos.h>
 #include <stdio.h>
 #include <string.h>
 
 struct GfxBase *GfxBase = NULL;
 struct IntuitionBase *IntuitionBase = NULL;
+
+/* Copies the name of the current directory into `name` (at most `size - 1`
+ * characters), or `?` when it cannot be examined. The FileInfoBlock is
+ * allocated, because DOS needs it longword-aligned. */
+static void current_dir_name(char *name, ULONG size)
+{
+    struct FileInfoBlock *fib;
+    BPTR lock;
+
+    strcpy(name, "?");
+    fib = (struct FileInfoBlock *)AllocMem((ULONG)sizeof *fib, MEMF_PUBLIC | MEMF_CLEAR);
+    if (fib == NULL) {
+        return;
+    }
+    lock = Lock((STRPTR)"", SHARED_LOCK);
+    if (lock != 0) {
+        if (Examine(lock, fib)) {
+            ULONG n;
+            for (n = 0; n + 1 < size && fib->fib_FileName[n] != '\0'; n++) {
+                name[n] = fib->fib_FileName[n];
+            }
+            name[n] = '\0';
+        }
+        UnLock(lock);
+    }
+    FreeMem(fib, (ULONG)sizeof *fib);
+}
 
 /* Nodes on an Exec list. */
 static ULONG count_nodes(struct List *list)
@@ -90,6 +122,7 @@ int main(int argc, char **argv)
     ULONG windows = 0;
     ULONG sprites;
     ULONG fonts = 0;
+    char cd[32];
     ULONG chip;
     ULONG mem;
     struct Screen *screen;
@@ -131,15 +164,16 @@ int main(int argc, char **argv)
         }
     }
     Permit();
+    current_dir_name(cd, (ULONG)sizeof cd);
     chip = AvailMem(MEMF_CHIP);
     mem = AvailMem(MEMF_ANY);
 
     printf("%s vertb %lu port %lu workers %lu view %s screens %lu windows %lu "
-           "sprites %lu fonts %lu chip %lu mem %lu\n",
+           "sprites %lu fonts %lu cd %s chip %lu mem %lu\n",
            tag, (unsigned long)vertb, (unsigned long)port,
            (unsigned long)workers, system_view ? "sys" : "other",
            (unsigned long)screens, (unsigned long)windows,
-           (unsigned long)sprites, (unsigned long)fonts, (unsigned long)chip,
+           (unsigned long)sprites, (unsigned long)fonts, cd, (unsigned long)chip,
            (unsigned long)mem);
 
     CloseLibrary((struct Library *)IntuitionBase);

@@ -68,6 +68,11 @@ edge cases and their workarounds, is
 - **Menu item labels are invisible on custom screens** (issue #142). Menus are
   laid out from the screen font and refused when they would pass the screen,
   but the labels share the menu box's pen; command keys still work.
+- **Device I/O below Kickstart 2.0 goes through chip memory.** `deviceDoIO`
+  copies a buffer outside chip memory through a chip copy; at 2.0 and later raw
+  DMA commands need a chip buffer from the caller (issue #145), and a command
+  whose device keeps the data pointer after the request is outside the safe
+  surface.
 - **Interrupt handlers never claim an interrupt.** The servers behind
   `addHandler` and `addPortHandler` always let later servers run, so a ports
   handler runs on every level-2 interrupt no higher server claims and must be

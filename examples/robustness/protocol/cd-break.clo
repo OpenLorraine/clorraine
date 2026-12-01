@@ -1,0 +1,25 @@
+// Current-directory probe for Kickstart 1.3: the program changes its directory
+// twice and then waits 60 seconds on the timer. The gate presses Ctrl-C during
+// the wait; the exit after the break must still put the Shell back in its own
+// directory.
+module robustness.protocol.cd_break;
+
+import { setCurrentDir } from std.amiga.dos;
+import { Timer, openTimer, timerWait } from std.amiga.timer;
+import { println } from std.io;
+
+func main(): i32 {
+    setCurrentDir("SYS:Devs");
+    setCurrentDir("SYS:L");
+    let timer_opt: Timer? = openTimer();
+    if (timer_opt == null) {
+        return 1;
+    }
+    let timer: Timer = timer_opt;
+    println("waiting");
+    if (!timerWait(timer, 3000)) {
+        return 2;
+    }
+    println("done");
+    return 0;
+}

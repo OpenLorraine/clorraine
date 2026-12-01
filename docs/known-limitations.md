@@ -460,6 +460,25 @@ Drops are still skipped on a fault, panic, or break. The limits are:
   display turns on, and writes a program makes through `std.amiga.custom` as they are.
 - **Faults in interrupt context.** A runtime fault or panic inside an interrupt handler is not
   supported and its behaviour is undefined (issue #95). Handlers are still removed at exit.
+- **The starting directory.** `setCurrentDir` keeps the directory the program
+  started in and restores it on every exit, so the Shell that started the
+  program is left where it was. This is checked on Kickstart 1.3 for a normal
+  return, a fault, and Ctrl-C, by comparing the name of the Shell's directory
+  before and after; that name check would not tell a correct restore from one
+  that left the Shell at the volume's root, which source-order tests cover. A
+  program started from Workbench takes the same path but has no gate run.
+- **Device I/O below Kickstart 2.0.** Trackdisk-class reads and writes
+  transfer by DMA there, which reaches only chip memory. `deviceSetBuffer`
+  allocates chip memory there, and `deviceDoIO` copies a buffer outside chip
+  memory through a chip copy and back. At 2.0 and later no copy is made, so a
+  command that DMAs straight into `io_Data` on every version (trackdisk's raw
+  reads and writes, some Zorro II DMA drivers on 32-bit machines) can reach the
+  wrong memory with a buffer outside chip memory (issue #145).
+  A command whose device keeps the data pointer after the request completes
+  (an input handler, for example) is outside the safe surface: the caller's
+  buffer can be freed later, and below 2.0 the chip copy is freed at once. A
+  Ctrl-C during a bounced request frees the copy after the request is reaped;
+  that path has source-order tests only.
 - **Messages held by another program.** A message the program sent that another task still holds
   at exit, and the reply port it names, stay allocated so the late reply lands in valid memory.
   The kept port is made private and silent first. Foreign messages still queued on a program port

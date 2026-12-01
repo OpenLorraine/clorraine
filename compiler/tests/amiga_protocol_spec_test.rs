@@ -26,6 +26,10 @@ const PROBES: &[(&str, &[Profile])] = &[
     ("blit-race.clo", &[Profile::Amiga13]),
     ("sprite-close.clo", &[Profile::Amiga13]),
     ("menu-limits.clo", &[Profile::Amiga13]),
+    ("cd-twice.clo", &[Profile::Amiga13]),
+    ("cd-fault.clo", &[Profile::Amiga13]),
+    ("cd-break.clo", &[Profile::Amiga13]),
+    ("chip-io.clo", &[Profile::Amiga13]),
 ];
 
 /// A hosted Amiga profile and the libnix runtime its programs link.

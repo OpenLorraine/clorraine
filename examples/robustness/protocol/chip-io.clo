@@ -1,0 +1,58 @@
+// Device I/O probe for Kickstart 1.3: trackdisk reads block 0 of the disk in
+// DF1 twice, once synchronously into a heap buffer and once through the
+// device's own asynchronous buffer. The A500 has slow RAM, where the heap and
+// public memory can live, and the disk DMA can only reach chip memory. Below
+// Kickstart 2.0 the runtime must move the data through chip memory, so both
+// reads must see the `DOS` bootblock signature of the formatted disk.
+module robustness.protocol.chip_io;
+
+import { Device, openDevice, closeDevice, deviceCommand, deviceSetOffset,
+         deviceDoIO, deviceSetBuffer, deviceSendIO, deviceWaitIO, CMD_READ }
+    from std.amiga.exec;
+import { Buffer, bufferNew, bufferBytes, slice } from std.mem;
+import { stringOf, toCString } from std.text;
+import { println } from std.io;
+
+/// 1 when `data` starts with the bootblock signature `DOS`, else 0.
+func dosSignature(const data: u8[]): i32 {
+    if (len(data) >= 3 && data[0] == 68 && data[1] == 79 && data[2] == 83) {
+        return 1;
+    }
+    return 0;
+}
+
+func main(): i32 {
+    let opened: Device? = openDevice(toCString(stringOf("trackdisk.device")), 1, 0);
+    if (opened == null) {
+        println("chipio: err open");
+        return 1;
+    }
+    let disk: Device = opened;
+    let made: Buffer? = bufferNew(512);
+    if (made == null) {
+        println("chipio: err buffer");
+        return 1;
+    }
+    let heap: Buffer = made;
+    if (!deviceCommand(disk, CMD_READ) || !deviceSetOffset(disk, 0)) {
+        println("chipio: err command");
+        return 1;
+    }
+    let readError: i32 = deviceDoIO(disk, borrow bufferBytes(heap));
+    let dos: i32 = 0;
+    if (readError == 0) {
+        dos = dosSignature(bufferBytes(heap));
+    }
+    let local: u8[512] = [; 0];
+    let buf: i32 = 0;
+    if (deviceCommand(disk, CMD_READ) && deviceSetOffset(disk, 0)
+        && deviceSetBuffer(disk, 512) && deviceSendIO(disk)) {
+        let waitError: i32 = deviceWaitIO(disk, borrow slice(local, 0, 512));
+        if (waitError == 0) {
+            buf = dosSignature(slice(local, 0, 512));
+        }
+    }
+    closeDevice(disk);
+    println($"chipio: ok dos {dos} buf {buf}");
+    return 0;
+}

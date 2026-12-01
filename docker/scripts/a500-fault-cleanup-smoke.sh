@@ -7,13 +7,16 @@
 # with a window and a console, a disk font, or a layer, copper list, sprites,
 # an audio channel, and a sample) and then faults, or returns normally without
 # releasing them. Two probes fault inside a worker task, which the parent
-# reports. Two more block in a wait; the gate presses Ctrl-C once in the
+# reports. Three more block in a wait; the gate presses Ctrl-C once in the
 # emulator window with xdotool, a few seconds after the go-marker the
 # startup-sequence writes for that probe. A missed press fails the case: the
-# probe runs to its end or never returns, and the end marker never appears. A test-only walker records the system state before and after
-# every probe; the runtime must leave it exactly as it found it, and each
-# probe must print its expected output and leave with its expected rc. Every
-# case starts in SYS:, so no probe inherits a directory an earlier one left.
+# probe runs to its end or never returns, and the end marker never appears.
+# A test-only walker records the system state, including the Shell's current
+# directory, before and after every probe; the runtime must leave it exactly
+# as it found it, and each probe must print its expected output and leave
+# with its expected rc. Every case starts in SYS:, so no probe inherits a
+# directory an earlier one left; three probes change their directory and
+# return, fault, or are broken.
 #
 # The interrupt case runs the interrupt probe under the test-only chain
 # fixture, whose own servers sit below the probe's on the VBlank and ports
@@ -27,9 +30,12 @@
 # ADF for the end marker while the emulator runs and unpacks the files after
 # it stops. Runs on a private Xvfb display; no window opens on the desktop.
 #
-# The last case is the screen-text crash-safety probe. It saves its screen to
-# DF1:, and the gate compares each text copy clipped at a screen edge with the
-# same part of a reference copy drawn fully inside the screen.
+# The screen-text crash-safety probe saves its screen to DF1:, and the gate
+# compares each text copy clipped at a screen edge with the same part of a
+# reference copy drawn fully inside the screen. The last case reads the
+# capture disk's bootblock with trackdisk into memory outside chip RAM; the
+# A500 is pinned to 512 KB of slow RAM, and a crash there loses no other
+# case's evidence.
 #
 # Usage:
 #   docker/scripts/a500-fault-cleanup-smoke.sh
@@ -75,7 +81,11 @@ CASES=(
     "blit-race|blitrace: ok last true same true|ok|-"
     "sprite-close|spriteclose: ok|ok|chip"
     "menu-limits|menulimits: ok menus 8 long false|ok|-"
+    "cd-twice|cdtwice: ok a true b true|ok|-"
+    "cd-fault|error E11210: integer division by zero|fail|-"
+    "cd-break|waiting\n***Break|fail|-|break"
     "text-clip|textclip: ok w 32 h 8|ok|chip"
+    "chip-io|chipio: ok dos 1 buf 1|ok|-"
 )
 
 # The source of a probe: the protocol probes, the fault-cleanup probes, and
@@ -262,6 +272,7 @@ docker run --rm --name "${container}" \
     -v /tmp/.X11-unix:/tmp/.X11-unix \
     "${image}" fs-uae \
     --amiga-model=A500 \
+    --slow-memory=512 \
     --kickstart-file="/work/${rom_rel}" \
     --hard-drive-0="/work/${hdf_rel}" \
     --hard-drive-0-label=DH0 \
@@ -362,6 +373,18 @@ for entry in "${CASES[@]}"; do
     output="$(captured "${id}.out")"
     rc_line="$(captured "${id}.rc")"
     after="$(captured "${id}.wa")"
+    # The chip-io case proves the chip copy only when the machine has memory
+    # outside chip RAM for the heap to land in: the walker's total free memory
+    # must exceed its free chip memory by more than 256 KB (the 512 KB of slow
+    # RAM, minus what the system keeps there; without slow RAM the two are
+    # nearly equal).
+    if [ "${name}" = "chip-io" ]; then
+        read -r chip_free mem_free <<< "$(sed -n 's/.* chip \([0-9]*\) mem \([0-9]*\)$/\1 \2/p' <<< "${before}")"
+        if [ -z "${chip_free}" ] || [ $(( mem_free - chip_free )) -le 262144 ]; then
+            echo "a500-fault-cleanup-smoke: chip-io: no slow RAM outside chip memory (${before})" >&2
+            status=1
+        fi
+    fi
     # The memory fields come last; keep them only where they are asserted.
     if [ "${want_chip}" != "chip" ]; then
         before="${before% chip *}"

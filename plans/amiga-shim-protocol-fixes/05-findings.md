@@ -11,3 +11,6 @@
 | RV-001 | 2 | MINOR | docs/known-limitations.md, registry.tsv, docker/scripts/a600-addons-smoke.sh | fixed |
 | SR-001 | 3 | MINOR | docs/known-limitations.md | fixed |
 | RV-001 | 3 | MINOR | compiler/runtime/shim_hosted_amiga_optional_ui.c | deferred |
+| SR-001 | 4 | MINOR | stdlib/std.amiga.exec.clo, docs/known-limitations.md, compiler/runtime/shim_hosted_amiga.c | fixed |
+| SR-002 | 4 | MINOR | docker/scripts/fault-cleanup-walker.c | deferred |
+| SR-003 | 4 | MINOR | docker/scripts/a500-fault-cleanup-smoke.sh | fixed |

@@ -421,3 +421,126 @@ fn gadtools_builds_add_and_remove_the_whole_chain() {
     assert_order("boopsi", attach, &["(void)AddGList(window->window, (struct Gadget *)handle->object, -1, 1, NULL);"]);
     assert_absent("boopsi", attach, "NULL) == 0");
 }
+
+/// The runtime owns at most one directory lock: the first change keeps the
+/// starting directory (never unlocked by the runtime) and records its restore,
+/// undoing the change when the record cannot be made; a later change unlocks
+/// only the runtime's previous lock. The restore puts the starting directory
+/// back and unlocks the runtime's lock.
+#[test]
+fn the_starting_directory_is_kept_and_restored_at_exit() {
+    let source = shim("shim_hosted_amiga.c");
+    let set = body(&source, "BOOL cl_dos_set_current_dir(char *path)");
+    assert_order(
+        "set-dir",
+        set,
+        &[
+            "lock = Lock(path, SHARED_LOCK);",
+            "return FALSE;",
+            "old_lock = CurrentDir(lock);",
+            "if (cl_dos_dir_changed) {",
+            "UnLock(old_lock);",
+            "return TRUE;",
+            "if (!cl_res_track(cl_dos_restore_dir, &cl_dos_start_dir)) {",
+            "(void)CurrentDir(old_lock);",
+            "UnLock(lock);",
+            "return FALSE;",
+            "cl_dos_start_dir = old_lock;",
+            "cl_dos_dir_changed = 1;",
+        ],
+    );
+    assert_eq!(set.matches("UnLock(old_lock)").count(), 1, "only the runtime's own lock is unlocked:\n{set}");
+    assert_order(
+        "restore",
+        body(&source, "static void cl_dos_restore_dir(void *unused)"),
+        &["if (cl_dos_dir_changed) {", "UnLock(CurrentDir(cl_dos_start_dir));", "cl_dos_dir_changed = 0;"],
+    );
+}
+
+/// The three DOS helpers that examine a lock allocate their FileInfoBlock
+/// (DOS needs it longword-aligned) and free it on every path. The name
+/// helpers copy nothing when it cannot be allocated; the volume helper
+/// allocates one only for its fallback name.
+#[test]
+fn file_info_blocks_are_allocated_not_on_the_stack() {
+    let source = shim("shim_hosted_amiga.c");
+    for signature in [
+        "LONG cl_dos_current_dir_name(APTR buffer, ULONG capacity)",
+        "LONG cl_dos_parent_dir_name(APTR buffer, ULONG capacity)",
+    ] {
+        let helper = body(&source, signature);
+        assert_absent(signature, helper, "struct FileInfoBlock fib;");
+        assert_order(
+            signature,
+            helper,
+            &[
+                "fib = (struct FileInfoBlock *)AllocMem(",
+                "(ULONG)sizeof *fib, MEMF_PUBLIC | MEMF_CLEAR);",
+                "if (fib == NULL) {",
+                "return 0;",
+                "Examine(",
+                "FreeMem(fib, (ULONG)sizeof *fib);",
+                "return copied;",
+            ],
+        );
+    }
+    let volume = body(&source, "void *cl_dos_volumeinfo_new(char *path)");
+    assert_absent("volume", volume, "struct FileInfoBlock fib;");
+    assert_order(
+        "volume",
+        volume,
+        &[
+            "if (!Info(lock, &info->info)) {",
+            "if (info->name_len == 0) {",
+            "fib = (struct FileInfoBlock *)AllocMem(",
+            "if (fib != NULL) {",
+            "if (Examine(lock, fib)) {",
+            "FreeMem(fib, (ULONG)sizeof *fib);",
+            "UnLock(lock);",
+        ],
+    );
+}
+
+/// Below Kickstart 2.0 device I/O reaches chip memory only: the asynchronous
+/// buffer is chip memory there, and a synchronous buffer outside chip memory
+/// goes through a chip copy that is copied back and freed after the wait, or
+/// freed by the close after a break has reaped the request.
+#[test]
+fn device_io_bounces_through_chip_memory_below_kickstart_2() {
+    let source = shim("shim_hosted_amiga.c");
+    assert_order(
+        "set-buffer",
+        body(&source, "BOOL cl_device_set_buffer(void *handle, ULONG length)"),
+        &["SysBase->LibNode.lib_Version < 36", "? MEMF_CHIP | MEMF_PUBLIC | MEMF_CLEAR", ": MEMF_PUBLIC | MEMF_CLEAR);"],
+    );
+    assert_order(
+        "do-io",
+        body(&source, "LONG cl_device_do_io(void *handle, APTR data, ULONG length)"),
+        &[
+            "if (length != 0 && SysBase->LibNode.lib_Version < 36",
+            "&& (TypeOfMem(data) & MEMF_CHIP) == 0) {",
+            "device->bounce = AllocMem(length, MEMF_CHIP | MEMF_PUBLIC);",
+            "if (device->bounce == NULL) {",
+            "return -1;",
+            "memcpy(device->bounce, data, (size_t)length);",
+            "target = device->bounce;",
+            "device->request.io_Data = target;",
+            "SendIO(",
+            "error = (LONG)WaitIO(",
+            "memcpy(data, device->bounce, (size_t)length);",
+            "FreeMem(device->bounce, device->bounce_length);",
+            "device->bounce = NULL;",
+        ],
+    );
+    assert_order(
+        "close",
+        body(&source, "static void cl_device_close(cl_device *device)"),
+        &[
+            "(void)AbortIO((struct IORequest *)&device->request);",
+            "(void)WaitIO((struct IORequest *)&device->request);",
+            "if (device->bounce != NULL) {",
+            "FreeMem(device->bounce, device->bounce_length);",
+            "CloseDevice((struct IORequest *)&device->request);",
+        ],
+    );
+}

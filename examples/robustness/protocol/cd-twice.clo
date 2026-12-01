@@ -1,0 +1,15 @@
+// Current-directory probe for Kickstart 1.3: the program changes its directory
+// twice and returns normally. The Shell that started it must be back in its
+// own directory afterwards; the gate's walker reads the Shell's current
+// directory before and after.
+module robustness.protocol.cd_twice;
+
+import { setCurrentDir } from std.amiga.dos;
+import { println } from std.io;
+
+func main(): i32 {
+    let a: bool = setCurrentDir("SYS:Devs");
+    let b: bool = setCurrentDir("SYS:L");
+    println($"cdtwice: ok a {a} b {b}");
+    return 0;
+}

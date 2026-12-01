@@ -618,7 +618,7 @@ void *cl_dos_volumeinfo_new(char *path)
 {
     BPTR lock;
     cl_dos_volumeinfo *info;
-    struct FileInfoBlock fib;
+    struct FileInfoBlock *fib;
 
     if (path == NULL) {
         return NULL;
@@ -653,12 +653,22 @@ void *cl_dos_volumeinfo_new(char *path)
             }
         }
     }
-    if (info->name_len == 0 && Examine(lock, &fib)) {
-        ULONG length = cl_dos_text_length(
-            (const char *)fib.fib_FileName,
-            (ULONG)sizeof fib.fib_FileName);
-        memcpy(info->name, fib.fib_FileName, (size_t)length);
-        info->name_len = length;
+    /* The fallback name needs a FileInfoBlock, which DOS requires to be
+     * longword-aligned, so it is allocated. Without one the name stays
+     * empty, as after a failed Examine. */
+    if (info->name_len == 0) {
+        fib = (struct FileInfoBlock *)AllocMem(
+            (ULONG)sizeof *fib, MEMF_PUBLIC | MEMF_CLEAR);
+        if (fib != NULL) {
+            if (Examine(lock, fib)) {
+                ULONG length = cl_dos_text_length(
+                    (const char *)fib->fib_FileName,
+                    (ULONG)sizeof fib->fib_FileName);
+                memcpy(info->name, fib->fib_FileName, (size_t)length);
+                info->name_len = length;
+            }
+            FreeMem(fib, (ULONG)sizeof *fib);
+        }
     }
     info->free_bytes = cl_dos_bytes(
         info->info.id_NumBlocks - info->info.id_NumBlocksUsed,
@@ -751,8 +761,30 @@ BOOL cl_dos_rename(char *old_path, char *new_path)
     return Rename(old_path, new_path) ? TRUE : FALSE;
 }
 
-/* Change the process current directory; the old lock may be zero at the boot
- * volume root and is not unlocked in that case. */
+/* The directory the program started in. Its lock belongs to whoever started
+ * the program (the Shell, or Workbench), so the runtime never unlocks it; it
+ * may be 0, the boot volume's root. */
+static BPTR cl_dos_start_dir;
+
+/* Set once the first change has recorded the restore. */
+static int cl_dos_dir_changed;
+
+/* Put the program back in its starting directory and unlock the directory
+ * lock the runtime made. Runs from the exit registry on every exit. */
+static void cl_dos_restore_dir(void *unused)
+{
+    (void)unused;
+    if (cl_dos_dir_changed) {
+        UnLock(CurrentDir(cl_dos_start_dir));
+        cl_dos_dir_changed = 0;
+    }
+}
+
+/* Change the process current directory. The runtime holds at most one
+ * directory lock of its own: the first change keeps the starting directory and
+ * records its restore for the exit, and a later change unlocks the runtime's
+ * previous lock. When the restore cannot be recorded, the change is undone and
+ * false is returned. */
 BOOL cl_dos_set_current_dir(char *path)
 {
     BPTR lock;
@@ -766,64 +798,86 @@ BOOL cl_dos_set_current_dir(char *path)
         return FALSE;
     }
     old_lock = CurrentDir(lock);
-    if (old_lock != 0) {
+    if (cl_dos_dir_changed) {
         UnLock(old_lock);
+        return TRUE;
     }
+    if (!cl_res_track(cl_dos_restore_dir, &cl_dos_start_dir)) {
+        (void)CurrentDir(old_lock);
+        UnLock(lock);
+        return FALSE;
+    }
+    cl_dos_start_dir = old_lock;
+    cl_dos_dir_changed = 1;
     return TRUE;
 }
 
-/* Copy the current directory name through a temporary lock. */
+/* Copy the current directory name through a temporary lock. The
+ * FileInfoBlock is allocated because DOS requires it longword-aligned; when it
+ * cannot be allocated nothing is copied. */
 LONG cl_dos_current_dir_name(APTR buffer, ULONG capacity)
 {
     BPTR lock;
-    struct FileInfoBlock fib;
+    struct FileInfoBlock *fib;
     LONG copied = 0;
 
     if (buffer == NULL || capacity == 0) {
         return 0;
     }
-    lock = Lock("", SHARED_LOCK);
-    if (lock == 0) {
+    fib = (struct FileInfoBlock *)AllocMem(
+        (ULONG)sizeof *fib, MEMF_PUBLIC | MEMF_CLEAR);
+    if (fib == NULL) {
         return 0;
     }
-    if (Examine(lock, &fib)) {
-        ULONG length = cl_dos_text_length(
-            (const char *)fib.fib_FileName,
-            (ULONG)sizeof fib.fib_FileName);
-        copied = cl_dos_copy_name(buffer, capacity,
-                                  (const UBYTE *)fib.fib_FileName, length);
+    lock = Lock("", SHARED_LOCK);
+    if (lock != 0) {
+        if (Examine(lock, fib)) {
+            ULONG length = cl_dos_text_length(
+                (const char *)fib->fib_FileName,
+                (ULONG)sizeof fib->fib_FileName);
+            copied = cl_dos_copy_name(buffer, capacity,
+                                      (const UBYTE *)fib->fib_FileName, length);
+        }
+        UnLock(lock);
     }
-    UnLock(lock);
+    FreeMem(fib, (ULONG)sizeof *fib);
     return copied;
 }
 
-/* Copy the parent directory name through a current-directory lock. */
+/* Copy the parent directory name through a current-directory lock. The
+ * FileInfoBlock is allocated, as in cl_dos_current_dir_name; when it cannot
+ * be allocated nothing is copied. */
 LONG cl_dos_parent_dir_name(APTR buffer, ULONG capacity)
 {
     BPTR current_lock;
     BPTR parent_lock;
-    struct FileInfoBlock fib;
+    struct FileInfoBlock *fib;
     LONG copied = 0;
 
     if (buffer == NULL || capacity == 0) {
         return 0;
     }
-    current_lock = Lock("", SHARED_LOCK);
-    if (current_lock == 0) {
+    fib = (struct FileInfoBlock *)AllocMem(
+        (ULONG)sizeof *fib, MEMF_PUBLIC | MEMF_CLEAR);
+    if (fib == NULL) {
         return 0;
     }
-    parent_lock = ParentDir(current_lock);
-    if (parent_lock != 0 && Examine(parent_lock, &fib)) {
-        ULONG length = cl_dos_text_length(
-            (const char *)fib.fib_FileName,
-            (ULONG)sizeof fib.fib_FileName);
-        copied = cl_dos_copy_name(buffer, capacity,
-                                  (const UBYTE *)fib.fib_FileName, length);
+    current_lock = Lock("", SHARED_LOCK);
+    if (current_lock != 0) {
+        parent_lock = ParentDir(current_lock);
+        if (parent_lock != 0 && Examine(parent_lock, fib)) {
+            ULONG length = cl_dos_text_length(
+                (const char *)fib->fib_FileName,
+                (ULONG)sizeof fib->fib_FileName);
+            copied = cl_dos_copy_name(buffer, capacity,
+                                      (const UBYTE *)fib->fib_FileName, length);
+        }
+        if (parent_lock != 0) {
+            UnLock(parent_lock);
+        }
+        UnLock(current_lock);
     }
-    if (parent_lock != 0) {
-        UnLock(parent_lock);
-    }
-    UnLock(current_lock);
+    FreeMem(fib, (ULONG)sizeof *fib);
     return copied;
 }
 
@@ -4214,6 +4268,8 @@ typedef struct cl_device {
     struct MsgPort *port;
     APTR buffer;             /* device-owned asynchronous buffer */
     ULONG buffer_length;
+    APTR bounce;             /* chip copy of a synchronous buffer, below V36 */
+    ULONG bounce_length;
     cl_window *window_ref;   /* console window reference, or NULL */
     int pending;
     cl_res res;              /* recorded once the device is open */
@@ -4293,7 +4349,8 @@ static void cl_device_discard(cl_device *device)
     cl_window_release(window);
 }
 
-/* Abort a pending request and close the device. */
+/* Abort a pending request and close the device. A chip bounce buffer that a
+ * break left behind is freed once the request has been reaped. */
 static void cl_device_close(cl_device *device)
 {
     cl_window *window;
@@ -4306,6 +4363,11 @@ static void cl_device_close(cl_device *device)
         (void)AbortIO((struct IORequest *)&device->request);
         (void)WaitIO((struct IORequest *)&device->request);
         device->pending = 0;
+    }
+    if (device->bounce != NULL) {
+        FreeMem(device->bounce, device->bounce_length);
+        device->bounce = NULL;
+        device->bounce_length = 0;
     }
     if (device->request.io_Device != NULL) {
         CloseDevice((struct IORequest *)&device->request);
@@ -4402,7 +4464,11 @@ BOOL cl_device_command(void *handle, UWORD command)
     return TRUE;
 }
 
-/* Reserve a device-owned asynchronous buffer. Length 0 releases it. */
+/* Reserve a device-owned asynchronous buffer. Length 0 releases it. Before
+ * Kickstart 2.0 the standard read and write commands of trackdisk-class
+ * devices transfer by DMA, which reaches only chip memory, so the buffer is
+ * chip memory there. Commands that DMA straight into the buffer on every
+ * version, such as trackdisk's raw reads, get no such help at 2.0 and later. */
 BOOL cl_device_set_buffer(void *handle, ULONG length)
 {
     cl_device *device = (cl_device *)handle;
@@ -4416,7 +4482,10 @@ BOOL cl_device_set_buffer(void *handle, ULONG length)
         device->request.io_Length = 0;
         return TRUE;
     }
-    device->buffer = AllocMem(length, MEMF_PUBLIC | MEMF_CLEAR);
+    device->buffer = AllocMem(length,
+                              SysBase->LibNode.lib_Version < 36
+                                  ? MEMF_CHIP | MEMF_PUBLIC | MEMF_CLEAR
+                                  : MEMF_PUBLIC | MEMF_CLEAR);
     if (device->buffer == NULL) {
         return FALSE;
     }
@@ -4461,10 +4530,19 @@ BOOL cl_device_set_offset(void *handle, ULONG offset)
 }
 
 /* Run a synchronous request over the caller's buffer. The buffer stays alive
- * for the call, so no pointer outlives the caller's scope. */
+ * for the call, so no pointer outlives the caller's scope.
+ *
+ * Before Kickstart 2.0 trackdisk-class reads and writes transfer by DMA, which
+ * reaches only chip memory. A buffer outside chip memory there goes through a
+ * chip copy: the
+ * caller's bytes are copied in, the request runs over the copy, and the copy
+ * comes back after the request, so the caller's buffer holds the result either
+ * way (after a write the bytes are unchanged). A failed copy allocation returns
+ * -1 without sending the request. */
 LONG cl_device_do_io(void *handle, APTR data, ULONG length)
 {
     cl_device *device = (cl_device *)handle;
+    APTR target = data;
     LONG error;
 
     if (device == NULL || device->pending) {
@@ -4473,13 +4551,29 @@ LONG cl_device_do_io(void *handle, APTR data, ULONG length)
     if (data == NULL && length != 0) {
         return -1;
     }
-    device->request.io_Data = data;
+    if (length != 0 && SysBase->LibNode.lib_Version < 36
+        && (TypeOfMem(data) & MEMF_CHIP) == 0) {
+        device->bounce = AllocMem(length, MEMF_CHIP | MEMF_PUBLIC);
+        if (device->bounce == NULL) {
+            return -1;
+        }
+        device->bounce_length = length;
+        memcpy(device->bounce, data, (size_t)length);
+        target = device->bounce;
+    }
+    device->request.io_Data = target;
     device->request.io_Length = length;
     device->pending = 1;
     SendIO((struct IORequest *)&device->request);
     cl_wait_io_or_break((struct IORequest *)&device->request, &device->pending);
     error = (LONG)WaitIO((struct IORequest *)&device->request);
     device->pending = 0;
+    if (device->bounce != NULL) {
+        memcpy(data, device->bounce, (size_t)length);
+        FreeMem(device->bounce, device->bounce_length);
+        device->bounce = NULL;
+        device->bounce_length = 0;
+    }
     if (device->buffer != NULL) {
         device->request.io_Data = device->buffer;
         device->request.io_Length = device->buffer_length;

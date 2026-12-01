@@ -384,9 +384,11 @@ sdk-a500-exec:
 	docker/scripts/a500-exec-smoke.sh build/clorraine/exec-demo/hosted-amiga-13/exec-demo
 
 # A500/KS1.3 fault-cleanup gate: boots the licensed Workbench 1.3.5 HDF, runs
-# the fault-cleanup probes between walker snapshots, and asserts that every
-# probe leaves the system state unchanged. Its last case is the screen-text
-# crash-safety probe, whose clipped text is compared in the native capture.
+# the fault-cleanup and protocol probes between walker snapshots, and asserts
+# that every probe leaves the system state unchanged, including the Shell's
+# current directory. The screen-text crash-safety probe's clipped text is
+# compared in the native capture; the last case reads a disk block into memory
+# outside chip RAM.
 sdk-a500-fault-cleanup:
 	$(DOCKER_MAKE) exec CMD="cargo build --workspace --quiet"
 	docker/scripts/a500-fault-cleanup-smoke.sh
