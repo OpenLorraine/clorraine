@@ -111,6 +111,10 @@ Examples include:
   pointer, such as an `openScreen` title or a `createPublicPort` name, lives
   only until the function that opened the screen or port returns. Keep the
   text in a named `String` that outlives the screen or port (issue #149).
+- Compile time doubles with each nested loop, so about 20 nested loops stall
+  the compiler and the language server (issue #156). A long run of statements
+  that each wrap the previous binding's inferred type grows compile time and
+  output size faster than the source (issue #159).
 
 Each case has a workaround in the
 [authoritative limitations document](https://github.com/OpenLorraine/clorraine/blob/main/docs/known-limitations.md).

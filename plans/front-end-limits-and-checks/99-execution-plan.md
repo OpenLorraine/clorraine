@@ -2,15 +2,23 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-01 10:30
-> **Progress**: 0/38 tasks (0%)
+> **Last Updated**: 2026-12-01 11:54
+> **Progress**: 0/40 tasks (0%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
 
-Six phases, by severity: the two critical findings first, then the literal fix, the field-move
-spec ruling, the staged `embed`, and the close-out. Each feature phase follows spec tests → red →
-implement → green → impl tests → gate, and lands in one commit with its docs.
+Six phases, by severity:
+1. The critical nesting finding.
+2. The critical generic-recursion finding.
+3. The literal fix.
+4. The field-move spec ruling.
+5. The staged `embed`.
+6. The close-out.
+
+Each feature phase follows spec tests → red → implement → green → implementation tests → gate, and
+lands in one commit with its docs. The preflight report ([00-preflight-report.md](00-preflight-report.md))
+records the corrections folded in here.
 
 **🚨 Update this document after EACH completed task!**
 
@@ -20,14 +28,14 @@ implement → green → impl tests → gate, and lands in one commit with its do
 
 | Phase | Title | Tasks |
 |---|---|---|
-| 1 | Nesting limits (#62) | 9 |
-| 2 | Generic recursion (#63) | 7 |
+| 1 | Nesting limits (#62) | 10 |
+| 2 | Generic recursion and instantiation size (#63) | 9 |
 | 3 | Literals (#73) | 7 |
-| 4 | Field moves out of temporaries (#90 item) | 6 |
+| 4 | Field moves out of temporaries (#90 item) | 5 |
 | 5 | `embed` staged (#89 item) | 6 |
 | 6 | Close-out | 3 |
 
-**Total: 38 tasks across 6 phases**
+**Total: 40 tasks across 6 phases**
 
 > **⚠️ EXECUTION RULE — APPLIES TO EVERY AGENT EXECUTING THIS PLAN:**
 >
@@ -49,54 +57,95 @@ implement → green → impl tests → gate, and lands in one commit with its do
 ## Phase 1: Nesting limits
 
 > **Phase baseline tree**: _(recorded by exec-plan)_
-> **Reasoning**: xhigh — parser and entry-point change on every route; stack sizing; adversarial inputs
+> **Reasoning**: xhigh — parser and entry-point change on every route; tree-height and speculation bounds; stack sizing; adversarial inputs
 
 ### Step 1.1: Specification tests
 
-**Reference**: [03-01](03-01-nesting-limits.md) · AR-2, AR-8..AR-12, AR-22..AR-24
+**Reference**: [03-01](03-01-nesting-limits.md) · AR-2, AR-8..AR-12, AR-22..AR-24 · PF-001..PF-006, PF-017, PF-019
 
-- [ ] 1.1.1 [spec-author] Add the E20009 row to `spec/14-diagnostics.md` §12 (AR-11 text), the golden `spec/tests/compile-fail/E20009_nesting_too_deep.clo`, `"E20009"` in `ASSERTED_CODES`; write ST-1..ST-13 in `compiler/tests/front_end_limits_spec_test.rs` and ST-14 in `compiler/tests/lsp_spec_test.rs` (07 §Nesting)
-- [ ] 1.1.2 Red phase: run the new cases on the base compiler; record which crash, which pass (ST-1..ST-5 at 1,000 may already pass on some shapes), and why
+- [ ] 1.1.1 [spec-author] Spec text, registry consumers, and the new suites:
+  - Spec rows: the E20009 row in `spec/14-diagnostics.md` §12 (AR-11 text) and in the `spec/01-lexical.md` §12 code table.
+  - The golden `spec/tests/compile-fail/E20009_nesting_too_deep.clo` (1,100 parentheses inside `main`).
+  - Registry consumers: `"E20009"` in `ASSERTED_CODES` and in `stage_spec_test.rs` `UNACCEPTABLE_CODES`; `dx_tooling_impl_test.rs:53` counts 118 rows.
+  - `compiler/tests/front_end_limits_spec_test.rs`, holding:
+    - an `RDC_ASAN` branch, a `try_wait` time limit, `VmHWM` polling, and the source generators;
+    - the `#[ignore]` writer of the ST-1..ST-6 inputs for the Windows run;
+    - ST-1..ST-13, ST-50, and ST-51..ST-59.
+  - `compiler/tests/front_end_limits_impl_test.rs`, holding its module doc only.
+  - ST-14 and ST-60 in `compiler/tests/lsp_spec_test.rs`.
+  - Source: 07 §Nesting.
+- [ ] 1.1.2 Red phase: run the new cases on the base compiler. Record which ones crash, hang, or fail, and why. The guard ST-9 passes; the accepted sizes of ST-1..ST-5 may already pass where the stack suffices (ST-5 does), and their failing counterpart is ST-6.
 
 ### Step 1.2: Implementation
 
-- [ ] 1.2.1 Parser counters, limits, E20009 report, and the bounded skip to end of file; the template sub-parser inherits the counters (03-01 §Proposed 1–3) — `compiler/src/parse/{mod,expr,stmt,types}.rs`, `compiler/src/analysis.rs`
-- [ ] 1.2.2 `compiler/src/stack.rs` with `run_on_compiler_stack` (panic re-raised, spawn failure message, exit 1) and its use in `driver::run`, the `clorraine` entry, and the LSP stdio loop (03-01 §Proposed 4) — `compiler/src/{lib,stack,driver,main,clorraine_main,lsp_main}.rs`, `compiler/src/lsp/server.rs`
-- [ ] 1.2.3 Measure the per-construct stack at the limit on the Linux debug build and the Windows release build (`make dist` candidate on the Windows test host); set `COMPILER_STACK_BYTES`; record the table in 03-01 §Measured stack
-- [ ] 1.2.4 Green phase: ST-1..ST-14 pass; ST-1..ST-6 inputs pass on the Windows test host; record both in this task's note
+- [ ] 1.2.1 Parser bounds — `compiler/src/parse/{mod,expr,stmt,types}.rs`, `compiler/src/analysis.rs` (03-01 §Proposed 1–4):
+  - the unit of nesting;
+  - node heights;
+  - the descent counter at every child start;
+  - the type levels, with the reset at an extent and the count toward `depth`;
+  - E20009 at the first crossing, even while speculating;
+  - `too_deep`, which stops building nodes, drops later parser diagnostics, and returns `None` for the abandoned statement;
+  - the template sub-parser hands `too_deep` back to the enclosing parser.
+- [ ] 1.2.2 The failed-speculation memo, keyed by position, kind, `angle_depth`, and `pending_gt`, including the caller's rewind at `parse/expr.rs:422`; and the descent guard while an attempt has already failed (03-01 §Proposed 5) — `compiler/src/parse/{mod,expr,types}.rs`
+- [ ] 1.2.3 Measure the stack on the 1.2.2 build, before the helper exists, and record the table in 03-01 §Measured stack. Any instrumentation stays uncommitted. (03-01 §Proposed 7.)
+  - **Linux debug:** per construct at exactly the limit, the smallest `ulimit -s` that passes, by binary search on the main thread. Include the LSP walkers and the drop of a maximum-height tree.
+  - **Windows release:** the per-level cost from the overflow depth of the `make dist` `clc.exe` on its fixed main-thread stack.
+  - **Constant:** compute `COMPILER_STACK_BYTES` (worst per-level cost × 1,024 × 4, rounded up to a power of two MiB).
+- [ ] 1.2.4 `compiler/src/stack.rs` and its use in the three binary entry points only (03-01 §Proposed 6) — `compiler/src/{lib,stack,main,clorraine_main,lsp_main}.rs`:
+  - `spawn_with_stack`, on a thread named `main`, that re-raises a panic;
+  - `run_on_compiler_stack`, which on a failed spawn prints `error: cannot start the compiler thread: <reason>` and exits 1;
+  - `COMPILER_STACK_BYTES` from 1.2.3.
+- [ ] 1.2.5 Green phase: ST-1..ST-14, ST-50, and ST-51..ST-60 pass. On the Windows test host, the head `make dist` release `clc.exe` passes the ST-1..ST-6 inputs at full stack (03-06 §Gates). Record the Windows table in this task's note.
 
 ### Step 1.3: Implementation tests and gate
 
-- [ ] 1.3.1 Impl pins (07 §Implementation tests: counters, routes, sub-parser, stack helper, entry points) — `compiler/tests/front_end_limits_impl_test.rs`, unit tests in `parse/` and `stack.rs`
-- [ ] 1.3.2 Docs: CHANGELOG `[Unreleased]` (E20009 and its limits); known limitations, docs and site (nesting and type limits with workarounds; the vbcc 128-block row citing #50) (03-06)
-- [ ] 1.3.3 Phase gate: `make check` and `make asan`; reviews per 03-06 §Reviews; fix findings; commit
+- [ ] 1.3.1 Implementation pins (07 §Implementation tests: per-construct boundaries, height and descent, memo, sub-parser, routes, stack helper, the margin test at a quarter of the stack, entry points) — `compiler/tests/front_end_limits_impl_test.rs`, and unit tests in `parse/` and `stack.rs` that run at the limit only on `spawn_with_stack`
+- [ ] 1.3.2 Docs (03-06):
+  - `CHANGELOG.md` `[Unreleased]`: E20009 and its limits.
+  - Known limitations, docs and site: the nesting and type limits with their workarounds (a design limit, no issue); the stack reservation; the vbcc 128-block and clang 256-bracket rows (#50).
+- [ ] 1.3.3 Phase gate: `make check` and `make asan`; an empty base/head emitted-C diff; reviews per 03-06 §Reviews; fix findings; commit
 
 **Verify (gate)**: `make check && make asan`
 
 ---
 
-## Phase 2: Generic recursion
+## Phase 2: Generic recursion and instantiation size
 
 > **Phase baseline tree**: _(recorded by exec-plan)_
-> **Reasoning**: high — type-stage and ownership-stage changes with termination arguments
+> **Reasoning**: high — type-stage, borrow-predicate, and ownership-stage changes with termination arguments
 
 ### Step 2.1: Specification tests
 
-**Reference**: [03-02](03-02-generic-recursion.md) · AR-3, AR-13, AR-25
+**Reference**: [03-02](03-02-generic-recursion.md) · AR-3, AR-13, AR-25, AR-27 · PF-007..PF-009, PF-021
 
-- [ ] 2.1.1 [spec-author] Write ST-15..ST-23 in `compiler/tests/front_end_limits_spec_test.rs` (07 §Generic recursion)
-- [ ] 2.1.2 Red phase: ST-15, ST-16, ST-19..ST-22 time out on the base; ST-17, ST-18, ST-23 pass (guards); record
+- [ ] 2.1.1 [spec-author] Write ST-15..ST-23 and ST-62..ST-64 in `compiler/tests/front_end_limits_spec_test.rs` (07 §Generic recursion)
+- [ ] 2.1.2 Red phase. Record the results:
+  - ST-15, ST-16, ST-19..ST-22, and ST-63 time out on the base; ST-64 runs slowly or exhausts memory.
+  - ST-23 and ST-62 time out on the base (borrow predicates).
+  - ST-17 and ST-18 pass (guards); ST-9 still passes.
 
 ### Step 2.2: Implementation
 
-- [ ] 2.2.1 Explicit-argument containment check on the direct and dot routes (03-02 §Proposed 1) — `compiler/src/sema/call.rs`
-- [ ] 2.2.2 Measure the largest instance type size and instance count over the spec corpus, `examples/`, `benchmarks/`, and the standard library; set the caps; record in 03-02 §Measured caps; thread `Diagnostics` through the three collectors and add the depth, type-size, and count caps with E10305 (03-02 §Proposed 2–3) — `compiler/src/own/generics.rs`, `compiler/src/own.rs`
-- [ ] 2.2.3 Green phase: ST-15..ST-23 pass
+- [ ] 2.2.1 The explicit-argument containment check in the explicit branches, `sema/call.rs:631-649` and `:1219-1238` (03-02 §Proposed 1) — `compiler/src/sema/call.rs`
+- [ ] 2.2.2 The per-query memo by (type, depth) in `lend_capable_within`, `can_hold_view_within`, `can_hold_pointer_within`, and `embeds_by_value`, with identical answers (03-02 §Proposed 3, 5) — `compiler/src/borrow.rs`, `compiler/src/sema/items.rs`
+- [ ] 2.2.3 Measure the largest instance type size and instance count over the spec corpus, `examples/`, `benchmarks/`, and the standard library, with uncommitted instrumentation, and record them in 03-02 §Measured caps. Then (03-02 §Proposed 2, 3, 6) — `compiler/src/types/mod.rs`, `compiler/src/sema/{call,items}.rs`:
+  - set the caps in `types/mod.rs`: `MAX_INSTANCE_DEPTH = 96`, `MAX_INSTANCE_TYPE_SIZE`, `MAX_INSTANCES`;
+  - add the type-stage caps at instantiated call types and at struct-field substitution, with E10305 and the unknown type after a report.
+- [ ] 2.2.4 The collector backstops (03-02 §Proposed 4) — `compiler/src/own/generics.rs`, `compiler/src/own.rs`:
+  - `Diagnostics` and site spans threaded through the three collectors;
+  - the depth, size, and count tests;
+  - the `tripped` flag;
+  - `own::check` returns right after collection when the flag is set;
+  - the doc comments at `own/generics.rs:9-10` and `:136-145` corrected.
+- [ ] 2.2.5 Green phase: ST-15..ST-23 and ST-62..ST-64 pass
 
 ### Step 2.3: Implementation tests and gate
 
-- [ ] 2.3.1 Impl pins (containment per constructor; collectors' caps and diagnostics) and docs (CHANGELOG; known limitations: the instantiation caps and values) — `compiler/tests/front_end_limits_impl_test.rs`, `CHANGELOG.md`, `docs/known-limitations.md`, `site/guide/known-limitations.md`
-- [ ] 2.3.2 Phase gate: `make check` and `make asan`; reviews per 03-06; fix findings; commit
+- [ ] 2.3.1 Implementation pins: containment per constructor; the type-stage caps; the collectors' flag and early return; the memo gives the same answers. Docs:
+  - `CHANGELOG.md`.
+  - Known limitations: the instantiation caps and their values; the conservative answer for types deeper than 32 levels. Keep the nested-loop (#156) and inferred-chain (#159) rows that the preflight added to §8 and the site summary.
+  - Files: `compiler/tests/front_end_limits_impl_test.rs`, `CHANGELOG.md`, `docs/known-limitations.md`, `site/guide/known-limitations.md`.
+- [ ] 2.3.2 Phase gate: `make check` and `make asan`; reviews per 03-06, with the emission-integrity auditor and an empty base/head diff; fix findings; commit
 
 **Verify (gate)**: `make check && make asan`
 
@@ -105,25 +154,29 @@ implement → green → impl tests → gate, and lands in one commit with its do
 ## Phase 3: Literals
 
 > **Phase baseline tree**: _(recorded by exec-plan)_
-> **Reasoning**: high — AST representation change across the compiler; checker state
+> **Reasoning**: high — AST representation change across the compiler; scoped checker state
 
 ### Step 3.1: Specification tests
 
-**Reference**: [03-03](03-03-literals.md) · AR-6, AR-14, AR-15, AR-26
+**Reference**: [03-03](03-03-literals.md) · AR-6, AR-14, AR-15, AR-26 · PF-010..PF-012
 
-- [ ] 3.1.1 [spec-author] Add the golden `spec/tests/compile-fail/E10202_unannotated_literal_overflow.clo`; write ST-24..ST-36 in `compiler/tests/front_end_limits_spec_test.rs` (07 §Literals)
-- [ ] 3.1.2 Red phase: ST-24..ST-28 fail on the base (accepted or invalid C); ST-29..ST-36 pass (guards); record
+- [ ] 3.1.1 [spec-author] Add the golden `spec/tests/compile-fail/E10202_unannotated_literal_overflow.clo`. Write ST-24..ST-36, ST-65..ST-68, and ST-74 in `compiler/tests/front_end_limits_spec_test.rs` (07 §Literals).
+- [ ] 3.1.2 Red phase. Record the results: ST-24..ST-28 fail on the base (accepted, or invalid C); ST-29..ST-36, ST-65..ST-68, and ST-74 pass (guards).
 
 ### Step 3.2: Implementation
 
-- [ ] 3.2.1 `Radix` on `Token::Int` and `ExprKind::Int`; every pattern site updated; emitted C for the spec corpus, `examples/`, and `benchmarks/` byte-identical to the base (03-03 §Proposed 1) — `compiler/src/{token.rs,lex/,ast/expr.rs}` and the pattern sites
-- [ ] 3.2.2 Pending-default check, cleared by adaptation and casts, reported at the end of each full expression; negation rule (03-03 §Proposed 2) — `compiler/src/sema/{expr,ops,mod}.rs`
-- [ ] 3.2.3 Green phase: ST-24..ST-36 pass
+- [ ] 3.2.1 `Radix` on `TokenKind::Int` and `ExprKind::Int`; every pattern site and unit test updated. The emitted C for the spec corpus, `examples/`, and `benchmarks/` is byte-identical to the base (03-03 §Proposed 1). Files: `compiler/src/{token.rs,lex/,ast/expr.rs}` and the pattern sites.
+- [ ] 3.2.2 Pending defaults (03-03 §Proposed 2) — `compiler/src/sema/{expr,ops,call,stmt,items,mod}.rs`:
+  - recorded only when there is no expected type, and never in a type-parameter context;
+  - cleared by any later integer typing and by casts;
+  - the negation rule;
+  - the per-full-expression mark and flush, including module-level initializers.
+- [ ] 3.2.3 Green phase: ST-24..ST-36, ST-65..ST-68, and ST-74 pass
 
 ### Step 3.3: Implementation tests and gate
 
-- [ ] 3.3.1 Impl pins (radix per form; pending defaults cleared) and docs (CHANGELOG: programs that compiled before now fail; known limitations: the oversized hex/binary row citing #155)
-- [ ] 3.3.2 Phase gate: `make check` and `make asan`; reviews per 03-06 (with the emission-integrity auditor); fix findings; commit
+- [ ] 3.3.1 Implementation pins (the radix for each form; pending defaults recorded, cleared, and scoped). Docs: `CHANGELOG.md` (programs that compiled before now fail); known limitations (the oversized hex and binary row, #155).
+- [ ] 3.3.2 Phase gate: `make check` and `make asan`; an empty base/head emitted-C diff; reviews per 03-06, with the emission-integrity auditor; fix findings; commit
 
 **Verify (gate)**: `make check && make asan`
 
@@ -132,23 +185,22 @@ implement → green → impl tests → gate, and lands in one commit with its do
 ## Phase 4: Field moves out of temporaries
 
 > **Phase baseline tree**: _(recorded by exec-plan)_
-> **Reasoning**: medium — spec text and pinning tests; code only if the tests show a gap
+> **Reasoning**: medium — spec text and pinning tests; no lowering change (AR-29)
 
 ### Step 4.1: Specification tests
 
-**Reference**: [03-04](03-04-temporary-field-moves.md) · AR-20
+**Reference**: [03-04](03-04-temporary-field-moves.md) · AR-20, AR-29 · PF-013, PF-014
 
-- [ ] 4.1.1 [spec-author] Apply the spec amendments (03-04 §Spec amendments); write ST-37..ST-44 in `compiler/tests/front_end_limits_spec_test.rs` (07 §Field moves)
-- [ ] 4.1.2 Red phase: run ST-37..ST-44 on the base; the spec now admits behavior the compiler already has, so passing cases are expected — record each, and any case whose release point or acceptance differs
+- [ ] 4.1.1 [spec-author] Apply the spec amendments (03-04 §Spec amendments). Write ST-37..ST-44 and ST-69 in `compiler/tests/front_end_limits_spec_test.rs`, with the `Tok` fixture (07 §Field moves).
+- [ ] 4.1.2 Red phase: run ST-37..ST-44 and ST-69 on the base, under ASan too. All are expected to pass, since the spec now admits behavior the compiler already has. If an admitted shape is rejected, leaks, or is released twice, mark this task `[!]` and return to the owner with the evidence (03-04 §Code).
 
-### Step 4.2: Implementation
+### Step 4.2: Green
 
-- [ ] 4.2.1 Fix every difference the red phase recorded (release at statement end; acceptance of each shape) in `compiler/src/own/`, or record "none"
-- [ ] 4.2.2 Green phase: ST-37..ST-44 pass
+- [ ] 4.2.1 Green phase: ST-37..ST-44 and ST-69 pass, with the `make asan` evidence recorded
 
-### Step 4.3: Implementation tests and gate
+### Step 4.3: Docs and gate
 
-- [ ] 4.3.1 Impl pins for any code change from 4.2.1 (or record none); docs (CHANGELOG: field moves out of temporaries are part of the language)
+- [ ] 4.3.1 Docs: `CHANGELOG.md` (field moves out of temporaries are part of the language). Known limitations, docs and site (03-04 §Known limitations): the late release (#157), `[mk(1)][0].a` (#150), and the existing #108, #110, and #136 rows named as deviations.
 - [ ] 4.3.2 Phase gate: `make check` and `make asan`; reviews per 03-06; fix findings; commit
 
 **Verify (gate)**: `make check && make asan`
@@ -158,24 +210,29 @@ implement → green → impl tests → gate, and lands in one commit with its do
 ## Phase 5: `embed` staged
 
 > **Phase baseline tree**: _(recorded by exec-plan)_
-> **Reasoning**: medium — spec status and diagnostics; authorized oracle amendments
+> **Reasoning**: medium — spec status and one diagnostic reporter; one authorized oracle amendment
 
 ### Step 5.1: Specification tests
 
-**Reference**: [03-05](03-05-embed-staged.md) · AR-5, AR-18, AR-21
+**Reference**: [03-05](03-05-embed-staged.md) · AR-5, AR-18, AR-28 (supersedes AR-21) · PF-015, PF-016
 
-- [ ] 5.1.1 [spec-author] Apply the spec amendments (03-05 §Spec amendments); add the golden `E90006_embed_staged.clo` and `"E90006"` to `ASSERTED_CODES`; update the E10214 exclusion reason; amend the three `def_strict_build_integrity_spec_test.rs` assertions (AR-21); write ST-45..ST-50 in `compiler/tests/front_end_limits_spec_test.rs`
-- [ ] 5.1.2 Red phase: ST-45..ST-47, ST-49, ST-50 (E90006) and the amended assertions fail on the base; ST-48 passes (guard); record
+- [ ] 5.1.1 [spec-author]
+  - Apply the spec amendments (03-05 §Spec amendments).
+  - Add the golden `E90006_embed_staged.clo`.
+  - Registry consumers: `"E90006"` in `ASSERTED_CODES` and in `stage_spec_test.rs` `UNACCEPTABLE_CODES`; the E10214 exclusion reason; `dx_tooling_impl_test.rs:53` counts 119 rows.
+  - Amend the module-`const` test in `def_strict_build_integrity_spec_test.rs` (AR-28).
+  - Write ST-45..ST-49 and ST-70..ST-73 in `compiler/tests/front_end_limits_spec_test.rs`.
+- [ ] 5.1.2 Red phase. Record the results: ST-45, ST-49, ST-70..ST-73 and the amended assertion fail on the base; ST-46..ST-48 pass (guards).
 
 ### Step 5.2: Implementation
 
-- [ ] 5.2.1 E90006 in constant contexts, E10213 outside, no E10224 after E90006 (03-05 §Code) — `compiler/src/sema/expr.rs`, `compiler/src/consts/mod.rs`
-- [ ] 5.2.2 Green phase: ST-45..ST-50 and the amended assertions pass
+- [ ] 5.2.1 E90006 from the constant folder wherever it folds an `embed` (module `const`, array extent, `case` label, enum member value, nested `len`). Sema reports E10213 only outside a constant context and sets the context for `case` labels (03-05 §Code). Files: `compiler/src/consts/mod.rs`, `compiler/src/sema/{expr,stmt,items}.rs`.
+- [ ] 5.2.2 Green phase: ST-45..ST-49, ST-70..ST-73, and the amended assertion pass
 
 ### Step 5.3: Implementation tests and gate
 
-- [ ] 5.3.1 Amend the matching pins in `def_strict_build_integrity_impl_test.rs` (AR-21) and add a pin for the single report per site; docs (CHANGELOG; known limitations: `embed` staged)
-- [ ] 5.3.2 Phase gate: `make check` and `make asan`; reviews per 03-06; fix findings; commit
+- [ ] 5.3.1 Amend the module-`const` pin and its doc comment in `def_strict_build_integrity_impl_test.rs` (`:259-299`, AR-28), and add a pin for the single report per site. Docs: `CHANGELOG.md`; known limitations (`embed` staged, #158).
+- [ ] 5.3.2 Phase gate: `make check` and `make asan`; an empty base/head emitted-C diff; reviews per 03-06; fix findings; commit
 
 **Verify (gate)**: `make check && make asan`
 
@@ -186,9 +243,11 @@ implement → green → impl tests → gate, and lands in one commit with its do
 > **Phase baseline tree**: _(recorded by exec-plan)_
 > **Reasoning**: medium — docs and evidence; no behavior change
 
-- [ ] 6.1.1 Final docs pass: CHANGELOG, both known-limitations files, spec mirrors, AGENTS.md; nothing stale (03-06 §Docs)
-- [ ] 6.1.2 Plan gate: `make verify`; the Windows release `clc` from `make dist` passes the ST-1..ST-6 inputs on the Windows test host
-- [ ] 6.1.3 Close-out: roadmap rows and index status; with the owner's approval, close #62, #63, #73, tick the R4 items on #89 and #90, and comment on (and close) #43 (03-06 §Issue close-out)
+- [ ] 6.1.1 Final docs pass: `CHANGELOG.md`, both known-limitations files, the spec mirrors, and `AGENTS.md`; nothing stale (03-06 §Docs)
+- [ ] 6.1.2 Plan gate: `make verify`. The final `make dist` Windows release `clc.exe` passes the ST-1..ST-6 inputs on the Windows test host; record its table.
+- [ ] 6.1.3 Close-out, once the phase commits are on `origin/main` (pushing needs the owner's approval) (03-06 §Issue close-out):
+  - update the roadmap rows and the index status;
+  - with the owner's approval, close #62, #63, and #73, tick the R4 items on #89 and #90, and comment on #43 (closing it), citing the commit hashes.
 
 **Verify (gate)**: `make verify`
 
@@ -197,9 +256,9 @@ implement → green → impl tests → gate, and lands in one commit with its do
 ## Dependencies
 
 ```
-Phase 1 (nesting; the parser type limit bounds Phase 2's containment walk)
+Phase 1 (nesting; the parser's type limit bounds Phase 2's containment walk)
     ↓
-Phase 2 ── Phase 3 ── Phase 4 ── Phase 5   (independent; run in this order)
+Phase 2 ── Phase 3 ── Phase 4 ── Phase 5   (no code dependency between them; run in this order)
     ↓
 Phase 6
 ```
@@ -211,10 +270,10 @@ Phase 6
 **Feature is complete when:**
 
 1. ✅ All phases completed
-2. ✅ `make verify` passes; the Windows deep cases pass
+2. ✅ `make verify` passes, and the Windows deep cases pass
 3. ✅ No warnings or errors on any leg
-4. ✅ No dead code
-5. ✅ No input can crash or hang `clc`, `clorraine`, or the LSP through nesting or polymorphic recursion
+4. ✅ No dead code; no measurement instrumentation left behind
+5. ✅ No source nesting crashes `clc`, `clorraine`, or the LSP. Polymorphic recursion, speculative parsing, and instantiated type size cannot hang them. The nested-loop (#156) and inferred-chain (#159) costs are recorded as known limitations (AR-30).
 6. ✅ Documentation updated in each phase's commit
 7. ✅ Each phase reviewed per 03-06
 8. ✅ Post-completion project re-analysis (handled by the exec-plan skill)

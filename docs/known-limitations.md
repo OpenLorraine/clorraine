@@ -337,6 +337,8 @@ cases.
 | A `let` in a nested C `for` whose conditions make temporaries and whose inner body has a `continue` (issue #137) | Rejected with a false `E10021` ("may be used before it is initialized"). | Move the `let` out of the inner loop, or restructure the `continue`. |
 | A freestanding program that calls a text-making `ffi` helper (`ffi text` with `text(7)`) (issue #138) | The emitted C uses `FreeString` and `cl_text_i32`, which the freestanding shim does not declare. | Avoid owned text in freestanding programs. |
 | `offsetof` under vbcc (#150) | vbcc's headers do not declare `offsetof` for the emitted unit, so a hosted-amiga program that uses `offsetof` fails the vbcc build with an implicit declaration; m68k GCC builds it. | Use m68k GCC for a program that needs `offsetof`. |
+| Nested loops (issue #156) | The ownership check of a loop body runs at least twice per nesting level, so compile time doubles with each nested loop: 14 nested `while` loops take about 3 s on a debug build and 20 take about 37 s on a release build. The language server runs the same check on every edit. | Keep loops shallow; move an inner loop into a helper function. |
+| A long run of statements that each wrap the previous binding's inferred type (`let a1 = [a0]; let a2 = [a1]; …`) (issue #159) | Compile time, memory, and emitted C size grow faster than the source: 1,500 such statements take about 3 s and emit 3.5 MB of C. | Keep value types shallow: a struct of fixed shape does not grow with each statement. |
 
 The enum member policy uses the target ABI layout for `sizeof`, so an enum
 member's emitted value agrees with the runtime C `sizeof`. A value-position `const` that reads
