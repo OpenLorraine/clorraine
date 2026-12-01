@@ -88,7 +88,7 @@ let l2 = l1;                             // move; l1 is no longer usable
 
 A move-only struct moves as a whole, and it can also be moved field by field
 at the top level (O4). Partial moves are limited to top-level fields of owned
-locals and `take` parameters.
+locals and `take` parameters, and field paths out of a temporary.
 
 ```clorraine
 struct Pair { left: String; right: String; }
@@ -103,8 +103,8 @@ func takeLeft(take p: Pair): String {
 | Rule | Statement | Diagnostic |
 |---|---|---|
 | STR-10 | Whole-value use, move, or lend of a partially moved struct is an error | E10025 |
-| STR-11 | Partial moves are limited to top-level fields of owned locals and `take` parameters | E10026 |
-| STR-12 | Nested-path and element moves are deferred to a later version | E10026 |
+| STR-11 | Partial moves are limited to top-level fields of owned locals and `take` parameters, and field paths out of a temporary (a call result, a conditional whose arms are temporaries, a struct literal, or an `unsafe` expression), whose rest is released when its statement ends | E10026 |
+| STR-12 | Nested-path moves of an owned local or `take` parameter, and element moves, are deferred to a later version | E10026 |
 | STR-13 | Remaining fields stay usable; reassigning a field re-initializes the struct | - |
 | STR-14 | At a control-flow join, a field moved on any path counts as moved (conservative) | - |
 
@@ -115,6 +115,7 @@ struct Outer { inner: Inner; }
 let o = Outer { inner: Inner { s: stringOf("x") } };
 let s = o.inner.s;       // E10026: nested-path move
 let e = xs[0];           // E10026: element move
+let t = mkOuter().inner.s;  // accepted: a field path out of a temporary
 ```
 
 After the partial move in `takeLeft`, `p.right` may still be read or moved,
@@ -282,7 +283,7 @@ struct Shape {
 | Code | Meaning |
 |---|---|
 | E10025 | Whole-value use of a partially moved struct |
-| E10026 | Partial move outside a top-level field, or element/nested move |
+| E10026 | Partial move that is neither a top-level field of an owned local or `take` parameter nor a field path out of a temporary |
 | E10203 | Struct literal field problems (missing, unknown, duplicate) |
 | E10205 | View-typed field other than `static str` |
 | E10206 | Struct declares no fields |

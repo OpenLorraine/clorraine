@@ -24,6 +24,12 @@
   instance collection. Programs that recursed like this used to hang the
   compiler; programs past the caps used to compile.
 
+- The language admits a field moved out of a temporary: `mk().a`,
+  `mk().p.a`, `(c ? mk() : mk2()).a`, `Pair { … }.a`, or `(unsafe mk()).a`, as a
+  `let` initializer, an argument, a return value, or a field initializer
+  (spec chapters 3, 7, 14, and 16, decision O4). The compiler already
+  accepted these; the spec now says so. A nested path of an owned local and
+  an element move (`xs[0].a`, `mka()[0].a`) stay `E10026`.
 - A decimal integer literal that keeps its default `i32` type must fit it.
   `let a = 2147483648;`, `let c = 4294967296;`, an untyped local
   `const C = 3000000000;`, `$"{3000000000}"`, `[3000000000]`, and

@@ -110,6 +110,9 @@ Examples include:
   pointer, such as an `openScreen` title or a `createPublicPort` name, lives
   only until the function that opened the screen or port returns. Keep the
   text in a named `String` that outlives the screen or port (issue #149).
+- A field moved out of a temporary (`mk().a`) is accepted, as the language
+  says, but in some shapes the rest of the temporary is released when the
+  function returns rather than at the end of its statement (issue #157).
 - An unannotated hex or binary literal wider than 32 bits is truncated to
   32 bits (issue #155); annotate the type. In a generic body, a decimal
   literal next to a type-parameter operand is not range-checked for an `i32`

@@ -105,6 +105,7 @@ A **move** transfers ownership. It happens in these situations:
 | Returning an owned value | yes |
 | Assignment of a move-only value | yes |
 | A top-level field out of an owned local or `take` parameter | yes; partial (section 4) |
+| A field path out of a temporary (`mk().a`) | yes; partial (section 4) |
 | Binding or copying a duplicable value | no; it copies |
 | Binding a view | no; the view copies |
 
@@ -142,16 +143,34 @@ v1 limits (section 4).
 
 ## 4. Partial moves
 
-A partial move takes one top-level field out of an owned local or a `take`
-parameter (O4). Nested paths and element moves are E10026 in v1.
+A partial move takes one of two forms (O4):
+
+* one top-level field out of an owned local or a `take` parameter;
+* a field path (one or more `.` projections) out of a temporary: a call
+  result, a conditional whose arms are temporaries, a struct literal, or an
+  `unsafe` expression. As for every statement temporary, the rest of the
+  temporary is released when its statement ends, its remaining fields in
+  declaration order (O2).
+
+A conditional with a place arm (`(c ? p1 : p2).a`) moves out of that place, so
+it follows the first form. A nested path of an owned local or a `take`
+parameter, and an element move (`xs[0].a`, `mka()[0].a`, where `mka` returns
+an array), are E10026 in v1.
+
+```clorraine
+let t: String = mk().a;   // the rest of mk()'s result is released at the `;`
+```
 
 | Rule | Diagnostic |
 |---|---|
-| Partial moves are limited to top-level fields of owned locals and `take` parameters | E10026 |
+| Partial moves are limited to top-level fields of owned locals and `take` parameters, and field paths out of temporaries | E10026 |
 | After a partial move, whole-value use (read, move, or lend) is an error | E10025 |
 | The remaining fields stay usable | - |
 | Reassigning the moved field re-initializes the struct | - |
 | A field moved on any path counts as moved at a control-flow join | - (O6) |
+
+The rules after the first row apply to the first form: a temporary leaves no
+binding behind to use, reassign, or join.
 
 ```clorraine
 import { String, stringOf } from std.text;

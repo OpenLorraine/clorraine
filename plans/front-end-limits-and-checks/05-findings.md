@@ -37,3 +37,14 @@
 | RV-004 | 3 | MINOR | sema/ops.rs comment (re-review) | fixed |
 | PX-2 | 3 | MINOR | sema/ops.rs bool == integer (pre-existing) | deferred (#166; known limitation) |
 | PX-3 | 3 | MINOR | sema/call.rs imported enum cast (pre-existing) | deferred (#150 comment; §8 row corrected) |
+| RV-001 | 4 | MAJOR | spec/07 §4 intro, spec/03 move table, spec/lineage.md | fixed (AR-36) |
+| SR-001 | 4 | MAJOR | spec/03 §4, STR-11, O4 conditional wording | fixed (AR-36) |
+| RV-002 | 4 | MINOR | docs/known-limitations.md #157 row | fixed |
+| SR-002 | 4 | MINOR | docs/known-limitations.md #150 row | fixed (#150 comment) |
+| SR-003 | 4 | MINOR | known-limitations release point | fixed |
+| SR-004 | 4 | MINOR | spec/03 §4 take parameter | fixed |
+| SR-005 | 4 | MINOR | spec/03 §4 state rules scope | fixed |
+| RV-003 | 4 | MINOR | 99 task 4.2.1 count | fixed |
+| RV-004 | 4 | MINOR | front_end_limits_spec_test.rs format! | fixed |
+| RV-005 | 4 | MINOR | known-limitations #157 row: early release depends on an owned argument, not dot syntax (re-review) | fixed |
+| MS-none | 4 | — | memory safety | no findings (the one leak is the existing #110 row) |

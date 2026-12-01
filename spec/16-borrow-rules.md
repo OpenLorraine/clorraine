@@ -205,7 +205,7 @@ Related access rules live in [Ch 03](03-ownership.md) and
 | A read, move, or loan of a moved value | E10020 |
 | A read before the binding is definitely assigned | E10021 |
 | A whole-value use of a partially moved value | E10025 |
-| A partial move outside a top-level field of an owned local or `take` parameter | E10026 |
+| A partial move that is neither a top-level field of an owned local or `take` parameter nor a field path out of a temporary | E10026 |
 | A call-site marker that contradicts the declaration | E10039 |
 | An element loop over non-duplicable elements without `borrow` | E10040 |
 | Mutation, move, or reallocation of a `String` while a derived `str` view is live | E10031 / E10022 |

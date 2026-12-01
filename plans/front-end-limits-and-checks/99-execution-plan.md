@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-01 19:56
-> **Progress**: 26/40 tasks (65%)
+> **Last Updated**: 2026-12-01 21:14
+> **Progress**: 31/40 tasks (78%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -209,24 +209,24 @@ records the corrections folded in here.
 
 ## Phase 4: Field moves out of temporaries
 
-> **Phase baseline tree**: _(recorded by exec-plan)_
+> **Phase baseline tree**: e244df2dfde46b94fe78bfe9b69c87c14d5687de (scope: strict; expected set: `spec/{03-ownership,07-structs,14-diagnostics,16-borrow-rules,decisions}.md`, `compiler/tests/front_end_limits_spec_test.rs`, `CHANGELOG.md`, both known-limitations files, this plan)
 > **Reasoning**: medium — spec text and pinning tests; no lowering change (AR-29)
 
 ### Step 4.1: Specification tests
 
 **Reference**: [03-04](03-04-temporary-field-moves.md) · AR-20, AR-29 · PF-013, PF-014
 
-- [ ] 4.1.1 [spec-author] Apply the spec amendments (03-04 §Spec amendments). Write ST-37..ST-44 and ST-69 in `compiler/tests/front_end_limits_spec_test.rs`, with the `Tok` fixture (07 §Field moves).
-- [ ] 4.1.2 Red phase: run ST-37..ST-44 and ST-69 on the base, under ASan too. All are expected to pass, since the spec now admits behavior the compiler already has. If an admitted shape is rejected, leaks, or is released twice, mark this task `[!]` and return to the owner with the evidence (03-04 §Code).
+- [x] 4.1.1 [spec-author] ✅ (completed: 2026-12-01 19:58; ST-42's parameters made `take` per AR-35) Apply the spec amendments (03-04 §Spec amendments). Write ST-37..ST-44 and ST-69 in `compiler/tests/front_end_limits_spec_test.rs`, with the `Tok` fixture (07 §Field moves).
+- [x] 4.1.2 ✅ (completed: 2026-12-01 19:58; all nine pass on the base build, also under `RDC_ASAN=1` with leak detection: no admitted shape is rejected, leaks, or is released twice) Red phase: run ST-37..ST-44 and ST-69 on the base, under ASan too. All are expected to pass, since the spec now admits behavior the compiler already has. If an admitted shape is rejected, leaks, or is released twice, mark this task `[!]` and return to the owner with the evidence (03-04 §Code).
 
 ### Step 4.2: Green
 
-- [ ] 4.2.1 Green phase: ST-37..ST-44 and ST-69 pass, with the `make asan` evidence recorded
+- [x] 4.2.1 Green phase: ST-37..ST-44 and ST-69 pass, with the `make asan` evidence recorded ✅ (completed: 2026-12-01 19:58; `RDC_ASAN=1 cargo test --test front_end_limits_spec_test`: 7 field-move tests (9 cases) pass, no sanitizer report; the phase gate re-runs them under `make asan`)
 
 ### Step 4.3: Docs and gate
 
-- [ ] 4.3.1 Docs: `CHANGELOG.md` (field moves out of temporaries are part of the language). Known limitations, docs and site (03-04 §Known limitations): the late release (#157), `[mk(1)][0].a` (#150), and the existing #108, #110, and #136 rows named as deviations.
-- [ ] 4.3.2 Phase gate: `make check` and `make asan`; reviews per 03-06; fix findings; commit
+- [x] 4.3.1 ✅ (completed: 2026-12-01 19:58; rows for #157 and the array-literal element (#150); the #108, #110, #136 rows marked as deviations) Docs: `CHANGELOG.md` (field moves out of temporaries are part of the language). Known limitations, docs and site (03-04 §Known limitations): the late release (#157), `[mk(1)][0].a` (#150), and the existing #108, #110, and #136 rows named as deviations.
+- [x] 4.3.2 ✅ (completed: 2026-12-01 21:14; `make check` rc 0, `make asan` rc 0; reviews: memory safety none, correctness RV-001 🟠 and semantics SR-001 🟠 fixed by AR-36 and re-reviewed clean, minors fixed) Phase gate: `make check` and `make asan`; reviews per 03-06; fix findings; commit
 
 **Verify (gate)**: `make check && make asan`
 

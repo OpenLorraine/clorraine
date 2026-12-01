@@ -199,31 +199,39 @@ fn args(items: &[&str]) -> Vec<String> {
 /// Compiles `source` for the host profile and returns the scratch directory,
 /// the compiler run, and the path the emitted C would have.
 fn compile(tag: &str, source: &str) -> (ScratchDir, Run, PathBuf) {
+    compile_with(tag, source, &[])
+}
+
+/// Like [`compile`], with further modules as (file name, text) pairs after
+/// the entry file.
+fn compile_with(tag: &str, source: &str, modules: &[(&str, &str)]) -> (ScratchDir, Run, PathBuf) {
     let scratch = ScratchDir::new(tag);
     let source_path = scratch.write("main.clo", source);
     let c_path = scratch.path().join("out.c");
-    let run = run_clc(
-        tag,
-        &[
-            "--profile".to_owned(),
-            "host".to_owned(),
-            "-o".to_owned(),
-            c_path.display().to_string(),
-            source_path.display().to_string(),
-        ],
-    );
+    let mut command = vec![
+        "--profile".to_owned(),
+        "host".to_owned(),
+        "-o".to_owned(),
+        c_path.display().to_string(),
+        source_path.display().to_string(),
+    ];
+    for (name, text) in modules {
+        command.push(scratch.write(name, text).display().to_string());
+    }
+    let run = run_clc(tag, &command);
     (scratch, run, c_path)
 }
 
-/// Builds emitted C with the host compiler and the given flags, failing the
-/// case when the C compiler rejects it.
-fn build_c(tag: &str, scratch: &ScratchDir, c_path: &Path, name: &str, flags: &[&str]) -> PathBuf {
+/// Builds emitted C, with any further C files, into one program with the
+/// host compiler and the given flags, failing the case when the C compiler
+/// rejects it.
+fn build_c_with(tag: &str, scratch: &ScratchDir, c_files: &[PathBuf], name: &str, flags: &[&str]) -> PathBuf {
     let program = scratch.path().join(name);
     let built = Command::new("cc")
         .args(flags)
         .arg("-o")
         .arg(&program)
-        .arg(c_path)
+        .args(c_files)
         .output()
         .expect("failed to spawn the host C compiler");
     assert!(
@@ -241,25 +249,40 @@ fn build_c(tag: &str, scratch: &ScratchDir, c_path: &Path, name: &str, flags: &[
 /// detection, and that build is the one that runs, so the case fails on any
 /// memory error.
 fn accept_and_run(tag: &str, source: &str) -> String {
-    let (scratch, run, c_path) = compile(tag, source);
+    accept_and_run_with(tag, source, &[], &[])
+}
+
+/// Like [`accept_and_run`], with further Clorraine modules and C sources
+/// (each a file name and its text) compiled and linked into the program.
+fn accept_and_run_with(
+    tag: &str,
+    source: &str,
+    modules: &[(&str, &str)],
+    c_sources: &[(&str, &str)],
+) -> String {
+    let (scratch, run, c_path) = compile_with(tag, source, modules);
     assert_eq!(
         run.status.code(),
         Some(0),
         "{tag}: the front end rejected the program; stderr tail:\n{}",
         tail(&run.stderr)
     );
-    let strict = build_c(
+    let mut c_files = vec![c_path];
+    for (name, text) in c_sources {
+        c_files.push(scratch.write(name, text));
+    }
+    let strict = build_c_with(
         tag,
         &scratch,
-        &c_path,
+        &c_files,
         "prog",
         &["-std=c99", "-O0", "-g", "-Wall", "-Wextra", "-Werror"],
     );
     let (program, env): (PathBuf, &[(&str, &str)]) = if std::env::var_os("RDC_ASAN").is_some() {
-        let sanitized = build_c(
+        let sanitized = build_c_with(
             tag,
             &scratch,
-            &c_path,
+            &c_files,
             "prog-asan",
             &["-std=c99", "-O0", "-g", "-fsanitize=address", "-no-pie"],
         );
@@ -1195,6 +1218,228 @@ fn should_accept_a_literal_judged_per_instance_in_a_generic_body() {
         "    let u: u32 = 1;\n    println($\"{h(u)} {eq(u)}\");\n",
     );
     assert_eq!(accept_and_run("per-instance", &source).trim(), "3000000000 false");
+}
+
+// ---------------------------------------------------------------------------
+// Field moves out of temporaries.
+// ---------------------------------------------------------------------------
+
+/// The C probe stub every field-move program links: a one-byte heap block per
+/// token, so a missing or repeated release shows up under AddressSanitizer.
+const PROBE_STUB: &str = r#"#include <stdio.h>
+#include <stdlib.h>
+
+void *probe_tok_alloc(unsigned char id)
+{
+    unsigned char *block = malloc(1);
+    if (block == NULL) {
+        abort();
+    }
+    *block = id;
+    return block;
+}
+
+void probe_tok_free(void *block)
+{
+    free(block);
+}
+
+void probe_flush(void)
+{
+    fflush(stdout);
+}
+"#;
+
+/// The `Probe.Tok` module: a move-only handle whose deleter prints
+/// `drop <id>` before it releases the block, so every release is visible.
+const TOK_MODULE: &str = r#"module Probe.Tok;
+
+import { println } from std.io;
+
+export handle Tok freedBy dropTok;
+
+ffi probetok {
+    func probe_tok_alloc(id: u8): Tok;
+    func probe_tok_free(take t: Tok): void;
+}
+
+export func tok(id: u8): Tok {
+    return probe_tok_alloc(id);
+}
+
+export func idOf(t: Tok): u8 {
+    let v: u8 = 0;
+    unsafe {
+        let p: raw u8 = raw u8(t);
+        v = *p;
+    }
+    return v;
+}
+
+export func dropTok(take t: Tok): void {
+    println($"drop {idOf(t)}");
+    probe_tok_free(take t);
+}
+"#;
+
+/// The declarations every field-move program shares: `Pair`, `makePair`,
+/// `show` (borrows and prints `use <n>`), `consume` (prints `use <n>` and
+/// drops its token), `Outer`, and `makeOuter`.
+const FIELD_MOVE_DECLS: &str = "import { Tok, tok, idOf } from Probe.Tok;
+
+struct Pair {
+    a: Tok;
+    b: Tok;
+}
+
+struct Outer {
+    p: Pair;
+    c: Tok;
+}
+
+func makePair(x: u8, y: u8): Pair {
+    return Pair { a: tok(x), b: tok(y) };
+}
+
+func makeOuter(x: u8, y: u8, z: u8): Outer {
+    return Outer { p: makePair(x, y), c: tok(z) };
+}
+
+func show(t: Tok): void {
+    println($\"use {idOf(t)}\");
+}
+
+func consume(take t: Tok): void {
+    println($\"use {idOf(t)}\");
+}
+";
+
+/// Runs a field-move program with the `Tok` fixture and returns its output
+/// lines.
+fn run_field_move(tag: &str, decls: &str, body: &str) -> Vec<String> {
+    let source = program(&format!("{FIELD_MOVE_DECLS}{decls}"), body);
+    accept_and_run_with(tag, &source, &[("tok.clo", TOK_MODULE)], &[("probe_stub.c", PROBE_STUB)])
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Asserts each of `ids` is dropped exactly once in `lines`.
+fn assert_dropped_once(tag: &str, lines: &[String], ids: &[u8]) {
+    for id in ids {
+        let drops = lines.iter().filter(|line| *line == &format!("drop {id}")).count();
+        assert_eq!(drops, 1, "{tag}: `drop {id}` must appear exactly once; output: {lines:?}");
+    }
+}
+
+/// The position of `line` in the output, failing the case when it is absent.
+fn position(tag: &str, lines: &[String], line: &str) -> usize {
+    lines
+        .iter()
+        .position(|candidate| candidate == line)
+        .unwrap_or_else(|| panic!("{tag}: `{line}` is missing; output: {lines:?}"))
+}
+
+/// A field moved out of a call result is accepted; the moved token is used,
+/// and both tokens are released exactly once.
+#[test]
+fn should_move_a_field_out_of_a_call_result() {
+    let lines = run_field_move("call-field", "", "    let t: Tok = makePair(1, 2).a;\n    show(t);\n    println(\"end\");\n");
+    assert!(position("call-field", &lines, "use 1") < position("call-field", &lines, "end"));
+    assert_dropped_once("call-field", &lines, &[1, 2]);
+}
+
+/// A nested field path out of a call result is accepted; the rest is released
+/// exactly once, its remaining fields in declaration order.
+#[test]
+fn should_move_a_nested_field_path_out_of_a_call_result() {
+    let lines = run_field_move("nested-path", "", "    let t: Tok = makeOuter(1, 2, 3).p.a;\n    show(t);\n    println(\"end\");\n");
+    assert!(position("nested-path", &lines, "use 1") < position("nested-path", &lines, "end"));
+    assert_dropped_once("nested-path", &lines, &[1, 2, 3]);
+    assert!(position("nested-path", &lines, "drop 2") < position("nested-path", &lines, "drop 3"));
+}
+
+/// A field moved out of a conditional takes it from the chosen arm only.
+#[test]
+fn should_move_a_field_out_of_a_conditional() {
+    let lines = run_field_move(
+        "conditional",
+        "",
+        "    let c = true;\n    let t: Tok = (c ? makePair(1, 2) : makePair(3, 4)).a;\n    show(t);\n",
+    );
+    assert!(lines.contains(&"use 1".to_owned()), "conditional: {lines:?}");
+    assert_dropped_once("conditional", &lines, &[1, 2]);
+    assert!(
+        !lines.iter().any(|line| line == "drop 3" || line == "drop 4"),
+        "conditional: the arm not taken is never made; {lines:?}"
+    );
+}
+
+/// A field moved out of a struct literal is accepted.
+#[test]
+fn should_move_a_field_out_of_a_struct_literal() {
+    let lines = run_field_move("literal", "", "    let t: Tok = Pair { a: tok(1), b: tok(2) }.a;\n    show(t);\n");
+    assert!(lines.contains(&"use 1".to_owned()), "literal: {lines:?}");
+    assert_dropped_once("literal", &lines, &[1, 2]);
+}
+
+/// A field out of a temporary can be passed to a `take` parameter and
+/// returned.
+#[test]
+fn should_move_a_field_out_of_a_temporary_into_an_argument_and_a_return() {
+    let lines = run_field_move(
+        "argument-return",
+        "func ret(): Tok { return makePair(3, 4).a; }\n",
+        "    consume(makePair(1, 2).a);\n    show(ret());\n",
+    );
+    assert!(position("argument-return", &lines, "use 1") < position("argument-return", &lines, "use 3"));
+    assert_dropped_once("argument-return", &lines, &[1, 2, 3, 4]);
+}
+
+/// A generic call's result gives up a field per instance.
+#[test]
+fn should_move_a_field_out_of_a_generic_call_result() {
+    let lines = run_field_move(
+        "generic",
+        "struct Two<T> { a: T; b: T; }\nfunc mk<T>(take x: T, take y: T): Two<T> { return Two<T> { a: x, b: y }; }\nfunc first<T>(take x: T, take y: T): T { return mk<T>(x, y).a; }\n",
+        "    show(first<Tok>(tok(1), tok(2)));\n",
+    );
+    assert!(lines.contains(&"use 1".to_owned()), "generic: {lines:?}");
+    assert_dropped_once("generic", &lines, &[1, 2]);
+}
+
+/// A nested path of an owned local, an element of a local array, and an
+/// element of a call result stay partial-move errors.
+#[test]
+fn should_keep_nested_local_paths_and_element_moves_as_errors() {
+    let nested = program(
+        "import { String, stringOf } from std.text;\nstruct Inner { name: String; }\nstruct Job { inner: Inner; }\n",
+        "    let job: Job = Job { inner: Inner { name: stringOf(\"x\") } };\n    let x: String = job.inner.name;\n",
+    );
+    let (_scratch, run, _) = compile("nested-local", &nested);
+    assert_partial_move_error("nested-local", &run);
+    let element = program(
+        FIELD_MOVE_DECLS,
+        "    let xs: Pair[1] = [makePair(1, 2)];\n    let t: Tok = xs[0].a;\n",
+    );
+    let (_scratch, run, _) = compile_with("element-local", &element, &[("tok.clo", TOK_MODULE)]);
+    assert_partial_move_error("element-local", &run);
+    let call_element = program(
+        &format!("{FIELD_MOVE_DECLS}func mka(): Pair[1] {{ return [makePair(1, 2)]; }}\n"),
+        "    let t: Tok = mka()[0].a;\n",
+    );
+    let (_scratch, run, _) = compile_with("element-call", &call_element, &[("tok.clo", TOK_MODULE)]);
+    assert_partial_move_error("element-call", &run);
+}
+
+/// Asserts a run reported the partial-move error and failed.
+fn assert_partial_move_error(tag: &str, run: &Run) {
+    assert!(
+        run.errors().iter().any(|line| line.starts_with("error E10026:")),
+        "{tag}: expected the partial-move error; stderr tail:\n{}",
+        tail(&run.stderr)
+    );
+    assert_ne!(run.status.code(), Some(0), "{tag}: the error must fail the run");
 }
 
 /// Writes the deep inputs the Windows release run uses: the five constructs

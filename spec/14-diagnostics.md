@@ -54,7 +54,7 @@
 | E10023 | Assignment to a `const` binding or module `const` | `cannot assign to immutable '{name}'` | declare it with `let` (mutable) |
 | E10024 | Write through a read-only parameter | `cannot write through read-only parameter '{name}'` | declare the parameter `borrow` |
 | E10025 | Whole-value use of a partially moved value | `'{name}' is partially moved and cannot be used as a whole` | use the remaining fields or re-initialize the struct |
-| E10026 | Partial move outside a top-level field of an owned local or `take` parameter | `partial moves are limited to top-level fields in v1` | move the whole value instead |
+| E10026 | Partial move that is neither a top-level field of an owned local or `take` parameter nor a field path out of a temporary | `partial moves are limited to top-level fields in v1` | move the whole value instead |
 | E10030 | Loan outlives the owner's scope | `borrow of '{name}' does not live long enough` | finish the use before the owner's scope ends |
 | E10031 | Mutation while a shared loan is live | `cannot modify '{name}' while it is shared-borrowed` | end the shared borrow first |
 | E10032 | Conflicting loans at one point (second loan, or exclusive vs any) | `'{name}' is already borrowed` | end the first borrow first |

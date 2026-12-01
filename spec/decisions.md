@@ -79,7 +79,7 @@ through the cleanup ladder.
 | O1 | Moves invalidate the source; drop of a moved value is a no-op; null-safe drops run exactly once |
 | O2 | Drop order: locals in reverse declaration order; struct fields in declaration order; array elements first-to-last; parameters after body locals |
 | O3 | Assignment drops the old value of the target; re-initializing a moved binding is allowed |
-| O4 | **Partial moves** are allowed, restricted to top-level fields of owned values (locals, `take` parameters). Nested paths and element moves are deferred |
+| O4 | **Partial moves** are allowed, restricted to top-level fields of owned values (locals, `take` parameters) and field paths out of temporaries (call results, conditionals whose arms are temporaries, struct literals, `unsafe` expressions), whose rest is released when the statement ends. Nested paths of owned values and element moves are deferred |
 | O5 | After a partial move: whole-value use/move/lend is an error; remaining fields stay usable; field reassignment re-initializes the struct |
 | O6 | Move state is flow-sensitive; at control-flow joins a field moved on any path counts as moved (conservative) |
 | O7 | **Zero = empty**: the zero bit pattern is a valid "nothing to drop" state for every droppable type. Drop functions check empty before releasing. The zeroed field is the drop flag (no Rust-style drop flags) |

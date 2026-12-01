@@ -145,7 +145,7 @@ that is at scope or function exit, not at the end of the statement (AR-29; known
 | ST-39 | `let c = true; let t: Tok = (c ? makePair(1, 2) : makePair(3, 4)).a; show(t);` | Accepted; prints `use 1`; `drop 1` and `drop 2` each exactly once; no `drop 3` or `drop 4`; ASan clean (guard) | AR-20 |
 | ST-40 | `let t: Tok = Pair { a: tok(1), b: tok(2) }.a; show(t);` | Accepted; `use 1`; `drop 1` and `drop 2` each exactly once; ASan clean (guard) | AR-20 |
 | ST-41 | `consume(makePair(1, 2).a);` then `show(ret());` with `func ret(): Tok { return makePair(3, 4).a; }` | Accepted; `use 1`, `use 3`; `drop 1`, `drop 2`, `drop 3`, `drop 4` each exactly once; ASan clean (guard) | AR-20 |
-| ST-42 | `struct Two<T> { a: T; b: T; }`, `func mk<T>(x: T, y: T): Two<T> { return Two<T> { a: x, b: y }; }`, `func first<T>(x: T, y: T): T { return mk<T>(x, y).a; }`; `show(first<Tok>(tok(1), tok(2)));` | Accepted; prints `use 1`; `drop 1` and `drop 2` each exactly once; ASan clean (guard) | AR-20 |
+| ST-42 | `struct Two<T> { a: T; b: T; }`, `func mk<T>(take x: T, take y: T): Two<T> { return Two<T> { a: x, b: y }; }`, `func first<T>(take x: T, take y: T): T { return mk<T>(x, y).a; }`; `show(first<Tok>(tok(1), tok(2)));` (parameters `take` per AR-35) | Accepted; prints `use 1`; `drop 1` and `drop 2` each exactly once; ASan clean (guard) | AR-20 |
 | ST-43 | `let x: String = job.inner.name;` (owned local, nested path) | E10026 (golden `E10026_nested_partial_move.clo` unchanged) (guard) | AR-20 |
 | ST-44 | `let t: Tok = xs[0].a;` (element of a local array of `Pair`) | E10026 (guard) | AR-20 |
 | ST-69 | `func mka(): Pair[1] { return [makePair(1, 2)]; }`; `let t: Tok = mka()[0].a;` | E10026 (guard) | AR-20, PF-014 |

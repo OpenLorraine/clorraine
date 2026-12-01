@@ -89,7 +89,7 @@ func greeting(): static str { return "hello"; }
 | Drop glue | Recursive user `Drop` impls | `freedBy` deleter per handle type; native structs drop structurally | D1, X1, X2 |
 | Unwinding | Drops run while unwinding | `panic` aborts; nothing runs | D4, E4 |
 | Statics at exit | Statics do not drop | Globals may not own (`own` globals banned) | O10 |
-| Partial moves | Any field, supported by drop flags | Top-level fields of owned locals and `take` parameters only | O4, O5 |
+| Partial moves | Any field, supported by drop flags | Top-level fields of owned locals and `take` parameters, and field paths out of temporaries | O4, O5 |
 
 `Box<T>` with generated drop glue is implemented in v1.1 (P7a); recursive
 structures can use `Box<Node>?` and drop recursively, or raw pointers with an
