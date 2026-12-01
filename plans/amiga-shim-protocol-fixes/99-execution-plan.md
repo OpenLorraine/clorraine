@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-01 01:11
-> **Progress**: 43/57 tasks (75%)
+> **Last Updated**: 2026-12-01 01:35
+> **Progress**: 52/57 tasks (91%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -426,14 +426,14 @@ Rules for every task:
 
 ## Phase 5: Clipboard
 
-> **Phase baseline tree**: _(recorded by exec-plan)_
+> **Phase baseline tree**: 90ce5b31259fe85e6c7012b8128c542c1e2bdf40 (commit `3623bf9a`)
 > **Reasoning**: medium — a local input check and one fixed clip, on two device versions.
 
 ### Step 5.1: Specification tests
 
 **Reference**: [07](07-testing-strategy.md) ST-21..ST-24 · [03-05](03-05-clipboard.md) · AR-4, AR-5 (amended)
 
-- [ ] 5.1.1 [spec-author] Prepare the probes and gate lines:
+- [x] 5.1.1 [spec-author] Prepare the probes and gate lines: ✅ (completed: 2026-12-01 01:18)
   - write `clip-reject`, its ST-24 entry, and its lines on both gates; it joins
     `PROTOCOL_A1200` and is built in the `sdk-a600-addons` recipe beside `clip-iff`;
   - change `clip-raw` so a refused first write no longer ends it and its second write is the
@@ -443,25 +443,50 @@ Rules for every task:
   Files: `examples/robustness/protocol/clip-reject.clo`,
   `examples/robustness/crash-safety/clip-raw.clo`, `compiler/tests/amiga_protocol_spec_test.rs`,
   `docker/scripts/a1200-addons-smoke.sh`, `docker/scripts/a600-addons-smoke.sh`, `Makefile`
-- [ ] 5.1.2 [spec-author] Amend the §14.18 table cell, by the owner's ruling: the `clipboardClear` Rules cell changes from "zero-length clip" to "empty FTXT form (`FORM`, size 4, `FTXT`)". No other spec text changes; run `./spec/check.sh` — `spec/appendix-stdlib.md`
-- [ ] 5.1.3 Red phase: the spec suite and `make sdk-a1200-addons sdk-a600-addons`; record ST-21 failing and ST-23 holding (a guard)
+- [x] 5.1.2 [spec-author] Amend the §14.18 table cell, by the owner's ruling: the `clipboardClear` Rules cell changes from "zero-length clip" to "empty FTXT form (`FORM`, size 4, `FTXT`)". No other spec text changes; run `./spec/check.sh` — `spec/appendix-stdlib.md` ✅ (completed: 2026-12-01 01:18)
+- [x] 5.1.3 Red phase: the spec suite and `make sdk-a1200-addons sdk-a600-addons`; record ST-21 failing and ST-23 holding (a guard) ✅ (completed: 2026-12-01 01:18)
+
+> **Red phase (5.1.3), 2026-12-01:** spec suite 2/2; `./spec/check.sh` OK with the amended
+> cell. ST-21 is red on both machines: `clipreject: ok w1 true w2 true r1 24 r2 8` on A1200/KS3.1
+> and A600/KS2.05 (the raw write is accepted, and the zero-length clear reads back 8 bytes).
+> ST-23 (`clipraw: ok w2 true`, the changed probe) and ST-22 (`clip-iff`, `svc-clip`) hold as
+> guards.
 
 ### Step 5.2: Implementation
 
 **Reference**: [03-05](03-05-clipboard.md) · AR-4, AR-5
 
-- [ ] 5.2.1 `FORM` check before the write; empty FTXT clear; clipboard docs — `compiler/runtime/shim_hosted_amiga_optional_services.c`, `stdlib/std.amiga.clipboard.clo`
-- [ ] 5.2.2 `optional-services` writes an FTXT clip — `examples/amiga/optional-services.clo`
-- [ ] 5.2.3 Green phase: ST-21, ST-22, ST-23 pass
+- [x] 5.2.1 `FORM` check before the write; empty FTXT clear; clipboard docs — `compiler/runtime/shim_hosted_amiga_optional_services.c`, `stdlib/std.amiga.clipboard.clo` ✅ (completed: 2026-12-01 01:23)
+- [x] 5.2.2 `optional-services` writes an FTXT clip — `examples/amiga/optional-services.clo` ✅ (completed: 2026-12-01 01:23)
+- [x] 5.2.3 Green phase: ST-21, ST-22, ST-23 pass ✅ (completed: 2026-12-01 01:23)
+
+> **Green phase (5.2.3), 2026-12-01:** `sdk-a1200-addons` and `sdk-a600-addons` OK:
+> - ST-21: `clipreject: ok w1 false w2 true r1 24 r2 12` on both machines;
+> - ST-22: `clip-iff` and `svc-clip` (`clip: ok n 4`, now an FTXT write) unchanged;
+> - ST-23: `clipraw: ok w2 true`.
 
 ### Step 5.3: Implementation tests, docs, and hardening
 
-- [ ] 5.3.1 Write the phase's function-scoped impl pins — `compiler/tests/amiga_protocol_impl_test.rs`
-- [ ] 5.3.2 Docs for this phase: both known-limitations files (§5 clipboard rows, and §4's Clipboard row with the hold-off's new wording); the Phase 5 rows of 03-06 §Docs; then `make sdk-registry` — `docs/known-limitations.md`, `site/guide/known-limitations.md`, `docs/amiga-sdk/registry.tsv`, `docs/amiga-sdk/coverage.md`, `AGENTS.md`, `Makefile` (the A600 clipboard comment)
-- [ ] 5.3.3 Phase gate: `make check`, `make sdk-a1200-addons sdk-a600-addons`; then the phase review
+- [x] 5.3.1 Write the phase's function-scoped impl pins — `compiler/tests/amiga_protocol_impl_test.rs` ✅ (completed: 2026-12-01 01:23)
+- [x] 5.3.2 Docs for this phase: both known-limitations files (§5 clipboard rows, and §4's Clipboard row with the hold-off's new wording); the Phase 5 rows of 03-06 §Docs; then `make sdk-registry` — `docs/known-limitations.md`, `site/guide/known-limitations.md`, `docs/amiga-sdk/registry.tsv`, `docs/amiga-sdk/coverage.md`, `AGENTS.md`, `Makefile` (the A600 clipboard comment) ✅ (completed: 2026-12-01 01:23)
+- [x] 5.3.3 Phase gate: `make check`, `make sdk-a1200-addons sdk-a600-addons`; then the phase review ✅ (completed: 2026-12-01 01:35)
+
+> **Phase gate (5.3.3), 2026-12-01:**
+> - `make check`: 169 suites, 4757 passed, 0 failed.
+> - `sdk-a1200-addons` and `sdk-a600-addons` OK from the green run on the final runtime; only
+>   comments and docs changed since.
+>
+> **Review:**
+> - The correctness reviewer (general agent with the project brief) and the memory-safety auditor
+>   found nothing. The auditor ran a host ASan/UBSan check of the FORM test's edge cases.
+> - `amiga-platform-reviewer` raised two minors, both fixed:
+>   - SR-001: the docs now give the library's own contract (one `FORM`; `CAT`/`LIST` refused)
+>     instead of "the devices keep only IFF clips", since the devices discard raw data on an
+>     empty unit and store it padded otherwise;
+>   - SR-002: the A600 gate's header comment.
 
 **Deliverables**:
-- [ ] ST-21..ST-23 green; the spec cell amended; Phase 5 docs current
+- [x] ST-21..ST-23 green; the spec cell amended; Phase 5 docs current
 
 **Task verify**: `make check`
 **Verify (gate)**: as 5.3.3

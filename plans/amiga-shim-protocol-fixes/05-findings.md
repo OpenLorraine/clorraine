@@ -14,3 +14,5 @@
 | SR-001 | 4 | MINOR | stdlib/std.amiga.exec.clo, docs/known-limitations.md, compiler/runtime/shim_hosted_amiga.c | fixed |
 | SR-002 | 4 | MINOR | docker/scripts/fault-cleanup-walker.c | deferred |
 | SR-003 | 4 | MINOR | docker/scripts/a500-fault-cleanup-smoke.sh | fixed |
+| SR-001 | 5 | MINOR | compiler/runtime/shim_hosted_amiga_optional_services.c, stdlib/std.amiga.clipboard.clo, docs/known-limitations.md | fixed |
+| SR-002 | 5 | MINOR | docker/scripts/a600-addons-smoke.sh | fixed |

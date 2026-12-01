@@ -544,3 +544,45 @@ fn device_io_bounces_through_chip_memory_below_kickstart_2() {
         ],
     );
 }
+
+/// The clipboard keeps only IFF clips: a write that is not exactly one IFF
+/// FORM (tag, size of at least 4, the whole body plus an odd pad) is refused
+/// before the unit is opened, and the clear writes the 12-byte empty FTXT
+/// clip instead of a zero-length one.
+#[test]
+fn the_clipboard_writes_only_iff_forms_and_clears_with_the_empty_text_clip() {
+    let source = shim("shim_hosted_amiga_optional_services.c");
+    assert_order(
+        "is-form",
+        body(&source, "static int cl_clipboard_is_form(const UBYTE *data, ULONG length)"),
+        &[
+            "if (length < 12 || data[0] != 'F' || data[1] != 'O' || data[2] != 'R'",
+            "|| data[3] != 'M') {",
+            "size = ((ULONG)data[4] << 24) | ((ULONG)data[5] << 16)",
+            "if (size < 4 || size > length - 8) {",
+            "return length - 8 == size + (size & 1UL);",
+        ],
+    );
+    assert_order(
+        "write",
+        body(&source, "BOOL cl_clipboard_write(void *handle, APTR data, ULONG length)"),
+        &[
+            "if (!cl_clipboard_is_form((const UBYTE *)data, length)) {",
+            "return FALSE;",
+            "if (!cl_clipboard_attach(clipboard)) {",
+            "clipboard->request->io_ClipID = 0;",
+            "clipboard->request->io_Command = CMD_WRITE;",
+        ],
+    );
+    assert!(
+        source.contains("static const UBYTE cl_clipboard_empty[12] = {\n    'F', 'O', 'R', 'M', 0, 0, 0, 4, 'F', 'T', 'X', 'T'\n};"),
+        "the empty clip is FORM, size 4, FTXT"
+    );
+    let clear = body(&source, "BOOL cl_clipboard_clear(void *handle)");
+    assert_order(
+        "clear",
+        clear,
+        &["return cl_clipboard_write(handle, (APTR)cl_clipboard_empty,", "(ULONG)sizeof cl_clipboard_empty);"],
+    );
+    assert_absent("clear", clear, "(APTR)\"\", 0");
+}

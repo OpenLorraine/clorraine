@@ -7375,6 +7375,8 @@ cl_clipboard_attach
 cl_clipboard_clear
 cl_clipboard_close
 cl_clipboard_detach
+cl_clipboard_empty
+cl_clipboard_is_form
 cl_clipboard_open
 cl_clipboard_read
 cl_clipboard_write

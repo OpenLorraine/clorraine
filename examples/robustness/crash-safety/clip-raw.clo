@@ -1,10 +1,11 @@
-// Crash-safety probe for the clipboard read with raw clips: write, read, write,
-// read on one handle, while unit 0 still holds no clip. On the 2.04 and 3.1
-// devices a read of a clip that is not an IFF form returns no data, and such
-// a read holds off every later write on the unit until it is closed: the
-// second write must still return. Only the second
-// write's result is printed; what a read returns for a raw clip is not part of
-// this check.
+// Crash-safety probe for the clipboard read on an empty unit: write, read,
+// write, read on one handle, while unit 0 still holds no clip. On the 2.04 and
+// 3.1 devices a read that returns no data holds off every later write on the
+// unit until it is closed: the second write must still return. The first
+// write is raw data, which the runtime refuses because the devices keep only
+// IFF clips, so the first read runs on the still-empty unit; its result, like
+// the read counts, is not part of this check. The second write is a 24-byte
+// IFF FTXT form, so it reaches the device; only its result is printed.
 module robustness.crash_safety.clip_raw;
 
 import { Clipboard, openClipboard, closeClipboard, clipboardWrite,
@@ -20,15 +21,14 @@ func main(): i32 {
     }
     let clipboard: Clipboard = opened;
     let first: u8[4] = [97, 98, 99, 100];
-    let second: u8[4] = [101, 102, 103, 104];
-    let buffer: u8[16] = [0; 16];
+    // "FORM", size 16, "FTXT", "CHRS", size 4, "efgh".
+    let second: u8[24] = [70, 79, 82, 77, 0, 0, 0, 16, 70, 84, 88, 84,
+                          67, 72, 82, 83, 0, 0, 0, 4, 101, 102, 103, 104];
+    let buffer: u8[16] = [; 0];
 
-    if (!clipboardWrite(clipboard, slice(first, 0, 4))) {
-        println("clipraw: err w1");
-        return 1;
-    }
+    clipboardWrite(clipboard, slice(first, 0, 4));
     clipboardRead(clipboard, slice(buffer, 0, 16));
-    let w2: bool = clipboardWrite(clipboard, slice(second, 0, 4));
+    let w2: bool = clipboardWrite(clipboard, slice(second, 0, 24));
     clipboardRead(clipboard, slice(buffer, 0, 16));
     closeClipboard(clipboard);
     println($"clipraw: ok w2 {w2}");

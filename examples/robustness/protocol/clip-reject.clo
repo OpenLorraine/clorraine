@@ -1,0 +1,37 @@
+// Clipboard probe for the 2.04 and 3.1 clipboard.device, which keep only IFF
+// clips. A raw four-byte write is not an IFF form, so it must be refused and
+// write nothing. A 24-byte FTXT form is written and read back whole. Clearing
+// the clipboard writes the empty text clip (FORM, size 4, FTXT), which the
+// device keeps, so a read after the clear returns its 12 bytes.
+module robustness.protocol.clip_reject;
+
+import { Clipboard, openClipboard, closeClipboard, clipboardWrite,
+         clipboardRead, clipboardClear } from std.amiga.clipboard;
+import { slice } from std.mem;
+import { println } from std.io;
+
+func main(): i32 {
+    let opened: Clipboard? = openClipboard(0);
+    if (opened == null) {
+        println("clipreject: err open");
+        return 1;
+    }
+    let clipboard: Clipboard = opened;
+    let plain: u8[4] = [97, 98, 99, 100];
+    // "FORM", size 16, "FTXT", "CHRS", size 4, "wxyz".
+    let clip: u8[24] = [70, 79, 82, 77, 0, 0, 0, 16, 70, 84, 88, 84,
+                        67, 72, 82, 83, 0, 0, 0, 4, 119, 120, 121, 122];
+    let buffer: u8[32] = [; 0];
+
+    let w1: bool = clipboardWrite(clipboard, slice(plain, 0, 4));
+    let w2: bool = clipboardWrite(clipboard, slice(clip, 0, 24));
+    let r1: i32 = clipboardRead(clipboard, slice(buffer, 0, 32));
+    if (!clipboardClear(clipboard)) {
+        println("clipreject: err clear");
+        return 1;
+    }
+    let r2: i32 = clipboardRead(clipboard, slice(buffer, 0, 32));
+    closeClipboard(clipboard);
+    println($"clipreject: ok w1 {w1} w2 {w2} r1 {r1} r2 {r2}");
+    return 0;
+}

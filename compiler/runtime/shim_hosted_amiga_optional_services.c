@@ -792,6 +792,31 @@ void cl_clipboard_close(void *handle)
     FreeMem(clipboard, (ULONG)sizeof *clipboard);
 }
 
+/* True when `data` is exactly one IFF FORM: the `FORM` tag, a big-endian size
+ * of at least 4 (the form type), and that many bytes after the 8-byte header,
+ * plus the pad byte IFF adds after an odd-sized chunk. */
+static int cl_clipboard_is_form(const UBYTE *data, ULONG length)
+{
+    ULONG size;
+
+    if (length < 12 || data[0] != 'F' || data[1] != 'O' || data[2] != 'R'
+        || data[3] != 'M') {
+        return 0;
+    }
+    size = ((ULONG)data[4] << 24) | ((ULONG)data[5] << 16)
+         | ((ULONG)data[6] << 8) | (ULONG)data[7];
+    if (size < 4 || size > length - 8) {
+        return 0;
+    }
+    return length - 8 == size + (size & 1UL);
+}
+
+/* Write one whole clip and send CMD_UPDATE. A clip is one IFF FORM: data that
+ * is not (including CAT and LIST clips) is refused before the unit is opened,
+ * and nothing is written. The 2.04 and 3.1 devices accept other data but do
+ * not keep it as written: on an empty unit they discard it, and once a clip
+ * exists they store it padded to eight bytes, so a true result would not mean
+ * the clip was kept. */
 BOOL cl_clipboard_write(void *handle, APTR data, ULONG length)
 {
     cl_clipboard *clipboard = (cl_clipboard *)handle;
@@ -799,6 +824,9 @@ BOOL cl_clipboard_write(void *handle, APTR data, ULONG length)
     BOOL ok = FALSE;
 
     if (clipboard == NULL || data == NULL) {
+        return FALSE;
+    }
+    if (!cl_clipboard_is_form((const UBYTE *)data, length)) {
         return FALSE;
     }
     if (!cl_clipboard_attach(clipboard)) {
@@ -868,9 +896,18 @@ LONG cl_clipboard_read(void *handle, APTR data, ULONG length)
     return got;
 }
 
+/* The empty text clip: FORM, size 4, FTXT. */
+static const UBYTE cl_clipboard_empty[12] = {
+    'F', 'O', 'R', 'M', 0, 0, 0, 4, 'F', 'T', 'X', 'T'
+};
+
+/* Clear the clipboard by writing the empty text clip, which a reader sees as
+ * a text clip with no characters. A zero-length clip is not an IFF form; the
+ * devices store it as eight bytes. */
 BOOL cl_clipboard_clear(void *handle)
 {
-    return cl_clipboard_write(handle, (APTR)"", 0);
+    return cl_clipboard_write(handle, (APTR)cl_clipboard_empty,
+                              (ULONG)sizeof cl_clipboard_empty);
 }
 
 /* ------------------------------------------------------------------------- */

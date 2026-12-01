@@ -49,7 +49,9 @@ peer_pid=""
 # The crash-safety and protocol probes, in run order; text-offscreen runs
 # last of them because a probe that hangs the machine stops every line after
 # it. clip-raw reads the clipboard while unit 0 still holds no clip: that
-# empty read is the one that used to hold off every later write. card-twice
+# empty read is the one that used to hold off every later write. clip-reject
+# checks that a raw clip is refused and a clear leaves the empty FTXT clip.
+# card-twice
 # asks for card.resource twice; asking must not remove it. Each entry is
 # `<probe>|<result file>|<expected line>`; the Makefile recipe builds every
 # probe from examples/robustness/crash-safety/ and protocol/ before this
@@ -60,6 +62,7 @@ PROBES=(
     "guide-late|guidelate.txt|guidelate: ok type 0"
     "clip-raw|clipraw.txt|clipraw: ok w2 true"
     "clip-iff|clipiff.txt|clip: ok r1 8 r2 24 r3 24 c 109"
+    "clip-reject|clipreject.txt|clipreject: ok w1 false w2 true r1 24 r2 12"
     "card-twice|card.txt|card: ok a true b true"
     "text-offscreen|text.txt|text: ok after"
 )

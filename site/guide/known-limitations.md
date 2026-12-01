@@ -51,9 +51,11 @@ edge cases and their workarounds, is
   `std.amiga.exec.createTask` may use arithmetic, module-level scalars, and
   `reportTaskResult`; it must not call DOS, Intuition, `std.io`, allocate, drop an
   owning value, or block. Use a message port and a DOS process for that work.
-- **Some optional services are narrower than their APIs.** Clipboard opens its
-  unit for each read or write, and a read can still hold off later writes while
-  another program keeps the unit open. Each operation may load the clipboard
+- **Some optional services are narrower than their APIs.** Clipboard writes
+  accept only one IFF `FORM` (not `CAT` or `LIST`; text is `FORM … FTXT`, built
+  by the program).
+  The clipboard opens its unit for each read or write, and a read can still
+  hold off later writes while another program keeps the unit open. Each operation may load the clipboard
   device from `DEVS:` again, which can show a volume requester on a floppy-only
   system; the behaviour is proven on the Workbench 2.04 and 3.1 devices, and
   3.1.4 and later are untested. Serial, parallel, and printer prove typed

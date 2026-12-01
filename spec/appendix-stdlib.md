@@ -989,7 +989,7 @@ buffer. Both retry `CBERR_OBSOLETEID` a bounded number of times.
 | `closeClipboard(take)` | — | close/free |
 | `clipboardWrite(borrow, data)` | `bool` | write + update |
 | `clipboardRead(borrow, buf)` | `i32` | bounded; -1 error |
-| `clipboardClear(borrow)` | `bool` | zero-length clip |
+| `clipboardClear(borrow)` | `bool` | empty FTXT form (`FORM`, size 4, `FTXT`) |
 
 ### 14.19 Serial, parallel, printer (`std.amiga.devices`)
 

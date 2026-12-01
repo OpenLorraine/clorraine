@@ -13,10 +13,11 @@
 //! later write on the unit until all of its openers have closed it. Closing
 //! the unit after each operation ends that state, so while no other program
 //! has the unit open, a program's own reads never hold off its writes. While
-//! another program keeps the unit open, a read of an empty unit (or of a clip
-//! that is not an IFF form, for which those devices' reads return no data)
-//! still holds off writes until that program closes the unit. The 3.1.4 and
-//! later device is untested.
+//! another program keeps the unit open, a read of an empty unit still holds
+//! off writes until that program closes the unit. `clipboardWrite` accepts
+//! only one IFF `FORM` and refuses anything else, including `CAT` and `LIST`
+//! clips: those devices do not keep other data as written. The 3.1.4 and later
+//! device is untested.
 
 module std.amiga.clipboard;
 
@@ -46,6 +47,13 @@ export func closeClipboard(take clipboard: Clipboard): void {
 }
 
 /// Writes the whole clip and marks it current; true on success.
+///
+/// `data` must be exactly one IFF `FORM`: the `FORM` tag, a big-endian size,
+/// the form type, and its chunks, with the pad byte after an odd-sized form.
+/// Text is a `FORM` of type `FTXT` holding a `CHRS` chunk. Any other data,
+/// including `CAT` and `LIST` clips, returns false and writes nothing; the
+/// 2.04 and 3.1 devices discard raw data on an empty unit and store it altered
+/// once a clip exists.
 export func clipboardWrite(borrow clipboard: Clipboard,
                            borrow data: u8[]): bool {
     unsafe {
@@ -62,7 +70,8 @@ export func clipboardRead(borrow clipboard: Clipboard,
     }
 }
 
-/// Clears the clip.
+/// Clears the clip by writing the empty text clip: a `FORM` of size 4 and
+/// type `FTXT`. A read afterwards returns those 12 bytes.
 export func clipboardClear(borrow clipboard: Clipboard): bool {
     return cl_clipboard_clear(clipboard);
 }

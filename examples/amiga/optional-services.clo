@@ -165,8 +165,11 @@ func main(): i32 {
     }
     let clipboard: Clipboard = clipboardCreated;
     mark(toCString(stringOf("CNEXT:svc-clip-open.txt")));
-    let clipData: u8[4] = [99, 108, 105, 112];
-    if (!clipboardWrite(clipboard, slice(clipData, 0, 4))) {
+    // The clipboard keeps only IFF clips: "FORM", size 16, "FTXT", "CHRS",
+    // size 4, then the text "clip".
+    let clipData: u8[24] = [70, 79, 82, 77, 0, 0, 0, 16, 70, 84, 88, 84,
+                            67, 72, 82, 83, 0, 0, 0, 4, 99, 108, 105, 112];
+    if (!clipboardWrite(clipboard, slice(clipData, 0, 24))) {
         println("clip: err 2");
         return 1;
     }

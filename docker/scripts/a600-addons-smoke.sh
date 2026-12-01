@@ -4,8 +4,9 @@
 # Boots a clean directory HD with the licensed Workbench 2.04/2.1 libraries,
 # runs the Exec/args/services demos with typed serial/parallel/printer
 # open/close, then runs the gadtools/ASL demo under a private Xvfb. No host
-# window is shown. The IFF clipboard crash-safety probe runs last, so the
-# clipboard read is also proven on the 2.04 clipboard.device.
+# window is shown. The IFF clipboard crash-safety probe and the raw-clip
+# refusal probe run last, so the clipboard read and the empty-clip clear are
+# also proven on the 2.04 clipboard.device.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -30,7 +31,9 @@ expected_prt="prt: ok open 1"
 expected_gt="gt: ok gad 4"
 expected_asl="asl: ok path 1"
 expected_clipiff="clip: ok r1 8 r2 24 r3 24 c 109"
+expected_clipreject="clipreject: ok w1 false w2 true r1 24 r2 12"
 clip_iff_bin=build/clorraine/clip-iff/hosted-amiga/clip-iff
+clip_reject_bin=build/clorraine/clip-reject/hosted-amiga/clip-reject
 
 work="${repo_dir}/build/amiga-sdk/a600-addons"
 hd="${work}/hd"
@@ -49,7 +52,7 @@ for bin in \
     build/clorraine/optional-args/hosted-amiga/optional-args \
     build/clorraine/optional-services/hosted-amiga/optional-services \
     build/clorraine/optional-intuition/hosted-amiga/optional-intuition \
-    "${clip_iff_bin}"; do
+    "${clip_iff_bin}" "${clip_reject_bin}"; do
     if [ ! -f "${bin}" ]; then
         echo "a600-addons-smoke: missing binary: ${bin}" >&2
         echo "a600-addons-smoke: build it with make sdk-advanced-build" >&2
@@ -101,6 +104,7 @@ cp build/clorraine/optional-args/hosted-amiga/optional-args "${hd}/optional-args
 cp build/clorraine/optional-services/hosted-amiga/optional-services "${hd}/optional-services"
 cp build/clorraine/optional-intuition/hosted-amiga/optional-intuition "${hd}/optional-intuition"
 cp "${clip_iff_bin}" "${hd}/clip-iff"
+cp "${clip_reject_bin}" "${hd}/clip-reject"
 
 {
     wb_assigns "${hd}"
@@ -111,6 +115,7 @@ CNEXT:optional-args >CNEXT:args.txt
 CNEXT:optional-services >CNEXT:services.txt
 CNEXT:optional-intuition >CNEXT:intuition.txt
 CNEXT:clip-iff >CNEXT:clipiff.txt
+CNEXT:clip-reject >CNEXT:clipreject.txt
 Echo >CNEXT:done.txt "done"
 EOF
 } > "${hd}/s/startup-sequence"
@@ -216,7 +221,7 @@ wait "${runner}" 2>/dev/null || true
 
 for file in exec.txt args.txt svc-cmd.txt svc-locale.txt svc-rexx.txt \
     svc-clip.txt svc-ser.txt svc-par.txt svc-prt.txt intuition.txt asl-done.txt \
-    clipiff.txt done.txt; do
+    clipiff.txt clipreject.txt done.txt; do
     if [ ! -f "${hd}/${file}" ]; then
         echo "a600-addons-smoke: missing ${file}" >&2
         tail -20 "${work}/fs-uae.log" >&2 || true
@@ -246,6 +251,7 @@ check svc-par.txt "${expected_par}"
 check svc-prt.txt "${expected_prt}"
 check asl-done.txt "ready"
 check clipiff.txt "${expected_clipiff}"
+check clipreject.txt "${expected_clipreject}"
 if ! grep -q "${expected_args}" "${hd}/args.txt" ||
    ! grep -q "${expected_regions}" "${hd}/args.txt" ||
    ! grep -q "${expected_eclock}" "${hd}/args.txt"; then
@@ -289,4 +295,4 @@ if [ "${integer_colors}" -lt 2 ] 2>/dev/null; then
     exit 1
 fi
 
-echo "a600-addons-smoke: OK (${expected_exec}; ${expected_cmd}; ${expected_locale}; ${expected_rexx}; ${expected_ser}; ${expected_par}; ${expected_gt}; ${expected_asl}; ${expected_clipiff})"
+echo "a600-addons-smoke: OK (${expected_exec}; ${expected_cmd}; ${expected_locale}; ${expected_rexx}; ${expected_ser}; ${expected_par}; ${expected_gt}; ${expected_asl}; ${expected_clipiff}; ${expected_clipreject})"

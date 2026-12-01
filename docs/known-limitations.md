@@ -49,7 +49,7 @@ The Bundle 9 services are runtime-proven at these baselines:
 | Commodities | A600/KS2.05 | Broker open, duplicate rejection, close, reopen |
 | Locale | A600/KS2.05 | Default locale language, country, GMT, format |
 | ARexx | A600/KS2.05 | Typed message create/send/receive/reply/reclaim |
-| Clipboard | A600/KS2.05 and A1200/KS3.1 | Whole-clip write and `CMD_UPDATE`; IFF read of part of a clip, exactly the clip, and a larger buffer, each followed by a write that returns (both baselines); a raw write, read, and write on an empty unit (A1200) |
+| Clipboard | A600/KS2.05 and A1200/KS3.1 | Whole-clip write and `CMD_UPDATE`; IFF read of part of a clip, exactly the clip, and a larger buffer, each followed by a write that returns (both baselines); a refused raw write, a read on the empty unit, and an IFF write that returns (A1200); a raw clip refused and a clear that reads back the empty FTXT clip (both baselines) |
 | Serial/parallel/printer | A600/KS2.05 | Typed open and close; data paths are impl-tested |
 | Nonvolatile | A600/KS3.1 | 23-byte store/get/delete round-trip; a 23-byte store of a 30-byte array reads back zero padding |
 
@@ -60,6 +60,13 @@ These are deliberate boundaries, not hidden gaps:
 - **BOOPSI** uses the native Intuition `strgclass` (2.0+). The licensed 3.0/3.1
   `colorwheel.gadget` loads but its color attributes did not round-trip in
   probes, so the module does not claim them. The runtime gate runs on A1200/KS3.0.
+- **Clipboard** writes accept only one IFF `FORM`; other data, including
+  `CAT` and `LIST` clips, returns false and writes nothing. (The 2.04 and 3.1
+  devices discard raw data on an empty unit and store it padded to eight bytes
+  once a clip exists.) Text is a
+  `FORM … FTXT` with a `CHRS` chunk, which the program builds itself: there is
+  no text helper. `clipboardClear` writes the empty text clip (`FORM`, size
+  4, `FTXT`).
 - **Clipboard** handles open their unit only for each write or read. On the
   2.04 and 3.1 `clipboard.device`, a read that returns no data, or one that
   starts at or past the end of a clip, holds off every later write on the unit
