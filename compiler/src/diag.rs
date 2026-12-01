@@ -180,6 +180,22 @@ impl Diagnostics {
         }
     }
 
+    /// True when any error is already recorded at exactly `span`.
+    ///
+    /// A check that defers its report (a literal's default-type fit) uses it
+    /// to stay silent where another check already rejected the same source
+    /// occurrence.
+    pub fn has_any_error_at(&self, span: Span) -> bool {
+        self.items.iter().any(|diagnostic| {
+            matches!(diagnostic.severity, Severity::Error)
+                && diagnostic.span.is_some_and(|recorded| {
+                    recorded.file == span.file
+                        && recorded.start == span.start
+                        && recorded.end == span.end
+                })
+        })
+    }
+
     /// True when an error with `code` is already recorded at `span`.
     ///
     /// Two stages can judge the same source occurrence on different paths; the

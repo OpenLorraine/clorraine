@@ -6,6 +6,7 @@
 //! placeholder expressions parsed so later stages can type and lower them.
 
 use crate::span::Span;
+pub use crate::token::Radix;
 
 mod expr;
 

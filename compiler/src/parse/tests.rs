@@ -565,7 +565,7 @@ fn walk_type_opt(ty: Option<&Type>) -> u32 {
 /// the inputs compared with it have none.
 fn walk_expr(expr: &Expr) -> u32 {
     let children = match &expr.kind {
-        ExprKind::Int(_)
+        ExprKind::Int(_, _)
         | ExprKind::Float(_)
         | ExprKind::Char(_)
         | ExprKind::Str(_)

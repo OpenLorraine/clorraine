@@ -2500,7 +2500,7 @@ fn is_pure_place(expr: &Expr) -> bool {
         // A constant-index read evaluates no call of its own; a run-time
         // index may, so it stays out of the structural fold.
         ExprKind::Index { base, index } => {
-            is_pure_place(base) && matches!(index.kind, ExprKind::Int(_) | ExprKind::Char(_))
+            is_pure_place(base) && matches!(index.kind, ExprKind::Int(_, _) | ExprKind::Char(_))
         }
         _ => false,
     }

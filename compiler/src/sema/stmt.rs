@@ -24,8 +24,16 @@ impl Checker<'_, '_> {
         self.pop_scope();
     }
 
-    /// Checks one statement.
+    /// Checks one statement, then reports the decimal literals in it that
+    /// kept their `i32` default without fitting it.
     pub(super) fn check_stmt(&mut self, stmt: &Stmt) {
+        let mark = self.pending_defaults.len();
+        self.check_stmt_inner(stmt);
+        self.flush_pending_defaults(mark);
+    }
+
+    /// Checks one statement.
+    fn check_stmt_inner(&mut self, stmt: &Stmt) {
         match stmt {
             Stmt::Let(decl) => self.check_let(decl),
             Stmt::Const(decl) => self.check_const(decl),

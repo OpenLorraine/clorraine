@@ -15,8 +15,8 @@ pub struct Expr {
 
 /// Expression shapes.
 pub enum ExprKind {
-    /// Integer literal.
-    Int(u64),
+    /// Integer literal and the radix it was written in.
+    Int(u64, Radix),
     /// Float literal.
     Float(f64),
     /// Character literal byte.

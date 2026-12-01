@@ -1580,7 +1580,7 @@ pub(super) fn expression_has_effects(expr: &Expr) -> bool {
             crate::ast::TemplatePiece::Placeholder(inner) => expression_has_effects(inner),
             crate::ast::TemplatePiece::Literal(_) => false,
         }),
-        ExprKind::Int(_)
+        ExprKind::Int(_, _)
         | ExprKind::Float(_)
         | ExprKind::Char(_)
         | ExprKind::Str(_)

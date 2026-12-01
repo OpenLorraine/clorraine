@@ -897,7 +897,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     ) -> bool {
         match &value.kind {
             ExprKind::Str(_)
-            | ExprKind::Int(_)
+            | ExprKind::Int(_, _)
             | ExprKind::Float(_)
             | ExprKind::Char(_)
             | ExprKind::Bool(_) => true,

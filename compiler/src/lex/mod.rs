@@ -10,7 +10,7 @@
 use crate::diag::{Diagnostic, Diagnostics};
 use crate::span::{FileId, SourceMap, Span};
 
-pub use crate::token::{Keyword, Punct, TemplatePart, Token, TokenKind};
+pub use crate::token::{Keyword, Punct, Radix, TemplatePart, Token, TokenKind};
 
 mod literals;
 #[cfg(test)]
@@ -430,8 +430,9 @@ impl<'a> Lexer<'a> {
         if let Some(radix) = self.take_radix_prefix() {
             let word = self.take_alnum_word();
             if valid_digit_word(word, radix) {
+                let written = if radix == 16 { Radix::Hex } else { Radix::Binary };
                 return match u64::from_str_radix(&word.replace('_', ""), radix) {
-                    Ok(value) => TokenKind::Int(value),
+                    Ok(value) => TokenKind::Int(value, written),
                     Err(_) => self.malformed_number(start),
                 };
             }
@@ -478,7 +479,7 @@ impl<'a> Lexer<'a> {
             }
         } else {
             match text.parse::<u64>() {
-                Ok(value) => TokenKind::Int(value),
+                Ok(value) => TokenKind::Int(value, Radix::Decimal),
                 Err(_) => self.malformed_number(start),
             }
         }

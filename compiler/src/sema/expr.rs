@@ -13,8 +13,8 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use crate::ast::{
-    Expr, ExprKind, FieldInit, IntrinsicArg, LambdaBody, QualifiedName, ScalarType, TemplatePiece,
-    Type,
+    Expr, ExprKind, FieldInit, IntrinsicArg, LambdaBody, QualifiedName, Radix, ScalarType,
+    TemplatePiece, Type,
 };
 use crate::profile::Profile;
 use crate::span::Span;
@@ -46,7 +46,7 @@ impl Checker<'_, '_> {
         let condition_root = std::mem::take(&mut self.condition_root);
         let condition_judged = std::mem::take(&mut self.condition_judged);
         match &expr.kind {
-            ExprKind::Int(value) => self.check_int(*value, expected, expr.span),
+            ExprKind::Int(value, radix) => self.check_int(*value, *radix, expected, expr.span),
             ExprKind::Float(_) => self.check_float(expected),
             ExprKind::Char(_) => Ty::scalar(ScalarType::U8),
             ExprKind::Str(_) => Ty {
@@ -622,13 +622,13 @@ impl Checker<'_, '_> {
     /// not like an unknown.
     pub(super) fn conversion_literal(expr: &Expr) -> Option<ConversionLiteral> {
         match &expr.kind {
-            ExprKind::Int(value) => Some(ConversionLiteral::Int(i128::from(*value))),
+            ExprKind::Int(value, _) => Some(ConversionLiteral::Int(i128::from(*value))),
             ExprKind::Float(value) => Some(ConversionLiteral::Float(*value)),
             ExprKind::Unary {
                 op: crate::ast::UnaryOp::Neg,
                 operand,
             } => match &operand.kind {
-                ExprKind::Int(value) => Some(ConversionLiteral::Int(-i128::from(*value))),
+                ExprKind::Int(value, _) => Some(ConversionLiteral::Int(-i128::from(*value))),
                 ExprKind::Float(value) => Some(ConversionLiteral::Float(-*value)),
                 _ => None,
             },
@@ -688,20 +688,32 @@ impl Checker<'_, '_> {
     /// non-scalar context leaves it as the default `i32` so the caller reports
     /// the conversion error. This keeps an integer from silently becoming a
     /// `bool`.
-    fn check_int(&mut self, value: u64, expected: Option<&Ty>, span: Span) -> Ty {
-        if let Some(expected) = expected {
-            if let TyKind::Scalar(scalar) = expected.kind {
-                if crate::types::is_integer_scalar(scalar) {
-                    if !int_fits(value as i128, scalar) {
-                        self.error(
-                            "E10202",
-                            format!("literal does not fit '{}'", Ty::scalar(scalar).display()),
-                            "use a wider type or a hex/binary form",
-                            span,
-                        );
-                    }
-                    return Ty::scalar(scalar);
+    ///
+    /// With no context the literal is `i32`. A decimal literal that does not
+    /// fit is recorded rather than reported: an operator may still adapt it
+    /// to its other operand, or a cast or a generic instance give it a type;
+    /// whatever is left is reported when the statement ends. A hex or binary
+    /// literal keeps its full-width bit pattern. A non-integer context
+    /// records nothing: the conversion check reports the mismatch.
+    fn check_int(&mut self, value: u64, radix: Radix, expected: Option<&Ty>, span: Span) -> Ty {
+        let Some(expected) = expected else {
+            if radix == Radix::Decimal && !int_fits(value as i128, ScalarType::I32) {
+                self.record_pending_default(span);
+            }
+            return Ty::i32_ty();
+        };
+        if let TyKind::Scalar(scalar) = expected.kind {
+            if crate::types::is_integer_scalar(scalar) {
+                self.clear_pending_default(span);
+                if !int_fits(value as i128, scalar) {
+                    self.error(
+                        "E10202",
+                        format!("literal does not fit '{}'", Ty::scalar(scalar).display()),
+                        "use a wider type or a hex/binary form",
+                        span,
+                    );
                 }
+                return Ty::scalar(scalar);
             }
         }
         Ty::i32_ty()
@@ -1157,6 +1169,9 @@ impl Checker<'_, '_> {
     fn check_cast(&mut self, ty: &Type, value: &Expr) -> Ty {
         let target = self.resolve_type(ty);
         let source = self.check_value(value, None);
+        // A cast converts its operand's value; a literal operand is never
+        // held to its default `i32` type.
+        self.clear_pending_default(value.span);
         self.judge_conditional_argument(value, &target);
         // The null literal's shape is an unresolved pointer, not a scalar.
         // The open-type allowance in `scalar_cast_allowed` must not let it
@@ -1190,6 +1205,9 @@ impl Checker<'_, '_> {
     fn check_raw_cast(&mut self, ty: &Type, value: &Expr) -> Ty {
         let target = self.resolve_type(ty);
         let source = self.check_value(value, None);
+        // Like every cast, a raw cast converts its operand's value, so a
+        // literal operand is not held to its default `i32` type.
+        self.clear_pending_default(value.span);
         // A box's pointee pointer is an internal escape hatch. Only the
         // standard-library module that implements `boxPtr` may cast a Box to a
         // raw pointer; application code uses `boxWith` so it cannot move the

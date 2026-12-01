@@ -1012,6 +1012,191 @@ fn should_report_a_declaration_chain_that_doubles() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// Decimal literals that keep their `i32` default must fit it.
+// ---------------------------------------------------------------------------
+
+/// The out-of-range report for a literal.
+const LITERAL_RANGE: &str = "error E10202:";
+
+/// Compiles `source` and asserts exactly `count` errors, all with the
+/// literal out-of-range code, a nonzero exit, and no translation unit.
+fn rejects_literal(tag: &str, source: &str, count: usize) {
+    let (_scratch, run, c_path) = compile(tag, source);
+    let errors = run.errors();
+    assert_eq!(
+        errors.len(),
+        count,
+        "{tag}: expected {count} literal report(s); stderr tail:\n{}",
+        tail(&run.stderr)
+    );
+    assert!(
+        errors.iter().all(|line| line.starts_with(LITERAL_RANGE)),
+        "{tag}: expected only literal reports; saw {errors:?}"
+    );
+    assert_ne!(run.status.code(), Some(0), "{tag}: the report must fail the run");
+    assert!(!c_path.exists(), "{tag}: a rejected program must not produce a translation unit");
+}
+
+/// Unannotated decimal literals past `i32` report the literal range error.
+#[test]
+fn should_report_an_unannotated_decimal_literal_past_i32() {
+    rejects_literal("let-2147483648", &program("", "    let a = 2147483648;\n"), 1);
+    rejects_literal("let-4294967296", &program("", "    let c = 4294967296;\n"), 1);
+}
+
+/// An untyped local constant and a template placeholder keep the default
+/// too, so an oversized decimal literal there reports the same error.
+#[test]
+fn should_report_an_oversized_literal_in_a_local_constant_and_a_placeholder() {
+    rejects_literal("const", &program("", "    const C = 3000000000;\n"), 1);
+    rejects_literal("placeholder", &program("", "    println($\"{3000000000}\");\n"), 1);
+}
+
+/// A negated literal below the `i32` minimum reports the range error.
+#[test]
+fn should_report_a_negated_literal_below_the_i32_minimum() {
+    rejects_literal("neg-2147483649", &program("", "    let a = -2147483649;\n"), 1);
+    rejects_literal("neg-3000000000", &program("", "    let b = -3000000000;\n"), 1);
+}
+
+/// The `i32` extremes themselves still fit.
+#[test]
+fn should_accept_the_i32_extremes() {
+    let out = accept_and_run("min", &program("", "    let a = -2147483648;\n    println($\"{a}\");\n"));
+    assert_eq!(out.trim(), "-2147483648");
+    let out = accept_and_run("max", &program("", "    let a = 2147483647;\n    println($\"{a}\");\n"));
+    assert_eq!(out.trim(), "2147483647");
+}
+
+/// A literal operand adapts to an unsigned operand, including a compound
+/// assignment, so a value past `i32` that fits `u32` is accepted.
+#[test]
+fn should_accept_a_literal_operand_that_adapts_to_u32() {
+    let source = program(
+        "",
+        "    let u: u32 = 1;\n    println($\"{u + 4000000000} {u > 3000000000}\");\n    u += 3000000000;\n    println($\"{u}\");\n",
+    );
+    let out = accept_and_run("adapt", &source);
+    assert_eq!(out.lines().collect::<Vec<_>>(), vec!["4000000001 false", "3000000001"]);
+}
+
+/// A cast operand is not held to the `i32` default.
+#[test]
+fn should_accept_a_cast_of_an_oversized_literal() {
+    let source = program("", "    let h: u32 = u32(2166136261);\n    println($\"{h}\");\n");
+    assert_eq!(accept_and_run("cast", &source).trim(), "2166136261");
+}
+
+/// Hex and binary literals keep their full-width meaning.
+#[test]
+fn should_keep_hex_and_binary_literals_unchanged() {
+    let source = program(
+        "",
+        "    let b = 0xFFFFFFFF;\n    let c = 0b11111111111111111111111111111111;\n    println($\"{b} {c}\");\n",
+    );
+    assert_eq!(accept_and_run("radix", &source).trim(), "-1 -1");
+}
+
+/// An annotated binding and a non-generic `u32` parameter give the literal
+/// its type.
+#[test]
+fn should_accept_an_oversized_literal_with_an_unsigned_context() {
+    let annotated = program("", "    let x: u32 = 3000000000;\n    println($\"{x}\");\n");
+    assert_eq!(accept_and_run("annotated", &annotated).trim(), "3000000000");
+    let argument = program(
+        "func f(x: u32): u32 { return x; }\n",
+        "    println($\"{f(3000000000)}\");\n",
+    );
+    assert_eq!(accept_and_run("argument", &argument).trim(), "3000000000");
+}
+
+/// The standard library's FNV hash, which casts a literal past `i32`,
+/// still emits and builds for the Kickstart 1.3 profile.
+#[test]
+fn should_build_the_iff_hash_for_kickstart_1_3() {
+    let source = "module m;\n\nimport { ilbmPixelHash } from std.iff;\nimport { slice } from std.mem;\n\nfunc main(): i32 {\n    let pixels: u8[4] = [1, 2, 3, 4];\n    let h: u32 = ilbmPixelHash(slice(pixels, 0, 4));\n    return i32(h & u32(1));\n}\n";
+    let scratch = ScratchDir::new("iff13");
+    let path = scratch.write("main.clo", source);
+    let c_path = scratch.path().join("out.c");
+    let run = run_clc(
+        "iff13",
+        &args(&["--profile", "hosted-amiga-13", "-o", c_path.to_str().expect("utf-8"), path.to_str().expect("utf-8")]),
+    );
+    assert_eq!(run.status.code(), Some(0), "iff13: stderr:\n{}", run.stderr);
+    let available = Command::new("m68k-amigaos-gcc")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !available {
+        eprintln!("skip: m68k-amigaos-gcc is not on PATH");
+        return;
+    }
+    let built = Command::new("m68k-amigaos-gcc")
+        .args(["-std=c99", "-mcrt=nix13", "-m68000", "-fwrapv", "-O0", "-Wall", "-Wextra", "-Werror", "-o"])
+        .arg(scratch.path().join("iff"))
+        .arg(&c_path)
+        .args(["-lamiga", "-lm"])
+        .output()
+        .expect("run m68k-amigaos-gcc");
+    assert!(built.status.success(), "iff13: the m68k build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+}
+
+/// A literal at a generic parameter takes the type the other argument fixes,
+/// on the direct and the dot route.
+#[test]
+fn should_accept_a_literal_typed_by_generic_inference() {
+    let source = program(
+        "func pick<T>(a: T, b: T): T { return b; }\n",
+        "    let u: u32 = 1;\n    println($\"{pick(u, 3000000000)} {u.pick(3000000000)}\");\n",
+    );
+    assert_eq!(accept_and_run("pick", &source).trim(), "3000000000 3000000000");
+}
+
+/// A literal outside a lambda waits for its operand's type while the
+/// lambda's own statements are checked.
+#[test]
+fn should_accept_a_literal_operand_around_a_lambda_argument() {
+    let source = program(
+        "func ap(x: u32, f: func(u32): u32): u32 { return f(x); }\n",
+        "    let u: u32 = 1;\n    let r: u32 = 3000000000 + ap(u, (n: u32) => { let z: u32 = n; return z; });\n    println($\"{r}\");\n",
+    );
+    assert_eq!(accept_and_run("lambda", &source).trim(), "3000000001");
+}
+
+/// A negated literal with an `i32` context and a cast of a negated literal
+/// keep their meaning.
+#[test]
+fn should_accept_negated_literals_with_a_context_or_a_cast() {
+    let source = program(
+        "",
+        "    let m: i32 = -2147483648;\n    let k: u32 = u32(-2147483649);\n    println($\"{m} {k}\");\n",
+    );
+    assert_eq!(accept_and_run("negated", &source).trim(), "-2147483648 2147483647");
+}
+
+/// An oversized operand reports once, and a non-integer context keeps its
+/// own conversion error alone.
+#[test]
+fn should_report_each_literal_problem_once() {
+    rejects_literal("minus-one", &program("", "    let a = 2147483648 - 1;\n"), 1);
+    let (_scratch, run, _) = compile("float", &program("", "    let f: f64 = 3000000000;\n"));
+    let errors = run.errors();
+    assert_eq!(errors.len(), 1, "float: {errors:?}");
+    assert!(errors[0].starts_with("error E10200:"), "float: {errors:?}");
+}
+
+/// In a generic body a literal next to a type parameter is judged per
+/// instance, so a `u32` instance accepts a value past `i32`.
+#[test]
+fn should_accept_a_literal_judged_per_instance_in_a_generic_body() {
+    let source = program(
+        "func pick<T>(a: T, b: T): T { return b; }\nfunc h<T>(x: T): T { return pick(x, 3000000000); }\nfunc eq<T>(x: T): bool { return x == 3000000000; }\n",
+        "    let u: u32 = 1;\n    println($\"{h(u)} {eq(u)}\");\n",
+    );
+    assert_eq!(accept_and_run("per-instance", &source).trim(), "3000000000 false");
+}
+
 /// Writes the deep inputs the Windows release run uses: the five constructs
 /// at 1,000 levels (accepted) and at 1,100 levels (one nesting error each),
 /// plus a manifest of the expected results, under

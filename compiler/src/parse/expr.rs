@@ -318,9 +318,9 @@ impl Parser<'_> {
     fn parse_primary(&mut self) -> (Expr, u32) {
         let start = self.current_start();
         let kind = match self.peek_kind().clone() {
-            TokenKind::Int(value) => {
+            TokenKind::Int(value, radix) => {
                 self.bump();
-                ExprKind::Int(value)
+                ExprKind::Int(value, radix)
             }
             TokenKind::Float(value) => {
                 self.bump();

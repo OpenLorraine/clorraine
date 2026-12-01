@@ -4385,7 +4385,7 @@ impl<'a> Emitter<'a> {
     fn lower_global(&mut self, module: &Module, expr: &Expr) -> Value {
         let ty = self.expr_type(expr).unwrap_or_else(Ty::unknown);
         let kind = match &expr.kind {
-            ExprKind::Int(value) => ValueKind::Int(*value as i128),
+            ExprKind::Int(value, _) => ValueKind::Int(*value as i128),
             ExprKind::Float(value) => ValueKind::Float(*value),
             ExprKind::Char(byte) => ValueKind::Char(*byte),
             ExprKind::Bool(value) => ValueKind::Bool(*value),

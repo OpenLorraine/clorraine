@@ -233,7 +233,7 @@ pub(super) fn for_each_child<'e>(expr: &'e Expr, mut visit: impl FnMut(&'e Expr)
                 }
             }
         }
-        ExprKind::Int(_)
+        ExprKind::Int(_, _)
         | ExprKind::Float(_)
         | ExprKind::Char(_)
         | ExprKind::Str(_)
@@ -648,7 +648,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     pub(super) fn classify_operand(&self, expr: &Expr, writes: &ConstructWrites) -> OperandClass {
         use OperandClass::*;
         match &expr.kind {
-            ExprKind::Int(_)
+            ExprKind::Int(_, _)
             | ExprKind::Float(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
@@ -686,7 +686,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     .classify_operand(base, writes)
                     .join(self.classify_operand(index, writes));
                 let constant_in_range = match (&index.kind, &self.ty(base).kind) {
-                    (ExprKind::Int(value), TyKind::Array { extents, .. }) => extents
+                    (ExprKind::Int(value, _), TyKind::Array { extents, .. }) => extents
                         .first()
                         .copied()
                         .flatten()
@@ -817,11 +817,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// `-1` (which overflows a signed minimum).
     fn safe_divisor(&self, divisor: &Expr) -> bool {
         match &divisor.kind {
-            ExprKind::Int(value) => *value != 0,
+            ExprKind::Int(value, _) => *value != 0,
             ExprKind::Unary {
                 op: UnaryOp::Neg,
                 operand,
-            } => matches!(operand.kind, ExprKind::Int(value) if value != 0 && value != 1),
+            } => matches!(operand.kind, ExprKind::Int(value, _) if value != 0 && value != 1),
             ExprKind::Unsafe(inner) => self.safe_divisor(inner),
             _ => false,
         }

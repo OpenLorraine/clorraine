@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-01 18:00
-> **Progress**: 19/40 tasks (48%)
+> **Last Updated**: 2026-12-01 19:56
+> **Progress**: 26/40 tasks (65%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -176,30 +176,32 @@ records the corrections folded in here.
 
 ## Phase 3: Literals
 
-> **Phase baseline tree**: _(recorded by exec-plan)_
+> **Phase baseline tree**: 4b2dd5ff4aca316ee21d6826ad6bfb026120e605 (scope: strict; expected set: `compiler/src/{token.rs,lex/,ast/expr.rs}` and every `Int` pattern site, `compiler/src/sema/{expr,ops,call,stmt,items,mod}.rs`, `compiler/tests/front_end_limits_{spec,impl}_test.rs`, `spec/tests/compile-fail/E10202_unannotated_literal_overflow.clo`, `CHANGELOG.md`, both known-limitations files, this plan)
 > **Reasoning**: high — AST representation change across the compiler; scoped checker state
 
 ### Step 3.1: Specification tests
 
 **Reference**: [03-03](03-03-literals.md) · AR-6, AR-14, AR-15, AR-26 · PF-010..PF-012
 
-- [ ] 3.1.1 [spec-author] Add the golden `spec/tests/compile-fail/E10202_unannotated_literal_overflow.clo`. Write ST-24..ST-36, ST-65..ST-68, and ST-74 in `compiler/tests/front_end_limits_spec_test.rs` (07 §Literals).
-- [ ] 3.1.2 Red phase. Record the results: ST-24..ST-28 fail on the base (accepted, or invalid C); ST-29..ST-36, ST-65..ST-68, and ST-74 pass (guards).
+- [x] 3.1.1 [spec-author] ✅ (completed: 2026-12-01 18:02) Add the golden `spec/tests/compile-fail/E10202_unannotated_literal_overflow.clo`. Write ST-24..ST-36, ST-65..ST-68, and ST-74 in `compiler/tests/front_end_limits_spec_test.rs` (07 §Literals).
+- [x] 3.1.2 Red phase. Record the results: ST-24..ST-28 fail on the base (accepted, or invalid C); ST-29..ST-36, ST-65..ST-68, and ST-74 pass (guards). ✅ (completed: 2026-12-01 18:02; observed: ST-24..ST-28 and the new golden fail (each program is accepted with warnings only); every guard passes, ST-36 including the m68k `-mcrt=nix13` build)
 
 ### Step 3.2: Implementation
 
-- [ ] 3.2.1 `Radix` on `TokenKind::Int` and `ExprKind::Int`; every pattern site and unit test updated. The emitted C for the spec corpus, `examples/`, and `benchmarks/` is byte-identical to the base (03-03 §Proposed 1). Files: `compiler/src/{token.rs,lex/,ast/expr.rs}` and the pattern sites.
-- [ ] 3.2.2 Pending defaults (03-03 §Proposed 2) — `compiler/src/sema/{expr,ops,call,stmt,items,mod}.rs`:
+- [x] 3.2.1 ✅ (completed: 2026-12-01 18:17; emitted C identical to the base) `Radix` on `TokenKind::Int` and `ExprKind::Int`; every pattern site and unit test updated. The emitted C for the spec corpus, `examples/`, and `benchmarks/` is byte-identical to the base (03-03 §Proposed 1). Files: `compiler/src/{token.rs,lex/,ast/expr.rs}` and the pattern sites.
+- [x] 3.2.2 ✅ (completed: 2026-12-01 18:34; flushed per statement and per item, which covers every full expression in them; the whole workspace passes) Pending defaults (03-03 §Proposed 2) — `compiler/src/sema/{expr,ops,call,stmt,items,mod}.rs`:
   - recorded only when there is no expected type, and never in a type-parameter context;
   - cleared by any later integer typing and by casts;
   - the negation rule;
   - the per-full-expression mark and flush, including module-level initializers.
-- [ ] 3.2.3 Green phase: ST-24..ST-36, ST-65..ST-68, and ST-74 pass
+- [x] 3.2.3 Green phase: ST-24..ST-36, ST-65..ST-68, and ST-74 pass ✅ (completed: 2026-12-01 18:34; also `let a = [3000000000];` now reports E10202, which the base silently wrapped)
 
 ### Step 3.3: Implementation tests and gate
 
-- [ ] 3.3.1 Implementation pins (the radix for each form; pending defaults recorded, cleared, and scoped). Docs: `CHANGELOG.md` (programs that compiled before now fail); known limitations (the oversized hex and binary row, #155).
-- [ ] 3.3.2 Phase gate: `make check` and `make asan`; an empty base/head emitted-C diff; reviews per 03-06, with the emission-integrity auditor; fix findings; commit
+- [x] 3.3.1 ✅ (completed: 2026-12-01 18:35; pins in `lex/tests.rs` and `sema/tests.rs`; docs: CHANGELOG, the #155 row) Implementation pins (the radix for each form; pending defaults recorded, cleared, and scoped). Docs: `CHANGELOG.md` (programs that compiled before now fail); known limitations (the oversized hex and binary row, #155).
+- [x] 3.3.2 Phase gate: `make check` and `make asan`; an empty base/head emitted-C diff; reviews per 03-06, with the emission-integrity auditor; fix findings; commit ✅ (completed: 2026-12-01 19:56)
+  - Gate on the final tree: `make check` rc 0, `make asan` rc 0; base/head emitted C: 89 files, 172 accepted pairs, 0 differences (the emission auditor: 22,096 program/profile pairs, every accepted pair identical, every new rejection a correct E10202).
+  - Reviews: correctness and semantics (generic fallback agents with the project briefs), memory-safety and emission-integrity auditors (no findings). RV-001 🟠 (casts other than the scalar cast held their literal operand to `i32`) fixed; the one re-review found RV-003 🟠 in that fix (a negated literal next to a float was released), corrected and pinned without a third review. Minors fixed (RV-002, RV-004, SR-001..SR-003). Pre-existing problems filed with known-limitation rows: #163, #164, #166; #165 filed; the #150 imported-cast row corrected. Ledger: [05-findings.md](05-findings.md).
 
 **Verify (gate)**: `make check && make asan`
 

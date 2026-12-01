@@ -24,6 +24,17 @@
   instance collection. Programs that recursed like this used to hang the
   compiler; programs past the caps used to compile.
 
+- A decimal integer literal that keeps its default `i32` type must fit it.
+  `let a = 2147483648;`, `let c = 4294967296;`, an untyped local
+  `const C = 3000000000;`, `$"{3000000000}"`, `[3000000000]`, and
+  `-2147483649` now report `E10202`; they used to compile and wrap silently
+  (or emit C that did not build). A literal that takes its type from an
+  operand (`u + 4000000000` with `u: u32`), an annotation, a parameter, or a
+  generic call's inferred argument is judged by that type, as before. A cast
+  (`u32(2166136261)`, `raw u32(…)`, `E(…)`) converts the literal's value
+  without a range check, as before. `-2147483648` still fits; hex and binary
+  literals are unchanged.
+
 ### Fixed
 
 - Deep nesting no longer crashes `clc`, `clorraine`, or `clorraine-lsp` with a

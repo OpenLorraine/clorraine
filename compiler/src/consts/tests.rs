@@ -20,7 +20,7 @@ pub(super) fn span() -> Span {
 /// An integer literal expression.
 pub(super) fn int(value: u64) -> Expr {
     Expr {
-        kind: ExprKind::Int(value),
+        kind: ExprKind::Int(value, crate::ast::Radix::Decimal),
         span: span(),
     }
 }

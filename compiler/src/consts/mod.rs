@@ -171,7 +171,7 @@ impl<'a> ConstFolder<'a> {
         context: Option<ScalarType>,
     ) -> Result<FoldValue, ConstError> {
         match &expr.kind {
-            ExprKind::Int(value) => Ok(FoldValue {
+            ExprKind::Int(value, _) => Ok(FoldValue {
                 scalar: context,
                 value: ConstValue::Int(*value as i128),
             }),

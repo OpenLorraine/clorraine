@@ -364,7 +364,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// rule follows the frozen element-move rule and reports an element move
     /// for every non-literal self-named arm.
     fn index_expression_may_change(&self, index: &Expr) -> bool {
-        !matches!(index.kind, ExprKind::Int(_))
+        !matches!(index.kind, ExprKind::Int(_, _))
     }
 
     /// True when a conditional has an arm with no place.
@@ -420,7 +420,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
                 ExprKind::Index { base, index } => {
                     let element = match &index.kind {
-                        ExprKind::Int(value) => {
+                        ExprKind::Int(value, _) => {
                             ir::Projection::Element(usize::try_from(*value).ok())
                         }
                         _ => ir::Projection::Element(None),
@@ -464,7 +464,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             ExprKind::Index { base, index } => {
                 let element = match &index.kind {
-                    ExprKind::Int(value) => {
+                    ExprKind::Int(value, _) => {
                         ir::Projection::Element(usize::try_from(*value).ok())
                     }
                     _ => ir::Projection::Element(None),
@@ -525,7 +525,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
                 ExprKind::Index { base, index } => {
                     let element = match &index.kind {
-                        ExprKind::Int(value) => {
+                        ExprKind::Int(value, _) => {
                             ir::Projection::Element(usize::try_from(*value).ok())
                         }
                         _ => ir::Projection::Element(None),
@@ -565,7 +565,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             ExprKind::Index { base, index } => {
                 let element = match &index.kind {
-                    ExprKind::Int(value) => {
+                    ExprKind::Int(value, _) => {
                         ir::Projection::Element(usize::try_from(*value).ok())
                     }
                     _ => ir::Projection::Element(None),
@@ -728,7 +728,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.note_opaque_use(expr, expr.span);
         let ty = self.ty(expr);
         match &expr.kind {
-            ExprKind::Int(_)
+            ExprKind::Int(_, _)
             | ExprKind::Float(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
@@ -5516,7 +5516,7 @@ fn same_place_expr(left: &Expr, right: &Expr) -> bool {
     let left = unwrap_unsafe_expr(left);
     let right = unwrap_unsafe_expr(right);
     match (&left.kind, &right.kind) {
-        (ExprKind::Int(left), ExprKind::Int(right)) => left == right,
+        (ExprKind::Int(left, _), ExprKind::Int(right, _)) => left == right,
         (ExprKind::Float(left), ExprKind::Float(right)) => left == right,
         (ExprKind::Char(left), ExprKind::Char(right)) => left == right,
         (ExprKind::Str(left), ExprKind::Str(right)) => left == right,

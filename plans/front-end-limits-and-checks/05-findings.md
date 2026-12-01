@@ -23,3 +23,17 @@
 | EI-001 | 2 | MINOR | sema/call.rs qualified self-call match | fixed |
 | MS-P01 | 2 | CRITICAL | types/table.rs duplicable_at (pre-existing) | deferred (#161; known limitation) |
 | MS-P02 | 2 | MINOR | codegen/function.rs type_reaches_storage_in (pre-existing) | deferred (#162; known limitation) |
+| RV-001 | 3 | MAJOR | sema/expr.rs, sema/call.rs cast operands | fixed (pins in sema/tests.rs) |
+| RV-002 | 3 | MINOR | sema/mod.rs flush double report | fixed (has_any_error_at) |
+| SR-001 | 3 | MINOR | sema/ops.rs float/bool operand (same root as RV-002) | fixed |
+| SR-002 | 3 | MINOR | CHANGELOG.md | fixed |
+| SR-003 | 3 | MINOR | docs/known-limitations.md #155 row | fixed |
+| PE-1 | 3 | MINOR | sema/ops.rs generic operand in an i32 instance (pre-existing) | deferred (#163; known limitation) |
+| PE-2 | 3 | MINOR | consts enum vs const fold (pre-existing) | deferred (#165) |
+| PX-1 | 3 | MINOR | sema/call.rs T(7) cast (pre-existing) | deferred (#164; known limitation) |
+| MS-none | 3 | — | memory safety | no findings |
+| EI-none | 3 | — | emission integrity | no findings |
+| RV-003 | 3 | MAJOR | sema/ops.rs float/bool release of a negated literal (re-review) | fixed (no third review; pinned) |
+| RV-004 | 3 | MINOR | sema/ops.rs comment (re-review) | fixed |
+| PX-2 | 3 | MINOR | sema/ops.rs bool == integer (pre-existing) | deferred (#166; known limitation) |
+| PX-3 | 3 | MINOR | sema/call.rs imported enum cast (pre-existing) | deferred (#150 comment; §8 row corrected) |

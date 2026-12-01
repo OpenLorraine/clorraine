@@ -4196,7 +4196,7 @@ pub(super) enum ViewCallSource<'e> {
 /// The constant index of an element expression, when it is a literal.
 fn element_index(expr: &Expr) -> Option<usize> {
     match &expr.kind {
-        ExprKind::Int(value) => usize::try_from(*value).ok(),
+        ExprKind::Int(value, _) => usize::try_from(*value).ok(),
         _ => None,
     }
 }

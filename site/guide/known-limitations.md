@@ -99,8 +99,7 @@ Examples include:
   a member can read the other module's value (issue #148). Give enums unique
   names across the program.
 
-- An imported enum or handle type used as a cast can emit a C call instead of a
-  cast.
+- An imported enum or handle type used as a cast is rejected with `E10309`.
 - A non-integer explicit enum member is accepted without a type check.
 - A runtime integer converted to a handle can fail the strict host build.
 - Some volatile-array copies and prefix-row shapes can emit `memcpy` into
@@ -111,6 +110,10 @@ Examples include:
   pointer, such as an `openScreen` title or a `createPublicPort` name, lives
   only until the function that opened the screen or port returns. Keep the
   text in a named `String` that outlives the screen or port (issue #149).
+- An unannotated hex or binary literal wider than 32 bits is truncated to
+  32 bits (issue #155); annotate the type. In a generic body, a decimal
+  literal next to a type-parameter operand is not range-checked for an `i32`
+  instance (issue #163).
 - Compile time doubles with each nested loop, so about 20 nested loops stall
   the compiler and the language server (issue #156). A long run of statements
   that each wrap the previous binding's inferred type grows compile time and

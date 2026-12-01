@@ -91,7 +91,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     pub(super) fn lower_value(&mut self, expr: &'a Expr) -> Value {
         let mut ty = self.ty(expr);
         let kind = match &expr.kind {
-            ExprKind::Int(value) => ValueKind::Int(*value as i128),
+            ExprKind::Int(value, _) => ValueKind::Int(*value as i128),
             ExprKind::Float(value) => ValueKind::Float(*value),
             ExprKind::Char(byte) => ValueKind::Char(*byte),
             ExprKind::Bool(value) => ValueKind::Bool(*value),
@@ -1531,7 +1531,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.check_initializer_reads(value);
             }
             ExprKind::Lambda { .. }
-            | ExprKind::Int(_)
+            | ExprKind::Int(_, _)
             | ExprKind::Float(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)
@@ -7659,7 +7659,7 @@ pub(super) fn contains_update(expr: &Expr) -> bool {
             crate::ast::TemplatePiece::Placeholder(inner) => contains_update(inner),
             crate::ast::TemplatePiece::Literal(_) => false,
         }),
-        ExprKind::Int(_)
+        ExprKind::Int(_, _)
         | ExprKind::Float(_)
         | ExprKind::Char(_)
         | ExprKind::Str(_)
@@ -7724,7 +7724,7 @@ fn contains_template_placeholder(expr: &Expr) -> bool {
             crate::ast::IntrinsicArg::Expr(inner) => contains_template_placeholder(inner),
             crate::ast::IntrinsicArg::Type(_) => false,
         }),
-        ExprKind::Int(_)
+        ExprKind::Int(_, _)
         | ExprKind::Float(_)
         | ExprKind::Char(_)
         | ExprKind::Str(_)
@@ -7813,7 +7813,7 @@ fn value_initializer_is_stable(
         return false;
     }
     match &expr.kind {
-        ExprKind::Int(_)
+        ExprKind::Int(_, _)
         | ExprKind::Float(_)
         | ExprKind::Char(_)
         | ExprKind::Bool(_) => true,

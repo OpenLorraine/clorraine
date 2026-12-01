@@ -1283,12 +1283,12 @@ pub fn int_fits(value: i128, scalar: ScalarType) -> bool {
 /// Reads the integer value of a decimal literal, including a negated one.
 pub fn int_literal_value(expr: &Expr) -> Option<i128> {
     match &expr.kind {
-        ExprKind::Int(value) => Some(*value as i128),
+        ExprKind::Int(value, _) => Some(*value as i128),
         ExprKind::Unary {
             op: crate::ast::UnaryOp::Neg,
             operand,
         } => match &operand.kind {
-            ExprKind::Int(value) => Some(-(*value as i128)),
+            ExprKind::Int(value, _) => Some(-(*value as i128)),
             _ => None,
         },
         _ => None,

@@ -430,7 +430,7 @@ impl SymbolTable {
                     }
                 }
             }
-            ExprKind::Int(_)
+            ExprKind::Int(_, _)
             | ExprKind::Float(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_)

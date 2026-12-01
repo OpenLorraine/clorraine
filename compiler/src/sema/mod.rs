@@ -627,6 +627,12 @@ pub(super) fn needs_raw_cast_origin(ty: &Ty) -> bool {
 
 /// Checks one module against the program-wide type table.
 struct Checker<'a, 'd> {
+    /// Decimal literals typed so far without a context and whose value does
+    /// not fit their default `i32`, by span. An entry is removed when a later
+    /// step gives the literal a type of its own (an operand that adapts, a
+    /// cast, a generic instance); the entries left when a statement or an
+    /// item is checked are reported there. See [`Checker::flush_pending_defaults`].
+    pending_defaults: Vec<Span>,
     /// The module being checked.
     module: &'a Module,
     /// Every loaded module, for imported-declaration lookups.
@@ -770,6 +776,7 @@ impl<'a, 'd> Checker<'a, 'd> {
         next_closure_id: usize,
     ) -> Self {
         Self {
+            pending_defaults: Vec::new(),
             module,
             loaded,
             table,
@@ -847,8 +854,54 @@ impl<'a, 'd> Checker<'a, 'd> {
         }
     }
 
-    /// Checks one top-level declaration.
+    /// Checks one top-level declaration, then reports the decimal literals in
+    /// it that kept their `i32` default without fitting it.
     fn check_item(&mut self, item: &Item) {
+        let mark = self.pending_defaults.len();
+        self.check_item_inner(item);
+        self.flush_pending_defaults(mark);
+    }
+
+    /// Records a decimal literal typed without a context whose value does not
+    /// fit `i32`, unless the same literal is already recorded.
+    pub(super) fn record_pending_default(&mut self, span: Span) {
+        if !self.pending_defaults.contains(&span) {
+            self.pending_defaults.push(span);
+        }
+    }
+
+    /// Removes a literal's entry: something later gave it a type of its own,
+    /// which decides (and reports) its fit.
+    pub(super) fn clear_pending_default(&mut self, span: Span) {
+        self.pending_defaults.retain(|recorded| *recorded != span);
+    }
+
+    /// Reports `E10202` for every literal recorded since `mark` that kept its
+    /// default `i32` type and has no other error, and forgets them.
+    ///
+    /// Statements and items call this with the length the list had when they
+    /// started, so a statement inside an expression (a lambda's block) reports
+    /// only its own literals and leaves an enclosing operand that has not yet
+    /// adapted to its sibling alone.
+    pub(super) fn flush_pending_defaults(&mut self, mark: usize) {
+        let unfit: Vec<Span> = self.pending_defaults.drain(mark..).collect();
+        for span in unfit {
+            // Another check already rejected this literal (a conversion, a
+            // constant index out of range); one report is enough.
+            if self.diagnostics.has_any_error_at(span) {
+                continue;
+            }
+            self.error(
+                "E10202",
+                "literal does not fit 'i32'",
+                "use a wider type or a hex/binary form",
+                span,
+            );
+        }
+    }
+
+    /// Checks one top-level declaration.
+    fn check_item_inner(&mut self, item: &Item) {
         match item {
             Item::Func(decl) => self.check_function(decl),
             Item::Struct(decl) => self.check_struct(decl),

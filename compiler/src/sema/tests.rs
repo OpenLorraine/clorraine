@@ -588,3 +588,96 @@ func main(): i32 { return 0; }
 "#,
     );
 }
+
+// ---------------------------------------------------------------------------
+// Decimal literals that keep their `i32` default.
+// ---------------------------------------------------------------------------
+
+/// A `main` around `body`.
+fn literal_program(decls: &str, body: &str) -> String {
+    format!("module m;\n{decls}\nfunc main(): i32 {{\n{body}\n    return 0;\n}}\n")
+}
+
+#[test]
+fn should_report_a_default_literal_once_at_the_end_of_its_statement() {
+    assert_codes(&literal_program("", "    let a = 2147483648;"), &["E10202"]);
+    assert_codes(&literal_program("", "    let a = [3000000000, 3000000000];"), &["E10202", "E10202"]);
+}
+
+#[test]
+fn should_clear_a_literal_that_adapts_casts_or_meets_a_type_parameter() {
+    assert_accepts(&literal_program("", "    let u: u32 = 1;\n    let v: u32 = u + 4000000000;"));
+    assert_accepts(&literal_program("", "    let h: u32 = u32(2166136261);"));
+    assert_accepts(&literal_program("", "    let k: u32 = u32(-2147483649);"));
+    assert_accepts(&literal_program(
+        "func pick<T>(a: T, b: T): T { return b; }\nfunc h<T>(x: T): T { return pick(x, 3000000000); }",
+        "    let u: u32 = 1;\n    let r: u32 = h(u);",
+    ));
+    assert_accepts(&literal_program(
+        "func eq<T>(x: T): bool { return x == 3000000000; }",
+        "    let u: u32 = 1;\n    let b: bool = eq(u);",
+    ));
+}
+
+#[test]
+fn should_judge_a_negated_literal_by_its_negated_value() {
+    assert_accepts(&literal_program("", "    let a = -2147483648;"));
+    assert_codes(&literal_program("", "    let a = -2147483649;"), &["E10202"]);
+    assert_accepts(&literal_program("", "    let m: i32 = -2147483648;"));
+}
+
+#[test]
+fn should_leave_hex_binary_and_non_integer_contexts_alone() {
+    assert_accepts(&literal_program("", "    let b = 0xFFFFFFFF;\n    let c = 0b11111111111111111111111111111111;"));
+    assert_codes(&literal_program("", "    let f: f64 = 3000000000;"), &["E10200"]);
+}
+
+#[test]
+fn should_scope_pending_literals_to_the_statement_inside_a_lambda() {
+    // The lambda's own statement flushes only its own literals; the outer
+    // operand still adapts to `ap(...)` afterwards.
+    assert_accepts(&literal_program(
+        "func ap(x: u32, f: func(u32): u32): u32 { return f(x); }",
+        "    let u: u32 = 1;\n    let r: u32 = 3000000000 + ap(u, (n: u32) => { let z: u32 = n; return z; });",
+    ));
+    assert_codes(
+        &literal_program(
+            "func ap(x: u32, f: func(u32): u32): u32 { return f(x); }",
+            "    let u: u32 = 1;\n    let r: u32 = ap(u, (n: u32) => { let z = 3000000000; return n; });",
+        ),
+        &["E10202"],
+    );
+}
+
+#[test]
+fn should_report_a_default_literal_in_a_module_initializer() {
+    assert_codes(&literal_program("let g: usize = len([3000000000]);", ""), &["E10202"]);
+}
+
+#[test]
+fn should_release_the_operand_of_every_cast_form() {
+    assert_accepts(&literal_program("", "    let a: raw u8 = raw u8(4278190080);"));
+    assert_accepts(&literal_program("const HI: raw u32 = raw u32(4278190080);", ""));
+    assert_accepts(&literal_program("enum E : u32 { A }", "    let e: E = E(3000000000);"));
+}
+
+#[test]
+fn should_not_add_a_literal_report_where_another_check_rejected_the_literal() {
+    assert_codes(
+        &literal_program("", "    let u: u32 = 1;\n    let c: bool = true;\n    let x = c ? u : 3000000000;"),
+        &["E10200"],
+    );
+    assert_codes(&literal_program("", "    let xs: u8[4] = [; 0];\n    let y = xs[3000000000];"), &["E10216"]);
+    assert_codes(&literal_program("", "    let f: f64 = 1.0;\n    let g = f + 3000000000;"), &["E10200"]);
+}
+
+#[test]
+fn should_keep_the_default_check_for_a_negated_literal_next_to_a_float() {
+    // A plain literal next to a float is compared by value; a negated one is
+    // emitted through `i32`, so a value past it must report.
+    assert_accepts(&literal_program("", "    let f: f64 = 3000000000.0;\n    let c: bool = f == 3000000000;"));
+    assert_codes(
+        &literal_program("", "    let f: f64 = -3000000000.0;\n    let c: bool = f == -3000000000;"),
+        &["E10202"],
+    );
+}

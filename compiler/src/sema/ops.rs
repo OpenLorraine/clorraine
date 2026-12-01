@@ -6,7 +6,7 @@
 //! files focused: this one owns the operator table, the other owns names,
 //! calls, literals, and aggregates.
 
-use crate::ast::{AssignOp, BinaryOp, Expr, ExprKind, ScalarType, UnaryOp};
+use crate::ast::{AssignOp, BinaryOp, Expr, ExprKind, Radix, ScalarType, UnaryOp};
 use crate::borrow::is_view;
 use crate::span::Span;
 use crate::types::{
@@ -57,8 +57,22 @@ impl Checker<'_, '_> {
                         );
                     }
                     let ty = self.check_value(operand, None);
+                    // The negated value was judged just above.
+                    self.clear_pending_default(operand.span);
                     self.require_numeric(&ty, "-", operand.span);
                     return Ty::scalar(scalar);
+                }
+                if let ExprKind::Int(_, Radix::Decimal) = operand.kind {
+                    // A negated decimal literal is judged by the negated
+                    // value, at the minus: `-2147483648` fits `i32` although
+                    // its operand alone does not.
+                    let ty = self.check_value(operand, None);
+                    self.clear_pending_default(operand.span);
+                    if expected.is_none() && !int_fits(value, ScalarType::I32) {
+                        self.record_pending_default(expr.span);
+                    }
+                    self.require_numeric(&ty, "-", operand.span);
+                    return ty;
                 }
             }
         }
@@ -235,8 +249,24 @@ impl Checker<'_, '_> {
 
     /// Gives an integer literal the type of `target` when the target is an
     /// integer, reporting a literal whose value does not fit.
+    ///
+    /// Next to an operand whose type mentions a type parameter the literal's
+    /// fit is decided per instance, and next to a float or `bool` operand a
+    /// plain literal is compared by its value, so in neither case is it held
+    /// to its default `i32`.
     fn adapt_literal(&mut self, expr: &Expr, target: &Ty) -> Option<Ty> {
         let value = int_literal_value(expr)?;
+        // Next to a type parameter the fit is decided per instance. Next to a
+        // float or `bool` a plain literal is compared by its value (`==` and
+        // `!=` accept it; ordering and arithmetic report the mismatch), so its
+        // default type does not change its meaning. A negated literal there is
+        // still emitted through `i32`, so it keeps the default check.
+        let float_or_bool = matches!(target.kind, TyKind::Scalar(scalar) if crate::types::is_float_scalar(scalar))
+            || target.is_bool();
+        let plain_literal = matches!(expr.kind, ExprKind::Int(..));
+        if contains_param(target) || (float_or_bool && plain_literal) {
+            self.clear_pending_default(expr.span);
+        }
         if target.is_integer() {
             Some(self.literal_type(expr.span, value, target))
         } else {
@@ -259,6 +289,7 @@ impl Checker<'_, '_> {
     /// Types an integer literal for an integer target, reporting a literal
     /// that does not fit.
     fn literal_type(&mut self, span: Span, value: i128, target: &Ty) -> Ty {
+        self.clear_pending_default(span);
         if let TyKind::Scalar(scalar) = target.kind {
             if !int_fits(value, scalar) {
                 self.error(

@@ -68,12 +68,12 @@ fn numeric_forms_decode_their_values() {
     assert_eq!(
         kinds("255 1_000 0xFF 0xFF_FF 0b1010 0B1_0 1.5 1e3 6.02e23"),
         [
-            TokenKind::Int(255),
-            TokenKind::Int(1000),
-            TokenKind::Int(255),
-            TokenKind::Int(65535),
-            TokenKind::Int(10),
-            TokenKind::Int(2),
+            TokenKind::Int(255, Radix::Decimal),
+            TokenKind::Int(1000, Radix::Decimal),
+            TokenKind::Int(255, Radix::Hex),
+            TokenKind::Int(65535, Radix::Hex),
+            TokenKind::Int(10, Radix::Binary),
+            TokenKind::Int(2, Radix::Binary),
             TokenKind::Float(1.5),
             TokenKind::Float(1000.0),
             TokenKind::Float(6.02e23),
@@ -96,7 +96,7 @@ fn integer_member_access_is_not_a_float() {
     assert_eq!(
         kinds("1.len()"),
         [
-            TokenKind::Int(1),
+            TokenKind::Int(1, Radix::Decimal),
             TokenKind::Punct(Punct::Dot),
             TokenKind::Ident("len".to_owned()),
             TokenKind::Punct(Punct::LParen),
@@ -203,4 +203,17 @@ fn stray_characters_report_e20000() {
     let (tokens, reported) = tokenize("` \\ € $");
     assert_eq!(reported, ["E20000", "E20000", "E20000", "E20000"]);
     assert!(tokens.iter().all(|token| token.kind == TokenKind::Error));
+}
+
+#[test]
+fn should_record_the_radix_of_each_integer_form() {
+    assert_eq!(
+        kinds("12 0x1F 0b101 1_000"),
+        [
+            TokenKind::Int(12, Radix::Decimal),
+            TokenKind::Int(31, Radix::Hex),
+            TokenKind::Int(5, Radix::Binary),
+            TokenKind::Int(1000, Radix::Decimal),
+        ]
+    );
 }

@@ -48,7 +48,7 @@ impl Checker<'_, '_> {
                     None => Ty::boxed(Ty::unknown()),
                 };
                 let arg_ty = match args.first() {
-                    Some(arg) => self.check_value(&arg.value, None),
+                    Some(arg) => self.check_cast_operand(&arg.value),
                     None => Ty::unknown(),
                 };
                 for extra in args.iter().skip(1) {
@@ -62,7 +62,7 @@ impl Checker<'_, '_> {
                 self.resolve_type_argument(ty);
             }
             let arg_ty = match args.first() {
-                Some(arg) => self.check_value(&arg.value, None),
+                Some(arg) => self.check_cast_operand(&arg.value),
                 None => Ty::unknown(),
             };
             for extra in args.iter().skip(1) {
@@ -739,7 +739,7 @@ impl Checker<'_, '_> {
             {
                 if !matches!(
                     args[index].value.kind,
-                    ExprKind::Int(_)
+                    ExprKind::Int(_, _)
                         | ExprKind::Float(_)
                         | ExprKind::Char(_)
                         | ExprKind::Str(_)
@@ -754,7 +754,7 @@ impl Checker<'_, '_> {
             {
                 if matches!(
                     args[index].value.kind,
-                    ExprKind::Int(_)
+                    ExprKind::Int(_, _)
                         | ExprKind::Float(_)
                         | ExprKind::Char(_)
                         | ExprKind::Str(_)
@@ -881,9 +881,28 @@ impl Checker<'_, '_> {
                 }
             }
         }
+        self.release_generic_literal_arguments(args, &signature.params);
         let returns = crate::types::substitute(&signature.returns, &bindings);
         self.reject_fixed_array_sequence(&returns, span);
         returns
+    }
+
+    /// Releases the literal arguments at parameters that name a type
+    /// parameter from the default `i32` check.
+    ///
+    /// Such a literal was typed without a context so that it could bind the
+    /// instance. Where the inference fixes the parameter, the literal was
+    /// typed again against it, which judged its fit; in a generic body the
+    /// parameter stays open and the per-instance conversion check judges it.
+    /// Either way, its default type was never final.
+    fn release_generic_literal_arguments(&mut self, args: &[Arg], params: &[Ty]) {
+        for (arg, param) in args.iter().zip(params) {
+            if crate::types::contains_param(param)
+                && crate::types::int_literal_value(&arg.value).is_some()
+            {
+                self.clear_pending_default(arg.value.span);
+            }
+        }
     }
 
     /// Reports `E10306` when an unbounded generic parameter is bound to a type
@@ -966,6 +985,16 @@ impl Checker<'_, '_> {
                 );
             }
         }
+    }
+
+    /// Types the operand of a type-name cast (`E(3)`, `Box<T>(p)`, a handle).
+    ///
+    /// A cast converts its operand's value, so a literal operand is not held
+    /// to its default `i32` type.
+    fn check_cast_operand(&mut self, value: &Expr) -> Ty {
+        let ty = self.check_value(value, None);
+        self.clear_pending_default(value.span);
+        ty
     }
 
     /// Reports `E10305` when the instance a call builds passes an
@@ -1494,6 +1523,7 @@ impl Checker<'_, '_> {
             // conditional's null arm faces its destination only now.
             self.judge_conditional_argument(&arg.value, &param);
         }
+        self.release_generic_literal_arguments(args, rest);
         substitute(&signature.returns, &bindings)
     }
 

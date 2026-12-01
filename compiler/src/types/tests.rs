@@ -10,7 +10,7 @@ fn span() -> crate::span::Span {
 /// An integer literal expression.
 fn int_literal(value: u64) -> Expr {
     Expr {
-        kind: ExprKind::Int(value),
+        kind: ExprKind::Int(value, crate::ast::Radix::Decimal),
         span: span(),
     }
 }

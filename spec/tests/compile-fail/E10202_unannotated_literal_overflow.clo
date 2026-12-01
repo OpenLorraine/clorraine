@@ -1,0 +1,8 @@
+// expect-error E10202
+// trigger: a decimal literal with no type annotation keeps its default `i32` type and does not fit it
+module tests.compile_fail.E10202unannotated;
+
+func main(): i32 {
+    let a = 2147483648;
+    return 0;
+}

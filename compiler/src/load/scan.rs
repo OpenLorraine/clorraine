@@ -312,7 +312,7 @@ fn mention_expr(expr: &Expr, mentions: &mut Mentions) {
                 }
             }
         }
-        ExprKind::Int(_)
+        ExprKind::Int(_, _)
         | ExprKind::Float(_)
         | ExprKind::Char(_)
         | ExprKind::Str(_)

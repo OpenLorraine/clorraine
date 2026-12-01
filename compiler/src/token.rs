@@ -202,6 +202,21 @@ pub enum TemplatePart {
     Placeholder(Span),
 }
 
+/// The radix an integer literal was written in.
+///
+/// The value alone cannot say: `0xFFFFFFFF` and `4294967295` are the same
+/// number, but only a decimal literal is held to its default `i32` type, while
+/// a hex or binary literal keeps its full-width bit pattern.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Radix {
+    /// Written in decimal, or built by the compiler.
+    Decimal,
+    /// Written with a `0x` prefix.
+    Hex,
+    /// Written with a `0b` prefix.
+    Binary,
+}
+
 /// Token classification.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TokenKind {
@@ -209,8 +224,9 @@ pub enum TokenKind {
     Ident(String),
     /// A reserved keyword.
     Keyword(Keyword),
-    /// A decimal, hexadecimal, or binary integer literal.
-    Int(u64),
+    /// A decimal, hexadecimal, or binary integer literal, with the radix it
+    /// was written in.
+    Int(u64, Radix),
     /// A floating-point literal.
     Float(f64),
     /// A character literal; exactly one encoded byte.

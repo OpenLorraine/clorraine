@@ -184,7 +184,7 @@ impl Collector<'_> {
                     if let TemplatePiece::Placeholder(expr) = piece { self.expr(expr); }
                 }
             }
-            ExprKind::Name(_) | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Char(_)
+            ExprKind::Name(_) | ExprKind::Int(_, _) | ExprKind::Float(_) | ExprKind::Char(_)
             | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Null | ExprKind::Error => {}
         }
     }
