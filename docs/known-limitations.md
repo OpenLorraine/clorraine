@@ -65,7 +65,7 @@ These are deliberate boundaries, not hidden gaps:
   devices discard raw data on an empty unit and store it padded to eight bytes
   once a clip exists.) Text is a
   `FORM … FTXT` with a `CHRS` chunk, which the program builds itself: there is
-  no text helper. `clipboardClear` writes the empty text clip (`FORM`, size
+  no text helper yet (issue #146). `clipboardClear` writes the empty text clip (`FORM`, size
   4, `FTXT`).
 - **Clipboard** handles open their unit only for each write or read. On the
   2.04 and 3.1 `clipboard.device`, a read that returns no data, or one that
@@ -491,9 +491,9 @@ Drops are still skipped on a fault, panic, or break. The limits are:
   The kept port is made private and silent first. Foreign messages still queued on a program port
   are replied before the port is deleted; ARexx commands are replied as failed (`RC_FATAL`).
 - **Target evidence.** The A500/Kickstart 1.3 gate (`make sdk-a500-fault-cleanup`) observes the
-  interrupt-server, display, window, font, device, and worker-fault paths, and Ctrl-C in the
-  timer wait and in `waitSignals`. The exec and DOS kinds (locks, ports, messages, library opens)
-  and the 2.0+ utility kinds are checked under `vamos`. The optional-suffix kinds, Ctrl-C in the
+  interrupt-server, display, window, font, device, worker-fault, and current-directory paths,
+  and Ctrl-C in the timer wait (two probes) and in `waitSignals`. The exec and DOS kinds (locks,
+  ports, messages, library opens) and the 2.0+ utility kinds are checked under `vamos`. The optional-suffix kinds, Ctrl-C in the
   other waits, the foreign-message drain, and the kept-port path have source-shape tests only. On
   Kickstart 1.3 the diskfont.library open count did not move after a leaked open (graphics and
   intuition were not measured), so the release of library bases the runtime opened is checked
@@ -616,3 +616,11 @@ limits:
 
 GadTools gadget lists attach, draw, and remove every gadget the program adds;
 a build that fails part-way frees what it created and can be retried.
+
+## 22. The Kickstart 1.3 build compiles against 3.2 headers
+
+The SDK image's `ndk13-include` tree, which `hosted-amiga-13` builds use, carries
+NDK 3.2 headers (issue #144). Only the 1.3 prototypes differ: a 2.0+ structure
+field, flag, or constant in the shared runtime would still compile for 1.3. The
+1.3 boundary is therefore held by source-review tests (for example, no
+unguarded 2.0+ call in the shared shim) and by the A500/Kickstart 1.3 gates.

@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-01 01:35
-> **Progress**: 52/57 tasks (91%)
+> **Last Updated**: 2026-12-01 02:38
+> **Progress**: 56/57 tasks (98%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -495,23 +495,25 @@ Rules for every task:
 
 ## Phase 6: Closeout
 
-> **Phase baseline tree**: _(recorded by exec-plan)_
+> **Phase baseline tree**: 4a8c6a028cda2996d15c009c804bd29d3e3ac3f7 (commit `b4cf5f66`)
 > **Reasoning**: medium — docs and evidence; no behaviour change.
 
 ### Step 6.1: Final docs pass, evidence, and the plan gate
 
 **Reference**: [03-06 §Docs](03-06-gates-and-docs.md#docs) · AR-24, AR-27, AR-29
 
-- [ ] 6.1.1 Final pass: both known-limitations files, every AGENTS.md gate row, gate and Makefile comment, and stdlib doc the plan touched; correct anything still stale — `docs/known-limitations.md`, `site/guide/known-limitations.md`, `AGENTS.md`
-- [ ] 6.1.2 Final registry pass; `make sdk-registry` regenerates the coverage page — `docs/amiga-sdk/registry.tsv`, `docs/amiga-sdk/coverage.md`
-- [ ] 6.1.3 Size evidence (AR-24), following the crash-safety plan's method:
+- [x] 6.1.1 Final pass: both known-limitations files, every AGENTS.md gate row, gate and Makefile comment, and stdlib doc the plan touched; correct anything still stale — `docs/known-limitations.md`, `site/guide/known-limitations.md`, `AGENTS.md` ✅ (completed: 2026-12-01 01:37)
+- [x] 6.1.2 Final registry pass; `make sdk-registry` regenerates the coverage page — `docs/amiga-sdk/registry.tsv`, `docs/amiga-sdk/coverage.md` ✅ (completed: 2026-12-01 01:37)
+- [x] 6.1.3 Size evidence (AR-24), following the crash-safety plan's method: ✅ (completed: 2026-12-01 01:44)
   - run `make bench-base COMMIT=<Phase 1 baseline tree>`, then `make bench` and
     `make bench-compare` (empty `REQUIRE`);
   - record the release `.text` at base and head (`-O2`, section GC, measured unstripped) of
     `gui`, `scroller`, `exec-demo`, `sprite-demo`, `imageviewer` (`hosted-amiga-13`) and
     `services`, `workbench`, `optional-intuition`, `optional-services`, `optional-nonvolatile`,
     `optional-exec20`, `optional-boopsi`, `gui-showcase` (`hosted-amiga`).
-- [ ] 6.1.4 Plan gate: `make verify` and `make corpus-amiga`
+  Evidence (2026-12-01): `bench-compare` passed, instructions and benchmark `.text` +0.0%, generated C +3.9–4.2% (advisory); release `.text` deltas from -56 B (`services`) to +768 B (`gui-showcase`, +2.2%); full table in [07 §Size evidence](07-testing-strategy.md#size-evidence).
+- [x] 6.1.4 Plan gate: `make verify` and `make corpus-amiga` ✅ (completed: 2026-12-01 02:38)
+  Evidence (2026-12-01): the first `make verify` passed `check` and every FS-UAE leg and failed at `corpus-amiga` on a vbcc "statement has no effect" warning from Phase 4's `cl_dos_restore_dir` (GATE-001 in [05](05-findings.md), fixed with the `#ifndef __VBCC__` idiom; GCC output unchanged); then `check` (169 suites, 0 failed), `corpus-amiga` (no vbcc warning), `differential`, `corpus-fs-uae`, and `run-fault-amiga` (16 + 15 faults) all passed.
 - [ ] 6.1.5 Close-out:
   - update the roadmap rows (DEF-595, DEF-597..DEF-600, DEF-605..DEF-607, the plan row) and the
     index status;

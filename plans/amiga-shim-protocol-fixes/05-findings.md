@@ -16,3 +16,4 @@
 | SR-003 | 4 | MINOR | docker/scripts/a500-fault-cleanup-smoke.sh | fixed |
 | SR-001 | 5 | MINOR | compiler/runtime/shim_hosted_amiga_optional_services.c, stdlib/std.amiga.clipboard.clo, docs/known-limitations.md | fixed |
 | SR-002 | 5 | MINOR | docker/scripts/a600-addons-smoke.sh | fixed |
+| GATE-001 | 6 | MINOR | compiler/runtime/shim_hosted_amiga.c (escaped from Phase 4: `(void)unused;` in `cl_dos_restore_dir` is a vbcc "statement has no effect" warning; the Phase 4 gate did not run `corpus-amiga`; caught by the Phase 6 `make verify`) | fixed |

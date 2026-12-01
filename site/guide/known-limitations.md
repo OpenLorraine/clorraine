@@ -53,7 +53,7 @@ edge cases and their workarounds, is
   owning value, or block. Use a message port and a DOS process for that work.
 - **Some optional services are narrower than their APIs.** Clipboard writes
   accept only one IFF `FORM` (not `CAT` or `LIST`; text is `FORM … FTXT`, built
-  by the program).
+  by the program until a text helper lands, issue #146).
   The clipboard opens its unit for each read or write, and a read can still
   hold off later writes while another program keeps the unit open. Each operation may load the clipboard
   device from `DEVS:` again, which can show a volume requester on a floppy-only
@@ -134,6 +134,9 @@ If you hit one, a minimal reproduction in an issue is valuable.
   performance.
 - ASan does not instrument the m68k-only optional C shim; that code is covered
   by static review, host record models, and m68k runtime gates.
+- The Kickstart 1.3 build compiles against NDK 3.2 headers (issue #144), so a
+  2.0+ structure field in the shared runtime would still compile for 1.3; the
+  boundary is held by source-review tests and the A500 gates.
 
 ## Reporting a limitation
 

@@ -773,7 +773,9 @@ static int cl_dos_dir_changed;
  * lock the runtime made. Runs from the exit registry on every exit. */
 static void cl_dos_restore_dir(void *unused)
 {
+#ifndef __VBCC__
     (void)unused;
+#endif
     if (cl_dos_dir_changed) {
         UnLock(CurrentDir(cl_dos_start_dir));
         cl_dos_dir_changed = 0;

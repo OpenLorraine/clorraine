@@ -160,6 +160,28 @@ the `make check` part of the 2026-11-30 final gate of the previous plan, on `c91
 
 The FS-UAE gates above are the end-to-end tests; `make verify` runs them all.
 
+## Size evidence
+
+Base `8c617014` (the Phase 1 baseline), head `b4cf5f66` plus the Phase 6 docs. `make bench-compare` (empty `REQUIRE`) passed: instruction counts and benchmark `.text` are unchanged (+0.0% on all eight benchmarks); only the advisory generated-C size grows 3.9–4.2% (the larger shim source; section GC drops the unused parts). Release `.text` (`-O2`, section GC, measured unstripped):
+
+| Program | Profile | Base | Head | Delta |
+|---|---|---|---|---|
+| `examples/amiga/gui.clo` | `hosted-amiga-13` | 42760 | 43520 | +760 B (+1.8%) |
+| `examples/amiga/scroller.clo` | `hosted-amiga-13` | 30544 | 30592 | +48 B (+0.2%) |
+| `examples/amiga/exec-demo.clo` | `hosted-amiga-13` | 35300 | 35656 | +356 B (+1.0%) |
+| `examples/amiga/sprite-demo.clo` | `hosted-amiga-13` | 30584 | 30808 | +224 B (+0.7%) |
+| `examples/amiga/imageviewer.clo` | `hosted-amiga-13` | 39704 | 39944 | +240 B (+0.6%) |
+| `examples/amiga/services.clo` | `hosted-amiga` | 26684 | 26628 | -56 B (-0.2%) |
+| `examples/amiga/workbench.clo` | `hosted-amiga` | 34452 | 34604 | +152 B (+0.4%) |
+| `examples/amiga/optional-intuition.clo` | `hosted-amiga` | 34604 | 34820 | +216 B (+0.6%) |
+| `examples/amiga/optional-services.clo` | `hosted-amiga` | 37016 | 37124 | +108 B (+0.3%) |
+| `examples/amiga/optional-nonvolatile.clo` | `hosted-amiga` | 26020 | 26152 | +132 B (+0.5%) |
+| `examples/amiga/optional-exec20.clo` | `hosted-amiga` | 26160 | 26164 | +4 B (+0.0%) |
+| `examples/amiga/optional-boopsi.clo` | `hosted-amiga` | 30776 | 30924 | +148 B (+0.5%) |
+| `examples/amiga/gui-showcase.clo` | `hosted-amiga` | 34316 | 35084 | +768 B (+2.2%) |
+
+The largest growth is the menu layout in the two menu users (`gui`, `gui-showcase`); `services` shrinks because the card wrappers no longer call `RemResource`.
+
 ## Test Data
 
 ### Fixtures Needed
