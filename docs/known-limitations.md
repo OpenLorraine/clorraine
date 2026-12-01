@@ -641,3 +641,17 @@ recursive stages change. The other rows cite their issues.
 | A type argument right after `name <` in a comparison (`a < f<W<…<i32>…>>(2)`), or a run of 65 or more `<` comparisons (issue #160) | The parser first tries `f<…>` as type arguments of `a`, which counts the type one level deeper, so a 64-level type argument there reports `E20009`, and so does a long run of `<` comparisons (which would otherwise report a type error). | Put the call in parentheses (`a < (f<…>(2))`), or bind it to a local first. |
 | Deeply nested emitted C on vbcc (issue #50) | vbcc rejects emitted C nested deeper than 128 blocks (C99 guarantees 127), for example a 200-arm `else if` chain; m68k GCC and host GCC accept it. | Build such programs with m68k GCC, or flatten the chain into a `switch` or smaller functions. |
 | Deeply nested emitted C on clang (issue #50) | Clang's default bracket depth is 256 (`-fbracket-depth`), so an expression nested deeper than that within the 1,024-level limit can fail a clang build. This is clang's documented default; it is not run in the gates. | Pass `-fbracket-depth=1024` to clang, or use GCC. |
+
+## 24. Instantiation limits
+
+Generic code is instantiated once per distinct set of type arguments. These
+bounds keep that finite; they are design limits with no issue.
+
+| Limit | Effect | Guidance |
+|---|---|---|
+| Instance type arguments deeper than 96 type levels, or holding more than 1,024 type nodes together | `E10305` at the call, the field, the statement, or the function declaration whose instance passed the bound. Any one type a program can write (64 levels) instantiates, and wrapping recursion still gets 32 levels of growth first; but a written type inside a generic body or field adds its depth to the type argument's, so `W<…60…<T>…>` instantiated with a 60-level argument passes the bound. | Do not wrap a type parameter on each recursive call; recurse on a fixed type, or on a counter. |
+| More than 4,096 function and struct instances in one program | `E10305` at the instance that would pass the count. The corpus, the examples, and the benchmarks use at most four. | Use fewer distinct type arguments, or a non-generic helper. |
+| An inferred self-call whose type argument is concrete or a permutation (`g(1, n - 1)` or `g(y, x, n - 1)` inside `g<T, U>`) | `E10305`, although the instance set is finite: the inferred rule cannot tell such a binding from one that grows. The explicit forms are accepted. | Write the type arguments: `g<i32>(1, n - 1)`, `g<U, T>(y, x, n - 1)`. |
+| A struct value nested more than 32 levels deep that holds an owned value (issue #161) | The value is treated as copyable, so a copy and a move of it free the owned value twice, or a pass to a generic function leaks it. | Keep owned values within 32 levels of nesting; name an intermediate struct. |
+| Emitting a deeply nested owned generic value (`W<W<…<String>…>>` passed to a generic function) (issue #162) | The emitter's storage check walks the type exponentially: 16 levels take about 5 s on a debug build and 20 over 20 s. The same value over `i32` is fast. | Keep owned generic values shallow. |
+| Borrow checks on types deeper than 32 levels | The checks that decide whether a value can hold a view, a pointer, or a handle answer "yes" for a type deeper than 32 levels without looking further. That is safe, but the compiler can keep an owner alive longer than a shallower type would. | Keep value types shallow; name an intermediate struct. |

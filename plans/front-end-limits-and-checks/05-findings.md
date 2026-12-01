@@ -11,3 +11,15 @@
 | MS-none | 1 | — | memory safety | no findings |
 | RV-005 | 1 | MAJOR | parse/expr.rs placeholder speculation (re-review) | fixed (AR-33 revision) |
 | RV-006 | 1 | MINOR | parse/expr.rs placeholder lexer diagnostics (re-review) | fixed |
+| RV-001 | 2 | MINOR | sema/call.rs explicit check at a wrong count | fixed |
+| RV-002 | 2 | MINOR | ir/mono.rs trip name | fixed |
+| RV-003 | 2 | MINOR | docs/known-limitations.md §24 | fixed |
+| RV-004 | 2 | MINOR | own.rs early-return pin | fixed (mutant-checked) |
+| SR-001 | 2 | MINOR | sema/call.rs result-type cap | fixed |
+| SR-002 | 2 | MINOR | sema/call.rs double report | fixed |
+| SR-003 | 2 | MINOR | sema/call.rs (same as RV-001) | fixed |
+| SR-004 | 2 | MINOR | sema/call.rs comment; CHANGELOG; §24 | fixed |
+| SR-P01 | 2 | MINOR | sema/call.rs inferred self-call (pre-existing) | deferred (known limitation §24) |
+| EI-001 | 2 | MINOR | sema/call.rs qualified self-call match | fixed |
+| MS-P01 | 2 | CRITICAL | types/table.rs duplicable_at (pre-existing) | deferred (#161; known limitation) |
+| MS-P02 | 2 | MINOR | codegen/function.rs type_reaches_storage_in (pre-existing) | deferred (#162; known limitation) |

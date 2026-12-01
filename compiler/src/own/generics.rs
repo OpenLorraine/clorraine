@@ -6,8 +6,15 @@
 //! by a stable key. It also turns the copy obligation a generic writable lend
 //! implies into a concrete obligation per instance: when a `borrow x: T`
 //! parameter is instantiated with a duplicable type, the lend binds a copy, so
-//! the instance carries that copy duty. The recursion cap itself is checked by
-//! the type stage, which owns the `E10305` diagnostic.
+//! the instance carries that copy duty.
+//!
+//! The type stage reports the recursion it can see (`E10305`): an explicit
+//! self-call that wraps its own type parameter, and a call that builds a type
+//! past the instantiation bounds. Recursion it cannot see, through two
+//! functions or a struct's `raw` field, is bounded here: the walkers set the
+//! site they are at, and [`Monomorphization`] stops recording at the first
+//! instance that passes a bound, so every fixpoint below ends and the
+//! ownership stage reports that one instance.
 
 use std::collections::BTreeMap;
 
@@ -78,6 +85,7 @@ pub fn collect_struct_instances(loaded: &Loaded, sema: &SemaOutput, mono: &mut M
                 Item::Struct(decl) => {
                     let params = type_param_names(&decl.type_params);
                     for field in &decl.fields {
+                        mono.set_site(field.ty.span);
                         record_struct_type(
                             &resolve_ty_folded(
                                 &field.ty,
@@ -101,8 +109,10 @@ pub fn collect_struct_instances(loaded: &Loaded, sema: &SemaOutput, mono: &mut M
                             module,
                             loaded,
                         );
+                        mono.set_site(param.ty.span);
                         record_struct_type(&resolved, sema, mono);
                     }
+                    mono.set_site(decl.returns.span);
                     record_struct_type(
                         &resolve_ty_folded(
                             &decl.returns,
@@ -116,6 +126,7 @@ pub fn collect_struct_instances(loaded: &Loaded, sema: &SemaOutput, mono: &mut M
                     );
                 }
                 Item::GlobalLet(decl) => {
+                    mono.set_site(decl.ty.span);
                     record_struct_type(
                         &resolve_ty_folded(&decl.ty, &[], &sema.table, module, loaded),
                         sema,
@@ -123,6 +134,7 @@ pub fn collect_struct_instances(loaded: &Loaded, sema: &SemaOutput, mono: &mut M
                     );
                 }
                 Item::GlobalConst(decl) => {
+                    mono.set_site(decl.ty.span);
                     record_struct_type(
                         &resolve_ty_folded(&decl.ty, &[], &sema.table, module, loaded),
                         sema,
@@ -139,21 +151,26 @@ pub fn collect_struct_instances(loaded: &Loaded, sema: &SemaOutput, mono: &mut M
     // parameters, so its fields name concrete instantiations that the emitter
     // must also write; expand every instance and record what its fields name,
     // repeating until no new instance appears. A struct that embeds itself by
-    // value is rejected by the checker, so this terminates.
+    // value is rejected by the checker, and one that grows through a `raw`
+    // field (`next: raw L<W<T>>`) stops at the instantiation bounds, so this
+    // terminates.
     let decls = struct_declarations(loaded);
     let mut index = 0;
-    while index < mono.struct_instances().len() {
+    while index < mono.struct_instances().len() && !mono.tripped() {
         let instance = mono.struct_instances()[index].clone();
         index += 1;
+        mono.set_expanding(Some(&instance.name));
         let Some(decl) = decls.get(instance.name.as_str()) else {
             continue;
         };
         let params = type_param_names(&decl.type_params);
         for field in &decl.fields {
             let ty = resolve_ty(&field.ty, &params, &sema.table);
+            mono.set_site(field.ty.span);
             record_struct_type(&substitute_instance(&ty, &params, &instance.args), sema, mono);
         }
     }
+    mono.set_expanding(None);
 }
 
 /// Every struct declaration, keyed by name.
@@ -410,6 +427,7 @@ fn walk_expr(
             type_args,
             args,
         } => {
+            mono.set_site(expr.span);
             record_call(callee, type_args, args, visible, program, sema, mono);
             walk_expr(callee, visible, program, sema, mono);
             for arg in args {
@@ -803,9 +821,10 @@ pub fn collect_ir_instances(
     // re-walked with its arguments substituted; new instances are appended and
     // processed in turn until the set is closed.
     let mut index = 0;
-    while index < mono.instances().len() {
+    while index < mono.instances().len() && !mono.tripped() {
         let instance = mono.instances()[index].clone();
         index += 1;
+        mono.set_expanding(Some(&instance.function));
         let Some(Callee::User(decl)) = program.callee(&instance.function) else {
             continue;
         };
@@ -860,6 +879,7 @@ pub fn collect_ir_instances(
             walk_function(lifted, &bindings, program, sema, mono, Some(&enclosing));
         }
     }
+    mono.set_expanding(None);
 }
 
 /// True when a lifted lambda must be emitted once per enclosing instance.
@@ -1014,6 +1034,13 @@ fn walk_function(
     mono: &mut Monomorphization,
     enclosing: Option<&str>,
 ) {
+    // The signature, locals, and temporaries have no statement of their own;
+    // an instance they pass a bound with is reported at the declaration.
+    let declared_at = function.lambda_span.or_else(|| match program.callee(&function.name) {
+        Some(Callee::User(decl)) => Some(decl.name_span),
+        _ => None,
+    });
+    mono.set_site(declared_at.unwrap_or_default());
     record_struct_type(&substitute(&function.ret, bindings), sema, mono);
     for param in &function.params {
         record_struct_type(&substitute(&param.ty, bindings), sema, mono);
@@ -1026,6 +1053,7 @@ fn walk_function(
     }
     for block in &function.blocks {
         for instr in &block.statements {
+            mono.set_site(instr.span);
             match &instr.statement {
                 Statement::Assign { value, .. } | Statement::Adopt { value, .. } => {
                     walk_value(value, bindings, function, program, sema, mono, enclosing)
@@ -1074,6 +1102,7 @@ fn walk_function(
                 | Statement::Nop => {}
             }
         }
+        mono.set_site(block.terminator_span);
         match &block.terminator {
             Terminator::Branch { condition, .. } => {
                 walk_value(condition, bindings, function, program, sema, mono, enclosing)

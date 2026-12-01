@@ -124,8 +124,24 @@ spec change. Requirements: FR-5; AR-3, AR-13, AR-25, AR-27.
 
 ## Measured caps
 
-_(Filled by task 2.2.3: the method, the largest type size and instance count observed, and the
-chosen caps.)_
+Measured by task 2.2.3 (2026-12-01) on the debug `clc` after tasks 2.2.1–2.2.2, with temporary
+instrumentation after `own::check`'s collection (removed before commit). The instrumentation printed the
+function and struct instance counts and, over every instance, the node count of its type arguments
+(the type size) and their depth. Inputs: every `.clo` under `spec/tests/corpus`, `spec/tests/run`,
+`examples/`, and `benchmarks/` (95 files) for each of the four profiles; the standard library is
+measured through the programs that import it (199 runs reached the collection).
+
+| Measure | Largest | Where |
+|---|---|---|
+| Function instances | 3 | `benchmarks/container/program.clo` (host) |
+| Struct instances | 1 | same |
+| Function + struct instances | 4 | same |
+| Type size of one instance's arguments | 1 | same |
+| Depth of one instance's arguments | 1 | same |
+
+**Caps** (AR-25: 10× the largest, with floors): `MAX_INSTANCE_TYPE_SIZE` = max(10, 1,024) =
+**1,024**; `MAX_INSTANCES` = max(40, 4,096) = **4,096**; `MAX_INSTANCE_DEPTH` = 96 (AR-27). The
+floors decide both caps, so they leave room for programs far more generic than today's corpus.
 
 ## Testing Requirements
 ST-15..ST-23 and ST-62..ST-64 in [07](07-testing-strategy.md).

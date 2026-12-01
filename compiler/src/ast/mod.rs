@@ -120,7 +120,7 @@ pub struct FuncDecl {
 }
 
 /// A parameter or a call-site marker.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
     /// No mode written.
     None,
@@ -355,7 +355,7 @@ pub enum TypeKind {
 }
 
 /// The fixed-width scalar types.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ScalarType {
     /// `i8`
     I8,

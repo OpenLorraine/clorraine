@@ -93,7 +93,12 @@ impl Checker<'_, '_> {
                         );
                         return signature.returns.clone();
                     }
-                    return self.check_generic_call(&last, &signature, type_args, args, span);
+                    // A path into another module cannot name the function being
+                    // checked, even when the last segment matches its name.
+                    let may_be_self = module == self.module.name;
+                    return self.check_generic_call(
+                        &last, &signature, type_args, args, span, may_be_self,
+                    );
                 }
                 // An intrinsic or `ffi` declaration is not in the function
                 // table. Qualified access reaches both: the compiler-known
@@ -266,7 +271,7 @@ impl Checker<'_, '_> {
             if !self.is_local(name) {
                 if let Some(signature) = self.free_function(name) {
                     if !signature.type_params.is_empty() {
-                        return self.check_generic_call(name, &signature, type_args, args, span);
+                        return self.check_generic_call(name, &signature, type_args, args, span, true);
                     }
                     self.check_non_generic_type_args(name, type_args, span);
                     self.check_args_direct(
@@ -611,6 +616,9 @@ impl Checker<'_, '_> {
     /// argument types must determine every type parameter; a constructor with
     /// no value argument cannot be inferred. A call inside the same generic
     /// function whose inferred argument grows is an unbounded instantiation.
+    ///
+    /// `may_be_self` is false for a module path into another module: such a
+    /// call cannot be the function being checked calling itself.
     fn check_generic_call(
         &mut self,
         name: &str,
@@ -618,6 +626,7 @@ impl Checker<'_, '_> {
         type_args: &[Type],
         args: &[Arg],
         span: Span,
+        may_be_self: bool,
     ) -> Ty {
         let declared: Vec<String> = signature
             .type_params
@@ -628,11 +637,17 @@ impl Checker<'_, '_> {
         // so a fitting literal takes the substituted parameter's type exactly
         // as the concrete twin does.
         let mut bindings: BTreeMap<String, Ty> = BTreeMap::new();
+        let mut recursion_reported = false;
         if !type_args.is_empty() {
             let mut resolved = Vec::with_capacity(type_args.len());
             for ty in type_args {
                 resolved.push(self.resolve_type_argument(ty));
             }
+            // A count mistake is reported on its own, as the inferred path
+            // does, so it does not also produce a recursion report.
+            recursion_reported = may_be_self
+                && type_args.len() == declared.len()
+                && self.check_explicit_recursion(name, &declared, &resolved, span);
             if type_args.len() != declared.len() {
                 self.error(
                     "E10300",
@@ -788,6 +803,7 @@ impl Checker<'_, '_> {
                         span,
                     );
                 } else if self.is_recursive_instantiation(name, &declared, &bindings) {
+                    recursion_reported = true;
                     self.error(
                         "E10305",
                         format!("instantiation of '{name}' is recursive beyond the limit"),
@@ -798,6 +814,9 @@ impl Checker<'_, '_> {
             }
         }
 
+        if !recursion_reported && self.instance_too_large(name, signature, &declared, &bindings, span) {
+            return Ty::unknown();
+        }
         self.check_callable_bounds(&signature.type_params, &bindings, span);
         self.check_ephemeral_bindings(name, &signature.type_params, &bindings, span);
         for (index, arg) in args.iter().enumerate() {
@@ -949,11 +968,90 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// Reports `E10305` when the instance a call builds passes an
+    /// instantiation bound (its type arguments are deeper than
+    /// [`crate::types::MAX_INSTANCE_DEPTH`] or larger than
+    /// [`crate::types::MAX_INSTANCE_TYPE_SIZE`]), or when a generic struct in
+    /// its substituted parameter or result types does, and returns true.
+    ///
+    /// Nested calls of a function whose result wraps its argument
+    /// (`dup(dup(…))` with `dup<T>(x: T): P<T, T>`) double the type at each
+    /// level; the call that passes the bound is reported, and the caller gives
+    /// it the unknown type so the calls around it neither grow the type
+    /// further nor report again.
+    fn instance_too_large(
+        &mut self,
+        name: &str,
+        signature: &FuncSig,
+        declared: &[String],
+        bindings: &BTreeMap<String, Ty>,
+        span: Span,
+    ) -> bool {
+        let args = declared.iter().filter_map(|param| bindings.get(param));
+        let over = crate::types::instance_over_cap(args).is_some()
+            || signature
+                .params
+                .iter()
+                .chain(std::iter::once(&signature.returns))
+                .any(|declared_ty| struct_instance_over_cap(&substitute(declared_ty, bindings)));
+        if !over {
+            return false;
+        }
+        // A binding built from the unknown type follows an error already
+        // reported (often this same report at an inner call); the call still
+        // stops the growth but adds no report of its own.
+        if !bindings.values().any(mentions_unknown) {
+            self.error(
+                "E10305",
+                format!("instantiation of '{name}' is recursive beyond the limit"),
+                "break the generic recursion",
+                span,
+            );
+        }
+        true
+    }
+
+    /// Reports `E10305` when a call of the function being checked passes an
+    /// explicit type argument that strictly contains one of the function's
+    /// own type parameters (`g<W<T>>`, `g<T[1]>`, `g<raw T>` inside `g<T>`).
+    ///
+    /// Each instance would then instantiate a larger one, without end. An
+    /// argument that is one of the parameters (a permutation such as
+    /// `g<U, T>`) or that names none (`g<i32>`) stays allowed: both reach a
+    /// fixed set of instances.
+    ///
+    /// Returns true when it reported.
+    fn check_explicit_recursion(
+        &mut self,
+        name: &str,
+        declared: &[String],
+        explicit: &[Ty],
+        span: Span,
+    ) -> bool {
+        if self.function_name.as_deref() != Some(name)
+            || !explicit
+                .iter()
+                .any(|ty| strictly_contains_param(ty, declared))
+        {
+            return false;
+        }
+        self.error(
+            "E10305",
+            format!("instantiation of '{name}' is recursive beyond the limit"),
+            "break the generic recursion",
+            span,
+        );
+        true
+    }
+
     /// True when a generic call instantiates the function currently being
     /// checked with an argument that is not the function's own parameter.
     ///
-    /// Only the inference path is considered: an explicit type argument is a
-    /// deliberate instantiation and may terminate.
+    /// Only the inference path is considered here; an explicit type argument
+    /// list is judged by [`Self::check_explicit_recursion`], which allows a
+    /// concrete argument or a permutation. The inferred form rejects both,
+    /// because an inferred binding that is not the parameter itself cannot be
+    /// told apart from one that grows.
     fn is_recursive_instantiation(
         &self,
         name: &str,
@@ -1216,11 +1314,14 @@ impl Checker<'_, '_> {
         let rest_modes = signature.modes.get(1..).unwrap_or(&[]);
         let rest = signature.params.get(1..).unwrap_or(&[]);
         let mut bindings: BTreeMap<String, Ty> = BTreeMap::new();
+        let mut recursion_reported = false;
         if !type_args.is_empty() {
             let mut resolved = Vec::with_capacity(type_args.len());
             for ty in type_args {
                 resolved.push(self.resolve_type_argument(ty));
             }
+            recursion_reported = type_args.len() == declared.len()
+                && self.check_explicit_recursion(name, &declared, &resolved, span);
             if type_args.len() != declared.len() {
                 self.error(
                     "E10300",
@@ -1321,6 +1422,7 @@ impl Checker<'_, '_> {
         if infer {
             if unbound.is_empty() {
                 if self.is_recursive_instantiation(name, &declared, &bindings) {
+                    recursion_reported = true;
                     self.error(
                         "E10305",
                         format!("instantiation of '{name}' is recursive beyond the limit"),
@@ -1336,6 +1438,9 @@ impl Checker<'_, '_> {
                     span,
                 );
             }
+        }
+        if !recursion_reported && self.instance_too_large(name, signature, &declared, &bindings, span) {
+            return Ty::unknown();
         }
         self.check_callable_bounds(&signature.type_params, &bindings, span);
         self.check_ephemeral_bindings(name, &signature.type_params, &bindings, span);
@@ -2571,4 +2676,138 @@ fn is_cstring_literal_argument(expr: &Expr, param: &Ty) -> bool {
         return false;
     }
     matches!(&expr.kind, ExprKind::Str(bytes) if !bytes.contains(&0))
+}
+
+/// True when `ty` is or contains the unknown type, which stands in for a
+/// type an earlier error left unresolved.
+fn mentions_unknown(ty: &Ty) -> bool {
+    match &ty.kind {
+        TyKind::Unknown => true,
+        TyKind::Struct(_, args) => args.iter().any(mentions_unknown),
+        TyKind::Array { element, .. } => mentions_unknown(element),
+        TyKind::Raw(inner) | TyKind::Box(inner) => mentions_unknown(inner),
+        TyKind::Func(signature) => {
+            signature.params.iter().any(|param| mentions_unknown(&param.ty))
+                || mentions_unknown(&signature.returns)
+        }
+        TyKind::Closure(closure) => {
+            closure.params.iter().any(mentions_unknown) || mentions_unknown(&closure.returns)
+        }
+        _ => false,
+    }
+}
+
+/// True when a generic struct instance inside `ty` has type arguments past
+/// an instantiation bound: the instance the collectors would record for it.
+///
+/// The walk visits each struct's arguments only after testing them, and a
+/// failed test stops it, so it costs no more than the bounds.
+fn struct_instance_over_cap(ty: &Ty) -> bool {
+    match &ty.kind {
+        TyKind::Struct(_, args) => {
+            crate::types::instance_over_cap(args).is_some()
+                || args.iter().any(struct_instance_over_cap)
+        }
+        TyKind::Array { element, .. } => struct_instance_over_cap(element),
+        TyKind::Raw(inner) | TyKind::Box(inner) => struct_instance_over_cap(inner),
+        TyKind::Func(signature) => {
+            signature
+                .params
+                .iter()
+                .any(|param| struct_instance_over_cap(&param.ty))
+                || struct_instance_over_cap(&signature.returns)
+        }
+        _ => false,
+    }
+}
+
+/// True when `ty` contains one of `params` inside some type constructor (a
+/// generic struct, an array or slice, `raw`, `Box`, a function, or a
+/// closure), as opposed to being a parameter itself.
+///
+/// The walk is bounded by the written-type limit: an explicit type argument
+/// is a written type.
+fn strictly_contains_param(ty: &Ty, params: &[String]) -> bool {
+    !matches!(ty.kind, TyKind::Param(_)) && mentions_param(ty, params)
+}
+
+/// True when `ty` mentions one of `params` anywhere inside it, itself
+/// included.
+fn mentions_param(ty: &Ty, params: &[String]) -> bool {
+    match &ty.kind {
+        TyKind::Param(name) => params.contains(name),
+        TyKind::Array { element, .. } => mentions_param(element, params),
+        TyKind::Raw(inner) | TyKind::Box(inner) => mentions_param(inner, params),
+        TyKind::Struct(_, args) => args.iter().any(|arg| mentions_param(arg, params)),
+        TyKind::Func(signature) => {
+            signature
+                .params
+                .iter()
+                .any(|param| mentions_param(&param.ty, params))
+                || mentions_param(&signature.returns, params)
+        }
+        TyKind::Closure(closure) => {
+            closure.params.iter().any(|param| mentions_param(param, params))
+                || mentions_param(&closure.returns, params)
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod recursion_tests {
+    use super::*;
+
+    fn param(name: &str) -> Ty {
+        Ty {
+            kind: TyKind::Param(name.to_owned()),
+            nullable: false,
+        }
+    }
+
+    #[test]
+    fn should_find_a_parameter_strictly_inside_every_type_constructor() {
+        let params = vec!["T".to_owned(), "U".to_owned()];
+        let t = param("T");
+        let inside = [
+            Ty::struct_with("W", vec![t.clone()]),
+            Ty::array(t.clone(), vec![Some(1)]),
+            Ty::array(t.clone(), vec![None]),
+            Ty::raw(t.clone()),
+            Ty::boxed(t.clone()),
+            Ty::func(FuncTy {
+                params: vec![FuncParam {
+                    ty: t.clone(),
+                    mode: crate::ast::Mode::None,
+                }],
+                returns: Box::new(Ty::i32_ty()),
+            }),
+            Ty {
+                kind: TyKind::Closure(crate::types::ClosureTy {
+                    id: 0,
+                    params: Vec::new(),
+                    returns: Box::new(t.clone()),
+                    instance: None,
+                }),
+                nullable: false,
+            },
+        ];
+        for ty in &inside {
+            assert!(strictly_contains_param(ty, &params), "{}", ty.display());
+        }
+    }
+
+    #[test]
+    fn should_allow_a_parameter_itself_and_a_concrete_type() {
+        let params = vec!["T".to_owned(), "U".to_owned()];
+        assert!(!strictly_contains_param(&param("U"), &params), "a permutation");
+        let mut nullable = param("T");
+        nullable.nullable = true;
+        assert!(!strictly_contains_param(&nullable, &params), "a nullable parameter");
+        assert!(!strictly_contains_param(&Ty::struct_with("W", vec![Ty::i32_ty()]), &params));
+        assert!(
+            !strictly_contains_param(&Ty::struct_with("W", vec![param("V")]), &params),
+            "another function's parameter"
+        );
+    }
 }

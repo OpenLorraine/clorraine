@@ -13,6 +13,17 @@
   language server). Programs nested deeper used to compile in release builds
   where the stack sufficed; they now fail.
 
+- Instantiation is bounded. A generic function that calls itself with an
+  explicit type argument wrapping its own type parameter (`g<W<T>>`,
+  `g<T[1]>`, `g<raw T>` inside `g<T>`) reports `E10305`, as an inferred
+  growing self-call already did. Explicit concrete arguments (`g<i32>`) and
+  permutations (`g<U, T>`) stay allowed; their inferred forms still report
+  `E10305`, as before. An instance whose type arguments are deeper than 96 type levels or
+  hold more than 1,024 type nodes, or a program with more than 4,096 function
+  and struct instances, reports `E10305` too, in the type stage or in the
+  instance collection. Programs that recursed like this used to hang the
+  compiler; programs past the caps used to compile.
+
 ### Fixed
 
 - Deep nesting no longer crashes `clc`, `clorraine`, or `clorraine-lsp` with a
@@ -20,6 +31,14 @@
   512 MiB of stack (address space, not memory), and the parser stops at the
   nesting limit. A thread that cannot be started reports
   `error: cannot start the compiler thread: <reason>` and exits 1.
+- Polymorphic recursion no longer hangs `clc`, `clorraine`, or the language
+  server: mutual recursion (explicit or inferred), a struct that names itself
+  at a larger argument through a `raw` field, and recursion that doubles its
+  type (`P<T, T>`) each report one `E10305`; nested calls that double their
+  type (`dup(dup(…))`) and struct declaration chains that do stop in the type
+  stage.
+- Passing a deeply nested generic value (`W<W<…<i32>…>>`) to a generic
+  function no longer takes time exponential in its depth.
 - Nested array literals and `<` comparisons inside index brackets no longer
   make the parser exponentially slow: each speculative parse (a lambda at `[`
   or `(`, type arguments at `<`) is tried at most once per position, including

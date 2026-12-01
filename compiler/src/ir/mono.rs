@@ -5,6 +5,8 @@
 //! obligations a generic body owes, so codegen can consume them without reading
 //! the source tree again.
 
+use std::collections::HashSet;
+
 use crate::span::Span;
 use crate::types::{PlacePathStep, Ty, TyKind};
 
@@ -17,7 +19,7 @@ use crate::types::{PlacePathStep, Ty, TyKind};
 /// codegen can substitute them into the body's parameter and local types. A
 /// function-typed argument such as `func(i32): i32` is a signature that a
 /// string spelling alone cannot rebuild.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Instance {
     /// The generic function's name.
     pub function: String,
@@ -60,7 +62,7 @@ fn dedupe_arg(ty: &Ty) -> String {
 /// because the emitter substitutes them into the declaration's field types; a
 /// nested argument such as `Pair<i32>` is a structured type that a string
 /// spelling alone cannot reproduce.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct StructInstance {
     /// The struct's name as declared.
     pub name: String,
@@ -666,7 +668,12 @@ pub struct LiftedSpecialization {
 #[derive(Clone, Debug, Default)]
 pub struct Monomorphization {
     instances: Vec<Instance>,
+    /// The same instances as `instances`, for a constant-time duplicate test.
+    known_instances: HashSet<Instance>,
     structs: Vec<StructInstance>,
+    /// The same instances as `structs`, for a constant-time duplicate test:
+    /// the collectors offer every type they meet, nested arguments included.
+    known_structs: HashSet<StructInstance>,
     boxes: Vec<Ty>,
     lifted: Vec<LiftedSpecialization>,
     obligations: Vec<CopyObligation>,
@@ -683,15 +690,87 @@ pub struct Monomorphization {
     conditional_narrowing_requirements: Vec<RequiresConditionalArmNarrowing>,
     len_operand_requirements: Vec<RequiresLenOperand>,
     template_placeholder_requirements: Vec<RequiresTemplatePlaceholder>,
+    /// The source site the collectors are walking, which a passed
+    /// instantiation bound is reported at.
+    site: Span,
+    /// The first instance that passed an instantiation bound, once one did.
+    trip: Option<InstantiationTrip>,
+    /// The instance whose body or fields the collectors are expanding, if
+    /// any; a bound passed during the expansion is reported against it, not
+    /// against a nested argument it happens to record first.
+    expanding: Option<String>,
+}
+
+/// Where instance collection stopped: the first instance whose type arguments
+/// passed an instantiation bound, or that would pass the instance count.
+///
+/// Recursion that wraps or doubles its type arguments on each round
+/// (polymorphic recursion, a struct that names itself at a larger argument)
+/// has no finite instance set. Once the collectors pass a bound they record
+/// nothing more, so they end, and the ownership stage reports this trip once
+/// as `E10305`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstantiationTrip {
+    /// The generic function or struct whose instance passed the bound.
+    pub name: String,
+    /// The site the collectors were walking when it did.
+    pub span: Span,
 }
 
 impl Monomorphization {
     /// Records an instance, returning true when it was not already present.
+    ///
+    /// Nothing is recorded (and false is returned) once an instantiation
+    /// bound has been passed, or when this instance would pass one; see
+    /// [`InstantiationTrip`].
     pub fn record(&mut self, instance: Instance) -> bool {
-        if self.instances.iter().any(|known| known == &instance) {
+        if self.trip.is_some() || self.known_instances.contains(&instance) {
             return false;
         }
+        if self.passes_bound(&instance.function, &instance.args) {
+            return false;
+        }
+        self.known_instances.insert(instance.clone());
         self.instances.push(instance);
+        true
+    }
+
+    /// Sets the source site the collectors are walking; an instance that
+    /// passes a bound from here is reported at it.
+    pub fn set_site(&mut self, span: Span) {
+        self.site = span;
+    }
+
+    /// Sets the generic function or struct whose instance the collectors are
+    /// expanding, or clears it with `None`.
+    pub fn set_expanding(&mut self, name: Option<&str>) {
+        self.expanding = name.map(str::to_owned);
+    }
+
+    /// True once an instance passed an instantiation bound; the collectors
+    /// then stop.
+    pub fn tripped(&self) -> bool {
+        self.trip.is_some()
+    }
+
+    /// The first instance that passed an instantiation bound, if one did.
+    pub fn trip(&self) -> Option<&InstantiationTrip> {
+        self.trip.as_ref()
+    }
+
+    /// Records a trip at the current site and returns true when a new
+    /// instance of `name` with `args` would pass an instantiation bound: its
+    /// type arguments are too deep or too large, or the program would have
+    /// more than [`crate::types::MAX_INSTANCES`] instances.
+    fn passes_bound(&mut self, name: &str, args: &[Ty]) -> bool {
+        let count = self.instances.len() + self.structs.len();
+        if count < crate::types::MAX_INSTANCES && crate::types::instance_over_cap(args).is_none() {
+            return false;
+        }
+        self.trip = Some(InstantiationTrip {
+            name: self.expanding.clone().unwrap_or_else(|| name.to_owned()),
+            span: self.site,
+        });
         true
     }
 
@@ -702,10 +781,17 @@ impl Monomorphization {
 
     /// Records a struct instance, returning true when it was not already
     /// present.
+    ///
+    /// Like [`Self::record`], nothing is recorded once an instantiation bound
+    /// has been passed, or when this instance would pass one.
     pub fn record_struct(&mut self, instance: StructInstance) -> bool {
-        if self.structs.iter().any(|known| known == &instance) {
+        if self.trip.is_some() || self.known_structs.contains(&instance) {
             return false;
         }
+        if self.passes_bound(&instance.name, &instance.args) {
+            return false;
+        }
+        self.known_structs.insert(instance.clone());
         self.structs.push(instance);
         true
     }
@@ -885,5 +971,77 @@ impl Monomorphization {
     /// Every opaque-member store duty recorded so far.
     pub fn opaque_store_requirements(&self) -> &[RequiresOpaqueStore] {
         &self.opaque_store_requirements
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::span::SourceMap;
+
+    /// `count` nested `W` around `i32`.
+    fn wrapped(count: usize) -> Ty {
+        let mut ty = Ty::i32_ty();
+        for _ in 0..count {
+            ty = Ty::struct_with("W", vec![ty]);
+        }
+        ty
+    }
+
+    fn instance(args: Vec<Ty>) -> Instance {
+        Instance {
+            function: "g".to_owned(),
+            args,
+        }
+    }
+
+    #[test]
+    fn should_trip_at_the_site_of_the_first_instance_past_a_bound_and_record_nothing_after() {
+        let mut mono = Monomorphization::default();
+        let mut sources = SourceMap::new();
+        let file = sources.add_file("t.clo".to_owned(), "0123456789".to_owned());
+        let first = Span::new(file, 1, 2);
+        let crossing = Span::new(file, 5, 9);
+        mono.set_site(first);
+        assert!(mono.record(instance(vec![wrapped(95)])));
+        assert!(!mono.tripped());
+        mono.set_site(crossing);
+        assert!(!mono.record(instance(vec![wrapped(96)])), "past the depth bound");
+        let trip = mono.trip().expect("tripped");
+        assert_eq!(trip.name, "g");
+        assert_eq!(trip.span, crossing);
+        // After the trip nothing more is recorded, even a small instance.
+        assert!(!mono.record(instance(vec![Ty::i32_ty()])));
+        assert!(!mono.record_struct(StructInstance {
+            name: "W".to_owned(),
+            args: vec![Ty::i32_ty()],
+        }));
+        assert_eq!(mono.instances().len(), 1);
+        assert_eq!(mono.struct_instances().len(), 0);
+        assert_eq!(mono.trip().expect("tripped").span, crossing, "the first trip stays");
+    }
+
+    #[test]
+    fn should_trip_when_the_program_would_pass_the_instance_count() {
+        let mut mono = Monomorphization::default();
+        for index in 0..crate::types::MAX_INSTANCES {
+            let recorded = mono.record_struct(StructInstance {
+                name: format!("S{index}"),
+                args: vec![Ty::i32_ty()],
+            });
+            assert!(recorded, "instance {index} is within the count");
+        }
+        assert!(!mono.tripped());
+        assert!(!mono.record(instance(vec![Ty::i32_ty()])));
+        assert_eq!(mono.trip().expect("tripped").name, "g");
+    }
+
+    #[test]
+    fn should_not_record_a_duplicate() {
+        let mut mono = Monomorphization::default();
+        assert!(mono.record(instance(vec![Ty::i32_ty()])));
+        assert!(!mono.record(instance(vec![Ty::i32_ty()])));
+        assert!(!mono.tripped());
+        assert_eq!(mono.instances().len(), 1);
     }
 }

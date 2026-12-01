@@ -575,6 +575,27 @@ pub fn check(
     // instance. Expand their fields now so a nested `Pair<T>` inside
     // `Box<i32>` is recorded before the emitter writes the unit.
     generics::collect_struct_instances(loaded, sema, &mut monomorphization);
+    // An instantiation bound stopped the collectors, so the instance set is
+    // partial: report the one instance that passed it, and skip the audits,
+    // which would only judge the partial set.
+    if let Some(trip) = monomorphization.trip() {
+        diagnostics.push(
+            Diagnostic::error(
+                "E10305",
+                format!("instantiation of '{}' is recursive beyond the limit", trip.name),
+                trip.span,
+            )
+            .with_help("break the generic recursion"),
+        );
+        return OwnershipOutput {
+            functions,
+            monomorphization,
+            init_lambdas,
+            deleter_identities,
+            hook_wrappers,
+            launders_view_pointers: program.launders_view_pointers,
+        };
+    }
     // A concrete generic instance can turn a `Box<T>` field into `Box<str>`,
     // `Box<u8[]>`, or `Box<Overlay>` after substitution. The declaration sees
     // only the parameter, so audit each concrete instance once.

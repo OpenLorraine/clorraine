@@ -518,3 +518,29 @@ fn settle_null_arm_classifies_each_sibling_surface() {
         None
     );
 }
+
+/// `count` nested `W` around `i32`: `count + 1` type levels.
+fn wrapped(count: usize) -> Ty {
+    let mut ty = Ty::i32_ty();
+    for _ in 0..count {
+        ty = Ty::struct_with("W", vec![ty]);
+    }
+    ty
+}
+
+#[test]
+fn should_accept_instance_arguments_at_the_depth_bound_and_reject_one_level_more() {
+    assert_eq!(MAX_INSTANCE_DEPTH, 96);
+    assert_eq!(instance_over_cap(&[wrapped(95)]), None);
+    assert_eq!(instance_over_cap(&[wrapped(96)]), Some("depth"));
+}
+
+#[test]
+fn should_accept_instance_arguments_at_the_size_bound_and_reject_one_node_more() {
+    let leaves = |count: usize| Ty::struct_with("P", vec![Ty::i32_ty(); count]);
+    assert_eq!(instance_over_cap(&[leaves(MAX_INSTANCE_TYPE_SIZE - 1)]), None);
+    assert_eq!(instance_over_cap(&[leaves(MAX_INSTANCE_TYPE_SIZE)]), Some("size"));
+    // The size counts every argument of the instance together.
+    let half = leaves(MAX_INSTANCE_TYPE_SIZE / 2);
+    assert_eq!(instance_over_cap(&[half.clone(), half]), Some("size"));
+}

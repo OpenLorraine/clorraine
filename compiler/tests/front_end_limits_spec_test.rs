@@ -77,9 +77,20 @@ struct Run {
     stdout: String,
     /// Everything the process wrote to standard error.
     stderr: String,
+    /// The largest resident set size seen while the process ran, in KiB,
+    /// when the platform reports it.
+    peak_kib: Option<u64>,
 }
 
 impl Run {
+    /// Every error line on standard error.
+    fn errors(&self) -> Vec<&str> {
+        self.stderr
+            .lines()
+            .filter(|line| line.starts_with("error "))
+            .collect()
+    }
+
     /// Every diagnostic line (error or warning) on standard error.
     fn diagnostics(&self) -> Vec<&str> {
         self.stderr
@@ -146,6 +157,7 @@ fn run_bounded(tag: &str, program: &Path, args: &[String], limit: Duration) -> R
         status,
         stdout: String::from_utf8_lossy(&stdout).into_owned(),
         stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        peak_kib,
     };
     assert!(
         run.status.code().is_some(),
@@ -804,6 +816,199 @@ fn should_parse_comparisons_nested_through_placeholders_in_time() {
         Some(0),
         "placeholder-comparisons: stderr tail:\n{}",
         tail(&run.stderr)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Generic recursion and instantiation size: E10305, never a hang.
+// ---------------------------------------------------------------------------
+
+/// Compiles `source` and asserts exactly one error, the recursive
+/// instantiation report naming `function`, a nonzero exit, and no emitted
+/// translation unit, all within the compiler time limit.
+fn rejects_recursive_instantiation(tag: &str, source: &str, function: &str) -> Run {
+    let (_scratch, run, c_path) = compile(tag, source);
+    let expected = format!("error E10305: instantiation of '{function}' is recursive beyond the limit");
+    assert_eq!(
+        run.errors(),
+        vec![expected.as_str()],
+        "{tag}: expected exactly one recursive-instantiation report; stderr tail:\n{}",
+        tail(&run.stderr)
+    );
+    assert_ne!(run.status.code(), Some(0), "{tag}: the report must fail the run");
+    assert!(!c_path.exists(), "{tag}: a rejected program must not produce a translation unit");
+    run
+}
+
+/// `struct W<T>` and `struct P<A, B>`, the wrappers the recursion cases use.
+const WRAPPERS: &str = "struct W<T> { v: T; }\nstruct P<A, B> { a: A; b: B; }\n";
+
+/// A function that calls itself with an explicit type argument that wraps
+/// its own type parameter in a struct grows without bound and reports one
+/// recursive instantiation.
+#[test]
+fn should_report_explicit_recursion_through_a_struct() {
+    let source = program(
+        &format!("{WRAPPERS}func g<T>(x: T, n: i32): i32 {{ if (n == 0) {{ return 0; }} let w: W<T> = W<T> {{ v: x }}; return g<W<T>>(w, n - 1); }}\n"),
+        "    let r: i32 = g<i32>(1, 3);\n    println($\"{r}\");\n",
+    );
+    rejects_recursive_instantiation("explicit-struct", &source, "g");
+}
+
+/// The same growth through an array or a `raw` pointer reports one recursive
+/// instantiation each and no other error.
+#[test]
+fn should_report_explicit_recursion_through_an_array_and_a_raw_pointer() {
+    let array = program(
+        "func g<T>(x: T, n: i32): i32 { if (n == 0) { return 0; } let w: T[1] = [x]; return g<T[1]>(w, n - 1); }\n",
+        "    let r: i32 = g<i32>(1, 3);\n    println($\"{r}\");\n",
+    );
+    rejects_recursive_instantiation("explicit-array", &array, "g");
+    let raw = program(
+        "func g<T>(x: T, n: i32): i32 { if (n == 0) { return 0; } let w: raw T = unsafe &x; return g<raw T>(w, n - 1); }\n",
+        "    let r: i32 = g<i32>(1, 3);\n    println($\"{r}\");\n",
+    );
+    rejects_recursive_instantiation("explicit-raw", &raw, "g");
+}
+
+/// A self-call with a concrete explicit type argument is not growing
+/// recursion and stays accepted.
+#[test]
+fn should_accept_a_self_call_with_a_concrete_type_argument() {
+    let source = program(
+        "func g<T>(x: T, n: i32): i32 { if (n > 0) { return g<i32>(1, n - 1); } return 0; }\n",
+        "    println($\"{g<i32>(5, 2)}\");\n",
+    );
+    assert_eq!(accept_and_run("concrete-self-call", &source).trim(), "0");
+}
+
+/// A self-call that permutes the type parameters is not growing recursion
+/// and stays accepted.
+#[test]
+fn should_accept_a_self_call_that_permutes_its_type_parameters() {
+    let source = program(
+        "func g<T, U>(x: T, y: U, n: i32): i32 { if (n > 0) { return g<U, T>(y, x, n - 1); } return 0; }\n",
+        "    println($\"{g<i32, bool>(1, true, 2)}\");\n",
+    );
+    assert_eq!(accept_and_run("permuted-self-call", &source).trim(), "0");
+}
+
+/// Mutual recursion that wraps the type parameter on each round reports one
+/// recursive instantiation, with explicit type arguments and with inferred
+/// ones.
+#[test]
+fn should_report_mutual_recursion_that_grows() {
+    let explicit = program(
+        &format!("{WRAPPERS}func f<T>(x: T, n: i32): i32 {{ if (n == 0) {{ return 0; }} return h<W<T>>(W<T> {{ v: x }}, n - 1); }}\nfunc h<U>(x: U, n: i32): i32 {{ return f<U>(x, n); }}\n"),
+        "    let r: i32 = f<i32>(1, 3);\n    println($\"{r}\");\n",
+    );
+    rejects_recursive_instantiation_any("mutual-explicit", &explicit);
+    let inferred = program(
+        &format!("{WRAPPERS}func f<T>(x: T, n: i32): i32 {{ if (n == 0) {{ return 0; }} return h(W<T> {{ v: x }}, n - 1); }}\nfunc h<U>(x: U, n: i32): i32 {{ return f(x, n); }}\n"),
+        "    let r: i32 = f(1, 3);\n    println($\"{r}\");\n",
+    );
+    rejects_recursive_instantiation_any("mutual-inferred", &inferred);
+}
+
+/// Like [`rejects_recursive_instantiation`], for cycles through two
+/// functions, where the report may name either one.
+fn rejects_recursive_instantiation_any(tag: &str, source: &str) -> Run {
+    let (_scratch, run, c_path) = compile(tag, source);
+    let errors = run.errors();
+    assert_eq!(errors.len(), 1, "{tag}: expected exactly one error; stderr tail:\n{}", tail(&run.stderr));
+    assert!(
+        errors[0].starts_with("error E10305: instantiation of '")
+            && errors[0].ends_with("' is recursive beyond the limit"),
+        "{tag}: expected the recursive-instantiation report; saw `{}`",
+        errors[0]
+    );
+    assert_ne!(run.status.code(), Some(0), "{tag}: the report must fail the run");
+    assert!(!c_path.exists(), "{tag}: a rejected program must not produce a translation unit");
+    run
+}
+
+/// A generic struct whose `raw` field names the struct at a wrapped type
+/// argument grows without bound once used, and reports one recursive
+/// instantiation.
+#[test]
+fn should_report_a_struct_that_grows_through_a_raw_field() {
+    let source = program(
+        &format!("{WRAPPERS}struct L<T> {{ v: T; next: raw L<W<T>>; }}\nfunc first(l: L<i32>): i32 {{ return l.v; }}\n"),
+        "",
+    );
+    rejects_recursive_instantiation_any("raw-field", &source);
+}
+
+/// Recursion that doubles its type through a second function reports one
+/// recursive instantiation before memory grows: within the time limit and
+/// under 1 GiB of resident memory.
+#[test]
+fn should_report_doubling_recursion_before_memory_grows() {
+    let source = program(
+        &format!("{WRAPPERS}func f<T>(x: T, n: i32): i32 {{ if (n == 0) {{ return 0; }} return g<T>(x, n); }}\nfunc g<T>(x: T, n: i32): i32 {{ return f<P<T, T>>(P<T, T> {{ a: x, b: x }}, n - 1); }}\n"),
+        "    let r: i32 = f<i32>(1, 3);\n    println($\"{r}\");\n",
+    );
+    let run = rejects_recursive_instantiation_any("doubling", &source);
+    if let Some(kib) = run.peak_kib {
+        assert!(kib < 1024 * 1024, "doubling: peak resident set {kib} KiB is 1 GiB or more");
+    }
+}
+
+/// `depth` nested `W` around `i32`.
+fn wrapped(depth: usize) -> String {
+    format!("{}i32{}", "W<".repeat(depth), ">".repeat(depth))
+}
+
+/// A struct literal of `depth` nested `W` around `1`, of type
+/// `wrapped(depth)`.
+fn wrapped_literal(depth: usize) -> String {
+    let mut text = "1".to_owned();
+    for level in 1..=depth {
+        text = format!("W<{}> {{ v: {text} }}", wrapped(level - 1));
+    }
+    text
+}
+
+/// A finite value of a deeply wrapped type passed to a generic function is
+/// accepted in time: the borrow checks over its type stay polynomial.
+#[test]
+fn should_accept_a_deep_value_passed_to_a_generic_function() {
+    for depth in [29usize, 63] {
+        let ty = wrapped(depth);
+        let source = program(
+            &format!("{WRAPPERS}func id<T>(x: T): T {{ return x; }}\n"),
+            &format!("    let w: {ty} = {};\n    let r: {ty} = id(w);\n    println(\"ok\");\n", wrapped_literal(depth)),
+        );
+        assert_eq!(accept_and_run(&format!("deep-value-{depth}"), &source).trim(), "ok");
+    }
+}
+
+/// Nested calls of a function that doubles its type report one recursive
+/// instantiation from the type stage, in time.
+#[test]
+fn should_report_nested_calls_that_double_their_type() {
+    let source = program(
+        &format!("{WRAPPERS}func dup<T>(x: T): P<T, T> {{ return P<T, T> {{ a: x, b: x }}; }}\n"),
+        &format!("    let x = {}1{};\n", "dup(".repeat(20), ")".repeat(20)),
+    );
+    rejects_recursive_instantiation("nested-dup", &source, "dup");
+}
+
+/// A chain of struct declarations that each double the type of the next
+/// reports the recursive instantiation and nothing else, in time, even
+/// though no value of them is ever made.
+#[test]
+fn should_report_a_declaration_chain_that_doubles() {
+    let mut decls = String::from("struct P<A, B> { a: A; b: B; }\nstruct S0<T> { v: T; }\n");
+    for k in 1..=20 {
+        decls.push_str(&format!("struct S{k}<T> {{ f: S{}<P<T, T>>; }}\n", k - 1));
+    }
+    let (_scratch, run, _) = compile("declaration-chain", &program(&decls, ""));
+    let errors = run.errors();
+    assert!(!errors.is_empty(), "declaration-chain: expected a report");
+    assert!(
+        errors.iter().all(|line| line.starts_with("error E10305:")),
+        "declaration-chain: only the recursive-instantiation report is expected; saw {errors:?}"
     );
 }
 

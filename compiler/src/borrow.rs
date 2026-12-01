@@ -9,6 +9,8 @@
 //! checker records loan events during the ownership walk and the liveness pass
 //! decides the conflicts against the computed regions.
 
+use std::collections::HashMap;
+
 use crate::types::{Ty, TyKind};
 
 /// The permission a loan grants.
@@ -159,8 +161,17 @@ const LEND_CAPABLE_DEPTH: usize = 32;
 /// assert!(!is_lend_capable(&Ty::array(Ty::i32_ty(), vec![Some(4)]), &no_fields));
 /// ```
 pub fn is_lend_capable(ty: &Ty, fields: &dyn Fn(&Ty, &str) -> Vec<(String, Ty)>) -> bool {
-    lend_capable_within(ty, fields, 0)
+    lend_capable_within(ty, fields, 0, &mut Memo::new())
 }
+
+/// The answers one query has already computed for a struct type at a depth.
+///
+/// A generic struct's type arguments reappear in its substituted fields, so a
+/// walk that looks through both visits the same type once from each side;
+/// for a value of `W<W<…>>` that doubles the work per level. With the memo
+/// each (type, depth) pair is computed once, which keeps a query polynomial
+/// and gives the same answers, since the depth cutoff is part of the key.
+type Memo = HashMap<(Ty, usize), bool>;
 
 /// True when storage of type `ty` can hold a view: a string or array view,
 /// or a field, element, boxed value, or type argument that is one.
@@ -168,33 +179,51 @@ pub fn is_lend_capable(ty: &Ty, fields: &dyn Fn(&Ty, &str) -> Vec<(String, Ty)>)
 /// An owned handle, a scalar, and a `raw` pointer cannot; a type parameter or
 /// an unknown type may. `fields` returns a struct instance's fields.
 pub fn can_hold_view(ty: &Ty, fields: &dyn Fn(&Ty, &str) -> Vec<(String, Ty)>) -> bool {
-    can_hold_view_within(ty, fields, 0)
+    can_hold_view_within(ty, fields, 0, &mut Memo::new())
 }
 
 /// [`can_hold_view`] at a given nesting depth.
-fn can_hold_view_within(ty: &Ty, fields: &dyn Fn(&Ty, &str) -> Vec<(String, Ty)>, depth: usize) -> bool {
+fn can_hold_view_within(
+    ty: &Ty,
+    fields: &dyn Fn(&Ty, &str) -> Vec<(String, Ty)>,
+    depth: usize,
+    memo: &mut Memo,
+) -> bool {
     if depth > LEND_CAPABLE_DEPTH || is_view_like(ty) {
         return true;
     }
     match &ty.kind {
         TyKind::Param(_) | TyKind::Unknown => true,
-        TyKind::Array { element, .. } => can_hold_view_within(element, fields, depth + 1),
-        TyKind::Box(inner) => can_hold_view_within(inner, fields, depth + 1),
-        TyKind::Struct(name, args) => {
-            args.iter().any(|arg| can_hold_view_within(arg, fields, depth + 1))
+        TyKind::Array { element, .. } => can_hold_view_within(element, fields, depth + 1, memo),
+        TyKind::Box(inner) => can_hold_view_within(inner, fields, depth + 1, memo),
+        TyKind::Struct(name, args) => remembered(memo, ty, depth, |memo| {
+            args.iter()
+                .any(|arg| can_hold_view_within(arg, fields, depth + 1, memo))
                 || fields(ty, name)
                     .iter()
-                    .any(|(_, field)| can_hold_view_within(field, fields, depth + 1))
-        }
+                    .any(|(_, field)| can_hold_view_within(field, fields, depth + 1, memo))
+        }),
         _ => false,
     }
+}
+
+/// The memoized answer for a struct type at a depth, computing it with
+/// `compute` the first time.
+fn remembered(memo: &mut Memo, ty: &Ty, depth: usize, compute: impl FnOnce(&mut Memo) -> bool) -> bool {
+    let key = (ty.clone(), depth);
+    if let Some(&answer) = memo.get(&key) {
+        return answer;
+    }
+    let answer = compute(memo);
+    memo.insert(key, answer);
+    answer
 }
 
 /// True when storage of type `ty` can hold a `raw` pointer, directly or in a
 /// field, element, boxed value, or type argument. Such a pointer can point
 /// into a view's bytes. `fields` returns a struct instance's fields.
 pub fn can_hold_pointer(ty: &Ty, fields: &dyn Fn(&Ty, &str) -> Vec<(String, Ty)>) -> bool {
-    can_hold_pointer_within(ty, fields, 0)
+    can_hold_pointer_within(ty, fields, 0, &mut Memo::new())
 }
 
 /// [`can_hold_pointer`] at a given nesting depth.
@@ -202,20 +231,22 @@ fn can_hold_pointer_within(
     ty: &Ty,
     fields: &dyn Fn(&Ty, &str) -> Vec<(String, Ty)>,
     depth: usize,
+    memo: &mut Memo,
 ) -> bool {
     if depth > LEND_CAPABLE_DEPTH {
         return true;
     }
     match &ty.kind {
         TyKind::Raw(_) | TyKind::Param(_) | TyKind::Unknown => true,
-        TyKind::Array { element, .. } => can_hold_pointer_within(element, fields, depth + 1),
-        TyKind::Box(inner) => can_hold_pointer_within(inner, fields, depth + 1),
-        TyKind::Struct(name, args) => {
-            args.iter().any(|arg| can_hold_pointer_within(arg, fields, depth + 1))
+        TyKind::Array { element, .. } => can_hold_pointer_within(element, fields, depth + 1, memo),
+        TyKind::Box(inner) => can_hold_pointer_within(inner, fields, depth + 1, memo),
+        TyKind::Struct(name, args) => remembered(memo, ty, depth, |memo| {
+            args.iter()
+                .any(|arg| can_hold_pointer_within(arg, fields, depth + 1, memo))
                 || fields(ty, name)
                     .iter()
-                    .any(|(_, field)| can_hold_pointer_within(field, fields, depth + 1))
-        }
+                    .any(|(_, field)| can_hold_pointer_within(field, fields, depth + 1, memo))
+        }),
         _ => false,
     }
 }
@@ -225,6 +256,7 @@ fn lend_capable_within(
     ty: &Ty,
     fields: &dyn Fn(&Ty, &str) -> Vec<(String, Ty)>,
     depth: usize,
+    memo: &mut Memo,
 ) -> bool {
     if depth > LEND_CAPABLE_DEPTH {
         return true;
@@ -239,15 +271,15 @@ fn lend_capable_within(
         | TyKind::Param(_)
         | TyKind::Unknown => true,
         TyKind::Array { element, .. } => {
-            ty.is_slice() || lend_capable_within(element, fields, depth + 1)
+            ty.is_slice() || lend_capable_within(element, fields, depth + 1, memo)
         }
-        TyKind::Struct(name, args) => {
+        TyKind::Struct(name, args) => remembered(memo, ty, depth, |memo| {
             args.iter()
-                .any(|arg| lend_capable_within(arg, fields, depth + 1))
+                .any(|arg| lend_capable_within(arg, fields, depth + 1, memo))
                 || fields(ty, name)
                     .iter()
-                    .any(|(_, field)| lend_capable_within(field, fields, depth + 1))
-        }
+                    .any(|(_, field)| lend_capable_within(field, fields, depth + 1, memo))
+        }),
         TyKind::Void
         | TyKind::Scalar(_)
         | TyKind::Enum(_)
@@ -413,5 +445,128 @@ mod tests {
         let slice = Ty::array(Ty::i32_ty(), vec![None]);
         assert!(is_lend_candidate(&fixed));
         assert!(is_lend_candidate(&slice));
+    }
+}
+
+#[cfg(test)]
+mod memo_tests {
+    use super::*;
+
+    /// Fields of the test structs: `W<T> { v: T }` and `P<A, B> { a: A; b: B }`.
+    fn fields(ty: &Ty, name: &str) -> Vec<(String, Ty)> {
+        let TyKind::Struct(_, args) = &ty.kind else {
+            return Vec::new();
+        };
+        match name {
+            "W" => vec![("v".to_owned(), args[0].clone())],
+            "P" => vec![("a".to_owned(), args[0].clone()), ("b".to_owned(), args[1].clone())],
+            _ => Vec::new(),
+        }
+    }
+
+    /// The lend-capable walk without a memo: the definition the memoized
+    /// walk must agree with.
+    fn lend_reference(ty: &Ty, depth: usize) -> bool {
+        if depth > LEND_CAPABLE_DEPTH {
+            return true;
+        }
+        match &ty.kind {
+            TyKind::Str
+            | TyKind::StaticStr
+            | TyKind::CString
+            | TyKind::Raw(_)
+            | TyKind::Handle(_)
+            | TyKind::Box(_)
+            | TyKind::Param(_)
+            | TyKind::Unknown => true,
+            TyKind::Array { element, .. } => ty.is_slice() || lend_reference(element, depth + 1),
+            TyKind::Struct(name, args) => {
+                args.iter().any(|arg| lend_reference(arg, depth + 1))
+                    || fields(ty, name).iter().any(|(_, field)| lend_reference(field, depth + 1))
+            }
+            _ => false,
+        }
+    }
+
+    /// The view walk without a memo.
+    fn view_reference(ty: &Ty, depth: usize) -> bool {
+        if depth > LEND_CAPABLE_DEPTH || is_view_like(ty) {
+            return true;
+        }
+        match &ty.kind {
+            TyKind::Param(_) | TyKind::Unknown => true,
+            TyKind::Array { element, .. } | TyKind::Box(element) => view_reference(element, depth + 1),
+            TyKind::Struct(name, args) => {
+                args.iter().any(|arg| view_reference(arg, depth + 1))
+                    || fields(ty, name).iter().any(|(_, field)| view_reference(field, depth + 1))
+            }
+            _ => false,
+        }
+    }
+
+    /// The pointer walk without a memo.
+    fn pointer_reference(ty: &Ty, depth: usize) -> bool {
+        if depth > LEND_CAPABLE_DEPTH {
+            return true;
+        }
+        match &ty.kind {
+            TyKind::Raw(_) | TyKind::Param(_) | TyKind::Unknown => true,
+            TyKind::Array { element, .. } | TyKind::Box(element) => {
+                pointer_reference(element, depth + 1)
+            }
+            TyKind::Struct(name, args) => {
+                args.iter().any(|arg| pointer_reference(arg, depth + 1))
+                    || fields(ty, name).iter().any(|(_, field)| pointer_reference(field, depth + 1))
+            }
+            _ => false,
+        }
+    }
+
+    fn wrapped(count: usize, leaf: Ty) -> Ty {
+        let mut ty = leaf;
+        for _ in 0..count {
+            ty = Ty::struct_with("W", vec![ty]);
+        }
+        ty
+    }
+
+    #[test]
+    fn should_give_the_same_answers_as_the_walk_without_a_memo() {
+        let leaves = [
+            Ty::i32_ty(),
+            Ty::handle("String"),
+            Ty::raw(Ty::i32_ty()),
+            Ty::array(Ty::i32_ty(), vec![None]),
+            Ty::array(Ty::i32_ty(), vec![Some(2)]),
+            Ty::boxed(Ty::i32_ty()),
+        ];
+        let mut types = Vec::new();
+        for leaf in &leaves {
+            for count in [0, 1, 5, 12] {
+                types.push(wrapped(count, leaf.clone()));
+                types.push(Ty::struct_with("P", vec![wrapped(count, leaf.clone()), Ty::i32_ty()]));
+                types.push(Ty::array(wrapped(count, leaf.clone()), vec![Some(3)]));
+            }
+        }
+        for ty in &types {
+            let name = ty.display();
+            assert_eq!(is_lend_capable(ty, &fields), lend_reference(ty, 0), "lend: {name}");
+            assert_eq!(can_hold_view(ty, &fields), view_reference(ty, 0), "view: {name}");
+            assert_eq!(can_hold_pointer(ty, &fields), pointer_reference(ty, 0), "pointer: {name}");
+        }
+    }
+
+    #[test]
+    fn should_answer_a_deep_type_conservatively_and_quickly() {
+        // Without the memo this walk doubles per level (2^64 steps); a type
+        // deeper than the cutoff is answered `true`, as before.
+        let deep = wrapped(63, Ty::i32_ty());
+        assert!(is_lend_capable(&deep, &fields));
+        assert!(can_hold_view(&deep, &fields));
+        assert!(can_hold_pointer(&deep, &fields));
+        let shallow = wrapped(20, Ty::i32_ty());
+        assert!(!is_lend_capable(&shallow, &fields));
+        assert!(!can_hold_view(&shallow, &fields));
+        assert!(!can_hold_pointer(&shallow, &fields));
     }
 }

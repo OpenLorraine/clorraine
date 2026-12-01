@@ -127,6 +127,9 @@ If you hit one, a minimal reproduction in an issue is valuable.
 | Source nesting is limited to 1,024 levels and written types to 64 levels; deeper input reports `E20009` once per file | Bind parts to `let` locals, move code into helper functions, or use `switch` for a long `else if` chain |
 | The compiler reserves 512 MiB of address space for its thread; an address-space limit below it stops the binary with "cannot start the compiler thread" | Raise `ulimit -v`, or allow overcommit |
 | A 64-level type argument right after `name <` in a comparison reports `E20009` (issue #160) | Put the call in parentheses, or bind it to a local first |
+| Generic instances are limited to type arguments 96 levels deep and 1,024 type nodes, and to 4,096 instances per program; past these, `E10305` | Do not wrap a type parameter on each recursive call |
+| An inferred self-call with a concrete or permuted type argument reports `E10305` | Write the type arguments explicitly |
+| Owned values nested more than 32 levels deep are treated as copyable and can be freed twice (issue #161); emitting a deep owned generic value is slow (issue #162) | Keep owned values shallow; name an intermediate struct |
 | vbcc rejects emitted C nested deeper than 128 blocks, and clang's default bracket depth is 256 (issue #50) | Use m68k GCC or host GCC for deeply nested programs |
 
 ## v1.1 ownership surfaces

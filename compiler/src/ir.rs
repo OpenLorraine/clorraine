@@ -42,7 +42,7 @@ pub use control::{BranchShape, LoopKind};
 pub use global::GlobalId;
 pub use guards::{value_has_materialize, value_needs_guards};
 pub use mono::{
-    CopyObligation, Instance, LiftedSpecialization, Monomorphization, RequiresDuplicable,
+    CopyObligation, Instance, InstantiationTrip, LiftedSpecialization, Monomorphization, RequiresDuplicable,
     RequiresElementMove, RequiresIterable, RequiresNotLend, RequiresOpaqueStore,
     RequiresConditionalArmNarrowing, RequiresLenOperand, RequiresTemplatePlaceholder,
     RequiresViewReturnCandidates, TemplatePlaceholderArm,

@@ -24,7 +24,7 @@ pub use layout::AbiLayout;
 pub use table::{resolve_ty, resolve_ty_folded, resolve_ty_with, resolve_ty_with_alias, FuncSig, TypeParamSig, TypeTable};
 
 /// A checked type: a shape plus the `?` empty-state flag.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Ty {
     /// The type shape.
     pub kind: TyKind,
@@ -33,7 +33,7 @@ pub struct Ty {
 }
 
 /// The shapes a checked type can have.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum TyKind {
     /// `void`, a return type only.
     Void,
@@ -90,7 +90,7 @@ pub enum TyKind {
 /// The mode travels with the parameter type because a `borrow` parameter
 /// reaches the callee as a pointer, so two signatures that differ only in a
 /// parameter mode are different types.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FuncParam {
     /// Parameter type.
     pub ty: Ty,
@@ -114,7 +114,7 @@ impl FuncParam {
 }
 
 /// A function-pointer signature.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FuncTy {
     /// Parameter types and modes in order.
     pub params: Vec<FuncParam>,
@@ -128,7 +128,7 @@ pub struct FuncTy {
 /// names the lifted function, the environment struct, and the two-word value
 /// from it, and the monomorphization key uses it, so the same site always names
 /// the same instance across runs.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ClosureTy {
     /// Stable lambda-site index.
     pub id: usize,
@@ -828,6 +828,80 @@ pub fn converts_view_pointer_member(base: &Ty, member: &str, expected: &Ty) -> b
     member == "ptr"
         && matches!(expected.kind, TyKind::CString)
         && (matches!(base.kind, TyKind::Str | TyKind::StaticStr) || base.is_slice())
+}
+
+/// The deepest type arguments an instance may have, in type levels.
+///
+/// Every type a program may write (64 levels, the parser's written-type
+/// limit) can be instantiated, and generic recursion that wraps its argument
+/// still gets 32 levels of growth before it is reported as recursive.
+pub const MAX_INSTANCE_DEPTH: usize = crate::parse::MAX_TYPE_NESTING as usize + 32;
+
+/// The most type nodes an instance's type arguments may hold together.
+///
+/// Types are trees, so recursion through `P<T, T>` doubles the arguments on
+/// each round; this cap stops it long before memory runs out. The value is
+/// far above anything the corpus, the examples, the benchmarks, or the
+/// standard library instantiate.
+pub const MAX_INSTANCE_TYPE_SIZE: usize = 1024;
+
+/// The most function and struct instances one program may have.
+pub const MAX_INSTANCES: usize = 4096;
+
+/// Which instantiation bound a set of type arguments passes, if any:
+/// `"depth"` when they are deeper than [`MAX_INSTANCE_DEPTH`], `"size"` when
+/// they hold more than [`MAX_INSTANCE_TYPE_SIZE`] nodes together.
+///
+/// The walk stops as soon as a bound is passed, so testing a very large type
+/// costs no more than the bounds themselves.
+///
+/// # Example
+///
+/// ```
+/// use clc::types::{instance_over_cap, Ty};
+/// assert_eq!(instance_over_cap(&[Ty::struct_with("W".to_owned(), vec![Ty::i32_ty()])]), None);
+/// ```
+pub fn instance_over_cap<'a>(args: impl IntoIterator<Item = &'a Ty>) -> Option<&'static str> {
+    let mut nodes = 0usize;
+    for arg in args {
+        if let Err(bound) = bounded_measure(arg, 1, &mut nodes) {
+            return Some(bound);
+        }
+    }
+    None
+}
+
+/// Counts the nodes of `ty` into `nodes`, failing with the bound that is
+/// passed; `level` is the type level `ty` sits at.
+fn bounded_measure(ty: &Ty, level: usize, nodes: &mut usize) -> Result<(), &'static str> {
+    if level > MAX_INSTANCE_DEPTH {
+        return Err("depth");
+    }
+    *nodes += 1;
+    if *nodes > MAX_INSTANCE_TYPE_SIZE {
+        return Err("size");
+    }
+    let next = level + 1;
+    match &ty.kind {
+        TyKind::Struct(_, args) => args.iter().try_for_each(|arg| bounded_measure(arg, next, nodes)),
+        TyKind::Array { element, .. } => bounded_measure(element, next, nodes),
+        TyKind::Raw(inner) | TyKind::Box(inner) => bounded_measure(inner, next, nodes),
+        TyKind::Func(signature) => {
+            signature
+                .params
+                .iter()
+                .try_for_each(|param| bounded_measure(&param.ty, next, nodes))?;
+            bounded_measure(&signature.returns, next, nodes)
+        }
+        TyKind::Closure(closure) => {
+            closure
+                .params
+                .iter()
+                .try_for_each(|param| bounded_measure(param, next, nodes))?;
+            bounded_measure(&closure.returns, next, nodes)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// True when a type mentions a generic parameter anywhere inside it.

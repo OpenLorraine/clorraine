@@ -1,7 +1,7 @@
 ## Ambiguity Register: Front-end limits and checks
 
 > **Status**: ✅ GATE PASSED — all 30 items resolved (AR-4, AR-16, AR-17 superseded by AR-20; AR-21 superseded by AR-28; AR-27..AR-30 are owner rulings from the preflight) (AR-8..AR-19 from the coverage hunt; AR-8, AR-13, AR-14, AR-16, AR-18 refine AR-2, AR-3, AR-6, AR-4, AR-5 on new evidence)
-> **Last Updated**: 2026-12-01 12:55 (AR-31..AR-33 added during execution)
+> **Last Updated**: 2026-12-01 12:55 (AR-31..AR-34 added during execution)
 
 | # | Category | Ambiguity / Gap | Options Presented | User Decision | Status |
 |---|----------|-----------------|-------------------|---------------|--------|
@@ -38,6 +38,7 @@
 | 31 | Technical (runtime, delegated) | `--auto-commit` asks for a commit and push after each verified task, but 99 says each phase lands in one commit, and a task commit in the middle of a phase would put red spec tests on `main` (the push CI and `make check` fail) | Commit and push per task / commit and push once per phase, after its gate | Authority: AI — delegated by --auto-design (see the AR-31 note) — **one commit per phase, made and pushed after the phase gate and the review fixes pass; task marks are still updated in real time** | ✅ Resolved |
 | 32 | Technical (runtime, delegated; necessary correction under FR-1) | The lexer recurses once per nested template (`scan_template_body` ↔ `scan_placeholder_body`, `lex/literals.rs:201,281,321`) before the parser runs, so 10,000 nested `$"{` overflow `clc --parse-only` (debug, 8 MB); no parser bound can see it | Bound the lexer's template nesting at `MAX_NESTING` with E20009 / rewrite the nested-template skip as an explicit-stack loop | Authority: AI — delegated by --auto-design (see the AR-32 note) — **the lexer counts template nesting; past 1,024 it reports one E20009, stops lexing, and drops its later diagnostics; the parser then starts abandoned (it builds nothing and reports nothing), so the file reports E20009 once; new case ST-75** | ✅ Resolved |
 | 33 | Technical (runtime, delegated; review RV-001) | Placeholder sub-parsers start with an empty failed-attempt record and absorb their diagnostics even inside a speculative attempt, so comparisons nested through template placeholders stay exponential (30 levels: hours) and leak early syntax errors | Share the record (keyed by byte offset) and let placeholder parse errors fail the enclosing attempt / defer with an issue and narrow the claim | Authority: AI — delegated by --auto-design (see the AR-33 note) — **the memo key is the attempt's byte offset; a placeholder's parser takes the enclosing record and hands it back; inside a speculative attempt the placeholder's diagnostics are held pending, kept if the attempt succeeds and dropped with a discarded reading (re-review RV-005, RV-006: an earlier draft let them fail the attempt, which broke lambda parsing); new case ST-76** | ✅ Resolved |
+| 34 | Technical (runtime, delegated) | 03-02 §Proposed 4 threads `Diagnostics` and a site span through about twenty collector signatures | Thread them as written / keep the caps and the first trip in `Monomorphization`, set the site in the walkers, report from `own::check` | Authority: AI — delegated by --auto-design (see the AR-34 note) — **`Monomorphization::record` and `record_struct` test the caps and record the first trip (name and current site); the walkers set the site (instruction, terminator, declaration, written type); `own::check` pushes one E10305 and returns; also a hash-set index for both dedups (the linear scan made mutual recursion take 2.8 s in debug)** | ✅ Resolved |
 
 ## Coverage Map
 
@@ -184,4 +185,20 @@ Hardening: one re-review of the fix diff
 Policy version: 1
 Root invocation ID: exec-front-end-limits-20261201
 Reopen triggers: parse time faster than quadratic in nesting through placeholders
+```
+
+**AR-34 (delegated, runtime):**
+```text
+Authority: AI — delegated by --auto-design
+Eligibility: compiler mechanism inside 03-02 §Proposed 4 (outcome unchanged: one E10305 at the crossing site, a tripped flag, collectors stop, own::check returns before the audits)
+Objective: every collector ends with one report, at the smallest change surface
+Decision: the cap test and the first trip live in Monomorphization (record, record_struct); walkers set the current site; own::check reports and returns; hash-set dedup indexes
+Evidence: all three collectors record only through those two methods; ST-19..ST-22 pass; mutual inferred recursion fell from 2.8 s to 1.0 s with the hash index
+Rejected alternatives: threading Diagnostics and spans through every walker signature (same behavior, about twenty signatures changed)
+Strongest counterargument: the site is implicit state that a new walker must remember to set; an unset site reports at the last site set, never panics
+Confidence: High
+Hardening: in-context
+Policy version: 1
+Root invocation ID: exec-front-end-limits-20261201
+Reopen triggers: an E10305 from the backstop reported at an unrelated site
 ```

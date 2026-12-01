@@ -257,3 +257,90 @@ fn should_build_every_parser_through_the_bounded_constructor() {
     assert!(literals.is_empty(), "parser struct literals: {literals:?}");
     assert!(source_text("parse/expr.rs").contains("Parser::with_tokens("));
 }
+
+/// Compiles `source` for the host profile with the built `clc` and returns
+/// the exit code and the error lines.
+fn compile_errors(scratch: &ScratchDir, name: &str, source: &str) -> (Option<i32>, Vec<String>) {
+    let path = scratch.write(name, source);
+    let c_path = scratch.path.join(format!("{name}.c"));
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args(["--profile", "host", "-o"])
+        .arg(&c_path)
+        .arg(&path)
+        .output()
+        .expect("spawn clc");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let errors = stderr
+        .lines()
+        .filter(|line| line.starts_with("error "))
+        .map(str::to_owned)
+        .collect();
+    (output.status.code(), errors)
+}
+
+#[test]
+fn should_skip_the_instance_audits_after_a_recursion_report() {
+    // Without the recursion, the instance audit reports the `Box<str>` field
+    // of `B<str>`; with it, the collection stops and the audits do not run
+    // on the partial instance set, so the recursion report stands alone.
+    let scratch = ScratchDir::new("early-return");
+    let source = "module m;\nstruct W<T> { v: T; }\nstruct B<T> { b: Box<T>?; }\n\
+        func mk<T>(x: T): i32 { let q: B<T> = B<T> { b: null }; return 0; }\n\
+        func f<T>(x: T, n: i32): i32 { if (n == 0) { return 0; } return h(W<T> { v: x }, n - 1); }\n\
+        func h<U>(x: U, n: i32): i32 { return f(x, n); }\n\
+        func main(): i32 {\n    let s: str = \"s\";\n    let a: i32 = mk(s);\n    return f(a, 3);\n}\n";
+    let (code, errors) = compile_errors(&scratch, "early-return.clo", source);
+    assert_eq!(code, Some(1));
+    assert_eq!(errors, vec!["error E10305: instantiation of 'f' is recursive beyond the limit"]);
+    let audit_only = source.replace("return f(a, 3);", "return a;");
+    let (_, errors) = compile_errors(&scratch, "audit-only.clo", &audit_only);
+    assert_eq!(errors, vec!["error E10227: view-typed box element is not allowed"]);
+}
+
+#[test]
+fn should_name_the_struct_being_expanded_when_a_raw_field_grows() {
+    let scratch = ScratchDir::new("expanding");
+    let source = "module m;\nstruct P<A, B> { a: A; b: B; }\nstruct L<T> { v: T; next: raw L<P<T, T>>; }\n\
+        func first(l: L<i32>): i32 { return l.v; }\nfunc main(): i32 {\n    return 0;\n}\n";
+    let (_, errors) = compile_errors(&scratch, "expanding.clo", source);
+    assert_eq!(errors, vec!["error E10305: instantiation of 'L' is recursive beyond the limit"]);
+}
+
+#[test]
+fn should_not_treat_a_same_named_function_in_another_module_as_a_self_call() {
+    // `std.mem.boxNew<W<T>>` inside a user `boxNew<T>` is a call of the
+    // library function, not growing recursion; the program is accepted.
+    let scratch = ScratchDir::new("other-module");
+    let source = "module m;\nstruct W<T> { v: T; }\n\
+        func boxNew<T>(take v: T): i32 {\n    let b: Box<W<T>> = std.mem.boxNew<W<T>>(W<T> { v: v });\n    return 7;\n}\n\
+        func main(): i32 {\n    return 0;\n}\n";
+    let (code, errors) = compile_errors(&scratch, "other-module.clo", source);
+    assert_eq!(code, Some(0), "{errors:?}");
+}
+
+#[test]
+fn should_report_only_the_count_for_a_wrong_count_type_argument_list() {
+    let scratch = ScratchDir::new("arity");
+    let source = "module m;\nstruct W<T> { v: T; }\n\
+        func g<T>(x: T, n: i32): i32 { if (n == 0) { return 0; } return g<W<T>, i32>(W<T> { v: x }, n - 1); }\n\
+        func main(): i32 {\n    return g<i32>(1, 2);\n}\n";
+    let (_, errors) = compile_errors(&scratch, "arity.clo", source);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].starts_with("error E10300:"), "{errors:?}");
+}
+
+#[test]
+fn should_report_a_result_type_past_the_size_cap_at_the_call() {
+    // Ten nested `dup` calls keep each call's type argument under the cap,
+    // but the tenth call's result type holds a struct instance past it; the
+    // type stage reports that call, so the collector never sees the type.
+    let scratch = ScratchDir::new("result-cap");
+    let source = format!(
+        "module m;\nstruct P<A, B> {{ a: A; b: B; }}\nfunc dup<T>(x: T): P<T, T> {{ return P<T, T> {{ a: x, b: x }}; }}\n\
+         func main(): i32 {{\n    let x = {}1{};\n    return 0;\n}}\n",
+        "dup(".repeat(10),
+        ")".repeat(10)
+    );
+    let (_, errors) = compile_errors(&scratch, "result-cap.clo", &source);
+    assert_eq!(errors, vec!["error E10305: instantiation of 'dup' is recursive beyond the limit"]);
+}

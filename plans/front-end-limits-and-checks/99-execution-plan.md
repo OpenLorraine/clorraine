@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-01 15:27
-> **Progress**: 10/40 tasks (25%)
+> **Last Updated**: 2026-12-01 18:00
+> **Progress**: 19/40 tasks (48%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -131,41 +131,44 @@ records the corrections folded in here.
 
 ## Phase 2: Generic recursion and instantiation size
 
-> **Phase baseline tree**: _(recorded by exec-plan)_
+> **Phase baseline tree**: 5b882f4b765f1a91a8a6625941be63b4092c7d9c (scope: strict; expected set: `compiler/src/{sema/call.rs,sema/items.rs,types/mod.rs,borrow.rs,own/generics.rs,own.rs}` and their callers, `compiler/tests/front_end_limits_{spec,impl}_test.rs`, `CHANGELOG.md`, both known-limitations files, this plan)
 > **Reasoning**: high — type-stage, borrow-predicate, and ownership-stage changes with termination arguments
 
 ### Step 2.1: Specification tests
 
 **Reference**: [03-02](03-02-generic-recursion.md) · AR-3, AR-13, AR-25, AR-27 · PF-007..PF-009, PF-021
 
-- [ ] 2.1.1 [spec-author] Write ST-15..ST-23 and ST-62..ST-64 in `compiler/tests/front_end_limits_spec_test.rs` (07 §Generic recursion)
-- [ ] 2.1.2 Red phase. Record the results:
+- [x] 2.1.1 [spec-author] ✅ (completed: 2026-12-01 15:30) Write ST-15..ST-23 and ST-62..ST-64 in `compiler/tests/front_end_limits_spec_test.rs` (07 §Generic recursion)
+- [x] 2.1.2 Red phase ✅ (completed: 2026-12-01 15:30). Record the results:
   - ST-15, ST-16, ST-19..ST-22, and ST-63 time out on the base; ST-64 runs slowly or exhausts memory.
   - ST-23 and ST-62 time out on the base (borrow predicates).
   - ST-17 and ST-18 pass (guards); ST-9 still passes.
+  - **Observed on the base (debug):** ST-15, ST-16 (array; the `raw` variant hangs too, probed separately), ST-19 (and ST-20, probed separately), ST-21, ST-22 (122 MB at the 10 s limit), ST-23, ST-63 (1.19 GB at 10 s), and ST-64 (139 MB) time out; ST-17, ST-18, and every Phase 1 case pass. ST-62 is not reached (ST-23 in the same test times out first).
 
 ### Step 2.2: Implementation
 
-- [ ] 2.2.1 The explicit-argument containment check in the explicit branches, `sema/call.rs:631-649` and `:1219-1238` (03-02 §Proposed 1) — `compiler/src/sema/call.rs`
-- [ ] 2.2.2 The per-query memo by (type, depth) in `lend_capable_within`, `can_hold_view_within`, `can_hold_pointer_within`, and `embeds_by_value`, with identical answers (03-02 §Proposed 3, 5) — `compiler/src/borrow.rs`, `compiler/src/sema/items.rs`
-- [ ] 2.2.3 Measure the largest instance type size and instance count over the spec corpus, `examples/`, `benchmarks/`, and the standard library, with uncommitted instrumentation, and record them in 03-02 §Measured caps. Then (03-02 §Proposed 2, 3, 6) — `compiler/src/types/mod.rs`, `compiler/src/sema/{call,items}.rs`:
+- [x] 2.2.1 ✅ (completed: 2026-12-01 15:31) The explicit-argument containment check in the explicit branches, `sema/call.rs:631-649` and `:1219-1238` (03-02 §Proposed 1) — `compiler/src/sema/call.rs`
+- [x] 2.2.2 ✅ (completed: 2026-12-01 15:41) The per-query memo by (type, depth) in `lend_capable_within`, `can_hold_view_within`, `can_hold_pointer_within`, and `embeds_by_value`, with identical answers (03-02 §Proposed 3, 5) — `compiler/src/borrow.rs`, `compiler/src/sema/items.rs`
+- [x] 2.2.3 ✅ (completed: 2026-12-01 15:45) Measure the largest instance type size and instance count over the spec corpus, `examples/`, `benchmarks/`, and the standard library, with uncommitted instrumentation, and record them in 03-02 §Measured caps. Then (03-02 §Proposed 2, 3, 6) — `compiler/src/types/mod.rs`, `compiler/src/sema/{call,items}.rs`:
   - set the caps in `types/mod.rs`: `MAX_INSTANCE_DEPTH = 96`, `MAX_INSTANCE_TYPE_SIZE`, `MAX_INSTANCES`;
   - add the type-stage caps at instantiated call types and at struct-field substitution, with E10305 and the unknown type after a report.
-- [ ] 2.2.4 The collector backstops (03-02 §Proposed 4) — `compiler/src/own/generics.rs`, `compiler/src/own.rs`:
+- [x] 2.2.4 ✅ (completed: 2026-12-01 16:05; mechanism per AR-34: the caps and the trip live in `Monomorphization`, the walkers set the site, and `own::check` reports the trip; hash-set dedup added) The collector backstops (03-02 §Proposed 4) — `compiler/src/own/generics.rs`, `compiler/src/own.rs`:
   - `Diagnostics` and site spans threaded through the three collectors;
   - the depth, size, and count tests;
   - the `tripped` flag;
   - `own::check` returns right after collection when the flag is set;
   - the doc comments at `own/generics.rs:9-10` and `:136-145` corrected.
-- [ ] 2.2.5 Green phase: ST-15..ST-23 and ST-62..ST-64 pass
+- [x] 2.2.5 Green phase: ST-15..ST-23 and ST-62..ST-64 pass ✅ (completed: 2026-12-01 16:05; debug timings: mutual inferred 1.0 s, raw field 0.35 s, doubling 0.12 s, nested `dup` 0.01 s, declaration chain 0.05 s; the whole workspace passes)
 
 ### Step 2.3: Implementation tests and gate
 
-- [ ] 2.3.1 Implementation pins: containment per constructor; the type-stage caps; the collectors' flag and early return; the memo gives the same answers. Docs:
+- [x] 2.3.1 ✅ (completed: 2026-12-01 16:07; unit pins in `types/tests.rs`, `sema/call.rs`, `ir/mono.rs`, `borrow.rs`; docs §24 and the site row) Implementation pins: containment per constructor; the type-stage caps; the collectors' flag and early return; the memo gives the same answers. Docs:
   - `CHANGELOG.md`.
   - Known limitations: the instantiation caps and their values; the conservative answer for types deeper than 32 levels. Keep the nested-loop (#156) and inferred-chain (#159) rows that the preflight added to §8 and the site summary.
   - Files: `compiler/tests/front_end_limits_impl_test.rs`, `CHANGELOG.md`, `docs/known-limitations.md`, `site/guide/known-limitations.md`.
-- [ ] 2.3.2 Phase gate: `make check` and `make asan`; reviews per 03-06, with the emission-integrity auditor and an empty base/head diff; fix findings; commit
+- [x] 2.3.2 Phase gate: `make check` and `make asan`; reviews per 03-06, with the emission-integrity auditor and an empty base/head diff; fix findings; commit ✅ (completed: 2026-12-01 18:00)
+  - Gate on the final tree: `make check` rc 0, `make asan` rc 0; base/head emitted C: 89 files, 172 accepted pairs, 0 differences (the emission auditor also compared 5,265 programs, including 5,052 harvested from the test suites, on four profiles: identical).
+  - Reviews: correctness, semantics (generic fallback agents with the project briefs), memory-safety and emission-integrity auditors. No 🔴/🟠 in the diff. Ten 🟡 fixed (RV-001..RV-004, SR-001..SR-004, EI-001; RV-004 checked with a temporary mutant). Pre-existing: a double free for owned structs nested past 32 levels (🔴, #161) and the exponential emitter storage walk (#162), both recorded as known limitations; the inferred self-call rule (SR-P01) documented. Ledger: [05-findings.md](05-findings.md).
 
 **Verify (gate)**: `make check && make asan`
 
