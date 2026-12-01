@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-01 02:38
-> **Progress**: 56/57 tasks (98%)
+> **Last Updated**: 2026-12-01 09:06
+> **Progress**: 57/57 tasks (100%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -514,7 +514,7 @@ Rules for every task:
   Evidence (2026-12-01): `bench-compare` passed, instructions and benchmark `.text` +0.0%, generated C +3.9–4.2% (advisory); release `.text` deltas from -56 B (`services`) to +768 B (`gui-showcase`, +2.2%); full table in [07 §Size evidence](07-testing-strategy.md#size-evidence).
 - [x] 6.1.4 Plan gate: `make verify` and `make corpus-amiga` ✅ (completed: 2026-12-01 02:38)
   Evidence (2026-12-01): the first `make verify` passed `check` and every FS-UAE leg and failed at `corpus-amiga` on a vbcc "statement has no effect" warning from Phase 4's `cl_dos_restore_dir` (GATE-001 in [05](05-findings.md), fixed with the `#ifndef __VBCC__` idiom; GCC output unchanged); then `check` (169 suites, 0 failed), `corpus-amiga` (no vbcc warning), `differential`, `corpus-fs-uae`, and `run-fault-amiga` (16 + 15 faults) all passed.
-- [ ] 6.1.5 Close-out:
+- [x] 6.1.5 Close-out: ✅ (completed: 2026-12-01 09:06)
   - update the roadmap rows (DEF-595, DEF-597..DEF-600, DEF-605..DEF-607, the plan row) and the
     index status;
   - with the owner's approval, close #67, #69, #70, #71, #72, #77, #78, #79, tick the six minor
@@ -524,7 +524,7 @@ Rules for every task:
   - reference #141 for the remaining layer operations.
 
 **Deliverables**:
-- [ ] Docs, registry, known limitations current; `make verify` green
+- [x] Docs, registry, known limitations current; `make verify` green
 
 **Verify (gate)**: `make verify && make corpus-amiga`
 

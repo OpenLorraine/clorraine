@@ -1,7 +1,7 @@
 # Amiga Shim Protocol Fixes Implementation Plan
 
 > **Feature**: Make the hosted-amiga shim wrappers follow the AmigaOS protocols they skip: interrupt-server return, `card.resource`, NV padding, public memory, blitter waits, capture colours, sprite channels, menu layout, the arrow pointer, GadTools counts, the starting directory, `FileInfoBlock` alignment, chip memory below V36, and IFF-only clipboard writes
-> **Status**: Plan Preflighted (2026-11-30; [preflight report](00-preflight-report.md): 37 findings, 8 major, 29 minor, all resolved)
+> **Status**: Complete (2026-12-01; 57/57 tasks; `make verify` and `make corpus-amiga` green at 76c4098d; #67, #69, #70, #71, #72, #77, #78, #79 closed; #92 items 003, 011, 014 ticked and 019 h/k/l reported; theme #48 stays open for 015, 019 rest, 021)
 > **Created**: 2026-11-30
 > **Implements**: none (standalone plan; no RD) — closes DEF-595, DEF-597, DEF-598, DEF-599, DEF-600, DEF-605, DEF-606, DEF-607 (issues #67, #69, #70, #71, #72, #77, #78, #79) and six minor items of #92 (ASM-WS5-003, -011, -014, -019h, -019k, -019l); theme issue #48
 > **CodeOps Artifact Schema**: 1
