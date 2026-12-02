@@ -71,6 +71,26 @@
   generic chain `X_k<T> { a: X_{k-1}<A<T>>; b: X_{k-1}<B<T>>; }` 9 or more
   levels deep, reports `E10224`; it used to fold, in time exponential in the
   depth.
+- A struct, fixed array, or generic instance that holds an owned value (a
+  handle, a `Box`, or a closure) at any depth moves instead of copying. A
+  copy then a use of one nested 32 or more levels deep now reports `E10020`, a
+  module-level `let` of one reports `E11106`, the hook-callback ABI check
+  rejects one, and a `borrow` parameter of one is passed by pointer in the
+  emitted C, as for a shallower struct. These used to be accepted and to leak
+  or free the owned value twice; the false `W10001` ("unnecessary lend of
+  duplicable") on a `borrow` of such a value is gone too.
+- A struct that contains itself by value reports the new `E10228` ("struct 'A'
+  contains itself by value through 'A.b', 'B.a'") once per group of structs
+  that hold one another by value, at the group's first struct in source order
+  (modules by name, then declaration order; spec 07 STR-26, wording question
+  #182). The path is never empty, however long the cycle; past the instance
+  budget, a hop through a generic struct outside the cycle is named by the
+  field that holds it. Such a cycle used to
+  report `E10305` once per member, and a cycle of about 40 structs was not
+  reported at all. A cycle through a type argument held by value
+  (`struct A { w: W<A>; }`), or one that closes through changing arguments,
+  moves from `E10305` to `E10228`; a cycle whose type arguments grow at every
+  turn still reports `E10305`, now once.
 - The 68000 stack-frame warning `W10004` counts the exact size of every
   parameter, local, and temporary at any nesting depth, and leaves out only a
   value whose size is unknown. It used to stay silent for a function with a
@@ -88,6 +108,15 @@
   `E10200`.
 - `sizeof` and `offsetof` of a struct nested more than 32 levels deep fold to
   its exact size and offset; they used to report a false `E10224` (#174).
+- A struct, fixed array, or generic instance that holds an owned value more
+  than 32 levels deep is released exactly once when it is moved, dropped, or
+  passed to a generic function; it used to be treated as copyable, so it
+  leaked or was freed twice (#161).
+- A by-value cycle of 40 or more structs no longer crashes the compiler with
+  a stack overflow; it reports `E10228` (#173).
+- A generic struct chain whose arguments branch at every level
+  (`X_k<T> { a: X_{k-1}<A<T>>; b: X_{k-1}<B<T>>; }`) is checked in time bounded
+  by the instance limit; 18 levels used to take over a minute (#174).
 - Deep nesting no longer crashes `clc`, `clorraine`, or `clorraine-lsp` with a
   stack overflow: the three binaries run the compiler on a thread that reserves
   512 MiB of stack (address space, not memory), and the parser stops at the

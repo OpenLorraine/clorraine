@@ -8,14 +8,11 @@
 //! constant-shaped parts of every type, such as array extents and the type
 //! arguments of a generic struct.
 
-use std::collections::HashMap;
-
 use crate::ast::{EnumDecl, Expr, ScalarType, StructDecl, Type, TypeKind};
 use crate::borrow::is_nullable_capable;
 use crate::span::Span;
-use crate::types::{
-    int_fits, integer_scalar, resolve_ty_with, substitute_instance, Ty, TyKind, TypeTable,
-};
+use crate::types::facts::cycles::CycleKind;
+use crate::types::{int_fits, integer_scalar, resolve_ty_with, Ty, TyKind};
 
 use super::Checker;
 
@@ -40,7 +37,6 @@ impl Checker<'_, '_> {
         }
         self.check_struct_size(decl);
         self.type_params = decl.type_params.iter().map(|p| p.name.clone()).collect();
-        let mut reported_recursion = false;
         for field in &decl.fields {
             let ty = self.resolve_type(&field.ty);
             self.check_nullable_type(&ty, field.name_span);
@@ -52,42 +48,58 @@ impl Checker<'_, '_> {
                     field.name_span,
                 );
             }
-            // A field that embeds the struct by value makes it infinitely
-            // sized; a generic field that instantiates the struct with a new
-            // argument recurses without bound. Only a `raw` pointer, a handle,
-            // a function pointer, or a slice breaks the chain.
-            if reported_recursion {
-                continue;
-            }
-            match embeds_by_value(self.table, &ty, &decl.name, 0, &mut HashMap::new()) {
-                Embedding::None => {}
-                Embedding::ByValue => {
-                    reported_recursion = true;
+        }
+        self.check_by_value_recursion(decl);
+        self.type_params.clear();
+    }
+
+    /// Reports a struct that contains itself by value, or whose by-value
+    /// instances grow without bound.
+    ///
+    /// A by-value cycle has no finite size. It is reported once, at its first
+    /// struct in source order: `E10228` with the path of one cycle when it
+    /// comes back to the same type, `E10305` when its type arguments grow at
+    /// every turn. A struct outside every cycle whose field builds an instance
+    /// past the instance bounds within the growth window reports `E10305` at
+    /// that field's type. A duplicate declaration the table does not keep is
+    /// not checked.
+    fn check_by_value_recursion(&mut self, decl: &StructDecl) {
+        if !self.table.keeps_struct_declared_at(&decl.name, decl.name_span) {
+            return;
+        }
+        if let Some(report) = self.cycles.report_at(&decl.name) {
+            match &report.kind {
+                CycleKind::ContainsItself(path) => {
+                    let path: Vec<String> = path.iter().map(|hop| format!("'{hop}'")).collect();
                     self.error(
-                        "E10305",
-                        format!(
-                            "instantiation of '{}' is recursive beyond the limit",
-                            decl.name
-                        ),
-                        "break the recursion with a `raw` pointer",
+                        "E10228",
+                        format!("struct '{}' contains itself by value through {}", decl.name, path.join(", ")),
+                        "store the link behind a raw pointer or a Box<T>? field",
                         decl.name_span,
                     );
                 }
-                Embedding::TooLarge => {
-                    reported_recursion = true;
-                    self.error(
-                        "E10305",
-                        format!(
-                            "instantiation of '{}' is recursive beyond the limit",
-                            decl.name
-                        ),
-                        "break the generic recursion",
-                        field.ty.span,
-                    );
-                }
+                CycleKind::Grows => self.error(
+                    "E10305",
+                    format!("instantiation of '{}' is recursive beyond the limit", decl.name),
+                    "break the recursion with a `raw` pointer",
+                    decl.name_span,
+                ),
+            }
+            return;
+        }
+        if self.cycles.contains(&decl.name) {
+            return;
+        }
+        if let Some(position) = self.growth.field_past_bounds(self.table, &decl.name) {
+            if let Some(field) = decl.fields.get(position) {
+                self.error(
+                    "E10305",
+                    format!("instantiation of '{}' is recursive beyond the limit", decl.name),
+                    "break the generic recursion",
+                    field.ty.span,
+                );
             }
         }
-        self.type_params.clear();
     }
 
     /// Reports `E11202` at a struct declaration that is larger than any
@@ -516,82 +528,5 @@ impl Checker<'_, '_> {
             };
             self.error(code, message, help, span);
         }
-    }
-}
-
-/// What [`embeds_by_value`] found about a field's type.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Embedding {
-    /// The type does not embed the struct by value.
-    None,
-    /// The type embeds the struct by value, so the struct has no finite size.
-    ByValue,
-    /// Substituting the fields built a struct instance whose type arguments
-    /// pass an instantiation bound, so the walk stopped there.
-    TooLarge,
-}
-
-/// Whether a value of `ty` embeds `target` by value, directly or through
-/// other struct fields.
-///
-/// A `raw` pointer, a handle, a function pointer, and a slice are pointer-sized,
-/// so they end the by-value chain; a fixed array and a nested struct continue
-/// it. A generic struct's arguments are substituted into its fields before the
-/// walk descends, so `Box<S>` with `Box<T> { inner: T }` is seen to embed `S`.
-/// The walk is depth-limited so a cycle that does not name `target` cannot
-/// loop. `memo` holds the answers already computed for a struct type at a
-/// depth: fields of a generic struct often repeat one type (`P<T, T>`), and
-/// each repetition would otherwise walk it again.
-fn embeds_by_value(
-    table: &TypeTable,
-    ty: &Ty,
-    target: &str,
-    depth: usize,
-    memo: &mut HashMap<(Ty, usize), Embedding>,
-) -> Embedding {
-    if depth > 32 {
-        return Embedding::None;
-    }
-    match &ty.kind {
-        TyKind::Struct(name, args) => {
-            if name == target {
-                return Embedding::ByValue;
-            }
-            // A declaration chain such as `S2<T> { f: S1<P<T, T>>; }` doubles
-            // the type arguments at each step; the walk stops at the bound
-            // instead of building them.
-            if crate::types::instance_over_cap(args).is_some() {
-                return Embedding::TooLarge;
-            }
-            let key = (ty.clone(), depth);
-            if let Some(&answer) = memo.get(&key) {
-                return answer;
-            }
-            let Some(fields) = table.struct_fields(name) else {
-                return Embedding::None;
-            };
-            let params = table.struct_type_params(name).unwrap_or(&[]);
-            let answer = fields
-                .iter()
-                .map(|(_, field)| {
-                    embeds_by_value(
-                        table,
-                        &substitute_instance(field, params, args),
-                        target,
-                        depth + 1,
-                        memo,
-                    )
-                })
-                .find(|found| *found != Embedding::None)
-                .unwrap_or(Embedding::None);
-            memo.insert(key, answer);
-            answer
-        }
-        // A slice carries a pointer and a length, so only a fixed array embeds
-        // its element.
-        TyKind::Array { element, extents } if extents.iter().all(Option::is_some) => {
-            embeds_by_value(table, element, target, depth + 1, memo)
-        }
-        _ => Embedding::None,
     }
 }

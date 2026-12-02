@@ -1,7 +1,7 @@
 # Deep Type Walks Implementation Plan
 
 > **Feature**: Make every recursive question the compiler asks about a type exact at any depth, linear in the type's size, and bounded in stack, through one type-facts engine and size-bounded drop emission
-> **Status**: Executing (Phase 1 of 7 done; see [99-execution-plan.md](99-execution-plan.md))
+> **Status**: Executing (Phases 1-2 of 7 done; see [99-execution-plan.md](99-execution-plan.md))
 > **Created**: 2026-12-02
 > **Implements**: none (standalone plan; no RD) — closes issues #161, #162, #168, #170, #171, #172, #173, and #174
 > **CodeOps Artifact Schema**: 1

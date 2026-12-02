@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-02 13:17
-> **Progress**: 10/60 tasks (17%)
+> **Last Updated**: 2026-12-02 16:01
+> **Progress**: 19/60 tasks (32%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -89,30 +89,33 @@ turn green; a timed shape that needs several phases is written in the last of th
 
 ## Phase 2: Facts engine, duplicability, by-value cycles
 
-> **Phase baseline tree**: _(recorded at phase start)_
+> **Phase baseline tree**: eb9774884b7993425c42143aedfe88ff3b92ebd5 (head c350970f; scope mode: strict)
 > **Reasoning**: xhigh — new engine; memory-safety fix; an intended emitted-signature change
 
 ### Step 2.1: Specification tests
 
 **Reference**: [03-02](03-02-facts-engine.md) · AR-6, AR-11, AR-18, AR-20, AR-27
 
-- [ ] 2.1.1 [spec-author] Spec amendments for E10228 (`spec/07-structs.md` §10 rule STR-26, its opening sentence unchanged (#175), and the §11 table row; `spec/14-diagnostics.md` §5 row); golden `E10228_struct_contains_itself.clo` (ST-60); registry consumers (counts 120 → 121); ST-1..ST-5, ST-6a, ST-7..ST-9, ST-32..ST-35, ST-36a, ST-37, ST-60, ST-62, ST-63, ST-65, ST-66, ST-67a, ST-73, ST-74
-- [ ] 2.1.2 Red phase: record results (guards: ST-1; ST-4 and ST-6a at n = 31; ST-5 at n = 15; ST-7's chain-31 cells; ST-8; ST-36a; ST-74 at n = 3; the frozen `should_report_a_declaration_chain_that_doubles`)
+- [x] 2.1.1 [spec-author] Spec amendments for E10228 (`spec/07-structs.md` §10 rule STR-26, its opening sentence unchanged (#175), and the §11 table row; `spec/14-diagnostics.md` §5 row); golden `E10228_struct_contains_itself.clo` (ST-60); registry consumers (counts 120 → 121); ST-1..ST-5, ST-6a, ST-7..ST-9, ST-32..ST-35, ST-36a, ST-37, ST-60, ST-62, ST-63, ST-65, ST-66, ST-67a, ST-73, ST-74 ✅ (completed: 2026-12-02 13:23)
+- [x] 2.1.2 Red phase: record results (guards: ST-1; ST-4 and ST-6a at n = 31; ST-5 at n = 15; ST-7's chain-31 cells; ST-8; ST-36a; ST-74 at n = 3; the frozen `should_report_a_declaration_chain_that_doubles`) ✅ (completed: 2026-12-02 13:23)
+  - Red (on c350970f): ST-2, ST-3 (`allocs 1 frees 0`), ST-4 at 32+ (accepted), ST-5 at 16 (accepted), ST-6a at 33 (no answer within 10 s), ST-7 (deep cells leak), ST-9 (by-value prototype at 40), ST-32..ST-35, ST-62, ST-63, ST-65, ST-66, ST-73 (E10305 once per member), ST-60 (golden reports E10305), ST-67a (`xchain(24)` no answer within 10 s), ST-74 at 40 (accepted).
+  - Guards pass: ST-1, ST-4 at 31, ST-5 at 15, ST-6a at 31, ST-8, ST-36a, ST-74 at 3, and the frozen `should_report_a_declaration_chain_that_doubles`. ST-37 passes before implementation because `--explain` reads the registry row 2.1.1 added.
+  - ST-7: the depth-31 cells of six containers are guards; the `array` (`S31[2]`) and `field` (`H { s: S31; }`) cells already leak on the base, because the container adds the 32nd level, so they are not guards (all 40 depth-31 programs were checked valid).
 
 ### Step 2.2: Implementation
 
 **Reference**: 03-02 §Proposed Changes
 
-- [ ] 2.2.1 Engine summaries: fact definitions, `(fact, parameter)` dependencies, the worklist fixpoint over reverse edges, the concrete fold, post-build caches, the test-only counter on `TypeFacts` — `compiler/src/types/facts/{summary,defs}.rs`
-- [ ] 2.2.2 Report-time witnesses: the explicit-stack search in today's order, the visited set, the instance-cap skip, the `first` fallback — `compiler/src/types/facts/witness.rs`
-- [ ] 2.2.3 Duplicability from the engine (`owns-move-only`); move `duplicable_at` into the `#[cfg(test)]` reference module and delete it from the table; E11106 and the hook-callback ABI check follow the exact answer — `compiler/src/types/table.rs`, `compiler/src/types/facts/reference.rs`
-- [ ] 2.2.4 By-value cycles from the by-value fact: E10228 or E10305 by the expansion graph, one per cycle, at 03-02's site with the hop path; the growth check with today's 32-step reporting window (FR-13); `embeds_by_value` and its memo moved to the reference module and deleted from sema; the user-`Box` cycle test updated to E10228 — `compiler/src/types/facts/cycles.rs`, `compiler/src/sema/items.rs`, `compiler/tests/v1_language_impl_test.rs`
-- [ ] 2.2.5 Green phase: the Phase 2 cases of 2.1.1 pass; the workspace suite passes
+- [x] 2.2.1 Engine summaries: fact definitions, `(fact, parameter)` dependencies, the worklist fixpoint over reverse edges, the concrete fold, post-build caches, the test-only counter on `TypeFacts` — `compiler/src/types/facts/{summary,defs}.rs` ✅ (completed: 2026-12-02 13:42)
+- [x] 2.2.2 Report-time witnesses: the explicit-stack search in today's order, the visited set, the instance-cap skip, the `first` fallback — `compiler/src/types/facts/witness.rs` ✅ (completed: 2026-12-02 13:42)
+- [x] 2.2.3 Duplicability from the engine (`owns-move-only`); move `duplicable_at` into the `#[cfg(test)]` reference module and delete it from the table; E11106 and the hook-callback ABI check follow the exact answer — `compiler/src/types/table.rs`, `compiler/src/types/facts/reference.rs` ✅ (completed: 2026-12-02 13:42)
+- [x] 2.2.4 By-value cycles from the by-value fact: E10228 or E10305 by the expansion graph, one per cycle, at 03-02's site with the hop path; the growth check with today's 32-step reporting window (FR-13); `embeds_by_value` and its memo moved to the reference module and deleted from sema; the user-`Box` cycle test updated to E10228 — `compiler/src/types/facts/cycles.rs`, `compiler/src/sema/items.rs`, `compiler/tests/v1_language_impl_test.rs` ✅ (completed: 2026-12-02 13:42)
+- [x] 2.2.5 Green phase: the Phase 2 cases of 2.1.1 pass; the workspace suite passes ✅ (completed: 2026-12-02 13:42) — 37/37 spec cases, workspace green, emission diff empty
 
 ### Step 2.3: Implementation tests, docs, gate
 
-- [ ] 2.3.1 Pins: the old-vs-new comparison (07 §Old-vs-new comparisons) for duplicability and the cycle check; summary unit tests (chains, diamonds, `Box` cycles, rings, polymorphic recursion, type arguments held and not held by value); the worklist on a 20,000-struct ring; counters linear; the expansion-graph classification; the `borrow` pointer signature at 31/32/40; the hand-built table tests rebuilt from source; replace the inverted test at `types/table.rs:1229-1246` and the stale "depth-limited" docs; docs: CHANGELOG (#161, E10228, the E11106 and hook-ABI rejections, the signature change, the cycle-through-argument code change), known limitations (#161 and #173 rows and the §23 sentence on #173 removed; the #174 row narrowed (branching chains); docs and site)
-- [ ] 2.3.2 Phase gate (emission diff: empty except the pinned signature change, none expected in the emission set), reviews per 03-07 (with the `spec/17` ABI lens), fix findings, commit and push
+- [x] 2.3.1 Pins: the old-vs-new comparison (07 §Old-vs-new comparisons) for duplicability and the cycle check; summary unit tests (chains, diamonds, `Box` cycles, rings, polymorphic recursion, type arguments held and not held by value); the worklist on a 20,000-struct ring; counters linear; the expansion-graph classification; the `borrow` pointer signature at 31/32/40; the hand-built table tests rebuilt from source; replace the inverted test at `types/table.rs:1229-1246` and the stale "depth-limited" docs; docs: CHANGELOG (#161, E10228, the E11106 and hook-ABI rejections, the signature change, the cycle-through-argument code change), known limitations (#161 and #173 rows and the §23 sentence on #173 removed; the #174 row narrowed (branching chains); docs and site) ✅ (completed: 2026-12-02 14:17)
+- [x] 2.3.2 Phase gate (emission diff: empty except the pinned signature change, none expected in the emission set), reviews per 03-07 (with the `spec/17` ABI lens), fix findings, commit and push ✅ (completed: 2026-12-02 16:01) — gate: `make check` (173 suites), `make asan` (41 suites), emission diff empty; reviews: correctness 1 major + 2 minor, semantics 4 minor, memory-safety and emission-integrity clean, fix re-review 2 minor; all fixed or ruled ([05-findings](05-findings.md), AR-32..AR-34); #182 (STR-26 wording) is the owner's question; pre-existing #183, #184 filed; PE-301 (a Phase 1 compile-time regression) scheduled into Phase 3
 
 ---
 

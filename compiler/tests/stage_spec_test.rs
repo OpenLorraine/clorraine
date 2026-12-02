@@ -38,7 +38,7 @@ const UNACCEPTABLE_CODES: &[&str] = &[
     // fold, or format error fails an acceptance case instead of passing it.
     "E10200", "E10201", "E10202", "E10203", "E10205", "E10206", "E10207", "E10209", "E10210",
     "E10211", "E10212", "E10215", "E10216", "E10217", "E10218", "E10220", "E10221", "E10222",
-    "E10223", "E10224", "E10226", "E10300", "E10301", "E10302", "E10305", "E10500", "E10503",
+    "E10223", "E10224", "E10226", "E10228", "E10300", "E10301", "E10302", "E10305", "E10500", "E10503",
     // Profile limits: a type too large for the target.
     "E11202",
     // Ownership, borrow, FFI, and unsafe diagnoses. An accepted program must

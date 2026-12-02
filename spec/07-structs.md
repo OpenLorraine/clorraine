@@ -265,6 +265,16 @@ struct Node {
 }
 ```
 
+A struct that contains itself by value has no finite size: a field of its own
+type, a chain of structs that comes back to the first, a fixed array of the
+struct, or a type argument that a generic struct holds by value
+(`struct W<T> { v: T; }` with `struct A { w: W<A>; }`). A cycle whose type
+arguments grow at each turn is instantiation recursion instead (STR-24).
+
+| Rule | Statement | Diagnostic |
+|---|---|---|
+| STR-26 | A struct that contains itself by value, directly or through other structs, fixed arrays, or type arguments held by value, is rejected once per cycle, at the cycle's first struct in source order | E10228 |
+
 Tagged data is modeled the same way: a C-style struct with a tag field, all
 branches present and zero-safe, decoded with a C-exact `switch`. The language
 has no union type and no pattern-matching construct (T10).
@@ -289,4 +299,5 @@ struct Shape {
 | E10206 | Struct declares no fields |
 | E10207 | Overlay (volatile) type used as a value |
 | E10208 | `volatile` in the wrong place |
+| E10228 | Struct contains itself by value |
 | E10300-E10306 | Generic struct diagnostics |

@@ -425,18 +425,7 @@ impl TypeTable {
     /// address is recorded, so the type stage reports it even where its own
     /// fold of the same written type succeeds.
     pub(super) fn resolve_sizes(&mut self, loaded: &Loaded) {
-        self.by_value = {
-            let decls: Vec<DeclFields<'_>> = self
-                .structs
-                .iter()
-                .map(|(name, info)| DeclFields {
-                    name,
-                    params: &info.type_params,
-                    fields: info.fields.iter().map(|(_, ty)| ty).collect(),
-                })
-                .collect();
-            ByValue::compute(&decls)
-        };
+        self.by_value = self.by_value_of_fields();
         let sizes = SizeGraph::nodes(loaded);
         let graph = sizes.edges(self);
         let mut values = ExtentValues::new();
@@ -474,8 +463,28 @@ impl TypeTable {
                 }
             }
         }
+        // An extent left unfolded is a slice now, which stores nothing
+        // inline. The fact is read again from the final field types, so the
+        // cycle check sees the fields the type stage and the emitter see.
+        if !self.unfolded_extents.is_empty() {
+            self.by_value = self.by_value_of_fields();
+        }
         self.building.set(false);
         self.resolve_signatures(loaded);
+    }
+
+    /// The by-value fact of the struct fields as they are written now.
+    fn by_value_of_fields(&self) -> ByValue {
+        let decls: Vec<DeclFields<'_>> = self
+            .structs
+            .iter()
+            .map(|(name, info)| DeclFields {
+                name,
+                params: &info.type_params,
+                fields: info.fields.iter().map(|(_, ty)| ty).collect(),
+            })
+            .collect();
+        ByValue::compute(&decls)
     }
 
     /// Writes the field or module-level type an extent belongs to again, with

@@ -7,7 +7,7 @@
 //! program-wide name is enough. A future revision can qualify the keys by
 //! module without changing the callers.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::ast::{
@@ -17,6 +17,8 @@ use crate::consts::ConstFolder;
 use crate::load::Loaded;
 use crate::span::Span;
 
+use super::facts::defs::FactId;
+use super::facts::summary::{DeclInput, Summary, TypeFacts};
 use super::facts::ByValue;
 use super::layout::{AbiLayout, Measure};
 use super::{instance_over_cap, int_literal_value, substitute_instance, FuncParam, FuncTy, Ty, TyKind, MAX_INSTANCES};
@@ -156,6 +158,9 @@ pub struct TypeTable {
     /// module-level type that the build could not fold: one inside a size
     /// cycle, or one that is not constant.
     unfolded_extents: HashSet<usize>,
+    /// The reachability facts of every declaration, computed once every field
+    /// type is final.
+    facts: OnceCell<TypeFacts>,
 }
 
 impl TypeTable {
@@ -316,7 +321,53 @@ impl TypeTable {
             }
         }
         table.resolve_sizes(loaded);
+        // Every field type is final, so the facts are computed now; a
+        // concrete answer is kept only from here on.
+        let _ = table.facts();
         table
+    }
+
+    /// The reachability facts of the table's declarations.
+    ///
+    /// A table built from a program computes them at the end of its build. A
+    /// table assembled directly, as unit tests do, computes them at the first
+    /// question, after its declarations are in place.
+    pub(crate) fn facts(&self) -> &TypeFacts {
+        self.facts.get_or_init(|| {
+            let decls: Vec<DeclInput<'_>> = self
+                .structs
+                .iter()
+                .map(|(name, info)| DeclInput {
+                    name,
+                    params: &info.type_params,
+                    fields: info.fields.iter().map(|(_, ty)| ty).collect(),
+                })
+                .collect();
+            TypeFacts::compute(&decls)
+        })
+    }
+
+    /// Whether a concrete type satisfies a fact.
+    pub(crate) fn holds(&self, fact: FactId, ty: &Ty) -> bool {
+        self.facts().holds(fact, ty)
+    }
+
+    /// The summary of a struct declaration for a fact.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn fact_summary(&self, name: &str, fact: FactId) -> Option<&Summary> {
+        self.facts().summary(name, fact)
+    }
+
+    /// Collects the struct declarations the type term `ty` holds by value
+    /// directly (see [`ByValue::decls_held`]).
+    pub(crate) fn by_value_decls<'s>(&'s self, ty: &Ty, out: &mut Vec<&'s str>) {
+        self.by_value.decls_held(ty, out);
+    }
+
+    /// True when the declaration `name` holds its parameter at `position` by
+    /// value.
+    pub(crate) fn holds_by_value(&self, name: &str, position: usize) -> bool {
+        self.by_value.holds(name, position)
     }
 
     /// True when the build could not fold this written extent of a struct
@@ -420,43 +471,14 @@ impl TypeTable {
 
     /// True when values of the type copy instead of moving.
     ///
-    /// Duplicability is derived from the type's fields and elements: a handle
-    /// owns a resource and is move-only, and an aggregate that contains one is
-    /// move-only as well. The recursion is depth-limited so a malformed
-    /// self-referential declaration cannot loop forever.
+    /// Duplicability is derived from the type's fields and elements: a handle,
+    /// a `Box`, and a capturing closure own a resource and are move-only, and
+    /// an aggregate that holds one by value, at any depth, is move-only as
+    /// well. A slice is a view and copies; a type parameter is treated as
+    /// duplicable. The answer comes from the declarations' facts, so it is
+    /// exact however deep or recursive the declarations are.
     pub fn duplicable(&self, ty: &Ty) -> bool {
-        self.duplicable_at(ty, 0)
-    }
-
-    /// Depth-limited worker for [`TypeTable::duplicable`].
-    fn duplicable_at(&self, ty: &Ty, depth: usize) -> bool {
-        if depth > 32 {
-            return true;
-        }
-        match &ty.kind {
-            TyKind::Handle(_) => false,
-            TyKind::Box(_) => false,
-            // A capturing closure is ephemeral: it owns its environment for one
-            // synchronous call and cannot be copied, stored, or captured.
-            TyKind::Closure(_) => false,
-            TyKind::Struct(name, args) => self.struct_fields(name).is_none_or(|fields| {
-                let params = self.struct_type_params(name).unwrap_or(&[]);
-                fields.iter().all(|(_, field)| {
-                    self.duplicable_at(&substitute_instance(field, params, args), depth + 1)
-                })
-            }),
-            // A slice is a view: copying it copies a pointer and a length, so it
-            // is always duplicable. A fixed array is owned storage, so it is
-            // duplicable only when its element is.
-            TyKind::Array { element, .. } => {
-                if ty.is_slice() {
-                    true
-                } else {
-                    self.duplicable_at(element, depth + 1)
-                }
-            }
-            _ => true,
-        }
+        !self.holds(FactId::OwnsMoveOnly, ty)
     }
 
     /// True when a call passes the whole container by value.
@@ -994,33 +1016,20 @@ fn resolve_named(
 mod tests {
     use super::*;
     use crate::ast::ScalarType;
+    use crate::diag::Diagnostics;
+    use crate::parse::Parser;
+    use crate::span::SourceMap;
 
-    /// Inserts a struct with the given fields for a layout test.
-    fn insert_struct(table: &mut TypeTable, name: &str, fields: Vec<(&str, Ty)>) {
-        insert_generic_struct(table, name, &[], fields);
-    }
-
-    /// Inserts a struct whose fields may name the given generic parameters.
-    ///
-    /// The parameter names are recorded so a field written in terms of `T` can
-    /// be resolved once an instance supplies that argument.
-    fn insert_generic_struct(
-        table: &mut TypeTable,
-        name: &str,
-        params: &[&str],
-        fields: Vec<(&str, Ty)>,
-    ) {
-        table.structs.insert(
-            name.to_owned(),
-            StructInfo {
-                fields: fields
-                    .into_iter()
-                    .map(|(field, ty)| (field.to_owned(), ty))
-                    .collect(),
-                type_params: params.iter().map(|param| (*param).to_owned()).collect(),
-                ..StructInfo::default()
-            },
-        );
+    /// Builds the table of one module from source, with an empty `main`.
+    fn table_from(declarations: &str) -> TypeTable {
+        let mut source_map = SourceMap::new();
+        let mut diagnostics = Diagnostics::new(false, None);
+        let source = format!("module test;\n{declarations}func main(): i32 {{ return 0; }}\n");
+        let id = source_map.add_file("test.clo".to_owned(), source);
+        let program = Parser::new(&source_map, id, &mut diagnostics).parse_program();
+        let loaded = crate::load::load(vec![(id, program)], &mut diagnostics);
+        assert_eq!(diagnostics.error_count(), 0, "the test source must load");
+        TypeTable::build(&loaded, AbiLayout::host())
     }
 
     /// A generic-parameter atom, as a struct field is declared before an
@@ -1039,13 +1048,7 @@ mod tests {
 
     #[test]
     fn a_handle_field_makes_a_struct_move_only() {
-        let mut table = TypeTable::default();
-        insert_struct(&mut table, "Label", vec![("name", Ty::handle("String"))]);
-        insert_struct(
-            &mut table,
-            "Point",
-            vec![("x", Ty::i32_ty()), ("y", Ty::i32_ty())],
-        );
+        let table = table_from("struct Label { name: String; }\nstruct Point { x: i32; y: i32; }\n");
         assert!(!table.duplicable(&Ty::struct_("Label")));
         assert!(table.duplicable(&Ty::struct_("Point")));
         assert!(!table.duplicable(&Ty::handle("String")));
@@ -1062,14 +1065,8 @@ mod tests {
 
     #[test]
     fn duplicability_recurses_through_fields_and_elements() {
-        let mut table = TypeTable::default();
-        insert_struct(&mut table, "Owner", vec![("name", Ty::handle("String"))]);
-        insert_struct(&mut table, "Nested", vec![("owner", Ty::struct_("Owner"))]);
-        insert_struct(&mut table, "Plain", vec![("n", Ty::i32_ty())]);
-        insert_struct(
-            &mut table,
-            "Batch",
-            vec![("items", Ty::array(Ty::handle("String"), vec![Some(2)]))],
+        let table = table_from(
+            "struct Owner { name: String; }\nstruct Nested { owner: Owner; }\nstruct Plain { n: i32; }\nstruct Batch { items: String[2]; }\n",
         );
         assert!(!table.duplicable(&Ty::struct_("Owner")));
         assert!(!table.duplicable(&Ty::struct_("Nested")));
@@ -1077,10 +1074,7 @@ mod tests {
         assert!(table.duplicable(&Ty::struct_("Plain")));
         assert!(table.duplicable(&Ty::array(Ty::i32_ty(), vec![Some(4)])));
         // A raw pointer is a copy even when it names an owner.
-        assert!(table.duplicable(&Ty {
-            kind: TyKind::Raw(Box::new(Ty::struct_("Owner"))),
-            nullable: false,
-        }));
+        assert!(table.duplicable(&Ty::raw(Ty::struct_("Owner"))));
         assert!(table.duplicable(&Ty::unknown()));
     }
 
@@ -1089,39 +1083,40 @@ mod tests {
         // `Box<String>` owns the `String`, so it copies only if the instance's
         // argument reaches the field; reading the declared `T` would call it
         // duplicable and let a handle be copied without a diagnostic.
-        let mut table = TypeTable::default();
-        insert_generic_struct(&mut table, "Box", &["T"], vec![("value", param("T"))]);
+        let table = table_from("struct Box<T> { value: T; }\n");
         assert!(table.duplicable(&Ty::struct_with("Box", vec![Ty::i32_ty()])));
         assert!(!table.duplicable(&Ty::struct_with("Box", vec![Ty::handle("String")])));
+    }
+
+    #[test]
+    fn duplicability_is_exact_past_any_struct_depth() {
+        // A handle held 40 struct levels deep still makes every level move
+        // only; a copyable chain stays copyable.
+        let mut owners = String::from("struct O0 { s: String; }\n");
+        let mut plain = String::from("struct P0 { v: i32; }\n");
+        for level in 1..=40 {
+            owners.push_str(&format!("struct O{level} {{ a: O{}; }}\n", level - 1));
+            plain.push_str(&format!("struct P{level} {{ a: P{}; }}\n", level - 1));
+        }
+        let table = table_from(&format!("{owners}{plain}"));
+        assert!(!table.duplicable(&Ty::struct_("O40")));
+        assert!(table.duplicable(&Ty::struct_("P40")));
     }
 
     #[test]
     fn a_generic_struct_size_substitutes_its_type_argument() {
         // `sizeof(Box<i32>)` folds to the concrete field width rather than
         // deferring because the field is the bare parameter `T`.
-        let mut table = TypeTable::default();
-        insert_generic_struct(&mut table, "Box", &["T"], vec![("value", param("T"))]);
-        assert_eq!(
-            table.size_of(&Ty::struct_with("Box", vec![Ty::i32_ty()])),
-            Some(4)
-        );
+        let table = table_from("struct Box<T> { value: T; }\n");
+        assert_eq!(table.size_of(&Ty::struct_with("Box", vec![Ty::i32_ty()])), Some(4));
     }
 
     #[test]
     fn a_generic_struct_field_offset_substitutes_its_type_argument() {
         // `offsetof(Pair<i32>, second)` folds to the width of the substituted
         // first field rather than deferring on the bare parameter.
-        let mut table = TypeTable::default();
-        insert_generic_struct(
-            &mut table,
-            "Pair",
-            &["T"],
-            vec![("first", param("T")), ("second", param("T"))],
-        );
-        assert_eq!(
-            table.offset_of(&Ty::struct_with("Pair", vec![Ty::i32_ty()]), "second"),
-            Some(4)
-        );
+        let table = table_from("struct Pair<T> { first: T; second: T; }\n");
+        assert_eq!(table.offset_of(&Ty::struct_with("Pair", vec![Ty::i32_ty()]), "second"), Some(4));
     }
 
     #[test]
@@ -1130,37 +1125,23 @@ mod tests {
         // returned unchanged and a partial list never corrupts one.
         let declared = param("T");
         assert_eq!(substitute_instance(&declared, &[], &[]), declared);
-        assert_eq!(
-            substitute_instance(&declared, &["T".to_owned()], &[]),
-            declared
-        );
+        assert_eq!(substitute_instance(&declared, &["T".to_owned()], &[]), declared);
         // A short argument list binds what it can and leaves the rest in place.
         let params = ["T".to_owned(), "U".to_owned()];
-        assert_eq!(
-            substitute_instance(&param("U"), &params, &[Ty::i32_ty()]),
-            param("U")
-        );
-        assert_eq!(
-            substitute_instance(&param("T"), &params, &[Ty::i32_ty()]),
-            Ty::i32_ty()
-        );
+        assert_eq!(substitute_instance(&param("U"), &params, &[Ty::i32_ty()]), param("U"));
+        assert_eq!(substitute_instance(&param("T"), &params, &[Ty::i32_ty()]), Ty::i32_ty());
     }
 
     #[test]
     fn instance_field_substitutes_and_is_a_no_op_without_arguments() {
-        let mut table = TypeTable::default();
-        insert_generic_struct(&mut table, "Box", &["T"], vec![("value", param("T"))]);
-        insert_struct(&mut table, "Point", vec![("x", Ty::i32_ty())]);
+        let table = table_from("struct Box<T> { value: T; }\nstruct Point { x: i32; }\n");
         // A generic instance resolves the field to its argument.
         assert_eq!(
             table.instance_field(&Ty::struct_with("Box", vec![Ty::i32_ty()]), "value"),
             Some(Ty::i32_ty())
         );
         // A non-generic struct's field is returned unchanged.
-        assert_eq!(
-            table.instance_field(&Ty::struct_("Point"), "x"),
-            Some(Ty::i32_ty())
-        );
+        assert_eq!(table.instance_field(&Ty::struct_("Point"), "x"), Some(Ty::i32_ty()));
         assert_eq!(table.instance_field(&Ty::struct_("Point"), "missing"), None);
         // `offset_of` on a non-generic struct is unchanged.
         assert_eq!(table.offset_of(&Ty::struct_("Point"), "x"), Some(0));
@@ -1168,12 +1149,7 @@ mod tests {
 
     #[test]
     fn sizes_and_offsets_fold_for_plain_layouts() {
-        let mut table = TypeTable::default();
-        insert_struct(
-            &mut table,
-            "Point",
-            vec![("x", Ty::i32_ty()), ("y", Ty::i32_ty())],
-        );
+        let table = table_from("struct Point { x: i32; y: i32; }\n");
         assert_eq!(table.size_of(&Ty::struct_("Point")), Some(8));
         assert_eq!(table.offset_of(&Ty::struct_("Point"), "y"), Some(4));
         assert_eq!(table.offset_of(&Ty::struct_("Point"), "missing"), None);
@@ -1181,17 +1157,7 @@ mod tests {
 
     #[test]
     fn mixed_field_widths_drive_size_and_field_offsets() {
-        let mut table = TypeTable::default();
-        insert_struct(
-            &mut table,
-            "Mixed",
-            vec![
-                ("tag", scalar(ScalarType::U8)),
-                ("count", scalar(ScalarType::U16)),
-                ("value", scalar(ScalarType::U32)),
-                ("scale", scalar(ScalarType::F64)),
-            ],
-        );
+        let table = table_from("struct Mixed { tag: u8; count: u16; value: u32; scale: f64; }\n");
         assert_eq!(table.size_of(&Ty::struct_("Mixed")), Some(15));
         assert_eq!(table.offset_of(&Ty::struct_("Mixed"), "tag"), Some(0));
         assert_eq!(table.offset_of(&Ty::struct_("Mixed"), "count"), Some(1));
@@ -1202,21 +1168,7 @@ mod tests {
 
     #[test]
     fn the_target_layouts_measure_the_emitted_c_types() {
-        let mut table = TypeTable::default();
-        insert_struct(
-            &mut table,
-            "S",
-            vec![("a", Ty::i32_ty()), ("b", scalar(ScalarType::U8))],
-        );
-        insert_struct(
-            &mut table,
-            "Mixed",
-            vec![
-                ("tag", scalar(ScalarType::U8)),
-                ("count", scalar(ScalarType::U16)),
-                ("value", scalar(ScalarType::U32)),
-            ],
-        );
+        let table = table_from("struct S { a: i32; b: u8; }\nstruct Mixed { tag: u8; count: u16; value: u32; }\n");
         let host = AbiLayout::host();
         let m68k = AbiLayout::m68k();
         let view = Ty {
@@ -1246,13 +1198,7 @@ mod tests {
         assert_eq!(table.size_of(&scalar(ScalarType::F64)), Some(8));
         assert_eq!(table.size_of(&scalar(ScalarType::Usize)), Some(4));
         assert_eq!(table.size_of(&Ty::void()), Some(0));
-        assert_eq!(
-            table.size_of(&Ty {
-                kind: TyKind::Raw(Box::new(Ty::i32_ty())),
-                nullable: false,
-            }),
-            Some(4)
-        );
+        assert_eq!(table.size_of(&Ty::raw(Ty::i32_ty())), Some(4));
         assert_eq!(
             table.size_of(&Ty {
                 kind: TyKind::Str,
@@ -1260,30 +1206,15 @@ mod tests {
             }),
             Some(8)
         );
-        assert_eq!(
-            table.size_of(&Ty::array(scalar(ScalarType::U16), vec![Some(3), Some(2)])),
-            Some(12)
-        );
+        assert_eq!(table.size_of(&Ty::array(scalar(ScalarType::U16), vec![Some(3), Some(2)])), Some(12));
         // A slice carries one pointer and one length, whatever its element.
-        assert_eq!(
-            table.size_of(&Ty::array(scalar(ScalarType::U16), vec![None])),
-            Some(8)
-        );
+        assert_eq!(table.size_of(&Ty::array(scalar(ScalarType::U16), vec![None])), Some(8));
         assert_eq!(table.size_of(&Ty::unknown()), None);
     }
 
     #[test]
     fn a_slice_field_contributes_its_view_width_to_the_layout() {
-        let mut table = TypeTable::default();
-        insert_struct(
-            &mut table,
-            "Flexible",
-            vec![
-                ("head", scalar(ScalarType::U8)),
-                ("body", Ty::array(scalar(ScalarType::U8), vec![None])),
-                ("tail", Ty::i32_ty()),
-            ],
-        );
+        let table = table_from("struct Flexible { head: u8; body: u8[]; tail: i32; }\n");
         // The slice view is a pointer and a length, so the declared layout is
         // 1 + 8 + 4 bytes; the tail starts after the view.
         assert_eq!(table.size_of(&Ty::struct_("Flexible")), Some(13));
@@ -1331,11 +1262,11 @@ mod tests {
     }
 
     #[test]
-    fn duplicability_stops_recursing_at_the_depth_cap() {
+    fn duplicability_follows_nested_arrays_past_any_depth() {
         let table = TypeTable::default();
         // The shape is built directly: the array constructor folds a fixed
         // element under a fixed outer extent, so repeated construction would
-        // collapse into one flat extent list and never reach the cap.
+        // collapse into one flat extent list.
         let mut nested = Ty::handle("String");
         for _ in 0..40 {
             nested = Ty {
@@ -1346,8 +1277,7 @@ mod tests {
                 nullable: false,
             };
         }
-        // Past the cap the check assumes a copy instead of recursing without
-        // bound, so a pathologically deep type still terminates.
-        assert!(table.duplicable(&nested));
+        // However deep, an array of owners owns them and moves.
+        assert!(!table.duplicable(&nested));
     }
 }

@@ -12,13 +12,30 @@
 //! The first fact is by-value containment ([`ByValue`]): which struct
 //! declarations and which type parameters a declaration stores inline. Sizes
 //! are computed in its dependency order, and a struct that contains itself by
-//! value is found from it.
+//! value is found from it ([`cycles`]).
+//!
+//! The reachability facts ([`defs::FactId`]) are answered by one engine: a
+//! summary per declaration and fact, computed by a worklist
+//! ([`summary::TypeFacts`]), and a fold over a concrete type's term. A
+//! diagnostic that names what was reached finds it at report time
+//! ([`witness`]).
 
 use std::collections::HashMap;
 
 use super::{Ty, TyKind};
 
+pub(crate) mod cycles;
+pub(crate) mod defs;
 pub(crate) mod graph;
+#[cfg(test)]
+pub(crate) mod reference;
+pub(crate) mod summary;
+#[cfg(test)]
+mod engine_tests;
+// No diagnostic names a node a fact reached yet; the witness search is
+// exercised by its tests until one does.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod witness;
 
 use graph::Worklist;
 

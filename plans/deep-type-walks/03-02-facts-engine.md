@@ -149,9 +149,10 @@ can still build ever larger instances (`struct S{k}<T> { f: S{k-1}<P<T, T>>; }`)
 each declaration's by-value instances with an explicit stack:
 - it starts from the declaration with its parameters as placeholders and substitutes each by-value
   field's struct instance;
-- a memo shared by all declarations is keyed by the instance term with parameters renamed by
-  position, so `S_k<U>` and `S_k<T>` share an entry and a non-generic or non-growing chain is
-  linear;
+- a memo per declaration is keyed by the instance term with parameters renamed by position; the
+  32-step window bounds one declaration's expansion, so a non-generic or non-growing chain is
+  linear (*execution change, AR-33: the memo was first shared by all declarations, which made a
+  declaration's answer depend on which declarations were checked before it*);
 - a declaration whose expansion passes `instance_over_cap` within 32 by-value steps reports
   **E10305** once, at the type span of its own field through which the expansion passed, naming
   that declaration (`instantiation of 'S10' is recursive beyond the limit`) with help

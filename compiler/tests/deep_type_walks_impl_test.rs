@@ -1,7 +1,7 @@
 //! Implementation tests for the deep type walks: emitted shapes and
 //! diagnostic sites the specification cases do not pin.
 //!
-//! Each case runs the built `clc` on a generated program under a time limit
+//! Each case runs the built `clc` on a generated program under a CPU-time limit
 //! and, for an accepted program, builds the emitted C with the strict host
 //! flags and runs it.
 
@@ -10,7 +10,8 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-/// How long one compiler or program run may take before the case fails.
+/// How much CPU time one compiler or program run may use before the case
+/// fails.
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Temporary directory that removes itself when the test finishes.
@@ -42,31 +43,63 @@ impl Drop for ScratchDir {
     }
 }
 
-/// Runs a command to completion under [`TIMEOUT`], failing the case on a
-/// hang or a signal. The output goes to files, so a long diagnostic stream
-/// cannot block the child.
+/// How many times [`TIMEOUT`] a run may take on the wall clock before the
+/// case fails as a process that blocks without computing.
+const WALL_FACTOR: u32 = 12;
+
+/// The signal the kernel sends a process that passes its CPU-time limit.
+const SIGXCPU: i32 = 24;
+
+/// Runs a command to completion under [`TIMEOUT`] of CPU time, failing the
+/// case on a hang or a signal. The kernel enforces the limit through the
+/// shell's `ulimit -S -t`, so a host loaded by other jobs does not fail a run
+/// that a quiet one passes; the wall clock only catches a process that
+/// blocks. The output goes to files, so a long diagnostic stream cannot block
+/// the child.
 fn bounded(tag: &str, command: &mut Command) -> Output {
     let capture = ScratchDir::new(&format!("{tag}-io"));
     let stdout_path = capture.path.join("stdout");
     let stderr_path = capture.path.join("stderr");
-    let mut child = command
+    let mut limited = Command::new("sh");
+    limited
+        .arg("-c")
+        .arg("ulimit -S -t \"$1\" && shift && exec \"$@\"")
+        .arg("sh")
+        .arg(TIMEOUT.as_secs().to_string())
+        .arg(command.get_program())
+        .args(command.get_args());
+    for (key, value) in command.get_envs() {
+        match value {
+            Some(value) => limited.env(key, value),
+            None => limited.env_remove(key),
+        };
+    }
+    if let Some(dir) = command.get_current_dir() {
+        limited.current_dir(dir);
+    }
+    let mut child = limited
         .stdin(Stdio::null())
         .stdout(std::fs::File::create(&stdout_path).expect("create the stdout capture"))
         .stderr(std::fs::File::create(&stderr_path).expect("create the stderr capture"))
         .spawn()
         .unwrap_or_else(|err| panic!("{tag}: cannot spawn: {err}"));
     let started = Instant::now();
+    let wall = TIMEOUT * WALL_FACTOR;
     let status = loop {
         if let Some(status) = child.try_wait().expect("wait for the child") {
             break status;
         }
-        if started.elapsed() > TIMEOUT {
+        if started.elapsed() > wall {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("{tag}: did not finish within {TIMEOUT:?}");
+            panic!("{tag}: did not finish within {wall:?} of wall time");
         }
         std::thread::sleep(Duration::from_millis(10));
     };
+    {
+        use std::os::unix::process::ExitStatusExt;
+        assert!(status.signal() != Some(SIGXCPU), "{tag}: did not finish within {TIMEOUT:?} of CPU time");
+    }
     assert!(status.code().is_some(), "{tag}: ended by a signal: {status:?}");
     Output {
         status,
@@ -293,4 +326,47 @@ fn should_measure_each_level_of_a_long_generic_chain_once() {
     }
     let source = program(&declarations, "    let b: B1500 = B1500 {};\n    println($\"{len(b.b)}\");\n");
     assert_eq!(accept_and_run("chain-queries", &source), "2");
+}
+
+#[test]
+fn should_pass_a_borrow_parameter_of_an_owner_32_levels_deep_by_pointer() {
+    // The first depth the old duplicability walk got wrong: past its cutoff
+    // the struct counted as copyable and the parameter was passed by value.
+    let mut declarations = String::from("import { stringOf } from std.text;\nstruct S0 { s: String; }\nfunc mk0(): S0 { return S0 { s: stringOf(\"x\") }; }\n");
+    for level in 1..=32 {
+        declarations.push_str(&format!("struct S{level} {{ a: S{p}; }}\nfunc mk{level}(): S{level} {{ return S{level} {{ a: mk{p}() }}; }}\n", p = level - 1));
+    }
+    declarations.push_str("func look(borrow x: S32): i32 { return 1; }\n");
+    let source = program(&declarations, "    let v: S32 = mk32();\n    println($\"{look(v)}\");\n");
+    let scratch = ScratchDir::new("borrow-32");
+    let (output, c_path) = compile("borrow-32", &scratch, &[("main.clo", &source)]);
+    assert_eq!(output.status.code(), Some(0), "borrow-32: rejected:\n{}", String::from_utf8_lossy(&output.stderr));
+    let emitted = std::fs::read_to_string(&c_path).expect("the emitted C");
+    assert!(emitted.contains("look(ClS32 *"), "borrow-32: the prototype of `look` must take a pointer");
+    assert_eq!(accept_and_run("borrow-32-run", &source), "1");
+}
+
+#[test]
+fn should_report_only_the_extent_of_a_cycle_that_runs_through_it() {
+    // `W<A>` would hold `A` inline only through an extent that measures `A`,
+    // so the extent is a size cycle and stays unfolded: the type stage
+    // reports it as not constant, and no struct contains itself.
+    let source = program("struct W<T> { v: T[sizeof(A)]; }\nstruct A { w: W<A>; }\n", "");
+    rejects_with(
+        "unfolded-cycle",
+        &[("main.clo", &source)],
+        &[("error E10224: expression is not constant", &at(&source, 5, "sizeof"))],
+    );
+}
+
+#[test]
+fn should_name_every_hop_of_a_by_value_cycle_longer_than_the_instance_budget() {
+    let declarations: String = (0..4097).map(|i| format!("struct C{i} {{ a: C{}; }}\n", (i + 1) % 4097)).collect();
+    let source = program(&declarations, "");
+    let scratch = ScratchDir::new("ring-4097");
+    let (output, _) = compile("ring-4097", &scratch, &[("main.clo", &source)]);
+    let seen = errors(&output);
+    assert_eq!(seen.len(), 1, "ring-4097: one error; saw {seen:?}");
+    let hops: Vec<String> = (0..4097).map(|i| format!("'C{i}.a'")).collect();
+    assert_eq!(seen[0].0, format!("error E10228: struct 'C0' contains itself by value through {}", hops.join(", ")));
 }

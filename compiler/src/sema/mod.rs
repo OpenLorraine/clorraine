@@ -25,6 +25,7 @@ use crate::diag::{Diagnostic, Diagnostics};
 use crate::load::{DeclKind, Loaded, Module};
 use crate::profile::Profile;
 use crate::span::Span;
+use crate::types::facts::cycles::{Cycles, Growth};
 use crate::types::{ substitute_instance, AbiLayout, CaptureInfo, CaptureMode, ClosureSite, Ty, TyKind, TypeTable, PlacePathStep };
 
 pub(crate) mod call;
@@ -505,6 +506,10 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
     // A global initializer cycle has no valid initialization order, so it is
     // reported before the per-module type checks that would consume the order.
     init_cycle::check(loaded, diagnostics);
+    // By-value cycles are a property of the whole declaration graph, found
+    // once; each struct's check reports the cycle it heads.
+    let cycles = Cycles::find(&table, loaded);
+    let growth = Growth::default();
     let mut expr_types: HashMap<usize, Ty> = HashMap::new();
     let mut type_casts: BTreeSet<usize> = BTreeSet::new();
     let mut closures: BTreeMap<usize, ClosureSite> = BTreeMap::new();
@@ -523,7 +528,15 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
     // program always names the same lifted function and environment.
     let mut next_closure_id = 0usize;
     for module in loaded.modules.values() {
-        let mut checker = Checker::new(module, &table, loaded, profile, diagnostics, next_closure_id);
+        let mut checker = Checker::new(
+            module,
+            &table,
+            loaded,
+            profile,
+            diagnostics,
+            next_closure_id,
+            (&cycles, &growth),
+        );
         checker.check_module();
         next_closure_id = checker.next_closure_id;
         closures.extend(checker.closures.drain(..).map(|site| (site.id, site)));
@@ -766,6 +779,10 @@ struct Checker<'a, 'd> {
     /// The spans of written types already reported as too large, so a type
     /// resolved twice reports once.
     size_reports: Vec<Span>,
+    /// The program's by-value cycles.
+    cycles: &'a Cycles,
+    /// The shared growth check of generic declarations.
+    growth: &'a Growth,
 }
 
 impl<'a, 'd> Checker<'a, 'd> {
@@ -777,6 +794,7 @@ impl<'a, 'd> Checker<'a, 'd> {
         profile: Profile,
         diagnostics: &'d mut Diagnostics,
         next_closure_id: usize,
+        recursion: (&'a Cycles, &'a Growth),
     ) -> Self {
         Self {
             pending_defaults: Vec::new(),
@@ -821,6 +839,8 @@ impl<'a, 'd> Checker<'a, 'd> {
             diagnostics,
             profile,
             size_reports: Vec::new(),
+            cycles: recursion.0,
+            growth: recursion.1,
         }
     }
 

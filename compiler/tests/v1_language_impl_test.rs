@@ -306,7 +306,7 @@ func main(): i32 {
 }
 
 #[test]
-fn a_struct_recursing_through_a_generic_field_reports_e10305() {
+fn a_struct_recursing_through_a_generic_field_reports_e10228() {
     let source = r#"module tests.v1.impl.recursive_generic;
 
 struct Box<T> {
@@ -323,8 +323,8 @@ func main(): i32 {
 "#;
     let stderr = diagnostics("recursive-generic", source);
     assert!(
-        stderr.contains("error E10305"),
-        "expected E10305, got:\n{stderr}"
+        stderr.contains("error E10228: struct 'S' contains itself by value through 'S.b', 'Box.inner'"),
+        "expected E10228, got:\n{stderr}"
     );
 }
 

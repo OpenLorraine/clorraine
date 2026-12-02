@@ -1,0 +1,11 @@
+// expect-error E10228
+// trigger: a struct that contains itself by value has no finite size
+module tests.compile_fail.E10228;
+
+struct Node {                // E10228: struct 'Node' contains itself by value through 'Node.next'
+    next: Node;
+}
+
+func main(): i32 {
+    return 0;
+}

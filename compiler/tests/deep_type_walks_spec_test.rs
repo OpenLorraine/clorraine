@@ -4,7 +4,7 @@
 //! are emitted.
 //!
 //! Each case generates a program from one of the named shapes below, runs the
-//! built `clc` on it as a child process under a time limit, and asserts the
+//! built `clc` on it as a child process under a CPU-time limit, and asserts the
 //! diagnostics or, for an accepted program, builds the emitted C and runs it.
 //! A compiler run that ends by a signal or outlives its limit fails the case:
 //! a crash or a hang is never an acceptable answer.
@@ -43,17 +43,19 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-/// How long one compiler run may take before the case fails as a hang.
+/// How much CPU time one compiler run may use before the case fails as a
+/// hang.
 const COMPILER_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// How long a compiler run on a 20,000-struct chain may take.
+/// How much CPU time a compiler run on a 20,000-struct chain may use.
 ///
-/// The base compiler emits that chain in about 5.5 s and the shared host
-/// varies about two-fold, so the ordinary ten-second bound would make the
-/// case flaky without proving anything more about the stack it pins.
+/// The base compiler emits that chain in about 5.5 s, so the ordinary
+/// ten-second bound would leave little margin without proving anything more
+/// about the stack it pins.
 const LONG_CHAIN_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// How long one built program may run before the case fails as a hang.
+/// How much CPU time one built program may use before the case fails as a
+/// hang.
 const RUN_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long one `vamos` run may take, in seconds, for the `timeout` wrapper.
@@ -153,11 +155,22 @@ impl Run {
     }
 }
 
+/// How many times its CPU-time limit a process may take on the wall clock
+/// before the case fails as a process that blocks without computing.
+const WALL_FACTOR: u32 = 12;
+
+/// The signal the kernel sends a process that passes its CPU-time limit.
+const SIGXCPU: i32 = 24;
+
 /// Runs `program` with `args` under `limit` in `dir`, capturing its output in
 /// files so a large diagnostic stream cannot block the child.
 ///
-/// The case fails when the process outlives the limit or ends by a signal: a
-/// crash or a hang is never an acceptable answer.
+/// The limit is CPU time, enforced by the kernel through the shell's
+/// `ulimit -S -t`, so the work a run does is bounded the same way on a quiet
+/// host and on one loaded by other jobs; the wall clock only catches a
+/// process that blocks, at `WALL_FACTOR` times the limit. The case fails when
+/// the process passes either bound or ends by a signal: a crash or a hang is
+/// never an acceptable answer.
 fn run_bounded(tag: &str, program: &Path, args: &[String], env: &[(&str, &str)], limit: Duration) -> Run {
     let scratch = ScratchDir::new(&format!("{tag}-io"));
     let stdout_path = scratch.path().join("stdout");
@@ -165,7 +178,13 @@ fn run_bounded(tag: &str, program: &Path, args: &[String], env: &[(&str, &str)],
     let stdout = std::fs::File::create(&stdout_path).expect("create the stdout capture");
     let stderr = std::fs::File::create(&stderr_path).expect("create the stderr capture");
     let started = Instant::now();
-    let mut command = Command::new(program);
+    let mut command = Command::new("sh");
+    command
+        .arg("-c")
+        .arg("ulimit -S -t \"$1\" && shift && exec \"$@\"")
+        .arg("sh")
+        .arg(limit.as_secs().max(1).to_string())
+        .arg(program);
     for (key, value) in env {
         command.env(key, value);
     }
@@ -176,20 +195,29 @@ fn run_bounded(tag: &str, program: &Path, args: &[String], env: &[(&str, &str)],
         .stderr(stderr)
         .spawn()
         .unwrap_or_else(|err| panic!("{tag}: cannot spawn {}: {err}", program.display()));
+    let wall = limit * WALL_FACTOR;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < limit => {
+            Ok(None) if started.elapsed() < wall => {
                 std::thread::sleep(Duration::from_millis(10));
             }
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                panic!("{tag}: {} did not finish within {limit:?}", program.display());
+                panic!("{tag}: {} did not finish within {wall:?} of wall time", program.display());
             }
             Err(err) => panic!("{tag}: cannot wait for {}: {err}", program.display()),
         }
     };
+    {
+        use std::os::unix::process::ExitStatusExt;
+        assert!(
+            status.signal() != Some(SIGXCPU),
+            "{tag}: {} did not finish within {limit:?} of CPU time",
+            program.display()
+        );
+    }
     let run = Run {
         status,
         stdout: String::from_utf8_lossy(&std::fs::read(&stdout_path).unwrap_or_default()).into_owned(),
@@ -598,6 +626,15 @@ fn run_with_tokens(tag: &str, source: &str) -> Vec<String> {
         .lines()
         .map(str::to_owned)
         .collect()
+}
+
+/// Compiles a host program that imports the token module and asserts it was
+/// rejected with no translation unit, returning the run.
+fn reject_with_tokens(tag: &str, source: &str) -> Run {
+    let (_scratch, run, c_path) = compile_within(tag, Profile::Host, source, &[("tok.clo", TOK_MODULE)], COMPILER_TIMEOUT);
+    assert_ne!(run.status.code(), Some(0), "{tag}: the program must be rejected; stderr:\n{}", tail(&run.stderr));
+    assert!(!c_path.exists(), "{tag}: a rejected program must not produce a translation unit");
+    run
 }
 
 /// Asserts every id in `ids` is released exactly once and the stub's totals
@@ -1107,4 +1144,556 @@ fn should_fold_signature_global_and_enum_extents_in_either_order() {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Duplicability, moves, and drops at depth.
+// ---------------------------------------------------------------------------
+
+/// The `main.clo` location `shift` columns after the `occurrence`-th
+/// (0-based) appearance of `needle` in `source`.
+fn site_after(source: &str, needle: &str, occurrence: usize, shift: usize) -> String {
+    let base = site_of(source, needle, occurrence);
+    let (prefix, column) = base.rsplit_once(':').expect("a location");
+    let column: usize = column.parse().expect("a column");
+    format!("{prefix}:{}", column + shift)
+}
+
+/// Builders for `array-chain(n, <field>: Tok)`: `mk_i(id)` returns an `S_i`
+/// whose leaf token carries `id`.
+fn array_chain_builders(n: usize, field: &str) -> String {
+    let mut text = format!("func mk0(id: u32): S0 {{ return S0 {{ {field}: tok(id) }}; }}\n");
+    for i in 1..=n {
+        text.push_str(&format!("func mk{i}(id: u32): S{i} {{ return S{i} {{ a: [mk{}(id)] }}; }}\n", i - 1));
+    }
+    text
+}
+
+/// A program over `chain(n, s: Tok)` whose `main` runs `body` after the
+/// shared helpers; the chain and its builders come last, so the lines of
+/// `main` do not depend on `n`.
+fn tok_chain_program(n: usize, helpers: &str, body: &str) -> String {
+    program(
+        &format!("{TOK_IMPORT}{helpers}"),
+        &format!("{body}"),
+    ) + &chain(n, "s: Tok")
+        + &chain_builders(n, "s")
+}
+
+/// Guard: a token held 31 struct levels deep and moved into a `take`
+/// parameter is released exactly once.
+#[test]
+fn should_release_a_moved_leaf_once_at_depth_31() {
+    let source = tok_chain_program(
+        31,
+        "func peel(take x: S31): i32 { return 1; }\n",
+        "    let v: S31 = mk31(1);\n    let r: i32 = peel(v);\n    println($\"{r}\");\n",
+    );
+    let lines = run_with_tokens("move-31", &source);
+    assert!(lines.contains(&"1".to_owned()), "move-31: {lines:?}");
+    assert_released_once("move-31", &lines, [1]);
+}
+
+/// A token held 32 struct levels deep is moved, not copied, and released
+/// exactly once.
+#[test]
+fn should_release_a_moved_leaf_once_at_depth_32() {
+    let source = tok_chain_program(
+        32,
+        "func peel(take x: S32): i32 { return 1; }\n",
+        "    let v: S32 = mk32(1);\n    let r: i32 = peel(v);\n    println($\"{r}\");\n",
+    );
+    let lines = run_with_tokens("move-32", &source);
+    assert!(lines.contains(&"1".to_owned()), "move-32: {lines:?}");
+    assert_released_once("move-32", &lines, [1]);
+}
+
+/// A token held 40 and 64 struct levels deep is moved and released exactly
+/// once.
+#[test]
+fn should_release_a_moved_leaf_once_at_depths_40_and_64() {
+    for n in [40usize, 64] {
+        let tag = format!("move-{n}");
+        let source = tok_chain_program(
+            n,
+            &format!("func peel(take x: S{n}): i32 {{ return 1; }}\n"),
+            &format!("    let v: S{n} = mk{n}(1);\n    let r: i32 = peel(v);\n    println($\"{{r}}\");\n"),
+        );
+        let lines = run_with_tokens(&tag, &source);
+        assert!(lines.contains(&"1".to_owned()), "{tag}: {lines:?}");
+        assert_released_once(&tag, &lines, [1]);
+    }
+}
+
+/// A copy of a value that holds a token at any depth is a move, so a later
+/// use of the source reports one E10020 at that use (n = 31 is a guard).
+#[test]
+fn should_report_a_use_after_a_copy_of_a_deep_owner() {
+    for n in [31usize, 32, 40, 64] {
+        let tag = format!("copy-use-{n}");
+        let source = tok_chain_program(
+            n,
+            &format!("func peel(take x: S{n}): i32 {{ return 1; }}\n"),
+            &format!(
+                "    let w: S{n} = mk{n}(1);\n    let c: S{n} = w;\n    let a: i32 = peel(c);\n    let b: i32 = peel(w);\n    println($\"{{a + b}}\");\n"
+            ),
+        );
+        let run = reject_with_tokens(&tag, &source);
+        let errors = run.error_sites();
+        assert_eq!(errors.len(), 1, "{tag}: expected one E10020; stderr tail:\n{}", tail(&run.stderr));
+        assert!(errors[0].0.starts_with("error E10020:"), "{tag}: {errors:?}");
+        assert!(
+            errors[0].1.ends_with(&site_after(&source, "peel(w)", 0, 5)),
+            "{tag}: E10020 must be at the `w` in `peel(w)`; saw {}",
+            errors[0].1
+        );
+    }
+}
+
+/// A token held in one-element fixed arrays 15, 16, and 17 levels deep
+/// moves: a copy then a use reports one E10020, and a move releases it once
+/// (n = 15 is a guard).
+#[test]
+fn should_move_a_leaf_nested_in_fixed_arrays() {
+    for n in [15usize, 16, 17] {
+        let decls = |helpers: &str, body: &str| {
+            program(&format!("{TOK_IMPORT}{helpers}"), body) + &array_chain(n, "s: Tok") + &array_chain_builders(n, "s")
+        };
+        let peel = format!("func peel(take x: S{n}): i32 {{ return 1; }}\n");
+        let tag = format!("array-copy-{n}");
+        let copy = decls(
+            &peel,
+            &format!("    let w: S{n} = mk{n}(1);\n    let c: S{n} = w;\n    let a: i32 = peel(c);\n    let b: i32 = peel(w);\n    println($\"{{a + b}}\");\n"),
+        );
+        let run = reject_with_tokens(&tag, &copy);
+        assert_only_code(&tag, &run, "E10020", 1);
+        let tag = format!("array-move-{n}");
+        let moved = decls(&peel, &format!("    let v: S{n} = mk{n}(1);\n    let r: i32 = peel(v);\n    println($\"{{r}}\");\n"));
+        let lines = run_with_tokens(&tag, &moved);
+        assert_released_once(&tag, &lines, [1]);
+    }
+}
+
+/// A token wrapped in `W` 31, 33, 64, and 95 times, built by inference,
+/// moves: a copy then a use reports one E10020 (n = 31 is a guard).
+#[test]
+fn should_report_a_use_after_a_copy_of_a_deep_generic_owner() {
+    for n in [31usize, 33, 64, 95] {
+        let tag = format!("generic-copy-{n}");
+        let source = program(
+            &format!("{TOK_IMPORT}{WRAPPER}func peel<T>(take x: T): i32 {{ return 1; }}\n"),
+            &format!(
+                "    let w = {};\n    let c = w;\n    let a: i32 = peel(c);\n    let b: i32 = peel(w);\n    println($\"{{a + b}}\");\n",
+                wrapped_value(n, "tok(1)")
+            ),
+        );
+        let run = reject_with_tokens(&tag, &source);
+        assert_only_code(&tag, &run, "E10020", 1);
+    }
+}
+
+/// One cell of the move matrix: a container of an `S_n` and an operation on
+/// it.
+struct Cell {
+    /// The container's name, for the tag.
+    container: &'static str,
+    /// The operation's name, for the tag.
+    operation: &'static str,
+}
+
+/// The value type, its two constructors (ids 1-2 and 3-4), and any extra
+/// declarations of one container of `S{N}` (`{N}` is replaced by the depth).
+fn container_parts(container: &str) -> (&'static str, &'static str, &'static str, &'static str) {
+    match container {
+        "local" => ("S{N}", "mk{N}(1)", "mk{N}(3)", ""),
+        "array" => ("S{N}[2]", "[mk{N}(1), mk{N}(2)]", "[mk{N}(3), mk{N}(4)]", ""),
+        "box" => ("Box<S{N}>", "boxNew(mk{N}(1))", "boxNew(mk{N}(3))", ""),
+        "growable" => (
+            "Array<S{N}>",
+            "grow(1)",
+            "grow(3)",
+            "func grow(id: u32): Array<S{N}> { let xs: Array<S{N}> = arrayNew<S{N}>(); push(xs, mk{N}(id)); return xs; }\n",
+        ),
+        "pass" => ("S{N}", "pass(mk{N}(1))", "pass(mk{N}(3))", ""),
+        "return" => ("S{N}", "make(1)", "make(3)", "func make(id: u32): S{N} { return mk{N}(id); }\n"),
+        "field" => ("H", "H { s: mk{N}(1) }", "H { s: mk{N}(3) }", ""),
+        "capture" => ("S{N}", "mk{N}(1)", "mk{N}(3)", ""),
+        other => unreachable!("unknown container {other}"),
+    }
+}
+
+/// The statements of one operation on the value `v`.
+fn operation_body(operation: &str, container: &str, again: &str) -> String {
+    let observe = if container == "capture" {
+        "    ([borrow v] (k: i32) => { let q: i32 = observe(v) + k; })(1);\n"
+    } else {
+        ""
+    };
+    let op = match operation {
+        "move" => "    consume(v);\n".to_owned(),
+        "copy-use" => "    let c = v;\n    consume(c);\n    consume(v);\n".to_owned(),
+        "scope-end" => String::new(),
+        "reassign" => format!("    v = {again};\n"),
+        "conditional" => "    if (cond()) {\n        consume(v);\n    }\n".to_owned(),
+        other => unreachable!("unknown operation {other}"),
+    };
+    format!("{observe}{op}")
+}
+
+/// One matrix program at depth `n`: the cell's code first, the chain and its
+/// builders last, so every reported site is on the same line at every depth.
+fn matrix_program(cell: &Cell, n: usize) -> String {
+    let (ty, make, again, extra) = container_parts(cell.container);
+    let helpers = format!(
+        "import {{ Array, arrayNew, push, boxNew }} from std.mem;\n\
+         struct H {{ s: S{{N}}; }}\n\
+         func pass<T>(take x: T): T {{ return x; }}\n\
+         func cond(): bool {{ return true; }}\n\
+         func observe(borrow x: S{{N}}): i32 {{ return 1; }}\n\
+         func consume(take x: {ty}): void {{ }}\n\
+         {extra}"
+    );
+    let body = format!("    let v: {ty} = {make};\n{}    println(\"end\");\n", operation_body(cell.operation, cell.container, again));
+    let depth = n.to_string();
+    tok_chain_program(n, &helpers.replace("{N}", &depth), &body.replace("{N}", &depth))
+}
+
+/// The observable result of one matrix program: its output lines when
+/// accepted, or each error's code and location when rejected.
+fn matrix_result(tag: &str, source: &str) -> Result<Vec<String>, Vec<(String, String)>> {
+    let (scratch, run, c_path) = compile_within(tag, Profile::Host, source, &[("tok.clo", TOK_MODULE)], COMPILER_TIMEOUT);
+    if run.status.code() != Some(0) {
+        assert!(!c_path.exists(), "{tag}: no C for a rejected program");
+        return Err(run
+            .error_sites()
+            .into_iter()
+            .map(|(line, location)| {
+                let code = line.split(':').next().unwrap_or_default().to_owned();
+                let site = location.rsplit('/').next().unwrap_or_default().to_owned();
+                (code, site)
+            })
+            .collect());
+    }
+    drop(scratch);
+    Ok(run_with_tokens(tag, source))
+}
+
+/// Every container of a token held 31 levels deep gives the same result at
+/// 32, 40, and 64 levels for every operation: an accepted program releases
+/// every token exactly once, and a rejected one reports the same codes at
+/// the same sites (the depth-31 cells are guards).
+#[test]
+fn should_move_copy_and_drop_every_container_the_same_way_at_any_depth() {
+    let containers = ["local", "array", "box", "growable", "pass", "return", "field", "capture"];
+    let operations = ["move", "copy-use", "scope-end", "reassign", "conditional"];
+    for container in containers {
+        for operation in operations {
+            let cell = Cell { container, operation };
+            let shallow_tag = format!("matrix-{container}-{operation}-31");
+            let shallow = matrix_result(&shallow_tag, &matrix_program(&cell, 31));
+            match (&shallow, operation) {
+                (Err(errors), "copy-use") => assert!(
+                    errors.iter().all(|(code, _)| code == "error E10020") && !errors.is_empty(),
+                    "{shallow_tag}: a copy then a use reports E10020; saw {errors:?}"
+                ),
+                (Ok(lines), op) if op != "copy-use" => {
+                    let ids: Vec<u32> = match (container, op) {
+                        ("array", "reassign") => vec![1, 2, 3, 4],
+                        ("array", _) => vec![1, 2],
+                        (_, "reassign") => vec![1, 3],
+                        _ => vec![1],
+                    };
+                    assert_released_once(&shallow_tag, lines, ids);
+                }
+                (other, op) => panic!("{shallow_tag}: unexpected result for {op}: {other:?}"),
+            }
+            for n in [32usize, 40, 64] {
+                let tag = format!("matrix-{container}-{operation}-{n}");
+                let deep = matrix_result(&tag, &matrix_program(&cell, n));
+                assert_eq!(deep, shallow, "{tag}: the result must equal the depth-31 result");
+            }
+        }
+    }
+}
+
+/// Builders and leaf readers for `chain(n, v: i32)`: `mk_i(x)` puts `x` in
+/// the leaf and `get_i` reads it back.
+fn int_chain_helpers(n: usize) -> String {
+    let mut text = "func mk0(x: i32): S0 { return S0 { v: x }; }\nfunc get0(s: S0): i32 { return s.v; }\n".to_owned();
+    for i in 1..=n {
+        text.push_str(&format!(
+            "func mk{i}(x: i32): S{i} {{ return S{i} {{ a: mk{p}(x) }}; }}\nfunc get{i}(s: S{i}): i32 {{ return get{p}(s.a); }}\n",
+            p = i - 1
+        ));
+    }
+    text
+}
+
+/// Guard: copyable values nested 40 and 64 levels deep, in fixed arrays 20
+/// levels deep, and wrapped in `W` 64 times copy as values.
+#[test]
+fn should_copy_deep_copyable_values() {
+    for n in [40usize, 64] {
+        let tag = format!("copy-chain-{n}");
+        let source = program(
+            &format!("{}{}", chain(n, "v: i32"), int_chain_helpers(n)),
+            &format!("    let a: S{n} = mk{n}(7);\n    let b: S{n} = a;\n    let c: S{n} = a;\n    println($\"{{get{n}(a) + get{n}(b) + get{n}(c)}}\");\n"),
+        );
+        assert_eq!(accept_and_run(&tag, &source).trim(), "21", "{tag}");
+    }
+    let unwrap = "func unwrap<T>(x: W<T>): T { return x.v; }\n";
+    let source = program(
+        &format!("{WRAPPER}{unwrap}"),
+        &format!(
+            "    let a = {};\n    let b = a;\n    let c = a;\n    println($\"{{{} + {} + {}}}\");\n",
+            wrapped_value(64, "7"),
+            format!("{}a{}", "unwrap(".repeat(64), ")".repeat(64)),
+            format!("{}b{}", "unwrap(".repeat(64), ")".repeat(64)),
+            format!("{}c{}", "unwrap(".repeat(64), ")".repeat(64)),
+        ),
+    );
+    assert_eq!(accept_and_run("copy-generic-64", &source).trim(), "21");
+    let mut helpers = "func mk0(x: i32): S0 { return S0 { v: x }; }\nfunc get0(s: S0): i32 { return s.v; }\n".to_owned();
+    for i in 1..=20 {
+        helpers.push_str(&format!(
+            "func mk{i}(x: i32): S{i} {{ return S{i} {{ a: [mk{p}(x)] }}; }}\nfunc get{i}(s: S{i}): i32 {{ return get{p}(s.a[0]); }}\n",
+            p = i - 1
+        ));
+    }
+    let source = program(
+        &format!("{}{helpers}", array_chain(20, "v: i32")),
+        "    let a: S20 = mk20(7);\n    let b: S20 = a;\n    let c: S20 = a;\n    println($\"{get20(a) + get20(b) + get20(c)}\");\n",
+    );
+    assert_eq!(accept_and_run("copy-array-20", &source).trim(), "21");
+}
+
+/// A `borrow` parameter of a struct that holds a `String` 40 levels deep is
+/// passed by pointer, as it is at 31 levels.
+#[test]
+fn should_pass_a_deep_owner_borrow_parameter_by_pointer() {
+    for n in [31usize, 40] {
+        let tag = format!("borrow-pointer-{n}");
+        let mut builders = "func mk0(): S0 { return S0 { s: stringOf(\"x\") }; }\n".to_owned();
+        for i in 1..=n {
+            builders.push_str(&format!("func mk{i}(): S{i} {{ return S{i} {{ a: mk{}() }}; }}\n", i - 1));
+        }
+        let source = program(
+            &format!("import {{ stringOf }} from std.text;\n{}{builders}func look(borrow x: S{n}): i32 {{ return 1; }}\n", chain(n, "s: String")),
+            &format!("    let v: S{n} = mk{n}();\n    println($\"{{look(v)}}\");\n"),
+        );
+        let (_scratch, run, c_path) = compile(&tag, Profile::Host, &source);
+        assert_accepted(&tag, &run);
+        let emitted = std::fs::read_to_string(&c_path).expect("the emitted C");
+        assert!(
+            emitted.contains(&format!("look(ClS{n} *")),
+            "{tag}: the prototype of `look` must take a pointer"
+        );
+        assert_eq!(accept_and_run(&tag, &source).trim(), "1", "{tag}");
+    }
+}
+
+/// A module-level `let` of a struct that holds a `String` 3 and 40 levels
+/// deep is not duplicable and reports one E11106 (n = 3 is a guard).
+#[test]
+fn should_report_a_deep_owner_module_let() {
+    for n in [3usize, 40] {
+        let tag = format!("module-let-{n}");
+        let source = program(&format!("{}let g: S{n} = S{n} {{}};\n", chain(n, "s: String")), "");
+        let run = reject(&tag, Profile::Host, &source);
+        assert_only_code(&tag, &run, "E11106", 1);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// By-value cycles and generic growth.
+// ---------------------------------------------------------------------------
+
+/// The first line of a by-value cycle report.
+fn contains_itself(name: &str, path: &str) -> String {
+    format!("error E10228: struct '{name}' contains itself by value through {path}")
+}
+
+/// A struct with a field of its own type reports one E10228 at its name.
+#[test]
+fn should_report_a_struct_that_holds_itself() {
+    let source = program("struct A { a: A; }\n", "");
+    let run = reject("self-cycle", Profile::Host, &source);
+    let line = contains_itself("A", "'A.a'");
+    assert_errors("self-cycle", &run, &[(&line, &site_of(&source, "A {", 0))]);
+    assert_eq!(run.errors(), vec![line.as_str()]);
+}
+
+/// Two structs that hold each other report one E10228 at the one declared
+/// first, with the path starting there.
+#[test]
+fn should_report_a_two_struct_cycle_at_the_first_declaration() {
+    let ab = program("struct A { b: B; }\nstruct B { a: A; }\n", "");
+    let run = reject("pair-ab", Profile::Host, &ab);
+    let line = contains_itself("A", "'A.b', 'B.a'");
+    assert_errors("pair-ab", &run, &[(&line, &site_of(&ab, "A {", 0))]);
+    assert_eq!(run.errors(), vec![line.as_str()]);
+    let ba = program("struct B { a: A; }\nstruct A { b: B; }\n", "");
+    let run = reject("pair-ba", Profile::Host, &ba);
+    let line = contains_itself("B", "'B.a', 'A.b'");
+    assert_errors("pair-ba", &run, &[(&line, &site_of(&ba, "B {", 0))]);
+    assert_eq!(run.errors(), vec![line.as_str()]);
+}
+
+/// A struct that holds a fixed array of itself reports one E10228.
+#[test]
+fn should_report_a_struct_that_holds_an_array_of_itself() {
+    let source = program("struct A { xs: A[2]; }\n", "");
+    let run = reject("array-cycle", Profile::Host, &source);
+    let line = contains_itself("A", "'A.xs'");
+    assert_errors("array-cycle", &run, &[(&line, &site_of(&source, "A {", 0))]);
+    assert_eq!(run.errors(), vec![line.as_str()]);
+}
+
+/// By-value rings of 3, 33, and 40 structs that a function copies and takes
+/// report one E10228 at `C0`, in time, without a crash.
+#[test]
+fn should_report_a_long_by_value_ring_once() {
+    for k in [3usize, 33, 40] {
+        let tag = format!("ring-{k}");
+        let source = program(
+            &format!("{}func f(v: C0): C0 {{ return v; }}\nfunc eat(take c: C0): void {{ }}\n", cycle(k)),
+            "",
+        );
+        let run = reject(&tag, Profile::Host, &source);
+        let errors = run.error_sites();
+        assert_eq!(errors.len(), 1, "{tag}: expected one E10228; stderr tail:\n{}", tail(&run.stderr));
+        assert!(
+            errors[0].0.starts_with(&contains_itself("C0", "'C0.a', 'C1.a'")),
+            "{tag}: {errors:?}"
+        );
+        assert!(errors[0].1.ends_with(&site_of(&source, "C0 {", 0)), "{tag}: {errors:?}");
+    }
+    let run = reject("ring-3-path", Profile::Host, &program(&cycle(3), ""));
+    assert_eq!(run.errors(), vec![contains_itself("C0", "'C0.a', 'C1.a', 'C2.a'").as_str()]);
+}
+
+/// Guard: generic recursion whose argument grows reports one E10305, alone
+/// and in the frozen golden, in time.
+#[test]
+fn should_keep_reporting_growing_generic_recursion_once() {
+    let golden = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../spec/tests/compile-fail/E10305_generic_struct_recursion.clo"),
+    )
+    .expect("the E10305 golden");
+    let run = reject("golden-e10305", Profile::Host, &golden);
+    assert_only_code("golden-e10305", &run, "E10305", 1);
+    let run = reject("grow-alone", Profile::Host, &program("struct L<T> { v: T; next: L<L<T>>; }\n", ""));
+    assert_only_code("grow-alone", &run, "E10305", 1);
+}
+
+/// `--explain E10228` prints the registry row.
+#[test]
+fn should_explain_a_struct_that_contains_itself() {
+    let run = run_bounded(
+        "explain-e10228",
+        Path::new(env!("CARGO_BIN_EXE_clc")),
+        &args(&["--explain", "E10228"]),
+        &[],
+        COMPILER_TIMEOUT,
+    );
+    assert_eq!(run.status.code(), Some(0), "explain-e10228: stderr:\n{}", run.stderr);
+    let text = format!("{}{}", run.stdout, run.stderr);
+    assert!(
+        text.contains("error E10228: struct '{type}' contains itself by value through {path}"),
+        "explain-e10228: the first line must be the registry template; saw:\n{text}"
+    );
+    assert!(
+        text.contains("help: store the link behind a raw pointer or a Box<T>? field"),
+        "explain-e10228: the help must be the registry's; saw:\n{text}"
+    );
+}
+
+/// A struct held by value through the argument of a generic struct that
+/// holds it reports one E10228 whose path names the generic hop.
+#[test]
+fn should_report_a_cycle_through_a_held_type_argument() {
+    let source = program("struct W<T> { v: T; }\nstruct A { w: W<A>; }\n", "");
+    let run = reject("argument-cycle", Profile::Host, &source);
+    let line = contains_itself("A", "'A.w', 'W.v'");
+    assert_errors("argument-cycle", &run, &[(&line, &site_of(&source, "A {", 0))]);
+    assert_eq!(run.errors(), vec![line.as_str()]);
+}
+
+/// A cycle through a generic hop and another struct reports at the first
+/// struct in source order, in both declaration orders.
+#[test]
+fn should_report_a_mixed_cycle_at_the_first_declaration() {
+    let forward = program("struct W<T> { v: T; }\nstruct A { w: W<B>; }\nstruct B { a: A; }\n", "");
+    let run = reject("mixed-forward", Profile::Host, &forward);
+    let line = contains_itself("A", "'A.w', 'W.v', 'B.a'");
+    assert_errors("mixed-forward", &run, &[(&line, &site_of(&forward, "A {", 0))]);
+    assert_eq!(run.errors(), vec![line.as_str()]);
+    let backward = program("struct B { a: A; }\nstruct W<T> { v: T; }\nstruct A { w: W<B>; }\n", "");
+    let run = reject("mixed-backward", Profile::Host, &backward);
+    let line = contains_itself("B", "'B.a', 'A.w', 'W.v'");
+    assert_errors("mixed-backward", &run, &[(&line, &site_of(&backward, "B {", 0))]);
+    assert_eq!(run.errors(), vec![line.as_str()]);
+}
+
+/// A user struct named `Box` that holds its argument by value is not the
+/// built-in box, so holding `Box<S>` in `S` is a cycle.
+#[test]
+fn should_report_a_cycle_through_a_user_box() {
+    let source = program("struct Box<T> { inner: T; }\nstruct S { b: Box<S>; }\n", "");
+    let run = reject("user-box", Profile::Host, &source);
+    let line = contains_itself("S", "'S.b', 'Box.inner'");
+    assert_errors("user-box", &run, &[(&line, &site_of(&source, "S {", 0))]);
+    assert_eq!(run.errors(), vec![line.as_str()]);
+}
+
+/// Cycles that come back to the same type through changing arguments
+/// report one E10228 each.
+#[test]
+fn should_report_cycles_that_close_through_changing_arguments() {
+    let mixed = program("struct W<V> { v: V; }\nstruct A<T> { b: B<W<T>>; }\nstruct B<U> { a: A<i32>; }\n", "");
+    let run = reject("closing-generic", Profile::Host, &mixed);
+    let errors = run.error_sites();
+    assert_eq!(errors.len(), 1, "closing-generic: {errors:?}");
+    assert!(errors[0].0.starts_with("error E10228: struct 'A' contains itself by value"), "closing-generic: {errors:?}");
+    assert!(errors[0].1.ends_with(&site_of(&mixed, "A<T> {", 0)), "closing-generic: {errors:?}");
+    let pq = program("struct P<T> { x: T; }\nstruct Q { p: P<Q>; }\n", "");
+    let run = reject("closing-q", Profile::Host, &pq);
+    let errors = run.error_sites();
+    assert_eq!(errors.len(), 1, "closing-q: {errors:?}");
+    assert!(errors[0].0.starts_with("error E10228: struct 'Q' contains itself by value"), "closing-q: {errors:?}");
+    assert!(errors[0].1.ends_with(&site_of(&pq, "Q {", 0)), "closing-q: {errors:?}");
+}
+
+/// A generic chain that branches into two wrappers at every level is
+/// accepted in time; measuring its deepest instance passes the instance
+/// budget and reports one E10224; a 120-level wrapping chain that no one
+/// uses is accepted in time.
+#[test]
+fn should_bound_branching_and_wrapping_generic_chains() {
+    let run_ok = |tag: &str, source: &str| {
+        let (_scratch, run, _) = compile(tag, Profile::Host, source);
+        assert_accepted(tag, &run);
+    };
+    run_ok("xchain-24", &program(&xchain(24), ""));
+    let source = program(&format!("{}const N: usize = sizeof(X24<i32>);\n", xchain(24)), "");
+    let run = reject("xchain-24-sizeof", Profile::Host, &source);
+    assert_errors(
+        "xchain-24-sizeof",
+        &run,
+        &[("error E10224: expression is not constant", &site_of(&source, "sizeof(X24<i32>)", 0))],
+    );
+    let mut wrapping = "struct W<T> { v: T; }\nstruct S0<T> { v: T; }\n".to_owned();
+    for k in 1..=120 {
+        wrapping.push_str(&format!("struct S{k}<T> {{ f: S{}<W<T>>; }}\n", k - 1));
+    }
+    run_ok("wrapping-120", &program(&wrapping, ""));
+}
+
+/// A by-value cycle whose struct also has a constant extent reports the
+/// cycle once and no extent error.
+#[test]
+fn should_report_a_cycle_without_an_extent_error() {
+    let source = program("const N: usize = 4;\nstruct A { b: B; buf: u8[N]; }\nstruct B { a: A; }\n", "");
+    let run = reject("cycle-extent", Profile::Host, &source);
+    assert_only_code("cycle-extent", &run, "E10228", 1);
 }
