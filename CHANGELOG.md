@@ -135,6 +135,16 @@
   (`struct T { l: Box<T>?; r: Box<T>?; v: i32; }`), or with a function-pointer
   field that takes and returns it next to a recursive `Box`, compiles at once;
   it used to hang the compiler and the language server (#168).
+- Emitting a deeply nested owned generic value (`W<W<…<String>…>>` passed to
+  a generic function), or a local of a generic chain that wraps its argument
+  over a `Box` leaf, no longer takes time that doubles per level (#162):
+  `W^40<String>` through `pass<T>` takes about 0.7 s on a debug build, and 95
+  levels, the instance limit, about 8 s. The emitter's store checks used to
+  walk each wrapper's argument and then its field again (16 levels about
+  5 s, 20 over 20 s).
+- A struct field written as a deeply nested generic type
+  (`s: W<W<…<i32>…>>`) no longer makes building the program's type facts
+  take time that doubles per level; it took about 7 s at 20 levels.
 - Polymorphic recursion through a `Box`
   (`struct L<T> { v: T; next: Box<L<L<T>>>?; }`) is accepted at the
   declaration, and a use of it reports `E10305`; the declaration used to hang

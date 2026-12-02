@@ -252,31 +252,7 @@ impl<'a> Emitter<'a> {
     /// old value with a byte copy of its own, so the no-scratch answer here
     /// stays correct.
     pub(super) fn emits_drop(&self, ty: &Ty) -> bool {
-        if !self.needs_drop(ty) {
-            return false;
-        }
-        match &ty.kind {
-            TyKind::Handle(_) => true,
-            TyKind::Box(_) => true,
-            TyKind::Struct(name, args) => {
-                let fields = self
-                    .sema
-                    .table
-                    .struct_fields(name)
-                    .map(<[(String, Ty)]>::to_vec)
-                    .unwrap_or_default();
-                let params = self
-                    .sema
-                    .table
-                    .struct_type_params(name)
-                    .unwrap_or(&[])
-                    .to_vec();
-                fields.iter().any(|(_, declared)| {
-                    self.emits_drop(&self.substitute(&substitute_instance(declared, &params, args)))
-                })
-            }
-            _ => false,
-        }
+        self.needs_drop(ty) && self.sema.table.emits_drop(ty)
     }
 
     /// True when a value of this type needs a drop.

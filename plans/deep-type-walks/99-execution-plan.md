@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-02 20:54
-> **Progress**: 34/60 tasks (57%)
+> **Last Updated**: 2026-12-02 23:14
+> **Progress**: 42/60 tasks (70%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -176,27 +176,29 @@ turn green; a timed shape that needs several phases is written in the last of th
 
 ## Phase 5: Emitter facts
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Phase baseline tree**: 911daafab6a998b12f571a144542cc504f6ae16f (head bf974831; scope mode: strict)
 > **Reasoning**: high — store-order decisions must stay byte-identical
 
 ### Step 5.1: Specification tests
 
 **Reference**: [03-05](03-05-emitter-facts.md) · AR-6, AR-19, AR-21
 
-- [ ] 5.1.1 [spec-author] ST-50..ST-54, ST-6b, ST-10, ST-12, ST-68, ST-75
-- [ ] 5.1.2 Red phase: record results (guard: ST-53)
+- [x] 5.1.1 [spec-author] ST-50..ST-54, ST-6b, ST-10, ST-12, ST-68, ST-75 ✅ (completed: 2026-12-02 20:55) — 9 cases (ST-6b and ST-50 share one case over n = 20, 31, 33, 64, 95)
+- [x] 5.1.2 Red phase: record results (guard: ST-53) ✅ (completed: 2026-12-02 20:55)
+  - Red (on bf974831): ST-6b/ST-50 (`pass-wrapped-20`), ST-51 (`pass-string-64`), ST-52 (`replace-40`; depth 3 runs), ST-54 do not finish within 10 s of CPU (the emitter's store-order walks).
+  - Guard passes: ST-53. Already green on the Phase 4 head: ST-10, ST-12, ST-68, ST-75 (the earlier phases removed the duplicability, overlay, and borrow fan-outs they pinned).
 
 ### Step 5.2: Implementation
 
-- [ ] 5.2.1 `holds-handle`, `viewable`, `reaches-storage(views)` facts keyed by the substituted type; the three codegen walks become lookups and move to the reference module — `compiler/src/codegen/function.rs`, `compiler/src/types/facts/defs.rs`
-- [ ] 5.2.2 `stores_view_storage` fact over declared fields; the old walk moved to the reference module — `compiler/src/codegen/program.rs`
-- [ ] 5.2.3 The `emits-drop` fact (the array arm answers false); `needs_drop` and `owns_drop` stay wrappers over the cached `duplicable` — `compiler/src/codegen/drop.rs`
-- [ ] 5.2.4 Green phase: ST-50..ST-54, ST-6b, ST-10, ST-12, ST-68, ST-75 pass; the workspace suite passes
+- [x] 5.2.1 `holds-handle`, `viewable`, `reaches-storage(views)` facts keyed by the substituted type; the three codegen walks become lookups and move to the reference module — `compiler/src/codegen/function.rs`, `compiler/src/types/facts/defs.rs` ✅ (completed: 2026-12-02 21:01) — facts `holds-handle`, `viewable`, `reaches-storage` and `reaches-storage` without views (a type parameter and an unknown type answer yes); the three codegen walks are lookups on `self.substitute(ty)` (closure instances tagged)
+- [x] 5.2.2 `stores_view_storage` fact over declared fields; the old walk moved to the reference module — `compiler/src/codegen/program.rs` ✅ (completed: 2026-12-02 21:01) — fact `stores-view-storage` over declared fields (a type parameter stops the walk, so the arguments never count)
+- [x] 5.2.3 The `emits-drop` fact (the array arm answers false); `needs_drop` and `owns_drop` stay wrappers over the cached `duplicable` — `compiler/src/codegen/drop.rs` ✅ (completed: 2026-12-02 21:01) — fact `emits-drop` (handles and boxes hold, substituted fields followed, arrays and views stop); `emits_drop` is `needs_drop(ty) && table.emits_drop(ty)`
+- [x] 5.2.4 Green phase: ST-50..ST-54, ST-6b, ST-10, ST-12, ST-68, ST-75 pass; the workspace suite passes ✅ (completed: 2026-12-02 21:01) — the nine Phase 5 cases pass with the deep type walks suites (spec 63/63, impl 17/17); the workspace suite runs in the phase gate
 
 ### Step 5.3: Implementation tests, docs, gate
 
-- [ ] 5.3.1 Pins: old-vs-new answers per `views` value and for `emits-drop`; substituted keys across two instances; counters linear in `W^n`; run every comparison a last time, then remove the reference module (the base size table stays); docs: CHANGELOG (#162), known limitations (#162 row removed; the #174 row narrowed (diamond copies); docs and site)
-- [ ] 5.3.2 Phase gate (emission diff: empty), reviews per 03-07 (with the semantics reviewer), fix findings, commit and push
+- [x] 5.3.1 Pins: old-vs-new answers per `views` value and for `emits-drop`; substituted keys across two instances; counters linear in `W^n`; run every comparison a last time, then remove the reference module (the base size table stays); docs: CHANGELOG (#162), known limitations (#162 row removed; the #174 row narrowed (diamond copies); docs and site) ✅ (completed: 2026-12-02 21:01) — old-vs-new for the six emitter walks over the emission set and wrapped shapes ran green with every earlier comparison (575 library tests), then the reference module and the five comparison tests were removed (the diff with them is kept for the reviewers); pins: two instances of one generic shape, work linear in `W^n`; docs: CHANGELOG (#162: `W^40<String>` 0.65 s, the wrapping-chain local at 40 levels 0.11 s), known limitations (#162 row removed; the #174 row narrowed to the diamond drop emission, whose copy now takes no time; docs and site)
+- [x] 5.3.2 Phase gate (emission diff: empty), reviews per 03-07 (with the semantics reviewer), fix findings, commit and push ✅ (completed: 2026-12-02 23:14) — gate: `make check` (173 suites), `make asan` (41 suites), emission diff empty, before and after the review fixes; reviews (run together): correctness 4 minor (fixed or recorded), semantics 1 minor (fixed) and 1 major from Phase 2 (SR-702, exponential summaries of a deep written generic field, fixed by a per-field memo), emission-integrity the same major, memory-safety clean ([05-findings](05-findings.md)); #189 filed, #185 commented
 
 ---
 

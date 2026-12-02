@@ -140,7 +140,8 @@ Examples include:
   not build (issue #178); measure it in an extent or a function body.
 - `S {}` for a struct whose first field is a nested array or struct, or that
   has an enum field, fails the strict C build (issues #179, #187); `T {}`
-  with an enum `T` emits an undeclared type (issue #181).
+  with an enum `T` emits an undeclared type (issue #181), and a field access
+  on a type-parameter value is not checked per instance (issue #189).
 - A 2 GiB module array with a fill initializer does not finish compiling
   (issue #180).
 - An inferred local that holds an overlay by value is accepted without
@@ -167,8 +168,8 @@ If you hit one, a minimal reproduction in an issue is valuable.
 | Generic instances are limited to type arguments 96 levels deep and 1,024 type nodes, and to 4,096 instances per program; past these, `E10305` | Do not wrap a type parameter on each recursive call |
 | `sizeof` of a generic instance whose layout counts more than 4,096 instances along its paths (a branching generic chain 9 levels deep) reports `E10224` | Measure a smaller instance or a named non-generic struct |
 | An inferred self-call with a concrete or permuted type argument reports `E10305` | Write the type arguments explicitly |
-| Emitting a deep owned generic value, or a local of a generic chain that wraps its argument over a `Box` leaf, is slow (issue #162) | Keep owned generic values shallow |
 | A generic chain about 100 levels deep that branches at every level behind pointers, with a boxed overlay, takes about 8 s to reject | Do not branch a generic chain at every level |
+| A generic value nested close to the 96-level instance limit takes about 8 s to compile | Keep generic values well below the limit |
 | vbcc rejects emitted C nested deeper than 128 blocks, and clang's default bracket depth is 256 (issue #50) | Use m68k GCC or host GCC for deeply nested programs |
 
 ## v1.1 ownership surfaces

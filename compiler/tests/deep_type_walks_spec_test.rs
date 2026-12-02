@@ -2011,3 +2011,167 @@ fn should_release_a_boxed_list_temporary_when_its_statement_ends() {
     assert!(at("drop 1") < at("after look") && at("drop 2") < at("after look"), "list-temporary: {lines:?}");
     assert!(at("drop 3") < at("after peek") && at("drop 4") < at("after peek"), "list-temporary: {lines:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Emitter facts: store order, aliasing, and drops of deep generic values.
+// ---------------------------------------------------------------------------
+
+/// `pass<T>` returns what it takes.
+const PASS: &str = "func pass<T>(take x: T): T { return x; }\n";
+
+/// A token wrapped `n` times, passed through `pass<T>` once, is released
+/// exactly once, at any depth up to the deepest the instance bounds allow.
+#[test]
+fn should_pass_a_deeply_wrapped_token_through_a_generic_function() {
+    for n in [20usize, 31, 33, 64, 95] {
+        let tag = format!("pass-wrapped-{n}");
+        let source = program(
+            &format!("{TOK_IMPORT}{WRAPPER}{PASS}"),
+            &format!("    let v = pass({});\n    println(\"end\");\n", wrapped_value(n, "tok(1)")),
+        );
+        let lines = run_with_tokens(&tag, &source);
+        assert_released_once(&tag, &lines, [1]);
+    }
+}
+
+/// A `String` wrapped 64 and 95 times through `pass<T>` is emitted within the
+/// time limit.
+#[test]
+fn should_emit_a_deeply_wrapped_string_passed_to_a_generic_function() {
+    for n in [64usize, 95] {
+        let tag = format!("pass-string-{n}");
+        let source = program(
+            &format!("import {{ stringOf }} from std.text;\n{WRAPPER}{PASS}"),
+            &format!("    let v = pass({});\n", wrapped_value(n, "stringOf(\"x\")")),
+        );
+        let (_scratch, run, _c) = compile(&tag, Profile::Host, &source);
+        assert_accepted(&tag, &run);
+    }
+}
+
+/// A new value that reads the old one through a lend is built before the old
+/// value is released, at depth 40 as at depth 3.
+#[test]
+fn should_build_a_new_deep_value_before_releasing_the_old_one() {
+    let run_at = |n: usize| {
+        let ty = wrapped(n, "Tok");
+        let source = program(
+            &format!(
+                "{TOK_IMPORT}{WRAPPER}func replace(x: {ty}): {ty} {{ println(\"new\"); return {}; }}\n",
+                wrapped_value(n, "tok(2)")
+            ),
+            &format!("    let x: {ty} = {};\n    x = replace(x);\n    println(\"end\");\n", wrapped_value(n, "tok(1)")),
+        );
+        run_with_tokens(&format!("replace-{n}"), &source)
+    };
+    let shallow = run_at(3);
+    let deep = run_at(40);
+    assert_released_once("replace-40", &deep, [1, 2]);
+    let new = deep.iter().position(|line| line == "new").expect("replace-40: `new` is printed");
+    let old = deep.iter().position(|line| line == "drop 1").expect("replace-40: the old value is released");
+    assert!(new < old, "replace-40: the new value is built first; output: {deep:?}");
+    assert_eq!(shallow, deep, "the output at depth 40 must equal the output at depth 3");
+}
+
+/// Guard: a new value that reads the old one through a boxed cycle is built
+/// before the old value is released.
+#[test]
+fn should_build_a_new_value_that_reads_the_old_one_through_a_boxed_cycle() {
+    let source = program(
+        &format!("{TOK_IMPORT}struct A {{ b: Box<B>?; t: Tok; }}\nstruct B {{ a: Box<A>?; }}\n"),
+        "    let a: A = A { b: null, t: tok(1) };\n    a = A { b: null, t: tok(idOf(a.t) + 1) };\n    println($\"{idOf(a.t)}\");\n",
+    );
+    let lines = run_with_tokens("boxed-cycle-store", &source);
+    assert_released_once("boxed-cycle-store", &lines, [1, 2]);
+    assert!(lines.iter().any(|line| line == "2"), "boxed-cycle-store: the new value read the old one; {lines:?}");
+}
+
+/// One generic function instantiated with a deep token wrapper and a deep
+/// integer wrapper releases the token once and nothing for the integers.
+#[test]
+fn should_keep_each_instance_of_a_generic_function_its_own_drops() {
+    let source = program(
+        &format!("{TOK_IMPORT}{WRAPPER}{PASS}"),
+        &format!(
+            "    let t: {} = pass({});\n    let i: {} = pass({});\n    println(\"end\");\n",
+            wrapped(30, "Tok"),
+            wrapped_value(30, "tok(1)"),
+            wrapped(30, "i32"),
+            wrapped_value(30, "7"),
+        ),
+    );
+    let lines = run_with_tokens("two-instances", &source);
+    assert_released_once("two-instances", &lines, [1]);
+}
+
+/// A copy of a 20-level diamond and its `sizeof` are emitted within the time
+/// limit.
+#[test]
+fn should_emit_a_copy_of_a_twenty_level_diamond() {
+    let path = ".a".repeat(20);
+    let source = program(&diamond(20, "v: u8"), &format!("    let d: D20 = D20 {{}};\n    let e: D20 = d;\n    println($\"{{sizeof(D20)}} {{e{path}.v}}\");\n"));
+    let (_scratch, run, _c) = compile("diamond-copy", Profile::Host, &source);
+    assert_accepted("diamond-copy", &run);
+}
+
+/// A copy of a wide declaration (7 fields of the previous level, 8 levels) is
+/// emitted within the time limit.
+#[test]
+fn should_emit_a_copy_of_a_wide_declaration() {
+    let path = ".f0".repeat(8);
+    let source = program(&wide(7, 8), &format!("    let v: V8 = V8 {{}};\n    let w: V8 = v;\n    println($\"{{w{path}.v}}\");\n"));
+    let (_scratch, run, _c) = compile("wide-copy", Profile::Host, &source);
+    assert_accepted("wide-copy", &run);
+}
+
+/// A ring of 5,000 structs linked by `Box` and `raw`, borrowed by a function
+/// and held in a local, is emitted within the time limit.
+#[test]
+fn should_emit_a_long_boxed_ring() {
+    let source = program(&format!("{}func f(borrow c: C0): i32 {{ return 1; }}\n", ring(5000)), "    let c: C0 = C0 {};\n    println($\"{f(c)}\");\n");
+    let (_scratch, run, _c) = compile("ring-5000", Profile::Host, &source);
+    assert_accepted("ring-5000", &run);
+}
+
+/// Module-level values of a 40-level chain and a 24-level diamond are
+/// emitted within the time limit.
+#[test]
+fn should_emit_deep_module_level_values() {
+    let source = program(
+        &format!("{}{}let g: S40 = S40 {{}};\nlet d: D24 = D24 {{}};\n", chain(40, "v: u8"), diamond(24, "v: u8")),
+        &format!("    println($\"{{g{}.v}} {{d{}.v}}\");\n", ".a".repeat(40), ".a".repeat(24)),
+    );
+    let (_scratch, run, _c) = compile("deep-globals", Profile::Host, &source);
+    assert_accepted("deep-globals", &run);
+}
+
+/// A store through a `borrow` parameter whose new value reads another
+/// parameter that may alias the target builds the new value before it
+/// releases the old one, at depth 40 as at depth 4.
+#[test]
+fn should_build_a_new_value_before_releasing_an_old_one_it_may_alias_at_any_depth() {
+    let run_at = |n: usize| {
+        let ty = wrapped(n, "Tok");
+        let path = ".v".repeat(n);
+        let source = program(
+            &format!(
+                "{TOK_IMPORT}{WRAPPER}struct B<T> {{ s: T; n: i32; }}\n\
+                 func fresh(c: {ty}): {ty} {{ println($\"read {{idOf(c{path})}}\"); return {}; }}\n\
+                 func g(borrow b: B<{ty}>, c: {ty}): void {{ b.s = fresh(c); }}\n",
+                wrapped_value(n, "tok(2)")
+            ),
+            &format!(
+                "    let x: B<{ty}> = B<{ty}> {{ s: {}, n: 0 }};\n    g(x, x.s);\n    println(\"end\");\n",
+                wrapped_value(n, "tok(1)")
+            ),
+        );
+        run_with_tokens(&format!("alias-store-{n}"), &source)
+    };
+    let shallow = run_at(4);
+    let deep = run_at(40);
+    assert_released_once("alias-store-40", &deep, [1, 2]);
+    let read = deep.iter().position(|line| line == "read 1").expect("alias-store-40: `read 1` is printed");
+    let old = deep.iter().position(|line| line == "drop 1").expect("alias-store-40: the old value is released");
+    assert!(read < old, "alias-store-40: the new value is built first; output: {deep:?}");
+    assert_eq!(shallow, deep, "the output at depth 40 must equal the output at depth 4");
+}

@@ -1,17 +1,13 @@
 //! Unit pins of the type-facts engine: summaries, the worklist, the work
-//! counters, by-value cycles, witnesses, and the old walks' answers.
+//! counters, by-value cycles, and witnesses.
 
 use super::cycles::{CycleKind, Cycles, Growth};
 use super::defs::FactId;
-use super::reference;
 use super::summary::Counters;
 use super::witness::witness;
-use crate::analysis::{analyze, Mode, SourceFile};
-use crate::ast::Item;
 use crate::diag::Diagnostics;
 use crate::load::Loaded;
 use crate::parse::Parser;
-use crate::profile::Profile;
 use crate::span::SourceMap;
 use crate::types::{AbiLayout, Ty, TyKind, TypeTable};
 
@@ -348,153 +344,6 @@ fn a_witness_past_the_instance_bounds_is_left_to_the_instance_collector() {
     assert_eq!(witness(&table, FactId::OwnsMoveOnly, &deep), None);
 }
 
-/// Every struct type and signature type of one program: its declared
-/// structs, the struct instances the ownership stage collected, and its
-/// function parameter, result, and global types.
-fn program_types(profile: Profile, path: String, text: String) -> Vec<(String, Ty)> {
-    crate::stack::run_on_compiler_stack(move || {
-        let analysis = analyze(profile, vec![SourceFile { path: path.clone(), text }], Mode::Full, true);
-        let (sema, own) = analysis.typed.unwrap_or_else(|| panic!("{path} must type-check"));
-        let loaded = analysis.loaded.expect("a loaded program");
-        let table = &sema.table;
-        let mut types: Vec<Ty> = Vec::new();
-        for module in loaded.modules.values() {
-            for item in &module.items {
-                match item {
-                    Item::Struct(decl) if decl.type_params.is_empty() => types.push(Ty::struct_(decl.name.clone())),
-                    Item::Func(decl) => {
-                        if let Some(signature) = table.function(&module.name, &decl.name) {
-                            types.extend(signature.params.iter().cloned());
-                            types.push(signature.returns.clone());
-                        }
-                    }
-                    Item::GlobalLet(decl) => types.extend(table.global(&module.name, &decl.name).cloned()),
-                    Item::GlobalConst(decl) => types.extend(table.global(&module.name, &decl.name).cloned()),
-                    _ => {}
-                }
-            }
-        }
-        for instance in own.monomorphization.struct_instances() {
-            types.push(Ty::struct_with(instance.name.clone(), instance.args.clone()));
-        }
-        let mut mismatches = Vec::new();
-        for ty in types {
-            if let Some(old) = reference::duplicable(table, &ty) {
-                if old != table.duplicable(&ty) {
-                    mismatches.push((format!("{path}: duplicable {} old {old}", ty.display()), ty.clone()));
-                }
-            }
-            if let Some(old) = reference::overlay_reached(table, &ty) {
-                if old != table.overlay_reached(&ty) {
-                    mismatches.push((format!("{path}: overlay {} old {old:?}", ty.display()), ty.clone()));
-                }
-            }
-            for (walk, new) in owner_answers(table, &ty) {
-                if let Some(old) = reference::owner_walk(table, walk, &ty) {
-                    if old != new {
-                        mismatches.push((format!("{path}: {walk:?} {} old {old}", ty.display()), ty.clone()));
-                    }
-                }
-            }
-            for checked in [ty.clone(), Ty::boxed(ty)] {
-                if let Some(old) = reference::box_rule_violation(table, &checked) {
-                    if old != table.box_rule_violation(&checked) {
-                        mismatches.push((format!("{path}: box rule {} old {old:?}", checked.display()), checked));
-                    }
-                }
-            }
-        }
-        mismatches
-    })
-}
-
-#[test]
-fn every_type_of_the_emission_set_answers_as_the_old_walks_did() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let fixtures = root.join("compiler/tests/fixtures/deep_type_walks");
-    let list = std::fs::read_to_string(fixtures.join("emission-set.txt")).expect("the emission set");
-    let mut entries: Vec<(String, String)> = list
-        .lines()
-        .filter_map(|line| line.split_once(' '))
-        .map(|(profile, file)| (profile.to_owned(), file.to_owned()))
-        .collect();
-    for name in ["host", "hosted-amiga"] {
-        entries.push((name.to_owned(), "compiler/tests/fixtures/deep_type_walks/heap-zoo.clo".to_owned()));
-    }
-    let mut mismatches = Vec::new();
-    for (name, file) in entries {
-        let profile = match name.as_str() {
-            "host" => Profile::Host,
-            "hosted-amiga" => Profile::HostedAmiga,
-            "hosted-amiga-13" => Profile::HostedAmiga13,
-            _ => Profile::Freestanding,
-        };
-        let text = std::fs::read_to_string(root.join(&file)).unwrap_or_else(|err| panic!("{file}: {err}"));
-        mismatches.extend(program_types(profile, file, text).into_iter().map(|(message, _)| message));
-    }
-    assert!(mismatches.is_empty(), "{mismatches:#?}");
-}
-
-#[test]
-fn every_shape_the_old_walks_finished_answers_the_same() {
-    let shapes = [
-        chain(31, "s: String"),
-        chain(20, "v: i32"),
-        diamond(10, "s: String"),
-        diamond(10, "v: u8"),
-        tree(2, "s: String"),
-        ring(10),
-        "struct W<T> { v: T; }\nstruct A { w: W<A>; }\n".to_owned(),
-        "struct A { b: B; }\nstruct B { a: A; s: String; }\n".to_owned(),
-        "struct C0 { a: C1; s: String; }\nstruct C1 { a: C2; s: String; }\nstruct C2 { a: C0; s: String; }\n".to_owned(),
-        "struct P<A, B> { a: A; b: B; }\nstruct S0<T> { v: T; }\nstruct S1<T> { f: S0<P<T, T>>; }\nstruct S2<T> { f: S1<P<T, T>>; }\n".to_owned(),
-        (1..=20).fold("struct P<A, B> { a: A; b: B; }\nstruct S0<T> { v: T; }\n".to_owned(), |text, k| {
-            text + &format!("struct S{k}<T> {{ f: S{}<P<T, T>>; }}\n", k - 1)
-        }),
-        // A growing cycle reached from structs outside it: `U` grows through
-        // its second field and `V` through `U`.
-        "struct P<A, B> { a: A; b: B; }\nstruct D<T> { d: D<P<T, T>>; }\nstruct U<T> { x: i32; d: D<T>; }\nstruct V { u: U<i32>; }\n"
-            .to_owned(),
-    ];
-    let mut growth_sites = 0;
-    for declarations in shapes {
-        let (loaded, table) = program(&declarations);
-        let cycles = Cycles::find(&table, &loaded);
-        let growth = Growth::default();
-        for module in loaded.modules.values() {
-            for item in &module.items {
-                let Item::Struct(decl) = item else {
-                    continue;
-                };
-                let ty = Ty::struct_(decl.name.clone());
-                if decl.type_params.is_empty() {
-                    if let Some(old) = reference::duplicable(&table, &ty) {
-                        assert_eq!(old, table.duplicable(&ty), "{}: duplicable", decl.name);
-                    }
-                }
-                // The old check: a field that embeds the struct by value
-                // marks a cycle; the first field past the bounds is growth.
-                let fields = table.struct_fields(&decl.name).unwrap_or(&[]);
-                let old: Option<Vec<reference::Embedding>> = fields
-                    .iter()
-                    .map(|(_, field)| reference::embeds_by_value(&table, field, &decl.name))
-                    .collect();
-                let Some(old) = old else {
-                    continue;
-                };
-                let old_cyclic = old.contains(&reference::Embedding::ByValue);
-                assert_eq!(old_cyclic, cycles.contains(&decl.name), "{}: by-value cycle", decl.name);
-                if !old_cyclic {
-                    let old_growth = old.iter().position(|found| *found == reference::Embedding::TooLarge);
-                    assert_eq!(old_growth, growth.field_past_bounds(&table, &decl.name), "{}: growth", decl.name);
-                    growth_sites += usize::from(old_growth.is_some());
-                }
-            }
-        }
-    }
-    assert!(growth_sites >= 3, "the comparison must see reported growth sites, saw {growth_sites}");
-}
-
 #[test]
 fn a_generic_instance_holding_a_struct_owner_by_value_is_move_only_at_any_depth() {
     let table = table(&format!("{}struct W<T> {{ v: T; }}\n", chain(60, "s: String")));
@@ -601,43 +450,6 @@ fn the_box_rule_on_boxed_trees_does_bounded_work() {
 }
 
 #[test]
-fn the_overlay_and_box_rule_answer_as_the_old_walks_on_finished_shapes() {
-    let shapes = [
-        format!("{Q_DECLS}struct H<T> {{ b: Box<T>?; q: Q<T>; }}\nstruct U {{ h: H<str>; g: H<Ov2>; }}\n"),
-        tree(2, "v: i32"),
-        chain(20, "c: volatile u16"),
-        "struct L<T> { v: T; next: raw L<L<T>>; }\nstruct M { l: L<i32>; }\n".to_owned(),
-        "struct W<T> { v: T; }\nstruct B { w: W<Box<W<str>>>; }\n".to_owned(),
-    ];
-    let mut compared = 0;
-    for declarations in shapes {
-        let (loaded, table) = program(&declarations);
-        for module in loaded.modules.values() {
-            for item in &module.items {
-                let Item::Struct(decl) = item else {
-                    continue;
-                };
-                if !decl.type_params.is_empty() {
-                    continue;
-                }
-                let ty = named(&decl.name);
-                if let Some(old) = reference::overlay_reached(&table, &ty) {
-                    assert_eq!(old, table.overlay_reached(&ty), "{}: overlay", decl.name);
-                    compared += 1;
-                }
-                for checked in [ty.clone(), Ty::boxed(ty)] {
-                    if let Some(old) = reference::box_rule_violation(&table, &checked) {
-                        assert_eq!(old, table.box_rule_violation(&checked), "{}: box rule", checked.display());
-                        compared += 1;
-                    }
-                }
-            }
-        }
-    }
-    assert!(compared >= 40, "the comparison must see finished answers, saw {compared}");
-}
-
-#[test]
 fn the_box_rule_search_stops_at_its_instance_budget() {
     // A chain that holds the next level only behind `raw` and wraps its
     // argument at every level, branching in its last levels before the
@@ -661,20 +473,6 @@ fn the_box_rule_search_stops_at_its_instance_budget() {
     assert!(visited <= 65, "the search visited {visited} instances past its budget of 64");
 }
 
-/// The engine's answer to each of the ownership stage's old walks for `ty`.
-fn owner_answers(table: &TypeTable, ty: &Ty) -> [(reference::OwnerWalk, bool); 7] {
-    use reference::OwnerWalk::*;
-    [
-        (LendCapable, table.is_lend_capable(ty)),
-        (CanHoldView, table.can_hold_view(ty)),
-        (CanHoldPointer, table.can_hold_pointer(ty)),
-        (HoldsRawPointer, table.holds_raw_pointer(ty)),
-        (MayCarryView, table.may_carry_view(ty)),
-        (OwnedViewableStorage, table.has_owned_viewable_storage(ty)),
-        (ViewFromStorage, table.may_view_from_storage(ty)),
-    ]
-}
-
 #[test]
 fn a_lend_capable_type_is_a_view_pointer_or_handle_or_holds_one() {
     let table = table("struct Scalars<T> { a: i32; }\nstruct Holder { h: String; }\n");
@@ -689,39 +487,6 @@ fn a_lend_capable_type_is_a_view_pointer_or_handle_or_holds_one() {
     assert!(table.is_lend_capable(&Ty::unknown()));
     assert!(table.is_lend_capable(&Ty { kind: TyKind::Param("T".to_owned()), nullable: false }));
     assert!(!table.is_lend_capable(&Ty::boolean()));
-}
-
-#[test]
-fn the_borrow_questions_answer_as_the_old_walks_where_they_finished() {
-    let table = table("struct W<T> { v: T; }\nstruct P<A, B> { a: A; b: B; }\n");
-    let wrapped = |count: usize, leaf: Ty| (0..count).fold(leaf, |ty, _| instance("W", vec![ty]));
-    let leaves = [
-        Ty::i32_ty(),
-        Ty::handle("String"),
-        Ty::raw(Ty::i32_ty()),
-        Ty::array(Ty::i32_ty(), vec![None]),
-        Ty::array(Ty::i32_ty(), vec![Some(2)]),
-        Ty::boxed(Ty::i32_ty()),
-        str_ty(),
-    ];
-    let mut compared = 0;
-    for leaf in &leaves {
-        for count in [0, 1, 5, 7, 12] {
-            for ty in [
-                wrapped(count, leaf.clone()),
-                instance("P", vec![wrapped(count, leaf.clone()), Ty::i32_ty()]),
-                Ty::array(wrapped(count, leaf.clone()), vec![Some(3)]),
-            ] {
-                for (walk, new) in owner_answers(&table, &ty) {
-                    if let Some(old) = reference::owner_walk(&table, walk, &ty) {
-                        assert_eq!(old, new, "{walk:?}: {}", ty.display());
-                        compared += 1;
-                    }
-                }
-            }
-        }
-    }
-    assert!(compared > 600, "{compared} answers compared");
 }
 
 #[test]
@@ -747,4 +512,48 @@ fn a_deep_type_that_holds_no_view_or_pointer_answers_exactly() {
     }
     let table = self::table(&twelve);
     assert!(table.holds_raw_pointer(&named("R12")), "a pointer at any depth is still found");
+}
+
+#[test]
+fn each_instance_of_a_generic_shape_has_its_own_emitter_answers() {
+    // `W^30<String>` holds a handle and emits a drop; `W^30<i32>` does
+    // neither, although both instances share every declaration.
+    let table = table("struct W<T> { v: T; }\n");
+    let wrapped = |leaf: Ty| (0..30).fold(leaf, |ty, _| instance("W", vec![ty]));
+    let owned = wrapped(Ty::handle("String"));
+    let plain = wrapped(Ty::i32_ty());
+    assert!(table.holds_handle(&owned) && table.emits_drop(&owned) && table.viewable(&owned));
+    assert!(!table.holds_handle(&plain) && !table.emits_drop(&plain) && !table.viewable(&plain));
+    assert!(!table.reaches_storage(&owned, true) && !table.reaches_storage(&plain, true));
+}
+
+#[test]
+fn the_emitter_questions_cost_linear_work_in_the_wrapping_depth() {
+    let table = table("struct W<T> { v: T; }\n");
+    let wrapped = |count: usize| (0..count).fold(Ty::handle("String"), |ty, _| instance("W", vec![ty]));
+    let cost = |count: usize| {
+        let before = work(&table);
+        let ty = wrapped(count);
+        let _ = (table.holds_handle(&ty), table.viewable(&ty), table.reaches_storage(&ty, true), table.emits_drop(&ty));
+        work(&table) - before
+    };
+    let forty = cost(40);
+    let eighty = cost(80);
+    // Each new level is folded once per fact; the levels already answered are kept.
+    assert!(eighty <= forty + 4 * 2 * 41, "{forty} {eighty}");
+    assert!(forty <= 4 * 2 * 41 + 64, "{forty}");
+}
+
+#[test]
+fn a_deep_generic_type_written_in_a_field_is_summarized_in_linear_time() {
+    // The facts that follow type arguments as well as fields reach each
+    // argument twice; the summary pass folds it once.
+    let folds = |depth: usize| {
+        let written = format!("{}i32{}", "W<".repeat(depth), ">".repeat(depth));
+        let table = table(&format!("struct W<T> {{ v: T; }}\nstruct B {{ s: {written}; n: i32; }}\n"));
+        table.facts().counters.get().folds
+    };
+    let ten = folds(10);
+    let twenty = folds(20);
+    assert!(twenty <= 3 * ten, "{ten} folds at 10 levels, {twenty} at 20");
 }

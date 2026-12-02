@@ -497,6 +497,42 @@ impl TypeTable {
         self.holds(FactId::ViewFromStorage, ty)
     }
 
+    /// True when a value of `ty` holds an owned handle or box (directly, in a
+    /// fixed array, or in a struct field or type argument), so a copy of it
+    /// may be the very handle another binding owns. A type parameter or an
+    /// unknown type is assumed to hold one. `ty` is the substituted type.
+    pub fn holds_handle(&self, ty: &Ty) -> bool {
+        self.holds(FactId::HoldsHandle, ty)
+    }
+
+    /// True when a view can be taken of storage a value of `ty` owns: a
+    /// `String` or `Buffer`, a fixed array, a box, or an aggregate, closure,
+    /// or type parameter that may hold one. `ty` is the substituted type.
+    pub fn viewable(&self, ty: &Ty) -> bool {
+        self.holds(FactId::Viewable, ty)
+    }
+
+    /// True when a value of `ty` can hold a view or a pointer, and so can lead
+    /// to storage it does not own; with `views` false, string and array views
+    /// do not count. `ty` is the substituted type.
+    pub fn reaches_storage(&self, ty: &Ty, views: bool) -> bool {
+        let fact = if views { FactId::ReachesStorage } else { FactId::ReachesStorageNoViews };
+        self.holds(fact, ty)
+    }
+
+    /// True when a declared type stores a view anywhere, reading struct
+    /// fields as declared.
+    pub fn stores_view_storage(&self, ty: &Ty) -> bool {
+        self.holds(FactId::StoresViewStorage, ty)
+    }
+
+    /// True when releasing an old value of `ty` emits a drop: a handle or
+    /// box, or a struct with a substituted field that does. A fixed array
+    /// does not: its assignment keeps the old value with a byte copy.
+    pub fn emits_drop(&self, ty: &Ty) -> bool {
+        self.holds(FactId::EmitsDrop, ty)
+    }
+
     /// The type of one struct field.
     pub fn struct_field(&self, name: &str, field: &str) -> Option<Ty> {
         self.structs

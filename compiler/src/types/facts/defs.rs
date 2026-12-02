@@ -63,6 +63,28 @@ pub(crate) enum FactId {
     /// handle, or a `raw` pointer, in a substituted field or an array
     /// element.
     ViewFromStorage,
+    /// A value of the type holds an owned handle or box, directly, in a fixed
+    /// array, or in a struct field or type argument, so a copy of it may be a
+    /// handle another binding owns. A type parameter or an unknown type may.
+    HoldsHandle,
+    /// A view can be taken of storage a value of the type owns: a `String`
+    /// or `Buffer`, a fixed array, a box, or an aggregate, closure, or type
+    /// parameter that may hold one. Other handles are opaque.
+    Viewable,
+    /// A value of the type can lead to storage it does not own: a string or
+    /// array view, a `cstring`, a `raw` pointer, a closure, or an aggregate
+    /// or box that holds one; a type parameter or an unknown type may.
+    ReachesStorage,
+    /// [`FactId::ReachesStorage`] with string and array views not counted.
+    ReachesStorageNoViews,
+    /// A declared type stores a view anywhere: a string view, a slice, or an
+    /// array element or declared struct field that does. Struct fields are
+    /// read as declared, so a type argument does not count.
+    StoresViewStorage,
+    /// Releasing an old value of the type emits a drop: a handle or box, or a
+    /// struct with a substituted field that does. A fixed array, a view, and
+    /// a type parameter do not.
+    EmitsDrop,
 }
 
 /// Answers whether a struct name is an overlay type.
@@ -70,7 +92,7 @@ pub(crate) type IsOverlay<'a> = &'a dyn Fn(&str) -> bool;
 
 impl FactId {
     /// Every fact, in the order their summaries are laid out.
-    pub(crate) const ALL: [FactId; 11] = [
+    pub(crate) const ALL: [FactId; 17] = [
         FactId::OwnsMoveOnly,
         FactId::ReachesOverlay,
         FactId::NonStaticView,
@@ -82,6 +104,12 @@ impl FactId {
         FactId::MayCarryView,
         FactId::OwnedViewableStorage,
         FactId::ViewFromStorage,
+        FactId::HoldsHandle,
+        FactId::Viewable,
+        FactId::ReachesStorage,
+        FactId::ReachesStorageNoViews,
+        FactId::StoresViewStorage,
+        FactId::EmitsDrop,
     ];
 
     /// The number of facts.
@@ -94,11 +122,21 @@ impl FactId {
 
     /// What the fact answers for a type parameter met by a concrete query,
     /// or a type argument an instance does not supply: the cautious answer of
-    /// the walk the fact replaces. The lend and borrow questions assume a
-    /// parameter's instance may hold a view, a pointer, or a handle; the
-    /// other walks answered no.
+    /// the walk the fact replaces. The lend and borrow questions, and the
+    /// emitter's store-order and aliasing questions, assume a parameter's
+    /// instance may hold a view, a pointer, or a handle; the other walks
+    /// answered no.
     pub(crate) fn opaque(self) -> bool {
-        matches!(self, FactId::CanHoldView | FactId::CanHoldPointer | FactId::LendCapable)
+        matches!(
+            self,
+            FactId::CanHoldView
+                | FactId::CanHoldPointer
+                | FactId::LendCapable
+                | FactId::HoldsHandle
+                | FactId::Viewable
+                | FactId::ReachesStorage
+                | FactId::ReachesStorageNoViews
+        )
     }
 }
 
@@ -293,6 +331,78 @@ pub(crate) fn step<'t>(fact: FactId, ty: &'t Ty, is_overlay: IsOverlay<'_>) -> S
                 also: Vec::new(),
             },
             TyKind::Array { element, .. } => Step::Follow(vec![(fact, element)]),
+            TyKind::Param(name) => Step::Param(name),
+            _ => Step::Stop,
+        },
+        FactId::HoldsHandle => match &ty.kind {
+            TyKind::Handle(_) | TyKind::Box(_) | TyKind::Unknown => Step::Holds,
+            TyKind::Array { element, .. } if !ty.is_slice() => Step::Follow(vec![(fact, element)]),
+            TyKind::Struct(name, args) => Step::Struct {
+                name,
+                args,
+                also: args.iter().map(|arg| (fact, arg)).collect(),
+            },
+            TyKind::Param(name) => Step::Param(name),
+            _ => Step::Stop,
+        },
+        FactId::Viewable => match &ty.kind {
+            TyKind::Scalar(_) | TyKind::Enum(_) | TyKind::Void | TyKind::Func(_) | TyKind::StaticStr => Step::Stop,
+            TyKind::Handle(name) if name == "String" || name == "Buffer" => Step::Holds,
+            TyKind::Handle(_) => Step::Stop,
+            TyKind::Struct(name, args) => Step::Struct {
+                name,
+                args,
+                also: args.iter().map(|arg| (fact, arg)).collect(),
+            },
+            TyKind::Param(name) => Step::Param(name),
+            _ => Step::Holds,
+        },
+        FactId::ReachesStorage | FactId::ReachesStorageNoViews => {
+            let views = fact == FactId::ReachesStorage;
+            match &ty.kind {
+                TyKind::Str | TyKind::CString if !views => Step::Stop,
+                TyKind::Array { .. } if !views && ty.is_slice() => Step::Stop,
+                TyKind::Scalar(_)
+                | TyKind::Enum(_)
+                | TyKind::Void
+                | TyKind::Handle(_)
+                | TyKind::Func(_)
+                | TyKind::StaticStr => Step::Stop,
+                TyKind::Box(inner) => Step::Follow(vec![(fact, inner)]),
+                TyKind::Array { element, .. } if !ty.is_slice() => Step::Follow(vec![(fact, element)]),
+                TyKind::Struct(name, args) => Step::Struct {
+                    name,
+                    args,
+                    also: args.iter().map(|arg| (fact, arg)).collect(),
+                },
+                TyKind::Param(name) => Step::Param(name),
+                _ => Step::Holds,
+            }
+        }
+        FactId::StoresViewStorage => {
+            if ty.is_slice() {
+                return Step::Holds;
+            }
+            match &ty.kind {
+                TyKind::Str | TyKind::StaticStr | TyKind::CString => Step::Holds,
+                TyKind::Array { element, .. } => Step::Follow(vec![(fact, element)]),
+                // Declared fields only: a parameter stops the walk, so the
+                // summary has no dependency on the arguments.
+                TyKind::Struct(name, args) => Step::Struct {
+                    name,
+                    args,
+                    also: Vec::new(),
+                },
+                _ => Step::Stop,
+            }
+        }
+        FactId::EmitsDrop => match &ty.kind {
+            TyKind::Handle(_) | TyKind::Box(_) => Step::Holds,
+            TyKind::Struct(name, args) => Step::Struct {
+                name,
+                args,
+                also: Vec::new(),
+            },
             TyKind::Param(name) => Step::Param(name),
             _ => Step::Stop,
         },

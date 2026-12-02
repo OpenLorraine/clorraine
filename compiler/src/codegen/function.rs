@@ -1831,41 +1831,7 @@ impl<'a> Emitter<'a> {
     /// may be the very handle another binding owns. A type parameter or an
     /// unknown type is assumed to hold one.
     fn type_holds_handle(&self, ty: &Ty) -> bool {
-        self.type_holds_handle_in(ty, &mut Vec::new())
-    }
-
-    /// The walk behind [`Self::type_holds_handle`]; `visiting` breaks
-    /// recursion through a recursive struct.
-    fn type_holds_handle_in(&self, ty: &Ty, visiting: &mut Vec<Ty>) -> bool {
-        let ty = self.substitute(ty);
-        match &ty.kind {
-            TyKind::Handle(_) | TyKind::Box(_) | TyKind::Param(_) | TyKind::Unknown => true,
-            TyKind::Array { element, extents } if extents.iter().all(Option::is_some) => {
-                self.type_holds_handle_in(element, visiting)
-            }
-            TyKind::Struct(name, args) => {
-                if visiting.contains(&ty) {
-                    return false;
-                }
-                visiting.push(ty.clone());
-                let holds = args.iter().any(|arg| self.type_holds_handle_in(arg, visiting))
-                    || self
-                        .sema
-                        .table
-                        .struct_fields(name)
-                        .unwrap_or(&[])
-                        .iter()
-                        .any(|(field, _)| {
-                            self.sema
-                                .table
-                                .instance_field(&ty, field)
-                                .is_none_or(|field_ty| self.type_holds_handle_in(&field_ty, visiting))
-                        });
-                visiting.pop();
-                holds
-            }
-            _ => false,
-        }
+        self.sema.table.holds_handle(&self.substitute(ty))
     }
 
     /// True when an owning store through `pointer` must evaluate `value`
@@ -1907,43 +1873,7 @@ impl<'a> Emitter<'a> {
     /// Any other owned handle (a file, a window, a user handle) is opaque:
     /// safe code cannot derive a string or array view from it.
     fn type_viewable(&self, ty: &Ty) -> bool {
-        self.type_viewable_in(ty, &mut Vec::new())
-    }
-
-    /// The walk behind [`Self::type_viewable`]; `visiting` breaks recursion
-    /// through a recursive struct.
-    fn type_viewable_in(&self, ty: &Ty, visiting: &mut Vec<Ty>) -> bool {
-        let ty = self.substitute(ty);
-        match &ty.kind {
-            TyKind::Scalar(_)
-            | TyKind::Enum(_)
-            | TyKind::Void
-            | TyKind::Func(_)
-            | TyKind::StaticStr => false,
-            TyKind::Handle(name) => name == "String" || name == "Buffer",
-            TyKind::Struct(name, args) => {
-                if visiting.contains(&ty) {
-                    return false;
-                }
-                visiting.push(ty.clone());
-                let viewable = args.iter().any(|arg| self.type_viewable_in(arg, visiting))
-                    || self
-                        .sema
-                        .table
-                        .struct_fields(name)
-                        .unwrap_or(&[])
-                        .iter()
-                        .any(|(field, _)| {
-                            self.sema
-                                .table
-                                .instance_field(&ty, field)
-                                .is_none_or(|field_ty| self.type_viewable_in(&field_ty, visiting))
-                        });
-                visiting.pop();
-                viewable
-            }
-            _ => true,
-        }
+        self.sema.table.viewable(&self.substitute(ty))
     }
 
     /// True when a value of `ty` can hold a view or a pointer, and so can
@@ -1956,54 +1886,7 @@ impl<'a> Emitter<'a> {
     /// its type arguments as well as its fields (a growable array of views
     /// stores them behind a handle).
     fn type_reaches_storage(&self, ty: &Ty, views: bool) -> bool {
-        self.type_reaches_storage_in(ty, views, &mut Vec::new())
-    }
-
-    /// The walk behind [`Self::type_reaches_storage`]; `visiting` holds the
-    /// struct instances on the current path, so a recursive type (a boxed
-    /// list node) is examined once.
-    fn type_reaches_storage_in(&self, ty: &Ty, views: bool, visiting: &mut Vec<Ty>) -> bool {
-        let ty = self.substitute(ty);
-        match &ty.kind {
-            // A string or array view, when views do not count.
-            TyKind::Str | TyKind::CString if !views => false,
-            TyKind::Array { extents, .. } if !views && extents.iter().any(Option::is_none) => false,
-            // An owned handle or box is unique, a function pointer names code,
-            // and a static string names static storage: none of them can lead
-            // to a binding's value.
-            TyKind::Scalar(_)
-            | TyKind::Enum(_)
-            | TyKind::Void
-            | TyKind::Handle(_)
-            | TyKind::Func(_)
-            | TyKind::StaticStr => false,
-            TyKind::Box(inner) => self.type_reaches_storage_in(inner, views, visiting),
-            TyKind::Array { element, extents } if extents.iter().all(Option::is_some) => {
-                self.type_reaches_storage_in(element, views, visiting)
-            }
-            TyKind::Struct(name, args) => {
-                if visiting.contains(&ty) {
-                    return false;
-                }
-                visiting.push(ty.clone());
-                let reaches = args.iter().any(|arg| self.type_reaches_storage_in(arg, views, visiting))
-                    || self
-                        .sema
-                        .table
-                        .struct_fields(name)
-                        .unwrap_or(&[])
-                        .iter()
-                        .any(|(field, _)| {
-                            self.sema
-                                .table
-                                .instance_field(&ty, field)
-                                .is_none_or(|field_ty| self.type_reaches_storage_in(&field_ty, views, visiting))
-                        });
-                visiting.pop();
-                reaches
-            }
-            _ => true,
-        }
+        self.sema.table.reaches_storage(&self.substitute(ty), views)
     }
 
     fn emit_assign(&mut self, span: crate::span::Span, target: &Place, value: &Value) {

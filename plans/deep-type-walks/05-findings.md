@@ -50,3 +50,11 @@
 | RV-603 | 4 | MINOR | compiler/tests/deep_type_walks_spec_test.rs | fixed: `should_release_a_boxed_list_temporary_when_its_statement_ends` (a `Box` list temporary lent to `borrow` and plain parameters; red on 701c5d3f: drops after `after`) |
 | SR-none | 4 | — | semantics review | clean; the `is_lend_capable` doc sentence on type parameters tightened (a function type that mentions one answers no) |
 | EI-none | 4 | — | emission-integrity audit | clean: the 196-pair set identical and 196/196 strict builds; 37 variant programs at the moved release points build and run on host, freestanding, and both m68k crts |
+| SR-701 | 5 | MINOR | compiler/tests/deep_type_walks_spec_test.rs | fixed: the parameter-aliasing store at depth 40 (`g(x, x.s)`) pinned, `read 1` before `drop 1`, equal to depth 4 |
+| SR-702 | 2 (found in the Phase 5 semantics review) | MAJOR | types/facts/summary.rs | fixed: the summary pass folds each `(fact, subterm)` once per field evaluation (facts that follow type arguments met each argument twice, doubling per level: a written `W^20<i32>` field took 6.6 s); pinned by folds at 10 and 20 levels (unfixed: 14,537 and 14,680,415) |
+| RV-701 | 5 | MINOR | CHANGELOG.md, known limitations | fixed: "no longer doubles per level", 95 levels about 8 s; a known-limitations row for a value near the instance limit until Phase 6 |
+| RV-702 | 5 | MINOR | compiler/tests/deep_type_walks_spec_test.rs | fixed: ST-68 uses the 10 s bound |
+| RV-703 | 5 | MINOR | compiler/tests (ST-6b, ST-51 at 95 levels) | recorded: 8.3 s of the 10 s CPU bound; re-measured after Phase 6's drop helpers |
+| RV-704 | 5 | MINOR | types/facts/defs.rs | fixed: the `opaque` doc names the emitter's store-order questions |
+| EI-701 | 5 | MAJOR | types/facts/summary.rs | same defect as SR-702, fixed by the per-field memo; rebuilt and re-timed: a written `W^n<i32>` field at 20/30/40 levels 0.01/0.02/0.05 s (was 6.58 s at 20, over 118 s at 40); otherwise clean (the 196-pair set identical, 54 strict builds, store-order and drop decisions equal to bf974831); `>>>>[2]` parse shape added to #185 |
+| MS-none | 5 | — | memory-safety audit | clean (about 30 probes to depth 95 under ASan; wrong-order mutations of the emitted C are caught); pre-existing: a field access on a type-parameter value is not checked per instance, filed as #189 with a known-limitations row |

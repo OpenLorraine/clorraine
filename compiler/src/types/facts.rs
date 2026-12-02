@@ -27,8 +27,6 @@ use super::{Ty, TyKind};
 pub(crate) mod cycles;
 pub(crate) mod defs;
 pub(crate) mod graph;
-#[cfg(test)]
-pub(crate) mod reference;
 pub(crate) mod summary;
 #[cfg(test)]
 mod engine_tests;

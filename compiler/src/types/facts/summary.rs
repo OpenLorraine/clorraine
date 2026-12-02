@@ -158,13 +158,22 @@ impl TypeFacts {
             }
         }
         let mut consulted = Vec::new();
+        let mut seen = HashSet::new();
         while let Some((number, fact, field)) = pending.pop() {
             let unit = unit_of(number, fact, field);
             queued[unit] = false;
             count!(facts, evaluations);
             let mut contribution = Contribution::default();
             consulted.clear();
-            facts.contribute(fact, decls[number].fields[field], &facts.params[number], &mut contribution, &mut consulted);
+            seen.clear();
+            facts.contribute(
+                fact,
+                decls[number].fields[field],
+                &facts.params[number],
+                &mut contribution,
+                &mut consulted,
+                &mut seen,
+            );
             for &summary in &consulted {
                 if !registered[unit].contains(&summary) {
                     registered[unit].push(summary);
@@ -207,14 +216,31 @@ impl TypeFacts {
 
     /// Folds one field term of a declaration with parameters `params` into
     /// `out`, recording in `consulted` every summary read.
-    fn contribute(&self, fact: FactId, ty: &Ty, params: &[String], out: &mut Contribution, consulted: &mut Vec<usize>) {
+    ///
+    /// A fact that follows a struct's type arguments as well as its fields
+    /// meets an argument twice, once through the declaration's dependency on
+    /// it and once directly; `seen` holds the `(fact, subterm)` pairs this
+    /// field has already folded, by the subterm's address, so each is folded
+    /// once and the work stays linear in the size of the written term.
+    fn contribute(
+        &self,
+        fact: FactId,
+        ty: &Ty,
+        params: &[String],
+        out: &mut Contribution,
+        consulted: &mut Vec<usize>,
+        seen: &mut HashSet<(FactId, *const Ty)>,
+    ) {
+        if !seen.insert((fact, ty as *const Ty)) {
+            return;
+        }
         count!(self, folds);
         match step(fact, ty, &|name| self.is_overlay(name)) {
             Step::Holds => out.holds = true,
             Step::Stop => {}
             Step::Follow(parts) => {
                 for (part_fact, part) in parts {
-                    self.contribute(part_fact, part, params, out, consulted);
+                    self.contribute(part_fact, part, params, out, consulted, seen);
                 }
             }
             Step::Param(name) => match params.iter().position(|param| param == name) {
@@ -228,18 +254,20 @@ impl TypeFacts {
             Step::Struct { name, args, also } => {
                 if let Some(&number) = self.index.get(name) {
                     let target = number * FactId::COUNT + fact.index();
-                    consulted.push(target);
+                    if !consulted.contains(&target) {
+                        consulted.push(target);
+                    }
                     let summary = &self.summaries[target];
                     out.holds |= summary.holds;
                     for &(dep_fact, position) in &summary.depends {
                         match args.get(position) {
-                            Some(arg) => self.contribute(dep_fact, arg, params, out, consulted),
+                            Some(arg) => self.contribute(dep_fact, arg, params, out, consulted, seen),
                             None => out.holds |= dep_fact.opaque(),
                         }
                     }
                 }
                 for (part_fact, part) in also {
-                    self.contribute(part_fact, part, params, out, consulted);
+                    self.contribute(part_fact, part, params, out, consulted, seen);
                 }
             }
         }

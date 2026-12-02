@@ -2905,23 +2905,7 @@ impl<'a> Emitter<'a> {
     /// because the retention question is only ever asked of a concrete
     /// destination type.
     fn stores_view_storage(&self, ty: &Ty) -> bool {
-        match &ty.kind {
-            TyKind::Str | TyKind::StaticStr | TyKind::CString => true,
-            // A slice is a view of its owner's storage, so its initializer's
-            // backing must outlive the program exactly like a `str` view.
-            TyKind::Array { .. } if ty.is_slice() => true,
-            TyKind::Array { element, .. } => self.stores_view_storage(element),
-            TyKind::Struct(name, _) => self
-                .sema
-                .table
-                .struct_fields(name)
-                .is_some_and(|fields| {
-                    fields
-                        .iter()
-                        .any(|(_, field)| self.stores_view_storage(field))
-                }),
-            _ => false,
-        }
+        self.sema.table.stores_view_storage(ty)
     }
 
     /// Renders a call whose result lands in `destination`.
