@@ -1,0 +1,20 @@
+// Layout pins for the deep type walks size table: handles, boxes, and the
+// growable array in struct fields and generic instances. Accepted on the
+// host and hosted-amiga profiles.
+module zoo.heap;
+
+import { Array } from std.mem;
+
+struct Node { s: String; next: Box<Node>?; tag: u8; }
+struct Tree { s: String; kids: Array<Tree>; tag: u8; }
+struct Bag<T> { items: Array<T>; one: Box<T>?; n: u16; }
+struct Two<T> { a: T; b: T; }
+
+func useBag(borrow b: Bag<Node>, borrow t: Two<Bag<u32> >, borrow r: Tree): i32 {
+    return 0;
+}
+
+func main(): i32 {
+    let t: Two<u8> = Two<u8> {};
+    return 0;
+}

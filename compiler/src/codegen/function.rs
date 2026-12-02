@@ -685,23 +685,20 @@ impl<'a> Emitter<'a> {
 
     /// Reports W10004 when the summed frame of the function is too large.
     ///
-    /// Every local, parameter, and temporary contributes; a size the type
-    /// table does not model yet suppresses the warning rather than guessing.
+    /// Every local, parameter, and temporary contributes its exact size; one
+    /// whose size the type table does not model is left out rather than
+    /// guessed, so it cannot hide the rest of the frame.
     fn check_stack_frame(&mut self, function: &'a ir::Function, span: crate::span::Span) {
         let limit = self.profile.stack_frame_limit();
-        let mut total = 0usize;
-        for ty in function
-            .params
-            .iter()
-            .map(|param| &param.ty)
-            .chain(function.locals.iter().map(|local| &local.ty))
-            .chain(function.temps.iter())
-        {
-            match self.sema.table.size_of(&self.substitute(ty)) {
-                Some(size) => total = total.saturating_add(size),
-                None => return,
-            }
-        }
+        let total = frame_bytes(
+            function
+                .params
+                .iter()
+                .map(|param| &param.ty)
+                .chain(function.locals.iter().map(|local| &local.ty))
+                .chain(function.temps.iter())
+                .map(|ty| self.sema.table.size_of(&self.substitute(ty))),
+        );
         if total > limit {
             self.warn(
                 "W10004",
@@ -5878,11 +5875,29 @@ fn note_value(value: &Value, read: &mut BTreeSet<String>, null_shape: &impl Fn(&
     }
 }
 
+/// The bytes a stack frame needs for values of these sizes.
+///
+/// A value whose size is unknown is left out rather than guessed, so it
+/// cannot hide the size of the others.
+fn frame_bytes(sizes: impl IntoIterator<Item = Option<usize>>) -> usize {
+    sizes
+        .into_iter()
+        .flatten()
+        .fold(0usize, |total, size| total.saturating_add(size))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ast::ScalarType;
     use crate::ir::Value;
+
+    #[test]
+    fn a_frame_with_one_unknown_value_still_counts_the_others() {
+        assert_eq!(frame_bytes([Some(2048), None, Some(4)]), 2052);
+        assert_eq!(frame_bytes([None, None]), 0);
+        assert_eq!(frame_bytes([Some(usize::MAX), Some(1)]), usize::MAX);
+    }
 
     /// An `i32` literal value.
     fn int(value: i128) -> Value {

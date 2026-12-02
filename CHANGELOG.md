@@ -47,9 +47,47 @@
   (`u32(2166136261)`, `raw u32(…)`, `E(…)`) converts the literal's value
   without a range check, as before. `-2147483648` still fits; hex and binary
   literals are unchanged.
+- A written type larger than 2^31 − 1 bytes, the largest size the profile's
+  `isize` holds on every profile, reports the new `E11202` ("type 'Big' is too
+  large for profile 'host' (2147483648 bytes)") once: at a struct declaration
+  whose own size is too large, or at the written array or generic instance
+  that is. A use of a reported struct, or of a generic struct whose own field
+  is reported, does not report again. Such written types used to compile and
+  then fail the m68k C build (part of #172; a type that is never written, such
+  as an inferred local or an instance created by a generic body, is not yet
+  reported).
+- An array extent that depends on itself reports `E10224` ("expression is not
+  constant") at each extent of the cycle: a `sizeof` cycle
+  (`struct A { x: u8[sizeof(A)]; }`, which used to report `E10226`, "array
+  extent must be greater than zero"), a cycle through a nested `sizeof` or an
+  array of pointers (`p: raw u8[sizeof(A)]`, stored inline), and an
+  `offsetof` of a field that the extent itself moves
+  (`struct A { v: u32; x: u8[offsetof(A, w)]; w: u32; }`). The last forms used
+  to fold to a wrong length. An `offsetof` of an earlier field of the same
+  struct, or of the field the extent is written in, still folds.
+- A `sizeof` or `offsetof` in a constant of a generic instance whose layout
+  counts more than 4,096 generic instances (the instance itself plus, along
+  every path, the generic instances it holds by value), such as a branching
+  generic chain `X_k<T> { a: X_{k-1}<A<T>>; b: X_{k-1}<B<T>>; }` 9 or more
+  levels deep, reports `E10224`; it used to fold, in time exponential in the
+  depth.
+- The 68000 stack-frame warning `W10004` counts the exact size of every
+  parameter, local, and temporary at any nesting depth, and leaves out only a
+  value whose size is unknown. It used to stay silent for a function with a
+  struct nested more than 32 levels deep, or with any value of unknown size,
+  so such functions can now warn.
 
 ### Fixed
 
+- Array extents that use `sizeof`, `offsetof`, `len`, or a constant fold
+  against final sizes whatever the declaration order: in struct fields,
+  module `let` and `const` types, enum member values, and function parameter
+  and result types (#170). A field used to get a too-small array (`u8 buf[4]`
+  for a 12-byte type), a module array's `len` folded to 0, and a call into a
+  parameter `u8[sizeof(B)]` declared before `B` was rejected with a false
+  `E10200`.
+- `sizeof` and `offsetof` of a struct nested more than 32 levels deep fold to
+  its exact size and offset; they used to report a false `E10224` (#174).
 - Deep nesting no longer crashes `clc`, `clorraine`, or `clorraine-lsp` with a
   stack overflow: the three binaries run the compiler on a thread that reserves
   512 MiB of stack (address space, not memory), and the parser stops at the

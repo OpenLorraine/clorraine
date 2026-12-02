@@ -534,6 +534,24 @@ impl<'a> ConstFolder<'a> {
         if let Some(values) = self.enum_values.get(enum_name) {
             return Some(values.clone());
         }
+        let (values, complete) = self.fold_enum_members(enum_name, None)?;
+        if !complete {
+            return None;
+        }
+        self.enum_values.insert(enum_name.to_owned(), values.clone());
+        Some(values)
+    }
+
+    /// Folds an enum's members in declaration order, stopping after `stop_at`
+    /// when it is given; returns the values folded and whether every member
+    /// up to the stop folded.
+    ///
+    /// A member is folded only from the members before it, so reading one
+    /// member never needs a later one: an extent may read `E.a` while a later
+    /// member measures the struct that holds the extent. Returns `None` when
+    /// the enum is unknown or its walk is already active (a member that reads
+    /// itself or a later member).
+    fn fold_enum_members(&mut self, enum_name: &str, stop_at: Option<&str>) -> Option<(Vec<(String, i128)>, bool)> {
         let key = format!("#{enum_name}::@values");
         if !self.active.insert(key.clone()) {
             return None;
@@ -580,22 +598,20 @@ impl<'a> ConstFolder<'a> {
                         },
                     );
                     current = value.wrapping_add(1);
+                    if stop_at == Some(declared.name.as_str()) {
+                        break;
+                    }
                 }
                 self.extents = saved_extents;
                 self.module = saved_module;
-                if complete {
-                    result = Some(values);
-                }
+                result = Some((values, complete));
             }
         }
         self.active.remove(&key);
-        if let Some(values) = &result {
-            self.enum_values.insert(enum_name.to_owned(), values.clone());
-        }
         result
     }
 
-    /// Folds one enum member through the shared member walk.
+    /// Folds one enum member from the members up to it.
     ///
     /// A computed member is read from the walk's cache, so a backward
     /// reference does not start a nested walk. The value is returned even when
@@ -604,18 +620,17 @@ impl<'a> ConstFolder<'a> {
     /// later member read an earlier out-of-range member without a false
     /// "not constant" cascade.
     fn fold_enum_member(&mut self, enum_name: &str, member: &str) -> Option<FoldValue> {
-        if let Some(cached) = self.values.get(&format!("#{enum_name}::{member}")).copied() {
-            if let ConstValue::Int(value) = cached.value {
-                let context = self.table.enum_backing(enum_name).and_then(integer_scalar);
-                return Some(FoldValue {
-                    scalar: context,
-                    value: ConstValue::Int(value),
-                });
-            }
-        }
-        let values = self.enum_member_values(enum_name)?;
-        let value = values.iter().find(|(name, _)| name == member)?.1;
         let context = self.table.enum_backing(enum_name).and_then(integer_scalar);
+        let value = match self.values.get(&format!("#{enum_name}::{member}")).copied() {
+            Some(FoldValue {
+                value: ConstValue::Int(value),
+                ..
+            }) => value,
+            _ => {
+                let (values, _) = self.fold_enum_members(enum_name, Some(member))?;
+                values.iter().find(|(name, _)| name == member)?.1
+            }
+        };
         Some(FoldValue {
             scalar: context,
             value: ConstValue::Int(value),
@@ -716,15 +731,19 @@ impl<'a> ConstFolder<'a> {
     }
 }
 
+/// Reports `E10224`: the expression at `span` is not constant.
+pub fn report_not_constant(span: Span, diagnostics: &mut Diagnostics) {
+    diagnostics.push(
+        Diagnostic::error("E10224", "expression is not constant", span)
+            .with_help("use literals, `const` bindings, enum members, and supported operators"),
+    );
+}
+
 /// Reports a failed constant fold, when the failure has a diagnostic.
 fn report(error: Option<ConstError>, diagnostics: &mut Diagnostics) {
     match error {
         None => {}
-        Some(ConstError::NotConstant(span)) => diagnostics.push(
-            Diagnostic::error("E10224", "expression is not constant", span).with_help(
-                "use literals, `const` bindings, enum members, and supported operators",
-            ),
-        ),
+        Some(ConstError::NotConstant(span)) => report_not_constant(span, diagnostics),
         Some(ConstError::EmbedStaged(span)) => diagnostics.push(
             Diagnostic::error("E90006", "'embed' is not yet supported", span).with_help(
                 "load the asset at run time; `embed` is staged for a later release",

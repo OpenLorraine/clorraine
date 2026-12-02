@@ -1,0 +1,70 @@
+// Layout pins for the deep type walks size table: padding, nested and
+// generic instances, arrays of structs, enum fields, pointer-sized fields,
+// extents that measure other structs, a 30-level chain, and a 10-level
+// diamond. Accepted on every profile.
+module zoo.layout;
+
+enum Color: u8 { red, green }
+enum Wide: u32 { a = 70000 }
+
+struct Pad { a: u8; b: u32; c: u16; d: f64; e: bool; }
+struct Inner { x: i16; y: u8; }
+struct Outer { i: Inner; arr: Inner[3]; m: u16[2][3]; c: Color; w: Wide; }
+struct Ptrs { p: raw u8; f: func(i32): i32; s: static str; c: cstring; q: raw Outer; }
+struct Pair<A, B> { a: A; b: B; }
+struct W<T> { v: T; }
+struct Holder { p: Pair<u8, f64>; w: W<W<u16>>; arr: Pair<i8, u32>[2]; }
+struct Sized { buf: u8[sizeof(Pad)]; n: u32[sizeof(Inner)]; o: u8[offsetof(Pad, d)]; h: u8[sizeof(Holder)]; }
+struct C0 { v: u32; }
+struct C1 { a: C0; }
+struct C2 { a: C1; }
+struct C3 { a: C2; }
+struct C4 { a: C3; }
+struct C5 { a: C4; }
+struct C6 { a: C5; }
+struct C7 { a: C6; }
+struct C8 { a: C7; }
+struct C9 { a: C8; }
+struct C10 { a: C9; }
+struct C11 { a: C10; }
+struct C12 { a: C11; }
+struct C13 { a: C12; }
+struct C14 { a: C13; }
+struct C15 { a: C14; }
+struct C16 { a: C15; }
+struct C17 { a: C16; }
+struct C18 { a: C17; }
+struct C19 { a: C18; }
+struct C20 { a: C19; }
+struct C21 { a: C20; }
+struct C22 { a: C21; }
+struct C23 { a: C22; }
+struct C24 { a: C23; }
+struct C25 { a: C24; }
+struct C26 { a: C25; }
+struct C27 { a: C26; }
+struct C28 { a: C27; }
+struct C29 { a: C28; }
+struct C30 { a: C29; }
+struct D0 { v: u8; }
+struct D1 { a: D0; b: D0; }
+struct D2 { a: D1; b: D1; }
+struct D3 { a: D2; b: D2; }
+struct D4 { a: D3; b: D3; }
+struct D5 { a: D4; b: D4; }
+struct D6 { a: D5; b: D5; }
+struct D7 { a: D6; b: D6; }
+struct D8 { a: D7; b: D7; }
+struct D9 { a: D8; b: D8; }
+struct D10 { a: D9; b: D9; }
+
+func main(): i32 {
+    let p: Pair<u16, Pad> = Pair<u16, Pad> {};
+    let w: W<W<W<Outer>>> = W<W<W<Outer>>> {};
+    let h: Holder = Holder {};
+    let s: Sized = Sized {};
+    let q: Ptrs = Ptrs {};
+    let c: C30 = C30 {};
+    let d: D10 = D10 {};
+    return 0;
+}

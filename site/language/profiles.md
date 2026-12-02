@@ -74,6 +74,8 @@ promise of ABI stability across releases yet.
 
 A construct the selected profile cannot lower is rejected, not silently
 emulated. The diagnostic is `E11200`. An unknown profile name is `E11201`.
+A type larger than the largest size the profile's `isize` holds (2^31 − 1
+bytes on every profile) is `E11202`.
 
 ## Learn more
 

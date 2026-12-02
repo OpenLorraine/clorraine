@@ -15,13 +15,14 @@ use std::collections::BTreeMap;
 
 use crate::ast::{Expr, ExprKind, Mode, ScalarType};
 
+pub(crate) mod facts;
 mod keys;
 mod layout;
 mod table;
 
 pub(crate) use keys::{closure_key, type_component, type_key, view_element, view_type};
 pub use layout::AbiLayout;
-pub use table::{resolve_ty, resolve_ty_folded, resolve_ty_with, resolve_ty_with_alias, FuncSig, TypeParamSig, TypeTable};
+pub use table::{resolve_ty, resolve_ty_folded, resolve_ty_with, resolve_ty_with_alias, FuncSig, TypeParamSig, TypeTable, MAX_TYPE_BYTES};
 
 /// A checked type: a shape plus the `?` empty-state flag.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

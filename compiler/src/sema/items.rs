@@ -38,6 +38,7 @@ impl Checker<'_, '_> {
                 decl.span,
             );
         }
+        self.check_struct_size(decl);
         self.type_params = decl.type_params.iter().map(|p| p.name.clone()).collect();
         let mut reported_recursion = false;
         for field in &decl.fields {
@@ -87,6 +88,99 @@ impl Checker<'_, '_> {
             }
         }
         self.type_params.clear();
+    }
+
+    /// Reports `E11202` at a struct declaration that is larger than any
+    /// profile can hold.
+    ///
+    /// A struct that is too large only because a field's own type is too large
+    /// is left to that field: the field's written array or instance, or the
+    /// struct declaration it names, carries the one report.
+    fn check_struct_size(&mut self, decl: &StructDecl) {
+        // A duplicate name keeps one declaration in the table; another
+        // declaration of the name is not the one measured.
+        if !decl.type_params.is_empty() || !self.table.keeps_struct_declared_at(&decl.name, decl.name_span) {
+            return;
+        }
+        let ty = Ty::struct_(decl.name.clone());
+        let Some(size) = self.table.too_large(&ty) else {
+            return;
+        };
+        let fields = self.table.struct_fields(&decl.name).unwrap_or(&[]);
+        if fields.iter().any(|(_, field)| self.table.too_large(field).is_some()) {
+            return;
+        }
+        self.report_too_large(&ty, size, decl.name_span);
+    }
+
+    /// Reports `E11202` once at each array or generic instance written in
+    /// `ty` that is too large on its own; returns true when `resolved`, the
+    /// same type resolved, is too large.
+    ///
+    /// A node is too large on its own when none of its parts is: an array
+    /// whose element is too large, an instance with a too-large argument, and
+    /// an instance of a declaration with a field too large whatever the
+    /// arguments are left to that part, which carries the report. A named
+    /// struct is never reported where it is used, because its declaration
+    /// carries the report. A pointee, a box element, and a function signature
+    /// are checked as written types of their own; they do not make the
+    /// pointer, box, or function too large.
+    pub(super) fn check_written_size(&mut self, ty: &Type, resolved: &Ty) -> bool {
+        let mut part_too_large = false;
+        match (&ty.kind, &resolved.kind) {
+            (TypeKind::Array { element, .. }, TyKind::Array { element: inner, .. }) => {
+                part_too_large = self.check_written_size(element, inner);
+            }
+            (TypeKind::Raw(inner), TyKind::Raw(pointee)) => {
+                self.check_written_size(inner, pointee);
+            }
+            (TypeKind::Function { params, returns }, TyKind::Func(signature)) => {
+                for (param, resolved) in params.iter().zip(&signature.params) {
+                    self.check_written_size(&param.ty, &resolved.ty);
+                }
+                self.check_written_size(returns, &signature.returns);
+            }
+            (TypeKind::Named { args, .. }, TyKind::Struct(name, resolved_args)) => {
+                for (arg, resolved) in args.iter().zip(resolved_args) {
+                    part_too_large |= self.check_written_size(arg, resolved);
+                }
+                let declared = self.table.struct_fields(name).unwrap_or(&[]);
+                part_too_large |= declared.iter().any(|(_, field)| self.table.too_large(field).is_some());
+            }
+            (TypeKind::Named { args, .. }, TyKind::Box(element)) => {
+                if let [arg] = args.as_slice() {
+                    self.check_written_size(arg, element);
+                }
+            }
+            _ => {}
+        }
+        let Some(size) = self.table.too_large(resolved) else {
+            return false;
+        };
+        let written = match &resolved.kind {
+            TyKind::Array { .. } => !resolved.is_slice(),
+            TyKind::Struct(_, args) => !args.is_empty(),
+            _ => false,
+        };
+        if written && !part_too_large && !self.size_reports.contains(&ty.span) {
+            self.size_reports.push(ty.span);
+            self.report_too_large(resolved, size, ty.span);
+        }
+        true
+    }
+
+    /// Reports `E11202` for `ty` with its size.
+    fn report_too_large(&mut self, ty: &Ty, size: usize, span: Span) {
+        self.error(
+            "E11202",
+            format!(
+                "type '{}' is too large for profile '{}' ({size} bytes)",
+                ty.display(),
+                self.profile.name()
+            ),
+            "split the data or allocate it at run time",
+            span,
+        );
     }
 
     /// Checks an enum declaration.
@@ -285,6 +379,16 @@ impl Checker<'_, '_> {
                         Some(size) => {
                             let folded = self.folder.integer_at(size, Some(ScalarType::Usize));
                             match folded {
+                                Some(_) if self.table.extent_unfolded(size) => {
+                                    // The table left this field's or
+                                    // global's extent unfolded because it
+                                    // depends on itself; a fold here measures
+                                    // around that cycle, so trusting it would
+                                    // give the field a length the table does
+                                    // not have.
+                                    crate::consts::report_not_constant(size.span, self.diagnostics);
+                                    valid = false;
+                                }
                                 Some(value) => {
                                     if value <= 0 {
                                         self.error(

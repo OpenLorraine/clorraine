@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-02 09:41
-> **Progress**: 0/60 tasks (0%)
+> **Last Updated**: 2026-12-02 13:17
+> **Progress**: 10/60 tasks (17%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -55,37 +55,41 @@ turn green; a timed shape that needs several phases is written in the last of th
 
 ## Phase 1: Sizes and layout
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Phase baseline tree**: 74060efd14cc21650b86e2ae42d0165a5e836ece (base commit 86e075c0; scope mode: strict)
 > **Reasoning**: high — reorders the type-table build; layouts must stay byte-identical
 
 ### Step 1.1: Specification tests
 
 **Reference**: [03-01](03-01-sizes-and-layout.md) · AR-8, AR-13, AR-16, AR-23, AR-28, AR-30
 
-- [ ] 1.1.1 [spec-author] Spec amendments for E11202 at 2^31 − 1 bytes (`spec/14-diagnostics.md` §11 row; `spec/15-profiles.md` target-size sentence, a rule row, and the §5 table row; `site/language/profiles.md`'s diagnostics list); golden `spec/tests/compile-fail/E11202_type_too_large.clo` (ST-61); registry consumers (`ASSERTED_CODES`, `UNACCEPTABLE_CODES`, the two registry counts 119 → 120); create `compiler/tests/deep_type_walks_spec_test.rs` with the 07 §Fixtures helpers (the widened `Tok` fixture, builders, the `RDC_ASAN` convention, profile skips, `LONG_CHAIN_TIMEOUT`) and ST-20..ST-31, ST-59, ST-64, ST-69; create an empty `compiler/tests/deep_type_walks_impl_test.rs`
-- [ ] 1.1.2 Red phase: run the Phase 1 cases on the base (each later phase's red phase runs on the previous phase's head); record which fail and why (guards: ST-25, ST-27, ST-30, ST-31 at n = 2, ST-64; ST-23 reports E10226 today); record the emission set (01 §Compatibility) and, from the baseline tree, the base size table (07 §Old-vs-new comparisons)
+- [x] 1.1.1 [spec-author] Spec amendments for E11202 at 2^31 − 1 bytes (`spec/14-diagnostics.md` §11 row; `spec/15-profiles.md` target-size sentence, a rule row, and the §5 table row; `site/language/profiles.md`'s diagnostics list); golden `spec/tests/compile-fail/E11202_type_too_large.clo` (ST-61); registry consumers (`ASSERTED_CODES`, `UNACCEPTABLE_CODES`, the two registry counts 119 → 120); create `compiler/tests/deep_type_walks_spec_test.rs` with the 07 §Fixtures helpers (the widened `Tok` fixture, builders, the `RDC_ASAN` convention, profile skips, `LONG_CHAIN_TIMEOUT`) and ST-20..ST-31, ST-59, ST-64, ST-69; create an empty `compiler/tests/deep_type_walks_impl_test.rs` ✅ (completed: 2026-12-02 10:45)
+- [x] 1.1.2 Red phase: run the Phase 1 cases on the base (each later phase's red phase runs on the previous phase's head); record which fail and why (guards: ST-25, ST-27, ST-30, ST-31 at n = 2, ST-64; ST-23 reports E10226 today); record the emission set (01 §Compatibility) and, from the baseline tree, the base size table (07 §Old-vs-new comparisons) ✅ (completed: 2026-12-02 10:45)
+  - Red (on 86e075c0): ST-20 (`4 12`), ST-21 and ST-22 (the C build rejects an extent too small), ST-23 (E10226), ST-24 (E10224 past the cutoff), ST-26, ST-28, ST-29 (accepted), ST-31 at n = 31 (no W10004), ST-69 (signature: false `E10200 ... 'u8[0]'`), ST-61 (golden accepted).
+  - Guards pass: ST-25, ST-27, ST-30, ST-31 at n = 2, ST-64. ST-59 passes before implementation because `--explain` reads the registry row 1.1.1 added to spec 14.
+  - Emission set: 196 (profile, program) pairs, [emission-set.txt](emission-set.txt). Base size table: `compiler/tests/fixtures/deep_type_walks/base-sizes.txt` (154 rows: the emission set plus two layout zoos, both layouts).
+  - Observed: the base hangs on `struct Node { s: String; next: Box<Node>?; kids: Array<Node>; }` (the `Box` rule follows `raw` pointees, so it fans out like #168); Phase 3 covers it.
 
 ### Step 1.2: Implementation
 
 **Reference**: 03-01 §Proposed Changes 1-9
 
-- [ ] 1.2.1 Pending extents in struct fields and module `let`/`const` types; the declaration graph, the shared iterative SCC routine, the worklist, and the by-value fact with argument mappings — `compiler/src/types/table.rs`, `compiler/src/types/facts.rs`, `compiler/src/types/facts/graph.rs`
-- [ ] 1.2.2 The size graph (struct, pending-extent, global, `const`, and enum nodes; substitution-aware edges) and the component pass in reverse topological order, resolving extents and enum member values with `ConstFolder::for_extents` against finished sizes and recording packed and ABI sizes (`resolve_sizes` replaces `resolve_constant_extents`); function signatures resolved afterwards — `compiler/src/types/table.rs`, `compiler/src/consts/mod.rs`
-- [ ] 1.2.3 Size queries read recorded sizes; instance sizes by explicit-stack post-order with the known-answer cache, the cyclic-component and budget rules, and the build-time assertion; delete `size_of_at`'s and `AbiLayout`'s depth cutoffs — `compiler/src/types/{table,layout}.rs`
-- [ ] 1.2.4 E11202 above 2^31 − 1 bytes: `too_large` recording and the sema reports at AR-28's sites; enum backing stored unknown on E10211 (AR-23) — `compiler/src/types/table.rs`, `compiler/src/sema/items.rs`
-- [ ] 1.2.5 W10004 uses exact sizes and skips only an unknown local — `compiler/src/codegen/function.rs`
-- [ ] 1.2.6 Green phase: ST-20..ST-31, ST-59, ST-61, ST-64, ST-69 pass; the workspace suite passes
+- [x] 1.2.1 Pending extents in struct fields and module `let`/`const` types; the declaration graph, the shared iterative SCC routine, the worklist, and the by-value fact with argument mappings — `compiler/src/types/table.rs`, `compiler/src/types/facts.rs`, `compiler/src/types/facts/graph.rs` ✅ (completed: 2026-12-02 10:57)
+- [x] 1.2.2 The size graph (struct, pending-extent, global, `const`, and enum nodes; substitution-aware edges) and the component pass in reverse topological order, resolving extents and enum member values with `ConstFolder::for_extents` against finished sizes and recording packed and ABI sizes (`resolve_sizes` replaces `resolve_constant_extents`); function signatures resolved afterwards — `compiler/src/types/table.rs`, `compiler/src/consts/mod.rs` ✅ (completed: 2026-12-02 10:57)
+- [x] 1.2.3 Size queries read recorded sizes; instance sizes by explicit-stack post-order with the known-answer cache, the cyclic-component and budget rules, and the build-time assertion; delete `size_of_at`'s and `AbiLayout`'s depth cutoffs — `compiler/src/types/{table,layout}.rs` ✅ (completed: 2026-12-02 10:57)
+- [x] 1.2.4 E11202 above 2^31 − 1 bytes: `too_large` recording and the sema reports at AR-28's sites; enum backing stored unknown on E10211 (AR-23) — `compiler/src/types/table.rs`, `compiler/src/sema/items.rs` ✅ (completed: 2026-12-02 10:57)
+- [x] 1.2.5 W10004 uses exact sizes and skips only an unknown local — `compiler/src/codegen/function.rs` ✅ (completed: 2026-12-02 10:57)
+- [x] 1.2.6 Green phase: ST-20..ST-31, ST-59, ST-61, ST-64, ST-69 pass; the workspace suite passes ✅ (completed: 2026-12-02 10:57) — emission diff empty (C and diagnostics, 196 pairs)
 
 ### Step 1.3: Implementation tests, docs, gate
 
-- [ ] 1.3.1 Pins: sizes, alignments, and offsets against the base size table; component order; the by-value fact on small graphs (a type argument held and not held by value, `Array<T>`, `raw`, `Box`); W10004 with one unknown local; the build-time cache assertion; docs: CHANGELOG (#170 for fields, globals, enum members, and signatures; E11202; the E10226 → E10224 change; W10004), known limitations (the #170 and #172 rows removed; the #174 row narrowed (deep `sizeof`); a row for the per-query instance budget of a `sizeof`; docs and site) re-evaluated
-- [ ] 1.3.2 Phase gate (`make check`, `make asan`, emission diff: empty), reviews per 03-07 (correctness, memory-safety, emission-integrity, semantics), fix findings, commit and push (git-commit skill in push mode)
+- [x] 1.3.1 Pins: sizes, alignments, and offsets against the base size table; component order; the by-value fact on small graphs (a type argument held and not held by value, `Array<T>`, `raw`, `Box`); W10004 with one unknown local; the build-time cache assertion; docs: CHANGELOG (#170 for fields, globals, enum members, and signatures; E11202; the E10226 → E10224 change; W10004), known limitations (the #170 and #172 rows removed; the #174 row narrowed (deep `sizeof`); a row for the per-query instance budget of a `sizeof`; docs and site) re-evaluated ✅ (completed: 2026-12-02 11:29)
+- [x] 1.3.2 Phase gate (`make check`, `make asan`, emission diff: empty), reviews per 03-07 (correctness, memory-safety, emission-integrity, semantics), fix findings, commit and push (git-commit skill in push mode) ✅ (completed: 2026-12-02 13:17) — gate: `make check`, `make asan`, emission diff empty; reviews: 1 critical, 3+3 major, 6 minor, all fixed ([05-findings](05-findings.md), AR-31); one re-review; issues #176–#181 filed
 
 ---
 
 ## Phase 2: Facts engine, duplicability, by-value cycles
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Phase baseline tree**: _(recorded at phase start)_
 > **Reasoning**: xhigh — new engine; memory-safety fix; an intended emitted-signature change
 
 ### Step 2.1: Specification tests

@@ -763,6 +763,9 @@ struct Checker<'a, 'd> {
     /// `sizeof` measures the target ABI; the value positions keep the declared
     /// widths and fold through `folder`.
     extent_folder: ConstFolder<'a>,
+    /// The spans of written types already reported as too large, so a type
+    /// resolved twice reports once.
+    size_reports: Vec<Span>,
 }
 
 impl<'a, 'd> Checker<'a, 'd> {
@@ -817,6 +820,7 @@ impl<'a, 'd> Checker<'a, 'd> {
             captured_move_records: Vec::new(),
             diagnostics,
             profile,
+            size_reports: Vec::new(),
         }
     }
 
@@ -1032,6 +1036,7 @@ impl<'a, 'd> Checker<'a, 'd> {
             module.embedded && module.name == "std.mem",
         );
         self.reject_fixed_array_sequence(&resolved, ty.span);
+        self.check_written_size(ty, &resolved);
         // The built-in `String` handle is heap-backed: its drop and view use
         // `FreeString`/`cl_string_ptr`/`cl_string_len`, which the freestanding
         // runtime does not provide. The built-in `Box<T>` is also heap-backed

@@ -124,18 +124,17 @@ Examples include:
   that each wrap the previous binding's inferred type grows compile time and
   output size faster than the source (issue #159).
 - A struct with two recursive `Box` fields hangs the compiler (issue #168).
-- `sizeof`, `offsetof`, or `len` in an array extent can fold too small when it
-  names a type or module array declared later (issue #170); declare them first.
 - Struct ordering in the emitter is quadratic when struct names sort against
   their dependency order (issue #171).
-- A type of 2 GiB to 4 GiB is accepted but fails the m68k C build
-  (issue #172).
+- A type over 2 GiB that is never written (an inferred local, or an
+  instance created by a generic body or a struct literal) is accepted but
+  fails the m68k C build (issue #172); a written one reports `E11202`.
 - A by-value cycle of about 40 structs that a function uses crashes the
   compiler with a stack overflow (issue #173); break the cycle with a `raw`
   pointer or a `Box<T>?` field.
 - Struct types nested more than 32 levels deep can be checked wrongly (a deep
-  overlay is accepted, `sizeof` is rejected), and diamond-shaped or branching
-  generic struct declarations take exponential time (issue #174).
+  overlay is accepted), and diamond-shaped or branching generic struct
+  declarations take exponential time (issue #174).
 
 Each case has a workaround in the
 [authoritative limitations document](https://github.com/OpenLorraine/clorraine/blob/main/docs/known-limitations.md).
@@ -149,6 +148,7 @@ If you hit one, a minimal reproduction in an issue is valuable.
 | The compiler reserves 512 MiB of address space for its thread; an address-space limit below it stops the binary with "cannot start the compiler thread" | Raise `ulimit -v`, or allow overcommit |
 | A 64-level type argument right after `name <` in a comparison reports `E20009` (issue #160) | Put the call in parentheses, or bind it to a local first |
 | Generic instances are limited to type arguments 96 levels deep and 1,024 type nodes, and to 4,096 instances per program; past these, `E10305` | Do not wrap a type parameter on each recursive call |
+| `sizeof` of a generic instance whose layout counts more than 4,096 instances along its paths (a branching generic chain 9 levels deep) reports `E10224` | Measure a smaller instance or a named non-generic struct |
 | An inferred self-call with a concrete or permuted type argument reports `E10305` | Write the type arguments explicitly |
 | Owned values nested more than 32 levels deep are treated as copyable and can be freed twice (issue #161); emitting a deep owned generic value is slow (issue #162) | Keep owned values shallow; name an intermediate struct |
 | vbcc rejects emitted C nested deeper than 128 blocks, and clang's default bracket depth is 256 (issue #50) | Use m68k GCC or host GCC for deeply nested programs |

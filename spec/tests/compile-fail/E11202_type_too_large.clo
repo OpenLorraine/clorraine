@@ -1,0 +1,12 @@
+// expect-error E11202
+// trigger: a struct larger than the largest size the profile's isize holds
+module tests.compile_fail.E11202;
+
+struct Big {                 // E11202: 2147483648 bytes, one past the limit
+    a: u8[2147483647];
+    b: u8;
+}
+
+func main(): i32 {
+    return 0;
+}

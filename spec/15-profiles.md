@@ -37,6 +37,7 @@ The rules below make the profile the single place these facts live.
 | PR-4 | Profiles are versioned with the compiler; the SDK records the active profile in its provenance (R2) | - |
 | PR-5 | An unknown profile name is rejected | E11201 |
 | PR-6 | A profile that is declared but not implemented is rejected | E11200 |
+| PR-7 | A type larger than the largest size the profile's `isize` holds is rejected | E11202 |
 
 The compiler never guesses a profile from the host machine. The build selects
 one profile, and that selection is recorded.
@@ -60,6 +61,10 @@ available there.
 | Pointer size | 32-bit | host | 32-bit |
 | Entry | `main(): i32` exported to C | `main(): i32` | `_start` calls `main(): i32` |
 | Package | hunk executable (dir drive/ADF) | host binary | raw m68k hunk |
+
+Every profile types `isize` as a 32-bit signed integer, so no type may be
+larger than the largest size `isize` holds, 2^31 − 1 bytes. A larger struct,
+array, or generic instance is rejected with E11202 (PR-7).
 
 Two codegen facts need a separate row because they have a policy, not just a
 value:
@@ -136,6 +141,7 @@ problems: endianness, pointer width, the AmigaOS runtime, and packaging.
 |---|---|
 | E11200 | a construct is not lowerable on the selected profile, or the profile is not implemented |
 | E11201 | the profile name is unknown |
+| E11202 | a type is larger than the largest size the profile's `isize` holds |
 | W10004 | a stack frame exceeds the profile threshold |
 
 Message text lives in [Ch 14](14-diagnostics.md). W10004 is a warning: it is

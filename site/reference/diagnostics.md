@@ -77,6 +77,7 @@ Fields that do not apply are `null`. Usage errors use the same shape with a
 | `E10404` | Capturing closure stored or returned | Keep it inline; it cannot escape |
 | `E11200` | Construct not available on the selected profile | Change profile or remove the construct |
 | `E11201` | Unknown profile name | Use `host`, `hosted-amiga`, `hosted-amiga-13`, or `freestanding` |
+| `E11202` | Type larger than 2^31 − 1 bytes | Split the data or allocate it at run time |
 | `W10004` | Stack frame exceeds the profile threshold | Reduce the frame or accept the warning deliberately |
 
 The complete registry is in

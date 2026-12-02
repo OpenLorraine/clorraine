@@ -7,7 +7,8 @@
 //! program-wide name is enough. A future revision can qualify the keys by
 //! module without changing the callers.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::ast::{
     CallableBound, Expr, Item, Mode, QualifiedName, ScalarType, Type, TypeKind, TypeParam,
@@ -16,8 +17,18 @@ use crate::consts::ConstFolder;
 use crate::load::Loaded;
 use crate::span::Span;
 
-use super::layout::AbiLayout;
-use super::{int_literal_value, substitute_instance, FuncParam, FuncTy, Ty, TyKind};
+use super::facts::ByValue;
+use super::layout::{AbiLayout, Measure};
+use super::{instance_over_cap, int_literal_value, substitute_instance, FuncParam, FuncTy, Ty, TyKind, MAX_INSTANCES};
+
+mod sizes;
+
+/// The largest size, in bytes, of any type a program may declare.
+///
+/// Every profile types `isize` as a 32-bit signed integer, and a larger
+/// object is rejected by the m68k C compiler, so a struct, array, or generic
+/// instance larger than this is reported instead of emitted.
+pub const MAX_TYPE_BYTES: usize = i32::MAX as usize;
 
 /// A function signature collected from a declaration.
 #[derive(Clone, Debug)]
@@ -91,6 +102,15 @@ struct StructInfo {
     type_params: Vec<String>,
     /// True when the struct has a `volatile` field, making it an overlay type.
     overlay: bool,
+    /// The struct's measure under the table's layout, recorded when its size
+    /// is resolved: `None` for a generic declaration, whose instances are
+    /// measured on demand, and for a struct in a cycle, which has no size.
+    measure: Option<Measure>,
+    /// True once the build has resolved the struct's size, known or not.
+    sized: bool,
+    /// True when the struct lies in a cycle of the size graph: it contains
+    /// itself by value, or one of its by-value extents measures itself.
+    cyclic: bool,
 }
 
 /// The shape of a declared enum.
@@ -122,6 +142,20 @@ pub struct TypeTable {
     globals: BTreeMap<String, BTreeMap<String, Ty>>,
     /// The target ABI's layout, for the sizes an extent position must match.
     layout: AbiLayout,
+    /// Which type parameters each struct declaration holds by value.
+    by_value: ByValue,
+    /// True while the build resolves sizes, when only final sizes may be read.
+    building: Cell<bool>,
+    /// The measures of generic instances under the table's layout, by type.
+    ///
+    /// During the build only known measures are kept: in dependency order a
+    /// known measure is final, while an unknown one may still change. After
+    /// the build every answer is kept.
+    measures: RefCell<HashMap<Ty, Option<InstanceMeasure>>>,
+    /// The address of every written extent in a struct field or a
+    /// module-level type that the build could not fold: one inside a size
+    /// cycle, or one that is not constant.
+    unfolded_extents: HashSet<usize>,
 }
 
 impl TypeTable {
@@ -163,13 +197,18 @@ impl TypeTable {
         collisions
     }
 
-    /// Collects the declarations of every module in two passes: first the name
-    /// sets (so a reference can be classified), then the resolved types.
+    /// Collects the declarations of every module: first the name sets (so a
+    /// reference can be classified), then the struct fields, enum backings,
+    /// and module-level types with every written extent pending, then the
+    /// extents and sizes in the order they depend on each other, and last the
+    /// function signatures against the finished sizes.
     pub fn build(loaded: &Loaded, layout: AbiLayout) -> Self {
         let mut table = TypeTable {
             layout,
             ..TypeTable::default()
         };
+        // No size is final until the size pass has run, so none is kept.
+        table.building.set(true);
         table.handles.insert("String".to_owned());
         table.handle_origins.insert(
             "String".to_owned(),
@@ -235,12 +274,7 @@ impl TypeTable {
                         let fields = decl
                             .fields
                             .iter()
-                            .map(|field| {
-                                (
-                                    field.name.clone(),
-                                    resolve_ty_folded(&field.ty, &params, &table, module, loaded),
-                                )
-                            })
+                            .map(|field| (field.name.clone(), resolve_pending(&field.ty, &params, &table, module)))
                             .collect();
                         let overlay = decl.fields.iter().any(|field| field.volatile);
                         table.structs.insert(
@@ -249,146 +283,59 @@ impl TypeTable {
                                 fields,
                                 type_params: params,
                                 overlay,
+                                ..StructInfo::default()
                             },
                         );
                     }
                     Item::Enum(decl) => {
-                        let backing = resolve_ty_folded(&decl.backing, &[], &table, module, loaded);
+                        // Only an integer backing is a size: any other backing
+                        // is reported by the type stage, and storing it would
+                        // let a measure follow a cycle of enums.
+                        let backing = resolve_pending(&decl.backing, &[], &table, module);
+                        let backing = if backing.is_integer() { backing } else { Ty::unknown() };
                         let members = decl.members.iter().map(|member| member.name.clone()).collect();
                         table
                             .enums
                             .insert(decl.name.clone(), EnumInfo { backing, members });
                     }
-                    Item::Func(decl) | Item::Comptime(decl) => {
-                        let params = type_param_names(&decl.type_params);
-                        let signature = FuncSig {
-                            params: decl
-                                .params
-                                .iter()
-                                .map(|param| {
-                                    resolve_ty_folded(
-                                        &param.ty,
-                                        &params,
-                                        &table,
-                                        module,
-                                        loaded,
-                                    )
-                                })
-                                .collect(),
-                            modes: decl.params.iter().map(|param| param.mode).collect(),
-                            returns: resolve_ty_folded(
-                                &decl.returns,
-                                &params,
-                                &table,
-                                module,
-                                loaded,
-                            ),
-                            type_params: type_param_sigs(&decl.type_params, &params, &table),
-                        };
-                        if let Some(module_functions) = table.functions.get_mut(&module.name) {
-                            module_functions.insert(decl.name.clone(), signature);
-                        }
-                    }
                     Item::GlobalLet(decl) => {
-                        let ty = resolve_ty_folded(&decl.ty, &[], &table, module, loaded);
+                        let ty = resolve_pending(&decl.ty, &[], &table, module);
                         if let Some(module_globals) = table.globals.get_mut(&module.name) {
                             module_globals.insert(decl.name.clone(), ty);
                         }
                     }
                     Item::GlobalConst(decl) => {
-                        let ty = resolve_ty_folded(&decl.ty, &[], &table, module, loaded);
+                        let ty = resolve_pending(&decl.ty, &[], &table, module);
                         if let Some(module_globals) = table.globals.get_mut(&module.name) {
                             module_globals.insert(decl.name.clone(), ty);
                         }
                     }
-                    Item::Handle(_) | Item::Ffi(_) | Item::Intrinsic(_) => {}
+                    // Signatures are resolved once every size is final.
+                    Item::Func(_) | Item::Comptime(_) | Item::Handle(_) | Item::Ffi(_) | Item::Intrinsic(_) => {}
                 }
             }
         }
-        table.resolve_constant_extents(loaded);
+        table.resolve_sizes(loaded);
         table
     }
 
-    /// Re-resolves struct fields and global types so a `const` name, or an
-    /// arithmetic expression, supplies an array extent rather than leaving it
-    /// omitted.
-    ///
-    /// The first two passes read integer literals only, because the table they
-    /// would need does not exist yet. Once every declaration and its type is
-    /// in place, a constant folder can resolve the remaining extents the same
-    /// way the checker does. Each new type is collected before it is written,
-    /// so the shared borrow the folder holds ends first. A type whose folder
-    /// cannot resolve an extent keeps its previous, literal-only form.
-    fn resolve_constant_extents(&mut self, loaded: &Loaded) {
-        let mut struct_updates: Vec<(String, Vec<(String, Ty)>)> = Vec::new();
-        let mut global_updates: Vec<(String, String, Ty)> = Vec::new();
-        {
-            for module in loaded.modules.values() {
-                let mut folder = ConstFolder::for_extents(self, module, loaded);
-                for item in &module.items {
-                    match item {
-                        Item::Struct(decl) => {
-                            let params = type_param_names(&decl.type_params);
-                            let mut alias = |name: &str| {
-                                module.import(name).map(|binding| binding.original.clone())
-                            };
-                            let mut fields = Vec::with_capacity(decl.fields.len());
-                            for field in &decl.fields {
-                                let ty = resolve_ty_with_alias(
-                                    &field.ty,
-                                    &params,
-                                    self,
-                                    &mut |expr| folder.integer_at(expr, Some(ScalarType::Usize)),
-                                    &mut alias,
-                                    module.embedded && module.name == "std.mem",
-                                );
-                                fields.push((field.name.clone(), ty));
-                            }
-                            struct_updates.push((decl.name.clone(), fields));
-                        }
-                        Item::GlobalLet(decl) => {
-                            let mut alias = |name: &str| {
-                                module.import(name).map(|binding| binding.original.clone())
-                            };
-                            let ty = resolve_ty_with_alias(
-                                &decl.ty,
-                                &[],
-                                self,
-                                &mut |expr| folder.integer_at(expr, Some(ScalarType::Usize)),
-                                &mut alias,
-                                module.embedded && module.name == "std.mem",
-                            );
-                            global_updates.push((module.name.clone(), decl.name.clone(), ty));
-                        }
-                        Item::GlobalConst(decl) => {
-                            let mut alias = |name: &str| {
-                                module.import(name).map(|binding| binding.original.clone())
-                            };
-                            let ty = resolve_ty_with_alias(
-                                &decl.ty,
-                                &[],
-                                self,
-                                &mut |expr| folder.integer_at(expr, Some(ScalarType::Usize)),
-                                &mut alias,
-                                module.embedded && module.name == "std.mem",
-                            );
-                            global_updates.push((module.name.clone(), decl.name.clone(), ty));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-        for (name, fields) in struct_updates {
-            if let Some(info) = self.structs.get_mut(&name) {
-                info.fields = fields;
-            }
-        }
-        for (module, name, ty) in global_updates {
-            if let Some(globals) = self.globals.get_mut(&module) {
-                globals.insert(name, ty);
-            }
-        }
+    /// True when the build could not fold this written extent of a struct
+    /// field or a module-level type: it lies in a size cycle, or it is not
+    /// constant. The type stage reports such an extent as not constant even
+    /// when its own fold of the written type succeeds, so the two never
+    /// disagree about a field's length.
+    pub fn extent_unfolded(&self, expr: &Expr) -> bool {
+        self.unfolded_extents.contains(&(expr as *const Expr as usize))
+    }
+
+    /// True when the declaration of struct `name` at `span` is the one the
+    /// table keeps: a name declared in two modules (an error the type stage
+    /// reports) keeps its last declaration.
+    pub fn keeps_struct_declared_at(&self, name: &str, span: Span) -> bool {
+        self.struct_origins
+            .get(name)
+            .and_then(|origins| origins.last())
+            .is_some_and(|(_, origin)| *origin == span)
     }
 
     /// True when the program declares a struct with this name.
@@ -533,10 +480,11 @@ impl TypeTable {
 
     /// The storage size of a type in bytes, when it is known at this stage.
     ///
-    /// The value is used by constant folding; a type whose size is not
-    /// modelled yet yields `None` so the caller can defer.
+    /// The value is the declared width without padding, which a value-position
+    /// constant fold uses; a type whose size is not modelled yields `None` so
+    /// the caller can defer.
     pub fn size_of(&self, ty: &Ty) -> Option<usize> {
-        self.size_of_at(ty, 0)
+        self.measure(self.layout, ty).map(|measure| measure.packed)
     }
 
     /// The byte size of a type under the target ABI.
@@ -549,48 +497,159 @@ impl TypeTable {
         self.layout.size_of(self, ty)
     }
 
-    /// Depth-limited worker for [`TypeTable::size_of`].
+    /// The type's ABI size when it is larger than [`MAX_TYPE_BYTES`], the
+    /// largest size any profile can hold; `None` when it fits or its size is
+    /// unknown.
+    pub fn too_large(&self, ty: &Ty) -> Option<usize> {
+        self.abi_size_of(ty).filter(|size| *size > MAX_TYPE_BYTES)
+    }
+
+    /// The measure of a type under `layout`.
+    pub(super) fn measure(&self, layout: AbiLayout, ty: &Ty) -> Option<Measure> {
+        layout.term(ty, &mut |inner| self.struct_measure(layout, inner), self)
+    }
+
+    /// The measure of one struct type under `layout`.
     ///
-    /// A malformed self-referential declaration would otherwise recurse without
-    /// bound; the limit makes the size unknown instead of overflowing.
-    fn size_of_at(&self, ty: &Ty, depth: usize) -> Option<usize> {
-        if depth > 32 {
+    /// Under the table's own layout a non-generic declaration reads the size
+    /// the build recorded, and a generic instance is measured once and kept.
+    /// Anything else is measured bottom-up by [`TypeTable::measure_struct`].
+    fn struct_measure(&self, layout: AbiLayout, ty: &Ty) -> Option<Measure> {
+        let TyKind::Struct(name, args) = &ty.kind else {
             return None;
+        };
+        let info = self.structs.get(name)?;
+        let own = layout == self.layout;
+        if own && info.sized && info.type_params.is_empty() {
+            return info.measure;
         }
-        match &ty.kind {
-            TyKind::Void => Some(0),
-            TyKind::Scalar(scalar) => scalar_size(*scalar),
-            TyKind::Raw(_) | TyKind::Func(_) | TyKind::Handle(_) | TyKind::Box(_) => Some(4),
-            TyKind::Str | TyKind::StaticStr | TyKind::CString => Some(8),
-            // An enum's storage is its declared backing scalar.
-            TyKind::Enum(name) => self
-                .enum_backing(name)
-                .and_then(|backing| self.size_of_at(backing, depth + 1)),
-            TyKind::Array { element, extents } => {
-                // An omitted extent is a view: its storage is one pointer and
-                // one length, regardless of the element or later extents.
-                if extents.iter().any(Option::is_none) {
-                    return Some(8);
-                }
-                let element = self.size_of_at(element, depth + 1)?;
-                let mut total = element;
-                for extent in extents {
-                    total = total.checked_mul((*extent)?)?;
-                }
-                Some(total)
+        debug_assert!(
+            !own || !self.building.get() || !info.type_params.is_empty(),
+            "the size of '{name}' is read before the build resolved it"
+        );
+        let key = Ty::struct_with(name.clone(), args.clone());
+        if own {
+            if let Some(known) = self.measures.borrow().get(&key) {
+                return known.map(|instance| instance.measure);
             }
-            TyKind::Struct(name, args) => {
-                let params = self.struct_type_params(name).unwrap_or(&[]);
-                let mut total = 0usize;
-                for (_, field) in self.struct_fields(name)? {
-                    total = total.checked_add(
-                        self.size_of_at(&substitute_instance(field, params, args), depth + 1)?,
-                    )?;
-                }
-                Some(total)
-            }
-            _ => None,
         }
+        let measured = self.measure_struct(layout, &key);
+        if own && measured.is_none() && !self.building.get() {
+            self.measures.borrow_mut().insert(key, None);
+        }
+        measured.map(|instance| instance.measure)
+    }
+
+    /// Measures a struct type bottom-up: every struct type it holds by value
+    /// is measured before it, on an explicit stack, so a long chain of
+    /// generic declarations costs no compiler stack. Under the table's own
+    /// layout every generic instance measured on the way is kept.
+    ///
+    /// The answer is unknown when a struct reached lies in a cycle of the
+    /// size graph or contains itself, when an instance's arguments pass the
+    /// instance bounds, or when the instance count of a generic instance
+    /// reached passes [`MAX_INSTANCES`]. That count is one for the instance
+    /// plus the counts of the distinct generic instances it holds by value
+    /// directly, so it counts an instance once per path to it: it depends
+    /// only on the type, never on the queries made before, and it bounds the
+    /// work of measuring a chain whose generic arguments branch.
+    fn measure_struct(&self, layout: AbiLayout, root: &Ty) -> Option<InstanceMeasure> {
+        let own = layout == self.layout;
+        let mut measured: HashMap<Ty, InstanceMeasure> = HashMap::new();
+        let mut entered: HashSet<Ty> = HashSet::new();
+        let mut stack: Vec<(Ty, bool)> = vec![(root.clone(), false)];
+        // The measure of a struct type that needs no pass of its own: a
+        // recorded declaration, or a generic instance measured before.
+        // `Some(None)` is a type known to have no size.
+        let known = |ty: &Ty, measured: &HashMap<Ty, InstanceMeasure>| -> Option<Option<InstanceMeasure>> {
+            if let Some(instance) = measured.get(ty) {
+                return Some(Some(*instance));
+            }
+            let TyKind::Struct(name, _) = &ty.kind else {
+                return Some(None);
+            };
+            let Some(info) = self.structs.get(name) else {
+                return Some(None);
+            };
+            if !own {
+                return None;
+            }
+            if info.sized && info.type_params.is_empty() {
+                return Some(info.measure.map(|measure| InstanceMeasure { measure, instances: 0 }));
+            }
+            self.measures.borrow().get(ty).copied()
+        };
+        while let Some((ty, expanded)) = stack.pop() {
+            if measured.contains_key(&ty) {
+                continue;
+            }
+            let TyKind::Struct(name, args) = &ty.kind else {
+                return None;
+            };
+            let info = self.structs.get(name)?;
+            let params = info.type_params.as_slice();
+            let fields: Vec<Ty> = info
+                .fields
+                .iter()
+                .map(|(_, field)| substitute_instance(field, params, args))
+                .collect();
+            let mut deps = Vec::new();
+            for field in &fields {
+                struct_deps(field, &mut deps);
+            }
+            let mut distinct: Vec<Ty> = Vec::new();
+            for dep in deps {
+                if !distinct.contains(&dep) {
+                    distinct.push(dep);
+                }
+            }
+            if expanded {
+                let mut instances = usize::from(!args.is_empty());
+                for dep in &distinct {
+                    let dep = known(dep, &measured).flatten()?;
+                    instances = instances.saturating_add(dep.instances);
+                }
+                if instances > MAX_INSTANCES {
+                    return None;
+                }
+                let measure = layout.fields(
+                    fields.iter(),
+                    &mut |inner| {
+                        let inner = struct_key(inner)?;
+                        known(&inner, &measured).flatten().map(|instance| instance.measure)
+                    },
+                    self,
+                )?;
+                let instance = InstanceMeasure { measure, instances };
+                if own && !args.is_empty() {
+                    self.measures.borrow_mut().insert(ty.clone(), Some(instance));
+                }
+                measured.insert(ty, instance);
+                continue;
+            }
+            if info.cyclic || !entered.insert(ty.clone()) {
+                return None;
+            }
+            if !args.is_empty() && instance_over_cap(args).is_some() {
+                return None;
+            }
+            stack.push((ty.clone(), true));
+            for dep in distinct.into_iter().rev() {
+                match known(&dep, &measured) {
+                    Some(Some(_)) => {}
+                    Some(None) => return None,
+                    None => {
+                        debug_assert!(
+                            !own || !self.building.get() || !matches!(&dep.kind, TyKind::Struct(dep_name, _)
+                                if self.structs.get(dep_name).is_some_and(|dep_info| dep_info.type_params.is_empty())),
+                            "a struct size is read before the build resolved it"
+                        );
+                        stack.push((dep, false));
+                    }
+                }
+            }
+        }
+        measured.get(root).copied()
     }
 
     /// The byte offset of a struct field under the target ABI.
@@ -617,11 +676,57 @@ impl TypeTable {
             if field_name == field {
                 return Some(offset);
             }
-            offset =
-                offset.checked_add(self.size_of(&substitute_instance(field_ty, params, args))?)?;
+            offset = offset.saturating_add(self.size_of(&substitute_instance(field_ty, params, args))?);
         }
         None
     }
+}
+
+/// A generic instance's measure with its instance count: one for the
+/// instance plus the counts of the distinct generic instances it holds by
+/// value directly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct InstanceMeasure {
+    /// The instance's measure under the table's layout.
+    measure: Measure,
+    /// The instance count, at most [`MAX_INSTANCES`].
+    instances: usize,
+}
+
+/// The key a struct type's measure is kept under: the same type without its
+/// `?` flag, which does not change its layout.
+fn struct_key(ty: &Ty) -> Option<Ty> {
+    match &ty.kind {
+        TyKind::Struct(name, args) => Some(Ty::struct_with(name.clone(), args.clone())),
+        _ => None,
+    }
+}
+
+/// Collects the struct types a field type stores inline: a struct, or the
+/// element of a fixed array. The arguments of a struct are its own business.
+fn struct_deps(ty: &Ty, out: &mut Vec<Ty>) {
+    match &ty.kind {
+        TyKind::Struct(..) => out.extend(struct_key(ty)),
+        TyKind::Array { element, extents } if extents.iter().all(Option::is_some) => {
+            struct_deps(element, out);
+        }
+        _ => {}
+    }
+}
+
+/// Resolves a written type with every extent expression left pending: a
+/// pending extent becomes a placeholder length, so the array keeps its fixed
+/// shape until the size pass folds the real one.
+fn resolve_pending(ty: &Type, type_params: &[String], table: &TypeTable, module: &crate::load::Module) -> Ty {
+    let mut alias = |name: &str| module.import(name).map(|binding| binding.original.clone());
+    resolve_ty_with_alias(
+        ty,
+        type_params,
+        table,
+        &mut |_| Some(0),
+        &mut alias,
+        module.embedded && module.name == "std.mem",
+    )
 }
 
 /// The byte width of a scalar.
@@ -913,7 +1018,7 @@ mod tests {
                     .map(|(field, ty)| (field.to_owned(), ty))
                     .collect(),
                 type_params: params.iter().map(|param| (*param).to_owned()).collect(),
-                overlay: false,
+                ..StructInfo::default()
             },
         );
     }
