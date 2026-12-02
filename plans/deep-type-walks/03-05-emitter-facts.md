@@ -24,8 +24,11 @@ from the table it already receives, which is the direction of issue #147 (AR-6).
   - `views` changes the answer for `str`, `cstring`, and slices.
 - `stores_view_storage` (`codegen/program.rs:2921`) walks **declared, unsubstituted** fields on
   purpose (`:2918-2920`).
-- `needs_drop` (`codegen/drop.rs:283`) duplicates `owns_drop` (`own.rs:1991`); `emits_drop`
-  (`drop.rs:254`) calls it per level.
+- `needs_drop` (`codegen/drop.rs:283`) and `owns_drop` (`own.rs:1991`) are the same one-line
+  wrapper over `duplicable`. `emits_drop` (`drop.rs:254-280`) is a walk with its own leaf rules
+  (`Handle` and `Box` true, a struct when any substituted field is, every array false) and calls
+  `needs_drop` per level; the drop-emission family gates each field with `needs_drop`
+  (`drop.rs:49,91,168,232`), which is true for an array of owners.
 
 ### Proposed Changes
 1. **Facts** `holds-handle`, `viewable`, `reaches-storage(views)` (two facts, one per value of
@@ -37,20 +40,22 @@ from the table it already receives, which is the direction of issue #147 (AR-6).
 2. **`stores_view_storage`** becomes a fact over **declared** fields, keeping today's deliberate
    unsubstituted reading (AR-21).
 3. **Drop decisions.**
-   - `needs_drop` answers from `table.duplicable` (now exact) and the view and unknown checks it has
-     today.
-   - `emits_drop` and the drop-emission family ask the engine once per type through a fact
-     `has-drop` instead of calling `needs_drop` per level.
-   - `needs_drop` and `owns_drop` are merged only if the base/head emission diff and a unit
-     comparison over the corpus types show them identical; otherwise both stay, each answered from
-     the engine (AR-21).
+   - `needs_drop` and `owns_drop` stay the wrappers they are, now over the exact, cached
+     `duplicable`, so each field gate costs one lookup.
+   - `emits_drop` becomes a fact `emits-drop` with today's rules (the array arm answers false), so
+     the scratch-local decision of a struct holding an array of owners is unchanged.
+   - The drop-emission family keeps its per-field `needs_drop` gate; its recursion is bounded by the
+     drop-helper threshold D from Phase 6 (03-06).
 4. **Emission identity.** The expected base/head emitted-C diff of this phase is empty for the
-   corpus, examples, and benchmarks on all four profiles (AR-21).
+   emission set (01 §Compatibility) (AR-21).
+5. **Evaluation order.** The store-order walks decide whether a value is evaluated before an old
+   value is released; an exact answer must give the same order as today for every type the old walk
+   finished (ST-52, ST-53), and the semantics reviewer checks the change (03-07 §Reviews).
 
 ## Implementation Details
 
 ### New Functions/Methods
-- `TypeTable::{holds_handle, viewable, reaches_storage(ty, views), stores_view_storage, has_drop}`.
+- `TypeTable::{holds_handle, viewable, reaches_storage(ty, views), stores_view_storage, emits_drop}`.
 - `codegen/function.rs`: `type_holds_handle`, `type_viewable`, `type_reaches_storage` keep their
   names and call the table with `self.substitute(ty)`.
 
@@ -63,11 +68,10 @@ from the table it already receives, which is the direction of issue #147 (AR-6).
 | Error Case | Handling Strategy | AR Ref |
 |---|---|---|
 | An answer differs from the old walk for a type the old walk finished | Defect; the fact is fixed, not the expectation | AR-21 |
-| `needs_drop` and `owns_drop` differ on some type | Both stay, each on the engine; the difference is recorded | AR-21 |
 
 ## Testing Requirements
-- ST-50..ST-54 in [07](07-testing-strategy.md).
+- ST-50..ST-54, ST-6b, ST-10, ST-12, ST-68, and ST-75 in [07](07-testing-strategy.md).
 - Unit pins:
-  - old-vs-new answers over corpus types for each `views` value;
+  - old-vs-new answers through the reference module for each `views` value, and for `emits-drop`;
   - substituted keys across two instances of one generic function;
   - counters linear in `W^n`.

@@ -1,9 +1,9 @@
 # Deep Type Walks Implementation Plan
 
 > **Feature**: Make every recursive question the compiler asks about a type exact at any depth, linear in the type's size, and bounded in stack, through one type-facts engine and size-bounded drop emission
-> **Status**: Planning Complete
+> **Status**: Plan Preflighted (see [00-preflight-report.md](00-preflight-report.md))
 > **Created**: 2026-12-02
-> **Implements**: none (standalone plan; no RD) — closes issues #161, #162, #168, and #170
+> **Implements**: none (standalone plan; no RD) — closes issues #161, #162, #168, #170, #171, #172, #173, and #174
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -20,11 +20,12 @@ an array extent depends on declaration order (#170).
 
 This plan replaces the walks with one type-facts engine: sizes are folded inside the type-table
 build in dependency order, and every reachability question is answered from per-declaration
-summaries computed once per strongly connected component, iteratively. Each fact keeps the exact
-leaf rules of the walk it replaces, so emitted C is unchanged for every existing program. Drops
-whose inline expansion would be large are emitted through per-type helpers, so emitted C is linear
-in the type's size. Two spec rulings add diagnostics for a struct that contains itself by value
-(E10228) and a type too large for its target (E11202).
+summaries computed once, iteratively, by a worklist. Each fact keeps the exact leaf rules of the
+walk it replaces, so emitted C is unchanged for every existing program apart from the intended
+changes listed in [01 §Compatibility](01-requirements.md#compatibility). Drops whose inline
+expansion would be large are emitted through per-type helpers, so emitted C is linear in the
+type's size, and the emitter's struct order becomes linear (#171). Spec rulings add diagnostics for
+a struct that contains itself by value (E10228) and a type larger than 2^31 − 1 bytes (E11202).
 
 The owner asked for a thorough plan over a quick one and moved the v1.4.0 release after it.
 
@@ -39,7 +40,10 @@ AR-6).
 **Excluded machinery:** drop helpers for every struct (rejected, AR-7); a declaration-chain depth
 limit (rejected, AR-15); a cap kept for generic growth (rejected, AR-6).
 **Approved complexity:** AR-6 (the type-facts engine), AR-7 (drop helpers above a threshold); both
-approved by the owner after an independent challenger's endorse-with-changes verdict.
+approved by the owner after an independent challenger's endorse-with-changes verdict. The preflight
+refined their mechanisms (substitution-aware by-value edges, `(fact, parameter)` dependencies,
+report-time witnesses, a worklist fixpoint, the drop cost computed in the emitter) without adding
+machinery beyond them; the owner added the struct order to the scope (AR-29).
 
 ## Planning Coverage
 
@@ -68,15 +72,16 @@ approved by the owner after an independent challenger's endorse-with-changes ver
 | # | Document | Description |
 |---|---|---|
 | AR | [Ambiguity Register](00-ambiguity-register.md) | Zero-Ambiguity Gate decisions (audit trail) |
+| PF | [Preflight Report](00-preflight-report.md) | The preflight's findings, rulings, and fixes |
 | 00 | [Index](00-index.md) | This document |
 | 01 | [Requirements](01-requirements.md) | Requirements and scope |
 | 02 | [Current State](02-current-state.md) | The 75 walks, measured defects, and risks |
-| 03-01 | [Sizes and layout](03-01-sizes-and-layout.md) | Extents in dependency order, exact sizes, E11202, enum backing, W10004 |
-| 03-02 | [Facts engine](03-02-facts-engine.md) | Declaration graph, components, summaries, duplicability, E10228 |
+| 03-01 | [Sizes and layout](03-01-sizes-and-layout.md) | The by-value fact, extents in dependency order, exact sizes, E11202, enum backing, W10004 |
+| 03-02 | [Facts engine](03-02-facts-engine.md) | Summaries, the worklist, witnesses, duplicability, E10228, the growth check |
 | 03-03 | [Type-stage facts](03-03-type-stage-facts.md) | Overlay, Box rule, polymorphic recursion |
 | 03-04 | [Ownership-stage facts](03-04-ownership-facts.md) | Borrow predicates, raw-pointer search, view carriers |
 | 03-05 | [Emitter facts](03-05-emitter-facts.md) | Store-order walks (#162), view storage, drop decisions |
-| 03-06 | [Drop helpers](03-06-drop-helpers.md) | Per-type drop helpers above a threshold, the forced-helper switch |
+| 03-06 | [Drop helpers and struct order](03-06-drop-helpers.md) | Per-type drop helpers above a threshold, the forced-helper switch, the linear struct order |
 | 03-07 | [Bounds, docs, and gates](03-07-bounds-docs-gates.md) | Stack margin, linearity proof, docs, reviews, close-out |
 | 07 | [Testing Strategy](07-testing-strategy.md) | ST cases and verification |
 | 99 | [Execution Plan](99-execution-plan.md) | Phases and task checklist |
@@ -101,11 +106,12 @@ struct B { a: A; }   // error E10228: struct 'A' contains itself by value throug
 
 | Decision | Outcome |
 |---|---|
-| Architecture | One type-facts engine, per-declaration summaries per strongly connected component (AR-6) |
+| Architecture | One type-facts engine, per-declaration summaries with `(fact, parameter)` dependencies, computed by a worklist (AR-6) |
 | Drop code size | Per-type helpers only above a threshold; existing emission byte-identical (AR-7) |
-| Sizes | Folded in dependency order inside the build; E11202 for types too large for the target (AR-8, AR-13) |
+| Sizes | Folded in dependency order inside the build, for fields, globals, enum members, and signatures; E11202 above 2^31 − 1 bytes (AR-8, AR-13, AR-30) |
 | Borrow predicates and the raw-pointer search | Moved onto the engine, uncapped (AR-9, AR-10) |
-| By-value cycles | Same type: E10228; growing arguments: E10305 (AR-11, AR-27) |
+| By-value cycles | Found from substituted fields; back to the same type: E10228; growing: E10305 (AR-11, AR-27) |
+| Struct order | Linear, the same order (AR-29, #171) |
 | Stack | No new limit; a margin test on a 100,000-struct chain (AR-15) |
 
 ## Specialist Agents
@@ -121,13 +127,16 @@ no `std.amiga.*`, hosted-amiga shim, FS-UAE gate, or SDK registry row changes, s
 
 ## Related Files
 
-- New: `compiler/src/types/facts.rs` (with submodules), `compiler/tests/deep_type_walks_spec_test.rs`,
-  `compiler/tests/deep_type_walks_impl_test.rs`, two compile-fail goldens.
+- New: `compiler/src/types/facts.rs` (with submodules, including the test-only `reference.rs`),
+  `compiler/tests/deep_type_walks_spec_test.rs`, `compiler/tests/deep_type_walks_impl_test.rs`, the
+  base size table fixture, two compile-fail goldens, `docker/scripts/drop-helpers.sh`.
 - Changed: `compiler/src/types/{table,mod,layout}.rs`, `compiler/src/sema/{mod,items}.rs`,
-  `compiler/src/borrow.rs`, `compiler/src/own/{lower,call_check,statement_owners}.rs`,
-  `compiler/src/own.rs`, `compiler/src/codegen/{function,drop,program,types}.rs`,
+  `compiler/src/borrow.rs`, `compiler/src/own/{lower,call_check,statement_owners,program}.rs`,
+  `compiler/src/own.rs`, `compiler/src/codegen.rs`, `compiler/src/codegen/{function,drop,program,types}.rs`,
   `compiler/src/consts/mod.rs`, `compiler/src/diag/registry.rs`, registry consumers in
   `compiler/tests/`, `compiler/tests/front_end_limits_impl_test.rs` (margin test),
-  `tools/perf/compile_time.py`, `Makefile`.
-- Spec: `spec/07-structs.md` §10, `spec/14-diagnostics.md`, `spec/15-profiles.md`.
-- Docs: `CHANGELOG.md`, `docs/known-limitations.md`, `site/guide/known-limitations.md`.
+  `compiler/tests/v1_language_impl_test.rs` (the user-`Box` cycle code), `tools/perf/compile_time.py`,
+  `Makefile`, `AGENTS.md`, `plans/00-roadmap.md`.
+- Spec: `spec/07-structs.md` §10-§11, `spec/14-diagnostics.md`, `spec/15-profiles.md`.
+- Docs: `CHANGELOG.md`, `docs/known-limitations.md`, `site/guide/known-limitations.md`,
+  `site/language/profiles.md`.

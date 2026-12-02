@@ -123,6 +123,19 @@ Examples include:
   the compiler and the language server (issue #156). A long run of statements
   that each wrap the previous binding's inferred type grows compile time and
   output size faster than the source (issue #159).
+- A struct with two recursive `Box` fields hangs the compiler (issue #168).
+- `sizeof`, `offsetof`, or `len` in an array extent can fold too small when it
+  names a type or module array declared later (issue #170); declare them first.
+- Struct ordering in the emitter is quadratic when struct names sort against
+  their dependency order (issue #171).
+- A type of 2 GiB to 4 GiB is accepted but fails the m68k C build
+  (issue #172).
+- A by-value cycle of about 40 structs that a function uses crashes the
+  compiler with a stack overflow (issue #173); break the cycle with a `raw`
+  pointer or a `Box<T>?` field.
+- Struct types nested more than 32 levels deep can be checked wrongly (a deep
+  overlay is accepted, `sizeof` is rejected), and diamond-shaped or branching
+  generic struct declarations take exponential time (issue #174).
 
 Each case has a workaround in the
 [authoritative limitations document](https://github.com/OpenLorraine/clorraine/blob/main/docs/known-limitations.md).

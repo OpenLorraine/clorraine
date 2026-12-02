@@ -346,6 +346,12 @@ cases.
 | An unannotated hex or binary literal wider than 32 bits (`let x = 0x1_0000_0000;`) (issue #155) | The front end accepts it at the default `i32` type, and the emitted C truncates it to its low 32 bits (host GCC warns with `-Woverflow`, so the strict `-Werror` build fails); a decimal literal reports `E10202` instead. | Annotate the intended type so the compiler checks the fit (`E10202`), or split the value into two 32-bit halves. |
 | Nested loops (issue #156) | The ownership check of a loop body runs at least twice per nesting level, so compile time doubles with each nested loop: 14 nested `while` loops take about 3 s on a debug build and 20 take about 37 s on a release build. The language server runs the same check on every edit. | Keep loops shallow; move an inner loop into a helper function. |
 | A long run of statements that each wrap the previous binding's inferred type (`let a1 = [a0]; let a2 = [a1]; …`) (issue #159) | Compile time, memory, and emitted C size grow faster than the source: 1,500 such statements take about 3 s and emit 3.5 MB of C. | Keep value types shallow: a struct of fixed shape does not grow with each statement. |
+| A struct with two recursive `Box` fields (`struct T { l: Box<T>?; r: Box<T>?; v: i32; }`) (issue #168) | The compiler hangs at the declaration: the `Box` element check restarts its overlay walk at every `Box`, about 2^32 steps. | Keep one recursive `Box` field per struct, or link the second through a `raw` pointer. |
+| `sizeof`, `offsetof`, or `len` in an array extent that names a type or module array declared later (issue #170) | The extent can fold against an unfinished size: a struct field gets a too-small array (`u8 buf[4]` for a 12-byte type), a module array's `len` folds to 0 while its C array has the right length, and a call that passes a `u8[8]` to a parameter `u8[sizeof(B)]` declared before `B` is rejected with a false `E10200`. | Declare each type and module array before the extents that measure it. |
+| A by-value cycle of about 40 or more structs (`C_i { a: C_{i+1}; … }`, the last naming `C_0`) that a function uses (issue #173) | The cycle is not reported, and the compiler overflows its stack ("thread 'main' has overflowed its stack"); with no function using it, `clc` exits 0 and the emitted C does not build. Cycles of up to 33 structs report `E10305` once per member. | Break the cycle with a `raw` pointer or a `Box<T>?` field. |
+| Struct types nested more than 32 levels deep, diamond-shaped struct declarations, and branching generic chains (issue #174) | A `volatile` overlay 40 levels deep is accepted as a value; `sizeof` of a 40-level chain reports a false `E10224`; a copy of a diamond 18 levels deep (`D_i { a: D_{i-1}; b: D_{i-1}; }`) takes about 10 s, and a chain whose generic arguments branch (`X_k<T> { a: X_{k-1}<A<T>>; b: X_{k-1}<B<T>>; }`) over 30 s at 18 levels; `struct L<T> { next: Box<L<L<T>>>?; }` hangs at the declaration. | Keep struct nesting under 32 levels; name intermediate structs instead of repeating one type in two fields at every level. |
+| Many struct declarations whose names sort against their dependency order (`N4000 { … }`, `N3999 { a: N4000; }`, …) (issue #171) | The emitter's struct ordering is quadratic: a 4,000-struct chain takes about 26 s on a debug build, against under 1 s for the same chain named in dependency order. | Name long chains so a struct sorts after the structs it holds by value. |
+| A struct or array of 2 GiB to 4 GiB (`u8[2147483647]` plus one byte) (issue #172) | Accepted on every profile, but m68k GCC rejects any object larger than 2^31 − 1 bytes, so the Amiga and freestanding builds fail; host GCC builds it. | Allocate data that large at run time. |
 
 The enum member policy uses the target ABI layout for `sizeof`, so an enum
 member's emitted value agrees with the runtime C `sizeof`. A value-position `const` that reads
@@ -636,9 +642,11 @@ unguarded 2.0+ call in the shared shim) and by the A500/Kickstart 1.3 gates.
 ## 23. Front-end nesting limits
 
 The parser bounds source nesting, so the compiler and the language server
-cannot overflow their stack on deep input. The two nesting limits and the
-stack reservation are design limits with no issue: the bounds stay after the
-recursive stages change. The other rows cite their issues.
+cannot overflow their stack on deeply nested source. A long chain of struct
+declarations is not nesting: a by-value cycle of 40 structs that a function
+uses still overflows the stack (issue #173, §8). The two nesting limits and
+the stack reservation are design limits with no issue: the bounds stay after
+the recursive stages change. The other rows cite their issues.
 
 | Limit | Effect | Guidance |
 |---|---|---|

@@ -47,6 +47,9 @@ each `fields` closure before removing the parameter.
    - The `LEND_CAPABLE_DEPTH` constant, the `Memo`, and the false comment at `borrow.rs:131-135` go
      (AR-9, AR-25).
 3. **`holds_raw_pointer`** becomes `table.holds_raw_pointer(ty)`; `RAW_SEARCH_DEPTH` goes (AR-10).
+   Uncapped, its rules are exactly `can_hold_pointer`'s (`raw`, `Param`, and `Unknown` true; arrays
+   including slices, `Box`, type arguments, and substituted fields followed;
+   `own/statement_owners.rs:401-418`, `borrow.rs:230-252`), so both wrappers read one fact.
 4. **`may_carry_view`, `has_owned_viewable_storage`, `may_view_from_storage`** become facts. Their
    `self.instance_fields` reads are the substituted fields the engine already follows.
 5. **Behavior change, by construction.**
@@ -62,12 +65,17 @@ each `fields` closure before removing the parameter.
 ### New Functions/Methods
 - `TypeTable::{is_lend_capable, can_hold_view, can_hold_pointer, holds_raw_pointer, may_carry_view,
   has_owned_viewable_storage, may_view_from_storage}`, each `(&self, ty: &Ty) -> bool`.
-- `facts/defs.rs`: one definition per predicate.
+- `facts/defs.rs`: one definition per predicate, `holds_raw_pointer` and `can_hold_pointer` sharing
+  one.
 
 ### Integration Points
 - `own/statement_owners.rs`, `own/program.rs`, `own/lower.rs`, `own/call_check.rs`,
-  `codegen/program.rs:1227`, and `borrow.rs`, whose tests move to `facts` tests with the same
-  expectations plus the deep cases.
+  `codegen/program.rs:1227`, and `borrow.rs`. Each old walk first moves into the `#[cfg(test)]`
+  reference module (07 §Old-vs-new comparisons), in the task that replaces it.
+- `borrow.rs`'s tests move to `facts` tests. The `memo_tests` (`borrow.rs:452-572`) pass a made-up
+  `fields` closure, so they are rewritten to build their types from source; their expectations stay,
+  except `should_answer_a_deep_type_conservatively_and_quickly` (`:559-571`), which pins the cutoff's
+  `true` for `W^63<i32>` and is inverted to the exact `false` (AR-9).
 
 ## Error Handling
 
@@ -78,8 +86,8 @@ each `fields` closure before removing the parameter.
 | An answer changes past the old cutoff | Intended; pinned with a drop-order fixture and ASan | AR-9, AR-10 |
 
 ## Testing Requirements
-- ST-46..ST-49 in [07](07-testing-strategy.md).
+- ST-46..ST-49 and ST-67b in [07](07-testing-strategy.md).
 - Unit pins:
-  - the old-vs-new comparison over all corpus, example, benchmark, and stdlib types;
-  - the borrow module's existing tests (`borrow.rs:327` onward) carried over unchanged;
+  - the old-vs-new comparison through the reference module (07 §Old-vs-new comparisons);
+  - the borrow module's tests carried over as described above, with the one inversion;
   - deep `Box` lists answering exactly.
