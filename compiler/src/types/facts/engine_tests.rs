@@ -389,6 +389,13 @@ fn program_types(profile: Profile, path: String, text: String) -> Vec<(String, T
                     mismatches.push((format!("{path}: overlay {} old {old:?}", ty.display()), ty.clone()));
                 }
             }
+            for (walk, new) in owner_answers(table, &ty) {
+                if let Some(old) = reference::owner_walk(table, walk, &ty) {
+                    if old != new {
+                        mismatches.push((format!("{path}: {walk:?} {} old {old}", ty.display()), ty.clone()));
+                    }
+                }
+            }
             for checked in [ty.clone(), Ty::boxed(ty)] {
                 if let Some(old) = reference::box_rule_violation(table, &checked) {
                     if old != table.box_rule_violation(&checked) {
@@ -652,4 +659,92 @@ fn the_box_rule_search_stops_at_its_instance_budget() {
     assert_eq!(super::witness::box_rule_search(&table, &ty, 64), None, "nothing within the bounds or the budget");
     let visited = table.facts().counters.get().witness_instances - before;
     assert!(visited <= 65, "the search visited {visited} instances past its budget of 64");
+}
+
+/// The engine's answer to each of the ownership stage's old walks for `ty`.
+fn owner_answers(table: &TypeTable, ty: &Ty) -> [(reference::OwnerWalk, bool); 7] {
+    use reference::OwnerWalk::*;
+    [
+        (LendCapable, table.is_lend_capable(ty)),
+        (CanHoldView, table.can_hold_view(ty)),
+        (CanHoldPointer, table.can_hold_pointer(ty)),
+        (HoldsRawPointer, table.holds_raw_pointer(ty)),
+        (MayCarryView, table.may_carry_view(ty)),
+        (OwnedViewableStorage, table.has_owned_viewable_storage(ty)),
+        (ViewFromStorage, table.may_view_from_storage(ty)),
+    ]
+}
+
+#[test]
+fn a_lend_capable_type_is_a_view_pointer_or_handle_or_holds_one() {
+    let table = table("struct Scalars<T> { a: i32; }\nstruct Holder { h: String; }\n");
+    assert!(table.is_lend_capable(&Ty::handle("String")));
+    assert!(table.is_lend_capable(&Ty::raw(Ty::i32_ty())));
+    assert!(table.is_lend_capable(&Ty::array(Ty::i32_ty(), vec![None])));
+    assert!(!table.is_lend_capable(&Ty::array(Ty::i32_ty(), vec![Some(4)])));
+    assert!(table.is_lend_capable(&Ty::array(Ty::handle("Tok"), vec![Some(2)])));
+    assert!(!table.is_lend_capable(&instance("Scalars", vec![Ty::i32_ty()])));
+    assert!(table.is_lend_capable(&named("Holder")));
+    assert!(table.is_lend_capable(&instance("Scalars", vec![Ty::handle("String")])), "through a type argument");
+    assert!(table.is_lend_capable(&Ty::unknown()));
+    assert!(table.is_lend_capable(&Ty { kind: TyKind::Param("T".to_owned()), nullable: false }));
+    assert!(!table.is_lend_capable(&Ty::boolean()));
+}
+
+#[test]
+fn the_borrow_questions_answer_as_the_old_walks_where_they_finished() {
+    let table = table("struct W<T> { v: T; }\nstruct P<A, B> { a: A; b: B; }\n");
+    let wrapped = |count: usize, leaf: Ty| (0..count).fold(leaf, |ty, _| instance("W", vec![ty]));
+    let leaves = [
+        Ty::i32_ty(),
+        Ty::handle("String"),
+        Ty::raw(Ty::i32_ty()),
+        Ty::array(Ty::i32_ty(), vec![None]),
+        Ty::array(Ty::i32_ty(), vec![Some(2)]),
+        Ty::boxed(Ty::i32_ty()),
+        str_ty(),
+    ];
+    let mut compared = 0;
+    for leaf in &leaves {
+        for count in [0, 1, 5, 7, 12] {
+            for ty in [
+                wrapped(count, leaf.clone()),
+                instance("P", vec![wrapped(count, leaf.clone()), Ty::i32_ty()]),
+                Ty::array(wrapped(count, leaf.clone()), vec![Some(3)]),
+            ] {
+                for (walk, new) in owner_answers(&table, &ty) {
+                    if let Some(old) = reference::owner_walk(&table, walk, &ty) {
+                        assert_eq!(old, new, "{walk:?}: {}", ty.display());
+                        compared += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(compared > 600, "{compared} answers compared");
+}
+
+#[test]
+fn a_deep_type_that_holds_no_view_or_pointer_answers_exactly() {
+    // The old walks answered `true` past 32 levels (8 for the raw search);
+    // the facts answer the exact `false`, at any depth and quickly.
+    let table = table(&format!("struct W<T> {{ v: T; }}\nstruct Node {{ v: i32; next: Box<Node>?; }}\n{}", chain(64, "v: i32")));
+    let deep = (0..63).fold(Ty::i32_ty(), |ty, _| instance("W", vec![ty]));
+    for ty in [deep, named("S64"), named("Node")] {
+        let lend = table.is_lend_capable(&ty);
+        assert!(!table.can_hold_view(&ty), "{}", ty.display());
+        assert!(!table.can_hold_pointer(&ty), "{}", ty.display());
+        assert!(!table.holds_raw_pointer(&ty), "{}", ty.display());
+        assert!(!table.may_carry_view(&ty), "{}", ty.display());
+        assert!(!table.has_owned_viewable_storage(&ty), "{}", ty.display());
+        assert!(!table.may_view_from_storage(&ty), "{}", ty.display());
+        // A `Box` is a lend leaf; a deep scalar chain is not.
+        assert_eq!(lend, ty == named("Node"), "{}", ty.display());
+    }
+    let mut twelve = String::from("struct R0 { p: raw u8; }\n");
+    for i in 1..=12 {
+        twelve.push_str(&format!("struct R{i} {{ a: R{}; }}\n", i - 1));
+    }
+    let table = self::table(&twelve);
+    assert!(table.holds_raw_pointer(&named("R12")), "a pointer at any depth is still found");
 }

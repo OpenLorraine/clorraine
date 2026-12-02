@@ -234,3 +234,141 @@ fn box_rule_at(table: &TypeTable, ty: &Ty, depth: usize, steps: &mut usize) -> O
         _ => Some(None),
     }
 }
+
+/// Which of the ownership stage's old walks a reference query runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OwnerWalk {
+    /// `borrow::is_lend_capable`: cutoff 32, cautious `true`.
+    LendCapable,
+    /// `borrow::can_hold_view`: cutoff 32, cautious `true`.
+    CanHoldView,
+    /// `borrow::can_hold_pointer`: cutoff 32, cautious `true`.
+    CanHoldPointer,
+    /// `FunctionChecker::holds_raw_pointer`: cutoff 8, cautious `true`.
+    HoldsRawPointer,
+    /// `FunctionChecker::may_carry_view`: no cutoff.
+    MayCarryView,
+    /// `FunctionChecker::has_owned_viewable_storage`: no cutoff.
+    OwnedViewableStorage,
+    /// `FunctionChecker::may_view_from_storage`: no cutoff.
+    ViewFromStorage,
+}
+
+/// The old ownership-stage walk `walk` for `ty`: `None` where it stopped at
+/// its cutoff (whose cautious answer the facts replace with the exact one),
+/// past its step budget, or at an instance past the instance bounds.
+pub(crate) fn owner_walk(table: &TypeTable, walk: OwnerWalk, ty: &Ty) -> Option<bool> {
+    let mut steps = 0usize;
+    owner_walk_at(table, walk, ty, 0, &mut steps)
+}
+
+/// The substituted fields of a struct instance, as the old walks' `fields`
+/// closures gave them.
+fn instance_fields(table: &TypeTable, ty: &Ty) -> Vec<Ty> {
+    let TyKind::Struct(name, args) = &ty.kind else {
+        return Vec::new();
+    };
+    let params = table.struct_type_params(name).unwrap_or(&[]);
+    table
+        .struct_fields(name)
+        .unwrap_or(&[])
+        .iter()
+        .map(|(_, field)| substitute_instance(field, params, args))
+        .collect()
+}
+
+/// Worker for [`owner_walk`].
+fn owner_walk_at(table: &TypeTable, walk: OwnerWalk, ty: &Ty, depth: usize, steps: &mut usize) -> Option<bool> {
+    *steps += 1;
+    let cutoff = match walk {
+        OwnerWalk::LendCapable | OwnerWalk::CanHoldView | OwnerWalk::CanHoldPointer => Some(CUTOFF),
+        OwnerWalk::HoldsRawPointer => Some(8),
+        _ => None,
+    };
+    if cutoff.is_some_and(|cutoff| depth > cutoff) || *steps > STEP_BUDGET {
+        return None;
+    }
+    if let TyKind::Struct(_, args) = &ty.kind {
+        if instance_over_cap(args).is_some() {
+            return None;
+        }
+    }
+    let any = |parts: &mut dyn Iterator<Item = Ty>, steps: &mut usize| -> Option<bool> {
+        let mut answer = false;
+        for part in parts {
+            if owner_walk_at(table, walk, &part, depth + 1, steps)? {
+                answer = true;
+                break;
+            }
+        }
+        Some(answer)
+    };
+    let args_then_fields = |steps: &mut usize| -> Option<bool> {
+        let TyKind::Struct(_, args) = &ty.kind else {
+            return Some(false);
+        };
+        let mut parts = args.iter().cloned().chain(instance_fields(table, ty));
+        any(&mut parts, steps)
+    };
+    let fields = |steps: &mut usize| -> Option<bool> { any(&mut instance_fields(table, ty).into_iter(), steps) };
+    match walk {
+        OwnerWalk::LendCapable => match &ty.kind {
+            TyKind::Str
+            | TyKind::StaticStr
+            | TyKind::CString
+            | TyKind::Raw(_)
+            | TyKind::Handle(_)
+            | TyKind::Box(_)
+            | TyKind::Param(_)
+            | TyKind::Unknown => Some(true),
+            TyKind::Array { element, .. } => {
+                if ty.is_slice() {
+                    Some(true)
+                } else {
+                    owner_walk_at(table, walk, element, depth + 1, steps)
+                }
+            }
+            TyKind::Struct(..) => args_then_fields(steps),
+            _ => Some(false),
+        },
+        OwnerWalk::CanHoldView => {
+            if crate::borrow::is_view_like(ty) {
+                return Some(true);
+            }
+            match &ty.kind {
+                TyKind::Param(_) | TyKind::Unknown => Some(true),
+                TyKind::Array { element, .. } | TyKind::Box(element) => owner_walk_at(table, walk, element, depth + 1, steps),
+                TyKind::Struct(..) => args_then_fields(steps),
+                _ => Some(false),
+            }
+        }
+        OwnerWalk::CanHoldPointer | OwnerWalk::HoldsRawPointer => match &ty.kind {
+            TyKind::Raw(_) | TyKind::Param(_) | TyKind::Unknown => Some(true),
+            TyKind::Array { element, .. } | TyKind::Box(element) => owner_walk_at(table, walk, element, depth + 1, steps),
+            TyKind::Struct(..) => args_then_fields(steps),
+            _ => Some(false),
+        },
+        OwnerWalk::MayCarryView => {
+            if crate::borrow::is_view_like(ty) {
+                return Some(true);
+            }
+            match &ty.kind {
+                TyKind::Struct(..) => fields(steps),
+                TyKind::Array { element, .. } => owner_walk_at(table, walk, element, depth + 1, steps),
+                _ => Some(false),
+            }
+        }
+        OwnerWalk::OwnedViewableStorage => match &ty.kind {
+            TyKind::Handle(_) | TyKind::Raw(_) => Some(true),
+            TyKind::Struct(..) => fields(steps),
+            TyKind::Array { element, .. } => owner_walk_at(table, walk, element, depth + 1, steps),
+            _ => Some(false),
+        },
+        OwnerWalk::ViewFromStorage => match &ty.kind {
+            TyKind::Str | TyKind::CString | TyKind::StaticStr | TyKind::Handle(_) | TyKind::Raw(_) => Some(true),
+            TyKind::Struct(..) => fields(steps),
+            TyKind::Array { element, .. } => owner_walk_at(table, walk, element, depth + 1, steps),
+            _ => Some(false),
+        },
+    }
+}

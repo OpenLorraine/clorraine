@@ -1579,15 +1579,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// keeps its acceptance. An owned handle (`String`) or a raw field does
     /// own reachable storage.
     fn has_owned_viewable_storage(&self, ty: &Ty) -> bool {
-        match &ty.kind {
-            TyKind::Handle(_) | TyKind::Raw(_) => true,
-            TyKind::Struct(name, _) => self
-                .instance_fields(ty, name)
-                .iter()
-                .any(|(_, field_ty)| self.has_owned_viewable_storage(field_ty)),
-            TyKind::Array { element, .. } => self.has_owned_viewable_storage(element),
-            _ => false,
-        }
+        self.sema.table.has_owned_viewable_storage(ty)
     }
 
     /// True when a type owns storage a view can be derived from.
@@ -1598,16 +1590,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// which field the callee views, so it treats the owned argument as a
     /// potential source.
     pub(super) fn may_view_from_storage(&self, ty: &Ty) -> bool {
-        match &ty.kind {
-            TyKind::Str | TyKind::CString | TyKind::StaticStr | TyKind::Handle(_) => true,
-            TyKind::Raw(_) => true,
-            TyKind::Struct(name, _) => self
-                .instance_fields(ty, name)
-                .iter()
-                .any(|(_, field_ty)| self.may_view_from_storage(field_ty)),
-            TyKind::Array { element, .. } => self.may_view_from_storage(element),
-            _ => false,
-        }
+        self.sema.table.may_view_from_storage(ty)
     }
 
     /// The owner of a place whose storage dies with this frame, when the

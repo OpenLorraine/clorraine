@@ -1184,20 +1184,6 @@ fn report_illegal_nullable(ty: &Ty, span: Span, diagnostics: &mut Diagnostics) {
 /// call that receives them, and exports no such pointer, so its own pointer
 /// casts do not count.
 pub(super) fn launders_view_pointers(loaded: &Loaded, sema: &SemaOutput) -> bool {
-    let fields = |ty: &Ty, name: &str| -> Vec<(String, Ty)> {
-        sema.table
-            .struct_fields(name)
-            .unwrap_or(&[])
-            .iter()
-            .map(|(field, declared)| {
-                let field_ty = sema
-                    .table
-                    .instance_field(ty, field)
-                    .unwrap_or_else(|| declared.clone());
-                (field.clone(), field_ty)
-            })
-            .collect()
-    };
     let recorded = |expr: &Expr| sema.expr_types.get(&(expr as *const Expr as usize)).cloned();
     let mut found = false;
     let mut visit = |expr: &Expr| {
@@ -1234,9 +1220,7 @@ pub(super) fn launders_view_pointers(loaded: &Loaded, sema: &SemaOutput) -> bool
         // A pointer whose pointee the type stage did not record is assumed to
         // reach one; storage that can hold a pointer can hold one into a
         // view's bytes.
-        found = pointee.is_none_or(|ty| {
-            crate::borrow::can_hold_view(&ty, &fields) || crate::borrow::can_hold_pointer(&ty, &fields)
-        });
+        found = pointee.is_none_or(|ty| sema.table.can_hold_view(&ty) || sema.table.can_hold_pointer(&ty));
     };
     for module in loaded.modules.values().filter(|module| !module.embedded) {
         for item in &module.items {

@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-02 18:51
-> **Progress**: 26/60 tasks (43%)
+> **Last Updated**: 2026-12-02 20:54
+> **Progress**: 34/60 tasks (57%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -148,27 +148,29 @@ turn green; a timed shape that needs several phases is written in the last of th
 
 ## Phase 4: Ownership-stage facts
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Phase baseline tree**: 9050698d7383f7f2a0a8045ef18625a4122220f9 (head 701c5d3f; scope mode: strict)
 > **Reasoning**: xhigh — owner lifetimes change past the old cutoffs
 
 ### Step 4.1: Specification tests
 
 **Reference**: [03-04](03-04-ownership-facts.md) · AR-9, AR-10, AR-21
 
-- [ ] 4.1.1 [spec-author] ST-46..ST-49, ST-67b
-- [ ] 4.1.2 Red phase: record results (guards: ST-46, ST-49, and any program of ST-47 or ST-48 already equal at both depths on the Phase 3 head, 07 §Guards)
+- [x] 4.1.1 [spec-author] ST-46..ST-49, ST-67b ✅ (completed: 2026-12-02 18:52) — ST-46 (boxed token list), ST-47/ST-48 (three temporaries at 40 and 12 levels against 3), ST-49 (`raw` beside the token), ST-67b
+- [x] 4.1.2 Red phase: record results (guards: ST-46, ST-49, and any program of ST-47 or ST-48 already equal at both depths on the Phase 3 head, 07 §Guards) ✅ (completed: 2026-12-02 18:52)
+  - Red (on 701c5d3f): ST-47 at 40 and ST-48 at 12: the `look(mk())` temporary is released when the function returns instead of at the end of its statement (the raw-pointer search's cap of 8 answers "may hold a pointer").
+  - Guards pass: ST-46; ST-49; ST-47/ST-48's field-read and `take` programs (equal outputs at every depth on the Phase 3 head). ST-67b already passes on the Phase 3 head (one E10305 in about 3 s of CPU): the type-stage fan-out it pinned was removed in Phase 3.
 
 ### Step 4.2: Implementation
 
-- [ ] 4.2.1 Audit every `fields` closure passed to the borrow predicates (`own/statement_owners.rs:243,467`, `own/program.rs:1238`, `codegen/program.rs:1227`) and record that each is the table's substituted fields; move the three walks to the reference module; move `is_lend_capable`, `can_hold_view`, `can_hold_pointer` onto the engine; delete `LEND_CAPABLE_DEPTH`, the `Memo`, and the comment at `borrow.rs:131-135`; rewrite the borrow tests to build from source, inverting `borrow.rs:559-571` — `compiler/src/borrow.rs`, callers
-- [ ] 4.2.2 `holds_raw_pointer` on the shared can-hold-pointer fact; delete `RAW_SEARCH_DEPTH`; the old walk moved to the reference module — `compiler/src/own/statement_owners.rs`
-- [ ] 4.2.3 `may_carry_view`, `has_owned_viewable_storage`, `may_view_from_storage` on the engine; the old walks moved to the reference module — `compiler/src/own/{lower,call_check}.rs`
-- [ ] 4.2.4 Green phase: ST-46..ST-49, ST-67b pass; the workspace suite passes
+- [x] 4.2.1 Audit every `fields` closure passed to the borrow predicates (`own/statement_owners.rs:243,467`, `own/program.rs:1238`, `codegen/program.rs:1227`) and record that each is the table's substituted fields; move the three walks to the reference module; move `is_lend_capable`, `can_hold_view`, `can_hold_pointer` onto the engine; delete `LEND_CAPABLE_DEPTH`, the `Memo`, and the comment at `borrow.rs:131-135`; rewrite the borrow tests to build from source, inverting `borrow.rs:559-571` — `compiler/src/borrow.rs`, callers ✅ (completed: 2026-12-02 18:54) — audit: `statement_owners.rs` (`is_lend_capable_ty`, `can_hold_view`) passed `FunctionChecker::instance_fields` (`own/lower.rs`, declared fields with the instance's arguments substituted); `own/program.rs` (`launders_view_pointers`) passed `TypeTable::instance_field` over the declared fields, called only on struct types; `codegen/program.rs` substituted the declared fields itself: all four are the table's substituted fields, so the parameter is gone; facts `lend-capable`, `can-hold-view`, `can-hold-pointer` (Param, a missing argument, and `Unknown` answer yes), `TypeTable::{is_lend_capable, can_hold_view, can_hold_pointer}`; the walks, `LEND_CAPABLE_DEPTH`, the memo, and the false comment removed from `borrow.rs`; the borrow tests rebuilt from source in `engine_tests.rs` with the deep `W^63` case inverted to the exact `false`
+- [x] 4.2.2 `holds_raw_pointer` on the shared can-hold-pointer fact; delete `RAW_SEARCH_DEPTH`; the old walk moved to the reference module — `compiler/src/own/statement_owners.rs` ✅ (completed: 2026-12-02 18:54) — `TypeTable::holds_raw_pointer` reads the `can-hold-pointer` fact; `RAW_SEARCH_DEPTH` and the walk removed
+- [x] 4.2.3 `may_carry_view`, `has_owned_viewable_storage`, `may_view_from_storage` on the engine; the old walks moved to the reference module — `compiler/src/own/{lower,call_check}.rs` ✅ (completed: 2026-12-02 18:54) — facts `may-carry-view`, `owned-viewable-storage`, `view-from-storage`; the three methods are thin wrappers over the table; the old walks (all seven) are `reference::owner_walk`
+- [x] 4.2.4 Green phase: ST-46..ST-49, ST-67b pass; the workspace suite passes ✅ (completed: 2026-12-02 19:26) — the workspace suite passes (`make check`: 173 suites, including the five Phase 4 cases); `make asan` 41 suites; emission diff empty
 
 ### Step 4.3: Implementation tests, docs, gate
 
-- [ ] 4.3.1 Pins: old-vs-new answers; the borrow module's tests; deep `Box` lists; docs: CHANGELOG (owners of deep view-free types released at statement end), known limitations (the borrow-cutoff row removed, docs and site)
-- [ ] 4.3.2 Phase gate (emission diff: empty for the emission set; any difference explained by AR-9/AR-10 and pinned), reviews per 03-07, fix findings, commit and push
+- [x] 4.3.1 Pins: old-vs-new answers; the borrow module's tests; deep `Box` lists; docs: CHANGELOG (owners of deep view-free types released at statement end), known limitations (the borrow-cutoff row removed, docs and site) ✅ (completed: 2026-12-02 18:54) — pins: the old-vs-new comparison over the emission set extended to the seven walks; the borrow tests (`a_lend_capable_type_is_…`, the wrapped-type comparison, the inverted deep case); a recursive `Box` list and 64-level chains answer exactly; a `raw` pointer 12 levels deep is still found; docs: CHANGELOG (deep view-free owners released at statement end), known limitations (the borrow-cutoff row removed)
+- [x] 4.3.2 Phase gate (emission diff: empty for the emission set; any difference explained by AR-9/AR-10 and pinned), reviews per 03-07, fix findings, commit and push ✅ (completed: 2026-12-02 20:54) — gate: `make check` (173 suites), `make asan` (41 suites), emission diff empty; reviews: correctness 3 minor (fixed), memory-safety, emission-integrity, and semantics clean; one drop-order case added for `Box` list temporaries ([05-findings](05-findings.md)); a pre-existing loop-condition leak added to #117
 
 ---
 

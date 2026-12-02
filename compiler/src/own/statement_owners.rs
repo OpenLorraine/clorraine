@@ -27,7 +27,8 @@
 //! its drain point: the owner leaves its scope's cleanup order, a release
 //! event is recorded so the liveness pass sees the owner die there, and a
 //! null-safe release is emitted, interleaved with the statement temporaries
-//! in reverse creation order. *Lend-capable* is [`crate::borrow::is_lend_capable`].
+//! in reverse creation order. *Lend-capable* is
+//! [`crate::types::TypeTable::is_lend_capable`].
 
 use super::sequencing::for_each_child;
 use super::*;
@@ -236,11 +237,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     }
 
     /// True when a lend-capable value could outlive a full expression of this
-    /// type: [`crate::borrow::is_lend_capable`] with the checker's struct
-    /// table.
+    /// type ([`crate::types::TypeTable::is_lend_capable`]).
     pub(super) fn is_lend_capable_ty(&self, ty: &Ty) -> bool {
-        let fields = |ty: &Ty, name: &str| self.instance_fields(ty, name);
-        crate::borrow::is_lend_capable(ty, &fields)
+        self.sema.table.is_lend_capable(ty)
     }
 
     /// The recorded type of an expression, or the unknown type (which counts
@@ -384,7 +383,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// of fields and elements, because the callee may write through it or
     /// keep it.
     fn operand_carries_view(&self, ty: &Ty, lasting: bool, mode: Option<Mode>) -> bool {
-        if self.holds_raw_pointer(ty, 0) {
+        if self.sema.table.holds_raw_pointer(ty) {
             return true;
         }
         match mode {
@@ -392,28 +391,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             Some(Mode::Borrow) => lasting && self.is_lend_capable_ty(ty),
             Some(Mode::None | Mode::Const) => false,
             None => self.is_lend_capable_ty(ty),
-        }
-    }
-
-    /// True when a value of `ty` can hold a `raw` pointer: the type itself, a
-    /// field or element at any depth, a boxed value, or a type argument. A
-    /// type parameter or an unknown type may be one.
-    fn holds_raw_pointer(&self, ty: &Ty, depth: usize) -> bool {
-        if depth > RAW_SEARCH_DEPTH {
-            return true;
-        }
-        match &ty.kind {
-            TyKind::Raw(_) | TyKind::Param(_) | TyKind::Unknown => true,
-            TyKind::Array { element, .. } => self.holds_raw_pointer(element, depth + 1),
-            TyKind::Box(inner) => self.holds_raw_pointer(inner, depth + 1),
-            TyKind::Struct(name, args) => {
-                args.iter().any(|arg| self.holds_raw_pointer(arg, depth + 1))
-                    || self
-                        .instance_fields(ty, name)
-                        .iter()
-                        .any(|(_, field)| self.holds_raw_pointer(field, depth + 1))
-            }
-            _ => false,
         }
     }
 
@@ -462,11 +439,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     }
 
     /// True when storage of type `ty` can hold a view, or a pointer that can
-    /// point into one ([`crate::borrow::can_hold_view`],
-    /// [`crate::borrow::can_hold_pointer`]).
+    /// point into one ([`crate::types::TypeTable::can_hold_view`],
+    /// [`crate::types::TypeTable::can_hold_pointer`]).
     fn can_hold_view(&self, ty: &Ty) -> bool {
-        let fields = |ty: &Ty, name: &str| self.instance_fields(ty, name);
-        crate::borrow::can_hold_view(ty, &fields) || crate::borrow::can_hold_pointer(ty, &fields)
+        self.sema.table.can_hold_view(ty) || self.sema.table.can_hold_pointer(ty)
     }
 
     /// The type of a dot call's receiver and whether it names a lasting place.
@@ -502,10 +478,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 }
-
-/// How deep [`FunctionChecker::holds_raw_pointer`] follows fields and
-/// elements before it assumes a pointer.
-const RAW_SEARCH_DEPTH: usize = 8;
 
 /// True for a value that is called rather than a function declaration.
 fn is_callable_value(ty: &Ty) -> bool {

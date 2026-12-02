@@ -6,6 +6,8 @@
 //! follows, and what a type parameter answers when a concrete query meets
 //! one. Two walks with different rules stay two facts.
 
+use crate::borrow::is_view_like;
+
 use super::super::{Ty, TyKind};
 
 /// A fact the engine answers.
@@ -37,6 +39,30 @@ pub(crate) enum FactId {
     /// follows struct fields after substitution, array elements, `raw`
     /// pointees, function signatures, and `Box` elements.
     BoxRule,
+    /// Storage of the type can hold a view: a view-like type, or a field,
+    /// element, boxed value, or type argument that can. A type parameter or
+    /// an unknown type may.
+    CanHoldView,
+    /// Storage of the type can hold a `raw` pointer, directly or in a field,
+    /// element, boxed value, or type argument. A type parameter or an
+    /// unknown type may.
+    CanHoldPointer,
+    /// A value of the type can hold a view, a pointer, or a handle, so it can
+    /// keep a lend alive after its statement: views, `raw`, handles, and
+    /// `Box` are leaves; fixed-array elements, substituted fields, and every
+    /// type argument are followed. A type parameter or an unknown type is.
+    LendCapable,
+    /// A value of the type carries a view in one of its positions: a
+    /// view-like type, or a substituted field or array element that does.
+    MayCarryView,
+    /// The type owns storage a view can be derived from and that dies with
+    /// its frame: a handle or a `raw` pointer, in a substituted field or an
+    /// array element.
+    OwnedViewableStorage,
+    /// A view can be derived from storage of the type: a string view, a
+    /// handle, or a `raw` pointer, in a substituted field or an array
+    /// element.
+    ViewFromStorage,
 }
 
 /// Answers whether a struct name is an overlay type.
@@ -44,12 +70,18 @@ pub(crate) type IsOverlay<'a> = &'a dyn Fn(&str) -> bool;
 
 impl FactId {
     /// Every fact, in the order their summaries are laid out.
-    pub(crate) const ALL: [FactId; 5] = [
+    pub(crate) const ALL: [FactId; 11] = [
         FactId::OwnsMoveOnly,
         FactId::ReachesOverlay,
         FactId::NonStaticView,
         FactId::ContainsClosure,
         FactId::BoxRule,
+        FactId::CanHoldView,
+        FactId::CanHoldPointer,
+        FactId::LendCapable,
+        FactId::MayCarryView,
+        FactId::OwnedViewableStorage,
+        FactId::ViewFromStorage,
     ];
 
     /// The number of facts.
@@ -60,10 +92,13 @@ impl FactId {
         self as usize
     }
 
-    /// What the fact answers for a type parameter or an unresolved type met
-    /// by a concrete query: every walk the facts replace answered no there.
+    /// What the fact answers for a type parameter met by a concrete query,
+    /// or a type argument an instance does not supply: the cautious answer of
+    /// the walk the fact replaces. The lend and borrow questions assume a
+    /// parameter's instance may hold a view, a pointer, or a handle; the
+    /// other walks answered no.
     pub(crate) fn opaque(self) -> bool {
-        false
+        matches!(self, FactId::CanHoldView | FactId::CanHoldPointer | FactId::LendCapable)
     }
 }
 
@@ -176,6 +211,88 @@ pub(crate) fn step<'t>(fact: FactId, ty: &'t Ty, is_overlay: IsOverlay<'_>) -> S
                     .chain(std::iter::once((fact, signature.returns.as_ref())))
                     .collect(),
             ),
+            TyKind::Param(name) => Step::Param(name),
+            _ => Step::Stop,
+        },
+        FactId::CanHoldView => {
+            if is_view_like(ty) {
+                return Step::Holds;
+            }
+            match &ty.kind {
+                TyKind::Unknown => Step::Holds,
+                TyKind::Array { element, .. } | TyKind::Box(element) => Step::Follow(vec![(fact, element)]),
+                TyKind::Struct(name, args) => Step::Struct {
+                    name,
+                    args,
+                    also: args.iter().map(|arg| (fact, arg)).collect(),
+                },
+                TyKind::Param(name) => Step::Param(name),
+                _ => Step::Stop,
+            }
+        }
+        FactId::CanHoldPointer => match &ty.kind {
+            TyKind::Raw(_) | TyKind::Unknown => Step::Holds,
+            TyKind::Array { element, .. } | TyKind::Box(element) => Step::Follow(vec![(fact, element)]),
+            TyKind::Struct(name, args) => Step::Struct {
+                name,
+                args,
+                also: args.iter().map(|arg| (fact, arg)).collect(),
+            },
+            TyKind::Param(name) => Step::Param(name),
+            _ => Step::Stop,
+        },
+        FactId::LendCapable => match &ty.kind {
+            TyKind::Str
+            | TyKind::StaticStr
+            | TyKind::CString
+            | TyKind::Raw(_)
+            | TyKind::Handle(_)
+            | TyKind::Box(_)
+            | TyKind::Unknown => Step::Holds,
+            TyKind::Array { .. } if ty.is_slice() => Step::Holds,
+            TyKind::Array { element, .. } => Step::Follow(vec![(fact, element)]),
+            TyKind::Struct(name, args) => Step::Struct {
+                name,
+                args,
+                also: args.iter().map(|arg| (fact, arg)).collect(),
+            },
+            TyKind::Param(name) => Step::Param(name),
+            _ => Step::Stop,
+        },
+        FactId::MayCarryView => {
+            if is_view_like(ty) {
+                return Step::Holds;
+            }
+            match &ty.kind {
+                TyKind::Struct(name, args) => Step::Struct {
+                    name,
+                    args,
+                    also: Vec::new(),
+                },
+                TyKind::Array { element, .. } => Step::Follow(vec![(fact, element)]),
+                TyKind::Param(name) => Step::Param(name),
+                _ => Step::Stop,
+            }
+        }
+        FactId::OwnedViewableStorage => match &ty.kind {
+            TyKind::Handle(_) | TyKind::Raw(_) => Step::Holds,
+            TyKind::Struct(name, args) => Step::Struct {
+                name,
+                args,
+                also: Vec::new(),
+            },
+            TyKind::Array { element, .. } => Step::Follow(vec![(fact, element)]),
+            TyKind::Param(name) => Step::Param(name),
+            _ => Step::Stop,
+        },
+        FactId::ViewFromStorage => match &ty.kind {
+            TyKind::Str | TyKind::CString | TyKind::StaticStr | TyKind::Handle(_) | TyKind::Raw(_) => Step::Holds,
+            TyKind::Struct(name, args) => Step::Struct {
+                name,
+                args,
+                also: Vec::new(),
+            },
+            TyKind::Array { element, .. } => Step::Follow(vec![(fact, element)]),
             TyKind::Param(name) => Step::Param(name),
             _ => Step::Stop,
         },

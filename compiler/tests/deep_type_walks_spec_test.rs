@@ -1889,3 +1889,125 @@ fn should_report_a_view_box_born_from_a_type_argument_at_every_instance() {
         assert_eq!(seen, expected, "{tag}: one E10227 at the name of each of H0..H{n}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Ownership-stage facts: what a value can hold, and when its owner is released.
+// ---------------------------------------------------------------------------
+
+/// Guard: a three-node `Box` list of tokens, read through a `borrow`
+/// parameter, prints the first id and then releases every token once.
+#[test]
+fn should_release_a_boxed_list_after_reading_it_through_a_borrow() {
+    let source = program(
+        &format!(
+            "import {{ boxNew }} from std.mem;\n{TOK_IMPORT}struct Node {{ t: Tok; next: Box<Node>?; }}\n\
+             func idOfFirst(borrow n: Node): u32 {{ return idOf(n.t); }}\n"
+        ),
+        "    let list: Node = Node { t: tok(1), next: boxNew(Node { t: tok(2), next: boxNew(Node { t: tok(3), next: null }) }) };\n    println($\"{idOfFirst(list)}\");\n",
+    );
+    let lines = run_with_tokens("boxed-list", &source);
+    assert_released_once("boxed-list", &lines, 1..=3);
+    let printed = lines.iter().position(|line| line == "1").expect("boxed-list: the id is printed");
+    let first_drop = lines.iter().position(|line| line.starts_with("drop ")).expect("boxed-list: a drop");
+    assert!(printed < first_drop, "boxed-list: the tokens are released after the print; output: {:?}", last(&lines));
+}
+
+/// The three temporaries of the owner tests over a chain whose leaf is
+/// `leaf` (field text) built by `init` (the `S0` literal's fields): a
+/// `borrow` call on a call result as a statement, a field read through a
+/// call result, and a `take` call of a conditional's call result.
+fn temporary_programs(n: usize, leaf: &str, init: &str) -> [(&'static str, String); 3] {
+    let mut declarations = format!("{TOK_IMPORT}{}", chain(n, leaf));
+    declarations.push_str(&format!("func mk0(id: u32): S0 {{ return S0 {{ {init} }}; }}\n"));
+    for i in 1..=n {
+        declarations.push_str(&format!("func mk{i}(id: u32): S{i} {{ return S{i} {{ a: mk{}(id) }}; }}\n", i - 1));
+    }
+    let path = ".a".repeat(n);
+    [
+        (
+            "look",
+            program(
+                &format!("{declarations}func look(borrow x: S{n}): void {{ println(\"look\"); }}\n"),
+                &format!("    look(mk{n}(1));\n    println(\"after\");\n"),
+            ),
+        ),
+        (
+            "field",
+            program(&declarations, &format!("    let i: u32 = idOf(mk{n}(1){path}.t);\n    println($\"{{i}}\");\n    println(\"after\");\n")),
+        ),
+        (
+            "take",
+            program(
+                &format!("{declarations}func eat(take x: S{n}): void {{ println(\"eat\"); }}\n"),
+                &format!("    let c: bool = true;\n    eat(c ? mk{n}(1) : mk{n}(2));\n    println(\"after\");\n"),
+            ),
+        ),
+    ]
+}
+
+/// Runs the temporary programs at a shallow and a deep `n` and asserts each
+/// prints the same lines at both depths and releases its token once.
+fn assert_temporaries_match(tag: &str, leaf: &str, init: &str, deep: usize) {
+    let shallow = temporary_programs(3, leaf, init);
+    let deeper = temporary_programs(deep, leaf, init);
+    for ((name, at_three), (_, at_deep)) in shallow.iter().zip(&deeper) {
+        let small = run_with_tokens(&format!("{tag}-{name}-3"), at_three);
+        let large = run_with_tokens(&format!("{tag}-{name}-{deep}"), at_deep);
+        assert_released_once(&format!("{tag}-{name}-{deep}"), &large, [1]);
+        assert_eq!(small, large, "{tag}-{name}: the output at depth {deep} must equal the output at depth 3");
+    }
+}
+
+/// An owner that can hold no view, pointer, or handle beyond its token is
+/// released when its statement ends, at depth 40 as at depth 3.
+#[test]
+fn should_release_a_deep_temporary_owner_when_its_statement_ends() {
+    assert_temporaries_match("owner-40", "t: Tok", "t: tok(id)", 40);
+}
+
+/// The same past the raw-pointer search's old depth of 8.
+#[test]
+fn should_release_a_temporary_owner_twelve_levels_deep_when_its_statement_ends() {
+    assert_temporaries_match("owner-12", "t: Tok", "t: tok(id)", 12);
+}
+
+/// Guard: a leaf that holds a `raw` pointer beside its token keeps the
+/// owner to the end of its scope at depth 40 as at depth 3.
+#[test]
+fn should_keep_a_temporary_owner_that_holds_a_raw_pointer() {
+    assert_temporaries_match("raw-40", "p: raw u8; t: Tok", "p: raw u8(0), t: tok(id)", 40);
+}
+
+/// A `borrow` parameter of a branching generic chain reports `E10305` once.
+#[test]
+fn should_report_a_branching_chain_borrowed_by_a_function_once() {
+    let source = program(&format!("{}func f(borrow x: X24<i32>): i32 {{ return 0; }}\n", xchain(24)), "");
+    let run = reject("xchain-borrow", Profile::Host, &source);
+    assert_only_code("xchain-borrow", &run, "E10305", 1);
+}
+
+/// A list node that holds itself through a `Box` holds no view or pointer,
+/// so a temporary list lent to a `borrow` or a plain parameter is released
+/// when its statement ends, each token once.
+#[test]
+fn should_release_a_boxed_list_temporary_when_its_statement_ends() {
+    let source = program(
+        &format!(
+            "import {{ boxNew }} from std.mem;\n{TOK_IMPORT}struct Node {{ t: Tok; next: Box<Node>?; }}\n\
+             func mkList(id: u32): Node {{ return Node {{ t: tok(id), next: boxNew(Node {{ t: tok(id + 1), next: null }}) }}; }}\n\
+             func look(borrow n: Node): void {{ println(\"look\"); }}\n\
+             func peek(n: Node): void {{ println(\"peek\"); }}\n"
+        ),
+        "    look(mkList(1));\n    println(\"after look\");\n    peek(mkList(3));\n    println(\"after peek\");\n",
+    );
+    let lines = run_with_tokens("list-temporary", &source);
+    assert_released_once("list-temporary", &lines, 1..=4);
+    let at = |text: &str| {
+        lines
+            .iter()
+            .position(|line| line == text)
+            .unwrap_or_else(|| panic!("list-temporary: `{text}` is missing; output: {lines:?}"))
+    };
+    assert!(at("drop 1") < at("after look") && at("drop 2") < at("after look"), "list-temporary: {lines:?}");
+    assert!(at("drop 3") < at("after peek") && at("drop 4") < at("after peek"), "list-temporary: {lines:?}");
+}

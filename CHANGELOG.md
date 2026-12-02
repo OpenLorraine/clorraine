@@ -102,6 +102,17 @@
   element rules (`E10227`, `E10207`, `E10306`) also hold at any depth: a box
   of a view that a type argument creates is reported at every instance that
   holds it, where instances past 32 levels used to go unreported.
+- An owner whose type holds no view, pointer, or handle beyond its own owned
+  values is released at the end of its statement at any depth, as a shallower
+  one is (spec 03 D5). The checks that decide whether a value can keep a lend
+  alive used to answer "yes" past 32 levels (8 levels for the `raw` pointer
+  search), so a deep temporary such as `look(mk())` lived until its function
+  returned. Any type that contains itself through a `Box` (a list or tree
+  node such as `struct Node { t: Tok; next: Box<Node>?; }`) used to count as
+  deep: its temporaries, passed to a `borrow` or plain parameter, are now
+  released at the end of their statement too, and taking `&n` of one, or a
+  `raw Node` pointer in the program, no longer makes the compiler keep every
+  call's owners until the function returns.
 
 ### Fixed
 

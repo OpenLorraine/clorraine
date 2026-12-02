@@ -437,6 +437,66 @@ impl TypeTable {
         super::facts::witness::box_rule_violation(self, ty)
     }
 
+    /// True when a value of this type can hold a view, a pointer, or a
+    /// handle, that is, when it can keep a lend of other storage alive after
+    /// the statement that produced it.
+    ///
+    /// The leaves are `str`, `static str`, `cstring`, slices, `raw T`, every
+    /// handle (the built-in `String` included), and `Box<T>`. The test looks
+    /// through fixed-array elements, the substituted fields of a struct, and
+    /// every type argument of a generic instance, so every growable
+    /// `Array<T>` is lend-capable through its buffer. A type parameter met in
+    /// those positions, or a type the checker could not resolve, counts as
+    /// lend-capable because its instance may be; a function type does not,
+    /// whatever it mentions. Exact at any depth.
+    pub fn is_lend_capable(&self, ty: &Ty) -> bool {
+        self.holds(FactId::LendCapable, ty)
+    }
+
+    /// True when storage of type `ty` can hold a view: a string or array view,
+    /// or a field, element, boxed value, or type argument that is one. An
+    /// owned handle, a scalar, and a `raw` pointer cannot; a type parameter or
+    /// an unknown type may.
+    pub fn can_hold_view(&self, ty: &Ty) -> bool {
+        self.holds(FactId::CanHoldView, ty)
+    }
+
+    /// True when storage of type `ty` can hold a `raw` pointer, directly or in
+    /// a field, element, boxed value, or type argument. Such a pointer can
+    /// point into a view's bytes. A type parameter or an unknown type may.
+    pub fn can_hold_pointer(&self, ty: &Ty) -> bool {
+        self.holds(FactId::CanHoldPointer, ty)
+    }
+
+    /// True when a value of `ty` can hold a `raw` pointer at any depth of
+    /// fields, elements, boxed values, and type arguments; the same question
+    /// as [`TypeTable::can_hold_pointer`].
+    pub fn holds_raw_pointer(&self, ty: &Ty) -> bool {
+        self.can_hold_pointer(ty)
+    }
+
+    /// True when a value of `ty` carries a view in one of its positions: a
+    /// view-like type, or a substituted field or array element that does. A
+    /// handle, a scalar, or a raw pointer owns or reaches its value without
+    /// carrying a view into frame storage.
+    pub fn may_carry_view(&self, ty: &Ty) -> bool {
+        self.holds(FactId::MayCarryView, ty)
+    }
+
+    /// True when `ty` owns storage a view can be derived from: a handle or a
+    /// `raw` field, element, or nested field. A view-only struct (`str[N]`)
+    /// names storage it does not own.
+    pub fn has_owned_viewable_storage(&self, ty: &Ty) -> bool {
+        self.holds(FactId::OwnedViewableStorage, ty)
+    }
+
+    /// True when a view can be derived from storage of type `ty`: a string
+    /// view, a handle, a `raw` pointer, or a struct field or array element
+    /// that is one.
+    pub fn may_view_from_storage(&self, ty: &Ty) -> bool {
+        self.holds(FactId::ViewFromStorage, ty)
+    }
+
     /// The type of one struct field.
     pub fn struct_field(&self, name: &str, field: &str) -> Option<Ty> {
         self.structs

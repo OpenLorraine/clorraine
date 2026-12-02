@@ -4896,17 +4896,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// a handle, or a raw pointer — owns or reaches its value without carrying
     /// a view into frame storage.
     pub(super) fn may_carry_view(&self, ty: &Ty) -> bool {
-        if is_view_like(ty) {
-            return true;
-        }
-        match &ty.kind {
-            TyKind::Struct(name, _) => self
-                .instance_fields(ty, name)
-                .iter()
-                .any(|(_, field_ty)| self.may_carry_view(field_ty)),
-            TyKind::Array { element, .. } => self.may_carry_view(element),
-            _ => false,
-        }
+        self.sema.table.may_carry_view(ty)
     }
 
     /// The declared fields of a struct type with the instance's type arguments

@@ -1196,7 +1196,7 @@ impl<'a> Emitter<'a> {
     /// storage for the program, and the few owners such an initializer still
     /// registers free residual fields at the function's end. A global whose
     /// type can hold a view, a pointer, or a handle
-    /// ([`crate::borrow::is_lend_capable`]) may keep a lend of what the
+    /// ([`crate::types::TypeTable::is_lend_capable`]) may keep a lend of what the
     /// owners hold even when nothing is retained, so a later initializer that
     /// reads it still sees live storage. Every other global holds only
     /// copied bytes. An unknown global keeps its owners, and so does every
@@ -1210,21 +1210,7 @@ impl<'a> Emitter<'a> {
         let Some(global) = self.globals.get(&GlobalId::new(module_name, name)) else {
             return true;
         };
-        let table = &self.sema.table;
-        let fields = |ty: &Ty, struct_name: &str| -> Vec<(String, Ty)> {
-            let TyKind::Struct(_, args) = &ty.kind else {
-                return Vec::new();
-            };
-            let Some(declared) = table.struct_fields(struct_name) else {
-                return Vec::new();
-            };
-            let params = table.struct_type_params(struct_name).unwrap_or(&[]);
-            declared
-                .iter()
-                .map(|(field, field_ty)| (field.clone(), substitute_instance(field_ty, params, args)))
-                .collect()
-        };
-        crate::borrow::is_lend_capable(&self.substitute(&global.ty), &fields)
+        self.sema.table.is_lend_capable(&self.substitute(&global.ty))
     }
 
     /// The constant projection steps from a literal root to a stored value.
