@@ -1697,3 +1697,195 @@ fn should_report_a_cycle_without_an_extent_error() {
     let run = reject("cycle-extent", Profile::Host, &source);
     assert_only_code("cycle-extent", &run, "E10228", 1);
 }
+
+// ---------------------------------------------------------------------------
+// Type-stage facts: overlays and the `Box` element rules.
+// ---------------------------------------------------------------------------
+
+/// The first line of `E10207` for the overlay `S0`.
+const OVERLAY_S0: &str = "error E10207: overlay type 'S0' cannot be used by value";
+
+/// The first line of `E10207` for the overlay `Ov2`.
+const OVERLAY_OV2: &str = "error E10207: overlay type 'Ov2' cannot be used by value";
+
+/// Two overlays and a generic struct that holds its argument before `Ov1`.
+const Q_DECLS: &str = "struct Ov1 { r: volatile u16; }\nstruct Ov2 { r: volatile u16; }\nstruct Q<T> { x: T; y: Ov1; }\n";
+
+/// A tree node with two `Box` children is accepted at once, and so is a
+/// node whose function-pointer field takes and returns the node.
+#[test]
+fn should_accept_a_node_with_two_boxed_children() {
+    let (_scratch, run, _c) = compile("tree2", Profile::Host, &program(&tree(2, "v: i32"), ""));
+    assert_accepted("tree2", &run);
+    let source = program("struct A { f: func(A): A; b: Box<A>?; v: i32; }\n", "");
+    let (_scratch, run, _c) = compile("func-box", Profile::Host, &source);
+    assert_accepted("func-box", &run);
+}
+
+/// A three-node tree of token owners, taken by a function, releases every
+/// token exactly once, inside that function.
+#[test]
+fn should_release_every_token_of_a_boxed_tree_once() {
+    let source = program(
+        &format!(
+            "import {{ boxNew }} from std.mem;\n{TOK_IMPORT}{}\
+             func leaf(id: u32): T {{ return T {{ c0: null, c1: null, s: tok(id) }}; }}\n\
+             func eat(take t: T): void {{ println(\"eat\"); }}\n",
+            tree(2, "s: Tok")
+        ),
+        "    let root: T = T { c0: boxNew(leaf(1)), c1: boxNew(leaf(2)), s: tok(3) };\n    eat(root);\n    println(\"end\");\n",
+    );
+    let lines = run_with_tokens("tree2-tokens", &source);
+    assert_released_once("tree2-tokens", &lines, 1..=3);
+    let end = lines.iter().position(|line| line == "end").expect("tree2-tokens: `end` is printed");
+    assert_eq!(
+        lines[..end].iter().filter(|line| line.starts_with("drop ")).count(),
+        3,
+        "tree2-tokens: the tree is released before `end`; output tail: {:?}",
+        last(&lines)
+    );
+}
+
+/// A node with four `Box` children, taken by a function, is accepted.
+#[test]
+fn should_accept_a_node_with_four_boxed_children_taken_by_a_function() {
+    let source = program(&format!("{}func f(take t: T): i32 {{ return 1; }}\n", tree(4, "v: i32")), "");
+    let (_scratch, run, _c) = compile("tree4", Profile::Host, &source);
+    assert_accepted("tree4", &run);
+}
+
+/// Polymorphic recursion through a `Box` is accepted at the declaration;
+/// a use reports `E10305` once.
+#[test]
+fn should_accept_polymorphic_recursion_through_a_box_until_it_is_used() {
+    let declaration = "struct L<T> { v: T; next: Box<L<L<T>>>?; }\n";
+    let (_scratch, run, _c) = compile("poly-box", Profile::Host, &program(declaration, ""));
+    assert_accepted("poly-box", &run);
+    let used = program(&format!("{declaration}func f(take w: L<i32>): i32 {{ return 1; }}\n"), "");
+    let run = reject("poly-box-use", Profile::Host, &used);
+    assert_only_code("poly-box-use", &run, "E10305", 1);
+}
+
+/// Guard: polymorphic recursion through a `raw` pointer is accepted.
+#[test]
+fn should_accept_polymorphic_recursion_through_a_raw_pointer() {
+    let source = program("struct L<T> { v: T; next: raw L<L<T>>; }\n", "");
+    let (_scratch, run, _c) = compile("poly-raw", Profile::Host, &source);
+    assert_accepted("poly-raw", &run);
+}
+
+/// Growing recursion by value reports `E10305` once, also when a function
+/// takes an instance of it.
+#[test]
+fn should_report_growing_by_value_recursion_once_with_a_use() {
+    let source = program("struct L<T> { v: T; next: L<L<T>>; }\nfunc f(take w: L<i32>): i32 { return 1; }\n", "");
+    let run = reject("grow-use", Profile::Host, &source);
+    assert_only_code("grow-use", &run, "E10305", 1);
+}
+
+/// An overlay nested at any depth is reported by value as a shallow one is:
+/// once at a parameter, twice at a `Box` parameter (the type and the `Box`
+/// rule), once at a local, each naming the overlay.
+#[test]
+fn should_report_a_deep_overlay_by_value_at_every_depth() {
+    for n in [31, 40, 64] {
+        let declarations = chain(n, "ctrl: volatile u16");
+        let param = program(&format!("{declarations}func p(x: S{n}): i32 {{ return 1; }}\n"), "");
+        let tag = format!("overlay-param-{n}");
+        let run = reject(&tag, Profile::Host, &param);
+        assert_errors(&tag, &run, &[(OVERLAY_S0, &site_of(&param, &format!("x: S{n}"), 0))]);
+        let boxed = program(&format!("{declarations}func b(take x: Box<S{n}>): i32 {{ return 1; }}\n"), "");
+        let tag = format!("overlay-box-{n}");
+        let run = reject(&tag, Profile::Host, &boxed);
+        assert_errors(
+            &tag,
+            &run,
+            &[(OVERLAY_S0, &site_of(&boxed, "Box<S", 0)), (OVERLAY_S0, &site_of(&boxed, "x: Box", 0))],
+        );
+        let local = program(&declarations, &format!("    let w: S{n} = S{n} {{}};\n"));
+        let tag = format!("overlay-local-{n}");
+        let run = reject(&tag, Profile::Host, &local);
+        assert_errors(&tag, &run, &[(OVERLAY_S0, &site_of(&local, &format!("w: S{n}"), 0))]);
+    }
+}
+
+/// Guard: an overlay in a recursive boxed struct is reported at the field's
+/// `Box`, the parameter's `Box`, and the parameter.
+#[test]
+fn should_report_an_overlay_in_a_recursive_boxed_struct_at_each_site() {
+    let source = program(
+        "struct S0 { ctrl: volatile u16; }\nstruct N { s: S0; next: Box<N>?; }\nfunc b(take x: Box<N>): i32 { return 1; }\n",
+        "",
+    );
+    let run = reject("overlay-node", Profile::Host, &source);
+    assert_errors(
+        "overlay-node",
+        &run,
+        &[
+            (OVERLAY_S0, &site_of(&source, "Box<N>?", 0)),
+            (OVERLAY_S0, &site_of(&source, "Box<N>)", 0)),
+            (OVERLAY_S0, &site_of(&source, "x: Box", 0)),
+        ],
+    );
+}
+
+/// Guard: a slice of overlays is an overlay by value.
+#[test]
+fn should_report_a_slice_of_overlays() {
+    let source = program("struct Ov { r: volatile u16; }\nfunc f(x: Ov[]): i32 { return 0; }\n", "");
+    let run = reject("overlay-slice", Profile::Host, &source);
+    assert_errors(
+        "overlay-slice",
+        &run,
+        &[("error E10207: overlay type 'Ov' cannot be used by value", &site_of(&source, "x: Ov[]", 0))],
+    );
+}
+
+/// The overlay named is the first one reached in field order, through a
+/// type argument before a declared field, at any depth.
+#[test]
+fn should_name_the_overlay_reached_first_through_a_type_argument() {
+    let direct = program(&format!("{Q_DECLS}func p(q: Q<Ov2>): i32 {{ return 1; }}\n"), "");
+    let run = reject("overlay-arg", Profile::Host, &direct);
+    assert_errors("overlay-arg", &run, &[(OVERLAY_OV2, &site_of(&direct, "q: Q<Ov2>", 0))]);
+    for n in [3, 40] {
+        let mut declarations = format!("{Q_DECLS}struct S0<T> {{ q: Q<T>; }}\n");
+        for i in 1..=n {
+            declarations.push_str(&format!("struct S{i}<T> {{ a: S{}<T>; }}\n", i - 1));
+        }
+        let source = program(&format!("{declarations}func p(s: S{n}<Ov2>): i32 {{ return 1; }}\n"), "");
+        let tag = format!("overlay-arg-{n}");
+        let run = reject(&tag, Profile::Host, &source);
+        assert_errors(&tag, &run, &[(OVERLAY_OV2, &site_of(&source, &format!("s: S{n}<Ov2>"), 0))]);
+    }
+}
+
+/// A `Box` field that a type argument turns into a box of a view is
+/// reported at the name of every instance that holds it, at any depth.
+#[test]
+fn should_report_a_view_box_born_from_a_type_argument_at_every_instance() {
+    for n in [3, 40] {
+        let mut declarations = "struct H0<T> { b: Box<T>?; }\n".to_owned();
+        for i in 1..=n {
+            declarations.push_str(&format!("struct H{i}<T> {{ a: H{}<T>; }}\n", i - 1));
+        }
+        let source = program(&format!("{declarations}func h(take x: H{n}<str>): i32 {{ return 1; }}\n"), "");
+        let tag = format!("view-box-{n}");
+        let run = reject(&tag, Profile::Host, &source);
+        let mut seen: Vec<String> = run
+            .error_sites()
+            .into_iter()
+            .map(|(line, location)| {
+                assert!(
+                    line.starts_with("error E10227: view-typed box element is not allowed"),
+                    "{tag}: expected only E10227, saw `{line}`"
+                );
+                location[location.rfind("main.clo").expect("a main.clo location")..].to_owned()
+            })
+            .collect();
+        let mut expected: Vec<String> = (0..=n).map(|i| site_after(&source, &format!("struct H{i}<T>"), 0, 7)).collect();
+        seen.sort();
+        expected.sort();
+        assert_eq!(seen, expected, "{tag}: one E10227 at the name of each of H0..H{n}");
+    }
+}

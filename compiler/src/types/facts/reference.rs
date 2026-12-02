@@ -126,3 +126,111 @@ fn embeds_at(
         _ => Some(Embedding::None),
     }
 }
+
+/// The old overlay walk: the first overlay struct a value of `ty` holds, or
+/// `Some(None)` for none; `None` past its cutoff, its step budget, or the
+/// instance bounds.
+pub(crate) fn overlay_reached(table: &TypeTable, ty: &Ty) -> Option<Option<String>> {
+    let mut steps = 0usize;
+    overlay_at(table, ty, 0, &mut steps)
+}
+
+/// Worker for [`overlay_reached`].
+fn overlay_at(table: &TypeTable, ty: &Ty, depth: usize, steps: &mut usize) -> Option<Option<String>> {
+    *steps += 1;
+    if depth > CUTOFF || *steps > STEP_BUDGET {
+        return None;
+    }
+    match &ty.kind {
+        TyKind::Raw(_) => Some(None),
+        TyKind::Box(inner) => overlay_at(table, inner, depth + 1, steps),
+        TyKind::Array { element, .. } => overlay_at(table, element, depth + 1, steps),
+        TyKind::Struct(name, args) => {
+            if table.is_overlay(name) {
+                return Some(Some(name.clone()));
+            }
+            if instance_over_cap(args).is_some() {
+                return None;
+            }
+            let params = table.struct_type_params(name).unwrap_or(&[]);
+            for (_, field) in table.struct_fields(name).unwrap_or(&[]) {
+                if let Some(found) = overlay_at(table, &substitute_instance(field, params, args), depth + 1, steps)? {
+                    return Some(Some(found));
+                }
+            }
+            Some(None)
+        }
+        _ => Some(None),
+    }
+}
+
+/// The old view test of a `Box` element: a slice, `str`, or `cstring`,
+/// through fixed arrays, `Box` elements, and the standard `Array`'s
+/// argument.
+fn non_static_view(ty: &Ty) -> bool {
+    if ty.is_slice() {
+        return true;
+    }
+    match &ty.kind {
+        TyKind::Str | TyKind::CString => true,
+        TyKind::StaticStr => false,
+        TyKind::Array { element, .. } | TyKind::Box(element) => non_static_view(element),
+        TyKind::Struct(name, args) if name == "Array" => args.iter().any(non_static_view),
+        _ => false,
+    }
+}
+
+/// The old `Box` rule walk: the first violation's code and first line, or
+/// `Some(None)` for none; `None` past its cutoff, its step budget, or the
+/// instance bounds.
+pub(crate) fn box_rule_violation(table: &TypeTable, ty: &Ty) -> Option<Option<(&'static str, String)>> {
+    let mut steps = 0usize;
+    box_rule_at(table, ty, 0, &mut steps)
+}
+
+/// Worker for [`box_rule_violation`].
+fn box_rule_at(table: &TypeTable, ty: &Ty, depth: usize, steps: &mut usize) -> Option<Option<(&'static str, String)>> {
+    *steps += 1;
+    if depth > CUTOFF || *steps > STEP_BUDGET {
+        return None;
+    }
+    match &ty.kind {
+        TyKind::Box(inner) => {
+            if non_static_view(inner) {
+                return Some(Some(("E10227", "view-typed box element is not allowed".to_owned())));
+            }
+            if let Some(name) = overlay_reached(table, inner)? {
+                return Some(Some(("E10207", format!("overlay type '{name}' cannot be used by value"))));
+            }
+            if inner.contains_closure() {
+                return Some(Some((
+                    "E10306",
+                    format!("'Box<{}>' cannot be instantiated with an ephemeral type argument", inner.display()),
+                )));
+            }
+            box_rule_at(table, inner, depth + 1, steps)
+        }
+        TyKind::Struct(name, args) => {
+            if instance_over_cap(args).is_some() {
+                return None;
+            }
+            let params = table.struct_type_params(name).unwrap_or(&[]);
+            for (_, field) in table.struct_fields(name).unwrap_or(&[]) {
+                if let Some(found) = box_rule_at(table, &substitute_instance(field, params, args), depth + 1, steps)? {
+                    return Some(Some(found));
+                }
+            }
+            Some(None)
+        }
+        TyKind::Array { element, .. } | TyKind::Raw(element) => box_rule_at(table, element, depth + 1, steps),
+        TyKind::Func(signature) => {
+            for param in &signature.params {
+                if let Some(found) = box_rule_at(table, &param.ty, depth + 1, steps)? {
+                    return Some(Some(found));
+                }
+            }
+            box_rule_at(table, &signature.returns, depth + 1, steps)
+        }
+        _ => Some(None),
+    }
+}

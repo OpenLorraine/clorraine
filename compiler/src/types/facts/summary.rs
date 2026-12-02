@@ -16,7 +16,7 @@
 //! so its depth is bounded by the written-type and instance limits.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[cfg(test)]
 use std::cell::Cell;
@@ -61,6 +61,8 @@ pub(crate) struct DeclInput<'a> {
     /// Its field types in declaration order, written in terms of the
     /// parameters.
     pub(crate) fields: Vec<&'a Ty>,
+    /// True when it is an overlay type (it declares a `volatile` field).
+    pub(crate) overlay: bool,
 }
 
 /// The work an engine did, counted so tests can check it grows linearly.
@@ -73,6 +75,8 @@ pub(crate) struct Counters {
     pub(crate) evaluations: usize,
     /// Term nodes folded, in summaries and in concrete queries.
     pub(crate) folds: usize,
+    /// Generic instances a `Box` rule search visited.
+    pub(crate) witness_instances: usize,
 }
 
 /// Every fact's summary of every struct declaration of one program, and the
@@ -83,10 +87,22 @@ pub(crate) struct TypeFacts {
     index: HashMap<String, usize>,
     /// Each declaration's parameter names.
     params: Vec<Vec<String>>,
+    /// The names of the overlay declarations.
+    overlays: HashSet<String>,
     /// The summaries, `FactId::COUNT` per declaration.
     summaries: Vec<Summary>,
     /// Concrete answers, by fact and type.
     cache: RefCell<HashMap<(FactId, Ty), bool>>,
+    /// The first `Box` rule violation of a type, kept by the witness search
+    /// for every node on the path to it whose own search would find the same
+    /// one wherever it starts; any search may reuse it.
+    pub(crate) box_violations: RefCell<HashMap<Ty, (&'static str, String)>>,
+    /// The answer of a `Box` rule search that holds only for a search that
+    /// starts at that type (one that met a cycle back to it, or stopped at its
+    /// instance budget); reused only by a query for that type.
+    pub(crate) box_violations_at_root: RefCell<HashMap<Ty, Option<(&'static str, String)>>>,
+    /// The overlay a type reaches, by type, as the overlay check names it.
+    pub(crate) overlay_names: RefCell<HashMap<Ty, Option<String>>>,
     /// The work counted so far.
     #[cfg(test)]
     pub(crate) counters: Cell<Counters>,
@@ -108,6 +124,9 @@ impl TypeFacts {
         for (number, decl) in decls.iter().enumerate() {
             facts.index.insert(decl.name.to_owned(), number);
             facts.params.push(decl.params.to_vec());
+            if decl.overlay {
+                facts.overlays.insert(decl.name.to_owned());
+            }
         }
         facts.summaries = vec![Summary::default(); decls.len() * FactId::COUNT];
         // A unit of work is one field of one declaration under one fact; its
@@ -190,7 +209,7 @@ impl TypeFacts {
     /// `out`, recording in `consulted` every summary read.
     fn contribute(&self, fact: FactId, ty: &Ty, params: &[String], out: &mut Contribution, consulted: &mut Vec<usize>) {
         count!(self, folds);
-        match step(fact, ty) {
+        match step(fact, ty, &|name| self.is_overlay(name)) {
             Step::Holds => out.holds = true,
             Step::Stop => {}
             Step::Follow(parts) => {
@@ -226,6 +245,11 @@ impl TypeFacts {
         }
     }
 
+    /// True when the declaration `name` is an overlay type.
+    pub(crate) fn is_overlay(&self, name: &str) -> bool {
+        self.overlays.contains(name)
+    }
+
     /// The summary of declaration `name` for `fact`.
     pub(crate) fn summary(&self, name: &str, fact: FactId) -> Option<&Summary> {
         let number = *self.index.get(name)?;
@@ -241,7 +265,7 @@ impl TypeFacts {
             return known;
         }
         count!(self, folds);
-        let answer = match step(fact, ty) {
+        let answer = match step(fact, ty, &|name| self.is_overlay(name)) {
             Step::Holds => true,
             Step::Stop => false,
             Step::Follow(parts) => parts.iter().any(|(part_fact, part)| self.holds(*part_fact, part)),

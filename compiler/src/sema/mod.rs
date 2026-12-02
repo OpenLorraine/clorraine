@@ -26,7 +26,7 @@ use crate::load::{DeclKind, Loaded, Module};
 use crate::profile::Profile;
 use crate::span::Span;
 use crate::types::facts::cycles::{Cycles, Growth};
-use crate::types::{ substitute_instance, AbiLayout, CaptureInfo, CaptureMode, ClosureSite, Ty, TyKind, TypeTable, PlacePathStep };
+use crate::types::{ AbiLayout, CaptureInfo, CaptureMode, ClosureSite, Ty, TyKind, TypeTable, PlacePathStep };
 
 pub(crate) mod call;
 mod expr;
@@ -1115,40 +1115,13 @@ impl<'a, 'd> Checker<'a, 'd> {
     /// arrays and struct fields but stops at `raw`. The array case matters
     /// because an array of overlay values is itself a by-value local.
     fn check_overlay_value(&mut self, ty: &Ty, span: Span) {
-        if let Some(name) = self.overlay_reached(ty, 0) {
+        if let Some(name) = self.table.overlay_reached(ty) {
             self.error(
                 "E10207",
                 format!("overlay type '{name}' cannot be used by value"),
                 "access it through a `raw` pointer inside `unsafe`",
                 span,
             );
-        }
-    }
-
-    /// The name of the first overlay type a value of `ty` contains, if any.
-    ///
-    /// The recursion is depth-limited so a malformed self-referential
-    /// declaration cannot loop.
-    fn overlay_reached(&self, ty: &Ty, depth: usize) -> Option<String> {
-        if depth > 32 {
-            return None;
-        }
-        match &ty.kind {
-            TyKind::Raw(_) => None,
-            TyKind::Box(inner) => self.overlay_reached(inner, depth + 1),
-            TyKind::Array { element, .. } => self.overlay_reached(element, depth + 1),
-            TyKind::Struct(name, args) => {
-                if self.table.is_overlay(name) {
-                    return Some(name.clone());
-                }
-                let params = self.table.struct_type_params(name).unwrap_or(&[]);
-                self.table.struct_fields(name).and_then(|fields| {
-                    fields.iter().find_map(|(_, field)| {
-                        self.overlay_reached(&substitute_instance(field, params, args), depth + 1)
-                    })
-                })
-            }
-            _ => None,
         }
     }
 

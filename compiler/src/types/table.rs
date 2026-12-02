@@ -341,6 +341,7 @@ impl TypeTable {
                     name,
                     params: &info.type_params,
                     fields: info.fields.iter().map(|(_, ty)| ty).collect(),
+                    overlay: info.overlay,
                 })
                 .collect();
             TypeFacts::compute(&decls)
@@ -353,7 +354,6 @@ impl TypeTable {
     }
 
     /// The summary of a struct declaration for a fact.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn fact_summary(&self, name: &str, fact: FactId) -> Option<&Summary> {
         self.facts().summary(name, fact)
     }
@@ -421,6 +421,20 @@ impl TypeTable {
     /// type that cannot be used as an ordinary value.
     pub fn is_overlay(&self, name: &str) -> bool {
         self.structs.get(name).is_some_and(|info| info.overlay)
+    }
+
+    /// The name of the first overlay struct a value of `ty` holds, in field
+    /// order: through struct fields after substitution, array elements
+    /// (fixed and slice), and `Box` elements, but not through a `raw`
+    /// pointer. Exact at any depth.
+    pub fn overlay_reached(&self, ty: &Ty) -> Option<String> {
+        super::facts::witness::overlay_reached(self, ty)
+    }
+
+    /// The first rule a `Box` reachable from `ty` violates, as its registered
+    /// code and first line. Exact at any depth.
+    pub fn box_rule_violation(&self, ty: &Ty) -> Option<(&'static str, String)> {
+        super::facts::witness::box_rule_violation(self, ty)
     }
 
     /// The type of one struct field.
@@ -545,11 +559,17 @@ impl TypeTable {
         if own && info.sized && info.type_params.is_empty() {
             return info.measure;
         }
+        // An instance that holds a type parameter inline has no size until it
+        // is instantiated; measuring it would walk its whole chain of
+        // instances only to meet the parameter at the end.
+        if args.iter().enumerate().any(|(position, arg)| self.by_value.holds(name, position) && self.holds_param_inline(arg)) {
+            return None;
+        }
         debug_assert!(
             !own || !self.building.get() || !info.type_params.is_empty(),
             "the size of '{name}' is read before the build resolved it"
         );
-        let key = Ty::struct_with(name.clone(), args.clone());
+        let key = self.layout_key(&Ty::struct_with(name.clone(), args.clone()));
         if own {
             if let Some(known) = self.measures.borrow().get(&key) {
                 return known.map(|instance| instance.measure);
@@ -562,14 +582,69 @@ impl TypeTable {
         measured.map(|instance| instance.measure)
     }
 
+    /// True when a value of `ty` holds a type parameter inline: the
+    /// parameter itself, the element of a fixed array that does, or an
+    /// argument a struct holds by value that does. The recursion follows the
+    /// written term only, so its depth is bounded by the type's nesting.
+    fn holds_param_inline(&self, ty: &Ty) -> bool {
+        match &ty.kind {
+            TyKind::Param(_) => true,
+            TyKind::Array { element, extents } if extents.iter().all(Option::is_some) => self.holds_param_inline(element),
+            TyKind::Struct(name, args) => args
+                .iter()
+                .enumerate()
+                .any(|(position, arg)| self.by_value.holds(name, position) && self.holds_param_inline(arg)),
+            _ => false,
+        }
+    }
+
+    /// The struct type `ty` with every type argument its layout cannot depend
+    /// on erased: an argument the declaration does not hold by value (one
+    /// behind `raw`, `Box`, a slice, a function type, or `Array`) is replaced
+    /// by one placeholder, and an argument it holds by value is keyed the same
+    /// way. Two instances with the same key have the same layout, so a chain
+    /// of declarations that wraps such an argument at every level
+    /// (`S_k<T> { f: S_{k-1}<W<T>>; }` over `S0<T> { p: raw T; }`) is measured
+    /// once per declaration, not once per instance, and the instance bounds
+    /// apply to what is stored inline.
+    fn layout_key(&self, ty: &Ty) -> Ty {
+        match &ty.kind {
+            TyKind::Struct(name, args) => Ty::struct_with(
+                name.clone(),
+                args.iter()
+                    .enumerate()
+                    .map(|(position, arg)| {
+                        if self.by_value.holds(name, position) {
+                            self.layout_key(arg)
+                        } else {
+                            Ty {
+                                kind: TyKind::Param(String::new()),
+                                nullable: false,
+                            }
+                        }
+                    })
+                    .collect(),
+            ),
+            TyKind::Array { element, extents } if extents.iter().all(Option::is_some) => Ty {
+                kind: TyKind::Array {
+                    element: Box::new(self.layout_key(element)),
+                    extents: extents.clone(),
+                },
+                nullable: false,
+            },
+            _ => ty.clone(),
+        }
+    }
+
     /// Measures a struct type bottom-up: every struct type it holds by value
     /// is measured before it, on an explicit stack, so a long chain of
     /// generic declarations costs no compiler stack. Under the table's own
     /// layout every generic instance measured on the way is kept.
     ///
     /// The answer is unknown when a struct reached lies in a cycle of the
-    /// size graph or contains itself, when an instance's arguments pass the
-    /// instance bounds, or when the instance count of a generic instance
+    /// size graph or contains itself, when the arguments an instance holds by
+    /// value pass the instance bounds (the others are erased by
+    /// [`TypeTable::layout_key`]), or when the instance count of a generic instance
     /// reached passes [`MAX_INSTANCES`]. That count is one for the instance
     /// plus the counts of the distinct generic instances it holds by value
     /// directly, so it counts an instance once per path to it: it depends
@@ -621,6 +696,7 @@ impl TypeTable {
             }
             let mut distinct: Vec<Ty> = Vec::new();
             for dep in deps {
+                let dep = self.layout_key(&dep);
                 if !distinct.contains(&dep) {
                     distinct.push(dep);
                 }
@@ -637,7 +713,7 @@ impl TypeTable {
                 let measure = layout.fields(
                     fields.iter(),
                     &mut |inner| {
-                        let inner = struct_key(inner)?;
+                        let inner = self.layout_key(&struct_key(inner)?);
                         known(&inner, &measured).flatten().map(|instance| instance.measure)
                     },
                     self,

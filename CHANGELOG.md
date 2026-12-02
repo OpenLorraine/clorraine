@@ -96,6 +96,12 @@
   value whose size is unknown. It used to stay silent for a function with a
   struct nested more than 32 levels deep, or with any value of unknown size,
   so such functions can now warn.
+- A `volatile` overlay held by value is reported with `E10207` at any depth,
+  as a shallow one is, naming the overlay reached first in field order; one
+  nested more than 32 levels deep used to be accepted as a value. The `Box`
+  element rules (`E10227`, `E10207`, `E10306`) also hold at any depth: a box
+  of a view that a type argument creates is reported at every instance that
+  holds it, where instances past 32 levels used to go unreported.
 
 ### Fixed
 
@@ -114,6 +120,15 @@
   leaked or was freed twice (#161).
 - A by-value cycle of 40 or more structs no longer crashes the compiler with
   a stack overflow; it reports `E10228` (#173).
+- A struct with two or more recursive `Box` fields
+  (`struct T { l: Box<T>?; r: Box<T>?; v: i32; }`), or with a function-pointer
+  field that takes and returns it next to a recursive `Box`, compiles at once;
+  it used to hang the compiler and the language server (#168).
+- Polymorphic recursion through a `Box`
+  (`struct L<T> { v: T; next: Box<L<L<T>>>?; }`) is accepted at the
+  declaration, and a use of it reports `E10305`; the declaration used to hang
+  the compiler. Growing recursion by value (`next: L<L<T>>`) with a use
+  reports `E10305` once instead of hanging.
 - A generic struct chain whose arguments branch at every level
   (`X_k<T> { a: X_{k-1}<A<T>>; b: X_{k-1}<B<T>>; }`) is checked in time bounded
   by the instance limit; 18 levels used to take over a minute (#174).

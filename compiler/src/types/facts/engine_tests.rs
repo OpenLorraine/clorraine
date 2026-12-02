@@ -85,7 +85,7 @@ fn wrapped(n: usize, inner: Ty) -> Ty {
 
 /// The total work a table's engine has counted.
 fn work(table: &TypeTable) -> usize {
-    let Counters { rises, evaluations, folds } = table.facts().counters.get();
+    let Counters { rises, evaluations, folds, .. } = table.facts().counters.get();
     rises + evaluations + folds
 }
 
@@ -132,8 +132,8 @@ fn the_worklist_settles_a_twenty_thousand_struct_ring() {
     let table = table(&ring(20_000));
     assert!(!table.duplicable(&named("C0")), "every ring member owns a Box");
     let counters = table.facts().counters.get();
-    // Each of the 40,000 fields is evaluated a bounded number of times.
-    assert!(counters.evaluations <= 3 * 40_000, "{counters:?}");
+    // Each of the 40,000 fields is evaluated a bounded number of times per fact.
+    assert!(counters.evaluations <= 3 * 40_000 * FactId::COUNT, "{counters:?}");
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn the_worklist_settles_a_twenty_thousand_struct_by_value_cycle() {
     let table = table(&source);
     assert!(!table.duplicable(&named("C0")));
     let counters = table.facts().counters.get();
-    assert!(counters.evaluations <= 3 * 20_001, "{counters:?}");
+    assert!(counters.evaluations <= 3 * 20_001 * FactId::COUNT, "{counters:?}");
 }
 
 /// The work for two sizes of one shape, to check it grows linearly.
@@ -330,19 +330,22 @@ fn a_witness_follows_the_old_walk_order() {
 }
 
 #[test]
-fn a_witness_falls_back_to_the_first_field_past_the_instance_bounds() {
-    // Every level wraps its argument once more, so the search meets an
-    // instance past the bounds before the leaf; the first-field path still
-    // reaches the leaf.
+fn a_witness_past_the_instance_bounds_is_left_to_the_instance_collector() {
+    // Every level wraps its argument once more. Within the bounds the search
+    // reaches the leaf; past them it stops, as a use of such an instance is
+    // reported by the instance collector, and no search follows an instance
+    // whose terms keep growing.
     let mut source = String::from("struct W<T> { v: T; }\nstruct S0<T> { v: T; }\n");
     for k in 1..=100 {
         source.push_str(&format!("struct S{k}<T> {{ f: S{}<W<T>>; }}\n", k - 1));
     }
     let table = table(&source);
+    let within = instance("S50", vec![Ty::handle("String")]);
+    assert_eq!(witness(&table, FactId::OwnsMoveOnly, &within), Some(Ty::handle("String")));
     let deep = instance("S100", vec![Ty::handle("String")]);
-    assert!(!table.duplicable(&deep));
+    assert!(!table.duplicable(&deep), "the answer is exact at any depth");
     assert!(table.duplicable(&instance("S100", vec![Ty::i32_ty()])));
-    assert_eq!(witness(&table, FactId::OwnsMoveOnly, &deep), Some(Ty::handle("String")));
+    assert_eq!(witness(&table, FactId::OwnsMoveOnly, &deep), None);
 }
 
 /// Every struct type and signature type of one program: its declared
@@ -378,7 +381,19 @@ fn program_types(profile: Profile, path: String, text: String) -> Vec<(String, T
         for ty in types {
             if let Some(old) = reference::duplicable(table, &ty) {
                 if old != table.duplicable(&ty) {
-                    mismatches.push((format!("{path}: duplicable {} old {old}", ty.display()), ty));
+                    mismatches.push((format!("{path}: duplicable {} old {old}", ty.display()), ty.clone()));
+                }
+            }
+            if let Some(old) = reference::overlay_reached(table, &ty) {
+                if old != table.overlay_reached(&ty) {
+                    mismatches.push((format!("{path}: overlay {} old {old:?}", ty.display()), ty.clone()));
+                }
+            }
+            for checked in [ty.clone(), Ty::boxed(ty)] {
+                if let Some(old) = reference::box_rule_violation(table, &checked) {
+                    if old != table.box_rule_violation(&checked) {
+                        mismatches.push((format!("{path}: box rule {} old {old:?}", checked.display()), checked));
+                    }
                 }
             }
         }
@@ -480,4 +495,161 @@ fn a_generic_instance_holding_a_struct_owner_by_value_is_move_only_at_any_depth(
     assert!(!table.duplicable(&deep));
     let TyKind::Struct(_, args) = &deep.kind else { unreachable!() };
     assert_eq!(args.len(), 1);
+}
+
+/// The non-static view type `str`.
+fn str_ty() -> Ty {
+    Ty {
+        kind: TyKind::Str,
+        nullable: false,
+    }
+}
+
+/// A capturing closure type with no parameters that returns `i32`.
+fn closure_ty() -> Ty {
+    Ty {
+        kind: TyKind::Closure(crate::types::ClosureTy {
+            id: 0,
+            params: Vec::new(),
+            returns: Box::new(Ty::i32_ty()),
+            instance: None,
+        }),
+        nullable: false,
+    }
+}
+
+/// A slice of `element`.
+fn slice_of(element: Ty) -> Ty {
+    Ty {
+        kind: TyKind::Array {
+            element: Box::new(element),
+            extents: vec![None],
+        },
+        nullable: false,
+    }
+}
+
+/// Two overlays and a generic struct that holds its argument before `Ov1`.
+const Q_DECLS: &str = "struct Ov1 { r: volatile u16; }\nstruct Ov2 { r: volatile u16; }\nstruct Q<T> { x: T; y: Ov1; }\n";
+
+#[test]
+fn the_overlay_witness_names_the_overlay_reached_first() {
+    let mut declarations = Q_DECLS.to_owned();
+    declarations.push_str("struct S0 { c: volatile u16; }\n");
+    for i in 1..=200 {
+        declarations.push_str(&format!("struct S{i} {{ a: S{}; }}\n", i - 1));
+    }
+    declarations.push_str("struct Far { p: raw Ov1; f: func(Ov1): i32; v: i32; }\n");
+    let table = table(&declarations);
+    let q = |arg: Ty| instance("Q", vec![arg]);
+    assert_eq!(table.overlay_reached(&q(named("Ov2"))).as_deref(), Some("Ov2"), "a type argument before a declared field");
+    assert_eq!(table.overlay_reached(&q(Ty::i32_ty())).as_deref(), Some("Ov1"));
+    assert_eq!(table.overlay_reached(&Ty::boxed(q(Ty::i32_ty()))).as_deref(), Some("Ov1"), "through a Box element");
+    assert_eq!(table.overlay_reached(&slice_of(named("Ov2"))).as_deref(), Some("Ov2"), "through a slice element");
+    assert_eq!(table.overlay_reached(&named("S200")).as_deref(), Some("S0"), "at any depth");
+    assert_eq!(table.overlay_reached(&named("Far")), None, "not through raw or a function type");
+    assert_eq!(table.overlay_reached(&Ty::i32_ty()), None);
+}
+
+#[test]
+fn the_box_rule_reports_in_the_old_order_with_the_old_messages() {
+    let table = table(&format!(
+        "{Q_DECLS}struct Holder<T> {{ b: Box<T>; }}\nstruct Two {{ a: Box<Ov1>; b: Box<str>; }}\nstruct F {{ f: func(Box<Ov2>): i32; }}\n"
+    ));
+    let view = Some(("E10227", "view-typed box element is not allowed".to_owned()));
+    assert_eq!(table.box_rule_violation(&Ty::boxed(str_ty())), view);
+    assert_eq!(table.box_rule_violation(&Ty::boxed(instance("Array", vec![str_ty()]))), view, "a container of views");
+    assert_eq!(table.box_rule_violation(&instance("Holder", vec![str_ty()])), view, "a Box born from a type argument");
+    assert_eq!(
+        table.box_rule_violation(&named("Two")),
+        Some(("E10207", "overlay type 'Ov1' cannot be used by value".to_owned())),
+        "fields in declaration order"
+    );
+    assert_eq!(
+        table.box_rule_violation(&named("F")),
+        Some(("E10207", "overlay type 'Ov2' cannot be used by value".to_owned())),
+        "through a function signature"
+    );
+    assert_eq!(
+        table.box_rule_violation(&Ty::boxed(closure_ty())),
+        Some(("E10306", format!("'Box<{}>' cannot be instantiated with an ephemeral type argument", closure_ty().display()))),
+    );
+    // The element's own tests come before a `Box` inside it.
+    assert_eq!(table.box_rule_violation(&Ty::boxed(Ty::boxed(str_ty()))), view);
+    assert_eq!(table.box_rule_violation(&Ty::boxed(Ty::i32_ty())), None);
+    assert_eq!(table.box_rule_violation(&instance("Holder", vec![Ty::i32_ty()])), None);
+}
+
+#[test]
+fn the_box_rule_on_boxed_trees_does_bounded_work() {
+    for arity in [2, 4] {
+        let table = table(&tree(arity, "v: i32"));
+        let before = table.facts().counters.get().folds;
+        assert_eq!(table.box_rule_violation(&named("T")), None);
+        assert_eq!(table.box_rule_violation(&Ty::boxed(named("T"))), None);
+        assert_eq!(table.overlay_reached(&named("T")), None);
+        let folds = table.facts().counters.get().folds - before;
+        assert!(folds <= 64, "tree{arity}: {folds} folds");
+    }
+}
+
+#[test]
+fn the_overlay_and_box_rule_answer_as_the_old_walks_on_finished_shapes() {
+    let shapes = [
+        format!("{Q_DECLS}struct H<T> {{ b: Box<T>?; q: Q<T>; }}\nstruct U {{ h: H<str>; g: H<Ov2>; }}\n"),
+        tree(2, "v: i32"),
+        chain(20, "c: volatile u16"),
+        "struct L<T> { v: T; next: raw L<L<T>>; }\nstruct M { l: L<i32>; }\n".to_owned(),
+        "struct W<T> { v: T; }\nstruct B { w: W<Box<W<str>>>; }\n".to_owned(),
+    ];
+    let mut compared = 0;
+    for declarations in shapes {
+        let (loaded, table) = program(&declarations);
+        for module in loaded.modules.values() {
+            for item in &module.items {
+                let Item::Struct(decl) = item else {
+                    continue;
+                };
+                if !decl.type_params.is_empty() {
+                    continue;
+                }
+                let ty = named(&decl.name);
+                if let Some(old) = reference::overlay_reached(&table, &ty) {
+                    assert_eq!(old, table.overlay_reached(&ty), "{}: overlay", decl.name);
+                    compared += 1;
+                }
+                for checked in [ty.clone(), Ty::boxed(ty)] {
+                    if let Some(old) = reference::box_rule_violation(&table, &checked) {
+                        assert_eq!(old, table.box_rule_violation(&checked), "{}: box rule", checked.display());
+                        compared += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(compared >= 40, "the comparison must see finished answers, saw {compared}");
+}
+
+#[test]
+fn the_box_rule_search_stops_at_its_instance_budget() {
+    // A chain that holds the next level only behind `raw` and wraps its
+    // argument at every level, branching in its last levels before the
+    // instance bounds: the boxed overlay at the bottom lies past them on
+    // every path, so a search visits every instance within them unless its
+    // budget stops it first.
+    let mut source = String::from("struct Ov { r: volatile u16; }\nstruct A<T> { v: T; }\nstruct B<T> { v: T; }\nstruct L0<T> { b: Box<T>?; }\n");
+    for level in 1..=100 {
+        if level <= 8 {
+            source.push_str(&format!("struct L{level}<T> {{ a: raw L{p}<A<T>>; b: raw L{p}<B<T>>; }}\n", p = level - 1));
+        } else {
+            source.push_str(&format!("struct L{level}<T> {{ a: raw L{}<A<T>>; }}\n", level - 1));
+        }
+    }
+    let table = table(&source);
+    let ty = Ty::boxed(instance("L100", vec![named("Ov")]));
+    assert!(table.holds(FactId::BoxRule, &ty), "the rule holds past the bounds");
+    let before = table.facts().counters.get().witness_instances;
+    assert_eq!(super::witness::box_rule_search(&table, &ty, 64), None, "nothing within the bounds or the budget");
+    let visited = table.facts().counters.get().witness_instances - before;
+    assert!(visited <= 65, "the search visited {visited} instances past its budget of 64");
 }

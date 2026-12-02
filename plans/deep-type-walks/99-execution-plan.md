@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-02 16:01
-> **Progress**: 19/60 tasks (32%)
+> **Last Updated**: 2026-12-02 18:51
+> **Progress**: 26/60 tasks (43%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -121,26 +121,28 @@ turn green; a timed shape that needs several phases is written in the last of th
 
 ## Phase 3: Type-stage facts
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Phase baseline tree**: 70240da8be08208a9bfcf0ce2d71635b14bb8724 (head 53a689ca; scope mode: strict)
 > **Reasoning**: high — diagnostics must keep their sites, counts, and messages
 
 ### Step 3.1: Specification tests
 
 **Reference**: [03-03](03-03-type-stage-facts.md) · AR-6, AR-12, AR-21
 
-- [ ] 3.1.1 [spec-author] ST-38..ST-45, ST-36b, ST-70, ST-71
-- [ ] 3.1.2 Red phase: record results (guards: ST-43; ST-44 at n = 31; ST-45; ST-70; ST-71's (a), (b) at n = 3, and (c) at n = 3)
+- [x] 3.1.1 [spec-author] ST-38..ST-45, ST-36b, ST-70, ST-71 ✅ (completed: 2026-12-02 16:04) — 11 cases; ST-38 also covers `struct A { f: func(A): A; b: Box<A>?; v: i32; }` (the #168 comment); PE-301 pinned in `deep_type_walks_impl_test` (1,000-level wrapping chain within 10 s of CPU)
+- [x] 3.1.2 Red phase: record results (guards: ST-43; ST-44 at n = 31; ST-45; ST-70; ST-71's (a), (b) at n = 3, and (c) at n = 3) ✅ (completed: 2026-12-02 16:04)
+  - Red (on 53a689ca): ST-38 (tree2 and the `func(A): A` node), ST-39, ST-40, ST-41/ST-42 and ST-36b do not finish within 10 s of CPU; ST-44 at 40 (accepted); ST-71 (b) at 40 (accepted) and (c) at 40 (instances past the cutoff unreported); the PE-301 pin does not finish within 10 s of CPU.
+  - Guards pass: ST-43, ST-44 at 31 (all three programs), ST-45, ST-70, ST-71 (a), (b) at 3, (c) at 3.
 
 ### Step 3.2: Implementation
 
-- [ ] 3.2.1 Element facts (non-static view, closure) and `reaches-overlay` (every array element, fixed and slice) with its report-time witness; `TypeTable::overlay_reached`; move `Checker::overlay_reached` and `overlay_reached_type` to the reference module and delete them — `compiler/src/types/facts/{defs,witness}.rs`, `compiler/src/sema/mod.rs`, `compiler/src/types/mod.rs`
-- [ ] 3.2.2 `box-rule` fact with cross-fact dependencies, today's order and messages; `box_rule_violation` on the engine (type stage and `own.rs:599-660`); the old walker moved to the reference module — `compiler/src/types/mod.rs`, `compiler/src/sema/items.rs`, `compiler/src/own.rs`
-- [ ] 3.2.3 Green phase: ST-38..ST-45, ST-36b, ST-70, ST-71 pass; the workspace suite passes
+- [x] 3.2.1 Element facts (non-static view, closure) and `reaches-overlay` (every array element, fixed and slice) with its report-time witness; `TypeTable::overlay_reached`; move `Checker::overlay_reached` and `overlay_reached_type` to the reference module and delete them — `compiler/src/types/facts/{defs,witness}.rs`, `compiler/src/sema/mod.rs`, `compiler/src/types/mod.rs` ✅ (completed: 2026-12-02 16:12) — `reaches-overlay`, `non-static-view`, `contains-closure` facts in `defs.rs` (overlay declarations recorded in the engine); `TypeTable::overlay_reached` from the report-time witness; the old walks are in `reference.rs`
+- [x] 3.2.2 `box-rule` fact with cross-fact dependencies, today's order and messages; `box_rule_violation` on the engine (type stage and `own.rs:599-660`); the old walker moved to the reference module — `compiler/src/types/mod.rs`, `compiler/src/sema/items.rs`, `compiler/src/own.rs` ✅ (completed: 2026-12-02 16:12) — `box-rule` fact; `box_rule_violation` reports at the `Box` whose element fails, in the old order (E10227, E10207 with the overlay witness, E10306 with the element's display); PE-301 fixed in `struct_measure` (an instance that holds a type parameter inline is not measured): the 1,000-level wrapping chain takes 1.20 s of CPU (base 1.66 s), 2,000 levels 2.45 s
+- [x] 3.2.3 Green phase: ST-38..ST-45, ST-36b, ST-70, ST-71 pass; the workspace suite passes ✅ (completed: 2026-12-02 16:45) — the workspace suite passes (`make check`: 173 suites); `make asan` 41 suites; emission diff empty
 
 ### Step 3.3: Implementation tests, docs, gate
 
-- [ ] 3.3.1 Pins: overlay witnesses of corpus overlay types and of `Q<Ov2>`; `box-rule` order and messages, including E10306's element display; counters bounded on `tree2` and `tree4`; old-vs-new answers and witnesses; docs: CHANGELOG (#168, polymorphic hangs, deep overlays), known limitations (the #168 row removed; the #174 row narrowed (deep overlays, the polymorphic `Box` hang); docs and site)
-- [ ] 3.3.2 Phase gate (emission diff: empty), reviews per 03-07 (with the memory-safety auditor), fix findings, commit and push
+- [x] 3.3.1 Pins: overlay witnesses of corpus overlay types and of `Q<Ov2>`; `box-rule` order and messages, including E10306's element display; counters bounded on `tree2` and `tree4`; old-vs-new answers and witnesses; docs: CHANGELOG (#168, polymorphic hangs, deep overlays), known limitations (the #168 row removed; the #174 row narrowed (deep overlays, the polymorphic `Box` hang); docs and site) ✅ (completed: 2026-12-02 16:12) — pins in `engine_tests.rs` (overlay witnesses incl. `Q<Ov2>` and a 200-level chain; `box-rule` order and messages incl. E10306's display; folds ≤ 64 on `tree2`/`tree4`; old-vs-new over the emission set and five shapes); the evaluation-count pins scaled by the number of facts; docs: CHANGELOG (Changed: overlays and `Box` rules at any depth; Fixed: #168 and the polymorphic hangs), known limitations (#168 row removed, #174 row narrowed to the diamond drop emission; docs and site)
+- [x] 3.3.2 Phase gate (emission diff: empty), reviews per 03-07 (with the memory-safety auditor), fix findings, commit and push ✅ (completed: 2026-12-02 18:51) — gate: `make check` (173 suites), `make asan` (41 suites), emission diff empty; reviews: correctness 1 major + 3 minor, semantics 1 major + 2 minor, memory-safety and emission-integrity clean, fix re-review 3 minor; all fixed ([05-findings](05-findings.md), AR-35); issues #185–#188 filed; known-limitations rows added for #169 and #176–#181, which Phase 1 had left without one
 
 ---
 

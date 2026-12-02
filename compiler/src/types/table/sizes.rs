@@ -776,6 +776,29 @@ mod tests {
         assert_eq!(AbiLayout::host().size_of(&table, &deep), Some(2));
     }
 
+    #[test]
+    fn an_argument_held_behind_a_pointer_does_not_change_the_measure_key() {
+        // Each level wraps the argument once more, but the leaf holds it
+        // behind `raw`, so every level has one layout whatever the argument.
+        let mut source = String::from("module test;\nstruct W<T> { v: T; }\nstruct S0<T> { p: raw T; n: u16; }\n");
+        for level in 1..=200 {
+            source.push_str(&format!("struct S{level}<T> {{ f: S{}<W<T>>; }}\n", level - 1));
+        }
+        let loaded = load_source(&source);
+        let table = TypeTable::build(&loaded, AbiLayout::m68k());
+        let deep = Ty::struct_with("S200", vec![Ty::scalar(ScalarType::U16)]);
+        assert_eq!(table.size_of(&deep), Some(6), "a pointer and a u16, at any depth");
+        // One kept measure per declaration, not one per wrapped argument.
+        let kept = table.measures.borrow().len();
+        assert!(kept <= 202, "{kept} measures kept");
+        // An argument held inline still counts against the instance bounds.
+        let mut inline = Ty::scalar(ScalarType::U16);
+        for _ in 0..100 {
+            inline = Ty::struct_with("W", vec![inline]);
+        }
+        assert_eq!(table.size_of(&Ty::struct_with("W", vec![inline])), None);
+    }
+
     /// The `main.clo`-relative path of the repository root.
     fn repository() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..")

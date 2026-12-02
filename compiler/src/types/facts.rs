@@ -32,9 +32,6 @@ pub(crate) mod reference;
 pub(crate) mod summary;
 #[cfg(test)]
 mod engine_tests;
-// No diagnostic names a node a fact reached yet; the witness search is
-// exercised by its tests until one does.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod witness;
 
 use graph::Worklist;

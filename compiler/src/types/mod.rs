@@ -953,120 +953,13 @@ pub fn contains_closure(ty: &Ty) -> bool {
 
 /// The first rule a `Box<T>` node violates, if any.
 ///
-/// The walk follows the element through nested boxes, arrays, raw pointers,
+/// The check follows the element through nested boxes, arrays, raw pointers,
 /// function signatures, and struct fields after instance substitution. The
 /// declaration-time check sees a written `Box<str>`; this checker also sees a
 /// concrete `Box<str>` born from `Holder<str>` where `Holder<T>` stores a
 /// `Box<T>`. Returns the registered code and its first line.
 pub fn box_rule_violation(table: &TypeTable, ty: &Ty) -> Option<(&'static str, String)> {
-    box_rule_violation_at(table, ty, 0)
-}
-
-/// Depth-limited worker for [`box_rule_violation`].
-fn box_rule_violation_at(
-    table: &TypeTable,
-    ty: &Ty,
-    depth: usize,
-) -> Option<(&'static str, String)> {
-    if depth > 32 {
-        return None;
-    }
-    match &ty.kind {
-        TyKind::Box(inner) => {
-            if type_contains_non_static_view(inner) {
-                return Some(("E10227", "view-typed box element is not allowed".to_owned()));
-            }
-            if let Some(name) = overlay_reached_type(table, inner, 0) {
-                return Some((
-                    "E10207",
-                    format!("overlay type '{name}' cannot be used by value"),
-                ));
-            }
-            if inner.contains_closure() {
-                return Some((
-                    "E10306",
-                    format!(
-                        "'Box<{}>' cannot be instantiated with an ephemeral type argument",
-                        inner.display()
-                    ),
-                ));
-            }
-            box_rule_violation_at(table, inner, depth + 1)
-        }
-        TyKind::Struct(name, args) => {
-            let params = table.struct_type_params(name).unwrap_or(&[]);
-            for (_, field) in table.struct_fields(name).unwrap_or(&[]) {
-                let field = substitute_instance(field, params, args);
-                if let Some(violation) = box_rule_violation_at(table, &field, depth + 1) {
-                    return Some(violation);
-                }
-            }
-            None
-        }
-        TyKind::Array { element, .. } | TyKind::Raw(element) => {
-            box_rule_violation_at(table, element, depth + 1)
-        }
-        TyKind::Func(signature) => {
-            for param in &signature.params {
-                if let Some(violation) = box_rule_violation_at(table, &param.ty, depth + 1) {
-                    return Some(violation);
-                }
-            }
-            box_rule_violation_at(table, &signature.returns, depth + 1)
-        }
-        _ => None,
-    }
-}
-
-/// True when a type contains a view whose origin is not static storage.
-///
-/// A struct with a view field is already rejected by E10205, so this walk
-/// stops at a non-`Array` struct: the declaration owns that report. `Array<T>`
-/// is special-cased because its element is a type argument, not a field, and a
-/// container of views would otherwise smuggle them past the box check.
-pub(crate) fn type_contains_non_static_view(ty: &Ty) -> bool {
-    if ty.is_slice() {
-        return true;
-    }
-    match &ty.kind {
-        TyKind::Str | TyKind::CString => true,
-        TyKind::StaticStr => false,
-        TyKind::Array { element, .. } | TyKind::Box(element) => {
-            type_contains_non_static_view(element)
-        }
-        TyKind::Struct(name, args) if name == "Array" => {
-            args.iter().any(type_contains_non_static_view)
-        }
-        _ => false,
-    }
-}
-
-/// The overlay type reached by a value of `ty`, following struct fields.
-fn overlay_reached_type(table: &TypeTable, ty: &Ty, depth: usize) -> Option<String> {
-    if depth > 32 {
-        return None;
-    }
-    match &ty.kind {
-        TyKind::Raw(_) => None,
-        TyKind::Box(inner) => overlay_reached_type(table, inner, depth + 1),
-        TyKind::Array { element, .. } => overlay_reached_type(table, element, depth + 1),
-        TyKind::Struct(name, args) => {
-            if table.is_overlay(name) {
-                return Some(name.clone());
-            }
-            let params = table.struct_type_params(name).unwrap_or(&[]);
-            table.struct_fields(name).and_then(|fields| {
-                fields.iter().find_map(|(_, field)| {
-                    overlay_reached_type(
-                        table,
-                        &substitute_instance(field, params, args),
-                        depth + 1,
-                    )
-                })
-            })
-        }
-        _ => None,
-    }
+    table.box_rule_violation(ty)
 }
 
 /// Unifies two numeric operands to the type a binary operator results in.

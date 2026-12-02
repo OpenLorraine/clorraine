@@ -370,3 +370,118 @@ fn should_name_every_hop_of_a_by_value_cycle_longer_than_the_instance_budget() {
     let hops: Vec<String> = (0..4097).map(|i| format!("'C{i}.a'")).collect();
     assert_eq!(seen[0].0, format!("error E10228: struct 'C0' contains itself by value through {}", hops.join(", ")));
 }
+
+#[test]
+fn should_check_a_generic_chain_that_wraps_its_argument_in_linear_time() {
+    // Each level wraps the argument once more, so the instance a field names
+    // reaches the instance bounds a few levels further down. The size check
+    // measures what a declaration writes once; it does not measure the chain
+    // below each field again for every declaration, whether the leaf holds
+    // the argument inline or behind a pointer.
+    for (tag, leaf) in [("wrap-chain", "v: T;"), ("wrap-chain-raw", "p: raw T;"), ("wrap-chain-box", "b: Box<T>?;")] {
+        let mut declarations = format!("struct W<T> {{ v: T; }}\nstruct S0<T> {{ {leaf} }}\n");
+        for level in 1..=1000 {
+            declarations.push_str(&format!("struct S{level}<T> {{ f: S{}<W<T>>; }}\n", level - 1));
+        }
+        let source = program(&declarations, "");
+        let scratch = ScratchDir::new(tag);
+        let (output, _) = compile(tag, &scratch, &[("main.clo", &source)]);
+        assert_eq!(output.status.code(), Some(0), "{tag}: rejected:\n{}", String::from_utf8_lossy(&output.stderr));
+    }
+}
+
+#[test]
+fn should_report_a_view_box_at_every_instance_of_a_long_chain_in_linear_time() {
+    // Every instance `H_i<str>` holds the same `Box<str>`; each report reuses
+    // the search below it instead of walking the chain again.
+    let mut declarations = "struct H0<T> { b: Box<T>?; }\n".to_owned();
+    for level in 1..=2000 {
+        declarations.push_str(&format!("struct H{level}<T> {{ a: H{}<T>; }}\n", level - 1));
+    }
+    declarations.push_str("func h(take x: H2000<str>): i32 { return 1; }\n");
+    let source = program(&declarations, "");
+    let scratch = ScratchDir::new("view-box-chain");
+    let (output, _) = compile("view-box-chain", &scratch, &[("main.clo", &source)]);
+    let seen = errors(&output);
+    assert_eq!(seen.len(), 2001, "view-box-chain: one E10227 per instance");
+    assert!(seen.iter().all(|(line, _)| line == "error E10227: view-typed box element is not allowed"));
+}
+
+#[test]
+fn should_bound_the_box_rule_search_on_raw_chains_that_branch_or_double() {
+    // Every instance holds the next ones only behind `raw`, so the type is
+    // finite to declare, but its instances branch (or their argument
+    // doubles) at every level. The search for the boxed overlay at the
+    // bottom stays within the instance bounds and budget: it finds the
+    // overlay where it lies within them, and otherwise leaves the use to the
+    // instance collector's E10305.
+    let head = "struct Ov { r: volatile u16; }\nstruct A<T> { v: T; }\nstruct B<T> { v: T; }\nstruct P<X, Y> { a: X; b: Y; }\nstruct S0<T> { b: Box<T>?; }\n";
+    for (tag, field, levels, code) in [
+        ("raw-branch-20", "a: raw S{p}<A<T>>; b: raw S{p}<B<T>>;", 20, "E10207"),
+        ("raw-double-20", "f: raw S{p}<P<T, T>>;", 20, "E10305"),
+    ] {
+        let mut declarations = head.to_owned();
+        for level in 1..=levels {
+            let fields = field.replace("{p}", &(level - 1).to_string());
+            declarations.push_str(&format!("struct S{level}<T> {{ {fields} }}\n"));
+        }
+        declarations.push_str(&format!("func p(take x: Box<S{levels}<Ov>>): i32 {{ return 1; }}\n"));
+        let source = program(&declarations, "");
+        let scratch = ScratchDir::new(tag);
+        let (output, _) = compile(tag, &scratch, &[("main.clo", &source)]);
+        let seen = errors(&output);
+        assert!(!seen.is_empty(), "{tag}: must be rejected");
+        assert!(seen.iter().all(|(line, _)| line.starts_with(&format!("error {code}:"))), "{tag}: expected only {code}; saw {seen:?}");
+    }
+}
+
+#[test]
+fn should_report_a_view_box_at_every_instance_of_a_chain_with_raw_cycles_in_linear_time() {
+    // Each level also points at itself through `raw`, so each search meets
+    // the level it started from again; the answer is still kept for the
+    // levels below and reused.
+    let mut declarations = "struct H0<T> { b: Box<T>?; }\n".to_owned();
+    for level in 1..=2000 {
+        declarations.push_str(&format!("struct H{level}<T> {{ s: raw H{level}<T>; a: H{}<T>; }}\n", level - 1));
+    }
+    declarations.push_str("func h(take x: H2000<str>): i32 { return 1; }\n");
+    let source = program(&declarations, "");
+    let scratch = ScratchDir::new("view-box-raw-cycles");
+    let (output, _) = compile("view-box-raw-cycles", &scratch, &[("main.clo", &source)]);
+    let seen = errors(&output);
+    assert_eq!(seen.len(), 2001, "view-box-raw-cycles: one E10227 per instance");
+    assert!(seen.iter().all(|(line, _)| line == "error E10227: view-typed box element is not allowed"));
+}
+
+#[test]
+fn should_name_the_same_violation_whichever_instance_of_a_raw_cycle_is_checked_first() {
+    // `A` and `M` point at each other through `raw`. Each instance reports
+    // the violation its own search finds first (A: the overlay behind `M.c`;
+    // M: the view behind `A.b`), whichever of the two the program names
+    // first.
+    let declarations = "struct Ov2 { r: volatile u16; }\nstruct A<T, U> { m: raw M<T, U>; b: Box<T>?; }\nstruct M<T, U> { a: raw A<T, U>; c: Box<U>?; }\n";
+    for (tag, use_line) in [
+        ("raw-cycle-m-first", "func f(x: raw M<str, Ov2>): i32 { return 1; }\n"),
+        ("raw-cycle-a-first", "func g(x: raw A<str, Ov2>): i32 { return 1; }\n"),
+    ] {
+        let source = program(&format!("{declarations}{use_line}"), "");
+        let scratch = ScratchDir::new(tag);
+        let (output, _) = compile(tag, &scratch, &[("main.clo", &source)]);
+        let mut seen: Vec<(String, String)> = errors(&output)
+            .into_iter()
+            .map(|(line, location)| {
+                let at = location.rfind("main.clo").expect("a main.clo location");
+                (line, location[at..].to_owned())
+            })
+            .collect();
+        seen.sort();
+        assert_eq!(
+            seen,
+            vec![
+                ("error E10207: overlay type 'Ov2' cannot be used by value".to_owned(), at(&source, 6, "A<T, U> {")),
+                ("error E10227: view-typed box element is not allowed".to_owned(), at(&source, 7, "M<T, U> {")),
+            ],
+            "{tag}"
+        );
+    }
+}

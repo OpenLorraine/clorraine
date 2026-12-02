@@ -123,19 +123,35 @@ Examples include:
   the compiler and the language server (issue #156). A long run of statements
   that each wrap the previous binding's inferred type grows compile time and
   output size faster than the source (issue #159).
-- A struct with two recursive `Box` fields hangs the compiler (issue #168).
 - Struct ordering in the emitter is quadratic when struct names sort against
   their dependency order (issue #171).
 - Reassigning a struct whose only owned field is a fixed array from a call
   result leaks the old value (issue #183).
 - A struct that holds `Array` of itself hangs the compiler when a value of it
   is dropped (issue #184).
+- A `?` right after a closing `>>` (`Box<G<T>>?`) attaches to the inner type
+  argument; write `Box<G<T> >?` (issue #185). A parameter whose type ends in
+  `>>` followed by another parameter is a syntax error; write `W<W<i32> >`
+  (issue #169).
+- Extents: a `sizeof` operand with a non-constant inner extent or a type
+  parameter is measured instead of rejected (issue #176); a generic field
+  with a `const` extent is rejected with `E10205` when used (issue #177).
+- A module-level `const` that measures a generic instance emits C that does
+  not build (issue #178); measure it in an extent or a function body.
+- `S {}` for a struct whose first field is a nested array or struct, or that
+  has an enum field, fails the strict C build (issues #179, #187); `T {}`
+  with an enum `T` emits an undeclared type (issue #181).
+- A 2 GiB module array with a fill initializer does not finish compiling
+  (issue #180).
+- An inferred local that holds an overlay by value is accepted without
+  `E10207` (issue #186); annotate the type.
+- A slice type used only inside a function-pointer type is not declared in
+  the emitted C (issue #188).
 - A type over 2 GiB that is never written (an inferred local, or an
   instance created by a generic body or a struct literal) is accepted but
   fails the m68k C build (issue #172); a written one reports `E11202`.
-- Struct types nested more than 32 levels deep can be checked wrongly (a deep
-  overlay is accepted), and diamond-shaped struct declarations take
-  exponential time (issue #174).
+- A diamond-shaped struct declaration with an owned leaf takes exponential
+  time to emit, because its drop code is written once per path (issue #174).
 
 Each case has a workaround in the
 [authoritative limitations document](https://github.com/OpenLorraine/clorraine/blob/main/docs/known-limitations.md).
@@ -151,7 +167,8 @@ If you hit one, a minimal reproduction in an issue is valuable.
 | Generic instances are limited to type arguments 96 levels deep and 1,024 type nodes, and to 4,096 instances per program; past these, `E10305` | Do not wrap a type parameter on each recursive call |
 | `sizeof` of a generic instance whose layout counts more than 4,096 instances along its paths (a branching generic chain 9 levels deep) reports `E10224` | Measure a smaller instance or a named non-generic struct |
 | An inferred self-call with a concrete or permuted type argument reports `E10305` | Write the type arguments explicitly |
-| Emitting a deep owned generic value is slow (issue #162) | Keep owned generic values shallow |
+| Emitting a deep owned generic value, or a local of a generic chain that wraps its argument over a `Box` leaf, is slow (issue #162) | Keep owned generic values shallow |
+| A generic chain about 100 levels deep that branches at every level behind pointers, with a boxed overlay, takes about 8 s to reject | Do not branch a generic chain at every level |
 | vbcc rejects emitted C nested deeper than 128 blocks, and clang's default bracket depth is 256 (issue #50) | Use m68k GCC or host GCC for deeply nested programs |
 
 ## v1.1 ownership surfaces
