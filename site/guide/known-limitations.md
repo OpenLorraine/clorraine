@@ -123,12 +123,16 @@ Examples include:
   the compiler and the language server (issue #156). A long run of statements
   that each wrap the previous binding's inferred type grows compile time and
   output size faster than the source (issue #159).
-- Struct ordering in the emitter is quadratic when struct names sort against
-  their dependency order (issue #171).
 - Reassigning a struct whose only owned field is a fixed array from a call
   result leaks the old value (issue #183).
-- A struct that holds `Array` of itself hangs the compiler when a value of it
-  is dropped (issue #184).
+- GCC takes time that grows about with the cube of the depth to build a chain
+  of a few thousand nested structs (issue #190).
+- A user `ffi` function named `box` that a `Box` drop calls is hidden by the
+  generated helper's parameter, so the C does not build (issue #191).
+- A literal of a self-referential generic struct inside a generic function
+  names the wrong instance type (issue #192).
+- Releasing a very deep `Box` list or `Array` tree uses C stack in proportion
+  to its depth; raise the Amiga task stack for long ones.
 - A `?` right after a closing `>>` (`Box<G<T>>?`) attaches to the inner type
   argument; write `Box<G<T> >?` (issue #185). A parameter whose type ends in
   `>>` followed by another parameter is a syntax error; write `W<W<i32> >`
@@ -151,8 +155,6 @@ Examples include:
 - A type over 2 GiB that is never written (an inferred local, or an
   instance created by a generic body or a struct literal) is accepted but
   fails the m68k C build (issue #172); a written one reports `E11202`.
-- A diamond-shaped struct declaration with an owned leaf takes exponential
-  time to emit, because its drop code is written once per path (issue #174).
 
 Each case has a workaround in the
 [authoritative limitations document](https://github.com/OpenLorraine/clorraine/blob/main/docs/known-limitations.md).
@@ -169,7 +171,7 @@ If you hit one, a minimal reproduction in an issue is valuable.
 | `sizeof` of a generic instance whose layout counts more than 4,096 instances along its paths (a branching generic chain 9 levels deep) reports `E10224` | Measure a smaller instance or a named non-generic struct |
 | An inferred self-call with a concrete or permuted type argument reports `E10305` | Write the type arguments explicitly |
 | A generic chain about 100 levels deep that branches at every level behind pointers, with a boxed overlay, takes about 8 s to reject | Do not branch a generic chain at every level |
-| A generic value nested close to the 96-level instance limit takes about 8 s to compile | Keep generic values well below the limit |
+| A generic value nested close to the 96-level instance limit takes about 6 s to compile | Keep generic values well below the limit |
 | vbcc rejects emitted C nested deeper than 128 blocks, and clang's default bracket depth is 256 (issue #50) | Use m68k GCC or host GCC for deeply nested programs |
 
 ## v1.1 ownership surfaces

@@ -5,12 +5,102 @@
 //! into the fields that own a value. This module also answers whether a type
 //! owns anything at all, which decides whether an assignment needs a scratch
 //! local and whether a scope needs a cleanup rung.
+//!
+//! A drop is emitted inline, as a path per owned leaf, until it would grow
+//! past a size bound: a struct whose inline drop would release more than
+//! [`DROP_HELPER_LEAVES`] leaves or reach deeper than [`DROP_HELPER_DEPTH`]
+//! fields, or a fixed array whose elements would release more than
+//! [`DROP_HELPER_LEAVES`] leaves, is released through one generated `static`
+//! helper instead, and every drop of it calls that helper. A nested type that
+//! has its own helper counts as one leaf, so each helper and each drop site
+//! stays bounded and the emitted drop code is linear in the size of the type
+//! graph. A struct whose drop reaches itself through a growable `Array<T>`
+//! always gets a helper, so the drop's text is finite. The bounds were chosen
+//! so every program the size of today's examples keeps its inline drops.
+
+use std::collections::{BTreeMap, HashMap};
 
 use crate::borrow::is_view;
 use crate::ir::Place;
-use crate::types::{substitute_instance, type_key, Ty, TyKind};
+use crate::types::facts::graph::Graph;
+use crate::types::{contains_param, substitute_instance, type_key, Ty, TyKind};
 
 use super::Emitter;
+
+/// The most leaves an inline drop of a struct or fixed array releases before
+/// the type is released through a helper.
+const DROP_HELPER_LEAVES: u64 = 64;
+
+/// The most nested fields an inline drop of a struct follows before the
+/// struct is released through a helper.
+const DROP_HELPER_DEPTH: usize = 32;
+
+/// The environment variable that, set to `1`, releases every droppable struct
+/// and fixed array through a helper, so the test suites exercise the helper
+/// path on every program.
+const FORCE_DROP_HELPERS: &str = "CLORRAINE_FORCE_DROP_HELPERS";
+
+/// The drop helpers a unit emits, and how each planned type is dropped.
+#[derive(Default)]
+pub(super) struct DropPlan {
+    /// Every struct and fixed-array type the plan visited.
+    entries: HashMap<Ty, PlanEntry>,
+    /// The struct types released through a helper, by type key.
+    structs: BTreeMap<String, Ty>,
+    /// The fixed-array types released through a helper, by type key.
+    arrays: BTreeMap<String, Ty>,
+}
+
+/// How one planned type is dropped.
+#[derive(Clone, Copy)]
+struct PlanEntry {
+    /// True when the type is released through its helper.
+    helper: bool,
+    /// True when its inline drop has no expression form: it reaches a
+    /// growable array whose elements need a drop, or a value with no
+    /// expression drop such as a closure.
+    no_expression: bool,
+}
+
+/// The shape of a type the plan visits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NodeKind {
+    /// A struct released field by field; `Array<T>` with a duplicable element
+    /// is one too, but never gets a helper of its own.
+    Struct { helper_allowed: bool },
+    /// A fixed array whose element needs a drop, with the number of extents
+    /// and of elements.
+    Array { extents: usize, count: u64 },
+    /// A growable `Array<T>` whose element needs a drop: its elements are
+    /// released in a loop.
+    Growable,
+}
+
+/// One visited type: what its inline drop releases directly and the nested
+/// types it releases inline.
+struct PlanNode {
+    ty: Ty,
+    kind: NodeKind,
+    /// Handles and boxes released directly (per element for an array).
+    direct: u64,
+    /// True when some field or the element needs a drop.
+    owns: bool,
+    /// True when a part released directly has no expression drop.
+    own_no_expression: bool,
+    /// The nested struct and fixed-array types released inline, one per
+    /// field (an array or growable array has at most one).
+    children: Vec<Ty>,
+}
+
+/// The size of an inline drop: the leaves it releases and the longest field
+/// path it spells.
+#[derive(Clone, Copy)]
+struct Cost {
+    leaves: u64,
+    depth: usize,
+    helper: bool,
+    no_expression: bool,
+}
 
 impl<'a> Emitter<'a> {
     /// Emits a null-safe drop of a place, recursing into owned struct fields.
@@ -30,6 +120,10 @@ impl<'a> Emitter<'a> {
     /// struct recurses into each field that owns a value. A dropped place thus
     /// always ends in its empty state, so a later drop is a no-op.
     pub(super) fn emit_drop_expr(&mut self, c_name: &str, ty: &Ty) {
+        if let Some(call) = self.drop_helper_call(c_name, ty) {
+            self.push(&format!("    {call};"));
+            return;
+        }
         match &ty.kind {
             TyKind::Handle(name) => {
                 let deleter = self.deleter_symbol(name);
@@ -73,7 +167,7 @@ impl<'a> Emitter<'a> {
     ///
     /// The container special cases that handle their own storage do not call
     /// this, so a field is never released twice.
-    fn emit_struct_drop(&mut self, c_name: &str, name: &str, args: &[Ty]) {
+    pub(super) fn emit_struct_drop(&mut self, c_name: &str, name: &str, args: &[Ty]) {
         let fields = self
             .sema
             .table
@@ -147,6 +241,12 @@ impl<'a> Emitter<'a> {
     /// `None` when the shape has no expression form (a growable array's
     /// element loop), so the caller leaves the value as it is.
     pub(super) fn drop_expr_text(&self, c_name: &str, ty: &Ty) -> Option<String> {
+        if let Some(entry) = self.drop_plan().entries.get(ty).filter(|entry| entry.helper) {
+            if entry.no_expression {
+                return None;
+            }
+            return self.drop_helper_call(c_name, ty);
+        }
         match &ty.kind {
             TyKind::Handle(name) => {
                 let deleter = self.deleter_symbol(name);
@@ -264,6 +364,250 @@ impl<'a> Emitter<'a> {
             && !ty.is_void()
     }
 
+    /// The call that releases the value at `c_name` of type `ty` through its
+    /// helper, when the plan gives it one.
+    ///
+    /// A struct helper takes the struct's address. An array helper takes the
+    /// array itself, which converts to a pointer to its first element (or
+    /// row) whether it is an array object or an array parameter the C
+    /// declaration has already turned into a pointer. Every helper returns
+    /// 0, so the call is also a complete operand of a comma expression.
+    fn drop_helper_call(&self, c_name: &str, ty: &Ty) -> Option<String> {
+        self.drop_plan().entries.get(ty).filter(|entry| entry.helper)?;
+        Some(match &ty.kind {
+            TyKind::Array { .. } => format!("cl_drop_arr__{}({c_name})", type_key(ty)),
+            _ => format!("cl_drop__{}(&({c_name}))", type_key(ty)),
+        })
+    }
+
+    /// The drop plan of this unit, computed once.
+    pub(super) fn drop_plan(&self) -> &DropPlan {
+        self.drop_plan_cache.get_or_init(|| self.compute_drop_plan())
+    }
+
+    /// The struct types and fixed-array types released through a helper, by
+    /// type key.
+    pub(super) fn planned_drop_helpers(&self) -> (Vec<(String, Ty)>, Vec<(String, Ty)>) {
+        let plan = self.drop_plan();
+        let structs = plan.structs.iter().map(|(key, ty)| (key.clone(), ty.clone())).collect();
+        let arrays = plan.arrays.iter().map(|(key, ty)| (key.clone(), ty.clone())).collect();
+        (structs, arrays)
+    }
+
+    /// Decides, before any emission, which types are released through a
+    /// helper.
+    ///
+    /// The roots are every emitted struct, every boxed element, and the
+    /// fixed-array type of every parameter, local, and temporary of every
+    /// emitted body. The nested types each one releases inline are found
+    /// with a work list; the cycles among them (a struct that reaches itself
+    /// through a growable array) give every struct on them a helper; then the
+    /// rest, an acyclic graph, is costed bottom-up with an explicit stack, so
+    /// a chain of any length costs heap memory, never compiler stack.
+    fn compute_drop_plan(&self) -> DropPlan {
+        let forced = std::env::var_os(FORCE_DROP_HELPERS).is_some_and(|value| value == "1");
+        self.compute_drop_plan_with(forced)
+    }
+
+    /// The drop plan with the ordinary bounds, or with every droppable
+    /// struct and fixed array given a helper when `forced` is set.
+    fn compute_drop_plan_with(&self, forced: bool) -> DropPlan {
+        let (leaf_limit, depth_limit) = if forced { (0, 0) } else { (DROP_HELPER_LEAVES, DROP_HELPER_DEPTH) };
+        let mut nodes: Vec<PlanNode> = Vec::new();
+        let mut index: HashMap<Ty, usize> = HashMap::new();
+        let mut work: Vec<Ty> = self.drop_plan_roots();
+        work.reverse();
+        while let Some(ty) = work.pop() {
+            if index.contains_key(&ty) || contains_param(&ty) || ty.is_unknown() {
+                continue;
+            }
+            let Some(node) = self.plan_node(&ty) else {
+                continue;
+            };
+            for child in node.children.iter().rev() {
+                if !index.contains_key(child) {
+                    work.push(child.clone());
+                }
+            }
+            // A drop of one row of a fixed array (`grid[i]`) drops the
+            // array with its first extent removed.
+            if let TyKind::Array { element, extents } = &ty.kind {
+                if extents.len() > 1 {
+                    work.push(Ty::array((**element).clone(), extents[1..].to_vec()));
+                }
+            }
+            index.insert(ty, nodes.len());
+            nodes.push(node);
+        }
+        let children: Vec<Vec<usize>> = nodes
+            .iter()
+            .map(|node| node.children.iter().filter_map(|child| index.get(child).copied()).collect())
+            .collect();
+        let mut graph = Graph::new(nodes.len());
+        for (from, targets) in children.iter().enumerate() {
+            for &to in targets {
+                graph.add_edge(from, to);
+            }
+        }
+        // Every cycle runs through a named struct, because a growable or
+        // fixed array cannot contain itself; a helper on each such struct
+        // ends every inline drop.
+        let mut cyclic = vec![false; nodes.len()];
+        for component in graph.components() {
+            if graph.is_cyclic(&component) {
+                for at in component {
+                    cyclic[at] = true;
+                }
+            }
+        }
+        let mut cost: Vec<Option<Cost>> = vec![None; nodes.len()];
+        for (at, node) in nodes.iter().enumerate() {
+            if cyclic[at] && matches!(node.kind, NodeKind::Struct { helper_allowed: true }) {
+                cost[at] = Some(Cost { leaves: 1, depth: 0, helper: true, no_expression: true });
+            }
+        }
+        for start in 0..nodes.len() {
+            let mut stack: Vec<(usize, usize)> = vec![(start, 0)];
+            while let Some((at, next)) = stack.last().copied() {
+                if cost[at].is_some() {
+                    stack.pop();
+                    continue;
+                }
+                if let Some(&child) = children[at].get(next) {
+                    if let Some(frame) = stack.last_mut() {
+                        frame.1 += 1;
+                    }
+                    if cost[child].is_none() {
+                        stack.push((child, 0));
+                    }
+                    continue;
+                }
+                stack.pop();
+                cost[at] = Some(node_cost(&nodes[at], &children[at], &cost, cyclic[at], leaf_limit, depth_limit));
+            }
+        }
+        let mut plan = DropPlan::default();
+        for (node, cost) in nodes.into_iter().zip(cost) {
+            let cost = cost.unwrap_or(Cost { leaves: 0, depth: 0, helper: false, no_expression: true });
+            if cost.helper {
+                let key = type_key(&node.ty);
+                match node.kind {
+                    NodeKind::Array { .. } => plan.arrays.insert(key, node.ty.clone()),
+                    _ => plan.structs.insert(key, node.ty.clone()),
+                };
+            }
+            plan.entries.insert(node.ty, PlanEntry { helper: cost.helper, no_expression: cost.no_expression });
+        }
+        plan
+    }
+
+    /// The types whose drops the plan starts from.
+    fn drop_plan_roots(&self) -> Vec<Ty> {
+        let mut roots: Vec<Ty> = Vec::new();
+        for &decl in self.structs.values() {
+            if decl.type_params.is_empty() {
+                roots.push(Ty::struct_(decl.name.clone()));
+            }
+        }
+        for instance in self.ownership.monomorphization.struct_instances() {
+            roots.push(Ty::struct_with(instance.name.clone(), instance.args.clone()));
+        }
+        roots.extend(self.ownership.monomorphization.boxes().iter().cloned());
+        let mut bodies: Vec<(&crate::ir::Function, BTreeMap<String, Ty>)> = Vec::new();
+        for function in &self.ownership.functions {
+            bodies.push((function, BTreeMap::new()));
+        }
+        for instance in self.ownership.monomorphization.instances() {
+            let Some(info) = self.first_function_by_name(&instance.function) else {
+                continue;
+            };
+            let Some(body) = self.bodies.get(&info.module).and_then(|module| module.get(&info.decl.name)).copied() else {
+                continue;
+            };
+            bodies.push((body, self.instance_subst(info.decl, &instance.args)));
+        }
+        for emission in self.lifted_emissions() {
+            bodies.push((emission.function, emission.subst.clone()));
+        }
+        for (body, subst) in bodies {
+            let declared = body.params.iter().map(|param| &param.ty).chain(body.locals.iter().map(|local| &local.ty));
+            for ty in declared.chain(body.temps.iter()) {
+                if ty.is_fixed_array() {
+                    roots.push(super::substitute_in(ty, &subst));
+                }
+            }
+        }
+        roots
+    }
+
+    /// The node of a type whose drop the plan sizes, or `None` for a type
+    /// with no inline drop of its own (a handle, a box, a view).
+    fn plan_node(&self, ty: &Ty) -> Option<PlanNode> {
+        let mut node = PlanNode {
+            ty: ty.clone(),
+            kind: NodeKind::Struct { helper_allowed: true },
+            direct: 0,
+            owns: false,
+            own_no_expression: false,
+            children: Vec::new(),
+        };
+        let part = |node: &mut PlanNode, part: Ty| {
+            if !self.needs_drop(&part) {
+                return;
+            }
+            node.owns = true;
+            match &part.kind {
+                TyKind::Handle(_) | TyKind::Box(_) => node.direct += 1,
+                TyKind::Struct(..) => node.children.push(part),
+                TyKind::Array { extents, .. } if extents.iter().all(Option::is_some) => node.children.push(part),
+                _ => node.own_no_expression = true,
+            }
+        };
+        match &ty.kind {
+            TyKind::Array { element, extents } if extents.iter().all(Option::is_some) => {
+                if !self.needs_drop(element) {
+                    return None;
+                }
+                let count = extents.iter().fold(1u64, |count, extent| count.saturating_mul(extent.unwrap_or(0) as u64));
+                node.kind = NodeKind::Array { extents: extents.len(), count };
+                part(&mut node, (**element).clone());
+            }
+            TyKind::Struct(name, args) if name == "Array" && args.len() == 1 => {
+                let element = self.substitute(&args[0]);
+                if self.needs_drop(&element) {
+                    node.kind = NodeKind::Growable;
+                    node.own_no_expression = true;
+                    part(&mut node, element);
+                } else {
+                    node.kind = NodeKind::Struct { helper_allowed: false };
+                    for field in self.drop_fields(name, args) {
+                        part(&mut node, field);
+                    }
+                }
+            }
+            TyKind::Struct(name, args) => {
+                for field in self.drop_fields(name, args) {
+                    part(&mut node, field);
+                }
+            }
+            _ => return None,
+        }
+        Some(node)
+    }
+
+    /// The field types of a struct instance, in declaration order, as its
+    /// drop substitutes them.
+    fn drop_fields(&self, name: &str, args: &[Ty]) -> Vec<Ty> {
+        let params = self.sema.table.struct_type_params(name).unwrap_or(&[]);
+        self.sema
+            .table
+            .struct_fields(name)
+            .unwrap_or(&[])
+            .iter()
+            .map(|(_, declared)| self.substitute(&substitute_instance(declared, params, args)))
+            .collect()
+    }
+
     /// The C symbol of a handle's deleter.
     ///
     /// The identity was resolved once in the handle's declaring module, so an
@@ -284,6 +628,36 @@ impl<'a> Emitter<'a> {
             self.function_symbol(&identity.module, &identity.name)
         }
     }
+}
+
+/// The cost of one node's inline drop from its children's costs, and
+/// whether the node gets a helper.
+fn node_cost(node: &PlanNode, children: &[usize], cost: &[Option<Cost>], cyclic: bool, leaf_limit: u64, depth_limit: usize) -> Cost {
+    let mut leaves = node.direct;
+    let mut depth = 0usize;
+    let mut no_expression = node.own_no_expression || cyclic;
+    for &child in children {
+        let Some(child) = cost[child] else {
+            continue;
+        };
+        no_expression |= child.no_expression;
+        let (child_leaves, child_depth) = if child.helper { (1, 0) } else { (child.leaves, child.depth) };
+        leaves = leaves.saturating_add(child_leaves);
+        depth = depth.max(child_depth);
+    }
+    let (leaves, depth, helper) = match node.kind {
+        NodeKind::Struct { helper_allowed } => {
+            let depth = if node.owns { 1 + depth } else { 0 };
+            let helper = helper_allowed && leaves > 0 && (leaves > leaf_limit || depth > depth_limit);
+            (leaves, depth, helper)
+        }
+        NodeKind::Array { extents, count } => {
+            let leaves = count.saturating_mul(leaves);
+            (leaves, extents + depth, leaves > 0 && leaves > leaf_limit)
+        }
+        NodeKind::Growable => (leaves.saturating_add(1), 1 + depth, false),
+    };
+    Cost { leaves, depth, helper, no_expression }
 }
 
 /// The base a field or element suffix appends to.
@@ -317,5 +691,62 @@ mod tests {
         assert_eq!(suffix_base("p.a"), "p.a");
         assert_eq!(suffix_base("rows[0]"), "rows[0]");
         assert_eq!(suffix_base("(*__cl_tmp0)"), "(*__cl_tmp0)");
+    }
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+    use crate::analysis::{analyze, Mode, SourceFile};
+    use crate::diag::Diagnostics;
+    use crate::profile::Profile;
+
+    /// Builds an emitter over one host program, with the forced or the
+    /// ordinary plan, and hands it to `check`.
+    fn with_emitter(source: &str, forced: bool, check: impl FnOnce(&Emitter<'_>) + Send + 'static) {
+        let text = source.to_owned();
+        crate::stack::run_on_compiler_stack(move || {
+            let analysis = analyze(Profile::Host, vec![SourceFile { path: "main.clo".to_owned(), text }], Mode::Full, true);
+            let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+            let loaded = analysis.loaded.as_ref().expect("a loaded program");
+            let mut diagnostics = Diagnostics::new(false, None);
+            let mut emitter = Emitter::new(loaded, sema, ownership, Profile::Host, &analysis.sources, &mut diagnostics);
+            let plan = emitter.compute_drop_plan_with(forced);
+            emitter.drop_plan_cache = std::cell::OnceCell::from(plan);
+            check(&emitter);
+        });
+    }
+
+    #[test]
+    fn the_expression_form_is_absent_in_both_modes_where_the_inline_form_has_none() {
+        let source = "module m;\nimport { Array } from std.mem;\n\
+                      struct Node { kids: Array<Node>; v: i32; }\n\
+                      struct H { xs: Array<String>; n: i32; }\n\
+                      struct S0 { s: String; n: i32; }\n\
+                      struct P { a: S0; h: H; }\n\
+                      func main(): i32 { return 0; }\n";
+        for forced in [false, true] {
+            with_emitter(source, forced, move |emitter| {
+                for name in ["Node", "H", "P"] {
+                    assert_eq!(emitter.drop_expr_text("x", &Ty::struct_(name)), None, "{name}, forced {forced}");
+                }
+                let s0 = emitter.drop_expr_text("x", &Ty::struct_("S0")).expect("S0 has an expression form");
+                let expected = if forced { "cl_drop__S0(&(x))" } else { "(x.s ? (FreeString(x.s), x.s = NULL) : 0)" };
+                assert_eq!(s0, expected, "forced {forced}");
+            });
+        }
+    }
+
+    #[test]
+    fn a_struct_that_reaches_itself_through_a_growable_array_always_has_a_helper() {
+        let source = "module m;\nimport { Array } from std.mem;\n\
+                      struct Node { kids: Array<Node>; v: i32; }\n\
+                      func main(): i32 { return 0; }\n";
+        with_emitter(source, false, |emitter| {
+            let (structs, arrays) = emitter.planned_drop_helpers();
+            let keys: Vec<&str> = structs.iter().map(|(key, _)| key.as_str()).collect();
+            assert_eq!(keys, ["Node"]);
+            assert!(arrays.is_empty());
+        });
     }
 }

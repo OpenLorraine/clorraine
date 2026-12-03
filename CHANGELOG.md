@@ -114,6 +114,18 @@
   `raw Node` pointer in the program, no longer makes the compiler keep every
   call's owners until the function returns.
 
+- A drop of a large struct or fixed array is emitted through one generated
+  `static` helper (`cl_drop__<type>`, `cl_drop_arr__<type>` for an array that
+  releases more than 64 leaves, as a loop), and every drop of that type calls
+  it. A struct whose inline drop would release more than 64 owned leaves or
+  follow more than 32 nested fields gets a helper; a nested type with its own
+  helper counts as one leaf, so emitted drop code grows linearly with the type
+  graph. Small types keep their inline drops, and every program of the
+  corpus, the examples, and the benchmarks emits the same C as before. The
+  two helper prefixes join the reserved helper families, so a user symbol
+  that starts with one takes the `__user` suffix, and an `ffi` declaration
+  that spells an emitted helper is `E11101`.
+
 ### Fixed
 
 - Array extents that use `sizeof`, `offsetof`, `len`, or a constant fold
@@ -138,8 +150,8 @@
 - Emitting a deeply nested owned generic value (`W<W<…<String>…>>` passed to
   a generic function), or a local of a generic chain that wraps its argument
   over a `Box` leaf, no longer takes time that doubles per level (#162):
-  `W^40<String>` through `pass<T>` takes about 0.7 s on a debug build, and 95
-  levels, the instance limit, about 8 s. The emitter's store checks used to
+  `W^40<String>` through `pass<T>` takes about 0.6 s on a debug build, and 95
+  levels, the instance limit, about 6 s. The emitter's store checks used to
   walk each wrapper's argument and then its field again (16 levels about
   5 s, 20 over 20 s).
 - A struct field written as a deeply nested generic type
@@ -153,6 +165,19 @@
 - A generic struct chain whose arguments branch at every level
   (`X_k<T> { a: X_{k-1}<A<T>>; b: X_{k-1}<B<T>>; }`) is checked in time bounded
   by the instance limit; 18 levels used to take over a minute (#174).
+- A diamond-shaped struct with an owned leaf (`D_i { a: D_{i-1}; b: D_{i-1}; }`)
+  is emitted in time and size linear in its declarations: 18 levels over a
+  `String` take 0.01 s and 45 KB of C, where the drop code used to be written
+  once per path (about 50 s; #174). A 4,000-struct chain emits drop lines
+  under 4,095 characters, and six levels of four-element arrays of handles
+  emit under 100 KB.
+- Struct definitions are ordered in linear time: a 5,000-struct chain named
+  against its dependency order is emitted in about 1.3 s; a 4,000-struct one
+  used to take about 26 s (#171).
+- A struct that holds a growable array of itself
+  (`struct Node { kids: Array<Node>; v: i32; }`) compiles, and a value of it
+  is released through one helper that calls itself for each element; the
+  compiler used to hang on the drop (#184).
 - Deep nesting no longer crashes `clc`, `clorraine`, or `clorraine-lsp` with a
   stack overflow: the three binaries run the compiler on a thread that reserves
   512 MiB of stack (address space, not memory), and the parser stops at the

@@ -2175,3 +2175,222 @@ fn should_build_a_new_value_before_releasing_an_old_one_it_may_alias_at_any_dept
     assert!(read < old, "alias-store-40: the new value is built first; output: {deep:?}");
     assert_eq!(shallow, deep, "the output at depth 40 must equal the output at depth 4");
 }
+
+// ---------------------------------------------------------------------------
+// Drop helpers and struct order: emitted drop code linear in the type graph,
+// and struct definitions ordered in linear time.
+// ---------------------------------------------------------------------------
+
+/// A function that takes a value and releases it when it returns.
+fn eater(ty: &str) -> String {
+    format!("func eat(take x: {ty}): void {{ }}\n")
+}
+
+/// The emitted C of an accepted run, with its size checked against `limit`
+/// bytes.
+fn emitted_within(tag: &str, run: &Run, c_path: &Path, limit: usize) -> String {
+    assert_accepted(tag, run);
+    let emitted = std::fs::read_to_string(c_path).unwrap_or_else(|err| panic!("{tag}: cannot read the emitted C: {err}"));
+    assert!(emitted.len() < limit, "{tag}: the emitted C is {} bytes, over the {limit}-byte bound", emitted.len());
+    emitted
+}
+
+/// Compiles a host program that imports the token module and returns the
+/// emitted C, under `limit` bytes.
+fn emit_with_tokens(tag: &str, source: &str, limit: usize) -> String {
+    let (_scratch, run, c_path) = compile_within(tag, Profile::Host, source, &[("tok.clo", TOK_MODULE)], COMPILER_TIMEOUT);
+    emitted_within(tag, &run, &c_path, limit)
+}
+
+/// A 12-level diamond of tokens taken by a function releases each of its
+/// 4,096 tokens once, and its drop code stays small.
+#[test]
+fn should_release_every_token_of_a_twelve_level_diamond_once() {
+    let source = program(
+        &format!("{TOK_IMPORT}{}{}{}", diamond(12, "t: Tok"), diamond_builders(12), eater("D12")),
+        "    eat(mk12(1));\n    println(\"end\");\n",
+    );
+    emit_with_tokens("diamond-12", &source, 200 * 1024);
+    let lines = run_with_tokens("diamond-12-run", &source);
+    assert_released_once("diamond-12-run", &lines, 1..=4096);
+    let end = lines.iter().position(|line| line == "end").expect("diamond-12: `end` is printed");
+    assert!(
+        lines[..end].iter().filter(|line| line.starts_with("drop ")).count() == 4096,
+        "diamond-12: every token is released when `eat` returns, before `end`"
+    );
+}
+
+/// A 20-level diamond of `String`s taken by a function is emitted within the
+/// time limit, in under 1 MB of C.
+#[test]
+fn should_emit_the_drop_of_a_twenty_level_diamond_in_bounded_size() {
+    let source = program(&format!("{}{}", diamond(20, "s: String"), eater("D20")), "");
+    let (_scratch, run, c_path) = compile("diamond-20-drop", Profile::Host, &source);
+    emitted_within("diamond-20-drop", &run, &c_path, 1024 * 1024);
+}
+
+/// A 22-level diamond of `String`s taken by a function is emitted within the
+/// time limit.
+#[test]
+fn should_emit_the_drop_of_a_twenty_two_level_diamond() {
+    let source = program(&format!("{}{}", diamond(22, "s: String"), eater("D22")), "");
+    let (_scratch, run, _c) = compile("diamond-22-drop", Profile::Host, &source);
+    assert_accepted("diamond-22-drop", &run);
+}
+
+/// The drop of a 4,000-level chain is emitted in under 2 MB of C with every
+/// line under C99's 4,095 characters, and a 500-level chain of a token
+/// releases it once.
+#[test]
+fn should_emit_the_drop_of_a_long_chain_in_short_lines() {
+    let source = program(&format!("{}{}", chain(4000, "s: String"), eater("S4000")), "");
+    let (_scratch, run, c_path) = compile("chain-4000-drop", Profile::Host, &source);
+    let emitted = emitted_within("chain-4000-drop", &run, &c_path, 2 * 1024 * 1024);
+    let longest = emitted.lines().map(str::len).max().unwrap_or(0);
+    assert!(longest < 4095, "chain-4000-drop: the longest emitted line has {longest} characters");
+
+    let source = program(
+        &format!("{TOK_IMPORT}{}{}{}", chain(500, "t: Tok"), chain_builders(500, "t"), eater("S500")),
+        "    eat(mk500(7));\n    println(\"end\");\n",
+    );
+    let lines = run_with_tokens("chain-500-run", &source);
+    assert_released_once("chain-500-run", &lines, [7]);
+}
+
+/// Six levels of four-element arrays of tokens taken by a function release
+/// each of the 4,096 tokens once, and their drop code stays small.
+#[test]
+fn should_release_every_token_of_nested_arrays_once() {
+    let source = program(
+        &format!("{TOK_IMPORT}{}{}{}", arrays(6), arrays_builders(6), eater("A6")),
+        "    eat(mk6(1));\n    println(\"end\");\n",
+    );
+    emit_with_tokens("arrays-6", &source, 100 * 1024);
+    let lines = run_with_tokens("arrays-6-run", &source);
+    assert_released_once("arrays-6-run", &lines, 1..=4096);
+}
+
+/// A 5,000-level chain named against its dependency order is emitted within
+/// the time limit with every struct defined after the one it holds; a
+/// 500-level one builds with the strict host flags. The build stays at 500
+/// levels because the host C compiler's own time on a deep chain grows
+/// faster than linearly (issue #190).
+#[test]
+fn should_order_a_reverse_named_chain_in_linear_time() {
+    let source = program(&format!("{}{}", rchain(5000, "s: String"), eater("N000000")), "");
+    let (_scratch, run, c_path) = compile("rchain-5000", Profile::Host, &source);
+    assert_accepted("rchain-5000", &run);
+    let emitted = std::fs::read_to_string(&c_path).expect("rchain-5000: the emitted C");
+    let defined = |i: usize| emitted.find(&format!("\nstruct ClN{i:06} {{")).unwrap_or_else(|| panic!("rchain-5000: N{i:06} is defined"));
+    for i in [0usize, 1, 2499, 4999] {
+        assert!(defined(i + 1) < defined(i), "rchain-5000: N{:06} is defined before N{i:06}, which holds it", i + 1);
+    }
+
+    let source = program(&format!("{}{}", rchain(500, "s: String"), eater("N000000")), "");
+    let (scratch, run, c_path) = compile("rchain-500", Profile::Host, &source);
+    assert_accepted("rchain-500", &run);
+    let mut flags = STRICT_FLAGS.to_vec();
+    flags.push("-c");
+    build_c("rchain-500", &scratch, "cc", &flags, &[c_path], &[], "out.o");
+}
+
+/// A 5,000-level chain of a `String`, taken by a function and passed through
+/// a generic function, is emitted within the time limit.
+#[test]
+fn should_emit_a_long_chain_through_a_generic_function() {
+    let source = program(
+        &format!("{}{}{PASS}func relay(take x: S5000): void {{ eat(pass(x)); }}\n", chain(5000, "s: String"), eater("S5000")),
+        "",
+    );
+    let (_scratch, run, _c) = compile("chain-5000-pass", Profile::Host, &source);
+    assert_accepted("chain-5000-pass", &run);
+}
+
+/// A 20,000-level scalar chain taken by a function is emitted.
+#[test]
+fn should_emit_a_twenty_thousand_level_scalar_chain() {
+    let source = program(&format!("{}{}", chain(20000, "v: i32"), eater("S20000")), "");
+    let (_scratch, run, _c) = compile_within("chain-20000", Profile::Host, &source, &[], LONG_CHAIN_TIMEOUT);
+    assert_accepted("chain-20000", &run);
+}
+
+/// A struct that holds a growable array of itself is released through one
+/// helper that calls itself for each element, and every token of a small
+/// tree of it is released exactly once.
+#[test]
+fn should_release_a_tree_held_in_growable_arrays_once() {
+    let source = program(
+        &format!(
+            "{TOK_IMPORT}import {{ Array, arrayNew, push }} from std.mem;\n\
+             struct Node {{ kids: Array<Node>; t: Tok; }}\n\
+             func node(id: u32): Node {{ return Node {{ kids: arrayNew<Node>(), t: tok(id) }}; }}\n"
+        ),
+        "    let root: Node = node(1);\n    let mid: Node = node(2);\n    push(mid.kids, node(3));\n    push(mid.kids, node(4));\n    push(root.kids, mid);\n    push(root.kids, node(5));\n    println(\"end\");\n",
+    );
+    let lines = run_with_tokens("array-tree", &source);
+    assert_released_once("array-tree", &lines, 1..=5);
+}
+
+/// Builders of a 65-token array: `mkArr(base)` gives the tokens the ids
+/// `base .. base + 64`.
+fn token_array_builder() -> String {
+    let items: Vec<String> = (0..65).map(|i| format!("tok(base + {i})")).collect();
+    format!("func mkArr(base: u32): Tok[65] {{ return [{}]; }}\n", items.join(", "))
+}
+
+/// A fixed array of 65 tokens taken by a function, released when the
+/// function returns or replaced by a reassignment, releases every token
+/// exactly once: its drop runs through one helper, which a C array parameter
+/// must reach as the pointer the parameter already is.
+#[test]
+fn should_release_a_large_fixed_array_parameter_once() {
+    let source = program(
+        &format!(
+            "{TOK_IMPORT}{}func takeArr(take a: Tok[65]): void {{ println(\"take\"); }}\n\
+             func reArr(take a: Tok[65]): void {{ a = mkArr(200); println(\"re\"); }}\n",
+            token_array_builder()
+        ),
+        "    takeArr(mkArr(1));\n    reArr(mkArr(100));\n    println(\"end\");\n",
+    );
+    let lines = run_with_tokens("array-param", &source);
+    assert_released_once("array-param", &lines, (1..=65).chain(100..=164).chain(200..=264));
+}
+
+/// A struct of 65 tokens built in one arm of a conditional is released
+/// through its helper in the expression the arm is evaluated in, and only the
+/// taken arm's tokens are created and released.
+#[test]
+fn should_release_a_large_struct_built_in_a_conditional_arm_once() {
+    let fields: Vec<String> = (0..65).map(|i| format!("t{i}: Tok;")).collect();
+    let values: Vec<String> = (0..65).map(|i| format!("t{i}: tok(base + {i})")).collect();
+    let source = program(
+        &format!(
+            "{TOK_IMPORT}struct Big {{ {} }}\nfunc mkBig(base: u32): Big {{ return Big {{ {} }}; }}\n\
+             func look(b: Big): bool {{ return idOf(b.t0) > 0; }}\n",
+            fields.join(" "),
+            values.join(", ")
+        ),
+        "    let flag: bool = len(\"x\") == 1;\n    let r: bool = flag ? look(mkBig(1000)) : look(mkBig(2000));\n    println($\"{r}\");\n",
+    );
+    let lines = run_with_tokens("big-arm", &source);
+    assert!(lines.contains(&"true".to_owned()), "big-arm: {lines:?}");
+    assert_released_once("big-arm", &lines, 1000..=1064);
+}
+
+/// A 65-token array returned from a local, passed through a generic
+/// function, and held in a box releases every token exactly once: each drop
+/// reaches the array helper as the pointer a C array parameter or result
+/// already is.
+#[test]
+fn should_release_a_large_fixed_array_returned_or_passed_generically_once() {
+    let source = program(
+        &format!(
+            "{TOK_IMPORT}import {{ boxNew }} from std.mem;\n{}{PASS}\
+             func local(base: u32): Tok[65] {{ let a: Tok[65] = mkArr(base); return a; }}\n",
+            token_array_builder()
+        ),
+        "    let a: Tok[65] = local(1);\n    let b: Tok[65] = pass(mkArr(100));\n    let c = boxNew<Tok[65]>(mkArr(200));\n    println(\"end\");\n",
+    );
+    let lines = run_with_tokens("array-return", &source);
+    assert_released_once("array-return", &lines, (1..=65).chain(100..=164).chain(200..=264));
+}

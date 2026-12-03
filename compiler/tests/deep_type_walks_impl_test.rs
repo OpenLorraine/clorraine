@@ -485,3 +485,151 @@ fn should_name_the_same_violation_whichever_instance_of_a_raw_cycle_is_checked_f
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Drop helpers: the helper text, the joint prototype block, the array helper,
+// the reserved names, and the forced switch.
+// ---------------------------------------------------------------------------
+
+/// Compiles one host program, with every droppable struct and fixed array
+/// released through a helper when `forced` is set; returns the run and the
+/// emitted C path.
+fn compile_mode(tag: &str, scratch: &ScratchDir, source: &str, forced: bool) -> (Output, PathBuf) {
+    let c_path = scratch.path.join("out.c");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_clc"));
+    command.args(["--profile", "host", "-o"]).arg(&c_path).arg(scratch.write("main.clo", source));
+    if forced {
+        command.env("CLORRAINE_FORCE_DROP_HELPERS", "1");
+    } else {
+        command.env_remove("CLORRAINE_FORCE_DROP_HELPERS");
+    }
+    (bounded(tag, &mut command), c_path)
+}
+
+/// The emitted C of an accepted program in the given mode, after a strict
+/// host build of it; with `run`, the program's standard output too.
+fn emit_build_mode(tag: &str, source: &str, forced: bool, run: bool) -> (String, String) {
+    let scratch = ScratchDir::new(tag);
+    let (output, c_path) = compile_mode(tag, &scratch, source, forced);
+    assert_eq!(output.status.code(), Some(0), "{tag}: rejected:\n{}", String::from_utf8_lossy(&output.stderr));
+    let emitted = std::fs::read_to_string(&c_path).expect("the emitted C");
+    let program = scratch.path.join("prog");
+    let built = bounded(
+        tag,
+        Command::new("cc")
+            .args(["-std=c99", "-O0", "-g", "-Wall", "-Wextra", "-Werror", "-o"])
+            .arg(&program)
+            .arg(&c_path),
+    );
+    assert!(built.status.success(), "{tag}: cc rejected the C:\n{}", String::from_utf8_lossy(&built.stderr));
+    if !run {
+        return (emitted, String::new());
+    }
+    let ran = bounded(tag, &mut Command::new(&program));
+    assert_eq!(ran.status.code(), Some(0), "{tag}: exit {:?}", ran.status);
+    (emitted, String::from_utf8_lossy(&ran.stdout).trim().to_owned())
+}
+
+#[test]
+fn should_release_a_small_struct_through_a_helper_only_when_forced() {
+    let source = program("struct S0 { s: String; n: i32; }\nfunc eat(take x: S0): void { }\n", "    println(\"end\");\n");
+    let (normal, _) = emit_build_mode("helper-small", &source, false, false);
+    assert!(!normal.contains("cl_drop__"), "a small struct keeps its inline drop");
+    let (forced, _) = emit_build_mode("helper-small-forced", &source, true, false);
+    assert!(forced.contains("static inline int cl_drop__S0(ClS0 *__cl_p);\n"), "the helper prototype; emitted:\n{forced}");
+    assert!(
+        forced.contains(
+            "static inline int cl_drop__S0(ClS0 *__cl_p)\n{\n    if ((*__cl_p).s) { FreeString((*__cl_p).s); }\n    (*__cl_p).s = NULL;\n    return 0;\n}\n"
+        ),
+        "the helper releases each owned field through its pointer and empties it"
+    );
+    assert!(forced.contains("    cl_drop__S0(&(x));\n"), "the drop of `x` calls the helper");
+}
+
+#[test]
+fn should_declare_every_box_and_drop_helper_before_any_helper_body() {
+    let source = program(
+        "import { boxNew } from std.mem;\nimport { stringOf } from std.text;\n\
+         struct T { l: Box<T>?; s: String; }\n\
+         func leaf(): T { return T { l: null, s: stringOf(\"x\") }; }\n",
+        "    let t: T = T { l: boxNew<T>(leaf()), s: stringOf(\"y\") };\n    println(\"end\");\n",
+    );
+    let (forced, out) = emit_build_mode("helper-box", &source, true, true);
+    assert_eq!(out, "end");
+    let position = |needle: &str| forced.find(needle).unwrap_or_else(|| panic!("`{needle}` is emitted:\n{forced}"));
+    let first_body = position("static inline void *cl_box_alloc__T(void)\n{");
+    for prototype in [
+        "static inline void *cl_box_alloc__T(void);",
+        "static inline void cl_box_drop__T(void *box);",
+        "static inline int cl_drop__T(ClT *__cl_p);",
+    ] {
+        assert!(position(prototype) < first_body, "`{prototype}` precedes every helper body");
+    }
+    assert!(forced.contains("    cl_drop__T(&((*(ClT *)box)));\n"), "the box helper releases its element through the struct helper");
+    assert!(forced.contains("    if ((*__cl_p).l) { cl_box_drop__T((*__cl_p).l); }\n"), "the struct helper releases its box");
+}
+
+#[test]
+fn should_release_a_large_fixed_array_through_one_loop() {
+    let source = program("struct A { n: i32; t: String[100]; }\n", "    let a: A = A {};\n    println($\"{a.n}\");\n");
+    let (emitted, out) = emit_build_mode("helper-array", &source, false, true);
+    assert_eq!(out, "0");
+    assert!(
+        emitted.contains(
+            "static inline int cl_drop_arr__arr100_String(ClString *__cl_p)\n{\n    usize __cl_i = 0;\n    while (__cl_i < 100) {\n"
+        ),
+        "the array helper loops over its elements; emitted:\n{emitted}"
+    );
+    assert!(emitted.contains("    cl_drop_arr__arr100_String(a.t);\n"), "the drop of `a` calls the array helper");
+    assert!(!emitted.contains("a.t[99]"), "no element is released one by one");
+}
+
+#[test]
+fn should_reject_an_ffi_declaration_that_spells_an_emitted_drop_helper() {
+    let source = program(
+        "struct A { n: i32; t: String[100]; }\nffi lib {\n    func cl_drop_arr__arr100_String(n: i32): void;\n}\n",
+        "    let a: A = A {};\n    println($\"{a.n}\");\n",
+    );
+    rejects_with(
+        "helper-ffi",
+        &[("main.clo", &source)],
+        &[("error E11101: duplicate declaration of 'cl_drop_arr__arr100_String'", &at(&source, 7, "cl_drop_arr__"))],
+    );
+}
+
+#[test]
+fn should_keep_one_symbol_for_a_generic_function_named_like_a_drop_helper() {
+    let source = program(
+        "import { stringOf } from std.text;\nstruct S0 { s: String; n: i32; }\nfunc drop<T>(take x: T): i32 { return 1; }\n",
+        "    let v: i32 = drop(S0 { s: stringOf(\"a\"), n: 1 });\n    println($\"{v}\");\n",
+    );
+    let symbol = |emitted: &str| -> String {
+        let at = emitted.find("cl_drop__S0__").expect("the instance is renamed out of the helper family");
+        emitted[at..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect()
+    };
+    let (normal, out) = emit_build_mode("generic-drop", &source, false, true);
+    assert_eq!(out, "1");
+    let (forced, out) = emit_build_mode("generic-drop-forced", &source, true, true);
+    assert_eq!(out, "1");
+    assert_eq!(symbol(&normal), symbol(&forced), "the instance keeps one symbol in both modes");
+    assert!(forced.contains("static inline int cl_drop__S0(ClS0 *__cl_p)"), "the forced helper is emitted beside it");
+}
+
+#[test]
+fn should_not_let_a_drop_helper_hide_a_user_function_named_like_its_parameter() {
+    let source = program(
+        "handle Res freedBy p;\nffi lib {\n    func p(take r: Res): void;\n}\nstruct Pair { a: Res; b: Res; }\nfunc eat(take x: Pair): void { }\n",
+        "",
+    );
+    let scratch = ScratchDir::new("helper-shadow");
+    let (output, c_path) = compile_mode("helper-shadow", &scratch, &source, true);
+    assert_eq!(output.status.code(), Some(0), "helper-shadow: rejected:\n{}", String::from_utf8_lossy(&output.stderr));
+    let built = bounded(
+        "helper-shadow",
+        Command::new("cc")
+            .args(["-std=c99", "-O0", "-g", "-Wall", "-Wextra", "-Werror", "-c", "-o"])
+            .arg(scratch.path.join("out.o"))
+            .arg(&c_path),
+    );
+    assert!(built.status.success(), "helper-shadow: cc rejected the C:\n{}", String::from_utf8_lossy(&built.stderr));
+}

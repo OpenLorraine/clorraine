@@ -36,6 +36,11 @@ impl Graph {
         }
     }
 
+    /// The nodes `node` has an edge to, in insertion order.
+    pub(crate) fn successors(&self, node: usize) -> &[usize] {
+        &self.successors[node]
+    }
+
     /// True when `node` has an edge to itself.
     pub(crate) fn has_self_edge(&self, node: usize) -> bool {
         self.successors[node].contains(&node)

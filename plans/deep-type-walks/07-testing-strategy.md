@@ -215,7 +215,7 @@ the same accept or reject decision and the same drop-tracing output as at depth 
 | ST-56 | `diamond(20, s: String)`, `func eat(take d: D20)` | Emitted within 10 s; emitted C under 1 MB | FR-9 |
 | ST-57 | `chain(4000, s: String)`, `func eat(take x: S4000)`; and `chain(500, t: Tok)` built with host `cc` and run | `chain(4000)`: emitted C under 2 MB, every line under 4,095 characters. `chain(500)`: runs clean, released once | FR-9 |
 | ST-58 | `arrays(6)` with distinct ids, `func eat(take x: A6)`, called once | Emitted C under 100 KB; runs clean; each of the 4,096 ids released exactly once | FR-9 |
-| ST-72 | `rchain(5000, s: String)`, `func eat(take x: N000000)` | Emitted within 10 s; the emitted C builds with the strict host flags | FR-14, AR-29 |
+| ST-72 | `rchain(5000, s: String)`, `func eat(take x: N000000)`; and `rchain(500, s: String)` | `rchain(5000)`: emitted within 10 s, each struct defined after the one it holds; `rchain(500)`: the emitted C builds with the strict host flags (AR-36: the host C compiler needs 11 min for the 5,000-level C, #190) | FR-14, AR-29, AR-36 |
 
 ### Goldens — 03-01, 03-02
 
@@ -250,7 +250,7 @@ the same accept or reject decision and the same drop-tracing output as at depth 
 
 ### Integration and end-to-end
 - **`make drop-helpers` leg (forced mode, `docker/scripts/drop-helpers.sh`, 03-06):**
-  - `codegen_run_spec_test`, `corpus_spec_test`, and `run_fault_spec_test` unchanged under the ASan
+  - `codegen_run_spec_test`, `corpus_spec_test`, `array_value_integrity_spec_test`, `deep_type_walks_spec_test`, and `run_fault_spec_test` unchanged under the ASan
     `cc` wrapper, and `fuzz-smoke`;
   - `corpus-amiga` and `run-fault-amiga` on hosted-amiga and hosted-amiga-13 (AR-22).
 - **Emission diff per phase:** base vs head over the emission set (01 §Compatibility) (AR-4, AR-21).

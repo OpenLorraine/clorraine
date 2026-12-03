@@ -24,6 +24,9 @@
 # `make asan` runs the memory-safety suites under AddressSanitizer.
 # `make ubsan` runs the undefined-behavior suites under UBSan; it proves the
 # leg is active with a known-overflow probe and is part of `make verify`.
+# `make drop-helpers` runs the run suites, the fuzzer smoke matrix, the
+# hosted-amiga corpus, and the Amiga runtime faults with every droppable value
+# released through a generated drop helper; it is part of `make verify`.
 
 DOCKER_MAKE ?= $(MAKE) -C docker
 VERSION := $(shell sed -n 's/^version = "\([^"]*\)"/\1/p' compiler/Cargo.toml | head -1)
@@ -55,8 +58,9 @@ export DIFF_ONLY
 export OUTDIR
 export ASAN_SUITE_TIMEOUT
 export UBSAN_SUITE_TIMEOUT
+export DROP_HELPERS_SUITE_TIMEOUT
 
-.PHONY: check bench bench-fast bench-base bench-compare bench-flags bench-test bench-compile bench-shape asan ubsan fuzz fuzz-test fuzz-smoke fuzz-smoke-host differential corpus-amiga corpus-fs-uae run-fault-amiga verify run build toolchain-check fs-uae-check dist dist-verify dist-check acceptance acceptance-check setup setup-check vscode-check vscode-package site-dev site-check sdk-registry sdk-issues sdk-a500-smoke sdk-a500-boing sdk-a500-sprites sdk-a500-paddle sdk-a500-text sdk-a500-assets sdk-a500-gui sdk-a500-exec sdk-a500-fault-cleanup sdk-advanced-build sdk-a600-services sdk-a1200-workbench sdk-bundle9-build sdk-a500-diskfont sdk-a600-addons sdk-a600-ks31-addons sdk-a1200-ks30-addons sdk-a1200-addons sdk-rtg-build sdk-a1200-rtg sdk-a4000-rtg-piv demo demo-check channel-assets demo-youtube
+.PHONY: check bench bench-fast bench-base bench-compare bench-flags bench-test bench-compile bench-shape asan ubsan drop-helpers fuzz fuzz-test fuzz-smoke fuzz-smoke-host differential corpus-amiga corpus-fs-uae run-fault-amiga verify run build toolchain-check fs-uae-check dist dist-verify dist-check acceptance acceptance-check setup setup-check vscode-check vscode-package site-dev site-check sdk-registry sdk-issues sdk-a500-smoke sdk-a500-boing sdk-a500-sprites sdk-a500-paddle sdk-a500-text sdk-a500-assets sdk-a500-gui sdk-a500-exec sdk-a500-fault-cleanup sdk-advanced-build sdk-a600-services sdk-a1200-workbench sdk-bundle9-build sdk-a500-diskfont sdk-a600-addons sdk-a600-ks31-addons sdk-a1200-ks30-addons sdk-a1200-addons sdk-rtg-build sdk-a1200-rtg sdk-a4000-rtg-piv demo demo-check channel-assets demo-youtube
 
 check:
 	./spec/check.sh
@@ -244,6 +248,19 @@ asan:
 ubsan:
 	$(DOCKER_MAKE) exec PASSTHROUGH="UBSAN_SUITE_TIMEOUT" CMD="docker/scripts/ubsan-suite.sh"
 
+# Run the emitted drops through their generated helpers everywhere:
+# `CLORRAINE_FORCE_DROP_HELPERS=1` gives every droppable struct and fixed array
+# a helper. The host run suites build under AddressSanitizer through a `cc`
+# wrapper and run unchanged, the fuzzer smoke matrix runs with the switch, and
+# the hosted-amiga corpus and the runtime faults on both Amiga profiles run
+# with it too.
+drop-helpers:
+	$(DOCKER_MAKE) exec CMD="cargo build --workspace --quiet"
+	$(DOCKER_MAKE) exec PASSTHROUGH="DROP_HELPERS_SUITE_TIMEOUT" CMD="docker/scripts/drop-helpers.sh"
+	CLORRAINE_FORCE_DROP_HELPERS=1 $(DOCKER_MAKE) exec PASSTHROUGH="CLORRAINE_FORCE_DROP_HELPERS" CMD="docker/scripts/corpus-amiga.sh"
+	CLORRAINE_FORCE_DROP_HELPERS=1 $(DOCKER_MAKE) exec PASSTHROUGH="CLORRAINE_FORCE_DROP_HELPERS" CMD="docker/scripts/run-fault-amiga.sh"
+	@echo "drop-helpers: all legs passed"
+
 # Compare host and hosted-amiga stdout for three portable programs. This is a
 # convenience gate over the same outputs the corpus pins, not an independent
 # signal. `DIFF_ONLY=1` re-diffs an existing OUTDIR without rebuilding, which
@@ -297,6 +314,7 @@ verify:
 	$(MAKE) check
 	$(MAKE) bench-shape
 	$(MAKE) ubsan
+	$(MAKE) drop-helpers
 	$(MAKE) sdk-a500-smoke
 	$(MAKE) sdk-a500-boing
 	$(MAKE) sdk-a500-sprites

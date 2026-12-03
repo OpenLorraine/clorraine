@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-02 23:14
-> **Progress**: 42/60 tasks (70%)
+> **Last Updated**: 2026-12-03 03:32
+> **Progress**: 52/60 tasks (87%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -204,29 +204,30 @@ turn green; a timed shape that needs several phases is written in the last of th
 
 ## Phase 6: Drop helpers and struct order
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Phase baseline tree**: a21f8e0ba268605cf7857992f8ab4aa77916ecc9 (head f6758b54; scope mode: strict)
 > **Reasoning**: high — a new emission path, byte-identical for existing programs
 
 ### Step 6.1: Specification tests
 
 **Reference**: [03-06](03-06-drop-helpers.md) · AR-7, AR-21, AR-22, AR-29
 
-- [ ] 6.1.1 [spec-author] ST-55..ST-58, ST-72, ST-11, ST-13, ST-14
-- [ ] 6.1.2 Red phase: record results (guards: ST-13, ST-14)
+- [x] 6.1.1 [spec-author] ST-55..ST-58, ST-72, ST-11, ST-13, ST-14 ✅ (completed: 2026-12-02 23:40) — eight cases in `deep_type_walks_spec_test.rs` (Drop helpers and struct order)
+- [x] 6.1.2 Red phase: record results (guards: ST-13, ST-14) ✅ (completed: 2026-12-02 23:40)
+  - Red (on f6758b54): ST-55 (C 1,903,352 bytes > 200 KB), ST-56 and ST-11 (no answer within 10 s of CPU), ST-57 (a 16,033-character drop line), ST-58 (C 2,372,282 bytes > 100 KB), ST-72 (no answer within 10 s of CPU). Guards pass: ST-13, ST-14. Log: `build/tmp/dtw/red6.log`
 
 ### Step 6.2: Implementation
 
-- [ ] 6.2.1 The linear struct order (#171) with `struct_units()` computed once per emission; the old pass kept as a `#[cfg(test)]` reference and a `codegen` unit test comparing the two orders — `compiler/src/codegen/program.rs`
-- [ ] 6.2.2 The cost pass in the emitter (`leaves`, `depth`, `no_expression`; explicit-stack post-order per concrete type) and the helper plan — `compiler/src/codegen/drop.rs`
-- [ ] 6.2.3 Struct and array helpers, the joint prototype block, name reservation and the `cl_drop__`/`cl_drop_arr__` family prefixes, the expression form — `compiler/src/codegen/{drop,program}.rs`, `compiler/src/codegen.rs`
-- [ ] 6.2.4 The forced switch (`CLORRAINE_FORCE_DROP_HELPERS=1`), `docker/scripts/drop-helpers.sh` (the ASan `cc` wrapper and its self-check, the three suites unchanged, `fuzz-smoke`), the `make drop-helpers` leg (`PASSTHROUGH`; `corpus-amiga` and `run-fault-amiga` forced on hosted-amiga and hosted-amiga-13), added to `make verify`; AGENTS.md command table — `compiler/src/codegen/drop.rs`, `Makefile`, `docker/scripts/drop-helpers.sh`, `AGENTS.md`
-- [ ] 6.2.5 Measure K and D (the smallest values with an empty emission diff over the emission set) and record them in 03-06 — `compiler/src/codegen/drop.rs`, `plans/deep-type-walks/03-06-drop-helpers.md`
-- [ ] 6.2.6 Green phase: ST-55..ST-58, ST-72, ST-11, ST-13, ST-14 pass; `make drop-helpers` passes
+- [x] 6.2.1 The linear struct order (#171) with `struct_units()` computed once per emission; the old pass kept as a `#[cfg(test)]` reference and a `codegen` unit test comparing the two orders — `compiler/src/codegen/program.rs` ✅ (completed: 2026-12-02 23:58) — `order_struct_units` computes each unit's pass in one dependency-order traversal (the shared SCC routine) and sorts by (pass, input index); `struct_units()` cached per emission; the old pass kept as `order_struct_units_by_passes` (`#[cfg(test)]`); two unit tests compare the orders on 400 generated graphs, chosen shapes, and every emission-set program, and the generated-graph test fails with the `[d follows u]` term removed
+- [x] 6.2.2 The cost pass in the emitter (`leaves`, `depth`, `no_expression`; explicit-stack post-order per concrete type) and the helper plan — `compiler/src/codegen/drop.rs` ✅ (completed: 2026-12-02 23:58) — `compute_drop_plan` in `codegen/drop.rs`: roots are the struct units, boxed elements, and the fixed-array types of every emitted body; a work list finds the nested inline types, the SCC routine marks every struct on a growable-array cycle, and an explicit-stack post-order costs the rest (`leaves`, `depth`, `no_expression`)
+- [x] 6.2.3 Struct and array helpers, the joint prototype block, name reservation and the `cl_drop__`/`cl_drop_arr__` family prefixes, the expression form — `compiler/src/codegen/{drop,program}.rs`, `compiler/src/codegen.rs` ✅ (completed: 2026-12-02 23:58) — struct helpers `cl_drop__<key>(T *p)` and array helpers `cl_drop_arr__<key>(E (*p)[N]…)` (one loop per extent) in one block after the struct definitions, every prototype first; names reserved in `generated_helper_symbols`; `cl_drop__`/`cl_drop_arr__` join `GENERATED_HELPER_FAMILIES`; the expression form calls the helper as `(helper(&(x)), 0)` and keeps `None` through `no_expression`; a struct on a growable-array cycle always has a helper, which also ends the #184 hang
+- [x] 6.2.4 The forced switch (`CLORRAINE_FORCE_DROP_HELPERS=1`), `docker/scripts/drop-helpers.sh` (the ASan `cc` wrapper and its self-check, the three suites unchanged, `fuzz-smoke`), the `make drop-helpers` leg (`PASSTHROUGH`; `corpus-amiga` and `run-fault-amiga` forced on hosted-amiga and hosted-amiga-13), added to `make verify`; AGENTS.md command table — `compiler/src/codegen/drop.rs`, `Makefile`, `docker/scripts/drop-helpers.sh`, `AGENTS.md` ✅ (completed: 2026-12-02 23:58) — `CLORRAINE_FORCE_DROP_HELPERS=1` (K = D = 0); `docker/scripts/drop-helpers.sh` (ASan `cc` wrapper for `-std=c99` builds, a use-after-free activation probe, the three suites unchanged, `fuzz-smoke`); `make drop-helpers` adds `corpus-amiga` and `run-fault-amiga` forced (`PASSTHROUGH`) and is in `make verify`; AGENTS.md updated. First run: 54 + 6 + 6 tests, fuzz 28 cases 0 failures, corpus-amiga match, 16 + 15 faults match
+- [x] 6.2.5 Measure K and D (the smallest values with an empty emission diff over the emission set) and record them in 03-06 — `compiler/src/codegen/drop.rs`, `plans/deep-type-walks/03-06-drop-helpers.md` ✅ (completed: 2026-12-02 23:58) — measured over the emission set with no bound: 12 leaves, depth 1; K = 64, D = 32 chosen above them (AR-37), recorded in 03-06; emission diff empty
+- [x] 6.2.6 Green phase: ST-55..ST-58, ST-72, ST-11, ST-13, ST-14 pass; `make drop-helpers` passes ✅ (completed: 2026-12-02 23:58) — ST-55..ST-58, ST-72, ST-11, ST-13, ST-14 pass (`build/tmp/dtw/green6.log`, run before ST-72's build moved to 500 levels; the 500-level form passes in the Phase 6 gate); ST-72's build runs at 500 levels (AR-36, #190); `make drop-helpers` passes
 
 ### Step 6.3: Implementation tests, docs, gate
 
-- [ ] 6.3.1 Pins: helper text for a small type in forced mode; the joint prototype block for a `Box`-recursive type; the array helper; E11101 on an `ffi` declaration that spells an emitted helper; a generic user `drop<T>` keeping one symbol in both modes; the expression form's `None` cases; forced-mode stdout identical to normal mode for the run goldens; docs: CHANGELOG (drop-code size, #171), known limitations (the #171 and #174 rows removed; a helper-name row beside the `Box` helper row; docs and site)
-- [ ] 6.3.2 Phase gate (`make check`, `make asan`, `make drop-helpers`, emission diff: empty), reviews per 03-07, fix findings, commit and push
+- [x] 6.3.1 Pins: helper text for a small type in forced mode; the joint prototype block for a `Box`-recursive type; the array helper; E11101 on an `ffi` declaration that spells an emitted helper; a generic user `drop<T>` keeping one symbol in both modes; the expression form's `None` cases; forced-mode stdout identical to normal mode for the run goldens; docs: CHANGELOG (drop-code size, #171), known limitations (the #171 and #174 rows removed; a helper-name row beside the `Box` helper row; docs and site) ✅ (completed: 2026-12-02 23:58) — pins: the small-type helper text in forced mode only; the joint prototype block for `struct T { l: Box<T>?; s: String; }`; the array helper loop for `String[100]`; E11101 on an `ffi` declaration of `cl_drop_arr__arr100_String`; a generic `drop<T>` instance keeping one renamed symbol in both modes; the expression form's `None` for `Array`-holding structs in both modes; a `Node { kids: Array<Node>; t: Tok; }` tree released once (#184); docs: CHANGELOG (drop helpers, #171, #174, #184), known limitations (the #171, #174, #184 rows removed; drop-helper names row; the #190 GCC row; docs and site)
+- [x] 6.3.2 Phase gate (`make check`, `make asan`, `make drop-helpers`, emission diff: empty), reviews per 03-07, fix findings, commit and push ✅ (completed: 2026-12-03 03:32) — gate on the final tree: `make check` (173 suites), `make asan` (41 suites), `make drop-helpers` (5 suites under ASan forced, fuzz 28/0, corpus-amiga, run-fault-amiga 16 + 15), emission diff empty; reviews (run together): semantics 1 critical, 1 major, 1 minor; correctness the same critical plus 4 minor; memory-safety and emission-integrity clean on the fixed binary; one fix re-review: pass, 2 minor fixed ([05-findings](05-findings.md)); issues #190, #191, #192 filed, #115 commented
 
 ---
 

@@ -5,7 +5,7 @@
 //! are split from the per-function statement emitter. Each method is a method
 //! on [`super::Emitter`] and reads the same collected tables.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::ast::{
     Arg, BinaryOp, EnumDecl, Expr, ExprKind, IntrinsicArg, Item, ScalarType, StructDecl,
@@ -796,12 +796,23 @@ impl<'a> Emitter<'a> {
                 .entry(type_key(element))
                 .or_insert_with(|| element.clone());
         }
-        if elements.is_empty() {
+        let (struct_helpers, array_helpers) = self.planned_drop_helpers();
+        if elements.is_empty() && struct_helpers.is_empty() && array_helpers.is_empty() {
             return;
         }
+        // Every prototype comes first, so helpers that call each other (a
+        // box helper, the struct helper of its element, and the box helper
+        // that struct holds) are valid in any order.
         for key in elements.keys() {
             self.push(&format!("static inline void *cl_box_alloc__{key}(void);"));
             self.push(&format!("static inline void cl_box_drop__{key}(void *box);"));
+        }
+        for (key, ty) in &struct_helpers {
+            self.push(&format!("static inline int cl_drop__{key}({} *__cl_p);", c_type(ty, &self.sema.table)));
+        }
+        for (key, ty) in &array_helpers {
+            let parameter = decayed_array_parameter(ty, "__cl_p", &self.sema.table);
+            self.push(&format!("static inline int cl_drop_arr__{key}({parameter});"));
         }
         self.push("");
         for (key, element) in &elements {
@@ -817,6 +828,45 @@ impl<'a> Emitter<'a> {
             let place = format!("(*({pointer})box)");
             self.emit_drop_expr(&place, element);
             self.push("    cl_box_free(box);");
+            self.push("}");
+            self.push("");
+        }
+        for (key, ty) in &struct_helpers {
+            let TyKind::Struct(name, args) = &ty.kind else {
+                continue;
+            };
+            self.push(&format!("static inline int cl_drop__{key}({} *__cl_p)", c_type(ty, &self.sema.table)));
+            self.push("{");
+            let outer = std::mem::replace(&mut self.used_names, BTreeSet::from(["__cl_p".to_owned()]));
+            self.emit_struct_drop("(*__cl_p)", name, args);
+            self.used_names = outer;
+            self.push("    return 0;");
+            self.push("}");
+            self.push("");
+        }
+        for (key, ty) in &array_helpers {
+            let TyKind::Array { element, extents } = &ty.kind else {
+                continue;
+            };
+            let parameter = decayed_array_parameter(ty, "__cl_p", &self.sema.table);
+            self.push(&format!("static inline int cl_drop_arr__{key}({parameter})"));
+            self.push("{");
+            let outer = std::mem::replace(&mut self.used_names, BTreeSet::from(["__cl_p".to_owned()]));
+            let indices: Vec<String> = extents.iter().map(|_| self.unique_local("__cl_i")).collect();
+            for (level, (index, extent)) in indices.iter().zip(extents).enumerate() {
+                let indent = "    ".repeat(level + 1);
+                self.push(&format!("{indent}usize {index} = 0;"));
+                self.push(&format!("{indent}while ({index} < {}) {{", extent.unwrap_or(0)));
+            }
+            let place: String = std::iter::once("__cl_p".to_owned()).chain(indices.iter().map(|index| format!("[{index}]"))).collect();
+            self.emit_drop_expr(&place, element);
+            for (level, index) in indices.iter().enumerate().rev() {
+                let indent = "    ".repeat(level + 1);
+                self.push(&format!("{indent}    {index} = {index} + 1;"));
+                self.push(&format!("{indent}}}"));
+            }
+            self.used_names = outer;
+            self.push("    return 0;");
             self.push("}");
             self.push("");
         }
@@ -863,12 +913,16 @@ impl<'a> Emitter<'a> {
     /// whose definition follows, and the slice typedefs can name struct
     /// elements whose definitions follow.
     pub(super) fn emit_struct_forward_typedefs(&mut self) {
-        let units = self.struct_units();
-        if units.is_empty() {
+        let lines: Vec<String> = self
+            .struct_units()
+            .iter()
+            .map(|unit| format!("typedef struct {s} {s};", s = unit.symbol))
+            .collect();
+        if lines.is_empty() {
             return;
         }
-        for unit in &units {
-            self.push(&format!("typedef struct {s} {s};", s = unit.symbol));
+        for line in &lines {
+            self.push(line);
         }
         self.push("");
     }
@@ -878,34 +932,45 @@ impl<'a> Emitter<'a> {
     /// A definition is ordered after every struct it embeds by value, and
     /// after the enum typedefs and slice typedefs it names.
     pub(super) fn emit_struct_definitions(&mut self) {
-        let units = self.struct_units();
-        for unit in units {
-            self.push(&format!("struct {} {{", unit.symbol));
+        let mut lines: Vec<String> = Vec::new();
+        for unit in self.struct_units() {
+            lines.push(format!("struct {} {{", unit.symbol));
             for (name, ty, volatile) in &unit.fields {
                 let qualifier = if *volatile { "volatile " } else { "" };
                 let member = super::member_c_name(name);
-                self.push(&format!("    {qualifier}{};", declarator(ty, &member, &self.sema.table)));
+                lines.push(format!("    {qualifier}{};", declarator(ty, &member, &self.sema.table)));
             }
-            self.push("};");
+            lines.push("};".to_owned());
             // The empty value of a struct is a zeroed temporary returned
             // through a helper, exactly like the view helpers: the
             // C99-subset contract forbids the compound literal an empty
             // return would otherwise spell.
-            self.push(&format!(
+            lines.push(format!(
                 "static inline {} cl_zero_{}(void)",
                 unit.symbol, unit.symbol
             ));
-            self.push("{");
-            self.push(&format!("    {} value = {{0}};", unit.symbol));
-            self.push("    return value;");
-            self.push("}");
-            self.push("");
+            lines.push("{".to_owned());
+            lines.push(format!("    {} value = {{0}};", unit.symbol));
+            lines.push("    return value;".to_owned());
+            lines.push("}".to_owned());
+            lines.push(String::new());
+        }
+        for line in &lines {
+            self.push(line);
         }
     }
 
-    /// Builds one [`StructUnit`] per emitted struct definition, in an order
-    /// where a struct embedded by value is defined before its user.
-    fn struct_units(&self) -> Vec<StructUnit> {
+    /// One [`StructUnit`] per emitted struct definition, in an order where a
+    /// struct embedded by value is defined before its user; built once per
+    /// emission.
+    pub(super) fn struct_units(&self) -> &[StructUnit] {
+        self.struct_unit_cache
+            .get_or_init(|| order_struct_units(self.unordered_struct_units()))
+    }
+
+    /// One [`StructUnit`] per emitted struct definition, in declaration
+    /// order with each generic's instances after its declaration.
+    fn unordered_struct_units(&self) -> Vec<StructUnit> {
         let mut units: Vec<StructUnit> = Vec::new();
         for &decl in self.structs.values() {
             if decl.type_params.is_empty() {
@@ -922,7 +987,7 @@ impl<'a> Emitter<'a> {
                 units.push(self.struct_unit(decl, &instance.args));
             }
         }
-        order_struct_units(units)
+        units
     }
 
     /// Builds the definition of one struct: a non-generic declaration or one
@@ -5476,6 +5541,13 @@ impl<'a> Emitter<'a> {
         for unit in self.struct_units() {
             symbols.insert(format!("cl_zero_{}", unit.symbol));
         }
+        let (struct_helpers, array_helpers) = self.planned_drop_helpers();
+        for (key, _) in struct_helpers {
+            symbols.insert(format!("cl_drop__{key}"));
+        }
+        for (key, _) in array_helpers {
+            symbols.insert(format!("cl_drop_arr__{key}"));
+        }
         for (key, _) in self.slice_element_types() {
             symbols.insert(format!("cl_zero_ClSlice_{key}"));
         }
@@ -5508,7 +5580,7 @@ impl<'a> Emitter<'a> {
     /// its body twice, so the ownership stage can hold two records for one
     /// site, and a second emission would redefine the environment struct, the
     /// closure typedef, and the lifted function.
-    fn lifted_emissions(&self) -> Vec<LiftedEmission<'a>> {
+    pub(super) fn lifted_emissions(&self) -> Vec<LiftedEmission<'a>> {
         let mut emissions = Vec::new();
         let mut seen: BTreeSet<(usize, Option<String>)> = BTreeSet::new();
         for function in &self.ownership.functions {
@@ -5568,15 +5640,15 @@ impl<'a> Emitter<'a> {
 
 /// One lifted lambda emission: the lifted function, its symbol, and, for a
 /// specialization, the enclosing instance's substitution and key.
-struct LiftedEmission<'a> {
+pub(super) struct LiftedEmission<'a> {
     /// The lifted function to write.
-    function: &'a crate::ir::Function,
+    pub(super) function: &'a crate::ir::Function,
     /// The lambda site the lifted function came from.
     site: usize,
     /// True when the lambda captures at least one binding.
     capturing: bool,
     /// The enclosing instance's substitution, empty for a shared emission.
-    subst: BTreeMap<String, Ty>,
+    pub(super) subst: BTreeMap<String, Ty>,
     /// The enclosing instance key, absent for a shared emission.
     key: Option<String>,
 }
@@ -5591,8 +5663,27 @@ impl LiftedEmission<'_> {
     }
 }
 
+/// The parameter of an array drop helper: a pointer to the array's first
+/// element (`E *name`), or to its first row (`E (*name)[M]...`) for an array
+/// of more than one extent, the type an array argument converts to.
+fn decayed_array_parameter(ty: &Ty, name: &str, table: &TypeTable) -> String {
+    let TyKind::Array { element, extents } = &ty.kind else {
+        return String::new();
+    };
+    if extents.len() > 1 {
+        let row = Ty::array((**element).clone(), extents[1..].to_vec());
+        return pointer_to_array_declarator(&row, name, table).unwrap_or_default();
+    }
+    let base = c_type(element, table);
+    if base.ends_with('*') {
+        format!("{base}*{name}")
+    } else {
+        format!("{base} *{name}")
+    }
+}
+
 /// One struct definition to emit: a non-generic struct or a generic instance.
-struct StructUnit {
+pub(super) struct StructUnit {
     /// The C symbol of the struct.
     symbol: String,
     /// The fields in declaration order, with any instance substitution applied.
@@ -5618,10 +5709,67 @@ fn collect_value_deps(ty: &Ty, deps: &mut Vec<String>, table: &TypeTable) {
 
 /// Orders struct definitions so a by-value dependency precedes its user.
 ///
-/// A back edge is a cycle the checker rejects, so it cannot occur in a valid
-/// program; if one is present the remaining units keep their input order rather
-/// than looping.
+/// The order is the one a repeated scan gives: each pass defines, in input
+/// order, every unit whose dependencies are all defined, counting those
+/// defined earlier in the same pass. A unit's pass is therefore one more
+/// than the latest pass among the dependencies that follow it in the input,
+/// and the same as the latest among those that precede it:
+/// `pass(u) = max(1, max over d of pass(d) + [d follows u])`. The passes are
+/// computed in one traversal of the dependency graph in dependency order and
+/// the units sorted by `(pass, input index)`, so the cost is linear in the
+/// units and their dependencies. A unit that depends on itself through other
+/// units (a cycle the checker rejects, so a valid program has none), or on
+/// such a unit, never becomes ready; those keep their input order at the
+/// end, as the repeated scan left them.
 fn order_struct_units(units: Vec<StructUnit>) -> Vec<StructUnit> {
+    let index: HashMap<&str, usize> = units.iter().enumerate().map(|(at, unit)| (unit.symbol.as_str(), at)).collect();
+    let mut graph = crate::types::facts::graph::Graph::new(units.len());
+    for (at, unit) in units.iter().enumerate() {
+        for dep in &unit.deps {
+            if let Some(&target) = index.get(dep.as_str()) {
+                if target != at {
+                    graph.add_edge(at, target);
+                }
+            }
+        }
+    }
+    // Components come out with every component a unit depends on before
+    // it, so each unit's dependencies have their passes when it is reached.
+    let mut pass: Vec<Option<usize>> = vec![None; units.len()];
+    for component in graph.components() {
+        if graph.is_cyclic(&component) {
+            continue;
+        }
+        let at = component[0];
+        let mut own = Some(1usize);
+        for &dep in graph.successors(at) {
+            own = match (own, pass[dep]) {
+                (Some(current), Some(theirs)) => Some(current.max(theirs + usize::from(dep > at))),
+                _ => None,
+            };
+        }
+        pass[at] = own;
+    }
+    let mut ready: Vec<(usize, usize)> = Vec::new();
+    let mut never: Vec<usize> = Vec::new();
+    for (at, slot) in pass.iter().enumerate() {
+        match slot {
+            Some(p) => ready.push((*p, at)),
+            None => never.push(at),
+        }
+    }
+    ready.sort_unstable();
+    let order: Vec<usize> = ready.into_iter().map(|(_, at)| at).chain(never).collect();
+    let mut slots: Vec<Option<StructUnit>> = units.into_iter().map(Some).collect();
+    order.into_iter().filter_map(|at| slots[at].take()).collect()
+}
+
+/// The repeated-scan order the linear pass replaced, kept to compare the
+/// two: each pass defines, in input order, every unit whose dependencies
+/// are all defined; units that never become ready keep their input order
+/// at the end.
+#[cfg(test)]
+fn order_struct_units_by_passes(units: Vec<StructUnit>) -> Vec<StructUnit> {
     let known: BTreeSet<String> = units.iter().map(|unit| unit.symbol.clone()).collect();
     let mut remaining: Vec<Option<StructUnit>> = units.into_iter().map(Some).collect();
     let mut defined: BTreeSet<String> = BTreeSet::new();
@@ -6271,5 +6419,113 @@ mod guard_free_constant_call_tests {
                 type_arg: None,
             }
         )));
+    }
+}
+
+#[cfg(test)]
+mod struct_order_tests {
+    use super::*;
+    use crate::analysis::{analyze, Mode, SourceFile};
+
+    /// A unit with no fields and the given dependencies.
+    fn unit(symbol: &str, deps: &[&str]) -> StructUnit {
+        StructUnit {
+            symbol: symbol.to_owned(),
+            fields: Vec::new(),
+            deps: deps.iter().map(|dep| (*dep).to_owned()).collect(),
+        }
+    }
+
+    /// Asserts the linear pass and the repeated scan order `units` the same.
+    fn assert_same_order(label: &str, units: impl Fn() -> Vec<StructUnit>) {
+        let linear: Vec<String> = order_struct_units(units()).into_iter().map(|unit| unit.symbol).collect();
+        let scanned: Vec<String> = order_struct_units_by_passes(units()).into_iter().map(|unit| unit.symbol).collect();
+        assert_eq!(linear, scanned, "{label}");
+    }
+
+    #[test]
+    fn the_linear_order_equals_the_repeated_scan_on_chosen_and_generated_graphs() {
+        // A chain named against its dependency order, and one named with it.
+        assert_same_order("reverse chain", || {
+            (0..300).map(|i| unit(&format!("N{i:04}"), &[&format!("N{:04}", i + 1)])).collect()
+        });
+        assert_same_order("forward chain", || {
+            (0..300)
+                .map(|i| {
+                    let dep = format!("S{:04}", i.max(1) - 1);
+                    let deps: Vec<&str> = if i == 0 { Vec::new() } else { vec![dep.as_str()] };
+                    unit(&format!("S{i:04}"), &deps)
+                })
+                .collect()
+        });
+        // A self dependency and a symbol that is not a unit are skipped; a
+        // cycle and every unit that depends on it never become ready.
+        assert_same_order("self, unknown, and cycles", || {
+            vec![
+                unit("A", &["A", "ClSlice_u8"]),
+                unit("B", &["C"]),
+                unit("C", &["B"]),
+                unit("D", &["B", "A"]),
+                unit("E", &["A", "A", "F"]),
+                unit("F", &[]),
+            ]
+        });
+        // Deterministic pseudo-random graphs, cycles included.
+        let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = move |bound: u64| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) % bound
+        };
+        for case in 0..400 {
+            let len = 1 + next(40) as usize;
+            let per_mille = next(200);
+            let mut edges: Vec<Vec<String>> = vec![Vec::new(); len];
+            for (from, deps) in edges.iter_mut().enumerate() {
+                for to in 0..len {
+                    if next(1000) < per_mille && (case % 3 != 0 || to > from) {
+                        deps.push(format!("U{to}"));
+                    }
+                }
+            }
+            assert_same_order(&format!("generated graph {case}"), || {
+                edges
+                    .iter()
+                    .enumerate()
+                    .map(|(at, deps)| {
+                        let deps: Vec<&str> = deps.iter().map(String::as_str).collect();
+                        unit(&format!("U{at}"), &deps)
+                    })
+                    .collect()
+            });
+        }
+    }
+
+    #[test]
+    fn the_linear_order_equals_the_repeated_scan_on_the_emission_set() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let list = std::fs::read_to_string(root.join("compiler/tests/fixtures/deep_type_walks/emission-set.txt"))
+            .expect("the emission set");
+        let mut compared = 0usize;
+        for (name, file) in list.lines().filter_map(|line| line.split_once(' ')) {
+            let profile = match name {
+                "host" => Profile::Host,
+                "hosted-amiga" => Profile::HostedAmiga,
+                "hosted-amiga-13" => Profile::HostedAmiga13,
+                "freestanding" => Profile::Freestanding,
+                other => panic!("unknown profile {other}"),
+            };
+            let path = file.to_owned();
+            let text = std::fs::read_to_string(root.join(file)).unwrap_or_else(|err| panic!("{file}: {err}"));
+            compared += crate::stack::run_on_compiler_stack(move || {
+                let analysis = analyze(profile, vec![SourceFile { path: path.clone(), text }], Mode::Full, true);
+                let (sema, ownership) = analysis.typed.as_ref().unwrap_or_else(|| panic!("{path} must type-check"));
+                let loaded = analysis.loaded.as_ref().expect("a loaded program");
+                let mut diagnostics = crate::diag::Diagnostics::new(false, None);
+                let emitter = Emitter::new(loaded, sema, ownership, profile, &analysis.sources, &mut diagnostics);
+                assert_same_order(&path, || emitter.unordered_struct_units());
+                emitter.unordered_struct_units().len()
+            });
+        }
+        assert!(compared > 100, "the emission set has struct units to compare ({compared})");
     }
 }

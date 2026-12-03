@@ -45,11 +45,15 @@ emission, Gap 6). The `Box` helpers are emitted in one block after the struct de
    measured values must also keep every emitted drop line of the ST shapes under C99's 4,095
    characters.
 3. **Helpers.**
+   - *Amended by the Phase 6 review (SR-801..SR-803):* every helper returns `int` 0 and its parameter
+     is the reserved `__cl_p`; the array helper takes the decayed array (`E *__cl_p`, or
+     `E (*__cl_p)[M]…` for more than one extent) and is called with the place unadorned, because a C
+     array parameter is already a pointer; the expression form is the bare call.
    - **Struct helper:** `static inline void cl_drop__{type_key}({C type} *p)` releases every owned
      leaf through `p` in today's field order and leaves each released place empty, the invariant at
      `codegen/drop.rs:16-31`. A nested type with its own helper is released by calling that helper.
    - **Array helper:** `static inline void cl_drop_arr__{type_key}({element C type} (*p)[N]…)`
-     releases the elements with one `for` loop per extent, each element inline or through its
+     releases the elements with one `while` loop per extent, each element inline or through its
      struct helper.
    - **Emission:** one helper block after the struct definitions, replacing today's `Box` block:
      first every prototype (the `Box` allocation and drop helpers, the struct helpers, the array
@@ -63,7 +67,7 @@ emission, Gap 6). The `Box` helpers are emitted in one block after the struct de
    `cl_drop__S`) is renamed the same way whether or not a helper exists, and changing K, D, or the
    forced switch never renames a user symbol. No program in the emission set declares such a
    symbol.
-5. **Expression form.** `drop_expr_text` calls a helper as a comma-expression operand where it
+5. **Expression form** *(amended by the Phase 6 review: the helper returns `int` 0, so the form is the bare call `cl_drop__K(&(place))`, and an array helper takes the place unadorned)*. `drop_expr_text` calls a helper as a comma-expression operand where it
    inlines today: `(cl_drop__K(&(place)), 0)`, and an array above the threshold uses its array
    helper the same way. Every case that answers "no expression form" today (`None`) keeps that
    answer, through `no_expression`, so the threshold changes layout only, never behavior (AR-7).
@@ -75,7 +79,7 @@ emission, Gap 6). The `Box` helpers are emitted in one block after the struct de
      `-fsanitize=address -fno-omit-frame-pointer -no-pie` to the C99 program builds only (not to the
      Rust link), sets the switch and `ASAN_OPTIONS=detect_leaks=1` (`detect_leaks=0` for
      `run_fault_spec_test`, whose faults skip cleanup by design), proves ASan is active with a probe
-     that must fire, runs `codegen_run_spec_test`, `corpus_spec_test`, and `run_fault_spec_test`
+     that must fire, runs `codegen_run_spec_test`, `corpus_spec_test`, `array_value_integrity_spec_test`, `deep_type_walks_spec_test` (added by the Phase 6 review), and `run_fault_spec_test`
      unchanged, then `fuzz-smoke` with the switch. The spec suites stay untouched; a leak fails
      their exit-code asserts.
    - The switch is passed into the container through the Makefile's `PASSTHROUGH`.
@@ -95,6 +99,21 @@ emission, Gap 6). The `Box` helpers are emitted in one block after the struct de
    routine), then sorts by (pass, input index). Units that are never ready keep today's tail, in
    input order (a valid program has none). `struct_units()` is computed once per emission and reused
    by `generated_helper_symbols`, the forward typedefs, the definitions, and the cost pass.
+
+### Measured K and D (task 6.2.5)
+The cost pass was run over the emission set (196 programs, four profiles) with no bound, recording
+the largest inline drop of any struct or fixed array that is not on a growable-array cycle:
+- **largest leaf count: 12** (a fixed array in `examples/robustness/protocol/menu-limits.clo`, both
+  Amiga profiles); **largest struct depth: 1** (no struct in the set releases a nested owning
+  struct).
+- Every K ≥ 12 and D ≥ 1 therefore keeps the emission diff empty. The smallest pair (12, 1) would
+  release almost every two-level owning struct of a user program through a helper call, which is
+  the "helpers for every struct" option AR-7 rejected and contradicts point 7 above ("small types
+  stay inline"). The emitter uses **K = 64, D = 32** (AR-37): both clear the measured maxima, keep
+  every inline drop to at most 64 leaves of at most 32 hops (a helper body is at most 64 leaves per
+  field, still linear in the type graph), and keep every drop
+  line of the ST shapes under 4,095 characters (ST-57's longest line passes).
+- The emission diff over the set is empty with K = 64, D = 32 (`c-diffs=0 diag-diffs=0`).
 
 ## Implementation Details
 

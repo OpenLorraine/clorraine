@@ -383,6 +383,11 @@ pub(super) struct Emitter<'a> {
     pub(super) take_capture: Vec<TakeCapture>,
     /// The diagnostic sink, for the large-stack-frame warning.
     diagnostics: &'a mut crate::diag::Diagnostics,
+    /// The struct definitions this unit emits, in definition order, built
+    /// once on first use.
+    struct_unit_cache: std::cell::OnceCell<Vec<program::StructUnit>>,
+    /// The drop helpers this unit emits, planned once on first use.
+    drop_plan_cache: std::cell::OnceCell<drop::DropPlan>,
 }
 
 /// The runtime alias record of one conditional store's saved destination.
@@ -494,6 +499,8 @@ impl<'a> Emitter<'a> {
             suppress_output: false,
             take_capture: Vec::new(),
             diagnostics,
+            struct_unit_cache: std::cell::OnceCell::new(),
+            drop_plan_cache: std::cell::OnceCell::new(),
         };
         emitter.collect();
         emitter
@@ -1639,10 +1646,18 @@ const FIXED_PRELUDE_HELPERS: [&str; 5] = [
 ];
 
 /// The prefixes of the generated helper families: Box allocation and drop
-/// helpers per element key, zero helpers per struct and slice, lifted lambdas
-/// and their specializations, and the hook support.
-const GENERATED_HELPER_FAMILIES: [&str; 5] =
-    ["cl_box_alloc__", "cl_box_drop__", "cl_zero_Cl", "cl_lambda_", "cl_hook_"];
+/// helpers per element key, struct and fixed-array drop helpers per type key,
+/// zero helpers per struct and slice, lifted lambdas and their
+/// specializations, and the hook support.
+const GENERATED_HELPER_FAMILIES: [&str; 7] = [
+    "cl_box_alloc__",
+    "cl_box_drop__",
+    "cl_drop__",
+    "cl_drop_arr__",
+    "cl_zero_Cl",
+    "cl_lambda_",
+    "cl_hook_",
+];
 
 /// The names the emitted unit's headers and runtime define or declare at file
 /// scope on any supported toolchain: macros of both kinds, typedefs,
