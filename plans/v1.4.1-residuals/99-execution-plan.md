@@ -1,9 +1,9 @@
 # Task T-08 Phase B: Fix the v1.4.1 residuals (#205's eight plus #207 and #208)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 10/12 tasks (83%)
+> **Progress**: 10/19 tasks (53%)
 > **Reasoning**: high — parser, sema, and per-instance rule changes plus two Amiga shim fixes with FS-UAE gates
-> **Register**: [00-ambiguity-register.md](00-ambiguity-register.md) (✅ GATE PASSED; AR-1–AR-23)
+> **Register**: [00-ambiguity-register.md](00-ambiguity-register.md) (✅ GATE PASSED; AR-1–AR-34)
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
 > **Hand-off**: #205 (Phase B of the combined v1.4.1 release)
 > **Baseline**: Phase A head `e95fe03f` on `release-1.4.1`
@@ -77,8 +77,8 @@ Rules for every issue task:
   through the git-commit skill (local only, AR-12).
 - Update this plan's progress line after each task.
 
-T-08B.1 comes first (it creates the suite). T-08B.2–T-08B.10 then run in the
-listed order. T-08B.11 and T-08B.12 follow them.
+T-08B.1 comes first (it creates the suite). T-08B.2–T-08B.17 then run in the
+listed order. T-08B.18 and T-08B.19 follow them.
 
 - [x] T-08B.1 #169 (parser): ✅ (completed: 2026-12-04 00:40; red: 3 cases (E20000, E10300, E10219), controls green; the `offsetof` case reads field `v`, whose offset is not 0, so equality with the spaced form is a real check)
   - Add the `↳ T-08 Phase B` sub-row (🔄, linking this plan) under T-08 in
@@ -188,7 +188,7 @@ listed order. T-08B.11 and T-08B.12 follow them.
     function's type parameters and not a value reports `E10219`, both in
     `check_name` (`compiler/src/sema/expr.rs:138`, beside the `Box` branch at
     `:153–161`) and for a dotted name's head in `check_qualified` (`:741–803`).
-- [x] T-08B.9 #141 (Amiga shim): ✅ (completed: 2026-12-04 05:55; red: the source-shape case failed at `CreateUpfrontLayer`; the probe builds for hosted-amiga-13; the on-target run is in the T-08B.11 gate)
+- [x] T-08B.9 #141 (Amiga shim): ✅ (completed: 2026-12-04 05:55; red: the source-shape case failed at `CreateUpfrontLayer`; the probe builds for hosted-amiga-13; the on-target run is in the T-08B.18 gate)
   - Case (red): extend `the_layer_helpers_wait_for_the_blitter_before_returning`
     in `compiler/tests/amiga_protocol_impl_test.rs` (AR-20): within each of
     `cl_layer_new`, `cl_layer_free`, `cl_layer_move`, and `cl_layer_size`, every
@@ -225,23 +225,76 @@ listed order. T-08B.11 and T-08B.12 follow them.
     then `make sdk-a600-addons` green.
   - Docs: the `sdk-a600-addons` descriptions in `AGENTS.md` and the
     `Makefile`, and the rows in both known-limitations files.
-- [ ] T-08B.11 Phase B gate and reviews:
+**Phase B2** (AR-26, owner, 2026-12-04): the small follow-ups this release
+filed, each with a failing regression first, in the same suite and under the
+same task rules. #198 (row-slice ordering in the C emitter) is deferred to R6,
+the typed C printer (#45, phase 4 of #147), so no Phase B2 item touches the
+emitter (AR-32).
+
+- [ ] T-08B.11 #196 (sema):
+  - Case (red): `let w: S0 = S0 {};` reports exactly one `E10207`; control:
+    `let w: S1 = S1 {};` (an outer struct holding the overlay) still reports
+    one `E10207`.
+  - Fix (AR-29): skip the declared-type check when the initializer is the
+    overlay struct's own literal.
+- [ ] T-08B.12 #197 (sema):
+  - Cases (red): `const k = S1 {};` and `const k: S1 = S1 {};` report one
+    `E10207` each at the name; `take1(G<S0> {})` with `func take1<T>(take g: T)`
+    reports one `E10207` at the argument.
+  - Controls: `func f<T>(p: raw T)` called with a pointer to an overlay
+    builds; a non-overlay generic argument builds and runs; the Phase A #186
+    group stays green.
+  - Fix (AR-30).
+- [ ] T-08B.13 #211 (sema):
+  - Cases (red): `u32(5000000000)` and `u32(0x100000000)` report one `E10202`
+    "literal does not fit 'i32'" each at the literal.
+  - Controls: `u32(3000000000)` prints `3000000000`; `u8(300)` prints `44`.
+  - Fix (AR-28): `check_cast_operand` keeps the pending default of a literal
+    outside `i32::MIN..=u32::MAX`.
+- [ ] T-08B.14 #195 (parser):
+  - Cases (red): `let a: G<i32>= G<i32> { v: 1 };`,
+    `let b: G<G<i32>>= …;`, and a module `const` with `G<i32>=` build and run.
+  - Controls: `x >= y` and `x >>= 1` in expressions are unchanged; the #169
+    and #185 groups stay green; `let a: G<i32>>= …` (one `>` too many) still
+    reports a syntax error.
+  - Fix (AR-31); parser unit tests for the pending `=`.
+- [ ] T-08B.15 #201 (spec test, AR-27):
+  - Raise `should_order_a_reverse_named_chain_in_linear_time`'s strict build
+    in `compiler/tests/deep_type_walks_spec_test.rs` from 500 to 5,000 levels
+    and update its comment; it fails on the Phase A base (GCC over 60 s) and
+    passes on this branch.
+- [ ] T-08B.16 #204 (sema + instance audit):
+  - Cases (red): `func one<U>(a: U): i32 { return a.v + 1; }` with
+    `U = W<W<i32>>` reports one `E10222` "operator '+' is not defined for
+    'W<i32>'" at `a.v`; `let y = a + 1;` with `U = W<i32>` reports one
+    `E10222` at `a`.
+  - Controls: the same functions with integer instances build and run;
+    `p + 1` with `p: raw T` stays legal; the #163 cases stay green.
+  - Fix (AR-33).
+- [ ] T-08B.17 #210 (sema + instance audit):
+  - Case (red): `func g<U>(c: U, b: bool): bool { return c.v == b; }` with
+    `S { v: i32 }` reports one `E10200` at `c.v`.
+  - Controls: `S { v: bool }` builds and runs; the #208 cases stay green.
+  - Fix (AR-34).
+
+- [ ] T-08B.18 Phase B gate and reviews:
   - Run the new suite, `make check`, `make asan`, `make ubsan`,
     `make sdk-a500-fault-cleanup`, and `make sdk-a600-addons` (AR-14).
   - Dispatch the reviews (AR-21): correctness reviewer, memory-safety
-    auditor, semantics reviewer, and emission-integrity auditor for the eight
-    compiler issues; add `amiga-platform-reviewer` for #141 and #143. Each
+    auditor, semantics reviewer, and emission-integrity auditor for the
+    compiler issues of Phase B and B2; add `amiga-platform-reviewer` for #141 and #143. Each
     packet has the blast-radius and test-integrity steps.
   - Fix critical and major findings, re-review the fix diff once, re-evaluate
     both known-limitations files, and re-run the gate.
-- [ ] T-08B.12 Hand off to Phase C (AR-16):
+- [ ] T-08B.19 Hand off to Phase C (AR-16):
   - In `plans/v1.4.1-bug-batch/99-execution-plan.md`, mark T-08.12–T-08.15
     deferred to the combined release and amend them: T-08.12's changelog and
-    release notes list both groups, with #155, #164, #166, #207, #208, and
+    release notes list both groups (Phase B with B2), with #155, #164, #166,
+    #195, #197, #204, #207, #208, #210, #211, and
     #163's typing change under "Changed" (a literal next to a `T` operand is
     typed `T`: a float instance no longer truncates, #209, and a narrow integer
     instance wraps at its own width, AR-24); T-08.15 also closes the ten Phase B
-    issues, #209, and #205,
+    issues, the seven Phase B2 issues, #209, and #205,
     leaving open any issue whose row stays narrowed.
   - Set the Phase B roadmap sub-row to ✅ and widen the T-08 row's title to
     both batches.
@@ -254,11 +307,11 @@ listed order. T-08B.11 and T-08B.12 follow them.
 **Task verify:**
 
 - Every task: `make -C docker exec CMD="cargo test --test v141_residuals_spec_test"`.
-- T-08B.1–T-08B.10, before commit: `make -C docker exec CMD="cargo test --workspace"`.
+- T-08B.1–T-08B.17, before commit: `make -C docker exec CMD="cargo test --workspace"`.
 
 **Verify (gate):** `make check && make asan && make ubsan`, then
 `make sdk-a500-fault-cleanup` and `make sdk-a600-addons`, plus the reviews at
-T-08B.11.
+T-08B.18.
 
 ## Risks and guards
 
