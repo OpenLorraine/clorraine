@@ -697,7 +697,15 @@ impl Checker<'_, '_> {
     /// records nothing: the conversion check reports the mismatch.
     fn check_int(&mut self, value: u64, radix: Radix, expected: Option<&Ty>, span: Span) -> Ty {
         let Some(expected) = expected else {
-            if radix == Radix::Decimal && !int_fits(value as i128, ScalarType::I32) {
+            // Without a context a literal takes the default `i32`. A decimal
+            // literal must fit it; a hex or binary literal may use the full
+            // unsigned 32-bit width, so only one wider than that does not
+            // fit. Either is reported later unless a context adapts it.
+            let fits_default = match radix {
+                Radix::Decimal => int_fits(value as i128, ScalarType::I32),
+                _ => int_fits(value as i128, ScalarType::U32),
+            };
+            if !fits_default {
                 self.record_pending_default(span);
             }
             return Ty::i32_ty();

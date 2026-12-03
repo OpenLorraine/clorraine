@@ -507,3 +507,46 @@ fn should_still_report_a_65_level_type_argument_once() {
         assert_eq!(codes(&sites), ["E20009"], "{tag}: {sites:?}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// A hex or binary literal wider than 32 bits does not fit its default type.
+//
+// A hex or binary literal may use the full unsigned width of the target, 32
+// bits (spec 01 §7). One wider than that, with no context type, does not fit
+// the default `i32` and reports `E10202` (LEX-15), as a decimal one does.
+// ---------------------------------------------------------------------------
+
+/// A program whose `main` holds `body`.
+fn main_program(body: &str) -> String {
+    format!("module m;\nimport {{ println }} from std.io;\nfunc main(): i32 {{\n{body}\n    return 0;\n}}\n")
+}
+
+#[test]
+fn should_reject_an_unannotated_hex_literal_wider_than_32_bits() {
+    let sites = reject("hex-wide", &main_program("    let a = 0x100000000;\n    println($\"{a}\");"));
+    assert_eq!(codes(&sites), ["E10202"], "{sites:?}");
+    assert!(sites[0].0.contains("literal does not fit 'i32'"), "{sites:?}");
+    assert!(sites[0].1.ends_with("main.clo:4:13"), "the report is at the literal: {sites:?}");
+}
+
+#[test]
+fn should_reject_an_unannotated_binary_literal_wider_than_32_bits() {
+    let literal = format!("0b1{}", "0".repeat(32));
+    let sites = reject("bin-wide", &main_program(&format!("    let a = {literal};\n    println($\"{{a}}\");")));
+    assert_eq!(codes(&sites), ["E10202"], "{sites:?}");
+    assert!(sites[0].1.ends_with("main.clo:4:13"), "the report is at the literal: {sites:?}");
+}
+
+#[test]
+fn should_keep_hex_literals_that_use_the_full_32_bits() {
+    // Controls: the full unsigned width without a context, and with a `u32`
+    // context, are accepted as before.
+    let source = main_program("    let b = 0xFFFFFFFF;\n    let c: u32 = 0xFFFF_FFFF;\n    println($\"{u32(b)} {c}\");");
+    assert_eq!(accept_and_run("hex-full", &source), "4294967295 4294967295\n");
+}
+
+#[test]
+fn should_keep_reporting_a_full_width_hex_literal_in_an_i32_context() {
+    let sites = reject("hex-i32", &main_program("    let d: i32 = 0xFFFFFFFF;\n    println($\"{d}\");"));
+    assert_eq!(codes(&sites), ["E10202"], "{sites:?}");
+}

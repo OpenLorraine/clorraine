@@ -1,7 +1,7 @@
 # Task T-08 Phase B: Fix the v1.4.1 residuals (#205's eight plus #207 and #208)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 2/12 tasks (17%)
+> **Progress**: 3/12 tasks (25%)
 > **Reasoning**: high — parser, sema, and per-instance rule changes plus two Amiga shim fixes with FS-UAE gates
 > **Register**: [00-ambiguity-register.md](00-ambiguity-register.md) (✅ GATE PASSED; AR-1–AR-23)
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
@@ -110,12 +110,14 @@ listed order. T-08B.11 and T-08B.12 follow them.
   - Unit tests in `compiler/src/parse/` for the scan: closes before `(`;
     closes before `{`; stops at `;`, `=`, and `}`; `>>` counting and
     overshoot; an unmatched `)`; an extent with `<` inside `[…]`.
-- [ ] T-08B.3 #155 (sema):
+- [x] T-08B.3 #155 (sema): ✅ (completed: 2026-12-04 02:05; red: 2 cases accepted before; the cast case dropped per AR-25, #211 filed)
   - Cases (red): `let a = 0x100000000;` and a 33-bit binary literal report one
     `E10202` each at the literal.
   - Controls: `let b = 0xFFFFFFFF;` and `let c: u32 = 0xFFFF_FFFF;` build and
-    run; `let d: i32 = 0xFFFFFFFF;` reports `E10202` (AR-2); a cast
-    `u32(0x100000000)` reports one `E10202`.
+    run; `let d: i32 = 0xFFFFFFFF;` reports `E10202` (AR-2). A cast is a
+    context that adapts the literal (AR-1), so `u32(0x100000000)` is not a
+    #155 case: casts truncate a wide literal in every radix today, filed as
+    #211 (AR-25).
   - Fix: pending default for a hex or binary literal above `0xFFFF_FFFF` in
     `check_int` (AR-1).
 - [ ] T-08B.4 #166 (sema):

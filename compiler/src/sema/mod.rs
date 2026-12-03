@@ -659,8 +659,9 @@ pub(super) fn needs_raw_cast_origin(ty: &Ty) -> bool {
 
 /// Checks one module against the program-wide type table.
 struct Checker<'a, 'd> {
-    /// Decimal literals typed so far without a context and whose value does
-    /// not fit their default `i32`, by span. An entry is removed when a later
+    /// Integer literals typed so far without a context and whose value does
+    /// not fit their default `i32` (a hex or binary literal: wider than the
+    /// full unsigned 32 bits it may use), by span. An entry is removed when a later
     /// step gives the literal a type of its own (an operand that adapts, a
     /// cast, a generic instance); the entries left when a statement or an
     /// item is checked are reported there. See [`Checker::flush_pending_defaults`].
@@ -906,8 +907,8 @@ impl<'a, 'd> Checker<'a, 'd> {
         self.flush_pending_defaults(mark);
     }
 
-    /// Records a decimal literal typed without a context whose value does not
-    /// fit `i32`, unless the same literal is already recorded.
+    /// Records an integer literal typed without a context whose value does
+    /// not fit its default type, unless the same literal is already recorded.
     pub(super) fn record_pending_default(&mut self, span: Span) {
         if !self.pending_defaults.contains(&span) {
             self.pending_defaults.push(span);

@@ -115,9 +115,9 @@ Examples include:
 - A field moved out of a temporary (`mk().a`) is accepted, as the language
   says, but in some shapes the rest of the temporary is released when the
   function returns rather than at the end of its statement (issue #157).
-- An unannotated hex or binary literal wider than 32 bits is truncated to
-  32 bits (issue #155); annotate the type. In a generic body, a decimal
-  literal next to a type-parameter operand is not range-checked for an `i32`
+- A literal wider than 32 bits inside a cast (`u32(5000000000)`) is
+  truncated to 32 bits (issue #211). In a generic body, a decimal literal
+  next to a type-parameter operand is not range-checked for an `i32`
   instance (issue #163).
 - Compile time doubles with each nested loop, so about 20 nested loops stall
   the compiler and the language server (issue #156). A long run of statements
