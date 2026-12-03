@@ -1,11 +1,11 @@
 # Task T-08: Fix the nine post-1.4.0 defects and ship v1.4.1
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 2/15 tasks (13%)
+> **Progress**: 3/15 tasks (20%)
 > **Reasoning**: high — parser, sema, ownership, codegen, and constant-folding changes, then a patch release
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
 > **Phase baseline tree**: 77436cc7f1c5d1ef65f71a938626cbc43ab44872 (branch `release-1.4.1`; scope mode: strict; the untracked `amiga-starter/` is unrelated user work and excluded)
-> **Last Updated**: 2026-12-03 13:05
+> **Last Updated**: 2026-12-03 13:30
 
 ## Objective
 
@@ -176,7 +176,7 @@ step stops for the owner's explicit go-ahead.
   - Check the inferred `let` type, skipping a literal that is itself an overlay.
   - Do not change the literal check.
   - Green, with `compiler/src/sema/tests.rs:326–337` unchanged.
-- [ ] T-08.3 #187:
+- [x] T-08.3 #187: ✅ (completed: 2026-12-03 13:30)
   - Add the enum-field zero case.
   - Change `empty_state`.
   - Add an enum assertion to `empty_states_match_the_drop_contract`

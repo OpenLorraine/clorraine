@@ -508,3 +508,26 @@ func main(): i32 {
 ";
     assert_eq!(accept_and_run("overlay-clean", source), "1 2 1\n");
 }
+
+// ---------------------------------------------------------------------------
+// The zero value of a struct with an enum field builds under the strict flags.
+//
+// An enum is a scalar in C, so its zero is `0`, never a braced aggregate.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn should_zero_an_enum_field_as_a_scalar() {
+    let source = "\
+module m;
+import { println } from std.io;
+enum Color: u8 { red, green }
+struct EC { c: u8; e: Color; }
+func main(): i32 {
+    let x: EC = EC {};
+    let green = x.e == Color.green;
+    println($\"{x.c} {green}\");
+    return i32(x.c);
+}
+";
+    assert_eq!(accept_and_run("enum-zero", source), "0 false\n");
+}

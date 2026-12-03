@@ -436,14 +436,16 @@ pub(super) fn declarator(ty: &Ty, name: &str, table: &TypeTable) -> String {
 /// The initializer that puts a value in its empty state.
 ///
 /// A droppable type's empty state is the all-zero pattern, so a hoisted
-/// declaration starts safe and a later drop is a no-op.
+/// declaration starts safe and a later drop is a no-op. An enum is a scalar
+/// typedef in C, so its empty state is `0` like any other scalar; braces
+/// around it would fail a strict C build.
 pub(super) fn empty_state(ty: &Ty) -> String {
     match &ty.kind {
         TyKind::Handle(_) | TyKind::Raw(_) | TyKind::CString | TyKind::Func(_) => "NULL".to_owned(),
         // The null literal's shape spells its empty state the way its
         // declaration type does, so the two agree.
         TyKind::Unknown if ty.nullable => "NULL".to_owned(),
-        TyKind::Str | TyKind::StaticStr | TyKind::Struct(..) | TyKind::Enum(_) | TyKind::Closure(_) => "{0}".to_owned(),
+        TyKind::Str | TyKind::StaticStr | TyKind::Struct(..) | TyKind::Closure(_) => "{0}".to_owned(),
         TyKind::Array { .. } => "{0}".to_owned(),
         _ => "0".to_owned(),
     }
@@ -566,6 +568,13 @@ mod tests {
     fn empty_states_match_the_drop_contract() {
         assert_eq!(empty_state(&Ty::handle("File")), "NULL");
         assert_eq!(empty_state(&Ty::i32_ty()), "0");
+        assert_eq!(
+            empty_state(&Ty {
+                kind: TyKind::Enum("Color".to_owned()),
+                nullable: false,
+            }),
+            "0"
+        );
         assert_eq!(
             empty_state(&Ty {
                 kind: TyKind::Str,
