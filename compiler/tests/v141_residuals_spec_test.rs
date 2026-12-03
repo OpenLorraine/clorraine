@@ -819,3 +819,30 @@ func inc(x: i32): i32 { return x + 1; }",
         assert!(sites[index].1.ends_with(at), "expected the report at {at}: {sites:?}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// An annotated local initialized with an overlay's own literal reports once.
+//
+// The literal already reports `E10207` for an overlay struct built as a value,
+// so the declared type does not report the same statement a second time.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn should_report_an_annotated_overlay_literal_once() {
+    let source = "\
+module m;
+struct S0 { ctrl: volatile u16; }
+struct S1 { a: S0; }
+func main(): i32 {
+    let w: S0 = S0 {};
+    return 0;
+}
+";
+    let sites = reject("overlay-annotated", source);
+    assert_eq!(codes(&sites), ["E10207"], "{sites:?}");
+    // Control: an outer struct's literal does not report by itself, so the
+    // declared type keeps its one report.
+    let source = source.replace("let w: S0 = S0 {};", "let w: S1 = S1 {};");
+    let sites = reject("overlay-annotated-outer", &source);
+    assert_eq!(codes(&sites), ["E10207"], "{sites:?}");
+}

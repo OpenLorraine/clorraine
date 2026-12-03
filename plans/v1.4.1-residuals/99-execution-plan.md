@@ -1,7 +1,7 @@
 # Task T-08 Phase B: Fix the v1.4.1 residuals (#205's eight plus #207 and #208)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 10/19 tasks (53%)
+> **Progress**: 11/19 tasks (58%)
 > **Reasoning**: high — parser, sema, and per-instance rule changes plus two Amiga shim fixes with FS-UAE gates
 > **Register**: [00-ambiguity-register.md](00-ambiguity-register.md) (✅ GATE PASSED; AR-1–AR-34)
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
@@ -231,7 +231,7 @@ same task rules. #198 (row-slice ordering in the C emitter) is deferred to R6,
 the typed C printer (#45, phase 4 of #147), so no Phase B2 item touches the
 emitter (AR-32).
 
-- [ ] T-08B.11 #196 (sema):
+- [x] T-08B.11 #196 (sema): ✅ (completed: 2026-12-04 08:20; red: two reports before; the outer-struct control keeps one)
   - Case (red): `let w: S0 = S0 {};` reports exactly one `E10207`; control:
     `let w: S1 = S1 {};` (an outer struct holding the overlay) still reports
     one `E10207`.

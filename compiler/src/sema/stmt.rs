@@ -104,7 +104,10 @@ impl Checker<'_, '_> {
         let declared = decl.ty.as_ref().map(|ty| self.resolve_type(ty));
         if let Some(ty) = &declared {
             self.check_nullable_type(ty, decl.span);
-            self.check_overlay_value(ty, decl.name_span);
+            // The overlay's own literal reports the same statement already.
+            if !decl.value.as_ref().is_some_and(|value| self.is_overlay_literal(value, ty)) {
+                self.check_overlay_value(ty, decl.name_span);
+            }
         }
         match (&declared, &decl.value) {
             (Some(ty), Some(value)) => {
@@ -155,11 +158,17 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// True when `value` is a struct literal whose own struct, `ty`, is an
-    /// overlay: the literal check reports `E10207` for it already.
+    /// True when `value` is a literal of the overlay struct `ty` itself: the
+    /// literal check reports `E10207` for it already.
     fn is_overlay_literal(&self, value: &Expr, ty: &Ty) -> bool {
-        matches!(value.kind, ExprKind::StructLiteral { .. })
-            && matches!(&ty.kind, TyKind::Struct(name, _) if self.table.is_overlay(name))
+        let ExprKind::StructLiteral { name: literal, .. } = &value.kind else {
+            return false;
+        };
+        matches!(
+            &ty.kind,
+            TyKind::Struct(name, _)
+                if self.table.is_overlay(name) && literal.segments.last() == Some(name)
+        )
     }
 
     /// Reports `E10304` when a callable-only type-parameter value is stored or
