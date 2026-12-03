@@ -3154,18 +3154,53 @@ fn check_deferred_conversions(
                 continue;
             }
             let source = crate::types::substitute(&conversion.source, &bindings);
-            let Some(report) = deferred_conversion_report(
-                &source,
-                &expected,
-                conversion.span,
-                conversion.literal.as_ref(),
-            ) else {
+            let report = match conversion.operand {
+                Some(operand) => literal_operand_report(
+                    &source,
+                    &expected,
+                    conversion.span,
+                    conversion.literal.as_ref(),
+                    operand,
+                ),
+                None => deferred_conversion_report(
+                    &source,
+                    &expected,
+                    conversion.span,
+                    conversion.literal.as_ref(),
+                ),
+            };
+            let Some(report) = report else {
                 continue;
             };
             diagnostics.push(report);
             break;
         }
     }
+}
+
+/// The report for an integer literal written next to a type-parameter
+/// operand, at one instance's resolved type.
+///
+/// The literal took the parameter's type, so it is judged exactly where its
+/// concrete twin would be: an integer instance checks the literal's fit, a
+/// `bool` instance rejects the pairing of `==` and `!=` with an integer
+/// (TY-1), and every other instance (a float compares the literal by value,
+/// an enum, a pointer) adds no report of its own.
+fn literal_operand_report(
+    source: &Ty,
+    expected: &Ty,
+    span: Span,
+    literal: Option<&ConversionLiteral>,
+    operand: crate::sema::LiteralOperand,
+) -> Option<Diagnostic> {
+    let literal = literal?;
+    if expected.is_integer() {
+        return literal_destination_report(source, expected, span, literal);
+    }
+    if expected.is_bool() && operand == crate::sema::LiteralOperand::Equality {
+        return Some(conversion_rejected(source, expected, span));
+    }
+    None
 }
 
 /// The frozen report for one deferred value at its resolved destination.

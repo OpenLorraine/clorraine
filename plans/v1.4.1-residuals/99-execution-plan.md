@@ -1,7 +1,7 @@
 # Task T-08 Phase B: Fix the v1.4.1 residuals (#205's eight plus #207 and #208)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 4/12 tasks (33%)
+> **Progress**: 5/12 tasks (42%)
 > **Reasoning**: high — parser, sema, and per-instance rule changes plus two Amiga shim fixes with FS-UAE gates
 > **Register**: [00-ambiguity-register.md](00-ambiguity-register.md) (✅ GATE PASSED; AR-1–AR-23)
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
@@ -129,7 +129,7 @@ listed order. T-08B.11 and T-08B.12 follow them.
   - Fix: the `bool`/integer pairing check in the `Eq`/`Ne` arm of
     `binary_result` (AR-3). Keep `adapt_literal`'s pending-default clear next
     to a `bool` operand, so a rejected literal reports once.
-- [ ] T-08B.5 #163 (sema and instance audit):
+- [x] T-08B.5 #163 (sema and instance audit): ✅ (completed: 2026-12-04 03:20; red: 5 cases (accepted, E10200 instead of E10202, `4 258` instead of `4.5 2`); controls green; #209 fixed here)
   - Cases (red): with `T = i32`, `x + 3000000000` and `x == 3000000000` each
     report one `E10202` at the literal; with `T = u8`, `return x + 300`
     reports one `E10202` at the literal and no `E10200`; with `T = bool`,

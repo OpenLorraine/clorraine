@@ -339,6 +339,25 @@ pub struct OpaqueConversion {
     /// place duty, while a non-nullable one keeps the ordinary conversion
     /// report.
     pub borrow_slot: bool,
+    /// Set when the value is an integer literal written as an operand next to
+    /// an operand whose type is a bare type parameter; `None` for every other
+    /// deferred value.
+    ///
+    /// Such a literal takes the parameter's type, so each instance judges it
+    /// exactly where its concrete twin would: the fit at an integer instance,
+    /// the `bool`/integer pairing of `==` and `!=` at a `bool` instance, and
+    /// nothing at any other instance (a float compares it by value).
+    pub operand: Option<LiteralOperand>,
+}
+
+/// The operator an integer literal is an operand of, when its type comes from
+/// a type-parameter operand beside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiteralOperand {
+    /// `==` or `!=`: a `bool` instance rejects the integer literal (TY-1).
+    Equality,
+    /// Any other binary or compound-assignment operator.
+    Other,
 }
 
 /// The literal a deferred conversion wrote.

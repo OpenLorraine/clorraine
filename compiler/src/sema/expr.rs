@@ -613,6 +613,7 @@ impl Checker<'_, '_> {
             span,
             literal,
             borrow_slot,
+            operand: None,
         });
     }
 

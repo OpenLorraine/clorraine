@@ -147,7 +147,12 @@ impl Checker<'_, '_> {
                 self.check_value(right, None),
             )
         };
-        let (left_ty, right_ty) = self.adapt_operands(left, left_ty, right, right_ty);
+        let operand = if matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
+            super::LiteralOperand::Equality
+        } else {
+            super::LiteralOperand::Other
+        };
+        let (left_ty, right_ty) = self.adapt_operands(left, left_ty, right, right_ty, operand);
         // The null shape has no arithmetic, relational, or bitwise operator
         // surface. A literal `null` is included here now: only `==`/`!=` with a
         // null-capable sibling stay legal. `&&`/`||` are left to the frozen
@@ -229,19 +234,23 @@ impl Checker<'_, '_> {
     }
 
     /// Gives an integer literal the type of the other operand when it fits.
+    ///
+    /// `operand` names the operator the literal is an operand of, which the
+    /// per-instance judgment of a literal next to a type parameter needs.
     fn adapt_operands(
         &mut self,
         left: &Expr,
         left_ty: Ty,
         right: &Expr,
         right_ty: Ty,
+        operand: super::LiteralOperand,
     ) -> (Ty, Ty) {
         let mut left_ty = left_ty;
         let mut right_ty = right_ty;
-        if let Some(adapted) = self.adapt_literal(left, &right_ty) {
+        if let Some(adapted) = self.adapt_literal(left, &right_ty, operand) {
             left_ty = adapted;
         }
-        if let Some(adapted) = self.adapt_literal(right, &left_ty) {
+        if let Some(adapted) = self.adapt_literal(right, &left_ty, operand) {
             right_ty = adapted;
         }
         (left_ty, right_ty)
@@ -254,8 +263,18 @@ impl Checker<'_, '_> {
     /// fit is decided per instance, and next to a float or `bool` operand a
     /// plain literal is not held to its default `i32`: a float compares it
     /// by its value, and a `bool` rejects the pairing itself.
-    fn adapt_literal(&mut self, expr: &Expr, target: &Ty) -> Option<Ty> {
+    ///
+    /// Next to an operand whose type is a bare type parameter the literal
+    /// takes that parameter's type, as it takes a concrete operand's type, so
+    /// `x + 3` has the type `T` and computes at each instance's own width.
+    /// The literal is recorded with its operator so each instance judges it.
+    fn adapt_literal(&mut self, expr: &Expr, target: &Ty, operand: super::LiteralOperand) -> Option<Ty> {
         let value = int_literal_value(expr)?;
+        if matches!(target.kind, TyKind::Param(_)) && !target.nullable {
+            self.clear_pending_default(expr.span);
+            self.record_literal_operand(value, target, expr.span, operand);
+            return Some(target.clone());
+        }
         // Next to a type parameter the fit is decided per instance. Next to a
         // float a plain literal is compared by its value (`==` and `!=`
         // accept it; ordering and arithmetic report the mismatch), so its
@@ -274,6 +293,26 @@ impl Checker<'_, '_> {
         } else {
             None
         }
+    }
+
+    /// Records an integer literal written next to a bare type-parameter
+    /// operand, so each instance judges it as its concrete twin would.
+    ///
+    /// The source is the literal's own concrete `i32`: the instance audit
+    /// skips a source that still mentions a parameter.
+    fn record_literal_operand(&mut self, value: i128, target: &Ty, span: Span, operand: super::LiteralOperand) {
+        let Some(function) = self.function_name.clone() else {
+            return;
+        };
+        self.opaque_conversions.push(super::OpaqueConversion {
+            function,
+            source: Ty::i32_ty(),
+            expected: target.clone(),
+            span,
+            literal: Some(super::ConversionLiteral::Int(value)),
+            borrow_slot: false,
+            operand: Some(operand),
+        });
     }
 
     /// The integer scalar a destination context supplies, if any.
@@ -793,7 +832,9 @@ impl Checker<'_, '_> {
                 // A compound assignment is `x = x op y`, so a literal right
                 // operand takes the target's type exactly as it would in the
                 // equivalent binary operator.
-                let value_ty = self.adapt_literal(value, &target_ty).unwrap_or(value_ty);
+                let value_ty = self
+                    .adapt_literal(value, &target_ty, super::LiteralOperand::Other)
+                    .unwrap_or(value_ty);
                 if let Some(binary) = op.binary_op() {
                     // `x op= y` is `x = x op y`, so the operator result must
                     // convert back to the target exactly as the equivalent

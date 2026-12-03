@@ -601,3 +601,94 @@ fn should_keep_bool_bool_and_integer_integer_comparisons() {
     let sites = reject("bool-plus", &main_program("    let b: bool = true;\n    let x = b + 3000000000;"));
     assert_eq!(codes(&sites), ["E10222"], "{sites:?}");
 }
+
+// ---------------------------------------------------------------------------
+// A literal next to a type-parameter operand takes the parameter's type, and
+// its fit is checked for each instance.
+//
+// Spec 04 §5: a literal operand takes the other operand's type when its value
+// fits, otherwise `E10202`. In a generic body that type is the instance's, so
+// each instance judges the literal as its concrete twin would: an integer
+// instance checks the fit, a `bool` instance rejects `==`/`!=` with an
+// integer (TY-1), and a float, enum, or pointer instance is unchanged.
+// ---------------------------------------------------------------------------
+
+/// A module with `struct W<T>`, an `enum Color`, the generic declarations
+/// `decls`, and a `main` holding `body`.
+fn generic_program(decls: &str, body: &str) -> String {
+    format!(
+        "module m;\nimport {{ println }} from std.io;\nenum Color: u8 {{ red, green }}\n{decls}\nfunc main(): i32 {{\n{body}\n    return 0;\n}}\n"
+    )
+}
+
+#[test]
+fn should_reject_a_literal_that_does_not_fit_an_i32_instance() {
+    let source = generic_program(
+        "func g<T>(x: T): T { return x + 3000000000; }\nfunc e<T>(x: T): bool { return x == 3000000000; }",
+        "    let a: i32 = 1;\n    println($\"{g(a)} {e(a)}\");",
+    );
+    let sites = reject("generic-i32", &source);
+    assert_eq!(codes(&sites), ["E10202", "E10202"], "{sites:?}");
+    assert!(sites[0].0.contains("literal does not fit 'i32'"), "{sites:?}");
+    assert!(sites[0].1.ends_with("main.clo:4:33"), "at the literal: {sites:?}");
+    assert!(sites[1].1.ends_with("main.clo:5:37"), "at the literal: {sites:?}");
+}
+
+#[test]
+fn should_report_a_u8_instance_literal_as_not_fitting() {
+    let source = generic_program(
+        "func g<T>(x: T): T { return x + 300; }",
+        "    let u: u8 = 1;\n    println($\"{g(u)}\");",
+    );
+    let sites = reject("generic-u8", &source);
+    assert_eq!(codes(&sites), ["E10202"], "one report, at the literal: {sites:?}");
+    assert!(sites[0].0.contains("literal does not fit 'u8'"), "{sites:?}");
+    assert!(sites[0].1.ends_with("main.clo:4:33"), "{sites:?}");
+}
+
+#[test]
+fn should_reject_a_bool_instance_compared_with_an_integer_literal() {
+    let source = generic_program(
+        "func e<T>(x: T): bool { return x == 1; }",
+        "    println($\"{e(true)}\");",
+    );
+    let sites = reject("generic-bool", &source);
+    assert_eq!(codes(&sites), ["E10200"], "{sites:?}");
+    assert!(sites[0].0.contains("cannot convert 'i32' to 'bool' implicitly"), "{sites:?}");
+}
+
+#[test]
+fn should_accept_literals_that_fit_each_instance() {
+    // Controls: fitting literals at narrow, wide, and unsigned instances
+    // (`x + 3` at `u8` and `u32` was rejected before), a float comparison, an
+    // enum comparison, and pointer arithmetic on `raw T`.
+    let source = generic_program(
+        "func g<T>(x: T): T { return x + 3; }
+func big<T>(x: T): T { return x + 3000000000; }
+func e<T>(x: T): bool { return x == 3; }
+func same<T>(x: T, y: T): bool { return x == y; }
+func next<T>(p: raw T): raw T { let q: raw T = p; unsafe { q = p + 1; } return q; }",
+        "    let u: u8 = 1;
+    let w: u32 = 1;
+    let f: f64 = 3.0;
+    let i: i32 = 4;
+    let c: Color = Color.green;
+    let p: raw i32 = unsafe raw i32(&i);
+    let q: raw i32 = next(p);
+    println($\"{g(u)} {g(w)} {big(w)} {e(f)} {same(c, Color.green)} {q != p}\");",
+    );
+    assert_eq!(accept_and_run("generic-controls", &source), "4 4 3000000001 true true true\n");
+}
+
+#[test]
+fn should_compute_a_generic_literal_sum_at_the_instance_type() {
+    // A literal next to `x: T` takes `T`, so a float instance keeps its
+    // fraction (it was truncated through `i32`) and a `u8` instance wraps at
+    // `u8`, as the same sum on a concrete `u8` does.
+    let source = generic_program(
+        "func g<T>(x: T): f64 { let y = x + 3; return f64(y); }
+func h<T>(x: T): i32 { let y = x + 3; return i32(y); }",
+        "    let a: f64 = 1.5;\n    let b: u8 = 255;\n    println($\"{g(a)} {h(b)}\");",
+    );
+    assert_eq!(accept_and_run("generic-values", &source), "4.5 2\n");
+}
