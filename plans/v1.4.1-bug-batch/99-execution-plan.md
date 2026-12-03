@@ -1,11 +1,11 @@
 # Task T-08: Fix the nine post-1.4.0 defects and ship v1.4.1
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 10/15 tasks (67%)
+> **Progress**: 11/15 tasks (73%)
 > **Reasoning**: high — parser, sema, ownership, codegen, and constant-folding changes, then a patch release
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
 > **Phase baseline tree**: 77436cc7f1c5d1ef65f71a938626cbc43ab44872 (branch `release-1.4.1`; scope mode: strict; the untracked `amiga-starter/` is unrelated user work and excluded)
-> **Last Updated**: 2026-12-03 19:05
+> **Last Updated**: 2026-12-03 21:40
 
 ## Objective
 
@@ -260,7 +260,7 @@ step stops for the owner's explicit go-ahead.
     cites its issue: the `>=`/`>>=` split, the declared-form double report, the
     row-slice ordering, #189 through a local, and `global_init_order`. The
     500-level cap is internal to a test and gets no row.
-- [ ] T-08.11 Batch gate:
+- [x] T-08.11 Batch gate: ✅ (completed: 2026-12-03 21:40; v141 suite 28/28; `make check` 5,049 passed with fuzz smoke 28/0, `make asan` 42 suites, `make ubsan` 14 suites, all exit 0; `bench-compare` against v1.4.0 (`1f31a768`) passed with 0.0% m68k instruction and `.text` deltas on all eight benchmarks, emitted C +60, +15, and +13 bytes on three of them from the `cl_zero` helper; `bench-flags` tables identical on base and head, freestanding image unchanged at 208 B `.text` and 1,552 B, and the `host/lookup` floor fails on both, a known pre-existing failure tracked in #88 (ASM-WS0-001); reviews: correctness, memory-safety, emission-integrity, and semantics, one shared major defect fixed in `660efac9`, re-review clean, ledger in [05-findings.md](05-findings.md))
   - Run the new suite, `make check`, `make asan`, and `make ubsan`.
   - Run `make bench-base COMMIT=v1.4.0`, `make bench`, and `make bench-compare`
     (host and hosted-amiga). A failed comparison stops the gate. Only the owner
