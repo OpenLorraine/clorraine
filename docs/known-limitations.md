@@ -164,9 +164,14 @@ depend on the build machine. It holds every macro, typedef, function, object,
 and enumerator that the whole emitted unit sees on each leg the project builds:
 host glibc, MinGW-w64, the SDK's m68k GCC with libnix 2.0 and 1.3 and the NDK,
 the freestanding profile, vbcc's target headers, and the rc24 toolchain's GCC.
-Each GCC leg is read at the debug, release, and size optimization levels. A
-test re-reads every available leg and fails, naming each missing name, when a
-header or shim change adds one.
+Each GCC leg is read at the debug, release, and size optimization levels. The
+host glibc names include the functions glibc declares only under
+`_FORTIFY_SOURCE` (`realpath`, `ptsname_r`), which Ubuntu's GCC enables by
+default from `-O1` and the SDK image's Debian GCC does not. A test re-reads
+every available leg and fails, naming each missing name, when a header or shim
+change adds one; the fortified declarations are re-read only where the C
+compiler enables fortification, which is the host-only GitHub Actions job on
+Ubuntu, not the SDK image's `make check`.
 
 | Limit | Effect | Guidance |
 |---|---|---|

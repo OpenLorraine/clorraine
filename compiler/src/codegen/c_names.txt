@@ -8444,6 +8444,7 @@ pseudo_AF_XTP
 pthreadlocinfo
 pthreadmbcinfo
 ptrdiff_t
+ptsname_r
 putc
 putchar
 putenv
@@ -8455,6 +8456,7 @@ qsort
 qsort_s
 rand
 realloc
+realpath
 recv
 recvfrom
 recvmsg

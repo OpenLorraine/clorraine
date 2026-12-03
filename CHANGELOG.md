@@ -128,6 +128,10 @@
 
 ### Fixed
 
+- The C name list holds `realpath` and `ptsname_r`, which glibc declares at
+  file scope under `_FORTIFY_SOURCE`; Ubuntu's GCC turns that on by default
+  from `-O1`. A local, parameter, field, or captured binding with either name
+  is now written with the `_0` suffix, like any other header name.
 - Array extents that use `sizeof`, `offsetof`, `len`, or a constant fold
   against final sizes whatever the declaration order: in struct fields,
   module `let` and `const` types, enum member values, and function parameter
