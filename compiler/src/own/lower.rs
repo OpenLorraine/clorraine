@@ -2765,14 +2765,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.emit(Statement::Assign { target, value });
     }
 
-    /// Defers a side-effecting guarded operand into a temporary, evaluated once.
-    ///
     /// The declared type of a materialized temporary.
     ///
     /// A call expression's recorded type may still name the callee's type
     /// parameters (a dot call on a generic receiver), so the temporary would
-    /// be declared with the unsubstituted type. The call's concrete type
-    /// arguments substitute it; every other value keeps its type.
+    /// be declared with the unsubstituted type. The callee's own declared
+    /// return type, resolved in its declaring module, is substituted with the
+    /// call's type arguments instead; every other value keeps its type.
+    ///
+    /// The recorded type cannot be substituted by name: inside a generic
+    /// function it may already name the enclosing function's parameters, and
+    /// one of those can share a name with a callee parameter (`arrayNew<T>`
+    /// called with `Box<GB<T>>` inside `tree<T>`), which would be captured.
     pub(super) fn materialized_ty(&self, value: &Value) -> Ty {
         let ty = value.ty.clone();
         if !mentions_type_param(&ty) {
@@ -2788,13 +2792,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 if type_args.is_empty() || decl.type_params.len() != type_args.len() {
                     return ty;
                 }
-                let bindings: BTreeMap<String, Ty> = decl
-                    .type_params
-                    .iter()
-                    .map(|param| param.name.clone())
-                    .zip(type_args.iter().cloned())
-                    .collect();
-                crate::types::substitute(&ty, &bindings)
+                let Some(module) = self.declaring_module(decl) else {
+                    return ty;
+                };
+                let declared: Vec<String> =
+                    decl.type_params.iter().map(|param| param.name.clone()).collect();
+                let returns = crate::types::resolve_ty_folded(
+                    &decl.returns,
+                    &declared,
+                    &self.sema.table,
+                    module,
+                    self.loaded,
+                );
+                let bindings: BTreeMap<String, Ty> =
+                    declared.into_iter().zip(type_args.iter().cloned()).collect();
+                crate::types::substitute(&returns, &bindings)
             }
             // The recorded element type of a dot-call result still names the
             // callee's parameter; the base's resolved type supplies the
@@ -2810,6 +2822,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
+    /// Defers a side-effecting guarded operand into a temporary, evaluated once.
+    ///
     /// A runtime guard and the operation it protects both read the operand. An
     /// operand with no side effect is safe to render twice, so it is returned
     /// unchanged. A side-effecting one (a call such as `a[next()]` or

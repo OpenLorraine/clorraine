@@ -962,14 +962,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // Resolve the declaration's own parameter types in its declaring
         // module, so the embedded library's `Box<T>` keeps the built-in meaning
         // even when a user module declares a struct named `Box`.
-        let Some(module) = self.loaded.modules.values().find(|module| {
-            module
-                .items
-                .iter()
-                .any(|item| matches!(item, Item::Func(candidate) if std::ptr::eq(candidate, decl)))
-        }) else {
-            return None;
-        };
+        let module = self.declaring_module(decl)?;
         let param_types: Vec<Ty> = decl
             .params
             .iter()
@@ -984,6 +977,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             })
             .collect();
         crate::sema::call::infer_type_args(&declared, &param_types, arg_types)
+    }
+
+    /// The module that declares the function `decl`.
+    ///
+    /// A callee's own types must be resolved where it is declared: its type
+    /// parameters and the names it imports mean what they mean there, not at
+    /// the call site.
+    pub(super) fn declaring_module(&self, decl: &FuncDecl) -> Option<&'a crate::load::Module> {
+        self.loaded.modules.values().find(|module| {
+            module
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::Func(candidate) if std::ptr::eq(candidate, decl)))
+        })
     }
 
     /// The structural extent a dot-`len` receiver names, when it names one.

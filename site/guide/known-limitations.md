@@ -128,8 +128,6 @@ Examples include:
 - A local or zero literal of a chain of a few thousand nested structs is
   slow for GCC to build and fails the strict build (issue #190); the chain's
   definitions alone build in close to linear time.
-- A literal of a self-referential generic struct inside a generic function
-  names the wrong instance type (issue #192).
 - Releasing a very deep `Box` list or `Array` tree uses C stack in proportion
   to its depth; raise the Amiga task stack for long ones.
 - A parameter whose type ends in `>>` followed by another parameter is a

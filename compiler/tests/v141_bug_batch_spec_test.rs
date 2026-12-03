@@ -654,3 +654,69 @@ fn should_build_a_deep_struct_chain_within_the_c_compiler_bound() {
     let (scratch, c_path) = accept("deep-chain-zero", &source);
     strict_object_within("deep-chain-zero", &scratch, &c_path, CC_TIMEOUT);
 }
+
+// ---------------------------------------------------------------------------
+// A generic call inside a generic function names the instance the source
+// writes, whatever the two functions call their type parameters.
+//
+// `arrayNew<Box<GB<T>>>()` inside `tree<T>` returns `Array<Box<GB<T>>>` for
+// the enclosing `T`; the library's own parameter, also named `T`, must not
+// capture it.
+// ---------------------------------------------------------------------------
+
+/// A self-holding generic tree built inside a generic function, with the
+/// enclosing type parameter named `param`, the element of `kids` written as
+/// `element`, and the child built by `child`.
+fn tree_program(declaration: &str, param: &str, element: &str, child: &str) -> String {
+    format!(
+        "\
+module m;
+import {{ println }} from std.io;
+import {{ Array, arrayNew, push, boxNew }} from std.mem;
+{declaration}
+func tree<{param}>(take v: {param}, take w: {param}): GB<{param}> {{
+    let root: GB<{param}> = GB<{param}> {{ kids: arrayNew<{element}>(), v: v }};
+    push(root.kids, {child});
+    return root;
+}}
+func main(): i32 {{
+    let t: GB<i32> = tree<i32>(1, 2);
+    println($\"{{t.v}} {{t.kids.len()}}\");
+    return 0;
+}}
+"
+    )
+}
+
+#[test]
+fn should_name_the_written_instance_for_a_boxed_self_holding_field() {
+    let source = tree_program(
+        "struct GB<T> { kids: Array<Box<GB<T> > >; v: T; }",
+        "T",
+        "Box<GB<T> >",
+        "boxNew<GB<T> >(GB<T> { kids: arrayNew<Box<GB<T> > >(), v: w })",
+    );
+    assert_eq!(accept_and_run("instance-boxed", &source), "1 1\n");
+}
+
+#[test]
+fn should_name_the_written_instance_for_a_self_holding_array_field() {
+    let source = tree_program(
+        "struct GB<T> { kids: Array<GB<T> >; v: T; }",
+        "T",
+        "GB<T>",
+        "GB<T> { kids: arrayNew<GB<T> >(), v: w }",
+    );
+    assert_eq!(accept_and_run("instance-array", &source), "1 1\n");
+}
+
+#[test]
+fn should_keep_accepting_a_tree_whose_type_parameter_names_differ() {
+    let source = tree_program(
+        "struct GB<E> { kids: Array<Box<GB<E> > >; v: E; }",
+        "U",
+        "Box<GB<U> >",
+        "boxNew<GB<U> >(GB<U> { kids: arrayNew<Box<GB<U> > >(), v: w })",
+    );
+    assert_eq!(accept_and_run("instance-distinct", &source), "1 1\n");
+}

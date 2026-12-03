@@ -1,11 +1,11 @@
 # Task T-08: Fix the nine post-1.4.0 defects and ship v1.4.1
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 6/15 tasks (40%)
+> **Progress**: 7/15 tasks (47%)
 > **Reasoning**: high — parser, sema, ownership, codegen, and constant-folding changes, then a patch release
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
 > **Phase baseline tree**: 77436cc7f1c5d1ef65f71a938626cbc43ab44872 (branch `release-1.4.1`; scope mode: strict; the untracked `amiga-starter/` is unrelated user work and excluded)
-> **Last Updated**: 2026-12-03 15:10
+> **Last Updated**: 2026-12-03 15:55
 
 ## Objective
 
@@ -218,7 +218,7 @@ step stops for the owner's explicit go-ahead.
     - `compiler/tests/deep_type_walks_impl_test.rs:563`
     - `compiler/tests/deep_type_walks_impl_test.rs:568`
   - Green.
-- [ ] T-08.8 #192:
+- [x] T-08.8 #192: ✅ (completed: 2026-12-03 15:55; the `GN<T>` variant has the same cause, so the row is removed)
   - Add the repro, the `GN<T>` variant, and the non-colliding-name control.
   - Correct `materialized_ty` by resolving in the callee's declaring module.
   - Green.
