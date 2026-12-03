@@ -1,12 +1,13 @@
 # Task T-08 Phase B: Fix the v1.4.1 residuals (#205's eight plus #207 and #208)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 0/12 tasks (0%)
+> **Progress**: 1/12 tasks (8%)
 > **Reasoning**: high — parser, sema, and per-instance rule changes plus two Amiga shim fixes with FS-UAE gates
 > **Register**: [00-ambiguity-register.md](00-ambiguity-register.md) (✅ GATE PASSED; AR-1–AR-23)
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
 > **Hand-off**: #205 (Phase B of the combined v1.4.1 release)
 > **Baseline**: Phase A head `e95fe03f` on `release-1.4.1`
+> **Phase baseline**: `be371af3` (plan commit; review diffs start here); scope mode: strict
 
 ## Objective
 
@@ -79,7 +80,7 @@ Rules for every issue task:
 T-08B.1 comes first (it creates the suite). T-08B.2–T-08B.10 then run in the
 listed order. T-08B.11 and T-08B.12 follow them.
 
-- [ ] T-08B.1 #169 (parser):
+- [x] T-08B.1 #169 (parser): ✅ (completed: 2026-12-04 00:40; red: 3 cases (E20000, E10300, E10219), controls green; the `offsetof` case reads field `v`, whose offset is not 0, so equality with the spaced form is a real check)
   - Add the `↳ T-08 Phase B` sub-row (🔄, linking this plan) under T-08 in
     `plans/00-roadmap.md` through the roadmap skill.
   - Create `compiler/tests/v141_residuals_spec_test.rs` with the bounded

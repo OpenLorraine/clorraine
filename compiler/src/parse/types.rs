@@ -287,6 +287,11 @@ impl Parser<'_> {
 
     /// Parses explicit type arguments `<T, ...>`, returning them with their
     /// greatest heights.
+    ///
+    /// While a split `>>` still owes a `>` to an enclosing list, the token
+    /// after it follows that enclosing list's close, so a `,` there separates
+    /// the items of an outer list, never another argument of this one:
+    /// `f(a: W<W<i32>>, b: i32)` reads `b` as the next parameter.
     pub(super) fn parse_type_args(&mut self) -> (Vec<Type>, TypeHeight) {
         let mut args = Vec::new();
         let mut height = TypeHeight {
@@ -300,7 +305,7 @@ impl Parser<'_> {
             height.levels = height.levels.max(arg_height.levels);
             height.nesting = height.nesting.max(arg_height.nesting);
             args.push(arg);
-            if !self.eat_punct(Punct::Comma) {
+            if self.pending_gt > 0 || !self.eat_punct(Punct::Comma) {
                 break;
             }
         }
