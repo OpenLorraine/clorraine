@@ -1,0 +1,444 @@
+//! Specification tests for the defects fixed in the 1.4.1 patch release.
+//!
+//! Each group below holds the cases of one reported defect. Its oracle is the
+//! defect's expected behavior together with the frozen specification: an
+//! accepted program must build under the strict C flags and, where it runs,
+//! print what the source says; a rejected program must report the named
+//! diagnostic at the named site.
+//!
+//! Every case runs the built `clc` as a child process under a CPU-time limit,
+//! and the C compiler and the built program run under a limit too: a crash or
+//! a hang is never an acceptable answer.
+//!
+//! An accepted program is always compiled once with the strict flags
+//! (`-std=c99 -O0 -Wall -Wextra -Werror -c`), so a defect that shows only as a
+//! C warning stays visible in every mode. A case that runs its program then
+//! links it with the strict flags and runs it. When `RDC_ASAN` or `RDC_UBSAN`
+//! is set, as `make asan` and `make ubsan` set them, the program is linked with
+//! the active sanitizers instead, and that build is the one that runs.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+/// How much CPU time one compiler run may use before the case fails as a
+/// hang.
+const COMPILER_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How much CPU time one C compiler run may use before the case fails as a
+/// hang.
+const CC_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How much CPU time one built program may use before the case fails as a
+/// hang.
+const RUN_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The strict host flags every accepted program is compiled with.
+const STRICT_FLAGS: &[&str] = &["-std=c99", "-O0", "-g", "-Wall", "-Wextra", "-Werror"];
+
+// ---------------------------------------------------------------------------
+// Scratch space and bounded processes.
+// ---------------------------------------------------------------------------
+
+/// Temporary directory that removes itself when the test finishes.
+struct ScratchDir {
+    path: PathBuf,
+}
+
+impl ScratchDir {
+    /// Creates a unique directory for one test process and tag.
+    fn new(tag: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "clc-v141-{}-{tag}-{sequence}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path)
+            .unwrap_or_else(|err| panic!("cannot create {}: {err}", path.display()));
+        Self { path }
+    }
+
+    /// Path of the scratch directory.
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Writes `text` to `name` inside the directory and returns its path.
+    fn write(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.path.join(name);
+        std::fs::write(&path, text)
+            .unwrap_or_else(|err| panic!("cannot write {}: {err}", path.display()));
+        path
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// The result of one bounded child process.
+struct Run {
+    /// How the process ended.
+    status: ExitStatus,
+    /// Everything the process wrote to standard output.
+    stdout: String,
+    /// Everything the process wrote to standard error.
+    stderr: String,
+}
+
+impl Run {
+    /// Each error line paired with the location line that follows it.
+    ///
+    /// The location is the `--> file:line:column` text with the arrow
+    /// removed; an error without one pairs with an empty string.
+    fn error_sites(&self) -> Vec<(String, String)> {
+        let lines: Vec<&str> = self.stderr.lines().collect();
+        let mut sites = Vec::new();
+        for (index, line) in lines.iter().enumerate() {
+            if !line.starts_with("error ") {
+                continue;
+            }
+            let location = lines
+                .get(index + 1)
+                .and_then(|next| next.trim_start().strip_prefix("--> "))
+                .unwrap_or_default();
+            sites.push(((*line).to_owned(), location.to_owned()));
+        }
+        sites
+    }
+}
+
+/// How many times its CPU-time limit a process may take on the wall clock
+/// before the case fails as a process that blocks without computing.
+const WALL_FACTOR: u32 = 12;
+
+/// The signal the kernel sends a process that passes its CPU-time limit.
+const SIGXCPU: i32 = 24;
+
+/// Runs `program` with `args` under `limit` in a fresh capture directory, so
+/// a large output stream cannot block the child.
+///
+/// The limit is CPU time, enforced by the kernel through the shell's
+/// `ulimit -S -t`, so the work a run does is bounded the same way on a quiet
+/// host and on one loaded by other jobs; the wall clock only catches a
+/// process that blocks, at `WALL_FACTOR` times the limit. The case fails when
+/// the process passes either bound or ends by a signal.
+fn run_bounded(tag: &str, program: &Path, args: &[String], env: &[(&str, &str)], limit: Duration) -> Run {
+    let scratch = ScratchDir::new(&format!("{tag}-io"));
+    let stdout_path = scratch.path().join("stdout");
+    let stderr_path = scratch.path().join("stderr");
+    let stdout = std::fs::File::create(&stdout_path).expect("create the stdout capture");
+    let stderr = std::fs::File::create(&stderr_path).expect("create the stderr capture");
+    let started = Instant::now();
+    let mut command = Command::new("sh");
+    command
+        .arg("-c")
+        .arg("ulimit -S -t \"$1\" && shift && exec \"$@\"")
+        .arg("sh")
+        .arg(limit.as_secs().max(1).to_string())
+        .arg(program);
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    let mut child = command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(stdout)
+        .stderr(stderr)
+        .spawn()
+        .unwrap_or_else(|err| panic!("{tag}: cannot spawn {}: {err}", program.display()));
+    let wall = limit * WALL_FACTOR;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < wall => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{tag}: {} did not finish within {wall:?} of wall time", program.display());
+            }
+            Err(err) => panic!("{tag}: cannot wait for {}: {err}", program.display()),
+        }
+    };
+    {
+        use std::os::unix::process::ExitStatusExt;
+        assert!(
+            status.signal() != Some(SIGXCPU),
+            "{tag}: {} did not finish within {limit:?} of CPU time",
+            program.display()
+        );
+    }
+    let run = Run {
+        status,
+        stdout: String::from_utf8_lossy(&std::fs::read(&stdout_path).unwrap_or_default()).into_owned(),
+        stderr: String::from_utf8_lossy(&std::fs::read(&stderr_path).unwrap_or_default()).into_owned(),
+    };
+    assert!(
+        run.status.code().is_some(),
+        "{tag}: {} ended by a signal ({:?}); stderr tail:\n{}",
+        program.display(),
+        run.status,
+        tail(&run.stderr)
+    );
+    run
+}
+
+/// The last lines of a long output, for failure messages.
+fn tail(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.len().saturating_sub(20);
+    lines[start..].join("\n")
+}
+
+/// Converts string slices to the owned argument vector the runners take.
+fn args(items: &[&str]) -> Vec<String> {
+    items.iter().map(|item| (*item).to_owned()).collect()
+}
+
+// ---------------------------------------------------------------------------
+// Compiling, building, and running.
+// ---------------------------------------------------------------------------
+
+/// Compiles `source` for the host profile under `limit`; returns the scratch
+/// directory, the compiler run, and the path the emitted C would have.
+fn compile_within(tag: &str, source: &str, limit: Duration) -> (ScratchDir, Run, PathBuf) {
+    let scratch = ScratchDir::new(tag);
+    let source_path = scratch.write("main.clo", source);
+    let c_path = scratch.path().join("out.c");
+    let command = args(&[
+        "--profile",
+        "host",
+        "-o",
+        &c_path.display().to_string(),
+        &source_path.display().to_string(),
+    ]);
+    let run = run_bounded(tag, Path::new(env!("CARGO_BIN_EXE_clc")), &command, &[], limit);
+    (scratch, run, c_path)
+}
+
+/// Compiles `source` under the ordinary compiler bound and asserts the front
+/// end accepted it; returns the scratch directory and the emitted C path.
+fn accept(tag: &str, source: &str) -> (ScratchDir, PathBuf) {
+    let (scratch, run, c_path) = compile_within(tag, source, COMPILER_TIMEOUT);
+    assert_accepted(tag, &run);
+    (scratch, c_path)
+}
+
+/// Asserts the front end accepted a run, with the stderr tail on failure.
+fn assert_accepted(tag: &str, run: &Run) {
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{tag}: the front end rejected the program; stderr tail:\n{}",
+        tail(&run.stderr)
+    );
+}
+
+/// Compiles `source` and returns every reported error with its location; the
+/// case fails when the compiler accepts the program.
+fn reject(tag: &str, source: &str) -> Vec<(String, String)> {
+    let (_scratch, run, _c_path) = compile_within(tag, source, COMPILER_TIMEOUT);
+    assert_ne!(
+        run.status.code(),
+        Some(0),
+        "{tag}: the front end accepted a program it must reject"
+    );
+    let sites = run.error_sites();
+    assert!(!sites.is_empty(), "{tag}: rejected without an error line; stderr:\n{}", run.stderr);
+    sites
+}
+
+/// The sanitizer flags `make asan` and `make ubsan` ask for, empty when
+/// neither is active.
+fn sanitizer_flags() -> Vec<&'static str> {
+    let mut flags = Vec::new();
+    if std::env::var_os("RDC_ASAN").is_some() {
+        flags.extend(["-fsanitize=address", "-fno-omit-frame-pointer"]);
+    }
+    if std::env::var_os("RDC_UBSAN").is_some() {
+        flags.extend(["-fsanitize=undefined", "-fno-sanitize-recover=all"]);
+    }
+    flags
+}
+
+/// Runs the host C compiler with `flags` on the emitted C under `limit`,
+/// failing the case when it rejects the unit.
+fn run_cc(tag: &str, flags: &[&str], c_path: &Path, output: &Path, limit: Duration) {
+    let mut command: Vec<String> = flags.iter().map(|flag| (*flag).to_owned()).collect();
+    command.push("-o".to_owned());
+    command.push(output.display().to_string());
+    command.push(c_path.display().to_string());
+    let run = run_bounded(&format!("{tag}-cc"), Path::new("cc"), &command, &[], limit);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{tag}: cc rejected the emitted C; stderr tail:\n{}",
+        tail(&run.stderr)
+    );
+}
+
+/// Compiles the emitted C to an object with the strict flags under `limit`.
+///
+/// This build runs in every mode, sanitized or not, so a defect that shows
+/// only as a C warning fails the case everywhere.
+fn strict_object_within(tag: &str, scratch: &ScratchDir, c_path: &Path, limit: Duration) {
+    let mut flags = STRICT_FLAGS.to_vec();
+    flags.push("-c");
+    run_cc(tag, &flags, c_path, &scratch.path().join("out.o"), limit);
+}
+
+/// Compiles the emitted C to an object with the strict flags under the
+/// ordinary C compiler bound.
+fn strict_object(tag: &str, scratch: &ScratchDir, c_path: &Path) {
+    strict_object_within(tag, scratch, c_path, CC_TIMEOUT);
+}
+
+/// Builds the emitted C, runs it, and returns its standard output.
+///
+/// The strict object build always runs first. Without a sanitizer the program
+/// is linked with the strict flags; under `RDC_ASAN` or `RDC_UBSAN` it is
+/// linked with the active sanitizers instead, and the run must exit 0 with no
+/// sanitizer report.
+fn build_and_run(tag: &str, scratch: &ScratchDir, c_path: &Path) -> String {
+    strict_object(tag, scratch, c_path);
+    let program = scratch.path().join("prog");
+    let sanitizers = sanitizer_flags();
+    let env: Vec<(&str, &str)>;
+    if sanitizers.is_empty() {
+        run_cc(tag, STRICT_FLAGS, c_path, &program, CC_TIMEOUT);
+        env = Vec::new();
+    } else {
+        let mut flags = vec!["-std=c99", "-O0", "-g"];
+        flags.extend(sanitizers);
+        flags.push("-no-pie");
+        run_cc(tag, &flags, c_path, &program, CC_TIMEOUT);
+        env = vec![("ASAN_OPTIONS", "detect_leaks=1:symbolize=0")];
+    }
+    let run = run_bounded(&format!("{tag}-run"), &program, &[], &env, RUN_TIMEOUT);
+    assert!(
+        !run.stderr.contains("Sanitizer") && !run.stderr.contains("runtime error"),
+        "{tag}: the run reported a sanitizer error; stderr:\n{}",
+        tail(&run.stderr)
+    );
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{tag}: the program did not exit 0; stderr:\n{}",
+        tail(&run.stderr)
+    );
+    run.stdout
+}
+
+/// Compiles `source`, builds the emitted C, runs it, and returns its output.
+fn accept_and_run(tag: &str, source: &str) -> String {
+    let (scratch, c_path) = accept(tag, source);
+    build_and_run(tag, &scratch, &c_path)
+}
+
+/// Compiles `source` and builds the emitted C with the strict flags only.
+fn accept_and_build(tag: &str, source: &str) {
+    let (scratch, c_path) = accept(tag, source);
+    strict_object(tag, &scratch, &c_path);
+}
+
+/// The diagnostic codes of `sites`, in report order.
+fn codes(sites: &[(String, String)]) -> Vec<String> {
+    sites
+        .iter()
+        .map(|(line, _)| {
+            line.trim_start_matches("error ")
+                .split(':')
+                .next()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// A suffix written after a split `>>` belongs to the enclosing type.
+//
+// `>>` arrives as one token. When it closes two type-argument lists, a `?` or
+// an array extent behind it belongs to the outer type, exactly as when the
+// brackets are written with a space between them.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn should_make_the_outer_type_nullable_after_a_split_close() {
+    let source = "\
+module m;
+struct G<T> { v: T; }
+struct N<T> { b: Box<G<T>>?; }
+func main(): i32 {
+    let n: N<i32> = N<i32> { b: null };
+    if (n.b == null) { return 0; }
+    return 1;
+}
+";
+    accept_and_run("nullable-split", source);
+}
+
+#[test]
+fn should_accept_null_for_a_nullable_box_of_a_box() {
+    let source = "\
+module m;
+struct G { v: i32; }
+func main(): i32 {
+    let y: Box<Box<G>>? = null;
+    if (y == null) { return 0; }
+    return 1;
+}
+";
+    accept_and_run("nullable-box-box", source);
+}
+
+#[test]
+fn should_give_the_array_extent_to_the_outer_type_after_a_split_close() {
+    let source = "\
+module m;
+import { println } from std.io;
+struct G<T> { v: T; }
+func main(): i32 {
+    let a: G<G<i32>>[2] = [G<G<i32> > { v: G<i32> { v: 3 } }, G<G<i32> > { v: G<i32> { v: 4 } }];
+    println($\"{a[0].v.v} {a[1].v.v}\");
+    return 0;
+}
+";
+    assert_eq!(accept_and_run("extent-split", source), "3 4\n");
+}
+
+#[test]
+fn should_keep_a_suffix_inside_the_list_on_the_type_whose_close_comes_first() {
+    // `Box<i32>?` closes with a single `>`, and `Box<G<i32>>?` reconciles the
+    // split `>>` before its `?`, so both suffixes stay on the inner `Box`.
+    let source = "\
+module m;
+struct G<T> { v: T; }
+struct P { a: Box<Box<i32>?>; b: Box<Box<G<i32>>?>; }
+func keep(take p: P): void { }
+func main(): i32 { return 0; }
+";
+    accept_and_build("suffix-inside-list", source);
+}
+
+#[test]
+fn should_bind_a_suffix_inside_the_list_to_the_type_it_follows() {
+    // The `?` follows the reconciled close of `G<H<T>>`, so it makes `G<H<T>>`
+    // nullable, which a struct cannot be; it never reaches `H<T>`.
+    let source = "\
+module m;
+struct H<T> { v: T; }
+struct G<T> { v: T; }
+struct N<T> { b: Box<G<H<T>>?>; }
+func main(): i32 { return 0; }
+";
+    let sites = reject("suffix-binds-outer", source);
+    assert_eq!(codes(&sites), ["E10011"], "{sites:?}");
+    assert!(sites[0].0.contains("'G<H<T>>'"), "{sites:?}");
+}

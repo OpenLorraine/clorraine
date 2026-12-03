@@ -133,10 +133,8 @@ Examples include:
   names the wrong instance type (issue #192).
 - Releasing a very deep `Box` list or `Array` tree uses C stack in proportion
   to its depth; raise the Amiga task stack for long ones.
-- A `?` right after a closing `>>` (`Box<G<T>>?`) attaches to the inner type
-  argument; write `Box<G<T> >?` (issue #185). A parameter whose type ends in
-  `>>` followed by another parameter is a syntax error; write `W<W<i32> >`
-  (issue #169).
+- A parameter whose type ends in `>>` followed by another parameter is a
+  syntax error; write `W<W<i32> >` (issue #169).
 - Extents: a `sizeof` operand with a non-constant inner extent or a type
   parameter is measured instead of rejected (issue #176); a generic field
   with a `const` extent is rejected with `E10205` when used (issue #177).

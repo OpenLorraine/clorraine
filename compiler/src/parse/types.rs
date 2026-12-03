@@ -29,10 +29,15 @@ impl Parser<'_> {
     }
 
     /// Parses a value type: a type atom with an optional `?` suffix.
+    ///
+    /// While a split `>>` still owes a `>` to an enclosing list, the token
+    /// after it follows that enclosing list's close, so the suffix belongs to
+    /// the enclosing type: `Box<G<T>>?` is `(Box<G<T>>)?`, the same as
+    /// `Box<G<T> >?`.
     fn parse_type(&mut self) -> (Type, TypeHeight) {
         let start = self.current_start();
         let (kind, height) = self.parse_type_atom();
-        let nullable = self.eat_punct(Punct::Question);
+        let nullable = self.pending_gt == 0 && self.eat_punct(Punct::Question);
         (
             Type {
                 kind,
@@ -67,11 +72,15 @@ impl Parser<'_> {
     /// an array of four raw bytes. The element of an array is one type level
     /// below the array; the atom is parsed before its extents show it to be an
     /// element, so that level is added to the atom's height afterwards.
+    ///
+    /// Extents written after a split `>>` belong to the enclosing type, as
+    /// the `?` suffix does (see `parse_type`), so `G<G<i32>>[2]` is an array of
+    /// `G<G<i32>>`.
     fn parse_type_atom(&mut self) -> (TypeKind, TypeHeight) {
         let (base, base_span, base_height) = self.parse_type_atom_base();
         let mut extents = Vec::new();
         let mut extent_height = 0;
-        while self.at_punct(Punct::LBracket) {
+        while self.pending_gt == 0 && self.at_punct(Punct::LBracket) {
             let start = self.current_start();
             self.bump();
             let size = if self.at_punct(Punct::RBracket) {
