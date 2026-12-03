@@ -154,8 +154,9 @@ Examples include:
 - A member read through a local that holds a member of a type-parameter
   value is not checked per instance; the direct read `c.v.v` is (issue #199).
 - The same holds after an `unsafe` wrapper or an index step
-  (`(unsafe c.v).v`, `c.v[1].w`), and a generic function called as a dot
-  call on such a path emits an undeclared function (issue #203).
+  (`(unsafe c.v).v`, `c.v[1].w`); for a dot call on such a path
+  (`c.v.f()`) only the receiver is checked, so a wrong call emits C that
+  does not build (issue #203).
 - A member of a type-parameter value used as an arithmetic operand is not
   checked per instance; a struct-typed instance emits C that does not build
   (issue #204).

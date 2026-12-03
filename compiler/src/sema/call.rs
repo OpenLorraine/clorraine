@@ -17,8 +17,6 @@ use crate::types::{implicit_conversion, substitute, view_type, FuncParam, FuncSi
 use super::Checker;
 
 impl Checker<'_, '_> {
-    /// Types a call: a type cast, a function call, a dot-call, or an opaque
-    /// external call whose signature is not modelled.
     /// Removes the dot call's member from the opaque read its callee just
     /// recorded.
     ///
@@ -40,6 +38,8 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// Types a call: a type cast, a function call, a dot-call, or an opaque
+    /// external call whose signature is not modelled.
     pub(super) fn check_call(
         &mut self,
         callee: &Expr,
