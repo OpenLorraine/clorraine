@@ -802,6 +802,32 @@ fn should_reject_a_parenthesized_member_path_the_instance_does_not_have() {
 }
 
 #[test]
+fn should_keep_accepting_a_dot_call_on_a_member_path() {
+    // The last segment of `c.v.len()` and `c.v.twice()` names the call, not a
+    // field of `c.v`, so only the receiver's path is checked per instance.
+    let source = "\
+module m;
+import { println } from std.io;
+import { Array, arrayNew, push } from std.mem;
+struct W<T> { v: T; }
+struct P { n: i32; }
+func twice(p: P): i32 { return p.n * 2; }
+func count<U>(borrow c: U): usize { return c.v.len(); }
+func doubled<U>(c: U): i32 { return c.v.twice(); }
+func deeper<U>(c: U): i32 { return c.v.v.twice(); }
+func main(): i32 {
+    let ys: W<Array<i32> > = W<Array<i32> > { v: arrayNew<i32>() };
+    push(ys.v, 1);
+    let p: W<P> = W<P> { v: P { n: 4 } };
+    let q: W<W<P> > = W<W<P> > { v: W<P> { v: P { n: 5 } } };
+    println($\"{count(ys)} {doubled(p)} {deeper(q)}\");
+    return 0;
+}
+";
+    assert_eq!(accept_and_run("path-dot-call", source), "1 8 10\n");
+}
+
+#[test]
 fn should_require_unsafe_at_a_raw_step_of_a_member_path() {
     let program = |read: &str| {
         format!(

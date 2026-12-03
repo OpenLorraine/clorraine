@@ -19,6 +19,27 @@ use super::Checker;
 impl Checker<'_, '_> {
     /// Types a call: a type cast, a function call, a dot-call, or an opaque
     /// external call whose signature is not modelled.
+    /// Removes the dot call's member from the opaque read its callee just
+    /// recorded.
+    ///
+    /// Typing the callee `c.v.len` as a value path appends `len` to the read
+    /// of `c.v`, but `len` names the call, which each instance resolves as a
+    /// dot call, not a field: only the receiver's path is checked per
+    /// instance.
+    fn drop_dot_call_member(&mut self, callee: &Expr) {
+        let ExprKind::Qualified(name) = &callee.kind else {
+            return;
+        };
+        if let Some(projection) = self.opaque_projections.last_mut() {
+            if projection.span == name.span
+                && projection.path.len() > 1
+                && name.segments.last().map(String::as_str) == Some(projection.member())
+            {
+                projection.path.pop();
+            }
+        }
+    }
+
     pub(super) fn check_call(
         &mut self,
         callee: &Expr,
@@ -74,6 +95,10 @@ impl Checker<'_, '_> {
             let base_ty = self.check_value(base, None);
             return self.check_dot_call(Some(base), base_ty, name, type_args, args, callee.span);
         }
+        // Set when a dotted callee's receiver is a member read of a type
+        // parameter value (`c.v.len()` with `c: U`): the last segment then
+        // names the dot call, not a field of the receiver.
+        let mut opaque_receiver = false;
         if let ExprKind::Qualified(name) = &callee.kind {
             // A module path that names a function reaches that declaration
             // directly. A lexical binding of the head still shadows the path.
@@ -197,7 +222,9 @@ impl Checker<'_, '_> {
             if name.segments.len() >= 2 {
                 let last = name.segments.len() - 1;
                 let module_binding = self.module_path_binding(&name.segments[..last]);
+                let recorded = self.opaque_projections.len();
                 let receiver = self.qualified_receiver_type(name);
+                opaque_receiver = receiver.is_unknown() && self.opaque_projections.len() > recorded;
                 if let Some((module, _)) = &module_binding {
                     let member = name.segments[last].clone();
                     if self.field_type(&receiver, &member).is_some() {
@@ -362,6 +389,9 @@ impl Checker<'_, '_> {
             }
         }
         let callee_ty = self.check_value(callee, None);
+        if opaque_receiver {
+            self.drop_dot_call_member(callee);
+        }
         // A value callee has no type parameters of its own; a callable-bound
         // type parameter and a bare type parameter keep their own judgments
         // below. Every concrete value callee reports the written type

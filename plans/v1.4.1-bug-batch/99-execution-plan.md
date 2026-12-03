@@ -224,7 +224,7 @@ step stops for the owner's explicit go-ahead.
   - Green.
   - If `GN<T>` turns out to have a different cause, narrow the row instead of
     removing it, and file the case.
-- [x] T-08.9 #193: ✅ (completed: 2026-12-03 18:40; profile by difference at 10,000 constants on a debug build: independent constants 6.8 s, chain 8.0 s, chain plus a read 9.2 s, so the only costs specific to constants were the fold scan and the lowering read, and no third hot spot; 5,000-chain bound 12 s from a measured 2.2 s; 30,000 chain by hand: 77 s, all in global ordering, on a 2 MiB stack)
+- [x] T-08.9 #193: ✅ (completed: 2026-12-03 18:40; profile by difference at 10,000 constants on a debug build: independent constants 6.8 s, chain 8.0 s, chain plus a read 9.2 s, so the only costs specific to constants were the fold scan and the lowering read, and no third hot spot; 5,000-chain bound 12 s from a measured 2.2 s; 30,000 chain by hand: 77 s, all in global ordering, on a 2 MiB stack; the time half of #193 has no regression test, because the 5,000 chain also finishes within its bound on the base compiler, and a meaningful time test needs #200 fixed first)
   - First profile a 10,000-constant chain to confirm that no third hot spot is
     specific to constants. If one is, stop and report it.
   - Add the spec case, a CPU-bounded child run of a 5,000-constant chain. Size
@@ -300,6 +300,7 @@ step stops for the owner's explicit go-ahead.
   - Windows acceptance only on the owner's ruling (D8). Afterwards remove rc24
     and `C:\ProgramData\Clorraine`.
 - [ ] T-08.15 Publish and close out (`RELEASE.md` steps 10–12):
+  - Issues to leave open (their rows still cite them): #190 (deep-chain locals and zero literals) and #193 (unclassified initializers). #186 and #189 close: their residuals are filed as #197, #199, and #203.
   - **Approval:** create the prerelease with the four assets and `SHA256SUMS`.
   - Commit the roadmap row T-08 as ✅ (with any Windows waiver note) and the
     plan's final progress on `release-1.4.1`.

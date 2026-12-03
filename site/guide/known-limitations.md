@@ -125,6 +125,9 @@ Examples include:
   output size faster than the source (issue #159).
 - Reassigning a struct whose only owned field is a fixed array from a call
   result leaks the old value (issue #183).
+- A dot call on the result of a generic call with a `borrow` argument
+  (`one<i32>(kids).len()`) leaks the result; bind it to a local first
+  (issue #202).
 - A local or zero literal of a chain of a few thousand nested structs is
   slow for GCC to build and fails the strict build (issue #190); the chain's
   definitions alone build in close to linear time.
@@ -150,6 +153,12 @@ Examples include:
   the struct, so the C does not build (issue #198).
 - A member read through a local that holds a member of a type-parameter
   value is not checked per instance; the direct read `c.v.v` is (issue #199).
+- The same holds after an `unsafe` wrapper or an index step
+  (`(unsafe c.v).v`, `c.v[1].w`), and a generic function called as a dot
+  call on such a path emits an undeclared function (issue #203).
+- A member of a type-parameter value used as an arithmetic operand is not
+  checked per instance; a struct-typed instance emits C that does not build
+  (issue #204).
 - A type over 2 GiB that is never written (an inferred local, or an
   instance created by a generic body or a struct literal) is accepted but
   fails the m68k C build (issue #172); a written one reports `E11202`.
