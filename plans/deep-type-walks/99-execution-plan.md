@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-03 04:59
-> **Progress**: 59/60 tasks (98%)
+> **Last Updated**: 2026-12-03 07:23
+> **Progress**: 60/60 tasks (100%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -252,7 +252,7 @@ turn green; a timed shape that needs several phases is written in the last of th
 
 - [x] 7.3.1 Final docs pass and cleanup: CHANGELOG (Changed/Fixed per 03-07 §Docs), `docs/known-limitations.md` (§23 stack statement restated with both bounds, the §24 and §8 rows this plan fixes gone), `site/guide/known-limitations.md`, AGENTS.md layout row for `types/facts`; remove the `#[cfg(test)]` struct-order reference; nothing stale ✅ (completed: 2026-12-03 03:49) — CHANGELOG checked against 03-07 §Docs (every Changed and Fixed item present; the older deep-generic entry merged into #162; the ring fix added); known limitations: §23's compiler-stack row names both bounds (nesting and instance limits; the 32-field drop depth) and the 100,000-chain margin, the rows for #161, #162, #168, #170, #171, #173, #174, #184 and the borrow cutoff are gone, #172's row is accurate as narrowed (docs and site); AGENTS.md layout row names `types/facts/`; the `#[cfg(test)]` reference struct-order pass removed and its comparison tests turned into property tests (dependencies first on 400 generated acyclic graphs and every emission-set program; exact orders for chosen shapes)
 - [x] 7.3.2 Plan gate: `make verify` (includes `make drop-helpers`); reviews per 03-07 (correctness reviewer), fix findings, commit and push ✅ (completed: 2026-12-03 04:58) — `make verify` exit 0, every leg passed (191 suite results with 0 failures; fuzz 0 failures; `ubsan` 13 suites; `drop-helpers`; bench-shape warning-free on GCC, vbcc, nix13, freestanding; differential; every FS-UAE smoke from A500/KS1.3 to the A4000 Picasso IV; corpus-fs-uae; run-fault-amiga); review (correctness): 1 major (the §23 stack sentence) and 3 minor, fixed; fix re-review pass with 2 minor fixed ([05-findings](05-findings.md)); the fixes touch tests and docs only, and `make check` passes on the final tree (173 suites, fuzz 0); #193 filed, #82 commented
-- [ ] 7.3.3 Close-out, once the phase commits are on `origin/main`, with the owner's approval (03-07 §Issue close-out): roadmap rows and index status Done; close #161, #162, #168, #170, #171, #172, #173, #174 citing commits; comment on #147
+- [x] 7.3.3 Close-out, once the phase commits are on `origin/main`, with the owner's approval (03-07 §Issue close-out): roadmap rows and index status Done; close #161, #162, #168, #170, #171, #172, #173, #174 citing commits; comment on #147 ✅ (completed: 2026-12-03 07:23) — owner approved the proposal: closed #161, #162, #168, #170, #171, #173, #174, and #184 (found during the plan, fixed in Phase 6) with commit-citing comments; #172 kept open with a status comment (written types report E11202; a never-written type of that size remains, as the known-limitations row says); #147 commented; #175 left to the owner
 - [x] 7.3.4 Post-completion project re-analysis (exec-plan skill) ✅ (completed: 2026-12-03 04:59) — `analyze-project`: the AGENTS.md managed section is current (the `make drop-helpers` command row, its place in `make verify`, the `types/facts/` layout row; every recorded command ran in `make verify`); `analyze-agents`: 2 plans new since the last check (`deep-type-walks`, `front-end-limits-and-checks`); result **None** — the recurring finding area (super-linear compile time: PE-301, SR-702, PE-701, #193, #82) is the installed `performance-auditor` role's scope, so the smallest step is routing it into phase reviews of type-walk and emitter changes (an owner choice through `setup-routing`), not a new specialist; check state written (107 plan folders) and the coverage line set to 2026-12-03
 
 **Verify (gate)**: `make verify`
