@@ -1,7 +1,7 @@
 # Task T-08 Phase B: Fix the v1.4.1 residuals (#205's eight plus #207 and #208)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 1/12 tasks (8%)
+> **Progress**: 2/12 tasks (17%)
 > **Reasoning**: high — parser, sema, and per-instance rule changes plus two Amiga shim fixes with FS-UAE gates
 > **Register**: [00-ambiguity-register.md](00-ambiguity-register.md) (✅ GATE PASSED; AR-1–AR-23)
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
@@ -92,7 +92,7 @@ listed order. T-08B.11 and T-08B.12 follow them.
   - Controls (green): a `,` after a single `>` (`P<W<i32>, i32>`) and a `,`
     inside the inner list (`W<P<i32, i32>>`) build and run.
   - Fix: no `,` while `pending_gt > 0` in `parse_type_args` (AR-9).
-- [ ] T-08B.2 #160 (parser):
+- [x] T-08B.2 #160 (parser): ✅ (completed: 2026-12-04 01:25; red: 3 cases (E20009), the 65-level controls green before and after; 5 scan unit tests)
   - Cases (red): `let r: bool = a < f<W^63<i32>>(2);` (63 nested `W` around
     `i32`, 64 levels) is accepted; a 66-operand `a < a < … < a` reports 64
     `E10222` and no `E20009`; a 70-element array literal of `a < b` elements

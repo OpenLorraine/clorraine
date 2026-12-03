@@ -441,3 +441,69 @@ func main(): i32 {
 ";
     assert_eq!(accept_and_run("comma-controls", source), "10\n");
 }
+
+// ---------------------------------------------------------------------------
+// A type argument read speculatively after `name <` is not held to the
+// written-type limit unless that reading is kept.
+//
+// `a < f<…>(2)` is first tried as `a<…>` with type arguments, which reads `f`
+// as a type one level deeper than the comparison reading the parser keeps.
+// Crossing the 64-level written-type limit inside such an attempt reports
+// `E20009` only when the attempt's reading would be the one kept.
+// ---------------------------------------------------------------------------
+
+/// `W<` nested `levels - 1` times around `i32`: a written type of `levels`
+/// levels.
+fn nested_w(levels: usize) -> String {
+    format!("{}i32{}", "W<".repeat(levels - 1), ">".repeat(levels - 1))
+}
+
+/// A program with `struct W<T>` and `func f<T>(x: i32): i32` whose `main`
+/// holds `body`.
+fn limit_program(body: &str) -> String {
+    format!(
+        "module m;\nimport {{ println }} from std.io;\nstruct W<T> {{ v: T; }}\nfunc f<T>(x: i32): i32 {{ return x; }}\nfunc main(): i32 {{\n    let a: i32 = 1;\n    let b: i32 = 2;\n{body}\n    return 0;\n}}\n"
+    )
+}
+
+#[test]
+fn should_accept_a_64_level_type_argument_after_a_comparison() {
+    let source = limit_program(&format!(
+        "    let r: bool = a < f<{}>(2);\n    println($\"{{r}}\");",
+        nested_w(64)
+    ));
+    assert_eq!(accept_and_run("limit-after-lt", &source), "true\n");
+}
+
+#[test]
+fn should_report_the_type_error_of_a_long_comparison_chain() {
+    let chain = vec!["a"; 66].join(" < ");
+    let source = limit_program(&format!("    let r: bool = {chain};\n    println($\"{{r}}\");"));
+    let sites = reject("limit-chain", &source);
+    let found = codes(&sites);
+    assert!(!found.iter().any(|code| code == "E20009"), "no nesting error: {:?}", &sites[..sites.len().min(3)]);
+    assert_eq!(found.len(), 64, "one E10222 per `bool < i32` step: {:?}", &sites[..sites.len().min(3)]);
+    assert!(found.iter().all(|code| code == "E10222"), "{:?}", &sites[..sites.len().min(3)]);
+}
+
+#[test]
+fn should_accept_a_long_list_of_comparisons() {
+    let elements = vec!["a < b"; 70].join(", ");
+    let source = limit_program(&format!(
+        "    let xs: bool[70] = [{elements}];\n    println($\"{{xs[69]}}\");"
+    ));
+    assert_eq!(accept_and_run("limit-list", &source), "true\n");
+}
+
+#[test]
+fn should_still_report_a_65_level_type_argument_once() {
+    // Controls: a real crossing is still reported, after a comparison and on
+    // its own.
+    for (tag, body) in [
+        ("limit-65-after-lt", format!("    let r: bool = a < f<{}>(2);", nested_w(65))),
+        ("limit-65-alone", format!("    let r: i32 = f<{}>(2);", nested_w(65))),
+    ] {
+        let sites = reject(tag, &limit_program(&body));
+        assert_eq!(codes(&sites), ["E20009"], "{tag}: {sites:?}");
+    }
+}

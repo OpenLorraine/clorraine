@@ -27,6 +27,8 @@ mod items;
 mod stmt;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod type_args_scan_tests;
 mod types;
 
 use std::collections::HashSet;
@@ -48,6 +50,76 @@ pub const MAX_NESTING: u32 = 1024;
 /// The outermost type is level 1; each type argument, array element, `raw`
 /// target, and function parameter or result is one level deeper.
 pub const MAX_TYPE_NESTING: u32 = 64;
+
+/// Decides, without recursion, whether the type-argument attempt that starts
+/// at the `<` at `start` would be the reading the parser keeps: the list must
+/// close with `>` directly before `(` or `{`, leaving no split `>` behind.
+///
+/// The scan counts `<`, `>`, and `>>` outside `[...]` (an extent holds an
+/// expression whose `<` is a comparison) and follows `(...)` and `[...]` so
+/// that a bracket the list never opened ends the scan. It stops with "not
+/// kept" at a `>>` that closes past the list, a `>=` or `>>=`, an unmatched
+/// `)` or `]`, or a token no type list holds (`;`, `=`, `{`, `}`, or the end).
+fn type_args_reading_kept(tokens: &[Token], start: usize) -> bool {
+    let mut angles: i64 = 0;
+    let mut parens: usize = 0;
+    let mut brackets: usize = 0;
+    for (index, token) in tokens.iter().enumerate().skip(start) {
+        let punct = match &token.kind {
+            TokenKind::Punct(punct) => *punct,
+            TokenKind::Eof => return false,
+            _ => continue,
+        };
+        let closes = match punct {
+            Punct::Lt if brackets == 0 => {
+                angles += 1;
+                0
+            }
+            Punct::Gt if brackets == 0 => 1,
+            Punct::Shr if brackets == 0 => 2,
+            Punct::GtEq | Punct::ShrEq if brackets == 0 => return false,
+            Punct::LParen => {
+                parens += 1;
+                0
+            }
+            Punct::RParen => {
+                if parens == 0 {
+                    return false;
+                }
+                parens -= 1;
+                0
+            }
+            Punct::LBracket => {
+                brackets += 1;
+                0
+            }
+            Punct::RBracket => {
+                if brackets == 0 {
+                    return false;
+                }
+                brackets -= 1;
+                0
+            }
+            Punct::Semi | Punct::Eq | Punct::LBrace | Punct::RBrace if parens == 0 && brackets == 0 => {
+                return false;
+            }
+            _ => 0,
+        };
+        if closes > 0 {
+            angles -= closes;
+            if angles < 0 {
+                return false;
+            }
+            if angles == 0 {
+                return matches!(
+                    tokens.get(index + 1).map(|next| &next.kind),
+                    Some(TokenKind::Punct(Punct::LParen | Punct::LBrace))
+                );
+            }
+        }
+    }
+    false
+}
 
 /// The diagnostic for input nested deeper than the compiler supports.
 ///
@@ -115,6 +187,9 @@ pub struct Parser<'a> {
     /// kind, and the parser state the attempt reads; a recorded failure is
     /// never attempted again.
     failed_speculations: HashSet<SpeculationKey>,
+    /// The running speculative attempts, innermost last, each with the token
+    /// index where it started. A type-argument attempt starts at its `<`.
+    attempts_running: Vec<(SpeculationKind, usize)>,
     /// Diagnostics of template placeholders parsed inside the running
     /// speculative attempt. A placeholder's own problems do not decide the
     /// attempt; they are kept when the attempt succeeds and dropped with a
@@ -195,6 +270,7 @@ impl<'a> Parser<'a> {
             type_depth: 0,
             too_deep: false,
             failed_speculations: HashSet::new(),
+            attempts_running: Vec::new(),
             pending: Vec::new(),
             #[cfg(test)]
             attempts: Vec::new(),
@@ -457,7 +533,9 @@ impl<'a> Parser<'a> {
         self.speculation += 1;
         let previously_failed = self.speculation_failed;
         self.speculation_failed = false;
+        self.attempts_running.push((kind, checkpoint));
         let value = parse(self);
+        self.attempts_running.pop();
         let failed = self.speculation_failed || self.too_deep;
         self.speculation -= 1;
         self.speculation_failed = previously_failed;
@@ -526,7 +604,7 @@ impl<'a> Parser<'a> {
         }
         if self.type_depth >= MAX_TYPE_NESTING {
             let span = self.peek().span;
-            self.cross_limit(span);
+            self.cross_type_limit(span);
             return false;
         }
         if !self.enter() {
@@ -570,7 +648,7 @@ impl<'a> Parser<'a> {
         }
         if self.type_depth.max(1) + height.levels - 1 > MAX_TYPE_NESTING {
             let span = self.previous_span();
-            self.cross_limit(span);
+            self.cross_type_limit(span);
             return false;
         }
         self.fits(height.nesting)
@@ -593,6 +671,24 @@ impl<'a> Parser<'a> {
         }
         self.pos = self.tokens.len() - 1;
         self.pending_gt = 0;
+    }
+
+    /// Handles a crossing of the written-type limit.
+    ///
+    /// Inside a type-argument attempt (`a < f<…>(2)` tried as `a<…>`) the
+    /// attempt reads a type one level deeper than the reading the parser may
+    /// keep, so the crossing decides nothing unless the attempt's own reading
+    /// would be kept: then it is the one `E20009` for the file. Otherwise the
+    /// attempt fails without a report, and the other reading continues. The
+    /// source nesting limit is not affected: it is the same in both readings.
+    fn cross_type_limit(&mut self, span: Span) {
+        if let Some(&(SpeculationKind::TypeArgs, start)) = self.attempts_running.last() {
+            if !type_args_reading_kept(&self.tokens, start) {
+                self.speculation_failed = true;
+                return;
+            }
+        }
+        self.cross_limit(span);
     }
 
     /// Span of the last consumed token, or of the cursor at the start.
