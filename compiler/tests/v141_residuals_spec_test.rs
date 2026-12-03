@@ -550,3 +550,54 @@ fn should_keep_reporting_a_full_width_hex_literal_in_an_i32_context() {
     let sites = reject("hex-i32", &main_program("    let d: i32 = 0xFFFFFFFF;\n    println($\"{d}\");"));
     assert_eq!(codes(&sites), ["E10202"], "{sites:?}");
 }
+
+// ---------------------------------------------------------------------------
+// `==` and `!=` do not pair a `bool` with an integer.
+//
+// TY-1: `bool` is not an integer and converts to or from one only through an
+// explicit cast. A `bool` compared with an integer, a literal or not, reports
+// `E10200` at the integer operand, as the other operators already do.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn should_reject_each_bool_integer_comparison() {
+    let source = main_program(
+        "    let b: bool = true;
+    let n: i32 = 1;
+    let c1: bool = b == 2;
+    let c2: bool = b == 1;
+    let c3: bool = b != 0;
+    let c4: bool = b == n;
+    let c5: bool = b == 3000000000;
+    let c6: bool = n == b;",
+    );
+    let sites = reject("bool-int", &source);
+    assert_eq!(codes(&sites), ["E10200"; 6], "{sites:?}");
+    for (index, (line, column)) in [(6, 25), (7, 25), (8, 25), (9, 25), (10, 25), (11, 20)].iter().enumerate() {
+        assert!(
+            sites[index].0.contains("cannot convert 'i32' to 'bool' implicitly"),
+            "{sites:?}"
+        );
+        let at = format!("main.clo:{line}:{column}");
+        assert!(sites[index].1.ends_with(&at), "expected the report at {at}: {sites:?}");
+    }
+}
+
+#[test]
+fn should_keep_bool_bool_and_integer_integer_comparisons() {
+    // Controls: same-kind comparisons, a float against an integer literal
+    // (unchanged), and `+` between a `bool` and a wide literal, which keeps
+    // its one operator report.
+    let source = main_program(
+        "    let b: bool = true;
+    let n: i32 = 1;
+    let f: f64 = 1.0;
+    let c1: bool = b == true;
+    let c2: bool = n == 1;
+    let c3: bool = f == 1;
+    println($\"{c1} {c2} {c3}\");",
+    );
+    assert_eq!(accept_and_run("bool-controls", &source), "true true true\n");
+    let sites = reject("bool-plus", &main_program("    let b: bool = true;\n    let x = b + 3000000000;"));
+    assert_eq!(codes(&sites), ["E10222"], "{sites:?}");
+}

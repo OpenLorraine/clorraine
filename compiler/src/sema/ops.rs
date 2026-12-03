@@ -252,15 +252,17 @@ impl Checker<'_, '_> {
     ///
     /// Next to an operand whose type mentions a type parameter the literal's
     /// fit is decided per instance, and next to a float or `bool` operand a
-    /// plain literal is compared by its value, so in neither case is it held
-    /// to its default `i32`.
+    /// plain literal is not held to its default `i32`: a float compares it
+    /// by its value, and a `bool` rejects the pairing itself.
     fn adapt_literal(&mut self, expr: &Expr, target: &Ty) -> Option<Ty> {
         let value = int_literal_value(expr)?;
         // Next to a type parameter the fit is decided per instance. Next to a
-        // float or `bool` a plain literal is compared by its value (`==` and
-        // `!=` accept it; ordering and arithmetic report the mismatch), so its
-        // default type does not change its meaning. A negated literal there is
-        // still emitted through `i32`, so it keeps the default check.
+        // float a plain literal is compared by its value (`==` and `!=`
+        // accept it; ordering and arithmetic report the mismatch), so its
+        // default type does not change its meaning. Next to a `bool` every
+        // operator reports the pairing, so the literal's own width is not
+        // reported a second time. A negated literal there is still emitted
+        // through `i32`, so it keeps the default check.
         let float_or_bool = matches!(target.kind, TyKind::Scalar(scalar) if crate::types::is_float_scalar(scalar))
             || target.is_bool();
         let plain_literal = matches!(expr.kind, ExprKind::Int(..));
@@ -333,6 +335,10 @@ impl Checker<'_, '_> {
                         self.report_operator(op, left_ty, left_span);
                     } else if !comparable(right_ty) {
                         self.report_operator(op, right_ty, right_span);
+                    } else if left_ty.is_bool() && right_ty.is_integer() {
+                        self.report_bool_integer_pair(right_ty, right_span);
+                    } else if right_ty.is_bool() && left_ty.is_integer() {
+                        self.report_bool_integer_pair(left_ty, left_span);
                     }
                 }
                 Ty::boolean()
@@ -392,6 +398,21 @@ impl Checker<'_, '_> {
                 left_ty.clone()
             }
         }
+    }
+
+    /// Reports `E10200` for a `bool` compared with an integer by `==` or `!=`.
+    ///
+    /// `bool` is not an integer: it converts to or from one only through an
+    /// explicit cast (TY-1), so `b == 1` is as wrong as `b + 1`. The report
+    /// sits at the integer operand, which is the side that would have to
+    /// convert.
+    fn report_bool_integer_pair(&mut self, integer_ty: &Ty, integer_span: Span) {
+        self.error(
+            "E10200",
+            format!("cannot convert '{}' to 'bool' implicitly", integer_ty.display()),
+            "use an explicit cast `T(expr)`",
+            integer_span,
+        );
     }
 
     /// Types `+ - * /`, which accept integers and floats.

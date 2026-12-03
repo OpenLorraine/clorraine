@@ -1,7 +1,7 @@
 # Task T-08 Phase B: Fix the v1.4.1 residuals (#205's eight plus #207 and #208)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 3/12 tasks (25%)
+> **Progress**: 4/12 tasks (33%)
 > **Reasoning**: high — parser, sema, and per-instance rule changes plus two Amiga shim fixes with FS-UAE gates
 > **Register**: [00-ambiguity-register.md](00-ambiguity-register.md) (✅ GATE PASSED; AR-1–AR-23)
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
@@ -120,7 +120,7 @@ listed order. T-08B.11 and T-08B.12 follow them.
     #211 (AR-25).
   - Fix: pending default for a hex or binary literal above `0xFFFF_FFFF` in
     `check_int` (AR-1).
-- [ ] T-08B.4 #166 (sema):
+- [x] T-08B.4 #166 (sema): ✅ (completed: 2026-12-04 02:35; red: the six-comparison case was accepted before; controls green before and after)
   - Cases (red): `b == 2`, `b == 1`, `b != 0`, and `b == n` (`n: i32`) each
     report one `E10200` "cannot convert '<int>' to 'bool' implicitly" at the
     integer operand; `b == 3000000000` reports exactly one `E10200`.
