@@ -131,7 +131,8 @@ Examples include:
 - Releasing a very deep `Box` list or `Array` tree uses C stack in proportion
   to its depth; raise the Amiga task stack for long ones.
 - A parameter whose type ends in `>>` followed by another parameter is a
-  syntax error; write `W<W<i32> >` (issue #169).
+  syntax error; write `W<W<i32> >` (issue #169). So is `>=` right after a
+  type-argument list; write `G<i32> = …` (issue #195).
 - Extents: a `sizeof` operand with a non-constant inner extent or a type
   parameter is measured instead of rejected (issue #176); a generic field
   with a `const` extent is rejected with `E10205` when used (issue #177).
@@ -142,8 +143,13 @@ Examples include:
   type (issue #181).
 - A 2 GiB module array with a fill initializer does not finish compiling
   (issue #180).
-- An overlay value passed as a call argument or bound by a local `const` is
-  accepted without `E10207` (issue #186); a `let` local reports it.
+- An overlay value passed to a generic parameter or bound by a local `const`
+  is accepted without `E10207` (issue #197); a `let` local reports it, twice
+  when it is annotated and initialized with the overlay literal (issue #196).
+- A row slice used only inside a function-pointer field is declared after
+  the struct, so the C does not build (issue #198).
+- A member read through a local that holds a member of a type-parameter
+  value is not checked per instance; the direct read `c.v.v` is (issue #199).
 - A type over 2 GiB that is never written (an inferred local, or an
   instance created by a generic body or a struct literal) is accepted but
   fails the m68k C build (issue #172); a written one reports `E11202`.
@@ -158,7 +164,7 @@ If you hit one, a minimal reproduction in an issue is valuable.
 |---|---|
 | Source nesting is limited to 1,024 levels and written types to 64 levels; deeper input reports `E20009` once per file | Bind parts to `let` locals, move code into helper functions, or use `switch` for a long `else if` chain |
 | The compiler reserves 512 MiB of address space for its thread; an address-space limit below it stops the binary with "cannot start the compiler thread". Type nesting and inline drop depth are bounded, so a 100,000-struct chain compiles on 8 MiB of stack | Raise `ulimit -v`, or allow overcommit |
-| Tens of thousands of module-level `const` or `let` bindings are slow to compile (about 75 s for 30,000 on a debug build), and a long chain of constants whose initializers use enum members, `sizeof`, or conditionals still folds recursively (issue #193) | Keep module-level bindings to a few thousand |
+| Tens of thousands of module-level `const` or `let` bindings are slow to compile (about 75 s for 30,000 on a debug build; issue #200), and a long chain of constants whose initializers use enum members, `sizeof`, or conditionals still folds recursively (issue #193) | Keep module-level bindings to a few thousand |
 | A 64-level type argument right after `name <` in a comparison reports `E20009` (issue #160) | Put the call in parentheses, or bind it to a local first |
 | Generic instances are limited to type arguments 96 levels deep and 1,024 type nodes, and to 4,096 instances per program; past these, `E10305` | Do not wrap a type parameter on each recursive call |
 | `sizeof` of a generic instance whose layout counts more than 4,096 instances along its paths (a branching generic chain 9 levels deep) reports `E10224` | Measure a smaller instance or a named non-generic struct |

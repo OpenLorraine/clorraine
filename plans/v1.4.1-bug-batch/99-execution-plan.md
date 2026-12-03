@@ -1,11 +1,11 @@
 # Task T-08: Fix the nine post-1.4.0 defects and ship v1.4.1
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 9/15 tasks (60%)
+> **Progress**: 10/15 tasks (67%)
 > **Reasoning**: high — parser, sema, ownership, codegen, and constant-folding changes, then a patch release
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
 > **Phase baseline tree**: 77436cc7f1c5d1ef65f71a938626cbc43ab44872 (branch `release-1.4.1`; scope mode: strict; the untracked `amiga-starter/` is unrelated user work and excluded)
-> **Last Updated**: 2026-12-03 18:40
+> **Last Updated**: 2026-12-03 19:05
 
 ## Objective
 
@@ -247,7 +247,7 @@ step stops for the owner's explicit go-ahead.
   - Run a 30,000-constant chain once by hand and record its time and stack in
     the commit message.
   - Green.
-- [ ] T-08.10 Known limitations sweep and follow-ups:
+- [x] T-08.10 Known limitations sweep and follow-ups: ✅ (completed: 2026-12-03 19:05; filed #195 `>=` split, #196 double report, #197 overlay argument and `const` sites, #198 row-slice ordering, #199 #189 through a local, #200 `global_init_order`, #201 the 500-level cap; rows added or re-cited for #195–#200)
   - Re-read both known-limitations files against all nine fixes.
   - Keep the narrowed residual rows:
     - #186 argument and `const` sites;
