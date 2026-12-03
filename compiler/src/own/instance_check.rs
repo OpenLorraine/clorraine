@@ -1941,6 +1941,92 @@ func main(): i32 { return 0; }
 "#;
         assert_eq!(errors_of(source, "E10215").len(), 1);
     }
+
+    /// Runs the semantic stage on one source and returns its output.
+    fn sema_of(source: &str) -> SemaOutput {
+        let mut sources = SourceMap::new();
+        let mut sink = Diagnostics::new(false, None);
+        let id = sources.add_file("test.clo".to_owned(), source.to_owned());
+        let program = Parser::new(&sources, id, &mut sink).parse_program();
+        let loaded = crate::load::load(vec![(id, program)], &mut sink);
+        crate::sema::check(&loaded, Profile::Host, &mut sink)
+    }
+
+    /// The recorded member paths of every opaque read in `body`, a generic
+    /// function over `c: U` next to `struct W<T> { v: T; }`.
+    fn projection_paths(body: &str) -> Vec<Vec<String>> {
+        let source = format!(
+            "module test;\nstruct W<T> {{ v: T; }}\n{body}\nfunc main(): i32 {{ return 0; }}\n"
+        );
+        sema_of(&source)
+            .opaque_projections
+            .iter()
+            .map(|projection| projection.path.clone())
+            .collect()
+    }
+
+    /// A dotted chain, its parenthesized spelling, and a single member each
+    /// record one opaque read that carries the whole member path.
+    #[test]
+    fn an_opaque_read_records_its_whole_member_path() {
+        let path = |members: &[&str]| members.iter().map(|member| (*member).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            projection_paths("func g<U>(c: U): i32 { return c.v.v; }"),
+            [path(&["v", "v"])]
+        );
+        assert_eq!(
+            projection_paths("func g<U>(c: U): i32 { return (c.v).v; }"),
+            [path(&["v", "v"])]
+        );
+        assert_eq!(
+            projection_paths("func g<U>(c: U): i32 { return c.v; }"),
+            [path(&["v"])]
+        );
+    }
+
+    /// The path resolves step by step on the substituted base: a present path
+    /// types the read, a missing member names the step's type, a raw step
+    /// needs `unsafe`, and a base that still names a parameter is left alone.
+    #[test]
+    fn a_member_path_resolves_one_step_at_a_time() {
+        let sema = sema_of(
+            "module test;\nstruct W<T> { v: T; }\nstruct R { v: raw W<i32>; }\nfunc main(): i32 { return 0; }\n",
+        );
+        let path = vec!["v".to_owned(), "v".to_owned()];
+        let w = |inner: Ty| Ty::struct_with("W", vec![inner]);
+
+        match resolve_projection_path(&sema, &w(w(Ty::i32_ty())), &path, false) {
+            ProjectionPath::Resolved { owner, member } => {
+                assert_eq!(owner, w(Ty::i32_ty()));
+                assert_eq!(member, Ty::i32_ty());
+            }
+            _ => panic!("a two-level W resolves `v.v`"),
+        }
+        match resolve_projection_path(&sema, &w(Ty::i32_ty()), &path, false) {
+            ProjectionPath::Missing { member, owner } => {
+                assert_eq!(member, "v");
+                assert_eq!(owner, Ty::i32_ty());
+            }
+            _ => panic!("`v.v` on W<i32> stops at the i32"),
+        }
+        let r = Ty::struct_("R");
+        assert!(matches!(
+            resolve_projection_path(&sema, &r, &path, false),
+            ProjectionPath::NeedsUnsafe
+        ));
+        assert!(matches!(
+            resolve_projection_path(&sema, &r, &path, true),
+            ProjectionPath::Resolved { .. }
+        ));
+        let param = Ty {
+            kind: TyKind::Param("U".to_owned()),
+            nullable: false,
+        };
+        assert!(matches!(
+            resolve_projection_path(&sema, &param, &path, false),
+            ProjectionPath::Unresolved
+        ));
+    }
 }
 
 /// Reports the loop's judgment when a recorded opaque iterable's substitution
@@ -2028,39 +2114,78 @@ fn check_opaque_projections(
             }
             let bound = crate::types::instance_bindings(&params, &instance.args);
             let substituted = crate::types::substitute(&projection.ty, &bound);
-            if crate::types::contains_param(&substituted) || substituted.is_unknown() {
-                continue;
+            match resolve_projection_path(sema, &substituted, &projection.path, projection.in_unsafe) {
+                ProjectionPath::Resolved { .. } | ProjectionPath::Unresolved => continue,
+                // A member reached through a substituted raw pointer is an
+                // implied dereference. The declaration cannot see the raw
+                // kind, so the unsafe gate is judged here unless the read
+                // sits inside an `unsafe` block.
+                ProjectionPath::NeedsUnsafe => {
+                    let op = crate::ffi::UnsafeOp::Deref;
+                    diagnostics.push(
+                        Diagnostic::error(op.code(), op.message(), projection.span)
+                            .with_help(op.help()),
+                    );
+                }
+                ProjectionPath::Missing { member, owner } => {
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "E10212",
+                            format!("'{member}' is not a member of '{}'", owner.display()),
+                            projection.span,
+                        )
+                        .with_help("check the declaration or the spelling"),
+                    );
+                }
             }
-            // A member reached through a substituted raw pointer is an implied
-            // dereference. The declaration cannot see the raw kind, so the
-            // unsafe gate is judged here unless the read sits inside an
-            // `unsafe` block.
-            if matches!(substituted.kind, TyKind::Raw(_)) && !projection.in_unsafe {
-                let op = crate::ffi::UnsafeOp::Deref;
-                diagnostics.push(
-                    Diagnostic::error(op.code(), op.message(), projection.span)
-                        .with_help(op.help()),
-                );
-                break;
-            }
-            if projection_resolves(sema, &substituted, &projection.name) {
-                continue;
-            }
-            diagnostics.push(
-                Diagnostic::error(
-                    "E10212",
-                    format!(
-                        "'{}' is not a member of '{}'",
-                        projection.name,
-                        substituted.display()
-                    ),
-                    projection.span,
-                )
-                .with_help("check the declaration or the spelling"),
-            );
             break;
         }
     }
+}
+
+/// How an opaque read's member path resolves on one instance's base type.
+enum ProjectionPath {
+    /// Every member resolves; `owner` is the type the final member is read
+    /// from and `member` is the type of the whole read.
+    Resolved { owner: Ty, member: Ty },
+    /// A step's type still names a parameter or is unknown, so this instance
+    /// cannot judge the read.
+    Unresolved,
+    /// A step reads through a `raw` pointer outside `unsafe`.
+    NeedsUnsafe,
+    /// `owner` has no member named `member`.
+    Missing { member: String, owner: Ty },
+}
+
+/// Resolves an opaque read's whole member path on a substituted base, one
+/// step at a time, exactly as the same read on a concrete value is typed.
+///
+/// Every step is judged on the type the previous step produced: a step
+/// through a `raw` pointer needs `unsafe` (unless `in_unsafe`), and a member
+/// the step's type does not have stops the walk at that member.
+fn resolve_projection_path(sema: &SemaOutput, base: &Ty, path: &[String], in_unsafe: bool) -> ProjectionPath {
+    let mut owner = base.clone();
+    let mut member = base.clone();
+    for name in path {
+        owner = member;
+        if crate::types::contains_param(&owner) || owner.is_unknown() {
+            return ProjectionPath::Unresolved;
+        }
+        if matches!(owner.kind, TyKind::Raw(_)) && !in_unsafe {
+            return ProjectionPath::NeedsUnsafe;
+        }
+        if !projection_resolves(sema, &owner, name) {
+            return ProjectionPath::Missing {
+                member: name.clone(),
+                owner,
+            };
+        }
+        let Some(next) = resolved_member_ty(sema, &owner, name) else {
+            return ProjectionPath::Unresolved;
+        };
+        member = next;
+    }
+    ProjectionPath::Resolved { owner, member }
 }
 
 /// Reports `E10201` when a recorded raw cast's substituted operand is a Box.
@@ -2320,10 +2445,11 @@ fn check_opaque_member_uses(
             continue;
         };
         // The projection and the use both record the whole read's span; both
-        // begin at the same place, so the start identifies the site.
+        // begin at the same place, so the start and the final member
+        // identify the site.
         let Some(projection) = sema.opaque_projections.iter().find(|projection| {
             projection.function == usage.function
-                && projection.name == usage.name
+                && projection.member() == usage.name
                 && projection.span.start == usage.span.start
         }) else {
             continue;
@@ -2335,10 +2461,11 @@ fn check_opaque_member_uses(
             }
             let bound = crate::types::instance_bindings(&params, &instance.args);
             let base = crate::types::substitute(&projection.ty, &bound);
-            if crate::types::contains_param(&base) || base.is_unknown() {
-                continue;
-            }
-            let Some(member) = resolved_member_ty(sema, &base, &usage.name) else {
+            // A path the instance cannot read is reported by the projection
+            // audit; the use has nothing to convert.
+            let ProjectionPath::Resolved { owner, member } =
+                resolve_projection_path(sema, &base, &projection.path, true)
+            else {
                 continue;
             };
             let expected = crate::types::substitute(&usage.expected, &bound);
@@ -2368,7 +2495,7 @@ fn check_opaque_member_uses(
                 continue;
             }
             if usage.sanctioned
-                && crate::types::converts_view_pointer_member(&base, &usage.name, &expected)
+                && crate::types::converts_view_pointer_member(&owner, &usage.name, &expected)
             {
                 continue;
             }
@@ -2420,22 +2547,21 @@ fn resolved_conditional_arm(
     if !arm_ty.is_unknown() {
         return arm_ty.clone();
     }
-    // Only a projection that names the arm's final member resolves it. A
-    // dotted or postfix chain such as `h.inner.n` records the inner opaque
-    // projection `h.inner`; resolving that prefix would type the whole arm as
-    // the inner struct and invent a conversion the concrete read never makes.
+    // Only a projection that names the arm's final member resolves it, and
+    // it resolves the read's whole path (`h.inner.n`), so the arm is typed as
+    // the member the read names, never as an inner prefix of it.
     let Some(projection) = sema.opaque_projections.iter().find(|projection| {
         projection.function == function
             && projection.span.start == span.start
-            && member == Some(projection.name.as_str())
+            && member == Some(projection.member())
     }) else {
         return arm_ty.clone();
     };
     let base = crate::types::substitute(&projection.ty, bindings);
-    if crate::types::contains_param(&base) || base.is_unknown() {
-        return arm_ty.clone();
+    match resolve_projection_path(sema, &base, &projection.path, true) {
+        ProjectionPath::Resolved { member, .. } => member,
+        _ => arm_ty.clone(),
     }
-    resolved_member_ty(sema, &base, &projection.name).unwrap_or_else(|| arm_ty.clone())
 }
 
 /// Reports a generic `len` operand's substituted length surface.

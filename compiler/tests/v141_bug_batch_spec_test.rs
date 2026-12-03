@@ -720,3 +720,110 @@ fn should_keep_accepting_a_tree_whose_type_parameter_names_differ() {
     );
     assert_eq!(accept_and_run("instance-distinct", &source), "1 1\n");
 }
+
+// ---------------------------------------------------------------------------
+// A member path read on a value of a type parameter is checked per instance.
+//
+// `c.v.v` on `c: U` names a path of members. Each instance resolves the
+// whole path on its own type argument: an instance that has the path reads
+// it, and one that lacks a member reports `E10212` at the read, as the same
+// read on a concrete value does. A step through a `raw` pointer needs
+// `unsafe`, as it does on a concrete value (`E10600`).
+// ---------------------------------------------------------------------------
+
+/// The generic helper `function`, then a `main` that builds a three-level
+/// `W` value `x` and prints `call`.
+fn member_path_program(function: &str, call: &str) -> String {
+    format!(
+        "\
+module m;
+import {{ println }} from std.io;
+struct W<T> {{ v: T; }}
+{function}
+func main(): i32 {{
+    let x: W<W<W<i32> > > = W<W<W<i32> > > {{ v: W<W<i32> > {{ v: W<i32> {{ v: 7 }} }} }};
+    println($\"{{{call}}}\");
+    return 0;
+}}
+"
+    )
+}
+
+#[test]
+fn should_reject_a_member_path_the_instance_does_not_have() {
+    let source = member_path_program("func g<U>(c: U): i32 { return c.v.v; }", "g(x.v.v)");
+    let sites = reject("path-missing", &source);
+    assert_eq!(codes(&sites), ["E10212"], "{sites:?}");
+    assert!(sites[0].0.contains("'v' is not a member of 'i32'"), "{sites:?}");
+    assert!(sites[0].1.ends_with("main.clo:4:31"), "the report is at `c.v.v`: {sites:?}");
+}
+
+#[test]
+fn should_read_a_member_path_the_instance_has() {
+    let source = member_path_program("func g<U>(c: U): i32 { return c.v.v; }", "g(x.v)");
+    assert_eq!(accept_and_run("path-present", &source), "7\n");
+}
+
+#[test]
+fn should_keep_checking_a_single_member_read_per_instance() {
+    let source = member_path_program("func h<U>(c: U): i32 { return c.v; }", "h(x.v.v)");
+    assert_eq!(accept_and_run("path-single", &source), "7\n");
+
+    let source = member_path_program("func h<U>(c: U): i32 { return c.v; }", "h(7)");
+    let sites = reject("path-single-missing", &source);
+    assert_eq!(codes(&sites), ["E10212"], "{sites:?}");
+    assert!(sites[0].1.ends_with("main.clo:4:31"), "{sites:?}");
+}
+
+#[test]
+fn should_accept_a_member_path_passed_to_a_concrete_parameter() {
+    let function = "\
+func idOf(v: i32): i32 { return v; }
+func g<T, U>(b: T, c: U): i32 { return idOf(c.v.v); }";
+    let source = member_path_program(function, "g(x, x.v)");
+    assert_eq!(accept_and_run("path-argument", &source), "7\n");
+}
+
+#[test]
+fn should_reject_a_store_through_a_member_path_the_instance_does_not_have() {
+    let source = member_path_program(
+        "func g<U>(borrow c: U): i32 { c.v.v = 1; return 0; }",
+        "g(x.v.v)",
+    );
+    let sites = reject("path-store", &source);
+    assert_eq!(codes(&sites), ["E10212"], "{sites:?}");
+}
+
+#[test]
+fn should_reject_a_parenthesized_member_path_the_instance_does_not_have() {
+    let source = member_path_program("func g<U>(c: U): i32 { return (c.v).v; }", "g(x.v.v)");
+    let sites = reject("path-paren", &source);
+    assert_eq!(codes(&sites), ["E10212"], "{sites:?}");
+}
+
+#[test]
+fn should_require_unsafe_at_a_raw_step_of_a_member_path() {
+    let program = |read: &str| {
+        format!(
+            "\
+module m;
+import {{ println }} from std.io;
+struct W<T> {{ v: T; }}
+struct R {{ v: raw W<i32>; }}
+func g<U>(c: U): i32 {{ let q = {read}; return q; }}
+func main(): i32 {{
+    let w = W<i32> {{ v: 7 }};
+    let p = unsafe raw W<i32>(&w);
+    let r = R {{ v: p }};
+    println($\"{{g(r)}}\");
+    return 0;
+}}
+"
+        )
+    };
+    let sites = reject("path-raw", &program("c.v.v"));
+    assert_eq!(codes(&sites), ["E10600"], "{sites:?}");
+    assert!(sites[0].1.ends_with("main.clo:5:32"), "the report is at `c.v.v`: {sites:?}");
+
+    assert_eq!(accept_and_run("path-raw-unsafe", &program("unsafe c.v.v")), "7\n");
+}

@@ -781,6 +781,7 @@ impl Checker<'_, '_> {
             if self.name_is_value(first) {
                 let mut ty = self.check_name(first, name.span);
                 let last = name.segments.len().saturating_sub(1);
+                let mut opaque = None;
                 for (index, segment) in name.segments[1..].iter().enumerate() {
                     // The final segment is the member the expression names; a
                     // view's pointer member is the read the conversion table
@@ -792,7 +793,7 @@ impl Checker<'_, '_> {
                         self.view_pointer_members
                             .insert(expr as *const Expr as usize);
                     }
-                    ty = self.member_type(&ty, segment, name.span);
+                    ty = self.chain_member_type(&ty, segment, name.span, &mut opaque);
                 }
                 return ty;
             }
@@ -902,10 +903,32 @@ impl Checker<'_, '_> {
             }
         }
         let mut ty = self.check_name(first, name.span);
+        let mut opaque = None;
         for segment in &name.segments[1..last] {
-            ty = self.member_type(&ty, segment, name.span);
+            ty = self.chain_member_type(&ty, segment, name.span, &mut opaque);
         }
         ty
+    }
+
+    /// Types one member of a dotted chain, extending an opaque read.
+    ///
+    /// Once a step reads a member of a type parameter, every later step of
+    /// the same chain is unknown at the declaration. Those steps are appended
+    /// to the step's recorded projection, `opaque`, so the instance audit
+    /// resolves the whole path (`c.v.v`) rather than only its first member.
+    fn chain_member_type(&mut self, ty: &Ty, segment: &str, span: Span, opaque: &mut Option<usize>) -> Ty {
+        if let Some(index) = *opaque {
+            if ty.is_unknown() && !ty.nullable {
+                self.opaque_projections[index].path.push(segment.to_owned());
+                return Ty::unknown();
+            }
+        }
+        let recorded = self.opaque_projections.len();
+        let member = self.member_type(ty, segment, span);
+        if self.opaque_projections.len() > recorded {
+            *opaque = Some(self.opaque_projections.len() - 1);
+        }
+        member
     }
 
     /// Types a member access: a struct field or an enum member.
@@ -919,6 +942,31 @@ impl Checker<'_, '_> {
         {
             self.view_pointer_members
                 .insert(expr as *const Expr as usize);
+        }
+        // A member of an opaque member read (`(c.v).v`) extends that read's
+        // path, exactly as the dotted spelling `c.v.v` does, so the instance
+        // audit resolves the whole path. The base is that read only when the
+        // last recorded projection covers exactly the base: the dotted name's
+        // own span for a dotted base (parentheses widen the expression's span
+        // but leave no node of their own), or the base's span for a member
+        // base this check has already extended. A projection recorded deeper
+        // inside the base, such as `w.mids` under `w.mids[i].inner`, is not
+        // the base's read and keeps its own path.
+        let read_span = match &base.kind {
+            ExprKind::Qualified(name) => Some(name.span),
+            ExprKind::Member { .. } => Some(base.span),
+            _ => None,
+        };
+        if let (Some(read_span), true) = (read_span, base_ty.is_unknown() && !base_ty.nullable) {
+            if let Some(projection) = self.opaque_projections.last_mut() {
+                if projection.span == read_span
+                    && self.function_name.as_deref() == Some(projection.function.as_str())
+                {
+                    projection.path.push(name.to_owned());
+                    projection.span = expr.span;
+                    return Ty::unknown();
+                }
+            }
         }
         // The projection records the whole read's span, not only the base's:
         // the instance audit must be able to tell a bare opaque member from a
@@ -1038,7 +1086,7 @@ impl Checker<'_, '_> {
                         self.opaque_projections.push(OpaqueProjection {
                             function,
                             ty: base_ty.clone(),
-                            name: name.to_owned(),
+                            path: vec![name.to_owned()],
                             in_unsafe: self.unsafe_depth > 0,
                             span,
                         });
@@ -1059,7 +1107,7 @@ impl Checker<'_, '_> {
                     self.opaque_projections.push(OpaqueProjection {
                         function,
                         ty: base_ty.clone(),
-                        name: name.to_owned(),
+                        path: vec![name.to_owned()],
                         in_unsafe: self.unsafe_depth > 0,
                         span,
                     });

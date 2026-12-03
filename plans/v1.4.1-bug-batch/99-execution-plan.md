@@ -1,11 +1,11 @@
 # Task T-08: Fix the nine post-1.4.0 defects and ship v1.4.1
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 7/15 tasks (47%)
+> **Progress**: 8/15 tasks (53%)
 > **Reasoning**: high — parser, sema, ownership, codegen, and constant-folding changes, then a patch release
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
 > **Phase baseline tree**: 77436cc7f1c5d1ef65f71a938626cbc43ab44872 (branch `release-1.4.1`; scope mode: strict; the untracked `amiga-starter/` is unrelated user work and excluded)
-> **Last Updated**: 2026-12-03 15:55
+> **Last Updated**: 2026-12-03 17:05
 
 ## Objective
 
@@ -186,7 +186,7 @@ step stops for the owner's explicit go-ahead.
   - Add the struct-field, generic, and plain-parameter cases.
   - Recurse into `Func` and collect the field types of every struct unit.
   - Green.
-- [ ] T-08.5 #189:
+- [x] T-08.5 #189: ✅ (completed: 2026-12-03 17:05; the two sema readers, `check_text_call` and `check_template`, match by span containment, which the whole-read span keeps correct, so they needed no change)
   - Add the cases:
 
     | Kind | Cases |

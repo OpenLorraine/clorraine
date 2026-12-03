@@ -139,8 +139,7 @@ Examples include:
   not build (issue #178); measure it in an extent or a function body.
 - `S {}` for a struct whose first field is a nested array or struct fails the
   strict C build (issue #179); `T {}` with an enum `T` emits an undeclared
-  type (issue #181), and a field access on a type-parameter value is not
-  checked per instance (issue #189).
+  type (issue #181).
 - A 2 GiB module array with a fill initializer does not finish compiling
   (issue #180).
 - An overlay value passed as a call argument or bound by a local `const` is

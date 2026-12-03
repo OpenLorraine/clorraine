@@ -260,15 +260,26 @@ pub struct OpaqueProjection {
     pub function: String,
     /// The base's declared type, still mentioning the parameter.
     pub ty: Ty,
-    /// The member's spelling.
-    pub name: String,
+    /// The members the read names from the base, in order: `["v", "v"]` for
+    /// `c.v.v` on `c: U`. The whole path is resolved per instance, because
+    /// the declaration cannot type any step after the first.
+    pub path: Vec<String>,
     /// True when the read sits inside an `unsafe` block.
     ///
     /// A substituted raw base still needs the gate; recording the context lets
     /// the instance audit accept the wrapped spelling and reject the bare one.
     pub in_unsafe: bool,
-    /// The read's span, for the diagnostic.
+    /// The whole read's span, for the diagnostic. Its start, with the path's
+    /// final member, identifies the read for the audits that look the
+    /// projection up from another record.
     pub span: Span,
+}
+
+impl OpaqueProjection {
+    /// The final member of the path: the member the whole read names.
+    pub fn member(&self) -> &str {
+        self.path.last().map(String::as_str).unwrap_or_default()
+    }
 }
 
 /// One value-form member read on a bare type parameter used at a destination.

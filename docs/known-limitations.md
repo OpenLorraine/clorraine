@@ -361,7 +361,6 @@ cases.
 | The zero value `S {}` of a struct whose first field is a nested array or a struct (`struct S { m: u8[8][3]; }`) (issue #179) | The emitted initializer fails the strict C build (`-Werror=missing-braces`). | Initialize the fields explicitly. |
 | A module-level array of 2^31 − 1 bytes with a fill initializer (`let g: u8[2147483647] = [; 0];`) (issue #180) | The compiler does not finish: the fill is expanded per element. | Allocate data that large at run time. |
 | `T {}` in a generic body instantiated with an enum (`make<E>()`) (issue #181) | Accepted, but the emitted C names an undeclared `ClT`. | Pass the value in instead of building it from `T`. |
-| A field access on a value of a type parameter in a generic body (`func g<U>(c: U): i32 { return c.v.v; }`) (issue #189) | Not checked per instance: an instance whose type has no such field is accepted and its emitted C does not build. | Pass the field's value in, or make the parameter a concrete struct type. |
 | A value that holds a `volatile` overlay by value passed as a call argument (`f(G<S0> {})`) or bound by a local `const` (issue #186) | Accepted without `E10207`; a `let` local, annotated or inferred, reports it. | Hold the overlay behind a `raw` pointer. |
 
 The enum member policy uses the target ABI layout for `sizeof`, so an enum
