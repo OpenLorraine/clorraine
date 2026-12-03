@@ -1,11 +1,11 @@
 # Task T-08: Fix the nine post-1.4.0 defects and ship v1.4.1
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 5/15 tasks (33%)
+> **Progress**: 6/15 tasks (40%)
 > **Reasoning**: high — parser, sema, ownership, codegen, and constant-folding changes, then a patch release
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
 > **Phase baseline tree**: 77436cc7f1c5d1ef65f71a938626cbc43ab44872 (branch `release-1.4.1`; scope mode: strict; the untracked `amiga-starter/` is unrelated user work and excluded)
-> **Last Updated**: 2026-12-03 14:35
+> **Last Updated**: 2026-12-03 15:10
 
 ## Objective
 
@@ -202,7 +202,7 @@ step stops for the owner's explicit go-ahead.
     readers.
   - Add impl tests for path resolution.
   - Green.
-- [ ] T-08.6 #190:
+- [x] T-08.6 #190: ✅ (completed: 2026-12-03 15:10; strict build of the 5,000-level chain measured at 2.8 s CPU in the container, so the 60 s bound stands)
   - Add the 5,000-level chain case, with `cc` under a 60 s CPU limit. The basis
     is about 2.7 s after the fix against 662 s before. If the time measured in
     the container after the fix is above 12 s, raise the bound to five times

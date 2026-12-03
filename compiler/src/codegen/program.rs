@@ -954,13 +954,18 @@ impl<'a> Emitter<'a> {
             // The empty value of a struct is a zeroed temporary returned
             // through a helper, exactly like the view helpers: the
             // C99-subset contract forbids the compound literal an empty
-            // return would otherwise spell.
+            // return would otherwise spell. The temporary is cleared with
+            // the shim's `cl_zero` (a `memset`) rather than a `{0}`
+            // initializer, which the C compiler would expand through every
+            // nested member: on a deep chain of structs that expansion makes
+            // the build time grow with the cube of the depth.
             lines.push(format!(
                 "static inline {} cl_zero_{}(void)",
                 unit.symbol, unit.symbol
             ));
             lines.push("{".to_owned());
-            lines.push(format!("    {} value = {{0}};", unit.symbol));
+            lines.push(format!("    {} value;", unit.symbol));
+            lines.push("    cl_zero(&value);".to_owned());
             lines.push("    return value;".to_owned());
             lines.push("}".to_owned());
             lines.push(String::new());

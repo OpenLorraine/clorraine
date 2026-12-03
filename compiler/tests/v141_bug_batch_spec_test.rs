@@ -628,3 +628,29 @@ void box(void *resource) { free(resource); puts(\"released\"); }
     let unit = scratch.write("unit.c", &format!("{emitted}\n{stub}"));
     assert_eq!(build_and_run("box-deleter", &scratch, &unit), "built\nreleased\n");
 }
+
+// ---------------------------------------------------------------------------
+// The emitted C of a deep struct chain builds in time close to linear.
+//
+// A struct's zero helper must not spell an initializer that the C compiler
+// expands through the whole nest.
+// ---------------------------------------------------------------------------
+
+/// How deep the chain of the build-time case is.
+const DEEP_CHAIN_LEVELS: usize = 5000;
+
+#[test]
+fn should_build_a_deep_struct_chain_within_the_c_compiler_bound() {
+    // The bound is `CC_TIMEOUT` (60 s of CPU): with linear zero helpers the
+    // strict build of this chain takes about 3 s, while helpers that spell a
+    // nested `{0}` took GCC about 660 s and 1.4 GB.
+    let mut source = String::from("module m;\nstruct S0 { s: String; }\n");
+    for level in 1..=DEEP_CHAIN_LEVELS {
+        source.push_str(&format!("struct S{level} {{ a: S{}; }}\n", level - 1));
+    }
+    source.push_str(&format!(
+        "func eat(take x: S{DEEP_CHAIN_LEVELS}): void {{ }}\nfunc main(): i32 {{ return 0; }}\n"
+    ));
+    let (scratch, c_path) = accept("deep-chain-zero", &source);
+    strict_object_within("deep-chain-zero", &scratch, &c_path, CC_TIMEOUT);
+}
