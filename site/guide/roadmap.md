@@ -19,8 +19,8 @@ Internal planning records are not published here.
 | v1.1 surfaces: `Box<T>`, ordinary `freedBy` deleters, C-hook trampolines | Done |
 | A500/Kickstart 1.3 baseline with OCS and 512 KB chip RAM | Done |
 | Linux x86_64 installer | Developer preview since v1.2.0: one command installs the CLI, the toolchain, the VS Code extension, and a starter project |
-| Windows 11 x64 installer | v1.3.0 developer preview: one PowerShell command, the same five steps |
-| VS Code extension with a Run in FS-UAE button | v1.3.0 developer preview, on the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=openlorraine.clorraine) |
+| Windows 11 x64 installer | Developer preview since v1.3.0: one PowerShell command, the same five steps |
+| VS Code extension with a Run in FS-UAE button | Developer preview since v1.3.0, on the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=openlorraine.clorraine) |
 | Language server over stdio | Developer preview since v1.2.0, installed by the Linux and Windows installers |
 | Apache 2.0 licensing with an output exception | Done |
 
@@ -55,6 +55,6 @@ See [Verification](/project/verification) for the full picture.
 ## Releases
 
 Release notes and artifacts are published on
-[GitHub Releases](https://github.com/OpenLorraine/clorraine/releases). **v1.3.0**
+[GitHub Releases](https://github.com/OpenLorraine/clorraine/releases). **v1.4.0**
 is the current developer preview for Linux x86_64 and Windows 11 x64; **v1.1.2**
 remains the latest stable release.

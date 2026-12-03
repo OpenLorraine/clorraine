@@ -2,8 +2,40 @@
 
 ## [Unreleased]
 
+No changes since v1.4.0.
+
+## [1.4.0] - 2026-12-03
+
 ### Changed
 
+- Operands are evaluated in source order (#41, #55): call arguments left to
+  right, the callee and the method receiver, binary operands, an index base
+  before its index, struct and array literal operands, assignment targets,
+  and compound assignment's old value. Module initializers follow the same
+  order (#104). `assert` evaluates its condition, then its message, then
+  tests the condition.
+- Owned temporaries are released at the end of their statement (#56): a
+  condition's temporaries right after each evaluation, before the body; an
+  element loop's iterable when the loop ends. A statement that may hand a
+  view onward keeps its temporaries until the function returns, as before.
+- C names never collide with the headers, the runtime, or each other (#42,
+  #61, #64). A local, parameter, struct field, or captured binding that is a
+  C keyword, a reserved identifier, or a name the emitted unit's headers or
+  runtime define is written with a `_0` suffix (`int` becomes `int_0`, `EOF`
+  becomes `EOF_0`); every other name keeps its spelling, and the old `cl_`
+  prefix for keywords is gone. Enum constants are emitted as their values
+  instead of C macros. A user function or global that would spell a generic
+  instance or a generated helper takes the `__user` suffix, and an `ffi`
+  declaration that spells an emitted helper reports `E11101`.
+- Every emitted function, initializer, lambda, and appended runtime file
+  starts with its own `#line` directive, so a C compiler message names the
+  right source line. `clorraine build`, `run`, and `emit` name sources inside
+  the working folder relative to it: the emitted C no longer holds your
+  absolute path, and an absolute and a relative invocation give the same C.
+- `clipboardWrite` accepts only one well-formed IFF `FORM` and refuses
+  anything else before opening the unit (#67); a raw write used to report
+  success for a clip the device then dropped or padded. `clipboardClear` writes the empty
+  `FTXT` clip instead of a zero-length one (spec section 14.18).
 - Data inclusion is marked staged. The specification's chapter 13 now has the
   `staged` status, and `embed` in a constant context (a module `const`, an
   array extent, a `case` label, or an enum member value) reports the new
@@ -113,7 +145,6 @@
   released at the end of their statement too, and taking `&n` of one, or a
   `raw Node` pointer in the program, no longer makes the compiler keep every
   call's owners until the function returns.
-
 - A drop of a large struct or fixed array is emitted through one generated
   `static` helper (`cl_drop__<type>`, `cl_drop_arr__<type>` for an array that
   releases more than 64 leaves, as a loop), and every drop of that type calls
@@ -128,6 +159,34 @@
 
 ### Fixed
 
+- A value-position `++` or `--` on an integer is emitted without signed C
+  overflow (#74), and a statement update through a dereference (`(*p)++`)
+  is no longer silently dropped.
+- Reassigning an owned value from an expression that reads the old value
+  (a view of a `String` it owns, for example) no longer uses it after it is
+  freed, and `continue` in an element loop over a fresh owning iterable no
+  longer crashes.
+- A module initializer keeps the runtime checks of a struct literal stored
+  field by field in a `?:` arm (#116).
+- Amiga interrupt servers (VBlank and ports) no longer stop the servers
+  after them from running (#72).
+- `cardPresent` and `cardStatus` no longer remove `card.resource` (#71), and
+  `storeNonvolatile` no longer reads past the end of a slice whose length is
+  not a multiple of ten.
+- Layer drawing (`layerFill`, `layerClear`, `layerText`) waits for the
+  blitter before it returns, so the program sees the drawing (#77). The
+  screen capture reads 2.0+ colours correctly (#69), and sprites are blanked
+  when their screen closes.
+- Classic menu headers and items are laid out from the screen font instead
+  of all drawing at one position (#78); the arrow pointer has a complete
+  sprite image (#79); every GadTools gadget is attached, drawn, and freed
+  (#70).
+- `setCurrentDir` restores the directory the program started in on every
+  exit, including a fault and Ctrl-C, and never unlocks the Shell's lock.
+  The directory helpers allocate their `FileInfoBlock` aligned, and below
+  Kickstart 2.0 device I/O goes through chip memory.
+- Both installers say why the emulator and hello steps are skipped when the
+  toolchain is not installed, and how to add it later (#98).
 - The C name list holds `realpath` and `ptsname_r`, which glibc declares at
   file scope under `_FORTIFY_SOURCE`; Ubuntu's GCC turns that on by default
   from `-O1`. A local, parameter, field, or captured binding with either name

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0
+
+- The version follows Clorraine 1.4.0; the extension itself is unchanged.
+  The 1.4.0 compiler and language server, which the installers bring, no
+  longer hang or crash on deeply nested or recursive code.
+
 ## 1.3.0
 
 - Published on the Visual Studio Marketplace; the Clorraine installers now

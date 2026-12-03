@@ -1,6 +1,6 @@
-# Known Limitations (v1.3)
+# Known Limitations (v1.4)
 
-This document records the accepted limitations of Clorraine v1.0 through v1.3. It is deliberately short: a new
+This document records the accepted limitations of Clorraine v1.0 through v1.4. It is deliberately short: a new
 accepted limitation must be added here and to the production-readiness ambiguity register before
 release.
 
@@ -449,7 +449,7 @@ C-hook trampoline surfaces.
 
 ## 15. Linux installer (developer preview)
 
-v1.3.0 is a developer preview, published as a GitHub prerelease for Linux
+v1.4.0 is a developer preview, published as a GitHub prerelease for Linux
 x86_64 and Windows 11 x64 (section 17). One command installs the CLI, the rc24 toolchain, the VS Code extension,
 and a starter project; see [Linux CLI](linux-cli.md).
 

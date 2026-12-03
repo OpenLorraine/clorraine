@@ -4,7 +4,7 @@
 
 # Clorraine
 
-> **Developer preview.** Clorraine is under active development. The v1.3.0
+> **Developer preview.** Clorraine is under active development. The v1.4.0
 > builds for Linux and Windows are a public prerelease; expect changes. macOS is
 > on the way.
 
@@ -17,7 +17,7 @@ existing Amiga toolchains. The language and LorraineOS are designed together.
 Linux x86_64, glibc 2.38 or newer. One command:
 
 ```sh
-curl -fsSL https://github.com/OpenLorraine/clorraine/releases/download/v1.3.0/install.sh -o clorraine-install.sh && sh clorraine-install.sh
+curl -fsSL https://github.com/OpenLorraine/clorraine/releases/download/v1.4.0/install.sh -o clorraine-install.sh && sh clorraine-install.sh
 ```
 
 The installer walks you through five steps:
@@ -45,7 +45,7 @@ cd my-game && code .
 Open `main.clo`, change the message or the colours, and press **Run in FS-UAE**
 in the editor title bar. You supply the licensed Kickstart ROM; Clorraine never
 bundles or mirrors it. The
-[release page](https://github.com/OpenLorraine/clorraine/releases/tag/v1.3.0)
+[release page](https://github.com/OpenLorraine/clorraine/releases/tag/v1.4.0)
 has the details, including checksum verification.
 
 ## Install on Windows
@@ -53,7 +53,7 @@ has the details, including checksum verification.
 Windows 11 x64. In Windows PowerShell (not as administrator):
 
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://github.com/OpenLorraine/clorraine/releases/download/v1.3.0/install.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://github.com/OpenLorraine/clorraine/releases/download/v1.4.0/install.ps1 | iex"
 ```
 
 The same five steps install the CLI for your account; only the rc24

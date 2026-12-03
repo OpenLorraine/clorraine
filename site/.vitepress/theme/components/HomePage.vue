@@ -10,7 +10,7 @@ import { withBase } from "vitepress";
         <div class="cl-hero__copy">
           <p class="cl-kicker">
             <span class="cl-kicker__dot" aria-hidden="true"></span>
-            Developer preview · v1.3.0 · Linux · Windows
+            Developer preview · v1.4.0 · Linux · Windows
           </p>
           <h1>
             A safe systems language
@@ -107,13 +107,13 @@ import { withBase } from "vitepress";
           <div class="cl-terminal__bar">
             <span class="cl-dots" aria-hidden="true"><i></i><i></i><i></i></span>
             <span class="cl-terminal__file">Linux · Windows</span>
-            <span class="cl-terminal__tag">v1.3.0 preview</span>
+            <span class="cl-terminal__tag">v1.4.0 preview</span>
           </div>
           <pre class="cl-code cl-code--wrap"><code><span class="tok-comment"># install on Linux x86_64</span>
-curl -fsSL https://github.com/OpenLorraine/clorraine/releases/download/v1.3.0/install.sh -o clorraine-install.sh &amp;&amp; sh clorraine-install.sh
+curl -fsSL https://github.com/OpenLorraine/clorraine/releases/download/v1.4.0/install.sh -o clorraine-install.sh &amp;&amp; sh clorraine-install.sh
 
 <span class="tok-comment"># install on Windows 11 x64 (PowerShell)</span>
-powershell -ExecutionPolicy ByPass -c "irm https://github.com/OpenLorraine/clorraine/releases/download/v1.3.0/install.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://github.com/OpenLorraine/clorraine/releases/download/v1.4.0/install.ps1 | iex"
 
 <span class="tok-comment"># then, any time</span>
 clorraine new my-game
