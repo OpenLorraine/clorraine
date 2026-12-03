@@ -99,7 +99,7 @@ list the others.
 Every fix in this release comes with a test that fails without it. Before a
 release, the full gate boots emulated A500, A600, A1200, and A4000 machines and
 checks what the programs actually do there. Then the release is installed fresh
-on Linux and Windows and tried by hand.
+and tried by hand.
 
 ## What's next
 
