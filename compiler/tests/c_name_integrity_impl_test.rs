@@ -137,6 +137,10 @@ struct Leg {
 /// lines.
 const GCC_LEVELS: &[&str] = &["-O0", "-O2", "-Os"];
 
+/// The optimizing levels of [`GCC_LEVELS`]; glibc ignores `_FORTIFY_SOURCE`
+/// without optimization.
+const FORTIFY_LEVELS: &[&str] = &["-O2", "-Os"];
+
 /// Turns a slice of flag literals into owned arguments.
 fn owned(flags: &[&str]) -> Vec<String> {
     flags.iter().map(|flag| (*flag).to_owned()).collect()
@@ -154,6 +158,18 @@ fn sdk_legs() -> Vec<Leg> {
             aux_info: true,
             define_dir: None,
             levels: GCC_LEVELS,
+        },
+        // Ubuntu's GCC predefines `_FORTIFY_SOURCE` from `-O1`, and glibc then
+        // declares its fortified functions (`realpath`, `ptsname_r`) at file
+        // scope. The image's Debian GCC does not, so this leg turns it on.
+        Leg {
+            name: "host-fortify",
+            profile: "host",
+            compiler: "cc".to_owned(),
+            flags: owned(&["-std=c99", "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=3"]),
+            aux_info: true,
+            define_dir: None,
+            levels: FORTIFY_LEVELS,
         },
         Leg {
             name: "host-windows",

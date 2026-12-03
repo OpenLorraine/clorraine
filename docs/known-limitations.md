@@ -167,11 +167,10 @@ the freestanding profile, vbcc's target headers, and the rc24 toolchain's GCC.
 Each GCC leg is read at the debug, release, and size optimization levels. The
 host glibc names include the functions glibc declares only under
 `_FORTIFY_SOURCE` (`realpath`, `ptsname_r`), which Ubuntu's GCC enables by
-default from `-O1` and the SDK image's Debian GCC does not. A test re-reads
-every available leg and fails, naming each missing name, when a header or shim
-change adds one; the fortified declarations are re-read only where the C
-compiler enables fortification, which is the host-only GitHub Actions job on
-Ubuntu, not the SDK image's `make check`.
+default from `-O1` and the SDK image's Debian GCC does not; a separate host
+leg reads the unit with `_FORTIFY_SOURCE=3` so `make check` sees them too. A
+test re-reads every available leg and fails, naming each missing name, when a
+header or shim change adds one.
 
 | Limit | Effect | Guidance |
 |---|---|---|
