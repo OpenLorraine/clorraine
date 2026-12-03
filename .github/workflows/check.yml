@@ -1,7 +1,11 @@
 name: check
 
+# Actions minutes are limited, and the local `make check` and `make verify`
+# are the gates, so only `main` and pull requests run here; a release tag is
+# never pushed without its commit having passed `make verify` locally.
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 

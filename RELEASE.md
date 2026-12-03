@@ -52,11 +52,15 @@ legs of `make verify` on a private Xvfb display.
    guides) describe this release.
 3. **Gate.** `make verify` on the release commit.
 4. **Tag.** Push tag `vX.Y.Z` on the release commit.
-5. **Dry run.** Dispatch `publish-vscode` from the tag with `dry_run` ticked;
-   the summary must show version `X.Y.Z` and a VSIX SHA-256.
-6. **Publish the extension.** Dispatch again from the tag with `dry_run`
-   unticked. Record the run ID and the VSIX SHA-256 from its summary, and
-   check that the Marketplace lists `openlorraine.clorraine` `X.Y.Z`.
+5. **Extension check.** `make vscode-check` on the tagged commit: it packages
+   and audits the extension and runs the packaged client. There is no
+   Actions dry run, because Actions minutes are limited and the publish
+   dispatch's build job packages and audits the same way before anything is
+   published.
+6. **Publish the extension.** Dispatch `publish-vscode` from the tag with
+   `dry_run` unticked. Record the run ID and the VSIX SHA-256 from its
+   summary, and check that the Marketplace lists `openlorraine.clorraine`
+   `X.Y.Z`.
 7. **Candidate.** `make dist` and `make dist-verify`. Write the asset table
    from `build/dist/SHA256SUMS` into a working copy of `RELEASE-NOTES.md` in
    place of its `PENDING-CHECKSUMS` line, for `--notes-file` in step 10. Do not

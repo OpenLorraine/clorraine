@@ -78,8 +78,10 @@ Rust workspace.
 Run from the repository root. The Docker SDK image is the pinned toolchain. Use
 `make -C docker exec CMD="..."` for one command inside it; do not nest quotes in
 `CMD`. A host-only GitHub Actions workflow (`.github/workflows/check.yml`) runs
-the spec check and workspace tests on push and pull request; it is not the
-acceptance gate. `make check` and `make verify` remain authoritative.
+the spec check and workspace tests on pushes to `main` and on pull requests; it
+is not the acceptance gate. `make check` and `make verify` remain
+authoritative. Actions minutes are limited: verify locally, never push only to
+see CI, and batch pushes.
 
 | Command | Purpose |
 |---------|---------|

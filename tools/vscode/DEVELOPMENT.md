@@ -30,9 +30,10 @@ logo changes; ImageMagick's built-in SVG renderer drops the arc.
 ## Publishing
 
 `.github/workflows/publish-vscode.yml` publishes to the Visual Studio
-Marketplace with Trusted Publishing; `RELEASE.md` owns the procedure. Dispatch
-it from `main` with `dry_run` ticked to build and audit only; publishing needs
-a dispatch from the release tag with `dry_run` unticked, and
+Marketplace with Trusted Publishing; `RELEASE.md` owns the procedure. A
+dispatch with `dry_run` ticked builds and audits only; a release checks the
+package locally with `make vscode-check` instead, to save Actions minutes.
+Publishing needs a dispatch from the release tag with `dry_run` unticked, and
 `scripts/release-version.mjs` refuses any tag that differs from the compiler
 and manifest versions.
 
