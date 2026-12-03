@@ -7320,7 +7320,10 @@ void cl_window_text_draw(void *window_handle, void *font_handle, LONG x,
     (void)SetFont(rast_port, old_font);
 }
 
-/* Create a front layer over a caller-owned bitmap. */
+/* Create a front layer over a caller-owned bitmap. Creating and deleting a
+ * layer blit (on Kickstart 2.0 and later they also backfill), so each call
+ * waits for the blitter: the program may read or free the bitmap as soon as
+ * this returns. */
 void *cl_layer_new(void *bitmap_handle, LONG x0, LONG y0, LONG x1, LONG y1)
 {
     cl_video_bitmap *bitmap = (cl_video_bitmap *)bitmap_handle;
@@ -7347,6 +7350,7 @@ void *cl_layer_new(void *bitmap_handle, LONG x0, LONG y0, LONG x1, LONG y1)
     }
     layer = CreateUpfrontLayer(info, &bitmap->bitmap,
                                x0, y0, x1, y1, LAYERSIMPLE, NULL);
+    WaitBlit();
     if (layer == NULL) {
         DisposeLayerInfo(info);
         return NULL;
@@ -7355,6 +7359,7 @@ void *cl_layer_new(void *bitmap_handle, LONG x0, LONG y0, LONG x1, LONG y1)
         (ULONG)sizeof *handle, MEMF_ANY | MEMF_CLEAR);
     if (handle == NULL) {
         (void)DeleteLayer(0, layer);
+        WaitBlit();
         DisposeLayerInfo(info);
         return NULL;
     }
@@ -7371,7 +7376,9 @@ void *cl_layer_new(void *bitmap_handle, LONG x0, LONG y0, LONG x1, LONG y1)
     return handle;
 }
 
-/* Delete the layer; the screen and bitmap stay caller-owned. */
+/* Delete the layer; the screen and bitmap stay caller-owned. The delete may
+ * blit a backfill into the bitmap, so the call waits for the blitter before
+ * the caller can free the bitmap. */
 void cl_layer_free(void *handle)
 {
     cl_layer *layer = (cl_layer *)handle;
@@ -7393,6 +7400,7 @@ void cl_layer_free(void *handle)
         }
         cl_layer_unclip(layer);
         deleted = DeleteLayer(0, layer->layer);
+        WaitBlit();
         if (!deleted) {
             /* The layer is still live; leak the Layer_Info rather than dispose
              * it under the library. */
@@ -7409,7 +7417,8 @@ void cl_layer_free(void *handle)
     FreeMem(layer, (ULONG)sizeof *layer);
 }
 
-/* Move the layer by a delta. */
+/* Move the layer by a delta. The move blits the layer's contents, so the
+ * call waits for the blitter before it returns. */
 BOOL cl_layer_move(void *handle, LONG dx, LONG dy)
 {
     cl_layer *layer = (cl_layer *)handle;
@@ -7417,6 +7426,7 @@ BOOL cl_layer_move(void *handle, LONG dx, LONG dy)
     LONG min_y;
     LONG max_x;
     LONG max_y;
+    LONG moved;
 
     if (layer == NULL || layer->layer == NULL) {
         return FALSE;
@@ -7429,10 +7439,13 @@ BOOL cl_layer_move(void *handle, LONG dx, LONG dy)
         max_x >= layer->bitmap_width || max_y >= layer->bitmap_height) {
         return FALSE;
     }
-    return MoveLayer(0, layer->layer, dx, dy) ? TRUE : FALSE;
+    moved = MoveLayer(0, layer->layer, dx, dy);
+    WaitBlit();
+    return moved ? TRUE : FALSE;
 }
 
-/* Resize the layer by a delta. */
+/* Resize the layer by a delta. The resize blits, so the call waits for the
+ * blitter before it returns. */
 BOOL cl_layer_size(void *handle, LONG dw, LONG dh)
 {
     cl_layer *layer = (cl_layer *)handle;
@@ -7451,6 +7464,7 @@ BOOL cl_layer_size(void *handle, LONG dw, LONG dh)
         return FALSE;
     }
     result = SizeLayer(0, layer->layer, dw, dh);
+    WaitBlit();
     if (result) {
         layer->width += (int)dw;
         layer->height += (int)dh;

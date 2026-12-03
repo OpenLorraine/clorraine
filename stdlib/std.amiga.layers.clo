@@ -63,8 +63,8 @@ export func layerSize(borrow layer: Layer, dw: i32, dh: i32): bool {
 /// Fills an inclusive rectangle in the layer; the layer clip applies.
 ///
 /// The call returns after the blitter has finished, so the program may read
-/// the bitmap with the CPU straight away. `layerClear` and `layerText` wait the
-/// same way; `layerMove`, `layerSize`, `newLayer`, and `freeLayer` do not.
+/// the bitmap with the CPU straight away. `layerClear`, `layerText`,
+/// `layerMove`, `layerSize`, `newLayer`, and `freeLayer` wait the same way.
 export func layerFill(borrow layer: Layer, x1: i32, y1: i32, x2: i32, y2: i32, pen: u8): void {
     cl_layer_fill(layer, x1, y1, x2, y2, pen);
 }

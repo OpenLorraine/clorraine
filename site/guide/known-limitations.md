@@ -63,10 +63,8 @@ edge cases and their workarounds, is
   network proves a TCP echo through `tcpEcho`. Nonvolatile stores pad with
   zeros; vbcc builds do not guard against the 3.1 library's `DeleteNV`
   changing register D2. The full list is in the authoritative document.
-- **Some layer calls return before the blitter finishes.** `layerFill`,
-  `layerClear`, and `layerText` wait for the blitter; `layerMove`,
-  `layerSize`, `newLayer`, and `freeLayer` do not yet (issue #141). Screen
-  captures hold the drawing queued before the call.
+- **Screen captures hold the drawing queued before the call.** The layer
+  calls all wait for the blitter; the gate proves this on Kickstart 1.3.
 - **Menu item labels are invisible on custom screens** (issue #142). Menus are
   laid out from the screen font and refused when they would pass the screen,
   but the labels share the menu box's pen; command keys still work.

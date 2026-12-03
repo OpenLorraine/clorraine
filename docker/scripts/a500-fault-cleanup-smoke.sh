@@ -78,7 +78,7 @@ CASES=(
     "break-timer|waiting\n***Break|fail|-|break"
     "break-own-mask|waiting\nbreak bit|ok|-|break"
     "irq-probe|-|ok|-|irq"
-    "blit-race|blitrace: ok last true same true|ok|-"
+    "blit-race|blitrace: ok last true same true move true size true new true free true|ok|-"
     "sprite-close|spriteclose: ok|ok|chip"
     "menu-limits|menulimits: ok menus 8 long false|ok|-"
     "cd-twice|cdtwice: ok a true b true|ok|-"

@@ -1,14 +1,26 @@
-// Blitter-wait probe for Kickstart 1.3: a layer fill runs on the blitter, and
-// the program reads the same bitmap with the CPU straight after the call. The
-// fill must be finished when layerFill returns, so the last pixel it writes is
-// already set and the bitmap does not change afterwards.
+// Blitter-wait probe for Kickstart 1.3: the layer calls that blit return only
+// once the blitter is done with the bitmap, so the program can read it with
+// the CPU straight after each call. A full-bitmap fill must have set its last
+// pixel and leave the bitmap unchanged afterwards. Then, on a cleared bitmap,
+// a filled layer is moved, resized, covered by a second layer, and freed
+// again; after each call the bitmap must not change any more, which is what a
+// finished blit looks like to a CPU reader.
 module robustness.protocol.blit_race;
 
-import { Bitmap, newBitmap, freeBitmap, bitmapPlaneBit, bitmapChecksum }
+import { Bitmap, newBitmap, freeBitmap, bitmapPlaneBit, bitmapChecksum, bitmapClear }
     from std.amiga.video;
-import { Layer, newLayer, freeLayer, layerFill } from std.amiga.layers;
+import { Layer, newLayer, freeLayer, layerFill, layerMove, layerSize } from std.amiga.layers;
 import { delayTicks } from std.amiga.dos;
 import { println } from std.io;
+
+/// True when the bitmap does not change over two ticks: no blit is still
+/// writing into it.
+func settled(borrow bitmap: Bitmap): bool {
+    let first: u32 = bitmapChecksum(bitmap);
+    delayTicks(2);
+    let second: u32 = bitmapChecksum(bitmap);
+    return first == second;
+}
 
 func main(): i32 {
     let made: Bitmap? = newBitmap(320, 256, 1);
@@ -25,12 +37,37 @@ func main(): i32 {
     let layer: Layer = layerMade;
     layerFill(layer, 0, 0, 319, 255, 1);
     let last: bool = bitmapPlaneBit(bitmap, 0, 319, 255);
-    let first: u32 = bitmapChecksum(bitmap);
-    delayTicks(2);
-    let second: u32 = bitmapChecksum(bitmap);
-    let same: bool = first == second;
+    let same: bool = settled(bitmap);
     freeLayer(layer);
+
+    // Only the moving layer holds set bits, so every later blit moves set
+    // bits onto clear ones and an unfinished blit shows in the checksum.
+    bitmapClear(bitmap, 0);
+    let boxMade: Layer? = newLayer(bitmap, 0, 0, 159, 127);
+    if (boxMade == null) {
+        println("blitrace: err box");
+        freeBitmap(bitmap);
+        return 1;
+    }
+    let box: Layer = boxMade;
+    layerFill(box, 0, 0, 159, 127, 1);
+    let movedOk: bool = layerMove(box, 8, 8);
+    let moved: bool = movedOk && settled(bitmap);
+    let sizedOk: bool = layerSize(box, 16, 16);
+    let sized: bool = sizedOk && settled(bitmap);
+    let coverMade: Layer? = newLayer(bitmap, 120, 64, 279, 191);
+    if (coverMade == null) {
+        println("blitrace: err cover");
+        freeLayer(box);
+        freeBitmap(bitmap);
+        return 1;
+    }
+    let cover: Layer = coverMade;
+    let created: bool = settled(bitmap);
+    freeLayer(cover);
+    let freed: bool = settled(bitmap);
+    freeLayer(box);
     freeBitmap(bitmap);
-    println($"blitrace: ok last {last} same {same}");
+    println($"blitrace: ok last {last} same {same} move {moved} size {sized} new {created} free {freed}");
     return 0;
 }

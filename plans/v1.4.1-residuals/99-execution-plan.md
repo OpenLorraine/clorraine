@@ -1,7 +1,7 @@
 # Task T-08 Phase B: Fix the v1.4.1 residuals (#205's eight plus #207 and #208)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 8/12 tasks (67%)
+> **Progress**: 9/12 tasks (75%)
 > **Reasoning**: high — parser, sema, and per-instance rule changes plus two Amiga shim fixes with FS-UAE gates
 > **Register**: [00-ambiguity-register.md](00-ambiguity-register.md) (✅ GATE PASSED; AR-1–AR-23)
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
@@ -188,7 +188,7 @@ listed order. T-08B.11 and T-08B.12 follow them.
     function's type parameters and not a value reports `E10219`, both in
     `check_name` (`compiler/src/sema/expr.rs:138`, beside the `Box` branch at
     `:153–161`) and for a dotted name's head in `check_qualified` (`:741–803`).
-- [ ] T-08B.9 #141 (Amiga shim):
+- [x] T-08B.9 #141 (Amiga shim): ✅ (completed: 2026-12-04 05:55; red: the source-shape case failed at `CreateUpfrontLayer`; the probe builds for hosted-amiga-13; the on-target run is in the T-08B.11 gate)
   - Case (red): extend `the_layer_helpers_wait_for_the_blitter_before_returning`
     in `compiler/tests/amiga_protocol_impl_test.rs` (AR-20): within each of
     `cl_layer_new`, `cl_layer_free`, `cl_layer_move`, and `cl_layer_size`, every

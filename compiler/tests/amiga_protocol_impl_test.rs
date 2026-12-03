@@ -172,10 +172,37 @@ fn the_nonvolatile_delete_protects_d2_across_the_library_call() {
     );
 }
 
-/// The three layer helpers wait for the blitter after their drawing call, so
-/// a CPU read of the same bitmap right after the call sees the finished
-/// drawing. The text helper waits before it restores the font, which does not
-/// blit.
+/// Asserts that every call of `call` in `haystack` is a statement directly
+/// followed by `WaitBlit();`, so no path through the function returns while
+/// the blit that call started may still run.
+fn assert_each_call_waits(tag: &str, haystack: &str, call: &str) {
+    let mut found = 0;
+    let mut from = 0;
+    while let Some(at) = haystack[from..].find(call) {
+        let start = from + at;
+        let end = start
+            + haystack[start..]
+                .find(";\n")
+                .unwrap_or_else(|| panic!("{tag}: {call} has no statement end in:\n{haystack}"))
+            + 2;
+        assert!(
+            haystack[end..].trim_start().starts_with("WaitBlit();"),
+            "{tag}: the {call} statement is not directly followed by WaitBlit() in:\n{haystack}"
+        );
+        found += 1;
+        from = end;
+    }
+    assert!(found > 0, "{tag}: no {call} call in:\n{haystack}");
+}
+
+/// The layer helpers wait for the blitter after each layers.library call that
+/// blits, so a CPU read of the same bitmap right after the call sees the
+/// finished result, and a bitmap freed right after a layer is freed is not
+/// still being written. The drawing helpers wait after their drawing call;
+/// the text helper waits before it restores the font, which does not blit.
+/// Creating, deleting, moving, and resizing a layer blit too (on Kickstart
+/// 2.0 and later creating and deleting also backfill), including the delete
+/// on the creation helper's out-of-memory path.
 #[test]
 fn the_layer_helpers_wait_for_the_blitter_before_returning() {
     let source = shim("shim_hosted_amiga.c");
@@ -199,6 +226,18 @@ fn the_layer_helpers_wait_for_the_blitter_before_returning() {
             "(void)SetFont(rast_port, old_font);\n}",
         ],
     );
+    let new = body(
+        &source,
+        "void *cl_layer_new(void *bitmap_handle, LONG x0, LONG y0, LONG x1, LONG y1)",
+    );
+    assert_each_call_waits("new", new, "CreateUpfrontLayer(");
+    assert_each_call_waits("new", new, "DeleteLayer(");
+    let free = body(&source, "void cl_layer_free(void *handle)");
+    assert_each_call_waits("free", free, "DeleteLayer(");
+    let moved = body(&source, "BOOL cl_layer_move(void *handle, LONG dx, LONG dy)");
+    assert_each_call_waits("move", moved, "MoveLayer(");
+    let sized = body(&source, "BOOL cl_layer_size(void *handle, LONG dw, LONG dh)");
+    assert_each_call_waits("size", sized, "SizeLayer(");
 }
 
 /// The capture opens graphics itself before it creates the file, waits for

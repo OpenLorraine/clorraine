@@ -595,11 +595,13 @@ that reaches them.
 
 ## 20. Graphics: blitter waits, captures, and sprites
 
-- **Blitter waits.** `layerFill`, `layerClear`, and `layerText` return after
-  the blitter has finished, so a CPU read of the same bitmap sees the drawing.
-  `layerMove`, `layerSize`, `newLayer`, and `freeLayer` still return before the
-  blitter finishes (issue #141); a program that reads the bitmap with the CPU
-  right after one of them can see a partial result.
+- **Blitter waits.** `layerFill`, `layerClear`, `layerText`, `layerMove`,
+  `layerSize`, `newLayer`, and `freeLayer` return after the blitter has
+  finished, so a CPU read of the same bitmap sees the result, and a bitmap
+  freed after its layer is not still being written. The target gate proves
+  this on Kickstart 1.3 only (`make sdk-a500-fault-cleanup`); the backfill
+  that Kickstart 2.0 and later add to `newLayer` and `freeLayer` is covered by
+  the same wait but not run on target.
 - **Captures.** `saveScreen` and `savePublicScreen` wait for the blitter once
   and then write the planes with DOS I/O. They hold the drawing queued before
   the call; another task drawing on a public screen during the write can show
