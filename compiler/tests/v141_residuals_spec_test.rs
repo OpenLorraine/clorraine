@@ -846,3 +846,48 @@ func main(): i32 {
     let sites = reject("overlay-annotated-outer", &source);
     assert_eq!(codes(&sites), ["E10207"], "{sites:?}");
 }
+
+// ---------------------------------------------------------------------------
+// A local `const`, and an argument to a generic parameter, cannot hold an
+// overlay by value.
+//
+// Spec 07 STR-16: an overlay value cannot be a local or travel by value. A
+// local `const` reports `E10207` at its name, as a `let` does; an argument
+// whose parameter is a bare type parameter reports at the argument, the
+// instantiation site (spec 06 §8).
+// ---------------------------------------------------------------------------
+
+/// Declarations shared by the overlay cases: an overlay `S0`, a struct `S1`
+/// that holds it, and a generic wrapper `G<T>`.
+const OVERLAY_DECLS: &str = "struct S0 { ctrl: volatile u16; }
+struct S1 { a: S0; }
+struct G<T> { v: T; }";
+
+#[test]
+fn should_reject_a_local_const_that_holds_an_overlay() {
+    let source = generic_program(OVERLAY_DECLS, "    const k = S1 {};\n    const j: S1 = S1 {};");
+    let sites = reject("overlay-const", &source);
+    assert_eq!(codes(&sites), ["E10207", "E10207"], "{sites:?}");
+    assert!(sites[0].1.ends_with("main.clo:8:11"), "at the name: {sites:?}");
+    assert!(sites[1].1.ends_with("main.clo:9:11"), "at the name: {sites:?}");
+}
+
+#[test]
+fn should_reject_an_overlay_passed_to_a_generic_parameter() {
+    let decls = format!("{OVERLAY_DECLS}\nfunc take1<T>(take g: T): void {{ }}");
+    let sites = reject("overlay-generic-arg", &generic_program(&decls, "    take1(G<S0> {});"));
+    assert_eq!(codes(&sites), ["E10207"], "{sites:?}");
+    assert!(sites[0].0.contains("overlay type 'S0' cannot be used by value"), "{sites:?}");
+    assert!(sites[0].1.ends_with("main.clo:9:11"), "at the argument: {sites:?}");
+}
+
+#[test]
+fn should_keep_generic_calls_that_hold_no_overlay_by_value() {
+    // Controls: a pointer to an overlay at a `raw T` parameter, and a plain
+    // value at a bare `T` parameter.
+    let decls = format!(
+        "{OVERLAY_DECLS}\nfunc at<T>(p: raw T): bool {{ return p != null; }}\nfunc id<T>(take x: T): T {{ return x; }}"
+    );
+    let source = generic_program(&decls, "    let p: raw S0 = raw S0(0xDFF000);\n    println($\"{at(p)} {id(5)}\");");
+    assert_eq!(accept_and_run("overlay-generic-controls", &source), "true 5\n");
+}

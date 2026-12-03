@@ -743,6 +743,21 @@ impl Checker<'_, '_> {
             })
             .collect();
 
+        // An argument at a parameter that is a bare type parameter travels by
+        // value as whatever type it has, so a value that holds an overlay is
+        // reported at the argument, the instantiation site; a concrete
+        // parameter type reports its overlay where it is declared, and the
+        // overlay's own literal reports itself.
+        for (index, (ty, span, _)) in arg_types.iter().enumerate() {
+            let bare_param = signature
+                .params
+                .get(index)
+                .is_some_and(|param| matches!(param.kind, TyKind::Param(_)));
+            if bare_param && !self.is_overlay_literal(&args[index].value, ty) {
+                self.check_overlay_value(ty, *span);
+            }
+        }
+
         // The written count is judged against the declared parameters like
         // every other direct call: the emitter's prototype would reject a
         // mismatch.

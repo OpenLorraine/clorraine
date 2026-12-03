@@ -141,8 +141,6 @@ Examples include:
   type (issue #181).
 - A 2 GiB module array with a fill initializer does not finish compiling
   (issue #180).
-- An overlay value passed to a generic parameter or bound by a local `const`
-  is accepted without `E10207` (issue #197); a `let` local reports it.
 - A row slice used only inside a function-pointer field is declared after
   the struct, so the C does not build (issue #198).
 - A member read through a local that holds a member of a type-parameter

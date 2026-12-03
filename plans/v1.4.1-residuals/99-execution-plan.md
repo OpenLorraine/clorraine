@@ -1,7 +1,7 @@
 # Task T-08 Phase B: Fix the v1.4.1 residuals (#205's eight plus #207 and #208)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 11/19 tasks (58%)
+> **Progress**: 12/19 tasks (63%)
 > **Reasoning**: high — parser, sema, and per-instance rule changes plus two Amiga shim fixes with FS-UAE gates
 > **Register**: [00-ambiguity-register.md](00-ambiguity-register.md) (✅ GATE PASSED; AR-1–AR-34)
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
@@ -237,7 +237,7 @@ emitter (AR-32).
     one `E10207`.
   - Fix (AR-29): skip the declared-type check when the initializer is the
     overlay struct's own literal.
-- [ ] T-08B.12 #197 (sema):
+- [x] T-08B.12 #197 (sema): ✅ (completed: 2026-12-04 09:00; red: both shapes accepted before; controls green)
   - Cases (red): `const k = S1 {};` and `const k: S1 = S1 {};` report one
     `E10207` each at the name; `take1(G<S0> {})` with `func take1<T>(take g: T)`
     reports one `E10207` at the argument.

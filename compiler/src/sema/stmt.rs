@@ -160,7 +160,7 @@ impl Checker<'_, '_> {
 
     /// True when `value` is a literal of the overlay struct `ty` itself: the
     /// literal check reports `E10207` for it already.
-    fn is_overlay_literal(&self, value: &Expr, ty: &Ty) -> bool {
+    pub(super) fn is_overlay_literal(&self, value: &Expr, ty: &Ty) -> bool {
         let ExprKind::StructLiteral { name: literal, .. } = &value.kind else {
             return false;
         };
@@ -196,6 +196,12 @@ impl Checker<'_, '_> {
         let ty = match declared {
             Some(ty) => {
                 self.check_nullable_type(&ty, decl.span);
+                // A local `const` holds its value like a `let` does, so an
+                // overlay by value is reported at its name (the overlay's own
+                // literal reports itself).
+                if !self.is_overlay_literal(&decl.value, &ty) {
+                    self.check_overlay_value(&ty, decl.name_span);
+                }
                 let value_ty = self.check_into_slot(&decl.value, &ty);
                 if value_ty.is_closure() && !matches!(ty.kind, TyKind::Func(_)) {
                     self.reject_ephemeral_storage(&value_ty, decl.value.span);
@@ -204,6 +210,9 @@ impl Checker<'_, '_> {
             }
             None => {
                 let ty = self.check_value(&decl.value, None);
+                if !self.is_overlay_literal(&decl.value, &ty) {
+                    self.check_overlay_value(&ty, decl.name_span);
+                }
                 self.reject_ephemeral_storage(&ty, decl.value.span);
                 ty
             }

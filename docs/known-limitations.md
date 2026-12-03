@@ -364,7 +364,6 @@ cases.
 | `==` or `!=` between a member read on a type-parameter value and a `bool` (`c.v == b` with `c: U`) (issue #210) | Not checked per instance: an instance whose member is an integer compares it with the `bool`, which TY-1 forbids. A type-parameter value itself (`x == b`) is checked. | Compare with `true`/`false` explicitly, or pass the member's value in. |
 | A module-level array of 2^31 − 1 bytes with a fill initializer (`let g: u8[2147483647] = [; 0];`) (issue #180) | The compiler does not finish: the fill is expanded per element. | Allocate data that large at run time. |
 | `T {}` in a generic body instantiated with an enum (`make<E>()`) (issue #181) | Accepted, but the emitted C names an undeclared `ClT`. | Pass the value in instead of building it from `T`. |
-| A value that holds a `volatile` overlay by value passed to a generic parameter (`take1(G<S0> {})` with `func take1<T>(take g: T)`) or bound by a local `const` (issue #197) | Accepted without `E10207`; a `let` local, annotated or inferred, and a parameter of a written overlay type report it. | Hold the overlay behind a `raw` pointer. |
 
 The enum member policy uses the target ABI layout for `sizeof`, so an enum
 member's emitted value agrees with the runtime C `sizeof`. A value-position `const` that reads
