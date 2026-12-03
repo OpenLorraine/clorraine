@@ -147,9 +147,10 @@
   (`struct T { l: Box<T>?; r: Box<T>?; v: i32; }`), or with a function-pointer
   field that takes and returns it next to a recursive `Box`, compiles at once;
   it used to hang the compiler and the language server (#168).
-- Emitting a deeply nested owned generic value (`W<W<…<String>…>>` passed to
-  a generic function), or a local of a generic chain that wraps its argument
-  over a `Box` leaf, no longer takes time that doubles per level (#162):
+- Passing a deeply nested generic value (`W<W<…<i32>…>>` or
+  `W<W<…<String>…>>`) to a generic function, or emitting a local of a generic
+  chain that wraps its argument over a `Box` leaf, no longer takes time that
+  doubles per level (#162):
   `W^40<String>` through `pass<T>` takes about 0.6 s on a debug build, and 95
   levels, the instance limit, about 6 s. The emitter's store checks used to
   walk each wrapper's argument and then its field again (16 levels about
@@ -174,6 +175,10 @@
 - Struct definitions are ordered in linear time: a 5,000-struct chain named
   against its dependency order is emitted in about 1.3 s; a 4,000-struct one
   used to take about 26 s (#171).
+- A ring of structs that each own the next through a `Box` and point back
+  through `raw` compiles in time linear in its length: 20,000 structs take
+  about 5 s on a debug build; 1,000 used to give no answer within a minute.
+  Boxed element types are recorded in a set instead of a scanned list.
 - A struct that holds a growable array of itself
   (`struct Node { kids: Array<Node>; v: i32; }`) compiles, and a value of it
   is released through one helper that calls itself for each element; the
@@ -189,8 +194,6 @@
   type (`P<T, T>`) each report one `E10305`; nested calls that double their
   type (`dup(dup(…))`) and struct declaration chains that do stop in the type
   stage.
-- Passing a deeply nested generic value (`W<W<…<i32>…>>`) to a generic
-  function no longer takes time exponential in its depth.
 - Nested array literals and `<` comparisons inside index brackets no longer
   make the parser exponentially slow: each speculative parse (a lambda at `[`
   or `(`, type arguments at `<`) is tried at most once per position, including

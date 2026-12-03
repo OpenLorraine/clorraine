@@ -675,6 +675,9 @@ pub struct Monomorphization {
     /// the collectors offer every type they meet, nested arguments included.
     known_structs: HashSet<StructInstance>,
     boxes: Vec<Ty>,
+    /// The same element types as `boxes`, for a constant-time duplicate
+    /// test: a program can box thousands of distinct elements.
+    known_boxes: HashSet<Ty>,
     lifted: Vec<LiftedSpecialization>,
     obligations: Vec<CopyObligation>,
     duplicable_requirements: Vec<RequiresDuplicable>,
@@ -806,7 +809,7 @@ impl Monomorphization {
     /// The emitter generates one allocation and one drop helper per element
     /// type, so the set is deduplicated by the concrete element.
     pub fn record_box(&mut self, element: Ty) -> bool {
-        if self.boxes.iter().any(|known| known == &element) {
+        if !self.known_boxes.insert(element.clone()) {
             return false;
         }
         self.boxes.push(element);

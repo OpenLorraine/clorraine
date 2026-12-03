@@ -78,8 +78,25 @@ class GeneratedInputTests(unittest.TestCase):
                 "statements-4000",
                 "locals-4000",
                 "mixed-4000",
+                "deep-chain-5000",
+                "deep-chain-reversed-5000",
+                "deep-diamond-20",
+                "deep-wrapped-64",
+                "deep-tree-2",
+                "deep-ring-5000",
             },
         )
+
+    def test_deep_shapes_scale_with_their_arguments(self) -> None:
+        chain = compile_time.deep_chain(30)
+        self.assertEqual(chain.count("struct S"), 31)
+        self.assertIn("func eat(take x: S30)", chain)
+        reversed_chain = compile_time.deep_chain(30, reversed_names=True)
+        self.assertIn("struct N000030 { s: String; }", reversed_chain)
+        self.assertIn("struct N000000 { a: N000001; }", reversed_chain)
+        self.assertEqual(compile_time.deep_diamond(5).count("struct D"), 6)
+        self.assertEqual(compile_time.deep_wrapped(7).count("wrap("), 7)
+        self.assertEqual(compile_time.deep_ring(12).count("struct C"), 12)
 
     def test_mixed_farm_calls_every_function(self) -> None:
         source = compile_time.mixed_farm(30)
@@ -94,7 +111,7 @@ class GeneratedInputTests(unittest.TestCase):
     def test_write_generated_inputs_round_trips(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             paths = compile_time.write_generated_inputs(Path(temporary))
-            self.assertEqual(len(paths), 8)
+            self.assertEqual(len(paths), 14)
             for name, path in paths.items():
                 self.assertTrue(path.is_file(), name)
                 self.assertEqual(path.name, f"{name}.clo")

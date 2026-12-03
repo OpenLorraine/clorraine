@@ -26,7 +26,7 @@
   - a 20,000-struct `Box` ring;
   - `W^95<String>`, built by inference (07 §Fixtures).
 
-  It runs them on a quarter of the compiler stack (128 MiB).
+  It runs the chains, the ring, the tree, and the diamond on 1/64 of the compiler stack (8 MiB) and `W^95` on a quarter (128 MiB) (amended by the Phase 7 review, RV-703: a chain walk that recursed needed 33 MB, which a quarter would not catch).
 - The §23 stack statement in `docs/known-limitations.md` and its site row are restated to name both
   bounds: the parser's nesting and the instance limits, and the drop-helper depth.
 
@@ -49,6 +49,22 @@
 - **Benchmark entry.** `tools/perf/compile_time.py` gains the shapes for `make bench-compile`: a
   5,000-struct chain, the same chain named against its dependency order, a 20-level diamond,
   `W^64<String>` built by inference, a binary tree, and a 5,000-struct `Box` ring.
+
+### Measured (task 7.2.1, `make bench-compile`, release `clc`, median of 5 runs, 2026-12-03)
+
+| Workload | Median wall | Median CPU | Peak RSS |
+|---|---|---|---|
+| `generated/deep-chain-5000` | 228.1 ms | 226.7 ms | 37,260 KB |
+| `generated/deep-chain-reversed-5000` | 225.5 ms | 221.7 ms | 37,188 KB |
+| `generated/deep-diamond-20` | 5.8 ms | 5.1 ms | 18,188 KB |
+| `generated/deep-wrapped-64` | 666.9 ms | 665.9 ms | 18,240 KB |
+| `generated/deep-tree-2` | 4.0 ms | 3.3 ms | 18,188 KB |
+| `generated/deep-ring-5000` | 260.7 ms | 258.4 ms | 50,312 KB |
+
+The reverse-named chain costs the same as the chain named in dependency order (the linear struct
+order). The ring became linear in this phase: `Monomorphization::record_box` kept its elements in a
+list it scanned for each new one, so a debug build took 16.7 s for 20,000 structs (5.4 s with a set,
+and 1.3 / 2.6 / 5.2 / 10.9 s for 5,000 / 10,000 / 20,000 / 40,000 ring declarations).
 
 ## Docs (AR-25)
 

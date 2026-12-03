@@ -194,6 +194,75 @@ fn should_compile_the_worst_constructs_at_the_limit_on_a_quarter_of_the_stack() 
         assert_eq!(status, 0, "{name} at the limit");
         assert!(c_path.exists(), "{name}: no emitted C");
     }
+    // The type questions, the struct order, and the drops of these shapes
+    // must reach emitted C without recursing along a declaration chain: the
+    // chains, the ring, the tree, and the diamond on 8 MiB (a compiler that
+    // recursed along the chain needed 33 MB for the 100,000-struct chain), the value
+    // wrapped by inference, whose term the instance limit bounds, on the
+    // quarter.
+    for (name, text, divisor) in deep_type_shapes() {
+        let source = scratch.write(&format!("{name}.clo"), &text);
+        let c_path = scratch.path.join(format!("{name}.c"));
+        let args = vec![
+            "--profile".to_owned(),
+            "host".to_owned(),
+            "-o".to_owned(),
+            c_path.display().to_string(),
+            source.display().to_string(),
+        ];
+        let status = spawn_with_stack(COMPILER_STACK_BYTES / divisor, move || clc::driver::run(args))
+            .expect("start the reduced compiler thread");
+        assert_eq!(status, 0, "{name} on 1/{divisor} of the stack");
+        assert!(c_path.exists(), "{name}: no emitted C");
+    }
+}
+
+/// The deep type shapes, as (name, program, stack divisor) triples: a
+/// 100,000-struct chain and the same chain named against its dependency
+/// order, each taken by a function and passed through a generic one; a node
+/// with four boxed children; a 24-level diamond; a 20,000-struct ring linked
+/// by `Box`; and a value wrapped 95 times by inference. The divisor is the
+/// fraction of the compiler stack each one runs on.
+fn deep_type_shapes() -> Vec<(&'static str, String, usize)> {
+    const PASS: &str = "func pass<T>(take x: T): T { return x; }\n";
+    let n = 100_000;
+    let mut chain = String::from("struct S0 { s: String; }\n");
+    for i in 1..=n {
+        chain.push_str(&format!("struct S{i} {{ a: S{}; }}\n", i - 1));
+    }
+    chain.push_str(&format!("{PASS}func eat(take x: S{n}): void {{ }}\nfunc relay(take x: S{n}): void {{ eat(pass(x)); }}\n"));
+    let mut reversed = format!("struct N{n:06} {{ s: String; }}\n");
+    for i in (0..n).rev() {
+        reversed.push_str(&format!("struct N{i:06} {{ a: N{:06}; }}\n", i + 1));
+    }
+    reversed.push_str(&format!("{PASS}func eat(take x: N000000): void {{ }}\nfunc relay(take x: N000000): void {{ eat(pass(x)); }}\n"));
+    let tree = "struct T { c0: Box<T>?; c1: Box<T>?; c2: Box<T>?; c3: Box<T>?; s: String; }\nfunc eat(take t: T): void { }\n".to_owned();
+    let mut diamond = String::from("struct D0 { s: String; }\n");
+    for i in 1..=24 {
+        diamond.push_str(&format!("struct D{i} {{ a: D{p}; b: D{p}; }}\n", p = i - 1));
+    }
+    diamond.push_str("func eat(take d: D24): void { }\n");
+    let k = 20_000;
+    let mut ring = String::new();
+    for i in 0..k {
+        let extra = if i == k - 1 { " p: raw u8;" } else { "" };
+        ring.push_str(&format!("struct C{i} {{ n: Box<C{}>?; b: raw C{};{extra} }}\n", (i + 1) % k, (i + k - 1) % k));
+    }
+    ring.push_str("func f(borrow c: C0): i32 { return 1; }\n");
+    let wrapped = format!(
+        "import {{ stringOf }} from std.text;\nstruct W<T> {{ v: T; }}\nfunc wrap<T>(take x: T): W<T> {{ return W<T> {{ v: x }}; }}\n{PASS}\
+         func make(): i32 {{ let a = pass({}stringOf(\"x\"){}); return 0; }}\n",
+        "wrap(".repeat(95),
+        ")".repeat(95)
+    );
+    vec![
+        ("chain-100000", program(&chain, ""), 64),
+        ("reversed-chain-100000", program(&reversed, ""), 64),
+        ("tree4", program(&tree, ""), 64),
+        ("diamond-24", program(&diamond, ""), 64),
+        ("ring-20000", program(&ring, "    let c: C0 = C0 {};\n    let r: i32 = f(c);\n"), 64),
+        ("wrapped-95", program(&wrapped, ""), 4),
+    ]
 }
 
 /// The text of a compiler source file.

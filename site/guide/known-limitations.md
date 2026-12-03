@@ -165,7 +165,8 @@ If you hit one, a minimal reproduction in an issue is valuable.
 | Limit | Guidance |
 |---|---|
 | Source nesting is limited to 1,024 levels and written types to 64 levels; deeper input reports `E20009` once per file | Bind parts to `let` locals, move code into helper functions, or use `switch` for a long `else if` chain |
-| The compiler reserves 512 MiB of address space for its thread; an address-space limit below it stops the binary with "cannot start the compiler thread" | Raise `ulimit -v`, or allow overcommit |
+| The compiler reserves 512 MiB of address space for its thread; an address-space limit below it stops the binary with "cannot start the compiler thread". Type nesting and inline drop depth are bounded, so a 100,000-struct chain compiles on 8 MiB of stack | Raise `ulimit -v`, or allow overcommit |
+| A chain of tens of thousands of `const` declarations that each name the previous one folds recursively: slow, and enough of them exhaust the compiler stack (issue #193) | Keep constant chains short |
 | A 64-level type argument right after `name <` in a comparison reports `E20009` (issue #160) | Put the call in parentheses, or bind it to a local first |
 | Generic instances are limited to type arguments 96 levels deep and 1,024 type nodes, and to 4,096 instances per program; past these, `E10305` | Do not wrap a type parameter on each recursive call |
 | `sizeof` of a generic instance whose layout counts more than 4,096 instances along its paths (a branching generic chain 9 levels deep) reports `E10224` | Measure a smaller instance or a named non-generic struct |

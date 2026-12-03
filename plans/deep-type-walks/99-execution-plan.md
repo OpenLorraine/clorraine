@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-03 03:32
-> **Progress**: 52/60 tasks (87%)
+> **Last Updated**: 2026-12-03 04:58
+> **Progress**: 58/60 tasks (97%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -233,25 +233,25 @@ turn green; a timed shape that needs several phases is written in the last of th
 
 ## Phase 7: Bounds, docs, plan gate, close-out
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Phase baseline tree**: 6e727e1922333cee24a0b3489fbf59030fb1a0f9 (head ff70d571; scope mode: strict)
 > **Reasoning**: medium — tests, measurement, and docs
 
 ### Step 7.1: Margin shapes
 
 **Reference**: [03-07](03-07-bounds-docs-gates.md) · AR-14, AR-15, AR-25
 
-- [ ] 7.1.1 Extend the quarter-stack margin test with the 03-07 shapes (the 100,000-struct chain, also named against its dependency order; `tree4`; `diamond(24)`; `ring(20000)`; `W^95<String>` built by inference) — `compiler/tests/front_end_limits_impl_test.rs`
-- [ ] 7.1.2 Red phase: record the result on the base and on the Phase 6 head
+- [x] 7.1.1 Extend the quarter-stack margin test with the 03-07 shapes (the 100,000-struct chain, also named against its dependency order; `tree4`; `diamond(24)`; `ring(20000)`; `W^95<String>` built by inference) — `compiler/tests/front_end_limits_impl_test.rs` ✅ (completed: 2026-12-03 03:44) — `deep_type_shapes()` in `front_end_limits_impl_test.rs`: the 100,000-struct chain and its reverse-named form (each with a `take` parameter and a `pass<T>` call), `tree4`, `diamond(24)`, `ring(20000)`, and `W^95<String>` built by inference, each compiled in-process to emitted C (on a quarter of the compiler stack; after the Phase 7 review, RV-703, the chains, ring, tree, and diamond on 1/64, 8 MiB, and `W^95` on a quarter)
+- [x] 7.1.2 Red phase: record the result on the base and on the Phase 6 head ✅ (completed: 2026-12-03 03:44) — Phase 6 head (ff70d571): the extended margin test passes (80 s with its build). Base 86e075c0 with `base-clc` (its full 512 MiB thread, 120 s CPU each): the forward 100,000-chain compiles (25 s, 329 MB); the reverse-named chain, `tree4`, `diamond(24)`, `ring(20000)`, and `W^95` give no answer within 120 s. The 20,000-struct ring took 16.7 s on the Phase 6 head (`record_box` scanned the recorded elements); the timed pin `should_record_the_boxed_elements_of_a_long_ring_in_linear_time` failed there at its 10 s CPU bound
 
 ### Step 7.2: Implementation
 
-- [ ] 7.2.1 `bench-compile` shapes (a 5,000-struct chain, the same chain named against its dependency order, `diamond(20)`, `W^64<String>` built by inference, `tree2`, `ring(5000)`) — `tools/perf/compile_time.py`; run `make bench-compile` and record peak RSS and times in 03-07
-- [ ] 7.2.2 Green phase: the margin test passes; any failure is fixed in the stage it names
+- [x] 7.2.1 `bench-compile` shapes (a 5,000-struct chain, the same chain named against its dependency order, `diamond(20)`, `W^64<String>` built by inference, `tree2`, `ring(5000)`) — `tools/perf/compile_time.py`; run `make bench-compile` and record peak RSS and times in 03-07 ✅ (completed: 2026-12-03 03:46) — six `deep-*` workloads in `tools/perf/compile_time.py` (unit tests extended); `make bench-compile` passes; times and peak RSS recorded in 03-07; the quadratic `record_box` found while measuring the ring fixed with a set (pin `should_record_the_boxed_elements_of_a_long_ring_in_linear_time`, red at 10 s CPU on ff70d571; emitted C byte-identical)
+- [x] 7.2.2 Green phase: the margin test passes; any failure is fixed in the stage it names ✅ (completed: 2026-12-03 03:49) — `front_end_limits_impl_test` 9/9 (the margin test with the six shapes), `deep_type_walks_impl_test` 24/24, `deep_type_walks_spec_test` 76/76; no stage failed on the quarter stack (and, after RV-703, on 8 MiB for all but `W^95`: 9/9)
 
 ### Step 7.3: Docs, plan gate, close-out
 
-- [ ] 7.3.1 Final docs pass and cleanup: CHANGELOG (Changed/Fixed per 03-07 §Docs), `docs/known-limitations.md` (§23 stack statement restated with both bounds, the §24 and §8 rows this plan fixes gone), `site/guide/known-limitations.md`, AGENTS.md layout row for `types/facts`; remove the `#[cfg(test)]` struct-order reference; nothing stale
-- [ ] 7.3.2 Plan gate: `make verify` (includes `make drop-helpers`); reviews per 03-07 (correctness reviewer), fix findings, commit and push
+- [x] 7.3.1 Final docs pass and cleanup: CHANGELOG (Changed/Fixed per 03-07 §Docs), `docs/known-limitations.md` (§23 stack statement restated with both bounds, the §24 and §8 rows this plan fixes gone), `site/guide/known-limitations.md`, AGENTS.md layout row for `types/facts`; remove the `#[cfg(test)]` struct-order reference; nothing stale ✅ (completed: 2026-12-03 03:49) — CHANGELOG checked against 03-07 §Docs (every Changed and Fixed item present; the older deep-generic entry merged into #162; the ring fix added); known limitations: §23's compiler-stack row names both bounds (nesting and instance limits; the 32-field drop depth) and the 100,000-chain margin, the rows for #161, #162, #168, #170, #171, #173, #174, #184 and the borrow cutoff are gone, #172's row is accurate as narrowed (docs and site); AGENTS.md layout row names `types/facts/`; the `#[cfg(test)]` reference struct-order pass removed and its comparison tests turned into property tests (dependencies first on 400 generated acyclic graphs and every emission-set program; exact orders for chosen shapes)
+- [x] 7.3.2 Plan gate: `make verify` (includes `make drop-helpers`); reviews per 03-07 (correctness reviewer), fix findings, commit and push ✅ (completed: 2026-12-03 04:58) — `make verify` exit 0, every leg passed (191 suite results with 0 failures; fuzz 0 failures; `ubsan` 13 suites; `drop-helpers`; bench-shape warning-free on GCC, vbcc, nix13, freestanding; differential; every FS-UAE smoke from A500/KS1.3 to the A4000 Picasso IV; corpus-fs-uae; run-fault-amiga); review (correctness): 1 major (the §23 stack sentence) and 3 minor, fixed; fix re-review pass with 2 minor fixed ([05-findings](05-findings.md)); the fixes touch tests and docs only, and `make check` passes on the final tree (173 suites, fuzz 0); #193 filed, #82 commented
 - [ ] 7.3.3 Close-out, once the phase commits are on `origin/main`, with the owner's approval (03-07 §Issue close-out): roadmap rows and index status Done; close #161, #162, #168, #170, #171, #172, #173, #174 citing commits; comment on #147
 - [ ] 7.3.4 Post-completion project re-analysis (exec-plan skill)
 

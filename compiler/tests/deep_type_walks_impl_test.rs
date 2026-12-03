@@ -633,3 +633,19 @@ fn should_not_let_a_drop_helper_hide_a_user_function_named_like_its_parameter() 
     );
     assert!(built.status.success(), "helper-shadow: cc rejected the C:\n{}", String::from_utf8_lossy(&built.stderr));
 }
+
+#[test]
+fn should_record_the_boxed_elements_of_a_long_ring_in_linear_time() {
+    // Each of the 20,000 structs boxes a different element; recording them
+    // with a scan of the ones already recorded took about 17 s of CPU.
+    let k = 20_000;
+    let mut decls = String::new();
+    for i in 0..k {
+        let extra = if i == k - 1 { " p: raw u8;" } else { "" };
+        decls.push_str(&format!("struct C{i} {{ n: Box<C{}>?; b: raw C{};{extra} }}\n", (i + 1) % k, (i + k - 1) % k));
+    }
+    let source = program(&decls, "");
+    let scratch = ScratchDir::new("ring-boxes");
+    let (output, _) = compile("ring-boxes", &scratch, &[("main.clo", &source)]);
+    assert_eq!(output.status.code(), Some(0), "ring-boxes: rejected:\n{}", String::from_utf8_lossy(&output.stderr));
+}

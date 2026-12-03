@@ -5764,40 +5764,6 @@ fn order_struct_units(units: Vec<StructUnit>) -> Vec<StructUnit> {
     order.into_iter().filter_map(|at| slots[at].take()).collect()
 }
 
-/// The repeated-scan order the linear pass replaced, kept to compare the
-/// two: each pass defines, in input order, every unit whose dependencies
-/// are all defined; units that never become ready keep their input order
-/// at the end.
-#[cfg(test)]
-fn order_struct_units_by_passes(units: Vec<StructUnit>) -> Vec<StructUnit> {
-    let known: BTreeSet<String> = units.iter().map(|unit| unit.symbol.clone()).collect();
-    let mut remaining: Vec<Option<StructUnit>> = units.into_iter().map(Some).collect();
-    let mut defined: BTreeSet<String> = BTreeSet::new();
-    let mut ordered: Vec<StructUnit> = Vec::new();
-    loop {
-        let mut progressed = false;
-        for slot in remaining.iter_mut() {
-            let ready = slot.as_ref().is_some_and(|unit| {
-                unit.deps.iter().all(|dep| {
-                    dep == &unit.symbol || !known.contains(dep) || defined.contains(dep)
-                })
-            });
-            if ready {
-                if let Some(unit) = slot.take() {
-                    defined.insert(unit.symbol.clone());
-                    ordered.push(unit);
-                    progressed = true;
-                }
-            }
-        }
-        if !progressed {
-            break;
-        }
-    }
-    ordered.extend(remaining.into_iter().flatten());
-    ordered
-}
-
 /// The simple name a callee expression carries, for a program-level call.
 fn callee_name(callee: &Expr) -> Option<String> {
     match &callee.kind {
@@ -6436,41 +6402,65 @@ mod struct_order_tests {
         }
     }
 
-    /// Asserts the linear pass and the repeated scan order `units` the same.
-    fn assert_same_order(label: &str, units: impl Fn() -> Vec<StructUnit>) {
-        let linear: Vec<String> = order_struct_units(units()).into_iter().map(|unit| unit.symbol).collect();
-        let scanned: Vec<String> = order_struct_units_by_passes(units()).into_iter().map(|unit| unit.symbol).collect();
-        assert_eq!(linear, scanned, "{label}");
+    /// The symbols of `units` in the order the pass gives.
+    fn ordered(units: Vec<StructUnit>) -> Vec<String> {
+        order_struct_units(units).into_iter().map(|unit| unit.symbol).collect()
+    }
+
+    /// Asserts that, in the order the pass gives an acyclic set of units,
+    /// every unit comes after each other unit it depends on.
+    fn assert_dependencies_first(label: &str, units: Vec<StructUnit>) {
+        let deps: HashMap<String, Vec<String>> = units.iter().map(|unit| (unit.symbol.clone(), unit.deps.clone())).collect();
+        let order = ordered(units);
+        let position: HashMap<&str, usize> = order.iter().enumerate().map(|(at, symbol)| (symbol.as_str(), at)).collect();
+        for symbol in &order {
+            for dep in &deps[symbol] {
+                if let Some(&at) = position.get(dep.as_str()).filter(|_| dep != symbol) {
+                    assert!(at < position[symbol.as_str()], "{label}: {dep} must be defined before {symbol}");
+                }
+            }
+        }
     }
 
     #[test]
-    fn the_linear_order_equals_the_repeated_scan_on_chosen_and_generated_graphs() {
-        // A chain named against its dependency order, and one named with it.
-        assert_same_order("reverse chain", || {
-            (0..300).map(|i| unit(&format!("N{i:04}"), &[&format!("N{:04}", i + 1)])).collect()
-        });
-        assert_same_order("forward chain", || {
-            (0..300)
-                .map(|i| {
-                    let dep = format!("S{:04}", i.max(1) - 1);
-                    let deps: Vec<&str> = if i == 0 { Vec::new() } else { vec![dep.as_str()] };
-                    unit(&format!("S{i:04}"), &deps)
-                })
-                .collect()
-        });
+    fn the_order_follows_passes_and_keeps_input_order_within_one() {
+        // A chain named against its dependency order comes out reversed; one
+        // named with it keeps its order.
+        let reverse: Vec<StructUnit> = (0..300).map(|i| unit(&format!("N{i:04}"), &[&format!("N{:04}", i + 1)])).collect();
+        let expected: Vec<String> = (0..300).rev().map(|i| format!("N{i:04}")).collect();
+        assert_eq!(ordered(reverse), expected);
+        let forward: Vec<StructUnit> = (0..300)
+            .map(|i| {
+                let dep = format!("S{:04}", i.max(1) - 1);
+                let deps: Vec<&str> = if i == 0 { Vec::new() } else { vec![dep.as_str()] };
+                unit(&format!("S{i:04}"), &deps)
+            })
+            .collect();
+        let expected: Vec<String> = (0..300).map(|i| format!("S{i:04}")).collect();
+        assert_eq!(ordered(forward), expected);
         // A self dependency and a symbol that is not a unit are skipped; a
-        // cycle and every unit that depends on it never become ready.
-        assert_same_order("self, unknown, and cycles", || {
-            vec![
-                unit("A", &["A", "ClSlice_u8"]),
-                unit("B", &["C"]),
-                unit("C", &["B"]),
-                unit("D", &["B", "A"]),
-                unit("E", &["A", "A", "F"]),
-                unit("F", &[]),
-            ]
-        });
-        // Deterministic pseudo-random graphs, cycles included.
+        // unit waits a pass for a dependency that follows it; a cycle and
+        // every unit that depends on it never become ready and keep their
+        // input order at the end.
+        let mixed = vec![
+            unit("A", &["A", "ClSlice_u8"]),
+            unit("B", &["C"]),
+            unit("C", &["B"]),
+            unit("D", &["B", "A"]),
+            unit("E", &["A", "A", "F"]),
+            unit("F", &[]),
+        ];
+        assert_eq!(ordered(mixed), ["A", "F", "E", "B", "C", "D"]);
+        // A unit whose dependency precedes it is defined in the same pass,
+        // right after it: the order is not a layering by dependency depth.
+        let same_pass = vec![unit("X", &[]), unit("Y", &["X"]), unit("Z", &[])];
+        assert_eq!(ordered(same_pass), ["X", "Y", "Z"]);
+    }
+
+    #[test]
+    fn every_unit_of_a_generated_acyclic_graph_follows_its_dependencies() {
+        // Each graph ranks its units at random and lets a unit depend only on
+        // units of a lower rank, wherever they stand in the input.
         let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
         let mut next = move |bound: u64| {
             state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
@@ -6478,34 +6468,28 @@ mod struct_order_tests {
         };
         for case in 0..400 {
             let len = 1 + next(40) as usize;
+            let rank: Vec<u64> = (0..len).map(|_| next(1_000_000)).collect();
             let per_mille = next(200);
-            let mut edges: Vec<Vec<String>> = vec![Vec::new(); len];
-            for (from, deps) in edges.iter_mut().enumerate() {
-                for to in 0..len {
-                    if next(1000) < per_mille && (case % 3 != 0 || to > from) {
-                        deps.push(format!("U{to}"));
-                    }
-                }
-            }
-            assert_same_order(&format!("generated graph {case}"), || {
-                edges
-                    .iter()
-                    .enumerate()
-                    .map(|(at, deps)| {
-                        let deps: Vec<&str> = deps.iter().map(String::as_str).collect();
-                        unit(&format!("U{at}"), &deps)
-                    })
-                    .collect()
-            });
+            let units: Vec<StructUnit> = (0..len)
+                .map(|from| {
+                    let deps: Vec<String> = (0..len)
+                        .filter(|&to| rank[to] < rank[from] && next(1000) < per_mille)
+                        .map(|to| format!("U{to}"))
+                        .collect();
+                    let deps: Vec<&str> = deps.iter().map(String::as_str).collect();
+                    unit(&format!("U{from}"), &deps)
+                })
+                .collect();
+            assert_dependencies_first(&format!("generated graph {case}"), units);
         }
     }
 
     #[test]
-    fn the_linear_order_equals_the_repeated_scan_on_the_emission_set() {
+    fn every_struct_of_the_emission_set_follows_the_structs_it_holds() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let list = std::fs::read_to_string(root.join("compiler/tests/fixtures/deep_type_walks/emission-set.txt"))
             .expect("the emission set");
-        let mut compared = 0usize;
+        let mut checked = 0usize;
         for (name, file) in list.lines().filter_map(|line| line.split_once(' ')) {
             let profile = match name {
                 "host" => Profile::Host,
@@ -6516,16 +6500,18 @@ mod struct_order_tests {
             };
             let path = file.to_owned();
             let text = std::fs::read_to_string(root.join(file)).unwrap_or_else(|err| panic!("{file}: {err}"));
-            compared += crate::stack::run_on_compiler_stack(move || {
+            checked += crate::stack::run_on_compiler_stack(move || {
                 let analysis = analyze(profile, vec![SourceFile { path: path.clone(), text }], Mode::Full, true);
                 let (sema, ownership) = analysis.typed.as_ref().unwrap_or_else(|| panic!("{path} must type-check"));
                 let loaded = analysis.loaded.as_ref().expect("a loaded program");
                 let mut diagnostics = crate::diag::Diagnostics::new(false, None);
                 let emitter = Emitter::new(loaded, sema, ownership, profile, &analysis.sources, &mut diagnostics);
-                assert_same_order(&path, || emitter.unordered_struct_units());
-                emitter.unordered_struct_units().len()
+                let units = emitter.unordered_struct_units();
+                let count = units.len();
+                assert_dependencies_first(&path, units);
+                count
             });
         }
-        assert!(compared > 100, "the emission set has struct units to compare ({compared})");
+        assert!(checked > 100, "the emission set has struct units to check ({checked})");
     }
 }

@@ -61,6 +61,12 @@ GENERATED_CALLS = 4000
 GENERATED_STATEMENTS = 4000
 GENERATED_LOCALS = 4000
 GENERATED_MIXED = 4000
+# Deep type shapes: a chain, the same chain named against its dependency
+# order, a diamond, a value wrapped by inference, a binary tree, and a ring.
+DEEP_CHAIN = 5000
+DEEP_DIAMOND = 20
+DEEP_WRAPPED = 64
+DEEP_RING = 5000
 
 
 class ThroughputError(RuntimeError):
@@ -151,6 +157,94 @@ def mixed_farm(count: int) -> str:
     return "\n".join(lines) + "\n"
 
 
+def deep_chain(count: int, reversed_names: bool = False) -> str:
+    """Return a chain of ``count`` structs over a ``String`` leaf, taken by a
+    function and passed through a generic one.
+
+    With ``reversed_names`` each struct is named so it sorts before the one
+    it holds, which an ordering pass that rescans in name order pays for.
+    """
+    def name(level: int) -> str:
+        return f"N{count - level:06d}" if reversed_names else f"S{level}"
+
+    lines = ["module bench.GeneratedDeepChain;", "", f"struct {name(0)} {{ s: String; }}"]
+    for level in range(1, count + 1):
+        lines.append(f"struct {name(level)} {{ a: {name(level - 1)}; }}")
+    top = name(count)
+    lines.extend([
+        "func pass<T>(take x: T): T { return x; }",
+        f"func eat(take x: {top}): void {{ }}",
+        f"func relay(take x: {top}): void {{ eat(pass(x)); }}",
+        "",
+        "func main(): i32 { return 0; }",
+    ])
+    return "\n".join(lines) + "\n"
+
+
+def deep_diamond(depth: int) -> str:
+    """Return a diamond of ``depth`` levels over a ``String`` leaf, taken by a
+    function, so its drop holds 2^depth owned leaves."""
+    lines = ["module bench.GeneratedDeepDiamond;", "", "struct D0 { s: String; }"]
+    for level in range(1, depth + 1):
+        lines.append(f"struct D{level} {{ a: D{level - 1}; b: D{level - 1}; }}")
+    lines.extend([f"func eat(take d: D{depth}): void {{ }}", "", "func main(): i32 { return 0; }"])
+    return "\n".join(lines) + "\n"
+
+
+def deep_wrapped(depth: int) -> str:
+    """Return a ``String`` wrapped ``depth`` times in a generic struct by
+    inference and passed through a generic function."""
+    value = "wrap(" * depth + 'stringOf("x")' + ")" * depth
+    lines = [
+        "module bench.GeneratedDeepWrapped;",
+        "",
+        "import { stringOf } from std.text;",
+        "",
+        "struct W<T> { v: T; }",
+        "func wrap<T>(take x: T): W<T> { return W<T> { v: x }; }",
+        "func pass<T>(take x: T): T { return x; }",
+        "",
+        "func main(): i32 {",
+        f"    let a = pass({value});",
+        "    return 0;",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def deep_tree() -> str:
+    """Return a node with two boxed children of its own type, taken by a
+    function."""
+    return "\n".join([
+        "module bench.GeneratedDeepTree;",
+        "",
+        "struct T { l: Box<T>?; r: Box<T>?; s: String; }",
+        "func eat(take t: T): void { }",
+        "",
+        "func main(): i32 { return 0; }",
+    ]) + "\n"
+
+
+def deep_ring(count: int) -> str:
+    """Return ``count`` structs that own the next through a ``Box`` and point
+    back at the previous through ``raw``, borrowed by a function."""
+    lines = ["module bench.GeneratedDeepRing;", ""]
+    for index in range(count):
+        extra = " p: raw u8;" if index == count - 1 else ""
+        lines.append(
+            f"struct C{index} {{ n: Box<C{(index + 1) % count}>?; b: raw C{(index + count - 1) % count};{extra} }}"
+        )
+    lines.extend([
+        "func f(borrow c: C0): i32 { return 1; }",
+        "",
+        "func main(): i32 {",
+        "    let c: C0 = C0 {};",
+        "    return f(c) - 1;",
+        "}",
+    ])
+    return "\n".join(lines) + "\n"
+
+
 def generated_sources() -> dict[str, str]:
     """Return every generated workload's stable name and source text."""
     sources: dict[str, str] = {}
@@ -160,6 +254,12 @@ def generated_sources() -> dict[str, str]:
     sources[f"statements-{GENERATED_STATEMENTS}"] = statement_farm(GENERATED_STATEMENTS)
     sources[f"locals-{GENERATED_LOCALS}"] = local_farm(GENERATED_LOCALS)
     sources[f"mixed-{GENERATED_MIXED}"] = mixed_farm(GENERATED_MIXED)
+    sources[f"deep-chain-{DEEP_CHAIN}"] = deep_chain(DEEP_CHAIN)
+    sources[f"deep-chain-reversed-{DEEP_CHAIN}"] = deep_chain(DEEP_CHAIN, reversed_names=True)
+    sources[f"deep-diamond-{DEEP_DIAMOND}"] = deep_diamond(DEEP_DIAMOND)
+    sources[f"deep-wrapped-{DEEP_WRAPPED}"] = deep_wrapped(DEEP_WRAPPED)
+    sources["deep-tree-2"] = deep_tree()
+    sources[f"deep-ring-{DEEP_RING}"] = deep_ring(DEEP_RING)
     return sources
 
 
