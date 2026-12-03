@@ -1,7 +1,7 @@
 # Task T-08 Phase B: Fix the v1.4.1 residuals (#205's eight plus #207 and #208)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 9/12 tasks (75%)
+> **Progress**: 10/12 tasks (83%)
 > **Reasoning**: high — parser, sema, and per-instance rule changes plus two Amiga shim fixes with FS-UAE gates
 > **Register**: [00-ambiguity-register.md](00-ambiguity-register.md) (✅ GATE PASSED; AR-1–AR-23)
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
@@ -211,7 +211,7 @@ listed order. T-08B.11 and T-08B.12 follow them.
     row SDK-TXT-004 (text and evidence line), and the rows in both
     known-limitations files; state that the on-target proof runs on
     Kickstart 1.3 only, where the 2.0+ backfill does not occur.
-- [ ] T-08B.10 #143 (Amiga shim):
+- [x] T-08B.10 #143 (Amiga shim): ✅ (completed: 2026-12-04 06:55; red on target before the fix: `make sdk-a600-addons` failed with 2 colours in the crop `80x88+12+86` of the ×2 capture (screen 6..45 x 43..86); green after it)
   - Case (red): a GadTools test in `compiler/tests/amiga_protocol_impl_test.rs`
     (AR-20): `cl_gt_add` gives `TEXT_KIND` and `STRING_KIND` no
     `ng_GadgetText`; control: `BUTTON_KIND` keeps `item->text`.

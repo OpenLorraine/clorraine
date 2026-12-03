@@ -401,6 +401,33 @@ fn menus_are_laid_out_from_the_screen_font_and_refused_past_the_screen() {
     );
 }
 
+/// GadTools draws a text gadget's and a string gadget's content itself, so
+/// those two kinds get no gadget label: the same text as a label would be
+/// drawn a second time to the gadget's left, where the window border clips all
+/// but its last characters. A button keeps its text as its label.
+#[test]
+fn text_and_string_gadgets_draw_their_content_once() {
+    let source = shim("shim_hosted_amiga_optional_ui.c");
+    let add = body(
+        &source,
+        "static cl_gt_item *cl_gt_add(cl_gt_list *list, ULONG kind, LONG id,\n                             char *text, LONG x, LONG y, LONG width,\n                             LONG height)",
+    );
+    assert_order(
+        "label",
+        add,
+        &[
+            "item->ng.ng_GadgetText =",
+            "(kind == TEXT_KIND || kind == STRING_KIND) ? NULL : (STRPTR)item->text;",
+        ],
+    );
+    assert_absent("label", add, "item->ng.ng_GadgetText = (STRPTR)item->text;");
+    let button = body(
+        &source,
+        "BOOL cl_gt_add_button(void *handle, LONG id, char *text, LONG x, LONG y,\n                      LONG width, LONG height)",
+    );
+    assert_order("button", button, &["cl_gt_add((cl_gt_list *)handle, BUTTON_KIND, id, text,"]);
+}
+
 /// The arrow pointer is a full sprite image: 72 bytes in chip memory, two
 /// control words, the 16 template rows copied from word 2, and two zero
 /// terminator words. A closing window clears the pointer and waits a frame

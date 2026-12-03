@@ -640,8 +640,6 @@ limits:
   would really reach the edge. The right-edge refusal and the bar refusal are
   checked on Kickstart 1.3 by the fault-cleanup gate; the bottom-edge refusal
   has source tests only.
-- **GadTools text and string gadgets** also draw their content as a clipped
-  label at the window's left edge (issue #143).
 - The layout is proven on Kickstart 1.3 with the ROM topaz fonts (the GUI gate
   boots with the 60-column topaz 9, the fault-cleanup gate's Workbench with
   topaz 8).

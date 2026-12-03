@@ -295,4 +295,15 @@ if [ "${integer_colors}" -lt 2 ] 2>/dev/null; then
     exit 1
 fi
 
+# The text gadget (48,32) and the string gadget (48,56) draw their own
+# content. GadTools would draw a gadget label to their left, so the strip
+# between the window's inner left edge and the gadgets, screen 6..45 x 43..86
+# (+4,+11 window-border offset), must hold only the background colour.
+convert "${work}/intuition.png" -crop 80x88+12+86 +repage "${work}/label-strip.png"
+strip_colors="$(identify -format '%k' "${work}/label-strip.png" 2>/dev/null || echo 0)"
+if [ "${strip_colors}" != "1" ]; then
+    echo "a600-addons-smoke: a text or string gadget drew a label to its left (${strip_colors} colours in the strip)" >&2
+    exit 1
+fi
+
 echo "a600-addons-smoke: OK (${expected_exec}; ${expected_cmd}; ${expected_locale}; ${expected_rexx}; ${expected_ser}; ${expected_par}; ${expected_gt}; ${expected_asl}; ${expected_clipiff}; ${expected_clipreject})"

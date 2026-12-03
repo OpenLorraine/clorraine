@@ -69,12 +69,15 @@ func main(): i32 {
         println("gt: err 4");
         return 1;
     }
-    if (!addText(list, 2, toCString(labelText), 8, 32, 120, 20)) {
+    // The text and string gadgets sit 48 pixels in, so a stray label that
+    // GadTools drew to their left would land inside the window, where the
+    // smoke gate looks for it.
+    if (!addText(list, 2, toCString(labelText), 48, 32, 120, 20)) {
         freeGadgetList(list);
         println("gt: err 5");
         return 1;
     }
-    if (!addString(list, 3, toCString(initial), 8, 8, 56, 160, 20)) {
+    if (!addString(list, 3, toCString(initial), 8, 48, 56, 160, 20)) {
         freeGadgetList(list);
         println("gt: err 6");
         return 1;

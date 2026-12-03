@@ -145,7 +145,10 @@ static cl_gt_item *cl_gt_add(cl_gt_list *list, ULONG kind, LONG id,
     item->ng.ng_TopEdge = (WORD)y;
     item->ng.ng_Width = (WORD)width;
     item->ng.ng_Height = (WORD)height;
-    item->ng.ng_GadgetText = (STRPTR)item->text;
+    /* A text or string gadget draws this text as its content; as a label it
+     * would be drawn a second time to the gadget's left. */
+    item->ng.ng_GadgetText =
+        (kind == TEXT_KIND || kind == STRING_KIND) ? NULL : (STRPTR)item->text;
     item->ng.ng_TextAttr = &list->attr;
     item->ng.ng_GadgetID = (UWORD)id;
     item->ng.ng_Flags = 0;
