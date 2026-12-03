@@ -159,7 +159,31 @@ impl Checker<'_, '_> {
             );
             return Ty::unknown();
         }
+        if self.reject_type_param_value(name, span) {
+            return Ty::unknown();
+        }
         self.name_type(name)
+    }
+
+    /// Reports `E10219` when `name` is only a type parameter of the enclosing
+    /// function and is used as a value; returns whether it reported.
+    ///
+    /// A type parameter names a type, and nothing declares a value by that
+    /// name, so the use is reported as any name without a value is, instead
+    /// of reaching the emitted C as a name nothing declares. A local, a
+    /// parameter, or a module function of the same name is a value and
+    /// shadows the type parameter here.
+    fn reject_type_param_value(&mut self, name: &str, span: Span) -> bool {
+        if self.name_is_value(name) || !self.type_params.iter().any(|param| param == name) {
+            return false;
+        }
+        self.error(
+            "E10219",
+            format!("'{name}' is not declared"),
+            "check the spelling, the import, or the module",
+            span,
+        );
+        true
     }
 
     /// Types a lambda, checking its body and classifying each capture.
@@ -787,6 +811,9 @@ impl Checker<'_, '_> {
             // A dotted name that starts with a value in scope is member access,
             // for example `point.x`; the parser cannot tell that apart from a
             // type path, so the choice is made here once names are known.
+            if self.reject_type_param_value(first, name.span) {
+                return Ty::unknown();
+            }
             if self.name_is_value(first) {
                 let mut ty = self.check_name(first, name.span);
                 let last = name.segments.len().saturating_sub(1);

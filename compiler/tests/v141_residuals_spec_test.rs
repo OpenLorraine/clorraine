@@ -782,3 +782,40 @@ func viaValue<U>(T: func(i32): i32, x: U): i32 { return T(2); }",
     );
     assert_eq!(accept_and_run("cast-param-controls", &source), "7 2 3\n");
 }
+
+// ---------------------------------------------------------------------------
+// A type parameter's name is not a value.
+//
+// In value position a name that is only a type parameter of the enclosing
+// function reports `E10219`, as any name with no value reports, instead of
+// emitting a C name nothing declares.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn should_reject_a_type_parameter_used_as_a_value() {
+    let source = generic_program(
+        "struct W<T> { v: T; }
+func a<T>(x: T): T { let y = T; return x; }
+func b<T>(x: T): T { return T[0]; }
+func c<T>(x: T): T { return T[2](x); }
+func d<T>(x: T): T { let y = T.v; return x; }
+func e<T, F: func(T): T>(x: T, f: F): T { let g = F; return x; }
+func inc(x: i32): i32 { return x + 1; }",
+        "    println($\"{a(1)} {b(1)} {c(1)} {d(1)} {e(1, inc)}\");",
+    );
+    let sites = reject("param-value", &source);
+    assert_eq!(codes(&sites), ["E10219"; 5], "{sites:?}");
+    for (index, (name, at)) in [
+        ("T", "main.clo:5:30"),
+        ("T", "main.clo:6:29"),
+        ("T", "main.clo:7:29"),
+        ("T", "main.clo:8:30"),
+        ("F", "main.clo:9:51"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert!(sites[index].0.contains(&format!("'{name}' is not declared")), "{sites:?}");
+        assert!(sites[index].1.ends_with(at), "expected the report at {at}: {sites:?}");
+    }
+}

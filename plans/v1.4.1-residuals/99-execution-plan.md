@@ -1,7 +1,7 @@
 # Task T-08 Phase B: Fix the v1.4.1 residuals (#205's eight plus #207 and #208)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 7/12 tasks (58%)
+> **Progress**: 8/12 tasks (67%)
 > **Reasoning**: high — parser, sema, and per-instance rule changes plus two Amiga shim fixes with FS-UAE gates
 > **Register**: [00-ambiguity-register.md](00-ambiguity-register.md) (✅ GATE PASSED; AR-1–AR-23)
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
@@ -178,7 +178,7 @@ listed order. T-08B.11 and T-08B.12 follow them.
     `compiler/src/sema/call.rs:55` does), and `check_type_cast` reports
     `E10201` for a bare type-parameter target. Check the `type_casts` record
     at `compiler/src/sema/expr.rs:75` is unaffected for an error.
-- [ ] T-08B.8 #207 (sema):
+- [x] T-08B.8 #207 (sema): ✅ (completed: 2026-12-04 05:10; red: five value uses accepted before; the T-08B.7 controls stay green)
   - Cases (red): `let y = T;`, `return T[0];`, `T[2](x)`, and `let y = T.v;`
     in `func g<T>`, and `let y = F;` in `func ap<T, F: func(T): T>`, each
     report one `E10219` "'<name>' is not declared" at the name.
