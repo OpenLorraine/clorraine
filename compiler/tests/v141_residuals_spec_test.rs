@@ -741,3 +741,44 @@ func eq2<T, U>(x: T, y: U): bool { return x == y; }",
     );
     assert_eq!(codes(&sites), ["E10200"], "one report: {sites:?}");
 }
+
+// ---------------------------------------------------------------------------
+// A cast to a type parameter is rejected.
+//
+// `T(7)` names a cast whose target is a bare type parameter. The language has
+// no bound that makes such a cast meaningful for every instance, so it reports
+// `E10201`, the code for a cast that is not allowed.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn should_reject_a_cast_to_a_type_parameter() {
+    let source = generic_program(
+        "func make<T>(x: T): T { return T(7); }
+func same<T>(x: T): T { return T(x); }
+func ap<T, F: func(T): T>(x: T, f: F): T { return F(x); }
+func inc(x: i32): i32 { return x + 1; }",
+        "    println($\"{make(1)} {same(2)} {ap(3, inc)}\");",
+    );
+    let sites = reject("cast-param", &source);
+    assert_eq!(codes(&sites), ["E10201"; 3], "{sites:?}");
+    assert!(sites[0].0.contains("cannot cast 'i32' to 'T'"), "{sites:?}");
+    assert!(sites[1].0.contains("cannot cast 'T' to 'T'"), "{sites:?}");
+    assert!(sites[2].0.contains("cannot cast 'T' to 'F'"), "{sites:?}");
+    for (index, at) in ["main.clo:4:32", "main.clo:5:32", "main.clo:6:51"].iter().enumerate() {
+        assert!(sites[index].1.ends_with(at), "expected the report at {at}: {sites:?}");
+    }
+}
+
+#[test]
+fn should_keep_casts_and_calls_that_only_share_a_parameter_name() {
+    // Controls: a concrete cast in a generic body, a module function named
+    // `T`, and a value parameter named `T` called as a function value.
+    let source = generic_program(
+        "func T(x: i32): i32 { return x + 1; }
+func conv<U>(x: U): i32 { return i32(7); }
+func useFn<U>(x: U): i32 { return T(1); }
+func viaValue<U>(T: func(i32): i32, x: U): i32 { return T(2); }",
+        "    println($\"{conv(1)} {useFn(1)} {viaValue(T, 1)}\");",
+    );
+    assert_eq!(accept_and_run("cast-param-controls", &source), "7 2 3\n");
+}

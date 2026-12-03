@@ -2568,7 +2568,9 @@ impl Checker<'_, '_> {
         let allowed = match &target.kind {
             // A struct is an aggregate, not a scalar; a call in cast position
             // cannot build one. A box is also not constructible from a value.
-            TyKind::Struct(..) | TyKind::Box(_) => false,
+            // A type parameter can be any type: no bound makes a cast to it
+            // meaningful for every instance, and C has no such cast.
+            TyKind::Struct(..) | TyKind::Box(_) | TyKind::Param(_) => false,
             TyKind::Enum(name) => {
                 arg_ty.is_integer()
                     || arg_ty.is_unknown()
@@ -2588,6 +2590,12 @@ impl Checker<'_, '_> {
                 "convert through a supported value or `raw` in `unsafe`",
                 span,
             );
+            // A rejected cast to a type parameter yields no value of it, so
+            // the rules about that parameter's values (a callable-bound one
+            // cannot be returned) do not report the same cast again.
+            if target.is_param() {
+                return Ty::unknown();
+            }
         }
         target.clone()
     }

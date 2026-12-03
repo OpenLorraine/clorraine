@@ -1590,6 +1590,14 @@ impl<'a, 'd> Checker<'a, 'd> {
         if self.name_is_value(name) {
             return None;
         }
+        // A type parameter of the enclosing function names a type too, and it
+        // shadows a declaration of the same name; the cast check rejects it.
+        if self.type_params.iter().any(|param| param == name) {
+            return Some(Ty {
+                kind: TyKind::Param(name.clone()),
+                nullable: false,
+            });
+        }
         if self.table.is_struct(name) {
             return Some(Ty::struct_(name));
         }

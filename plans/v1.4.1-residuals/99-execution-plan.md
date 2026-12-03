@@ -1,7 +1,7 @@
 # Task T-08 Phase B: Fix the v1.4.1 residuals (#205's eight plus #207 and #208)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 6/12 tasks (50%)
+> **Progress**: 7/12 tasks (58%)
 > **Reasoning**: high — parser, sema, and per-instance rule changes plus two Amiga shim fixes with FS-UAE gates
 > **Register**: [00-ambiguity-register.md](00-ambiguity-register.md) (✅ GATE PASSED; AR-1–AR-23)
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
@@ -165,7 +165,7 @@ listed order. T-08B.11 and T-08B.12 follow them.
   - Out of scope: a member read on an opaque base (`c.v == b` with `c: U`) is
     typed `unknown`, so the rule does not see it; filed as #210, and the #208
     rows narrow to cite it.
-- [ ] T-08B.7 #164 (sema):
+- [x] T-08B.7 #164 (sema): ✅ (completed: 2026-12-04 04:35; red: three casts accepted before; controls green before and after; a rejected cast to a parameter yields `unknown`, so `F(x)` reports once)
   - Cases (red): `T(7)` reports `E10201` "cannot cast 'i32' to 'T'"; `T(x)`
     with `x: T` reports `E10201`; a callable-bound parameter's type name used
     as a cast (`F(x)`) reports `E10201`.
