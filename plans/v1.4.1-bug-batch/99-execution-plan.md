@@ -1,11 +1,11 @@
 # Task T-08: Fix the nine post-1.4.0 defects and ship v1.4.1
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 8/15 tasks (53%)
+> **Progress**: 9/15 tasks (60%)
 > **Reasoning**: high — parser, sema, ownership, codegen, and constant-folding changes, then a patch release
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
 > **Phase baseline tree**: 77436cc7f1c5d1ef65f71a938626cbc43ab44872 (branch `release-1.4.1`; scope mode: strict; the untracked `amiga-starter/` is unrelated user work and excluded)
-> **Last Updated**: 2026-12-03 17:05
+> **Last Updated**: 2026-12-03 18:40
 
 ## Objective
 
@@ -224,7 +224,7 @@ step stops for the owner's explicit go-ahead.
   - Green.
   - If `GN<T>` turns out to have a different cause, narrow the row instead of
     removing it, and file the case.
-- [ ] T-08.9 #193:
+- [x] T-08.9 #193: ✅ (completed: 2026-12-03 18:40; profile by difference at 10,000 constants on a debug build: independent constants 6.8 s, chain 8.0 s, chain plus a read 9.2 s, so the only costs specific to constants were the fold scan and the lowering read, and no third hot spot; 5,000-chain bound 12 s from a measured 2.2 s; 30,000 chain by hand: 77 s, all in global ordering, on a 2 MiB stack)
   - First profile a 10,000-constant chain to confirm that no third hot spot is
     specific to constants. If one is, stop and report it.
   - Add the spec case, a CPU-bounded child run of a 5,000-constant chain. Size

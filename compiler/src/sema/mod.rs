@@ -20,7 +20,7 @@ use std::collections::{ BTreeMap, HashMap, BTreeSet };
 use std::rc::Rc;
 
 use crate::ast::{Expr, ExprKind, FuncDecl, Item, ScalarType, Type};
-use crate::consts::ConstFolder;
+use crate::consts::{ConstFolder, ConstResults};
 use crate::diag::{Diagnostic, Diagnostics};
 use crate::load::{DeclKind, Loaded, Module};
 use crate::profile::Profile;
@@ -54,6 +54,9 @@ mod tests;
 pub struct SemaOutput {
     /// Every declared type of the program.
     pub table: TypeTable,
+    /// The module constants folded so far, shared by every later constant
+    /// folder of the compilation so none folds a constant twice.
+    pub const_results: Rc<ConstResults>,
     /// The type of each expression node, keyed by the node's address.
     pub expr_types: HashMap<usize, Ty>,
     /// Call nodes the checker resolved as a type conversion, keyed by the
@@ -538,6 +541,9 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
     // lambda expressions in source order across every module, so the same
     // program always names the same lifted function and environment.
     let mut next_closure_id = 0usize;
+    // Every constant folder of the compilation shares one result table, so a
+    // module constant is folded once however many modules and stages read it.
+    let const_results = Rc::new(ConstResults::default());
     for module in loaded.modules.values() {
         let mut checker = Checker::new(
             module,
@@ -547,6 +553,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
             diagnostics,
             next_closure_id,
             (&cycles, &growth),
+            &const_results,
         );
         checker.check_module();
         next_closure_id = checker.next_closure_id;
@@ -566,6 +573,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
     }
     SemaOutput {
         table,
+        const_results,
         expr_types,
         type_casts,
         hook_calls,
@@ -806,14 +814,15 @@ impl<'a, 'd> Checker<'a, 'd> {
         diagnostics: &'d mut Diagnostics,
         next_closure_id: usize,
         recursion: (&'a Cycles, &'a Growth),
+        const_results: &Rc<ConstResults>,
     ) -> Self {
         Self {
             pending_defaults: Vec::new(),
             module,
             loaded,
             table,
-            folder: ConstFolder::new(table, module, loaded),
-            extent_folder: ConstFolder::for_extents(table, module, loaded),
+            folder: ConstFolder::new(table, module, loaded).sharing(Rc::clone(const_results)),
+            extent_folder: ConstFolder::for_extents(table, module, loaded).sharing(Rc::clone(const_results)),
             scopes: Vec::new(),
             type_params: Vec::new(),
             callable_bound_params: Vec::new(),

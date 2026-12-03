@@ -976,17 +976,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         let initializer = global.const_init?;
         let declaring = self.loaded.modules.get(&id.module)?;
-        if !value_initializer_is_stable(
-            initializer,
-            self,
-            self.program,
-            self.loaded,
-            declaring,
-            &mut BTreeSet::new(),
-        ) {
+        if !value_initializer_is_stable(initializer, self, self.program, self.loaded, declaring) {
             return None;
         }
-        let mut folder = crate::consts::ConstFolder::new(&self.sema.table, declaring, self.loaded);
+        // The folder shares the compilation's constant results, so a read of
+        // the last constant of a long chain finds the chain already folded.
+        let mut folder = crate::consts::ConstFolder::new(&self.sema.table, declaring, self.loaded)
+            .sharing(std::rc::Rc::clone(&self.sema.const_results));
         let scalar = match &ty.kind {
             TyKind::Scalar(scalar) => *scalar,
             _ => return None,
@@ -7802,13 +7798,34 @@ pub(super) fn fixed_array_extent(ty: &Ty) -> Option<usize> {
 /// one value that is correct on both profiles, so any intrinsic call (and any
 /// const chain that reaches one) is excluded. Calls, lambdas, templates, and
 /// aggregate literals are not scalar constant forms and are excluded too.
+///
+/// The initializer's own form is checked here; each constant it names is
+/// judged by [`const_is_stable`], whose answer is memoized for the whole
+/// compilation.
 fn value_initializer_is_stable(
     expr: &Expr,
     checker: &FunctionChecker<'_, '_>,
     program: &ProgramInfo<'_>,
     loaded: &Loaded,
     module: &crate::load::Module,
-    visited: &mut BTreeSet<ir::GlobalId>,
+) -> bool {
+    let mut named = Vec::new();
+    initializer_is_locally_stable(expr, checker, loaded, module, &mut named)
+        && named
+            .into_iter()
+            .all(|id| const_is_stable(id, checker, program, loaded))
+}
+
+/// Checks an initializer's own form without following the constants it
+/// names, collecting each of them into `named`.
+///
+/// A name that resolves to no module binding makes the form unstable.
+fn initializer_is_locally_stable(
+    expr: &Expr,
+    checker: &FunctionChecker<'_, '_>,
+    loaded: &Loaded,
+    module: &crate::load::Module,
+    named: &mut Vec<ir::GlobalId>,
 ) -> bool {
     if matches!(
         checker.ty(expr).kind,
@@ -7816,27 +7833,30 @@ fn value_initializer_is_stable(
     ) {
         return false;
     }
+    let local = |expr: &Expr, named: &mut Vec<ir::GlobalId>| {
+        initializer_is_locally_stable(expr, checker, loaded, module, named)
+    };
     match &expr.kind {
         ExprKind::Int(_, _)
         | ExprKind::Float(_)
         | ExprKind::Char(_)
         | ExprKind::Bool(_) => true,
-        ExprKind::Name(name) => {
-            let Some(global) = crate::init_graph::resolve_name_global(loaded, module, name) else {
-                return false;
-            };
-            stable_const_initializer(global, checker, program, loaded, visited)
-        }
-        ExprKind::Qualified(name) => {
-            let Some(global) = crate::init_graph::resolve_global(loaded, module, name) else {
-                return false;
-            };
-            stable_const_initializer(global, checker, program, loaded, visited)
-        }
+        ExprKind::Name(name) => match crate::init_graph::resolve_name_global(loaded, module, name) {
+            Some(global) => {
+                named.push(ir::GlobalId::new(global.module, global.name));
+                true
+            }
+            None => false,
+        },
+        ExprKind::Qualified(name) => match crate::init_graph::resolve_global(loaded, module, name) {
+            Some(global) => {
+                named.push(ir::GlobalId::new(global.module, global.name));
+                true
+            }
+            None => false,
+        },
         ExprKind::Unary { op, operand } => {
-            !op.is_update()
-                && wide_integer_operand(checker, operand)
-                && value_initializer_is_stable(operand, checker, program, loaded, module, visited)
+            !op.is_update() && wide_integer_operand(checker, operand) && local(operand, named)
         }
         ExprKind::Binary { left, right, .. } => {
             // A narrow operation promotes to `int` in C, while the typed
@@ -7845,62 +7865,109 @@ fn value_initializer_is_stable(
             // does not hold, so keep it as a place.
             wide_integer_operand(checker, left)
                 && wide_integer_operand(checker, right)
-                && value_initializer_is_stable(left, checker, program, loaded, module, visited)
-                && value_initializer_is_stable(right, checker, program, loaded, module, visited)
+                && local(left, named)
+                && local(right, named)
         }
-        ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => {
-            value_initializer_is_stable(value, checker, program, loaded, module, visited)
-        }
+        ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => local(value, named),
         ExprKind::Conditional {
             condition,
             then_value,
             else_value,
-        } => {
-            value_initializer_is_stable(condition, checker, program, loaded, module, visited)
-                && value_initializer_is_stable(then_value, checker, program, loaded, module, visited)
-                && value_initializer_is_stable(else_value, checker, program, loaded, module, visited)
-        }
-        ExprKind::Unsafe(inner) => {
-            value_initializer_is_stable(inner, checker, program, loaded, module, visited)
-        }
+        } => local(condition, named) && local(then_value, named) && local(else_value, named),
+        ExprKind::Unsafe(inner) => local(inner, named),
         _ => false,
     }
 }
 
-/// Follows a const reference to its initializer and checks it recursively.
-fn stable_const_initializer(
-    global: crate::init_graph::GlobalRef,
+/// True when the constant `root` reads a value-stable form: its own entry and
+/// initializer, and those of every constant it reaches, are stable.
+///
+/// The constants `root` reaches are collected with an explicit stack, and an
+/// unstable one makes every constant that reaches it unstable, so a long chain
+/// costs no compiler stack. A constant met again on a cycle adds nothing, as
+/// before. Every answer is recorded in the compilation's constant results, so
+/// each constant is judged once however many reads name it.
+fn const_is_stable(
+    root: ir::GlobalId,
     checker: &FunctionChecker<'_, '_>,
     program: &ProgramInfo<'_>,
     loaded: &Loaded,
-    visited: &mut BTreeSet<ir::GlobalId>,
 ) -> bool {
-    let id = ir::GlobalId::new(global.module, global.name);
-    if !visited.insert(id.clone()) {
-        return true;
+    let results = &checker.sema.const_results;
+    if let Some(stable) = results.stable(&root) {
+        return stable;
     }
-    if program.address_taken_consts.contains(&id) {
-        return false;
+    let mut entries: BTreeMap<ir::GlobalId, (bool, Vec<ir::GlobalId>)> = BTreeMap::new();
+    let mut pending = vec![root.clone()];
+    while let Some(id) = pending.pop() {
+        if entries.contains_key(&id) {
+            continue;
+        }
+        let entry = match results.stable(&id) {
+            Some(stable) => (stable, Vec::new()),
+            None => const_entry_is_stable(&id, checker, program, loaded),
+        };
+        pending.extend(entry.1.iter().filter(|next| !entries.contains_key(*next)).cloned());
+        entries.insert(id, entry);
     }
-    let Some(info) = program.globals.get(&id) else {
-        return true;
+    let mut readers: BTreeMap<&ir::GlobalId, Vec<&ir::GlobalId>> = BTreeMap::new();
+    for (id, (_, named)) in &entries {
+        for target in named {
+            readers.entry(target).or_default().push(id);
+        }
+    }
+    let mut unstable: BTreeSet<&ir::GlobalId> = BTreeSet::new();
+    let mut spreading: Vec<&ir::GlobalId> = entries
+        .iter()
+        .filter(|(_, (stable, _))| !*stable)
+        .map(|(id, _)| id)
+        .collect();
+    while let Some(id) = spreading.pop() {
+        if !unstable.insert(id) {
+            continue;
+        }
+        spreading.extend(readers.get(id).into_iter().flatten().copied());
+    }
+    for id in entries.keys() {
+        results.record_stable(id.clone(), !unstable.contains(id));
+    }
+    !unstable.contains(&root)
+}
+
+/// Judges one constant without following the constants it names: whether
+/// its own entry and initializer form are stable, and which constants the
+/// initializer names.
+///
+/// A constant whose address the program takes, and a float constant, are
+/// unstable; a binding that is not a constant, or has no initializer, adds
+/// nothing to judge.
+fn const_entry_is_stable(
+    id: &ir::GlobalId,
+    checker: &FunctionChecker<'_, '_>,
+    program: &ProgramInfo<'_>,
+    loaded: &Loaded,
+) -> (bool, Vec<ir::GlobalId>) {
+    if program.address_taken_consts.contains(id) {
+        return (false, Vec::new());
+    }
+    let Some(info) = program.globals.get(id) else {
+        return (true, Vec::new());
     };
     if !info.is_const {
-        return true;
+        return (true, Vec::new());
     }
     if matches!(
         info.ty.kind,
         TyKind::Scalar(ScalarType::F32 | ScalarType::F64)
     ) {
-        return false;
+        return (false, Vec::new());
     }
-    let Some(initializer) = info.const_init else {
-        return true;
+    let (Some(initializer), Some(module)) = (info.const_init, loaded.modules.get(&id.module)) else {
+        return (true, Vec::new());
     };
-    let Some(module) = loaded.modules.get(&id.module) else {
-        return true;
-    };
-    value_initializer_is_stable(initializer, checker, program, loaded, module, visited)
+    let mut named = Vec::new();
+    let stable = initializer_is_locally_stable(initializer, checker, loaded, module, &mut named);
+    (stable, named)
 }
 
 /// True when an operand's integer type is at least 32 bits wide.

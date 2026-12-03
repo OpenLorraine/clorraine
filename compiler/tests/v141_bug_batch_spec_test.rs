@@ -827,3 +827,91 @@ func main(): i32 {{
 
     assert_eq!(accept_and_run("path-raw-unsafe", &program("unsafe c.v.v")), "7\n");
 }
+
+// ---------------------------------------------------------------------------
+// A long chain of module constants folds in dependency order.
+//
+// A constant that names the previous one is folded after it, with an explicit
+// work list, so a chain of any length costs time close to linear in its
+// length. A chain whose head is not constant, and a long cycle, keep their
+// diagnostics: each constant whose initializer cannot fold reports `E10224`
+// once, at its initializer.
+// ---------------------------------------------------------------------------
+
+/// How many constants the long chain has.
+const CONST_CHAIN_LENGTH: usize = 5000;
+
+/// How many constants the failing chain and the cycle have.
+const FAILING_CHAIN_LENGTH: usize = 2000;
+
+/// How much CPU time compiling the long chain may use.
+///
+/// The basis is about five times the measured time: a debug compiler that
+/// folds the chain in dependency order compiles it in about 2.2 s of CPU in
+/// the SDK container. The bound guards against a hang; the stack the chain
+/// needs is pinned by the implementation suite.
+const CONST_CHAIN_TIMEOUT: Duration = Duration::from_secs(12);
+
+/// `const C0: i32 = <head>;` followed by `const C_i: i32 = C_{i-1} + 1;` for
+/// i = 1..=`length`, in a module that declares `let G: i32 = 3;`.
+fn const_chain(head: &str, length: usize) -> String {
+    let mut source = format!("module m;\nimport {{ println }} from std.io;\nlet G: i32 = 3;\nconst C0: i32 = {head};\n");
+    for index in 1..=length {
+        source.push_str(&format!("const C{index}: i32 = C{} + 1;\n", index - 1));
+    }
+    source
+}
+
+/// Asserts that `sites` holds exactly one `E10224` for each constant of a
+/// `const_chain` of `length` links, at the start of its initializer.
+///
+/// `C0` is declared on line 4 and `C_i` on line 4 + i; its initializer starts
+/// right after `const C_i: i32 = `.
+fn assert_one_report_per_constant(tag: &str, sites: &[(String, String)], length: usize) {
+    assert!(
+        codes(sites).iter().all(|code| code == "E10224"),
+        "{tag}: only E10224 is reported: {:?}",
+        &sites[..sites.len().min(5)]
+    );
+    let expected: Vec<(usize, usize)> = (0..=length)
+        .map(|index| (4 + index, format!("const C{index}: i32 = ").len() + 1))
+        .collect();
+    let mut reported: Vec<(usize, usize)> = sites
+        .iter()
+        .map(|(_, location)| {
+            let mut parts = location.rsplit(':');
+            let column = parts.next().and_then(|column| column.parse().ok()).unwrap_or_default();
+            let line = parts.next().and_then(|line| line.parse().ok()).unwrap_or_default();
+            (line, column)
+        })
+        .collect();
+    reported.sort_unstable();
+    assert_eq!(reported, expected, "{tag}: one report per constant, at its initializer");
+}
+
+#[test]
+fn should_fold_a_long_constant_chain_within_its_bound() {
+    let mut source = const_chain("0", CONST_CHAIN_LENGTH);
+    source.push_str(&format!(
+        "func main(): i32 {{\n    println($\"{{C{CONST_CHAIN_LENGTH}}}\");\n    return 0;\n}}\n"
+    ));
+    let (scratch, run, c_path) = compile_within("const-chain", &source, CONST_CHAIN_TIMEOUT);
+    assert_accepted("const-chain", &run);
+    assert_eq!(build_and_run("const-chain", &scratch, &c_path), format!("{CONST_CHAIN_LENGTH}\n"));
+}
+
+#[test]
+fn should_report_each_constant_after_a_non_constant_head() {
+    let mut source = const_chain("G", FAILING_CHAIN_LENGTH);
+    source.push_str(&format!("func main(): i32 {{ return C{FAILING_CHAIN_LENGTH}; }}\n"));
+    let sites = reject("const-head", &source);
+    assert_one_report_per_constant("const-head", &sites, FAILING_CHAIN_LENGTH);
+}
+
+#[test]
+fn should_report_each_constant_of_a_long_cycle() {
+    let mut source = const_chain(&format!("C{FAILING_CHAIN_LENGTH} + 1"), FAILING_CHAIN_LENGTH);
+    source.push_str(&format!("func main(): i32 {{ return C{FAILING_CHAIN_LENGTH}; }}\n"));
+    let sites = reject("const-cycle", &source);
+    assert_one_report_per_constant("const-cycle", &sites, FAILING_CHAIN_LENGTH);
+}

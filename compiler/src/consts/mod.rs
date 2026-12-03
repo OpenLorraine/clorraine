@@ -17,11 +17,18 @@
 //! module-level `let` or a function is not constant. A name the folder cannot
 //! tie to a constant declaration is not constant, so a runtime local used as
 //! an extent is reported rather than guessed at.
+//!
+//! The constants an initializer names are folded first, in dependency order
+//! (see [`deps`]), and every result is recorded, so a long chain of constants
+//! costs neither compiler stack nor repeated work. Folders that share one
+//! [`ConstResults`] never fold the same constant twice.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use crate::ast::{BinaryOp, Expr, ExprKind, IntrinsicArg, Item, QualifiedName, ScalarType, Type, UnaryOp};
 use crate::diag::{Diagnostic, Diagnostics};
+use crate::ir::GlobalId;
 use crate::load::{DeclKind, Loaded, Module};
 use crate::span::Span;
 use crate::types::{
@@ -30,6 +37,9 @@ use crate::types::{
 };
 
 mod arithmetic;
+mod deps;
+pub use deps::ConstResults;
+use deps::Layout;
 use arithmetic::{
     binary_operand_scalar, float_result_scalar, fold_float, fold_integer, result_scalar,
     round_float, usize_value, wrap_int, FoldValue,
@@ -75,7 +85,10 @@ pub struct ConstFolder<'a> {
     loaded: &'a Loaded,
     /// Constants currently being folded, so a cycle stops instead of looping.
     active: BTreeSet<String>,
-    /// Folded values, cached under a module- or enum-qualified key.
+    /// The results of every module constant folded so far, possibly shared
+    /// with the other folders of the compilation.
+    results: Rc<ConstResults>,
+    /// Folded enum members, cached under an enum-qualified key.
     values: BTreeMap<String, FoldValue>,
     /// Enum member sequences, cached by enum name.
     enum_values: BTreeMap<String, Vec<(String, i128)>>,
@@ -88,13 +101,14 @@ pub struct ConstFolder<'a> {
 }
 
 impl<'a> ConstFolder<'a> {
-    /// Creates a folder for one module.
+    /// Creates a folder for one module, with results of its own.
     pub fn new(table: &'a TypeTable, module: &'a Module, loaded: &'a Loaded) -> Self {
         Self {
             table,
             module,
             loaded,
             active: BTreeSet::new(),
+            results: Rc::new(ConstResults::default()),
             values: BTreeMap::new(),
             enum_values: BTreeMap::new(),
             extents: false,
@@ -110,6 +124,22 @@ impl<'a> ConstFolder<'a> {
             extents: true,
             ..Self::new(table, module, loaded)
         }
+    }
+
+    /// Shares `results` with the other folders of the compilation, so a
+    /// constant any of them folded is not folded again.
+    ///
+    /// Only folders that see the finished type table may share results: a
+    /// constant's value depends on its declared type and on the sizes the
+    /// table measures.
+    ///
+    /// # Example
+    ///
+    /// ```text
+    /// let folder = ConstFolder::new(&table, module, &loaded).sharing(Rc::clone(&results));
+    /// ```
+    pub fn sharing(self, results: Rc<ConstResults>) -> Self {
+        Self { results, ..self }
     }
 
     /// Folds an expression to its constant value without a context type.
@@ -449,75 +479,102 @@ impl<'a> ConstFolder<'a> {
         Err(ConstError::NotConstant(span))
     }
 
+    /// The layout policy this folder currently measures `sizeof` with.
+    fn layout(&self) -> Layout {
+        if self.extents {
+            Layout::Abi
+        } else {
+            Layout::Declared
+        }
+    }
+
+    /// The key a constant has in the active set while it is being folded.
+    ///
+    /// The key carries the `sizeof` layout policy, like the recorded result:
+    /// a value-position fold and an enum-member or extent fold can see
+    /// different sizes for the same constant.
+    fn active_key(&self, id: &GlobalId) -> String {
+        let layout = if self.extents { "abi" } else { "decl" };
+        format!("@{layout}@{}::{}", id.module, id.name)
+    }
+
     /// Folds a module-level `const` declared in the named module.
+    ///
+    /// The constants its initializer names are folded first, in dependency
+    /// order, so the fold of each one finds the constants it names already
+    /// recorded and nothing recurses along a chain. A cycle among them makes
+    /// every constant on it not constant. The result, failure included, is
+    /// recorded under a module-qualified key, so two modules may declare the
+    /// same constant name.
+    fn fold_module_const(&mut self, module_name: &str, name: &str) -> Option<FoldValue> {
+        let id = GlobalId::new(module_name, name);
+        if let Some(result) = self.results.folded(self.layout(), &id) {
+            return result;
+        }
+        if self.active.contains(&self.active_key(&id)) {
+            return None;
+        }
+        let layout = self.layout();
+        let results = Rc::clone(&self.results);
+        let done = |candidate: &GlobalId| results.folded(layout, candidate).is_some();
+        let order = deps::dependency_order(&self.results, self.loaded, self.table, &id, &done);
+        for component in order {
+            for node in &component.nodes {
+                if self.results.folded(layout, node).is_some() {
+                    continue;
+                }
+                if component.cyclic {
+                    self.results.record(layout, node.clone(), None);
+                } else if !self.active.contains(&self.active_key(node)) {
+                    let folded = self.fold_declared_const(node);
+                    self.results.record(layout, node.clone(), folded);
+                }
+            }
+        }
+        self.results.folded(layout, &id).flatten()
+    }
+
+    /// Folds the initializer of one module constant.
     ///
     /// The declared type supplies the width the initializer folds at, and a
     /// reference to the constant carries that declared type: the initializer's
-    /// own narrower type has already done its wrapping. The active set and the
-    /// value cache both use a module-qualified key, so two modules may declare
-    /// the same constant name and a cycle is caught.
-    fn fold_module_const(&mut self, module_name: &str, name: &str) -> Option<FoldValue> {
-        // The cache key carries the `sizeof` layout policy: a value-position
-        // fold and an enum-member or extent fold can see different sizes for
-        // the same constant, and the cached result must not cross between them.
-        let layout = if self.extents { "abi" } else { "decl" };
-        let key = format!("@{layout}@{module_name}::{name}");
-        if let Some(value) = self.values.get(&key) {
-            return Some(*value);
-        }
-        if !self.active.insert(key.clone()) {
-            return None;
-        }
+    /// own narrower type has already done its wrapping. The initializer folds
+    /// in its declaring module, so a chain such as `NEXT = BASE + 1` resolves
+    /// `BASE` where it is declared even when the reference comes from another
+    /// module.
+    fn fold_declared_const(&mut self, id: &GlobalId) -> Option<FoldValue> {
         let loaded: &'a Loaded = self.loaded;
-        let module: &'a Module = if module_name == self.module.name {
+        let module: &'a Module = if id.module == self.module.name {
             self.module
-        } else if let Some(module) = loaded.module(module_name) {
-            module
         } else {
-            // Remove the cycle key before the early return, or a failed lookup
-            // would poison every later reference to the same constant.
-            self.active.remove(&key);
-            return None;
+            loaded.module(&id.module)?
         };
-        // The initializer folds in its declaring module, so a chain such as
-        // `NEXT = BASE + 1` resolves `BASE` where it is declared even when the
-        // reference comes from another module.
+        let initializer = self.results.initializer(loaded, id)?;
+        let key = self.active_key(id);
+        self.active.insert(key.clone());
         let saved_module = self.module;
         self.module = module;
-        let initializer = module.items.iter().find_map(|item| match item {
-            Item::GlobalConst(decl) if decl.name == name => Some(&decl.value),
-            _ => None,
-        });
-        let declared = self.table.global(module_name, name).cloned();
+        let declared = self.table.global(&id.module, &id.name).cloned();
         let context = declared.as_ref().and_then(integer_scalar);
-        let folded = initializer.and_then(|expr| {
-            self.fold_value(expr, context).ok().map(|mut folded| {
-                if let Some(TyKind::Scalar(scalar)) = declared.as_ref().map(|ty| &ty.kind) {
-                    if is_float_scalar(*scalar) {
-                        folded.value = match folded.value {
-                            ConstValue::Float(value) => {
-                                ConstValue::Float(round_float(value, Some(*scalar)))
-                            }
-                            ConstValue::Int(value) => {
-                                ConstValue::Float(round_float(value as f64, Some(*scalar)))
-                            }
-                            other => other,
-                        };
-                        folded.scalar = Some(*scalar);
-                    } else if context.is_some() {
-                        folded.scalar = context;
-                    }
+        let folded = self.fold_value(initializer, context).ok().map(|mut folded| {
+            if let Some(TyKind::Scalar(scalar)) = declared.as_ref().map(|ty| &ty.kind) {
+                if is_float_scalar(*scalar) {
+                    folded.value = match folded.value {
+                        ConstValue::Float(value) => ConstValue::Float(round_float(value, Some(*scalar))),
+                        ConstValue::Int(value) => ConstValue::Float(round_float(value as f64, Some(*scalar))),
+                        other => other,
+                    };
+                    folded.scalar = Some(*scalar);
                 } else if context.is_some() {
                     folded.scalar = context;
                 }
-                folded
-            })
+            } else if context.is_some() {
+                folded.scalar = context;
+            }
+            folded
         });
         self.module = saved_module;
         self.active.remove(&key);
-        if let Some(value) = folded {
-            self.values.insert(key, value);
-        }
         folded
     }
 

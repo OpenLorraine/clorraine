@@ -805,7 +805,8 @@ impl<'a> Emitter<'a> {
     /// fallback keeps emission total if it is reached through a diagnostic
     /// path.
     fn enum_member_values(&self, module: &Module, decl: &EnumDecl) -> Vec<(String, i128)> {
-        let mut folder = crate::consts::ConstFolder::new(&self.sema.table, module, self.loaded);
+        let mut folder = crate::consts::ConstFolder::new(&self.sema.table, module, self.loaded)
+            .sharing(std::rc::Rc::clone(&self.sema.const_results));
         if let Some(values) = folder.enum_member_values(&decl.name) {
             return values;
         }
