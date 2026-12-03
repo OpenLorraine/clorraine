@@ -1,7 +1,7 @@
 # Task T-08 Phase B: Fix the v1.4.1 residuals (#205's eight plus #207 and #208)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 12/19 tasks (63%)
+> **Progress**: 13/19 tasks (68%)
 > **Reasoning**: high — parser, sema, and per-instance rule changes plus two Amiga shim fixes with FS-UAE gates
 > **Register**: [00-ambiguity-register.md](00-ambiguity-register.md) (✅ GATE PASSED; AR-1–AR-34)
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
@@ -245,7 +245,7 @@ emitter (AR-32).
     builds; a non-overlay generic argument builds and runs; the Phase A #186
     group stays green.
   - Fix (AR-30).
-- [ ] T-08B.13 #211 (sema):
+- [x] T-08B.13 #211 (sema): ✅ (completed: 2026-12-04 10:05; red: both casts accepted before; the negative direction keeps the spec-pinned wrap, AR-28)
   - Cases (red): `u32(5000000000)` and `u32(0x100000000)` report one `E10202`
     "literal does not fit 'i32'" each at the literal.
   - Controls: `u32(3000000000)` prints `3000000000`; `u8(300)` prints `44`.

@@ -891,3 +891,31 @@ fn should_keep_generic_calls_that_hold_no_overlay_by_value() {
     let source = generic_program(&decls, "    let p: raw S0 = raw S0(0xDFF000);\n    println($\"{at(p)} {id(5)}\");");
     assert_eq!(accept_and_run("overlay-generic-controls", &source), "true 5\n");
 }
+
+// ---------------------------------------------------------------------------
+// A cast does not hide a literal wider than 32 bits.
+//
+// A cast converts a value of its operand's type, so a literal operand may use
+// the cast's own range, but a literal outside every 32-bit type has no value
+// to convert: it reports `E10202` at the literal, in any radix.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn should_reject_a_literal_wider_than_32_bits_in_a_cast() {
+    let sites = reject(
+        "cast-wide",
+        &main_program("    let e = u32(5000000000);\n    let h = u32(0x100000000);\n    println($\"{e} {h}\");"),
+    );
+    assert_eq!(codes(&sites), ["E10202", "E10202"], "{sites:?}");
+    assert!(sites[0].0.contains("literal does not fit 'i32'"), "{sites:?}");
+    assert!(sites[0].1.ends_with("main.clo:4:17"), "at the literal: {sites:?}");
+    assert!(sites[1].1.ends_with("main.clo:5:17"), "at the literal: {sites:?}");
+}
+
+#[test]
+fn should_keep_casts_of_literals_within_32_bits() {
+    // Controls: a literal within `u32` converts exactly, and a narrowing cast
+    // still truncates by design.
+    let source = main_program("    let a = u32(3000000000);\n    let b = u8(300);\n    println($\"{a} {b}\");");
+    assert_eq!(accept_and_run("cast-within", &source), "3000000000 44\n");
+}

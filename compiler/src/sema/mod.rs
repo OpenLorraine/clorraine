@@ -965,6 +965,21 @@ impl<'a, 'd> Checker<'a, 'd> {
         }
     }
 
+    /// Releases a cast operand's literal from its default `i32` check.
+    ///
+    /// A cast converts a value of its operand's type, so a literal operand may
+    /// use the full unsigned 32 bits (`u32(3000000000)`), and a negated
+    /// literal wraps as the cast's runtime conversion does
+    /// (`u32(-2147483649)`). A literal above `u32::MAX` has no 32-bit value to
+    /// convert and keeps the default check, which reports `E10202` at it.
+    pub(super) fn clear_cast_operand_default(&mut self, value: &crate::ast::Expr) {
+        let within_32_bits = crate::types::int_literal_value(value)
+            .is_none_or(|literal| literal <= i128::from(u32::MAX));
+        if within_32_bits {
+            self.clear_pending_default(value.span);
+        }
+    }
+
     /// Removes a literal's entry: something later gave it a type of its own,
     /// which decides (and reports) its fit.
     pub(super) fn clear_pending_default(&mut self, span: Span) {

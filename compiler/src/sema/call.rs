@@ -1035,10 +1035,12 @@ impl Checker<'_, '_> {
     /// Types the operand of a type-name cast (`E(3)`, `Box<T>(p)`, a handle).
     ///
     /// A cast converts its operand's value, so a literal operand is not held
-    /// to its default `i32` type.
+    /// to its default `i32` type: any value a 32-bit type holds may be cast.
+    /// A literal outside every 32-bit type has no value to convert, so it
+    /// keeps its default check and reports `E10202`.
     fn check_cast_operand(&mut self, value: &Expr) -> Ty {
         let ty = self.check_value(value, None);
-        self.clear_pending_default(value.span);
+        self.clear_cast_operand_default(value);
         ty
     }
 

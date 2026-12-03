@@ -1253,9 +1253,9 @@ impl Checker<'_, '_> {
     fn check_cast(&mut self, ty: &Type, value: &Expr) -> Ty {
         let target = self.resolve_type(ty);
         let source = self.check_value(value, None);
-        // A cast converts its operand's value; a literal operand is never
-        // held to its default `i32` type.
-        self.clear_pending_default(value.span);
+        // A cast converts its operand's value; a literal operand is not held
+        // to its default `i32` type, only to the 32 bits every value has.
+        self.clear_cast_operand_default(value);
         self.judge_conditional_argument(value, &target);
         // The null literal's shape is an unresolved pointer, not a scalar.
         // The open-type allowance in `scalar_cast_allowed` must not let it
@@ -1291,7 +1291,7 @@ impl Checker<'_, '_> {
         let source = self.check_value(value, None);
         // Like every cast, a raw cast converts its operand's value, so a
         // literal operand is not held to its default `i32` type.
-        self.clear_pending_default(value.span);
+        self.clear_cast_operand_default(value);
         // A box's pointee pointer is an internal escape hatch. Only the
         // standard-library module that implements `boxPtr` may cast a Box to a
         // raw pointer; application code uses `boxWith` so it cannot move the
