@@ -49,7 +49,11 @@ legs of `make verify` on a private Xvfb display.
    `site/` to `vX.Y.Z`, and make every page that states the current release
    (the status page, the project brief, the quick start, the roadmap, the
    known limitations, the home page and preview bar, the README, and both CLI
-   guides) describe this release.
+   guides) describe this release. For a minor or major release, also write a
+   short post under `site/blog/` (`site/README.md` has the format): what
+   changed for users and why, how to upgrade, and links to the release notes
+   and the changelog. The maintainer edits and approves its text; a patch
+   release needs no post.
 3. **Gate.** `make verify` on the release commit.
 4. **Tag.** Push tag `vX.Y.Z` on the release commit.
 5. **Extension check.** `make vscode-check` on the tagged commit: it packages
@@ -87,7 +91,8 @@ legs of `make verify` on a private Xvfb display.
     and Windows commands.
 12. **Close out.** Close the fixed issues
     with a link to the release, announce the release on the `#clorraine`
-    channel of the AmigaDev Discord, and move the release off pre-release or
+    channel of the AmigaDev Discord with a link to its blog post, if it has
+    one, and move the release off pre-release or
     to Latest when that is wanted.
 
 ## When a step fails
