@@ -442,3 +442,69 @@ func main(): i32 { return 0; }
     assert_eq!(codes(&sites), ["E10011"], "{sites:?}");
     assert!(sites[0].0.contains("'G<H<T>>'"), "{sites:?}");
 }
+
+// ---------------------------------------------------------------------------
+// An inferred local cannot hold a volatile overlay by value.
+//
+// Spec 07 STR-16: an overlay value cannot be a local, whether the local's
+// type is written or inferred. `E10207` is reported once per local, at its
+// name, as for an annotated local.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn should_reject_each_inferred_local_that_holds_an_overlay() {
+    let source = "\
+module m;
+struct S0 { ctrl: volatile u16; }
+struct S1 { a: S0; }
+struct G<T> { v: T; }
+func main(): i32 {
+    let w = S1 {};
+    let g = G<S0> {};
+    let arr = [S1 {}, S1 {}];
+    return 0;
+}
+";
+    let sites = reject("overlay-inferred", source);
+    assert_eq!(codes(&sites), ["E10207", "E10207", "E10207"], "{sites:?}");
+    for (index, at) in ["main.clo:6:9", "main.clo:7:9", "main.clo:8:9"].iter().enumerate() {
+        assert!(
+            sites[index].0.contains("overlay type 'S0' cannot be used by value"),
+            "{sites:?}"
+        );
+        assert!(sites[index].1.ends_with(at), "expected the report at {at}: {sites:?}");
+    }
+}
+
+#[test]
+fn should_report_an_inferred_overlay_literal_once() {
+    let source = "\
+module m;
+struct S0 { ctrl: volatile u16; }
+func main(): i32 {
+    let v = S0 {};
+    return 0;
+}
+";
+    let sites = reject("overlay-literal-once", source);
+    assert_eq!(codes(&sites), ["E10207"], "{sites:?}");
+}
+
+#[test]
+fn should_accept_inferred_locals_without_an_overlay() {
+    let source = "\
+module m;
+import { println } from std.io;
+struct S0 { ctrl: u16; }
+struct S1 { a: S0; }
+struct G<T> { v: T; }
+func main(): i32 {
+    let w = S1 { a: S0 { ctrl: 1 } };
+    let g = G<S0> { v: S0 { ctrl: 2 } };
+    let arr = [S1 {}, w];
+    println($\"{w.a.ctrl} {g.v.ctrl} {arr[1].a.ctrl}\");
+    return 0;
+}
+";
+    assert_eq!(accept_and_run("overlay-clean", source), "1 2 1\n");
+}

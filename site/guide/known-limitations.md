@@ -146,8 +146,8 @@ Examples include:
   on a type-parameter value is not checked per instance (issue #189).
 - A 2 GiB module array with a fill initializer does not finish compiling
   (issue #180).
-- An inferred local that holds an overlay by value is accepted without
-  `E10207` (issue #186); annotate the type.
+- An overlay value passed as a call argument or bound by a local `const` is
+  accepted without `E10207` (issue #186); a `let` local reports it.
 - A slice type used only inside a function-pointer type is not declared in
   the emitted C (issue #188).
 - A type over 2 GiB that is never written (an inferred local, or an

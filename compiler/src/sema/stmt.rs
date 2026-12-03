@@ -7,8 +7,8 @@
 use std::rc::Rc;
 
 use crate::ast::{
-    Block, ConstStmt, DoWhileStmt, ElseBranch, ForCStmt, ForInStmt, ForInit, IfStmt, LetStmt, Stmt,
-    SwitchLabel, SwitchStmt,
+    Block, ConstStmt, DoWhileStmt, ElseBranch, Expr, ExprKind, ForCStmt, ForInStmt, ForInit, IfStmt,
+    LetStmt, Stmt, SwitchLabel, SwitchStmt,
 };
 use crate::types::{integer_scalar, Ty, TyKind};
 
@@ -128,6 +128,12 @@ impl Checker<'_, '_> {
             (Some(ty), None) => self.declare(&decl.name, ty.clone()),
             (None, Some(value)) => {
                 let ty = self.check_value(value, None);
+                // An inferred local may not hold an overlay by value either.
+                // A literal of an overlay struct itself was already reported
+                // by the literal check, so it is not reported twice.
+                if !self.is_overlay_literal(value, &ty) {
+                    self.check_overlay_value(&ty, decl.name_span);
+                }
                 self.reject_callable_only_value(&ty, value.span);
                 self.reject_ephemeral_storage(&ty, value.span);
                 if super::needs_raw_cast_origin(&ty) {
@@ -147,6 +153,13 @@ impl Checker<'_, '_> {
         if let Some(value) = &decl.value {
             self.record_generic_capture_move(value);
         }
+    }
+
+    /// True when `value` is a struct literal whose own struct, `ty`, is an
+    /// overlay: the literal check reports `E10207` for it already.
+    fn is_overlay_literal(&self, value: &Expr, ty: &Ty) -> bool {
+        matches!(value.kind, ExprKind::StructLiteral { .. })
+            && matches!(&ty.kind, TyKind::Struct(name, _) if self.table.is_overlay(name))
     }
 
     /// Reports `E10304` when a callable-only type-parameter value is stored or
