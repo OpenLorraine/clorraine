@@ -138,6 +138,13 @@ pub struct SemaOutput {
     /// null. The right-literal `x == null` / `x != null` form is the generic
     /// narrowing idiom and is not recorded.
     pub opaque_null_comparisons: Vec<OpaqueNullComparison>,
+    /// `==` and `!=` comparisons whose operand pairing is judged per instance.
+    ///
+    /// An operand whose type mentions a type parameter hides whether the
+    /// comparison pairs a `bool` with an integer, which TY-1 forbids; the
+    /// per-instance audit substitutes both operands and reports that pairing
+    /// exactly as the concrete comparison does.
+    pub opaque_comparisons: Vec<OpaqueComparison>,
     /// Raw casts whose operand's type is still open at the declaration.
     ///
     /// A cast of an operand typed by a type parameter cannot tell whether the
@@ -443,6 +450,24 @@ pub struct OpaqueNullComparison {
     pub null_span: Span,
 }
 
+/// One `==` or `!=` whose operand types mention a type parameter.
+///
+/// Neither operand is an integer literal: a literal next to a type parameter
+/// is judged through its own [`OpaqueConversion`], so each comparison is
+/// judged by exactly one record.
+pub struct OpaqueComparison {
+    /// The enclosing function's name.
+    pub function: String,
+    /// The left operand's declared type.
+    pub left: Ty,
+    /// The left operand's span.
+    pub left_span: Span,
+    /// The right operand's declared type.
+    pub right: Ty,
+    /// The right operand's span.
+    pub right_span: Span,
+}
+
 /// The arm types of one checked conditional.
 ///
 /// A generic call types its arguments before its type arguments are inferred,
@@ -554,6 +579,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
     let mut opaque_conversions: Vec<OpaqueConversion> = Vec::new();
     let mut opaque_conditionals: Vec<OpaqueConditional> = Vec::new();
     let mut opaque_null_comparisons: Vec<OpaqueNullComparison> = Vec::new();
+    let mut opaque_comparisons: Vec<OpaqueComparison> = Vec::new();
     let mut raw_casts: Vec<RawCastRequirement> = Vec::new();
     let mut hook_calls: BTreeMap<usize, HookCallSite> = BTreeMap::new();
     // Lambda site ids are program-global and deterministic: they count the
@@ -585,6 +611,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
         opaque_conversions.extend(checker.opaque_conversions.drain(..));
         opaque_conditionals.extend(checker.opaque_conditionals.drain(..));
         opaque_null_comparisons.extend(checker.opaque_null_comparisons.drain(..));
+        opaque_comparisons.extend(checker.opaque_comparisons.drain(..));
         raw_casts.extend(checker.raw_casts.drain(..));
         merge_hook_calls(&mut hook_calls, std::mem::take(&mut checker.hook_calls));
         expr_types.extend(checker.recorded.drain(..));
@@ -605,6 +632,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
         opaque_conversions,
         opaque_conditionals,
         opaque_null_comparisons,
+        opaque_comparisons,
         raw_casts,
     }
 }
@@ -758,6 +786,8 @@ struct Checker<'a, 'd> {
     opaque_conditionals: Vec<OpaqueConditional>,
     /// Literal-null comparisons whose other operand is still open.
     opaque_null_comparisons: Vec<OpaqueNullComparison>,
+    /// `==`/`!=` comparisons whose operand pairing is judged per instance.
+    opaque_comparisons: Vec<OpaqueComparison>,
     /// Raw casts whose operand's type is still open, in check order.
     raw_casts: Vec<RawCastRequirement>,
     /// The arm types of every checked conditional, in check order.
@@ -864,6 +894,7 @@ impl<'a, 'd> Checker<'a, 'd> {
             opaque_conversions: Vec::new(),
             opaque_conditionals: Vec::new(),
             opaque_null_comparisons: Vec::new(),
+            opaque_comparisons: Vec::new(),
             raw_casts: Vec::new(),
             conditional_arms: Vec::new(),
             conditional_index: HashMap::new(),

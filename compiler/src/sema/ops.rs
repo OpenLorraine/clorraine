@@ -209,6 +209,26 @@ impl Checker<'_, '_> {
         // generic narrowing idiom and keeps the declaration's acceptance; the
         // existing convention-parity oracle pins that the body test itself
         // adds no report when the instance is already judged at its argument.
+        // A comparison whose operand types still name a parameter cannot judge
+        // the `bool`/integer pairing here; each instance does. A literal next
+        // to a parameter is judged through its own record, so it is skipped.
+        if comparison
+            && (contains_param(&left_ty) || contains_param(&right_ty))
+            && int_literal_value(left).is_none()
+            && int_literal_value(right).is_none()
+            && !left_null
+            && !right_null
+        {
+            if let Some(function) = self.function_name.clone() {
+                self.opaque_comparisons.push(super::OpaqueComparison {
+                    function,
+                    left: left_ty.clone(),
+                    left_span: left.span,
+                    right: right_ty.clone(),
+                    right_span: right.span,
+                });
+            }
+        }
         if comparison {
             if let Some(function) = self.function_name.clone() {
                 if matches!(left.kind, ExprKind::Null) && contains_param(&right_ty) {

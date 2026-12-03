@@ -692,3 +692,52 @@ func h<T>(x: T): i32 { let y = x + 3; return i32(y); }",
     );
     assert_eq!(accept_and_run("generic-values", &source), "4.5 2\n");
 }
+
+// ---------------------------------------------------------------------------
+// A generic `==` or `!=` between a type-parameter value and another operand is
+// checked for each instance's `bool`/integer pairing.
+//
+// TY-1 holds per instance: when the substituted operands pair a `bool` with an
+// integer, the comparison reports `E10200` at the integer operand, as the
+// concrete comparison does.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn should_reject_a_generic_comparison_that_pairs_bool_with_an_integer() {
+    let source = generic_program(
+        "struct W<T> { v: T; }
+func eq<T>(x: T, b: bool): bool { return x == b; }
+func ne<T>(x: T, b: bool): bool { return x != b; }
+func eq2<T, U>(x: T, y: U): bool { return x == y; }
+func field<T>(w: W<T>, b: bool): bool { return w.v == b; }",
+        "    let n: i32 = 1;
+    println($\"{eq(n, true)} {ne(n, true)} {eq2(n, true)} {field(W<i32> { v: 1 }, true)}\");",
+    );
+    let sites = reject("generic-pair", &source);
+    assert_eq!(codes(&sites), ["E10200"; 4], "{sites:?}");
+    for (index, at) in ["main.clo:5:42", "main.clo:6:42", "main.clo:7:43", "main.clo:8:48"].iter().enumerate() {
+        assert!(sites[index].0.contains("cannot convert 'i32' to 'bool' implicitly"), "{sites:?}");
+        assert!(sites[index].1.ends_with(at), "expected the report at {at}: {sites:?}");
+    }
+}
+
+#[test]
+fn should_accept_generic_comparisons_whose_instances_pair_like_kinds() {
+    // Controls: `bool` with `bool`, two integers, a float with a `bool` (not
+    // an integer pairing, unchanged), and a literal next to a `bool`
+    // instance, which keeps its single report from the literal check.
+    let source = generic_program(
+        "func eq<T>(x: T, b: bool): bool { return x == b; }
+func eq2<T, U>(x: T, y: U): bool { return x == y; }",
+        "    let n: i32 = 1;
+    let m: i32 = 1;
+    let f: f64 = 1.5;
+    println($\"{eq(true, true)} {eq2(n, m)} {eq(f, true)}\");",
+    );
+    assert_eq!(accept_and_run("generic-pair-controls", &source), "true true false\n");
+    let sites = reject(
+        "generic-pair-literal",
+        &generic_program("func e<T>(x: T): bool { return x == 1; }", "    println($\"{e(true)}\");"),
+    );
+    assert_eq!(codes(&sites), ["E10200"], "one report: {sites:?}");
+}

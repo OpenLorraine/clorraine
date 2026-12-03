@@ -64,6 +64,7 @@ pub fn check(
     check_opaque_member_uses(program, sema, mono, diagnostics);
     check_opaque_conditionals(program, sema, mono, diagnostics);
     check_opaque_null_comparisons(program, sema, mono, diagnostics);
+    check_opaque_comparisons(program, sema, mono, diagnostics);
     check_len_operand_requirements(program, mono, diagnostics);
     check_template_placeholder_requirements(program, mono, diagnostics);
     check_deferred_conversions(program, sema, mono, diagnostics);
@@ -3030,6 +3031,54 @@ fn null_conditional_report(
             .with_help("declare the type `T?` or avoid the empty state"),
     );
     true
+}
+
+/// Reports `E10200` when an instance makes a generic `==` or `!=` pair a
+/// `bool` with an integer.
+///
+/// TY-1 forbids that pairing; the declaration cannot see it while an operand
+/// still names a type parameter, so each instance substitutes both operands
+/// and reports at the integer operand exactly as the concrete comparison
+/// does. One comparison reports once, at its first offending instance.
+fn check_opaque_comparisons(
+    program: &ProgramInfo,
+    sema: &SemaOutput,
+    mono: &Monomorphization,
+    diagnostics: &mut Diagnostics,
+) {
+    for comparison in &sema.opaque_comparisons {
+        let Some(Callee::User(decl)) = program.callee(&comparison.function) else {
+            continue;
+        };
+        let params = type_param_names(&decl.type_params);
+        for instance in mono.instances() {
+            if instance.function != comparison.function {
+                continue;
+            }
+            let bindings = crate::types::instance_bindings(&params, &instance.args);
+            let left = crate::types::substitute(&comparison.left, &bindings);
+            let right = crate::types::substitute(&comparison.right, &bindings);
+            let integer = if left.is_bool() && right.is_integer() {
+                Some((right, comparison.right_span))
+            } else if right.is_bool() && left.is_integer() {
+                Some((left, comparison.left_span))
+            } else {
+                None
+            };
+            let Some((integer_ty, span)) = integer else {
+                continue;
+            };
+            diagnostics.push(
+                Diagnostic::error(
+                    "E10200",
+                    format!("cannot convert '{}' to 'bool' implicitly", integer_ty.display()),
+                    span,
+                )
+                .with_help("use an explicit cast `T(expr)`"),
+            );
+            break;
+        }
+    }
 }
 
 /// Re-applies the null rule to a literal-null comparison at each instance.

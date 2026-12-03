@@ -1,7 +1,7 @@
 # Task T-08 Phase B: Fix the v1.4.1 residuals (#205's eight plus #207 and #208)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 5/12 tasks (42%)
+> **Progress**: 6/12 tasks (50%)
 > **Reasoning**: high — parser, sema, and per-instance rule changes plus two Amiga shim fixes with FS-UAE gates
 > **Register**: [00-ambiguity-register.md](00-ambiguity-register.md) (✅ GATE PASSED; AR-1–AR-23)
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
@@ -148,7 +148,7 @@ listed order. T-08B.11 and T-08B.12 follow them.
     literal's concrete `i32` source and its operator kind; the audit judges
     integer instances (`E10202`) and `bool` instances of `==`/`!=` (`E10200`)
     and skips every other instance (AR-18).
-- [ ] T-08B.6 #208 (sema and instance audit):
+- [x] T-08B.6 #208 (sema and instance audit): ✅ (completed: 2026-12-04 04:00; red: four comparisons accepted before; controls green before and after)
   - Cases (red): `func eq<T>(x: T, b: bool): bool { return x == b; }` with
     `T = i32` reports one `E10200` "cannot convert 'i32' to 'bool' implicitly"
     at `x`; `x != b` likewise; `func eq2<T, U>(x: T, y: U): bool { return x == y; }`
