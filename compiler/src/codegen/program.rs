@@ -796,7 +796,9 @@ impl<'a> Emitter<'a> {
     /// One pair per concrete element type, sorted by the element key so the
     /// output is deterministic. The prototypes precede every definition, so
     /// two helpers that drop each other (an `A`/`B` boxed pair) are valid C99.
-    /// `static inline` keeps an unused pair warning-free.
+    /// `static inline` keeps an unused pair warning-free. The drop helper's
+    /// parameter has the reserved spelling `__cl_box`, so a user or `ffi`
+    /// function named `box` (a handle's deleter) stays callable in its body.
     pub(super) fn emit_box_helpers(&mut self) {
         let mut elements: BTreeMap<String, Ty> = BTreeMap::new();
         for element in self.ownership.monomorphization.boxes() {
@@ -813,7 +815,7 @@ impl<'a> Emitter<'a> {
         // that struct holds) are valid in any order.
         for key in elements.keys() {
             self.push(&format!("static inline void *cl_box_alloc__{key}(void);"));
-            self.push(&format!("static inline void cl_box_drop__{key}(void *box);"));
+            self.push(&format!("static inline void cl_box_drop__{key}(void *__cl_box);"));
         }
         for (key, ty) in &struct_helpers {
             self.push(&format!("static inline int cl_drop__{key}({} *__cl_p);", c_type(ty, &self.sema.table)));
@@ -830,12 +832,12 @@ impl<'a> Emitter<'a> {
             self.push("{");
             self.push(&format!("    return cl_box_alloc(sizeof({element_c}));"));
             self.push("}");
-            self.push(&format!("static inline void cl_box_drop__{key}(void *box)"));
+            self.push(&format!("static inline void cl_box_drop__{key}(void *__cl_box)"));
             self.push("{");
-            self.push("    if (!box) { return; }");
-            let place = format!("(*({pointer})box)");
+            self.push("    if (!__cl_box) { return; }");
+            let place = format!("(*({pointer})__cl_box)");
             self.emit_drop_expr(&place, element);
-            self.push("    cl_box_free(box);");
+            self.push("    cl_box_free(__cl_box);");
             self.push("}");
             self.push("");
         }

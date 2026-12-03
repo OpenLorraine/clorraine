@@ -127,8 +127,6 @@ Examples include:
   result leaks the old value (issue #183).
 - GCC takes time that grows about with the cube of the depth to build a chain
   of a few thousand nested structs (issue #190).
-- A user `ffi` function named `box` that a `Box` drop calls is hidden by the
-  generated helper's parameter, so the C does not build (issue #191).
 - A literal of a self-referential generic struct inside a generic function
   names the wrong instance type (issue #192).
 - Releasing a very deep `Box` list or `Array` tree uses C stack in proportion

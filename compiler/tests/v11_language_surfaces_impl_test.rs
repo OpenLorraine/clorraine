@@ -210,7 +210,7 @@ fn a_boxed_scalar_emits_the_helpers() {
         "the allocation helper prototype must be emitted; emitted:\n{c}"
     );
     assert!(
-        c.contains("static inline void cl_box_drop__i32(void *box);"),
+        c.contains("static inline void cl_box_drop__i32(void *__cl_box);"),
         "the drop helper prototype must be emitted; emitted:\n{c}"
     );
     assert!(

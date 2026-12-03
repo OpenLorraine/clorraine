@@ -589,3 +589,42 @@ func main(): i32 { return 0; }
 ";
     assert_slice_declared_before("slice-func-param", source, "(*f)(ClSlice_Ov)");
 }
+
+// ---------------------------------------------------------------------------
+// A user function named `box` stays callable from a `Box` drop.
+//
+// Generated helpers name their own parameters with a reserved spelling, so a
+// handle deleter or any other user or `ffi` name is never hidden.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn should_call_a_deleter_named_box_from_a_box_drop() {
+    let source = "\
+module m;
+import { println } from std.io;
+import { boxNew } from std.mem;
+handle Res freedBy box;
+ffi lib {
+    func box(take r: Res): void;
+    func make(): Res;
+}
+struct H { r: Res; }
+func main(): i32 {
+    let b = boxNew<H>(H { r: make() });
+    println(\"built\");
+    return 0;
+}
+";
+    let (scratch, c_path) = accept("box-deleter", source);
+    // The deleter and the constructor are the program's own C: `make` hands
+    // out one counted resource, and `box` reports each release.
+    let stub = "\
+#include <stdio.h>
+#include <stdlib.h>
+void *make(void) { return malloc(1); }
+void box(void *resource) { free(resource); puts(\"released\"); }
+";
+    let emitted = std::fs::read_to_string(&c_path).expect("read the emitted C");
+    let unit = scratch.write("unit.c", &format!("{emitted}\n{stub}"));
+    assert_eq!(build_and_run("box-deleter", &scratch, &unit), "built\nreleased\n");
+}

@@ -560,12 +560,12 @@ fn should_declare_every_box_and_drop_helper_before_any_helper_body() {
     let first_body = position("static inline void *cl_box_alloc__T(void)\n{");
     for prototype in [
         "static inline void *cl_box_alloc__T(void);",
-        "static inline void cl_box_drop__T(void *box);",
+        "static inline void cl_box_drop__T(void *__cl_box);",
         "static inline int cl_drop__T(ClT *__cl_p);",
     ] {
         assert!(position(prototype) < first_body, "`{prototype}` precedes every helper body");
     }
-    assert!(forced.contains("    cl_drop__T(&((*(ClT *)box)));\n"), "the box helper releases its element through the struct helper");
+    assert!(forced.contains("    cl_drop__T(&((*(ClT *)__cl_box)));\n"), "the box helper releases its element through the struct helper");
     assert!(forced.contains("    if ((*__cl_p).l) { cl_box_drop__T((*__cl_p).l); }\n"), "the struct helper releases its box");
 }
 
