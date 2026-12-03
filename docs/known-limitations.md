@@ -365,7 +365,6 @@ cases.
 | `T {}` in a generic body instantiated with an enum (`make<E>()`) (issue #181) | Accepted, but the emitted C names an undeclared `ClT`. | Pass the value in instead of building it from `T`. |
 | A field access on a value of a type parameter in a generic body (`func g<U>(c: U): i32 { return c.v.v; }`) (issue #189) | Not checked per instance: an instance whose type has no such field is accepted and its emitted C does not build. | Pass the field's value in, or make the parameter a concrete struct type. |
 | A value that holds a `volatile` overlay by value passed as a call argument (`f(G<S0> {})`) or bound by a local `const` (issue #186) | Accepted without `E10207`; a `let` local, annotated or inferred, reports it. | Hold the overlay behind a `raw` pointer. |
-| A slice type used only inside a function-pointer type (`struct S { f: func(Ov[]): u8; }`) (issue #188) | The emitted C names an undeclared `ClSlice_Ov` and does not build. | Use the slice type in a parameter or local somewhere in the program, or pass a struct that holds it. |
 
 The enum member policy uses the target ABI layout for `sizeof`, so an enum
 member's emitted value agrees with the runtime C `sizeof`. A value-position `const` that reads

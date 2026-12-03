@@ -355,6 +355,14 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
+        // A struct field can spell a slice inside a function-pointer type
+        // that no signature or body names, so collect every emitted struct's
+        // fields too, generic instances with their arguments substituted.
+        for unit in self.struct_units() {
+            for (_, ty, _) in &unit.fields {
+                collect_slice_types(ty, &mut found);
+            }
+        }
         // A body can hold a slice local whose element type appears in no
         // signature, so collect from every lowered body too. A generic body's
         // element type is still a parameter here and is skipped; it becomes

@@ -471,6 +471,9 @@ pub(super) fn scalar_of(ty: &Ty) -> Option<ScalarType> {
 }
 
 /// Records every slice element type reachable from `ty`.
+///
+/// A function-pointer type spells its parameter and result types in C, so a
+/// slice written only inside one (`func(Ov[]): u8`) still needs its typedef.
 pub(super) fn collect_slice_types(ty: &Ty, found: &mut BTreeMap<String, Ty>) {
     match &ty.kind {
         TyKind::Array { element, extents } => {
@@ -490,6 +493,12 @@ pub(super) fn collect_slice_types(ty: &Ty, found: &mut BTreeMap<String, Ty>) {
             collect_slice_types(element, found);
         }
         TyKind::Raw(inner) => collect_slice_types(inner, found),
+        TyKind::Func(signature) => {
+            for param in &signature.params {
+                collect_slice_types(&param.ty, found);
+            }
+            collect_slice_types(&signature.returns, found);
+        }
         _ => {}
     }
 }

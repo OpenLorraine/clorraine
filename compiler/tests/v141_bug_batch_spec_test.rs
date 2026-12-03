@@ -531,3 +531,61 @@ func main(): i32 {
 ";
     assert_eq!(accept_and_run("enum-zero", source), "0 false\n");
 }
+
+// ---------------------------------------------------------------------------
+// A slice type used only inside a function-pointer type is declared.
+//
+// The slice typedef must come before the first struct or signature that
+// spells it, wherever the function-pointer type is written.
+// ---------------------------------------------------------------------------
+
+/// Compiles `source`, asserts the emitted C declares `ClSlice_Ov` before
+/// `anchor` names it, and builds the unit with the strict flags.
+fn assert_slice_declared_before(tag: &str, source: &str, anchor: &str) {
+    let (scratch, c_path) = accept(tag, source);
+    let emitted = std::fs::read_to_string(&c_path).expect("read the emitted C");
+    let typedef = emitted
+        .find("} ClSlice_Ov;")
+        .unwrap_or_else(|| panic!("{tag}: ClSlice_Ov is never declared"));
+    let user = emitted
+        .find(anchor)
+        .unwrap_or_else(|| panic!("{tag}: the emitted C has no `{anchor}`"));
+    assert!(typedef < user, "{tag}: ClSlice_Ov is declared after `{anchor}`");
+    strict_object(tag, &scratch, &c_path);
+}
+
+#[test]
+fn should_declare_a_slice_used_only_in_a_function_pointer_field() {
+    let source = "\
+module m;
+struct Ov { r: u16; }
+struct S { f: func(Ov[]): u8; }
+func use(take x: S): u8 { return 1; }
+func main(): i32 { return 0; }
+";
+    assert_slice_declared_before("slice-func-field", source, "struct ClS {");
+}
+
+#[test]
+fn should_declare_a_slice_used_only_in_a_generic_function_pointer_argument() {
+    let source = "\
+module m;
+struct Ov { r: u16; }
+struct W<T> { v: T; }
+struct H { w: W<func(Ov[]): u8>; }
+func use(take x: H): u8 { return 1; }
+func main(): i32 { return 0; }
+";
+    assert_slice_declared_before("slice-func-generic", source, "u8 (*v)(ClSlice_Ov);");
+}
+
+#[test]
+fn should_declare_a_slice_used_only_in_a_function_pointer_parameter() {
+    let source = "\
+module m;
+struct Ov { r: u16; }
+func use(f: func(Ov[]): u8): u8 { return 1; }
+func main(): i32 { return 0; }
+";
+    assert_slice_declared_before("slice-func-param", source, "(*f)(ClSlice_Ov)");
+}

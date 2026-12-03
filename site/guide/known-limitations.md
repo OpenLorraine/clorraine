@@ -148,8 +148,6 @@ Examples include:
   (issue #180).
 - An overlay value passed as a call argument or bound by a local `const` is
   accepted without `E10207` (issue #186); a `let` local reports it.
-- A slice type used only inside a function-pointer type is not declared in
-  the emitted C (issue #188).
 - A type over 2 GiB that is never written (an inferred local, or an
   instance created by a generic body or a struct literal) is accepted but
   fails the m68k C build (issue #172); a written one reports `E11202`.

@@ -1,11 +1,11 @@
 # Task T-08: Fix the nine post-1.4.0 defects and ship v1.4.1
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 3/15 tasks (20%)
+> **Progress**: 4/15 tasks (27%)
 > **Reasoning**: high — parser, sema, ownership, codegen, and constant-folding changes, then a patch release
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
 > **Phase baseline tree**: 77436cc7f1c5d1ef65f71a938626cbc43ab44872 (branch `release-1.4.1`; scope mode: strict; the untracked `amiga-starter/` is unrelated user work and excluded)
-> **Last Updated**: 2026-12-03 13:30
+> **Last Updated**: 2026-12-03 14:05
 
 ## Objective
 
@@ -182,7 +182,7 @@ step stops for the owner's explicit go-ahead.
   - Add an enum assertion to `empty_states_match_the_drop_contract`
     (`compiler/src/codegen/types.rs:566`).
   - Green.
-- [ ] T-08.4 #188:
+- [x] T-08.4 #188: ✅ (completed: 2026-12-03 14:05)
   - Add the struct-field, generic, and plain-parameter cases.
   - Recurse into `Func` and collect the field types of every struct unit.
   - Green.
