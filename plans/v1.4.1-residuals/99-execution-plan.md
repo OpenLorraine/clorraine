@@ -1,7 +1,7 @@
 # Task T-08 Phase B: Fix the v1.4.1 residuals (#205's eight plus #207 and #208)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 15/19 tasks (79%)
+> **Progress**: 17/19 tasks (89%)
 > **Reasoning**: high — parser, sema, and per-instance rule changes plus two Amiga shim fixes with FS-UAE gates
 > **Register**: [00-ambiguity-register.md](00-ambiguity-register.md) (✅ GATE PASSED; AR-1–AR-34)
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
@@ -264,7 +264,7 @@ emitter (AR-32).
     build checks the definition order in C, and the 5,000-level strict build
     is pinned under a CPU bound by `v141_bug_batch_spec_test.rs`. No assertion
     changes. Close #201 as covered at release.
-- [ ] T-08B.16 #204 (sema + instance audit):
+- [x] T-08B.16 #204 (sema + instance audit): ✅ (completed: 2026-12-04 11:55; red: the three operations accepted before; controls green; committed with #210, which shares its operand record)
   - Cases (red): `func one<U>(a: U): i32 { return a.v + 1; }` with
     `U = W<W<i32>>` reports one `E10222` "operator '+' is not defined for
     'W<i32>'" at `a.v`; `let y = a + 1;` with `U = W<i32>` reports one
@@ -272,7 +272,7 @@ emitter (AR-32).
   - Controls: the same functions with integer instances build and run;
     `p + 1` with `p: raw T` stays legal; the #163 cases stay green.
   - Fix (AR-33).
-- [ ] T-08B.17 #210 (sema + instance audit):
+- [x] T-08B.17 #210 (sema + instance audit): ✅ (completed: 2026-12-04 11:55; red: accepted before; control green; committed with #204)
   - Case (red): `func g<U>(c: U, b: bool): bool { return c.v == b; }` with
     `S { v: i32 }` reports one `E10200` at `c.v`.
   - Controls: `S { v: bool }` builds and runs; the #208 cases stay green.

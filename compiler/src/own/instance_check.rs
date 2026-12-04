@@ -65,6 +65,7 @@ pub fn check(
     check_opaque_conditionals(program, sema, mono, diagnostics);
     check_opaque_null_comparisons(program, sema, mono, diagnostics);
     check_opaque_comparisons(program, sema, mono, diagnostics);
+    check_opaque_arithmetic(program, sema, mono, diagnostics);
     check_len_operand_requirements(program, mono, diagnostics);
     check_template_placeholder_requirements(program, mono, diagnostics);
     check_deferred_conversions(program, sema, mono, diagnostics);
@@ -3033,13 +3034,92 @@ fn null_conditional_report(
     true
 }
 
+/// Reports `E10222` when an instance gives an arithmetic, bitwise, or shift
+/// operand a type the operator does not take.
+///
+/// The declaration cannot judge an operand whose type is a type parameter or
+/// a member read on one. Each instance resolves both operands (a member read
+/// through its recorded projection path) and applies the concrete operator
+/// rule, reporting at the operand the concrete expression reports. One
+/// operation reports once, at its first offending instance.
+fn check_opaque_arithmetic(
+    program: &ProgramInfo,
+    sema: &SemaOutput,
+    mono: &Monomorphization,
+    diagnostics: &mut Diagnostics,
+) {
+    for operation in &sema.opaque_arithmetic {
+        let Some(Callee::User(decl)) = program.callee(&operation.function) else {
+            continue;
+        };
+        let params = type_param_names(&decl.type_params);
+        for instance in mono.instances() {
+            if instance.function != operation.function {
+                continue;
+            }
+            let bindings = crate::types::instance_bindings(&params, &instance.args);
+            let resolve = |operand: &crate::sema::OpaqueOperand| -> Ty {
+                match &operand.member {
+                    Some(member) => opaque_member_type(sema, &operation.function, operand.span, member, &bindings),
+                    None => crate::types::substitute(&operand.ty, &bindings),
+                }
+            };
+            let left = resolve(&operation.left);
+            let right = resolve(&operation.right);
+            let Some(left_rejected) = crate::sema::rejected_arithmetic_operand(operation.op, &left, &right) else {
+                continue;
+            };
+            let (ty, span) = if left_rejected {
+                (left, operation.left.span)
+            } else {
+                (right, operation.right.span)
+            };
+            diagnostics.push(
+                Diagnostic::error(
+                    "E10222",
+                    format!(
+                        "operator '{}' is not defined for '{}'",
+                        crate::sema::operator_spelling(operation.op),
+                        ty.display()
+                    ),
+                    span,
+                )
+                .with_help("convert explicitly or use a supported operator"),
+            );
+            break;
+        }
+    }
+}
+
+/// The type a member read on an opaque base has at one instance, resolved
+/// through the read's recorded projection, or unknown when the read has no
+/// projection or its path does not resolve.
+fn opaque_member_type(
+    sema: &SemaOutput,
+    function: &str,
+    span: Span,
+    member: &str,
+    bindings: &BTreeMap<String, Ty>,
+) -> Ty {
+    let Some(projection) = sema.opaque_projections.iter().find(|projection| {
+        projection.function == function && projection.member() == member && projection.span.start == span.start
+    }) else {
+        return Ty::unknown();
+    };
+    let base = crate::types::substitute(&projection.ty, bindings);
+    match resolve_projection_path(sema, &base, &projection.path, true) {
+        ProjectionPath::Resolved { member, .. } => member,
+        _ => Ty::unknown(),
+    }
+}
+
 /// Reports `E10200` when an instance makes a generic `==` or `!=` pair a
 /// `bool` with an integer.
 ///
 /// TY-1 forbids that pairing; the declaration cannot see it while an operand
-/// still names a type parameter, so each instance substitutes both operands
-/// and reports at the integer operand exactly as the concrete comparison
-/// does. One comparison reports once, at its first offending instance.
+/// still names a type parameter or is a member read on one, so each instance
+/// resolves both operands (a member read through its projection path) and
+/// reports at the integer operand exactly as the concrete comparison does. One comparison reports once, at its first offending instance.
 fn check_opaque_comparisons(
     program: &ProgramInfo,
     sema: &SemaOutput,
@@ -3056,12 +3136,18 @@ fn check_opaque_comparisons(
                 continue;
             }
             let bindings = crate::types::instance_bindings(&params, &instance.args);
-            let left = crate::types::substitute(&comparison.left, &bindings);
-            let right = crate::types::substitute(&comparison.right, &bindings);
+            let resolve = |operand: &crate::sema::OpaqueOperand| -> Ty {
+                match &operand.member {
+                    Some(member) => opaque_member_type(sema, &comparison.function, operand.span, member, &bindings),
+                    None => crate::types::substitute(&operand.ty, &bindings),
+                }
+            };
+            let left = resolve(&comparison.left);
+            let right = resolve(&comparison.right);
             let integer = if left.is_bool() && right.is_integer() {
-                Some((right, comparison.right_span))
+                Some((right, comparison.right.span))
             } else if right.is_bool() && left.is_integer() {
-                Some((left, comparison.left_span))
+                Some((left, comparison.left.span))
             } else {
                 None
             };

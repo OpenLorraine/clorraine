@@ -34,6 +34,7 @@ pub(crate) use expr::formattable;
 mod init_cycle;
 mod items;
 mod ops;
+pub(crate) use ops::{operator_spelling, rejected_arithmetic_operand};
 mod stmt;
 
 #[cfg(test)]
@@ -145,6 +146,14 @@ pub struct SemaOutput {
     /// per-instance audit substitutes both operands and reports that pairing
     /// exactly as the concrete comparison does.
     pub opaque_comparisons: Vec<OpaqueComparison>,
+    /// Arithmetic, bitwise, and shift operations with an operand whose type
+    /// comes from a type parameter, judged per instance.
+    ///
+    /// Such an operand has no operator surface at the declaration; each
+    /// instance resolves it and applies the concrete operator rule, so an
+    /// instance that has no such operator reports exactly as the concrete
+    /// expression does.
+    pub opaque_arithmetic: Vec<OpaqueArithmetic>,
     /// Raw casts whose operand's type is still open at the declaration.
     ///
     /// A cast of an operand typed by a type parameter cannot tell whether the
@@ -450,7 +459,8 @@ pub struct OpaqueNullComparison {
     pub null_span: Span,
 }
 
-/// One `==` or `!=` whose operand types mention a type parameter.
+/// One `==` or `!=` whose operand types mention a type parameter, or that
+/// has a member read on an opaque base as an operand.
 ///
 /// Neither operand is an integer literal: a literal next to a type parameter
 /// is judged through its own [`OpaqueConversion`], so each comparison is
@@ -458,14 +468,37 @@ pub struct OpaqueNullComparison {
 pub struct OpaqueComparison {
     /// The enclosing function's name.
     pub function: String,
-    /// The left operand's declared type.
-    pub left: Ty,
-    /// The left operand's span.
-    pub left_span: Span,
-    /// The right operand's declared type.
-    pub right: Ty,
-    /// The right operand's span.
-    pub right_span: Span,
+    /// The left operand: its declared type, or a member read on an opaque
+    /// base resolved per instance through its projection.
+    pub left: OpaqueOperand,
+    /// The right operand, in the same form.
+    pub right: OpaqueOperand,
+}
+
+/// One operand of an [`OpaqueArithmetic`] operation.
+pub struct OpaqueOperand {
+    /// The operand's declared type; unknown for a member read on an opaque
+    /// base.
+    pub ty: Ty,
+    /// The member a read on an opaque base names: the instance resolves it
+    /// through that read's recorded [`OpaqueProjection`], found by the
+    /// operand's start and this member.
+    pub member: Option<String>,
+    /// The operand's span, where a report lands.
+    pub span: Span,
+}
+
+/// One arithmetic, bitwise, or shift operation with an operand whose type
+/// comes from a type parameter.
+pub struct OpaqueArithmetic {
+    /// The enclosing function's name.
+    pub function: String,
+    /// The operator.
+    pub op: crate::ast::BinaryOp,
+    /// The left operand.
+    pub left: OpaqueOperand,
+    /// The right operand.
+    pub right: OpaqueOperand,
 }
 
 /// The arm types of one checked conditional.
@@ -580,6 +613,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
     let mut opaque_conditionals: Vec<OpaqueConditional> = Vec::new();
     let mut opaque_null_comparisons: Vec<OpaqueNullComparison> = Vec::new();
     let mut opaque_comparisons: Vec<OpaqueComparison> = Vec::new();
+    let mut opaque_arithmetic: Vec<OpaqueArithmetic> = Vec::new();
     let mut raw_casts: Vec<RawCastRequirement> = Vec::new();
     let mut hook_calls: BTreeMap<usize, HookCallSite> = BTreeMap::new();
     // Lambda site ids are program-global and deterministic: they count the
@@ -612,6 +646,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
         opaque_conditionals.extend(checker.opaque_conditionals.drain(..));
         opaque_null_comparisons.extend(checker.opaque_null_comparisons.drain(..));
         opaque_comparisons.extend(checker.opaque_comparisons.drain(..));
+        opaque_arithmetic.extend(checker.opaque_arithmetic.drain(..));
         raw_casts.extend(checker.raw_casts.drain(..));
         merge_hook_calls(&mut hook_calls, std::mem::take(&mut checker.hook_calls));
         expr_types.extend(checker.recorded.drain(..));
@@ -633,6 +668,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
         opaque_conditionals,
         opaque_null_comparisons,
         opaque_comparisons,
+        opaque_arithmetic,
         raw_casts,
     }
 }
@@ -788,6 +824,8 @@ struct Checker<'a, 'd> {
     opaque_null_comparisons: Vec<OpaqueNullComparison>,
     /// `==`/`!=` comparisons whose operand pairing is judged per instance.
     opaque_comparisons: Vec<OpaqueComparison>,
+    /// Operations whose operator surface is judged per instance.
+    opaque_arithmetic: Vec<OpaqueArithmetic>,
     /// Raw casts whose operand's type is still open, in check order.
     raw_casts: Vec<RawCastRequirement>,
     /// The arm types of every checked conditional, in check order.
@@ -895,6 +933,7 @@ impl<'a, 'd> Checker<'a, 'd> {
             opaque_conditionals: Vec::new(),
             opaque_null_comparisons: Vec::new(),
             opaque_comparisons: Vec::new(),
+            opaque_arithmetic: Vec::new(),
             raw_casts: Vec::new(),
             conditional_arms: Vec::new(),
             conditional_index: HashMap::new(),

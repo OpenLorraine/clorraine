@@ -145,11 +145,6 @@ Examples include:
   (`(unsafe c.v).v`, `c.v[1].w`); for a dot call on such a path
   (`c.v.f()`) only the receiver is checked, so a wrong call emits C that
   does not build (issue #203).
-- A member of a type-parameter value used as an arithmetic operand is not
-  checked per instance; a struct-typed instance emits C that does not build
-  (issue #204).
-- `c.v == b` with `c: U` is not checked per instance for a `bool`/integer
-  pairing (issue #210); `x == b` with `x: T` is.
 - A type over 2 GiB that is never written (an inferred local, or an
   instance created by a generic body or a struct literal) is accepted but
   fails the m68k C build (issue #172); a written one reports `E11202`.

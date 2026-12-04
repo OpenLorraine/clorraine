@@ -212,8 +212,22 @@ impl Checker<'_, '_> {
         // A comparison whose operand types still name a parameter cannot judge
         // the `bool`/integer pairing here; each instance does. A literal next
         // to a parameter is judged through its own record, so it is skipped.
+        // A member read on an opaque base is typed unknown here, so it is
+        // recorded with its member and resolved per instance.
+        let opaque_member = |expr: &Expr, ty: &Ty| {
+            if ty.is_unknown() && !ty.nullable {
+                super::expr::member_read_name(expr)
+            } else {
+                None
+            }
+        };
+        let left_member = opaque_member(left, &left_ty);
+        let right_member = opaque_member(right, &right_ty);
         if comparison
-            && (contains_param(&left_ty) || contains_param(&right_ty))
+            && (contains_param(&left_ty)
+                || contains_param(&right_ty)
+                || left_member.is_some()
+                || right_member.is_some())
             && int_literal_value(left).is_none()
             && int_literal_value(right).is_none()
             && !left_null
@@ -222,10 +236,16 @@ impl Checker<'_, '_> {
             if let Some(function) = self.function_name.clone() {
                 self.opaque_comparisons.push(super::OpaqueComparison {
                     function,
-                    left: left_ty.clone(),
-                    left_span: left.span,
-                    right: right_ty.clone(),
-                    right_span: right.span,
+                    left: super::OpaqueOperand {
+                        ty: left_ty.clone(),
+                        member: left_member,
+                        span: left.span,
+                    },
+                    right: super::OpaqueOperand {
+                        ty: right_ty.clone(),
+                        member: right_member,
+                        span: right.span,
+                    },
                 });
             }
         }
@@ -250,7 +270,63 @@ impl Checker<'_, '_> {
         let mut right_expected = left_ty.clone();
         right_expected.nullable = false;
         self.judge_conditional_argument(right, &right_expected);
+        self.record_opaque_arithmetic(op, (left, &left_ty, left.span), (right, &right_ty, right.span));
         self.binary_result(op, &left_ty, left.span, &right_ty, right.span)
+    }
+
+    /// Records an arithmetic, bitwise, or shift operation whose operator
+    /// surface only an instance can judge: an operand whose type is a bare
+    /// type parameter, or a member read on an opaque base.
+    ///
+    /// Each operand is an expression with its checked type and its span; the
+    /// span of a compound assignment's target stands in for its operand.
+    fn record_opaque_arithmetic(&mut self, op: BinaryOp, left: (&Expr, &Ty, Span), right: (&Expr, &Ty, Span)) {
+        if !is_arithmetic_operator(op) {
+            return;
+        }
+        let operand = |(expr, ty, span): (&Expr, &Ty, Span)| {
+            // A literal next to a type parameter took the parameter's type,
+            // but its own value is an `i32`: that is what a pointer instance
+            // advances by, and what its fit check already judges.
+            if int_literal_value(expr).is_some() {
+                return (
+                    super::OpaqueOperand {
+                        ty: Ty::i32_ty(),
+                        member: None,
+                        span,
+                    },
+                    false,
+                );
+            }
+            let member = if ty.is_unknown() && !ty.nullable {
+                super::expr::member_read_name(expr)
+            } else {
+                None
+            };
+            let opaque = matches!(ty.kind, TyKind::Param(_)) || member.is_some();
+            (
+                super::OpaqueOperand {
+                    ty: ty.clone(),
+                    member,
+                    span,
+                },
+                opaque,
+            )
+        };
+        let (left, left_opaque) = operand(left);
+        let (right, right_opaque) = operand(right);
+        if !(left_opaque || right_opaque) {
+            return;
+        }
+        let Some(function) = self.function_name.clone() else {
+            return;
+        };
+        self.opaque_arithmetic.push(super::OpaqueArithmetic {
+            function,
+            op,
+            left,
+            right,
+        });
     }
 
     /// Gives an integer literal the type of the other operand when it fits.
@@ -856,6 +932,11 @@ impl Checker<'_, '_> {
                     .adapt_literal(value, &target_ty, super::LiteralOperand::Other)
                     .unwrap_or(value_ty);
                 if let Some(binary) = op.binary_op() {
+                    self.record_opaque_arithmetic(
+                        binary,
+                        (target, &target_ty, target.span),
+                        (value, &value_ty, value.span),
+                    );
                     // `x op= y` is `x = x op y`, so the operator result must
                     // convert back to the target exactly as the equivalent
                     // assignment would.
@@ -904,6 +985,59 @@ impl Checker<'_, '_> {
 /// unsafe-context check owns the diagnostic instead of reporting an undefined
 /// operator. Any other shape, including `raw - raw`, is left to the ordinary
 /// arithmetic rules.
+/// True for the operators whose operand surface depends on the operand
+/// types: arithmetic, `%`, the bitwise operators, and the shifts.
+fn is_arithmetic_operator(op: BinaryOp) -> bool {
+    matches!(
+        op,
+        BinaryOp::Add
+            | BinaryOp::Sub
+            | BinaryOp::Mul
+            | BinaryOp::Div
+            | BinaryOp::Rem
+            | BinaryOp::BitAnd
+            | BinaryOp::BitOr
+            | BinaryOp::BitXor
+            | BinaryOp::Shl
+            | BinaryOp::Shr
+    )
+}
+
+/// The operand an arithmetic, bitwise, or shift operator rejects, when it
+/// rejects one: `Some(true)` for the left operand, `Some(false)` for the
+/// right, `None` when the operator takes both.
+///
+/// This is the concrete operator rule of [`Checker::check_binary`], shared
+/// with the per-instance audit so an instance reports exactly what the
+/// concrete expression reports: `+ - * /` take numbers (and `+`/`-` advance a
+/// `raw` pointer), `%`, the bitwise operators, and the shifts take integers,
+/// and the left operand reports first. An operand still unresolved is taken.
+pub(crate) fn rejected_arithmetic_operand(op: BinaryOp, left: &Ty, right: &Ty) -> Option<bool> {
+    let open = |ty: &Ty| ty.is_unknown() || ty.is_param();
+    if !is_arithmetic_operator(op) || open(left) || open(right) {
+        return None;
+    }
+    let takes = |ty: &Ty| match op {
+        BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div => ty.is_numeric(),
+        _ => ty.is_integer(),
+    };
+    if pointer_arithmetic(op, left, right).is_some() {
+        return None;
+    }
+    if !takes(left) {
+        Some(true)
+    } else if !takes(right) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// The source spelling of a binary operator, for diagnostics.
+pub(crate) fn operator_spelling(op: BinaryOp) -> &'static str {
+    binary_spelling(op)
+}
+
 fn pointer_arithmetic(op: BinaryOp, left_ty: &Ty, right_ty: &Ty) -> Option<Ty> {
     let left_pointer = matches!(left_ty.kind, TyKind::Raw(_));
     let right_pointer = matches!(right_ty.kind, TyKind::Raw(_));

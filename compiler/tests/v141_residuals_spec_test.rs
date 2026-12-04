@@ -961,3 +961,82 @@ fn should_keep_comparisons_and_shift_assignments_unchanged() {
     assert!(codes(&sites).iter().all(|code| code == "E20000"), "{sites:?}");
 }
 
+// ---------------------------------------------------------------------------
+// An arithmetic operand whose type comes from a type parameter is checked for
+// each instance.
+//
+// A value of a type parameter, or a member read on one, has no operator
+// surface the declaration can judge. Each instance judges it as its concrete
+// twin: an operand the operator does not take reports `E10222` at the operand.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn should_reject_arithmetic_on_an_instance_that_has_no_such_operator() {
+    let source = generic_program(
+        "struct W<T> { v: T; }
+func one<U>(a: U): i32 { return a.v + 1; }
+func two<U>(a: U): i32 { let y = a + 1; return 0; }
+func rem<U>(a: U): U { return a % 2; }",
+        "    let w: W<W<i32> > = W<W<i32> > { v: W<i32> { v: 2 } };
+    let f: f64 = 1.5;
+    println($\"{one(w)} {two(W<i32> { v: 1 })} {rem(f)}\");",
+    );
+    let sites = reject("operand-instance", &source);
+    assert_eq!(codes(&sites), ["E10222"; 3], "{sites:?}");
+    for (index, (text, at)) in [
+        ("operator '+' is not defined for 'W<i32>'", "main.clo:5:33"),
+        ("operator '+' is not defined for 'W<i32>'", "main.clo:6:34"),
+        ("operator '%' is not defined for 'f64'", "main.clo:7:31"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert!(sites[index].0.contains(text), "{sites:?}");
+        assert!(sites[index].1.ends_with(at), "expected the report at {at}: {sites:?}");
+    }
+}
+
+#[test]
+fn should_keep_arithmetic_on_instances_that_have_the_operator() {
+    // Controls: integer and float instances of the same bodies, and pointer
+    // arithmetic on a `raw T` instance.
+    let source = generic_program(
+        "struct W<T> { v: T; }
+func one<U>(a: U): i32 { return a.v + 1; }
+func two<U>(a: U): U { let y = a + 1; return y; }
+func rem<U>(a: U): U { return a % 2; }
+func next<U>(p: U): U { let q: U = p; unsafe { q = p + 1; } return q; }",
+        "    let i: i32 = 4;
+    let p: raw i32 = unsafe raw i32(&i);
+    println($\"{one(W<i32> { v: 2 })} {two(1.5)} {rem(7)} {next(p) != p}\");",
+    );
+    assert_eq!(accept_and_run("operand-instance-controls", &source), "3 2.5 1 true\n");
+}
+
+// ---------------------------------------------------------------------------
+// A member read on a type-parameter value is checked for each instance's
+// `bool`/integer pairing in `==` and `!=`.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn should_reject_a_member_read_that_pairs_bool_with_an_integer() {
+    let source = generic_program(
+        "struct S { v: i32; }
+func g<U>(c: U, b: bool): bool { return c.v == b; }",
+        "    println($\"{g(S { v: 1 }, true)}\");",
+    );
+    let sites = reject("member-pair", &source);
+    assert_eq!(codes(&sites), ["E10200"], "{sites:?}");
+    assert!(sites[0].0.contains("cannot convert 'i32' to 'bool' implicitly"), "{sites:?}");
+    assert!(sites[0].1.ends_with("main.clo:5:41"), "at `c.v`: {sites:?}");
+}
+
+#[test]
+fn should_keep_a_member_read_compared_with_its_own_kind() {
+    let source = generic_program(
+        "struct B { v: bool; }
+func g<U>(c: U, b: bool): bool { return c.v == b; }",
+        "    println($\"{g(B { v: true }, true)}\");",
+    );
+    assert_eq!(accept_and_run("member-pair-control", &source), "true\n");
+}
