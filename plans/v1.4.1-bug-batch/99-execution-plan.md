@@ -1,7 +1,7 @@
 # Task T-08: Fix the nine post-1.4.0 defects and ship v1.4.1
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 11/15 tasks (73%)
+> **Progress**: 15/15 tasks (100%)
 > **Reasoning**: high — parser, sema, ownership, codegen, and constant-folding changes, then a patch release
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
 > **Phase baseline tree**: 77436cc7f1c5d1ef65f71a938626cbc43ab44872 (branch `release-1.4.1`; scope mode: strict; the untracked `amiga-starter/` is unrelated user work and excluded)
@@ -277,7 +277,7 @@ Phase C (T-08.12–T-08.15) covers both batches: this plan's fixes and the
 residuals of `plans/v1.4.1-residuals/` (Phase B and B2). It was deferred
 until both were done, and runs once for the combined v1.4.1.
 
-- [ ] T-08.12 Release prep:
+- [x] T-08.12 Release prep: ✅ (completed: 2026-12-04; `a394a02d`; no rebase needed, `origin/main` was an ancestor; `make site-check` passed)
   - `RELEASE.md` step 1: freeze `main`, so nothing else is pushed to it until
     step 10. Rebase `release-1.4.1` onto `origin/main`, as the v1.3.0 release
     did, so that step 10 can fast-forward.
@@ -295,19 +295,19 @@ until both were done, and runs once for the combined v1.4.1.
     others hold third-party versions. Then run
     `make site-check`.
   - No blog post.
-- [ ] T-08.13 Release gate and extension (`RELEASE.md` steps 3–6):
+- [x] T-08.13 Release gate and extension (`RELEASE.md` steps 3–6): ✅ (completed: 2026-12-04; `make verify` all legs passed on `a394a02d`; tag `v1.4.1` pushed; `make vscode-check` passed; publish run 47361678508, VSIX SHA-256 `901d9fd5a0434fb21270d1d62b783e674a1316137a0ebed920216d3adbdd60ad`; Marketplace lists 1.4.1)
   - Run `make verify` on the release commit.
   - **Approval:** tag `v1.4.1` and push the tag.
   - Run `make vscode-check`.
   - **Approval:** publish the extension. It is irreversible.
   - Record the run and the VSIX SHA-256, and confirm the Marketplace lists
     1.4.1.
-- [ ] T-08.14 Candidate and acceptance (`RELEASE.md` steps 7–9):
+- [x] T-08.14 Candidate and acceptance (`RELEASE.md` steps 7–9): ✅ (completed: 2026-12-04; `make dist` and `make dist-verify` passed; Linux acceptance automated matrix passed, evidence `build/acceptance/20261204T151657Z`; the in-person editor check and Windows acceptance were waived by the owner, so the record keeps `editor_build_run: false` and `make acceptance-check` was not run to completion)
   - Run `make dist` and `make dist-verify`, and fill the notes table.
   - Linux acceptance, with the owner's editor check and `make acceptance-check`.
   - Windows acceptance only on the owner's ruling (D8). Afterwards remove rc24
     and `C:\ProgramData\Clorraine`.
-- [ ] T-08.15 Publish and close out (`RELEASE.md` steps 10–12):
+- [x] T-08.15 Publish and close out (`RELEASE.md` steps 10–12): ✅ (completed: 2026-12-04; prerelease `v1.4.1` with four assets and `SHA256SUMS`, downloaded copies verified; `main` fast-forwarded; issues closed as listed below)
   - Issues to leave open (their rows still cite them): #190 (deep-chain locals and zero literals) and #193 (unclassified initializers). #186 and #189 close: their residuals are filed as #197, #199, and #203.
   - **Approval:** create the prerelease with the four assets and `SHA256SUMS`.
   - Commit the roadmap row T-08 as ✅ (with any Windows waiver note) and the
