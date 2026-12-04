@@ -1,0 +1,179 @@
+# Release Roadmap: v1.5.0 — B1 + G0
+
+> **Feature**: v1.5.0 platform, correctness, and the first IR-gate batch
+> **Status**: Planned — content accepted 2026-12-04
+> **Created**: 2026-12-04
+> **Implements**: —
+> **CodeOps Artifact Schema**: 1
+> **Baseline**: v1.4.1 (`a394a02d`), integration branch `develop`
+
+## Overview
+
+This is a release roadmap, not an execution plan. It fixes the scope, order, and
+records for the next minor release; each workstream below gets its own plan and
+preflight.
+
+**v1.5.0 ships B1 + G0.**
+
+- **B1** is work that is safe before the IR boundary (#147) lands.
+- **G0** is the first gate batch: the deferred per-instance correctness checks.
+
+The gate itself (G1–G4) and the post-gate speed/conformance batch (B2) are
+recorded here so future releases keep the order, but they are **not** in 1.5.0.
+The release number is a cut point, not a scope cap: if G1 is green before the
+cut, it may join 1.5.0.
+
+## Gate rule
+
+#147 changes the contract for drops, lowering, and C emission. Work that touches
+those surfaces before the gate is likely to be rewritten in G2–G4. For 1.5.0:
+
+| Surface | 1.5.0 | Later |
+|---|---|---|
+| `compiler/src/codegen/` — C shapes, names, declaration order, comparison and template emission | no | G4 |
+| `compiler/src/own/` — move, drop, or lowering decisions | no | G2/G3 |
+| `compiler/src/ir/` — expression shapes | no | G3/G4 |
+| `compiler/src/sema/`, `parse/`, `types/`, `consts/` — diagnostics and front-end rules | yes | preserved |
+| `compiler/runtime/` shims, `stdlib/`, driver, installer, VS Code, docs, tests | yes | yes |
+
+G0 is the one gate batch that touches `own/instance_check.rs`; it is
+diagnostic-only and must not change a drop, move, or lowering decision.
+
+## Accepted 1.5.0 scope
+
+### B1 — before the gate
+
+| Area | Work |
+|---|---|
+| Test integrity | R8 (#47): fuzzer generators for calls, owned values, generics, module data, and identifiers; behavioural gates |
+| Platform and course | #99 Workbench repaint/resize; #100 A500 launch workflow; #101 ADF packaging (conditional); #145 raw DMA; #95 interrupt-fault path; #146 clipboard text; #142 menu pen; #153 colorwheel; #152 Windows Ctrl-C; #154 linker probe; #144 nix13 headers |
+| Runtime speed | #85 fault writer without `printf`; #86 unused libamiga stubs; #87 16-bit integer formatting |
+| Stdlib and runtime | #66 `readFile` error vs EOF (needs the `Status` ruling); #138 freestanding text |
+| Front-end diagnostics | #215, #219, #222, #167, #172, #176, #177, #159, #193 |
+| Tooling and docs | #97 Open VSX (needs account and token); NDK setup and diagnostics; docs/site; `amiga-course` rebase; #214 |
+
+### G0 — first gate batch
+
+| Issue | Check |
+|---|---|
+| #212 | Comparisons and unary operators on a type-parameter value |
+| #213 | Mixed-sign arithmetic at an instance |
+| #216 | Condition on a type-parameter value or its member read |
+| #217 | Member read plus a literal emitted as `i32` |
+| #199 | Member read through a local holding a type-parameter member |
+| #203 | Member paths through `unsafe`, an index, or a generic dot call |
+| #220 | A literal compared with a rejected generic operation |
+
+G0 is diagnostic-only. It may adjust `own/instance_check.rs`, but no drop,
+move, or lowering decision changes.
+
+### Conditional items
+
+| Item | Condition | If not ready |
+|---|---|---|
+| #66 `readFile` | Spec `Status` ruling | Drops to B2 |
+| #97 Open VSX | Account and token | Ship the Marketplace extension only |
+| #101 ADF packaging | Bootblock provenance cleared | Drops to a later batch |
+| Course integration | `amiga-course` rebased on `develop` | #99/#100 still ship; course follows |
+| Windows acceptance | Owner ruling; recommend mandatory | Record the waiver in the release evidence |
+
+### Out of scope for 1.5.0
+
+G1–G4, R12, R13, R14, R11, #198, #202, #148, #149, #75, #158, #15, macOS.
+These are gate or B2 work. #198 is deferred to G4 by the v1.4.1 ruling; #202 is
+G2 ownership work.
+
+## Batch ladder and release cuts
+
+| Batch | Content | Exit rule | Cut |
+|---|---|---|---|
+| B1 | Safe pre-gate work above | No `own/`, `codegen/`, `ir/`, or emitted-C change | 1.5.0 |
+| G0 | Per-instance correctness above | Diagnostics only; no drop/lowering change | 1.5.0 |
+| G1 | #147 phase 1: crate split into front end + ownership, `ir`, `cbackend` | rustc-enforced boundary; emitted C byte-identical; allowlist recorded | 1.6.0 or later |
+| G2 | #147 phase 2: single-drop authority (R7) | shadow compare against `needs_drop`; IR verifier; delete codegen drop sites | 1.6.0 or later |
+| G3 | #147 phase 3: A-normal-form lowering | effects in source order; `spec/17-codegen.md` §2 ruling | 1.7.0 or later |
+| G4 | #147 phase 4: typed C printer (R6) | byte-identical until the switch; allowlist empty; #50 unblocks | 1.7.0 or later |
+| B2 | R12, R13, R14, R11; emission fixes; #75, #158, #15 | benchmark floors; full gate | next minor after G4 |
+
+The cut points are communication and acceptance boundaries, not caps. Adjacent
+batches may be combined when green. The order is fixed: no B2 work before G4,
+and no G1–G4 work before B1+G0 is green.
+
+## Plans to create
+
+| Plan | Scope | Prerequisite |
+|---|---|---|
+| `test-and-gate-integrity` (#47) | R8: fuzzer and gate reach | none |
+| `per-instance-check-completion` | G0: #212, #213, #216, #217, #199, #203, #220 | none; coordinate with R8 |
+| `a500-course-workflow` | #99 and #100 | course branch rebase |
+| `amiga-runtime-fixes` | #145, #95, #146, #142, #153 | R1/R5/R9 context |
+| `runtime-size-and-format` | #85, #86, #87 | none |
+| `front-end-diagnostics` | #215, #219, #222, #167, #172, #176, #177, #159, #193 | none |
+| `read-status` | #66 | spec `Status` ruling |
+| `open-vsx` | #97 | account and token |
+| `release-1.5.0` | version, docs, site, acceptance | all of the above |
+
+The names are working names; `make-plan` may split or merge them.
+
+## Definition of done
+
+- Every B1 and G0 plan complete, with phase reviews clean of critical and major
+  findings.
+- `make check`, `make asan`, `make ubsan`, and `make verify` green.
+- Runtime-speed measurements recorded; no scored benchmark regression beyond the
+  1% guard.
+- Linux acceptance recorded; Windows acceptance recorded or explicitly waived
+  by the owner.
+- `CHANGELOG.md`, `RELEASE-NOTES.md`, `docs/`, and `site/` updated; minor release
+  blog post written; known limitations re-evaluated.
+- Version bumped in `compiler/Cargo.toml`, `Cargo.lock`,
+  `tools/vscode/package.json`, and `package-lock.json`.
+- Tag on `develop`; `main` fast-forwards to the release commit.
+- `RELEASE.md` updated to freeze and tag `develop`, not `main`.
+
+## Risks
+
+| Risk | Guard |
+|---|---|
+| B1 grows into codegen work | The gate rule above; review each plan's file list before execution |
+| G0 drifts into lowering | Diagnostic-only scope; no `needs_drop`/`maybe_owns` changes |
+| Course blocks the release | #99/#100 are must-haves; #101 and the course lessons can follow |
+| Open VSX/token delay | Ship the Marketplace extension; Open VSX joins a later cut |
+| Windows acceptance waived again | Decide before the candidate; record the evidence |
+| Public speed promise slips | State in the release notes that B2 follows the IR gate; runtime wins ship in 1.5.0 |
+
+## Record for future versions
+
+Keep this section current. It is the cross-version memory of what was deferred
+and why.
+
+### Deferred to G2 — ownership and drop
+
+#149, #157, #183, #202, #119, #121, #122, #134, #135, #136, #139, #140, #131,
+#123, #124, #129, #130. These are the shapes that depend on the single-drop
+authority; fixing them earlier would be rewritten.
+
+### Deferred to G3 — evaluation order and lowering
+
+#128, #132, #133, and the remaining order/temporary cases the A-normal-form
+batch covers. `spec/17-codegen.md` §2 needs a ruling before this batch.
+
+### Deferred to G4 — C emission and names
+
+#198, #148, #221, #223, #218, #125, #151, #179, #181, #190, #178. These change
+emitted C or declaration order and are replaced by the typed printer.
+
+### Deferred to B2 — speed and conformance
+
+R12 module fills and footprint (#68, #180), R13 templates and `Array` (#84,
+#83), R14 compile-time scaling (#82, #156, #200), R11 vbcc limits (#80, #81),
+`str` slice (#75), `embed` (#158), and the 68020/FPU profile question (#15).
+
+### Standing rules
+
+- Do not start G1–G4 until B1+G0 is green.
+- Do not start B2 until G4 is green.
+- Do not add new emitted-C text pins before G4; use behavioural tests.
+- Do not change drop or lowering decisions before G2/G3.
+- The public speed promise is B2, not 1.5.0. Say so in release notes and on the
+  site roadmap.
