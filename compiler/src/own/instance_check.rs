@@ -3044,11 +3044,15 @@ fn null_conditional_report(
 /// operation reports once, at its first offending instance.
 ///
 /// An operand that is an operation already rejected at the same instance is
-/// an error in the concrete expression: `+ - * /` then judge nothing more
-/// (`x + 1 + 2` and `x + (x + 1)` at a `bool` instance report once), while
-/// `% & | ^ << >>` still judge the other operand (`y & (x + 1)`). Operations are recorded inner first, so the inner one is always
-/// judged before. An operand that only holds such an operation (`xs[i + 1]`)
-/// is judged as usual.
+/// treated as an error, so its dependent errors are suppressed and only
+/// independent causes report: `+ - * /` then judge nothing more (`x + 1 + 2`
+/// and `x + (x + 1)` at a `bool` instance report once), while
+/// `% & | ^ << >>` still judge the other operand (`y & (x + 1)`). The
+/// concrete checker keeps a failed integer-only operation's left type, so
+/// in a few chains it reports at a different operand than this audit does.
+/// Operations are recorded inner first, so the inner one is always judged
+/// before. An operand that only holds such an operation (`xs[i + 1]`) is
+/// judged as usual.
 ///
 /// Returns every rejected operation as its instance's index with the
 /// operation's span, so later audits can leave alone a value built from an
@@ -3079,9 +3083,9 @@ fn check_opaque_arithmetic(
             };
             let left = resolve(&operation.left);
             let right = resolve(&operation.right);
-            // An operand that is an operation already rejected here is an
-            // error in the concrete expression. `+ - * /` then judge nothing
-            // more; `% & | ^ << >>` still require the other operand to be an
+            // An operand that is an operation already rejected here is
+            // treated as an error. `+ - * /` then judge nothing more;
+            // `% & | ^ << >>` still require the other operand to be an
             // integer, so only that operand is judged.
             let is_rejected = |operand: Span| rejected.iter().any(|(at, inner)| *at == index && *inner == operand);
             let left_dependent = is_rejected(operation.left.span);

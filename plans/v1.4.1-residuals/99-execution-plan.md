@@ -1,7 +1,7 @@
 # Task T-08 Phase B: Fix the v1.4.1 residuals (#205's eight plus #207 and #208)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 17/19 tasks (89%)
+> **Progress**: 19/19 tasks (100%)
 > **Reasoning**: high — parser, sema, and per-instance rule changes plus two Amiga shim fixes with FS-UAE gates
 > **Register**: [00-ambiguity-register.md](00-ambiguity-register.md) (✅ GATE PASSED; AR-1–AR-34)
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
@@ -278,7 +278,7 @@ emitter (AR-32).
   - Controls: `S { v: bool }` builds and runs; the #208 cases stay green.
   - Fix (AR-34).
 
-- [ ] T-08B.18 Phase B gate and reviews:
+- [x] T-08B.18 Phase B gate and reviews: ✅ (completed: 2026-12-04; five reviews, then the re-review and three owner-approved narrow passes, the last clean; findings and rulings in `05-findings.md`; gate on `0b96ec4b`: `make check`, `make asan`, `make ubsan`, `make sdk-a500-fault-cleanup`, `make sdk-a600-addons` all green; filed #212–#223)
   - Run the new suite, `make check`, `make asan`, `make ubsan`,
     `make sdk-a500-fault-cleanup`, and `make sdk-a600-addons` (AR-14).
   - Dispatch the reviews (AR-21): correctness reviewer, memory-safety
@@ -287,7 +287,7 @@ emitter (AR-32).
     packet has the blast-radius and test-integrity steps.
   - Fix critical and major findings, re-review the fix diff once, re-evaluate
     both known-limitations files, and re-run the gate.
-- [ ] T-08B.19 Hand off to Phase C (AR-16):
+- [x] T-08B.19 Hand off to Phase C (AR-16): ✅ (completed: 2026-12-04; the owner gave the Phase C go-ahead on a clean final review)
   - In `plans/v1.4.1-bug-batch/99-execution-plan.md`, mark T-08.12–T-08.15
     deferred to the combined release and amend them: T-08.12's changelog and
     release notes list both groups (Phase B with B2), with #155, #164, #166,

@@ -273,6 +273,10 @@ step stops for the owner's explicit go-ahead.
     and `cl_zero_` changes.
   - Fix critical and major findings, re-evaluate the known limitations, and
     re-run the gate.
+Phase C (T-08.12–T-08.15) covers both batches: this plan's fixes and the
+residuals of `plans/v1.4.1-residuals/` (Phase B and B2). It was deferred
+until both were done, and runs once for the combined v1.4.1.
+
 - [ ] T-08.12 Release prep:
   - `RELEASE.md` step 1: freeze `main`, so nothing else is pushed to it until
     step 10. Rebase `release-1.4.1` onto `origin/main`, as the v1.3.0 release
@@ -280,7 +284,11 @@ step stops for the owner's explicit go-ahead.
   - Step 2: set `1.4.1` in `compiler/Cargo.toml`, `Cargo.lock`,
     `tools/vscode/package.json`, and `tools/vscode/package-lock.json`.
   - Replace `CHANGELOG.md` `[Unreleased]` with a 1.4.1 entry, add a
-    `tools/vscode/CHANGELOG.md` entry, and write `RELEASE-NOTES.md`.
+    `tools/vscode/CHANGELOG.md` entry, and write `RELEASE-NOTES.md`. Both
+    list both batches. Under "Changed": #155, #164, #166, #195, #197, #204,
+    #207, #208, #210, #211, and #163's typing change (a literal next to a `T`
+    operand is typed `T`: a float instance no longer truncates, #209, and a
+    narrow integer instance wraps at its own width).
   - Move every current-version mention. Check with a grep sweep for `1.4.0`
     that excludes `site/blog/`, the changelog history, and every
     `package-lock.json` except `tools/vscode/package-lock.json`, because the
@@ -308,8 +316,11 @@ step stops for the owner's explicit go-ahead.
   - Confirm the `check` and `docs` runs.
   - Install from the published release on Linux, plus Windows only if it was
     not waived.
-  - **Approval:** close #185–#193 with a link to the release. Leave open any
-    issue whose fix was narrowed.
+  - **Approval:** close #185–#193, the Phase B issues (#141, #143, #155,
+    #160, #163, #164, #166, #169, #207, #208), the Phase B2 issues (#195,
+    #196, #197, #201, #204, #210, #211), #209, and #205, with a link to the
+    release. Leave open #190, #193, and #198, and any issue whose fix was
+    narrowed.
   - Leave the Discord text for the owner to paste.
 
 **Task verify:**

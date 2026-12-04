@@ -180,6 +180,20 @@ emission integrity). R3 = its findings:
 - Owner question (correctness PE-5): a concrete `Color.red.code()` reports
   `E10212`, while `let k = Color.red; k.code()` works; on v1.4.0 too.
 
+Final narrow check of `0b96ec4b` (owner: ship if clean; correctness,
+semantics, emission integrity): no critical, major, or minor finding in
+the diff. The two report-only notes (the dependent-operation comment
+overstated parity with the concrete checker; one unwrapped line) were
+applied as comment changes. Pre-existing defects it found were filed or
+recorded: two type-parameter operands of different number kinds → #213
+(row widened); diagnostics-only chain and negation cases → #220; the
+integer-only operator cascade → #222; a template placeholder of a generic
+member-read operation → #223 (row added); `(c.v / 2) >> c.w` → #217.
+
+Gate on `0b96ec4b`: `make check` (176 suites, 0 failures), `make asan`,
+`make ubsan`, `make sdk-a500-fault-cleanup`, `make sdk-a600-addons`, all
+green.
+
 Authority: the owner chose "apply all recommendations" (2026-12-04) for every
 fixed and deferred row. No finding was waived.
 

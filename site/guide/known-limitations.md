@@ -149,8 +149,9 @@ Examples include:
 - A generic comparison or unary `-`/`~` is not checked per instance for the
   operator: a struct or `str` instance emits C that does not build, and a
   `bool` instance accepts `x < 1` (issue #212).
-- Generic mixed-sign arithmetic (`x + n`, `x: T` at `u32`, `n: i32`) is not
-  checked per instance and wraps as unsigned (issue #213).
+- Generic arithmetic whose operands resolve to different number kinds
+  (`x + n` at `u32` with `n: i32`; `x + y` at `f64` and `i32`) is not
+  checked per instance and computes in the wrong type (issue #213).
 - A condition on a type-parameter value (`if (c)`, `c && b`) is not checked
   per instance (issue #216).
 - A struct or enum name used as a value (`let y = W;`) is accepted and emits
@@ -164,6 +165,8 @@ Examples include:
   the literal as a float (issue #219).
 - `x == x` and signed/unsigned `==` emit C that fails a strict `-Werror`
   build (issue #221).
+- `$"{r}"` with `r = c.v << 1` (`c: C`) emits an undeclared
+  `cl_text_unknown`; `c.v + 2` works (issue #223).
 - A type over 2 GiB that is never written (an inferred local, or an
   instance created by a generic body or a struct literal) is accepted but
   fails the m68k C build (issue #172); a written one reports `E11202`.
