@@ -64,7 +64,8 @@ edge cases and their workarounds, is
   zeros; vbcc builds do not guard against the 3.1 library's `DeleteNV`
   changing register D2. The full list is in the authoritative document.
 - **Screen captures hold the drawing queued before the call.** The layer
-  calls all wait for the blitter; the gate proves this on Kickstart 1.3.
+  calls all wait for the blitter. A source check proves the waits; the
+  Kickstart 1.3 gate confirms them but cannot catch every race.
 - **Menu item labels are invisible on custom screens** (issue #142). Menus are
   laid out from the screen font and refused when they would pass the screen,
   but the labels share the menu box's pen; command keys still work.
@@ -145,6 +146,11 @@ Examples include:
   (`(unsafe c.v).v`, `c.v[1].w`); for a dot call on such a path
   (`c.v.f()`) only the receiver is checked, so a wrong call emits C that
   does not build (issue #203).
+- A generic comparison or unary `-`/`~` is not checked per instance for the
+  operator: a struct or `str` instance emits C that does not build, and a
+  `bool` instance accepts `x < 1` (issue #212).
+- Generic mixed-sign arithmetic (`x + n`, `x: T` at `u32`, `n: i32`) is not
+  checked per instance and wraps as unsigned (issue #213).
 - A type over 2 GiB that is never written (an inferred local, or an
   instance created by a generic body or a struct literal) is accepted but
   fails the m68k C build (issue #172); a written one reports `E11202`.

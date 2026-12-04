@@ -390,6 +390,48 @@ func main(): i32 {
 }
 
 #[test]
+fn a_declared_type_closed_by_ge_owes_the_declaration_its_eq() {
+    let source = r#"
+func main(): i32 {
+    let a: G<i32>= G<i32> { v: 1 };
+    let b: G<G<i32>>= [x][0];
+    const c: G<i32>= x;
+    let d = x >= y;
+    z >>= 1;
+    return 0;
+}
+"#;
+    let (program, codes) = parse(source);
+    assert!(codes.is_empty(), "unexpected diagnostics: {codes:?}");
+    let func = first_func(&program);
+    let Stmt::Let(b) = &func.body.statements[1] else {
+        panic!("expected a let binding");
+    };
+    // The owed `=` ends the type: `[x]` is the initializer, not an extent.
+    let TypeKind::Named { args, .. } = &b.ty.as_ref().expect("declared type").kind else {
+        panic!("expected a named type");
+    };
+    assert_eq!(args.len(), 1);
+    assert!(matches!(let_value(func, "b").kind, ExprKind::Index { .. }));
+    assert!(matches!(let_value(func, "a").kind, ExprKind::StructLiteral { .. }));
+    assert!(matches!(let_value(func, "d").kind, ExprKind::Binary { op: BinaryOp::Ge, .. }));
+}
+
+#[test]
+fn an_owed_eq_ends_the_type_argument_list() {
+    // One `>` too many, and a list that would go on after the owed `=`, are
+    // syntax errors.
+    for source in [
+        "func main(): i32 { let a: G<i32>>= x; return 0; }",
+        "func main(): i32 { let a: H<G<i32>=, i32> = x; return 0; }",
+        "func main(): i32 { let a: G<i32>=? = x; return 0; }",
+    ] {
+        let (_, codes) = parse(source);
+        assert!(codes.iter().any(|code| code == "E20000"), "{source}: {codes:?}");
+    }
+}
+
+#[test]
 fn a_stray_close_angle_is_relational() {
     let source = r#"
 func compare(a: i32, b: i32, c: i32): i32 {

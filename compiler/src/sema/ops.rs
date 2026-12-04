@@ -147,10 +147,15 @@ impl Checker<'_, '_> {
                 self.check_value(right, None),
             )
         };
-        let operand = if matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
-            super::LiteralOperand::Equality
+        // A literal operand of `&&` or `||` keeps its own type next to a type
+        // parameter, so the condition rule rejects it exactly as it rejects
+        // `b && 1`.
+        let operand = if logical {
+            None
+        } else if matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
+            Some(super::LiteralOperand::Equality)
         } else {
-            super::LiteralOperand::Other
+            Some(super::LiteralOperand::Other)
         };
         let (left_ty, right_ty) = self.adapt_operands(left, left_ty, right, right_ty, operand);
         // The null shape has no arithmetic, relational, or bitwise operator
@@ -321,9 +326,11 @@ impl Checker<'_, '_> {
         let Some(function) = self.function_name.clone() else {
             return;
         };
+        let span = Span::new(left.span.file, left.span.start as usize, right.span.end as usize);
         self.opaque_arithmetic.push(super::OpaqueArithmetic {
             function,
             op,
+            span,
             left,
             right,
         });
@@ -332,24 +339,71 @@ impl Checker<'_, '_> {
     /// Gives an integer literal the type of the other operand when it fits.
     ///
     /// `operand` names the operator the literal is an operand of, which the
-    /// per-instance judgment of a literal next to a type parameter needs.
+    /// per-instance judgment of a literal next to a type parameter needs;
+    /// `None` for `&&` and `||`, whose literal keeps its own type.
     fn adapt_operands(
         &mut self,
         left: &Expr,
         left_ty: Ty,
         right: &Expr,
         right_ty: Ty,
-        operand: super::LiteralOperand,
+        operand: Option<super::LiteralOperand>,
     ) -> (Ty, Ty) {
         let mut left_ty = left_ty;
         let mut right_ty = right_ty;
         if let Some(adapted) = self.adapt_literal(left, &right_ty, operand) {
             left_ty = adapted;
+        } else {
+            self.record_literal_beside_member(left, right, &right_ty, operand);
         }
         if let Some(adapted) = self.adapt_literal(right, &left_ty, operand) {
             right_ty = adapted;
+        } else {
+            self.record_literal_beside_member(right, left, &left_ty, operand);
         }
         (left_ty, right_ty)
+    }
+
+    /// Records an integer literal written beside a member read on an opaque
+    /// base (`c.v + 300` with `c: U`), so each instance judges it against the
+    /// member's resolved type as the concrete `w.v + 300` would be judged.
+    ///
+    /// The member's type is unknown here, so the literal keeps its own type
+    /// and its default check is left to the instance. An operand of `&&` or
+    /// `||` (`operand` is `None`) keeps the condition rule.
+    fn record_literal_beside_member(
+        &mut self,
+        literal: &Expr,
+        member_read: &Expr,
+        member_ty: &Ty,
+        operand: Option<super::LiteralOperand>,
+    ) {
+        let Some(operand) = operand else {
+            return;
+        };
+        let Some(value) = int_literal_value(literal) else {
+            return;
+        };
+        if !member_ty.is_unknown() || member_ty.nullable {
+            return;
+        }
+        let Some(member) = super::expr::member_read_name(member_read) else {
+            return;
+        };
+        let Some(function) = self.function_name.clone() else {
+            return;
+        };
+        self.clear_pending_default(literal.span);
+        self.opaque_conversions.push(super::OpaqueConversion {
+            function,
+            source: Ty::i32_ty(),
+            expected: Ty::unknown(),
+            span: literal.span,
+            literal: Some(super::ConversionLiteral::Int(value)),
+            borrow_slot: false,
+            operand: Some(operand),
+            expected_member: Some((member, member_read.span)),
+        });
     }
 
     /// Gives an integer literal the type of `target` when the target is an
@@ -364,12 +418,16 @@ impl Checker<'_, '_> {
     /// takes that parameter's type, as it takes a concrete operand's type, so
     /// `x + 3` has the type `T` and computes at each instance's own width.
     /// The literal is recorded with its operator so each instance judges it.
-    fn adapt_literal(&mut self, expr: &Expr, target: &Ty, operand: super::LiteralOperand) -> Option<Ty> {
+    /// An operand of `&&` or `||` (`operand` is `None`) is a condition and
+    /// keeps its own type.
+    fn adapt_literal(&mut self, expr: &Expr, target: &Ty, operand: Option<super::LiteralOperand>) -> Option<Ty> {
         let value = int_literal_value(expr)?;
-        if matches!(target.kind, TyKind::Param(_)) && !target.nullable {
-            self.clear_pending_default(expr.span);
-            self.record_literal_operand(value, target, expr.span, operand);
-            return Some(target.clone());
+        if let Some(operand) = operand {
+            if matches!(target.kind, TyKind::Param(_)) && !target.nullable {
+                self.clear_pending_default(expr.span);
+                self.record_literal_operand(value, target, expr.span, operand);
+                return Some(target.clone());
+            }
         }
         // Next to a type parameter the fit is decided per instance. Next to a
         // float a plain literal is compared by its value (`==` and `!=`
@@ -408,6 +466,7 @@ impl Checker<'_, '_> {
             literal: Some(super::ConversionLiteral::Int(value)),
             borrow_slot: false,
             operand: Some(operand),
+            expected_member: None,
         });
     }
 
@@ -887,6 +946,14 @@ impl Checker<'_, '_> {
 
     /// Types an assignment, which has a `void` result.
     pub(super) fn check_assign(&mut self, op: AssignOp, target: &Expr, value: &Expr) -> Ty {
+        // A dotted target headed by a type parameter names no value, so it
+        // reports once, as an undeclared head does, and not as a non-place.
+        if let ExprKind::Qualified(name) = &target.kind {
+            if name.segments.len() >= 2 && self.reject_type_param_value(&name.segments[0], target.span) {
+                self.check_value(value, None);
+                return Ty::void();
+            }
+        }
         if !self.is_place(target) {
             self.error(
                 "E10221",
@@ -928,9 +995,14 @@ impl Checker<'_, '_> {
                 // A compound assignment is `x = x op y`, so a literal right
                 // operand takes the target's type exactly as it would in the
                 // equivalent binary operator.
-                let value_ty = self
-                    .adapt_literal(value, &target_ty, super::LiteralOperand::Other)
-                    .unwrap_or(value_ty);
+                let operand = Some(super::LiteralOperand::Other);
+                let value_ty = match self.adapt_literal(value, &target_ty, operand) {
+                    Some(adapted) => adapted,
+                    None => {
+                        self.record_literal_beside_member(value, target, &target_ty, operand);
+                        value_ty
+                    }
+                };
                 if let Some(binary) = op.binary_op() {
                     self.record_opaque_arithmetic(
                         binary,
@@ -978,13 +1050,6 @@ impl Checker<'_, '_> {
     }
 }
 
-/// Types pointer arithmetic when an operand is a raw pointer.
-///
-/// `raw T + n`, `n + raw T`, and `raw T - n` all yield `raw T`. The operation
-/// itself is legal only inside `unsafe`; the type layer accepts it so the
-/// unsafe-context check owns the diagnostic instead of reporting an undefined
-/// operator. Any other shape, including `raw - raw`, is left to the ordinary
-/// arithmetic rules.
 /// True for the operators whose operand surface depends on the operand
 /// types: arithmetic, `%`, the bitwise operators, and the shifts.
 fn is_arithmetic_operator(op: BinaryOp) -> bool {
@@ -1038,6 +1103,13 @@ pub(crate) fn operator_spelling(op: BinaryOp) -> &'static str {
     binary_spelling(op)
 }
 
+/// Types pointer arithmetic when an operand is a raw pointer.
+///
+/// `raw T + n`, `n + raw T`, and `raw T - n` all yield `raw T`. The operation
+/// itself is legal only inside `unsafe`; the type layer accepts it so the
+/// unsafe-context check owns the diagnostic instead of reporting an undefined
+/// operator. Any other shape, including `raw - raw`, is left to the ordinary
+/// arithmetic rules.
 fn pointer_arithmetic(op: BinaryOp, left_ty: &Ty, right_ty: &Ty) -> Option<Ty> {
     let left_pointer = matches!(left_ty.kind, TyKind::Raw(_));
     let right_pointer = matches!(right_ty.kind, TyKind::Raw(_));

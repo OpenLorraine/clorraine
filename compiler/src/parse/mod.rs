@@ -59,11 +59,16 @@ pub const MAX_TYPE_NESTING: u32 = 64;
 /// expression whose `<` is a comparison) and follows `(...)` and `[...]` so
 /// that a bracket the list never opened ends the scan. It stops with "not
 /// kept" at a `>>` that closes past the list, a `>=` or `>>=`, an unmatched
-/// `)` or `]`, or a token no type list holds (`;`, `=`, `{`, `}`, or the end).
+/// `)` or `]`, a `(` right after a nested list closes inside the list (a type
+/// list never calls, so `a < f<W>(2), b > (c)` is a comparison), or a token
+/// no type list holds (`;`, `=`, `{`, `}`, or the end).
 fn type_args_reading_kept(tokens: &[Token], start: usize) -> bool {
     let mut angles: i64 = 0;
     let mut parens: usize = 0;
     let mut brackets: usize = 0;
+    // The index of a `>` or `>>` that closed a nested list and left this
+    // one open.
+    let mut nested_close: Option<usize> = None;
     for (index, token) in tokens.iter().enumerate().skip(start) {
         let punct = match &token.kind {
             TokenKind::Punct(punct) => *punct,
@@ -79,6 +84,9 @@ fn type_args_reading_kept(tokens: &[Token], start: usize) -> bool {
             Punct::Shr if brackets == 0 => 2,
             Punct::GtEq | Punct::ShrEq if brackets == 0 => return false,
             Punct::LParen => {
+                if nested_close.is_some_and(|close| close + 1 == index) {
+                    return false;
+                }
                 parens += 1;
                 0
             }
@@ -116,6 +124,7 @@ fn type_args_reading_kept(tokens: &[Token], start: usize) -> bool {
                     Some(TokenKind::Punct(Punct::LParen | Punct::LBrace))
                 );
             }
+            nested_close = Some(index);
         }
     }
     false

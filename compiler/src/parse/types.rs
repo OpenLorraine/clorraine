@@ -33,11 +33,12 @@ impl Parser<'_> {
     /// While a split `>>` still owes a `>` to an enclosing list, the token
     /// after it follows that enclosing list's close, so the suffix belongs to
     /// the enclosing type: `Box<G<T>>?` is `(Box<G<T>>)?`, the same as
-    /// `Box<G<T> >?`.
+    /// `Box<G<T> >?`. Once a `>=` owes the declaration its `=`, the type is
+    /// complete and takes no suffix.
     fn parse_type(&mut self) -> (Type, TypeHeight) {
         let start = self.current_start();
         let (kind, height) = self.parse_type_atom();
-        let nullable = self.pending_gt == 0 && self.eat_punct(Punct::Question);
+        let nullable = self.pending_gt == 0 && !self.pending_eq && self.eat_punct(Punct::Question);
         (
             Type {
                 kind,
@@ -110,7 +111,7 @@ impl Parser<'_> {
         let (base, base_span, base_height) = self.parse_type_atom_base();
         let mut extents = Vec::new();
         let mut extent_height = 0;
-        while self.pending_gt == 0 && self.at_punct(Punct::LBracket) {
+        while self.pending_gt == 0 && !self.pending_eq && self.at_punct(Punct::LBracket) {
             let start = self.current_start();
             self.bump();
             let size = if self.at_punct(Punct::RBracket) {
@@ -337,7 +338,7 @@ impl Parser<'_> {
             height.levels = height.levels.max(arg_height.levels);
             height.nesting = height.nesting.max(arg_height.nesting);
             args.push(arg);
-            if self.pending_gt > 0 || !self.eat_punct(Punct::Comma) {
+            if self.pending_gt > 0 || self.pending_eq || !self.eat_punct(Punct::Comma) {
                 break;
             }
         }

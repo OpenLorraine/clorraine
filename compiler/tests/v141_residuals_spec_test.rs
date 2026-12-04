@@ -1040,3 +1040,138 @@ func g<U>(c: U, b: bool): bool { return c.v == b; }",
     );
     assert_eq!(accept_and_run("member-pair-control", &source), "true\n");
 }
+
+// ---------------------------------------------------------------------------
+// Review follow-ups: each rule above holds on its parallel paths and reports
+// exactly what the concrete twin reports.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn should_keep_the_condition_rule_for_a_literal_operand_of_and_or() {
+    // `b && 1` reports E10218 at the literal; a type-parameter operand beside
+    // it does not change the literal's own type.
+    let source = generic_program(
+        "func g<T>(x: T): bool { return x && 1; }\nfunc h<T>(x: T): bool { return x || 0; }",
+        "    println($\"{g(true)} {h(true)}\");",
+    );
+    let sites = reject("logical-literal", &source);
+    assert_eq!(codes(&sites), ["E10218", "E10218"], "{sites:?}");
+    assert!(sites[0].1.ends_with("main.clo:4:37"), "{sites:?}");
+    assert!(sites[1].1.ends_with("main.clo:5:37"), "{sites:?}");
+}
+
+#[test]
+fn should_report_an_instance_operator_error_once_per_operand() {
+    // As in the concrete twin, an operation whose operand already reported
+    // adds no report of its own, and neither does the conversion of its
+    // result.
+    let source = generic_program(
+        "struct W<T> { v: T; }
+func c1<T>(x: T): T { return x + 1 + 2; }
+func c2<T>(x: T): T { return (x + 1) * (x - 1); }
+func a<T>(x: T): i32 { return x + 1; }",
+        "    let p = c1(true);\n    let q = c2(W<i32> { v: 1 });\n    let r = a(W<i32> { v: 1 });",
+    );
+    let sites = reject("instance-operator-once", &source);
+    assert_eq!(codes(&sites), ["E10222"; 4], "{sites:?}");
+    let mut at: Vec<&str> = sites.iter().map(|site| site.1.rsplit('/').next().unwrap_or("")).collect();
+    at.sort_unstable();
+    assert_eq!(at, ["main.clo:5:30", "main.clo:6:31", "main.clo:6:41", "main.clo:7:31"], "{sites:?}");
+}
+
+#[test]
+fn should_report_a_type_parameter_path_head_once() {
+    let source = generic_program(
+        "func l<T>(x: T): i32 { return T.len(); }\nfunc pl<T>(x: T): i32 { T.v = x; return 0; }",
+        "    let a = l(1);\n    let b = pl(1);",
+    );
+    let sites = reject("type-param-path", &source);
+    assert_eq!(codes(&sites), ["E10219", "E10219"], "{sites:?}");
+    assert!(sites[0].1.ends_with("main.clo:4:31"), "{sites:?}");
+    assert!(sites[1].1.ends_with("main.clo:5:25"), "{sites:?}");
+}
+
+#[test]
+fn should_keep_a_module_name_that_a_type_parameter_shares() {
+    // A type parameter named like a module declaration leaves the module's
+    // meaning in value position.
+    let source = generic_program(
+        "func f<Color>(x: Color): bool { let c = Color.green; return c == Color.green; }",
+        "    println($\"{f(1)}\");",
+    );
+    assert_eq!(accept_and_run("type-param-module-name", &source), "true\n");
+}
+
+#[test]
+fn should_keep_a_wide_literal_cast_to_a_float() {
+    // A float takes an integer literal by its value: nothing is truncated.
+    let source = main_program("    let x: f64 = f64(5000000000);\n    let y: f32 = f32(5000000000);\n    println($\"{x} {y}\");");
+    assert_eq!(accept_and_run("cast-wide-float", &source), "5e+09 5e+09\n");
+}
+
+#[test]
+fn should_reject_an_overlay_passed_by_value_on_every_generic_call_path() {
+    let decls = format!(
+        "{OVERLAY_DECLS}
+func take1<T>(take g: T): void {{ }}
+func take2<T>(x: i32, take g: T): void {{ }}
+func take3<T>(take w: G<T>): void {{ }}"
+    );
+    let body = "    let n: i32 = 1;
+    G<S0> {}.take1();
+    n.take2(G<S0> {});
+    n.take2<G<S0>>(G<S0> {});
+    take3(G<S0> {});";
+    let sites = reject("overlay-generic-paths", &generic_program(&decls, body));
+    assert_eq!(codes(&sites), ["E10207"; 4], "{sites:?}");
+    assert!(sites.iter().all(|site| site.0.contains("overlay type 'S0' cannot be used by value")), "{sites:?}");
+}
+
+#[test]
+fn should_keep_generic_dot_calls_that_hold_no_overlay_by_value() {
+    let decls = format!("{OVERLAY_DECLS}\nfunc id2<T>(x: i32, take g: T): T {{ return g; }}\nfunc at<T>(p: raw T): bool {{ return p != null; }}");
+    let source = generic_program(
+        &decls,
+        "    let n: i32 = 1;\n    let p: raw S0 = raw S0(0xDFF000);\n    println($\"{n.id2(5)} {p.at()}\");",
+    );
+    assert_eq!(accept_and_run("overlay-dot-controls", &source), "5 true\n");
+}
+
+#[test]
+fn should_judge_a_literal_beside_a_member_read_per_instance() {
+    let source = generic_program(
+        "struct B { v: bool; }
+struct U8 { v: u8; }
+func e<U>(c: U): bool { return c.v == 1; }
+func f<U>(c: U): i32 { return i32(c.v + 300); }
+func k<U>(take c: U): U { c.v += 300; return c; }",
+        "    let u = k(U8 { v: 1 });\n    println($\"{e(B { v: true })} {f(U8 { v: 1 })}\");",
+    );
+    let sites = reject("member-literal", &source);
+    assert_eq!(codes(&sites), ["E10200", "E10202", "E10202"], "{sites:?}");
+    assert!(sites[0].0.contains("cannot convert 'i32' to 'bool' implicitly"), "{sites:?}");
+    assert!(sites[0].1.ends_with("main.clo:6:39"), "{sites:?}");
+    assert!(sites[1].0.contains("literal does not fit 'u8'"), "{sites:?}");
+    assert!(sites[1].1.ends_with("main.clo:7:41"), "{sites:?}");
+    assert!(sites[2].1.ends_with("main.clo:8:34"), "{sites:?}");
+}
+
+#[test]
+fn should_keep_a_literal_beside_a_member_read_that_fits() {
+    let source = generic_program(
+        "struct U8 { v: u8; }\nstruct F { v: f64; }\nfunc f<U>(c: U): i32 { return i32(c.v + 3); }\nfunc g<U>(c: U): bool { return c.v == 5000000000; }",
+        "    println($\"{f(U8 { v: 1 })} {g(F { v: 5000000000.0 })}\");",
+    );
+    assert_eq!(accept_and_run("member-literal-controls", &source), "4 true\n");
+}
+
+#[test]
+fn should_read_a_call_after_a_nested_close_as_a_comparison_operand() {
+    // `a < f<W⁶⁴>(2), b > (a)`: a type list never calls, so `a <` is a
+    // comparison and the 64-level argument is within the limit.
+    let source = limit_program(&format!(
+        "    let xs: bool[2] = [a < f<{}>(2), b > (a)];\n    println($\"{{xs[0]}} {{xs[1]}}\");",
+        nested_w(64)
+    ));
+    assert_eq!(accept_and_run("limit-nested-call", &source), "true true\n");
+}

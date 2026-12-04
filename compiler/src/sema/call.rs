@@ -220,6 +220,14 @@ impl Checker<'_, '_> {
             // callable field, the target module's free function, or the
             // intrinsic `len` before it is treated as an undeclared path.
             if name.segments.len() >= 2 {
+                // A type parameter heading the path is no receiver: it reports
+                // once here, as any name without a value does.
+                if self.reject_type_param_value(&name.segments[0], name.span) {
+                    for arg in args {
+                        self.check_value(&arg.value, None);
+                    }
+                    return Ty::unknown();
+                }
                 let last = name.segments.len() - 1;
                 let module_binding = self.module_path_binding(&name.segments[..last]);
                 let recorded = self.opaque_projections.len();
@@ -743,18 +751,14 @@ impl Checker<'_, '_> {
             })
             .collect();
 
-        // An argument at a parameter that is a bare type parameter travels by
-        // value as whatever type it has, so a value that holds an overlay is
-        // reported at the argument, the instantiation site; a concrete
-        // parameter type reports its overlay where it is declared, and the
-        // overlay's own literal reports itself.
+        // An argument at a parameter whose type mentions a type parameter
+        // (`T`, `G<T>`) travels by value as whatever type it has, so a value
+        // that holds an overlay is reported at the argument, the
+        // instantiation site; a concrete parameter type reports its overlay
+        // where it is declared, and the overlay's own literal reports itself.
         for (index, (ty, span, _)) in arg_types.iter().enumerate() {
-            let bare_param = signature
-                .params
-                .get(index)
-                .is_some_and(|param| matches!(param.kind, TyKind::Param(_)));
-            if bare_param && !self.is_overlay_literal(&args[index].value, ty) {
-                self.check_overlay_value(ty, *span);
+            if let Some(param) = signature.params.get(index) {
+                self.check_generic_overlay_argument(param, &args[index].value, ty, *span);
             }
         }
 
@@ -1356,6 +1360,15 @@ impl Checker<'_, '_> {
             .collect()
     }
 
+    /// Reports `E10207` at a generic call's argument when its parameter's
+    /// type mentions a type parameter and the argument's type holds an
+    /// overlay by value; the overlay's own literal already reports itself.
+    fn check_generic_overlay_argument(&mut self, param: &Ty, value: &Expr, ty: &Ty, span: Span) {
+        if crate::types::contains_param(param) && !self.is_overlay_literal(value, ty) {
+            self.check_overlay_value(ty, span);
+        }
+    }
+
     /// Checks a generic dot-call candidate.
     ///
     /// The receiver is the call's argument at index zero, so it anchors the
@@ -1487,6 +1500,26 @@ impl Checker<'_, '_> {
                     }
                 }
             }
+        }
+        // The receiver and the arguments reach their parameters by value
+        // exactly as a direct call's arguments do, so the same overlay rule
+        // applies to each.
+        if let (Some(param), Some(receiver_value)) = (signature.params.first(), receiver_expr) {
+            self.check_generic_overlay_argument(param, receiver_value, receiver, receiver_value.span);
+        } else if let Some(param) = signature.params.first() {
+            if crate::types::contains_param(param) {
+                self.check_overlay_value(receiver, span);
+            }
+        }
+        for (index, arg) in args.iter().enumerate() {
+            let Some(param) = rest.get(index) else {
+                continue;
+            };
+            let ty = match &pending[index] {
+                Some(ty) => ty.clone(),
+                None => substitute(param, &bindings),
+            };
+            self.check_generic_overlay_argument(param, &arg.value, &ty, arg.value.span);
         }
         let unbound = Self::unbound_params(&declared, &bindings);
         // The direct call judges the instance it inferred: a parameter that

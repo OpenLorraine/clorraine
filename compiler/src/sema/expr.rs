@@ -172,9 +172,15 @@ impl Checker<'_, '_> {
     /// name, so the use is reported as any name without a value is, instead
     /// of reaching the emitted C as a name nothing declares. A local, a
     /// parameter, or a module function of the same name is a value and
-    /// shadows the type parameter here.
-    fn reject_type_param_value(&mut self, name: &str, span: Span) -> bool {
-        if self.name_is_value(name) || !self.type_params.iter().any(|param| param == name) {
+    /// shadows the type parameter here. A module declaration or an import of
+    /// the same name keeps its meaning as well, so `Color.green` still names
+    /// the module's enum member inside `func f<Color>`.
+    pub(super) fn reject_type_param_value(&mut self, name: &str, span: Span) -> bool {
+        if self.name_is_value(name)
+            || self.module.decl(name).is_some()
+            || self.module.import(name).is_some()
+            || !self.type_params.iter().any(|param| param == name)
+        {
             return false;
         }
         self.error(
@@ -638,6 +644,7 @@ impl Checker<'_, '_> {
             literal,
             borrow_slot,
             operand: None,
+            expected_member: None,
         });
     }
 
@@ -1254,8 +1261,14 @@ impl Checker<'_, '_> {
         let target = self.resolve_type(ty);
         let source = self.check_value(value, None);
         // A cast converts its operand's value; a literal operand is not held
-        // to its default `i32` type, only to the 32 bits every value has.
-        self.clear_cast_operand_default(value);
+        // to its default `i32` type, only to the 32 bits every value has. A
+        // float target takes any integer literal by its value, as it does in
+        // `x == 5000000000` with `x: f64`, so nothing is truncated there.
+        if matches!(target.kind, TyKind::Scalar(scalar) if crate::types::is_float_scalar(scalar)) {
+            self.clear_pending_default(value.span);
+        } else {
+            self.clear_cast_operand_default(value);
+        }
         self.judge_conditional_argument(value, &target);
         // The null literal's shape is an unresolved pointer, not a scalar.
         // The open-type allowance in `scalar_cast_allowed` must not let it

@@ -65,10 +65,10 @@ pub fn check(
     check_opaque_conditionals(program, sema, mono, diagnostics);
     check_opaque_null_comparisons(program, sema, mono, diagnostics);
     check_opaque_comparisons(program, sema, mono, diagnostics);
-    check_opaque_arithmetic(program, sema, mono, diagnostics);
+    let rejected_arithmetic = check_opaque_arithmetic(program, sema, mono, diagnostics);
     check_len_operand_requirements(program, mono, diagnostics);
     check_template_placeholder_requirements(program, mono, diagnostics);
-    check_deferred_conversions(program, sema, mono, diagnostics);
+    check_deferred_conversions(program, sema, mono, &rejected_arithmetic, diagnostics);
     check_out_slot_requirements(program, mono, diagnostics);
     check_storable_slot_requirements(program, sema, mono, diagnostics);
     check_whole_out_slot_store_requirements(program, sema, mono, diagnostics);
@@ -3042,18 +3042,29 @@ fn null_conditional_report(
 /// through its recorded projection path) and applies the concrete operator
 /// rule, reporting at the operand the concrete expression reports. One
 /// operation reports once, at its first offending instance.
+///
+/// An operand that holds an operation already rejected at the same instance
+/// is that operation's result, which the concrete expression no longer
+/// judges: `x + 1 + 2` at a `bool` instance reports once, at `x`. Operations
+/// are recorded inner first, so the inner one is always judged before.
+///
+/// Returns every rejected operation as its instance's index with the
+/// operation's span, so later audits can leave alone a value built from an
+/// operation that already reported.
 fn check_opaque_arithmetic(
     program: &ProgramInfo,
     sema: &SemaOutput,
     mono: &Monomorphization,
     diagnostics: &mut Diagnostics,
-) {
+) -> Vec<(usize, Span)> {
+    let mut rejected: Vec<(usize, Span)> = Vec::new();
     for operation in &sema.opaque_arithmetic {
         let Some(Callee::User(decl)) = program.callee(&operation.function) else {
             continue;
         };
         let params = type_param_names(&decl.type_params);
-        for instance in mono.instances() {
+        let mut reported = false;
+        for (index, instance) in mono.instances().iter().enumerate() {
             if instance.function != operation.function {
                 continue;
             }
@@ -3074,6 +3085,14 @@ fn check_opaque_arithmetic(
             } else {
                 (right, operation.right.span)
             };
+            let holds_rejected = rejected
+                .iter()
+                .any(|(at, inner)| *at == index && span_contains(span, *inner));
+            rejected.push((index, operation.span));
+            if reported || holds_rejected {
+                continue;
+            }
+            reported = true;
             diagnostics.push(
                 Diagnostic::error(
                     "E10222",
@@ -3086,9 +3105,14 @@ fn check_opaque_arithmetic(
                 )
                 .with_help("convert explicitly or use a supported operator"),
             );
-            break;
         }
     }
+    rejected
+}
+
+/// True when `outer` covers all of `inner` in the same file.
+fn span_contains(outer: Span, inner: Span) -> bool {
+    outer.file == inner.file && outer.start <= inner.start && inner.end <= outer.end
 }
 
 /// The type a member read on an opaque base has at one instance, resolved
@@ -3262,6 +3286,7 @@ fn check_deferred_conversions(
     program: &ProgramInfo,
     sema: &SemaOutput,
     mono: &Monomorphization,
+    rejected_arithmetic: &[(usize, Span)],
     diagnostics: &mut Diagnostics,
 ) {
     for conversion in &sema.opaque_conversions {
@@ -3269,8 +3294,17 @@ fn check_deferred_conversions(
             continue;
         };
         let params = type_param_names(&decl.type_params);
-        for instance in mono.instances() {
+        for (index, instance) in mono.instances().iter().enumerate() {
             if instance.function != conversion.function {
+                continue;
+            }
+            // A value built from an operation this instance already rejected
+            // has no type the concrete expression would convert, so it adds
+            // no second report.
+            if rejected_arithmetic
+                .iter()
+                .any(|(at, operation)| *at == index && span_contains(conversion.span, *operation))
+            {
                 continue;
             }
             // The instance's bindings include the element placeholder
@@ -3279,7 +3313,10 @@ fn check_deferred_conversions(
             // before the conversion is judged, exactly as the concrete read
             // would report it.
             let bindings = crate::types::instance_bindings(&params, &instance.args);
-            let expected = crate::types::substitute(&conversion.expected, &bindings);
+            let expected = match &conversion.expected_member {
+                Some((member, read)) => opaque_member_type(sema, &conversion.function, *read, member, &bindings),
+                None => crate::types::substitute(&conversion.expected, &bindings),
+            };
             if crate::types::contains_param(&expected) || expected.is_void() {
                 continue;
             }

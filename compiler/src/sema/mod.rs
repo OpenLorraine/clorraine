@@ -364,6 +364,12 @@ pub struct OpaqueConversion {
     /// the `bool`/integer pairing of `==` and `!=` at a `bool` instance, and
     /// nothing at any other instance (a float compares it by value).
     pub operand: Option<LiteralOperand>,
+    /// Set when the literal operand stands beside a member read on an opaque
+    /// base (`c.v == 1` with `c: U`): the member's name and the read's span.
+    ///
+    /// The destination is then that member's type at each instance, resolved
+    /// through the read's projection, and `expected` is unknown.
+    pub expected_member: Option<(String, Span)>,
 }
 
 /// The operator an integer literal is an operand of, when its type comes from
@@ -475,7 +481,8 @@ pub struct OpaqueComparison {
     pub right: OpaqueOperand,
 }
 
-/// One operand of an [`OpaqueArithmetic`] operation.
+/// One operand of an [`OpaqueArithmetic`] operation or an
+/// [`OpaqueComparison`].
 pub struct OpaqueOperand {
     /// The operand's declared type; unknown for a member read on an opaque
     /// base.
@@ -495,6 +502,9 @@ pub struct OpaqueArithmetic {
     pub function: String,
     /// The operator.
     pub op: crate::ast::BinaryOp,
+    /// The whole operation, from the left operand's start to the right
+    /// operand's end.
+    pub span: Span,
     /// The left operand.
     pub left: OpaqueOperand,
     /// The right operand.

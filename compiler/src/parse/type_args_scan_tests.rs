@@ -55,3 +55,12 @@ fn a_comparison_inside_an_extent_is_not_an_angle() {
     assert!(kept("f<u8[a < b]>(x);"));
     assert!(kept("f<u8[n >> 1]>(x);"));
 }
+
+#[test]
+fn a_call_after_a_nested_close_is_not_kept() {
+    // `h(a < f<W<i32>>(2), b > (c))`: a type list never calls, so the `(2)`
+    // ends the attempt at `a <` before the later `> (` can close it.
+    assert!(!kept("a < f<W<i32>>(2), b > (c));"));
+    assert!(!kept("a < f<i32>(2), b > (c));"));
+    assert!(kept("f<G<i32>, func(G<i32>): i32>(g);"));
+}

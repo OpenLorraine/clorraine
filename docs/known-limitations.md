@@ -358,6 +358,8 @@ cases.
 | The zero value `S {}` of a struct whose first field is a nested array or a struct (`struct S { m: u8[8][3]; }`) (issue #179) | The emitted initializer fails the strict C build (`-Werror=missing-braces`). | Initialize the fields explicitly. |
 | A member read through a local that holds a member of a type-parameter value (`let d = c.v; return d.v;` with `c: U`) (issue #199) | Not checked per instance: an instance whose member has no such field is accepted and its emitted C does not build. The direct read `c.v.v` is checked. | Read the path directly (`c.v.v`), or pass the member's value in. |
 | A member path on a type-parameter value after an `unsafe` wrapper or an index step (`(unsafe c.v).v`, `c.v[1].w`), and a dot call on a member path of a type-parameter value (`c.v.f()`) (issue #203) | Not checked per instance: a missing member or a raw step outside `unsafe` is accepted and the emitted C may not build; `c.v[1].v` at a destination can report a false `E10200`. For a dot call only the receiver path `c.v` is checked, so an unknown function, a receiver of the wrong type, a callable field, or a generic function emits C that does not build. | Read the path without the wrapper (`unsafe c.v.v`), or pass the member's value in as a concrete-typed argument. |
+| A generic comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) or unary `-`/`~` on a type-parameter value or a member read on one, at an instance whose type has no such operator (`x == 1` or `x < y` with a struct or `str` instance; `x < 1` with a `bool` instance) (issue #212) | Not checked per instance: a struct or `str` instance is accepted and its emitted C does not build; a `bool` instance is accepted and runs, where the concrete `b < 1` reports `E10222`. Arithmetic, bitwise, and shift operators, and the `bool`/integer pairing of `==`/`!=`, are checked. | Write the comparison in a concrete function, or pass a comparison function in. |
+| Generic arithmetic between a type-parameter value and a concrete operand of the other signedness (`x + n` with `x: T`, `n: i32`, at a `u32` instance) (issue #213) | Not checked per instance: accepted, and the value wraps as unsigned, where the concrete `u + n` reports `E10200`. | Convert one operand explicitly. |
 | A module-level array of 2^31 − 1 bytes with a fill initializer (`let g: u8[2147483647] = [; 0];`) (issue #180) | The compiler does not finish: the fill is expanded per element. | Allocate data that large at run time. |
 | `T {}` in a generic body instantiated with an enum (`make<E>()`) (issue #181) | Accepted, but the emitted C names an undeclared `ClT`. | Pass the value in instead of building it from `T`. |
 
@@ -592,10 +594,16 @@ that reaches them.
 - **Blitter waits.** `layerFill`, `layerClear`, `layerText`, `layerMove`,
   `layerSize`, `newLayer`, and `freeLayer` return after the blitter has
   finished, so a CPU read of the same bitmap sees the result, and a bitmap
-  freed after its layer is not still being written. The target gate proves
-  this on Kickstart 1.3 only (`make sdk-a500-fault-cleanup`); the backfill
-  that Kickstart 2.0 and later add to `newLayer` and `freeLayer` is covered by
-  the same wait but not run on target.
+  freed after its layer is not still being written. The regression check is
+  the shim's source shape (`amiga_protocol_impl_test`), which fails without
+  the waits. The target gate (`make sdk-a500-fault-cleanup`, Kickstart 1.3
+  only) checks the last pixel of a full-bitmap `layerFill` (`last`), and its
+  `move`, `size`, `new`, and `free` fields confirm the behavior after the
+  fix; those four have not been shown to fail without the waits, because one
+  blit may finish before the probe's checksum reads the bitmap. The backfill that
+  Kickstart 2.0 and later add to these calls (`newLayer`, `freeLayer`, a
+  `layerMove` that uncovers the screen, and a `layerSize` that grows the
+  layer) is covered by the same wait but not run on target.
 - **Captures.** `saveScreen` and `savePublicScreen` wait for the blitter once
   and then write the planes with DOS I/O. They hold the drawing queued before
   the call; another task drawing on a public screen during the write can show
