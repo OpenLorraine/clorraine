@@ -32,6 +32,10 @@ Review diff: `be371af3..796ce58b`. Fix diff: the T-08B.18 fix commit.
 | RR-009 | T-08B.18 re-review | MINOR | compiler/src/own/instance_check.rs | fixed |
 | RR-010 | T-08B.18 re-review | MINOR | compiler/src/codegen | deferred |
 | RR-011 | T-08B.18 re-review | MINOR | compiler/src/sema/call.rs | deferred |
+| R2-001 | T-08B.18 re-review 2 | MAJOR | compiler/src/sema/ops.rs, compiler/src/own/instance_check.rs | fixed |
+| R2-002 | T-08B.18 re-review 2 | MAJOR | compiler/src/sema/expr.rs, compiler/src/own/instance_check.rs | fixed |
+| R2-003 | T-08B.18 re-review 2 | MINOR | compiler/src/sema/expr.rs | fixed |
+| R2-004 | T-08B.18 re-review 2 | MINOR | compiler/src/own/instance_check.rs, compiler/src/sema/ops.rs | fixed |
 | PE-001 | T-08B.18 | MAJOR | compiler/src/own/instance_check.rs | deferred |
 | PE-002 | T-08B.18 | MINOR | compiler/src/own/instance_check.rs | deferred |
 | PE-003 | T-08B.18 | MINOR | compiler/src/sema/ops.rs | accepted |
@@ -114,6 +118,30 @@ integrity, Amiga). RR = re-review findings, fixed in the follow-up commit:
 - Owner note (correctness PE-4): under AR-17 a literal next to a float
   instance is accepted (`x + 1` at `f64`), while the concrete `f + 1`
   reports `E10200`; this is the ruled behavior, recorded here only.
+
+Second re-review of `d7d04ae1` (owner-approved extra pass; correctness,
+semantics, emission integrity). R2 = its findings, fixed in the next
+commit:
+
+- R2-001 (correctness RV-001 = semantics SR-003 = emission EI-R2-001,
+  major): RR-004's
+  containment match picked a projection nested in an index or argument
+  (`g(c.v).v`, `c.a[c.v].v`, `id(c, i32(d.v)).v`), rejecting valid
+  programs and accepting invalid ones. The read's own projection is now
+  matched at its exact span (the dotted name, or the postfix read) and
+  carried in the record.
+- R2-002 (semantics SR-004, SR-005, PE-B; major): a negated literal below
+  `i32::MIN` in a float context is emitted through `i32` and wrapped. A
+  float cast now reports it directly in any radix (`f64(-0xFFFFFFFF)`),
+  and at a float instance a literal beside a bare parameter or a member
+  read reports it in `==` too (`x == -4000000000`).
+- R2-003 (correctness RV-002 = semantics SR-001 = emission EI-R2-002): `Color.len()` in
+  `func f<Color>` reports as its concrete twin; the receiver typing keeps
+  the module enum.
+- R2-004 (correctness RV-003, RV-PRE-1 = semantics SR-002, PE-A): an
+  operation reports nothing more when either operand is an operation
+  already rejected at that instance, and a `-` or `~` around a rejected
+  operation is its dependent (`-(x + 1) + 2`, `let r: i32 = -(x + 1)`).
 
 Authority: the owner chose "apply all recommendations" (2026-12-04) for every
 fixed and deferred row. No finding was waived.

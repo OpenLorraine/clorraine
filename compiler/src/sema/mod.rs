@@ -154,6 +154,11 @@ pub struct SemaOutput {
     /// instance that has no such operator reports exactly as the concrete
     /// expression does.
     pub opaque_arithmetic: Vec<OpaqueArithmetic>,
+    /// Unary `-` and `~` applied to a value whose type is a type parameter,
+    /// as (the whole negation, its operand) spans: at an instance where the
+    /// operand is a rejected operation, the negation is that operation's
+    /// dependent too.
+    pub opaque_negations: Vec<(Span, Span)>,
     /// Raw casts whose operand's type is still open at the declaration.
     ///
     /// A cast of an operand typed by a type parameter cannot tell whether the
@@ -365,7 +370,8 @@ pub struct OpaqueConversion {
     /// nothing at any other instance (a float compares it by value).
     pub operand: Option<LiteralOperand>,
     /// Set when the literal operand stands beside a member read on an opaque
-    /// base (`c.v == 1` with `c: U`): the member's name and the read's span.
+    /// base (`c.v == 1` with `c: U`): the member's name and the span of the
+    /// read's recorded projection.
     ///
     /// The destination is then that member's type at each instance, resolved
     /// through the read's projection, and `expected` is unknown.
@@ -487,10 +493,10 @@ pub struct OpaqueOperand {
     /// The operand's declared type; unknown for a member read on an opaque
     /// base.
     pub ty: Ty,
-    /// The member a read on an opaque base names: the instance resolves it
-    /// through that read's recorded [`OpaqueProjection`], found by the
-    /// operand's start and this member.
-    pub member: Option<String>,
+    /// The member a read on an opaque base names, with the read's own span:
+    /// the instance resolves it through the [`OpaqueProjection`] recorded at
+    /// exactly that span (the operand may be wider by its parentheses).
+    pub member: Option<(String, Span)>,
     /// The operand's span, where a report lands.
     pub span: Span,
 }
@@ -624,6 +630,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
     let mut opaque_null_comparisons: Vec<OpaqueNullComparison> = Vec::new();
     let mut opaque_comparisons: Vec<OpaqueComparison> = Vec::new();
     let mut opaque_arithmetic: Vec<OpaqueArithmetic> = Vec::new();
+    let mut opaque_negations: Vec<(Span, Span)> = Vec::new();
     let mut raw_casts: Vec<RawCastRequirement> = Vec::new();
     let mut hook_calls: BTreeMap<usize, HookCallSite> = BTreeMap::new();
     // Lambda site ids are program-global and deterministic: they count the
@@ -657,6 +664,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
         opaque_null_comparisons.extend(checker.opaque_null_comparisons.drain(..));
         opaque_comparisons.extend(checker.opaque_comparisons.drain(..));
         opaque_arithmetic.extend(checker.opaque_arithmetic.drain(..));
+        opaque_negations.extend(checker.opaque_negations.drain(..));
         raw_casts.extend(checker.raw_casts.drain(..));
         merge_hook_calls(&mut hook_calls, std::mem::take(&mut checker.hook_calls));
         expr_types.extend(checker.recorded.drain(..));
@@ -679,6 +687,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
         opaque_null_comparisons,
         opaque_comparisons,
         opaque_arithmetic,
+        opaque_negations,
         raw_casts,
     }
 }
@@ -836,6 +845,8 @@ struct Checker<'a, 'd> {
     opaque_comparisons: Vec<OpaqueComparison>,
     /// Operations whose operator surface is judged per instance.
     opaque_arithmetic: Vec<OpaqueArithmetic>,
+    /// Negations of type-parameter values, as (whole, operand) spans.
+    opaque_negations: Vec<(Span, Span)>,
     /// Raw casts whose operand's type is still open, in check order.
     raw_casts: Vec<RawCastRequirement>,
     /// The arm types of every checked conditional, in check order.
@@ -944,6 +955,7 @@ impl<'a, 'd> Checker<'a, 'd> {
             opaque_null_comparisons: Vec::new(),
             opaque_comparisons: Vec::new(),
             opaque_arithmetic: Vec::new(),
+            opaque_negations: Vec::new(),
             raw_casts: Vec::new(),
             conditional_arms: Vec::new(),
             conditional_index: HashMap::new(),

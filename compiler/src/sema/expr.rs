@@ -976,7 +976,13 @@ impl Checker<'_, '_> {
                 return ty;
             }
         }
-        let mut ty = self.check_name(first, name.span);
+        // A module enum heading the path keeps its meaning even where a type
+        // parameter shares its name, as on the other dotted paths.
+        let mut ty = if self.names_enum_member_head(first) {
+            self.name_type(first)
+        } else {
+            self.check_name(first, name.span)
+        };
         let mut opaque = None;
         for segment in &name.segments[1..last] {
             ty = self.chain_member_type(&ty, segment, name.span, &mut opaque);
@@ -1300,8 +1306,17 @@ impl Checker<'_, '_> {
         let float_target = matches!(target.kind, TyKind::Scalar(scalar) if crate::types::is_float_scalar(scalar));
         if !float_target {
             self.clear_cast_operand_default(value);
-        } else if crate::types::int_literal_value(value).is_none_or(|literal| literal >= i128::from(i32::MIN)) {
+        } else {
             self.clear_pending_default(value.span);
+            let below_i32 = crate::types::int_literal_value(value).is_some_and(|literal| literal < i128::from(i32::MIN));
+            if below_i32 && !self.diagnostics.has_any_error_at(value.span) {
+                self.error(
+                    "E10202",
+                    "literal does not fit 'i32'",
+                    "use a wider type or a hex/binary form",
+                    value.span,
+                );
+            }
         }
         self.judge_conditional_argument(value, &target);
         // The null literal's shape is an unresolved pointer, not a scalar.

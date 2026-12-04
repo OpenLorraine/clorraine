@@ -1298,3 +1298,122 @@ fn should_reject_a_wide_literal_beside_a_float_member_read() {
     assert_eq!(codes(&sites), ["E10202"], "{sites:?}");
     assert!(sites[0].0.contains("literal does not fit 'i32'"), "{sites:?}");
 }
+
+#[test]
+fn should_keep_a_member_read_whose_base_is_not_a_type_parameter_value() {
+    // `g(c.v).v` and `c.a[c.v].v` read a member of a call result and of an
+    // element; the `c.v` inside them is a different read, judged on its own.
+    let source = generic_program(
+        "struct S { v: i32; }
+struct N2 { v: S; }
+struct B { v: i32; }
+struct BB { v: bool; }
+struct N { v: u8; a: B[2]; }
+struct M { v: u8; a: BB[2]; }
+func g<X>(x: X): X { return x; }
+func p<U>(c: U): i32 { return g(c.v).v + 1; }
+func q<U>(c: U): i32 { return c.a[c.v].v + 300; }
+func r<U>(c: U, b: bool): bool { return c.a[c.v].v == b; }",
+        "    let n = N { v: 1, a: [B { v: 1 }, B { v: 2 }] };
+    let m = M { v: 0, a: [BB { v: true }, BB { v: false }] };
+    println($\"{p(N2 { v: S { v: 4 } })} {q(n)} {r(m, true)}\");",
+    );
+    assert_eq!(accept_and_run("member-read-nested", &source), "5 302 true\n");
+}
+
+#[test]
+fn should_report_an_enum_headed_dot_call_as_its_concrete_twin() {
+    // Inside `func f<Color>`, `Color.len()` is the module enum's dot call and
+    // reports what `Color.len()` reports anywhere else.
+    let twin = reject(
+        "enum-head-dot-call-twin",
+        &generic_program("func f(x: i32): i32 { let q = Color.len(); return 0; }", "    let a = f(1);"),
+    );
+    let sites = reject(
+        "enum-head-dot-call",
+        &generic_program("func f<Color>(x: Color): i32 { let q = Color.len(); return 0; }", "    let a = f(1);"),
+    );
+    assert_eq!(codes(&sites), codes(&twin), "{sites:?} vs {twin:?}");
+    assert!(!codes(&sites).iter().any(|code| code == "E10219"), "{sites:?}");
+}
+
+#[test]
+fn should_report_an_operation_on_a_rejected_operand_once() {
+    let source = generic_program(
+        "func a<T>(x: T): T { return x + (x + 1); }\nfunc b<T>(x: T): T { let y: T = x; y += (x + 1); return y; }",
+        "    let p = a(true);\n    let q = b(true);",
+    );
+    let sites = reject("instance-operator-either-side", &source);
+    assert_eq!(codes(&sites), ["E10222", "E10222"], "{sites:?}");
+}
+
+#[test]
+fn should_judge_the_outer_member_read_of_a_call_result() {
+    // In `id(c, i32(d.v)).v` the judged read is the outer `.v` of the call
+    // result, not the `d.v` inside the argument.
+    let source = generic_program(
+        "struct A { v: u8; }\nstruct B { v: i32; }\nfunc id<T>(a: T, n: i32): T { return a; }
+func f<U, V>(c: U, d: V): i32 { return i32(id(c, i32(d.v)).v + 300); }",
+        "    println($\"{f(A { v: 1 }, B { v: 2 })}\");",
+    );
+    let sites = reject("member-read-outer", &source);
+    assert_eq!(codes(&sites), ["E10202"], "{sites:?}");
+    assert!(sites[0].0.contains("literal does not fit 'u8'"), "{sites:?}");
+    let control = generic_program(
+        "struct A { v: u8; }\nstruct B { v: i32; }\nfunc id<T>(a: T, n: i32): T { return a; }
+func f<U, V>(c: U, d: V): i32 { return id(d, i32(c.v)).v + 300; }",
+        "    println($\"{f(A { v: 1 }, B { v: 2 })}\");",
+    );
+    assert_eq!(accept_and_run("member-read-outer-control", &control), "302\n");
+}
+
+#[test]
+fn should_treat_a_negated_rejected_operation_as_its_dependent() {
+    let source = generic_program(
+        "func a<T>(x: T): T { let y = -(x + 1) + 2; return y; }
+func b<T>(x: T): T { let y = ~(x + 1) + 2; return y; }
+func c<T>(x: T): i32 { let r: i32 = -(x + 1); return r; }",
+        "    let p = a(true);\n    let q = b(true);\n    let r = c(true);",
+    );
+    let sites = reject("instance-operator-negated", &source);
+    assert_eq!(codes(&sites), ["E10222"; 3], "{sites:?}");
+}
+
+#[test]
+fn should_reject_a_float_literal_context_that_would_wrap_a_negative_literal() {
+    // A negated literal below the `i32` minimum is emitted through `i32`, so
+    // a float context reports it as the concrete twin does, in any radix.
+    let sites = reject(
+        "float-negative-wide",
+        &main_program("    let a = f64(-0xFFFFFFFF);\n    let b = f64(-0x80000001);\n    println($\"{a} {b}\");"),
+    );
+    assert_eq!(codes(&sites), ["E10202", "E10202"], "{sites:?}");
+    let source = generic_program(
+        "struct F { v: f64; }
+func k<U>(c: U): bool { return c.v == -2147483649; }
+func j<T>(x: T): bool { return x == -4000000000; }",
+        "    println($\"{k(F { v: 0.5 })} {j(0.5)}\");",
+    );
+    let sites = reject("float-negative-wide-generic", &source);
+    assert_eq!(codes(&sites), ["E10202", "E10202"], "{sites:?}");
+    let control = main_program("    let a = f64(0xFFFFFFFF);\n    let b = f64(-0x7FFFFFFF);\n    println($\"{a} {b}\");");
+    assert_eq!(accept_and_run("float-negative-wide-control", &control), "4.29497e+09 -2.14748e+09\n");
+}
+
+#[test]
+fn should_judge_the_member_read_of_a_generic_call_result_at_its_own_type() {
+    let source = generic_program(
+        "struct S { a: i32; }\nstruct Hold { v: S; }\nstruct C { v: i32; }
+func pick<A, B>(a: A, b: B): B { return b; }
+func add<U, V>(c: U, d: V): i32 { return pick(c.v, d).v + 1; }",
+        "    println($\"{add(C { v: 1 }, Hold { v: S { a: 2 } })}\");",
+    );
+    let sites = reject("member-read-call-result", &source);
+    assert_eq!(codes(&sites), ["E10222"], "{sites:?}");
+    let control = generic_program(
+        "struct C { v: i32; }\nstruct K { v: C; }\nfunc id<X>(x: X): X { return x; }
+func f<U>(c: U): i32 { return id(c.v).v + 1; }",
+        "    println($\"{f(K { v: C { v: 41 } })}\");",
+    );
+    assert_eq!(accept_and_run("member-read-call-result-control", &control), "42\n");
+}

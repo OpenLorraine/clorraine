@@ -41,11 +41,6 @@ impl Span {
     }
 }
 
-/// True when `outer` covers all of `inner` in the same file.
-pub fn span_contains(outer: Span, inner: Span) -> bool {
-    outer.file == inner.file && outer.start <= inner.start && inner.end <= outer.end
-}
-
 impl Default for Span {
     /// A placeholder span before a real source position is known.
     fn default() -> Self {

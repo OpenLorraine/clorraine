@@ -3043,12 +3043,12 @@ fn null_conditional_report(
 /// rule, reporting at the operand the concrete expression reports. One
 /// operation reports once, at its first offending instance.
 ///
-/// An operand that is an operation already rejected at the same instance is
-/// that operation's result, which the concrete expression no longer judges:
-/// `x + 1 + 2` at a `bool` instance reports once, at `x`. Operations are
-/// recorded inner first, so the inner one is always judged before. An
-/// operand that only holds such an operation (`xs[i + 1]`) is judged as
-/// usual.
+/// An operation with an operand that is an operation already rejected at the
+/// same instance depends on that result, which the concrete expression no
+/// longer judges: `x + 1 + 2` and `x + (x + 1)` at a `bool` instance report
+/// once. Operations are recorded inner first, so the inner one is always
+/// judged before. An operand that only holds such an operation (`xs[i + 1]`)
+/// is judged as usual.
 ///
 /// Returns every rejected operation as its instance's index with the
 /// operation's span, so later audits can leave alone a value built from an
@@ -3073,7 +3073,7 @@ fn check_opaque_arithmetic(
             let bindings = crate::types::instance_bindings(&params, &instance.args);
             let resolve = |operand: &crate::sema::OpaqueOperand| -> Ty {
                 match &operand.member {
-                    Some(member) => opaque_member_type(sema, &operation.function, operand.span, member, &bindings),
+                    Some((member, read)) => opaque_member_type(sema, &operation.function, *read, member, &bindings),
                     None => crate::types::substitute(&operand.ty, &bindings),
                 }
             };
@@ -3087,9 +3087,21 @@ fn check_opaque_arithmetic(
             } else {
                 (right, operation.right.span)
             };
-            let is_rejected = rejected.iter().any(|(at, inner)| *at == index && *inner == span);
+            // Either operand being an operation already rejected here makes
+            // this one its dependent: the concrete expression types that
+            // operand as an error and judges nothing more.
+            let dependent = rejected.iter().any(|(at, inner)| {
+                *at == index && (*inner == operation.left.span || *inner == operation.right.span)
+            });
             rejected.push((index, operation.span));
-            if reported || is_rejected {
+            // A `-` or `~` around the rejected operation is its dependent
+            // as well, however many are stacked.
+            let mut inner = operation.span;
+            while let Some((whole, _)) = sema.opaque_negations.iter().find(|(_, operand)| *operand == inner) {
+                rejected.push((index, *whole));
+                inner = *whole;
+            }
+            if reported || dependent {
                 continue;
             }
             reported = true;
@@ -3112,8 +3124,8 @@ fn check_opaque_arithmetic(
 
 /// The type a member read on an opaque base has at one instance, resolved
 /// through the read's recorded projection, or unknown when the read has no
-/// projection or its path does not resolve. `span` is the operand, which may
-/// be wider than the read by its parentheses.
+/// projection or its path does not resolve. `span` is the span of the read's
+/// own projection.
 fn opaque_member_type(
     sema: &SemaOutput,
     function: &str,
@@ -3122,9 +3134,7 @@ fn opaque_member_type(
     bindings: &BTreeMap<String, Ty>,
 ) -> Ty {
     let Some(projection) = sema.opaque_projections.iter().find(|projection| {
-        projection.function == function
-            && projection.member() == member
-            && crate::span::span_contains(span, projection.span)
+        projection.function == function && projection.member() == member && projection.span == span
     }) else {
         return Ty::unknown();
     };
@@ -3160,7 +3170,7 @@ fn check_opaque_comparisons(
             let bindings = crate::types::instance_bindings(&params, &instance.args);
             let resolve = |operand: &crate::sema::OpaqueOperand| -> Ty {
                 match &operand.member {
-                    Some(member) => opaque_member_type(sema, &comparison.function, operand.span, member, &bindings),
+                    Some((member, read)) => opaque_member_type(sema, &comparison.function, *read, member, &bindings),
                     None => crate::types::substitute(&operand.ty, &bindings),
                 }
             };
@@ -3329,14 +3339,22 @@ fn check_deferred_conversions(
                 // an arithmetic or ordering operand that does not fit it is
                 // reported at a float member as at any other: the emitted
                 // operation still computes through the literal's type.
-                Some(crate::sema::LiteralOperand::Other)
-                    if conversion.expected_member.is_some()
-                        && matches!(expected.kind, TyKind::Scalar(scalar) if crate::types::is_float_scalar(scalar)) =>
-                {
-                    conversion
-                        .literal
-                        .as_ref()
-                        .and_then(|literal| literal_destination_report(&source, &Ty::i32_ty(), conversion.span, literal))
+                // At a float instance the literal is still emitted through
+                // its own `i32` when it is negated, and beside a member read
+                // in arithmetic or ordering, so there it must fit `i32` as in
+                // the concrete twin; a positive literal beside a bare
+                // parameter, or compared by `==`, is taken by its value.
+                Some(operand) if matches!(expected.kind, TyKind::Scalar(scalar) if crate::types::is_float_scalar(scalar)) => {
+                    let beside_member_arithmetic =
+                        conversion.expected_member.is_some() && operand == crate::sema::LiteralOperand::Other;
+                    match conversion.literal.as_ref() {
+                        Some(literal @ ConversionLiteral::Int(value))
+                            if beside_member_arithmetic || *value < i128::from(i32::MIN) =>
+                        {
+                            literal_destination_report(&source, &Ty::i32_ty(), conversion.span, literal)
+                        }
+                        _ => None,
+                    }
                 }
                 Some(operand) => literal_operand_report(
                     &source,

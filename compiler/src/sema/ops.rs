@@ -94,10 +94,12 @@ impl Checker<'_, '_> {
             }
             UnaryOp::BitNot => {
                 self.require_integer(&ty, "~", operand.span);
+                self.record_opaque_negation(&ty, expr.span, operand.span);
                 ty
             }
             UnaryOp::Neg => {
                 self.require_numeric(&ty, "-", operand.span);
+                self.record_opaque_negation(&ty, expr.span, operand.span);
                 ty
             }
             UnaryOp::AddressOf => Ty {
@@ -129,6 +131,15 @@ impl Checker<'_, '_> {
                 self.reject_capture_write(operand);
                 ty
             }
+        }
+    }
+
+    /// Records a `-` or `~` whose operand's type is a type parameter, so an
+    /// instance that rejects the operand's operation treats the negation as
+    /// its dependent, as the concrete expression types it as an error.
+    fn record_opaque_negation(&mut self, ty: &Ty, whole: Span, operand: Span) {
+        if matches!(ty.kind, TyKind::Param(_)) {
+            self.opaque_negations.push((whole, operand));
         }
     }
 
@@ -362,23 +373,28 @@ impl Checker<'_, '_> {
         (left_ty, right_ty)
     }
 
-    /// The member `expr` reads from a value of a type parameter, when it is
-    /// such a read: a member read typed unknown whose recorded projection lies
-    /// within `expr` (parentheses widen the operand, not the read). A member
-    /// read typed unknown for any other reason, such as a missing member in
-    /// concrete code, is no such read.
-    pub(super) fn opaque_member_read(&self, expr: &Expr, ty: &Ty) -> Option<String> {
+    /// The member `expr` reads from a value of a type parameter, with the
+    /// span of the read's recorded projection, when it is such a read: a
+    /// member read typed unknown that recorded a projection of its own. The
+    /// projection is matched at the read's own span (the dotted name, or the
+    /// postfix read), so parentheses around the operand do not hide it and a
+    /// projection nested in an index or an argument (`c.a[c.v].v`) does not
+    /// stand in for it. A member read typed unknown for any other reason,
+    /// such as a missing member in concrete code, is no such read.
+    pub(super) fn opaque_member_read(&self, expr: &Expr, ty: &Ty) -> Option<(String, Span)> {
         if !ty.is_unknown() || ty.nullable {
             return None;
         }
         let member = super::expr::member_read_name(expr)?;
+        let read = match &expr.kind {
+            ExprKind::Qualified(name) => name.span,
+            _ => expr.span,
+        };
         let function = self.function_name.as_deref()?;
         let recorded = self.opaque_projections.iter().any(|projection| {
-            projection.function == function
-                && projection.member() == member
-                && crate::span::span_contains(expr.span, projection.span)
+            projection.function == function && projection.member() == member && projection.span == read
         });
-        recorded.then_some(member)
+        recorded.then_some((member, read))
     }
 
     /// Records an integer literal written beside a member read on an opaque
@@ -416,7 +432,7 @@ impl Checker<'_, '_> {
             literal: Some(super::ConversionLiteral::Int(value)),
             borrow_slot: false,
             operand: Some(operand),
-            expected_member: Some((member, member_read.span)),
+            expected_member: Some(member),
         });
     }
 
