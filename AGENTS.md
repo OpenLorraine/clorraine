@@ -265,8 +265,8 @@ see CI, and batch pushes.
 - Layout: **flat** — feature plans live at `plans/<feature>/99-execution-plan.md`;
   the roadmap is `plans/00-roadmap.md`. There is no nested `codeops/features/`
   tree; `codeops/` holds the specialist check state and the specialist briefs.
-- Branch: `main` is the integration branch (`origin`:
-  `git@github.com:OpenLorraine/clorraine.git`).
+- Branch: `develop` is the integration branch (`origin`:
+  `git@github.com:OpenLorraine/clorraine.git`); `main` carries released history.
 - Specialist coverage: **up to date (2026-12-03)** — 107 plan folders recorded in
   `codeops/specialist-check.json`.
 - Do not run the CodeOps installer from inside this repository: it replaces the
