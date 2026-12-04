@@ -30,14 +30,16 @@ those surfaces before the gate is likely to be rewritten in G2–G4. For 1.5.0:
 
 | Surface | 1.5.0 | Later |
 |---|---|---|
-| `compiler/src/codegen/` — C shapes, names, declaration order, comparison and template emission | no | G4 |
+| `compiler/src/codegen/` — C shapes, names, declaration order, comparison and template emission | only G0's #203 dot-call callee and #217 arithmetic type | G4 |
 | `compiler/src/own/` — move, drop, or lowering decisions | no | G2/G3 |
 | `compiler/src/ir/` — expression shapes | no | G3/G4 |
 | `compiler/src/sema/`, `parse/`, `types/`, `consts/` — diagnostics and front-end rules | yes | preserved |
 | `compiler/runtime/` shims, `stdlib/`, driver, installer, VS Code, docs, tests | yes | yes |
 
 G0 is the one gate batch that touches `own/instance_check.rs`; it is
-diagnostic-only and must not change a drop, move, or lowering decision.
+diagnostic-only apart from two targeted C-spelling fixes: #203's resolved
+dot-call callee and #217's arithmetic type. It must not change a drop, move,
+lowering, or IR-contract decision.
 
 ## Accepted 1.5.0 scope
 
@@ -64,8 +66,11 @@ diagnostic-only and must not change a drop, move, or lowering decision.
 | #203 | Member paths through `unsafe`, an index, or a generic dot call |
 | #220 | A literal compared with a rejected generic operation |
 
-G0 is diagnostic-only. It may adjust `own/instance_check.rs`, but no drop,
-move, or lowering decision changes.
+G0 is diagnostic-only apart from the two targeted C-spelling fixes above. It
+may adjust `own/instance_check.rs`, but no drop, move, lowering, or IR-contract
+decision changes. The plan is
+[per-instance-check-completion](../per-instance-check-completion/00-index.md)
+(created 2026-12-04; 55 tasks; preflight pending).
 
 ### Conditional items
 
@@ -88,7 +93,7 @@ G2 ownership work.
 | Batch | Content | Exit rule | Cut |
 |---|---|---|---|
 | B1 | Safe pre-gate work above | No `own/`, `codegen/`, `ir/`, or emitted-C change | 1.5.0 |
-| G0 | Per-instance correctness above | Diagnostics only; no drop/lowering change | 1.5.0 |
+| G0 | Per-instance correctness above | Diagnostics plus two targeted C-spelling fixes; no drop/lowering change | 1.5.0 |
 | G1 | #147 phase 1: crate split into front end + ownership, `ir`, `cbackend` | rustc-enforced boundary; emitted C byte-identical; allowlist recorded | 1.6.0 or later |
 | G2 | #147 phase 2: single-drop authority (R7) | shadow compare against `needs_drop`; IR verifier; delete codegen drop sites | 1.6.0 or later |
 | G3 | #147 phase 3: A-normal-form lowering | effects in source order; `spec/17-codegen.md` §2 ruling | 1.7.0 or later |
@@ -99,12 +104,12 @@ The cut points are communication and acceptance boundaries, not caps. Adjacent
 batches may be combined when green. The order is fixed: no B2 work before G4,
 and no G1–G4 work before B1+G0 is green.
 
-## Plans to create
+## Plans
 
-| Plan | Scope | Prerequisite |
+| Plan | Scope | Status / prerequisite |
 |---|---|---|
-| `test-and-gate-integrity` (#47) | R8: fuzzer and gate reach | none |
-| `per-instance-check-completion` | G0: #212, #213, #216, #217, #199, #203, #220 | none; coordinate with R8 |
+| `test-and-gate-integrity` (#47) | R8: fuzzer and gate reach | to create |
+| [per-instance-check-completion](../per-instance-check-completion/00-index.md) | G0: #212, #213, #216, #217, #199, #203, #220 | Plan Created 2026-12-04; 55 tasks; preflight pending |
 | `a500-course-workflow` | #99 and #100 | course branch rebase |
 | `amiga-runtime-fixes` | #145, #95, #146, #142, #153 | R1/R5/R9 context |
 | `runtime-size-and-format` | #85, #86, #87 | none |

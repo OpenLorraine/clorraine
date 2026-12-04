@@ -4,7 +4,7 @@
 > **Status**: Active
 > **Created**: 2026-09-17
 > **Last Updated**: 2026-12-04
-> **Progress**: 616/644 rows done; 0 active; 2 planned; 23 backlog; 0 blocked; 1 deferred; 2 Parked
+> **Progress**: 616/645 rows done; 0 active; 3 planned; 23 backlog; 0 blocked; 1 deferred; 2 Parked
 > **CodeOps Artifact Schema**: 1
 
 ## Legend
@@ -685,7 +685,8 @@
 | T-07 | Installers say why steps 3 and 4 are skipped without a toolchain | — | — | Done | ✅ | 2026-11-28 | Issue #98; one note line in install.sh and install.ps1; Linux spec 202 checks, Windows spec 38/38 on winbox; ships with the next release |
 | T-08 | Fix the post-1.4.0 defects and their residuals and ship v1.4.1 | — | [v1.4.1-bug-batch](v1.4.1-bug-batch/99-execution-plan.md) | Done | ✅ | 2026-12-04 | v1.4.1 published 2026-12-04 as a developer preview (prerelease), tag `v1.4.1` at `a394a02d`, extension 1.4.1 (publish run 47361678508); `make verify` passed; Linux acceptance automated matrix passed; Windows acceptance and the in-person editor check waived by the owner; #185–#193; #189 path-keyed projections, #193 index + work list + shared result table; patch release, no blog; preflight passed (34 findings resolved, 3 iterations) |
 | ↳ T-08 Phase B | Fix the v1.4.1 residuals (#205's eight plus #207, #208, and Phase B2: #195–#197, #201, #204, #210, #211) | — | [v1.4.1-residuals](v1.4.1-residuals/99-execution-plan.md) | Done | ✅ | 2026-12-03 | #141 #143 #155 #160 #163 #164 #166 #169 #207 #208; preflight passed (19 findings, 2 iterations); released with Phase A as one v1.4.1 |
-| T-09 | Ship v1.5.0 (B1 + G0) | — | [v1.5.0-release](v1.5.0-release/00-index.md) | Plan Created | 📋 | 2026-12-04 | 1.5.0 content accepted 2026-12-04; B1 is safe pre-gate work; G0 is the per-instance correctness batch; no `own/` lowering, `codegen/`, `ir/`, or emitted-C changes; gate rule and cross-version record in the release roadmap |
+| T-09 | Ship v1.5.0 (B1 + G0) | — | [v1.5.0-release](v1.5.0-release/00-index.md) | Plan Created | 📋 | 2026-12-04 | 1.5.0 content accepted 2026-12-04; B1 is safe pre-gate work; G0 is the per-instance correctness batch; the only codegen exception is G0's #203 dot-call and #217 arithmetic type; gate rule and cross-version record in the release roadmap |
+| ↳ T-09.1 | Per-instance check completion (G0) | — | [per-instance-check-completion](per-instance-check-completion/00-index.md) | Plan Created | 📋 | 2026-12-04 | #199 #203 #212 #213 #216 #217 #220; 55 tasks; no new diagnostic code or spec change; preflight pending |
 | T-10 | IR boundary gate (#147): crate split, single-drop authority, A-normal form, typed C printer | — | — | Backlog | ⬜ | 2026-12-04 | G1–G4; starts after T-09; R7 absorbed by G2 and R6 by G4; exit when `cbackend` depends only on `ir` and the allowlist is empty |
 | T-11 | Post-gate speed and conformance (B2): R12–R14, R11, emission fixes, language surfaces | — | — | Backlog | ⬜ | 2026-12-04 | starts after T-10; templates/`Array`, module fills, compile time, vbcc, `str` slice, `embed`; benchmark floors |
 | T-04 | Discord invitation on the website and in the README | — | — | Done | ✅ | 2026-11-27 | trivial task; permanent invite to #clorraine on the AmigaDev Discord (hosted by AmigaPorts): navbar icon, contributing "Questions", about "Links", README "Learn more"; `make site-check` and the README spec tests pass |
@@ -705,11 +706,14 @@ and the cross-version record.
 | 1.7.0 or later | G3 + G4 | A-normal form and typed C printer; gate complete |
 | next minor after G4 | B2 | Speed and conformance; templates, `Array`, module fills, compile time, vbcc |
 
-**Gate rule:** until G4, no work changes `compiler/src/codegen/`,
+**Gate rule:** until G4, no work changes `compiler/src/codegen/` C shapes,
 `compiler/src/own/` move/drop/lowering decisions, `compiler/src/ir/` expression
-shapes, or emitted C. B1 is the safe pre-gate batch; G0 is diagnostic-only.
-Deferred work is recorded by gate batch in the release roadmap so later
-releases do not lose it.
+shapes, or emitted C, except G0's two targeted C-spelling fixes (#203's resolved
+dot-call callee and #217's arithmetic type). B1 is the safe pre-gate batch; G0 is
+diagnostic-only apart from those two paths. The G0 plan is
+[per-instance-check-completion](per-instance-check-completion/00-index.md).
+Deferred work is recorded by gate batch in the release roadmap so later releases
+do not lose it.
 
 ## Batch N accounting (2026-10-19)
 
