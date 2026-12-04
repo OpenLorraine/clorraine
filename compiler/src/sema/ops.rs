@@ -114,8 +114,9 @@ impl Checker<'_, '_> {
             | UnaryOp::PostDecrement => {
                 self.require_numeric(&ty, unary_spelling(op), operand.span);
                 // `x++` is `x = x + 1`, so its operand must be a place just as
-                // an assignment's left side must be.
-                if !self.is_place(operand) {
+                // an assignment's left side must be. A path headed by a type
+                // parameter has already reported its head.
+                if !self.is_place(operand) && !self.is_type_param_path(operand) {
                     self.error(
                         "E10221",
                         "left side of an assignment must be a place",
@@ -131,8 +132,9 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Types a binary operator application.
-    pub(super) fn check_binary(&mut self, op: BinaryOp, left: &Expr, right: &Expr) -> Ty {
+    /// Types a binary operator application; `span` is the whole expression,
+    /// its parentheses included.
+    pub(super) fn check_binary(&mut self, op: BinaryOp, left: &Expr, right: &Expr, span: Span) -> Ty {
         let logical = matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr);
         // The `&&`/`||` operands are condition positions regardless of the
         // surrounding expression.
@@ -219,15 +221,8 @@ impl Checker<'_, '_> {
         // to a parameter is judged through its own record, so it is skipped.
         // A member read on an opaque base is typed unknown here, so it is
         // recorded with its member and resolved per instance.
-        let opaque_member = |expr: &Expr, ty: &Ty| {
-            if ty.is_unknown() && !ty.nullable {
-                super::expr::member_read_name(expr)
-            } else {
-                None
-            }
-        };
-        let left_member = opaque_member(left, &left_ty);
-        let right_member = opaque_member(right, &right_ty);
+        let left_member = self.opaque_member_read(left, &left_ty);
+        let right_member = self.opaque_member_read(right, &right_ty);
         if comparison
             && (contains_param(&left_ty)
                 || contains_param(&right_ty)
@@ -275,7 +270,7 @@ impl Checker<'_, '_> {
         let mut right_expected = left_ty.clone();
         right_expected.nullable = false;
         self.judge_conditional_argument(right, &right_expected);
-        self.record_opaque_arithmetic(op, (left, &left_ty, left.span), (right, &right_ty, right.span));
+        self.record_opaque_arithmetic(op, span, (left, &left_ty, left.span), (right, &right_ty, right.span));
         self.binary_result(op, &left_ty, left.span, &right_ty, right.span)
     }
 
@@ -283,9 +278,17 @@ impl Checker<'_, '_> {
     /// surface only an instance can judge: an operand whose type is a bare
     /// type parameter, or a member read on an opaque base.
     ///
-    /// Each operand is an expression with its checked type and its span; the
-    /// span of a compound assignment's target stands in for its operand.
-    fn record_opaque_arithmetic(&mut self, op: BinaryOp, left: (&Expr, &Ty, Span), right: (&Expr, &Ty, Span)) {
+    /// `span` is the whole operation as an operand or a value would be
+    /// spanned. Each operand is an expression with its checked type and its
+    /// span; the span of a compound assignment's target stands in for its
+    /// operand.
+    fn record_opaque_arithmetic(
+        &mut self,
+        op: BinaryOp,
+        span: Span,
+        left: (&Expr, &Ty, Span),
+        right: (&Expr, &Ty, Span),
+    ) {
         if !is_arithmetic_operator(op) {
             return;
         }
@@ -303,11 +306,7 @@ impl Checker<'_, '_> {
                     false,
                 );
             }
-            let member = if ty.is_unknown() && !ty.nullable {
-                super::expr::member_read_name(expr)
-            } else {
-                None
-            };
+            let member = self.opaque_member_read(expr, ty);
             let opaque = matches!(ty.kind, TyKind::Param(_)) || member.is_some();
             (
                 super::OpaqueOperand {
@@ -326,7 +325,6 @@ impl Checker<'_, '_> {
         let Some(function) = self.function_name.clone() else {
             return;
         };
-        let span = Span::new(left.span.file, left.span.start as usize, right.span.end as usize);
         self.opaque_arithmetic.push(super::OpaqueArithmetic {
             function,
             op,
@@ -364,6 +362,25 @@ impl Checker<'_, '_> {
         (left_ty, right_ty)
     }
 
+    /// The member `expr` reads from a value of a type parameter, when it is
+    /// such a read: a member read typed unknown whose recorded projection lies
+    /// within `expr` (parentheses widen the operand, not the read). A member
+    /// read typed unknown for any other reason, such as a missing member in
+    /// concrete code, is no such read.
+    pub(super) fn opaque_member_read(&self, expr: &Expr, ty: &Ty) -> Option<String> {
+        if !ty.is_unknown() || ty.nullable {
+            return None;
+        }
+        let member = super::expr::member_read_name(expr)?;
+        let function = self.function_name.as_deref()?;
+        let recorded = self.opaque_projections.iter().any(|projection| {
+            projection.function == function
+                && projection.member() == member
+                && crate::span::span_contains(expr.span, projection.span)
+        });
+        recorded.then_some(member)
+    }
+
     /// Records an integer literal written beside a member read on an opaque
     /// base (`c.v + 300` with `c: U`), so each instance judges it against the
     /// member's resolved type as the concrete `w.v + 300` would be judged.
@@ -384,10 +401,7 @@ impl Checker<'_, '_> {
         let Some(value) = int_literal_value(literal) else {
             return;
         };
-        if !member_ty.is_unknown() || member_ty.nullable {
-            return;
-        }
-        let Some(member) = super::expr::member_read_name(member_read) else {
+        let Some(member) = self.opaque_member_read(member_read, member_ty) else {
             return;
         };
         let Some(function) = self.function_name.clone() else {
@@ -949,7 +963,7 @@ impl Checker<'_, '_> {
         // A dotted target headed by a type parameter names no value, so it
         // reports once, as an undeclared head does, and not as a non-place.
         if let ExprKind::Qualified(name) = &target.kind {
-            if name.segments.len() >= 2 && self.reject_type_param_value(&name.segments[0], target.span) {
+            if name.segments.len() >= 2 && self.reject_type_param_head(&name.segments[0], target.span) {
                 self.check_value(value, None);
                 return Ty::void();
             }
@@ -1004,8 +1018,10 @@ impl Checker<'_, '_> {
                     }
                 };
                 if let Some(binary) = op.binary_op() {
+                    let whole = Span::new(target.span.file, target.span.start as usize, value.span.end as usize);
                     self.record_opaque_arithmetic(
                         binary,
+                        whole,
                         (target, &target_ty, target.span),
                         (value, &value_ty, value.span),
                     );

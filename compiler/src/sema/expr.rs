@@ -80,7 +80,7 @@ impl Checker<'_, '_> {
             ExprKind::Index { base, index } => self.check_index(base, index),
             ExprKind::Member { base, name } => self.check_member(expr, base, name),
             ExprKind::Unary { op, operand } => self.check_unary(expr, *op, operand, expected),
-            ExprKind::Binary { op, left, right } => self.check_binary(*op, left, right),
+            ExprKind::Binary { op, left, right } => self.check_binary(*op, left, right, expr.span),
             ExprKind::Assign { op, target, value } => self.check_assign(*op, target, value),
             ExprKind::Conditional {
                 condition,
@@ -172,15 +172,9 @@ impl Checker<'_, '_> {
     /// name, so the use is reported as any name without a value is, instead
     /// of reaching the emitted C as a name nothing declares. A local, a
     /// parameter, or a module function of the same name is a value and
-    /// shadows the type parameter here. A module declaration or an import of
-    /// the same name keeps its meaning as well, so `Color.green` still names
-    /// the module's enum member inside `func f<Color>`.
+    /// shadows the type parameter here.
     pub(super) fn reject_type_param_value(&mut self, name: &str, span: Span) -> bool {
-        if self.name_is_value(name)
-            || self.module.decl(name).is_some()
-            || self.module.import(name).is_some()
-            || !self.type_params.iter().any(|param| param == name)
-        {
+        if !self.names_only_type_param(name) {
             return false;
         }
         self.error(
@@ -190,6 +184,43 @@ impl Checker<'_, '_> {
             span,
         );
         true
+    }
+
+    /// Like [`Self::reject_type_param_value`] for the head of a dotted path,
+    /// where a module enum of the same name keeps its meaning: `Color.green`
+    /// still names the enum's member inside `func f<Color>`.
+    pub(super) fn reject_type_param_head(&mut self, name: &str, span: Span) -> bool {
+        if self.names_enum_member_head(name) {
+            return false;
+        }
+        self.reject_type_param_value(name, span)
+    }
+
+    /// True when `name` is a type parameter of the enclosing function and
+    /// nothing in scope gives it a value meaning.
+    fn names_only_type_param(&self, name: &str) -> bool {
+        !self.name_is_value(name) && self.type_params.iter().any(|param| param == name)
+    }
+
+    /// True when a dotted path headed by `name` reaches a module enum's
+    /// member.
+    fn names_enum_member_head(&self, name: &str) -> bool {
+        self.module
+            .decl(name)
+            .is_some_and(|decl| matches!(decl.kind, crate::load::DeclKind::Enum))
+    }
+
+    /// True when `expr` is a dotted path whose head is a type parameter with
+    /// no value meaning, which its typing has already reported.
+    pub(super) fn is_type_param_path(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Qualified(name) => {
+                name.segments.len() >= 2
+                    && !self.names_enum_member_head(&name.segments[0])
+                    && self.names_only_type_param(&name.segments[0])
+            }
+            _ => false,
+        }
     }
 
     /// Types a lambda, checking its body and classifying each capture.
@@ -818,7 +849,7 @@ impl Checker<'_, '_> {
             // A dotted name that starts with a value in scope is member access,
             // for example `point.x`; the parser cannot tell that apart from a
             // type path, so the choice is made here once names are known.
-            if self.reject_type_param_value(first, name.span) {
+            if self.reject_type_param_head(first, name.span) {
                 return Ty::unknown();
             }
             if self.name_is_value(first) {
@@ -1262,12 +1293,15 @@ impl Checker<'_, '_> {
         let source = self.check_value(value, None);
         // A cast converts its operand's value; a literal operand is not held
         // to its default `i32` type, only to the 32 bits every value has. A
-        // float target takes any integer literal by its value, as it does in
-        // `x == 5000000000` with `x: f64`, so nothing is truncated there.
-        if matches!(target.kind, TyKind::Scalar(scalar) if crate::types::is_float_scalar(scalar)) {
-            self.clear_pending_default(value.span);
-        } else {
+        // float target takes a literal by its value, as it does in
+        // `x == 5000000000` with `x: f64`, so nothing is truncated there; a
+        // negated literal is still emitted through `i32`, so one below
+        // `i32::MIN` keeps its default check rather than wrap.
+        let float_target = matches!(target.kind, TyKind::Scalar(scalar) if crate::types::is_float_scalar(scalar));
+        if !float_target {
             self.clear_cast_operand_default(value);
+        } else if crate::types::int_literal_value(value).is_none_or(|literal| literal >= i128::from(i32::MIN)) {
+            self.clear_pending_default(value.span);
         }
         self.judge_conditional_argument(value, &target);
         // The null literal's shape is an unresolved pointer, not a scalar.

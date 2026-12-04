@@ -21,6 +21,17 @@ Review diff: `be371af3..796ce58b`. Fix diff: the T-08B.18 fix commit.
 | EI-N02 | T-08B.18 | MINOR | compiler/src/sema/expr.rs | fixed |
 | AP-002 | T-08B.18 | MINOR | docs/known-limitations.md | fixed |
 | AP-003 | T-08B.18 | MINOR | site/public/screenshots/gui31-showcase.png | deferred |
+| AP-004 | T-08B.18 re-review | MINOR | docs/known-limitations.md, docs/amiga-sdk/registry.tsv | fixed |
+| RR-001 | T-08B.18 re-review | MAJOR | compiler/src/sema/expr.rs | fixed |
+| RR-002 | T-08B.18 re-review | MINOR | compiler/src/own/instance_check.rs | fixed |
+| RR-003 | T-08B.18 re-review | MINOR | compiler/src/sema/ops.rs | fixed |
+| RR-004 | T-08B.18 re-review | MINOR | compiler/src/sema/ops.rs, compiler/src/own/instance_check.rs | fixed |
+| RR-006 | T-08B.18 re-review | MAJOR | compiler/src/sema/mod.rs, compiler/src/sema/expr.rs | fixed |
+| RR-007 | T-08B.18 re-review | MINOR | compiler/src/sema/expr.rs | deferred |
+| RR-008 | T-08B.18 re-review | MINOR | compiler/src/own/instance_check.rs | deferred |
+| RR-009 | T-08B.18 re-review | MINOR | compiler/src/own/instance_check.rs | fixed |
+| RR-010 | T-08B.18 re-review | MINOR | compiler/src/codegen | deferred |
+| RR-011 | T-08B.18 re-review | MINOR | compiler/src/sema/call.rs | deferred |
 | PE-001 | T-08B.18 | MAJOR | compiler/src/own/instance_check.rs | deferred |
 | PE-002 | T-08B.18 | MINOR | compiler/src/own/instance_check.rs | deferred |
 | PE-003 | T-08B.18 | MINOR | compiler/src/sema/ops.rs | accepted |
@@ -38,7 +49,9 @@ PE = defects that also exist on v1.4.0.
   (`G<T>`); spec case `should_reject_an_overlay_passed_by_value_on_every_generic_call_path`.
 - AP-001, AP-002: the docs and the registry no longer claim the target gate
   proves the #141 waits; the source-shape test is the regression check, and
-  the 2.0+ backfill sentence names all four calls.
+  the 2.0+ backfill sentence names all four calls. AP-004 (re-review): no
+  target field, `last` and `same` included, has been shown to fail without
+  the waits, and the docs and the registry now say so.
 - RV-003 = SR-006 (and the correctness review's PE-2): a literal beside an
   opaque member read is recorded and judged per instance against the
   member's resolved type.
@@ -66,6 +79,41 @@ PE = defects that also exist on v1.4.0.
   enum compared with `bool`, semantics PE-4) is out of scope under AR-3.
   PE-004 (`x < 0` on `u8` fails `-Werror=type-limits`, MEM-PRE-002) is #111.
   Each deferred compiler row has a known-limitations row.
+
+Re-review of `372286da` (one pass; correctness, semantics, emission
+integrity, Amiga). RR = re-review findings, fixed in the follow-up commit:
+
+- RR-001 (correctness RV-001 = semantics SR-002): the `Color.green`
+  exemption also let a bare type parameter named like a module struct or
+  enum through as a value. Only a dotted path headed by a module enum keeps
+  the module meaning now; bare names and struct-headed paths report
+  `E10219`.
+- RR-002 (semantics SR-001, correctness RV-002): the "built from a rejected
+  operation" rule now needs the operand or value to be that operation
+  (same span, parentheses included), so `xs[i + 1]` and `g(x + 1)` are
+  judged as usual.
+- RR-003 (semantics SR-003): `T.v++` reports `E10219` once.
+- RR-004 (correctness RV-003, RV-004): only a member read with a recorded
+  projection counts as a read on a type-parameter value, and a
+  parenthesized read (`(c.v) + 300`) finds its projection.
+- RR-006 (semantics PE-A, correctness PE-2; on v1.4.0 too, but in the #211
+  rule): a cast now reports a literal whose magnitude needs more than 32
+  bits in either direction, and a float target reports a negative literal
+  below `i32::MIN`, which the emitted C would wrap.
+- RR-007 → #215 (a struct or enum name used as a value in concrete code),
+  RR-008 → #216 (a condition on a type-parameter value is not checked per
+  instance); both on v1.4.0, with known-limitations rows.
+- RR-001 is also the emission re-audit's EI-001 (major).
+- RR-009 (emission EI-002): a literal beside a float member read that does
+  not fit `i32` is reported again (`E10202`), as on v1.4.0; the change had
+  let it through to the `i32` emission.
+- RR-010 → #217 (emission P-1: a generic member read plus a literal is
+  emitted as `i32` arithmetic; on v1.4.0 too), RR-011 → #218 (emission P-4:
+  a function name as a dot-call receiver; on v1.4.0 too); both with
+  known-limitations rows. Emission P-3 is #203.
+- Owner note (correctness PE-4): under AR-17 a literal next to a float
+  instance is accepted (`x + 1` at `f64`), while the concrete `f + 1`
+  reports `E10200`; this is the ruled behavior, recorded here only.
 
 Authority: the owner chose "apply all recommendations" (2026-12-04) for every
 fixed and deferred row. No finding was waived.

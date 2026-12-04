@@ -1175,3 +1175,126 @@ fn should_read_a_call_after_a_nested_close_as_a_comparison_operand() {
     ));
     assert_eq!(accept_and_run("limit-nested-call", &source), "true true\n");
 }
+
+#[test]
+fn should_judge_a_value_that_only_holds_a_rejected_operation() {
+    // `xs[i + 1]` is not the rejected `i + 1`: the concrete twin reports the
+    // operator at `i` and the conversion of the element at `xs[i + 1]`.
+    let source = generic_program(
+        "struct S { v: i32; }\nfunc g<T, U>(xs: T[2], i: U): i32 { let r: i32 = xs[i + 1]; return r; }",
+        "    let ws: S[2] = [S { v: 1 }, S { v: 2 }];\n    let r = g(ws, true);",
+    );
+    let sites = reject("instance-operator-holder", &source);
+    let mut found: Vec<(String, String)> = sites
+        .iter()
+        .map(|site| (codes(std::slice::from_ref(site))[0].clone(), site.1.rsplit('/').next().unwrap_or("").to_owned()))
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [("E10200".to_owned(), "main.clo:5:50".to_owned()), ("E10222".to_owned(), "main.clo:5:53".to_owned())],
+        "{sites:?}"
+    );
+}
+
+#[test]
+fn should_reject_a_type_parameter_named_like_a_module_type_as_a_value() {
+    // Only an enum member path (`Color.green`) keeps the module meaning; the
+    // bare name of a struct or an enum is no value.
+    let source = generic_program(
+        "struct W { v: i32; }\nfunc e<W>(x: W): i32 { let q = W; return 0; }\nfunc f<Color>(x: Color): i32 { let q = Color; return 0; }",
+        "    let a = e(1);\n    let b = f(1);",
+    );
+    let sites = reject("type-param-module-type", &source);
+    assert_eq!(codes(&sites), ["E10219", "E10219"], "{sites:?}");
+    assert!(sites[0].1.ends_with("main.clo:5:32"), "{sites:?}");
+    assert!(sites[1].1.ends_with("main.clo:6:40"), "{sites:?}");
+}
+
+#[test]
+fn should_report_an_incremented_type_parameter_path_once() {
+    let source = generic_program("func a<T>(x: T): i32 { T.v++; return 0; }", "    let a = a(1);");
+    let sites = reject("type-param-increment", &source);
+    assert_eq!(codes(&sites), ["E10219"], "{sites:?}");
+    assert!(sites[0].1.ends_with("main.clo:4:24"), "{sites:?}");
+}
+
+#[test]
+fn should_reject_a_negative_literal_that_a_cast_would_wrap() {
+    // A literal whose magnitude needs more than 32 bits has no value a cast
+    // converts; a float target takes a negative literal only down to the
+    // `i32` minimum it is emitted through.
+    let sites = reject(
+        "cast-wide-negative",
+        &main_program(
+            "    let a = f64(-5000000000);\n    let b = i32(-5000000000);\n    let c = f64(-2147483649);\n    println($\"{a} {b} {c}\");",
+        ),
+    );
+    assert_eq!(codes(&sites), ["E10202"; 3], "{sites:?}");
+    let source = main_program("    let a = f64(-2147483648);\n    let b = u32(-2147483649);\n    println($\"{a} {b}\");");
+    assert_eq!(accept_and_run("cast-wide-negative-controls", &source), "-2.14748e+09 2147483647\n");
+}
+
+#[test]
+fn should_reject_a_type_parameter_path_named_like_a_module_struct() {
+    let source = generic_program("struct W { v: i32; }\nfunc h<W>(x: W): i32 { return W.v; }", "    let a = h(1);");
+    let sites = reject("type-param-module-struct-path", &source);
+    assert_eq!(codes(&sites), ["E10219"], "{sites:?}");
+    assert!(sites[0].1.ends_with("main.clo:5:31"), "{sites:?}");
+}
+
+#[test]
+fn should_judge_a_call_result_built_from_a_rejected_operation() {
+    // The call's result has its own type, so its conversion is judged as in
+    // the concrete twin.
+    let source = generic_program(
+        "struct W { v: i32; }\nfunc g(n: i32): i32 { return n; }\nfunc b<T>(x: T): T { let r: T = g(x + 1); return r; }",
+        "    let r = b(W { v: 1 });",
+    );
+    let sites = reject("instance-operator-call", &source);
+    let mut found: Vec<(String, String)> = sites
+        .iter()
+        .map(|site| (codes(std::slice::from_ref(site))[0].clone(), site.1.rsplit('/').next().unwrap_or("").to_owned()))
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [("E10200".to_owned(), "main.clo:6:33".to_owned()), ("E10222".to_owned(), "main.clo:6:35".to_owned())],
+        "{sites:?}"
+    );
+}
+
+#[test]
+fn should_keep_the_default_check_beside_a_missing_member() {
+    // In concrete code a missing member is no type-parameter read: the wide
+    // literal beside it still reports.
+    let source = generic_program("struct S { v: i32; }", "    let s = S { v: 1 };\n    let t = s.nope + 5000000000;");
+    let sites = reject("member-missing-literal", &source);
+    let mut found = codes(&sites);
+    found.sort();
+    assert_eq!(found, ["E10202", "E10212"], "{sites:?}");
+}
+
+#[test]
+fn should_judge_a_literal_beside_a_parenthesized_member_read() {
+    let source = generic_program(
+        "struct U8 { v: u8; }\nfunc p<U>(c: U): i32 { return i32((c.v) + 300); }",
+        "    println($\"{p(U8 { v: 1 })}\");",
+    );
+    let sites = reject("member-literal-paren", &source);
+    assert_eq!(codes(&sites), ["E10202"], "{sites:?}");
+    assert!(sites[0].1.ends_with("main.clo:5:43"), "{sites:?}");
+}
+
+#[test]
+fn should_reject_a_wide_literal_beside_a_float_member_read() {
+    // The literal keeps its own `i32` type beside a member read, so at a
+    // float member a literal that does not fit it is reported, as before.
+    let source = generic_program(
+        "struct F { v: f64; }\nfunc gt<U>(c: U): bool { return c.v + 4000000000 > c.v; }",
+        "    println($\"{gt(F { v: 0.5 })}\");",
+    );
+    let sites = reject("member-literal-float", &source);
+    assert_eq!(codes(&sites), ["E10202"], "{sites:?}");
+    assert!(sites[0].0.contains("literal does not fit 'i32'"), "{sites:?}");
+}

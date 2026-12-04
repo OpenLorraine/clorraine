@@ -151,6 +151,14 @@ Examples include:
   `bool` instance accepts `x < 1` (issue #212).
 - Generic mixed-sign arithmetic (`x + n`, `x: T` at `u32`, `n: i32`) is not
   checked per instance and wraps as unsigned (issue #213).
+- A condition on a type-parameter value (`if (c)`, `c && b`) is not checked
+  per instance (issue #216).
+- A struct or enum name used as a value (`let y = W;`) is accepted and emits
+  C that does not build (issue #215).
+- `c.v + 4` with `c: U` computes in `i32` at every instance: wrong at an
+  `f64` member, a strict-build failure at a `u32` member (issue #217).
+- A function name as a dot-call receiver (`dbl.ap(3)`) emits C that does
+  not build; call `ap(dbl, 3)` (issue #218).
 - A type over 2 GiB that is never written (an inferred local, or an
   instance created by a generic body or a struct literal) is accepted but
   fails the m68k C build (issue #172); a written one reports `E11202`.

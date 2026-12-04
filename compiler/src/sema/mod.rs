@@ -502,8 +502,8 @@ pub struct OpaqueArithmetic {
     pub function: String,
     /// The operator.
     pub op: crate::ast::BinaryOp,
-    /// The whole operation, from the left operand's start to the right
-    /// operand's end.
+    /// The whole operation as an operand or a value is spanned, its
+    /// parentheses included.
     pub span: Span,
     /// The left operand.
     pub left: OpaqueOperand,
@@ -1019,11 +1019,12 @@ impl<'a, 'd> Checker<'a, 'd> {
     /// A cast converts a value of its operand's type, so a literal operand may
     /// use the full unsigned 32 bits (`u32(3000000000)`), and a negated
     /// literal wraps as the cast's runtime conversion does
-    /// (`u32(-2147483649)`). A literal above `u32::MAX` has no 32-bit value to
-    /// convert and keeps the default check, which reports `E10202` at it.
+    /// (`u32(-2147483649)`). A literal whose magnitude is above `u32::MAX`,
+    /// in either direction, has no 32-bit value to convert and keeps the
+    /// default check, which reports `E10202` at it.
     pub(super) fn clear_cast_operand_default(&mut self, value: &crate::ast::Expr) {
         let within_32_bits = crate::types::int_literal_value(value)
-            .is_none_or(|literal| literal <= i128::from(u32::MAX));
+            .is_none_or(|literal| literal.unsigned_abs() <= u128::from(u32::MAX));
         if within_32_bits {
             self.clear_pending_default(value.span);
         }

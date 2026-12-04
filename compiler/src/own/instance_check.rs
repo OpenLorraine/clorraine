@@ -3043,10 +3043,12 @@ fn null_conditional_report(
 /// rule, reporting at the operand the concrete expression reports. One
 /// operation reports once, at its first offending instance.
 ///
-/// An operand that holds an operation already rejected at the same instance
-/// is that operation's result, which the concrete expression no longer
-/// judges: `x + 1 + 2` at a `bool` instance reports once, at `x`. Operations
-/// are recorded inner first, so the inner one is always judged before.
+/// An operand that is an operation already rejected at the same instance is
+/// that operation's result, which the concrete expression no longer judges:
+/// `x + 1 + 2` at a `bool` instance reports once, at `x`. Operations are
+/// recorded inner first, so the inner one is always judged before. An
+/// operand that only holds such an operation (`xs[i + 1]`) is judged as
+/// usual.
 ///
 /// Returns every rejected operation as its instance's index with the
 /// operation's span, so later audits can leave alone a value built from an
@@ -3085,11 +3087,9 @@ fn check_opaque_arithmetic(
             } else {
                 (right, operation.right.span)
             };
-            let holds_rejected = rejected
-                .iter()
-                .any(|(at, inner)| *at == index && span_contains(span, *inner));
+            let is_rejected = rejected.iter().any(|(at, inner)| *at == index && *inner == span);
             rejected.push((index, operation.span));
-            if reported || holds_rejected {
+            if reported || is_rejected {
                 continue;
             }
             reported = true;
@@ -3110,14 +3110,10 @@ fn check_opaque_arithmetic(
     rejected
 }
 
-/// True when `outer` covers all of `inner` in the same file.
-fn span_contains(outer: Span, inner: Span) -> bool {
-    outer.file == inner.file && outer.start <= inner.start && inner.end <= outer.end
-}
-
 /// The type a member read on an opaque base has at one instance, resolved
 /// through the read's recorded projection, or unknown when the read has no
-/// projection or its path does not resolve.
+/// projection or its path does not resolve. `span` is the operand, which may
+/// be wider than the read by its parentheses.
 fn opaque_member_type(
     sema: &SemaOutput,
     function: &str,
@@ -3126,7 +3122,9 @@ fn opaque_member_type(
     bindings: &BTreeMap<String, Ty>,
 ) -> Ty {
     let Some(projection) = sema.opaque_projections.iter().find(|projection| {
-        projection.function == function && projection.member() == member && projection.span.start == span.start
+        projection.function == function
+            && projection.member() == member
+            && crate::span::span_contains(span, projection.span)
     }) else {
         return Ty::unknown();
     };
@@ -3298,12 +3296,12 @@ fn check_deferred_conversions(
             if instance.function != conversion.function {
                 continue;
             }
-            // A value built from an operation this instance already rejected
+            // A value that is an operation this instance already rejected
             // has no type the concrete expression would convert, so it adds
             // no second report.
             if rejected_arithmetic
                 .iter()
-                .any(|(at, operation)| *at == index && span_contains(conversion.span, *operation))
+                .any(|(at, operation)| *at == index && *operation == conversion.span)
             {
                 continue;
             }
@@ -3327,6 +3325,19 @@ fn check_deferred_conversions(
             }
             let source = crate::types::substitute(&conversion.source, &bindings);
             let report = match conversion.operand {
+                // A literal beside a member read keeps its own `i32` type, so
+                // an arithmetic or ordering operand that does not fit it is
+                // reported at a float member as at any other: the emitted
+                // operation still computes through the literal's type.
+                Some(crate::sema::LiteralOperand::Other)
+                    if conversion.expected_member.is_some()
+                        && matches!(expected.kind, TyKind::Scalar(scalar) if crate::types::is_float_scalar(scalar)) =>
+                {
+                    conversion
+                        .literal
+                        .as_ref()
+                        .and_then(|literal| literal_destination_report(&source, &Ty::i32_ty(), conversion.span, literal))
+                }
                 Some(operand) => literal_operand_report(
                     &source,
                     &expected,
