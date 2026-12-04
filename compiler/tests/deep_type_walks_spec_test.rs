@@ -2272,9 +2272,9 @@ fn should_release_every_token_of_nested_arrays_once() {
 
 /// A 5,000-level chain named against its dependency order is emitted within
 /// the time limit with every struct defined after the one it holds; a
-/// 500-level one builds with the strict host flags. The build stays at 500
-/// levels because the host C compiler's own time on a deep chain grows
-/// faster than linearly (issue #190).
+/// 500-level one builds with the strict host flags, which checks that order
+/// in C. The strict build of a 5,000-level chain, under a CPU-time bound on
+/// the C compiler, is pinned by `v141_bug_batch_spec_test.rs`.
 #[test]
 fn should_order_a_reverse_named_chain_in_linear_time() {
     let source = program(&format!("{}{}", rchain(5000, "s: String"), eater("N000000")), "");

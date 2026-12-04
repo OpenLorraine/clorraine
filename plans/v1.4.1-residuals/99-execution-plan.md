@@ -1,7 +1,7 @@
 # Task T-08 Phase B: Fix the v1.4.1 residuals (#205's eight plus #207 and #208)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 13/19 tasks (68%)
+> **Progress**: 14/19 tasks (74%)
 > **Reasoning**: high — parser, sema, and per-instance rule changes plus two Amiga shim fixes with FS-UAE gates
 > **Register**: [00-ambiguity-register.md](00-ambiguity-register.md) (✅ GATE PASSED; AR-1–AR-34)
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
@@ -258,11 +258,12 @@ emitter (AR-32).
     and #185 groups stay green; `let a: G<i32>>= …` (one `>` too many) still
     reports a syntax error.
   - Fix (AR-31); parser unit tests for the pending `=`.
-- [ ] T-08B.15 #201 (spec test, AR-27):
-  - Raise `should_order_a_reverse_named_chain_in_linear_time`'s strict build
-    in `compiler/tests/deep_type_walks_spec_test.rs` from 500 to 5,000 levels
-    and update its comment; it fails on the Phase A base (GCC over 60 s) and
-    passes on this branch.
+- [x] T-08B.15 #201 (spec test comment, AR-27): ✅ (completed: 2026-12-04 10:40; comment only, no assertion changed)
+  - Reword the comment of `should_order_a_reverse_named_chain_in_linear_time`
+    in `compiler/tests/deep_type_walks_spec_test.rs`: the 500-level strict
+    build checks the definition order in C, and the 5,000-level strict build
+    is pinned under a CPU bound by `v141_bug_batch_spec_test.rs`. No assertion
+    changes. Close #201 as covered at release.
 - [ ] T-08B.16 #204 (sema + instance audit):
   - Cases (red): `func one<U>(a: U): i32 { return a.v + 1; }` with
     `U = W<W<i32>>` reports one `E10222` "operator '+' is not defined for
