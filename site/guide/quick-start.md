@@ -5,7 +5,7 @@ description: "Install the Clorraine developer preview on Linux or Windows with o
 
 # Quick start
 
-> **Developer preview.** Clorraine v1.4.0 is a public developer preview for
+> **Developer preview.** Clorraine v1.4.1 is a public developer preview for
 > **Linux x86_64** and **Windows 11 x64**. Expect changes. macOS is on the way.
 
 ## Install on Linux
@@ -13,7 +13,7 @@ description: "Install the Clorraine developer preview on Linux or Windows with o
 One command downloads and runs the installer:
 
 ```sh
-curl -fsSL https://github.com/OpenLorraine/clorraine/releases/download/v1.4.0/install.sh -o clorraine-install.sh && sh clorraine-install.sh
+curl -fsSL https://github.com/OpenLorraine/clorraine/releases/download/v1.4.1/install.sh -o clorraine-install.sh && sh clorraine-install.sh
 ```
 
 The installer walks you through five steps:
@@ -46,11 +46,11 @@ Without a toolchain, the installer skips steps 3 and 4.
 ### Verify the download first
 
 To check the installer before running it, download it with the checksum file
-from the [v1.4.0 release](https://github.com/OpenLorraine/clorraine/releases/tag/v1.4.0):
+from the [v1.4.1 release](https://github.com/OpenLorraine/clorraine/releases/tag/v1.4.1):
 
 ```sh
-curl -fsSLO https://github.com/OpenLorraine/clorraine/releases/download/v1.4.0/install.sh
-curl -fsSLO https://github.com/OpenLorraine/clorraine/releases/download/v1.4.0/SHA256SUMS
+curl -fsSLO https://github.com/OpenLorraine/clorraine/releases/download/v1.4.1/install.sh
+curl -fsSLO https://github.com/OpenLorraine/clorraine/releases/download/v1.4.1/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
 sh install.sh
 ```
@@ -138,7 +138,7 @@ Use `clorraine emit hello.clo` to read the generated C.
 Windows 11 x64. In Windows PowerShell (not as administrator):
 
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://github.com/OpenLorraine/clorraine/releases/download/v1.4.0/install.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://github.com/OpenLorraine/clorraine/releases/download/v1.4.1/install.ps1 | iex"
 ```
 
 The installer runs the same five steps for your Windows account. The

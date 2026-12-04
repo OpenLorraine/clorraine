@@ -451,7 +451,7 @@ C-hook trampoline surfaces.
 
 ## 15. Linux installer (developer preview)
 
-v1.4.0 is a developer preview, published as a GitHub prerelease for Linux
+v1.4.1 is a developer preview, published as a GitHub prerelease for Linux
 x86_64 and Windows 11 x64 (section 17). One command installs the CLI, the rc24 toolchain, the VS Code extension,
 and a starter project; see [Linux CLI](linux-cli.md).
 

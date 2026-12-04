@@ -55,6 +55,6 @@ See [Verification](/project/verification) for the full picture.
 ## Releases
 
 Release notes and artifacts are published on
-[GitHub Releases](https://github.com/OpenLorraine/clorraine/releases). **v1.4.0**
+[GitHub Releases](https://github.com/OpenLorraine/clorraine/releases). **v1.4.1**
 is the current developer preview for Linux x86_64 and Windows 11 x64; **v1.1.2**
 remains the latest stable release.

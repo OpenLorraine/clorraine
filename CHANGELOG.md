@@ -2,7 +2,64 @@
 
 ## [Unreleased]
 
-No changes since v1.4.0.
+No changes since v1.4.1.
+
+## [1.4.1] - 2026-12-04
+
+### Changed
+
+These programs were accepted by v1.4.0 and are now rejected, because their
+emitted C did not build or computed a wrong value.
+
+- A literal next to an operand whose type is a type parameter takes that
+  type (#163, #209): `x + 3` with `x: T` computes at each instance's own
+  width. A float instance no longer truncates (`x + 3` at `f64` gives
+  `4.5`, not `4`), and a `u8` instance wraps at 8 bits. A literal that does
+  not fit an integer instance reports `E10202`, and one compared with a
+  `bool` instance reports `E10200`.
+- A hex or binary literal wider than 32 bits with no context type reports
+  `E10202`, as a decimal one does (#155). A cast no longer hides a literal
+  whose magnitude needs more than 32 bits (#211): `u32(5000000000)` and
+  `i32(-5000000000)` report `E10202`, and a float cast reports a negated
+  literal below the `i32` minimum, which the emitted C would wrap. A float
+  cast of a positive literal keeps its value (`f64(5000000000)`).
+- `==` and `!=` between a `bool` and an integer report `E10200` (#166),
+  and so do generic comparisons whose instance makes that pairing (#208,
+  #210), including member reads on a type-parameter value (`c.v == b`).
+- A type parameter used as a value (`let y = T;`, `T.v`) reports `E10219`
+  (#207), and a cast to a type parameter (`T(7)`) reports `E10201` (#164).
+  A module enum keeps its meaning in a dotted path (`Color.green` inside
+  `func f<Color>`).
+- An overlay value can no longer be bound by a local `const` or passed by
+  value to a generic parameter, direct or dot call, bare or wrapped (`T`,
+  `G<T>`) (#186, #197); it reports `E10207`.
+- Arithmetic, bitwise, and shift operators on a type-parameter value or a
+  member read on one are checked per instance (#204): an instance without
+  the operator reports `E10222` at the operand, once per site.
+- A member path on a type-parameter value is checked per instance (#189):
+  a member the instance does not have reports `E10212`.
+
+### Fixed
+
+- Types: `Box<G<T>>?` is the optional box (#185); a parameter type ending in
+  `>>` can be followed by another parameter (#169); `let a: G<i32>= …` and
+  `let b: G<G<i32>>= …` parse (#195); a type argument after `name <` no
+  longer counts one extra level toward the 64-level limit (#160).
+- C emission: the zero literal of a struct with an enum field (#187), a
+  slice type used only inside a function-pointer type (#188), the Box drop
+  helper next to a user `ffi` function named `box` (#191), and a generic
+  struct literal that holds itself through `Array<Box<…>>` inside a generic
+  function (#192) build under the strict flags.
+- Compile time: the zero helper of a deeply nested struct chain clears the
+  struct with one call (#190), and module constants fold in dependency order
+  with a shared result table, so a long `const` chain no longer grows the
+  stack or takes quadratic time (#193). Deep chains still have limits; see
+  the known limitations.
+- Diagnostics: an annotated overlay literal reports `E10207` once (#196).
+- Amiga: `layerMove`, `layerSize`, `newLayer`, and `freeLayer` wait for the
+  blitter before returning, like the layer drawing calls (#141). GadTools
+  text and string gadgets no longer draw their content a second time as a
+  clipped label to their left (#143).
 
 ## [1.4.0] - 2026-12-03
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.1
+
+- The version follows Clorraine 1.4.1; the extension itself is unchanged.
+
 ## 1.4.0
 
 - The version follows Clorraine 1.4.0; the extension itself is unchanged.
