@@ -156,9 +156,14 @@ Examples include:
 - A struct or enum name used as a value (`let y = W;`) is accepted and emits
   C that does not build (issue #215).
 - `c.v + 4` with `c: U` computes in `i32` at every instance: wrong at an
-  `f64` member, a strict-build failure at a `u32` member (issue #217).
+  `f64` member, a strict-build failure at a `u32` member; reads through an
+  element or a call result are not checked per instance (issue #217).
 - A function name as a dot-call receiver (`dbl.ap(3)`) emits C that does
   not build; call `ap(dbl, 3)` (issue #218).
+- `f == -0xFFFFFFFF` with `f: f64` compares the `i32`-wrapped value; write
+  the literal as a float (issue #219).
+- `x == x` and signed/unsigned `==` emit C that fails a strict `-Werror`
+  build (issue #221).
 - A type over 2 GiB that is never written (an inferred local, or an
   instance created by a generic body or a struct literal) is accepted but
   fails the m68k C build (issue #172); a written one reports `E11202`.

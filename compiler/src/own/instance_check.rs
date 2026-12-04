@@ -3043,10 +3043,10 @@ fn null_conditional_report(
 /// rule, reporting at the operand the concrete expression reports. One
 /// operation reports once, at its first offending instance.
 ///
-/// An operation with an operand that is an operation already rejected at the
-/// same instance depends on that result, which the concrete expression no
-/// longer judges: `x + 1 + 2` and `x + (x + 1)` at a `bool` instance report
-/// once. Operations are recorded inner first, so the inner one is always
+/// An operand that is an operation already rejected at the same instance is
+/// an error in the concrete expression: `+ - * /` then judge nothing more
+/// (`x + 1 + 2` and `x + (x + 1)` at a `bool` instance report once), while
+/// `% & | ^ << >>` still judge the other operand (`y & (x + 1)`). Operations are recorded inner first, so the inner one is always
 /// judged before. An operand that only holds such an operation (`xs[i + 1]`)
 /// is judged as usual.
 ///
@@ -3079,20 +3079,41 @@ fn check_opaque_arithmetic(
             };
             let left = resolve(&operation.left);
             let right = resolve(&operation.right);
-            let Some(left_rejected) = crate::sema::rejected_arithmetic_operand(operation.op, &left, &right) else {
-                continue;
-            };
-            let (ty, span) = if left_rejected {
-                (left, operation.left.span)
+            // An operand that is an operation already rejected here is an
+            // error in the concrete expression. `+ - * /` then judge nothing
+            // more; `% & | ^ << >>` still require the other operand to be an
+            // integer, so only that operand is judged.
+            let is_rejected = |operand: Span| rejected.iter().any(|(at, inner)| *at == index && *inner == operand);
+            let left_dependent = is_rejected(operation.left.span);
+            let right_dependent = is_rejected(operation.right.span);
+            let open = |ty: &Ty| ty.is_unknown() || ty.is_param();
+            let verdict = if left_dependent || right_dependent {
+                let numeric = matches!(
+                    operation.op,
+                    crate::ast::BinaryOp::Add
+                        | crate::ast::BinaryOp::Sub
+                        | crate::ast::BinaryOp::Mul
+                        | crate::ast::BinaryOp::Div
+                );
+                let (other, other_span) = if left_dependent {
+                    (&right, operation.right.span)
+                } else {
+                    (&left, operation.left.span)
+                };
+                let other_fails = !(left_dependent && right_dependent) && !other.is_integer() && !open(other);
+                (!numeric && other_fails).then(|| (other.clone(), other_span))
             } else {
-                (right, operation.right.span)
+                crate::sema::rejected_arithmetic_operand(operation.op, &left, &right).map(|left_rejected| {
+                    if left_rejected {
+                        (left.clone(), operation.left.span)
+                    } else {
+                        (right.clone(), operation.right.span)
+                    }
+                })
             };
-            // Either operand being an operation already rejected here makes
-            // this one its dependent: the concrete expression types that
-            // operand as an error and judges nothing more.
-            let dependent = rejected.iter().any(|(at, inner)| {
-                *at == index && (*inner == operation.left.span || *inner == operation.right.span)
-            });
+            if verdict.is_none() && !left_dependent && !right_dependent {
+                continue;
+            }
             rejected.push((index, operation.span));
             // A `-` or `~` around the rejected operation is its dependent
             // as well, however many are stacked.
@@ -3101,7 +3122,10 @@ fn check_opaque_arithmetic(
                 rejected.push((index, *whole));
                 inner = *whole;
             }
-            if reported || dependent {
+            let Some((ty, span)) = verdict else {
+                continue;
+            };
+            if reported {
                 continue;
             }
             reported = true;

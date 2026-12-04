@@ -36,6 +36,14 @@ Review diff: `be371af3..796ce58b`. Fix diff: the T-08B.18 fix commit.
 | R2-002 | T-08B.18 re-review 2 | MAJOR | compiler/src/sema/expr.rs, compiler/src/own/instance_check.rs | fixed |
 | R2-003 | T-08B.18 re-review 2 | MINOR | compiler/src/sema/expr.rs | fixed |
 | R2-004 | T-08B.18 re-review 2 | MINOR | compiler/src/own/instance_check.rs, compiler/src/sema/ops.rs | fixed |
+| R3-001 | T-08B.18 re-review 3 | MAJOR | compiler/src/sema/expr.rs | fixed |
+| R3-002 | T-08B.18 re-review 3 | MINOR | compiler/src/sema/expr.rs | fixed |
+| R3-003 | T-08B.18 re-review 3 | MINOR | compiler/src/own/instance_check.rs | fixed |
+| R3-004 | T-08B.18 re-review 3 | MINOR | compiler/src/sema/mod.rs, compiler/src/sema/expr.rs | fixed |
+| R3-005 | T-08B.18 re-review 3 | MINOR | compiler/src/sema/ops.rs | deferred |
+| R3-006 | T-08B.18 re-review 3 | MINOR | docs/known-limitations.md | fixed |
+| R3-007 | T-08B.18 re-review 3 | MINOR | compiler/src/own/instance_check.rs | deferred |
+| R3-008 | T-08B.18 re-review 3 | MINOR | compiler/src/codegen | deferred |
 | PE-001 | T-08B.18 | MAJOR | compiler/src/own/instance_check.rs | deferred |
 | PE-002 | T-08B.18 | MINOR | compiler/src/own/instance_check.rs | deferred |
 | PE-003 | T-08B.18 | MINOR | compiler/src/sema/ops.rs | accepted |
@@ -142,6 +150,35 @@ commit:
   operation reports nothing more when either operand is an operation
   already rejected at that instance, and a `-` or `~` around a rejected
   operation is its dependent (`-(x + 1) + 2`, `let r: i32 = -(x + 1)`).
+
+Third re-review of `f7d1719a` (owner-approved; correctness, semantics,
+emission integrity). R3 = its findings:
+
+- R3-001 (major; semantics SR-001 = correctness RV-001 = emission
+  EI-R3-001): the R2-003
+  receiver shortcut skipped the lambda capture rule for a local or
+  parameter named like a module enum (`let Color = …; [] () => Color.len()`
+  returned `0`). The shortcut now applies only when the head is a type
+  parameter with no value meaning.
+- R3-002 (semantics SR-002 = correctness RV-002): `f64(-0x100000000)`
+  reports once; the cast adds no report when the literal already reports
+  itself inside the operand.
+- R3-003 (correctness RV-003): beside a rejected operation, `+ - * /` judge
+  nothing more, while `% & | ^ << >>` still judge the other operand
+  (`y & (x + 1)` reports twice, as its concrete twin).
+- R3-004 (correctness RV-004): two stale comments.
+- R3-005 → #219 (correctness PE-1; on v1.4.0 too): a concrete float
+  compared with a negated hex literal below `i32::MIN` wraps; row added.
+- R3-006 (semantics PE-A, correctness PE-2; on v1.4.0 too): member reads
+  through an element or a call result are not checked per instance; the
+  #217 row is narrowed and #217 commented.
+- R3-007 → #220 (semantics PE-B, correctness PE-4; on v1.4.0 too): a literal
+  compared with a rejected operation adds an `E10200`; diagnostics only.
+- R3-008 → #221 (emission pre-existing): self-comparison and mixed-sign
+  equality fail the strict C build; row added. `~x` at an `f64` instance
+  was added to #212.
+- Owner question (correctness PE-5): a concrete `Color.red.code()` reports
+  `E10212`, while `let k = Color.red; k.code()` works; on v1.4.0 too.
 
 Authority: the owner chose "apply all recommendations" (2026-12-04) for every
 fixed and deferred row. No finding was waived.

@@ -1417,3 +1417,49 @@ func f<U>(c: U): i32 { return id(c.v).v + 1; }",
     );
     assert_eq!(accept_and_run("member-read-call-result-control", &control), "42\n");
 }
+
+#[test]
+fn should_keep_the_capture_rule_for_a_local_named_like_a_module_enum() {
+    // A local named `Color` hides the module enum, so a lambda that reads it
+    // without listing it reports `E10405`, in a generic `func f<Color>` too.
+    let concrete = generic_program(
+        "",
+        "    let Color: str = \"abc\";\n    let n = ([] () => Color.len())();\n    println($\"{n}\");",
+    );
+    let sites = reject("enum-name-local-capture", &concrete);
+    assert_eq!(codes(&sites), ["E10405"], "{sites:?}");
+    let generic = generic_program(
+        "func f<Color>(x: Color): usize { let Color: str = \"abc\"; return ([] () => Color.len())(); }",
+        "    let n = f(1);",
+    );
+    let sites = reject("enum-name-local-capture-generic", &generic);
+    assert_eq!(codes(&sites), ["E10405"], "{sites:?}");
+}
+
+#[test]
+fn should_report_a_wide_negated_hex_literal_in_a_float_cast_once() {
+    let sites = reject("float-negative-wide-hex", &main_program("    let a = f64(-0x100000000);\n    println($\"{a}\");"));
+    assert_eq!(codes(&sites), ["E10202"], "{sites:?}");
+}
+
+#[test]
+fn should_judge_the_other_operand_of_an_integer_operator_beside_a_rejected_operation() {
+    // `y & (x + 1)`: the concrete twin reports `+` at `x`, and `&` still
+    // requires an integer at `y`; `+ - * /` stop at the rejected operand.
+    let source = generic_program(
+        "struct S { v: i32; }
+func f<T, U>(x: T, y: U): U { return y & (x + 1); }
+func g<T, U>(x: T, y: U): U { return y << (x + 1); }
+func h<T, U>(x: T, y: U): U { return y + (x + 1); }",
+        "    let a = f(true, S { v: 1 });\n    let b = g(true, S { v: 1 });\n    let c = h(true, S { v: 1 });",
+    );
+    let sites = reject("integer-operator-dependent", &source);
+    let mut at: Vec<&str> = sites.iter().map(|site| site.1.rsplit('/').next().unwrap_or("")).collect();
+    at.sort_unstable();
+    assert_eq!(codes(&sites), ["E10222"; 5], "{sites:?}");
+    assert_eq!(
+        at,
+        ["main.clo:5:38", "main.clo:5:43", "main.clo:6:38", "main.clo:6:44", "main.clo:7:43"],
+        "{sites:?}"
+    );
+}

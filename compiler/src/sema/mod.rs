@@ -293,9 +293,10 @@ pub struct OpaqueProjection {
     /// A substituted raw base still needs the gate; recording the context lets
     /// the instance audit accept the wrapped spelling and reject the bare one.
     pub in_unsafe: bool,
-    /// The whole read's span, for the diagnostic. Its start, with the path's
-    /// final member, identifies the read for the audits that look the
-    /// projection up from another record.
+    /// The whole read's span, for the diagnostic. The arithmetic, comparison,
+    /// and literal audits find the projection by this exact span and the
+    /// path's final member; the member-use and conditional-arm audits match
+    /// its start.
     pub span: Span,
 }
 
