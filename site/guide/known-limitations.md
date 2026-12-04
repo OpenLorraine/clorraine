@@ -127,8 +127,6 @@ Examples include:
   definitions alone build in close to linear time.
 - Releasing a very deep `Box` list or `Array` tree uses C stack in proportion
   to its depth; raise the Amiga task stack for long ones.
-- `>=` right after a type-argument list is a syntax error; write
-  `G<i32> = …` (issue #195).
 - Extents: a `sizeof` operand with a non-constant inner extent or a type
   parameter is measured instead of rejected (issue #176); a generic field
   with a `const` extent is rejected with `E10205` when used (issue #177).

@@ -399,8 +399,8 @@ impl Parser<'_> {
         self.expect_keyword(Keyword::Let);
         let (name, name_span) = self.parse_declared_name(false);
         self.expect_punct(Punct::Colon);
-        let ty = self.child_type().0;
-        self.expect_punct(Punct::Eq);
+        let ty = self.child_type_before_eq().0;
+        self.expect_eq();
         let value = self.child_expression().0;
         self.expect_punct(Punct::Semi);
         GlobalLetDecl {
@@ -420,8 +420,8 @@ impl Parser<'_> {
         self.expect_keyword(Keyword::Const);
         let (name, name_span) = self.parse_declared_name(false);
         self.expect_punct(Punct::Colon);
-        let ty = self.child_type().0;
-        self.expect_punct(Punct::Eq);
+        let ty = self.child_type_before_eq().0;
+        self.expect_eq();
         let value = self.child_expression().0;
         self.expect_punct(Punct::Semi);
         GlobalConstDecl {

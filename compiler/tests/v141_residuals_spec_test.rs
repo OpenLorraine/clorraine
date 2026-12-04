@@ -919,3 +919,45 @@ fn should_keep_casts_of_literals_within_32_bits() {
     let source = main_program("    let a = u32(3000000000);\n    let b = u8(300);\n    println($\"{a} {b}\");");
     assert_eq!(accept_and_run("cast-within", &source), "3000000000 44\n");
 }
+
+// ---------------------------------------------------------------------------
+// `>=` and `>>=` right after a declared type close its argument lists.
+//
+// `let a: G<i32>= …` arrives as `>=`. In a declaration that reads a type and
+// then `=`, the `>` closes the list and the `=` starts the initializer,
+// exactly as when the two are written apart.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn should_read_an_initializer_right_after_a_declared_type_close() {
+    let source = "\
+module m;
+import { println } from std.io;
+struct G<T> { v: T; }
+let g: G<i32>= G<i32> { v: 3 };
+func main(): i32 {
+    let a: G<i32>= G<i32> { v: 1 };
+    let b: G<G<i32>>= G<G<i32> > { v: G<i32> { v: 2 } };
+    const c: G<i32>= G<i32> { v: 4 };
+    println($\"{a.v + b.v.v + c.v + g.v}\");
+    return 0;
+}
+";
+    assert_eq!(accept_and_run("decl-eq", source), "10\n");
+}
+
+#[test]
+fn should_keep_comparisons_and_shift_assignments_unchanged() {
+    // Controls: `>=` and `>>=` in expressions keep their operator meaning, and
+    // a declared type with one `>` too many is still a syntax error.
+    let source = main_program(
+        "    let x: i32 = 8;\n    let y: i32 = 3;\n    let z: i32 = 16;\n    z >>= 1;\n    println($\"{x >= y} {z}\");",
+    );
+    assert_eq!(accept_and_run("decl-eq-controls", &source), "true 8\n");
+    let sites = reject(
+        "decl-eq-extra",
+        "module m;\nstruct G<T> { v: T; }\nfunc main(): i32 {\n    let a: G<i32>>= G<i32> { v: 1 };\n    return 0;\n}\n",
+    );
+    assert!(codes(&sites).iter().all(|code| code == "E20000"), "{sites:?}");
+}
+

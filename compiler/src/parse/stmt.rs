@@ -155,13 +155,13 @@ impl Parser<'_> {
         let (name, name_span) = self.parse_declared_name(false);
         let mut height = 0;
         let ty = if self.eat_punct(Punct::Colon) {
-            let (ty, type_height) = self.child_type();
+            let (ty, type_height) = self.child_type_before_eq();
             height = type_height.nesting;
             Some(ty)
         } else {
             None
         };
-        let value = if self.eat_punct(Punct::Eq) {
+        let value = if self.eat_eq() {
             let (value, value_height) = self.child_expression();
             height = height.max(value_height);
             Some(value)
@@ -195,13 +195,13 @@ impl Parser<'_> {
         let (name, name_span) = self.parse_declared_name(false);
         let mut height = 0;
         let ty = if self.eat_punct(Punct::Colon) {
-            let (ty, type_height) = self.child_type();
+            let (ty, type_height) = self.child_type_before_eq();
             height = type_height.nesting;
             Some(ty)
         } else {
             None
         };
-        self.expect_punct(Punct::Eq);
+        self.expect_eq();
         let (value, value_height) = self.child_expression();
         (
             ConstStmt {

@@ -48,6 +48,36 @@ impl Parser<'_> {
         )
     }
 
+    /// Parses the declared type of a `let` or `const`, which `=` may follow.
+    ///
+    /// The type's argument list may then close with `>=` or `>>=`
+    /// (`let a: G<i32>= …`): the `>` closes the list and the `=` is owed to
+    /// the declaration, which takes it with [`Self::eat_eq`] or
+    /// [`Self::expect_eq`].
+    pub(super) fn child_type_before_eq(&mut self) -> (Type, TypeHeight) {
+        let outer = std::mem::replace(&mut self.type_before_eq, true);
+        let parsed = self.child_type();
+        self.type_before_eq = outer;
+        parsed
+    }
+
+    /// Consumes the `=` after a declared type: a pending one owed by a `>=`
+    /// or `>>=` that closed the type, or the next token.
+    pub(super) fn eat_eq(&mut self) -> bool {
+        if self.pending_eq {
+            self.pending_eq = false;
+            return true;
+        }
+        self.eat_punct(Punct::Eq)
+    }
+
+    /// Like [`Self::eat_eq`], reporting a missing `=`.
+    pub(super) fn expect_eq(&mut self) {
+        if !self.eat_eq() {
+            self.expect_punct(Punct::Eq);
+        }
+    }
+
     /// Parses `void` or a value type one level below the construct being
     /// parsed.
     pub(super) fn child_return_type(&mut self) -> (Type, TypeHeight) {
@@ -87,10 +117,12 @@ impl Parser<'_> {
                 None
             } else {
                 // An extent is an expression, so the written type count
-                // starts afresh inside it.
+                // starts afresh inside it, and a `>=` there is a comparison.
                 let type_depth = std::mem::replace(&mut self.type_depth, 0);
+                let before_eq = std::mem::replace(&mut self.type_before_eq, false);
                 let (size, size_height) = self.child_expression();
                 self.type_depth = type_depth;
+                self.type_before_eq = before_eq;
                 extent_height = extent_height.max(size_height);
                 Some(size)
             };
@@ -320,6 +352,10 @@ impl Parser<'_> {
     /// brackets are split and the extra one is owed to the enclosing close.
     /// A list that has no enclosing close cannot own both brackets; there the
     /// second `>` is stray and reported.
+    ///
+    /// In a declared type that `=` may follow, `>=` closes the list and owes
+    /// the declaration its `=`, and `>>=` closes two lists the same way;
+    /// everywhere else they stay the comparison and the shift assignment.
     pub(super) fn expect_type_args_close(&mut self) -> bool {
         if self.pending_gt > 0 {
             self.pending_gt -= 1;
@@ -334,6 +370,19 @@ impl Parser<'_> {
             self.unexpected();
             self.bump();
             return false;
+        }
+        if self.type_before_eq {
+            if self.at_punct(Punct::GtEq) {
+                self.bump();
+                self.pending_eq = true;
+                return true;
+            }
+            if self.at_punct(Punct::ShrEq) && self.angle_depth >= 2 {
+                self.bump();
+                self.pending_gt += 1;
+                self.pending_eq = true;
+                return true;
+            }
         }
         self.expect_punct(Punct::Gt)
     }

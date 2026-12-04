@@ -1,7 +1,7 @@
 # Task T-08 Phase B: Fix the v1.4.1 residuals (#205's eight plus #207 and #208)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 14/19 tasks (74%)
+> **Progress**: 15/19 tasks (79%)
 > **Reasoning**: high — parser, sema, and per-instance rule changes plus two Amiga shim fixes with FS-UAE gates
 > **Register**: [00-ambiguity-register.md](00-ambiguity-register.md) (✅ GATE PASSED; AR-1–AR-34)
 > **Preflight**: [00-preflight-report.md](00-preflight-report.md)
@@ -251,7 +251,7 @@ emitter (AR-32).
   - Controls: `u32(3000000000)` prints `3000000000`; `u8(300)` prints `44`.
   - Fix (AR-28): `check_cast_operand` keeps the pending default of a literal
     outside `i32::MIN..=u32::MAX`.
-- [ ] T-08B.14 #195 (parser):
+- [x] T-08B.14 #195 (parser): ✅ (completed: 2026-12-04 11:40; red: the declarations were syntax errors; controls green; the parser unit test is covered by the spec cases at both declaration kinds, so none was added)
   - Cases (red): `let a: G<i32>= G<i32> { v: 1 };`,
     `let b: G<G<i32>>= …;`, and a module `const` with `G<i32>=` build and run.
   - Controls: `x >= y` and `x >>= 1` in expressions are unchanged; the #169

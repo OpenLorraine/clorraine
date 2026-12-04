@@ -164,6 +164,13 @@ pub struct Parser<'a> {
     /// Number of `>` characters a split `>>` token still owes the type
     /// argument parser.
     pending_gt: usize,
+    /// True when a `>=` or `>>=` that closed a declared type's argument list
+    /// still owes the declaration its `=`.
+    pending_eq: bool,
+    /// True while the declared type of a `let` or `const` is parsed, the only
+    /// place where a `=` follows a type, so a `>=` or `>>=` there may close the
+    /// type's argument list and leave its `=` to the declaration.
+    type_before_eq: bool,
     /// Nesting depth of the angle-bracket list currently being parsed.
     angle_depth: usize,
     sources: &'a SourceMap,
@@ -260,6 +267,8 @@ impl<'a> Parser<'a> {
             tokens,
             pos: 0,
             pending_gt: 0,
+            pending_eq: false,
+            type_before_eq: false,
             angle_depth: 0,
             sources,
             file,
@@ -530,6 +539,7 @@ impl<'a> Parser<'a> {
         let checkpoint = self.pos;
         let pending_mark = self.pending.len();
         let pending_gt = self.pending_gt;
+        let pending_eq = self.pending_eq;
         self.speculation += 1;
         let previously_failed = self.speculation_failed;
         self.speculation_failed = false;
@@ -545,6 +555,7 @@ impl<'a> Parser<'a> {
             if !self.too_deep {
                 self.pos = checkpoint;
                 self.pending_gt = pending_gt;
+                self.pending_eq = pending_eq;
                 self.failed_speculations.insert(key);
             }
             self.pending.truncate(pending_mark);
@@ -671,6 +682,7 @@ impl<'a> Parser<'a> {
         }
         self.pos = self.tokens.len() - 1;
         self.pending_gt = 0;
+        self.pending_eq = false;
     }
 
     /// Handles a crossing of the written-type limit.

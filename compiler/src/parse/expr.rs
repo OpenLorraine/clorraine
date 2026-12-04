@@ -713,6 +713,7 @@ impl Parser<'_> {
             }
             self.pos = self.tokens.len() - 1;
             self.pending_gt = 0;
+            self.pending_eq = false;
             return (self.error_expr(), 1);
         }
         if let Some(colon) = format_specifier {
