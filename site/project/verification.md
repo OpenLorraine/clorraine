@@ -16,7 +16,8 @@ or complete AmigaOS coverage.
 | Gate | What it does |
 |---|---|
 | `./spec/check.sh` | Validates the frozen specification, grammar, diagnostic registry, and golden data |
-| `make check` | The fast gate: spec check, SDK registry, installer tests, Rust workspace tests, benchmark harness tests, fuzzer tests, and fuzz smoke |
+| `make gate` | Runs the smallest set of the gates below that covers a change: it maps the paths changed since `BASE` (default: the uncommitted work) to the gates that observe them and prints why each was chosen; `DRY=1` only prints the selection |
+| `make check` | The fast gate: spec check, SDK registry, installer tests, Rust workspace tests, benchmark harness tests, fuzzer tests, fuzz smoke, and the `make gate` selector tests |
 | `make asan` | Runs every suite that references `RDC_ASAN` under AddressSanitizer, one suite per process |
 | `make ubsan` | Runs the undefined-behaviour suites under UBSan and proves the leg is active with a known-overflow probe |
 | `make fuzz-test` | Fuzzer unit tests |
@@ -111,6 +112,14 @@ make verify
 ```
 
 `make verify` prints `verify: all legs passed` only when every leg succeeds.
+It takes about 50 minutes, most of it emulator boots, so day-to-day work uses
+`make gate`, which selects `make verify` by itself only for a change that
+reaches the Amiga platform:
+
+```sh
+make gate DRY=1          # show the gates the uncommitted change needs
+make gate BASE=develop   # run the gates for everything since develop
+```
 
 ## Read the evidence
 
