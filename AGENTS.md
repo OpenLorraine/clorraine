@@ -267,10 +267,10 @@ see CI, and batch pushes.
   tree; `codeops/` holds the specialist check state and the specialist briefs.
 - Branch: `develop` is the integration branch (`origin`:
   `git@github.com:OpenLorraine/clorraine.git`); `main` carries released history.
-- Release ladder: v1.5.0 ships B1 + G0; #147 is the IR gate (G1–G4). Do not
-  change `codegen/` C shapes, `own/` move/drop/lowering, `ir/`, or emitted C
-  before G4, except G0's two targeted C-spelling fixes (#203 dot-call callee,
-  #217 arithmetic type). The scope and cross-version record are in
+- Release ladder: v1.5.0 ships B1 + G0; #147 is the IR gate (G1–G4). Pre-gate
+  work does not change `codegen/` C shapes, `own/` move/drop/lowering, or `ir/`.
+  G0 adds diagnostics and path checks; correcting a false rejection can reach
+  the existing emitter. The scope and cross-version record are in
   `plans/v1.5.0-release/00-index.md`.
 - Specialist coverage: **up to date (2026-12-03)** — 107 plan folders recorded in
   `codeops/specialist-check.json`.
