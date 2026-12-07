@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-07 17:20
-> **Progress**: 39/44 tasks (89%)
+> **Last Updated**: 2026-12-07 18:22
+> **Progress**: 40/44 tasks (91%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -264,7 +264,7 @@ The left-literal ordering follows its concrete twin (AR-45).
 ### Step 5.3: Internal tests and phase exit
 
 - [x] 5.3.1 Module-local tests: record fields set at construction, lambda unsafe inheritance, the rejected-operation skip. ✅ (completed: 2026-12-07 17:20; `own/instance_check.rs` tests)
-- [ ] 5.3.2 Phase gate; correctness + semantics reviews; findings recorded; known limitations: remove the #226 and #227 rows and replace the #225 row with the by-design note (AR-14) in both files.
+- [x] 5.3.2 Phase gate; correctness + semantics reviews; findings recorded; known limitations: remove the #226 and #227 rows and replace the #225 row with the by-design note (AR-14) in both files. ✅ (completed: 2026-12-07 18:22; `make gate` → check + ubsan passed on `6f4b77b7`; SR-501 major and the minors fixed; one re-review clean; #225 replaced by the by-design note, #226/#227 removed, #235 added; #236 filed)
 
 **Verify (gate)**: `make gate BASE=<phase baseline tree>`
 
