@@ -33,9 +33,71 @@ impl Checker<'_, '_> {
                 && projection.path.len() > 1
                 && name.segments.last().map(String::as_str) == Some(projection.member())
             {
-                projection.path.pop();
+                projection.pop_member();
             }
         }
+    }
+
+    /// Removes the read a dot call on a local recorded for its own name.
+    ///
+    /// Typing the callee `d.f` as a value path records `f` as a member read
+    /// through the local `d` when `d` holds an opaque member read, but `f`
+    /// names the call, not a member: the receiver is the local itself, so
+    /// nothing remains to resolve per instance.
+    fn drop_local_call_member(&mut self, callee: &Expr) {
+        let ExprKind::Qualified(name) = &callee.kind else {
+            return;
+        };
+        let names_call = self.opaque_projections.last().is_some_and(|projection| {
+            projection.span == name.span
+                && projection.origin.is_some()
+                && projection.path.len() == 1
+                && name.segments.last().map(String::as_str) == Some(projection.member())
+        });
+        if names_call {
+            self.opaque_projections.pop();
+        }
+    }
+
+    /// The member read on an opaque base a dot call's receiver expression has
+    /// the type of: the read itself (its path may end in an index step, as in
+    /// `c.a[1].f()`), or a local initialized from one.
+    fn opaque_receiver_read(&self, receiver: &Expr, ty: &Ty) -> Option<(String, Span)> {
+        if let Some(read) = self.opaque_member_read(receiver, ty) {
+            return Some(read);
+        }
+        if ty.is_unknown() && !ty.nullable {
+            if let Some(index) = super::expr::opaque_read_span(receiver).and_then(|span| self.opaque_read_at(span)) {
+                let projection = &self.opaque_projections[index];
+                return Some((projection.member().to_owned(), projection.span));
+            }
+        }
+        match &receiver.kind {
+            ExprKind::Name(local) if ty.is_unknown() && !ty.nullable => self.binding_provenance(local),
+            _ => None,
+        }
+    }
+
+    /// Records a dot call whose receiver only an instance can type, so each
+    /// instance repeats the concrete lookup on the substituted receiver.
+    ///
+    /// Whether the caller sees a receiver-taking free function of that name
+    /// does not depend on the instance, so it is decided here.
+    fn record_opaque_dot_call(&mut self, receiver: (String, Span), name: &str, span: Span) {
+        let Some(function) = self.function_name.clone() else {
+            return;
+        };
+        let free_candidate = self
+            .free_function(name)
+            .is_some_and(|signature| !signature.params.is_empty());
+        self.opaque_dot_calls.push(super::OpaqueDotCall {
+            function,
+            module: self.module.name.clone(),
+            receiver,
+            name: name.to_owned(),
+            free_candidate,
+            span,
+        });
     }
 
     /// Types a call: a type cast, a function call, a dot-call, or an opaque
@@ -93,12 +155,18 @@ impl Checker<'_, '_> {
         }
         if let ExprKind::Member { base, name } = &callee.kind {
             let base_ty = self.check_value(base, None);
+            if let Some(receiver) = self.opaque_receiver_read(base, &base_ty) {
+                self.record_opaque_dot_call(receiver, name, callee.span);
+            }
             return self.check_dot_call(Some(base), base_ty, name, type_args, args, callee.span);
         }
         // Set when a dotted callee's receiver is a member read of a type
         // parameter value (`c.v.len()` with `c: U`): the last segment then
         // names the dot call, not a field of the receiver.
         let mut opaque_receiver = false;
+        // A dot call whose receiver is a bare local holding an opaque member
+        // read: its callee path names only the call.
+        let mut local_receiver = false;
         if let ExprKind::Qualified(name) = &callee.kind {
             // A module path that names a function reaches that declaration
             // directly. A lexical binding of the head still shadows the path.
@@ -233,6 +301,10 @@ impl Checker<'_, '_> {
                 let recorded = self.opaque_projections.len();
                 let receiver = self.qualified_receiver_type(name);
                 opaque_receiver = receiver.is_unknown() && self.opaque_projections.len() > recorded;
+                local_receiver = name.segments.len() == 2
+                    && receiver.is_unknown()
+                    && !receiver.nullable
+                    && self.binding_provenance(&name.segments[0]).is_some();
                 if let Some((module, _)) = &module_binding {
                     let member = name.segments[last].clone();
                     if self.field_type(&receiver, &member).is_some() {
@@ -286,6 +358,21 @@ impl Checker<'_, '_> {
                         self.check_value(&arg.value, None);
                     }
                     return Ty::unknown();
+                }
+                // The receiver is a member read on an opaque base (or a local
+                // holding one): the instance looks the call up on its type.
+                let receiver_read = if opaque_receiver {
+                    self.opaque_projections
+                        .last()
+                        .map(|projection| (projection.member().to_owned(), projection.span))
+                } else if local_receiver {
+                    self.binding_provenance(&name.segments[0])
+                } else {
+                    None
+                };
+                if let (Some(receiver_read), Some(member)) = (receiver_read, name.segments.last()) {
+                    let member = member.clone();
+                    self.record_opaque_dot_call(receiver_read, &member, name.span);
                 }
                 if !receiver.is_unknown() {
                     if let Some(member) = name.segments.last() {
@@ -399,6 +486,9 @@ impl Checker<'_, '_> {
         let callee_ty = self.check_value(callee, None);
         if opaque_receiver {
             self.drop_dot_call_member(callee);
+        }
+        if local_receiver {
+            self.drop_local_call_member(callee);
         }
         // A value callee has no type parameters of its own; a callable-bound
         // type parameter and a bare type parameter keep their own judgments
@@ -2107,6 +2197,7 @@ impl Checker<'_, '_> {
                                 function,
                                 name,
                                 span: arg.value.span,
+                                read: arg.value.span,
                                 expected: param.clone(),
                                 sanctioned: false,
                                 base: super::expr::plain_binding_root(&arg.value),
@@ -2239,6 +2330,7 @@ impl Checker<'_, '_> {
                                 function,
                                 name,
                                 span,
+                                read: span,
                                 expected: Ty::func(expected.clone()),
                                 sanctioned: false,
                                 base: super::expr::plain_binding_root(&arg.value),

@@ -1,9 +1,9 @@
 # Per-Instance Check Completion Implementation Plan
 
 > **Feature**: Complete the per-instance operator, condition, path, and diagnostic checks that the concrete checker already applies
-> **Status**: Planning Complete
+> **Status**: Complete (executed 2026-12-06/07; close-out gate passed)
 > **Created**: 2026-12-04
-> **Implements**: —
+> **Implements**: gh:212, gh:213, gh:216, gh:220
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -16,38 +16,34 @@ operators, mixed-sign numeric unification, conditions, member-read arithmetic, r
 through a local, member paths through `unsafe` and index steps, and a duplicate
 diagnostic after a rejected operation.
 
-This plan closes those seven gaps without changing the language, the specification,
-or the ownership/drop contract. Each check mirrors the concrete checker's own rule at
-the same site, once per site, at the first offending instance. Two small emission paths
-are included because the accepted issues require them: a generic dot-call receiver and
-the arithmetic type of a member-read literal. The IR gate's typed printer will later
-absorb both.
+This plan delivers the G0 diagnostic and path-checking work across those seven
+issues. Each check mirrors the concrete rule once per site. The three
+accepted-path follow-ups for #199, #203, and #217 are tracked after #147 G4
+(AR-25–AR-27).
 
 ## Minimum-Sufficient Baseline
 
-**Original goal:** fix the seven accepted G0 defects (#199, #203, #212, #213, #216,
-#217, #220) so each instance reports or emits what its concrete twin does.
+**Goal:** diagnose invalid instances and correct the indexed member check in G0;
+retain the documented limitations for the three post-G4 follow-ups.
 **Smallest viable design:** extend the existing `Opaque*` records and the existing
 `own/instance_check.rs` audit; reuse the concrete rule functions in `sema/ops.rs` and
-the bounded origin/projection machinery already used for raw casts. No new pass, no new
+the bounded projection machinery. No new pass, no new
 diagnostic code, no new dependency.
 **Excluded machinery:** a second semantic checker, a new IR pass, a new test framework,
-and an origin system separate from `RawCastOperand`.
-**Approved complexity:** none beyond the existing recorded-instance audit. The two
-targeted emission paths are accepted as G0 exceptions by the 1.5.0 content (AR-2,
-AR-14, AR-23).
+and data-flow analysis for local provenance.
+**Approved complexity:** extend the existing recorded-instance audit (AR-2, AR-14).
 
 ## Planning Coverage
 
 > **Coverage**: 4/4 clusters · 12/12 categories · 15 candidates · 0 residual limits · Effort: high→high · Independence: uniform-effort
-> **Freshness**: Coverage as of 2026-12-04; artifacts issues #199/#203/#212/#213/#216/#217/#220, `compiler/src/own/instance_check.rs`, `compiler/src/sema/ops.rs`, `compiler/src/sema/call.rs`, `compiler/src/codegen/expr.rs`, `compiler/src/codegen/calls.rs`, `compiler/tests/v141_residuals_spec_test.rs`
+> **Freshness**: The initial coverage below was rechecked on 2026-12-05 against issue bodies, concrete-twin compiler and strict-C probes, and the confirmed split. AR-25–AR-27 name the three limits outside G0.
 
 | Cluster | Area | Examined | Not examined / limit | Candidates | Notes / limit | Confidence |
 |---------|------|----------|----------------------|------------|---------------|------------|
-| C1 Product and scope | The seven accepted issues; G0 boundary; release context | All seven issue bodies and their affected files; the 1.5.0 release roadmap | No user interview beyond the accepted 1.5.0 content | AR-1, AR-2, AR-23, AR-24 | The scope is exactly the accepted G0 set; no optional additions | high |
-| C2 Behavior and edges | Concrete operator rules, condition positions, first-offending-instance, diagnostic suppression | `sema/ops.rs`, `sema/mod.rs`, `sema/stmt.rs`, `own/instance_check.rs`, `spec/04`, `spec/14` | No runtime or codegen execution probe yet | AR-3, AR-4, AR-6, AR-7, AR-12, AR-13, AR-15 | The concrete checker is the oracle; the audit mirrors it | high |
-| C3 Technical and data | Records, projection steps, through-local origins, generic dot calls, arithmetic emission | The existing `Opaque*` records, `resolve_projection_path`, `RawCastOperand`, `codegen/expr.rs::binary`, `sema/call.rs::check_generic_dot_call` | No new IR pass or spec change | AR-5, AR-8, AR-9, AR-10, AR-11, AR-14 | Reuse the recorded-instance audit and bounded shapes | high |
-| C4 Risk and stakeholders | Rework versus G4, false positives, compile time, test strength | The 1.5.0 gate rule; the G4 typed-printer scope; the existing test harness | No benchmark or FS-UAE run needed: no runtime, ABI, or Amiga surface | AR-16, AR-17, AR-18, AR-19, AR-20, AR-21, AR-22 | Two emission paths are the only gate exception | high |
+| C1 Product and scope | Issues, release gate, confirmed deferrals | Seven issue bodies and both roadmaps | Post-G4 implementation design | AR-1, AR-2, AR-23–AR-27 | Keep all three partially fixed issues open | high |
+| C2 Behavior and edges | Operators, conditions, paths, suppression | Frozen rules; concrete and generic host probes | Accepted-path limitations outside G0 | AR-3, AR-4, AR-6, AR-7, AR-9, AR-12, AR-13, AR-15 | Use the concrete twins as the oracle | high |
+| C3 Technical and data | Records, paths, local origins, call lookup | `Opaque*`, `RawCastOperand`, `instance_check`, `sema/call`, instance discovery and C emission | Deferred type propagation machinery | AR-5, AR-8, AR-9, AR-10, AR-11, AR-14 | Changes stay in sema and the existing diagnostic audit | high |
+| C4 Risk and stakeholders | Rework, false positives, gate evidence | Release boundary, baseline probes, test harness, phase gates | No implementation evidence yet | AR-16–AR-23, AR-25–AR-27 | Run the full gate before phase closure | high |
 
 **Source note:** merged `CV-*` identifiers are not used; the 15 candidates map to AR-1..AR-24. The hunt ran inline (the `preflight-auditor` subagent is not available in this session); independence is `uniform-effort`.
 
@@ -60,8 +56,8 @@ AR-14, AR-23).
 | 01  | [Requirements](01-requirements.md) | Scope, functional and technical requirements |
 | 02  | [Current State](02-current-state.md) | Existing records, audit, and gaps |
 | 03-01 | [Operation Recording](03-01-operation-recording.md) | Comparison, unary, numeric, and condition records |
-| 03-02 | [Path Resolution](03-02-path-resolution.md) | Projection steps, local origins, generic dot calls |
-| 03-03 | [Audit and Emission](03-03-audit-and-emission.md) | Audit order, suppression, targeted emission |
+| 03-02 | [Path Resolution](03-02-path-resolution.md) | Projection steps, local origins, dot-call diagnostics |
+| 03-03 | [Audit and Diagnostics](03-03-audit-and-emission.md) | Audit order, numeric checks, suppression |
 | 05  | [Findings](05-findings.md) | Phase review records and close-out |
 | 07  | [Testing Strategy](07-testing-strategy.md) | Specification cases and verification |
 | 99  | [Execution Plan](99-execution-plan.md) | Phases, tasks, and progress |
@@ -101,10 +97,10 @@ func g<U>(c: U): i32 {
 | Operators | Comparisons and unary `-`/`~`; `!` remains E10218 (AR-4) |
 | Numeric rule | Reuse `unify_numeric` and `integer_result` per instance (AR-6) |
 | Conditions | New `OpaqueCondition` at the existing condition positions (AR-7) |
-| Paths | Add `ProjectionStep`; reuse the bounded `RawCastOperand` origin (AR-8, AR-9) |
-| Dot calls | Record the resolved callee and emit it per instance (AR-10) |
-| Emission | Only #203's receiver and #217's arithmetic type (AR-2, AR-14) |
-| Verification | New spec suite, then `make check`, `make asan`, `make ubsan` (AR-17) |
+| Paths | Add `ProjectionStep`; record the initializer's projection identity for local diagnostics (AR-8, AR-9, PF-001) |
+| Dot calls | Diagnose missing/non-callable members; defer valid dispatch (AR-10, AR-26) |
+| Emission | Use the existing emitter after correcting a false path rejection (AR-2, AR-14) |
+| Verification | Bounded spec runs, full phase/final `make verify`, final `make asan` (AR-17) |
 
 ## Specialist Agents
 
@@ -112,19 +108,14 @@ func g<U>(c: U): i32 {
 |------|------|-----|--------|
 | correctness-reviewer | reviewer | Phase reviews and final gate | AR-13, AR-20 |
 | semantics-reviewer | reviewer | Operator, condition, and path rule parity | AR-3, AR-4, AR-6, AR-7, AR-9 |
-| emission-integrity-auditor | reviewer | #203 dot-call and #217 arithmetic emission | AR-2, AR-10, AR-11, AR-14 |
-| memory-safety-auditor | reviewer | Final gate; confirm no drop/ownership change | AR-2, AR-23 |
 
-_Detection evidence: the project dispatch table in `AGENTS.md` requires correctness plus
-semantics for language-rule changes, adds the emission-integrity auditor for codegen
-changes, and keeps the memory-safety auditor for the final gate. The two emission paths are
-the only codegen surface; the ownership/drop stage is untouched._
+_Detection evidence: the changes affect compiler diagnostics and concrete-rule parity.
+The repository already has the required correctness and semantics reviewers._
 
 ## Related Files
 
 - `compiler/src/own/instance_check.rs` — recorded-instance audits and resolvers
 - `compiler/src/sema/mod.rs`, `sema/ops.rs`, `sema/expr.rs`, `sema/stmt.rs`, `sema/call.rs` — records and concrete rules
-- `compiler/src/codegen/expr.rs`, `codegen/calls.rs` — two targeted emission paths
 - `compiler/tests/per_instance_check_completion_spec_test.rs` — new specification suite
-- `compiler/tests/per_instance_check_completion_impl_test.rs` — new implementation suite
-- `docs/known-limitations.md`, `site/guide/known-limitations.md` — removed rows
+- `compiler/src/sema/` and `compiler/src/own/` — internal tests beside the code
+- `docs/known-limitations.md`, `site/guide/known-limitations.md` — fixed and remaining cases

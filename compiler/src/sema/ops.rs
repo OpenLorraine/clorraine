@@ -88,18 +88,20 @@ impl Checker<'_, '_> {
                 if crate::types::is_null_shaped(&ty) {
                     self.report_null_literal(operand.span);
                 } else {
-                    self.require_bool(&ty, operand.span);
+                    self.require_condition(operand, &ty);
                 }
                 Ty::boolean()
             }
             UnaryOp::BitNot => {
                 self.require_integer(&ty, "~", operand.span);
                 self.record_opaque_negation(&ty, expr.span, operand.span);
+                self.record_opaque_unary(op, &ty, operand);
                 ty
             }
             UnaryOp::Neg => {
                 self.require_numeric(&ty, "-", operand.span);
                 self.record_opaque_negation(&ty, expr.span, operand.span);
+                self.record_opaque_unary(op, &ty, operand);
                 ty
             }
             UnaryOp::AddressOf => Ty {
@@ -143,6 +145,70 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// Requires a `bool` condition, as [`Checker::require_bool`] does, and
+    /// records a condition only an instance can judge.
+    pub(super) fn require_condition(&mut self, condition: &Expr, ty: &Ty) {
+        self.require_bool(ty, condition.span);
+        self.record_opaque_condition(condition, ty);
+    }
+
+    /// Records a condition operand only an instance can judge: a value whose
+    /// type is a type parameter, or a value with the type of a member read on
+    /// an opaque base. The declaration accepts it because a parameter may be
+    /// any type; each instance applies the concrete `bool` rule.
+    ///
+    /// A `?:` written as the condition keeps its own per-instance duty, which
+    /// already judges its result in the condition position, so it records
+    /// nothing here.
+    pub(super) fn record_opaque_condition(&mut self, condition: &Expr, ty: &Ty) {
+        if matches!(condition.kind, ExprKind::Conditional { .. }) {
+            return;
+        }
+        let member = self.opaque_value_member(condition, ty);
+        if !(ty.is_param() || member.is_some()) {
+            return;
+        }
+        let Some(function) = self.function_name.clone() else {
+            return;
+        };
+        self.opaque_conditions.push(super::OpaqueCondition {
+            function,
+            operand: super::OpaqueOperand {
+                ty: ty.clone(),
+                member,
+                span: condition.span,
+                literal: false,
+            },
+        });
+    }
+
+    /// Records a `-` or `~` whose operand only an instance can judge: a value
+    /// whose type is a type parameter, or a value with the type of a member
+    /// read on an opaque base (the read, or a `-`, `~`, or shift of it).
+    ///
+    /// The declaration accepts both because a parameter may be any type; each
+    /// instance applies the concrete numeric (`-`) or integer (`~`) rule to the
+    /// substituted operand.
+    fn record_opaque_unary(&mut self, op: UnaryOp, ty: &Ty, operand: &Expr) {
+        let member = self.opaque_value_member(operand, ty);
+        if !(ty.is_param() || member.is_some()) {
+            return;
+        }
+        let Some(function) = self.function_name.clone() else {
+            return;
+        };
+        self.opaque_unaries.push(super::OpaqueUnary {
+            function,
+            op,
+            operand: super::OpaqueOperand {
+                ty: ty.clone(),
+                member,
+                span: operand.span,
+                literal: false,
+            },
+        });
+    }
+
     /// Types a binary operator application; `span` is the whole expression,
     /// its parentheses included.
     pub(super) fn check_binary(&mut self, op: BinaryOp, left: &Expr, right: &Expr, span: Span) -> Ty {
@@ -150,10 +216,13 @@ impl Checker<'_, '_> {
         // The `&&`/`||` operands are condition positions regardless of the
         // surrounding expression.
         let (left_ty, right_ty) = if logical {
-            (
-                self.check_judged_condition_value(left),
-                self.check_judged_condition_value(right),
-            )
+            let left_ty = self.check_judged_condition_value(left);
+            let right_ty = self.check_judged_condition_value(right);
+            // The operator's own rule judges the operands below; an operand
+            // only an instance can judge is recorded for it.
+            self.record_opaque_condition(left, &left_ty);
+            self.record_opaque_condition(right, &right_ty);
+            (left_ty, right_ty)
         } else {
             (
                 self.check_value(left, None),
@@ -228,34 +297,39 @@ impl Checker<'_, '_> {
         // existing convention-parity oracle pins that the body test itself
         // adds no report when the instance is already judged at its argument.
         // A comparison whose operand types still name a parameter cannot judge
-        // the `bool`/integer pairing here; each instance does. A literal next
-        // to a parameter is judged through its own record, so it is skipped.
-        // A member read on an opaque base is typed unknown here, so it is
-        // recorded with its member and resolved per instance.
-        let left_member = self.opaque_member_read(left, &left_ty);
-        let right_member = self.opaque_member_read(right, &right_ty);
-        if comparison
+        // here whether the instance supports the operator, whether `==`/`!=`
+        // pairs a `bool` with an integer, or whether an ordering pair unifies;
+        // each instance does. An integer literal operand is recorded as one,
+        // so the instance gives it the type the concrete operator would and
+        // leaves its fit to the literal's own record. A member read on an
+        // opaque base is typed unknown here, so it is recorded with its
+        // member and resolved per instance; so is a `-`, `~`, or shift of
+        // one, whose value has the read's type.
+        let left_member = self.opaque_value_member(left, &left_ty);
+        let right_member = self.opaque_value_member(right, &right_ty);
+        if is_comparison_operator(op)
             && (contains_param(&left_ty)
                 || contains_param(&right_ty)
                 || left_member.is_some()
                 || right_member.is_some())
-            && int_literal_value(left).is_none()
-            && int_literal_value(right).is_none()
             && !left_null
             && !right_null
         {
             if let Some(function) = self.function_name.clone() {
                 self.opaque_comparisons.push(super::OpaqueComparison {
                     function,
+                    op,
                     left: super::OpaqueOperand {
                         ty: left_ty.clone(),
                         member: left_member,
                         span: left.span,
+                        literal: int_literal_value(left).is_some(),
                     },
                     right: super::OpaqueOperand {
                         ty: right_ty.clone(),
                         member: right_member,
                         span: right.span,
+                        literal: int_literal_value(right).is_some(),
                     },
                 });
             }
@@ -313,17 +387,21 @@ impl Checker<'_, '_> {
                         ty: Ty::i32_ty(),
                         member: None,
                         span,
+                        literal: true,
                     },
                     false,
                 );
             }
-            let member = self.opaque_member_read(expr, ty);
+            // A `-`, `~`, or shift of a member read has the read's type, so
+            // it is resolved through that read too.
+            let member = self.opaque_value_member(expr, ty);
             let opaque = matches!(ty.kind, TyKind::Param(_)) || member.is_some();
             (
                 super::OpaqueOperand {
                     ty: ty.clone(),
                     member,
                     span,
+                    literal: false,
                 },
                 opaque,
             )
@@ -360,15 +438,17 @@ impl Checker<'_, '_> {
     ) -> (Ty, Ty) {
         let mut left_ty = left_ty;
         let mut right_ty = right_ty;
-        if let Some(adapted) = self.adapt_literal(left, &right_ty, operand) {
+        // Each literal records its sibling, so an instance that rejects the
+        // sibling's operation without a type drops the dependent report.
+        if let Some(adapted) = self.adapt_literal(left, &right_ty, operand, Some(right.span)) {
             left_ty = adapted;
         } else {
-            self.record_literal_beside_member(left, right, &right_ty, operand);
+            self.record_literal_beside_member(left, right, &right_ty, operand, Some(right.span));
         }
-        if let Some(adapted) = self.adapt_literal(right, &left_ty, operand) {
+        if let Some(adapted) = self.adapt_literal(right, &left_ty, operand, Some(left.span)) {
             right_ty = adapted;
         } else {
-            self.record_literal_beside_member(right, left, &left_ty, operand);
+            self.record_literal_beside_member(right, left, &left_ty, operand, Some(left.span));
         }
         (left_ty, right_ty)
     }
@@ -379,11 +459,16 @@ impl Checker<'_, '_> {
     /// projection is matched at the read's own span (the dotted name, or the
     /// postfix read), so parentheses around the operand do not hide it and a
     /// projection nested in an index or an argument (`c.a[c.v].v`) does not
-    /// stand in for it. A member read typed unknown for any other reason,
-    /// such as a missing member in concrete code, is no such read.
+    /// stand in for it. A read inside an `unsafe` wrapper (`unsafe c.v.v`) is
+    /// the same read. A member read typed unknown for any other reason, such
+    /// as a missing member in concrete code, is no such read.
     pub(super) fn opaque_member_read(&self, expr: &Expr, ty: &Ty) -> Option<(String, Span)> {
         if !ty.is_unknown() || ty.nullable {
             return None;
+        }
+        // An `unsafe` wrapper leaves the wrapped read's value and type alone.
+        if let ExprKind::Unsafe(inner) = &expr.kind {
+            return self.opaque_member_read(inner, ty);
         }
         let member = super::expr::member_read_name(expr)?;
         let read = match &expr.kind {
@@ -397,19 +482,50 @@ impl Checker<'_, '_> {
         recorded.then_some((member, read))
     }
 
+    /// The member read on an opaque base whose type `expr` has: the read
+    /// itself, or a `-`, a `~`, or a shift whose left operand is such a value
+    /// (`-c.v`, `~(c.v)`, `c.v << 1`).
+    ///
+    /// Each of those operators gives its value the operand's (or the left
+    /// operand's) own type, so the read's per-instance type is the value's
+    /// exact type, as in the concrete `-w.v`. Any other expression has no such
+    /// read.
+    fn opaque_value_member(&self, expr: &Expr, ty: &Ty) -> Option<(String, Span)> {
+        if let Some(read) = self.opaque_member_read(expr, ty) {
+            return Some(read);
+        }
+        if !ty.is_unknown() || ty.nullable {
+            return None;
+        }
+        match &expr.kind {
+            ExprKind::Unary {
+                op: UnaryOp::Neg | UnaryOp::BitNot,
+                operand,
+            } => self.opaque_value_member(operand, ty),
+            ExprKind::Binary {
+                op: BinaryOp::Shl | BinaryOp::Shr,
+                left,
+                ..
+            } => self.opaque_value_member(left, ty),
+            _ => None,
+        }
+    }
+
     /// Records an integer literal written beside a member read on an opaque
     /// base (`c.v + 300` with `c: U`), so each instance judges it against the
     /// member's resolved type as the concrete `w.v + 300` would be judged.
     ///
     /// The member's type is unknown here, so the literal keeps its own type
     /// and its default check is left to the instance. An operand of `&&` or
-    /// `||` (`operand` is `None`) keeps the condition rule.
+    /// `||` (`operand` is `None`) keeps the condition rule. `sibling` is the
+    /// other operand's span, recorded with the literal; `None` beside a place.
     fn record_literal_beside_member(
         &mut self,
         literal: &Expr,
         member_read: &Expr,
         member_ty: &Ty,
         operand: Option<super::LiteralOperand>,
+        sibling: Option<Span>,
     ) {
         let Some(operand) = operand else {
             return;
@@ -417,7 +533,9 @@ impl Checker<'_, '_> {
         let Some(value) = int_literal_value(literal) else {
             return;
         };
-        let Some(member) = self.opaque_member_read(member_read, member_ty) else {
+        // A `-`, `~`, or shift of the read has the read's type, so the
+        // literal beside it is judged against that type too.
+        let Some(member) = self.opaque_value_member(member_read, member_ty) else {
             return;
         };
         let Some(function) = self.function_name.clone() else {
@@ -433,6 +551,8 @@ impl Checker<'_, '_> {
             borrow_slot: false,
             operand: Some(operand),
             expected_member: Some(member),
+            sibling,
+            fits_default: literal_fits_default(literal),
         });
     }
 
@@ -449,13 +569,21 @@ impl Checker<'_, '_> {
     /// `x + 3` has the type `T` and computes at each instance's own width.
     /// The literal is recorded with its operator so each instance judges it.
     /// An operand of `&&` or `||` (`operand` is `None`) is a condition and
-    /// keeps its own type.
-    fn adapt_literal(&mut self, expr: &Expr, target: &Ty, operand: Option<super::LiteralOperand>) -> Option<Ty> {
+    /// keeps its own type. `sibling` is the other operand's span, recorded
+    /// with the literal; `None` when the literal stands beside a place.
+    fn adapt_literal(
+        &mut self,
+        expr: &Expr,
+        target: &Ty,
+        operand: Option<super::LiteralOperand>,
+        sibling: Option<Span>,
+    ) -> Option<Ty> {
         let value = int_literal_value(expr)?;
         if let Some(operand) = operand {
             if matches!(target.kind, TyKind::Param(_)) && !target.nullable {
                 self.clear_pending_default(expr.span);
-                self.record_literal_operand(value, target, expr.span, operand);
+                let fits_default = literal_fits_default(expr);
+                self.record_literal_operand(value, target, expr.span, operand, (sibling, fits_default));
                 return Some(target.clone());
             }
         }
@@ -484,7 +612,17 @@ impl Checker<'_, '_> {
     ///
     /// The source is the literal's own concrete `i32`: the instance audit
     /// skips a source that still mentions a parameter.
-    fn record_literal_operand(&mut self, value: i128, target: &Ty, span: Span, operand: super::LiteralOperand) {
+    ///
+    /// `sibling` is the other operand's span, when the literal has one, and
+    /// `fits_default` tells whether the literal fits its own default type.
+    fn record_literal_operand(
+        &mut self,
+        value: i128,
+        target: &Ty,
+        span: Span,
+        operand: super::LiteralOperand,
+        (sibling, fits_default): (Option<Span>, bool),
+    ) {
         let Some(function) = self.function_name.clone() else {
             return;
         };
@@ -497,6 +635,8 @@ impl Checker<'_, '_> {
             borrow_slot: false,
             operand: Some(operand),
             expected_member: None,
+            sibling,
+            fits_default,
         });
     }
 
@@ -766,7 +906,7 @@ impl Checker<'_, '_> {
         judged_operand: bool,
     ) -> Ty {
         let condition_ty = self.check_condition_value(condition);
-        self.require_bool(&condition_ty, condition.span);
+        self.require_condition(condition, &condition_ty);
         let then_ty = self.check_value(then_value, expected);
         let else_ty = self.check_value(else_value, expected);
         let mut null_reported = if let Some(expected) = expected {
@@ -824,8 +964,10 @@ impl Checker<'_, '_> {
             else_ty: else_ty.clone(),
             then_span: then_value.span,
             else_span: else_value.span,
-            then_member: super::expr::member_read_name(then_value),
-            else_member: super::expr::member_read_name(else_value),
+            then_member: super::expr::member_read_name(unwrap_unsafe(then_value)),
+            else_member: super::expr::member_read_name(unwrap_unsafe(else_value)),
+            then_read: read_span_of_arm(then_value),
+            else_read: read_span_of_arm(else_value),
             then_base: super::expr::plain_binding_root(then_value),
             else_base: super::expr::plain_binding_root(else_value),
             span,
@@ -1026,10 +1168,12 @@ impl Checker<'_, '_> {
                 // operand takes the target's type exactly as it would in the
                 // equivalent binary operator.
                 let operand = Some(super::LiteralOperand::Other);
-                let value_ty = match self.adapt_literal(value, &target_ty, operand) {
+                // The target is a place, not an operation value, so the
+                // literal depends on no sibling rejection.
+                let value_ty = match self.adapt_literal(value, &target_ty, operand, None) {
                     Some(adapted) => adapted,
                     None => {
-                        self.record_literal_beside_member(value, target, &target_ty, operand);
+                        self.record_literal_beside_member(value, target, &target_ty, operand, None);
                         value_ty
                     }
                 };
@@ -1130,9 +1274,137 @@ pub(crate) fn rejected_arithmetic_operand(op: BinaryOp, left: &Ty, right: &Ty) -
     }
 }
 
+/// True when an integer literal expression fits its own default type, as
+/// the concrete checker judges a literal no context adapts: a decimal literal
+/// must fit `i32` (a negated one by its negated value), while a hex or binary
+/// literal may use the full unsigned 32-bit width. Any other expression is
+/// taken.
+fn literal_fits_default(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Int(value, Radix::Decimal) => int_fits(*value as i128, ScalarType::I32),
+        ExprKind::Int(value, _) => int_fits(*value as i128, ScalarType::U32),
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            operand,
+        } => match operand.kind {
+            ExprKind::Int(_, Radix::Decimal) => int_literal_value(expr).map_or(true, |value| int_fits(value, ScalarType::I32)),
+            ExprKind::Int(value, _) => int_fits(value as i128, ScalarType::U32),
+            _ => true,
+        },
+        _ => true,
+    }
+}
+
+/// The expression an `unsafe` wrapper holds, however many wrap it; any other
+/// expression is itself. The wrapper leaves the value and its type alone.
+fn unwrap_unsafe(expr: &Expr) -> &Expr {
+    match &expr.kind {
+        ExprKind::Unsafe(inner) => unwrap_unsafe(inner),
+        _ => expr,
+    }
+}
+
+/// The span whose start identifies a conditional arm's recorded read: the
+/// arm's own span, or the wrapped read's when the arm is an `unsafe` wrapper.
+fn read_span_of_arm(arm: &Expr) -> Span {
+    if matches!(arm.kind, ExprKind::Unsafe(_)) {
+        unwrap_unsafe(arm).span
+    } else {
+        arm.span
+    }
+}
+
+/// True for the six comparison operators: `==`, `!=`, `<`, `<=`, `>`, `>=`.
+fn is_comparison_operator(op: BinaryOp) -> bool {
+    matches!(
+        op,
+        BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
+    )
+}
+
+/// The operand a comparison operator rejects, when it rejects one:
+/// `Some(true)` for the left operand, `Some(false)` for the right, `None`
+/// when the operator takes both.
+///
+/// This is the operator-availability part of [`Checker::binary_result`],
+/// shared with the per-instance audit: `==` and `!=` need operands that
+/// support equality (a view compared with the `null` shape excepted), the
+/// ordering operators need numeric operands, and the left operand reports
+/// first. An operand still unresolved is taken.
+pub(crate) fn rejected_comparison_operand(op: BinaryOp, left: &Ty, right: &Ty) -> Option<bool> {
+    let takes: fn(&Ty) -> bool = match op {
+        BinaryOp::Eq | BinaryOp::Ne => {
+            let null_on_either_side = null_operand(left) || null_operand(right);
+            if null_on_either_side && (is_view(left) || is_view(right)) {
+                return None;
+            }
+            comparable
+        }
+        BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => orderable,
+        _ => return None,
+    };
+    if !takes(left) {
+        Some(true)
+    } else if !takes(right) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// True when an ordering operator's numeric operands cannot unify.
+///
+/// This is the conversion part of [`Checker::binary_result`]'s ordering arm,
+/// shared with the per-instance audit: two numeric operands must unify, and
+/// the report lands at the left operand. A `bool` is orderable-checked
+/// separately and is not numeric, so it never reaches this rule.
+pub(crate) fn ordering_pair_rejected(left: &Ty, right: &Ty) -> bool {
+    left.is_numeric() && right.is_numeric() && unify_numeric(left, right).is_none()
+}
+
+/// True when an arithmetic or bitwise operator's resolved operands do not
+/// unify, so the concrete checker reports `E10200` at the left operand.
+///
+/// This is the unification part of [`Checker::arithmetic`] and
+/// [`Checker::integer_result`], shared with the per-instance audit: `+ - * /`
+/// unify two numbers and `% & | ^` two integers; a shift keeps its left
+/// operand's type and unifies nothing. A pair the operator rejects for its
+/// own operands, a pointer offset, or an unresolved operand is judged
+/// elsewhere, so it is never rejected here.
+pub(crate) fn numeric_pair_rejected(op: BinaryOp, left: &Ty, right: &Ty) -> bool {
+    let takes: fn(&Ty) -> bool = match op {
+        BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div => Ty::is_numeric,
+        BinaryOp::Rem | BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor => Ty::is_integer,
+        _ => return false,
+    };
+    takes(left) && takes(right) && unify_numeric(left, right).is_none()
+}
+
+/// True when a unary `-` or `~` rejects its resolved operand.
+///
+/// This is the concrete rule of [`Checker::check_unary`], shared with the
+/// per-instance audit: `-` needs a number and `~` needs an integer. An
+/// operand still unresolved is taken, and every other unary operator is
+/// judged elsewhere.
+pub(crate) fn rejected_unary_operand(op: UnaryOp, operand: &Ty) -> bool {
+    if operand.is_unknown() || operand.is_param() {
+        return false;
+    }
+    match op {
+        UnaryOp::Neg => !operand.is_numeric(),
+        UnaryOp::BitNot => !operand.is_integer(),
+        _ => false,
+    }
+}
+
 /// The source spelling of a binary operator, for diagnostics.
 pub(crate) fn operator_spelling(op: BinaryOp) -> &'static str {
     binary_spelling(op)
+}
+
+/// The source spelling of a unary operator, for diagnostics.
+pub(crate) fn unary_operator_spelling(op: UnaryOp) -> &'static str {
+    unary_spelling(op)
 }
 
 /// Types pointer arithmetic when an operand is a raw pointer.

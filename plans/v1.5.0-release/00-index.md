@@ -30,16 +30,15 @@ those surfaces before the gate is likely to be rewritten in G2–G4. For 1.5.0:
 
 | Surface | 1.5.0 | Later |
 |---|---|---|
-| `compiler/src/codegen/` — C shapes, names, declaration order, comparison and template emission | only G0's #203 dot-call callee and #217 arithmetic type | G4 |
+| `compiler/src/codegen/` — C shapes, names, declaration order, comparison and template emission | no | G4 |
 | `compiler/src/own/` — move, drop, or lowering decisions | no | G2/G3 |
 | `compiler/src/ir/` — expression shapes | no | G3/G4 |
 | `compiler/src/sema/`, `parse/`, `types/`, `consts/` — diagnostics and front-end rules | yes | preserved |
 | `compiler/runtime/` shims, `stdlib/`, driver, installer, VS Code, docs, tests | yes | yes |
 
-G0 is the one gate batch that touches `own/instance_check.rs`; it is
-diagnostic-only apart from two targeted C-spelling fixes: #203's resolved
-dot-call callee and #217's arithmetic type. It must not change a drop, move,
-lowering, or IR-contract decision.
+G0 adds diagnostics and fixes path checking in the existing instance audit.
+It may remove a false rejection so the path reaches the existing emitter.
+It does not change move, drop, lowering, or IR-contract decisions.
 
 ## Accepted 1.5.0 scope
 
@@ -61,16 +60,15 @@ lowering, or IR-contract decision.
 | #212 | Comparisons and unary operators on a type-parameter value |
 | #213 | Mixed-sign arithmetic at an instance |
 | #216 | Condition on a type-parameter value or its member read |
-| #217 | Member read plus a literal emitted as `i32` |
-| #199 | Member read through a local holding a type-parameter member |
-| #203 | Member paths through `unsafe`, an index, or a generic dot call |
+| #217 | Reject the float/integer mismatch; retain literal-fit checks |
+| #199 | Diagnose a missing member through an inferred local |
+| #203 | Check `unsafe` and index paths and unambiguously invalid dot calls |
 | #220 | A literal compared with a rejected generic operation |
 
-G0 is diagnostic-only apart from the two targeted C-spelling fixes above. It
-may adjust `own/instance_check.rs`, but no drop, move, lowering, or IR-contract
-decision changes. The plan is
+The owner confirmed the split on 2026-12-05. #199, #203, and #217 stay open
+for their [post-G4 follow-ups](#after-g4--g0-follow-ups). The plan is
 [per-instance-check-completion](../per-instance-check-completion/00-index.md)
-(created 2026-12-04; 55 tasks; preflight pending).
+(complete; [findings and close-out](../per-instance-check-completion/05-findings.md)).
 
 ### Conditional items
 
@@ -93,7 +91,7 @@ G2 ownership work.
 | Batch | Content | Exit rule | Cut |
 |---|---|---|---|
 | B1 | Safe pre-gate work above | No `own/`, `codegen/`, `ir/`, or emitted-C change | 1.5.0 |
-| G0 | Per-instance correctness above | Diagnostics plus two targeted C-spelling fixes; no drop/lowering change | 1.5.0 |
+| G0 | Per-instance correctness above | Diagnostics and path checking; no direct emission or lowering changes | 1.5.0 |
 | G1 | #147 phase 1: crate split into front end + ownership, `ir`, `cbackend` | rustc-enforced boundary; emitted C byte-identical; allowlist recorded | 1.6.0 or later |
 | G2 | #147 phase 2: single-drop authority (R7) | shadow compare against `needs_drop`; IR verifier; delete codegen drop sites | 1.6.0 or later |
 | G3 | #147 phase 3: A-normal-form lowering | effects in source order; `spec/17-codegen.md` §2 ruling | 1.7.0 or later |
@@ -109,7 +107,7 @@ and no G1–G4 work before B1+G0 is green.
 | Plan | Scope | Status / prerequisite |
 |---|---|---|
 | `test-and-gate-integrity` (#47) | R8: fuzzer and gate reach | to create |
-| [per-instance-check-completion](../per-instance-check-completion/00-index.md) | G0: #212, #213, #216, #217, #199, #203, #220 | Plan Created 2026-12-04; 55 tasks; preflight pending |
+| [per-instance-check-completion](../per-instance-check-completion/00-index.md) | G0: #212, #213, #216, #220 and the diagnostic/path parts of #199, #203, #217 | Done 2026-12-07: 31/31, `make verify` + `make asan` passed ([findings](../per-instance-check-completion/05-findings.md)) |
 | `a500-course-workflow` | #99 and #100 | course branch rebase |
 | `amiga-runtime-fixes` | #145, #95, #146, #142, #153 | R1/R5/R9 context |
 | `runtime-size-and-format` | #85, #86, #87 | none |
@@ -173,6 +171,14 @@ emitted C or declaration order and are replaced by the typed printer.
 R12 module fills and footprint (#68, #180), R13 templates and `Array` (#84,
 #83), R14 compile-time scaling (#82, #156, #200), R11 vbcc limits (#80, #81),
 `str` slice (#75), `embed` (#158), and the 68020/FPU profile question (#15).
+
+### After G4 — G0 follow-ups
+
+| Issue | Remaining work |
+|---|---|
+| #199 | Carry the inferred local type to C emission so a valid read through the local builds and runs; today the local is emitted as `i32`, so a struct member fails the C build and a float member is silently truncated. |
+| #203 | Resolve valid opaque-receiver dot calls before emission; discover the generic instance and use its signature and symbol. |
+| #217 | Propagate the valid arithmetic result type to its destination and the emitter so the unsigned cases type-check and build. |
 
 ### Standing rules
 

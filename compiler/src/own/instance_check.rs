@@ -59,13 +59,19 @@ pub fn check(
     check_not_lend_requirements(program, sema, mono, diagnostics);
     check_iterable_requirements(program, sema, mono, diagnostics);
     check_opaque_projections(program, sema, mono, diagnostics);
+    check_opaque_dot_calls(loaded, program, sema, mono, diagnostics);
     check_raw_cast_requirements(program, sema, mono, diagnostics);
     check_opaque_indexes(program, sema, mono, diagnostics);
     check_opaque_member_uses(program, sema, mono, diagnostics);
     check_opaque_conditionals(program, sema, mono, diagnostics);
     check_opaque_null_comparisons(program, sema, mono, diagnostics);
-    check_opaque_comparisons(program, sema, mono, diagnostics);
+    // The arithmetic audit runs first: a comparison or unary operator whose
+    // operand is an operation an instance rejected has no operand type there,
+    // so it adds no dependent report.
     let rejected_arithmetic = check_opaque_arithmetic(program, sema, mono, diagnostics);
+    check_opaque_comparisons(program, sema, mono, &rejected_arithmetic, diagnostics);
+    check_opaque_unaries(program, sema, mono, &rejected_arithmetic, diagnostics);
+    check_opaque_conditions(program, sema, mono, &rejected_arithmetic, diagnostics);
     check_len_operand_requirements(program, mono, diagnostics);
     check_template_placeholder_requirements(program, mono, diagnostics);
     check_deferred_conversions(program, sema, mono, &rejected_arithmetic, diagnostics);
@@ -1994,17 +2000,22 @@ func main(): i32 { return 0; }
         let sema = sema_of(
             "module test;\nstruct W<T> { v: T; }\nstruct R { v: raw W<i32>; }\nfunc main(): i32 { return 0; }\n",
         );
-        let path = vec!["v".to_owned(), "v".to_owned()];
+        let step = |in_unsafe: bool| crate::sema::ProjectionStep::Member {
+            name: "v".to_owned(),
+            in_unsafe,
+        };
+        let path = vec![step(false), step(false)];
+        let wrapped = vec![step(true), step(true)];
         let w = |inner: Ty| Ty::struct_with("W", vec![inner]);
 
-        match resolve_projection_path(&sema, &w(w(Ty::i32_ty())), &path, false) {
+        match resolve_projection_path(&sema, &w(w(Ty::i32_ty())), &path, true) {
             ProjectionPath::Resolved { owner, member } => {
                 assert_eq!(owner, w(Ty::i32_ty()));
                 assert_eq!(member, Ty::i32_ty());
             }
             _ => panic!("a two-level W resolves `v.v`"),
         }
-        match resolve_projection_path(&sema, &w(Ty::i32_ty()), &path, false) {
+        match resolve_projection_path(&sema, &w(Ty::i32_ty()), &path, true) {
             ProjectionPath::Missing { member, owner } => {
                 assert_eq!(member, "v");
                 assert_eq!(owner, Ty::i32_ty());
@@ -2013,11 +2024,15 @@ func main(): i32 { return 0; }
         }
         let r = Ty::struct_("R");
         assert!(matches!(
-            resolve_projection_path(&sema, &r, &path, false),
-            ProjectionPath::NeedsUnsafe
+            resolve_projection_path(&sema, &r, &path, true),
+            ProjectionPath::NeedsUnsafe(crate::ffi::UnsafeOp::Deref)
         ));
         assert!(matches!(
-            resolve_projection_path(&sema, &r, &path, true),
+            resolve_projection_path(&sema, &r, &wrapped, true),
+            ProjectionPath::Resolved { .. }
+        ));
+        assert!(matches!(
+            resolve_projection_path(&sema, &r, &path, false),
             ProjectionPath::Resolved { .. }
         ));
         let param = Ty {
@@ -2025,9 +2040,418 @@ func main(): i32 { return 0; }
             nullable: false,
         };
         assert!(matches!(
-            resolve_projection_path(&sema, &param, &path, false),
+            resolve_projection_path(&sema, &param, &path, true),
             ProjectionPath::Unresolved
         ));
+    }
+
+    /// Every comparison operator over an opaque operand is recorded with its
+    /// operator, and an integer literal operand is marked as one, on either
+    /// side.
+    #[test]
+    fn comparisons_record_every_operator_and_their_literal_operands() {
+        use crate::ast::BinaryOp;
+        let sema = sema_of(
+            "module test;\nfunc f<T>(x: T, y: T): bool { return x == 1 && x < y && 1 >= x; }\nfunc main(): i32 { return 0; }\n",
+        );
+        let recorded: Vec<(BinaryOp, bool, bool)> = sema
+            .opaque_comparisons
+            .iter()
+            .map(|comparison| (comparison.op, comparison.left.literal, comparison.right.literal))
+            .collect();
+        assert_eq!(
+            recorded,
+            [(BinaryOp::Eq, false, true), (BinaryOp::Lt, false, false), (BinaryOp::Ge, true, false)]
+        );
+    }
+
+    /// `-` and `~` record a type-parameter operand and a member read on an
+    /// opaque base; a concrete operand and `!` record nothing.
+    #[test]
+    fn unary_records_cover_parameter_and_member_operands_only() {
+        use crate::ast::UnaryOp;
+        let sema = sema_of(
+            "module test;\nstruct W<T> { v: T; }\nfunc f<T, U>(x: T, c: U, b: bool, n: i32): i32 {\n    let a = -x;\n    let d = ~c.v;\n    let e = -n;\n    let g = !b;\n    return 0;\n}\nfunc main(): i32 { return 0; }\n",
+        );
+        let recorded: Vec<(UnaryOp, bool)> = sema
+            .opaque_unaries
+            .iter()
+            .map(|unary| (unary.op, unary.operand.member.is_some()))
+            .collect();
+        assert_eq!(recorded, [(UnaryOp::Neg, false), (UnaryOp::BitNot, true)]);
+    }
+
+    /// The shared rules mirror the concrete operator table: equality needs a
+    /// comparable operand, ordering a number, `-` a number and `~` an
+    /// integer, the left operand reports first, and an unresolved operand is
+    /// taken.
+    #[test]
+    fn the_shared_comparison_and_unary_rules_mirror_the_concrete_table() {
+        use crate::ast::{BinaryOp, ScalarType, UnaryOp};
+        let s = Ty::struct_("S");
+        let boolean = Ty::boolean();
+        let float = Ty::scalar(ScalarType::F64);
+        let unsigned = Ty::scalar(ScalarType::U32);
+        let int = Ty::i32_ty();
+        let rejected = crate::sema::rejected_comparison_operand;
+        assert_eq!(rejected(BinaryOp::Eq, &s, &int), Some(true));
+        assert_eq!(rejected(BinaryOp::Ne, &int, &s), Some(false));
+        assert_eq!(rejected(BinaryOp::Eq, &boolean, &int), None);
+        assert_eq!(rejected(BinaryOp::Lt, &boolean, &int), Some(true));
+        assert_eq!(rejected(BinaryOp::Ge, &float, &int), None);
+        assert_eq!(rejected(BinaryOp::Le, &Ty::unknown(), &s), Some(false));
+        assert!(crate::sema::ordering_pair_rejected(&unsigned, &int));
+        assert!(!crate::sema::ordering_pair_rejected(&int, &int));
+        assert!(!crate::sema::ordering_pair_rejected(&boolean, &int));
+        assert!(crate::sema::rejected_unary_operand(UnaryOp::Neg, &s));
+        assert!(!crate::sema::rejected_unary_operand(UnaryOp::Neg, &float));
+        assert!(crate::sema::rejected_unary_operand(UnaryOp::BitNot, &float));
+        assert!(!crate::sema::rejected_unary_operand(UnaryOp::BitNot, &unsigned));
+        assert!(!crate::sema::rejected_unary_operand(UnaryOp::BitNot, &Ty::unknown()));
+    }
+
+    /// An ordering whose instance pairs numbers that do not unify reports the
+    /// concrete conversion at the left operand, once.
+    #[test]
+    fn an_ordering_pair_that_does_not_unify_reports_the_conversion() {
+        // A literal beside a parameter gives the operation that parameter's
+        // type, so an operation value is judged too.
+        for operand in ["x", "(x + 1)"] {
+            let source = format!(
+                "module test;\nfunc lt<T, U>(x: T, y: U): bool {{ return {operand} < y; }}\nfunc main(): i32 {{\n    let a: u32 = 1;\n    let b: i32 = 2;\n    let r = lt(a, b);\n    return 0;\n}}\n"
+            );
+            assert_eq!(
+                errors(&source),
+                [("E10200".to_owned(), "cannot convert 'u32' to 'i32' implicitly".to_owned())],
+                "{operand}"
+            );
+        }
+    }
+
+    /// A rejected `+ - * /` has no type, so a comparison or a negation over
+    /// it adds no report of its own, while the comparison's other operand is
+    /// still judged; a rejected shift keeps its left operand's type, so the
+    /// value around it is judged by that type, as in the concrete checker.
+    #[test]
+    fn a_rejected_operation_suppresses_only_the_reports_that_depend_on_its_type() {
+        let at_s = |body: &str| {
+            errors(&format!(
+                "module test;\nstruct S {{ v: i32; }}\nfunc f<T>(x: T): bool {{ {body} }}\nfunc main(): i32 {{\n    let r = f(S {{ v: 1 }});\n    return 0;\n}}\n"
+            ))
+        };
+        let plus = ("E10222".to_owned(), "operator '+' is not defined for 'S'".to_owned());
+        let shift = ("E10222".to_owned(), "operator '<<' is not defined for 'S'".to_owned());
+        assert_eq!(at_s("return (x + 1) < 1;"), [plus.clone()]);
+        assert_eq!(
+            at_s("return -(x + 1) == x;"),
+            [plus, ("E10222".to_owned(), "operator '==' is not defined for 'S'".to_owned())]
+        );
+        assert_eq!(
+            at_s("let n = -(x << 1); return true;"),
+            [shift, ("E10222".to_owned(), "operator '-' is not defined for 'S'".to_owned())]
+        );
+    }
+
+    /// The shared unification rule mirrors the concrete one: `+ - * /` unify
+    /// numbers, `% & | ^` integers, only a same-kind widening unifies, and a
+    /// shift or a pointer offset never unifies anything.
+    #[test]
+    fn the_shared_numeric_pair_rule_mirrors_the_concrete_unification() {
+        use crate::ast::{BinaryOp, ScalarType};
+        let unsigned = Ty::scalar(ScalarType::U32);
+        let float = Ty::scalar(ScalarType::F64);
+        let narrow = Ty::scalar(ScalarType::U8);
+        let wide = Ty::scalar(ScalarType::U16);
+        let int = Ty::i32_ty();
+        let rejected = crate::sema::numeric_pair_rejected;
+        assert!(rejected(BinaryOp::Add, &unsigned, &int));
+        assert!(rejected(BinaryOp::Mul, &float, &int));
+        assert!(rejected(BinaryOp::Rem, &unsigned, &int));
+        assert!(rejected(BinaryOp::Add, &narrow, &int));
+        assert!(!rejected(BinaryOp::Add, &narrow, &wide));
+        assert!(!rejected(BinaryOp::Rem, &float, &int));
+        assert!(!rejected(BinaryOp::Shl, &unsigned, &int));
+        let pointer = Ty {
+            kind: TyKind::Raw(Box::new(int.clone())),
+            nullable: false,
+        };
+        assert!(!rejected(BinaryOp::Add, &pointer, &int));
+    }
+
+    /// An operation whose operands do not unify reports once at its left
+    /// operand and keeps a type, so its value's conversion adds nothing and a
+    /// literal compared with it is still judged; a `+` rejected for a `bool`
+    /// operand has no type, so the literal keeps its own `i32`: its `bool`
+    /// pairing is dropped and only its fit there is judged.
+    #[test]
+    fn a_rejected_operation_marks_its_value_typed_or_untyped() {
+        let program = |decl: &str, call: &str| {
+            format!("module test;\n{decl}\nfunc main(): i32 {{\n    let r = {call};\n    return 0;\n}}\n")
+        };
+        let mixed = program("func add<T, U>(x: T, y: U): T { return x + y; }", "add(1.5, 2)");
+        assert_eq!(
+            errors(&mixed),
+            [("E10200".to_owned(), "cannot convert 'f64' to 'i32' implicitly".to_owned())]
+        );
+        let untyped = program("func f<T>(x: T): bool { return (x + 1) == 2; }", "f(true)");
+        assert_eq!(errors_of(&untyped, "E10200"), Vec::<String>::new());
+        let wide = program("func f<T>(x: T): bool { return (x + 1) == 3000000000; }", "f(true)");
+        assert_eq!(errors_of(&wide, "E10200"), Vec::<String>::new());
+        assert_eq!(errors_of(&wide, "E10202"), ["literal does not fit 'i32'".to_owned()]);
+        let typed = program("func f<T>(x: T, n: i32): bool { return (x << n) == 1; }", "f(true, 1)");
+        assert_eq!(
+            errors_of(&typed, "E10200"),
+            ["cannot convert 'i32' to 'bool' implicitly".to_owned()]
+        );
+    }
+
+    /// A literal beside another operand records that operand as its sibling;
+    /// a compound assignment's literal stands beside a place and records none.
+    #[test]
+    fn a_literal_records_its_sibling_operand_only_beside_an_operation() {
+        let sema = sema_of(
+            "module test;\nfunc f<T>(x: T): T {\n    let y = x;\n    y += 1;\n    return (x + 2) * 3;\n}\nfunc main(): i32 { return 0; }\n",
+        );
+        let siblings: Vec<bool> = sema
+            .opaque_conversions
+            .iter()
+            .filter(|conversion| conversion.operand.is_some())
+            .map(|conversion| conversion.sibling.is_some())
+            .collect();
+        assert_eq!(siblings, [false, true, true]);
+    }
+
+    /// A read through an inferred local initialized from an opaque member
+    /// read records the initializer's read as its origin, in the dotted and
+    /// the postfix spelling; a local declared with a type, or shadowed by
+    /// one, records nothing.
+    #[test]
+    fn a_read_through_a_local_records_the_initializer_read_as_its_origin() {
+        let sema = sema_of(
+            "module test;\nstruct W<T> { v: T; }\nfunc g<U>(c: U): i32 {\n    let d = c.v;\n    let a = d.v;\n    let b = (d).v.v;\n    let e = W<i32> { v: 1 };\n    let f = e.v;\n    return 0;\n}\nfunc main(): i32 { return 0; }\n",
+        );
+        let shapes: Vec<(bool, Vec<String>)> = sema
+            .opaque_projections
+            .iter()
+            .map(|projection| (projection.origin.is_some(), projection.path.clone()))
+            .collect();
+        let path = |members: &[&str]| members.iter().map(|member| (*member).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            shapes,
+            [(false, path(&["v"])), (true, path(&["v"])), (true, path(&["v", "v"]))]
+        );
+        let origin = sema.opaque_projections[1].origin.as_ref().map(|(member, read)| (member.as_str(), *read));
+        assert_eq!(origin, Some(("v", sema.opaque_projections[0].span)));
+    }
+
+    /// The base of a read through a local is the initializer read's type at
+    /// the instance, a chain of locals resolves step by step, and a chain past
+    /// the depth bound stays unresolved.
+    #[test]
+    fn a_read_through_a_local_resolves_from_its_initializer() {
+        let source = |body: &str, call: &str| {
+            format!("module test;\nstruct W<T> {{ v: T; }}\nfunc g<U>(c: U): i32 {{ {body} }}\nfunc main(): i32 {{\n    let r = g({call});\n    return 0;\n}}\n")
+        };
+        let missing = source("let d = c.v; let e = d.v; return e.v;", "W<W<i32>> { v: W<i32> { v: 7 } }");
+        assert_eq!(errors_of(&missing, "E10212"), ["'v' is not a member of 'i32'".to_owned()]);
+        let valid = source("let d = c.v; let e = d.v; return e.v;", "W<W<W<i32>>> { v: W<W<i32>> { v: W<i32> { v: 7 } } }");
+        assert_eq!(errors_of(&valid, "E10212"), Vec::<String>::new());
+
+        let sema = sema_of("module test;\nfunc main(): i32 { return 0; }\n");
+        let span = Span::new(SourceMap::new().add_file("x.clo".to_owned(), String::new()), 0, 1);
+        let unbounded = crate::sema::OpaqueProjection::new("g".to_owned(), Ty::unknown(), Some(("v".to_owned(), span)), "v", false, span);
+        assert!(projection_base_at(&sema, &unbounded, &BTreeMap::new(), RAW_CAST_OPERAND_DEPTH_LIMIT).is_unknown());
+    }
+
+    /// A float member beside an integer literal that fits its default type
+    /// reports the pair at the left operand, on either side; a literal that
+    /// does not fit keeps its sole fit report, and an integer member takes the
+    /// literal.
+    #[test]
+    fn a_float_member_beside_an_integer_literal_reports_the_pair() {
+        let program = |body: &str, holder: &str| {
+            format!("module test;\nstruct F {{ v: f64; }}\nstruct I {{ v: i32; }}\nfunc g<U>(c: U): bool {{ {body} }}\nfunc main(): i32 {{\n    let r = g({holder});\n    return 0;\n}}\n")
+        };
+        let mismatch = |from: &str, to: &str| ("E10200".to_owned(), format!("cannot convert '{from}' to '{to}' implicitly"));
+        assert_eq!(errors(&program("return c.v + 4 > c.v;", "F { v: 2.5 }")), [mismatch("f64", "i32")]);
+        assert_eq!(errors(&program("return 4 * c.v > c.v;", "F { v: 2.5 }")), [mismatch("i32", "f64")]);
+        assert_eq!(
+            errors(&program("return c.v + 4000000000 > c.v;", "F { v: 2.5 }")),
+            [("E10202".to_owned(), "literal does not fit 'i32'".to_owned())]
+        );
+        assert_eq!(errors(&program("return c.v + 4 > c.v;", "I { v: 2 }")), []);
+    }
+
+    /// A path records each member access with its own `unsafe` scope and
+    /// each index step: `(unsafe c.v).v` has the first access inside the
+    /// wrapper and the second outside, and `c.v[1].w` an index between its
+    /// members.
+    #[test]
+    fn a_path_records_its_steps_and_their_unsafe_scope() {
+        use crate::sema::ProjectionStep;
+        let sema = sema_of(
+            "module test;\nfunc g<U>(c: U): i32 {\n    let a = (unsafe c.v).v;\n    let b = c.v[1].w;\n    return 0;\n}\nfunc main(): i32 { return 0; }\n",
+        );
+        let member = |name: &str, in_unsafe: bool| ProjectionStep::Member {
+            name: name.to_owned(),
+            in_unsafe,
+        };
+        let steps: Vec<Vec<ProjectionStep>> = sema.opaque_projections.iter().map(|projection| projection.steps.clone()).collect();
+        let index_step = sema.opaque_projections[1].steps[1].clone();
+        assert!(matches!(index_step, ProjectionStep::Index { in_unsafe: false, constant: Some(1), .. }));
+        assert_eq!(
+            steps,
+            [
+                vec![member("v", true), member("v", false)],
+                vec![member("v", false), index_step, member("w", false)],
+            ]
+        );
+    }
+
+    /// The resolver reports a missing member before a raw step's gate, gates
+    /// a raw step outside `unsafe` only when asked to, and an index step
+    /// yields the element.
+    #[test]
+    fn a_path_resolves_index_steps_and_judges_members_before_the_gate() {
+        use crate::sema::ProjectionStep;
+        let sema = sema_of(
+            "module test;\nstruct W<T> { v: T; }\nstruct R { v: raw W<i32>; }\nfunc main(): i32 { return 0; }\n",
+        );
+        let member = |name: &str, in_unsafe: bool| ProjectionStep::Member {
+            name: name.to_owned(),
+            in_unsafe,
+        };
+        let r = Ty::struct_("R");
+        let missing = [member("v", true), member("w", false)];
+        assert!(matches!(
+            resolve_projection_path(&sema, &r, &missing, true),
+            ProjectionPath::Missing { member, .. } if member == "w"
+        ));
+        let outside = [member("v", true), member("v", false)];
+        assert!(matches!(resolve_projection_path(&sema, &r, &outside, true), ProjectionPath::NeedsUnsafe(_)));
+        assert!(matches!(resolve_projection_path(&sema, &r, &outside, false), ProjectionPath::Resolved { .. }));
+        let w = Ty::struct_with("W", vec![Ty::i32_ty()]);
+        let row = Ty::array(w.clone(), vec![Some(2)]);
+        let span = Span::new(SourceMap::new().add_file("x.clo".to_owned(), String::new()), 0, 1);
+        let index = |constant: Option<i128>| ProjectionStep::Index {
+            in_unsafe: false,
+            constant,
+            base: span,
+            index: span,
+        };
+        let indexed = [index(Some(1)), member("v", false)];
+        match resolve_projection_path(&sema, &row, &indexed, true) {
+            ProjectionPath::Resolved { owner, member } => {
+                assert_eq!(owner, w);
+                assert_eq!(member, Ty::i32_ty());
+            }
+            _ => panic!("an index step yields the element"),
+        }
+        let past = [index(Some(5)), member("v", false)];
+        assert!(matches!(
+            resolve_projection_path(&sema, &row, &past, true),
+            ProjectionPath::OutOfRange { value: 5, .. }
+        ));
+        assert!(matches!(resolve_projection_path(&sema, &row, &past, false), ProjectionPath::Resolved { .. }));
+        assert!(matches!(
+            resolve_projection_path(&sema, &w, &indexed, true),
+            ProjectionPath::NotIndexable { .. }
+        ));
+        // A missing member after a gated step is reported instead of the gate.
+        let later = [member("v", false), member("v", false), member("w", false)];
+        assert!(matches!(
+            resolve_projection_path(&sema, &r, &later, true),
+            ProjectionPath::Missing { member, .. } if member == "w"
+        ));
+    }
+
+    /// The dot-call lookup on a resolved receiver: a non-callable field wins
+    /// over a free function of the same name, a callable field or any
+    /// candidate abstains, and a name nothing offers reports `E10212`.
+    #[test]
+    fn a_dot_call_on_a_member_read_repeats_the_concrete_lookup() {
+        let program = |decls: &str, body: &str| {
+            format!("module test;\nstruct W<T> {{ v: T; }}\nstruct H {{ v: W<i32>; }}\n{decls}\nfunc g<U>(c: U): i32 {{ {body} }}\nfunc main(): i32 {{\n    let r = g(H {{ v: W<i32> {{ v: 1 }} }});\n    return 0;\n}}\n")
+        };
+        let field = program("func v(w: W<i32>): i32 { return w.v; }", "return c.v.v();");
+        assert_eq!(errors(&field), [("E10309".to_owned(), "value of type 'i32' is not callable".to_owned())]);
+        let missing = program("", "return (c.v).missing();");
+        assert_eq!(errors(&missing), [("E10212".to_owned(), "'missing' is not a member of 'W<i32>'".to_owned())]);
+        let candidate = program("func get(w: W<i32>): i32 { return w.v; }", "return c.v.get();");
+        assert_eq!(errors_of(&candidate, "E10212"), Vec::<String>::new());
+        let length = program("", "return i32(c.v.len());");
+        assert_eq!(errors_of(&length, "E10212"), Vec::<String>::new());
+    }
+
+    /// Every condition position records an opaque operand once: `if`, the
+    /// loops, `?:`, `assert`, both `&&` operands, and `!`; a `?:` written as
+    /// the condition keeps its own duty and records nothing.
+    #[test]
+    fn every_condition_position_records_its_opaque_operand_once() {
+        let sema = sema_of(
+            "module test;\nstruct W<T> { v: T; }\nfunc f<T, U>(c: T, w: U, b: bool): i32 {\n    if (c) { return 1; }\n    while (w.v) { return 2; }\n    do { } while (c);\n    for (; c;) { return 3; }\n    assert(c, \"m\");\n    let x = c && !c;\n    let y = c ? 1 : 2;\n    if (b ? c : c) { return 4; }\n    return 0;\n}\nfunc main(): i32 { return 0; }\n",
+        );
+        let members: Vec<bool> = sema
+            .opaque_conditions
+            .iter()
+            .map(|condition| condition.operand.member.is_some())
+            .collect();
+        assert_eq!(members, [false, true, false, false, false, false, false, false]);
+    }
+
+    /// A condition reports once per site at its first non-`bool` instance; a
+    /// `bool` instance, a rejected sum, and a `?:` condition add nothing more.
+    #[test]
+    fn a_condition_reports_once_and_only_for_a_non_bool_instance() {
+        let program = |decl: &str, calls: &str| {
+            format!("module test;\nstruct S {{ v: i32; }}\n{decl}\nfunc main(): i32 {{\n{calls}\n    return 0;\n}}\n")
+        };
+        let twice = program(
+            "func g<T>(c: T): bool { if (c) { return true; } return false; }",
+            "    let a = g(1);\n    let b = g(2);\n    let t = g(true);",
+        );
+        assert_eq!(errors_of(&twice, "E10218"), ["condition must be 'bool'".to_owned()]);
+        let rejected = program("func g<T>(x: T): bool { return !(x + 1); }", "    let a = g(S { v: 1 });");
+        assert_eq!(
+            errors(&rejected),
+            [("E10222".to_owned(), "operator '+' is not defined for 'S'".to_owned())]
+        );
+        let ternary = program("func g<T>(c: T): bool { if (true ? c : c) { return true; } return false; }", "    let a = g(1);");
+        assert_eq!(errors_of(&ternary, "E10218").len(), 1);
+    }
+
+    /// A `-`, `~`, or shift of a member read on an opaque base has the read's
+    /// type, so the comparison around it is recorded with that read and
+    /// judged per instance. A sum with a literal takes a declaration fallback
+    /// type and records no comparison.
+    #[test]
+    fn a_negated_or_shifted_member_read_is_recorded_through_its_read() {
+        let sema = sema_of(
+            "module test;\nstruct W<T> { v: T; }\nfunc f<U>(c: U, n: i32): bool { return -c.v < n && ~(c.v) < n && (c.v << 1) < n && (c.v + 1) < n; }\nfunc main(): i32 { return 0; }\n",
+        );
+        let members: Vec<bool> = sema
+            .opaque_comparisons
+            .iter()
+            .map(|comparison| comparison.left.member.is_some())
+            .collect();
+        assert_eq!(members, [true, true, true]);
+    }
+
+    /// The declaration already judged an operand whose type it knew, so the
+    /// instance does not report the other operand a second time, and a
+    /// literal's `bool` pairing is reported by the literal's record alone.
+    #[test]
+    fn a_verdict_owned_elsewhere_is_not_repeated_at_the_instance() {
+        let typed = "module test;\nstruct S { v: i32; }\nstruct W<T> { v: T; }\nfunc g<T>(x: T, w: W<i32>): bool { return w == x; }\nfunc main(): i32 {\n    let r = g(S { v: 1 }, W<i32> { v: 1 });\n    return 0;\n}\n";
+        assert_eq!(
+            errors(typed),
+            [("E10222".to_owned(), "operator '==' is not defined for 'W<i32>'".to_owned())]
+        );
+        let literal = "module test;\nfunc eq<T>(x: T): bool { return x == 1; }\nfunc main(): i32 {\n    let r = eq(true);\n    return 0;\n}\n";
+        assert_eq!(
+            errors(literal),
+            [("E10200".to_owned(), "cannot convert 'i32' to 'bool' implicitly".to_owned())]
+        );
     }
 }
 
@@ -2115,15 +2539,14 @@ fn check_opaque_projections(
                 continue;
             }
             let bound = crate::types::instance_bindings(&params, &instance.args);
-            let substituted = crate::types::substitute(&projection.ty, &bound);
-            match resolve_projection_path(sema, &substituted, &projection.path, projection.in_unsafe) {
+            let substituted = projection_base(sema, projection, &bound);
+            match resolve_projection_path(sema, &substituted, &projection.steps, true) {
                 ProjectionPath::Resolved { .. } | ProjectionPath::Unresolved => continue,
                 // A member reached through a substituted raw pointer is an
                 // implied dereference. The declaration cannot see the raw
                 // kind, so the unsafe gate is judged here unless the read
                 // sits inside an `unsafe` block.
-                ProjectionPath::NeedsUnsafe => {
-                    let op = crate::ffi::UnsafeOp::Deref;
+                ProjectionPath::NeedsUnsafe(op) => {
                     diagnostics.push(
                         Diagnostic::error(op.code(), op.message(), projection.span)
                             .with_help(op.help()),
@@ -2139,10 +2562,143 @@ fn check_opaque_projections(
                         .with_help("check the declaration or the spelling"),
                     );
                 }
+                ProjectionPath::NotIndexable { ty, span } => {
+                    diagnostics.push(
+                        Diagnostic::error("E10209", format!("type '{}' cannot be indexed", ty.display()), span)
+                            .with_help("arrays, slices, and `str` are indexable"),
+                    );
+                }
+                ProjectionPath::OutOfRange { value, row, span } => {
+                    diagnostics.push(
+                        Diagnostic::error("E10216", format!("index {value} is out of range for '{row}'"), span)
+                            .with_help("fix the index or the extent"),
+                    );
+                    // The element's type is still known past the range check,
+                    // so a missing member after it is an independent report,
+                    // as in the concrete checker.
+                    if let ProjectionPath::Missing { member, owner } =
+                        resolve_projection_path(sema, &substituted, &projection.steps, false)
+                    {
+                        diagnostics.push(
+                            Diagnostic::error(
+                                "E10212",
+                                format!("'{member}' is not a member of '{}'", owner.display()),
+                                projection.span,
+                            )
+                            .with_help("check the declaration or the spelling"),
+                        );
+                    }
+                }
             }
             break;
         }
     }
+}
+
+/// Repeats the concrete dot-call lookup on each instance's receiver.
+///
+/// The declaration cannot look up a call on a receiver that is a member read
+/// of a type-parameter value; each instance resolves the receiver and applies
+/// the lookup's order: a field wins, and a non-callable one reports `E10309`
+/// even when a free function shares its name; then the growable array's
+/// operations, a caller-visible receiver-taking free function, a function the
+/// receiver struct's module declares for the caller (its own module, or an
+/// export), and the intrinsic `len`. A name none of them offers reports
+/// `E10212`. A receiver that stays unresolved, a field whose type still names
+/// a parameter, or any candidate leaves the call to the ordinary rules. One
+/// site reports once, at its first offending instance.
+fn check_opaque_dot_calls(
+    loaded: &Loaded,
+    program: &ProgramInfo,
+    sema: &SemaOutput,
+    mono: &Monomorphization,
+    diagnostics: &mut Diagnostics,
+) {
+    let mut reported = BTreeSet::new();
+    for call in &sema.opaque_dot_calls {
+        let Some(Callee::User(decl)) = program.callee(&call.function) else {
+            continue;
+        };
+        let params = type_param_names(&decl.type_params);
+        for instance in mono.instances() {
+            if instance.function != call.function {
+                continue;
+            }
+            let bindings = crate::types::instance_bindings(&params, &instance.args);
+            let (member, read) = &call.receiver;
+            let receiver = opaque_member_type(sema, &call.function, *read, member, &bindings);
+            if receiver.is_unknown() || crate::types::contains_param(&receiver) {
+                continue;
+            }
+            let Some(report) = dot_call_report(loaded, sema, call, &receiver) else {
+                continue;
+            };
+            if reported.insert(site_key(&call.function, call.span)) {
+                diagnostics.push(report);
+            }
+            break;
+        }
+    }
+}
+
+/// The concrete lookup's report for one dot call on a resolved receiver, if
+/// it reports.
+fn dot_call_report(
+    loaded: &Loaded,
+    sema: &SemaOutput,
+    call: &crate::sema::OpaqueDotCall,
+    receiver: &Ty,
+) -> Option<Diagnostic> {
+    let name = call.name.as_str();
+    let structure = match &receiver.kind {
+        TyKind::Struct(..) => Some(receiver),
+        TyKind::Raw(inner) if matches!(inner.kind, TyKind::Struct(..)) => Some(&**inner),
+        _ => None,
+    };
+    if let Some(field) = structure.and_then(|structure| sema.table.instance_field(structure, name)) {
+        if matches!(field.kind, TyKind::Func(_)) || field.is_unknown() || crate::types::contains_param(&field) {
+            return None;
+        }
+        return Some(
+            Diagnostic::error("E10309", format!("value of type '{}' is not callable", field.display()), call.span)
+                .with_help("call a function or a func-typed value"),
+        );
+    }
+    let receiving = |module: &str| {
+        sema.table
+            .function(module, name)
+            .is_some_and(|signature| !signature.params.is_empty())
+    };
+    let struct_name = match &receiver.kind {
+        TyKind::Struct(struct_name, _) => Some(struct_name.as_str()),
+        _ => None,
+    };
+    if struct_name == Some("Array") && sema.table.function("std.mem", name).is_some() {
+        return None;
+    }
+    if call.free_candidate || name == "len" {
+        return None;
+    }
+    if let Some(module) = struct_name.and_then(|struct_name| struct_module(loaded, struct_name)) {
+        if (module == call.module || loaded.module_exports(module, name)) && receiving(module) {
+            return None;
+        }
+    }
+    Some(
+        Diagnostic::error("E10212", format!("'{name}' is not a member of '{}'", receiver.display()), call.span)
+            .with_help("check the declaration or the spelling"),
+    )
+}
+
+/// The module that declares the struct `name`, as the dot-call lookup finds
+/// it.
+fn struct_module<'a>(loaded: &'a Loaded, name: &str) -> Option<&'a str> {
+    loaded.modules.values().find_map(|module| {
+        module.items.iter().find_map(|item| match item {
+            crate::ast::Item::Struct(decl) if decl.name == name => Some(module.name.as_str()),
+            _ => None,
+        })
+    })
 }
 
 /// How an opaque read's member path resolves on one instance's base type.
@@ -2153,41 +2709,97 @@ enum ProjectionPath {
     /// A step's type still names a parameter or is unknown, so this instance
     /// cannot judge the read.
     Unresolved,
-    /// A step reads through a `raw` pointer outside `unsafe`.
-    NeedsUnsafe,
+    /// A step reads through a `raw` pointer outside `unsafe`; the operation
+    /// names the gate the step needs.
+    NeedsUnsafe(crate::ffi::UnsafeOp),
+    /// An index step on a value of type `ty`, which has no index; `span` is
+    /// the indexed value's.
+    NotIndexable { ty: Ty, span: Span },
+    /// A constant index `value` past the first extent of `row` (spelled as
+    /// the concrete rule spells it); `span` is the index's.
+    OutOfRange { value: i128, row: String, span: Span },
     /// `owner` has no member named `member`.
     Missing { member: String, owner: Ty },
 }
 
-/// Resolves an opaque read's whole member path on a substituted base, one
-/// step at a time, exactly as the same read on a concrete value is typed.
+/// Resolves an opaque read's whole path on a substituted base, one step at a
+/// time, exactly as the same read on a concrete value is typed.
 ///
-/// Every step is judged on the type the previous step produced: a step
-/// through a `raw` pointer needs `unsafe` (unless `in_unsafe`), and a member
-/// the step's type does not have stops the walk at that member.
-fn resolve_projection_path(sema: &SemaOutput, base: &Ty, path: &[String], in_unsafe: bool) -> ProjectionPath {
+/// Every step is judged on the type the previous step produced. A member the
+/// step's type does not have, or an index of a value that has no index,
+/// stops the walk there. With `judge` set, as for the read's own audit, a
+/// constant index past a fixed first extent stops it too, and a step through
+/// a `raw` pointer outside an `unsafe` wrapper needs the gate: a member access
+/// needs it for the dereference, an index for the pointer arithmetic. The
+/// gate is reported only when no later step fails, as the concrete checker
+/// reports a failed lookup alone. The audits that only need the read's type
+/// leave those judgments to the read's own audit. An index step yields the
+/// element (`index_element`).
+fn resolve_projection_path(
+    sema: &SemaOutput,
+    base: &Ty,
+    steps: &[crate::sema::ProjectionStep],
+    judge: bool,
+) -> ProjectionPath {
     let mut owner = base.clone();
     let mut member = base.clone();
-    for name in path {
-        owner = member;
-        if crate::types::contains_param(&owner) || owner.is_unknown() {
+    let mut gate = None;
+    for step in steps {
+        if crate::types::contains_param(&member) || member.is_unknown() {
             return ProjectionPath::Unresolved;
         }
-        if matches!(owner.kind, TyKind::Raw(_)) && !in_unsafe {
-            return ProjectionPath::NeedsUnsafe;
+        let raw = matches!(member.kind, TyKind::Raw(_));
+        match step {
+            crate::sema::ProjectionStep::Member { name, in_unsafe } => {
+                owner = member;
+                if !projection_resolves(sema, &owner, name) {
+                    return ProjectionPath::Missing {
+                        member: name.clone(),
+                        owner,
+                    };
+                }
+                if raw && judge && !in_unsafe && gate.is_none() {
+                    gate = Some(crate::ffi::UnsafeOp::Deref);
+                }
+                let Some(next) = resolved_member_ty(sema, &owner, name) else {
+                    return ProjectionPath::Unresolved;
+                };
+                member = next;
+            }
+            crate::sema::ProjectionStep::Index {
+                in_unsafe,
+                constant,
+                base,
+                index,
+            } => {
+                let element = crate::types::index_element(&member);
+                if element.is_unknown() {
+                    return ProjectionPath::NotIndexable { ty: member, span: *base };
+                }
+                if judge {
+                    if let (TyKind::Array { element: row, extents }, Some(value)) = (&member.kind, constant) {
+                        if let Some(Some(extent)) = extents.first() {
+                            if *value < 0 || *value >= *extent as i128 {
+                                return ProjectionPath::OutOfRange {
+                                    value: *value,
+                                    row: format!("{}[{extent}]", row.display()),
+                                    span: *index,
+                                };
+                            }
+                        }
+                    }
+                }
+                if raw && judge && !in_unsafe && gate.is_none() {
+                    gate = Some(crate::ffi::UnsafeOp::PointerArithmetic);
+                }
+                member = element;
+            }
         }
-        if !projection_resolves(sema, &owner, name) {
-            return ProjectionPath::Missing {
-                member: name.clone(),
-                owner,
-            };
-        }
-        let Some(next) = resolved_member_ty(sema, &owner, name) else {
-            return ProjectionPath::Unresolved;
-        };
-        member = next;
     }
-    ProjectionPath::Resolved { owner, member }
+    match gate {
+        Some(op) => ProjectionPath::NeedsUnsafe(op),
+        None => ProjectionPath::Resolved { owner, member },
+    }
 }
 
 /// Reports `E10201` when a recorded raw cast's substituted operand is a Box.
@@ -2452,7 +3064,7 @@ fn check_opaque_member_uses(
         let Some(projection) = sema.opaque_projections.iter().find(|projection| {
             projection.function == usage.function
                 && projection.member() == usage.name
-                && projection.span.start == usage.span.start
+                && projection.span.start == usage.read.start
         }) else {
             continue;
         };
@@ -2462,11 +3074,11 @@ fn check_opaque_member_uses(
                 continue;
             }
             let bound = crate::types::instance_bindings(&params, &instance.args);
-            let base = crate::types::substitute(&projection.ty, &bound);
+            let base = projection_base(sema, projection, &bound);
             // A path the instance cannot read is reported by the projection
             // audit; the use has nothing to convert.
             let ProjectionPath::Resolved { owner, member } =
-                resolve_projection_path(sema, &base, &projection.path, true)
+                resolve_projection_path(sema, &base, &projection.steps, false)
             else {
                 continue;
             };
@@ -2559,8 +3171,8 @@ fn resolved_conditional_arm(
     }) else {
         return arm_ty.clone();
     };
-    let base = crate::types::substitute(&projection.ty, bindings);
-    match resolve_projection_path(sema, &base, &projection.path, true) {
+    let base = projection_base(sema, projection, bindings);
+    match resolve_projection_path(sema, &base, &projection.steps, false) {
         ProjectionPath::Resolved { member, .. } => member,
         _ => arm_ty.clone(),
     }
@@ -2816,7 +3428,7 @@ fn check_opaque_conditionals(
                 sema,
                 &conditional.function,
                 &then_ty,
-                conditional.then_span,
+                conditional.then_read,
                 conditional.then_member.as_deref(),
                 &bindings,
             );
@@ -2824,7 +3436,7 @@ fn check_opaque_conditionals(
                 sema,
                 &conditional.function,
                 &else_ty,
-                conditional.else_span,
+                conditional.else_read,
                 conditional.else_member.as_deref(),
                 &bindings,
             );
@@ -3035,7 +3647,9 @@ fn null_conditional_report(
 }
 
 /// Reports `E10222` when an instance gives an arithmetic, bitwise, or shift
-/// operand a type the operator does not take.
+/// operand a type the operator does not take, and `E10200` at the left
+/// operand when the operator takes both but their types do not unify (a
+/// `u32` with an `i32`, an `f64` with an `i32`), as the concrete checker does.
 ///
 /// The declaration cannot judge an operand whose type is a type parameter or
 /// a member read on one. Each instance resolves both operands (a member read
@@ -3054,16 +3668,15 @@ fn null_conditional_report(
 /// before. An operand that only holds such an operation (`xs[i + 1]`) is
 /// judged as usual.
 ///
-/// Returns every rejected operation as its instance's index with the
-/// operation's span, so later audits can leave alone a value built from an
-/// operation that already reported.
+/// Returns every rejected operation, so later audits can leave alone a value
+/// built from an operation that already reported.
 fn check_opaque_arithmetic(
     program: &ProgramInfo,
     sema: &SemaOutput,
     mono: &Monomorphization,
     diagnostics: &mut Diagnostics,
-) -> Vec<(usize, Span)> {
-    let mut rejected: Vec<(usize, Span)> = Vec::new();
+) -> Vec<RejectedOperation> {
+    let mut rejected: Vec<RejectedOperation> = Vec::new();
     for operation in &sema.opaque_arithmetic {
         let Some(Callee::User(decl)) = program.callee(&operation.function) else {
             continue;
@@ -3075,65 +3688,21 @@ fn check_opaque_arithmetic(
                 continue;
             }
             let bindings = crate::types::instance_bindings(&params, &instance.args);
-            let resolve = |operand: &crate::sema::OpaqueOperand| -> Ty {
-                match &operand.member {
-                    Some((member, read)) => opaque_member_type(sema, &operation.function, *read, member, &bindings),
-                    None => crate::types::substitute(&operand.ty, &bindings),
-                }
-            };
-            let left = resolve(&operation.left);
-            let right = resolve(&operation.right);
+            let left = resolve_opaque_operand(sema, &operation.function, &operation.left, &bindings);
+            let right = resolve_opaque_operand(sema, &operation.function, &operation.right, &bindings);
             // An operand that is an operation already rejected here is
             // treated as an error. `+ - * /` then judge nothing more;
             // `% & | ^ << >>` still require the other operand to be an
             // integer, so only that operand is judged.
-            let is_rejected = |operand: Span| rejected.iter().any(|(at, inner)| *at == index && *inner == operand);
+            let is_rejected = |operand: Span| rejected.iter().any(|entry| entry.is(index, operand));
             let left_dependent = is_rejected(operation.left.span);
             let right_dependent = is_rejected(operation.right.span);
             let open = |ty: &Ty| ty.is_unknown() || ty.is_param();
-            let verdict = if left_dependent || right_dependent {
-                let numeric = matches!(
-                    operation.op,
-                    crate::ast::BinaryOp::Add
-                        | crate::ast::BinaryOp::Sub
-                        | crate::ast::BinaryOp::Mul
-                        | crate::ast::BinaryOp::Div
-                );
-                let (other, other_span) = if left_dependent {
-                    (&right, operation.right.span)
-                } else {
-                    (&left, operation.left.span)
-                };
-                let other_fails = !(left_dependent && right_dependent) && !other.is_integer() && !open(other);
-                (!numeric && other_fails).then(|| (other.clone(), other_span))
-            } else {
-                crate::sema::rejected_arithmetic_operand(operation.op, &left, &right).map(|left_rejected| {
-                    if left_rejected {
-                        (left.clone(), operation.left.span)
-                    } else {
-                        (right.clone(), operation.right.span)
-                    }
-                })
-            };
-            if verdict.is_none() && !left_dependent && !right_dependent {
-                continue;
-            }
-            rejected.push((index, operation.span));
-            // A `-` or `~` around the rejected operation is its dependent
-            // as well, however many are stacked.
-            let mut inner = operation.span;
-            while let Some((whole, _)) = sema.opaque_negations.iter().find(|(_, operand)| *operand == inner) {
-                rejected.push((index, *whole));
-                inner = *whole;
-            }
-            let Some((ty, span)) = verdict else {
-                continue;
-            };
-            if reported {
-                continue;
-            }
-            reported = true;
-            diagnostics.push(
+            let numeric = matches!(
+                operation.op,
+                crate::ast::BinaryOp::Add | crate::ast::BinaryOp::Sub | crate::ast::BinaryOp::Mul | crate::ast::BinaryOp::Div
+            );
+            let operator_report = |ty: &Ty, span: Span| {
                 Diagnostic::error(
                     "E10222",
                     format!(
@@ -3143,11 +3712,125 @@ fn check_opaque_arithmetic(
                     ),
                     span,
                 )
-                .with_help("convert explicitly or use a supported operator"),
-            );
+                .with_help("convert explicitly or use a supported operator")
+            };
+            // Only a pair whose types are the instance's own is unified: a
+            // literal takes its sibling's type, and an operation value typed
+            // with a declaration fallback is not evidence of its type.
+            let unified_here = |operand: &crate::sema::OpaqueOperand, ty: &Ty| {
+                !operand.literal && !open(ty) && !fallback_operation_value(sema, &operation.function, operand.span)
+            };
+            // The report, if any, and whether the concrete checker still
+            // types the rejected value: a rejected `+ - * /` has no type,
+            // while an integer-only operator rejected for its own operands
+            // and a pair that does not unify keep the left operand's type.
+            let (report, typed) = if left_dependent || right_dependent {
+                let (other, other_span) = if left_dependent {
+                    (&right, operation.right.span)
+                } else {
+                    (&left, operation.left.span)
+                };
+                let other_fails = !(left_dependent && right_dependent) && !other.is_integer() && !open(other);
+                ((!numeric && other_fails).then(|| operator_report(other, other_span)), false)
+            } else if let Some(left_rejected) = crate::sema::rejected_arithmetic_operand(operation.op, &left, &right) {
+                let report = if left_rejected {
+                    operator_report(&left, operation.left.span)
+                } else {
+                    operator_report(&right, operation.right.span)
+                };
+                (Some(report), !numeric)
+            } else if unified_here(&operation.left, &left)
+                && unified_here(&operation.right, &right)
+                && crate::sema::numeric_pair_rejected(operation.op, &left, &right)
+            {
+                (Some(conversion_rejected(&left, &right, operation.left.span)), true)
+            } else if float_member_beside_literal(sema, operation, &left, &right) {
+                // The literal keeps its own `i32` beside a float member, and
+                // the pair does not unify, exactly as in the concrete twin.
+                (Some(conversion_rejected(&left, &right, operation.left.span)), true)
+            } else {
+                continue;
+            };
+            rejected.push(RejectedOperation {
+                instance: index,
+                span: operation.span,
+                typed,
+            });
+            // A `-` or `~` around the rejected operation is its dependent
+            // as well, however many are stacked.
+            let mut inner = operation.span;
+            while let Some((whole, _)) = sema.opaque_negations.iter().find(|(_, operand)| *operand == inner) {
+                rejected.push(RejectedOperation {
+                    instance: index,
+                    span: *whole,
+                    typed,
+                });
+                inner = *whole;
+            }
+            let Some(report) = report else {
+                continue;
+            };
+            if reported {
+                continue;
+            }
+            reported = true;
+            diagnostics.push(report);
         }
     }
     rejected
+}
+
+/// True when `+ - * /` pairs a member read on an opaque base, resolved to a
+/// float, with an integer literal that fits its own default type.
+///
+/// Beside a float a plain integer literal is not given the float's type, so
+/// the pair is a float with an `i32`, which does not unify. A literal that
+/// does not fit its default type keeps its own fit report instead, and an
+/// integer member gives the literal its type as before.
+fn float_member_beside_literal(
+    sema: &SemaOutput,
+    operation: &crate::sema::OpaqueArithmetic,
+    left: &Ty,
+    right: &Ty,
+) -> bool {
+    use crate::ast::BinaryOp;
+    if !matches!(operation.op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div) {
+        return false;
+    }
+    let (member, member_ty, literal) = match (operation.left.literal, operation.right.literal) {
+        (false, true) => (&operation.left, left, &operation.right),
+        (true, false) => (&operation.right, right, &operation.left),
+        _ => return false,
+    };
+    let float = matches!(member_ty.kind, TyKind::Scalar(scalar) if crate::types::is_float_scalar(scalar));
+    if member.member.is_none() || !float {
+        return false;
+    }
+    sema.opaque_conversions
+        .iter()
+        .find(|conversion| conversion.function == operation.function && conversion.span == literal.span)
+        .map_or(true, |conversion| conversion.fits_default)
+}
+
+/// One arithmetic, bitwise, or shift operation an instance rejected.
+struct RejectedOperation {
+    /// The instance's index in the monomorphization's instance list.
+    instance: usize,
+    /// The operation's span, or that of a `-` or `~` stacked around it.
+    span: Span,
+    /// True when the concrete checker still gives the rejected value a type:
+    /// an integer-only operator rejected for its own operands and a pair that
+    /// does not unify keep the left operand's type, while a `+ - * /` whose
+    /// operands have no such operator, or an operation rejected through an
+    /// operand, has none.
+    typed: bool,
+}
+
+impl RejectedOperation {
+    /// True when this entry is the value at `span` of instance `index`.
+    fn is(&self, index: usize, span: Span) -> bool {
+        self.instance == index && self.span == span
+    }
 }
 
 /// The type a member read on an opaque base has at one instance, resolved
@@ -3161,67 +3844,393 @@ fn opaque_member_type(
     member: &str,
     bindings: &BTreeMap<String, Ty>,
 ) -> Ty {
+    opaque_member_type_at(sema, function, span, member, bindings, 0)
+}
+
+/// [`opaque_member_type`] at a given depth of reads through locals.
+fn opaque_member_type_at(
+    sema: &SemaOutput,
+    function: &str,
+    span: Span,
+    member: &str,
+    bindings: &BTreeMap<String, Ty>,
+    depth: usize,
+) -> Ty {
     let Some(projection) = sema.opaque_projections.iter().find(|projection| {
         projection.function == function && projection.member() == member && projection.span == span
     }) else {
         return Ty::unknown();
     };
-    let base = crate::types::substitute(&projection.ty, bindings);
-    match resolve_projection_path(sema, &base, &projection.path, true) {
+    let base = projection_base_at(sema, projection, bindings, depth);
+    match resolve_projection_path(sema, &base, &projection.steps, false) {
         ProjectionPath::Resolved { member, .. } => member,
         _ => Ty::unknown(),
     }
 }
 
-/// Reports `E10200` when an instance makes a generic `==` or `!=` pair a
-/// `bool` with an integer.
+/// The type an opaque read's base has at one instance.
 ///
-/// TY-1 forbids that pairing; the declaration cannot see it while an operand
-/// still names a type parameter or is a member read on one, so each instance
-/// resolves both operands (a member read through its projection path) and
-/// reports at the integer operand exactly as the concrete comparison does. One comparison reports once, at its first offending instance.
+/// A base written as a value substitutes its declared type. A base that is a
+/// local initialized from another opaque read has that read's resolved type,
+/// as an inferred binding takes its initializer's type; a chain of such
+/// locals is followed up to [`RAW_CAST_OPERAND_DEPTH_LIMIT`] reads and is
+/// unknown past it, so a pathological chain leaves the read unjudged.
+fn projection_base(sema: &SemaOutput, projection: &crate::sema::OpaqueProjection, bindings: &BTreeMap<String, Ty>) -> Ty {
+    projection_base_at(sema, projection, bindings, 0)
+}
+
+/// [`projection_base`] at a given depth of reads through locals.
+fn projection_base_at(
+    sema: &SemaOutput,
+    projection: &crate::sema::OpaqueProjection,
+    bindings: &BTreeMap<String, Ty>,
+    depth: usize,
+) -> Ty {
+    match &projection.origin {
+        None => crate::types::substitute(&projection.ty, bindings),
+        Some(_) if depth >= RAW_CAST_OPERAND_DEPTH_LIMIT => Ty::unknown(),
+        Some((member, read)) => opaque_member_type_at(sema, &projection.function, *read, member, bindings, depth + 1),
+    }
+}
+
+/// The type one recorded operand has at one instance.
+///
+/// A member read on an opaque base resolves through its recorded projection
+/// (unknown when the path does not resolve); any other operand substitutes
+/// its declared type.
+fn resolve_opaque_operand(
+    sema: &SemaOutput,
+    function: &str,
+    operand: &crate::sema::OpaqueOperand,
+    bindings: &BTreeMap<String, Ty>,
+) -> Ty {
+    match &operand.member {
+        Some((member, read)) => opaque_member_type(sema, function, *read, member, bindings),
+        None => crate::types::substitute(&operand.ty, bindings),
+    }
+}
+
+/// The recorded opaque operation whose value `span` is, looking through any
+/// `-` or `~` stacked around it, which keep the operation's type.
+fn operation_value<'a>(sema: &'a SemaOutput, function: &str, span: Span) -> Option<&'a crate::sema::OpaqueArithmetic> {
+    let mut inner = span;
+    loop {
+        if let Some(operation) = sema
+            .opaque_arithmetic
+            .iter()
+            .find(|operation| operation.function == function && operation.span == inner)
+        {
+            return Some(operation);
+        }
+        let (_, operand) = sema.opaque_negations.iter().find(|(whole, _)| *whole == inner)?;
+        inner = *operand;
+    }
+}
+
+/// True when `span` is the value of a recorded opaque operation whose
+/// declared type is only a fallback, or a `-` or `~` stacked around one.
+///
+/// The declaration types an operation with an opaque operand by one of its
+/// operands, which is not evidence of the type the instance computes when
+/// both operands bring their own type (`x + y`, `x + n`, `c.v + 4`), so an
+/// audit does not judge that value's own type. Two shapes are exact and stay
+/// judged: a shift, whose value has its left operand's type, and an integer
+/// literal beside a type-parameter value (`x + 1`), which takes that value's
+/// type as the concrete operator gives it.
+fn fallback_operation_value(sema: &SemaOutput, function: &str, span: Span) -> bool {
+    let mut inner = span;
+    loop {
+        if let Some(operation) = sema
+            .opaque_arithmetic
+            .iter()
+            .find(|operation| operation.function == function && operation.span == inner)
+        {
+            let shift = matches!(operation.op, crate::ast::BinaryOp::Shl | crate::ast::BinaryOp::Shr);
+            let parameter = |operand: &crate::sema::OpaqueOperand| operand.member.is_none() && operand.ty.is_param();
+            let literal_beside_parameter = (operation.left.literal && parameter(&operation.right))
+                || (operation.right.literal && parameter(&operation.left));
+            return !(shift || literal_beside_parameter);
+        }
+        match sema.opaque_negations.iter().find(|(whole, _)| *whole == inner) {
+            Some((_, operand)) => inner = *operand,
+            None => return false,
+        }
+    }
+}
+
+/// The per-site key the once-per-site audits deduplicate by.
+fn site_key(function: &str, span: Span) -> (String, crate::span::FileId, u32, u32) {
+    (function.to_owned(), span.file, span.start, span.end)
+}
+
+/// Re-applies the concrete comparison rules at each instance.
+///
+/// The declaration cannot judge a comparison while an operand still names a
+/// type parameter or is a member read on one, so each instance resolves both
+/// operands (a member read through its projection path) and applies the
+/// rules the concrete comparison applies, in the same order:
+///
+/// - `E10222` when an operand does not support the operator (`==`/`!=` need
+///   equality, the ordering operators a number), at that operand;
+/// - for `==`/`!=`, `E10200` when the pair is a `bool` with an integer, which
+///   TY-1 forbids, at the integer operand;
+/// - for an ordering, `E10200` when two numeric operands do not unify, at the
+///   left operand.
+///
+/// An operand whose type the declaration already knew was judged there, so a
+/// verdict that lands on it adds nothing here. An integer literal takes the
+/// type the concrete operator would give it, and its own record owns its fit
+/// and its `bool` pairing. An operand that is an operation the instance
+/// already rejected without a type (a `+ - * /`) is unknown there, which every
+/// comparison takes, so only the other operand can still report; a rejected
+/// integer-only operation keeps its type and is judged by it, as in the
+/// concrete checker. One comparison reports once, at its first offending
+/// instance.
 fn check_opaque_comparisons(
     program: &ProgramInfo,
     sema: &SemaOutput,
     mono: &Monomorphization,
+    rejected_arithmetic: &[RejectedOperation],
     diagnostics: &mut Diagnostics,
 ) {
+    let mut reported = BTreeSet::new();
     for comparison in &sema.opaque_comparisons {
         let Some(Callee::User(decl)) = program.callee(&comparison.function) else {
             continue;
         };
         let params = type_param_names(&decl.type_params);
-        for instance in mono.instances() {
+        for (index, instance) in mono.instances().iter().enumerate() {
             if instance.function != comparison.function {
                 continue;
             }
-            let bindings = crate::types::instance_bindings(&params, &instance.args);
-            let resolve = |operand: &crate::sema::OpaqueOperand| -> Ty {
-                match &operand.member {
-                    Some((member, read)) => opaque_member_type(sema, &comparison.function, *read, member, &bindings),
-                    None => crate::types::substitute(&operand.ty, &bindings),
-                }
+            let untyped = |operand: &crate::sema::OpaqueOperand| {
+                rejected_arithmetic
+                    .iter()
+                    .any(|entry| entry.is(index, operand.span) && !entry.typed)
             };
-            let left = resolve(&comparison.left);
-            let right = resolve(&comparison.right);
+            let untyped = (untyped(&comparison.left), untyped(&comparison.right));
+            let bindings = crate::types::instance_bindings(&params, &instance.args);
+            let Some(report) = comparison_report(sema, comparison, &bindings, untyped) else {
+                continue;
+            };
+            if reported.insert(site_key(&comparison.function, comparison.left.span)) {
+                diagnostics.push(report);
+            }
+            break;
+        }
+    }
+}
+
+/// The report one comparison owes at one instance, if any.
+///
+/// `untyped` flags the left and the right operand when it is an operation
+/// the instance rejected without a type.
+fn comparison_report(
+    sema: &SemaOutput,
+    comparison: &crate::sema::OpaqueComparison,
+    bindings: &BTreeMap<String, Ty>,
+    untyped: (bool, bool),
+) -> Option<Diagnostic> {
+    let function = comparison.function.as_str();
+    let resolve = |operand: &crate::sema::OpaqueOperand, untyped: bool| -> Ty {
+        if untyped {
+            return Ty::unknown();
+        }
+        let ty = resolve_opaque_operand(sema, function, operand, bindings);
+        // A literal takes an integer sibling's type and keeps its own `i32`
+        // beside anything else, exactly as the concrete operator types it.
+        if operand.literal && !ty.is_integer() {
+            return Ty::i32_ty();
+        }
+        ty
+    };
+    // An operand the declaration could not type: a type-parameter value or a
+    // member read on an opaque base, but not a literal and not an operation
+    // value typed with a fallback.
+    let open = |operand: &crate::sema::OpaqueOperand| {
+        !operand.literal
+            && (operand.ty.is_param() || operand.member.is_some())
+            && !fallback_operation_value(sema, function, operand.span)
+    };
+    let left = resolve(&comparison.left, untyped.0);
+    let right = resolve(&comparison.right, untyped.1);
+    if let Some(left_rejected) = crate::sema::rejected_comparison_operand(comparison.op, &left, &right) {
+        let (operand, ty) = if left_rejected {
+            (&comparison.left, &left)
+        } else {
+            (&comparison.right, &right)
+        };
+        // A verdict on an operand the declaration typed was reported there.
+        if !open(operand) {
+            return None;
+        }
+        return Some(
+            Diagnostic::error(
+                "E10222",
+                format!(
+                    "operator '{}' is not defined for '{}'",
+                    crate::sema::operator_spelling(comparison.op),
+                    ty.display()
+                ),
+                operand.span,
+            )
+            .with_help("convert explicitly or use a supported operator"),
+        );
+    }
+    match comparison.op {
+        crate::ast::BinaryOp::Eq | crate::ast::BinaryOp::Ne => {
             let integer = if left.is_bool() && right.is_integer() {
-                Some((right, comparison.right.span))
+                Some((&comparison.right, right))
             } else if right.is_bool() && left.is_integer() {
-                Some((left, comparison.left.span))
+                Some((&comparison.left, left))
             } else {
                 None
             };
-            let Some((integer_ty, span)) = integer else {
-                continue;
-            };
-            diagnostics.push(
+            let (operand, integer_ty) = integer?;
+            // The literal's own record reports this pairing.
+            if operand.literal {
+                return None;
+            }
+            Some(
                 Diagnostic::error(
                     "E10200",
                     format!("cannot convert '{}' to 'bool' implicitly", integer_ty.display()),
-                    span,
+                    operand.span,
                 )
                 .with_help("use an explicit cast `T(expr)`"),
-            );
+            )
+        }
+        _ => {
+            // Only a pair the declaration could not judge is judged here.
+            let judged_here = open(&comparison.left) || open(&comparison.right);
+            let typed = |operand: &crate::sema::OpaqueOperand| {
+                !operand.literal && !fallback_operation_value(sema, function, operand.span)
+            };
+            if !(judged_here && typed(&comparison.left) && typed(&comparison.right)) {
+                return None;
+            }
+            if !crate::sema::ordering_pair_rejected(&left, &right) {
+                return None;
+            }
+            Some(conversion_rejected(&left, &right, comparison.left.span))
+        }
+    }
+}
+
+/// Re-applies the concrete `-` and `~` rules at each instance.
+///
+/// The declaration accepts a negation or a complement whose operand is a
+/// type-parameter value or a member read on one; each instance resolves the
+/// operand and reports `E10222` at it when the substituted type has no such
+/// operator (`-` needs a number, `~` an integer), exactly as the concrete
+/// expression does. An operand that is an operation the instance already
+/// rejected without a type (a `+ - * /`) adds no report; a rejected
+/// integer-only operation keeps its type and is judged by it. An operation
+/// value typed with a declaration fallback (`~(x + y)`) is not judged. One
+/// site reports once, at its first offending instance.
+fn check_opaque_unaries(
+    program: &ProgramInfo,
+    sema: &SemaOutput,
+    mono: &Monomorphization,
+    rejected_arithmetic: &[RejectedOperation],
+    diagnostics: &mut Diagnostics,
+) {
+    let mut reported = BTreeSet::new();
+    for unary in &sema.opaque_unaries {
+        let Some(Callee::User(decl)) = program.callee(&unary.function) else {
+            continue;
+        };
+        if fallback_operation_value(sema, &unary.function, unary.operand.span) {
+            continue;
+        }
+        let params = type_param_names(&decl.type_params);
+        for (index, instance) in mono.instances().iter().enumerate() {
+            if instance.function != unary.function {
+                continue;
+            }
+            if rejected_arithmetic
+                .iter()
+                .any(|entry| entry.is(index, unary.operand.span) && !entry.typed)
+            {
+                continue;
+            }
+            let bindings = crate::types::instance_bindings(&params, &instance.args);
+            let operand = resolve_opaque_operand(sema, &unary.function, &unary.operand, &bindings);
+            if !crate::sema::rejected_unary_operand(unary.op, &operand) {
+                continue;
+            }
+            if reported.insert(site_key(&unary.function, unary.operand.span)) {
+                diagnostics.push(
+                    Diagnostic::error(
+                        "E10222",
+                        format!(
+                            "operator '{}' is not defined for '{}'",
+                            crate::sema::unary_operator_spelling(unary.op),
+                            operand.display()
+                        ),
+                        unary.operand.span,
+                    )
+                    .with_help("convert explicitly or use a supported operator"),
+                );
+            }
+            break;
+        }
+    }
+}
+
+/// Re-applies the concrete condition rule at each instance.
+///
+/// The declaration accepts a condition whose operand is a type-parameter
+/// value or a member read on one; each instance resolves the operand and
+/// reports `E10218` at it when the substituted type is not `bool`, exactly as
+/// the concrete condition does. An operand that is an arithmetic, bitwise, or
+/// shift value is judged by what the concrete operator gives it, whatever
+/// type the declaration fell back to: an operation the instance rejected
+/// without a type adds no report, a rejected integer-only operation keeps its
+/// left operand's type, and an accepted operation yields a number or a
+/// pointer, which is never a `bool`. One site reports once, at its first
+/// offending instance.
+fn check_opaque_conditions(
+    program: &ProgramInfo,
+    sema: &SemaOutput,
+    mono: &Monomorphization,
+    rejected_arithmetic: &[RejectedOperation],
+    diagnostics: &mut Diagnostics,
+) {
+    let mut reported = BTreeSet::new();
+    for condition in &sema.opaque_conditions {
+        let Some(Callee::User(decl)) = program.callee(&condition.function) else {
+            continue;
+        };
+        let operation = operation_value(sema, &condition.function, condition.operand.span);
+        let params = type_param_names(&decl.type_params);
+        for (index, instance) in mono.instances().iter().enumerate() {
+            if instance.function != condition.function {
+                continue;
+            }
+            let rejection = rejected_arithmetic
+                .iter()
+                .find(|entry| entry.is(index, condition.operand.span));
+            if rejection.is_some_and(|entry| !entry.typed) {
+                continue;
+            }
+            let bindings = crate::types::instance_bindings(&params, &instance.args);
+            let operand = match (operation, rejection) {
+                // A rejected integer-only operation keeps its left operand's
+                // type; an accepted one is a number or a pointer.
+                (Some(operation), Some(_)) => resolve_opaque_operand(sema, &condition.function, &operation.left, &bindings),
+                (Some(_), None) => Ty::i32_ty(),
+                (None, _) => resolve_opaque_operand(sema, &condition.function, &condition.operand, &bindings),
+            };
+            if operand.is_bool() || operand.is_unknown() || operand.is_param() {
+                continue;
+            }
+            if reported.insert(site_key(&condition.function, condition.operand.span)) {
+                diagnostics.push(
+                    Diagnostic::error("E10218", "condition must be 'bool'", condition.operand.span)
+                        .with_help("compare explicitly, for example `x != 0`"),
+                );
+            }
             break;
         }
     }
@@ -3322,7 +4331,7 @@ fn check_deferred_conversions(
     program: &ProgramInfo,
     sema: &SemaOutput,
     mono: &Monomorphization,
-    rejected_arithmetic: &[(usize, Span)],
+    rejected_arithmetic: &[RejectedOperation],
     diagnostics: &mut Diagnostics,
 ) {
     for conversion in &sema.opaque_conversions {
@@ -3337,12 +4346,17 @@ fn check_deferred_conversions(
             // A value that is an operation this instance already rejected
             // has no type the concrete expression would convert, so it adds
             // no second report.
-            if rejected_arithmetic
-                .iter()
-                .any(|(at, operation)| *at == index && *operation == conversion.span)
-            {
+            if rejected_arithmetic.iter().any(|entry| entry.is(index, conversion.span)) {
                 continue;
             }
+            // A literal beside an operation the instance rejected without a
+            // type has no operand type to take, so, as in the concrete
+            // checker, it keeps its own `i32`: only its fit there is judged.
+            let sibling_untyped = conversion.sibling.is_some_and(|sibling| {
+                rejected_arithmetic
+                    .iter()
+                    .any(|entry| entry.is(index, sibling) && !entry.typed)
+            });
             // The instance's bindings include the element placeholder
             // (`#element of T`), so a source written as an element of the
             // opaque parameter resolves to the substituted argument's element
@@ -3376,9 +4390,16 @@ fn check_deferred_conversions(
                     let beside_member_arithmetic =
                         conversion.expected_member.is_some() && operand == crate::sema::LiteralOperand::Other;
                     match conversion.literal.as_ref() {
-                        Some(literal @ ConversionLiteral::Int(value))
-                            if beside_member_arithmetic || *value < i128::from(i32::MIN) =>
-                        {
+                        // Beside a member read the literal keeps its own
+                        // default type, so its default fit (a hex or binary
+                        // literal may use the full unsigned width) decides.
+                        Some(ConversionLiteral::Int(_)) if beside_member_arithmetic => {
+                            (!conversion.fits_default).then(|| {
+                                Diagnostic::error("E10202", "literal does not fit 'i32'", conversion.span)
+                                    .with_help("use a wider type or a hex/binary form")
+                            })
+                        }
+                        Some(literal @ ConversionLiteral::Int(value)) if *value < i128::from(i32::MIN) => {
                             literal_destination_report(&source, &Ty::i32_ty(), conversion.span, literal)
                         }
                         _ => None,
@@ -3397,6 +4418,14 @@ fn check_deferred_conversions(
                     conversion.span,
                     conversion.literal.as_ref(),
                 ),
+            };
+            let report = match (sibling_untyped, conversion.literal.as_ref()) {
+                (false, _) => report,
+                (true, Some(ConversionLiteral::Int(_))) => (!conversion.fits_default).then(|| {
+                    Diagnostic::error("E10202", "literal does not fit 'i32'", conversion.span)
+                        .with_help("use a wider type or a hex/binary form")
+                }),
+                (true, _) => None,
             };
             let Some(report) = report else {
                 continue;

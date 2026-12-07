@@ -140,25 +140,30 @@ Examples include:
   (issue #180).
 - A row slice used only inside a function-pointer field is declared after
   the struct, so the C does not build (issue #198).
-- A member read through a local that holds a member of a type-parameter
-  value is not checked per instance; the direct read `c.v.v` is (issue #199).
-- The same holds after an `unsafe` wrapper or an index step
-  (`(unsafe c.v).v`, `c.v[1].w`); for a dot call on such a path
-  (`c.v.f()`) only the receiver is checked, so a wrong call emits C that
-  does not build (issue #203).
-- A generic comparison or unary `-`/`~` is not checked per instance for the
-  operator: a struct or `str` instance emits C that does not build, and a
-  `bool` instance accepts `x < 1` (issue #212).
-- Generic arithmetic whose operands resolve to different number kinds
-  (`x + n` at `u32` with `n: i32`; `x + y` at `f64` and `i32`) is not
-  checked per instance and computes in the wrong type (issue #213).
-- A condition on a type-parameter value (`if (c)`, `c && b`) is not checked
-  per instance (issue #216).
+- A local inferred from a member read on a type-parameter value
+  (`let d = c.v;`) is emitted as `i32` at every instance: a float member is
+  silently truncated and a struct member fails the C build. Reads `d.v` are
+  checked per instance; uses of `d` itself are not. Read `c.v` directly
+  (issue #199).
+- A valid dot call on a member path of a type-parameter value
+  (`c.v.f()`) is not judged per instance: a callable field, a generic
+  function, or a receiver of the wrong type emits C that may not build; a
+  missing member or a non-callable field is reported (issue #203).
+- A generic compound assignment (`z += n` with `z: T`) does not check the
+  store back into the target per instance; write `z = z + n` (issue #227).
+- At a `raw` pointer instance, generic `x + 1` is accepted outside
+  `unsafe`, where the concrete twin reports `E10602` (issue #226).
+- At a float instance, `x < 1` or `x + 1` with `x: T` is accepted, where
+  the concrete `f < 1` reports `E10200`; write `1.0` (issue #225).
+- Generic arithmetic, an ordering, or `-`/`~` whose operand is a mixed
+  generic operation (`(x + y) / z`, `(x + y) < z`, `~(x + y)`) is not
+  judged per instance: an instance can compute in the wrong type or fail the
+  strict C build (issue #224).
 - A struct or enum name used as a value (`let y = W;`) is accepted and emits
   C that does not build (issue #215).
-- `c.v + 4` with `c: U` computes in `i32` at every instance: wrong at an
-  `f64` member, a strict-build failure at a `u32` member; reads through an
-  element or a call result are not checked per instance (issue #217).
+- `c.v + 4` with `c: U` is typed `i32` at every instance: a `u32` member
+  fails the strict C build and `let r: u8 = c.v + 4` reports a false
+  `E10200`; a float member is reported (issue #217).
 - A function name as a dot-call receiver (`dbl.ap(3)`) emits C that does
   not build; call `ap(dbl, 3)` (issue #218).
 - `f == -0xFFFFFFFF` with `f: f64` compares the `i32`-wrapped value; write

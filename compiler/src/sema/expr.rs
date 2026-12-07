@@ -77,7 +77,7 @@ impl Checker<'_, '_> {
                 }
                 ty
             }
-            ExprKind::Index { base, index } => self.check_index(base, index),
+            ExprKind::Index { base, index } => self.check_index(expr, base, index),
             ExprKind::Member { base, name } => self.check_member(expr, base, name),
             ExprKind::Unary { op, operand } => self.check_unary(expr, *op, operand, expected),
             ExprKind::Binary { op, left, right } => self.check_binary(*op, left, right, expr.span),
@@ -592,16 +592,23 @@ impl Checker<'_, '_> {
         // exactly as the concrete read would report it. The parser spells a
         // dotted read `Qualified` and a postfix read `Member`, so both shapes
         // name the member.
+        // An `unsafe` wrapper leaves the wrapped read's value alone, so the
+        // read inside it is judged here too.
+        let mut read = expr;
+        while let ExprKind::Unsafe(inner) = &read.kind {
+            read = inner;
+        }
         if ty.is_unknown() {
-            if let Some(name) = member_read_name(expr) {
+            if let Some(name) = member_read_name(read) {
                 if let Some(function) = self.function_name.clone() {
                     self.opaque_member_uses.push(OpaqueMemberUse {
                         function,
                         name,
                         span: expr.span,
+                        read: read.span,
                         expected: expected.clone(),
                         sanctioned: slot,
-                        base: plain_binding_root(expr),
+                        base: plain_binding_root(read),
                     });
                     return ty;
                 }
@@ -676,6 +683,8 @@ impl Checker<'_, '_> {
             borrow_slot,
             operand: None,
             expected_member: None,
+            sibling: None,
+            fits_default: true,
         });
     }
 
@@ -856,7 +865,22 @@ impl Checker<'_, '_> {
                 let mut ty = self.check_name(first, name.span);
                 let last = name.segments.len().saturating_sub(1);
                 let mut opaque = None;
+                // A local initialized from a member read on an opaque value
+                // has that read's type at each instance: the first member
+                // read through it starts a projection from that read.
+                let mut through_local = false;
+                if name.segments.len() >= 2 {
+                    if let Some(index) = self.record_read_through_local(first, &ty, &name.segments[1], name.span) {
+                        opaque = Some(index);
+                        through_local = true;
+                    }
+                }
                 for (index, segment) in name.segments[1..].iter().enumerate() {
+                    // The projection through the local already names the
+                    // first member.
+                    if index == 0 && through_local {
+                        continue;
+                    }
                     // The final segment is the member the expression names; a
                     // view's pointer member is the read the conversion table
                     // lets reach a `cstring` destination.
@@ -986,7 +1010,18 @@ impl Checker<'_, '_> {
             self.check_name(first, name.span)
         };
         let mut opaque = None;
-        for segment in &name.segments[1..last] {
+        let mut middle = &name.segments[1..last];
+        // A receiver read through a local that holds an opaque member read
+        // starts its projection from that read, as the same path does in a
+        // value position.
+        if let Some(segment) = middle.first() {
+            if let Some(index) = self.record_read_through_local(first, &ty, segment, name.span) {
+                opaque = Some(index);
+                ty = Ty::unknown();
+                middle = &middle[1..];
+            }
+        }
+        for segment in middle {
             ty = self.chain_member_type(&ty, segment, name.span, &mut opaque);
         }
         ty
@@ -1001,7 +1036,8 @@ impl Checker<'_, '_> {
     fn chain_member_type(&mut self, ty: &Ty, segment: &str, span: Span, opaque: &mut Option<usize>) -> Ty {
         if let Some(index) = *opaque {
             if ty.is_unknown() && !ty.nullable {
-                self.opaque_projections[index].path.push(segment.to_owned());
+                let in_unsafe = self.unsafe_depth > 0;
+                self.opaque_projections[index].push_member(segment, in_unsafe);
                 return Ty::unknown();
             }
         }
@@ -1011,6 +1047,43 @@ impl Checker<'_, '_> {
             *opaque = Some(self.opaque_projections.len() - 1);
         }
         member
+    }
+
+    /// The index of the latest opaque read this function recorded at exactly
+    /// `span`, when there is one.
+    ///
+    /// A read nested inside the expression (an index operand, an argument)
+    /// may be recorded after the one being extended, so the read is found by
+    /// its own span rather than by position.
+    pub(super) fn opaque_read_at(&self, span: Span) -> Option<usize> {
+        let function = self.function_name.as_deref()?;
+        self.opaque_projections
+            .iter()
+            .rposition(|projection| projection.span == span && projection.function == function)
+    }
+
+    /// Records the first member read through a local that was initialized
+    /// from a member read on an opaque value, and returns the new
+    /// projection's index; `None` when `local` is no such binding.
+    ///
+    /// The local is typed unknown at the declaration, so without this the
+    /// read would be accepted unchecked. The projection starts from the
+    /// initializer's read, which the instance resolves first.
+    fn record_read_through_local(&mut self, local: &str, local_ty: &Ty, member: &str, span: Span) -> Option<usize> {
+        if !local_ty.is_unknown() || local_ty.nullable {
+            return None;
+        }
+        let origin = self.binding_provenance(local)?;
+        let function = self.function_name.clone()?;
+        self.opaque_projections.push(OpaqueProjection::new(
+            function,
+            Ty::unknown(),
+            Some(origin),
+            member,
+            self.unsafe_depth > 0,
+            span,
+        ));
+        Some(self.opaque_projections.len() - 1)
     }
 
     /// Types a member access: a struct field or an enum member.
@@ -1034,20 +1107,19 @@ impl Checker<'_, '_> {
         // base this check has already extended. A projection recorded deeper
         // inside the base, such as `w.mids` under `w.mids[i].inner`, is not
         // the base's read and keeps its own path.
-        let read_span = match &base.kind {
-            ExprKind::Qualified(name) => Some(name.span),
-            ExprKind::Member { .. } => Some(base.span),
-            _ => None,
-        };
+        let read_span = opaque_read_span(base);
+        if let ExprKind::Name(local) = &base.kind {
+            if self.record_read_through_local(local, &base_ty, name, expr.span).is_some() {
+                return Ty::unknown();
+            }
+        }
         if let (Some(read_span), true) = (read_span, base_ty.is_unknown() && !base_ty.nullable) {
-            if let Some(projection) = self.opaque_projections.last_mut() {
-                if projection.span == read_span
-                    && self.function_name.as_deref() == Some(projection.function.as_str())
-                {
-                    projection.path.push(name.to_owned());
-                    projection.span = expr.span;
-                    return Ty::unknown();
-                }
+            if let Some(index) = self.opaque_read_at(read_span) {
+                let in_unsafe = self.unsafe_depth > 0;
+                let projection = &mut self.opaque_projections[index];
+                projection.push_member(name, in_unsafe);
+                projection.span = expr.span;
+                return Ty::unknown();
             }
         }
         // The projection records the whole read's span, not only the base's:
@@ -1165,13 +1237,14 @@ impl Checker<'_, '_> {
                 // resolves the pointee and applies the same unsafe gate.
                 TyKind::Param(_) => {
                     if let Some(function) = self.function_name.clone() {
-                        self.opaque_projections.push(OpaqueProjection {
+                        self.opaque_projections.push(OpaqueProjection::new(
                             function,
-                            ty: base_ty.clone(),
-                            path: vec![name.to_owned()],
-                            in_unsafe: self.unsafe_depth > 0,
+                            base_ty.clone(),
+                            None,
+                            name,
+                            self.unsafe_depth > 0,
                             span,
-                        });
+                        ));
                     }
                     Ty::unknown()
                 }
@@ -1186,13 +1259,14 @@ impl Checker<'_, '_> {
             // the unknown member exactly as a concrete read would.
             TyKind::Param(_) => {
                 if let Some(function) = self.function_name.clone() {
-                    self.opaque_projections.push(OpaqueProjection {
+                    self.opaque_projections.push(OpaqueProjection::new(
                         function,
-                        ty: base_ty.clone(),
-                        path: vec![name.to_owned()],
-                        in_unsafe: self.unsafe_depth > 0,
+                        base_ty.clone(),
+                        None,
+                        name,
+                        self.unsafe_depth > 0,
                         span,
-                    });
+                    ));
                 }
                 Ty::unknown()
             }
@@ -1224,9 +1298,22 @@ impl Checker<'_, '_> {
 
     /// Types an index expression, reporting a non-indexable base or a constant
     /// index past a fixed array's extent.
-    fn check_index(&mut self, base: &Expr, index: &Expr) -> Ty {
+    fn check_index(&mut self, expr: &Expr, base: &Expr, index: &Expr) -> Ty {
         let base_ty = self.check_value(base, None);
         self.check_value(index, None);
+        // An index of an opaque member read (`c.v[1]`) extends that read's
+        // path by an index step, so the instance resolves the element and a
+        // member read on it (`c.v[1].w`) is judged on the element's type.
+        if base_ty.is_unknown() && !base_ty.nullable {
+            if let Some(read) = opaque_read_span(base).and_then(|span| self.opaque_read_at(span)) {
+                let in_unsafe = self.unsafe_depth > 0;
+                let constant = self.folder.integer(index);
+                let projection = &mut self.opaque_projections[read];
+                projection.push_index(in_unsafe, constant, base.span, index.span);
+                projection.span = expr.span;
+                return Ty::unknown();
+            }
+        }
         match &base_ty.kind {
             TyKind::Array { element, extents } => {
                 if let Some(Some(extent)) = extents.first() {
@@ -1874,7 +1961,7 @@ impl Checker<'_, '_> {
             "assert" => {
                 if let Some(IntrinsicArg::Expr(condition)) = args.first() {
                     let ty = self.check_condition_value(condition);
-                    self.require_bool(&ty, condition.span);
+                    self.require_condition(condition, &ty);
                 }
                 // The first argument was already checked as the condition.
                 self.check_intrinsic_expr_args(args.get(1..).unwrap_or(&[]));
@@ -2098,6 +2185,19 @@ pub(super) fn member_read_name(expr: &Expr) -> Option<String> {
     match &expr.kind {
         ExprKind::Member { name, .. } => Some(name.clone()),
         ExprKind::Qualified(name) => name.segments.last().cloned(),
+        _ => None,
+    }
+}
+
+/// The span an opaque read recorded for `expr` would carry, when `expr` can
+/// be such a read: a dotted name's own span, the span of a member or index
+/// expression (parentheses widen an expression's span but leave no node), or,
+/// through an `unsafe` wrapper, the wrapped read's span.
+pub(super) fn opaque_read_span(expr: &Expr) -> Option<Span> {
+    match &expr.kind {
+        ExprKind::Qualified(name) => Some(name.span),
+        ExprKind::Member { .. } | ExprKind::Index { .. } => Some(expr.span),
+        ExprKind::Unsafe(inner) => opaque_read_span(inner),
         _ => None,
     }
 }

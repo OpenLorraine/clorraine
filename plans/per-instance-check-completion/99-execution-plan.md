@@ -1,436 +1,215 @@
 # Execution Plan: Per-Instance Check Completion
 
-> **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-04 21:36
-> **Progress**: 0/55 tasks (0%)
+> **Last Updated**: 2026-12-07 00:58
+> **Progress**: 31/31 tasks (100%)
 > **CodeOps Artifact Schema**: 1
 
-## Overview
-
-Close the seven accepted G0 per-instance defects in seven phases, each with the
-specification-first order: specification tests, red phase, implementation, implementation
-tests, gate. The concrete checker is the oracle; no specification, ownership, drop, or IR
-contract changes.
-
-**Commit mode:** the user requested `--auto-commit`. Commit after each verified task through
-the git-commit skill in auto-commit mode (commit and push on `develop`). This plan contains
-no raw git commands; the git-commit skill owns them.
-
-**🚨 Update this document after EACH completed task!**
-
----
-
-## Implementation Phases
-
-| Phase | Title | Tasks |
-|-------|-------|-------|
-| 1 | Comparisons and unary operators (#212) | 10 |
-| 2 | Numeric unification and diagnostic suppression (#213, #220) | 8 |
-| 3 | Conditions (#216) | 7 |
-| 4 | Read through a local origin (#199) | 7 |
-| 5 | Path steps and generic dot calls (#203) | 9 |
-| 6 | Member-read arithmetic emission (#217) | 7 |
-| 7 | Final gate, documentation, and roadmap | 7 |
-
-**Total: 55 tasks across 7 phases**
-
-> **⚠️ EXECUTION RULE — APPLIES TO EVERY AGENT EXECUTING THIS PLAN:**
->
-> The task checkboxes in the phase sections below are the **single source of truth** for
-> progress. Every task line appears exactly once in this document. The executing agent MUST:
->
-> 1. **On implementation:** mark the task `[~]` with a timestamp —
->    `- [~] 1.1.1 Task description ⏳ (implemented: YYYY-MM-DD HH:MM)`
-> 2. **On verify pass:** promote it to `[x]` —
->    `- [x] 1.1.1 Task description ✅ (completed: YYYY-MM-DD HH:MM)`
-> 3. **Update the Progress header** (`> **Progress**: X/Y tasks (Z%)`) and the Last Updated
->    stamp after EVERY task — never batch updates. Only `[x]` counts as complete.
-> 4. **Resume** by scanning the phase sections top-to-bottom: the first `[~]` task is resumed
->    first, else the first `[ ]` task.
-> 5. **On blocker:** mark the task `[!]` and append `Blocked: <short reason>` on the same line.
->
-> Timestamps come from `date '+%Y-%m-%d %H:%M'` — never invented.
-
----
-
-## Phase 1: Comparisons and Unary Operators (#212)
-
-> **Phase baseline tree**: (recorded by exec-plan at phase start)
-> **Lenses**: correctness, semantics
-> **Reasoning**: high — operator parity across all comparison and unary forms
-
-### Step 1.1: Specification Tests and Red Phase
-
-**Reference**: [03-01 §Recording Points](03-01-operation-recording.md) · [03-03 §Comparison Audit, §Unary Audit](03-03-audit-and-emission.md) · [07 ST-1..ST-8](07-testing-strategy.md) · AR-3, AR-4, AR-5, AR-13
-**Objective**: Write the first specification group, including the bounded harness, and prove
-it fails for the expected reasons.
-
-- [ ] 1.1.1 [spec-author] Create `compiler/tests/per_instance_check_completion_spec_test.rs` with the bounded harness copied from the v1.4.1 suite — `compiler/tests/per_instance_check_completion_spec_test.rs`
-- [ ] 1.1.2 [spec-author] Add the #212 group (ST-1..ST-8) with the shared `W`/`S` fixtures — `compiler/tests/per_instance_check_completion_spec_test.rs`
-- [ ] 1.1.3 [spec-author] Run the new suite and record the red evidence: each #212 case fails for the missing per-instance report — `compiler/tests/per_instance_check_completion_spec_test.rs`
-- [ ] 1.1.4 [spec-author] Confirm the accepted controls in ST-8 build and run with the current compiler — `compiler/tests/per_instance_check_completion_spec_test.rs`
-
-**Deliverables**:
-- [ ] The #212 group and the shared harness exist and are red for the right reason
-
-**Test slices**: per-instance spec — `compiler/tests/per_instance_check_completion_spec_test.rs`
-**Verify (gate)**: `make check`
-
-### Step 1.2: Implementation
-
-**Reference**: [03-01 §Recording Points](03-01-operation-recording.md) · AR-4, AR-5
-**Objective**: Record every comparison and unary form and judge it per instance.
-
-- [ ] 1.2.1 Add `op: BinaryOp` to `OpaqueComparison` and record all six comparisons in `check_binary` when an operand is a parameter or an opaque member read — `compiler/src/sema/mod.rs`, `compiler/src/sema/ops.rs`
-- [ ] 1.2.2 Add `OpaqueUnary` and record `-`/`~` in `check_unary` when the operand is a parameter or an opaque member read — `compiler/src/sema/mod.rs`, `compiler/src/sema/ops.rs`
-- [ ] 1.2.3 Add `rejected_comparison_operand` and `rejected_unary_operand` next to `rejected_arithmetic_operand`; reuse `comparable`, `orderable`, `require_numeric`, and `require_integer` — `compiler/src/sema/ops.rs`
-- [ ] 1.2.4 Extend `check_opaque_comparisons` for the comparison operator and add `check_opaque_unaries`; report once per site at the first offending instance — `compiler/src/own/instance_check.rs`
-
-**Deliverables**:
-- [ ] Every #212 ST case reports or accepts as expected
-
-**Verify (gate)**: `make check`
-
-### Step 1.3: Implementation Tests and Gate
-
-**Reference**: [07 §Implementation Tests](07-testing-strategy.md) · AR-16, AR-17
-**Objective**: Pin the internal records and helpers, then run the phase gate.
-
-- [ ] 1.3.1 Add implementation tests for `rejected_comparison_operand`, `rejected_unary_operand`, and the two record shapes — `compiler/tests/per_instance_check_completion_impl_test.rs`
-- [ ] 1.3.2 Run the new spec suite, `make check`, and commit the phase — `compiler/tests/`, `compiler/src/sema/`, `compiler/src/own/`
-
-**Deliverables**:
-- [ ] Phase 1 green; commit recorded
-
-**Verify (gate)**: `make check`
-
----
-
-## Phase 2: Numeric Unification and Diagnostic Suppression (#213, #220)
-
-> **Phase baseline tree**: (recorded by exec-plan at phase start)
-> **Lenses**: correctness, semantics
-> **Reasoning**: high — numeric parity and the one-report rule
-
-### Step 2.1: Specification Tests and Red Phase
-
-**Reference**: [03-03 §Audit Order, §Diagnostic Suppression](03-03-audit-and-emission.md) · [07 ST-9..ST-12, ST-31..ST-33](07-testing-strategy.md) · AR-6, AR-12
-**Objective**: Add the numeric and suppression cases and prove them red.
-
-- [ ] 2.1.1 [spec-author] Add the #213 and #220 groups (ST-9..ST-12, ST-31..ST-33) to the spec suite — `compiler/tests/per_instance_check_completion_spec_test.rs`
-- [ ] 2.1.2 [spec-author] Run the suite and record the red evidence for the missing E10200 and the duplicate report — `compiler/tests/per_instance_check_completion_spec_test.rs`
-
-**Deliverables**:
-- [ ] The new groups fail for the expected reasons
-
-**Test slices**: per-instance spec
-**Verify (gate)**: `make check`
-
-### Step 2.2: Implementation
-
-**Reference**: [03-03 §Comparison Audit, §Diagnostic Suppression](03-03-audit-and-emission.md) · AR-6, AR-12
-**Objective**: Apply the concrete numeric rule per instance and suppress dependent reports.
-
-- [ ] 2.2.1 Extend `check_opaque_arithmetic` with `unify_numeric` for `+ - * /` and the integer-result rule for `% & | ^`; exempt a literal operand, which keeps its conversion duty — `compiler/src/own/instance_check.rs`
-- [ ] 2.2.2 Move the arithmetic audit before comparisons, unary, conditions, and conversions in the audit entry — `compiler/src/own/instance_check.rs`
-- [ ] 2.2.3 Add `dependent_on: Option<Span>` to `OpaqueConversion`; set it in `record_literal_operand` and `record_literal_beside_member`; skip the conversion when the sibling operation is rejected — `compiler/src/sema/mod.rs`, `compiler/src/sema/ops.rs`, `compiler/src/own/instance_check.rs`
-- [ ] 2.2.4 Pass the rejected set to the comparison, unary, and condition audits and skip a dependent site — `compiler/src/own/instance_check.rs`
-
-**Deliverables**:
-- [ ] #213 reports E10200 at the concrete operand; #220 reports one E10222
-
-**Verify (gate)**: `make check`
-
-### Step 2.3: Implementation Tests and Gate
-
-**Reference**: [07 §Implementation Tests](07-testing-strategy.md) · AR-16, AR-17
-**Objective**: Pin the rejection set and the dependent conversion, then run the phase gate.
-
-- [ ] 2.3.1 Add implementation tests for `numeric_unification_report`, the rejected set, and `dependent_on` — `compiler/tests/per_instance_check_completion_impl_test.rs`
-- [ ] 2.3.2 Run the new spec suite, `make check`, and commit the phase — `compiler/tests/`, `compiler/src/`
-
-**Deliverables**:
-- [ ] Phase 2 green; commit recorded
-
-**Verify (gate)**: `make check`
-
----
-
-## Phase 3: Conditions (#216)
-
-> **Phase baseline tree**: (recorded by exec-plan at phase start)
-> **Lenses**: correctness, semantics
-> **Reasoning**: high — every condition position must report once
-
-### Step 3.1: Specification Tests and Red Phase
-
-**Reference**: [03-01 §Recording Points](03-01-operation-recording.md) · [07 ST-13..ST-17](07-testing-strategy.md) · AR-7
-**Objective**: Add the condition cases and prove them red.
-
-- [ ] 3.1.1 [spec-author] Add the #216 group (ST-13..ST-17) to the spec suite — `compiler/tests/per_instance_check_completion_spec_test.rs`
-- [ ] 3.1.2 [spec-author] Run the suite and record the red evidence — `compiler/tests/per_instance_check_completion_spec_test.rs`
-
-**Deliverables**:
-- [ ] The #216 group fails for the missing E10218
-
-**Verify (gate)**: `make check`
-
-### Step 3.2: Implementation
-
-**Reference**: [03-01 §Recording Points, §New Types/Interfaces](03-01-operation-recording.md) · AR-7
-**Objective**: Record every opaque condition operand and judge it per instance.
-
-- [ ] 3.2.1 Add `OpaqueCondition` and `opaque_conditions` to `SemaOutput`; drain it in `check_module` — `compiler/src/sema/mod.rs`
-- [ ] 3.2.2 Add `record_opaque_condition` and call it from `if`/`while`/`do`/`for`, `!`, the logical operands, and `assert` — `compiler/src/sema/stmt.rs`, `compiler/src/sema/ops.rs`, `compiler/src/sema/expr.rs`
-- [ ] 3.2.3 Add `check_opaque_conditions` with member resolution, the rejected-set skip, and the E10218 report; keep the `OpaqueConditional.condition` form as the only report for a conditional — `compiler/src/own/instance_check.rs`
-
-**Deliverables**:
-- [ ] #216 reports E10218 at each condition operand, once per site
-
-**Verify (gate)**: `make check`
-
-### Step 3.3: Implementation Tests and Gate
-
-**Reference**: [07 §Implementation Tests](07-testing-strategy.md) · AR-16, AR-17
-**Objective**: Pin the condition record and dedup, then run the phase gate.
-
-- [ ] 3.3.1 Add implementation tests for the condition record and the conditional dedup — `compiler/tests/per_instance_check_completion_impl_test.rs`
-- [ ] 3.3.2 Run the new spec suite, `make check`, and commit the phase — `compiler/tests/`, `compiler/src/`
-
-**Deliverables**:
-- [ ] Phase 3 green; commit recorded
-
-**Verify (gate)**: `make check`
-
----
-
-## Phase 4: Read Through a Local Origin (#199)
-
-> **Phase baseline tree**: (recorded by exec-plan at phase start)
-> **Lenses**: correctness, semantics, memory safety
-> **Reasoning**: high — an origin must not confuse ownership or report a false member
-
-### Step 4.1: Specification Tests and Red Phase
-
-**Reference**: [03-02 §Recording Points](03-02-path-resolution.md) · [07 ST-22..ST-24](07-testing-strategy.md) · AR-8
-**Objective**: Add the through-local cases and prove them red.
-
-- [ ] 4.1.1 [spec-author] Add the #199 group (ST-22..ST-24) to the spec suite — `compiler/tests/per_instance_check_completion_spec_test.rs`
-- [ ] 4.1.2 [spec-author] Run the suite and record the red evidence — `compiler/tests/per_instance_check_completion_spec_test.rs`
-
-**Deliverables**:
-- [ ] The #199 group fails for the missing E10212
-
-**Verify (gate)**: `make check`
-
-### Step 4.2: Implementation
-
-**Reference**: [03-02 §New Types/Interfaces, §Recording Points](03-02-path-resolution.md) · AR-8
-**Objective**: Attach the bounded origin to the local and resolve it per instance.
-
-- [ ] 4.2.1 Add `origin: Option<Rc<RawCastOperand>>` to `OpaqueProjection`; record the local's binding origin in `check_member` when the base is a local whose type is unknown — `compiler/src/sema/mod.rs`, `compiler/src/sema/expr.rs`
-- [ ] 4.2.2 Keep the origin on an inferred `let`/`const` whose initializer is an opaque member read, reusing `needs_raw_cast_origin`/`declare_with_origin` — `compiler/src/sema/stmt.rs`, `compiler/src/sema/mod.rs`
-- [ ] 4.2.3 Resolve the origin through the bounded `resolve_raw_cast_operand`, then the projection's steps — `compiler/src/own/instance_check.rs`
-
-**Deliverables**:
-- [ ] #199 reports at the substituted local member; the valid nested shape is accepted
-
-**Verify (gate)**: `make check`
-
-### Step 4.3: Implementation Tests and Gate
-
-**Reference**: [07 §Implementation Tests](07-testing-strategy.md) · AR-16, AR-17
-**Objective**: Pin the origin walker and the depth bound, then run the phase gate.
-
-- [ ] 4.3.1 Add implementation tests for the origin walker and the depth limit — `compiler/tests/per_instance_check_completion_impl_test.rs`
-- [ ] 4.3.2 Run the new spec suite, `make check`, and commit the phase — `compiler/tests/`, `compiler/src/`
-
-**Deliverables**:
-- [ ] Phase 4 green; commit recorded
-
-**Verify (gate)**: `make check`
-
----
-
-## Phase 5: Path Steps and Generic Dot Calls (#203)
-
-> **Phase baseline tree**: (recorded by exec-plan at phase start)
-> **Lenses**: correctness, semantics, emission integrity
-> **Reasoning**: xhigh — one C-emission path and a full path resolver
-
-### Step 5.1: Specification Tests and Red Phase
-
-**Reference**: [03-02 §New Types/Interfaces](03-02-path-resolution.md) · [07 ST-25..ST-30](07-testing-strategy.md) · AR-9, AR-10
-**Objective**: Add the path and dot-call cases and prove them red.
-
-- [ ] 5.1.1 [spec-author] Add the #203 group (ST-25..ST-30) to the spec suite — `compiler/tests/per_instance_check_completion_spec_test.rs`
-- [ ] 5.1.2 [spec-author] Run the suite and record the red evidence, including the undeclared `cl_m_first` — `compiler/tests/per_instance_check_completion_spec_test.rs`
-
-**Deliverables**:
-- [ ] The #203 group fails for the expected reasons
-
-**Verify (gate)**: `make check`
-
-### Step 5.2: Implementation
-
-**Reference**: [03-02 §New Types/Interfaces, §Recording Points](03-02-path-resolution.md) · AR-9, AR-10
-**Objective**: Record and resolve the whole path, then emit the resolved dot-call instance.
-
-- [ ] 5.2.1 Add `ProjectionStep` and `steps` to `OpaqueProjection`; record member, index, and unsafe steps in `check_member`/`check_index` — `compiler/src/sema/mod.rs`, `compiler/src/sema/expr.rs`
-- [ ] 5.2.2 Add `resolve_steps`; use it in `check_opaque_projections` and `check_opaque_member_uses`, including the raw gate and the row element type — `compiler/src/own/instance_check.rs`
-- [ ] 5.2.3 Add `OpaqueDotCall`; record it in `check_generic_dot_call` and resolve the receiver and callee instance in the audit — `compiler/src/sema/mod.rs`, `compiler/src/sema/call.rs`, `compiler/src/own/instance_check.rs`
-- [ ] 5.2.4 Emit the resolved generic dot-call symbol in `render_call` — `compiler/src/codegen/expr.rs`
-- [ ] 5.2.5 Update the member-use lookup to use the full path, removing the false E10200 after an index step — `compiler/src/own/instance_check.rs`
-
-**Deliverables**:
-- [ ] #203 reports E10600/E10212 at the right read and resolves the dot-call instance
-
-**Verify (gate)**: `make check`
-
-### Step 5.3: Implementation Tests and Gate
-
-**Reference**: [07 §Implementation Tests](07-testing-strategy.md) · AR-16, AR-17
-**Objective**: Pin the step resolver, the unsafe gate, and the dot-call record, then run the
-phase gate.
-
-- [ ] 5.3.1 Add implementation tests for `resolve_steps`, the unsafe gate, the index element, and the dot-call record — `compiler/tests/per_instance_check_completion_impl_test.rs`
-- [ ] 5.3.2 Run the new spec suite, `make check`, and commit the phase — `compiler/tests/`, `compiler/src/`
-
-**Deliverables**:
-- [ ] Phase 5 green; commit recorded
-
-**Verify (gate)**: `make check`
-
----
-
-## Phase 6: Member-Read Arithmetic Emission (#217)
-
-> **Phase baseline tree**: (recorded by exec-plan at phase start)
-> **Lenses**: emission integrity, correctness
-> **Reasoning**: xhigh — the only arithmetic-emission change in G0
-
-### Step 6.1: Specification Tests and Red Phase
-
-**Reference**: [03-03 §Targeted Emission](03-03-audit-and-emission.md) · [07 ST-18..ST-21](07-testing-strategy.md) · AR-11
-**Objective**: Add the member-read arithmetic cases and prove them red.
-
-- [ ] 6.1.1 [spec-author] Add the #217 group (ST-18..ST-21) to the spec suite — `compiler/tests/per_instance_check_completion_spec_test.rs`
-- [ ] 6.1.2 [spec-author] Run the suite and record the red evidence: the wrong `f64` value and the strict-build failure at `u32` — `compiler/tests/per_instance_check_completion_spec_test.rs`
-
-**Deliverables**:
-- [ ] The #217 group fails for the expected reasons
-
-**Verify (gate)**: `make check`
-
-### Step 6.2: Implementation
-
-**Reference**: [03-03 §Targeted Emission](03-03-audit-and-emission.md) · AR-11, AR-14
-**Objective**: Resolve the member type per instance and use it in the arithmetic emission.
-
-- [ ] 6.2.1 Record the member-read operation type on the existing `OpaqueArithmetic`/projection data; add the audit helper that resolves it per instance — `compiler/src/own/instance_check.rs`, `compiler/src/sema/ops.rs`
-- [ ] 6.2.2 Add `resolved_opaque_member_ty` to the codegen context and use it in `binary` when the whole type is the declaration-time `i32` — `compiler/src/codegen/expr.rs`
-- [ ] 6.2.3 Ensure the literal operand follows the resolved type in the emitted C; keep the `i32` spelling unchanged — `compiler/src/codegen/expr.rs`
-
-**Deliverables**:
-- [ ] #217 reports E10200 at `f64` and builds/runs at `u32` and `i32`
-
-**Verify (gate)**: `make check`
-
-### Step 6.3: Implementation Tests and Gate
-
-**Reference**: [07 §Implementation Tests](07-testing-strategy.md) · AR-16, AR-17
-**Objective**: Pin the resolver and the emission branch, then run the phase gate.
-
-- [ ] 6.3.1 Add implementation tests for `resolved_opaque_member_ty` and the `i32` fallback — `compiler/tests/per_instance_check_completion_impl_test.rs`
-- [ ] 6.3.2 Run the new spec suite, `make check`, and commit the phase — `compiler/tests/`, `compiler/src/`
-
-**Deliverables**:
-- [ ] Phase 6 green; commit recorded
-
-**Verify (gate)**: `make check`
-
----
-
-## Phase 7: Final Gate, Documentation, and Roadmap
-
-> **Phase baseline tree**: (recorded by exec-plan at phase start)
-> **Lenses**: correctness, semantics, emission integrity, memory safety
-> **Reasoning**: high — the plan-wide gate and the independent reviews
-
-### Step 7.1: Documentation and Roadmap
-
-**Reference**: [01 §Acceptance Criteria](01-requirements.md) · AR-19, AR-22
-**Objective**: Remove the fixed rows and record the G0 completion.
-
-- [ ] 7.1.1 Remove or narrow the #199/#203/#212/#213/#216/#217/#220 rows in `docs/known-limitations.md` and `site/guide/known-limitations.md` — `docs/known-limitations.md`, `site/guide/known-limitations.md`
-- [ ] 7.1.2 Update the G0 entry in the release roadmap with this plan's link and the two accepted emission paths — `plans/v1.5.0-release/00-index.md`
-- [ ] 7.1.3 Link this plan under `T-09` in the roadmap — `plans/00-roadmap.md`
-
-**Deliverables**:
-- [ ] The documentation and roadmap reflect the completed G0 work
-
-**Verify (gate)**: `make check`
-
-### Step 7.2: Full Gate and Reviews
-
-**Reference**: [01 §Acceptance Criteria](01-requirements.md) · AR-17, AR-20
-**Objective**: Run the full gate and the independent reviews.
-
-- [ ] 7.2.1 Run `make check`, `make asan`, and `make ubsan` on the final tree — repository root
-- [ ] 7.2.2 Dispatch the correctness, semantics, and emission-integrity reviews; fix every critical and major finding — `plans/per-instance-check-completion/05-findings.md`
-- [ ] 7.2.3 Re-run the full gate after the review fixes and re-evaluate both known-limitations files — repository root
-
-**Deliverables**:
-- [ ] Gate green; no open critical or major review finding
-
-**Verify (gate)**: `make check && make asan && make ubsan`
-
-### Step 7.3: Close-out
-
-**Reference**: [01 §Acceptance Criteria](01-requirements.md) · AR-20
-**Objective**: Record the final evidence and close the plan.
-
-- [ ] 7.3.1 Write the close-out summary in `05-findings.md` and mark the plan complete — `plans/per-instance-check-completion/05-findings.md`, `plans/per-instance-check-completion/00-index.md`
-
-**Deliverables**:
-- [ ] Plan complete; evidence recorded
-
-**Verify (gate)**: `make check`
-
----
-
-## Dependencies
-
-```
-Phase 1 (records + #212)
-    ↓
-Phase 2 (#213/#220, audit order)
-    ↓
-Phase 3 (#216 conditions)
-    ↓
-Phase 4 (#199 origin)
-    ↓
-Phase 5 (#203 paths + dot call)
-    ↓
-Phase 6 (#217 emission)
-    ↓
-Phase 7 (gate + docs)
-```
-
-The phases share the audit entry and the projection record, so they run in order. Phase 2
-sets the audit order that Phases 3–6 rely on. Phase 5 adds the step resolver that Phase 6's
-member lookup uses.
-
-## Success Criteria
-
-**Feature is complete when:**
-
-1. ✅ All 35 ST cases pass; the concrete-twin controls are unchanged.
-2. ✅ `make check`, `make asan`, and `make ubsan` pass.
-3. ✅ No new diagnostic code and no `spec/` change.
-4. ✅ The two emission paths build under the strict C flags and run correctly.
-5. ✅ No ownership, drop, or IR-contract change.
-6. ✅ Both known-limitations files are updated.
-7. ✅ The release roadmap and `plans/00-roadmap.md` link the completed G0 plan.
-8. ✅ The plan's findings file records the reviews and the close-out evidence.
+## Execution rules
+
+Run on `develop`, in order, through `exec-plan`. The invocation controls commit
+mode. Use `git-commit` for authorized commits. Phases 1–6 use these separate
+checkpoints (AR-17, PF-002):
+
+1. **Author tests in isolation.** Build and record the phase-start `clc` in the
+   pinned SDK (`cargo build --bin clc`, with no compiler edits in the phase).
+   Copy the existing G0 test file to a dedicated scratch directory under
+   `build/tmp` and append the new cases there; create the file there in Phase 1.
+   The test file uses the bounded, std-only v1.4.1 harness pattern. Do not
+   register the draft in `compiler/tests/` yet.
+2. **Verify expected red.** From `/work` in the SDK, with `SCRATCH` set to the
+   dedicated scratch directory's absolute `/work/build/tmp/...` path:
+
+   ```sh
+   set -eu
+   export CARGO_BIN_EXE_clc=/work/target/debug/clc
+   export TMPDIR="$SCRATCH"
+   rustc --edition=2021 --test "$SCRATCH/per_instance_check_completion_spec_test.rs" -o "$SCRATCH/g0-spec"
+   "$SCRATCH/g0-spec" --list
+   timeout --kill-after=5s 240 "$SCRATCH/g0-spec" --test-threads=1
+   ```
+
+   Compare the actual failing case names and their diagnostics or outputs with
+   the expected baseline list. The named defect cases must fail for their
+   specified reasons and the controls and previous cases must pass. Zero tests,
+   an unexpected failure, a build failure, crash, or timeout blocks this
+   checkpoint. Record test and compiler SHA-256, phase-start tree, scratch path, and
+   outcomes; record any passing baseline case with its reason. The ordinary task
+   gate for both author and red tasks runs on the still-green primary tree.
+3. **Implement and verify green.** At the start of the implementation task,
+   install the verified test file byte-for-byte in `compiler/tests/` and check its
+   hash before touching compiler source. Copying verified tests is a handoff;
+   test authoring and red verification are already complete. Apply the phase fix,
+   run `make -C docker exec CMD="cargo test --test per_instance_check_completion_spec_test"`,
+   then the normal task gate. Do not commit or push between test installation
+   and green verification. Add private `#[cfg(test)]` tests only after green.
+
+Keep the scratch copy until the handoff so the phase can resume. If lost,
+repeat authoring and the red checkpoint on the same baseline before resuming.
+Remove the scratch copy after the handoff. No new runner or workspace
+configuration is required.
+
+Record the phase-start tree. Re-read both known-limitations files after each
+change; update them when the affected behavior is verified. For each phase,
+run the phase gate (`make gate BASE=<phase baseline tree>`, which selects the
+legs from the changed paths; the full `make verify` and `make asan` run once, at
+close-out, per AR-28) and dispatch the correctness and semantics reviewers under the
+strict profile. Include call-site coverage and test-integrity evidence in the
+packets. Record rulings in [05-findings.md](05-findings.md) and stop for
+unresolved critical/major findings under the applicable commit and design modes.
+
+The checkboxes below own progress. On implementation mark `[~]` with a
+timestamp, then `[x]` after verification, and update the progress and last
+updated lines. Resume the first `[~]`, otherwise the first `[ ]`. Mark blockers
+`[!]` with the reason. Expected-red evidence is not a green verification.
+
+## Phase 1 — Operators (#212)
+
+> **Reasoning**: high — preserve literal and null precedence
+> **Phase baseline tree**: cb4b2533667bd648fcc0132d5a908597d488a1f2
+> **Expected modification set** (scope: strict): `compiler/src/sema/{mod,ops}.rs`, `compiler/src/own/instance_check.rs`, `compiler/tests/per_instance_check_completion_spec_test.rs`, this plan folder, both known-limitations files
+
+- [x] 1.1.1 Author ST-1–ST-8 and concrete operator controls from ST-34 in the isolated spec file; reuse the bounded harness pattern. ✅ (completed: 2026-12-06 11:27)
+- [x] 1.1.2 Run the bounded suite; record expected operator failures and current passing controls. ✅ (completed: 2026-12-06 11:27)
+
+> **Red checkpoint (Phase 1)**: scratch `/work/build/tmp/pic-spec`; test SHA-256
+> `e7c67603a3bb724d23020b52378a660155cb6251ad030a72ebfbe4e87f6f8891`; phase-start `clc`
+> SHA-256 `67867c8b3a278556b332ee90e26694d3b59991d959b91a2160b0799e9bd5935e`; tree
+> `cb4b2533`. 9 tests listed. Expected red (accepted by `clc`, so `reject` fails):
+> ST-1 `should_reject_equality_when_the_instance_is_a_struct`, ST-2
+> `…ordering_when_the_instance_is_a_struct`, ST-3 `…equality_of_two_parameters_…static_str`,
+> ST-4 `…negation_…struct`, ST-5 `…bitwise_not_…float`, ST-6 `…ordering_…bool`, ST-7
+> `should_report_one_comparison_site_once_…`. Passing baseline: ST-8
+> `should_accept_comparisons_and_unary_operators_…` (valid instances already build and run)
+> and the ST-34 operator twins `should_keep_the_concrete_operator_reports` (concrete rule
+> unchanged). Primary tree: no compiler change; the task gate for 1.1.x is the unchanged
+> primary tree. Per AR-17, the implementation task gate is the new spec suite; the phase
+> gate runs at phase exit (AR-28).
+> **Runtime note (mechanical)**: Phase 1 already runs the arithmetic audit before
+> comparisons and passes its rejected set, so a comparison or unary over a rejected
+> operation adds no dependent report (03-03 places the move in Phase 2; the final design is
+> unchanged).
+- [x] 1.2.1 Update comparison and unary recording and the instance verdicts in `compiler/src/sema/{mod,ops}.rs` and `compiler/src/own/instance_check.rs` (AR-3–AR-5, AR-13). ✅ (completed: 2026-12-06 11:43; test file installed byte-for-byte, SHA-256 `e7c67603…f8891` verified; new suite 9/9; v141 residuals/bug-batch and lib unit tests green)
+- [x] 1.2.2 Verify the phase cases green before adding internal tests. ✅ (completed: 2026-12-06 11:45; `cargo test --test per_instance_check_completion_spec_test` 9/9; edge probes match concrete twins)
+- [x] 1.3.1 Add module-local record and verdict tests; run the phase gate and record review evidence. ✅ (completed: 2026-12-06 20:56; eight `instance_check` unit tests; #212 row replaced by the #224 residual; #225 and #226 filed with rows; reviews in 05-findings.md; phase gate `make check && make ubsan` passed)
+
+**Verify (gate)**: `make gate BASE=<phase baseline tree>` (AR-28)
+
+## Phase 2 — Numeric pairs and duplicate errors (#213, #220)
+
+> **Reasoning**: high — preserve independent errors and suppress dependent errors
+> **Phase baseline tree**: 9041ef79ebeb434bea68b4ea0c0e74daac3c3dbc
+> **Expected modification set** (scope: strict): `compiler/src/sema/{mod,ops}.rs`, `compiler/src/own/instance_check.rs`, `compiler/tests/per_instance_check_completion_spec_test.rs`, this plan folder, both known-limitations files
+
+- [x] 2.1.1 Add ST-9–ST-12, ST-31–ST-33, ST-49–ST-50 and the matching ST-34 controls. ✅ (completed: 2026-12-06 20:57)
+- [x] 2.1.2 Record expected red results for mixed numeric pairs and duplicate reports. ✅ (completed: 2026-12-06 20:57)
+
+> **Red checkpoint (Phase 2)**: scratch `/work/build/tmp/pic-spec2`; test SHA-256
+> `2cd52e2eff5abe98b2ab096097a73edc05677c5bda50dffd856e6f322926dbe9`; phase-start `clc`
+> SHA-256 `53b0fafd890c808e335f5aa40d99850076bbc536c219d4f4a161cd884ca7c6a2`; tree
+> `9041ef79`. 26 tests listed. Expected red: ST-9 accepted; ST-10 and ST-11 report the
+> return conversion's `E10200` with the wrong message (`'i32' to 'f64'`, `'i32' to 'u32'`)
+> instead of the concrete operation report; ST-31–ST-33 add the dependent `E10200` at the
+> literal. Passing baseline: ST-12 (same-kind instances), ST-49 and ST-50 (independent
+> reports already match their twins), the mixed-arithmetic and rejected-sum twins, and all
+> Phase 1 cases.
+- [x] 2.2.1 Add numeric pair judgment, arithmetic-first audit ordering, and sibling dependency tracking through both literal recording paths in `compiler/src/sema/{mod,ops}.rs` and `compiler/src/own/instance_check.rs`. Suppress the dependent `E10200` only for an untyped result (AR-6, AR-12, PF-006). ✅ (completed: 2026-12-06 20:59; tests installed byte-for-byte, SHA-256 `2cd52e2e…26dbe9` verified)
+- [x] 2.2.2 Verify both sets of cases green. ✅ (completed: 2026-12-06 20:59; spec suite 26/26; lib 598; v141 suites; probes match twins)
+- [x] 2.3.1 Add module-local tests for numeric verdicts and per-instance rejection; run the phase gate and record review evidence. ✅ (completed: 2026-12-06 21:33; three `instance_check` unit tests; #213 rows removed, #224 row widened, #227 filed with rows; gate `make gate` (check + ubsan) passed; review fixes verified by targeted suites; `sema/expr.rs` joined the modification set for the new record fields)
+
+**Verify (gate)**: `make gate BASE=<phase baseline tree>` (AR-28)
+
+## Phase 3 — Conditions (#216)
+
+> **Reasoning**: high — cover every condition position once
+> **Phase baseline tree**: e1758343119eaa34818c480929fcffd8d425ef52
+> **Expected modification set** (scope: strict): `compiler/src/sema/{mod,stmt,ops,expr}.rs`, `compiler/src/own/instance_check.rs`, `compiler/tests/per_instance_check_completion_spec_test.rs`, this plan folder, both known-limitations files
+
+- [x] 3.1.1 Add ST-13–ST-17, ST-39–ST-42 and the matching ST-34 controls. ✅ (completed: 2026-12-06 21:34; the `?:` condition, a `require_bool` site under AR-7, has its own case)
+- [x] 3.1.2 Record expected red results and any passing condition controls. ✅ (completed: 2026-12-06 21:34)
+
+> **Red checkpoint (Phase 3)**: scratch `/work/build/tmp/pic-spec3`; test SHA-256
+> `b474b74f50e3cd68aa2f2a6003acae6ed40e6254f0489babb67be3203fbb958c`; phase-start `clc`
+> SHA-256 `261057ff0167b73c5c077def3c8b700bd3462daf8a05c324a57277d0237f1568`; tree
+> `e1758343`. 37 tests listed. Expected red (accepted by `clc`): `if`, `&&`, member-read,
+> `!`, `?:`, the loop/`assert` group, and the once-per-site case. Passing baseline: every
+> `bool` instance (ST-17, ST-39–ST-42 accepted halves), the concrete twins, and all earlier
+> cases.
+- [x] 3.2.1 Record and audit opaque conditions through `compiler/src/sema/{mod,stmt,ops,expr}.rs` and `compiler/src/own/instance_check.rs` (AR-7, AR-12). ✅ (completed: 2026-12-06 21:37; tests installed byte-for-byte, SHA-256 `b474b74f…b958c` verified)
+- [x] 3.2.2 Verify the condition cases green. ✅ (completed: 2026-12-06 21:37; spec suite 37/37; lib 601; v141 suites; dedup probes match twins)
+- [x] 3.3.1 Add module-local record and conditional-dedup tests; run the phase gate and record review evidence. ✅ (completed: 2026-12-06 22:06; two `instance_check` unit tests; #216 rows removed; gate `make gate` (check + ubsan) passed; review fix (conditions over operation values) verified by targeted suites, re-review clean; unary-over-fallback folded into #224)
+
+**Verify (gate)**: `make gate BASE=<phase baseline tree>` (AR-28)
+
+## Phase 4 — Through-local diagnostics (#199)
+
+> **Reasoning**: high — a binding's inferred type must survive assignment and shadowing
+> **Phase baseline tree**: 032509e96ff5107b76f6d6a13a2f79dc46a20ca5
+> **Expected modification set** (scope: strict): `compiler/src/sema/{mod,expr,stmt}.rs`, `compiler/src/own/instance_check.rs`, `compiler/tests/per_instance_check_completion_spec_test.rs`, this plan folder, both known-limitations files
+
+- [x] 4.1.1 Add ST-22, ST-24, ST-43–ST-45 and the corresponding direct concrete control in the isolated spec file. ✅ (completed: 2026-12-06 22:08)
+- [x] 4.1.2 Record expected red results for the missing-member diagnostic. ✅ (completed: 2026-12-06 22:08)
+
+> **Red checkpoint (Phase 4)**: scratch `/work/build/tmp/pic-spec4`; test SHA-256
+> `1ae796451bb2ab823dc5b0fe80bce237716d68683f038caeaa092f6a917eacff`; phase-start `clc`
+> SHA-256 `5b9144e11bcbbacbce1e72e270bcd6b6129fc2ab28bf21f644cce27207dc76a0`; tree
+> `032509e9`. 46 tests listed. Expected red (accepted by `clc`): ST-22, ST-24, ST-43,
+> ST-44. Passing baseline: ST-45 (no report at `d.v`, a no-report control), the concrete
+> twin, and all earlier cases.
+- [x] 4.2.1 Record the initializer's type provenance in `compiler/src/sema/{mod,expr,stmt}.rs`; cover qualified and postfix reads and resolve their diagnostic types in `compiler/src/own/instance_check.rs` (AR-8, AR-25, PF-001). ✅ (completed: 2026-12-06 22:10; tests installed byte-for-byte, SHA-256 `1ae79645…eacff` verified; `OpaqueProjection.origin` + binding provenance; one shared base resolver with the depth bound)
+- [x] 4.2.2 Verify the diagnostic cases green. ✅ (completed: 2026-12-06 22:10; spec suite 46/46; lib 603; v141 suites; valid/chain/shadow probes)
+- [x] 4.3.1 Add module-local origin tests; narrow the documented #199 limitation and run the phase gate and reviews. ✅ (completed: 2026-12-06 22:40; two `instance_check` unit tests; #199 rows rewritten (i32 emission, unchecked uses); gate `make gate` (check + ubsan) passed; dot-call fix in `sema/call.rs` verified by targeted suites, re-review clean)
+
+**Verify (gate)**: `make gate BASE=<phase baseline tree>` (AR-28)
+
+## Phase 5 — Member paths and invalid dot calls (#203)
+
+> **Reasoning**: xhigh — scope, lookup precedence, and false acceptance/rejection
+> **Phase baseline tree**: f669d6ef703c7caf28df5c723c91c179e91e4b44
+> **Expected modification set** (scope: strict): `compiler/src/sema/{mod,expr,call}.rs`, `compiler/src/own/instance_check.rs`, `compiler/tests/per_instance_check_completion_spec_test.rs`, this plan folder, both known-limitations files
+
+- [x] 5.1.1 Add ST-25–ST-28, ST-30, ST-36–ST-38 and ST-47–ST-48 with concrete controls. ✅ (completed: 2026-12-06 22:43)
+- [x] 5.1.2 Record expected red results, including the false E10200 at the indexed destination. ✅ (completed: 2026-12-06 22:43)
+
+> **Red checkpoint (Phase 5)**: scratch `/work/build/tmp/pic-spec5`; test SHA-256
+> `d6248125dae6170e34e548d741c1d697ee6d00ad7507ee8012e1af430f6f72ed`; phase-start `clc`
+> SHA-256 `111dfe78c4dbf85d49c2a66de14cfd29c344efa915df23de363f59f1fde77c10`; tree
+> `f669d6ef`. 57 tests listed. Expected red: ST-25 and ST-37 accepted (no per-step
+> `unsafe` scope), ST-27 accepted (no index step), ST-28 rejected with the false
+> `E10200 cannot convert 'W<i32>[2]' to 'i32'`, ST-30/ST-48 and ST-38 accepted (no
+> dot-call judgment). Passing baseline: ST-26, ST-36, ST-47 (both forms), the concrete twins,
+> and all earlier cases.
+- [x] 5.2.1 Resolve steps and audit invalid calls based on substituted receiver and caller-module visibility in `compiler/src/sema/{mod,expr,call}.rs` and `compiler/src/own/instance_check.rs` (AR-9, AR-10, AR-26, PF-004). ✅ (completed: 2026-12-06 22:48; tests installed byte-for-byte, SHA-256 `d6248125…f72ed` verified; `ProjectionStep` with per-step `unsafe`, index steps, member-before-gate order; `OpaqueDotCall` duty on the qualified, postfix, and local routes)
+- [x] 5.2.2 Verify exact diagnostics and strict-build/run parity for the accepted paths. ✅ (completed: 2026-12-06 22:48; spec suite 57/57 incl. ST-28/ST-36 runs and the ST-47 twin run; lib 605; v141 suites)
+- [x] 5.3.1 Add module-local path and call-lookup tests; narrow the documented #203 limitation and run the phase gate and reviews. ✅ (completed: 2026-12-06 23:23; three `instance_check` unit tests (extended for index checks and the gate order); #203 rows narrowed to valid dispatch; gate `make gate` (check + ubsan) passed; review fixes (index checks, E10602, gate order, `unsafe`-wrapped operands, destinations, and arms) verified by targeted suites, spec suite 64/64)
+
+**Verify (gate)**: `make gate BASE=<phase baseline tree>` (AR-28)
+
+## Phase 6 — Member/literal arithmetic diagnostics (#217)
+
+> **Reasoning**: high — diagnose float mismatch while retaining integer fit checks
+> **Phase baseline tree**: e625c6076b6aad1362d6de91f4ed1a539744a397
+> **Expected modification set** (scope: strict): `compiler/src/own/instance_check.rs`, `compiler/tests/per_instance_check_completion_spec_test.rs`, this plan folder, both known-limitations files
+
+- [x] 6.1.1 Add ST-18, ST-20, ST-21 and the matching ST-34 controls; include the existing wide-literal regression as ST-46 and assign ST-35 to the combined strict-build/run check. ✅ (completed: 2026-12-06 23:23; ST-35 is carried by every accepted case's strict build and run, ST-20 here)
+- [x] 6.1.2 Record expected red results for the float mismatch and green results for existing integer controls. ✅ (completed: 2026-12-06 23:23)
+
+> **Red checkpoint (Phase 6)**: scratch `/work/build/tmp/pic-spec6`; test SHA-256
+> `c3bff92119c8884b3a6ff8ca6ea2681f0f02bc81c38674d79b3daec323e7338f`; phase-start `clc`
+> SHA-256 `845462644d9c49fa931d854a0ee0e2e8d57569f526a1e453ab7a1b3ad8664a82`; tree
+> `e625c607`. 69 tests listed. Expected red: ST-18 (accepted, runs `false`). Passing
+> baseline: ST-20, ST-21, ST-46 (sole `E10202`, as PF-003 pins; the concrete twin reports
+> `E10200`, a recorded divergence kept by the plan), the float twin, and all earlier cases.
+- [x] 6.2.1 Preserve the existing sole fit error before judging mismatches in `compiler/src/sema/ops.rs` and `compiler/src/own/instance_check.rs` (AR-11, AR-27, PF-003). ✅ (completed: 2026-12-06 23:25; tests installed byte-for-byte, SHA-256 `c3bff921…e7338f` verified; the literal's own default fit is checked first through its conversion record)
+- [x] 6.2.2 Verify exact diagnostics and accepted `i32` behavior. ✅ (completed: 2026-12-06 23:25; spec suite 69/69; lib 608; v141 suites incl. the wide-literal regression)
+- [x] 6.3.1 Add module-local numeric cases; narrow the documented #217 limitation and run the phase gate and reviews. ✅ (completed: 2026-12-06 23:51; one `instance_check` unit test; #217 rows rewritten; gate `make gate` (check + ubsan) passed; review fixes (`-c.v + 4`, hex width) verified by targeted suites, re-review clean)
+
+**Verify (gate)**: `make gate BASE=<phase baseline tree>` (AR-28)
+
+## Phase 7 — Close-out
+
+> **Reasoning**: high — verify remaining limitations and the full release gate
+
+- [x] 7.1.1 Run the final gates and record the results, accepted controls, phase review dispositions, and retained limitations. Update the roadmap only after verification and review. ✅ (completed: 2026-12-07 00:58; `make verify` all legs passed and `make asan` passed, 67 min; close-out in 05-findings.md; roadmaps updated)
+
+**Verify (gate)**: `make verify && make asan`

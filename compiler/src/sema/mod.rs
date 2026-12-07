@@ -34,7 +34,10 @@ pub(crate) use expr::formattable;
 mod init_cycle;
 mod items;
 mod ops;
-pub(crate) use ops::{operator_spelling, rejected_arithmetic_operand};
+pub(crate) use ops::{
+    numeric_pair_rejected, operator_spelling, ordering_pair_rejected, rejected_arithmetic_operand, rejected_comparison_operand,
+    rejected_unary_operand, unary_operator_spelling,
+};
 mod stmt;
 
 #[cfg(test)]
@@ -139,12 +142,13 @@ pub struct SemaOutput {
     /// null. The right-literal `x == null` / `x != null` form is the generic
     /// narrowing idiom and is not recorded.
     pub opaque_null_comparisons: Vec<OpaqueNullComparison>,
-    /// `==` and `!=` comparisons whose operand pairing is judged per instance.
+    /// Comparisons whose operator or operand pairing is judged per instance.
     ///
     /// An operand whose type mentions a type parameter hides whether the
-    /// comparison pairs a `bool` with an integer, which TY-1 forbids; the
-    /// per-instance audit substitutes both operands and reports that pairing
-    /// exactly as the concrete comparison does.
+    /// instance supports the operator at all, whether `==` or `!=` pairs a
+    /// `bool` with an integer (which TY-1 forbids), and whether an ordering
+    /// pair unifies; the per-instance audit substitutes both operands and
+    /// reports exactly as the concrete comparison does.
     pub opaque_comparisons: Vec<OpaqueComparison>,
     /// Arithmetic, bitwise, and shift operations with an operand whose type
     /// comes from a type parameter, judged per instance.
@@ -159,6 +163,27 @@ pub struct SemaOutput {
     /// operand is a rejected operation, the negation is that operation's
     /// dependent too.
     pub opaque_negations: Vec<(Span, Span)>,
+    /// Unary `-` and `~` whose operand's type comes from a type parameter,
+    /// judged per instance.
+    ///
+    /// The declaration cannot tell whether the substituted operand is a
+    /// number (for `-`) or an integer (for `~`); each instance resolves the
+    /// operand and applies the concrete unary rule.
+    pub opaque_unaries: Vec<OpaqueUnary>,
+    /// Conditions whose operand's type comes from a type parameter, judged
+    /// per instance.
+    ///
+    /// The declaration cannot tell whether the substituted operand is a
+    /// `bool`; each instance resolves it and applies the concrete condition
+    /// rule (`E10218`).
+    pub opaque_conditions: Vec<OpaqueCondition>,
+    /// Dot calls whose receiver is a member read on an opaque base, judged
+    /// per instance.
+    ///
+    /// The declaration cannot look the call up on the receiver; each
+    /// instance resolves the receiver and applies the concrete lookup's
+    /// diagnostics for a non-callable field or a name with no candidate.
+    pub opaque_dot_calls: Vec<OpaqueDotCall>,
     /// Raw casts whose operand's type is still open at the declaration.
     ///
     /// A cast of an operand typed by a type parameter cannot tell whether the
@@ -282,17 +307,29 @@ pub struct CaptureMoveRequirement {
 pub struct OpaqueProjection {
     /// The enclosing function's name.
     pub function: String,
-    /// The base's declared type, still mentioning the parameter.
+    /// The base's declared type, still mentioning the parameter; unknown when
+    /// the base is a local with an `origin`.
     pub ty: Ty,
+    /// The member read a local base was initialized from, when the read goes
+    /// through such a local (`let d = c.v; d.v`): the read's member and the
+    /// span of its own recorded projection.
+    ///
+    /// An inferred local takes its type from its initializer, so the instance
+    /// resolves that read first and walks the path from its type. The local's
+    /// later assignments do not change it.
+    pub origin: Option<(String, Span)>,
     /// The members the read names from the base, in order: `["v", "v"]` for
     /// `c.v.v` on `c: U`. The whole path is resolved per instance, because
     /// the declaration cannot type any step after the first.
     pub path: Vec<String>,
-    /// True when the read sits inside an `unsafe` block.
+    /// The whole path's steps in order: each member access, and each index
+    /// step between them (`c.v[1].w` is member `v`, an index, member `w`).
     ///
-    /// A substituted raw base still needs the gate; recording the context lets
-    /// the instance audit accept the wrapped spelling and reject the bare one.
-    pub in_unsafe: bool,
+    /// Each step records whether it sits inside an `unsafe` wrapper. A
+    /// wrapper covers only the access it wraps, so `(unsafe c.v).v` has the
+    /// first access inside it and the second outside; a substituted raw
+    /// pointer reached by a step outside `unsafe` still needs the gate.
+    pub steps: Vec<ProjectionStep>,
     /// The whole read's span, for the diagnostic. The arithmetic, comparison,
     /// and literal audits find the projection by this exact span and the
     /// path's final member; the member-use and conditional-arm audits match
@@ -300,7 +337,73 @@ pub struct OpaqueProjection {
     pub span: Span,
 }
 
+/// One step of an opaque read's path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProjectionStep {
+    /// A member access, and whether it sits inside an `unsafe` wrapper.
+    Member { name: String, in_unsafe: bool },
+    /// An index step: whether it sits inside an `unsafe` wrapper, the index's
+    /// folded constant when it has one, and the spans of the indexed value
+    /// and of the index, where the concrete index rules report.
+    Index {
+        in_unsafe: bool,
+        constant: Option<i128>,
+        base: Span,
+        index: Span,
+    },
+}
+
 impl OpaqueProjection {
+    /// A read of one member on an opaque base (or, with `origin`, on a local
+    /// initialized from another such read).
+    pub(crate) fn new(
+        function: String,
+        ty: Ty,
+        origin: Option<(String, Span)>,
+        member: &str,
+        in_unsafe: bool,
+        span: Span,
+    ) -> Self {
+        Self {
+            function,
+            ty,
+            origin,
+            path: vec![member.to_owned()],
+            steps: vec![ProjectionStep::Member {
+                name: member.to_owned(),
+                in_unsafe,
+            }],
+            span,
+        }
+    }
+
+    /// Extends the read by one member access.
+    pub(crate) fn push_member(&mut self, member: &str, in_unsafe: bool) {
+        self.path.push(member.to_owned());
+        self.steps.push(ProjectionStep::Member {
+            name: member.to_owned(),
+            in_unsafe,
+        });
+    }
+
+    /// Extends the read by one index step.
+    pub(crate) fn push_index(&mut self, in_unsafe: bool, constant: Option<i128>, base: Span, index: Span) {
+        self.steps.push(ProjectionStep::Index {
+            in_unsafe,
+            constant,
+            base,
+            index,
+        });
+    }
+
+    /// Removes the read's final member access, which a dot call named.
+    pub(crate) fn pop_member(&mut self) {
+        if matches!(self.steps.last(), Some(ProjectionStep::Member { .. })) {
+            self.steps.pop();
+            self.path.pop();
+        }
+    }
+
     /// The final member of the path: the member the whole read names.
     pub fn member(&self) -> &str {
         self.path.last().map(String::as_str).unwrap_or_default()
@@ -317,8 +420,11 @@ pub struct OpaqueMemberUse {
     pub function: String,
     /// The member's spelling.
     pub name: String,
-    /// The read's span, which also identifies its recorded projection.
+    /// The value's span, where the conversion report lands.
     pub span: Span,
+    /// The read's own span, whose start identifies its recorded projection;
+    /// it differs from `span` when the value wraps the read in `unsafe`.
+    pub read: Span,
     /// The destination the read must convert to.
     pub expected: Ty,
     /// True when the read sits at a destination slot or a return, the only
@@ -377,6 +483,22 @@ pub struct OpaqueConversion {
     /// The destination is then that member's type at each instance, resolved
     /// through the read's projection, and `expected` is unknown.
     pub expected_member: Option<(String, Span)>,
+    /// The span of the other operand of the operator the literal is an
+    /// operand of, when the literal was written beside one.
+    ///
+    /// When an instance rejects that operand's operation without giving it a
+    /// type (a `+ - * /` whose operands have no such operator), the concrete
+    /// checker has no operand type to pair the literal with, so the literal's
+    /// `bool` pairing report depends on that rejection and is not made.
+    pub sibling: Option<Span>,
+    /// True when the literal fits its own default type: `i32` for a decimal
+    /// literal (judged by its negated value when it is negated), and the full
+    /// unsigned 32-bit width for a hex or binary literal. Always true for a
+    /// value that is not an integer literal.
+    ///
+    /// A literal beside an operation an instance rejects without a type keeps
+    /// that default type, so this is the only fit judged there.
+    pub fits_default: bool,
 }
 
 /// The operator an integer literal is an operand of, when its type comes from
@@ -426,6 +548,11 @@ pub struct OpaqueConditional {
     pub then_member: Option<String>,
     /// The else arm's final member spelling, when it is a member read.
     pub else_member: Option<String>,
+    /// The span whose start identifies the then arm's recorded read: the arm
+    /// itself, or the read an `unsafe` wrapper around it holds.
+    pub then_read: Span,
+    /// The span whose start identifies the else arm's recorded read.
+    pub else_read: Span,
     /// The then arm's written root binding, for the possible-null report.
     pub then_base: Option<String>,
     /// The else arm's written root binding, for the possible-null report.
@@ -472,15 +599,18 @@ pub struct OpaqueNullComparison {
     pub null_span: Span,
 }
 
-/// One `==` or `!=` whose operand types mention a type parameter, or that
-/// has a member read on an opaque base as an operand.
+/// One comparison whose operand types mention a type parameter, or that has
+/// a member read on an opaque base as an operand.
 ///
-/// Neither operand is an integer literal: a literal next to a type parameter
-/// is judged through its own [`OpaqueConversion`], so each comparison is
-/// judged by exactly one record.
+/// The instance judges whether its operands support the operator and, for
+/// an ordering, whether a numeric pair unifies. An integer literal operand
+/// keeps its own [`OpaqueConversion`], which alone judges the literal's fit
+/// and its `bool`/integer pairing, so each report has exactly one owner.
 pub struct OpaqueComparison {
     /// The enclosing function's name.
     pub function: String,
+    /// The comparison operator: `==`, `!=`, `<`, `<=`, `>`, or `>=`.
+    pub op: crate::ast::BinaryOp,
     /// The left operand: its declared type, or a member read on an opaque
     /// base resolved per instance through its projection.
     pub left: OpaqueOperand,
@@ -488,8 +618,8 @@ pub struct OpaqueComparison {
     pub right: OpaqueOperand,
 }
 
-/// One operand of an [`OpaqueArithmetic`] operation or an
-/// [`OpaqueComparison`].
+/// One operand of an [`OpaqueArithmetic`] operation, an
+/// [`OpaqueComparison`], or an [`OpaqueUnary`].
 pub struct OpaqueOperand {
     /// The operand's declared type; unknown for a member read on an opaque
     /// base.
@@ -499,6 +629,59 @@ pub struct OpaqueOperand {
     /// exactly that span (the operand may be wider by its parentheses).
     pub member: Option<(String, Span)>,
     /// The operand's span, where a report lands.
+    pub span: Span,
+    /// True when the operand is an integer literal.
+    ///
+    /// A literal takes its sibling's type where the concrete operator gives
+    /// it one, and its own conversion record judges its fit, so an instance
+    /// never judges a literal operand as a written value of its declared
+    /// type.
+    pub literal: bool,
+}
+
+/// One unary `-` or `~` whose operand's type comes from a type parameter.
+pub struct OpaqueUnary {
+    /// The enclosing function's name.
+    pub function: String,
+    /// The operator: `UnaryOp::Neg` or `UnaryOp::BitNot`.
+    pub op: crate::ast::UnaryOp,
+    /// The operand: a type-parameter value, or a member read on an opaque
+    /// base resolved per instance through its projection.
+    pub operand: OpaqueOperand,
+}
+
+/// One condition whose operand's type comes from a type parameter: the
+/// condition of an `if`, a loop, a `?:`, or an `assert`, an operand of `&&`
+/// or `||`, or the operand of `!`.
+pub struct OpaqueCondition {
+    /// The enclosing function's name.
+    pub function: String,
+    /// The condition operand: a type-parameter value, or a value with the
+    /// type of a member read on an opaque base, resolved per instance.
+    pub operand: OpaqueOperand,
+}
+
+/// One dot call whose receiver is a member read on an opaque base
+/// (`c.v.get()`, `(c.v).get()`, or `d.get()` with `let d = c.v;`).
+///
+/// The instance resolves the receiver and repeats the concrete lookup: a
+/// field wins (a non-callable one reports `E10309`), then a candidate
+/// function; a name with no candidate at all reports `E10212`. Whether a
+/// candidate accepts the receiver is not judged here.
+pub struct OpaqueDotCall {
+    /// The enclosing function's name.
+    pub function: String,
+    /// The calling module, whose own functions reach a receiver type it
+    /// declares.
+    pub module: String,
+    /// The receiver read's member and the span of its recorded projection.
+    pub receiver: (String, Span),
+    /// The called name.
+    pub name: String,
+    /// True when the caller sees a free function of that name that takes a
+    /// receiver, which the concrete lookup tries before the receiver's module.
+    pub free_candidate: bool,
+    /// The callee's span, where the concrete lookup reports.
     pub span: Span,
 }
 
@@ -544,6 +727,11 @@ pub struct ConditionalArms {
     pub then_member: Option<String>,
     /// The else arm's final member spelling, when it is a member read.
     pub else_member: Option<String>,
+    /// The span whose start identifies the then arm's recorded read: the arm
+    /// itself, or the read an `unsafe` wrapper around it holds.
+    pub then_read: Span,
+    /// The span whose start identifies the else arm's recorded read.
+    pub else_read: Span,
     /// The then arm's written root binding, for the possible-null report.
     pub then_base: Option<String>,
     /// The else arm's written root binding, for the possible-null report.
@@ -632,6 +820,9 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
     let mut opaque_comparisons: Vec<OpaqueComparison> = Vec::new();
     let mut opaque_arithmetic: Vec<OpaqueArithmetic> = Vec::new();
     let mut opaque_negations: Vec<(Span, Span)> = Vec::new();
+    let mut opaque_unaries: Vec<OpaqueUnary> = Vec::new();
+    let mut opaque_conditions: Vec<OpaqueCondition> = Vec::new();
+    let mut opaque_dot_calls: Vec<OpaqueDotCall> = Vec::new();
     let mut raw_casts: Vec<RawCastRequirement> = Vec::new();
     let mut hook_calls: BTreeMap<usize, HookCallSite> = BTreeMap::new();
     // Lambda site ids are program-global and deterministic: they count the
@@ -666,6 +857,9 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
         opaque_comparisons.extend(checker.opaque_comparisons.drain(..));
         opaque_arithmetic.extend(checker.opaque_arithmetic.drain(..));
         opaque_negations.extend(checker.opaque_negations.drain(..));
+        opaque_unaries.extend(checker.opaque_unaries.drain(..));
+        opaque_conditions.extend(checker.opaque_conditions.drain(..));
+        opaque_dot_calls.extend(checker.opaque_dot_calls.drain(..));
         raw_casts.extend(checker.raw_casts.drain(..));
         merge_hook_calls(&mut hook_calls, std::mem::take(&mut checker.hook_calls));
         expr_types.extend(checker.recorded.drain(..));
@@ -689,6 +883,9 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
         opaque_comparisons,
         opaque_arithmetic,
         opaque_negations,
+        opaque_unaries,
+        opaque_conditions,
+        opaque_dot_calls,
         raw_casts,
     }
 }
@@ -742,6 +939,14 @@ struct Binding {
     /// flow-insensitive: a branch or a later partial store does not merge its
     /// shape with this one.
     origin: Option<Rc<RawCastOperand>>,
+    /// The member read on an opaque base an inferred local was initialized
+    /// from, as its member and the span of its recorded projection.
+    ///
+    /// The local's type is that read's type at each instance, so a member read
+    /// through the local is resolved from it. Unlike `origin`, an assignment
+    /// never replaces it: an inferred binding's type comes from its
+    /// initializer alone.
+    provenance: Option<(String, Span)>,
 }
 
 /// True when a binding's type is open enough that a raw cast through it needs
@@ -842,12 +1047,18 @@ struct Checker<'a, 'd> {
     opaque_conditionals: Vec<OpaqueConditional>,
     /// Literal-null comparisons whose other operand is still open.
     opaque_null_comparisons: Vec<OpaqueNullComparison>,
-    /// `==`/`!=` comparisons whose operand pairing is judged per instance.
+    /// Comparisons whose operator or operand pairing is judged per instance.
     opaque_comparisons: Vec<OpaqueComparison>,
     /// Operations whose operator surface is judged per instance.
     opaque_arithmetic: Vec<OpaqueArithmetic>,
     /// Negations of type-parameter values, as (whole, operand) spans.
     opaque_negations: Vec<(Span, Span)>,
+    /// Unary `-` and `~` whose operand is judged per instance.
+    opaque_unaries: Vec<OpaqueUnary>,
+    /// Conditions whose operand is judged per instance.
+    opaque_conditions: Vec<OpaqueCondition>,
+    /// Dot calls on an opaque member read, judged per instance.
+    opaque_dot_calls: Vec<OpaqueDotCall>,
     /// Raw casts whose operand's type is still open, in check order.
     raw_casts: Vec<RawCastRequirement>,
     /// The arm types of every checked conditional, in check order.
@@ -957,6 +1168,9 @@ impl<'a, 'd> Checker<'a, 'd> {
             opaque_comparisons: Vec::new(),
             opaque_arithmetic: Vec::new(),
             opaque_negations: Vec::new(),
+            opaque_unaries: Vec::new(),
+            opaque_conditions: Vec::new(),
+            opaque_dot_calls: Vec::new(),
             raw_casts: Vec::new(),
             conditional_arms: Vec::new(),
             conditional_index: HashMap::new(),
@@ -1000,6 +1214,8 @@ impl<'a, 'd> Checker<'a, 'd> {
                 else_span: arms.else_span,
                 then_member: arms.then_member,
                 else_member: arms.else_member,
+                then_read: arms.then_read,
+                else_read: arms.else_read,
                 then_base: arms.then_base,
                 else_base: arms.else_base,
                 span: arms.span,
@@ -1288,6 +1504,7 @@ impl<'a, 'd> Checker<'a, 'd> {
                     ty,
                     lend,
                     origin: None,
+                    provenance: None,
                 },
             );
         }
@@ -1305,6 +1522,7 @@ impl<'a, 'd> Checker<'a, 'd> {
                     ty,
                     lend: false,
                     origin: Some(origin),
+                    provenance: None,
                 },
             );
         }
@@ -1329,9 +1547,29 @@ impl<'a, 'd> Checker<'a, 'd> {
                     ty,
                     lend,
                     origin: Some(origin),
+                    provenance: None,
                 },
             );
         }
+    }
+
+    /// Records the member read an inferred local's initializer is, so later
+    /// member reads through the local resolve from its type per instance.
+    fn set_binding_provenance(&mut self, name: &str, provenance: (String, Span)) {
+        if let Some(binding) = self.scopes.last_mut().and_then(|scope| scope.get_mut(name)) {
+            binding.provenance = Some(provenance);
+        }
+    }
+
+    /// The member read the innermost binding of `name` was initialized from,
+    /// when it is an inferred local whose initializer is such a read.
+    fn binding_provenance(&self, name: &str) -> Option<(String, Span)> {
+        for scope in self.scopes.iter().rev() {
+            if let Some(binding) = scope.get(name) {
+                return binding.provenance.clone();
+            }
+        }
+        None
     }
 
     /// The recorded initializer or store shape of a binding, when it has one.

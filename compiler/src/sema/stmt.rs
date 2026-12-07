@@ -43,7 +43,7 @@ impl Checker<'_, '_> {
             Stmt::If(decl) => self.check_if(decl),
             Stmt::While(decl) => {
                 let condition = self.check_condition_value(&decl.condition);
-                self.require_bool(&condition, decl.condition.span);
+                self.require_condition(&decl.condition, &condition);
                 self.check_block(&decl.body);
             }
             Stmt::DoWhile(decl) => self.check_do_while(decl),
@@ -139,6 +139,9 @@ impl Checker<'_, '_> {
                 }
                 self.reject_callable_only_value(&ty, value.span);
                 self.reject_ephemeral_storage(&ty, value.span);
+                // An initializer that reads a member of an opaque value gives
+                // the binding that read's type at each instance.
+                let provenance = self.opaque_member_read(value, &ty);
                 if super::needs_raw_cast_origin(&ty) {
                     // An unresolved initializer keeps its shape so a later raw
                     // cast through this binding can follow a substituted box.
@@ -146,6 +149,9 @@ impl Checker<'_, '_> {
                     self.declare_with_origin(&decl.name, ty, origin);
                 } else {
                     self.declare(&decl.name, ty);
+                }
+                if let Some(provenance) = provenance {
+                    self.set_binding_provenance(&decl.name, provenance);
                 }
             }
             (None, None) => self.declare(&decl.name, Ty::unknown()),
@@ -227,7 +233,7 @@ impl Checker<'_, '_> {
     /// Checks an `if` statement, including a chained `else if`.
     fn check_if(&mut self, decl: &IfStmt) {
         let condition = self.check_condition_value(&decl.condition);
-        self.require_bool(&condition, decl.condition.span);
+        self.require_condition(&decl.condition, &condition);
         // A nullable bool conditional is still a bool condition; its null arm
         // is a null in a non-nullable bool context. A non-bool condition keeps
         // its own E10218 and does not also report the null arm.
@@ -253,7 +259,7 @@ impl Checker<'_, '_> {
     fn check_do_while(&mut self, decl: &DoWhileStmt) {
         self.check_block(&decl.body);
         let condition = self.check_condition_value(&decl.condition);
-        self.require_bool(&condition, decl.condition.span);
+        self.require_condition(&decl.condition, &condition);
     }
 
     /// Checks a three-clause `for` loop.
@@ -271,7 +277,7 @@ impl Checker<'_, '_> {
         }
         if let Some(condition) = &decl.condition {
             let ty = self.check_condition_value(condition);
-            self.require_bool(&ty, condition.span);
+            self.require_condition(condition, &ty);
         }
         for step in &decl.step {
             self.check_expr(step, None);

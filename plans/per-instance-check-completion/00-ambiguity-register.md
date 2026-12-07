@@ -1,39 +1,43 @@
 # Ambiguity Register: Per-Instance Check Completion
 
-> **Status**: ✅ GATE PASSED — all 24 items resolved
-> **Last Updated**: 2026-12-04 21:36
+> **Status**: ✅ GATE PASSED — 25 resolved (AR-28 added during execution), 3 explicitly deferred
+> **Last Updated**: 2026-12-05 01:22
 
 | # | Category | Ambiguity / Gap | Options Presented | User Decision | Status |
 |---|----------|-----------------|-------------------|---------------|--------|
 | AR-1 | Scope | Which issues are in G0? | Seven issues / add #137, #223 / larger batch | User accepted the 1.5.0 content on 2026-12-04: #199, #203, #212, #213, #216, #217, #220. | ✅ Resolved |
-| AR-2 | Scope | G0 was described as diagnostic-only, but #203 and #217 need emission fixes. | Keep both with a targeted emission exception / move both to G4 / drop one | Keep both; allow only the two targeted emission paths (#203 dot-call receiver, #217 arithmetic type); no drop, move, lowering, or IR-contract change. | ✅ Resolved |
+| AR-2 | Scope | Which work belongs before #147? | Keep diagnostics and path checking in G0; defer accepted-path work that needs lowering, move/drop, or IR-contract changes / broaden the pre-gate exception | User accepted the recommendation to keep diagnostic and path work in G0 and defer accepted-path work that needs those changes. The individual dispositions are AR-25–AR-27. | ✅ Resolved |
 | AR-3 | Behavioral | Which diagnostic codes and messages do the new checks use? | New codes / reuse concrete codes | Reuse the concrete codes and messages: E10200, E10212, E10218, E10222, E10600; no spec change. | ✅ Resolved |
 | AR-4 | Behavioral | Which operators does #212 cover? | Comparisons only / comparisons and unary / every operator | `==`, `!=`, `<`, `<=`, `>`, `>=`, unary `-`, and unary `~`; `!` stays a condition rule (E10218). | ✅ Resolved |
 | AR-5 | Technical | How are per-instance operators recorded? | Extend each existing record / one new record | Extend `OpaqueComparison` with its operator and add `OpaqueUnary`; reuse `OpaqueOperand`. | ✅ Resolved |
 | AR-6 | Technical | Which numeric rule does #213 apply per instance? | Ad-hoc sign check / reuse the concrete rules | Reuse `unify_numeric` and the concrete `arithmetic`/`integer_result` rules for `+ - * / % & | ^`; shifts keep the integer-only rule. | ✅ Resolved |
 | AR-7 | Technical | How is a condition on an opaque value recorded? | Reuse `OpaqueConversion` / new `OpaqueCondition` | Add `OpaqueCondition { function, ty, member, span }` and record it where `require_bool` sees an opaque operand. | ✅ Resolved |
-| AR-8 | Technical | How does a local that holds an opaque member carry its origin? | Reuse raw-cast origin / new bounded origin | Reuse the bounded `RawCastOperand` shape as a shared origin on inferred `let`/`const`; do not add a second origin language. | ✅ Resolved |
-| AR-9 | Technical | How are `unsafe` and index steps in a projection recorded? | Flatten to a dotted path / add step kinds | Add `ProjectionStep` (Member, Index, Unsafe) to the projection record; keep the member list for existing lookups. | ✅ Resolved |
-| AR-10 | Technical | What does a generic dot call on an opaque member do per instance? | Reject it / resolve the callee and emit it | Resolve the callee on the substituted receiver and emit the resolved symbol; report the concrete diagnostic when the receiver has no such function. | ✅ Resolved |
-| AR-11 | Technical | How does #217 emit member-read arithmetic at the instance type? | Reject the shape / record the operand type and emit it | Record the resolved member type as the operation's per-instance type and use it in the binary emission. | ✅ Resolved |
-| AR-12 | Technical | How is the duplicate E10200 in #220 suppressed? | Reorder the audits / pass the rejected set | Run arithmetic first; pass its rejected set to the comparison, unary, condition, and conversion audits; record the literal conversion's sibling operation span so the conversion is skipped when that sibling was rejected. | ✅ Resolved |
+| AR-8 | Technical | How does a local that holds an opaque member carry its origin? | Reuse the initializer's projection identity / reuse the mutable raw-cast value origin | Bind diagnostic type provenance to the initializer and cover qualified and postfix reads. Keep the mutable raw-cast origin separate (PF-001). | ✅ Resolved |
+| AR-9 | Technical | How are `unsafe` and index steps in a projection recorded? | Flatten to a dotted path / record lexical unsafe context at each dereference and resolve index elements | Concrete parity requires lexical scope: `(unsafe c.v).v` reports `E10600`, `unsafe c.v.v` builds and runs, and the wrapped missing-member case reports `E10212`. This corrects the earlier proposed step that granted `unsafe` to the following access. | ✅ Resolved |
+| AR-10 | Technical | What can G0 check for #203 dot calls? | Check missing/non-callable members in G0 and defer valid-call resolution / also resolve and emit valid calls in G0 | Use substituted-receiver and caller-module lookup to prove absence; honor field precedence and abstain if unresolved (PF-004). Valid dispatch is deferred by AR-26. | ✅ Resolved |
+| AR-11 | Technical | What can G0 check for #217? | Diagnose the float/integer mismatch and retain the accepted-path limitation / also propagate the result type in G0 | Keep the sole existing `E10202` when the literal fails its default fit; report the new `E10200` only if it fits (PF-003). Accepted-path result typing is deferred by AR-27. | ✅ Resolved |
+| AR-12 | Technical | How is the duplicate E10200 in #220 suppressed? | Reorder the audits / pass the rejected set | Run arithmetic first. Record the sibling span in both literal routes, and suppress only the dependent equality `E10200` when the rejected sibling has no concrete result type. Preserve fit errors and conversions independent of that rejection (PF-006). | ✅ Resolved |
 | AR-13 | Behavioral | How many reports does one site produce? | One per instance / one per site | One per site, at the first offending instance, matching the existing audits. | ✅ Resolved |
-| AR-14 | Technical | What is the targeted emission boundary? | No emission at all / fix every emission path / only the two named paths | Only #203's dot-call receiver and #217's arithmetic type; G4 will absorb both paths. | ✅ Resolved |
+| AR-14 | Technical | What emission changes remain in the G0 plan? | No direct codegen changes / keep a separately proven narrow exception | Restore the diagnostic and path-checking boundary. No direct C emission changes. A corrected false rejection may reach the existing emitter. | ✅ Resolved |
 | AR-15 | Behavioral | Does the plan change the specification? | No / add rules | No. The concrete checker is the oracle; no `spec/` change. | ✅ Resolved |
 | AR-16 | Technical | Where do the tests live and how are they structured? | Existing suite / new suite | New `compiler/tests/per_instance_check_completion_spec_test.rs`, one group per issue, plus a bounded impl suite for the resolvers. | ✅ Resolved |
-| AR-17 | Technical | Which commands verify the work? | Full only / scoped plus full | Task: `cargo test --test per_instance_check_completion_spec_test`; phase gate: `make check`, `make asan`, `make ubsan`. | ✅ Resolved |
+| AR-17 | Technical | Which commands and checkpoints verify the work? | Isolated expected-red checkpoint plus full verification / activate deliberately failing tests before the normal task gate | Author and verify red in a scratch directory with the phase-start `clc`; normal task gates run on the primary tree. Install the same tests at the start of implementation and verify green before internal tests. Keep full `make verify` and final `make asan` (PF-002). | ✅ Resolved |
 | AR-18 | Non-functional | Does the audit add compile-time risk? | Ignore / bound and dedup | Keep the existing first-offending-instance scan; add a per-site reported set; no new dependency. | ✅ Resolved |
 | AR-19 | Technical | What docs change? | None / update known limitations | Update `docs/known-limitations.md` and `site/guide/known-limitations.md` for the fixed rows; no new limitation is expected. | ✅ Resolved |
-| AR-20 | Process | What commit mode applies? | Ask per task / auto-commit | User requested `--auto-commit` in the 2026-12-04 objective; execution commits and pushes per verified task. | ✅ Resolved |
+| AR-20 | Process | What commit mode applies? | Ask per verified task / explicit execution flag | The previous `--auto-commit` applied to plan creation. Execution uses the mode supplied to `exec-plan`; no automatic push is authorized by this revision. | ✅ Resolved |
 | AR-21 | Naming | What are the plan and test names? | Free choice / given name | Plan folder `per-instance-check-completion`; test files use the same stem. | ✅ Resolved |
 | AR-22 | Integration | How does this plan link to the roadmap? | New top-level row / under T-09 | Link under `T-09` (v1.5.0, G0) and update the release roadmap's G0 entry. | ✅ Resolved |
-| AR-23 | Risk | What if a targeted emission fix conflicts with G4? | Avoid emission / accept the rework | Accept it: both paths are small and G4's typed printer replaces them; record the rework in the release roadmap. | ✅ Resolved |
+| AR-23 | Risk | Where are gate-dependent accepted paths tracked? | Record explicit follow-ups against #147 / leave them in G0 | Keep the original three issues open, narrow their limitations only after G0 verification, and track the remaining work in the release roadmap. | ✅ Resolved |
 | AR-24 | Scope | What is explicitly excluded? | Everything not listed / a named list | #198, #202, #137, #148, #149, #221, #223, #75, #158, and every other open issue. | ✅ Resolved |
+| AR-25 | Scope | #199: is valid through-local code generation a G0 requirement? | Defer valid-local typing / add it to G0 | ⏸ Deferred — type and emit valid opaque-member locals; the C build can still fail, and a float member is silently truncated (found in Phase 4 review; #199 commented) · owner: repository owner · revisit: after #147 G4. | ⏸ Deferred |
+| AR-26 | Scope | #203: is valid opaque dot-call dispatch a G0 requirement? | Defer valid dispatch / add instance discovery and call emission to G0 | ⏸ Deferred — discover and emit the valid generic dot call; C can still name an undeclared callee · owner: repository owner · revisit: after #147 G4. | ⏸ Deferred |
+| AR-27 | Scope | #217: is accepted arithmetic result typing a G0 requirement? | Defer accepted-path result typing / add result type propagation to G0 | ⏸ Deferred — type and emit accepted member/literal arithmetic; valid `u32` cases may still fail C or destination conversion · owner: repository owner · revisit: after #147 G4. | ⏸ Deferred |
+| AR-28 | Process (runtime) | Which gate closes each phase? | Full `make verify` per phase / smallest gate that covers the change | Owner directive 2026-12-06: do not run the 50-minute `make verify` unless strictly needed. Each of Phases 1–6 closes with `make gate BASE=<phase baseline tree>`, which selects the legs from the changed paths (front-end diagnostics: `make check` + `make ubsan`; a change that reaches codegen or the runtime adds `asan`, `corpus-amiga`, and `differential`). The full `make verify` and `make asan` run once in Phase 7. Supersedes the per-phase `make verify` in AR-17. | ✅ Resolved |
 
 ## Coverage Map
 
 > **Coverage**: 4/4 clusters · 12/12 categories · 15 candidates · 0 residual limits · Effort: high→high · Independence: uniform-effort
-> **Freshness**: Coverage as of 2026-12-04; artifacts issues #199/#203/#212/#213/#216/#217/#220, `compiler/src/own/instance_check.rs`, `compiler/src/sema/ops.rs`, `compiler/src/sema/call.rs`, `compiler/src/codegen/expr.rs`, `compiler/src/codegen/calls.rs`, `compiler/tests/v141_residuals_spec_test.rs`
+> **Freshness**: Initial coverage below was rechecked on 2026-12-05 against the seven issue bodies, concrete-twin compiler and strict-C probes, and the confirmed split. AR-25–AR-27 name the three limits outside G0.
 
 | Cluster | Area | Examined | Not examined / limit | Candidates | Notes / limit | Confidence |
 |---------|------|----------|----------------------|------------|---------------|------------|
@@ -45,6 +49,12 @@
 **Source note:** merged `CV-*` identifiers are not used; the 15 candidates map to AR-1..AR-24. The hunt ran inline (the `preflight-auditor` subagent is not available in this session); independence is `uniform-effort`.
 
 ## Resolution Notes
+
+The notes below record the initial planning decisions. For reopened or superseded decisions,
+the register table above controls.
+
+The owner replied “i confirm the split” to the named G0/post-G4 dispositions. The revised
+roadmaps remove the old emission exceptions; the compiler and frozen specification are unchanged.
 
 ### P1 — Scope, authority, and process
 
