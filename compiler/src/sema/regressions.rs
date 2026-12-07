@@ -5,7 +5,7 @@
 //! checking, the separation of integer literals from `bool`, overlay values,
 //! the single-check `assert`, the compound-assignment result, the
 //! non-constant name in a constant context, type names in value positions,
-//! and negated bit-pattern literals beside a float.
+//! negated bit-pattern literals beside a float, and distinct `switch` labels.
 
 use super::tests::{assert_accepts, assert_codes, check_sources, codes};
 
@@ -556,5 +556,43 @@ fn a_negated_bit_pattern_literal_beside_a_float_is_judged_by_its_value() {
     assert_eq!(
         codes(&check_sources(&["module test;\nfunc demo(u: u32): bool { return u == 0xFFFFFFFF; }\nfunc main(): i32 { return 0; }\n"])),
         Vec::<&str>::new()
+    );
+}
+
+#[test]
+fn each_switch_keeps_its_own_labels_and_default() {
+    // A nested switch may reuse an outer label value and have its own
+    // default.
+    assert_accepts(
+        r#"module test;
+func demo(n: i32, m: i32): i32 {
+    switch (n) {
+        case 1:
+            switch (m) {
+                case 1: return 11;
+                default: return 10;
+            }
+            return 19;
+        default: return 0;
+    }
+    return 9;
+}
+func main(): i32 { return 0; }
+"#,
+    );
+    // A repeat inside the nested switch reports there only.
+    assert_eq!(
+        check_sources(&["module test;\nfunc demo(n: i32, m: i32): i32 {\n    switch (n) {\n        case 1:\n            switch (m) {\n                case 2: return 1;\n                case 2: return 2;\n            }\n            return 3;\n        case 2: return 4;\n    }\n    return 0;\n}\nfunc main(): i32 { return 0; }\n"]),
+        [("E10229", "duplicate case value 2".to_owned())]
+    );
+}
+
+#[test]
+fn a_label_that_already_reported_is_not_compared() {
+    // `256` does not fit `u8` and reports its fit only, twice; a label
+    // that does not fold reports E10224 only.
+    assert_codes(
+        "module test;\nfunc demo(n: u8, k: u8): i32 {\n    switch (n) {\n        case 256: return 1;\n        case 256: return 2;\n        case k: return 3;\n        case k: return 4;\n    }\n    return 0;\n}\nfunc main(): i32 { return 0; }\n",
+        &["E10202", "E10202", "E10224", "E10224"],
     );
 }
