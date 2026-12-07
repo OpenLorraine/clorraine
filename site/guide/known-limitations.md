@@ -169,6 +169,10 @@ Examples include:
   `E10200`; a float member is reported (issue #217).
 - A function name as a dot-call receiver (`dbl.ap(3)`) emits C that does
   not build; call `ap(dbl, 3)` (issue #218).
+- `Color.len()` on an imported or module-qualified enum emits C that does
+  not build; the module-local form reports `E10200` (issue #230).
+- `x == - -0xFFFFFFFF` with `x: T` at a float instance compares the
+  `i32`-wrapped value; the concrete form reports `E10202` (issue #231).
 - `x == x` and signed/unsigned `==` emit C that fails a strict `-Werror`
   build (issue #221).
 - `$"{r}"` with `r = c.v << 1` (`c: C`) emits an undeclared

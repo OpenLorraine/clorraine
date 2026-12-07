@@ -515,6 +515,31 @@ fn should_reject_imported_and_qualified_type_names_used_as_values() {
 }
 
 #[test]
+fn should_report_a_qualified_type_path_written_as_a_place_once() {
+    let library = "module lib;\nexport struct W { v: i32; }\n";
+    let main = "module m;\nimport { W } from lib;\nstruct S { v: i32; }\nfunc a(): void { lib.W.v = 1; }\nfunc b(): void { lib.W.v++; }\nfunc c(): void { m.S.v += 1; }\nfunc main(): i32 { return 0; }\n";
+    let sites = reject_files("value-qualified-place", main, &[("lib.clo", library)]);
+    assert_reports(
+        "value-qualified-place",
+        &sites,
+        "E10219",
+        &[
+            ("'lib.W' is not declared", site_in(main, "func a()", "lib.W")),
+            ("'lib.W' is not declared", site_in(main, "func b()", "lib.W")),
+            ("'m.S' is not declared", site_in(main, "func c()", "m.S")),
+        ],
+    );
+}
+
+#[test]
+fn should_keep_only_the_constant_report_for_a_qualified_type_name_in_a_constant() {
+    let library = "module lib;\nexport struct W { v: i32; }\n";
+    let main = "module m;\nimport { W } from lib;\nenum E: u8 { a, b }\nconst K: i32 = lib.W;\nfunc f(n: i32): i32 {\n    switch (n) {\n        case m.E: return 1;\n        default: return 0;\n    }\n    return 9;\n}\nfunc main(): i32 { return 0; }\n";
+    let sites = reject_files("value-qualified-const", main, &[("lib.clo", library)]);
+    assert_eq!(codes(&sites), ["E10224", "E10224"], "{sites:?}");
+}
+
+#[test]
 fn should_reject_type_names_passed_to_len_or_used_as_a_dot_call_receiver() {
     let source = program(TYPE_DECLS, "    let n = len(W);\n    let k = len(Color);\n    let m = W.len();");
     let sites = reject("value-len", &source);

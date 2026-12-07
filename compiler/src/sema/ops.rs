@@ -118,8 +118,8 @@ impl Checker<'_, '_> {
             | UnaryOp::PostDecrement => {
                 self.require_numeric(&ty, unary_spelling(op), operand.span);
                 // `x++` is `x = x + 1`, so its operand must be a place just as
-                // an assignment's left side must be. A path headed by a type
-                // parameter has already reported its head.
+                // an assignment's left side must be. A path that names a type
+                // has already reported.
                 if !self.is_place(operand) && !self.is_type_param_path(operand) {
                     self.error(
                         "E10221",
@@ -573,10 +573,11 @@ impl Checker<'_, '_> {
     /// with the literal; `None` when the literal stands beside a place.
     ///
     /// Next to a float, a negated hex or binary literal is judged by its
-    /// value with the sign applied, exactly as its decimal twin: one outside
-    /// the `i32` range is recorded as not fitting its default type, so it
-    /// reports `E10202` where the twin reports it, after the operator's own
-    /// report.
+    /// value with the sign applied, exactly as its decimal twin: the
+    /// innermost `-literal` (under any further `-`) outside the `i32` range
+    /// is recorded as not fitting its default type, so it reports `E10202`
+    /// where the twin reports it, after the operator's own report. An outer
+    /// `-` wraps as any negation of an `i32` does.
     fn adapt_literal(
         &mut self,
         expr: &Expr,
@@ -586,12 +587,12 @@ impl Checker<'_, '_> {
     ) -> Option<Ty> {
         let float = matches!(target.kind, TyKind::Scalar(scalar) if crate::types::is_float_scalar(scalar));
         if float {
-            if let Some((value, literal)) = negated_bit_pattern_literal(expr) {
+            if let Some((value, negation, literal)) = negated_bit_pattern_literal(expr) {
                 if !int_fits(value, ScalarType::I32) {
                     // The negated value is judged here, so the literal under
-                    // the signs is not judged a second time on its own.
+                    // the sign is not judged a second time on its own.
                     self.clear_pending_default(literal);
-                    self.record_pending_default(expr.span);
+                    self.record_pending_default(negation);
                 }
             }
         }
@@ -1146,10 +1147,14 @@ impl Checker<'_, '_> {
 
     /// Types an assignment, which has a `void` result.
     pub(super) fn check_assign(&mut self, op: AssignOp, target: &Expr, value: &Expr) -> Ty {
-        // A dotted target headed by a type parameter names no value, so it
-        // reports once, as an undeclared head does, and not as a non-place.
+        // A dotted target that names a type (its head is a type name, or a
+        // module path reaches a type) names no value, so it reports once, as
+        // an undeclared head does, and not as a non-place.
         if let ExprKind::Qualified(name) = &target.kind {
-            if name.segments.len() >= 2 && self.reject_type_name_head(&name.segments[0], target.span) {
+            if name.segments.len() >= 2
+                && (self.reject_type_name_head(&name.segments[0], target.span)
+                    || self.reject_module_type_path(name, target.span))
+            {
                 self.check_value(value, None);
                 return Ty::void();
             }
@@ -1323,27 +1328,22 @@ fn literal_fits_default(expr: &Expr) -> bool {
     }
 }
 
-/// The value of a hex or binary literal under one or more `-`, with the sign
-/// applied (`-0xFFFFFFFF`, `-(0xFFFFFFFF)`, `- -0xFFFFFFFF`), and the span of
-/// the literal itself; `None` for any other shape, a decimal literal
-/// included, whose negation the unary check already judges by value.
-fn negated_bit_pattern_literal(expr: &Expr) -> Option<(i128, Span)> {
-    let mut negations = 0u32;
-    let mut inner = expr;
-    while let ExprKind::Unary {
+/// The innermost negation of a hex or binary literal under one or more `-`
+/// (`-0xFFFFFFFF`, `-(0xFFFFFFFF)`, the inner `-0xFFFFFFFF` of
+/// `- -0xFFFFFFFF`): its value with the sign applied, its span, and the
+/// literal's span. `None` for any other shape, a decimal literal included,
+/// whose negation the unary check already judges by value.
+fn negated_bit_pattern_literal(expr: &Expr) -> Option<(i128, Span, Span)> {
+    let ExprKind::Unary {
         op: UnaryOp::Neg,
         operand,
-    } = &inner.kind
-    {
-        negations += 1;
-        inner = operand;
-    }
-    match inner.kind {
-        ExprKind::Int(value, Radix::Hex | Radix::Binary) if negations > 0 => {
-            let magnitude = value as i128;
-            Some((if negations % 2 == 1 { -magnitude } else { magnitude }, inner.span))
-        }
-        _ => None,
+    } = &expr.kind
+    else {
+        return None;
+    };
+    match operand.kind {
+        ExprKind::Int(value, Radix::Hex | Radix::Binary) => Some((-(value as i128), expr.span, operand.span)),
+        _ => negated_bit_pattern_literal(operand),
     }
 }
 

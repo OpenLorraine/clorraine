@@ -546,8 +546,11 @@ fn a_negated_bit_pattern_literal_beside_a_float_is_judged_by_its_value() {
     };
     assert_eq!(at("f == -0xFFFFFFFF"), ["E10202"]);
     assert_eq!(at("f == -0b100000000000000000000000000000001"), ["E10202"]);
-    assert_eq!(at("f == - -0x80000000"), ["E10202"]);
+    assert_eq!(at("f == - -0xFFFFFFFF"), ["E10202"]);
     assert_eq!(at("f == -0x80000000"), Vec::<&str>::new());
+    // Only the innermost negation is judged, as for the decimal twin
+    // `- -2147483648`: the outer `-` wraps.
+    assert_eq!(at("f == - -0x80000000"), Vec::<&str>::new());
     assert_eq!(at("f == - -0x7FFFFFFF"), Vec::<&str>::new());
     // Beside an integer the bit pattern keeps its full width.
     assert_eq!(

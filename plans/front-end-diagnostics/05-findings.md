@@ -1,0 +1,10 @@
+# Findings Ledger: Front-End Diagnostics
+
+| Finding | Phase | Severity | Area | Ruling |
+|---------|-------|----------|------|--------|
+| SR-001 | 1 | MAJOR | sema/ops.rs check_assign, ++ | fixed |
+| SR-002 | 1 | MAJOR | sema/expr.rs module_type_path | fixed |
+| SR-003 | 1 | MAJOR | sema/ops.rs adapt_literal (AR-40) | fixed |
+| SR-004 | 1 | MINOR | sema/ops.rs adapt_literal | fixed |
+| SR-005 | 1 | MINOR | own/instance_check.rs docs | fixed |
+| SR-006 | 1 | MINOR | known-limitations (#230, #231) | fixed |

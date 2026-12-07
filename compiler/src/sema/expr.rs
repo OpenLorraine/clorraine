@@ -262,17 +262,49 @@ impl Checker<'_, '_> {
             && matches!(self.visible_decl_kind(name), Some(crate::load::DeclKind::Enum))
     }
 
-    /// True when `expr` is a dotted path whose head denotes only a type,
-    /// which its typing has already reported.
+    /// True when `expr` is a dotted path that names a type rather than a
+    /// value, which its typing has already reported: its head denotes only a
+    /// type, or a module path reaches a type ([`Self::module_type_path`]).
     pub(super) fn is_type_param_path(&self, expr: &Expr) -> bool {
         match &expr.kind {
             ExprKind::Qualified(name) => {
                 name.segments.len() >= 2
-                    && !self.names_enum_member_head(&name.segments[0])
-                    && self.names_only_type(&name.segments[0])
+                    && ((!self.names_enum_member_head(&name.segments[0])
+                        && self.names_only_type(&name.segments[0]))
+                        || self.reports_module_type_path(name))
             }
             _ => false,
         }
+    }
+
+    /// True when a dotted path, read as a value, reaches a type through a
+    /// module path and is reported for it: the head is no lexical binding,
+    /// and outside a constant context, which already reports the path as not
+    /// constant.
+    fn reports_module_type_path(&self, name: &QualifiedName) -> bool {
+        !self.in_const_context
+            && name.segments.first().is_some_and(|head| !self.is_local(head))
+            && self.module_type_path(&name.segments).is_some()
+    }
+
+    /// Reports `E10219` at `span` when a dotted path reaches a struct, enum,
+    /// or handle through a module path (`lib.W`, `lib.W.v`, `lib.Color`) and
+    /// is read or written as a value; returns whether it reported.
+    ///
+    /// The path names a type, never a value, exactly as the bare name does,
+    /// so the caller types it unknown and nothing around it reports again.
+    pub(super) fn reject_module_type_path(&mut self, name: &QualifiedName, span: Span) -> bool {
+        if !self.reports_module_type_path(name) {
+            return false;
+        }
+        let type_path = self.module_type_path(&name.segments).unwrap_or_default();
+        self.error(
+            "E10219",
+            format!("'{type_path}' is not declared"),
+            "check the spelling, the import, or the module",
+            span,
+        );
+        true
     }
 
     /// Types a lambda, checking its body and classifying each capture.
@@ -906,15 +938,7 @@ impl Checker<'_, '_> {
                 if let Some(ty) = self.module_path_type(&name.segments, name.span) {
                     return ty;
                 }
-                // A module path that reaches a struct, enum, or handle names
-                // a type, never a value, exactly as the bare name does.
-                if let Some(type_path) = self.module_type_path(&name.segments) {
-                    self.error(
-                        "E10219",
-                        format!("'{type_path}' is not declared"),
-                        "check the spelling, the import, or the module",
-                        name.span,
-                    );
+                if self.reject_module_type_path(name, name.span) {
                     return Ty::unknown();
                 }
             }

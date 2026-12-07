@@ -3655,10 +3655,8 @@ fn null_conditional_report(
 /// treated as an error, so its dependent errors are suppressed and only
 /// independent causes report: `+ - * /` then judge nothing more (`x + 1 + 2`
 /// and `x + (x + 1)` at a `bool` instance report once), while
-/// `% & | ^ << >>` still judge the other operand (`y & (x + 1)`). The
-/// concrete checker keeps a failed integer-only operation's left type, so
-/// in a few chains it reports at a different operand than this audit does.
-/// Operations are recorded inner first, so the inner one is always judged
+/// `% & | ^ << >>` still judge the other operand (`y & (x + 1)`), as the
+/// concrete checker does. Operations are recorded inner first, so the inner one is always judged
 /// before. An operand that only holds such an operation (`xs[i + 1]`) is
 /// judged as usual.
 ///
@@ -4117,8 +4115,9 @@ fn comparison_report(
 /// operand and reports `E10222` at it when the substituted type has no such
 /// operator (`-` needs a number, `~` an integer), exactly as the concrete
 /// expression does. An operand that is an operation the instance already
-/// rejected without a type (a `+ - * /`) adds no report; a rejected
-/// integer-only operation keeps its type and is judged by it. An operation
+/// rejected without a type (any operator its operands do not support) adds no
+/// report; an operation rejected because its operands do not unify keeps its
+/// left operand's type and is judged by it. An operation
 /// value typed with a declaration fallback (`~(x + y)`) is not judged. One
 /// site reports once, at its first offending instance.
 fn check_opaque_unaries(
@@ -4179,8 +4178,8 @@ fn check_opaque_unaries(
 /// the concrete condition does. An operand that is an arithmetic, bitwise, or
 /// shift value is judged by what the concrete operator gives it, whatever
 /// type the declaration fell back to: an operation the instance rejected
-/// without a type adds no report, a rejected integer-only operation keeps its
-/// left operand's type, and an accepted operation yields a number or a
+/// without a type adds no report, an operation rejected because its operands
+/// do not unify keeps its left operand's type, and an accepted operation yields a number or a
 /// pointer, which is never a `bool`. One site reports once, at its first
 /// offending instance.
 fn check_opaque_conditions(
