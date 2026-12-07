@@ -181,6 +181,46 @@ impl Checker<'_, '_> {
         true
     }
 
+    /// Reports `E11202` once at an array or struct literal whose type is too
+    /// large on its own, wherever the literal stands; a literal whose type
+    /// mentions a type parameter is recorded for the per-instance audit.
+    ///
+    /// The literal builds a value of that type even when no binding or field
+    /// writes the type, so the type is judged where it is built. A literal
+    /// whose type is exactly the `expected` type of its context
+    /// (`let x: u32[536870912] = [; 0];`) takes it from a written type, which
+    /// carries the report.
+    pub(super) fn check_literal_size(&mut self, ty: &Ty, expected: Option<&Ty>, span: Span) {
+        if expected == Some(ty) {
+            return;
+        }
+        if crate::types::contains_param(ty) {
+            self.record_opaque_size(ty, span);
+            return;
+        }
+        let Some(size) = too_large_on_its_own(self.table, ty) else {
+            return;
+        };
+        if !self.size_reports.contains(&span) {
+            self.size_reports.push(span);
+            self.report_too_large(ty, size, span);
+        }
+    }
+
+    /// Records a literal or written local type in a generic body whose type
+    /// mentions a type parameter, so each instance measures it.
+    pub(super) fn record_opaque_size(&mut self, ty: &Ty, span: Span) {
+        let Some(function) = self.function_name.clone() else {
+            return;
+        };
+        self.opaque_sizes.push(super::OpaqueSize {
+            function,
+            span,
+            ty: ty.clone(),
+            profile: self.profile.name(),
+        });
+    }
+
     /// Reports `E11202` for `ty` with its size.
     fn report_too_large(&mut self, ty: &Ty, size: usize, span: Span) {
         self.error(
@@ -536,4 +576,39 @@ impl Checker<'_, '_> {
             self.error(code, message, help, span);
         }
     }
+}
+
+/// The size of `ty` when it is too large for the profile on its own: an
+/// array whose row fits, or a generic instance whose type arguments and
+/// declared fields all fit.
+///
+/// A type whose row, type argument, or declared field is already too large
+/// leaves the report to the part that builds or declares it (an inner
+/// literal, a written argument, or the declaration), and a non-generic struct
+/// is reported at its declaration, so each cause is reported once. Any other
+/// type has no size report of its own here.
+pub(crate) fn too_large_on_its_own(table: &crate::types::TypeTable, ty: &Ty) -> Option<usize> {
+    let size = table.too_large(ty)?;
+    let part_too_large = match &ty.kind {
+        TyKind::Array { element, extents } if !ty.is_slice() => {
+            let row = match extents.as_slice() {
+                [_, rest @ ..] if !rest.is_empty() => Ty {
+                    kind: TyKind::Array {
+                        element: element.clone(),
+                        extents: rest.to_vec(),
+                    },
+                    nullable: false,
+                },
+                _ => (**element).clone(),
+            };
+            table.too_large(&row).is_some()
+        }
+        TyKind::Struct(name, args) if !args.is_empty() => {
+            let declared = table.struct_fields(name).unwrap_or(&[]);
+            args.iter().any(|arg| table.too_large(arg).is_some())
+                || declared.iter().any(|(_, field)| table.too_large(field).is_some())
+        }
+        _ => true,
+    };
+    (!part_too_large).then_some(size)
 }

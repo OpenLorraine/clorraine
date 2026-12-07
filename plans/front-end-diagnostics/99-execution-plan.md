@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-07 14:48
-> **Progress**: 27/44 tasks (61%)
+> **Last Updated**: 2026-12-07 15:28
+> **Progress**: 30/44 tasks (68%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -221,9 +221,9 @@ finish, #180).
 
 **Reference**: 03-02 §4
 
-- [ ] 4.2.1 Install the suite; concrete literal sites (03-02 §4 first bullet) — `compiler/src/sema/items.rs`.
-- [ ] 4.2.2 Generic-body size sites: sema records each array or struct literal and each annotated local type that mentions a type parameter; the instance audit judges them with the argument dedupe (03-02 §4 second bullet) — `compiler/src/sema/{mod,expr,stmt}.rs`, `compiler/src/own/instance_check.rs`.
-- [ ] 4.2.3 Green: the suite and the earlier phases' suites pass.
+- [x] 4.2.1 Install the suite; concrete literal sites (03-02 §4 first bullet) — `compiler/src/sema/items.rs`. ✅ (completed: 2026-12-07 15:28)
+- [x] 4.2.2 Generic-body size sites: sema records each array or struct literal and each annotated local type that mentions a type parameter; the instance audit judges them with the argument dedupe (03-02 §4 second bullet) — `compiler/src/sema/{mod,expr,stmt}.rs`, `compiler/src/own/instance_check.rs`. ✅ (completed: 2026-12-07 15:28)
+- [x] 4.2.3 Green: the suite and the earlier phases' suites pass. ✅ (completed: 2026-12-07 15:28; cargo test --workspace: 179 binaries pass; a literal whose type is its context's written type leaves the report to that type, keeping `deep_type_walks_spec_test` single-report)
 
 ### Step 4.3: Internal tests and phase exit
 

@@ -178,9 +178,9 @@ Examples include:
   build (issue #221).
 - `$"{r}"` with `r = c.v << 1` (`c: C`) emits an undeclared
   `cl_text_unknown`; `c.v + 2` works (issue #223).
-- A type over 2 GiB that is never written (an inferred local, or an
-  instance created by a generic body or a struct literal) is accepted but
-  fails the m68k C build (issue #172); a written one reports `E11202`.
+- A local or global within a few hundred bytes of the 2 GiB limit is
+  accepted but fails the m68k C build (issue #172); a type over the limit
+  reports `E11202` where it is written or built by a literal.
 
 Each case has a workaround in the
 [authoritative limitations document](https://github.com/OpenLorraine/clorraine/blob/main/docs/known-limitations.md).

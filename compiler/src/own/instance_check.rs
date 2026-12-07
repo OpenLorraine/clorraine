@@ -53,6 +53,7 @@ pub fn check(
 ) {
     check_view_fields(loaded, sema, mono, diagnostics);
     check_fill_instances(program, functions, sema, mono, diagnostics);
+    check_opaque_sizes(program, sema, mono, diagnostics);
     check_duplicable_requirements(program, sema, mono, diagnostics);
     check_element_move_requirements(program, sema, mono, diagnostics);
     check_view_return_candidates(program, sema, mono, diagnostics);
@@ -1501,6 +1502,53 @@ fn check_view_fields(
                     .with_help("store an owner, or `static str` for literals"),
                 );
             }
+        }
+    }
+}
+
+/// Reports `E11202` once per site when a literal or a written local type in
+/// a generic body is too large at an instance.
+///
+/// Each instance substitutes the recorded type and measures it by the rule
+/// the concrete literal and the written type follow: it reports only a type
+/// too large on its own. A type made too large by a too-large type argument
+/// (`W2<T>` with an argument that is itself too large, or a bare `T`) adds
+/// nothing, since that argument was reported where it was written or built.
+/// One site reports once, at its first offending instance, naming the
+/// instance type, as the other per-instance reports do.
+fn check_opaque_sizes(program: &ProgramInfo, sema: &SemaOutput, mono: &Monomorphization, diagnostics: &mut Diagnostics) {
+    let mut reported = BTreeSet::new();
+    for site in &sema.opaque_sizes {
+        if site.ty.is_param() {
+            continue;
+        }
+        let Some(Callee::User(decl)) = program.callee(&site.function) else {
+            continue;
+        };
+        let params = type_param_names(&decl.type_params);
+        for instance in mono.instances() {
+            if instance.function != site.function {
+                continue;
+            }
+            let ty = substitute_instance(&site.ty, &params, &instance.args);
+            let Some(size) = crate::sema::too_large_on_its_own(&sema.table, &ty) else {
+                continue;
+            };
+            if reported.insert(site_key(&site.function, site.span)) {
+                diagnostics.push(
+                    Diagnostic::error(
+                        "E11202",
+                        format!(
+                            "type '{}' is too large for profile '{}' ({size} bytes)",
+                            ty.display(),
+                            site.profile
+                        ),
+                        site.span,
+                    )
+                    .with_help("split the data or allocate it at run time"),
+                );
+            }
+            break;
         }
     }
 }

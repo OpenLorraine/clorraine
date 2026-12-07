@@ -33,6 +33,7 @@ mod expr;
 pub(crate) use expr::formattable;
 mod init_cycle;
 mod items;
+pub(crate) use items::too_large_on_its_own;
 mod ops;
 pub(crate) use ops::{
     numeric_pair_rejected, operator_spelling, ordering_pair_rejected, rejected_arithmetic_operand, rejected_comparison_operand,
@@ -184,6 +185,13 @@ pub struct SemaOutput {
     /// instance resolves the receiver and applies the concrete lookup's
     /// diagnostics for a non-callable field or a name with no candidate.
     pub opaque_dot_calls: Vec<OpaqueDotCall>,
+    /// Array and struct literals, and written local types, in a generic body
+    /// whose type mentions a type parameter, judged per instance.
+    ///
+    /// The declaration cannot measure a type that names a type parameter;
+    /// each instance substitutes it and reports `E11202` once per site when
+    /// the instance type is too large on its own.
+    pub opaque_sizes: Vec<OpaqueSize>,
     /// Raw casts whose operand's type is still open at the declaration.
     ///
     /// A cast of an operand typed by a type parameter cannot tell whether the
@@ -650,6 +658,20 @@ pub struct OpaqueUnary {
     pub operand: OpaqueOperand,
 }
 
+/// One place in a generic body that builds or declares a value whose type
+/// mentions a type parameter: an array or struct literal (`W2<T> {}`) or the
+/// written type of a local (`let w: W2<T>;`).
+pub struct OpaqueSize {
+    /// The enclosing function's name.
+    pub function: String,
+    /// The literal, or the written type, where the report sits.
+    pub span: Span,
+    /// The type at the declaration, substituted per instance.
+    pub ty: Ty,
+    /// The name of the profile whose size limit is judged.
+    pub profile: &'static str,
+}
+
 /// One condition whose operand's type comes from a type parameter: the
 /// condition of an `if`, a loop, a `?:`, or an `assert`, an operand of `&&`
 /// or `||`, or the operand of `!`.
@@ -823,6 +845,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
     let mut opaque_unaries: Vec<OpaqueUnary> = Vec::new();
     let mut opaque_conditions: Vec<OpaqueCondition> = Vec::new();
     let mut opaque_dot_calls: Vec<OpaqueDotCall> = Vec::new();
+    let mut opaque_sizes: Vec<OpaqueSize> = Vec::new();
     let mut raw_casts: Vec<RawCastRequirement> = Vec::new();
     let mut hook_calls: BTreeMap<usize, HookCallSite> = BTreeMap::new();
     // Lambda site ids are program-global and deterministic: they count the
@@ -860,6 +883,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
         opaque_unaries.extend(checker.opaque_unaries.drain(..));
         opaque_conditions.extend(checker.opaque_conditions.drain(..));
         opaque_dot_calls.extend(checker.opaque_dot_calls.drain(..));
+        opaque_sizes.extend(checker.opaque_sizes.drain(..));
         raw_casts.extend(checker.raw_casts.drain(..));
         merge_hook_calls(&mut hook_calls, std::mem::take(&mut checker.hook_calls));
         expr_types.extend(checker.recorded.drain(..));
@@ -886,6 +910,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
         opaque_unaries,
         opaque_conditions,
         opaque_dot_calls,
+        opaque_sizes,
         raw_casts,
     }
 }
@@ -1059,6 +1084,8 @@ struct Checker<'a, 'd> {
     opaque_conditions: Vec<OpaqueCondition>,
     /// Dot calls on an opaque member read, judged per instance.
     opaque_dot_calls: Vec<OpaqueDotCall>,
+    /// Generic-body literals and written local types, sized per instance.
+    opaque_sizes: Vec<OpaqueSize>,
     /// Raw casts whose operand's type is still open, in check order.
     raw_casts: Vec<RawCastRequirement>,
     /// The arm types of every checked conditional, in check order.
@@ -1171,6 +1198,7 @@ impl<'a, 'd> Checker<'a, 'd> {
             opaque_unaries: Vec::new(),
             opaque_conditions: Vec::new(),
             opaque_dot_calls: Vec::new(),
+            opaque_sizes: Vec::new(),
             raw_casts: Vec::new(),
             conditional_arms: Vec::new(),
             conditional_index: HashMap::new(),

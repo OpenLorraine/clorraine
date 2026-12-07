@@ -101,9 +101,15 @@ impl Checker<'_, '_> {
                 name,
                 type_args,
                 fields,
-            } => self.check_struct_literal(name, type_args, fields, expr.span),
+            } => {
+                let ty = self.check_struct_literal(name, type_args, fields, expr.span);
+                self.check_literal_size(&ty, expected, expr.span);
+                ty
+            }
             ExprKind::ArrayLiteral { elements, fill } => {
-                self.check_array_literal(elements, fill, expected, expr.span)
+                let ty = self.check_array_literal(elements, fill, expected, expr.span);
+                self.check_literal_size(&ty, expected, expr.span);
+                ty
             }
             ExprKind::Lambda {
                 captures,

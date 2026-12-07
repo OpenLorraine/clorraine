@@ -1160,3 +1160,124 @@ fn should_fold_an_enum_member_from_the_members_before_it_only() {
     );
     assert_eq!(accept_and_run("enum-prefix", &source), "12 12\n");
 }
+
+// ---------------------------------------------------------------------------
+// Too-large types that are never written.
+//
+// A type larger than the profile allows is rejected where it is written, and
+// also where a literal builds it: an array or struct literal whose own type
+// is too large reports `E11202 type '{type}' is too large for profile
+// '{profile}' ({size} bytes)` at the literal, wherever it appears, once per
+// cause (at the innermost too-large literal). In a generic body, a literal or
+// a written local type that is too large at an instance reports once, at
+// the site in the body, naming the instance type; a type argument that is
+// itself too large was reported where it was built, so the body adds nothing.
+// ---------------------------------------------------------------------------
+
+/// The declarations the too-large cases share: a 1 GiB struct, a generic
+/// pair, and generic functions that build, hold, or take a pair or value.
+const SIZE_DECLS: &str = "struct Mid { b: u8[1073741824]; }\n\
+     struct W2<T> { x: T; y: T; }\n\
+     func make<T>(): i32 { let w = W2<T> {}; return 0; }\n\
+     func hold<T>(): i32 { let w: W2<T>; return 0; }\n\
+     func sz<T>(x: T): i32 { return 0; }";
+
+/// A program over the shared declarations whose `main` first declares the
+/// 1 GiB local `a` and then holds `body`.
+fn size_program(body: &str) -> String {
+    program(SIZE_DECLS, &format!("    let a: u8[1073741824] = [; 0];\n{body}"))
+}
+
+/// The message of a too-large report for `ty` of `size` bytes on the host.
+fn too_large(ty: &str, size: &str) -> String {
+    format!("type '{ty}' is too large for profile 'host' ({size} bytes)")
+}
+
+#[test]
+fn should_reject_an_array_literal_whose_type_is_too_large() {
+    let source = size_program("    let b = [a, a];");
+    reject_once("size-array", &source, "E11202", &too_large("u8[2][1073741824]", "2147483648"), "[a, a]");
+}
+
+#[test]
+fn should_reject_a_struct_literal_whose_type_is_too_large() {
+    let source = size_program("    let w = W2<Mid> {};");
+    reject_once("size-struct", &source, "E11202", &too_large("W2<Mid>", "2147483648"), "W2<Mid> {}");
+}
+
+#[test]
+fn should_reject_a_too_large_literal_in_any_position() {
+    let source = size_program("    let r = sz([a, a]);\n    let e = [a, a][1][0];\n    let n = len([a, a]);");
+    let sites = reject("size-positions", &source);
+    let message = too_large("u8[2][1073741824]", "2147483648");
+    assert_reports(
+        "size-positions",
+        &sites,
+        "E11202",
+        &[
+            (message.as_str(), site_in(&source, "let r", "[a, a]")),
+            (message.as_str(), site_in(&source, "let e", "[a, a]")),
+            (message.as_str(), site_in(&source, "let n", "[a, a]")),
+        ],
+    );
+}
+
+#[test]
+fn should_reject_each_arm_of_a_conditional_that_builds_a_too_large_literal() {
+    let source = size_program("    let c = true;\n    let b = c ? [a, a] : [a, a];");
+    let sites = reject("size-arms", &source);
+    let message = too_large("u8[2][1073741824]", "2147483648");
+    assert_reports(
+        "size-arms",
+        &sites,
+        "E11202",
+        &[
+            (message.as_str(), site_in(&source, "c ? ", "[a, a]")),
+            (message.as_str(), site_in(&source, ": [a", "[a, a]")),
+        ],
+    );
+}
+
+#[test]
+fn should_reject_only_the_innermost_too_large_literal() {
+    let source = size_program("    let b = [[a, a]];");
+    reject_once("size-nested", &source, "E11202", &too_large("u8[2][1073741824]", "2147483648"), "[a, a]");
+}
+
+#[test]
+fn should_reject_a_literal_in_a_generic_body_once_naming_the_instance() {
+    let source = size_program("    let r = make<u8[1073741824]>();\n    let s = make<u8[1073741824]>();");
+    reject_once(
+        "size-generic-literal",
+        &source,
+        "E11202",
+        &too_large("W2<u8[1073741824]>", "2147483648"),
+        "W2<T> {}",
+    );
+}
+
+#[test]
+fn should_reject_a_too_large_argument_once_at_the_argument() {
+    let source = size_program("    let r = sz([a, a]);");
+    reject_once("size-argument", &source, "E11202", &too_large("u8[2][1073741824]", "2147483648"), "[a, a]");
+}
+
+#[test]
+fn should_accept_literals_within_the_limit_and_keep_the_written_report() {
+    let source = size_program("    let b = [a];\n    let w = W2<u8[1024]> {};\n    let r = make<u8[1024]>();");
+    accept_and_build("size-controls", &source);
+    let written = size_program("    let b: u8[2][1073741824];");
+    reject_once("size-written", &written, "E11202", &too_large("u8[2][1073741824]", "2147483648"), "u8[2][1073741824];");
+}
+
+#[test]
+fn should_reject_a_written_local_type_in_a_generic_body_once_naming_the_instance() {
+    let source = size_program("    let r = hold<u8[1073741824]>();\n    let s = hold<u8[1073741824]>();");
+    reject_once(
+        "size-generic-written",
+        &source,
+        "E11202",
+        &too_large("W2<u8[1073741824]>", "2147483648"),
+        "W2<T>;",
+    );
+}
