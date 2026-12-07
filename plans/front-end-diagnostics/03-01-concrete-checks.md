@@ -45,7 +45,8 @@ See [02-current-state.md](02-current-state.md) §What Exists (name checks, opera
 #### §3 Negated literals beside a float (R3)
 
 - In `adapt_literal`, beside a float, a negated integer literal is judged by its folded value
-  (sign applied) against `i32`, as the decimal twin is: below `i32::MIN` → `E10202 literal does not
+  (sign applied) against `i32`, as the decimal twin is: outside the `i32` range (below `i32::MIN`,
+  or above `i32::MAX` after a double negation such as `- -0xFFFFFFFF`) → `E10202 literal does not
   fit 'i32'` at the literal. The operator then reports what the decimal twin reports (AR-8).
 - "Negated literal" means any operand that folds to a negation of an integer literal:
   `-0xFFFFFFFF`, `-(0xFFFFFFFF)`, `- -0xFFFFFFFF`, and the right side of a compound assignment
@@ -57,7 +58,9 @@ See [02-current-state.md](02-current-state.md) §What Exists (name checks, opera
   (enum members to their values) and insert into a per-switch map keyed by value; a hit reports
   `E10229 duplicate case value {value}` at the later label. `{value}` is decimal, as the
   scrutinee's type reads it; in a generic body (a `T` scrutinee) the labels' own type (AR-9,
-  AR-35). A label that does not fold was already reported and is skipped.
+  AR-35). A label whose own check already reported (it does not fold, or it does not fit the
+  scrutinee's type, such as `case 256:` on a `u8`) is skipped. The map compares the folded values
+  themselves, never values wrapped to the scrutinee's type.
 - Count `default` labels per switch; each one after the first reports `E10230 duplicate default
   label` (AR-23).
 - Nested switches have their own map and counter.
@@ -126,11 +129,11 @@ func f(n: i32): i32 {
 | Enum-headed dot call | Existing `E10200` | AR-30 |
 | Integer-only operator rejected | One `E10222`, result unknown | AR-7, AR-25 |
 | Negated literal below `i32::MIN` beside a float | `E10202`; operator as the decimal twin | AR-8, AR-33 |
-| Label that does not fold | Already reported; skipped by the map | AR-9 |
+| Label that does not fold or does not fit the scrutinee | Already reported; skipped by the map | AR-9 |
 
 > **Traceability:** every choice above cites its AR entry.
 
 ## Testing Requirements
 
-ST-1–ST-26 in [07-testing-strategy.md](07-testing-strategy.md); module-local unit tests for the
+ST-1–ST-27, ST-57, and ST-58 in [07-testing-strategy.md](07-testing-strategy.md); module-local unit tests for the
 label map, the `Box` precedence, and the negated-literal fold.

@@ -92,5 +92,5 @@ func g<T>(x: T, n: i32): T { let z = x; z += n; return z; } // g(i8, …): E1020
 
 ## Testing Requirements
 
-ST-45–ST-56 in [07-testing-strategy.md](07-testing-strategy.md); module-local tests for the record
+ST-46–ST-56 in [07-testing-strategy.md](07-testing-strategy.md); module-local tests for the record
 fields.

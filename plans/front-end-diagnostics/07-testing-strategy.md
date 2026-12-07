@@ -29,7 +29,7 @@ oracle unless a row cites the AR that fixes the rule differently.
 
 > Derived from the issues, spec 05/14, and the register. **Immutable oracle**: if the
 > implementation disagrees, the implementation is wrong. In-code comments restate the behavior in
-> plain language, never an ST/AR id. "Exactly" means the full diagnostic code list of the program.
+> plain language, never an ST/AR id. "Exactly" means the program's full list of error codes, as the G0 harness collects them; warnings such as `W10000` and `W10004` are not counted.
 > Programs use the suite's `module m;` wrapper with `import { println } from std.io;` where they
 > print.
 
@@ -55,7 +55,8 @@ oracle unless a row cites the AR that fixes the rule differently.
 | ST-11 | `let y: i32 = 1; let b = y + (x & 1);` | Exactly one `E10222` (for `&`) | R2, AR-7 |
 | ST-12 | With `x: bool`: `x % 2`, `x \| 1`, `x ^ 1`, `x << 1`, `x >> 1`; with `z: f64`: `z %= 2` | Exactly one `E10222` per statement | R2, AR-7 |
 | ST-13 | `enum Box: u8 { a }`; `let n = Box.len();` | Exactly `E10200 len is not defined for 'Box'` | R2, AR-7, AR-27 |
-| ST-14 | G0 suite: `cmp-after-shift`, `twin-after-shift`, `dup-shift-fit`, `dup-shift-bool`, `cond-shift-struct`; and generic `(x & 1) != n` at a `bool` instance | Exactly `["E10222"]` each, at the shift (or `&`) operand | R2, AR-25 |
+| ST-14 | G0 suite: `cmp-after-shift`, `twin-after-shift`, `dup-shift-fit`, `dup-shift-bool`, `cond-shift-struct` | Exactly `["E10222"]` each, at the shift operand | R2, AR-25 |
+| ST-57 | New suite: `func f<T>(x: T, n: i32): bool { return (x & 1) != n; }` called as `f(true, 1)`; its concrete twin `(b & 1) != n` with `b: bool`, `n: i32` | Exactly `["E10222"]` each, at `x & 1` and `b & 1` (today two and three reports) | R2, AR-7 |
 
 ### R3 — Negated literals beside a float (#219)
 
@@ -78,6 +79,7 @@ oracle unless a row cites the AR that fixes the rule differently.
 | ST-24 | `case n:` (a local) beside `case 1:` and another `case n:` | Exactly the existing `E10224` reports (no `E10229`) | AR-9 |
 | ST-25 | #228 reproduction (two `default`); then three `default` | `E10230 duplicate default label` at the second; two reports for three | R5, AR-23 |
 | ST-26 | Controls: distinct labels with `default` first, in the middle, last; a nested switch reusing an outer label value | Accepted, strict build, runs with the expected output | AR-9, AR-23 |
+| ST-58 | `u8` scrutinee: `case 0:`, `case 256:`, `case 255:`, `case -1:` | Exactly two `E10202 literal does not fit 'u8'`, at `256` and `-1` (no `E10229`: a label whose own check reported is not compared) | AR-9 |
 | ST-27 | `./spec/check.sh`; `clorraine --explain E10229`, `--explain E10230` | Check passes with both goldens; each explain prints the spec 14 row and help | AR-2, AR-23, AR-28 |
 
 ### R6, R7 — Extents and the const-extent field (#176, #177)
@@ -86,7 +88,7 @@ oracle unless a row cites the AR that fixes the rule differently.
 |-------|------------------|----------------------------|--------|
 | ST-28 | `let G: usize = 4; struct X { v: u8[sizeof(u8[G])]; }` used in `main` | Exactly `E10224` at `G` | R6, AR-11 |
 | ST-29 | `struct Gn<T> { buf: u8[sizeof(T)]; v: T; }`, with and without a `struct T { a: u32; }` in the module | Exactly `E10224` at `sizeof(T)` in both | R6, AR-11 |
-| ST-30 | Generic struct extents `sizeof(T[4])`, `len(T[2])` | `E10224` at each intrinsic | R6, AR-34 |
+| ST-30 | Generic struct extents `sizeof(T[4])`, `len(T[2])`, with and without a `struct T { a: u32; }` in the module | `E10224` at each intrinsic in both (today `sizeof(T[4])` measures the struct `T` when it exists; the other three already report) | R6, AR-34 |
 | ST-31 | Controls: generic struct extents `sizeof(raw T)`, `sizeof(T[])`, `sizeof(func(T): T)`; concrete `u8[sizeof(u8[len(G2)])]` with `let G2: u8[4]` | Accepted, strict build, runs; lengths equal the concrete twins'; the last is 4 | AR-11, AR-34 |
 | ST-32 | #177 reproduction at `V<u8>` and `V<i32>` (`const K: usize = 4`) | Accepted, strict build, runs; `len(v.a)` prints `4` | R7, AR-12 |
 | ST-33 | `struct R<T> { a: T[]; }` at `R<u8>` | `E10205 view-typed field 'a' is not allowed` (unchanged) | AR-12 |
@@ -95,7 +97,7 @@ oracle unless a row cites the AR that fixes the rule differently.
 
 | #     | Input / Scenario | Expected Output / Behavior | Source |
 |-------|------------------|----------------------------|--------|
-| ST-34 | 40-link chains printing the last constant: (a) `const C_k: usize = sizeof(u8[C_{k-1}]);` (b) `struct S_k { a: u8[C_{k-1}]; b: u8; }`, `const C_k: usize = offsetof(S_k, b);` (c) `enum E_k: i32 { a = C_{k-1} }`, `const C_k: i32 = i32(E_k.a) + 1;` | Accepted; prints the expected final value (`C0` for a and b; `C0 + 40` for c) | R8, AR-13 |
+| ST-34 | 40-link chains printing the last constant: (a) `const C_k: usize = sizeof(u8[C_{k-1}]);` (b) `struct S_k { a: u8[C_{k-1}]; b: u8; }`, `const C_k: usize = offsetof(S_k, b);` (c) `enum E_k: i32 { a = C_{k-1} }`, `const C_k: i32 = i32(E_k.a) + 1;` (d) with a module `let G: u8[4] = [; 0];`, `const C_k: usize = C_{k-1} + len(G);` | Accepted; prints the expected final value (`C0` for a and b; `C0 + 40` for c; `C0 + 160` for d) | R8, AR-13 |
 | ST-35 | `enum E: u8 { a = 1, b, c = K }`, `const K: u8 = u8(E.b) + 10`; print `K` and `u8(E.c)` | Accepted; prints `12 12` | AR-13 |
 | ST-36 | Impl suite: each ST-34 shape at 600 links, `clc::driver::run` on `COMPILER_STACK_BYTES / 256` | Exit 0 and C emitted | R8, AR-38 |
 | ST-37 | Impl suite control: each shape at 10 links on the same stack | Exit 0 and C emitted | AR-38 |
@@ -115,6 +117,7 @@ oracle unless a row cites the AR that fixes the rule differently.
 | ST-43 | `func make<T>(): i32 { let w = W2<T> {}; return 0; }` called as `make<u8[1073741824]>()` twice | Exactly one `E11202` naming `W2<u8[1073741824]>` at `W2<T> {}` | R9, AR-10 |
 | ST-44 | `func sz<T>(x: T): i32 { return 0; }` called as `sz([a, a])` | Exactly one `E11202`, at the argument | AR-36 |
 | ST-45 | Controls: `let b = [a];`, `W2<u8[1024]> {}`, `make<u8[1024]>()`; and the written `let b: u8[2][1073741824];` | The first three accepted (strict build on host); the last reports exactly one `E11202`, as today | AR-10, AR-36 |
+| ST-59 | `func hold<T>(): i32 { let w: W2<T>; return 0; }` called as `hold<u8[1073741824]>()` twice | Exactly one `E11202` naming `W2<u8[1073741824]>`, at the written `W2<T>` (today accepted with `W10004`) | R9, AR-10 |
 
 ### R10–R12 — Instance parity (#225, #226, #227)
 
@@ -140,7 +143,7 @@ oracle unless a row cites the AR that fixes the rule differently.
 
 | Test File | ST Cases Covered | Component |
 |-----------|------------------|-----------|
-| `compiler/tests/front_end_diagnostics_spec_test.rs` | ST-1–ST-13, ST-15–ST-26, ST-28–ST-35, ST-38–ST-56 | 03-01, 03-02, 03-03 |
+| `compiler/tests/front_end_diagnostics_spec_test.rs` | ST-1–ST-13, ST-15–ST-26, ST-28–ST-35, ST-38–ST-59 | 03-01, 03-02, 03-03 |
 | `compiler/tests/per_instance_check_completion_spec_test.rs` (edit, AR-25) | ST-14 | 03-01 §2 |
 | `spec/tests/compile-fail/E10229_*.clo`, `E10230_*.clo` via `spec/check.sh` and `compile_fail_spec_test.rs` | ST-27 | 03-01 §5 |
 | `compiler/tests/front_end_diagnostics_impl_test.rs` | ST-36, ST-37 | 03-02 §3 |

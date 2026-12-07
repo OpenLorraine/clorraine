@@ -72,8 +72,8 @@ noted) during discovery and the coverage hunt; evidence lines are in the registe
 
 - Phase 2 needs the folder as it stands; Phase 3 changes the folder and must keep Phase 2's label
   folding green.
-- Phase 4's generic-body site reuses the instance walk that Phase 5 extends; both stay inside the
-  diagnostic audit.
+- Phase 4 adds a sema site record for generic-body sizes, judged in the instance audit; Phase 5
+  adds two fields to `OpaqueArithmetic` and extends its audit. Both stay diagnostic-only.
 
 ### External Dependencies
 

@@ -5,7 +5,7 @@
 
 ## Feature Overview
 
-Thirteen v1.5.0 B1 defects where the front end accepts a program it should reject, reports a
+Twelve v1.5.0 B1 issues where the front end accepts a program it should reject, reports a
 defect more than once, or rejects a valid program. Each fix brings the concrete checker, the
 specification, and the per-instance audit into agreement. The concrete twin of a generic form is
 the oracle unless the register says otherwise. Scope: AR-1–AR-4, AR-23, AR-24.

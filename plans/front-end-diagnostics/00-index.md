@@ -22,7 +22,8 @@ that are never written (#172), and three per-instance parity gaps (#225 narrowed
 programs; no emitted-C change for any program accepted today (AR-5).
 **Smallest viable design:** extend the existing checks in `sema/`, the folder's dependency walker,
 and the existing diagnostic audit in `own/instance_check.rs`; two new spec codes. No new pass, no
-new record type (two fields on `OpaqueArithmetic`), no new harness, no instance-to-call link.
+new harness, no instance-to-call link; two fields on `OpaqueArithmetic` and one sema
+site record for generic-body sizes in the existing `opaque_*` pattern (preflight PF-002).
 **Excluded machinery:** an explicit-stack folder; shared folder caches (the #193 time cost, B2);
 per-instance switch-label checks (#229); emitter changes.
 **Approved complexity:** none beyond the baseline.
@@ -53,8 +54,9 @@ near-limit toolchain cases, the #193 time and enum→enum remainder, #224.
 | 03-01 | [Concrete Checks](03-01-concrete-checks.md) | #215, #222, #219, #167, #228, spec |
 | 03-02 | [Constants and Sizes](03-02-constants-and-sizes.md) | #176, #177, #193, #172 |
 | 03-03 | [Instance Parity](03-03-instance-parity.md) | #225, #226, #227 |
-| 07  | [Testing Strategy](07-testing-strategy.md) | ST-1–ST-56 and verification |
+| 07  | [Testing Strategy](07-testing-strategy.md) | ST-1–ST-59 and verification |
 | 99  | [Execution Plan](99-execution-plan.md) | Phases, tasks, progress |
+| PF  | [Preflight Report](00-preflight-report.md) | Post-creation audit: PF-001–PF-010 and resolutions |
 
 `05-findings.md` is created at the first phase review.
 
@@ -82,7 +84,7 @@ func f(n: i32): i32 {
 | New codes | `E10229 duplicate case value {value}`, `E10230 duplicate default label` (AR-2, AR-23) |
 | Type names as values | `E10219` with the spec template; `Color.len()` keeps `E10200` (AR-6, AR-30) |
 | Operators | All six integer-only operators return unknown after `E10222`; G0 shift pins updated (AR-7, AR-25) |
-| #172 generic site | Once at the body site naming the instance (AR-10) |
+| #172 generic site | Once at the literal or written type in the body, naming the instance; sema site record (AR-10, PF-002) |
 | #193 | Stack only; time and enum→enum to B2/R14 (AR-24) |
 | Boundary | No `codegen/`, `ir/`, or `own/` move/drop/lowering change; emission check (AR-5, AR-39) |
 | Verification | `make gate` per phase; close-out `make gate` + `make asan` + emission check (AR-18) |

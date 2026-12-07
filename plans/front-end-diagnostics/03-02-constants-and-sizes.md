@@ -49,8 +49,12 @@ program's C does not build under the strict flags, stop and escalate (AR-5).
   Walking later members would create false cycles (`enum E { a = 1, b, c = K }` with
   `const K = u8(E.b) + 10` is valid).
 
-The conditional is not a constant form and there is no parentheses node; `len` folds no constant
-recursively. Neither needs an edge. Enum→enum chains and the time cost are out of scope (AR-24).
+- **`len`**: classified as a leaf with no edges. It folds no constant recursively: it reads a
+  literal's length or a module array's resolved extent. Classifying it lets an initializer such as
+  `C_{k-1} + len(G)` order its other names instead of recursing through them.
+
+The conditional is not a constant form and there is no parentheses node, so neither is classified.
+Enum→enum chains and the time cost are out of scope (AR-24).
 
 #### §4 Too-large types that are never written (R9)
 
@@ -60,11 +64,16 @@ recursively. Neither needs an edge. Enum→enum chains and the time cost are out
   argument, each `?:` arm, an index base, `len([a, a])`. A nested literal reports at the innermost
   too-large literal only; the existing "too large on its own" rule gives one report per cause
   (AR-10, AR-36).
-- **Generic bodies** (`own/instance_check.rs`, reusing the `check_fill_instances` walk): for each
-  instance, a type or literal written in the body whose substituted type is too large reports
-  `E11202` once at that site, naming the instance type (`W2<u8[1073741824]>`), with the existing
-  once-per-site guard. Skip it when the too-large type comes from a type argument that is itself
-  too large on its own (reported where it was written or built) (AR-10, AR-36).
+- **Generic bodies** (a sema site record judged in `own/instance_check.rs`): while checking a
+  generic body, sema records each array or struct literal and each annotated local type
+  (`let w: W2<T>;`) whose type mentions a type parameter: the function, the site's span, and the
+  type. It follows the existing `opaque_*` records on `SemaOutput`. For each instance the audit
+  substitutes the type, measures it, and reports `E11202` once at that site, naming the instance
+  type (`W2<u8[1073741824]>`), at the first offending instance (one report per site). Skip it
+  when the too-large type comes from a type argument that is itself too large on its own
+  (reported where it was written or built) (AR-10, AR-36). The lowered-IR walk of
+  `check_fill_instances` is not reused: IR values and locals carry no span, so it can report only
+  at the enclosing statement and cannot see an annotated local type.
 - No instance-to-call link is added; `ir/` and `own/generics.rs` stay unchanged (AR-10).
 
 ## Implementation Details
@@ -75,14 +84,17 @@ None.
 
 ### New Functions/Methods
 
-Small walker helpers in `consts/deps.rs` for the two new shapes; one literal-size check in
-`sema/items.rs`; one per-instance size check in `own/instance_check.rs`. Reuse the existing size
-measure (`types/table.rs` memoized struct measures) and report guards.
+Small walker helpers in `consts/deps.rs` for the two new shapes and the `len` leaf; one
+literal-size check in `sema/items.rs`; one generic-body size-site record on `SemaOutput`
+(`sema/mod.rs`), filled where sema checks literals and annotated locals; one per-instance size
+check in `own/instance_check.rs`. Reuse the existing size measure (`types/table.rs` memoized
+struct measures) and report guards.
 
 ### Integration Points
 
 `consts/mod.rs`, `consts/deps.rs`, `types/table.rs` (only if `resolve_const_type` needs the
-parameter list threaded), `sema/items.rs`, `own/instance_check.rs`. The folder also feeds
+parameter list threaded), `sema/items.rs`, `sema/mod.rs` and the recording sites in
+`sema/{expr,stmt}.rs` (Phase 4), `own/instance_check.rs`. The folder also feeds
 `codegen.rs:808`, `own/lower.rs:984`, and `types/table/sizes.rs:440`, so the emission check
 (AR-39) runs at Phase 3's exit.
 
@@ -114,12 +126,12 @@ func make<T>(): i32 { let w = W2<T> {}; return 0; } // make<u8[1073741824]>(): E
 | Measure depends on a type parameter | `E10224` at the intrinsic | AR-11, AR-34 |
 | Real view field at an instance | `E10205`, as today | AR-12 |
 | Too-large literal | `E11202` at the innermost literal | AR-36 |
-| Too-large instance type in a body | `E11202` once at the body site | AR-10 |
+| Too-large instance type in a body (literal or annotated local) | `E11202` once at the literal or written type | AR-10 |
 | #177's C fails to build | Stop and escalate | AR-5 |
 
 > **Traceability:** every choice above cites its AR entry.
 
 ## Testing Requirements
 
-ST-27–ST-44 in [07-testing-strategy.md](07-testing-strategy.md); the bounded-stack cases in
+ST-28–ST-45 and ST-59 in [07-testing-strategy.md](07-testing-strategy.md); the bounded-stack cases in
 `front_end_diagnostics_impl_test.rs` (AR-38); module-local tests for the walker edges.
