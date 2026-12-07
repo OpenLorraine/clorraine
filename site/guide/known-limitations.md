@@ -107,6 +107,11 @@ Examples include:
   compiler.
 - Two `case` labels with the same value are accepted, and the C compiler
   rejects the output (issue #167).
+- Two `default` labels in one `switch` are accepted, and one default body
+  is silently dropped (issue #228).
+- The `case` labels of a `switch` on a type-parameter value are not checked
+  against each instance type, so a label that does not fit, or two labels
+  that collide, fail the C build (issue #229).
 - A `cstring` made from a temporary and passed to an API that keeps the
   pointer, such as an `openScreen` title or a `createPublicPort` name, lives
   only until the function that opened the screen or port returns. Keep the

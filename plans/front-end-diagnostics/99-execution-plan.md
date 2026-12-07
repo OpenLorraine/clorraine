@@ -1,0 +1,256 @@
+# Execution Plan: Front-End Diagnostics
+
+> **Document**: 99-execution-plan.md
+> **Parent**: [Index](00-index.md)
+> **Last Updated**: 2026-12-07 10:23
+> **Progress**: 0/44 tasks (0%)
+> **CodeOps Artifact Schema**: 1
+
+## Overview
+
+Six phases fix thirteen B1 front-end defects (AR-22): concrete checks, switch labels with the
+spec change, constants and extents, unwritten too-large types, per-instance parity, and the
+close-out. **🚨 Update this document after EACH completed task!**
+
+## Implementation Phases
+
+| Phase | Title | Tasks |
+| ----- | ----- | ----- |
+| 1 | Concrete checks (#215, #222, #219) | 9 |
+| 2 | Switch labels and spec (#167, #228) | 8 |
+| 3 | Constants and extents (#176, #177, #193) | 8 |
+| 4 | Unwritten too-large types (#172) | 7 |
+| 5 | Instance parity (#225, #226, #227) | 8 |
+| 6 | Close-out | 4 |
+
+**Total: 44 tasks across 6 phases**
+
+## Execution rules
+
+Run on `develop`, in order, through `exec-plan`; the invocation controls commit mode, and
+`git-commit` makes authorized commits. Every feature phase follows the specification-first ordering
+with the isolated red checkpoint the G0 plan used:
+
+1. **Author tests in isolation.** Build and record the phase-start `clc` in the pinned SDK
+   (`cargo build --bin clc`, no compiler edits yet). Write the phase's cases in a copy of the suite
+   under a dedicated `build/tmp/fed-spec-<phase>` directory (create the file there in Phase 1), with
+   the bounded, std-only harness pattern of `per_instance_check_completion_spec_test.rs`. Do not
+   register the draft in `compiler/tests/` yet.
+2. **Verify expected red.** From `/work` in the SDK, with `SCRATCH` set to the scratch directory's
+   `/work/build/tmp/...` path:
+
+   ```sh
+   set -eu
+   export CARGO_BIN_EXE_clc=/work/target/debug/clc
+   export TMPDIR="$SCRATCH"
+   rustc --edition=2021 --test "$SCRATCH/front_end_diagnostics_spec_test.rs" -o "$SCRATCH/fed-spec"
+   "$SCRATCH/fed-spec" --list
+   timeout --kill-after=5s 600 "$SCRATCH/fed-spec" --test-threads=1
+   ```
+
+   The named defect cases must fail for their stated reasons; controls and earlier cases must pass.
+   Zero tests, an unexpected failure, a build failure, or a timeout blocks the checkpoint. Record
+   the test and compiler SHA-256, the phase-start tree, the scratch path, and the outcomes under the
+   phase heading. The reduced-stack impl cases (Phase 3) are red when the test process aborts on
+   overflow; record that.
+3. **Implement and verify green.** Install the verified test file byte-for-byte in
+   `compiler/tests/` (check its hash) before touching compiler source, implement, run the task
+   verify, and do not commit between installation and green. Add private `#[cfg(test)]` tests only
+   after green. Remove the scratch copy after the handoff.
+
+**Task verify**: `make -C docker exec CMD="cargo test --lib && cargo test --test front_end_diagnostics_spec_test"`
+(from Phase 3 add `&& cargo test --test front_end_diagnostics_impl_test`; Phase 1 also runs
+`cargo test --test per_instance_check_completion_spec_test --test v141_residuals_spec_test`).
+**Task verify evidence**: 609 lib tests observed, 2026-12-07.
+**Verify (gate)**: `make gate BASE=<phase baseline tree>` at each phase exit (AR-18).
+
+Each phase exit: re-read both known-limitations files against the change (AGENTS.md prime
+directive; the edits land in Phase 6 unless a phase changes a row's truth earlier), run the gate,
+and dispatch the correctness reviewer and the semantics reviewer (at most two at once, capped
+CPU/memory) with blast-radius and test-integrity steps. Record findings in `05-findings.md` and stop
+on unresolved critical/major findings under the commit and design modes in effect.
+
+The checkboxes own progress: mark `[~]` with a timestamp on implementation, `[x]` after verify,
+and update the Progress and Last Updated lines after every task. Resume the first `[~]`, else the
+first `[ ]`. Mark blockers `[!]` with the reason. Expected-red evidence is not a green verification.
+
+---
+
+## Phase 1 — Concrete checks (#215, #222, #219)
+
+> **Reasoning**: high — several value-position and operator paths; keep the v1.4.1 pins green
+> **Expected modification set**: `compiler/src/sema/{expr,ops,mod}.rs`, `compiler/src/own/instance_check.rs` (verdict only), `compiler/tests/front_end_diagnostics_spec_test.rs` (new), `compiler/tests/per_instance_check_completion_spec_test.rs` (five shift tests, AR-25), this plan folder
+
+### Step 1.1: Specification tests
+
+**Reference**: 03-01 §1–§3 · AR-6, AR-7, AR-8, AR-25, AR-26, AR-27, AR-30, AR-33, AR-37
+
+- [ ] 1.1.1 [spec-author] Author ST-1–ST-13 and ST-15–ST-17 in the isolated `front_end_diagnostics_spec_test.rs`; copy the G0 suite to the same scratch directory and change the five shift tests plus the generic `(x & 1) != n` case to ST-14's expectation.
+- [ ] 1.1.2 Red checkpoint for both files: ST-1–ST-6, ST-10–ST-16 and the six ST-14 cases fail for their stated reasons; ST-7–ST-9 and ST-17 pass; record the evidence.
+
+### Step 1.2: Implementation
+
+**Reference**: 03-01 §1–§3
+
+- [ ] 1.2.1 Install both test files; type names as values in `check_name`, `check_qualified`, and the dot-path/dot-call heads (03-01 §1) — `compiler/src/sema/expr.rs`.
+- [ ] 1.2.2 Integer-only operators return unknown after a report; untyped audit verdict; user `Box` precedence (03-01 §2) — `compiler/src/sema/ops.rs`, `compiler/src/sema/expr.rs`, `compiler/src/own/instance_check.rs`.
+- [ ] 1.2.3 Negated literals beside a float judged by folded value (03-01 §3) — `compiler/src/sema/ops.rs`.
+- [ ] 1.2.4 Green: the new suite, the G0 suite, and `v141_residuals_spec_test` pass.
+
+### Step 1.3: Internal tests and phase exit
+
+- [ ] 1.3.1 Module-local tests: `Box` precedence, negated-literal fold, type-name value typing, the untyped verdict (replaces the in-module verdict test's old expectation).
+- [ ] 1.3.2 Phase gate `make gate BASE=<phase baseline tree>`; correctness + semantics reviews; findings recorded.
+- [ ] 1.3.3 Known-limitations re-read for #215, #219, #222; note the rows Phase 6 removes.
+
+**Verify (gate)**: `make gate BASE=<phase baseline tree>`
+
+---
+
+## Phase 2 — Switch labels and spec (#167, #228)
+
+> **Reasoning**: medium — one check site plus a spec change
+> **Expected modification set**: `compiler/src/sema/stmt.rs`, `spec/05-statements.md`, `spec/14-diagnostics.md`, `spec/tests/compile-fail/E10229_duplicate_case_value.clo`, `spec/tests/compile-fail/E10230_duplicate_default_label.clo`, `compiler/src/diag/registry.rs`, `compiler/tests/{compile_fail_spec_test,stage_spec_test,dx_tooling_impl_test,front_end_diagnostics_spec_test}.rs`, this plan folder
+
+### Step 2.1: Specification tests
+
+**Reference**: 03-01 §4–§5 · AR-2, AR-9, AR-23, AR-28, AR-35
+
+- [ ] 2.1.1 [spec-author] Author ST-18–ST-26 in the isolated suite; draft both goldens in the scratch directory.
+- [ ] 2.1.2 Red checkpoint: ST-18–ST-23 and ST-25 fail (accepted today); ST-24 and ST-26 pass; record the evidence.
+
+### Step 2.2: Implementation
+
+**Reference**: 03-01 §4–§5
+
+- [ ] 2.2.1 Install the suite; spec text (spec 05 §10 sentence and STMT-18 row, spec 14 rows) and the two goldens — `spec/05-statements.md`, `spec/14-diagnostics.md`, `spec/tests/compile-fail/`.
+- [ ] 2.2.2 Code lists and the 121 → 123 counts (AR-28) — `compiler/src/diag/registry.rs`, `compiler/tests/{compile_fail_spec_test,stage_spec_test,dx_tooling_impl_test}.rs`.
+- [ ] 2.2.3 Duplicate-label map and `default` count in `check_switch` — `compiler/src/sema/stmt.rs`.
+- [ ] 2.2.4 Green: the new suite, `compile_fail_spec_test`, `stage_spec_test`, `dx_tooling_impl_test`, and `./spec/check.sh` (ST-27) pass.
+
+### Step 2.3: Internal tests and phase exit
+
+- [ ] 2.3.1 Module-local tests for the label map (nested switches, unfolded labels skipped).
+- [ ] 2.3.2 Phase gate; correctness + semantics reviews (semantics checks the spec wording); findings recorded; known-limitations re-read (#167, #228; the #229 row stays).
+
+**Verify (gate)**: `make gate BASE=<phase baseline tree>`
+
+---
+
+## Phase 3 — Constants and extents (#176, #177, #193)
+
+> **Reasoning**: high — the folder feeds emission; prove no emitted-C change
+> **Expected modification set**: `compiler/src/consts/{mod,deps}.rs`, `compiler/src/types/table.rs` (only if the parameter list must be threaded), `compiler/src/own/instance_check.rs` (`check_view_fields`), `compiler/tests/front_end_diagnostics_{spec,impl}_test.rs`, this plan folder
+
+### Step 3.1: Specification tests
+
+**Reference**: 03-02 §1–§3 · AR-11, AR-12, AR-13, AR-24, AR-34, AR-38
+
+- [ ] 3.1.1 [spec-author] Author ST-28–ST-35 in the isolated spec suite and ST-36–ST-37 in a new isolated `front_end_diagnostics_impl_test.rs` (the `v141_bug_batch_impl_test.rs` reduced-stack pattern).
+- [ ] 3.1.2 Red checkpoint: ST-28–ST-30 and ST-32 fail; ST-31, ST-33–ST-35 pass; ST-36 aborts on overflow for each shape (if a shape does not overflow at 600 links, raise the divisor and record it, AR-38); ST-37 passes; record the evidence.
+
+### Step 3.2: Implementation
+
+**Reference**: 03-02 §1–§3
+
+- [ ] 3.2.1 Install both suites; type parameters in scope and strict inner extents in `resolve_const_type`; parameter-dependent measures report `E10224` (03-02 §1) — `compiler/src/consts/mod.rs`.
+- [ ] 3.2.2 `check_view_fields` judges the folded field type (03-02 §2) — `compiler/src/own/instance_check.rs`; if #177's C does not build, mark `[!]` and escalate (AR-5).
+- [ ] 3.2.3 Walker edges for `sizeof`/`offsetof` operands and the enum-member prefix (03-02 §3) — `compiler/src/consts/deps.rs`.
+- [ ] 3.2.4 Green: both new suites and the earlier phases' suites pass.
+
+### Step 3.3: Internal tests and phase exit
+
+- [ ] 3.3.1 Module-local tests for the walker edges (operand extents, nested struct fields, enum prefix without later members).
+- [ ] 3.3.2 Emission check (AR-39) against the Phase 3 baseline `clc`: byte-identical C on four profiles for every program both accept; phase gate; correctness + semantics reviews; findings recorded; known-limitations re-read (#176, #177, #193).
+
+**Verify (gate)**: `make gate BASE=<phase baseline tree>` plus the AR-39 emission check
+
+---
+
+## Phase 4 — Unwritten too-large types (#172)
+
+> **Reasoning**: high — new report sites in sema and the instance audit; one report per cause
+> **Expected modification set**: `compiler/src/sema/items.rs` (and the literal check's call sites in `sema/`), `compiler/src/own/instance_check.rs`, `compiler/tests/front_end_diagnostics_spec_test.rs`, this plan folder
+
+### Step 4.1: Specification tests
+
+**Reference**: 03-02 §4 · AR-3, AR-10, AR-36
+
+- [ ] 4.1.1 [spec-author] Author ST-38–ST-45 in the isolated suite.
+- [ ] 4.1.2 Red checkpoint: ST-38–ST-44 fail (accepted today); ST-45 passes; record the evidence.
+
+### Step 4.2: Implementation
+
+**Reference**: 03-02 §4
+
+- [ ] 4.2.1 Install the suite; concrete literal sites (03-02 §4 first bullet) — `compiler/src/sema/items.rs`.
+- [ ] 4.2.2 Generic-body site with the argument dedupe (03-02 §4 second bullet) — `compiler/src/own/instance_check.rs`.
+- [ ] 4.2.3 Green: the suite and the earlier phases' suites pass.
+
+### Step 4.3: Internal tests and phase exit
+
+- [ ] 4.3.1 Module-local tests for the innermost-literal rule and the argument dedupe.
+- [ ] 4.3.2 Phase gate; correctness + semantics reviews; findings recorded; known-limitations re-read (#172).
+
+**Verify (gate)**: `make gate BASE=<phase baseline tree>`
+
+---
+
+## Phase 5 — Instance parity (#225, #226, #227)
+
+> **Reasoning**: high — per-instance rules must mirror the concrete twins exactly
+> **Expected modification set**: `compiler/src/sema/{mod,ops}.rs`, `compiler/src/own/instance_check.rs`, `compiler/tests/front_end_diagnostics_spec_test.rs`, this plan folder
+
+### Step 5.1: Specification tests
+
+**Reference**: 03-03 §1–§4 · AR-14, AR-15, AR-16, AR-31, AR-32
+
+- [ ] 5.1.1 [spec-author] Author ST-46–ST-56 in the isolated suite.
+- [ ] 5.1.2 Red checkpoint: ST-46, ST-49, ST-50, ST-52–ST-54 and the two-instance part of ST-56 fail; ST-47, ST-48, ST-51, ST-55 and the `bool` part of ST-56 pass; record the evidence.
+
+### Step 5.2: Implementation
+
+**Reference**: 03-03 §1–§4
+
+- [ ] 5.2.1 Install the suite; member ordering at a float member (03-03 §1) — `compiler/src/own/instance_check.rs`.
+- [ ] 5.2.2 `in_unsafe` and `compound` on `OpaqueArithmetic`; `E10602` per instance (03-03 §2–§3) — `compiler/src/sema/{mod,ops}.rs`, `compiler/src/own/instance_check.rs`.
+- [ ] 5.2.3 Compound store check (03-03 §4) — `compiler/src/own/instance_check.rs`.
+- [ ] 5.2.4 Green: the suite, the G0 suite, `v141_residuals_spec_test`, and the earlier phases' suites pass.
+
+### Step 5.3: Internal tests and phase exit
+
+- [ ] 5.3.1 Module-local tests: record fields set at construction, lambda unsafe inheritance, the rejected-operation skip.
+- [ ] 5.3.2 Phase gate; correctness + semantics reviews; findings recorded; known-limitations re-read (#225, #226, #227).
+
+**Verify (gate)**: `make gate BASE=<phase baseline tree>`
+
+---
+
+## Phase 6 — Close-out
+
+> **Reasoning**: medium — docs, final gates, issue records
+
+- [ ] 6.1 Docs (AR-19): both known-limitations files (remove the fixed rows, #228 included; #225 by-design note; narrow #172 and #193; keep #159 and #229), `CHANGELOG.md` Unreleased. Re-read every row these phases touched.
+- [ ] 6.2 Emission check (AR-39) against the plan baseline `clc`, four profiles.
+- [ ] 6.3 Close-out gate: `make gate BASE=<plan baseline tree>` and `make asan`; final correctness + semantics review of the whole diff; findings recorded.
+- [ ] 6.4 Issues (AR-29): ask the owner once, then close the fixed issues with commit references, close #225 as narrowed, comment on #193; set the plan status to Done and sync the roadmap row.
+
+**Verify (gate)**: `make gate BASE=<plan baseline tree>`, `make asan`, the AR-39 emission check
+
+---
+
+## Dependencies
+
+```
+Phase 1 → Phase 2 → Phase 3 → Phase 4 → Phase 5 → Phase 6
+```
+
+Phase 3 changes the folder Phase 2's label map uses; Phase 5 extends the instance walk Phase 4 uses.
+
+## Success Criteria
+
+1. ✅ All phases completed; every ST case green, each defect case red first.
+2. ✅ Close-out gate, `make asan`, and the emission check pass.
+3. ✅ No warnings; no dead code.
+4. ✅ Known limitations, CHANGELOG, spec 05/14 current.
+5. ✅ Reviews recorded in `05-findings.md`; no open critical/major finding.

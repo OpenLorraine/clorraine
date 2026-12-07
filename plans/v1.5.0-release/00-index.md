@@ -50,7 +50,7 @@ It does not change move, drop, lowering, or IR-contract decisions.
 | Platform and course | #99 Workbench repaint/resize; #100 A500 launch workflow; #101 ADF packaging (conditional); #145 raw DMA; #95 interrupt-fault path; #146 clipboard text; #142 menu pen; #153 colorwheel; #152 Windows Ctrl-C; #154 linker probe; #144 nix13 headers |
 | Runtime speed | #85 fault writer without `printf`; #86 unused libamiga stubs; #87 16-bit integer formatting |
 | Stdlib and runtime | #66 `readFile` error vs EOF (needs the `Status` ruling); #138 freestanding text |
-| Front-end diagnostics | #215, #219, #222, #167, #172, #176, #177, #159, #193 |
+| Front-end diagnostics | #215, #219, #222, #167, #228, #172, #176, #177, #193 (stack), #225 (narrowed), #226, #227 |
 | Tooling and docs | #97 Open VSX (needs account and token); NDK setup and diagnostics; docs/site; `amiga-course` rebase; #214 |
 
 ### G0 — first gate batch
@@ -111,7 +111,7 @@ and no G1–G4 work before B1+G0 is green.
 | `a500-course-workflow` | #99 and #100 | course branch rebase |
 | `amiga-runtime-fixes` | #145, #95, #146, #142, #153 | R1/R5/R9 context |
 | `runtime-size-and-format` | #85, #86, #87 | none |
-| `front-end-diagnostics` | #215, #219, #222, #167, #172, #176, #177, #159, #193 | none |
+| [front-end-diagnostics](../front-end-diagnostics/00-index.md) | #215, #219, #222, #167, #228, #172, #176, #177, #193 (stack), #225 (narrowed), #226, #227 | Plan created 2026-12-07; 0/44 |
 | `read-status` | #66 | spec `Status` ruling |
 | `open-vsx` | #97 | account and token |
 | `release-1.5.0` | version, docs, site, acceptance | all of the above |
@@ -169,7 +169,7 @@ emitted C or declaration order and are replaced by the typed printer.
 ### Deferred to B2 — speed and conformance
 
 R12 module fills and footprint (#68, #180), R13 templates and `Array` (#84,
-#83), R14 compile-time scaling (#82, #156, #200), R11 vbcc limits (#80, #81),
+#83), R14 compile-time scaling (#82, #156, #200, #159, and the #193 time cost and enum→enum chains), R11 vbcc limits (#80, #81),
 `str` slice (#75), `embed` (#158), and the 68020/FPU profile question (#15).
 
 ### After G4 — G0 follow-ups
