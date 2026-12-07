@@ -18,3 +18,4 @@
 | RV-202 | 2 | MINOR | sema/stmt.rs E10230 span | fixed |
 | SR-201 | 2 | MINOR | case label conversion (#233) | deferred |
 | SR-202 | 2 | MINOR | sema/stmt.rs bool labels | fixed |
+| RV-301 | 2 | MINOR | E10230 span end not pinned | fixed (Phase 3 start) |

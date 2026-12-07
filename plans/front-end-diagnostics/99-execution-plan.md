@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-07 12:32
-> **Progress**: 16/44 tasks (36%)
+> **Last Updated**: 2026-12-07 13:12
+> **Progress**: 17/44 tasks (39%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -153,7 +153,7 @@ and the 21 earlier cases pass. Goldens drafted beside the suite.
 ### Step 2.3: Internal tests and phase exit
 
 - [x] 2.3.1 Module-local tests for the label map (nested switches, unfolded labels skipped). ✅ (completed: 2026-12-07 12:32; in `sema/regressions.rs`)
-- [ ] 2.3.2 Phase gate; correctness + semantics reviews (semantics checks the spec wording); findings recorded; known limitations: remove the #167 and #228 rows from both files (the #229 row stays).
+- [x] 2.3.2 Phase gate; correctness + semantics reviews (semantics checks the spec wording); findings recorded; known limitations: remove the #167 and #228 rows from both files (the #229 row stays). ✅ (completed: 2026-12-07 13:12; `make gate` → check + ubsan passed on `ec69baa0`; RV-201 major fixed, RV-202/SR-202 fixed, SR-201 deferred to #233 with a limitations row, #234 filed; one re-review clean; RV-301 minor fixed at Phase 3 start)
 
 **Verify (gate)**: `make gate BASE=<phase baseline tree>`
 
