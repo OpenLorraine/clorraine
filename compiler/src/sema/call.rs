@@ -290,7 +290,7 @@ impl Checker<'_, '_> {
             if name.segments.len() >= 2 {
                 // A type parameter heading the path is no receiver: it reports
                 // once here, as any name without a value does.
-                if self.reject_type_param_head(&name.segments[0], name.span) {
+                if self.reject_type_name_head(&name.segments[0], name.span) {
                     for arg in args {
                         self.check_value(&arg.value, None);
                     }

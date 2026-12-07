@@ -524,19 +524,17 @@ fn should_reject_an_ordering_of_a_shifted_member_read_that_does_not_unify() {
 }
 
 #[test]
-fn should_keep_the_comparison_report_beside_a_rejected_shift() {
-    // A rejected shift keeps its left operand's type, so the comparison
-    // around it is still judged, as in the concrete `(b >> 1) != n`.
+fn should_report_only_the_shift_when_a_rejected_shift_is_compared() {
+    // A rejected shift has no type, so the comparison around it adds no
+    // report of its own, as in the concrete `(b >> 1) != n`.
     let source = program(
         "func f<T, U>(x: T, y: U): bool { return (x >> 1) != y; }",
         "    println($\"{f(true, 1)}\");",
     );
     let sites = reject("cmp-after-shift", &source);
-    assert_eq!(codes(&sites), ["E10222", "E10200"], "{sites:?}");
+    assert_eq!(codes(&sites), ["E10222"], "{sites:?}");
     assert!(sites[0].0.contains("operator '>>' is not defined for 'bool'"), "{sites:?}");
     assert!(sites[0].1.ends_with(&site(&source, "x >> 1")), "{sites:?}");
-    assert!(sites[1].0.contains("cannot convert 'i32' to 'bool' implicitly"), "{sites:?}");
-    assert!(sites[1].1.ends_with(&site(&source, "y; }")), "{sites:?}");
 }
 
 #[test]
@@ -563,7 +561,8 @@ fn should_keep_the_concrete_reports_around_member_and_shift_operands() {
     reject_once("twin-neg-member", &member, "E10200", "cannot convert 'u32' to 'i32' implicitly", "-w.v < n");
     let shift = program("", "    let b: bool = true;\n    let n: i32 = 1;\n    println($\"{(b >> 1) != n}\");");
     let sites = reject("twin-after-shift", &shift);
-    assert_eq!(codes(&sites), ["E10222", "E10200"], "{sites:?}");
+    assert_eq!(codes(&sites), ["E10222"], "{sites:?}");
+    assert!(sites[0].1.ends_with(&site(&shift, "b >> 1")), "{sites:?}");
     let sum = program("", "    let s = S { v: 1 };\n    println($\"{-(s + 1) == s}\");");
     let sites = reject("twin-beside-sum", &sum);
     assert_eq!(codes(&sites), ["E10222", "E10222"], "{sites:?}");
@@ -656,8 +655,8 @@ fn should_keep_the_concrete_mixed_arithmetic_reports() {
 //
 // An operation the instance rejects has no type, so a literal compared with
 // it adds no `E10200` of its own, exactly as `(true + 1) == 2` reports only
-// the operator. A rejected shift keeps its left operand's type, so a literal
-// compared with it is still judged against that type.
+// the operator. A rejected shift has no type either, so a literal compared
+// with it is judged against nothing but its own default type.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -688,31 +687,27 @@ fn should_report_the_rejected_instance_only_when_another_instance_is_valid() {
 }
 
 #[test]
-fn should_keep_the_literal_fit_report_beside_a_rejected_shift() {
+fn should_report_only_the_shift_when_a_wide_literal_is_compared_with_a_rejected_shift() {
     let source = program(
         "func f<T, U>(x: T, y: U): bool { return (x << y) == 300; }",
         "    let a: u8 = 1;\n    println($\"{f(a, true)}\");",
     );
     let sites = reject("dup-shift-fit", &source);
-    assert_eq!(codes(&sites), ["E10222", "E10202"], "{sites:?}");
+    assert_eq!(codes(&sites), ["E10222"], "{sites:?}");
     assert!(sites[0].0.contains("operator '<<' is not defined for 'bool'"), "{sites:?}");
     assert!(sites[0].1.ends_with(&site(&source, "y) == 300")), "{sites:?}");
-    assert!(sites[1].0.contains("literal does not fit 'u8'"), "{sites:?}");
-    assert!(sites[1].1.ends_with(&site(&source, "300")), "{sites:?}");
 }
 
 #[test]
-fn should_keep_the_bool_pairing_report_beside_a_rejected_shift() {
+fn should_report_only_the_shift_when_a_literal_is_compared_with_a_rejected_bool_shift() {
     let source = program(
         "func f<T>(x: T, n: i32): bool { return (x << n) == 1; }",
         "    println($\"{f(true, 1)}\");",
     );
     let sites = reject("dup-shift-bool", &source);
-    assert_eq!(codes(&sites), ["E10222", "E10200"], "{sites:?}");
+    assert_eq!(codes(&sites), ["E10222"], "{sites:?}");
     assert!(sites[0].0.contains("operator '<<' is not defined for 'bool'"), "{sites:?}");
     assert!(sites[0].1.ends_with(&site(&source, "x << n")), "{sites:?}");
-    assert!(sites[1].0.contains("cannot convert 'i32' to 'bool' implicitly"), "{sites:?}");
-    assert!(sites[1].1.ends_with(&site(&source, "1; }")), "{sites:?}");
 }
 
 #[test]
@@ -883,13 +878,13 @@ fn should_reject_a_condition_on_a_generic_operation_result_that_the_instance_acc
 }
 
 #[test]
-fn should_judge_a_condition_on_a_rejected_shift_by_its_left_type() {
-    // A rejected shift keeps its left operand's type: a `bool` left side is
-    // a valid condition after the operator report, a struct is not.
+fn should_report_only_the_shift_when_a_rejected_shift_is_a_condition() {
+    // A rejected shift has no type, so the condition adds no report of its
+    // own, whatever the left side is.
     let boolean = condition_program("func g<T>(x: T, n: i32): i32 { if (x << n) { return 1; } return 0; }", "g(true, 1)");
     reject_once("cond-shift-bool", &boolean, "E10222", "operator '<<' is not defined for 'bool'", "x << n");
     let structure = condition_program("func g<T>(x: T, n: i32): i32 { if (x << n) { return 1; } return 0; }", "g(S { v: 1 }, 1)");
-    assert_eq!(codes(&reject("cond-shift-struct", &structure)), ["E10222", "E10218"]);
+    reject_once("cond-shift-struct", &structure, "E10222", "operator '<<' is not defined for 'S'", "x << n");
 }
 
 #[test]

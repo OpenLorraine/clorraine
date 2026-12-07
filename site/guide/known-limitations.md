@@ -164,15 +164,11 @@ Examples include:
   generic operation (`(x + y) / z`, `(x + y) < z`, `~(x + y)`) is not
   judged per instance: an instance can compute in the wrong type or fail the
   strict C build (issue #224).
-- A struct or enum name used as a value (`let y = W;`) is accepted and emits
-  C that does not build (issue #215).
 - `c.v + 4` with `c: U` is typed `i32` at every instance: a `u32` member
   fails the strict C build and `let r: u8 = c.v + 4` reports a false
   `E10200`; a float member is reported (issue #217).
 - A function name as a dot-call receiver (`dbl.ap(3)`) emits C that does
   not build; call `ap(dbl, 3)` (issue #218).
-- `f == -0xFFFFFFFF` with `f: f64` compares the `i32`-wrapped value; write
-  the literal as a float (issue #219).
 - `x == x` and signed/unsigned `==` emit C that fails a strict `-Werror`
   build (issue #221).
 - `$"{r}"` with `r = c.v << 1` (`c: C`) emits an undeclared

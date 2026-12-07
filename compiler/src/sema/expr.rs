@@ -136,6 +136,15 @@ impl Checker<'_, '_> {
     /// reference a name it does not own. Module-level names have no lexical
     /// scope and stay readable without a listing.
     fn check_name(&mut self, name: &str, span: Span) -> Ty {
+        self.check_name_read(name, span, false)
+    }
+
+    /// Types a name read; `path_head` marks the head of a dotted path.
+    ///
+    /// A name that denotes only a type is no value and reports `E10219`. At
+    /// the head of a dotted path an enum name keeps its meaning, so its
+    /// member paths and its dot calls are judged as before.
+    fn check_name_read(&mut self, name: &str, span: Span, path_head: bool) -> Ty {
         if let Some(&floor) = self.lambda_floors.last() {
             let listed = self
                 .lambda_listed
@@ -150,7 +159,9 @@ impl Checker<'_, '_> {
                 );
             }
         }
-        if name == "Box" && !self.name_is_value(name) {
+        // The built-in `Box` is the meaning only while the module declares
+        // nothing named `Box`; a module's own `Box` is an ordinary type name.
+        if name == "Box" && !self.name_is_value(name) && self.module.decl(name).is_none() {
             self.error(
                 "E10219",
                 "'Box' is a type, not a value",
@@ -159,22 +170,29 @@ impl Checker<'_, '_> {
             );
             return Ty::unknown();
         }
-        if self.reject_type_param_value(name, span) {
+        let rejected = if path_head {
+            self.reject_type_name_head(name, span)
+        } else {
+            self.reject_type_name_value(name, span)
+        };
+        if rejected {
             return Ty::unknown();
         }
         self.name_type(name)
     }
 
-    /// Reports `E10219` when `name` is only a type parameter of the enclosing
-    /// function and is used as a value; returns whether it reported.
+    /// Reports `E10219` when `name` denotes only a type and is used as a
+    /// value; returns whether it reported.
     ///
-    /// A type parameter names a type, and nothing declares a value by that
-    /// name, so the use is reported as any name without a value is, instead
-    /// of reaching the emitted C as a name nothing declares. A local, a
-    /// parameter, or a module function of the same name is a value and
-    /// shadows the type parameter here.
-    pub(super) fn reject_type_param_value(&mut self, name: &str, span: Span) -> bool {
-        if !self.names_only_type_param(name) {
+    /// A type parameter of the enclosing function, or a struct, enum, or
+    /// handle declared in the module or imported, names a type, and nothing
+    /// declares a value by that name. The use is reported as any name without
+    /// a value is, instead of reaching the emitted C as a name nothing
+    /// declares, and the caller types it unknown so nothing around it reports
+    /// again. A local, a parameter, or a module function of the same name is
+    /// a value and shadows the type here.
+    pub(super) fn reject_type_name_value(&mut self, name: &str, span: Span) -> bool {
+        if !self.names_only_type(name) {
             return false;
         }
         self.error(
@@ -186,14 +204,15 @@ impl Checker<'_, '_> {
         true
     }
 
-    /// Like [`Self::reject_type_param_value`] for the head of a dotted path,
-    /// where a module enum of the same name keeps its meaning: `Color.green`
-    /// still names the enum's member inside `func f<Color>`.
-    pub(super) fn reject_type_param_head(&mut self, name: &str, span: Span) -> bool {
+    /// Like [`Self::reject_type_name_value`] for the head of a dotted path,
+    /// where an enum name keeps its meaning: `Color.green` names the enum's
+    /// member, also inside `func f<Color>`, and `Color.len()` keeps its own
+    /// `len` report.
+    pub(super) fn reject_type_name_head(&mut self, name: &str, span: Span) -> bool {
         if self.names_enum_member_head(name) {
             return false;
         }
-        self.reject_type_param_value(name, span)
+        self.reject_type_name_value(name, span)
     }
 
     /// True when `name` is a type parameter of the enclosing function and
@@ -202,22 +221,55 @@ impl Checker<'_, '_> {
         !self.name_is_value(name) && self.type_params.iter().any(|param| param == name)
     }
 
-    /// True when a dotted path headed by `name` reaches a module enum's
-    /// member.
-    fn names_enum_member_head(&self, name: &str) -> bool {
-        self.module
-            .decl(name)
-            .is_some_and(|decl| matches!(decl.kind, crate::load::DeclKind::Enum))
+    /// True when `name` denotes only a type where a value is read: a type
+    /// parameter with no value meaning, or a struct, enum, or handle that the
+    /// module declares or imports, with no lexical binding of the same name.
+    ///
+    /// An import binds a value or a type alike, so the imported declaration's
+    /// own kind decides; a poisoned import has no kind and is not judged. A
+    /// constant context (a `const` initializer or a `case` label) already
+    /// reports the name as not constant, so a declared type adds nothing
+    /// there.
+    fn names_only_type(&self, name: &str) -> bool {
+        if self.names_only_type_param(name) {
+            return true;
+        }
+        if self.in_const_context
+            || self.is_local(name)
+            || self.type_params.iter().any(|param| param == name)
+        {
+            return false;
+        }
+        matches!(
+            self.visible_decl_kind(name),
+            Some(crate::load::DeclKind::Struct | crate::load::DeclKind::Enum | crate::load::DeclKind::Handle)
+        )
     }
 
-    /// True when `expr` is a dotted path whose head is a type parameter with
-    /// no value meaning, which its typing has already reported.
+    /// True when a dotted path headed by `name` reaches an enum's member: the
+    /// module declares the enum or imports it, and no lexical binding hides
+    /// it.
+    fn names_enum_member_head(&self, name: &str) -> bool {
+        if self
+            .module
+            .decl(name)
+            .is_some_and(|decl| matches!(decl.kind, crate::load::DeclKind::Enum))
+        {
+            return true;
+        }
+        !self.is_local(name)
+            && self.module.import(name).is_some()
+            && matches!(self.visible_decl_kind(name), Some(crate::load::DeclKind::Enum))
+    }
+
+    /// True when `expr` is a dotted path whose head denotes only a type,
+    /// which its typing has already reported.
     pub(super) fn is_type_param_path(&self, expr: &Expr) -> bool {
         match &expr.kind {
             ExprKind::Qualified(name) => {
                 name.segments.len() >= 2
                     && !self.names_enum_member_head(&name.segments[0])
-                    && self.names_only_type_param(&name.segments[0])
+                    && self.names_only_type(&name.segments[0])
             }
             _ => false,
         }
@@ -854,15 +906,26 @@ impl Checker<'_, '_> {
                 if let Some(ty) = self.module_path_type(&name.segments, name.span) {
                     return ty;
                 }
+                // A module path that reaches a struct, enum, or handle names
+                // a type, never a value, exactly as the bare name does.
+                if let Some(type_path) = self.module_type_path(&name.segments) {
+                    self.error(
+                        "E10219",
+                        format!("'{type_path}' is not declared"),
+                        "check the spelling, the import, or the module",
+                        name.span,
+                    );
+                    return Ty::unknown();
+                }
             }
             // A dotted name that starts with a value in scope is member access,
             // for example `point.x`; the parser cannot tell that apart from a
             // type path, so the choice is made here once names are known.
-            if self.reject_type_param_head(first, name.span) {
+            if self.reject_type_name_head(first, name.span) {
                 return Ty::unknown();
             }
             if self.name_is_value(first) {
-                let mut ty = self.check_name(first, name.span);
+                let mut ty = self.check_name_read(first, name.span, true);
                 let last = name.segments.len().saturating_sub(1);
                 let mut opaque = None;
                 // A local initialized from a member read on an opaque value
@@ -956,6 +1019,41 @@ impl Checker<'_, '_> {
         None
     }
 
+    /// The written spelling of the type a dotted path reaches through a
+    /// module path, when the path reads it as a value.
+    ///
+    /// The leading segments must spell the checker's own module or a loaded
+    /// module that exports the next segment, as for [`Self::module_path_type`],
+    /// and that segment must declare a struct, an enum, or a handle. A struct
+    /// or handle path is a type whatever follows it (`lib.W`, `lib.W.v`); an
+    /// enum path is a type only when nothing follows it, since
+    /// `lib.Color.red` names one of its members. `None` leaves every other
+    /// path to the caller's readings.
+    fn module_type_path(&self, segments: &[String]) -> Option<String> {
+        use crate::load::DeclKind;
+        for split in (1..segments.len()).rev() {
+            let module = segments[..split].join(".");
+            if module.is_empty() {
+                continue;
+            }
+            let binding = &segments[split];
+            let visible = if module == self.module.name {
+                self.module.decls.contains_key(binding)
+            } else {
+                self.loaded.has_module(&module) && self.loaded.module_exports(&module, binding)
+            };
+            if !visible {
+                continue;
+            }
+            return match self.qualified_decl_kind(&module, binding) {
+                Some(DeclKind::Struct | DeclKind::Handle) => Some(segments[..=split].join(".")),
+                Some(DeclKind::Enum) if split + 1 == segments.len() => Some(segments[..=split].join(".")),
+                _ => None,
+            };
+        }
+        None
+    }
+
     /// The module that declares a module-path receiver binding.
     ///
     /// For `m.holder.member(args)` this returns `m` and the type of `holder`;
@@ -1000,15 +1098,11 @@ impl Checker<'_, '_> {
                 return ty;
             }
         }
-        // A module enum heading the path keeps its meaning where a type
-        // parameter (and nothing else) shares its name, as on the other
-        // dotted paths; a local or parameter of that name is a value and is
-        // read as one, capture rules included.
-        let mut ty = if self.names_enum_member_head(first) && self.names_only_type_param(first) {
-            self.name_type(first)
-        } else {
-            self.check_name(first, name.span)
-        };
+        // An enum heading the path keeps its meaning, also where a type
+        // parameter shares its name, as on the other dotted paths; a local or
+        // parameter of that name is a value and is read as one, capture rules
+        // included.
+        let mut ty = self.check_name_read(first, name.span, true);
         let mut opaque = None;
         let mut middle = &name.segments[1..last];
         // A receiver read through a local that holds an opaque member read

@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-07 11:10
-> **Progress**: 2/44 tasks (5%)
+> **Last Updated**: 2026-12-07 11:34
+> **Progress**: 6/44 tasks (14%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -108,16 +108,16 @@ kept report were renamed to state the new behavior (AR-25).
 
 **Reference**: 03-01 §1–§3
 
-- [ ] 1.2.1 Install both test files; type names as values in `check_name`, `check_qualified`, and the dot-path/dot-call heads (03-01 §1) — `compiler/src/sema/expr.rs`.
-- [ ] 1.2.2 Integer-only operators return unknown after a report; untyped audit verdict; user `Box` precedence (03-01 §2) — `compiler/src/sema/ops.rs`, `compiler/src/sema/expr.rs`, `compiler/src/own/instance_check.rs`.
-- [ ] 1.2.3 Negated literals beside a float judged by folded value (03-01 §3) — `compiler/src/sema/ops.rs`.
-- [ ] 1.2.4 Green: the new suite, the G0 suite, and `v141_residuals_spec_test` pass.
+- [x] 1.2.1 Install both test files; type names as values in `check_name`, `check_qualified`, and the dot-path/dot-call heads (03-01 §1) — `compiler/src/sema/expr.rs`. ✅ (completed: 2026-12-07 11:34)
+- [x] 1.2.2 Integer-only operators return unknown after a report; untyped audit verdict; user `Box` precedence (03-01 §2) — `compiler/src/sema/ops.rs`, `compiler/src/sema/expr.rs`, `compiler/src/own/instance_check.rs`. ✅ (completed: 2026-12-07 11:34)
+- [x] 1.2.3 Negated literals beside a float judged by folded value (03-01 §3) — `compiler/src/sema/ops.rs`. ✅ (completed: 2026-12-07 11:34)
+- [x] 1.2.4 Green: the new suite, the G0 suite, and `v141_residuals_spec_test` pass. ✅ (completed: 2026-12-07 11:34)
 
 ### Step 1.3: Internal tests and phase exit
 
 - [ ] 1.3.1 Module-local tests: `Box` precedence, negated-literal fold, type-name value typing, the untyped verdict (replaces the in-module verdict test's old expectation).
 - [ ] 1.3.2 Phase gate `make gate BASE=<phase baseline tree>`; correctness + semantics reviews; findings recorded.
-- [ ] 1.3.3 Known limitations: remove the #215, #219, and #222 rows from both files and re-read the neighbouring rows.
+- [~] 1.3.3 Known limitations: remove the #215, #219, and #222 rows from both files and re-read the neighbouring rows. ⏳ (implemented: 2026-12-07 11:34; rows edited with the fix — no #222 row existed)
 
 **Verify (gate)**: `make gate BASE=<phase baseline tree>`
 

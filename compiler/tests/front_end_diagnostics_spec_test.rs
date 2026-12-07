@@ -1,0 +1,668 @@
+//! Specification tests for front-end diagnostics the checker owes a program
+//! before any C is emitted.
+//!
+//! Each group pins one rule of the specification where the checker used to
+//! accept a program it must reject, report a cascade of dependent errors for
+//! one cause, or reject a valid program:
+//!
+//! - a struct, enum, or handle name used as a value is an undeclared name;
+//! - a rejected integer-only operator reports once and its result poisons
+//!   nothing around it;
+//! - a negated hex or binary literal beside a float is judged by its value,
+//!   exactly as its decimal twin;
+//! - two `case` labels of one `switch` with the same folded value, or a
+//!   second `default`, are rejected;
+//! - constant extents measure what they name, fold on bounded stack, and
+//!   never capture a type parameter as a struct of the same name;
+//! - a type too large for the profile is rejected where a literal builds it,
+//!   not only where it is written;
+//! - each instance of a generic body is judged by the rule its concrete twin
+//!   gets, for orderings, pointer arithmetic, and compound stores.
+//!
+//! "Exactly" in a case means the program's full list of error codes, in
+//! report order; warnings are not counted. Every case runs the built `clc` as
+//! a child process under a CPU-time limit, and the C compiler and the built
+//! program run under a limit too: a crash or a hang is never an acceptable
+//! answer. An accepted program is always compiled once with the strict flags
+//! (`-std=c99 -O0 -Wall -Wextra -Werror -c`); a case that runs its program
+//! then links it with the strict flags, or with the active sanitizers when
+//! `RDC_ASAN` or `RDC_UBSAN` is set, and runs it.
+
+// The fixtures below serve every group of cases; while a group is still being
+// written, some of them have no caller yet.
+#![allow(dead_code)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+/// How much CPU time one compiler run may use before the case fails as a
+/// hang.
+const COMPILER_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How much CPU time one C compiler run may use before the case fails as a
+/// hang.
+const CC_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How much CPU time one built program may use before the case fails as a
+/// hang.
+const RUN_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The strict host flags every accepted program is compiled with.
+const STRICT_FLAGS: &[&str] = &["-std=c99", "-O0", "-g", "-Wall", "-Wextra", "-Werror"];
+
+// ---------------------------------------------------------------------------
+// Scratch space and bounded processes.
+// ---------------------------------------------------------------------------
+
+/// Temporary directory that removes itself when the test finishes.
+struct ScratchDir {
+    path: PathBuf,
+}
+
+impl ScratchDir {
+    /// Creates a unique directory for one test process and tag.
+    fn new(tag: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "clc-fed-{}-{tag}-{sequence}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path)
+            .unwrap_or_else(|err| panic!("cannot create {}: {err}", path.display()));
+        Self { path }
+    }
+
+    /// Path of the scratch directory.
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Writes `text` to `name` inside the directory and returns its path.
+    fn write(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.path.join(name);
+        std::fs::write(&path, text)
+            .unwrap_or_else(|err| panic!("cannot write {}: {err}", path.display()));
+        path
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// The result of one bounded child process.
+struct Run {
+    /// How the process ended.
+    status: ExitStatus,
+    /// Everything the process wrote to standard output.
+    stdout: String,
+    /// Everything the process wrote to standard error.
+    stderr: String,
+}
+
+impl Run {
+    /// Each error line paired with the location line that follows it.
+    ///
+    /// The location is the `--> file:line:column` text with the arrow
+    /// removed; an error without one pairs with an empty string.
+    fn error_sites(&self) -> Vec<(String, String)> {
+        let lines: Vec<&str> = self.stderr.lines().collect();
+        let mut sites = Vec::new();
+        for (index, line) in lines.iter().enumerate() {
+            if !line.starts_with("error ") {
+                continue;
+            }
+            let location = lines
+                .get(index + 1)
+                .and_then(|next| next.trim_start().strip_prefix("--> "))
+                .unwrap_or_default();
+            sites.push(((*line).to_owned(), location.to_owned()));
+        }
+        sites
+    }
+}
+
+/// How many times its CPU-time limit a process may take on the wall clock
+/// before the case fails as a process that blocks without computing.
+const WALL_FACTOR: u32 = 12;
+
+/// The signal the kernel sends a process that passes its CPU-time limit.
+const SIGXCPU: i32 = 24;
+
+/// Runs `program` with `args` under `limit` in a fresh capture directory, so
+/// a large output stream cannot block the child.
+///
+/// The limit is CPU time, enforced by the kernel through the shell's
+/// `ulimit -S -t`, so the work a run does is bounded the same way on a quiet
+/// host and on one loaded by other jobs; the wall clock only catches a
+/// process that blocks, at `WALL_FACTOR` times the limit. The case fails when
+/// the process passes either bound or ends by a signal.
+fn run_bounded(tag: &str, program: &Path, args: &[String], env: &[(&str, &str)], limit: Duration) -> Run {
+    let scratch = ScratchDir::new(&format!("{tag}-io"));
+    let stdout_path = scratch.path().join("stdout");
+    let stderr_path = scratch.path().join("stderr");
+    let stdout = std::fs::File::create(&stdout_path).expect("create the stdout capture");
+    let stderr = std::fs::File::create(&stderr_path).expect("create the stderr capture");
+    let started = Instant::now();
+    let mut command = Command::new("sh");
+    command
+        .arg("-c")
+        .arg("ulimit -S -t \"$1\" && shift && exec \"$@\"")
+        .arg("sh")
+        .arg(limit.as_secs().max(1).to_string())
+        .arg(program);
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    let mut child = command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(stdout)
+        .stderr(stderr)
+        .spawn()
+        .unwrap_or_else(|err| panic!("{tag}: cannot spawn {}: {err}", program.display()));
+    let wall = limit * WALL_FACTOR;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < wall => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{tag}: {} did not finish within {wall:?} of wall time", program.display());
+            }
+            Err(err) => panic!("{tag}: cannot wait for {}: {err}", program.display()),
+        }
+    };
+    {
+        use std::os::unix::process::ExitStatusExt;
+        assert!(
+            status.signal() != Some(SIGXCPU),
+            "{tag}: {} did not finish within {limit:?} of CPU time",
+            program.display()
+        );
+    }
+    let run = Run {
+        status,
+        stdout: String::from_utf8_lossy(&std::fs::read(&stdout_path).unwrap_or_default()).into_owned(),
+        stderr: String::from_utf8_lossy(&std::fs::read(&stderr_path).unwrap_or_default()).into_owned(),
+    };
+    assert!(
+        run.status.code().is_some(),
+        "{tag}: {} ended by a signal ({:?}); stderr tail:\n{}",
+        program.display(),
+        run.status,
+        tail(&run.stderr)
+    );
+    run
+}
+
+/// The last lines of a long output, for failure messages.
+fn tail(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.len().saturating_sub(20);
+    lines[start..].join("\n")
+}
+
+/// Converts string slices to the owned argument vector the runners take.
+fn args(items: &[&str]) -> Vec<String> {
+    items.iter().map(|item| (*item).to_owned()).collect()
+}
+
+// ---------------------------------------------------------------------------
+// Compiling, building, and running.
+// ---------------------------------------------------------------------------
+
+/// Compiles `source` for the host profile under `limit`; returns the scratch
+/// directory, the compiler run, and the path the emitted C would have.
+fn compile_within(tag: &str, source: &str, limit: Duration) -> (ScratchDir, Run, PathBuf) {
+    let scratch = ScratchDir::new(tag);
+    let source_path = scratch.write("main.clo", source);
+    let c_path = scratch.path().join("out.c");
+    let command = args(&[
+        "--profile",
+        "host",
+        "-o",
+        &c_path.display().to_string(),
+        &source_path.display().to_string(),
+    ]);
+    let run = run_bounded(tag, Path::new(env!("CARGO_BIN_EXE_clc")), &command, &[], limit);
+    (scratch, run, c_path)
+}
+
+/// Compiles `source` under the ordinary compiler bound and asserts the front
+/// end accepted it; returns the scratch directory and the emitted C path.
+fn accept(tag: &str, source: &str) -> (ScratchDir, PathBuf) {
+    let (scratch, run, c_path) = compile_within(tag, source, COMPILER_TIMEOUT);
+    assert_accepted(tag, &run);
+    (scratch, c_path)
+}
+
+/// Asserts the front end accepted a run, with the stderr tail on failure.
+fn assert_accepted(tag: &str, run: &Run) {
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{tag}: the front end rejected the program; stderr tail:\n{}",
+        tail(&run.stderr)
+    );
+}
+
+/// Compiles `source` and returns every reported error with its location; the
+/// case fails when the compiler accepts the program.
+fn reject(tag: &str, source: &str) -> Vec<(String, String)> {
+    let (_scratch, run, _c_path) = compile_within(tag, source, COMPILER_TIMEOUT);
+    assert_ne!(
+        run.status.code(),
+        Some(0),
+        "{tag}: the front end accepted a program it must reject"
+    );
+    let sites = run.error_sites();
+    assert!(!sites.is_empty(), "{tag}: rejected without an error line; stderr:\n{}", run.stderr);
+    sites
+}
+
+/// The sanitizer flags `make asan` and `make ubsan` ask for, empty when
+/// neither is active.
+fn sanitizer_flags() -> Vec<&'static str> {
+    let mut flags = Vec::new();
+    if std::env::var_os("RDC_ASAN").is_some() {
+        flags.extend(["-fsanitize=address", "-fno-omit-frame-pointer"]);
+    }
+    if std::env::var_os("RDC_UBSAN").is_some() {
+        flags.extend(["-fsanitize=undefined", "-fno-sanitize-recover=all"]);
+    }
+    flags
+}
+
+/// Runs the host C compiler with `flags` on the emitted C under `limit`,
+/// failing the case when it rejects the unit.
+fn run_cc(tag: &str, flags: &[&str], c_path: &Path, output: &Path, limit: Duration) {
+    let mut command: Vec<String> = flags.iter().map(|flag| (*flag).to_owned()).collect();
+    command.push("-o".to_owned());
+    command.push(output.display().to_string());
+    command.push(c_path.display().to_string());
+    let run = run_bounded(&format!("{tag}-cc"), Path::new("cc"), &command, &[], limit);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{tag}: cc rejected the emitted C; stderr tail:\n{}",
+        tail(&run.stderr)
+    );
+}
+
+/// Compiles the emitted C to an object with the strict flags under `limit`.
+///
+/// This build runs in every mode, sanitized or not, so a defect that shows
+/// only as a C warning fails the case everywhere.
+fn strict_object_within(tag: &str, scratch: &ScratchDir, c_path: &Path, limit: Duration) {
+    let mut flags = STRICT_FLAGS.to_vec();
+    flags.push("-c");
+    run_cc(tag, &flags, c_path, &scratch.path().join("out.o"), limit);
+}
+
+/// Compiles the emitted C to an object with the strict flags under the
+/// ordinary C compiler bound.
+fn strict_object(tag: &str, scratch: &ScratchDir, c_path: &Path) {
+    strict_object_within(tag, scratch, c_path, CC_TIMEOUT);
+}
+
+/// Builds the emitted C, runs it, and returns its standard output.
+///
+/// The strict object build always runs first. Without a sanitizer the program
+/// is linked with the strict flags; under `RDC_ASAN` or `RDC_UBSAN` it is
+/// linked with the active sanitizers instead, and the run must exit 0 with no
+/// sanitizer report.
+fn build_and_run(tag: &str, scratch: &ScratchDir, c_path: &Path) -> String {
+    strict_object(tag, scratch, c_path);
+    let program = scratch.path().join("prog");
+    let sanitizers = sanitizer_flags();
+    let env: Vec<(&str, &str)>;
+    if sanitizers.is_empty() {
+        run_cc(tag, STRICT_FLAGS, c_path, &program, CC_TIMEOUT);
+        env = Vec::new();
+    } else {
+        let mut flags = vec!["-std=c99", "-O0", "-g"];
+        flags.extend(sanitizers);
+        flags.push("-no-pie");
+        run_cc(tag, &flags, c_path, &program, CC_TIMEOUT);
+        env = vec![("ASAN_OPTIONS", "detect_leaks=1:symbolize=0")];
+    }
+    let run = run_bounded(&format!("{tag}-run"), &program, &[], &env, RUN_TIMEOUT);
+    assert!(
+        !run.stderr.contains("Sanitizer") && !run.stderr.contains("runtime error"),
+        "{tag}: the run reported a sanitizer error; stderr:\n{}",
+        tail(&run.stderr)
+    );
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "{tag}: the program did not exit 0; stderr:\n{}",
+        tail(&run.stderr)
+    );
+    run.stdout
+}
+
+/// Compiles `source`, builds the emitted C, runs it, and returns its output.
+fn accept_and_run(tag: &str, source: &str) -> String {
+    let (scratch, c_path) = accept(tag, source);
+    build_and_run(tag, &scratch, &c_path)
+}
+
+/// Compiles `source` and builds the emitted C with the strict flags only.
+fn accept_and_build(tag: &str, source: &str) {
+    let (scratch, c_path) = accept(tag, source);
+    strict_object(tag, &scratch, &c_path);
+}
+
+/// The diagnostic codes of `sites`, in report order.
+fn codes(sites: &[(String, String)]) -> Vec<String> {
+    sites
+        .iter()
+        .map(|(line, _)| {
+            line.trim_start_matches("error ")
+                .split(':')
+                .next()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect()
+}
+
+/// The `file:line:column` site of the first `needle` in `source`, as the
+/// compiler prints it for the scratch file `main.clo`.
+fn site(source: &str, needle: &str) -> String {
+    let offset = source
+        .find(needle)
+        .unwrap_or_else(|| panic!("`{needle}` does not occur in the source"));
+    let before = &source[..offset];
+    let line = before.matches('\n').count() + 1;
+    let column = offset - before.rfind('\n').map_or(0, |newline| newline + 1) + 1;
+    format!("main.clo:{line}:{column}")
+}
+
+/// Asserts that `source` is rejected with exactly one `code` whose message
+/// contains `message`, reported at the first `needle` in the source.
+fn reject_once(tag: &str, source: &str, code: &str, message: &str, needle: &str) {
+    let sites = reject(tag, source);
+    assert_eq!(codes(&sites), [code], "{tag}: {sites:?}");
+    assert!(sites[0].0.contains(message), "{tag}: expected `{message}`: {sites:?}");
+    let at = site(source, needle);
+    assert!(sites[0].1.ends_with(&at), "{tag}: expected the report at {at}: {sites:?}");
+}
+
+/// The `file:line:column` site of the first `needle` inside the first
+/// `context` in `source`, as the compiler prints it for `main.clo`.
+fn site_in(source: &str, context: &str, needle: &str) -> String {
+    let start = source
+        .find(context)
+        .unwrap_or_else(|| panic!("`{context}` does not occur in the source"));
+    let inner = source[start..]
+        .find(needle)
+        .unwrap_or_else(|| panic!("`{needle}` does not occur after `{context}`"));
+    let offset = start + inner;
+    let before = &source[..offset];
+    let line = before.matches('\n').count() + 1;
+    let column = offset - before.rfind('\n').map_or(0, |newline| newline + 1) + 1;
+    format!("main.clo:{line}:{column}")
+}
+
+/// Asserts that every report of `sites` has `code`, that there are exactly
+/// `expected.len()` of them, and that each one names its message fragment at
+/// its expected site, in order.
+fn assert_reports(tag: &str, sites: &[(String, String)], code: &str, expected: &[(&str, String)]) {
+    let wanted: Vec<&str> = expected.iter().map(|_| code).collect();
+    assert_eq!(codes(sites), wanted, "{tag}: {sites:?}");
+    for ((line, location), (message, at)) in sites.iter().zip(expected) {
+        assert!(line.contains(message), "{tag}: expected `{message}`: {sites:?}");
+        assert!(location.ends_with(at.as_str()), "{tag}: expected a report at {at}: {sites:?}");
+    }
+}
+
+/// A module `m` that imports `println`, holds the declarations `decls`, and
+/// has a `main` holding `body`.
+fn program(decls: &str, body: &str) -> String {
+    format!(
+        "module m;\nimport {{ println }} from std.io;\n{decls}\nfunc main(): i32 {{\n{body}\n    return 0;\n}}\n"
+    )
+}
+
+/// Compiles the entry source `main` together with the extra module files
+/// `others` (name and text), passing the entry file first, and returns every
+/// reported error with its location; the case fails when the compiler
+/// accepts the program.
+fn reject_files(tag: &str, main: &str, others: &[(&str, &str)]) -> Vec<(String, String)> {
+    let scratch = ScratchDir::new(tag);
+    let mut command = args(&["--profile", "host", "-o"]);
+    command.push(scratch.path().join("out.c").display().to_string());
+    command.push(scratch.write("main.clo", main).display().to_string());
+    for (name, text) in others {
+        command.push(scratch.write(name, text).display().to_string());
+    }
+    let run = run_bounded(tag, Path::new(env!("CARGO_BIN_EXE_clc")), &command, &[], COMPILER_TIMEOUT);
+    assert_ne!(run.status.code(), Some(0), "{tag}: the front end accepted a program it must reject");
+    let sites = run.error_sites();
+    assert!(!sites.is_empty(), "{tag}: rejected without an error line; stderr:\n{}", run.stderr);
+    sites
+}
+
+// ---------------------------------------------------------------------------
+// Type names used as values.
+//
+// A struct, enum, or handle name denotes a type, never a value. In a value
+// position, bare or module-qualified, it is an undeclared name: `E10219`
+// with the registry's `'{name}' is not declared`, reported once at the name,
+// and the value has no type, so nothing around it reports again. A dot call
+// on an enum name keeps its existing `len` report; enum member paths, type
+// positions, and constant contexts are unchanged; a local of the same name
+// hides the type.
+// ---------------------------------------------------------------------------
+
+/// The declarations the type-name cases share.
+const TYPE_DECLS: &str = "struct W { v: i32; }\nenum Color: u8 { red, green }";
+
+#[test]
+fn should_reject_a_struct_name_used_as_a_value() {
+    let source = program(TYPE_DECLS, "    let y = W;");
+    reject_once("value-struct", &source, "E10219", "'W' is not declared", "W;");
+}
+
+#[test]
+fn should_reject_an_enum_name_used_as_a_value() {
+    let source = program(TYPE_DECLS, "    let z = Color;");
+    reject_once("value-enum", &source, "E10219", "'Color' is not declared", "Color;");
+}
+
+#[test]
+fn should_report_only_the_name_when_a_struct_name_heads_a_member_read() {
+    let source = program(TYPE_DECLS, "    let t = W.v + 1;");
+    reject_once("value-struct-member", &source, "E10219", "'W' is not declared", "W.v");
+}
+
+#[test]
+fn should_reject_a_handle_name_used_as_a_value() {
+    let source = program(
+        "handle H freedBy FreeH;\nffi probe { func FreeH(take h: H): void; }",
+        "    let h = H;",
+    );
+    let sites = reject("value-handle", &source);
+    assert_reports("value-handle", &sites, "E10219", &[("'H' is not declared", site_in(&source, "let h = H", "H;"))]);
+}
+
+#[test]
+fn should_reject_imported_and_qualified_type_names_used_as_values() {
+    let library = "module lib;\nexport struct W { v: i32; }\nexport enum Color: u8 { red, green }\n";
+    let main = "module m;\nimport { W, Color } from lib;\nfunc main(): i32 {\n    let y = W;\n    let q = lib.W;\n    let r = lib.Color;\n    let s = lib.W.v;\n    return 0;\n}\n";
+    let sites = reject_files("value-imported", main, &[("lib.clo", library)]);
+    assert_reports(
+        "value-imported",
+        &sites,
+        "E10219",
+        &[
+            ("'W' is not declared", site_in(main, "let y = W", "W;")),
+            ("is not declared", site_in(main, "let q = lib.W", "lib.W")),
+            ("is not declared", site_in(main, "let r = lib.Color", "lib.Color")),
+            ("is not declared", site_in(main, "let s = lib.W.v", "lib.W")),
+        ],
+    );
+}
+
+#[test]
+fn should_reject_type_names_passed_to_len_or_used_as_a_dot_call_receiver() {
+    let source = program(TYPE_DECLS, "    let n = len(W);\n    let k = len(Color);\n    let m = W.len();");
+    let sites = reject("value-len", &source);
+    assert_reports(
+        "value-len",
+        &sites,
+        "E10219",
+        &[
+            ("'W' is not declared", site_in(&source, "len(W)", "W)")),
+            ("'Color' is not declared", site_in(&source, "len(Color)", "Color)")),
+            ("'W' is not declared", site_in(&source, "W.len()", "W.len()")),
+        ],
+    );
+}
+
+#[test]
+fn should_keep_the_len_report_for_a_dot_call_on_an_enum_name() {
+    let source = program(TYPE_DECLS, "    let c = Color.len();");
+    reject_once("value-enum-len", &source, "E10200", "len is not defined for 'Color'", "Color.len()");
+}
+
+#[test]
+fn should_keep_only_the_constant_report_for_a_type_name_in_a_constant() {
+    let source = program(&format!("{TYPE_DECLS}\nconst K: i32 = W;"), "");
+    reject_once("value-const", &source, "E10224", "expression is not constant", "W;");
+}
+
+#[test]
+fn should_accept_type_names_in_type_positions_member_paths_and_behind_a_local() {
+    let source = program(
+        &format!(
+            "{TYPE_DECLS}\n\
+             func shadow(): i32 {{\n    let Color: i32 = 1;\n    let y = Color;\n    return y;\n}}\n\
+             func area(w: W): i32 {{ return w.v; }}"
+        ),
+        "    let c = Color.green;\n    let w: W = W { v: 3 };\n    let k: Color = Color.red;\n    println($\"{shadow()} {u8(c)} {area(w)} {u8(k)}\");",
+    );
+    assert_eq!(accept_and_run("value-controls", &source), "1 1 3 0\n");
+}
+
+// ---------------------------------------------------------------------------
+// Integer-only operators.
+//
+// `%`, `&`, `|`, `^`, `<<`, and `>>` need integer operands. A rejected one
+// reports `E10222` once, at the operand that lacks the operator, and its
+// result has no type, exactly as a rejected `+` has none: nothing that uses
+// the result reports again. A module's own `Box` is an ordinary name, not
+// the built-in `Box`.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn should_report_a_rejected_bitwise_and_once() {
+    let source = program("", "    let x: bool = true;\n    let a = x & 1;");
+    reject_once("int-and", &source, "E10222", "operator '&' is not defined for 'bool'", "x & 1");
+}
+
+#[test]
+fn should_not_report_again_where_a_rejected_bitwise_and_is_used() {
+    let source = program("", "    let x: bool = true;\n    let y: i32 = 1;\n    let b = y + (x & 1);");
+    reject_once("int-and-nested", &source, "E10222", "operator '&' is not defined for 'bool'", "x & 1");
+}
+
+#[test]
+fn should_report_each_rejected_integer_only_operator_once() {
+    for (tag, decl, statement, op, ty) in [
+        ("int-rem", "let x: bool = true;", "let a = x % 2;", "%", "bool"),
+        ("int-or", "let x: bool = true;", "let a = x | 1;", "|", "bool"),
+        ("int-xor", "let x: bool = true;", "let a = x ^ 1;", "^", "bool"),
+        ("int-shl", "let x: bool = true;", "let a = x << 1;", "<<", "bool"),
+        ("int-shr", "let x: bool = true;", "let a = x >> 1;", ">>", "bool"),
+        ("int-rem-assign", "let z: f64 = 1.0;", "z %= 2;", "%", "f64"),
+    ] {
+        let source = program("", &format!("    {decl}\n    {statement}"));
+        let sites = reject(tag, &source);
+        assert_eq!(codes(&sites), ["E10222"], "{tag}: {sites:?}");
+        assert!(
+            sites[0].0.contains(&format!("operator '{op}' is not defined for '{ty}'")),
+            "{tag}: {sites:?}"
+        );
+    }
+}
+
+#[test]
+fn should_treat_a_module_enum_named_box_as_an_ordinary_enum() {
+    let source = program("enum Box: u8 { a }", "    let n = Box.len();");
+    reject_once("int-box-enum", &source, "E10200", "len is not defined for 'Box'", "Box.len()");
+}
+
+#[test]
+fn should_report_a_rejected_bitwise_and_once_in_a_generic_body_and_its_twin() {
+    let generic = program(
+        "func f<T>(x: T, n: i32): bool { return (x & 1) != n; }",
+        "    println($\"{f(true, 1)}\");",
+    );
+    reject_once("int-and-generic", &generic, "E10222", "operator '&' is not defined for 'bool'", "x & 1");
+    let twin = program(
+        "",
+        "    let b: bool = true;\n    let n: i32 = 1;\n    println($\"{(b & 1) != n}\");",
+    );
+    reject_once("int-and-twin", &twin, "E10222", "operator '&' is not defined for 'bool'", "b & 1");
+}
+
+// ---------------------------------------------------------------------------
+// Negated literals beside a float.
+//
+// Beside a float, a literal is judged against `i32`. A negated hex or binary
+// literal is judged by its value with the sign applied, exactly as its
+// decimal twin: one outside the `i32` range reports `E10202 literal does not
+// fit 'i32'` at the negated literal, and the operator around it reports what
+// the twin's operator reports.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn should_reject_a_negated_hex_or_binary_literal_outside_i32_beside_a_float() {
+    for (tag, expression, literal) in [
+        ("neg-hex-eq", "f == -0xFFFFFFFF", "-0xFFFFFFFF"),
+        ("neg-hex-eq-left", "-0xFFFFFFFF == f", "-0xFFFFFFFF"),
+        ("neg-hex-ne", "f != -0x80000001", "-0x80000001"),
+        ("neg-bin-eq", "f == -0b100000000000000000000000000000001", "-0b100000000000000000000000000000001"),
+    ] {
+        let source = program("", &format!("    let f: f64 = 1.0;\n    let b = {expression};\n    println($\"{{b}}\");"));
+        reject_once(tag, &source, "E10202", "literal does not fit 'i32'", literal);
+    }
+}
+
+#[test]
+fn should_report_what_the_decimal_twin_reports_for_every_negated_form_beside_a_float() {
+    for (tag, hex, decimal) in [
+        ("neg-twin-lt", "let b = f < -0xFFFFFFFF;", "let b = f < -4294967295;"),
+        ("neg-twin-add", "let b = f + -0xFFFFFFFF;", "let b = f + -4294967295;"),
+        ("neg-twin-paren", "let b = f == -(0xFFFFFFFF);", "let b = f == -(4294967295);"),
+        ("neg-twin-double", "let b = f == - -0xFFFFFFFF;", "let b = f == - -4294967295;"),
+        ("neg-twin-compound", "f += -0xFFFFFFFF;", "f += -4294967295;"),
+    ] {
+        let twin = program("", &format!("    let f: f64 = 1.0;\n    {decimal}"));
+        let expected = codes(&reject(&format!("{tag}-decimal"), &twin));
+        assert!(!expected.is_empty(), "{tag}: the decimal twin must report");
+        let source = program("", &format!("    let f: f64 = 1.0;\n    {hex}"));
+        let sites = reject(tag, &source);
+        assert_eq!(codes(&sites), expected, "{tag}: {sites:?}");
+    }
+}
+
+#[test]
+fn should_accept_negated_hex_literals_inside_i32_and_full_width_unsigned_hex() {
+    let source = program(
+        "",
+        "    let f: f64 = 1.0;\n    let u: u32 = 0xFFFFFFFF;\n    println($\"{f == -0x7FFFFFFF} {u}\");",
+    );
+    assert_eq!(accept_and_run("neg-hex-controls", &source), "false 4294967295\n");
+}

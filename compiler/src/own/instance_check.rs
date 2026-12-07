@@ -2128,10 +2128,10 @@ func main(): i32 { return 0; }
         }
     }
 
-    /// A rejected `+ - * /` has no type, so a comparison or a negation over
-    /// it adds no report of its own, while the comparison's other operand is
-    /// still judged; a rejected shift keeps its left operand's type, so the
-    /// value around it is judged by that type, as in the concrete checker.
+    /// An operator rejected for its operands has no type, so a comparison or a
+    /// negation over it adds no report of its own, while the comparison's
+    /// other operand is still judged, as in the concrete checker; a rejected
+    /// shift is no exception.
     #[test]
     fn a_rejected_operation_suppresses_only_the_reports_that_depend_on_its_type() {
         let at_s = |body: &str| {
@@ -2146,10 +2146,7 @@ func main(): i32 { return 0; }
             at_s("return -(x + 1) == x;"),
             [plus, ("E10222".to_owned(), "operator '==' is not defined for 'S'".to_owned())]
         );
-        assert_eq!(
-            at_s("let n = -(x << 1); return true;"),
-            [shift, ("E10222".to_owned(), "operator '-' is not defined for 'S'".to_owned())]
-        );
+        assert_eq!(at_s("let n = -(x << 1); return true;"), [shift]);
     }
 
     /// The shared unification rule mirrors the concrete one: `+ - * /` unify
@@ -2180,9 +2177,9 @@ func main(): i32 { return 0; }
 
     /// An operation whose operands do not unify reports once at its left
     /// operand and keeps a type, so its value's conversion adds nothing and a
-    /// literal compared with it is still judged; a `+` rejected for a `bool`
-    /// operand has no type, so the literal keeps its own `i32`: its `bool`
-    /// pairing is dropped and only its fit there is judged.
+    /// literal compared with it is still judged; a `+` or a shift rejected for
+    /// a `bool` operand has no type, so the literal keeps its own `i32`: its
+    /// `bool` pairing is dropped and only its fit there is judged.
     #[test]
     fn a_rejected_operation_marks_its_value_typed_or_untyped() {
         let program = |decl: &str, call: &str| {
@@ -2198,11 +2195,8 @@ func main(): i32 { return 0; }
         let wide = program("func f<T>(x: T): bool { return (x + 1) == 3000000000; }", "f(true)");
         assert_eq!(errors_of(&wide, "E10200"), Vec::<String>::new());
         assert_eq!(errors_of(&wide, "E10202"), ["literal does not fit 'i32'".to_owned()]);
-        let typed = program("func f<T>(x: T, n: i32): bool { return (x << n) == 1; }", "f(true, 1)");
-        assert_eq!(
-            errors_of(&typed, "E10200"),
-            ["cannot convert 'i32' to 'bool' implicitly".to_owned()]
-        );
+        let shift = program("func f<T>(x: T, n: i32): bool { return (x << n) == 1; }", "f(true, 1)");
+        assert_eq!(errors_of(&shift, "E10200"), Vec::<String>::new());
     }
 
     /// A literal beside another operand records that operand as its sibling;
@@ -3721,9 +3715,9 @@ fn check_opaque_arithmetic(
                 !operand.literal && !open(ty) && !fallback_operation_value(sema, &operation.function, operand.span)
             };
             // The report, if any, and whether the concrete checker still
-            // types the rejected value: a rejected `+ - * /` has no type,
-            // while an integer-only operator rejected for its own operands
-            // and a pair that does not unify keep the left operand's type.
+            // types the rejected value: an operator rejected for its own
+            // operands has no type, while a pair that does not unify keeps
+            // the left operand's type.
             let (report, typed) = if left_dependent || right_dependent {
                 let (other, other_span) = if left_dependent {
                     (&right, operation.right.span)
@@ -3738,7 +3732,7 @@ fn check_opaque_arithmetic(
                 } else {
                     operator_report(&right, operation.right.span)
                 };
-                (Some(report), !numeric)
+                (Some(report), false)
             } else if unified_here(&operation.left, &left)
                 && unified_here(&operation.right, &right)
                 && crate::sema::numeric_pair_rejected(operation.op, &left, &right)
@@ -3819,10 +3813,9 @@ struct RejectedOperation {
     /// The operation's span, or that of a `-` or `~` stacked around it.
     span: Span,
     /// True when the concrete checker still gives the rejected value a type:
-    /// an integer-only operator rejected for its own operands and a pair that
-    /// does not unify keep the left operand's type, while a `+ - * /` whose
-    /// operands have no such operator, or an operation rejected through an
-    /// operand, has none.
+    /// a pair that does not unify keeps the left operand's type, while an
+    /// operator rejected for its own operands, or an operation rejected
+    /// through an operand, has none.
     typed: bool,
 }
 
@@ -3981,11 +3974,11 @@ fn site_key(function: &str, span: Span) -> (String, crate::span::FileId, u32, u3
 /// verdict that lands on it adds nothing here. An integer literal takes the
 /// type the concrete operator would give it, and its own record owns its fit
 /// and its `bool` pairing. An operand that is an operation the instance
-/// already rejected without a type (a `+ - * /`) is unknown there, which every
-/// comparison takes, so only the other operand can still report; a rejected
-/// integer-only operation keeps its type and is judged by it, as in the
-/// concrete checker. One comparison reports once, at its first offending
-/// instance.
+/// already rejected without a type (an operator its operands do not support)
+/// is unknown there, which every comparison takes, so only the other operand
+/// can still report; an operation rejected because its operands do not unify
+/// keeps its left operand's type and is judged by it, as in the concrete
+/// checker. One comparison reports once, at its first offending instance.
 fn check_opaque_comparisons(
     program: &ProgramInfo,
     sema: &SemaOutput,
@@ -4216,8 +4209,9 @@ fn check_opaque_conditions(
             }
             let bindings = crate::types::instance_bindings(&params, &instance.args);
             let operand = match (operation, rejection) {
-                // A rejected integer-only operation keeps its left operand's
-                // type; an accepted one is a number or a pointer.
+                // An operation rejected because its operands do not unify
+                // keeps its left operand's type; an accepted one is a number
+                // or a pointer.
                 (Some(operation), Some(_)) => resolve_opaque_operand(sema, &condition.function, &operation.left, &bindings),
                 (Some(_), None) => Ty::i32_ty(),
                 (None, _) => resolve_opaque_operand(sema, &condition.function, &condition.operand, &bindings),

@@ -571,6 +571,12 @@ impl Checker<'_, '_> {
     /// An operand of `&&` or `||` (`operand` is `None`) is a condition and
     /// keeps its own type. `sibling` is the other operand's span, recorded
     /// with the literal; `None` when the literal stands beside a place.
+    ///
+    /// Next to a float, a negated hex or binary literal is judged by its
+    /// value with the sign applied, exactly as its decimal twin: one outside
+    /// the `i32` range is recorded as not fitting its default type, so it
+    /// reports `E10202` where the twin reports it, after the operator's own
+    /// report.
     fn adapt_literal(
         &mut self,
         expr: &Expr,
@@ -578,6 +584,17 @@ impl Checker<'_, '_> {
         operand: Option<super::LiteralOperand>,
         sibling: Option<Span>,
     ) -> Option<Ty> {
+        let float = matches!(target.kind, TyKind::Scalar(scalar) if crate::types::is_float_scalar(scalar));
+        if float {
+            if let Some((value, literal)) = negated_bit_pattern_literal(expr) {
+                if !int_fits(value, ScalarType::I32) {
+                    // The negated value is judged here, so the literal under
+                    // the signs is not judged a second time on its own.
+                    self.clear_pending_default(literal);
+                    self.record_pending_default(expr.span);
+                }
+            }
+        }
         let value = int_literal_value(expr)?;
         if let Some(operand) = operand {
             if matches!(target.kind, TyKind::Param(_)) && !target.nullable {
@@ -594,8 +611,7 @@ impl Checker<'_, '_> {
         // operator reports the pairing, so the literal's own width is not
         // reported a second time. A negated literal there is still emitted
         // through `i32`, so it keeps the default check.
-        let float_or_bool = matches!(target.kind, TyKind::Scalar(scalar) if crate::types::is_float_scalar(scalar))
-            || target.is_bool();
+        let float_or_bool = float || target.is_bool();
         let plain_literal = matches!(expr.kind, ExprKind::Int(..));
         if contains_param(target) || (float_or_bool && plain_literal) {
             self.clear_pending_default(expr.span);
@@ -741,23 +757,15 @@ impl Checker<'_, '_> {
             BinaryOp::Mul | BinaryOp::Div => {
                 self.arithmetic(op, left_ty, left_span, right_ty, right_span)
             }
-            BinaryOp::Rem => {
-                if self.require_integer(left_ty, "%", left_span) {
-                    self.require_integer(right_ty, "%", right_span);
-                }
-                self.integer_result(left_ty, left_span, right_ty, right_span)
-            }
-            BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor => {
-                let spelling = binary_spelling(op);
-                if self.require_integer(left_ty, spelling, left_span) {
-                    self.require_integer(right_ty, spelling, right_span);
+            BinaryOp::Rem | BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor => {
+                if !self.require_integer_operands(op, left_ty, left_span, right_ty, right_span) {
+                    return Ty::unknown();
                 }
                 self.integer_result(left_ty, left_span, right_ty, right_span)
             }
             BinaryOp::Shl | BinaryOp::Shr => {
-                let spelling = binary_spelling(op);
-                if self.require_integer(left_ty, spelling, left_span) {
-                    self.require_integer(right_ty, spelling, right_span);
+                if !self.require_integer_operands(op, left_ty, left_span, right_ty, right_span) {
+                    return Ty::unknown();
                 }
                 left_ty.clone()
             }
@@ -871,6 +879,26 @@ impl Checker<'_, '_> {
             span,
         );
         false
+    }
+
+    /// Requires integer operands for an integer-only operator (`%`, `&`, `|`,
+    /// `^`, `<<`, `>>`), reporting `E10222` at the first operand that is not
+    /// one; returns false when it reported.
+    ///
+    /// A rejected operator has no result type, exactly as a rejected `+`
+    /// has none, so the caller types it unknown and nothing that uses the
+    /// result reports again.
+    fn require_integer_operands(
+        &mut self,
+        op: BinaryOp,
+        left_ty: &Ty,
+        left_span: Span,
+        right_ty: &Ty,
+        right_span: Span,
+    ) -> bool {
+        let spelling = binary_spelling(op);
+        self.require_integer(left_ty, spelling, left_span)
+            && self.require_integer(right_ty, spelling, right_span)
     }
 
     /// Requires an integer or float operand, reporting `E10222` otherwise.
@@ -1121,7 +1149,7 @@ impl Checker<'_, '_> {
         // A dotted target headed by a type parameter names no value, so it
         // reports once, as an undeclared head does, and not as a non-place.
         if let ExprKind::Qualified(name) = &target.kind {
-            if name.segments.len() >= 2 && self.reject_type_param_head(&name.segments[0], target.span) {
+            if name.segments.len() >= 2 && self.reject_type_name_head(&name.segments[0], target.span) {
                 self.check_value(value, None);
                 return Ty::void();
             }
@@ -1292,6 +1320,30 @@ fn literal_fits_default(expr: &Expr) -> bool {
             _ => true,
         },
         _ => true,
+    }
+}
+
+/// The value of a hex or binary literal under one or more `-`, with the sign
+/// applied (`-0xFFFFFFFF`, `-(0xFFFFFFFF)`, `- -0xFFFFFFFF`), and the span of
+/// the literal itself; `None` for any other shape, a decimal literal
+/// included, whose negation the unary check already judges by value.
+fn negated_bit_pattern_literal(expr: &Expr) -> Option<(i128, Span)> {
+    let mut negations = 0u32;
+    let mut inner = expr;
+    while let ExprKind::Unary {
+        op: UnaryOp::Neg,
+        operand,
+    } = &inner.kind
+    {
+        negations += 1;
+        inner = operand;
+    }
+    match inner.kind {
+        ExprKind::Int(value, Radix::Hex | Radix::Binary) if negations > 0 => {
+            let magnitude = value as i128;
+            Some((if negations % 2 == 1 { -magnitude } else { magnitude }, inner.span))
+        }
+        _ => None,
     }
 }
 
