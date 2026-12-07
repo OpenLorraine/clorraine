@@ -660,10 +660,17 @@ a build that fails part-way frees what it created and can be retried.
 ## 22. The Kickstart 1.3 build compiles against 3.2 headers
 
 The SDK image's `ndk13-include` tree, which `hosted-amiga-13` builds use, carries
-NDK 3.2 headers (issue #144). Only the 1.3 prototypes differ: a 2.0+ structure
-field, flag, or constant in the shared runtime would still compile for 1.3. The
-1.3 boundary is therefore held by source-review tests (for example, no
-unguarded 2.0+ call in the shared shim) and by the A500/Kickstart 1.3 gates.
+NDK 3.2 headers; 1.3-era (V34) headers are licensed NDK content the image does
+not ship. The 1.3 build therefore checks that the code compiles, not that it
+uses only 1.3 names: a 2.0+ function, flag, tag, or structure in the shared
+runtime would still compile for 1.3. This is a design limit of the toolchain.
+
+The boundary is held instead by `compiler/tests/kickstart13_shim_impl_test.rs`,
+which fails when the shared shim uses a 2.0+-only name (or a function it
+prototypes itself because the 1.3 headers lack it) outside a reviewed function
+whose body carries the version guard, and by the A500/Kickstart 1.3 gates.
+Spellings that 2.0 only renamed (`IDCMP_*`, `WFLG_*`, `MEMF_ANY`) keep their 1.3
+values and are allowed.
 
 ## 23. Front-end nesting limits
 

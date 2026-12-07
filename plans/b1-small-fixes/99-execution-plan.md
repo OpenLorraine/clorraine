@@ -1,7 +1,7 @@
 # Task T-09.3: v1.5.0 small fixes (#138, #154, #144, #214, #152)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 4/11 tasks (36%)
+> **Progress**: 6/11 tasks (55%)
 > **Reasoning**: medium — five bounded fixes, each with its own regression check
 > **Release**: v1.5.0 milestone (Committed); B1 gate rule — no `codegen/`, `ir/`, or `own/` move/drop/lowering change
 
@@ -34,8 +34,8 @@ that fails without the fix and a known-limitations update.
 - [x] 1.2 #138 fix in `compiler/src/sema/call.rs`; the test is green; ST-48 (host) stays green ✅ freestanding suite 18/18, ST-48 green; std.fmt import and path spellings still report once
 - [x] 2.1 #154 driver test: a host compiler whose linker rejects `--gc-sections` gets the fallback flags (red) ✅ red: `ld: unknown option: --gc-sections`
 - [x] 2.2 #154 probe in `compiler/src/clorraine/toolchain.rs`; test green; docs §14 row narrowed or removed ✅ probe in `build::compile`; driver lib 70/70, driver spec 22/22; GNU `cc` keeps the full line (logged); §14 row removed
-- [ ] 3.1 #144 source check: the shared hosted-amiga shim names no V36+ field, flag, or constant outside its 2.0+ guards (test fails on a seeded violation)
-- [ ] 3.2 #144 docs: known-limitations states the nix13 leg checks prototypes only and names the source check
+- [x] 3.1 #144 source check: the shared hosted-amiga shim names no V36+ field, flag, or constant outside its 2.0+ guards (test fails on a seeded violation) ✅ `kickstart13_shim_impl_test.rs` 4/4: reviewed uses LockPubScreen/UnlockPubScreen/GetRGB32 with their guards; seeded `WFLG_NEWLOOKMENUS` caught; all 347 bodies scanned
+- [x] 3.2 #144 docs: known-limitations states the nix13 leg checks prototypes only and names the source check ✅ §22 rewritten as a design limit naming the check; site summary updated
 - [ ] 4.1 #214 recapture `gui31-showcase.png` from the A1200/KS3.1 Workbench run; inspect it for the stray labels
 - [ ] 5.1 #152 reproduce on winbox; implement console-control handling that stops FS-UAE and removes the folder
 - [ ] 5.2 #152 verify on winbox (desktop session); docs §17 and `docs/windows-cli.md` updated

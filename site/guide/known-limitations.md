@@ -232,9 +232,9 @@ If you hit one, a minimal reproduction in an issue is valuable.
   performance.
 - ASan does not instrument the m68k-only optional C shim; that code is covered
   by static review, host record models, and m68k runtime gates.
-- The Kickstart 1.3 build compiles against NDK 3.2 headers (issue #144), so a
-  2.0+ structure field in the shared runtime would still compile for 1.3; the
-  boundary is held by source-review tests and the A500 gates.
+- The Kickstart 1.3 build compiles against NDK 3.2 headers, so it checks that
+  the code compiles, not that it uses only 1.3 names; a source check rejects
+  any unguarded 2.0+ name in the shared runtime, and the A500 gates run it.
 
 ## Reporting a limitation
 
