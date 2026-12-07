@@ -8,3 +8,7 @@
 | SR-004 | 1 | MINOR | sema/ops.rs adapt_literal | fixed |
 | SR-005 | 1 | MINOR | own/instance_check.rs docs | fixed |
 | SR-006 | 1 | MINOR | known-limitations (#230, #231) | fixed |
+| RV-001 | 1 | MAJOR | sema/ops.rs check_assign (= SR-001) | fixed |
+| RV-002 | 1 | MAJOR | sema/expr.rs module_type_path (= SR-002) | fixed |
+| RV-003 | 1 | MAJOR | sema/ops.rs adapt_literal (= SR-003) | fixed |
+| RV-004 | 1 | MINOR | sema/expr.rs, own/instance_check.rs docs | fixed |

@@ -246,9 +246,10 @@ impl Checker<'_, '_> {
         )
     }
 
-    /// True when a dotted path headed by `name` reaches an enum's member: the
-    /// module declares the enum or imports it, and no lexical binding hides
-    /// it.
+    /// True when a dotted path headed by `name` may reach an enum's member:
+    /// the module declares an enum of that name, or imports one that no
+    /// lexical binding hides. A local of the same name is still read as a
+    /// value by the callers, which check for a value first.
     fn names_enum_member_head(&self, name: &str) -> bool {
         if self
             .module
