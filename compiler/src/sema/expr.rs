@@ -280,11 +280,13 @@ impl Checker<'_, '_> {
 
     /// True when a dotted path, read as a value, reaches a type through a
     /// module path and is reported for it: the head is no lexical binding,
-    /// and outside a constant context, which already reports the path as not
-    /// constant.
+    /// no module path reaches a binding first (`a.b.c` with a global `a.b`
+    /// reads its member, as the value reading does), and the path is outside
+    /// a constant context, which already reports it as not constant.
     fn reports_module_type_path(&self, name: &QualifiedName) -> bool {
         !self.in_const_context
             && name.segments.first().is_some_and(|head| !self.is_local(head))
+            && self.module_path_binding(&name.segments).is_none()
             && self.module_type_path(&name.segments).is_some()
     }
 

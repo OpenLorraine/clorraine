@@ -532,6 +532,18 @@ fn should_report_a_qualified_type_path_written_as_a_place_once() {
 }
 
 #[test]
+fn should_read_a_module_global_before_a_type_of_a_longer_module_path() {
+    // `a.b` is a global of module `a`, and module `a.b` also exports a type
+    // `c`: the path `a.b.c` reads the global's member, so a write keeps the
+    // report a module-path write has, with no undeclared-name report.
+    let outer = "module a;\nexport struct S { c: i32; }\nexport let b: S = S { c: 1 };\n";
+    let inner = "module a.b;\nexport struct c { v: i32; }\n";
+    let main = "module m;\nfunc main(): i32 {\n    a.b.c = 5;\n    return 0;\n}\n";
+    let sites = reject_files("value-module-global-first", main, &[("a.clo", outer), ("ab.clo", inner)]);
+    assert_eq!(codes(&sites), ["E10221"], "{sites:?}");
+}
+
+#[test]
 fn should_keep_only_the_constant_report_for_a_qualified_type_name_in_a_constant() {
     let library = "module lib;\nexport struct W { v: i32; }\n";
     let main = "module m;\nimport { W } from lib;\nenum E: u8 { a, b }\nconst K: i32 = lib.W;\nfunc f(n: i32): i32 {\n    switch (n) {\n        case m.E: return 1;\n        default: return 0;\n    }\n    return 9;\n}\nfunc main(): i32 { return 0; }\n";
@@ -681,6 +693,14 @@ fn should_report_what_the_decimal_twin_reports_for_every_negated_form_beside_a_f
         let sites = reject(tag, &source);
         assert_eq!(codes(&sites), expected, "{tag}: {sites:?}");
     }
+}
+
+#[test]
+fn should_report_a_stacked_negation_at_the_inner_negated_literal_as_the_decimal_twin() {
+    let twin = program("", "    let f: f64 = 1.0;\n    let b = f == - -4294967295;");
+    reject_once("neg-site-decimal", &twin, "E10202", "literal does not fit 'i32'", "-4294967295");
+    let source = program("", "    let f: f64 = 1.0;\n    let b = f == - -0xFFFFFFFF;");
+    reject_once("neg-site-hex", &source, "E10202", "literal does not fit 'i32'", "-0xFFFFFFFF");
 }
 
 #[test]
