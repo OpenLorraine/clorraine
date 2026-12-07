@@ -464,6 +464,47 @@ mod tests {
     }
 
     #[test]
+    fn a_sizeof_operand_names_the_constants_in_its_extents() {
+        let order = order_of(
+            "module test;\nconst A: usize = 2;\nconst B: usize = 3;\nconst X: usize = sizeof(u8[A][B]) + sizeof(raw u16[B]);\n",
+            "X",
+        );
+        assert_eq!(order.last(), Some(&(names(&["X"]), false)));
+        let mut reached: Vec<String> = order.iter().flat_map(|(nodes, _)| nodes.clone()).collect();
+        reached.sort();
+        assert_eq!(reached, names(&["A", "B", "X"]));
+    }
+
+    #[test]
+    fn an_offsetof_operand_names_the_constants_in_nested_struct_fields() {
+        let order = order_of(
+            "module test;\nconst N: usize = 4;\nstruct In { a: u8[N]; }\nstruct Out { i: In; b: u8; }\nconst X: usize = offsetof(Out, b);\n",
+            "X",
+        );
+        assert_eq!(order, [(names(&["N"]), false), (names(&["X"]), false)]);
+    }
+
+    #[test]
+    fn an_enum_member_names_the_constants_of_itself_and_earlier_members_only() {
+        // `K` reads `E.b`, whose prefix is `a` and `b`; the later member `c`
+        // reads `K` back, which would be a false cycle if it were walked.
+        let order = order_of(
+            "module test;\nconst A: u8 = 1;\nenum E: u8 { a = A, b, c = K }\nconst K: u8 = u8(E.b) + 10;\n",
+            "K",
+        );
+        assert_eq!(order, [(names(&["A"]), false), (names(&["K"]), false)]);
+    }
+
+    #[test]
+    fn len_is_a_leaf_that_names_no_constant() {
+        let order = order_of(
+            "module test;\nlet G: u8[4] = [; 0];\nconst C0: usize = 1;\nconst C1: usize = C0 + len(G);\n",
+            "C1",
+        );
+        assert_eq!(order, [(names(&["C0"]), false), (names(&["C1"]), false)]);
+    }
+
+    #[test]
     fn a_name_that_is_not_a_constant_adds_no_node() {
         let order = order_of("module test;\nlet G: i32 = 3;\nconst C: i32 = G + 1;\n", "C");
         assert_eq!(order, [(names(&["C"]), false)]);

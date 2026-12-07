@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-07 13:22
-> **Progress**: 23/44 tasks (52%)
+> **Last Updated**: 2026-12-07 13:23
+> **Progress**: 24/44 tasks (55%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -192,7 +192,7 @@ the control.
 
 ### Step 3.3: Internal tests and phase exit
 
-- [ ] 3.3.1 Module-local tests for the walker edges (operand extents, nested struct fields, enum prefix without later members, `len` as a leaf).
+- [x] 3.3.1 Module-local tests for the walker edges (operand extents, nested struct fields, enum prefix without later members, `len` as a leaf). ✅ (completed: 2026-12-07 13:23; `consts/deps.rs` tests)
 - [ ] 3.3.2 Emission check (AR-39) against the Phase 3 baseline `clc`: byte-identical C on four profiles for every program both accept; phase gate; correctness + semantics reviews; findings recorded; known limitations: remove the #176 and #177 rows and narrow the #193 row (enum→enum chains and the compile-time cost, with #200; drop "a conditional") in both files.
 
 **Verify (gate)**: `make gate BASE=<phase baseline tree>` plus the AR-39 emission check
