@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-07 13:12
-> **Progress**: 17/44 tasks (39%)
+> **Last Updated**: 2026-12-07 13:15
+> **Progress**: 19/44 tasks (43%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -163,13 +163,23 @@ and the 21 earlier cases pass. Goldens drafted beside the suite.
 
 > **Reasoning**: high — the folder feeds emission; prove no emitted-C change
 > **Expected modification set**: `compiler/src/consts/{mod,deps}.rs`, `compiler/src/types/table.rs` (only if the parameter list must be threaded), `compiler/src/own/instance_check.rs` (`check_view_fields`), `compiler/tests/front_end_diagnostics_{spec,impl}_test.rs`, both known-limitations files, this plan folder
+> **Phase baseline tree**: 5fd067f7919d57f06dc7ef3a0a05980423f63718 (HEAD `4614e756`) · scope mode: strict · also covers the Phase 2 minor follow-up (RV-301 test, the spec suite)
+
+**Red checkpoint evidence (2026-12-07 13:15).** Scratch `build/tmp/fed-spec-3`; phase-start `clc` SHA-256 `61e63d0b…`;
+spec draft `22375544…` (43 tests): ST-28, the struct-`T` variants of ST-29 and ST-30, and ST-32 fail
+(accepted, one `E10224` instead of two, a false `E10205`); ST-31, ST-33–ST-35 and every earlier case
+pass. Impl draft `257c2cf3…`, one process per test, divisor 256, 600 links written last link first
+(AR-42): the `sizeof`, enum, and `len` chains abort with "has overflowed its stack" (exit 134); the
+`offsetof` chain passes (it does not recurse per link on HEAD; kept as a guard); the 10-link controls
+pass. Divisor probes: 512–2048 no change for the other shapes in declaration order; 4096 overflows
+the control.
 
 ### Step 3.1: Specification tests
 
 **Reference**: 03-02 §1–§3 · AR-11, AR-12, AR-13, AR-24, AR-34, AR-38
 
-- [ ] 3.1.1 [spec-author] Author ST-28–ST-35 in the isolated spec suite and ST-36–ST-37 in a new isolated `front_end_diagnostics_impl_test.rs` (the `v141_bug_batch_impl_test.rs` reduced-stack pattern, one `#[test]` per shape).
-- [ ] 3.1.2 Red checkpoint: ST-28, ST-32, and the struct-`T` variants of ST-29 and ST-30 fail; the variants without the struct (already `E10224`) and ST-31, ST-33–ST-35 pass; each ST-36 shape aborts on overflow in its own process (if a shape does not overflow at 600 links, raise the divisor and record it, AR-38); ST-37 passes; record the evidence.
+- [x] 3.1.1 [spec-author] Author ST-28–ST-35 in the isolated spec suite and ST-36–ST-37 in a new isolated `front_end_diagnostics_impl_test.rs` (the `v141_bug_batch_impl_test.rs` reduced-stack pattern, one `#[test]` per shape). ✅ (completed: 2026-12-07 13:15)
+- [x] 3.1.2 Red checkpoint: ST-28, ST-32, and the struct-`T` variants of ST-29 and ST-30 fail; the variants without the struct (already `E10224`) and ST-31, ST-33–ST-35 pass; each ST-36 shape aborts on overflow in its own process (if a shape does not overflow at 600 links, raise the divisor and record it, AR-38); ST-37 passes; record the evidence. ✅ (completed: 2026-12-07 13:15)
 
 ### Step 3.2: Implementation
 
