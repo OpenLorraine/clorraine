@@ -412,10 +412,10 @@ fn the_device_shim_pins_the_reply_port_and_state_machine() {
         "ULONG buffer_length;",
         "cl_window *window_ref;",
         "int pending;",
-        "device->port = CreatePort(NULL, 0);",
+        "device->port = cl_port_new(NULL, 0);",
         "device->request.io_Message.mn_ReplyPort = device->port;",
         "static void cl_device_discard(cl_device *device)",
-        "DeletePort(device->port);",
+        "cl_port_delete(device->port);",
         "static void cl_device_close(cl_device *device)",
         "AbortIO((struct IORequest *)&device->request)",
         "WaitIO((struct IORequest *)&device->request)",
@@ -558,4 +558,49 @@ fn the_console_helper_pins_the_window_request() {
     ] {
         assert_contains("console-shim", &shim, needle);
     }
+}
+
+/// The text of the shim function that starts at `signature`, through its
+/// closing brace in column 0.
+fn shim_function(shim: &str, signature: &str) -> String {
+    let start = shim
+        .find(signature)
+        .unwrap_or_else(|| panic!("the shim defines {signature}"));
+    let end = shim[start..].find("\n}\n").expect("the function closes") + start;
+    shim[start..end].to_owned()
+}
+
+/// trackdisk.device's raw commands DMA straight into `io_Data` on every
+/// Kickstart, so the generic device path copies them through chip memory at
+/// 2.0 and later too, and a trackdisk buffer is chip memory on every version.
+#[test]
+fn trackdisk_raw_commands_go_through_chip_memory_on_every_kickstart() {
+    let shim = shim();
+    let open = shim_function(&shim, "void *cl_open_device(char *name");
+    assert_contains(
+        "raw-open",
+        &open,
+        "device->raw_dma = strcmp(name, \"trackdisk.device\") == 0;",
+    );
+    let raw = shim_function(&shim, "static int cl_device_command_is_raw(");
+    assert_contains("raw-command", &raw, "& ~TDF_EXTCOM");
+    assert_contains("raw-command", &raw, "command == TD_RAWREAD || command == TD_RAWWRITE");
+    let do_io = shim_function(&shim, "LONG cl_device_do_io(void *handle");
+    assert_contains(
+        "raw-bounce",
+        &do_io,
+        "(SysBase->LibNode.lib_Version < 36 || cl_device_command_is_raw(device))",
+    );
+    assert_before(
+        "raw-bounce",
+        &do_io,
+        "cl_device_command_is_raw(device)",
+        "(TypeOfMem(data) & MEMF_CHIP) == 0",
+    );
+    let set_buffer = shim_function(&shim, "BOOL cl_device_set_buffer(void *handle");
+    assert_contains(
+        "raw-buffer",
+        &set_buffer,
+        "SysBase->LibNode.lib_Version < 36 || device->raw_dma",
+    );
 }

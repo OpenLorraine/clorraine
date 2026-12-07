@@ -243,7 +243,7 @@ fn the_dos_kinds_register_after_success_and_unregister_before_release() {
 
 /// Ports get a side record whose exit release frees the program's own
 /// messages, and the user-facing delete removes the record before
-/// `DeletePort`.
+/// `cl_port_delete`.
 #[test]
 fn ports_register_through_one_helper_and_unregister_before_delete() {
     let shim = shim();
@@ -251,29 +251,29 @@ fn ports_register_through_one_helper_and_unregister_before_delete() {
     assert_order(
         "port record",
         recorded,
-        &["port != NULL && !cl_res_track(cl_release_msg_port, port)", "DeletePort(port);", "return NULL;"],
+        &["port != NULL && !cl_res_track(cl_release_msg_port, port)", "cl_port_delete(port);", "return NULL;"],
     );
     assert_contains(
         "private port",
         body(&shim, "void *cl_create_msg_port(void)"),
-        "cl_msg_port_recorded(CreatePort(NULL, 0))",
+        "cl_msg_port_recorded(cl_port_new(NULL, 0))",
     );
     assert_contains(
         "public port",
         body(&shim, "void *cl_create_public_port(char *name)"),
-        "cl_msg_port_recorded(CreatePort((STRPTR)name, 0))",
+        "cl_msg_port_recorded(cl_port_new((char *)name, 0))",
     );
     assert_order(
         "delete port",
         body(&shim, "void cl_delete_msg_port(void *port_handle)"),
-        &["cl_res_untrack(cl_release_msg_port, port);", "DeletePort(port);"],
+        &["cl_res_untrack(cl_release_msg_port, port);", "cl_port_delete(port);"],
     );
 }
 
 /// The exit release of a port runs its list walks under Forbid. It frees the
 /// own messages queued on it, frees own messages naming it as reply port that
 /// another own port holds, and keeps the port only when a foreign task holds
-/// such a message. `DeletePort` runs after Permit and only when nothing keeps
+/// such a message. `cl_port_delete` runs after Permit and only when nothing keeps
 /// the port.
 #[test]
 fn the_port_exit_release_frees_own_messages_and_keeps_foreign_holders() {
@@ -305,7 +305,7 @@ fn the_port_exit_release_frees_own_messages_and_keeps_foreign_holders() {
             "port->mp_SigTask = NULL;",
             "FreeSignal((LONG)port->mp_SigBit);",
             "} else {",
-            "DeletePort(port);",
+            "cl_port_delete(port);",
             "Permit();",
         ],
     );
@@ -1304,7 +1304,7 @@ fn a_worker_fault_is_reported_once_and_before_the_worker_is_removed() {
     assert_order(
         "print",
         body(&shim, "static void cl_worker_print_fault(const cl_task *record)"),
-        &["record->fault_kind == CL_FAULT_TRAP", "printf(\"error %s: %s\\n\"", "fwrite(\"panic: \", 1, 7, stdout);", "fflush(stdout);"],
+        &["record->fault_kind == CL_FAULT_TRAP", "cl_write_fault_line(record->fault_code,", "fwrite(\"panic: \", 1, 7, stdout);", "fflush(stdout);"],
     );
 }
 

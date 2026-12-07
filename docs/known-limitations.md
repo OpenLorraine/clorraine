@@ -508,13 +508,15 @@ Drops are still skipped on a fault, panic, or break. The limits are:
   before and after; that name check would not tell a correct restore from one
   that left the Shell at the volume's root, which source-order tests cover. A
   program started from Workbench takes the same path but has no gate run.
-- **Device I/O below Kickstart 2.0.** Trackdisk-class reads and writes
-  transfer by DMA there, which reaches only chip memory. `deviceSetBuffer`
-  allocates chip memory there, and `deviceDoIO` copies a buffer outside chip
-  memory through a chip copy and back. At 2.0 and later no copy is made, so a
-  command that DMAs straight into `io_Data` on every version (trackdisk's raw
-  reads and writes, some Zorro II DMA drivers on 32-bit machines) can reach the
-  wrong memory with a buffer outside chip memory (issue #145).
+- **Device I/O and DMA.** Trackdisk-class reads and writes transfer by DMA
+  below Kickstart 2.0, which reaches only chip memory, and
+  `trackdisk.device`'s raw reads and writes (`TD_RAWREAD`, `TD_RAWWRITE`, and
+  their `ETD_` forms) do on every version. `deviceSetBuffer` allocates chip
+  memory in those cases, and `deviceDoIO` copies a buffer outside chip memory
+  through a chip copy and back. Other commands are not copied at 2.0 and
+  later: a Zorro II DMA driver on a 32-bit machine that DMAs into a buffer it
+  cannot reach (`MEMF_24BITDMA`) needs suitable memory from the caller. That
+  is a design limit; the runtime cannot tell such a driver from the name.
   A command whose device keeps the data pointer after the request completes
   (an input handler, for example) is outside the safe surface: the caller's
   buffer can be freed later, and below 2.0 the chip copy is freed at once. A
@@ -635,10 +637,6 @@ would end past the screen's width is refused (`addMenu` returns -1), and so is
 an item whose drawn menu box would pass the screen's right or bottom edge. The
 limits:
 
-- **Item labels are invisible on custom screens** (issue #142). The label is
-  drawn in pen 1, the pen Intuition fills the menu box with on a screen opened
-  by `openScreen`, so only the command-key column shows. The items still work
-  from the mouse and from their command keys.
 - **No submenus, checkmarks, or toggles.**
 - **A header that ends within the bar's border of the screen's edge** can be
   drawn slightly clipped in the title bar; the refusal measures the header

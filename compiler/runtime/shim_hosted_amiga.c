@@ -43,6 +43,7 @@
 #include <hardware/dmabits.h>
 #include <devices/audio.h>
 #include <devices/timer.h>
+#include <devices/trackdisk.h>
 #include <proto/diskfont.h>
 #include <proto/layers.h>
 /* `dos/dos.h` declares the `BPTR` file-handle type the ABI mapping uses; the
@@ -3114,8 +3115,11 @@ static BOOL cl_window_add_menu_item_internal(void *window_handle,
     }
     node->label = text;
 
-    text->FrontPen = 1;
-    text->BackPen = 0;
+    /* Intuition fills a classic menu box with the screen's BlockPen, so the
+     * label is drawn in the screen's DetailPen: the pair a screen chooses to
+     * contrast, on a custom screen and on Workbench alike. */
+    text->FrontPen = screen->DetailPen;
+    text->BackPen = screen->BlockPen;
     text->DrawMode = JAM1;
     text->LeftEdge = cl_menu_pad(screen);
     text->TopEdge = 1;
@@ -4400,10 +4404,11 @@ typedef struct cl_device {
     struct MsgPort *port;
     APTR buffer;             /* device-owned asynchronous buffer */
     ULONG buffer_length;
-    APTR bounce;             /* chip copy of a synchronous buffer, below V36 */
+    APTR bounce;             /* chip copy of a synchronous buffer */
     ULONG bounce_length;
     cl_window *window_ref;   /* console window reference, or NULL */
     int pending;
+    int raw_dma;             /* trackdisk.device: raw commands DMA into io_Data */
     cl_res res;              /* recorded once the device is open */
 } cl_device;
 
@@ -4548,7 +4553,19 @@ void *cl_open_device(char *name, LONG unit, ULONG flags)
         cl_device_discard(device);
         return NULL;
     }
+    /* trackdisk's raw commands DMA straight into io_Data on every Kickstart,
+     * and DMA reaches only chip memory. Command numbers are per device, so
+     * the device is recognised by name. */
+    device->raw_dma = strcmp(name, "trackdisk.device") == 0;
     return cl_device_recorded(device);
+}
+
+/* The trackdisk raw-transfer commands (TD_RAWREAD, TD_RAWWRITE, and their
+ * extended ETD_ forms), which bypass the device's own chip-memory copy. */
+static int cl_device_command_is_raw(const cl_device *device)
+{
+    UWORD command = (UWORD)(device->request.io_Command & ~TDF_EXTCOM);
+    return device->raw_dma && (command == TD_RAWREAD || command == TD_RAWWRITE);
 }
 
 /* Open console.device on an Intuition window. The window is refcounted: closing
@@ -4599,8 +4616,9 @@ BOOL cl_device_command(void *handle, UWORD command)
 /* Reserve a device-owned asynchronous buffer. Length 0 releases it. Before
  * Kickstart 2.0 the standard read and write commands of trackdisk-class
  * devices transfer by DMA, which reaches only chip memory, so the buffer is
- * chip memory there. Commands that DMA straight into the buffer on every
- * version, such as trackdisk's raw reads, get no such help at 2.0 and later. */
+ * chip memory there. trackdisk.device's raw commands DMA straight into the
+ * buffer on every version, and the command can change after the buffer is
+ * reserved, so a trackdisk buffer is chip memory on every version. */
 BOOL cl_device_set_buffer(void *handle, ULONG length)
 {
     cl_device *device = (cl_device *)handle;
@@ -4615,7 +4633,7 @@ BOOL cl_device_set_buffer(void *handle, ULONG length)
         return TRUE;
     }
     device->buffer = AllocMem(length,
-                              SysBase->LibNode.lib_Version < 36
+                              SysBase->LibNode.lib_Version < 36 || device->raw_dma
                                   ? MEMF_CHIP | MEMF_PUBLIC | MEMF_CLEAR
                                   : MEMF_PUBLIC | MEMF_CLEAR);
     if (device->buffer == NULL) {
@@ -4665,9 +4683,9 @@ BOOL cl_device_set_offset(void *handle, ULONG offset)
  * for the call, so no pointer outlives the caller's scope.
  *
  * Before Kickstart 2.0 trackdisk-class reads and writes transfer by DMA, which
- * reaches only chip memory. A buffer outside chip memory there goes through a
- * chip copy: the
- * caller's bytes are copied in, the request runs over the copy, and the copy
+ * reaches only chip memory, and trackdisk.device's raw commands do on every
+ * version. A buffer outside chip memory for either goes through a chip copy:
+ * the caller's bytes are copied in, the request runs over the copy, and the copy
  * comes back after the request, so the caller's buffer holds the result either
  * way (after a write the bytes are unchanged). A failed copy allocation returns
  * -1 without sending the request. */
@@ -4683,7 +4701,8 @@ LONG cl_device_do_io(void *handle, APTR data, ULONG length)
     if (data == NULL && length != 0) {
         return -1;
     }
-    if (length != 0 && SysBase->LibNode.lib_Version < 36
+    if (length != 0
+        && (SysBase->LibNode.lib_Version < 36 || cl_device_command_is_raw(device))
         && (TypeOfMem(data) & MEMF_CHIP) == 0) {
         device->bounce = AllocMem(length, MEMF_CHIP | MEMF_PUBLIC);
         if (device->bounce == NULL) {

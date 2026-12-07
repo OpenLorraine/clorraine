@@ -315,9 +315,8 @@ export func deviceCommand(borrow device: Device, command: u16): bool {
 ///
 /// The buffer is allocated in public memory, and in chip memory before
 /// Kickstart 2.0, where trackdisk-class reads and writes transfer by DMA.
-/// Commands that DMA into the buffer on every version, such as trackdisk's raw
-/// reads and writes, need chip memory at 2.0 and later too, which this buffer
-/// does not provide there. It is freed when the
+/// On `trackdisk.device` it is chip memory on every version, because its raw
+/// reads and writes DMA straight into the buffer. It is freed when the
 /// device closes or another length is reserved. `length` 0 releases the
 /// buffer. Returns false for a null handle, a pending request, or allocation
 /// failure.
@@ -349,11 +348,13 @@ export func deviceSetOffset(borrow device: Device, offset: u32): bool {
 /// a buffer outside chip memory is copied through chip memory for the
 /// request, so its bytes are the same after the call as if the device had
 /// written it directly; a failed copy allocation returns -1 without sending.
-/// At Kickstart 2.0 and later no copy is made, so a command that DMAs straight
-/// into the buffer on every version (trackdisk's raw reads and writes, for
-/// example) needs a chip-memory buffer from the caller. A command whose device
-/// keeps the data pointer after the request completes is outside this call's
-/// contract. A pending request returns -1 without
+/// `trackdisk.device`'s raw reads and writes (`TD_RAWREAD`, `TD_RAWWRITE`, and
+/// their `ETD_` forms) DMA straight into the buffer on every version, so they
+/// are copied through chip memory the same way at 2.0 and later. Other
+/// commands are not copied at 2.0 and later; a device driver that DMAs into a
+/// buffer it cannot reach (some Zorro II DMA drivers on 32-bit machines) needs
+/// suitable memory from the caller. A command whose device keeps the data
+/// pointer after the request completes is outside this call's contract. A pending request returns -1 without
 /// sending. A pending Ctrl-C aborts and collects the request,
 /// then ends the program with `***Break`; a device that cannot abort the
 /// command finishes it first.

@@ -133,7 +133,7 @@ fn the_public_port_wrapper_lowers_to_the_shim() {
     );
 }
 
-/// The shim rejects a null or empty name and uses the 1.3-safe `CreatePort`
+/// The shim rejects a null or empty name and uses the 1.3-safe port
 /// constructor.
 #[test]
 fn the_public_port_shim_validates_the_name() {
@@ -142,7 +142,7 @@ fn the_public_port_shim_validates_the_name() {
         "void *cl_create_public_port(char *name)",
         "name == NULL",
         "name[0] == '\\0'",
-        "CreatePort((STRPTR)name, 0)",
+        "cl_port_new((char *)name, 0)",
     ] {
         assert_contains("public-port-shim", &shim, needle);
     }
