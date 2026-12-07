@@ -23,7 +23,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ast::{Expr, ExprKind, IntrinsicArg, Item, StructDecl, Type, TypeKind};
+use crate::ast::{Expr, ExprKind, IntrinsicArg, Item, StructDecl, Type, TypeKind, TypeParam};
 use crate::ir::GlobalId;
 use crate::load::{DeclKind, Loaded, Module};
 use crate::types::facts::graph::Graph;
@@ -198,8 +198,10 @@ pub(super) fn dependency_order(
 enum Step<'a> {
     /// An expression; the flag is false inside an enum member's value.
     Expr(&'a Expr, &'a Module, bool),
-    /// A type whose extents, and whose structs' field extents, are read.
-    Type(&'a Type, &'a Module),
+    /// A type whose written extents are read, with whether it is held by
+    /// value (only then does a struct it names add its fields) and the type
+    /// parameters of the declaration it is written in.
+    Type(&'a Type, &'a Module, bool, &'a [TypeParam]),
 }
 
 /// Collects the module constants a classified initializer names into `out`,
@@ -209,9 +211,16 @@ enum Step<'a> {
 /// Names resolve exactly as the folder resolves them: a bare name is a
 /// constant of its own module or an import of one, and a dotted name is a
 /// module path ending in a constant or an enum member. A `sizeof` or
-/// `offsetof` operand names the constants in its extents and, through every
-/// struct it holds by name, in that struct's field extents, each read in the
-/// module that declares it. An enum member names the constants in the
+/// `offsetof` operand names the constants written in its extents and,
+/// through every struct it holds by value, in that struct's field extents,
+/// each read in the module that declares it; `offsetof` reads the fields up
+/// to the one it names. Behind a `raw` pointer, a view, or a function type
+/// the size does not depend on a struct's fields, and the walk cannot tell
+/// whether a generic struct holds a type argument by value, so it enters
+/// none of them: an edge there could close a false cycle, while a missing
+/// edge only leaves that fold to the folder's own recursion. A
+/// generic struct's own type parameter never names a module struct. An enum
+/// member names the constants in the
 /// explicit values of itself and the members before it, exactly the prefix
 /// the folder folds; a later member is never walked, so a member that a
 /// constant reads may itself read that constant's earlier members. The types
@@ -234,7 +243,9 @@ pub(super) fn classified_references<'a>(
                     return false;
                 }
             }
-            Step::Type(ty, module) => type_references(ty, module, loaded, &mut structs, &mut steps),
+            Step::Type(ty, module, by_value, params) => {
+                type_references(ty, module, by_value, params, loaded, &mut structs, &mut steps);
+            }
         }
     }
     true
@@ -296,9 +307,15 @@ fn expr_references<'a>(
             true
         }
         ExprKind::IntrinsicCall { name, args } => match name.as_str() {
-            "sizeof" | "offsetof" => {
+            "sizeof" => {
                 if let Some(IntrinsicArg::Type(ty)) = args.first() {
-                    steps.push(Step::Type(ty, module));
+                    steps.push(Step::Type(ty, module, true, &[]));
+                }
+                true
+            }
+            "offsetof" => {
+                if let (Some(IntrinsicArg::Type(ty)), Some(IntrinsicArg::Expr(field))) = (args.first(), args.get(1)) {
+                    offsetof_references(ty, field, module, loaded, steps);
                 }
                 true
             }
@@ -339,41 +356,73 @@ fn enum_prefix_references<'a>(
     }
 }
 
-/// Queues what a type names: the expressions of its extents, its element,
-/// pointee, parameter, return, and argument types, and the field types of a
+/// Queues what an `offsetof` operand names: the extents written in the type
+/// and, when it names a struct, the fields up to and including the one
+/// measured; a later field does not move the offset.
+fn offsetof_references<'a>(ty: &'a Type, field: &'a Expr, module: &'a Module, loaded: &'a Loaded, steps: &mut Vec<Step<'a>>) {
+    let TypeKind::Named { name, args } = &ty.kind else {
+        return;
+    };
+    for arg in args {
+        steps.push(Step::Type(arg, module, false, &[]));
+    }
+    let ExprKind::Name(field_name) = &field.kind else {
+        return;
+    };
+    if let Some((declaring, decl)) = named_struct(&name.segments, module, loaded) {
+        for declared in &decl.fields {
+            steps.push(Step::Type(&declared.ty, declaring, true, &decl.type_params));
+            if &declared.name == field_name {
+                break;
+            }
+        }
+    }
+}
+
+/// Queues what a type names: the expressions of its written extents, the
+/// types inside it, and, when it is held by value, the field types of a
 /// struct it names, read in that struct's module; a struct already queued in
-/// this walk is not queued again.
+/// this walk is not queued again. `params` are the type parameters of the
+/// declaration the type is written in, which never name a module struct.
 fn type_references<'a>(
     ty: &'a Type,
     module: &'a Module,
+    by_value: bool,
+    params: &'a [TypeParam],
     loaded: &'a Loaded,
     structs: &mut BTreeSet<(String, String)>,
     steps: &mut Vec<Step<'a>>,
 ) {
     match &ty.kind {
         TypeKind::Array { element, extents } => {
-            steps.push(Step::Type(element, module));
+            // An omitted extent makes the array a view of fixed size.
+            let fixed = extents.iter().all(|extent| extent.size.is_some());
+            steps.push(Step::Type(element, module, by_value && fixed, params));
             for extent in extents {
                 if let Some(size) = &extent.size {
                     steps.push(Step::Expr(size, module, true));
                 }
             }
         }
-        TypeKind::Raw(inner) => steps.push(Step::Type(inner, module)),
-        TypeKind::Function { params, returns } => {
-            for param in params {
-                steps.push(Step::Type(&param.ty, module));
+        TypeKind::Raw(inner) => steps.push(Step::Type(inner, module, false, params)),
+        TypeKind::Function { params: parameters, returns } => {
+            for parameter in parameters {
+                steps.push(Step::Type(&parameter.ty, module, false, params));
             }
-            steps.push(Step::Type(returns, module));
+            steps.push(Step::Type(returns, module, false, params));
         }
         TypeKind::Named { name, args } => {
             for arg in args {
-                steps.push(Step::Type(arg, module));
+                steps.push(Step::Type(arg, module, false, params));
+            }
+            let parameter = matches!(name.segments.as_slice(), [single] if params.iter().any(|param| &param.name == single));
+            if !by_value || parameter {
+                return;
             }
             if let Some((declaring, decl)) = named_struct(&name.segments, module, loaded) {
                 if structs.insert((declaring.name.clone(), decl.name.clone())) {
                     for field in &decl.fields {
-                        steps.push(Step::Type(&field.ty, declaring));
+                        steps.push(Step::Type(&field.ty, declaring, true, &decl.type_params));
                     }
                 }
             }

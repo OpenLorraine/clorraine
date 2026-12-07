@@ -1055,6 +1055,41 @@ fn should_fold_measures_that_do_not_depend_on_a_type_parameter() {
 }
 
 #[test]
+fn should_fold_a_constant_whose_measure_only_points_at_a_struct_that_reads_it() {
+    // A pointer, a view, or a function type has a fixed size, and a field
+    // after the one `offsetof` names does not move it, so a struct that
+    // reads the constant in its extent through such a measure is no cycle.
+    for (tag, decls, field, expected) in [
+        ("measure-raw-field", "const X: usize = sizeof(S);\nstruct S { p: raw T; }\nstruct T { a: u8[X]; }", "T {}.a", "8"),
+        ("measure-raw-self", "const HDR: usize = sizeof(raw Packet);\nconst BODY: usize = HDR * 4;\nstruct Packet { next: raw Packet; body: u8[BODY]; }", "Packet {}.body", "32"),
+        ("measure-raw-sum", "const X: usize = sizeof(raw T) + 1;\nstruct T { a: u8[X]; }", "T {}.a", "9"),
+        ("measure-view", "const X: usize = sizeof(T[]);\nstruct T { a: u8[X]; }", "T {}.a", "16"),
+        ("measure-function", "const X: usize = sizeof(func(T): i32);\nstruct T { a: u8[X]; }", "T {}.a", "8"),
+        ("measure-offsetof-later", "const X: usize = offsetof(S, b) + 3;\nstruct S { a: u8; b: u8; c: u8[X]; }", "S {}.c", "4"),
+    ] {
+        let (receiver, member) = field.rsplit_once('.').expect("a field path");
+        let body = format!("    let v = {receiver};\n    println($\"{{len(v.{member})}}\");");
+        let source = program(decls, &body);
+        assert_eq!(accept_and_run(tag, &source), format!("{expected}\n"), "{tag}");
+    }
+}
+
+#[test]
+fn should_not_let_a_struct_named_like_a_type_parameter_stand_in_for_it_in_a_chain() {
+    let source = program(
+        "struct T { a: u8[K]; }\nstruct S<T> { v: T; }\nstruct Q { q: u8[sizeof(S<u16>)]; }\nconst K: usize = sizeof(Q);",
+        "    let t = T {};\n    println($\"{len(t.a)} {K}\");",
+    );
+    assert_eq!(accept_and_run("measure-param-struct", &source), "2 2\n");
+}
+
+#[test]
+fn should_report_a_non_constant_inner_extent_of_a_constant_once() {
+    let source = program("let G: usize = 4;\nconst X: usize = sizeof(u8[G]);", "    println($\"{X}\");");
+    reject_once("extent-inner-const", &source, "E10224", "expression is not constant", "G]);");
+}
+
+#[test]
 fn should_accept_a_generic_field_whose_extent_is_a_constant() {
     let source = program(
         "const K: usize = 4;\nstruct V<T> { a: T[K]; }",

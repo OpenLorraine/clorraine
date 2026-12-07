@@ -285,8 +285,15 @@ impl Checker<'_, '_> {
     /// Reports the constant folder's diagnostic (`E10224`, `E10223`, `E10202`,
     /// or the staged `E90006` for `embed`) when an expression is not foldable at
     /// the width of its constant context.
+    ///
+    /// A part that is not constant can already have reported at the same
+    /// place: an inner extent of a `sizeof` operand is checked as a type,
+    /// then again as the part that keeps the whole expression from folding.
+    /// The same report at the same place is kept once.
     pub(super) fn require_constant(&mut self, expr: &Expr, context: Option<ScalarType>) {
+        let mark = self.diagnostics.items().len();
         self.folder.require_at(expr, context, self.diagnostics);
+        self.diagnostics.dedupe_from(mark);
     }
 
     /// Validates the constant-shaped parts of a type.

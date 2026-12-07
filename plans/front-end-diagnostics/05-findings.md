@@ -19,3 +19,7 @@
 | SR-201 | 2 | MINOR | case label conversion (#233) | deferred |
 | SR-202 | 2 | MINOR | sema/stmt.rs bool labels | fixed |
 | RV-301 | 2 | MINOR | E10230 span end not pinned | fixed (Phase 3 start) |
+| SR-301 | 3 | MAJOR | consts/deps.rs by-value walk (= RV-401) | fixed |
+| RV-401 | 3 | MAJOR | consts/deps.rs false cycles | fixed |
+| RV-402 | 3 | MAJOR | sema/items.rs require_constant duplicate | fixed |
+| SR-302 | 3 | MINOR | consts/deps.rs type parameter scope | fixed |
