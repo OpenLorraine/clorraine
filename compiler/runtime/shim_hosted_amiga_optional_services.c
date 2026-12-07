@@ -751,7 +751,7 @@ void *cl_clipboard_open(LONG unit)
     clipboard->request = (struct IOClipReq *)AllocMem(
         (ULONG)sizeof(struct IOClipReq), MEMF_PUBLIC | MEMF_CLEAR);
     if (clipboard->request == NULL) {
-        DeletePort(clipboard->port);
+        cl_port_delete(clipboard->port);
         FreeMem(clipboard, (ULONG)sizeof *clipboard);
         return NULL;
     }
@@ -761,7 +761,7 @@ void *cl_clipboard_open(LONG unit)
     /* Opening the unit once proves it exists; each operation reopens it. */
     if (!cl_clipboard_attach(clipboard)) {
         FreeMem(clipboard->request, (ULONG)sizeof(struct IOClipReq));
-        DeletePort(clipboard->port);
+        cl_port_delete(clipboard->port);
         FreeMem(clipboard, (ULONG)sizeof *clipboard);
         return NULL;
     }
@@ -787,7 +787,7 @@ void cl_clipboard_close(void *handle)
         FreeMem(clipboard->request, (ULONG)sizeof(struct IOClipReq));
     }
     if (clipboard->port != NULL) {
-        DeletePort(clipboard->port);
+        cl_port_delete(clipboard->port);
     }
     FreeMem(clipboard, (ULONG)sizeof *clipboard);
 }
@@ -951,7 +951,7 @@ void *cl_serial_open(LONG unit, ULONG baud)
     serial->request = (struct IOExtSer *)AllocMem(
         (ULONG)sizeof(struct IOExtSer), MEMF_PUBLIC | MEMF_CLEAR);
     if (serial->port == NULL || serial->request == NULL) {
-        if (serial->port != NULL) { DeletePort(serial->port); }
+        if (serial->port != NULL) { cl_port_delete(serial->port); }
         if (serial->request != NULL) {
             FreeMem(serial->request, (ULONG)sizeof(struct IOExtSer));
         }
@@ -964,7 +964,7 @@ void *cl_serial_open(LONG unit, ULONG baud)
     if (OpenDevice((STRPTR)"serial.device", unit,
                    (struct IORequest *)serial->request, 0) != 0) {
         FreeMem(serial->request, (ULONG)sizeof(struct IOExtSer));
-        DeletePort(serial->port);
+        cl_port_delete(serial->port);
         FreeMem(serial, (ULONG)sizeof *serial);
         return NULL;
     }
@@ -972,7 +972,7 @@ void *cl_serial_open(LONG unit, ULONG baud)
     if (DoIO((struct IORequest *)serial->request) != 0) {
         CloseDevice((struct IORequest *)serial->request);
         FreeMem(serial->request, (ULONG)sizeof(struct IOExtSer));
-        DeletePort(serial->port);
+        cl_port_delete(serial->port);
         FreeMem(serial, (ULONG)sizeof *serial);
         return NULL;
     }
@@ -996,7 +996,7 @@ void cl_serial_close(void *handle)
         FreeMem(serial->request, (ULONG)sizeof(struct IOExtSer));
     }
     if (serial->port != NULL) {
-        DeletePort(serial->port);
+        cl_port_delete(serial->port);
     }
     FreeMem(serial, (ULONG)sizeof *serial);
 }
@@ -1049,7 +1049,7 @@ void *cl_parallel_open(LONG unit, ULONG flags)
     parallel->request = (struct IOExtPar *)AllocMem(
         (ULONG)sizeof(struct IOExtPar), MEMF_PUBLIC | MEMF_CLEAR);
     if (parallel->port == NULL || parallel->request == NULL) {
-        if (parallel->port != NULL) { DeletePort(parallel->port); }
+        if (parallel->port != NULL) { cl_port_delete(parallel->port); }
         if (parallel->request != NULL) {
             FreeMem(parallel->request, (ULONG)sizeof(struct IOExtPar));
         }
@@ -1061,7 +1061,7 @@ void *cl_parallel_open(LONG unit, ULONG flags)
     if (OpenDevice((STRPTR)"parallel.device", unit,
                    (struct IORequest *)parallel->request, 0) != 0) {
         FreeMem(parallel->request, (ULONG)sizeof(struct IOExtPar));
-        DeletePort(parallel->port);
+        cl_port_delete(parallel->port);
         FreeMem(parallel, (ULONG)sizeof *parallel);
         return NULL;
     }
@@ -1069,7 +1069,7 @@ void *cl_parallel_open(LONG unit, ULONG flags)
     if (DoIO((struct IORequest *)parallel->request) != 0) {
         CloseDevice((struct IORequest *)parallel->request);
         FreeMem(parallel->request, (ULONG)sizeof(struct IOExtPar));
-        DeletePort(parallel->port);
+        cl_port_delete(parallel->port);
         FreeMem(parallel, (ULONG)sizeof *parallel);
         return NULL;
     }
@@ -1093,7 +1093,7 @@ void cl_parallel_close(void *handle)
         FreeMem(parallel->request, (ULONG)sizeof(struct IOExtPar));
     }
     if (parallel->port != NULL) {
-        DeletePort(parallel->port);
+        cl_port_delete(parallel->port);
     }
     FreeMem(parallel, (ULONG)sizeof *parallel);
 }
@@ -1130,7 +1130,7 @@ void *cl_printer_open(LONG unit)
     printer->request = (struct IOStdReq *)AllocMem(
         (ULONG)sizeof(struct IOStdReq), MEMF_PUBLIC | MEMF_CLEAR);
     if (printer->port == NULL || printer->request == NULL) {
-        if (printer->port != NULL) { DeletePort(printer->port); }
+        if (printer->port != NULL) { cl_port_delete(printer->port); }
         if (printer->request != NULL) {
             FreeMem(printer->request, (ULONG)sizeof(struct IOStdReq));
         }
@@ -1141,7 +1141,7 @@ void *cl_printer_open(LONG unit)
     if (OpenDevice((STRPTR)"printer.device", unit,
                    (struct IORequest *)printer->request, 0) != 0) {
         FreeMem(printer->request, (ULONG)sizeof(struct IOStdReq));
-        DeletePort(printer->port);
+        cl_port_delete(printer->port);
         FreeMem(printer, (ULONG)sizeof *printer);
         return NULL;
     }
@@ -1165,7 +1165,7 @@ void cl_printer_close(void *handle)
         FreeMem(printer->request, (ULONG)sizeof(struct IOStdReq));
     }
     if (printer->port != NULL) {
-        DeletePort(printer->port);
+        cl_port_delete(printer->port);
     }
     FreeMem(printer, (ULONG)sizeof *printer);
 }

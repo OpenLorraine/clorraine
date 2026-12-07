@@ -24,8 +24,8 @@
 #include <exec/tasks.h>
 #include <hardware/intbits.h>
 #include <proto/exec.h>
-/* `CreatePort`/`DeletePort` are amiga.lib helpers, not exec.library vectors;
- * the NDK declares them here rather than in proto/exec.h. */
+/* amiga.lib's helpers (`CreateTask` for workers) are declared here rather
+ * than in proto/exec.h. */
 #include <clib/alib_protos.h>
 #include <proto/graphics.h>
 #include <proto/intuition.h>
@@ -58,28 +58,134 @@
 #include <string.h>
 
 
-/* The DOS timer primitive. The library calling convention needs the
- * standard-argument attribute, so the prototype is written directly instead
- * of including `proto/dos.h`, which would also declare the file functions with
- * signatures the generated ABI prototypes cannot match. */
-extern void __stdargs Delay(LONG timeout);
-extern void __stdargs DateStamp(struct DateStamp *stamp);
-
-/* The dos.library calls Bundle 5 adds. `proto/dos.h` cannot be included: its
+/* The dos.library calls the shim makes. `proto/dos.h` cannot be included: its
  * `Open`/`Close`/`Read`/`Write` prototypes conflict with the libc-backed ABI
- * functions above, so each call is declared directly with the standard-argument
- * attribute the m68k library vectors require. The names match the NDK
- * prototypes; `char *` is used instead of `STRPTR` so the shim's caller
- * arguments and the declarations agree without a pointer-sign warning. */
+ * functions the standard library declares, and its call macros would rewrite
+ * user identifiers in the program that follows the shim.
+ *
+ * Under GCC each call is a small inline function that jumps through the
+ * library vector, exactly as the NDK inline headers do (the same registers
+ * and clobbers). A program then carries a DOS call only where it makes one:
+ * an `extern` prototype would resolve to an amiga.lib stub, and the linker
+ * pulls in that archive member for every reference in the shim, even one in a
+ * helper section collection later drops. vbcc keeps the prototypes and its own
+ * stubs. The names match the NDK prototypes; `char *` is used instead of
+ * `STRPTR` so the shim's caller arguments and the declarations agree without a
+ * pointer-sign warning. */
+#ifndef __VBCC__
+#include <dos/dosextens.h>
+extern struct DosLibrary *DOSBase;
+
+/* A dos.library call with one argument in d1 and a result in d0. */
+#define CL_DOS_CALL1(offset, result_type, arg1_type, arg1)                   \
+    register result_type cl_result __asm("d0");                             \
+    register void *cl_base __asm("a6") = DOSBase;                            \
+    register arg1_type cl_d1 __asm("d1") = (arg1);                           \
+    __asm volatile("jsr %/a6@(-" #offset ":W)"                               \
+                   : "=d"(cl_result), "+d"(cl_d1)                           \
+                   : "a"(cl_base)                                           \
+                   : "fp0", "fp1", "cc", "memory", "a0", "a1");             \
+    return cl_result
+
+/* A dos.library call with arguments in d1 and d2 and a result in d0. */
+#define CL_DOS_CALL2(offset, result_type, arg1_type, arg1, arg2_type, arg2) \
+    register result_type cl_result __asm("d0");                             \
+    register void *cl_base __asm("a6") = DOSBase;                            \
+    register arg1_type cl_d1 __asm("d1") = (arg1);                           \
+    register arg2_type cl_d2 __asm("d2") = (arg2);                           \
+    __asm volatile("jsr %/a6@(-" #offset ":W)"                               \
+                   : "=d"(cl_result), "+d"(cl_d1)                           \
+                   : "a"(cl_base), "d"(cl_d2)                               \
+                   : "fp0", "fp1", "cc", "memory", "a0", "a1");             \
+    return cl_result
+
+/* A dos.library call with one argument in d1 and no result. */
+#define CL_DOS_CALL1_VOID(offset, arg1_type, arg1)                           \
+    register void *cl_base __asm("a6") = DOSBase;                            \
+    register arg1_type cl_d1 __asm("d1") = (arg1);                           \
+    __asm volatile("jsr %/a6@(-" #offset ":W)"                               \
+                   : "+d"(cl_d1)                                            \
+                   : "a"(cl_base)                                           \
+                   : "fp0", "fp1", "cc", "memory", "d0", "a0", "a1")
+
+static inline LONG DeleteFile(char *name) { CL_DOS_CALL1(72, LONG, char *, name); }
+static inline LONG Rename(char *oldName, char *newName)
+{
+    CL_DOS_CALL2(78, LONG, char *, oldName, char *, newName);
+}
+static inline BPTR Lock(char *name, LONG type) { CL_DOS_CALL2(84, BPTR, char *, name, LONG, type); }
+static inline void UnLock(BPTR lock) { CL_DOS_CALL1_VOID(90, BPTR, lock); }
+static inline LONG Examine(BPTR lock, struct FileInfoBlock *fileInfoBlock)
+{
+    CL_DOS_CALL2(102, LONG, BPTR, lock, struct FileInfoBlock *, fileInfoBlock);
+}
+static inline LONG Info(BPTR lock, struct InfoData *parameterBlock)
+{
+    CL_DOS_CALL2(114, LONG, BPTR, lock, struct InfoData *, parameterBlock);
+}
+static inline BPTR CreateDir(char *name) { CL_DOS_CALL1(120, BPTR, char *, name); }
+static inline BPTR CurrentDir(BPTR lock) { CL_DOS_CALL1(126, BPTR, BPTR, lock); }
+static inline void DateStamp(struct DateStamp *stamp) { CL_DOS_CALL1_VOID(192, struct DateStamp *, stamp); }
+static inline void Delay(LONG timeout) { CL_DOS_CALL1_VOID(198, LONG, timeout); }
+static inline BPTR ParentDir(BPTR lock) { CL_DOS_CALL1(210, BPTR, BPTR, lock); }
+#else
+extern LONG __stdargs DeleteFile(char *name);
+extern LONG __stdargs Rename(char *oldName, char *newName);
 extern BPTR __stdargs Lock(char *name, LONG type);
 extern void __stdargs UnLock(BPTR lock);
 extern LONG __stdargs Examine(BPTR lock, struct FileInfoBlock *fileInfoBlock);
 extern LONG __stdargs Info(BPTR lock, struct InfoData *parameterBlock);
 extern BPTR __stdargs CreateDir(char *name);
-extern LONG __stdargs DeleteFile(char *name);
-extern LONG __stdargs Rename(char *oldName, char *newName);
 extern BPTR __stdargs CurrentDir(BPTR lock);
+extern void __stdargs DateStamp(struct DateStamp *stamp);
+extern void __stdargs Delay(LONG timeout);
 extern BPTR __stdargs ParentDir(BPTR lock);
+#endif
+
+/* A message port with amiga.lib's `CreatePort` semantics: a fresh signal,
+ * public memory, and `AddPort` for a named port. It is written here so the
+ * library member is not linked into every program that carries the shim. */
+static struct MsgPort *cl_port_new(char *name, LONG priority)
+{
+    BYTE signal = AllocSignal(-1);
+    struct MsgPort *port;
+    if (signal == -1) {
+        return NULL;
+    }
+    port = (struct MsgPort *)AllocMem(sizeof(struct MsgPort), MEMF_PUBLIC | MEMF_CLEAR);
+    if (port == NULL) {
+        FreeSignal(signal);
+        return NULL;
+    }
+    port->mp_Node.ln_Name = name;
+    port->mp_Node.ln_Pri = (BYTE)priority;
+    port->mp_Node.ln_Type = NT_MSGPORT;
+    port->mp_Flags = PA_SIGNAL;
+    port->mp_SigBit = (UBYTE)signal;
+    port->mp_SigTask = FindTask(NULL);
+    if (name != NULL) {
+        AddPort(port);
+    } else {
+        port->mp_MsgList.lh_Head = (struct Node *)&port->mp_MsgList.lh_Tail;
+        port->mp_MsgList.lh_Tail = NULL;
+        port->mp_MsgList.lh_TailPred = (struct Node *)&port->mp_MsgList.lh_Head;
+    }
+    return port;
+}
+
+/* Delete a port made by `cl_port_new`, with amiga.lib's `DeletePort`
+ * semantics: unpublish a named port, poison the node and list so a stale
+ * reference faults visibly, and free the signal and memory. */
+static void cl_port_delete(struct MsgPort *port)
+{
+    if (port->mp_Node.ln_Name != NULL) {
+        RemPort(port);
+    }
+    port->mp_Node.ln_Type = 0xff;
+    port->mp_MsgList.lh_Head = (struct Node *)-1;
+    FreeSignal((LONG)port->mp_SigBit);
+    FreeMem(port, sizeof(struct MsgPort));
+}
 
 /* Suspends the calling task for `ticks` vertical-blank intervals. */
 void cl_delay_ticks(ULONG ticks)
@@ -914,6 +1020,18 @@ static void (*cl_worker_fault_fn)(UBYTE kind, const char *code,
                                   const unsigned char *message,
                                   unsigned long len);
 
+/* Write the fault line `error CODE: message` to stdout. Plain `fputs` keeps
+ * libnix's formatted-output engine, with its floating-point conversions, out
+ * of every program that only needs this line. */
+static void cl_write_fault_line(const char *code, const char *message)
+{
+    fputs("error ", stdout);
+    fputs(code, stdout);
+    fputs(": ", stdout);
+    fputs(message, stdout);
+    fputc('\n', stdout);
+}
+
 /* Leave the process after a runtime fault. The Amiga fault contract writes the
  * first line `error CODE: message` to stdout and then exits, so the run-fault
  * leg reads it from the program's standard output. */
@@ -922,7 +1040,7 @@ static inline void cl_trap(const char *code, const char *message)
     if (cl_worker_fault_fn != NULL) {
         cl_worker_fault_fn(CL_FAULT_TRAP, code, (const unsigned char *)message, 0);
     }
-    printf("error %s: %s\n", code, message);
+    cl_write_fault_line(code, message);
     fflush(stdout);
     exit(20);
 }
@@ -1496,10 +1614,22 @@ static ULONG cl_format_u32(unsigned char *dst, unsigned int value)
 {
     unsigned char digits[10];
     ULONG count = 0;
-    /* `count == 0` makes the first pass unconditional, so zero prints "0". */
-    while (value != 0 || count == 0) {
+    /* The 68000 has no 32/32 divide, so every 32-bit `/ 10` is a library
+     * call. Only the digits above 0xFFFF take that path; the rest use the
+     * 16-bit `divu`, which the compiler emits for unsigned short operands. */
+    while (value > 0xFFFFu) {
         digits[count++] = (unsigned char)('0' + (value % 10u));
         value /= 10u;
+    }
+    {
+        unsigned short small = (unsigned short)value;
+        /* `count == 0` makes the first pass unconditional, so zero prints
+         * "0". */
+        while (small != 0 || count == 0) {
+            unsigned short quotient = (unsigned short)(small / 10u);
+            digits[count++] = (unsigned char)('0' + (small - quotient * 10u));
+            small = quotient;
+        }
     }
     ULONG index;
     for (index = 0; index < count; index++) {
@@ -3779,7 +3909,7 @@ static void cl_release_msg_port(void *handle)
     } else {
         /* Still under Forbid, so no sender can find a public port between
          * the drain and its removal. */
-        DeletePort(port);
+        cl_port_delete(port);
     }
     Permit();
 }
@@ -3788,7 +3918,7 @@ static void cl_release_msg_port(void *handle)
 static void *cl_msg_port_recorded(struct MsgPort *port)
 {
     if (port != NULL && !cl_res_track(cl_release_msg_port, port)) {
-        DeletePort(port);
+        cl_port_delete(port);
         return NULL;
     }
     return (void *)port;
@@ -3798,20 +3928,20 @@ static void *cl_msg_port_recorded(struct MsgPort *port)
  * memory. */
 void *cl_create_msg_port(void)
 {
-    /* CreatePort is the 1.3-compatible private-port constructor. Passing a
-     * null name keeps the port private, matching CreateMsgPort's semantics. */
-    return cl_msg_port_recorded(CreatePort(NULL, 0));
+    /* The 1.3-compatible private-port constructor. Passing a null name keeps
+     * the port private, matching CreateMsgPort's semantics. */
+    return cl_msg_port_recorded(cl_port_new(NULL, 0));
 }
 
 /* Create a public named message port, or NULL for a null/empty name or an
- * allocation failure. CreatePort does not copy the name: the caller keeps the
+ * allocation failure. The port does not copy the name: the caller keeps the
  * string alive until the port is deleted. */
 void *cl_create_public_port(char *name)
 {
     if (name == NULL || name[0] == '\0') {
         return NULL;
     }
-    return cl_msg_port_recorded(CreatePort((STRPTR)name, 0));
+    return cl_msg_port_recorded(cl_port_new((char *)name, 0));
 }
 
 /* Delete a private message port. Null-safe; the caller has already drained it. */
@@ -3820,7 +3950,7 @@ void cl_delete_msg_port(void *port_handle)
     struct MsgPort *port = (struct MsgPort *)port_handle;
     if (port != NULL) {
         cl_res_untrack(cl_release_msg_port, port);
-        DeletePort(port);
+        cl_port_delete(port);
     }
 }
 
@@ -4059,8 +4189,8 @@ static void cl_worker_fault(UBYTE kind, const char *code,
 static void cl_worker_print_fault(const cl_task *record)
 {
     if (record->fault_kind == CL_FAULT_TRAP) {
-        printf("error %s: %s\n", record->fault_code,
-               (const char *)record->fault_message);
+        cl_write_fault_line(record->fault_code,
+                            (const char *)record->fault_message);
     } else {
         fwrite("panic: ", 1, 7, stdout);
         if (record->fault_len > 0) {
@@ -4309,7 +4439,7 @@ static cl_device *cl_device_alloc(void)
     if (device == NULL) {
         return NULL;
     }
-    device->port = CreatePort(NULL, 0);
+    device->port = cl_port_new(NULL, 0);
     if (device->port == NULL) {
         FreeMem(device, (ULONG)sizeof *device);
         return NULL;
@@ -4345,7 +4475,7 @@ static void cl_device_discard(cl_device *device)
     window = device->window_ref;
     cl_device_free_buffer(device);
     if (device->port != NULL) {
-        DeletePort(device->port);
+        cl_port_delete(device->port);
     }
     FreeMem(device, (ULONG)sizeof *device);
     cl_window_release(window);
@@ -4377,7 +4507,7 @@ static void cl_device_close(cl_device *device)
     window = device->window_ref;
     cl_device_free_buffer(device);
     if (device->port != NULL) {
-        DeletePort(device->port);
+        cl_port_delete(device->port);
     }
     FreeMem(device, (ULONG)sizeof *device);
     cl_window_release(window);
@@ -6408,7 +6538,7 @@ void cl_timer_free(void *handle);
 /* Create a private reply port for a device request. */
 static struct MsgPort *cl_device_port(void)
 {
-    return CreatePort(NULL, 0);
+    return cl_port_new(NULL, 0);
 }
 
 /* Allocate one IOAudio block for an already-open audio device. */
@@ -6456,7 +6586,7 @@ void *cl_audio_open(UBYTE channels)
     audio->open_block = (struct IOAudio *)AllocMem(
         (ULONG)sizeof(struct IOAudio), MEMF_PUBLIC | MEMF_CLEAR);
     if (audio->open_block == NULL) {
-        DeletePort(audio->port);
+        cl_port_delete(audio->port);
         FreeMem(audio, (ULONG)sizeof *audio);
         return NULL;
     }
@@ -6494,7 +6624,7 @@ void *cl_audio_open(UBYTE channels)
                        &block->ioa_Request, 0);
     if (error != 0) {
         FreeMem(block, (ULONG)sizeof(struct IOAudio));
-        DeletePort(audio->port);
+        cl_port_delete(audio->port);
         FreeMem(audio, (ULONG)sizeof *audio);
         return NULL;
     }
@@ -6503,7 +6633,7 @@ void *cl_audio_open(UBYTE channels)
     if (audio->mask == 0) {
         CloseDevice(&block->ioa_Request);
         FreeMem(block, (ULONG)sizeof(struct IOAudio));
-        DeletePort(audio->port);
+        cl_port_delete(audio->port);
         FreeMem(audio, (ULONG)sizeof *audio);
         return NULL;
     }
@@ -6600,7 +6730,7 @@ void cl_audio_free(void *handle)
         FreeMem(audio->open_block, (ULONG)sizeof(struct IOAudio));
     }
     if (audio->port != NULL) {
-        DeletePort(audio->port);
+        cl_port_delete(audio->port);
     }
     FreeMem(audio, (ULONG)sizeof *audio);
 }
@@ -6798,7 +6928,7 @@ void *cl_timer_open(void)
     timer->request = (struct TimeRequest *)AllocMem(
         (ULONG)sizeof(struct TimeRequest), MEMF_PUBLIC | MEMF_CLEAR);
     if (timer->request == NULL) {
-        DeletePort(timer->port);
+        cl_port_delete(timer->port);
         FreeMem(timer, (ULONG)sizeof *timer);
         return NULL;
     }
@@ -6806,7 +6936,7 @@ void *cl_timer_open(void)
     if (OpenDevice((STRPTR) "timer.device", UNIT_VBLANK,
                    &timer->request->tr_node, 0) != 0) {
         FreeMem(timer->request, (ULONG)sizeof(struct TimeRequest));
-        DeletePort(timer->port);
+        cl_port_delete(timer->port);
         FreeMem(timer, (ULONG)sizeof *timer);
         return NULL;
     }
@@ -6859,7 +6989,7 @@ void cl_timer_free(void *handle)
         FreeMem(timer->request, (ULONG)sizeof(struct TimeRequest));
     }
     if (timer->port != NULL) {
-        DeletePort(timer->port);
+        cl_port_delete(timer->port);
     }
     FreeMem(timer, (ULONG)sizeof *timer);
 }
