@@ -3,10 +3,11 @@
 //! These pin behavior the correctness review called out: array extents that
 //! fold constant names and arithmetic, nested array literals, dot-call
 //! checking, the separation of integer literals from `bool`, overlay values,
-//! the single-check `assert`, the compound-assignment result, and the
-//! non-constant name in a constant context.
+//! the single-check `assert`, the compound-assignment result, the
+//! non-constant name in a constant context, type names in value positions,
+//! and negated bit-pattern literals beside a float.
 
-use super::tests::{assert_accepts, assert_codes};
+use super::tests::{assert_accepts, assert_codes, check_sources, codes};
 
 #[test]
 fn array_extents_fold_constant_names_and_arithmetic() {
@@ -486,5 +487,71 @@ func demo(p: Point): i32 {
 }
 func main(): i32 { return 0; }
 "#,
+    );
+}
+
+#[test]
+fn a_type_name_in_a_value_position_is_untyped_after_its_report() {
+    // The name reports once, and the value it would have produced has no
+    // type, so the member read, the operator, and the conversion around it
+    // add nothing.
+    let diagnostics = check_sources(&[r#"module test;
+struct W { v: i32; }
+enum Color: u8 { red, green }
+func demo(): i32 {
+    let n: i32 = W.v + 1;
+    let c: u8 = Color;
+    return n;
+}
+func main(): i32 { return 0; }
+"#]);
+    assert_eq!(
+        diagnostics,
+        [
+            ("E10219", "'W' is not declared".to_owned()),
+            ("E10219", "'Color' is not declared".to_owned()),
+        ]
+    );
+    // An enum member path and a parameter of the type's name are values.
+    assert_accepts(
+        r#"module test;
+enum Color: u8 { red, green }
+func pick(Color: u8): u8 { return Color; }
+func demo(): Color { return Color.green; }
+func main(): i32 { return 0; }
+"#,
+    );
+}
+
+#[test]
+fn a_module_box_declaration_replaces_the_builtin_box_value_check() {
+    // Without a declaration the built-in `Box` keeps its own wording.
+    assert_eq!(
+        check_sources(&["module test;\nfunc demo(): void { let b = Box; }\nfunc main(): i32 { return 0; }\n"]),
+        [("E10219", "'Box' is a type, not a value".to_owned())]
+    );
+    // A module's own `Box` is an ordinary type name.
+    assert_eq!(
+        check_sources(&["module test;\nstruct Box { v: i32; }\nfunc demo(): void { let b = Box; }\nfunc main(): i32 { return 0; }\n"]),
+        [("E10219", "'Box' is not declared".to_owned())]
+    );
+}
+
+#[test]
+fn a_negated_bit_pattern_literal_beside_a_float_is_judged_by_its_value() {
+    let at = |expression: &str| {
+        codes(&check_sources(&[&format!(
+            "module test;\nfunc demo(f: f64): bool {{ return {expression}; }}\nfunc main(): i32 {{ return 0; }}\n"
+        )]))
+    };
+    assert_eq!(at("f == -0xFFFFFFFF"), ["E10202"]);
+    assert_eq!(at("f == -0b100000000000000000000000000000001"), ["E10202"]);
+    assert_eq!(at("f == - -0x80000000"), ["E10202"]);
+    assert_eq!(at("f == -0x80000000"), Vec::<&str>::new());
+    assert_eq!(at("f == - -0x7FFFFFFF"), Vec::<&str>::new());
+    // Beside an integer the bit pattern keeps its full width.
+    assert_eq!(
+        codes(&check_sources(&["module test;\nfunc demo(u: u32): bool { return u == 0xFFFFFFFF; }\nfunc main(): i32 { return 0; }\n"])),
+        Vec::<&str>::new()
     );
 }

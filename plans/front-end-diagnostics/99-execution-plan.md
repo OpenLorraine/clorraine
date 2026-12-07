@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-07 11:34
-> **Progress**: 6/44 tasks (14%)
+> **Last Updated**: 2026-12-07 11:36
+> **Progress**: 7/44 tasks (16%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -115,7 +115,7 @@ kept report were renamed to state the new behavior (AR-25).
 
 ### Step 1.3: Internal tests and phase exit
 
-- [ ] 1.3.1 Module-local tests: `Box` precedence, negated-literal fold, type-name value typing, the untyped verdict (replaces the in-module verdict test's old expectation).
+- [x] 1.3.1 Module-local tests: `Box` precedence, negated-literal fold, type-name value typing, the untyped verdict (replaces the in-module verdict test's old expectation). ✅ (completed: 2026-12-07 11:36; the verdict pins in `own/instance_check.rs` were updated with 1.2.2)
 - [ ] 1.3.2 Phase gate `make gate BASE=<phase baseline tree>`; correctness + semantics reviews; findings recorded.
 - [~] 1.3.3 Known limitations: remove the #215, #219, and #222 rows from both files and re-read the neighbouring rows. ⏳ (implemented: 2026-12-07 11:34; rows edited with the fix — no #222 row existed)
 
