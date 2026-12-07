@@ -30,3 +30,4 @@
 | RV-601 | 4 | MAJOR | generic return literal | fixed |
 | SR-403 | 4 | MINOR | sema/items.rs inferred-context skip (= RV-602) | deferred |
 | RV-602 | 4 | MINOR | sema/items.rs inferred-context skip | deferred |
+| RV-701 | 4 | MINOR | own/instance_check.rs report site doc | fixed |

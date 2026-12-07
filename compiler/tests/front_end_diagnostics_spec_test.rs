@@ -1264,7 +1264,12 @@ fn should_reject_a_too_large_argument_once_at_the_argument() {
 
 #[test]
 fn should_accept_literals_within_the_limit_and_keep_the_written_report() {
-    let source = size_program("    let b = [a];\n    let w = W2<u8[1024]> {};\n    let r = make<u8[1024]>();");
+    // A literal of exactly the limit is accepted. Its C holds a 1 GiB local,
+    // which the assembler cannot write under the suite's file-size bound, so
+    // only the front end judges it; the smaller controls build.
+    let at_limit = size_program("    let b = [a];");
+    accept("size-at-limit", &at_limit);
+    let source = program(SIZE_DECLS, "    let w = W2<u8[1024]> {};\n    let r = make<u8[1024]>();");
     accept_and_build("size-controls", &source);
     let written = size_program("    let b: u8[2][1073741824];");
     reject_once("size-written", &written, "E11202", &too_large("u8[2][1073741824]", "2147483648"), "u8[2][1073741824];");

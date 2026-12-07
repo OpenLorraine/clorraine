@@ -1517,7 +1517,9 @@ fn check_view_fields(
 /// large on its own; a part that is a bare type parameter is the caller's
 /// argument, reported where the caller wrote or built it. A literal judges
 /// only the value it builds. One site reports once, at its first offending
-/// instance, naming the instance type, as the other per-instance reports do.
+/// instance, naming the instance type, as the other per-instance reports do;
+/// the report sits on the whole written type, also when it names a part of
+/// it (`W2<...>` inside `G<W2<T>>`).
 fn check_opaque_sizes(program: &ProgramInfo, sema: &SemaOutput, mono: &Monomorphization, diagnostics: &mut Diagnostics) {
     let mut reported = BTreeSet::new();
     for site in &sema.opaque_sizes {
