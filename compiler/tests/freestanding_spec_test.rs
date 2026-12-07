@@ -320,6 +320,43 @@ func main(): i32 {
     );
 }
 
+/// The `text` conversion lowers to the same heap-backed formatter, so it is
+/// rejected on freestanding even when an `ffi` block named `text` makes the
+/// bare spelling resolve; the program must not reach C that cannot link.
+#[test]
+fn the_text_conversion_is_e11200_on_freestanding_beside_an_ffi_block_named_text() {
+    let source = r#"module spec.freestanding.ffitext;
+
+import { println } from std.io;
+
+ffi text {
+    func foo(): i32;
+}
+
+func main(): i32 {
+    println(text(7));
+    return 0;
+}
+"#;
+    let scratch = ScratchDir::new("ffitext");
+    let (_, output) = emit_freestanding(&scratch, source);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "text() must be rejected on freestanding; stderr:\n{stderr}"
+    );
+    assert_eq!(
+        first_stderr_line(&output),
+        "error E11200: 'text' is not available on profile 'freestanding'"
+    );
+    assert_eq!(
+        stderr.matches("error ").count(),
+        1,
+        "exactly one error; stderr:\n{stderr}"
+    );
+}
+
 /// The heap-backed `String` handle is not part of the freestanding runtime, so
 /// a `String` type is rejected before it can emit undefined helpers.
 #[test]

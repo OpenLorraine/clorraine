@@ -9,8 +9,9 @@
 //! The `host` flags mirror the project's established host build; the
 //! `hosted-amiga` flags are the GCC development and release lines. Release
 //! builds on Linux and the Amiga profiles add section garbage collection and
-//! strip the artifact; the freestanding profile and non-Linux hosts keep the
-//! plain `-O2` line, and debug builds keep their symbols.
+//! strip the artifact; the freestanding profile, non-Linux hosts, and a Linux
+//! host compiler whose linker rejects `--gc-sections` keep the plain `-O2`
+//! line, and debug builds keep their symbols.
 
 use std::path::Path;
 
@@ -169,6 +170,37 @@ fn host_size_flags(gnu_linker: bool) -> &'static [&'static str] {
 /// True on the Linux host, whose pinned linker accepts `--gc-sections`.
 fn host_is_linux() -> bool {
     cfg!(target_os = "linux")
+}
+
+/// The section-collection link flag only a GNU-compatible linker accepts.
+pub const GNU_SECTION_GC: &str = "-Wl,--gc-sections";
+
+/// True when a build's optimized line is the host line that relies on a
+/// GNU-compatible linker.
+///
+/// Linux is chosen by OS, so a host compiler whose linker is not GNU
+/// compatible would still receive the GNU-only flags; the caller probes the
+/// linker once before such a build. The pinned m68k toolchains always accept
+/// the flags, so only the host compiler is probed.
+pub fn host_line_needs_gnu_linker(tool: &Tool, mode: BuildMode) -> bool {
+    let flags = match mode {
+        BuildMode::Debug => return false,
+        BuildMode::Release => tool.release,
+        BuildMode::Size => tool.size,
+    };
+    tool.program == "cc" && flags.contains(&GNU_SECTION_GC)
+}
+
+/// The host tool with the optimized lines a non-GNU linker accepts: the
+/// optimization flag alone, as on a host other than Linux.
+pub fn without_gnu_link_flags(tool: &Tool) -> Tool {
+    Tool {
+        program: tool.program,
+        base: tool.base,
+        release: HOST_RELEASE_FALLBACK,
+        size: HOST_SIZE_FALLBACK,
+        libs: tool.libs,
+    }
 }
 
 /// Returns the C compiler for a profile.

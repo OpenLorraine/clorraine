@@ -23,6 +23,10 @@ did not build, computed a wrong value, or silently dropped code.
   type-parameter measure (`sizeof(T)` in a generic struct field) reports
   `E10224` even when a module struct shares the parameter's name, instead
   of measuring that struct (#176).
+- On `freestanding`, a `text(…)` call that reaches the formatter through
+  an `ffi` block named `text` reports `E11200 'text' is not available on
+  profile 'freestanding'`, as importing `std.fmt` does; its C did not link
+  (#138).
 - A type larger than 2^31 − 1 bytes reports `E11202` where a literal builds
   it (`let b = [a, a];`, `W2<Mid> {}`), and once per site where a generic
   function writes or builds it at an instance, naming the instance type
@@ -45,6 +49,9 @@ Programs that were already rejected now report each cause once.
 
 ### Fixed
 
+- `clorraine build --release` and `--size` on Linux probe the host C
+  compiler's linker once and drop the GNU-only section flags when it rejects
+  `--gc-sections`, instead of failing the link (#154).
 - A generic struct field whose extent is a `const` (`struct V<T> { a: T[K]; }`)
   is a fixed array, not a view, so its instances build (#177).
 - Constant chains through `sizeof`, `offsetof`, enum members, and `len` fold

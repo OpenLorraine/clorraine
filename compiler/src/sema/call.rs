@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{Arg, Expr, ExprKind, ScalarType, Type};
 use crate::load::DeclKind;
+use crate::profile::Profile;
 use crate::span::Span;
 use crate::types::{implicit_conversion, substitute, view_type, FuncParam, FuncSig, FuncTy, Ty, TyKind};
 
@@ -1934,6 +1935,19 @@ impl Checker<'_, '_> {
     /// differs. A wrong count reports the frozen arity rule and still walks the
     /// written arguments so their own errors are not hidden.
     fn check_text_call(&mut self, type_args: &[Type], args: &[Arg], span: Span) -> Ty {
+        // The conversion lowers to the heap-backed formatter, which the
+        // freestanding runtime does not provide. A spelling that reaches the
+        // intrinsic without importing `std.fmt` (a bare `text` that an `ffi`
+        // block of the same name lets resolve) must be rejected here, as the
+        // module import and a template placeholder are.
+        if self.profile == Profile::Freestanding {
+            self.error(
+                "E11200",
+                "'text' is not available on profile 'freestanding'",
+                "use a plain string, or a profile that provides formatting",
+                span,
+            );
+        }
         self.check_non_generic_type_args("text", type_args, span);
         if args.len() != 1 {
             self.error(

@@ -93,8 +93,17 @@ pub fn compile(
     bin_path: &Path,
     compiler: Option<&Path>,
 ) -> Result<(), IceError> {
+    let program = compiler.unwrap_or_else(|| Path::new(tool.program));
+    let fallback;
+    let tool = if toolchain::host_line_needs_gnu_linker(tool, mode)
+        && !links_with_section_gc(program, bin_path)
+    {
+        fallback = toolchain::without_gnu_link_flags(tool);
+        &fallback
+    } else {
+        tool
+    };
     let argv = toolchain::command(tool, mode, c_path, bin_path);
-    let program = compiler.unwrap_or_else(|| Path::new(&argv[0]));
     let output = platform::tool_command(program).args(&argv[1..]).output();
     match output {
         Ok(output) if output.status.success() => Ok(()),
@@ -107,6 +116,38 @@ pub fn compile(
             first_error: format!("could not run '{}': {error}", program.display()),
         }),
     }
+}
+
+/// True when `program` links a minimal C program with `--gc-sections`.
+///
+/// The probe compiles from standard input next to the artifact and removes
+/// its output. Any failure, including a compiler that cannot be started,
+/// counts as a linker that rejects the flag; the real build then reports a
+/// missing compiler by name.
+fn links_with_section_gc(program: &Path, bin_path: &Path) -> bool {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut probe_name = bin_path.file_name().unwrap_or_default().to_os_string();
+    probe_name.push(".probe");
+    let probe = bin_path.with_file_name(probe_name);
+    let child = platform::tool_command(program)
+        .args(["-x", "c", "-", toolchain::GNU_SECTION_GC, "-o"])
+        .arg(&probe)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    let accepted = match child {
+        Ok(mut child) => {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(b"int main(void) { return 0; }\n");
+            }
+            child.wait().is_ok_and(|status| status.success())
+        }
+        Err(_) => false,
+    };
+    let _ = std::fs::remove_file(&probe);
+    accepted
 }
 
 /// Emits and compiles one program, returning the built artifact paths.
@@ -187,6 +228,77 @@ mod tests {
             message.contains("emitted.c"),
             "the report names the emitted C, got:\n{message}"
         );
+    }
+
+    /// Writes an executable stand-in compiler that rejects `--gc-sections`, as
+    /// a non-GNU linker does, and otherwise records its arguments next to the
+    /// output it creates.
+    #[cfg(unix)]
+    fn non_gnu_compiler(dir: &Path) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("non-gnu-cc");
+        std::fs::write(
+            &path,
+            "#!/bin/sh\n\
+             out=\nprev=\n\
+             for a in \"$@\"; do\n\
+             case \"$a\" in -Wl,--gc-sections) echo 'ld: unknown option: --gc-sections' >&2; exit 1;; esac\n\
+             if [ \"$prev\" = -o ]; then out=\"$a\"; fi; prev=\"$a\"\n\
+             done\n\
+             echo \"$@\" > \"$out.args\"; : > \"$out\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("clorraine-build-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_host_linker_that_rejects_gc_sections_gets_the_plain_optimized_line() {
+        let dir = scratch("nongnu");
+        let cc = non_gnu_compiler(&dir);
+        let bin = dir.join("prog");
+        let tool = Tool {
+            program: "cc",
+            base: &["-std=c99"],
+            release: &["-O2", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", "-s"],
+            size: &["-Os", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", "-s"],
+            libs: &[],
+        };
+        for (mode, expected) in [(BuildMode::Release, "-O2"), (BuildMode::Size, "-Os")] {
+            compile(&tool, mode, Path::new("emitted.c"), &bin, Some(&cc))
+                .unwrap_or_else(|error| panic!("{mode:?}: the fallback line must build: {error}"));
+            let args = std::fs::read_to_string(dir.join("prog.args")).unwrap();
+            assert_eq!(args.trim(), format!("-std=c99 {expected} -o {} emitted.c", bin.display()));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_debug_build_never_probes_the_linker() {
+        let dir = scratch("debug");
+        let cc = non_gnu_compiler(&dir);
+        let bin = dir.join("prog");
+        let tool = Tool {
+            program: "cc",
+            base: &["-std=c99"],
+            release: &["-O2", "-Wl,--gc-sections"],
+            size: &["-Os", "-Wl,--gc-sections"],
+            libs: &[],
+        };
+        compile(&tool, BuildMode::Debug, Path::new("emitted.c"), &bin, Some(&cc))
+            .unwrap_or_else(|error| panic!("the debug line must build: {error}"));
+        assert!(!dir.join("prog.probe.args").exists(), "a debug build runs no probe");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
