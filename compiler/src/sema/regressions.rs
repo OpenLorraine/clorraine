@@ -596,3 +596,20 @@ fn a_label_that_already_reported_is_not_compared() {
         &["E10202", "E10202", "E10224", "E10224"],
     );
 }
+
+#[test]
+fn a_too_large_literal_reports_once_at_the_innermost_literal_it_builds() {
+    let at = |body: &str| {
+        check_sources(&[&format!(
+            "module test;\nfunc demo(): i32 {{\n    let a: u8[1073741824] = [; 0];\n{body}\n    return 0;\n}}\nfunc main(): i32 {{ return 0; }}\n"
+        )])
+    };
+    let message = "type 'u8[2][1073741824]' is too large for profile 'host' (2147483648 bytes)".to_owned();
+    assert_eq!(at("    let b = [[a, a]];"), [("E11202", message.clone())]);
+    // A literal that takes its type from a written type leaves the report to
+    // that type.
+    assert_eq!(at("    let b: u8[2][1073741824] = [a, a];"), [("E11202", message)]);
+    // A literal within the limit reports nothing.
+    assert_eq!(at("    let b = [a];"), Vec::<(&str, String)>::new());
+}
+

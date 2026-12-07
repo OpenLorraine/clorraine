@@ -2256,6 +2256,38 @@ func main(): i32 { return 0; }
         assert_eq!(errors_of(&shift, "E10200"), Vec::<String>::new());
     }
 
+    /// A generic body records each array or struct literal and each written
+    /// local type that names a type parameter, and nothing whose type is
+    /// already concrete.
+    #[test]
+    fn a_generic_size_site_is_recorded_for_parameter_literals_and_written_locals() {
+        let sema = sema_of(
+            "module test;\nstruct W2<T> { x: T; y: T; }\nfunc f<T>(x: T): i32 {\n    let a = W2<T> {};\n    let b: W2<T>;\n    let c = [x, x];\n    let d = [1, 2];\n    let e: i32 = 3;\n    return e;\n}\nfunc main(): i32 { return 0; }\n",
+        );
+        let types: Vec<String> = sema.opaque_sizes.iter().map(|site| site.ty.display()).collect();
+        assert_eq!(types, ["W2<T>", "W2<T>", "T[2]"]);
+        assert!(sema.opaque_sizes.iter().all(|site| site.function == "f" && site.profile == "host"));
+    }
+
+    /// A site made too large only by a too-large type argument is left to
+    /// that argument's own report; one made too large on its own reports
+    /// once however many instances reach it.
+    #[test]
+    fn a_too_large_generic_site_reports_once_and_not_for_a_too_large_argument() {
+        let program = |calls: &str| {
+            format!(
+                "module test;\nstruct W2<T> {{ x: T; y: T; }}\nfunc make<T>(): i32 {{ let w = W2<T> {{}}; return 0; }}\nfunc main(): i32 {{\n{calls}    return 0;\n}}\n"
+            )
+        };
+        let pair = "type 'W2<u8[1073741824]>' is too large for profile 'host' (2147483648 bytes)".to_owned();
+        assert_eq!(
+            errors_of(&program("    let r = make<u8[1073741824]>();\n    let s = make<u8[1073741824]>();\n"), "E11202"),
+            [pair]
+        );
+        let argument = errors_of(&program("    let r = make<u8[2][1073741824]>();\n"), "E11202");
+        assert_eq!(argument, ["type 'u8[2][1073741824]' is too large for profile 'host' (2147483648 bytes)".to_owned()]);
+    }
+
     /// A literal beside another operand records that operand as its sibling;
     /// a compound assignment's literal stands beside a place and records none.
     #[test]

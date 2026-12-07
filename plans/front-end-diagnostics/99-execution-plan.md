@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-07 15:28
-> **Progress**: 30/44 tasks (68%)
+> **Last Updated**: 2026-12-07 15:29
+> **Progress**: 31/44 tasks (70%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -227,7 +227,7 @@ finish, #180).
 
 ### Step 4.3: Internal tests and phase exit
 
-- [ ] 4.3.1 Module-local tests for the innermost-literal rule, the size-site record, and the argument dedupe.
+- [x] 4.3.1 Module-local tests for the innermost-literal rule, the size-site record, and the argument dedupe. ✅ (completed: 2026-12-07 15:29; `own/instance_check.rs` and `sema/regressions.rs` tests)
 - [ ] 4.3.2 Phase gate; correctness + semantics reviews; findings recorded; known limitations: narrow the #172 row in both files to the near-limit local and global toolchain cases.
 
 **Verify (gate)**: `make gate BASE=<phase baseline tree>`
