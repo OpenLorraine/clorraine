@@ -500,7 +500,11 @@ Drops are still skipped on a fault, panic, or break. The limits are:
   register and the screen sprite flag. It leaves `DMACON`, including the raster DMA the native
   display turns on, and writes a program makes through `std.amiga.custom` as they are.
 - **Faults in interrupt context.** A runtime fault or panic inside an interrupt handler is not
-  supported and its behaviour is undefined (issue #95). Handlers are still removed at exit.
+  printed there: the runtime stops calling that handler, and the main task reports the line and
+  exits with code 20 at its next breakable wait, `delayTicks`, or `waitVBlank`. A main task that
+  busy-loops without reaching one keeps running until it does or until it exits, when the line is
+  printed with the program's own exit code. Only the first such fault is reported, and a panic
+  message longer than 120 bytes is cut there.
 - **The starting directory.** `setCurrentDir` keeps the directory the program
   started in and restores it on every exit, so the Shell that started the
   program is left where it was. This is checked on Kickstart 1.3 for a normal

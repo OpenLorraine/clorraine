@@ -604,3 +604,48 @@ fn trackdisk_raw_commands_go_through_chip_memory_on_every_kickstart() {
         "SysBase->LibNode.lib_Version < 36 || device->raw_dma",
     );
 }
+
+/// A fault or panic raised inside an interrupt handler never prints or exits
+/// in interrupt context: the dispatch gives the handler an escape, the fault
+/// path records the fault, signals the main task, and jumps back; the main
+/// task reports it at its waits or at exit. A program without a handler
+/// never names the escape path.
+#[test]
+fn a_fault_inside_an_interrupt_handler_is_reported_by_the_main_task() {
+    let shim = shim();
+    for (signature, first) in [
+        ("static inline void cl_trap(const char *code", "if (cl_irq_escape != NULL) {"),
+        ("static inline void cl_panic(const unsigned char *message", "if (cl_irq_escape != NULL) {"),
+    ] {
+        let body = shim_function(&shim, signature);
+        assert_before("irq-fault-first", &body, first, "cl_worker_fault_fn");
+        assert_before("irq-fault-first", &body, "cl_irq_fault_fn(", "exit(20);");
+    }
+    let fault = shim_function(&shim, "static void cl_irq_fault(UBYTE kind");
+    for forbidden in ["printf", "fputs", "fwrite", "exit(", "AllocMem", "Wait("] {
+        assert!(
+            !fault.contains(forbidden),
+            "the interrupt-context fault path must not call {forbidden}:\n{fault}"
+        );
+    }
+    assert_contains("irq-fault", &fault, "Signal(cl_irq_main_task, 1UL << cl_irq_signal);");
+    assert_contains("irq-fault", &fault, "longjmp(*cl_irq_escape, 1);");
+    let dispatch = shim_function(&shim, "static void cl_irq_dispatch(cl_handler_fn handler");
+    assert_before("irq-dispatch", &dispatch, "jmp_buf *outer = cl_irq_escape;", "cl_irq_escape = &escape;");
+    assert_before("irq-dispatch", &dispatch, "if (setjmp(escape) == 0) {", "*faulted = 1;");
+    assert_contains("irq-dispatch", &dispatch, "cl_irq_escape = outer;");
+    for server in ["static void cl_vblank_code(void)", "static void cl_ports_code(void)"] {
+        assert_contains("irq-server", &shim_function(&shim, server), "cl_irq_dispatch(");
+    }
+    let prepare = shim_function(&shim, "static void cl_irq_prepare(void)");
+    assert_contains("irq-prepare", &prepare, "cl_irq_fault_fn = cl_irq_fault;");
+    for waits in [
+        "static void cl_break_exit(void)",
+        "void cl_delay_ticks(ULONG ticks)",
+        "void cl_video_wait_vblank(void)",
+    ] {
+        assert_contains("irq-report", &shim_function(&shim, waits), "cl_irq_check_fault();");
+    }
+    assert_contains("irq-mask", &shim_function(&shim, "static ULONG cl_break_mask(void)"), "cl_irq_mask()");
+    assert_contains("irq-exit", &shim_function(&shim, "void cl_exit_hook(void)\n{"), "(void)cl_irq_print_fault();");
+}

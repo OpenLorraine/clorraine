@@ -52,6 +52,7 @@
 #include <dos/dos.h>
 #include <dos/filehandler.h>
 #include <limits.h>
+#include <setjmp.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -188,10 +189,13 @@ static void cl_port_delete(struct MsgPort *port)
     FreeMem(port, sizeof(struct MsgPort));
 }
 
-/* Suspends the calling task for `ticks` vertical-blank intervals. */
+/* Suspends the calling task for `ticks` vertical-blank intervals. A
+ * handler's fault raised meanwhile is reported on return. */
+static void cl_irq_check_fault(void);
 void cl_delay_ticks(ULONG ticks)
 {
     Delay((LONG)ticks);
+    cl_irq_check_fault();
 }
 
 /* Returns the DOS tick counter (1/50 s on PAL) as one 32-bit value. */
@@ -368,6 +372,117 @@ int cl_res_untrack(void (*release)(void *), void *handle)
     return 0;
 }
 
+/* The kinds of fault a worker task or an interrupt handler records. */
+#define CL_FAULT_NONE 0
+#define CL_FAULT_TRAP 1
+#define CL_FAULT_PANIC 2
+
+/* --- Faults inside an interrupt handler. ---------------------------------
+ *
+ * A handler registered with `addHandler` or `addPortHandler` runs in
+ * interrupt context, where printing or calling `exit` crashes the machine.
+ * Each server's dispatch records an escape before it calls the handler. A
+ * runtime fault or panic raised while a handler runs records the first such
+ * fault, marks that handler faulted so its server stops calling it, signals
+ * the main task, and jumps back to the dispatch, which returns to Exec. Only
+ * `Signal`, which Exec allows from an interrupt, is called there.
+ *
+ * The main task reports the fault exactly as its own: the `error CODE:
+ * message` or `panic: message` line and exit code 20, through the usual exit
+ * path. It does so at its next breakable wait, `delayTicks`, or
+ * `waitVBlank`, whose waits include the signal; a program that never reaches
+ * one gets the line from the exit hook instead, with its own exit code. */
+
+/* The escape of the innermost running handler, or NULL outside every
+ * handler. A level-3 VBlank can interrupt a level-2 ports handler, so each
+ * dispatch saves the outer escape and restores it. */
+static jmp_buf *cl_irq_escape;
+
+/* The first fault a handler raised: its kind (CL_FAULT_*), its code and
+ * static message for a trap, or a copy of a panic message, which may live in
+ * the handler's own frame. */
+static volatile UBYTE cl_irq_fault_kind;
+static const char *cl_irq_fault_code;
+static const char *cl_irq_fault_message;
+static unsigned char cl_irq_panic_text[120];
+static unsigned long cl_irq_panic_len;
+static UBYTE cl_irq_fault_reported;
+
+/* The main task and the signal a handler's fault wakes it with; the signal
+ * is allocated by the main task when it registers its first handler. */
+static struct Task *cl_irq_main_task;
+static BYTE cl_irq_signal = -1;
+
+static void cl_write_fault_line(const char *code, const char *message);
+
+/* Set when the program registers a handler, so a program without one never
+ * links the escape path from its fault and panic calls. */
+static void (*cl_irq_fault_fn)(UBYTE kind, const char *code,
+                               const unsigned char *message, unsigned long len);
+
+/* Record a fault raised inside a handler and leave the handler. Called only
+ * while `cl_irq_escape` is set, so it never returns. */
+static void cl_irq_fault(UBYTE kind, const char *code, const unsigned char *message,
+                         unsigned long len)
+{
+    if (cl_irq_fault_kind == CL_FAULT_NONE) {
+        cl_irq_fault_code = code;
+        if (kind == CL_FAULT_TRAP) {
+            cl_irq_fault_message = (const char *)message;
+        } else {
+            unsigned long index;
+            if (len > sizeof cl_irq_panic_text) {
+                len = sizeof cl_irq_panic_text;
+            }
+            for (index = 0; index < len; index++) {
+                cl_irq_panic_text[index] = message[index];
+            }
+            cl_irq_panic_len = len;
+        }
+        cl_irq_fault_kind = kind;
+        if (cl_irq_main_task != NULL && cl_irq_signal >= 0) {
+            Signal(cl_irq_main_task, 1UL << cl_irq_signal);
+        }
+    }
+    longjmp(*cl_irq_escape, 1);
+}
+
+/* Print a handler's fault in the main task, once. */
+static int cl_irq_print_fault(void)
+{
+    if (cl_irq_fault_kind == CL_FAULT_NONE || cl_irq_fault_reported) {
+        return 0;
+    }
+    cl_irq_fault_reported = 1;
+    fflush(stdout);
+    if (cl_irq_fault_kind == CL_FAULT_TRAP) {
+        cl_write_fault_line(cl_irq_fault_code, cl_irq_fault_message);
+    } else {
+        fwrite("panic: ", 1, 7, stdout);
+        if (cl_irq_panic_len > 0) {
+            fwrite(cl_irq_panic_text, 1, (size_t)cl_irq_panic_len, stdout);
+        }
+        fwrite("\n", 1, 1, stdout);
+    }
+    fflush(stdout);
+    return 1;
+}
+
+/* Leave the main task with a handler's fault, if one is pending. */
+static void cl_irq_check_fault(void)
+{
+    if (cl_irq_fault_kind != CL_FAULT_NONE && !cl_irq_fault_reported && !cl_exiting) {
+        (void)cl_irq_print_fault();
+        exit(20);
+    }
+}
+
+/* The signal bit a handler's fault wakes the main task with, or 0. */
+static ULONG cl_irq_mask(void)
+{
+    return cl_irq_signal >= 0 ? 1UL << cl_irq_signal : 0;
+}
+
 /* --- Ctrl-C in the blocking waits. ----------------------------------------
  *
  * A Ctrl-C while the program blocks in one of the shim's breakable waits ends
@@ -376,10 +491,12 @@ int cl_res_untrack(void (*release)(void *), void *handle)
  * resources as for a fault. While the hook runs, no wait includes the break,
  * so its releases always finish. */
 
-/* Leave after a Ctrl-C. The break is cleared first so libnix's own stdio
- * check does not report it a second time. */
+/* Leave after a Ctrl-C, or with a handler's fault when one woke the wait.
+ * The break is cleared first so libnix's own stdio check does not report it
+ * a second time. */
 static void cl_break_exit(void)
 {
+    cl_irq_check_fault();
     SetSignal(0, SIGBREAKF_CTRL_C);
     fflush(stdout);
     fwrite("***Break\n", 1, 9, stdout);
@@ -387,10 +504,11 @@ static void cl_break_exit(void)
     exit(20);
 }
 
-/* The break bit a breakable wait adds to its mask: none during the exit. */
+/* The bits a breakable wait adds to its mask: Ctrl-C and a handler's fault;
+ * none during the exit. */
 static ULONG cl_break_mask(void)
 {
-    return cl_exiting ? 0 : SIGBREAKF_CTRL_C;
+    return cl_exiting ? 0 : SIGBREAKF_CTRL_C | cl_irq_mask();
 }
 
 /* Leave now if a break is already pending. */
@@ -1009,11 +1127,6 @@ static inline int cl_isnan(double value)
     return (bits & UINT64_C(0x000fffffffffffff)) != 0;
 }
 
-/* The kinds of fault a worker task can record for its parent. */
-#define CL_FAULT_NONE 0
-#define CL_FAULT_TRAP 1
-#define CL_FAULT_PANIC 2
-
 /* Set once the program creates a worker task. A worker is a plain Exec task
  * that must not print or exit, so a fault on one is recorded for its parent
  * instead; programs without workers keep this null and never link that path. */
@@ -1038,6 +1151,9 @@ static void cl_write_fault_line(const char *code, const char *message)
  * leg reads it from the program's standard output. */
 static inline void cl_trap(const char *code, const char *message)
 {
+    if (cl_irq_escape != NULL) {
+        cl_irq_fault_fn(CL_FAULT_TRAP, code, (const unsigned char *)message, 0);
+    }
     if (cl_worker_fault_fn != NULL) {
         cl_worker_fault_fn(CL_FAULT_TRAP, code, (const unsigned char *)message, 0);
     }
@@ -1059,6 +1175,9 @@ static inline unsigned long cl_cstring_len(const char *text)
  * written exactly as they are. */
 static inline void cl_panic(const unsigned char *message, unsigned long len)
 {
+    if (cl_irq_escape != NULL) {
+        cl_irq_fault_fn(CL_FAULT_PANIC, NULL, message, len);
+    }
     if (cl_worker_fault_fn != NULL) {
         cl_worker_fault_fn(CL_FAULT_PANIC, NULL, message, len);
     }
@@ -1091,10 +1210,12 @@ typedef void (*cl_handler_fn)(void);
 static cl_handler_fn cl_vblank_handler;
 static struct Interrupt cl_vblank_server;
 static ULONG cl_vblank_token;
+static UBYTE cl_vblank_faulted;
 
 static cl_handler_fn cl_ports_handler;
 static struct Interrupt cl_ports_server;
 static ULONG cl_ports_token;
+static UBYTE cl_ports_faulted;
 
 static ULONG cl_next_token = 1;
 
@@ -1108,12 +1229,31 @@ static ULONG cl_next_token = 1;
  * registers Exec expects a server to keep. */
 static const UWORD cl_server_stub[3] = { 0x4E91, 0x7000, 0x4E75 };
 
+/* Call `handler` with an escape for a fault it raises. A faulted handler is
+ * not called again; the escape it leaves through marks it. Only `escape` is
+ * written after `setjmp`, and through a pointer, so nothing the jump returns
+ * to is indeterminate. */
+static void cl_irq_dispatch(cl_handler_fn handler, UBYTE *faulted)
+{
+    jmp_buf escape;
+    jmp_buf *outer = cl_irq_escape;
+
+    if (handler == NULL || *faulted) {
+        return;
+    }
+    cl_irq_escape = &escape;
+    if (setjmp(escape) == 0) {
+        handler();
+    } else {
+        *faulted = 1;
+    }
+    cl_irq_escape = outer;
+}
+
 /* The VBlank server's dispatch function, called through the stub. */
 static void cl_vblank_code(void)
 {
-    if (cl_vblank_handler != NULL) {
-        cl_vblank_handler();
-    }
+    cl_irq_dispatch(cl_vblank_handler, &cl_vblank_faulted);
 }
 
 /* The ports server's dispatch function, called through the stub. A handler
@@ -1122,8 +1262,18 @@ static void cl_vblank_code(void)
  * higher-priority server claims, and the servers after it still run. */
 static void cl_ports_code(void)
 {
-    if (cl_ports_handler != NULL) {
-        cl_ports_handler();
+    cl_irq_dispatch(cl_ports_handler, &cl_ports_faulted);
+}
+
+/* Prepare the main task to hear about a handler's fault: remember it and
+ * take one signal for the wake-up. Without a free signal the fault is still
+ * reported, at the next wait that returns or at exit. */
+static void cl_irq_prepare(void)
+{
+    cl_irq_fault_fn = cl_irq_fault;
+    cl_irq_main_task = FindTask(NULL);
+    if (cl_irq_signal < 0) {
+        cl_irq_signal = AllocSignal(-1);
     }
 }
 
@@ -1153,6 +1303,8 @@ ULONG cl_add_handler(cl_handler_fn handler)
     if (cl_vblank_handler != NULL) {
         RemIntServer(INTB_VERTB, &cl_vblank_server);
     }
+    cl_irq_prepare();
+    cl_vblank_faulted = 0;
     cl_vblank_handler = handler;
     cl_vblank_token = cl_take_token();
     cl_vblank_server.is_Node.ln_Type = NT_INTERRUPT;
@@ -1174,6 +1326,8 @@ ULONG cl_add_port_handler(cl_handler_fn handler)
     if (cl_ports_handler != NULL) {
         RemIntServer(INTB_PORTS, &cl_ports_server);
     }
+    cl_irq_prepare();
+    cl_ports_faulted = 0;
     cl_ports_handler = handler;
     cl_ports_token = cl_take_token();
     cl_ports_server.is_Node.ln_Type = NT_INTERRUPT;
@@ -5887,6 +6041,7 @@ void cl_video_wait_vblank(void)
     if (cl_video_ensure_graphics()) {
         WaitTOF();
     }
+    cl_irq_check_fault();
 }
 
 /* ------------------------------------------------------------------------- */
@@ -7733,6 +7888,15 @@ void cl_exit_hook(void)
         cl_ports_handler = NULL;
         cl_ports_token = 0;
         RemIntServer(INTB_PORTS, &cl_ports_server);
+    }
+    /* A handler's fault the main task never reached a wait to report is
+     * printed now that no handler can run, after any line the main task
+     * printed; the program keeps its own exit code. */
+    (void)cl_irq_print_fault();
+    if (cl_irq_signal >= 0) {
+        SetSignal(0, 1UL << cl_irq_signal);
+        FreeSignal(cl_irq_signal);
+        cl_irq_signal = -1;
     }
 
     /* Workers the program never joined. A fault one recorded and nobody

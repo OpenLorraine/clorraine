@@ -1319,7 +1319,7 @@ fn a_break_leaves_like_libnix_and_never_during_the_exit() {
         body(&shim, "static void cl_break_exit(void)"),
         &["SetSignal(0, SIGBREAKF_CTRL_C);", "fflush(stdout);", "fwrite(\"***Break\\n\", 1, 9, stdout);", "fflush(stdout);", "exit(20);"],
     );
-    assert_contains("mask", body(&shim, "static ULONG cl_break_mask(void)"), "return cl_exiting ? 0 : SIGBREAKF_CTRL_C;");
+    assert_contains("mask", body(&shim, "static ULONG cl_break_mask(void)"), "return cl_exiting ? 0 : SIGBREAKF_CTRL_C | cl_irq_mask();");
     assert_contains("check", body(&shim, "static void cl_check_break(void)"), "(SetSignal(0, 0) & cl_break_mask()) != 0");
     assert_order(
         "wait",

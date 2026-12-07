@@ -72,6 +72,7 @@ CASES=(
     "font-fault|error E11211: index out of range|fail|-"
     "device-fault|error E11211: index out of range|fail|chip"
     "handler-fault|error E11211: index out of range|fail|-"
+    "irq-handler-fault|waiting\nerror E11211: index out of range|fail|-"
     "clean-exit|clean|ok|-"
     "worker-fault|error E11210: integer division by zero|fail|-"
     "worker-fault-unjoined|error E11211: index out of range\nerror E11210: integer division by zero|fail|-"

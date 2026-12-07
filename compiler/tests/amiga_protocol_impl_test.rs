@@ -583,7 +583,8 @@ fn device_io_bounces_through_chip_memory_below_kickstart_2() {
         "do-io",
         body(&source, "LONG cl_device_do_io(void *handle, APTR data, ULONG length)"),
         &[
-            "if (length != 0 && SysBase->LibNode.lib_Version < 36",
+            "if (length != 0",
+            "&& (SysBase->LibNode.lib_Version < 36 || cl_device_command_is_raw(device))",
             "&& (TypeOfMem(data) & MEMF_CHIP) == 0) {",
             "device->bounce = AllocMem(length, MEMF_CHIP | MEMF_PUBLIC);",
             "if (device->bounce == NULL) {",

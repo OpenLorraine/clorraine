@@ -207,6 +207,10 @@ fn the_fault_line_does_not_link_formatted_output() {
             !defines_symbol(&binary, "__vfprintf_total_size"),
             "{profile}: a program with only a runtime check links the formatted-output engine"
         );
+        assert!(
+            !defines_symbol(&binary, "longjmp"),
+            "{profile}: a program without an interrupt handler links the handler's fault escape"
+        );
         let float = write_source(&scratch, "flt", FLOAT);
         let binary = build(&scratch, "flt", profile, crt, &float, Build::ReleaseUnstripped);
         assert!(
