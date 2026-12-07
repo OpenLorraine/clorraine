@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-07 18:22
-> **Progress**: 40/44 tasks (91%)
+> **Progress**: 41/44 tasks (93%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -274,7 +274,7 @@ The left-literal ordering follows its concrete twin (AR-45).
 
 > **Reasoning**: medium — docs, final gates, issue records
 
-- [ ] 6.1 Docs (AR-19): `CHANGELOG.md` Unreleased; re-read for consistency every known-limitations row Phases 1–5 removed or narrowed in both files (#159 and #229 stay).
+- [x] 6.1 Docs (AR-19): `CHANGELOG.md` Unreleased; re-read for consistency every known-limitations row Phases 1–5 removed or narrowed in both files (#159 and #229 stay). ✅ (completed: 2026-12-07 18:22; CHANGELOG Unreleased written; rows re-read for consistency; #236 row added)
 - [ ] 6.2 Emission check (AR-39) against the plan baseline `clc`, four profiles.
 - [ ] 6.3 Close-out gate: `make gate BASE=<plan baseline tree>` and `make asan`; final correctness + semantics review of the whole diff; findings recorded.
 - [ ] 6.4 Issues (AR-29): ask the owner once, then close the fixed issues with commit references, close #225 as narrowed, comment on #193; set the plan status to Done and sync the roadmap row.

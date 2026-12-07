@@ -157,6 +157,8 @@ Examples include:
   where the concrete `f < 1` reports `E10200`; write `1.0` (issue #225).
 - `unsafe { p += 1; }` on a raw pointer reports `E10602`; write
   `p = p + 1` (issue #235).
+- Generic `unsafe { return x + n; }` at a `raw` instance reports a false
+  `E10200`; write the pointer arithmetic in a concrete function (issue #236).
 - Generic arithmetic, an ordering, or `-`/`~` whose operand is a mixed
   generic operation (`(x + y) / z`, `(x + y) < z`, `~(x + y)`) is not
   judged per instance: an instance can compute in the wrong type or fail the
