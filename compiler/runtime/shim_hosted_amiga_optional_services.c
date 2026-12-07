@@ -910,6 +910,143 @@ BOOL cl_clipboard_clear(void *handle)
                               (ULONG)sizeof cl_clipboard_empty);
 }
 
+/* Write `length` bytes of text as one text clip: FORM, size, FTXT, then one
+ * CHRS chunk with the bytes and the IFF pad byte after an odd length. The
+ * clip is built in public memory and written through `cl_clipboard_write`. */
+BOOL cl_clipboard_write_text(void *handle, APTR text, ULONG length)
+{
+    ULONG pad = length & 1UL;
+    ULONG size;
+    ULONG total;
+    UBYTE *clip;
+    BOOL ok;
+
+    if (handle == NULL || (text == NULL && length != 0)) {
+        return FALSE;
+    }
+    /* FTXT, the CHRS header, the bytes, and the pad must fit the size field
+     * and the 32-bit total. */
+    if (length > 0x7FFFFFF0UL) {
+        return FALSE;
+    }
+    size = 4UL + 8UL + length + pad;
+    total = 8UL + size;
+    clip = (UBYTE *)AllocMem(total, MEMF_PUBLIC);
+    if (clip == NULL) {
+        return FALSE;
+    }
+    memcpy(clip, "FORM", 4);
+    clip[4] = (UBYTE)(size >> 24);
+    clip[5] = (UBYTE)(size >> 16);
+    clip[6] = (UBYTE)(size >> 8);
+    clip[7] = (UBYTE)size;
+    memcpy(clip + 8, "FTXTCHRS", 8);
+    clip[16] = (UBYTE)(length >> 24);
+    clip[17] = (UBYTE)(length >> 16);
+    clip[18] = (UBYTE)(length >> 8);
+    clip[19] = (UBYTE)length;
+    if (length != 0) {
+        memcpy(clip + 20, text, (size_t)length);
+    }
+    if (pad != 0) {
+        clip[20 + length] = 0;
+    }
+    ok = cl_clipboard_write(handle, (APTR)clip, total);
+    FreeMem(clip, total);
+    return ok;
+}
+
+/* The big-endian 32-bit value at `bytes`. */
+static ULONG cl_clipboard_be32(const UBYTE *bytes)
+{
+    return ((ULONG)bytes[0] << 24) | ((ULONG)bytes[1] << 16)
+         | ((ULONG)bytes[2] << 8) | (ULONG)bytes[3];
+}
+
+/* Read exactly `length` bytes at `offset` of the clip whose read ID the
+ * request holds. FALSE on an error or a short read, which means the clip
+ * ends before the bytes asked for; the caller then stops reading. */
+static BOOL cl_clipboard_read_at(cl_clipboard *clipboard, APTR data,
+                                 ULONG offset, ULONG length)
+{
+    clipboard->request->io_Command = CMD_READ;
+    clipboard->request->io_Data = (STRPTR)data;
+    clipboard->request->io_Length = length;
+    clipboard->request->io_Offset = offset;
+    if (DoIO((struct IORequest *)clipboard->request) != 0) {
+        return FALSE;
+    }
+    return clipboard->request->io_Actual == length;
+}
+
+/* Copy the first CHRS chunk of the current FTXT clip into `data`, at most
+ * `length` bytes, and return the count, or -1. The form header and each
+ * chunk header are read at their offsets, only within the size the form
+ * declares, and a short read ends the walk, so no read starts past the end of
+ * the clip. The whole walk is retried for an obsolete read ID. */
+LONG cl_clipboard_read_text(void *handle, APTR data, ULONG length)
+{
+    cl_clipboard *clipboard = (cl_clipboard *)handle;
+    LONG attempts;
+    LONG got = -1;
+
+    if (clipboard == NULL || (data == NULL && length != 0)) {
+        return -1;
+    }
+    if (!cl_clipboard_attach(clipboard)) {
+        return -1;
+    }
+    for (attempts = 0; attempts < 3; attempts++) {
+        UBYTE header[12];
+        ULONG end;
+        ULONG offset;
+        BOOL obsolete = FALSE;
+
+        got = -1;
+        clipboard->request->io_Command = CBD_CURRENTREADID;
+        if (DoIO((struct IORequest *)clipboard->request) != 0) {
+            break;
+        }
+        if (!cl_clipboard_read_at(clipboard, header, 0, 12)) {
+            obsolete = clipboard->request->io_Error == CBERR_OBSOLETEID;
+        } else if (memcmp(header, "FORM", 4) == 0 && memcmp(header + 8, "FTXT", 4) == 0
+                   && cl_clipboard_be32(header + 4) >= 4
+                   && cl_clipboard_be32(header + 4) <= 0x7FFFFFF0UL) {
+            end = 8UL + cl_clipboard_be32(header + 4);
+            offset = 12;
+            while (offset + 8UL <= end) {
+                UBYTE chunk[8];
+                ULONG size;
+
+                if (!cl_clipboard_read_at(clipboard, chunk, offset, 8)) {
+                    obsolete = clipboard->request->io_Error == CBERR_OBSOLETEID;
+                    break;
+                }
+                size = cl_clipboard_be32(chunk + 4);
+                if (size > end - offset - 8UL) {
+                    break;
+                }
+                if (memcmp(chunk, "CHRS", 4) == 0) {
+                    ULONG count = size < length ? size : length;
+                    if (count == 0
+                        || cl_clipboard_read_at(clipboard, data, offset + 8UL, count)) {
+                        got = (LONG)count;
+                    } else {
+                        obsolete = clipboard->request->io_Error == CBERR_OBSOLETEID;
+                    }
+                    break;
+                }
+                offset += 8UL + size + (size & 1UL);
+            }
+        }
+        if (!obsolete) {
+            break;
+        }
+    }
+    cl_clipboard_detach(clipboard);
+    return got;
+}
+
 /* ------------------------------------------------------------------------- */
 /* Serial, parallel, and printer.                                            */
 /* ------------------------------------------------------------------------- */

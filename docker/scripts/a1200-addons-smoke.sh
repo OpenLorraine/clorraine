@@ -51,6 +51,7 @@ peer_pid=""
 # it. clip-raw reads the clipboard while unit 0 still holds no clip: that
 # empty read is the one that used to hold off every later write. clip-reject
 # checks that a raw clip is refused and a clear leaves the empty FTXT clip.
+# clip-text writes and reads text clips through the FTXT/CHRS helpers.
 # card-twice
 # asks for card.resource twice; asking must not remove it. Each entry is
 # `<probe>|<result file>|<expected line>`; the Makefile recipe builds every
@@ -63,6 +64,7 @@ PROBES=(
     "clip-raw|clipraw.txt|clipraw: ok w2 true"
     "clip-iff|clipiff.txt|clip: ok r1 8 r2 24 r3 24 c 109"
     "clip-reject|clipreject.txt|clipreject: ok w1 false w2 true r1 24 r2 12"
+    "clip-text|cliptext.txt|cliptext: ok w true r1 32 t1 12 same true cut 2 r2 24 pad true t2 3 t3 0 t4 2 hi true t5 -1"
     "card-twice|card.txt|card: ok a true b true"
     "text-offscreen|text.txt|text: ok after"
 )

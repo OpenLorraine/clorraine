@@ -475,7 +475,7 @@ sdk-a1200-ks30-addons: sdk-bundle9-build
 CRASH_SAFETY_A1200 := pubscreen-wb region-free guide-late clip-raw clip-iff text-offscreen
 # It also runs the protocol probes; irq-probe runs under the interrupt-chain
 # fixture that sdk-advanced-build compiles.
-PROTOCOL_A1200 := card-twice clip-reject irq-probe
+PROTOCOL_A1200 := card-twice clip-reject clip-text irq-probe
 
 sdk-a1200-addons: sdk-bundle9-build sdk-advanced-build
 	$(DOCKER_MAKE) exec CMD="cargo build --workspace --quiet$(foreach probe,$(CRASH_SAFETY_A1200), && ./target/debug/clorraine build --release --profile hosted-amiga examples/robustness/crash-safety/$(probe).clo)$(foreach probe,$(PROTOCOL_A1200), && ./target/debug/clorraine build --release --profile hosted-amiga examples/robustness/protocol/$(probe).clo)"

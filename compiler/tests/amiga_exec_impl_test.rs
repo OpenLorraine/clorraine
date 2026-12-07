@@ -583,8 +583,8 @@ fn trackdisk_raw_commands_go_through_chip_memory_on_every_kickstart() {
         "device->raw_dma = strcmp(name, \"trackdisk.device\") == 0;",
     );
     let raw = shim_function(&shim, "static int cl_device_command_is_raw(");
-    assert_contains("raw-command", &raw, "& ~TDF_EXTCOM");
-    assert_contains("raw-command", &raw, "command == TD_RAWREAD || command == TD_RAWWRITE");
+    assert_contains("raw-command", &raw, "& ~CL_TDF_EXTCOM");
+    assert_contains("raw-command", &raw, "command == CL_TD_RAWREAD || command == CL_TD_RAWWRITE");
     let do_io = shim_function(&shim, "LONG cl_device_do_io(void *handle");
     assert_contains(
         "raw-bounce",

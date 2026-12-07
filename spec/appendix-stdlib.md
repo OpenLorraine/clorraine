@@ -981,7 +981,12 @@ ownership rule to a created packet or a received reply.
 fresh clip (`io_ClipID=0`), writes the whole clip, and sends `CMD_UPDATE`;
 `clipboardRead` obtains the current read ID and reads at most the caller’s
 buffer. Both retry `CBERR_OBSOLETEID` a bounded number of times.
-`clipboardClear` writes an empty clip.
+`clipboardClear` writes an empty clip. `clipboardWriteText` writes `text` as
+one text clip: `FORM`, size, `FTXT`, then one `CHRS` chunk holding the text's
+bytes, with the IFF pad byte after an odd length. `clipboardReadText` copies
+the bytes of the first `CHRS` chunk of the current `FTXT` clip into `buf`, at
+most `len(buf)` of them. Both pass bytes through unchanged (IFF `FTXT` text is
+Latin-1; no character-set conversion), and neither reads past the clip's end.
 
 | API | Returns | Rules |
 |---|---|---|
@@ -990,6 +995,8 @@ buffer. Both retry `CBERR_OBSOLETEID` a bounded number of times.
 | `clipboardWrite(borrow, data)` | `bool` | write + update |
 | `clipboardRead(borrow, buf)` | `i32` | bounded; -1 error |
 | `clipboardClear(borrow)` | `bool` | empty FTXT form (`FORM`, size 4, `FTXT`) |
+| `clipboardWriteText(borrow, text: str)` | `bool` | `FORM`/`FTXT`/`CHRS` (+pad) clip; write + update |
+| `clipboardReadText(borrow, buf: u8[])` | `i32` | first `CHRS` bytes, bounded; -1 when not `FTXT`, no `CHRS`, or the read fails |
 
 ### 14.19 Serial, parallel, printer (`std.amiga.devices`)
 

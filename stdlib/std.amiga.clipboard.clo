@@ -32,6 +32,10 @@ ffi stdclipboard {
     func cl_clipboard_read(borrow clipboard: Clipboard, data: raw u8,
                            length: u32): i32;
     func cl_clipboard_clear(borrow clipboard: Clipboard): bool;
+    func cl_clipboard_write_text(borrow clipboard: Clipboard, text: raw u8,
+                                 length: u32): bool;
+    func cl_clipboard_read_text(borrow clipboard: Clipboard, data: raw u8,
+                                length: u32): i32;
 }
 
 /// Checks that the clipboard unit can be opened and returns a handle that
@@ -74,4 +78,29 @@ export func clipboardRead(borrow clipboard: Clipboard,
 /// type `FTXT`. A read afterwards returns those 12 bytes.
 export func clipboardClear(borrow clipboard: Clipboard): bool {
     return cl_clipboard_clear(clipboard);
+}
+
+/// Writes `text` as one text clip and marks it current; true on success.
+///
+/// The clip is a `FORM` of type `FTXT` holding one `CHRS` chunk with the
+/// text's bytes, followed by the IFF pad byte when the length is odd. The
+/// bytes are written as they are: IFF text is Latin-1, and no character-set
+/// conversion is made. Empty text writes a `CHRS` chunk of length 0.
+export func clipboardWriteText(borrow clipboard: Clipboard, text: str): bool {
+    unsafe {
+        return cl_clipboard_write_text(clipboard, raw u8(text.ptr), u32(len(text)));
+    }
+}
+
+/// Copies the bytes of the first `CHRS` chunk of the current clip into `buf`,
+/// at most `len(buf)` of them, and returns the count.
+///
+/// Returns -1 when the clip is not a `FORM` of type `FTXT`, has no `CHRS`
+/// chunk, or cannot be read. The chunks are found from their headers, and no
+/// read goes past the end of the clip. An empty `buf` reads nothing for the
+/// text and returns 0 when the clip has a `CHRS` chunk.
+export func clipboardReadText(borrow clipboard: Clipboard, borrow buf: u8[]): i32 {
+    unsafe {
+        return cl_clipboard_read_text(clipboard, raw u8(buf.ptr), u32(len(buf)));
+    }
 }

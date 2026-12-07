@@ -49,7 +49,7 @@ The Bundle 9 services are runtime-proven at these baselines:
 | Commodities | A600/KS2.05 | Broker open, duplicate rejection, close, reopen |
 | Locale | A600/KS2.05 | Default locale language, country, GMT, format |
 | ARexx | A600/KS2.05 | Typed message create/send/receive/reply/reclaim |
-| Clipboard | A600/KS2.05 and A1200/KS3.1 | Whole-clip write and `CMD_UPDATE`; IFF read of part of a clip, exactly the clip, and a larger buffer, each followed by a write that returns (both baselines); a refused raw write, a read on the empty unit, and an IFF write that returns (A1200); a raw clip refused and a clear that reads back the empty FTXT clip (both baselines) |
+| Clipboard | A600/KS2.05 and A1200/KS3.1 | Whole-clip write and `CMD_UPDATE`; IFF read of part of a clip, exactly the clip, and a larger buffer, each followed by a write that returns (both baselines); a refused raw write, a read on the empty unit, and an IFF write that returns (A1200); a raw clip refused and a clear that reads back the empty FTXT clip (both baselines); text written and read through the `FTXT`/`CHRS` helpers, padded, cut, empty, after a `FONS` chunk, and refused for a non-text clip (A1200) |
 | Serial/parallel/printer | A600/KS2.05 | Typed open and close; data paths are impl-tested |
 | Nonvolatile | A600/KS3.1 | 23-byte store/get/delete round-trip; a 23-byte store of a 30-byte array reads back zero padding |
 
@@ -64,8 +64,9 @@ These are deliberate boundaries, not hidden gaps:
   `CAT` and `LIST` clips, returns false and writes nothing. (The 2.04 and 3.1
   devices discard raw data on an empty unit and store it padded to eight bytes
   once a clip exists.) Text is a
-  `FORM … FTXT` with a `CHRS` chunk, which the program builds itself: there is
-  no text helper yet (issue #146). `clipboardClear` writes the empty text clip (`FORM`, size
+  `FORM … FTXT` with a `CHRS` chunk: `clipboardWriteText` builds it and
+  `clipboardReadText` returns the first `CHRS` chunk's bytes, with no
+  character-set conversion. `clipboardClear` writes the empty text clip (`FORM`, size
   4, `FTXT`).
 - **Clipboard** handles open their unit only for each write or read. On the
   2.04 and 3.1 `clipboard.device`, a read that returns no data, or one that

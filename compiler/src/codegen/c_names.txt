@@ -958,6 +958,9 @@ CLOSEWINDOW
 CLVALUE
 CL_ALERT_MESSAGE_MAX
 CL_BADDR
+CL_DOS_CALL1
+CL_DOS_CALL1_VOID
+CL_DOS_CALL2
 CL_DOS_NAME_CAP
 CL_EVENT_ACTIVE
 CL_EVENT_CLOSE
@@ -1060,6 +1063,9 @@ CL_STR_KIND_U32
 CL_TASK_MAGIC
 CL_TASK_STACK_MAX
 CL_TASK_STACK_MIN
+CL_TDF_EXTCOM
+CL_TD_RAWREAD
+CL_TD_RAWWRITE
 CL_TEXT_PEN_LIMIT
 CL_VIDEO_COLOR_BASE
 CL_VIDEO_COPPER_MAX
@@ -1593,6 +1599,7 @@ DMA_Continue
 DMA_NoModify
 DMA_ReadFromRAM
 DMODECOUNT
+DOSBase
 DOSFALSE
 DOSNAME
 DOSTRUE
@@ -7372,6 +7379,7 @@ cl_check_break
 cl_clear
 cl_clipboard
 cl_clipboard_attach
+cl_clipboard_be32
 cl_clipboard_clear
 cl_clipboard_close
 cl_clipboard_detach
@@ -7379,7 +7387,10 @@ cl_clipboard_empty
 cl_clipboard_is_form
 cl_clipboard_open
 cl_clipboard_read
+cl_clipboard_read_at
+cl_clipboard_read_text
 cl_clipboard_write
+cl_clipboard_write_text
 cl_close_device
 cl_close_library
 cl_close_screen
@@ -7411,6 +7422,7 @@ cl_device_alloc
 cl_device_check_io
 cl_device_close
 cl_device_command
+cl_device_command_is_raw
 cl_device_copy_out
 cl_device_discard
 cl_device_do_io
@@ -7550,6 +7562,22 @@ cl_hook_set_result
 cl_hook_trampoline
 cl_icon_open
 cl_input_state
+cl_irq_check_fault
+cl_irq_dispatch
+cl_irq_escape
+cl_irq_fault
+cl_irq_fault_code
+cl_irq_fault_fn
+cl_irq_fault_kind
+cl_irq_fault_message
+cl_irq_fault_reported
+cl_irq_main_task
+cl_irq_mask
+cl_irq_panic_len
+cl_irq_panic_text
+cl_irq_prepare
+cl_irq_print_fault
+cl_irq_signal
 cl_isnan
 cl_join_task
 cl_kept_count
@@ -7628,10 +7656,13 @@ cl_parallel
 cl_parallel_close
 cl_parallel_open
 cl_parallel_write
+cl_port_delete
 cl_port_holds
 cl_port_keep
 cl_port_kept
+cl_port_new
 cl_ports_code
+cl_ports_faulted
 cl_ports_handler
 cl_ports_server
 cl_ports_token
@@ -7877,6 +7908,7 @@ cl_utility_open
 cl_utility_pool
 cl_utility_pool_release
 cl_vblank_code
+cl_vblank_faulted
 cl_vblank_handler
 cl_vblank_server
 cl_vblank_token
@@ -7995,6 +8027,7 @@ cl_worker_print_fault
 cl_worker_unlink
 cl_write
 cl_write_bytes
+cl_write_fault_line
 cl_write_line
 cl_write_utility_block
 cl_zero
@@ -8295,6 +8328,7 @@ isunorderedl
 isupper
 isxdigit
 itoa
+jmp_buf
 key_t
 labs
 ldexp
@@ -8333,6 +8367,7 @@ logf
 logl
 lognp1
 lognp1f
+longjmp
 lrint
 lrintf
 lrintl
@@ -8510,6 +8545,7 @@ send
 sendmsg
 sendto
 setbuf
+setjmp
 setnetent
 setprotoent
 setservent

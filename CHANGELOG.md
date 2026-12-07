@@ -2,7 +2,22 @@
 
 ## [Unreleased]
 
+### Added
+
+- `std.amiga.clipboard`: `clipboardWriteText` writes text as one IFF `FTXT`
+  clip with a `CHRS` chunk, and `clipboardReadText` reads the first `CHRS`
+  chunk's bytes back (spec appendix §14.18) (#146).
+
 ### Changed
+
+- Amiga programs carry a much smaller runtime: the fault line is written
+  without `printf`, the shim's DOS calls are inline library calls, and
+  message ports no longer come from amiga.lib, so a program links only the
+  pieces it uses. A release `hello` for `hosted-amiga` drops from 23,680 to
+  6,676 bytes of `.text`, and the scored benchmarks from 42% to 72% (#85,
+  #86).
+- Integer formatting on the 68000 divides in 16 bits below 65,536, so the
+  `strings` benchmark runs 18.5% fewer instructions (#87).
 
 These programs were accepted and are now rejected, because their emitted C
 did not build, computed a wrong value, or silently dropped code.
@@ -49,6 +64,14 @@ Programs that were already rejected now report each cause once.
 
 ### Fixed
 
+- Menu item labels are drawn in the screen's detail pen, so they show on
+  custom screens and on Workbench instead of matching the menu box (#142).
+- `deviceDoIO` and `deviceSetBuffer` use chip memory for
+  `trackdisk.device`'s raw reads and writes on every Kickstart, not only
+  below 2.0 (#145).
+- A runtime fault or panic inside an interrupt handler no longer crashes the
+  machine: the handler stops being called and the main task reports the
+  fault line with exit code 20 at its next wait (#95).
 - Ctrl+C during `clorraine run --emulator` stops FS-UAE and removes the
   private `clorraine-emulator-*` run folder, on Windows and Linux, as a run
   that ends normally does (#152).

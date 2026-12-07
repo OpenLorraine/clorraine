@@ -43,7 +43,6 @@
 #include <hardware/dmabits.h>
 #include <devices/audio.h>
 #include <devices/timer.h>
-#include <devices/trackdisk.h>
 #include <proto/diskfont.h>
 #include <proto/layers.h>
 /* `dos/dos.h` declares the `BPTR` file-handle type the ABI mapping uses; the
@@ -4714,12 +4713,20 @@ void *cl_open_device(char *name, LONG unit, ULONG flags)
     return cl_device_recorded(device);
 }
 
-/* The trackdisk raw-transfer commands (TD_RAWREAD, TD_RAWWRITE, and their
- * extended ETD_ forms), which bypass the device's own chip-memory copy. */
+/* trackdisk.device's raw-transfer commands, TD_RAWREAD (16) and TD_RAWWRITE
+ * (17), and the extended-command bit (TDF_EXTCOM) of their ETD_ forms. They
+ * are spelled here rather than through devices/trackdisk.h, whose many names
+ * would otherwise join the runtime's reserved C names. */
+#define CL_TD_RAWREAD 16
+#define CL_TD_RAWWRITE 17
+#define CL_TDF_EXTCOM 0x8000
+
+/* True for a trackdisk raw-transfer command, which bypasses the device's own
+ * chip-memory copy. */
 static int cl_device_command_is_raw(const cl_device *device)
 {
-    UWORD command = (UWORD)(device->request.io_Command & ~TDF_EXTCOM);
-    return device->raw_dma && (command == TD_RAWREAD || command == TD_RAWWRITE);
+    UWORD command = (UWORD)(device->request.io_Command & ~CL_TDF_EXTCOM);
+    return device->raw_dma && (command == CL_TD_RAWREAD || command == CL_TD_RAWWRITE);
 }
 
 /* Open console.device on an Intuition window. The window is refcounted: closing

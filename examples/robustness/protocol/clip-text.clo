@@ -1,0 +1,57 @@
+// Clipboard text probe for the 2.04 and 3.1 clipboard.device. Text written
+// with clipboardWriteText must be one FTXT clip holding one CHRS chunk, padded
+// after an odd length, and clipboardReadText must return the CHRS bytes: whole,
+// cut to a short buffer, empty for empty text, found after another chunk, and
+// -1 for a clip that is not text.
+module robustness.protocol.clip_text;
+
+import { Clipboard, openClipboard, closeClipboard, clipboardWrite,
+         clipboardRead, clipboardWriteText, clipboardReadText } from std.amiga.clipboard;
+import { slice } from std.mem;
+import { println } from std.io;
+
+func main(): i32 {
+    let opened: Clipboard? = openClipboard(0);
+    if (opened == null) {
+        println("cliptext: err open");
+        return 1;
+    }
+    let clipboard: Clipboard = opened;
+    let bytes: u8[40] = [; 0];
+    let text: u8[16] = [; 0];
+
+    // An even length: FORM 24 FTXT CHRS 12 "Hello, Amiga" is 32 bytes.
+    let w1: bool = clipboardWriteText(clipboard, "Hello, Amiga");
+    let r1: i32 = clipboardRead(clipboard, slice(bytes, 0, 40));
+    let t1: i32 = clipboardReadText(clipboard, slice(text, 0, 16));
+    let same: bool = t1 == 12 && text[0] == 72 && text[6] == 32 && text[11] == 97;
+    let cut: i32 = clipboardReadText(clipboard, slice(text, 0, 2));
+
+    // An odd length gets the pad byte: FORM 16 FTXT CHRS 3 "odd" 0 is 24.
+    let w2: bool = clipboardWriteText(clipboard, "odd");
+    let r2: i32 = clipboardRead(clipboard, slice(bytes, 0, 40));
+    let pad: bool = r2 == 24 && bytes[7] == 16 && bytes[19] == 3 && bytes[23] == 0;
+    let t2: i32 = clipboardReadText(clipboard, slice(text, 0, 16));
+
+    // Empty text: FORM 12 FTXT CHRS 0.
+    let w3: bool = clipboardWriteText(clipboard, "");
+    let t3: i32 = clipboardReadText(clipboard, slice(text, 0, 16));
+
+    // A FONS chunk before the CHRS chunk: FORM 26 FTXT FONS 4 .... CHRS 2 "hi".
+    let fons: u8[36] = [70, 79, 82, 77, 0, 0, 0, 26, 70, 84, 88, 84,
+                        70, 79, 78, 83, 0, 0, 0, 4, 0, 0, 0, 0,
+                        67, 72, 82, 83, 0, 0, 0, 2, 104, 105, 0, 0];
+    let w4: bool = clipboardWrite(clipboard, slice(fons, 0, 34));
+    let t4: i32 = clipboardReadText(clipboard, slice(text, 0, 16));
+    let hi: bool = t4 == 2 && text[0] == 104 && text[1] == 105;
+
+    // A clip that is not text: FORM 4 ILBM.
+    let ilbm: u8[12] = [70, 79, 82, 77, 0, 0, 0, 4, 73, 76, 66, 77];
+    let w5: bool = clipboardWrite(clipboard, slice(ilbm, 0, 12));
+    let t5: i32 = clipboardReadText(clipboard, slice(text, 0, 16));
+
+    closeClipboard(clipboard);
+    let wrote: bool = w1 && w2 && w3 && w4 && w5;
+    println($"cliptext: ok w {wrote} r1 {r1} t1 {t1} same {same} cut {cut} r2 {r2} pad {pad} t2 {t2} t3 {t3} t4 {t4} hi {hi} t5 {t5}");
+    return 0;
+}
