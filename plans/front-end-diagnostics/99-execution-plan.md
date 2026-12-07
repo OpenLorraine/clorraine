@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-07 11:36
-> **Progress**: 7/44 tasks (16%)
+> **Last Updated**: 2026-12-07 12:27
+> **Progress**: 9/44 tasks (20%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -116,8 +116,8 @@ kept report were renamed to state the new behavior (AR-25).
 ### Step 1.3: Internal tests and phase exit
 
 - [x] 1.3.1 Module-local tests: `Box` precedence, negated-literal fold, type-name value typing, the untyped verdict (replaces the in-module verdict test's old expectation). ✅ (completed: 2026-12-07 11:36; the verdict pins in `own/instance_check.rs` were updated with 1.2.2)
-- [ ] 1.3.2 Phase gate `make gate BASE=<phase baseline tree>`; correctness + semantics reviews; findings recorded.
-- [~] 1.3.3 Known limitations: remove the #215, #219, and #222 rows from both files and re-read the neighbouring rows. ⏳ (implemented: 2026-12-07 11:34; rows edited with the fix — no #222 row existed)
+- [x] 1.3.2 Phase gate `make gate BASE=<phase baseline tree>`; correctness + semantics reviews; findings recorded. ✅ (completed: 2026-12-07 12:27; `make gate` → check + ubsan passed on `47c3e9b8`; reviews: SR-001–SR-006, RV-001–RV-004 fixed in `cb103887`/`47c3e9b8`, one re-review clean of blocking findings; RV-101/RV-102 minor, fixed at Phase 2 start; ledger `05-findings.md`)
+- [x] 1.3.3 Known limitations: remove the #215, #219, and #222 rows from both files and re-read the neighbouring rows. ✅ (completed: 2026-12-07 12:27; #215/#219 rows removed, no #222 row existed; review added #230, #231, #232)
 
 **Verify (gate)**: `make gate BASE=<phase baseline tree>`
 

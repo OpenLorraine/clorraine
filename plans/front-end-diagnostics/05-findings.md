@@ -12,3 +12,5 @@
 | RV-002 | 1 | MAJOR | sema/expr.rs module_type_path (= SR-002) | fixed |
 | RV-003 | 1 | MAJOR | sema/ops.rs adapt_literal (= SR-003) | fixed |
 | RV-004 | 1 | MINOR | sema/expr.rs, own/instance_check.rs docs | fixed |
+| RV-101 | 1 | MINOR | sema/expr.rs reports_module_type_path | fixed (Phase 2 start) |
+| RV-102 | 1 | MINOR | stacked-negation site pin | fixed (Phase 2 start) |
