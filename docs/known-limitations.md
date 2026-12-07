@@ -560,8 +560,6 @@ toolchain, FS-UAE, the VS Code extension, and a starter project; see
   root, and the installer uses `C:\ProgramData\Clorraine`.
 - **SSH logons.** The rc24 compiler does not start from an SSH logon; run the
   CLI in the signed-in desktop session.
-- **Interrupted emulator runs.** Ctrl+C during `run --emulator` leaves the
-  FS-UAE window open and the `%TEMP%\clorraine-emulator-*` folder behind (#152).
 - **Paths.** Network-share (UNC) workspaces, paths longer than 260 characters,
   and a temporary-folder path (`%TMP%`, normally the same as `%TEMP%`)
   containing a comma are not supported.

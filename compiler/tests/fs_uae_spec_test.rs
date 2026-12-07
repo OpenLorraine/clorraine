@@ -605,3 +605,50 @@ fn the_a500_profile_also_runs_through_the_verified_runner() {
         "the wrapper always uses the nix20 runtime"
     );
 }
+
+/// Ctrl+C ends the driver without unwinding. The emulator must not outlive
+/// it, and the private run must not stay behind, exactly as when the run ends
+/// normally. The fake emulator ignores the interrupt, as a GUI emulator
+/// window does, so only the driver's cleanup can stop it.
+#[test]
+fn an_interrupted_run_stops_the_emulator_and_removes_the_private_run() {
+    let s = Scratch::new("interrupt");
+    let toolchain = s.toolchain("toolchain");
+    let body = "\
+        trap '' INT\n\
+        printf '%s\\n' \"$$\" > \"$TEST_LOG/emulator.pid\"\n\
+        while :; do sleep 1; done\n";
+    let emulator = s.fs_uae("fs-uae", "3.2.35", body);
+    let rom = s.rom("kickstart.rom", 524_299);
+    let args = run_args(&toolchain, Some(&emulator), Some(&rom), "hosted-amiga", &[]);
+    let mut driver = s.spawn_in_own_group(&argv(&args), &[]);
+    let started = Instant::now();
+    while !s.logs_path("emulator.pid").exists() {
+        assert!(started.elapsed() < Duration::from_secs(30), "the emulator never started");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let pid = s.log("emulator.pid");
+    let pid = pid.trim().to_owned();
+    let private = recorded_private(&s);
+    assert!(private.is_dir(), "the run is staged before the interrupt");
+    // A terminal's Ctrl+C: SIGINT to the driver's whole foreground group.
+    let status = std::process::Command::new("kill")
+        .args(["-INT", "--", &format!("-{}", driver.id())])
+        .status()
+        .expect("send the interrupt");
+    assert!(status.success(), "the interrupt was delivered");
+    let _ = driver.wait();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while (Path::new(&format!("/proc/{pid}")).exists() || private.exists())
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let alive = Path::new(&format!("/proc/{pid}")).exists();
+    if alive {
+        let _ = std::process::Command::new("kill").args(["-KILL", &pid]).status();
+    }
+    assert!(!alive, "the emulator must not outlive an interrupted driver");
+    assert!(!private.exists(), "the interrupted run's private directory is removed");
+}

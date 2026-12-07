@@ -1,7 +1,7 @@
 # Task T-09.3: v1.5.0 small fixes (#138, #154, #144, #214, #152)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 7/11 tasks (64%)
+> **Progress**: 9/11 tasks (82%)
 > **Reasoning**: medium — five bounded fixes, each with its own regression check
 > **Release**: v1.5.0 milestone (Committed); B1 gate rule — no `codegen/`, `ir/`, or `own/` move/drop/lowering change
 
@@ -37,8 +37,8 @@ that fails without the fix and a known-limitations update.
 - [x] 3.1 #144 source check: the shared hosted-amiga shim names no V36+ field, flag, or constant outside its 2.0+ guards (test fails on a seeded violation) ✅ `kickstart13_shim_impl_test.rs` 4/4: reviewed uses LockPubScreen/UnlockPubScreen/GetRGB32 with their guards; seeded `WFLG_NEWLOOKMENUS` caught; all 347 bodies scanned
 - [x] 3.2 #144 docs: known-limitations states the nix13 leg checks prototypes only and names the source check ✅ §22 rewritten as a design limit naming the check; site summary updated
 - [x] 4.1 #214 recapture `gui31-showcase.png` from the A1200/KS3.1 Workbench run; inspect it for the stray labels ✅ the program's native `gui31.cscr` from an A1200/KS3.1 ROM-Workbench boot (release build), `cscr2png.py --scale 2` → 1280x512, default palette; no label left of the text and string gadgets
-- [ ] 5.1 #152 reproduce on winbox; implement console-control handling that stops FS-UAE and removes the folder
-- [ ] 5.2 #152 verify on winbox (desktop session); docs §17 and `docs/windows-cli.md` updated
+- [x] 5.1 #152 reproduce on winbox; implement console-control handling that stops FS-UAE and removes the folder ✅ the crate forbids unsafe, so no console handler: the driver starts itself as a guard (`__emulator-guard`) in a separate process group, holding a pipe; no `done` before EOF ⇒ kill FS-UAE, remove the run (only a `clorraine-emulator-*` dir directly in the temp folder). Linux spec case (SIGINT to the driver's group, emulator ignoring it) red on base (emulator outlives), green in 0.4 s
+- [x] 5.2 #152 verify on winbox (desktop session); docs §17 and `docs/windows-cli.md` updated ✅ real CTRL_C_EVENT to the driver console, pinned rc24 + FS-UAE 3.2.35: base left `clorraine-emulator-7796-0`; head left 0 emulators and 0 folders; winbox restored (rc24 uninstalled, ProgramData and kit removed); docs rows removed
 - [ ] 6.1 Known limitations re-evaluated (both files); CHANGELOG Unreleased entries
 - [ ] 6.2 Gate (`make gate BASE=<task baseline>`), review per AGENTS.md dispatch, close the five issues
 

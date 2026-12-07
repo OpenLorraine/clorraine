@@ -12,6 +12,7 @@
 //! and retain the private directory so the guest files remain inspectable.
 
 mod diagnostics;
+mod guard;
 mod observe;
 mod select;
 mod storage;
@@ -31,6 +32,7 @@ use super::run::RunResult;
 use crate::diag::DiagnosticFormat;
 
 use observe::Outcome;
+pub use guard::{guard_main, GUARD_COMMAND};
 pub use select::{fs_uae_version_for, kickstart_key_missing_for};
 use storage::Storage;
 
@@ -152,6 +154,10 @@ impl Emulator {
                 return diagnostics::failed();
             }
         };
+        // Held for the rest of the run: every return below drops it, which
+        // tells the guard the run ended here. An interrupt never drops it, so
+        // the guard then stops the emulator and removes the private run.
+        let _guard = guard::Guard::start(child.id(), &storage.root);
         let outcome = observe::poll(&mut child, &storage.root.join("drive"), self.timeout);
         let terminated = observe::terminate(&mut child);
         if !terminated {

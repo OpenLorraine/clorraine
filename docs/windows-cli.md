@@ -202,9 +202,6 @@ Installed apps** (`amiga-gcc version 16.2-rc24`).
   (such as `C:\Program Files`); `clorraine setup` refuses such a root.
 - The CLI cannot start the rc24 compiler from an SSH logon; use a terminal in
   your signed-in desktop session.
-- Stopping `run --emulator` with Ctrl+C leaves the FS-UAE window open and its
-  `%TEMP%\clorraine-emulator-*` folder behind; close the window and delete the
-  folder.
 - Network-share (UNC) workspaces, paths longer than 260 characters, and a
   temporary-folder path (`%TMP%`, normally the same as `%TEMP%`) containing a
   comma are not supported.

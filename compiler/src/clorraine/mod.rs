@@ -60,6 +60,11 @@ pub fn run(args: Vec<String>) -> i32 {
 /// The marker is a parameter so tests can exercise the outside-the-container
 /// exit path without changing the filesystem layout.
 fn run_with_marker(args: Vec<String>, marker: &str) -> i32 {
+    // The emulator run's interrupt guard is the driver itself, started with a
+    // hidden first argument; it is not a user command.
+    if args.first().map(String::as_str) == Some(emulator::GUARD_COMMAND) {
+        return emulator::guard_main(&args[1..]);
+    }
     let requested = format_from_args(&args);
     match cli::parse(&args) {
         Err(message) => {

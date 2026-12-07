@@ -27,7 +27,6 @@ edge cases and their workarounds, is
 | Windows: toolchain folder | The rc24 compiler cannot run from a path with a space, such as `C:\Program Files` | The installer uses `C:\ProgramData\Clorraine`; pass `-Toolchain` only with a root without spaces |
 | Windows: Clang debug builds | Clang rejects the emitted C under `-Werror` (#151) | Use GCC (w64devkit or MSYS2 UCRT64) or set `CLORRAINE_CC` |
 | Windows: SSH logons | The rc24 compiler does not start from an SSH logon | Run the CLI in the signed-in desktop session |
-| Windows: interrupted emulator runs | Ctrl+C leaves the FS-UAE window and `%TMP%\clorraine-emulator-*` (#152) | Close the window and delete the folder |
 | Windows: path shapes | UNC workspaces, paths over 260 characters, and a comma in the `%TMP%` path are unsupported | Use a local folder with a short path |
 | Windows: unsigned binaries | SmartScreen or Defender may ask before the first run | Compare the downloads with the release `SHA256SUMS` first |
 | Host-only CI | The GitHub Actions runner does not execute the Amiga legs | Run `make verify` locally for full acceptance |

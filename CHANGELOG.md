@@ -49,6 +49,9 @@ Programs that were already rejected now report each cause once.
 
 ### Fixed
 
+- Ctrl+C during `clorraine run --emulator` stops FS-UAE and removes the
+  private `clorraine-emulator-*` run folder, on Windows and Linux, as a run
+  that ends normally does (#152).
 - `clorraine build --release` and `--size` on Linux probe the host C
   compiler's linker once and drop the GNU-only section flags when it rejects
   `--gc-sections`, instead of failing the link (#154).

@@ -87,16 +87,36 @@ impl Scratch {
     /// directories the fake helpers need for `mkdir`, `cp`, and `sleep`. A test
     /// that must hide the host's real FS-UAE passes `PATH=<tools>` in `env`.
     pub fn run(&self, args: &[&str], env: &[(&str, OsString)]) -> Output {
+        self.command(Some("60s"), args, env).output().expect("run clorraine")
+    }
+
+    /// Starts the driver without waiting, as the leader of its own process
+    /// group, so a test can deliver the interrupt a terminal's Ctrl+C sends.
+    pub fn spawn_in_own_group(&self, args: &[&str], env: &[(&str, OsString)]) -> std::process::Child {
+        use std::os::unix::process::CommandExt;
+        let mut command = self.command(None, args, env);
+        command.process_group(0);
+        command.spawn().expect("start clorraine")
+    }
+
+    /// The driver command with the isolated environment, optionally under
+    /// `timeout`.
+    fn command(&self, limit: Option<&str>, args: &[&str], env: &[(&str, OsString)]) -> Command {
         let path = std::env::join_paths([
             self.tools.clone(),
             PathBuf::from("/usr/bin"),
             PathBuf::from("/bin"),
         ])
         .expect("join test PATH");
-        let mut command = Command::new("/usr/bin/timeout");
+        let mut command = match limit {
+            Some(limit) => {
+                let mut command = Command::new("/usr/bin/timeout");
+                command.arg(limit).arg(env!("CARGO_BIN_EXE_clorraine"));
+                command
+            }
+            None => Command::new(env!("CARGO_BIN_EXE_clorraine")),
+        };
         command
-            .arg("60s")
-            .arg(env!("CARGO_BIN_EXE_clorraine"))
             .args(args)
             .current_dir(&self.work)
             .env("HOME", &self.home)
@@ -113,7 +133,7 @@ impl Scratch {
         for (name, value) in env {
             command.env(name, value);
         }
-        command.output().expect("run clorraine")
+        command
     }
 
     /// Creates a fake upstream toolchain and returns its root.
@@ -202,6 +222,11 @@ impl Scratch {
     /// Reads a helper log, returning an empty string when it does not exist.
     pub fn log(&self, name: &str) -> String {
         fs::read_to_string(self.logs.join(name)).unwrap_or_default()
+    }
+
+    /// The path of a helper log, for waiting until a helper writes it.
+    pub fn logs_path(&self, name: &str) -> PathBuf {
+        self.logs.join(name)
     }
 
     /// Reads the driver-visible helper log at `path`.
