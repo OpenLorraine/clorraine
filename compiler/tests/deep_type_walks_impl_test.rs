@@ -224,11 +224,13 @@ fn should_report_an_offsetof_extent_that_moves_the_field_it_measures() {
 
 #[test]
 fn should_report_each_extent_of_a_cycle_through_a_nested_sizeof() {
+    // The inner extent that does not fold is the one reported, at itself,
+    // not the `sizeof` around it.
     let single = program("struct A { x: u8[sizeof(u8[sizeof(A)])]; v: u32; }\n", "");
     rejects_with(
         "nested-self",
         &[("main.clo", &single)],
-        &[("error E10224: expression is not constant", &at(&single, 5, "sizeof"))],
+        &[("error E10224: expression is not constant", &at(&single, 5, "sizeof(A)"))],
     );
     let pair = program(
         "struct A { x: u8[sizeof(u8[sizeof(B)])]; }\nstruct B { y: u8[sizeof(A)]; }\n",
@@ -238,7 +240,7 @@ fn should_report_each_extent_of_a_cycle_through_a_nested_sizeof() {
         "nested-pair",
         &[("main.clo", &pair)],
         &[
-            ("error E10224: expression is not constant", &at(&pair, 5, "sizeof")),
+            ("error E10224: expression is not constant", &at(&pair, 5, "sizeof(B)")),
             ("error E10224: expression is not constant", &at(&pair, 6, "sizeof")),
         ],
     );

@@ -41,9 +41,9 @@ program's C does not build under the strict flags, stop and escalate (AR-5).
 
 `classified_references` (`consts/deps.rs:198-234`) gains two shapes (AR-13):
 
-- **`sizeof`/`offsetof`**: the constants named in the operand type's extents, and for
-  `offsetof` (and a struct operand of `sizeof`) in the struct's field extents, transitively through
-  nested struct and array types.
+- **`sizeof`/`offsetof`**: the constants named in the extents written in the operand type, at any
+  depth. A struct the operand names adds no edge: the type table measures its layout, and a field
+  edge can close a false cycle (runtime AR-44, which replaced the struct-field walk).
 - **Enum members**: for `E.m`, the constants named by the explicit values of `m` and every member
   declared before it — the same prefix `fold_enum_members(…, stop_at)` folds (`consts/mod.rs:606-608`).
   Walking later members would create false cycles (`enum E { a = 1, b, c = K }` with

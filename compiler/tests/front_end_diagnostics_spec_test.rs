@@ -1066,6 +1066,7 @@ fn should_fold_a_constant_whose_measure_only_points_at_a_struct_that_reads_it() 
         ("measure-view", "const X: usize = sizeof(T[]);\nstruct T { a: u8[X]; }", "T {}.a", "16"),
         ("measure-function", "const X: usize = sizeof(func(T): i32);\nstruct T { a: u8[X]; }", "T {}.a", "8"),
         ("measure-offsetof-later", "const X: usize = offsetof(S, b) + 3;\nstruct S { a: u8; b: u8; c: u8[X]; }", "S {}.c", "4"),
+        ("measure-function-field", "const X: usize = sizeof(S) + 1;\nstruct S { f: func(u8[X]): i32; q: u8; }\nstruct T { a: u8[X]; }", "T {}.a", "17"),
     ] {
         let (receiver, member) = field.rsplit_once('.').expect("a field path");
         let body = format!("    let v = {receiver};\n    println($\"{{len(v.{member})}}\");");

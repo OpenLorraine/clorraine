@@ -23,3 +23,5 @@
 | RV-401 | 3 | MAJOR | consts/deps.rs false cycles | fixed |
 | RV-402 | 3 | MAJOR | sema/items.rs require_constant duplicate | fixed |
 | SR-302 | 3 | MINOR | consts/deps.rs type parameter scope | fixed |
+| RV-501 | 3 | MAJOR | consts/deps.rs function-field extents (AR-44) | fixed |
+| RV-502 | 3 | MINOR | consts/deps.rs offsetof slowdown (AR-44) | fixed |
