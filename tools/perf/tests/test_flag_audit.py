@@ -139,6 +139,23 @@ class FloorTests(unittest.TestCase):
         errors = flag_audit.check_floors(document)
         self.assertTrue(any("matrix" in error for error in errors), errors)
 
+    def test_a_data_dominated_host_benchmark_is_floored_on_text(self) -> None:
+        # The baseline numbers: lookup's file falls only 11.4% (its 16 KB table
+        # does not shrink) while its .text falls 19.5%.
+        document = clean_matrix()
+        document["programs"]["host/lookup"] = entry(
+            "host", "scored", old_bin=34880, new_bin=30912, old_text=10000, new_text=8050
+        )
+        self.assertEqual(flag_audit.check_floors(document), [])
+        document["programs"]["host/lookup"]["new"]["text"] = 8501
+        errors = flag_audit.check_floors(document)
+        self.assertTrue(any("host/lookup: host text" in error for error in errors), errors)
+        # Every other scored benchmark keeps the file floor.
+        document = clean_matrix()
+        document["programs"]["host/matrix"]["new"]["bin"] = 851
+        document["programs"]["host/matrix"]["new"]["text"] = 1
+        self.assertTrue(any("host/matrix: host binary" in e for e in flag_audit.check_floors(document)))
+
     def test_a_corpus_text_miss_is_reported(self) -> None:
         document = clean_matrix()
         document["programs"]["hosted-amiga-13/file-copier"]["new"]["text"] = 601

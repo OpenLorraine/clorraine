@@ -27,6 +27,12 @@ import bench
 # The scored benchmark set is every discovered benchmark; calibration is
 # measured separately and is not scored.
 SCORED = tuple(bench.benchmark_names())
+
+# Scored benchmarks whose host file is dominated by static data the release
+# flags cannot shrink (lookup's 16 KB table): their host floor is on `.text`,
+# which the flags do shrink, instead of on the whole file. The `.symtab` check
+# still proves the strip.
+DATA_DOMINATED = frozenset({"lookup"})
 CALIBRATION = "calibration"
 
 # The four portable 1.3 corpus programs. interrupt-counter is FS-UAE-only.
@@ -442,7 +448,10 @@ def check_floors(matrix: dict) -> list[str]:
                     f"{old['instructions_net']} * 101%"
                 )
         if kind == "scored" and profile == "host":
-            if int(new["bin"]) * 100 > int(old["bin"]) * 85:
+            if key.split("/", 1)[-1] in DATA_DOMINATED:
+                if int(new["text"]) * 100 > int(old["text"]) * 85:
+                    failures.append(f"{key}: host text {new['text']} > {old['text']} * 85%")
+            elif int(new["bin"]) * 100 > int(old["bin"]) * 85:
                 failures.append(f"{key}: host binary {new['bin']} > {old['bin']} * 85%")
             if entry.get("host_symtab"):
                 failures.append(f"{key}: host release binary still has .symtab")

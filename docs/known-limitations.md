@@ -521,9 +521,8 @@ Drops are still skipped on a fault, panic, or break. The limits are:
 - **The starting directory.** `setCurrentDir` keeps the directory the program
   started in and restores it on every exit, so the Shell that started the
   program is left where it was. This is checked on Kickstart 1.3 for a normal
-  return, a fault, and Ctrl-C, by comparing the name of the Shell's directory
-  before and after; that name check would not tell a correct restore from one
-  that left the Shell at the volume's root, which source-order tests cover. A
+  return, a fault, and Ctrl-C, from `SYS:S`, by comparing the name and the lock
+  identity of the Shell's directory before and after. A
   program started from Workbench takes the same path but has no gate run.
 - **Device I/O and DMA.** Trackdisk-class reads and writes transfer by DMA
   below Kickstart 2.0, which reaches only chip memory, and

@@ -105,6 +105,50 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(sum(1 for _, sanitizer, _ in full if sanitizer), 64)
         self.assertEqual(sum(1 for _, _, target in full if target), 8)
 
+    def test_the_effect_families_carry_an_oracle(self) -> None:
+        effect_families = [
+            fuzz._calls, fuzz._drops, fuzz._generics,
+            fuzz._module_data, fuzz._identifiers, fuzz._lambdas,
+        ]
+        for generator in effect_families:
+            for seed in range(32):
+                with self.subTest(family=generator.__name__, seed=seed):
+                    generated = generator(seed)
+                    self.assertIsInstance(generated, fuzz.Generated)
+                    self.assertTrue(generated.expected_stdout.endswith("\n"))
+                    self.assertIn(f"module fuzz.S{seed};", generated.source)
+
+    def test_argument_effects_follow_source_order(self) -> None:
+        # Arguments run left to right, and a call's own arguments before it.
+        shapes = set()
+        for seed in range(64):
+            generated = fuzz._calls(seed)
+            ticks = [line for line in generated.expected_stdout.splitlines() if line.startswith("t")]
+            shapes.add(tuple(ticks))
+        self.assertEqual(
+            shapes,
+            {("t1", "t2", "t4", "t5", "t3", "t6", "t7"), ("t2", "t3", "t1", "t4", "t5", "t6", "t7")},
+        )
+
+    def test_defer_bodies_run_in_reverse_at_scope_end(self) -> None:
+        for seed in range(64):
+            lines = fuzz._drops(seed).expected_stdout.splitlines()
+            self.assertEqual(lines[-3:], ["end", "d3", "d1"], f"seed {seed}")
+            if "in" in lines:
+                self.assertEqual(lines[lines.index("in") + 1], "d2", f"seed {seed}")
+
+    def test_identifiers_are_never_clorraine_keywords(self) -> None:
+        keywords = {
+            "module", "import", "export", "from", "func", "comptime", "struct", "enum",
+            "handle", "freedBy", "ffi", "intrinsic", "let", "const", "borrow", "take",
+            "defer", "unsafe", "volatile", "raw", "return", "if", "else", "while", "do",
+            "for", "in", "switch", "case", "default", "break", "continue", "i8", "i16",
+            "i32", "u8", "u16", "u32", "f32", "f64", "bool", "void", "usize", "isize",
+            "str", "cstring", "static", "true", "false", "null",
+        }
+        self.assertFalse(keywords & set(fuzz.C_NAMES))
+        self.assertEqual(len(set(fuzz.C_NAMES)), len(fuzz.C_NAMES))
+
     def test_generate_mode_is_deterministic_in_one_process(self) -> None:
         namespace = type(
             "Args", (), {"seed_start": 7, "count": 3}
@@ -126,14 +170,16 @@ class GenerationTests(unittest.TestCase):
             clc.exists(),
             "build the workspace before running the template acceptance test",
         )
-        self.assertEqual(len(fuzz.GENERATORS), 6)
+        self.assertEqual(len(fuzz.GENERATORS), 12)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for index, generator in enumerate(fuzz.GENERATORS):
                 for sample in (0, 17, 99):
                     with self.subTest(family=index, sample=sample):
+                        generated = generator(sample)
+                        text = generated.source if isinstance(generated, fuzz.Generated) else generated
                         source = root / f"main-{index}-{sample}.clo"
-                        source.write_text(generator(sample), encoding="utf-8")
+                        source.write_text(text, encoding="utf-8")
                         c_path = root / f"main-{index}-{sample}.c"
                         result = subprocess.run(
                             [

@@ -267,13 +267,255 @@ func main(): i32 {{
 """
 
 
-GENERATORS = [_narrow, _fill, _enum, _float, _shift, _struct_loop]
+@dataclass(frozen=True)
+class Generated:
+    """A generated program with the output its effects must produce."""
+
+    source: str
+    expected_stdout: str
+
+
+def _i32(value: int) -> int:
+    """Wraps `value` to a signed 32-bit integer, as `-fwrapv` arithmetic does."""
+    value &= 0xFFFFFFFF
+    return value - 0x1_0000_0000 if value & 0x8000_0000 else value
+
+
+def _calls(seed: int) -> Generated:
+    """Calls whose arguments print: arguments run left to right, inner calls
+    before the call that uses them, and template placeholders in order."""
+    a, b, c, d, e = (decide(seed, i, f"calls-{i}", 90) for i in range(1, 6))
+    k1 = 1 + decide(seed, 6, "calls-k1", 9)
+    k2 = 1 + decide(seed, 7, "calls-k2", 9)
+    nested = decide(seed, 8, "calls-shape", 2) == 0
+    if nested:
+        expr = f"combine(tick(1, {a}), tick(2, {b}), tick(3, combine(tick(4, {c}), tick(5, {d}), {e})))"
+        order = [1, 2, 4, 5, 3]
+        inner = _i32(c * k1 + d * k2 + e)
+        value = _i32(a * k1 + b * k2 + inner)
+    else:
+        expr = f"combine(tick(1, combine(tick(2, {a}), {b}, tick(3, {c}))), tick(4, {d}), tick(5, {e}))"
+        order = [2, 3, 1, 4, 5]
+        inner = _i32(a * k1 + b * k2 + c)
+        value = _i32(inner * k1 + d * k2 + e)
+    source = f"""module fuzz.S{seed};
+import {{ println }} from std.io;
+
+func tick(tag: i32, v: i32): i32 {{
+    println($"t{{tag}}");
+    return v;
+}}
+
+func combine(a: i32, b: i32, c: i32): i32 {{
+    return a * {k1} + b * {k2} + c;
+}}
+
+func main(): i32 {{
+    let r: i32 = {expr};
+    println($"v: {{r}} {{tick(6, {a})}} {{tick(7, {b})}}");
+    return 0;
+}}
+"""
+    lines = [f"t{tag}" for tag in order] + ["t6", "t7", f"v: {value} {a} {b}"]
+    return Generated(source, "\n".join(lines) + "\n")
+
+
+def _drops(seed: int) -> Generated:
+    """`defer` bodies run in reverse order at their scope's end, and an owned
+    `String` moves into a callee or another binding without a second release."""
+    word = ["amiga", "paula", "denise", "agnus", "gary"][decide(seed, 1, "drops-word", 5)]
+    inner = decide(seed, 2, "drops-inner", 2) == 0
+    moved = decide(seed, 3, "drops-move", 2) == 0
+    body = []
+    expected = []
+    body.append('    defer { println("d1"); }')
+    if inner:
+        body.append('    {')
+        body.append('        defer { println("d2"); }')
+        body.append('        println("in");')
+        body.append('    }')
+        expected += ["in", "d2"]
+    body.append(f'    let s: String = stringOf("{word}");')
+    if moved:
+        body.append('    let t: String = s;')
+        body.append('    show(t);')
+    else:
+        body.append('    show(s);')
+    expected.append(f"show {word}")
+    body.append('    defer { println("d3"); }')
+    body.append('    println("end");')
+    expected += ["end", "d3", "d1"]
+    source = f"""module fuzz.S{seed};
+import {{ println }} from std.io;
+import {{ String, stringOf }} from std.text;
+
+func show(take s: String): void {{
+    println($"show {{s}}");
+}}
+
+func main(): i32 {{
+{chr(10).join(body)}
+    return 0;
+}}
+"""
+    return Generated(source, "\n".join(expected) + "\n")
+
+
+def _generics(seed: int) -> Generated:
+    """Generic functions and structs at several instances."""
+    a, b, c, d = (decide(seed, i, f"gen-{i}", 100) for i in range(1, 5))
+    e = decide(seed, 5, "gen-e", 250)
+    f = decide(seed, 6, "gen-f", 250)
+    flag = decide(seed, 7, "gen-flag", 2) == 0
+    source = f"""module fuzz.S{seed};
+import {{ println }} from std.io;
+
+struct P<T> {{ x: T; y: T; }}
+
+func pick<T>(c: bool, a: T, b: T): T {{
+    if (c) {{
+        return a;
+    }}
+    return b;
+}}
+
+func swap<T>(p: P<T>): P<T> {{
+    return P<T> {{ x: p.y, y: p.x }};
+}}
+
+func main(): i32 {{
+    let p: P<i32> = swap(P<i32> {{ x: {a}, y: {b} }});
+    let q: P<u8> = swap(P<u8> {{ x: u8({e}), y: u8({f}) }});
+    println($"v: {{p.x}} {{p.y}} {{pick({str(flag).lower()}, {c}, {d})}} {{i32(q.x)}} {{i32(pick({str(not flag).lower()}, q.x, q.y))}}");
+    return 0;
+}}
+"""
+    picked = c if flag else d
+    # `q` is the swapped pair, so q.x is `f` and q.y is `e`.
+    picked_u8 = f if not flag else e
+    return Generated(source, f"v: {b} {a} {picked} {f} {picked_u8}\n")
+
+
+def _module_data(seed: int) -> Generated:
+    """Module-level data initialized in dependency order and updated by main."""
+    a = 1 + decide(seed, 1, "mod-a", 50)
+    b = decide(seed, 2, "mod-b", 50)
+    i = decide(seed, 3, "mod-i", 4)
+    source = f"""module fuzz.S{seed};
+import {{ println }} from std.io;
+
+const K: i32 = {a};
+let table: i32[4] = [K, K + 1, K * 2, {b}];
+let total: i32 = table[0] + table[3];
+
+func bump(n: i32): void {{
+    table[{i}] = table[{i}] + n;
+}}
+
+func main(): i32 {{
+    let t: i32 = total;
+    bump(t);
+    println($"v: {{table[0]}} {{table[1]}} {{table[2]}} {{table[3]}} {{total}}");
+    return 0;
+}}
+"""
+    table = [a, a + 1, a * 2, b]
+    total = table[0] + table[3]
+    table[i] += total
+    return Generated(source, f"v: {table[0]} {table[1]} {table[2]} {table[3]} {total}\n")
+
+
+# Names that are ordinary Clorraine identifiers but C keywords, C library
+# names, or names the AmigaOS headers and the runtime declare. The names of
+# the standard library's own `ffi` functions (`Open`, `Read`, `Write`,
+# `Close`) are left out while a user function of that name still captures the
+# library's call (issue #238).
+C_NAMES = [
+    "int", "char", "long", "short", "unsigned", "signed", "double", "float",
+    "auto", "register", "extern", "typedef", "union", "goto", "inline",
+    "restrict", "printf", "malloc", "free", "exit", "errno", "abs", "memcpy",
+    "strlen", "stdout", "EOF", "NULL", "BYTE", "LONG", "ULONG", "BOOL", "TRUE",
+    "FALSE", "Delay", "Lock", "SysBase", "DOSBase", "Signal",
+    "longjmp", "setjmp", "jmp_buf", "cl_trap", "cl_panic",
+]
+
+
+def _identifiers(seed: int) -> Generated:
+    """C keywords and library or runtime names used as Clorraine names: the
+    emitter must rename every one that would collide in C."""
+    names = []
+    for index in range(5):
+        name = C_NAMES[decide(seed, index + 1, f"id-{index}", len(C_NAMES))]
+        while name in names:
+            name = C_NAMES[(C_NAMES.index(name) + 1) % len(C_NAMES)]
+        names.append(name)
+    fn, param, local, field, ty = names
+    value = 1 + decide(seed, 6, "id-value", 100)
+    source = f"""module fuzz.S{seed};
+import {{ println }} from std.io;
+
+struct {ty.capitalize() if ty[0].islower() else ty}Box {{ {field}: i32; }}
+
+func {fn}({param}: i32): i32 {{
+    let {local}: i32 = {param} * 2;
+    return {local} + 1;
+}}
+
+func main(): i32 {{
+    let box: {ty.capitalize() if ty[0].islower() else ty}Box = {ty.capitalize() if ty[0].islower() else ty}Box {{ {field}: {fn}({value}) }};
+    println($"v: {{box.{field}}}");
+    return 0;
+}}
+"""
+    return Generated(source, f"v: {value * 2 + 1}\n")
+
+
+def _lambdas(seed: int) -> Generated:
+    """A capture-less lambda as a function value and a capturing closure
+    invoked inline that writes a borrowed local."""
+    k = 1 + decide(seed, 1, "lam-k", 9)
+    m = decide(seed, 2, "lam-m", 50)
+    a = decide(seed, 3, "lam-a", 50)
+    b = decide(seed, 4, "lam-b", 50)
+    source = f"""module fuzz.S{seed};
+import {{ println }} from std.io;
+
+func apply(f: func(i32): i32, v: i32): i32 {{
+    return f(v);
+}}
+
+func main(): i32 {{
+    let f: func(i32): i32 = (x: i32) => x * {k} + {m};
+    let counter: i32 = {a};
+    ([borrow counter] (n: i32) => {{ counter = counter + n; }})({b});
+    println($"v: {{f({b})}} {{apply(f, {a})}} {{counter}}");
+    return 0;
+}}
+"""
+    return Generated(source, f"v: {b * k + m} {a * k + m} {a + b}\n")
+
+
+GENERATORS = [
+    _narrow, _fill, _enum, _float, _shift, _struct_loop,
+    _calls, _drops, _generics, _module_data, _identifiers, _lambdas,
+]
+
+
+def generate_case(seed: int) -> tuple[str, str | None]:
+    """Generates one accepted program for `seed` and the stdout its effects
+    must produce, or `None` when only the host, sanitizer, and target legs
+    must agree."""
+    family = decide(seed, 0, "family", len(GENERATORS))
+    generated = GENERATORS[family](seed)
+    if isinstance(generated, Generated):
+        # Compared like a committed seed's golden: normalized once here.
+        return generated.source, normalize(generated.expected_stdout)
+    return generated, None
 
 
 def generate_program(seed: int) -> str:
     """Generates one accepted program for `seed`."""
-    family = decide(seed, 0, "family", len(GENERATORS))
-    return GENERATORS[family](seed)
+    return generate_case(seed)[0]
 
 
 # ---------------------------------------------------------------------------
@@ -691,10 +933,11 @@ def run_mode(args: argparse.Namespace) -> int:
 
     count = mode_counts(args.mode, args.count)
     for seed, sanitizer, target in generated_matrix(args.mode, args.seed_start, count):
+        source, expected_stdout = generate_case(seed)
         runner.run_case(
             name=f"generated-{seed}",
-            source=generate_program(seed),
-            expected_stdout=None,
+            source=source,
+            expected_stdout=expected_stdout,
             expected_fault=None,
             sanitizer=sanitizer,
             target=target,

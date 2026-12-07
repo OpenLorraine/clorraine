@@ -4,7 +4,7 @@
  * could leave damaged:
  *
  *   <tag> vertb N port 0|1 workers N view sys|other screens N windows N
- *         sprites MASK fonts N cd NAME chip N mem N
+ *         sprites MASK fonts N cd NAME key VOL:KEY chip N mem N
  *
  * - vertb: servers on the vertical-blank interrupt chain;
  * - port: 1 while a public port named "ClFaultCleanup" exists;
@@ -18,6 +18,9 @@
  * - cd: the name of the walker's current directory, which is the Shell's,
  *   since a command runs on the Shell's process; `?` when it cannot be read.
  *   A program that changed its directory must have put the Shell back;
+ * - key: that directory's lock identity, its volume and key (`?` when it
+ *   cannot be read): two directories of the same name, or a restore to the
+ *   volume's root under a root of the same name, differ here;
  * - chip: free chip memory in bytes;
  * - mem: free memory of every kind in bytes. The emulated A500 also has slow
  *   RAM, where the runtime's own structures (copper lists, layers, device
@@ -45,6 +48,7 @@
 #include <exec/lists.h>
 #include <exec/ports.h>
 #include <dos/dos.h>
+#include <dos/dosextens.h>
 #include <hardware/intbits.h>
 #include <graphics/gfxbase.h>
 #include <graphics/text.h>
@@ -61,18 +65,24 @@ struct IntuitionBase *IntuitionBase = NULL;
 /* Copies the name of the current directory into `name` (at most `size - 1`
  * characters), or `?` when it cannot be examined. The FileInfoBlock is
  * allocated, because DOS needs it longword-aligned. */
-static void current_dir_name(char *name, ULONG size)
+static void current_dir_name(char *name, ULONG size, char *key, ULONG key_size)
 {
     struct FileInfoBlock *fib;
     BPTR lock;
 
     strcpy(name, "?");
+    strcpy(key, "?");
     fib = (struct FileInfoBlock *)AllocMem((ULONG)sizeof *fib, MEMF_PUBLIC | MEMF_CLEAR);
     if (fib == NULL) {
         return;
     }
     lock = Lock((STRPTR)"", SHARED_LOCK);
     if (lock != 0) {
+        const struct FileLock *file_lock = (const struct FileLock *)BADDR(lock);
+        if (key_size >= 20) {
+            sprintf(key, "%lx:%lx", (unsigned long)file_lock->fl_Volume,
+                    (unsigned long)file_lock->fl_Key);
+        }
         if (Examine(lock, fib)) {
             ULONG n;
             for (n = 0; n + 1 < size && fib->fib_FileName[n] != '\0'; n++) {
@@ -123,6 +133,7 @@ int main(int argc, char **argv)
     ULONG sprites;
     ULONG fonts = 0;
     char cd[32];
+    char key[24];
     ULONG chip;
     ULONG mem;
     struct Screen *screen;
@@ -164,17 +175,17 @@ int main(int argc, char **argv)
         }
     }
     Permit();
-    current_dir_name(cd, (ULONG)sizeof cd);
+    current_dir_name(cd, (ULONG)sizeof cd, key, (ULONG)sizeof key);
     chip = AvailMem(MEMF_CHIP);
     mem = AvailMem(MEMF_ANY);
 
     printf("%s vertb %lu port %lu workers %lu view %s screens %lu windows %lu "
-           "sprites %lu fonts %lu cd %s chip %lu mem %lu\n",
+           "sprites %lu fonts %lu cd %s key %s chip %lu mem %lu\n",
            tag, (unsigned long)vertb, (unsigned long)port,
            (unsigned long)workers, system_view ? "sys" : "other",
            (unsigned long)screens, (unsigned long)windows,
-           (unsigned long)sprites, (unsigned long)fonts, cd, (unsigned long)chip,
-           (unsigned long)mem);
+           (unsigned long)sprites, (unsigned long)fonts, cd, key,
+           (unsigned long)chip, (unsigned long)mem);
 
     CloseLibrary((struct Library *)IntuitionBase);
     CloseLibrary((struct Library *)GfxBase);

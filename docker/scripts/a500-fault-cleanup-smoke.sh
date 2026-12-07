@@ -14,9 +14,11 @@
 # A test-only walker records the system state, including the Shell's current
 # directory, before and after every probe; the runtime must leave it exactly
 # as it found it, and each probe must print its expected output and leave
-# with its expected rc. Every case starts in SYS:, so no probe inherits a
-# directory an earlier one left; three probes change their directory and
-# return, fault, or are broken.
+# with its expected rc. Every case starts in SYS:S, below the volume's root,
+# so no probe inherits a directory an earlier one left and a restore that
+# leaves the Shell at the root changes the walker's line; the walker also
+# prints the directory lock's identity. Three probes change their directory
+# and return, fault, or are broken.
 #
 # The interrupt case runs the interrupt probe under the test-only chain
 # fixture, whose own servers sit below the probe's on the VBlank and ports
@@ -197,7 +199,7 @@ sdk bash "/work/${work_rel}/build.sh"
         index=$((index + 1))
         id="$(printf '%02d' "${index}")"
         name="${entry%%|*}"
-        echo "CD SYS:"
+        echo "CD SYS:S"
         echo "SYS:fc/walker >DF1:${id}.wb before"
         if [ "${entry##*|}" = "break" ]; then
             # One unredirected line makes this Shell the console's last
