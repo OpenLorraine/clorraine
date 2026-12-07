@@ -233,7 +233,8 @@ If you hit one, a minimal reproduction in an issue is valuable.
   by static review, host record models, and m68k runtime gates.
 - The Kickstart 1.3 build compiles against NDK 3.2 headers, so it checks that
   the code compiles, not that it uses only 1.3 names; a source check rejects
-  any unguarded 2.0+ name in the shared runtime, and the A500 gates run it.
+  an unguarded use of a listed 2.0+ name in the shared runtime's functions,
+  and the A500 gates run it.
 
 ## Reporting a limitation
 

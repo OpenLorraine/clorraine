@@ -44,17 +44,20 @@ pub(super) struct Guard {
 }
 
 impl Guard {
-    /// Starts the guard for the emulator `pid` and its private run `root`.
+    /// Starts the guard for the emulator `pid`, its private run `root`, and
+    /// its `executable`.
     ///
     /// Returns `None` when the guard cannot start; the run then proceeds
     /// unguarded, as it did before guards existed.
-    pub(super) fn start(pid: u32, root: &Path) -> Option<Guard> {
+    pub(super) fn start(pid: u32, root: &Path, executable: &Path) -> Option<Guard> {
         let exe = std::env::current_exe().ok()?;
+        let image = executable.file_name()?;
         let mut command = Command::new(exe);
         command
             .arg(GUARD_COMMAND)
             .arg(pid.to_string())
             .arg(root)
+            .arg(image)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -94,13 +97,13 @@ fn separate_from_console_interrupts(command: &mut Command) {
 #[cfg(not(any(unix, windows)))]
 fn separate_from_console_interrupts(_command: &mut Command) {}
 
-/// Runs the hidden guard command: `<pid> <run directory>`.
+/// Runs the hidden guard command: `<pid> <run directory> <emulator file name>`.
 ///
 /// Returns the process exit code: 0 when the run ended in the driver or the
 /// cleanup finished, 2 for invalid arguments, 1 when the run could not be
 /// removed.
 pub fn guard_main(args: &[String]) -> i32 {
-    let [pid, root] = args else {
+    let [pid, root, image] = args else {
         return 2;
     };
     let Ok(pid) = pid.parse::<u32>() else {
@@ -115,7 +118,7 @@ pub fn guard_main(args: &[String]) -> i32 {
     if received.ends_with(DONE) {
         return 0;
     }
-    kill(pid);
+    kill(pid, &root, image);
     for _ in 0..REMOVE_ATTEMPTS {
         match std::fs::remove_dir_all(&root) {
             Ok(()) => return 0,
@@ -139,19 +142,29 @@ fn is_private_run(root: &Path, temp: &Path) -> bool {
         && root.is_dir()
 }
 
-/// Ends the emulator process tree.
-fn kill(pid: u32) {
+/// Ends the emulator, if `pid` still names it.
+///
+/// The emulator may already have ended on the same interrupt, and its id can
+/// then belong to another process. On Linux the process must still run in
+/// the private run, which the emulator was started in; on Windows the kill
+/// is filtered to the emulator's image name.
+fn kill(pid: u32, root: &Path, image: &str) {
     #[cfg(windows)]
     let mut command = {
+        let _ = root;
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut command = Command::new("taskkill");
-        command.args(["/PID", &pid.to_string(), "/T", "/F"]);
+        command.args(["/PID", &pid.to_string(), "/FI", &format!("IMAGENAME eq {image}"), "/T", "/F"]);
         command.creation_flags(CREATE_NO_WINDOW);
         command
     };
     #[cfg(not(windows))]
     let mut command = {
+        let _ = image;
+        if !runs_in(pid, root) {
+            return;
+        }
         let mut command = Command::new("kill");
         command.args(["-KILL", &pid.to_string()]);
         command
@@ -161,6 +174,20 @@ fn kill(pid: u32) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+}
+
+/// True when process `pid` runs in `root`, or when the host cannot tell.
+#[cfg(not(windows))]
+fn runs_in(pid: u32, root: &Path) -> bool {
+    let proc = Path::new("/proc");
+    if !proc.is_dir() {
+        return true;
+    }
+    let (Ok(cwd), Ok(root)) = (std::fs::canonicalize(proc.join(pid.to_string()).join("cwd")), root.canonicalize())
+    else {
+        return false;
+    };
+    cwd == root
 }
 
 #[cfg(test)]
@@ -186,7 +213,8 @@ mod tests {
     #[test]
     fn invalid_guard_arguments_are_refused() {
         assert_eq!(guard_main(&[]), 2);
-        assert_eq!(guard_main(&["x".to_owned(), "/".to_owned()]), 2);
-        assert_eq!(guard_main(&["1".to_owned(), "/".to_owned()]), 2);
+        assert_eq!(guard_main(&["x".to_owned(), "/".to_owned(), "fs-uae".to_owned()]), 2);
+        assert_eq!(guard_main(&["1".to_owned(), "/".to_owned(), "fs-uae".to_owned()]), 2);
+        assert_eq!(guard_main(&["1".to_owned(), "/".to_owned()]), 2, "the image name is required");
     }
 }

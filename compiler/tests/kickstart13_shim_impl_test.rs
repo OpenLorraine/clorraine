@@ -8,9 +8,10 @@
 //! check, which a 1.3 header would not catch either.
 //!
 //! This check takes the compiler's place for the names that matter at run
-//! time: a 2.0+-only function, flag, tag, or structure used by the shared shim
-//! must sit in a reviewed function whose body carries the guard that keeps the
-//! A500 path away from it. A new use fails until it is guarded and reviewed;
+//! time: a listed 2.0+-only function, flag, tag, or structure used in a
+//! function body of the shared shim must sit in a reviewed function whose
+//! body carries the guard that keeps the A500 path away from it. Names
+//! outside the list, and file-scope initializers, are not checked. A new use fails until it is guarded and reviewed;
 //! a reviewed use that disappears fails until the table is trimmed.
 //!
 //! Spellings that 2.0 only renamed (`IDCMP_REFRESHWINDOW`, `WFLG_ACTIVATE`,
@@ -33,13 +34,17 @@ const V36_PLUS_NAMES: &[&str] = &[
     "NameFromLock", "SameLock", "PutStr", "VPrintf", "VFPrintf", "FPuts",
     "SetIoErr", "GetProgramName", "GetCurrentDirName", "MatchFirst", "MatchNext",
     "MatchEnd", "ParsePattern", "MatchPattern", "LockDosList", "UnLockDosList",
-    "ExAll", "Fault", "PrintFault",
+    "ExAll", "Fault", "PrintFault", "SetVBuf", "FGets", "FRead", "FWrite", "FGetC",
+    "FPutC", "GetVar", "SetVar", "DeleteVar", "StrToLong", "FilePart", "PathPart",
+    "AddPart", "SplitName", "ReadItem", "CheckSignal", "WaitForChar",
     // graphics V36+
     "AllocBitMap", "FreeBitMap", "GetBitMapAttr", "ObtainBestPenA", "ObtainBestPen",
     "ObtainPen", "ReleasePen", "LoadRGB32", "SetRGB32", "GetRGB32", "SetRGB32CM",
     "ViewPortExtra", "GetVPModeID", "ModeNotAvailable", "BMF_CLEAR",
     "BMF_DISPLAYABLE", "BMF_INTERLEAVED", "BMA_WIDTH", "BMA_HEIGHT", "BMA_DEPTH",
-    "SetMaxPen", "SetABPenDrMd", "WriteChunkyPixels",
+    "SetMaxPen", "SetABPenDrMd", "WriteChunkyPixels", "EraseRect", "TextExtent",
+    "WritePixelArray8", "ReadPixelArray8", "GetDisplayInfoData", "FindDisplayInfo",
+    "NextDisplayInfo", "BestModeIDA", "ObtainSemaphoreShared", "AttemptSemaphoreShared",
     // timer V36+
     "ReadEClock",
     // intuition V36+
@@ -50,7 +55,8 @@ const V36_PLUS_NAMES: &[&str] = &[
     "DoMethodA", "ExtNewScreen", "ExtNewWindow", "NW_EXTENDED", "NS_EXTENDED",
     "WFLG_NEWLOOKMENUS", "WFLG_NW_EXTENDED", "WFLG_HASZOOM", "IDCMP_IDCMPUPDATE",
     "IDCMP_CHANGEWINDOW", "IDCMP_MENUHELP", "IDCMP_GADGETHELP", "ZipWindow",
-    "ChangeWindowBox", "ScreenDepth", "ScreenPosition",
+    "ChangeWindowBox", "ScreenDepth", "ScreenPosition", "ResetMenuStrip",
+    "EasyStruct", "IBox", "Hook",
     // utility, gadtools, asl, workbench (V36+ libraries)
     "TagItem", "TAG_DONE", "TAG_END", "TAG_IGNORE", "TAG_MORE", "CreateGadgetA",
     "GetVisualInfoA", "FreeVisualInfo", "CreateMenusA", "LayoutMenusA",
@@ -59,7 +65,7 @@ const V36_PLUS_NAMES: &[&str] = &[
 
 /// Prefixes of 2.0+ tag and attribute families.
 const V36_PLUS_PREFIXES: &[&str] = &[
-    "WA_", "SA_", "GA_", "GTCB_", "GTST_", "GTIN_", "GTLV_", "GTMN_", "GTNM_",
+    "WA_", "SA_", "GA_", "GT_", "GTCB_", "GTST_", "GTIN_", "GTLV_", "GTMN_", "GTNM_",
     "GTTX_", "ASLFR_", "ASLFO_", "PDTA_", "DTA_", "ICA_", "PGA_", "STRINGA_",
 ];
 

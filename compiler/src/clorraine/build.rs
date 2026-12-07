@@ -230,26 +230,64 @@ mod tests {
         );
     }
 
-    /// Writes an executable stand-in compiler that rejects `--gc-sections`, as
-    /// a non-GNU linker does, and otherwise records its arguments next to the
-    /// output it creates.
+    /// Writes an executable stand-in compiler that records its arguments next
+    /// to its `-o` output and then, when `gnu` is false, rejects
+    /// `--gc-sections` as a non-GNU linker does.
     #[cfg(unix)]
-    fn non_gnu_compiler(dir: &Path) -> std::path::PathBuf {
+    fn stand_in_compiler(dir: &Path, gnu: bool) -> std::path::PathBuf {
         use std::os::unix::fs::PermissionsExt;
-        let path = dir.join("non-gnu-cc");
+        let path = dir.join(if gnu { "gnu-cc" } else { "non-gnu-cc" });
+        let reject = if gnu {
+            ""
+        } else {
+            "case \" $* \" in *' -Wl,--gc-sections '*) echo 'ld: unknown option: --gc-sections' >&2; exit 1;; esac\n"
+        };
         std::fs::write(
             &path,
-            "#!/bin/sh\n\
-             out=\nprev=\n\
-             for a in \"$@\"; do\n\
-             case \"$a\" in -Wl,--gc-sections) echo 'ld: unknown option: --gc-sections' >&2; exit 1;; esac\n\
-             if [ \"$prev\" = -o ]; then out=\"$a\"; fi; prev=\"$a\"\n\
-             done\n\
-             echo \"$@\" > \"$out.args\"; : > \"$out\"\n",
+            format!(
+                "#!/bin/sh\n\
+                 out=\nprev=\n\
+                 for a in \"$@\"; do\n\
+                 if [ \"$prev\" = -o ]; then out=\"$a\"; fi; prev=\"$a\"\n\
+                 done\n\
+                 echo \"$@\" > \"$out.args\"\n\
+                 {reject}\
+                 : > \"$out\"\n"
+            ),
         )
         .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path
+    }
+
+    /// `compile`, retried while the stand-in script is still busy: another
+    /// test thread that forks while the script is being written holds it open
+    /// for writing until its own exec, and running it then fails with "Text
+    /// file busy".
+    #[cfg(unix)]
+    fn compile_stand_in(tool: &Tool, mode: BuildMode, bin: &Path, cc: &Path) -> Result<(), IceError> {
+        let mut attempts = 0;
+        loop {
+            match compile(tool, mode, Path::new("emitted.c"), bin, Some(cc)) {
+                Err(error) if error.first_error.contains("Text file busy") && attempts < 50 => {
+                    attempts += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                result => return result,
+            }
+        }
+    }
+
+    /// The release and size lines of the Linux host tool.
+    #[cfg(unix)]
+    fn gnu_host_tool() -> Tool {
+        Tool {
+            program: "cc",
+            base: &["-std=c99"],
+            release: &["-O2", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", "-s"],
+            size: &["-Os", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", "-s"],
+            libs: &[],
+        }
     }
 
     #[cfg(unix)]
@@ -264,17 +302,11 @@ mod tests {
     #[test]
     fn a_host_linker_that_rejects_gc_sections_gets_the_plain_optimized_line() {
         let dir = scratch("nongnu");
-        let cc = non_gnu_compiler(&dir);
+        let cc = stand_in_compiler(&dir, false);
         let bin = dir.join("prog");
-        let tool = Tool {
-            program: "cc",
-            base: &["-std=c99"],
-            release: &["-O2", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", "-s"],
-            size: &["-Os", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", "-s"],
-            libs: &[],
-        };
+        let tool = gnu_host_tool();
         for (mode, expected) in [(BuildMode::Release, "-O2"), (BuildMode::Size, "-Os")] {
-            compile(&tool, mode, Path::new("emitted.c"), &bin, Some(&cc))
+            compile_stand_in(&tool, mode, &bin, &cc)
                 .unwrap_or_else(|error| panic!("{mode:?}: the fallback line must build: {error}"));
             let args = std::fs::read_to_string(dir.join("prog.args")).unwrap();
             assert_eq!(args.trim(), format!("-std=c99 {expected} -o {} emitted.c", bin.display()));
@@ -284,18 +316,34 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_host_linker_that_accepts_gc_sections_keeps_the_gnu_line() {
+        let dir = scratch("gnu");
+        let cc = stand_in_compiler(&dir, true);
+        let bin = dir.join("prog");
+        let tool = gnu_host_tool();
+        compile_stand_in(&tool, BuildMode::Release, &bin, &cc)
+            .unwrap_or_else(|error| panic!("the GNU line must build: {error}"));
+        let args = std::fs::read_to_string(dir.join("prog.args")).unwrap();
+        assert_eq!(
+            args.trim(),
+            format!(
+                "-std=c99 -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -s -o {} emitted.c",
+                bin.display()
+            )
+        );
+        assert!(dir.join("prog.probe.args").exists(), "the probe ran once");
+        assert!(!dir.join("prog.probe").exists(), "the probe output is removed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_debug_build_never_probes_the_linker() {
         let dir = scratch("debug");
-        let cc = non_gnu_compiler(&dir);
+        let cc = stand_in_compiler(&dir, false);
         let bin = dir.join("prog");
-        let tool = Tool {
-            program: "cc",
-            base: &["-std=c99"],
-            release: &["-O2", "-Wl,--gc-sections"],
-            size: &["-Os", "-Wl,--gc-sections"],
-            libs: &[],
-        };
-        compile(&tool, BuildMode::Debug, Path::new("emitted.c"), &bin, Some(&cc))
+        let tool = gnu_host_tool();
+        compile_stand_in(&tool, BuildMode::Debug, &bin, &cc)
             .unwrap_or_else(|error| panic!("the debug line must build: {error}"));
         assert!(!dir.join("prog.probe.args").exists(), "a debug build runs no probe");
         let _ = std::fs::remove_dir_all(&dir);

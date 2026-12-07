@@ -53,8 +53,9 @@ Programs that were already rejected now report each cause once.
   private `clorraine-emulator-*` run folder, on Windows and Linux, as a run
   that ends normally does (#152).
 - `clorraine build --release` and `--size` on Linux probe the host C
-  compiler's linker once and drop the GNU-only section flags when it rejects
-  `--gc-sections`, instead of failing the link (#154).
+  compiler's linker once and use the plain `-O2`/`-Os` line (no section
+  collection, no strip) when it rejects `--gc-sections`, instead of failing
+  the link (#154).
 - A generic struct field whose extent is a `const` (`struct V<T> { a: T[K]; }`)
   is a fixed array, not a view, so its instances build (#177).
 - Constant chains through `sizeof`, `offsetof`, enum members, and `len` fold

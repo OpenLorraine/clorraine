@@ -154,12 +154,15 @@ impl Emulator {
                 return diagnostics::failed();
             }
         };
-        // Held for the rest of the run: every return below drops it, which
-        // tells the guard the run ended here. An interrupt never drops it, so
-        // the guard then stops the emulator and removes the private run.
-        let _guard = guard::Guard::start(child.id(), &storage.root);
+        // Armed until the emulator's termination is settled: dropping it tells
+        // the guard the run ended here. An interrupt before that never drops
+        // it, so the guard then stops the emulator and removes the private
+        // run. Once the emulator is reaped its id can be reused, and a
+        // retained run must stay, so the guard is released right away.
+        let guard = guard::Guard::start(child.id(), &storage.root, &self.executable);
         let outcome = observe::poll(&mut child, &storage.root.join("drive"), self.timeout);
         let terminated = observe::terminate(&mut child);
+        drop(guard);
         if !terminated {
             let result = observe::outcome_result(&outcome);
             return diagnostics::fail_retained(

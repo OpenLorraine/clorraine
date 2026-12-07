@@ -445,7 +445,7 @@ C-hook trampoline surfaces.
 
 | Area | Limitation | Workaround |
 |---|---|---|
-| Release programs | Programs built by `clorraine build --release` on Linux host, `hosted-amiga`, or `hosted-amiga-13` are optimized, section-GC'd, and stripped; function names are absent from the artifact. Freestanding and non-Linux host release builds keep symbols. | Build without `--release` for a symbol-bearing artifact; use the release build for size and the debug build for diagnosis. |
+| Release programs | Programs built by `clorraine build --release` on Linux host, `hosted-amiga`, or `hosted-amiga-13` are optimized, section-GC'd, and stripped; function names are absent from the artifact. Freestanding and non-Linux host release builds, and a Linux host build whose C compiler's linker rejects `--gc-sections`, use the plain `-O2`/`-Os` line: no section collection and no strip, so they keep symbols. | Build without `--release` for a symbol-bearing artifact; use the release build for size and the debug build for diagnosis. |
 | Size mode | `clorraine build --size` / `run --size` compiles with `-Os` and the same release processing as `--release`. It is opt-in because the trade is workload-dependent: on the current scored suite the m68k `.text` is roughly neutral after section GC, host `.text` falls by up to about 12%, and the net instruction count can improve (`matrix` −7.9%) or regress (`moves` +31.3%, `strings` +0.3%). `--release` remains the `-O2` line; the default build stays debug. | Use `--size` only when artifact size matters more than speed, and re-measure the workload. `--release` and `--size` cannot be combined; `emit` rejects both because the emitted C is identical. |
 | Link-time collection | `--gc-sections` removes unreachable runtime/shim sections, including the unused libnix `__amigapath`/`environ` constructor objects and their init entries. No current standard-library API observes that state. | If a future API needs environment or path state, add a targeted keep and re-run the flag audit. |
 | Host attribution | The host release-binary reduction includes symbol removal; scored host `.text` falls 19.7–59.9% (calibration falls 80.2%), while the file size falls 20.6–36.5%. | Compare `.text` for code size and the stripped file for the shipped artifact. |
@@ -664,9 +664,12 @@ uses only 1.3 names: a 2.0+ function, flag, tag, or structure in the shared
 runtime would still compile for 1.3. This is a design limit of the toolchain.
 
 The boundary is held instead by `compiler/tests/kickstart13_shim_impl_test.rs`,
-which fails when the shared shim uses a 2.0+-only name (or a function it
-prototypes itself because the 1.3 headers lack it) outside a reviewed function
-whose body carries the version guard, and by the A500/Kickstart 1.3 gates.
+which fails when a function body in the shared shim uses a listed 2.0+-only
+name (or a function the shim prototypes itself because the 1.3 headers lack
+it) outside a reviewed function whose body carries the version guard, and by
+the A500/Kickstart 1.3 gates. A 2.0+ name the list does not hold, or one used
+at file scope, is not caught; the list covers the calls, structures, and tags
+the shim's areas use.
 Spellings that 2.0 only renamed (`IDCMP_*`, `WFLG_*`, `MEMF_ANY`) keep their 1.3
 values and are allowed.
 
