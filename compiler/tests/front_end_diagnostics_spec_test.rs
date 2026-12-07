@@ -907,6 +907,37 @@ fn should_accept_distinct_labels_with_one_default_anywhere_and_nested_switches()
 }
 
 #[test]
+fn should_compare_sizeof_labels_by_the_size_the_target_gives() {
+    // On the host, `S` is padded to 8 bytes and a pointer has 8 bytes, as the
+    // emitted C measures them, so `sizeof(S)` beside `5` and `sizeof(raw u8)`
+    // beside `4` are distinct labels, and `sizeof(S)` beside `8` repeats.
+    let decls = "struct S { a: u8; b: u32; }\n\
+         func f(n: usize): i32 {\n    switch (n) {\n        case sizeof(S): return 1;\n        case 5: return 2;\n        default: return 0;\n    }\n    return 9;\n}\n\
+         func g(n: usize): i32 {\n    switch (n) {\n        case sizeof(raw u8): return 1;\n        case 4: return 2;\n        default: return 0;\n    }\n    return 9;\n}";
+    let source = program(decls, "    println($\"{f(8)} {f(5)} {g(8)} {g(4)}\");");
+    assert_eq!(accept_and_run("dup-case-sizeof-distinct", &source), "1 2 1 2\n");
+    let repeat = switch_program(
+        "struct S { a: u8; b: u32; }",
+        "usize",
+        "        case sizeof(S): return 1;\n        case 8: return 2;",
+        "8",
+    );
+    reject_once("dup-case-sizeof-repeat", &repeat, "E10229", "duplicate case value 8", "8:");
+}
+
+#[test]
+fn should_reject_a_repeated_bool_label() {
+    let source = switch_program("", "bool", "        case true: return 1;\n        case true: return 2;", "true");
+    let sites = reject("dup-case-bool", &source);
+    assert_reports(
+        "dup-case-bool",
+        &sites,
+        "E10229",
+        &[("duplicate case value true", site_nth(&source, "true:", 2))],
+    );
+}
+
+#[test]
 fn should_explain_both_duplicate_label_codes() {
     for (code, message, help) in [
         ("E10229", "duplicate case value {value}", "give every label a distinct value"),

@@ -105,6 +105,11 @@ Examples include:
   volatile storage and fail the strict build.
 - A module `const` that does not fold in a `case` label is rejected by the C
   compiler.
+- A `case` label of another type than the scrutinee (`case K:` with a `u8`
+  constant on an `i8`) is not judged by the conversion rule, and a repeat
+  that only shows after the conversion is not reported (issue #233).
+- A `case` label that wraps at a narrow scrutinee (`case ~0:` on a `u8`) is
+  emitted unwrapped and fails the strict C build (issue #234).
 - The `case` labels of a `switch` on a type-parameter value are not checked
   against each instance type, so a label that does not fit, or two labels
   that collide, fail the C build (issue #229).

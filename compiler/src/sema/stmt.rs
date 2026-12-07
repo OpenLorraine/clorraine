@@ -11,6 +11,8 @@ use crate::ast::{
     Block, ConstStmt, DoWhileStmt, ElseBranch, Expr, ExprKind, ForCStmt, ForInStmt, ForInit, IfStmt,
     LetStmt, Stmt, SwitchLabel, SwitchStmt,
 };
+use crate::consts::ConstValue;
+use crate::span::Span;
 use crate::types::{integer_scalar, Ty, TyKind};
 
 use super::{Checker, RawCastOperand};
@@ -352,12 +354,13 @@ impl Checker<'_, '_> {
                 }
                 SwitchLabel::Default => {
                     if has_default {
-                        self.error(
-                            "E10230",
-                            "duplicate default label",
-                            "keep one default per switch",
-                            clause.span,
-                        );
+                        // The clause span covers the body too; the report
+                        // marks the `default` keyword the clause starts with.
+                        let keyword = Span {
+                            end: clause.span.start + "default".len() as u32,
+                            ..clause.span
+                        };
+                        self.error("E10230", "duplicate default label", "keep one default per switch", keyword);
                     }
                     has_default = true;
                 }
@@ -373,18 +376,26 @@ impl Checker<'_, '_> {
     /// in `values`, the folded values of the earlier labels of the same
     /// `switch`; otherwise adds it.
     ///
-    /// The label folds at the width its own constant check used, so the
-    /// value is the one the label denotes, printed in decimal. A label in a
-    /// generic body, whose scrutinee is a type parameter, folds in its own
-    /// type. A label that does not fold to an integer is not compared.
+    /// The label folds at the width its own constant check used, and a
+    /// `sizeof` in it measures the size the target gives, as the emitted C
+    /// label does; the value is printed in decimal, or as `true`/`false` on a
+    /// `bool` scrutinee. A label in a generic body, whose scrutinee is a type
+    /// parameter, folds in its own type. A label that folds to a `bool`
+    /// compares as `0` or `1`, as C converts it; a label that folds to
+    /// neither is not compared.
     fn check_distinct_label(&mut self, value: &Expr, scrutinee: &Ty, values: &mut BTreeSet<i128>) {
-        let Some(folded) = self.folder.integer_at(value, integer_scalar(scrutinee)) else {
-            return;
+        let folded = match self.extent_folder.integer_at(value, integer_scalar(scrutinee)) {
+            Some(folded) => folded,
+            None => match self.extent_folder.fold(value) {
+                Ok(ConstValue::Bool(flag)) => i128::from(flag),
+                _ => return,
+            },
         };
         if !values.insert(folded) {
+            let shown = if scrutinee.is_bool() { (folded != 0).to_string() } else { folded.to_string() };
             self.error(
                 "E10229",
-                format!("duplicate case value {folded}"),
+                format!("duplicate case value {shown}"),
                 "give every label a distinct value",
                 value.span,
             );

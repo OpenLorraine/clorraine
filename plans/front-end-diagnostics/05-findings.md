@@ -14,3 +14,7 @@
 | RV-004 | 1 | MINOR | sema/expr.rs, own/instance_check.rs docs | fixed |
 | RV-101 | 1 | MINOR | sema/expr.rs reports_module_type_path | fixed (Phase 2 start) |
 | RV-102 | 1 | MINOR | stacked-negation site pin | fixed (Phase 2 start) |
+| RV-201 | 2 | MAJOR | sema/stmt.rs check_distinct_label (target ABI folder) | fixed |
+| RV-202 | 2 | MINOR | sema/stmt.rs E10230 span | fixed |
+| SR-201 | 2 | MINOR | case label conversion (#233) | deferred |
+| SR-202 | 2 | MINOR | sema/stmt.rs bool labels | fixed |
