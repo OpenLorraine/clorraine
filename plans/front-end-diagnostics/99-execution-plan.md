@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-07 12:27
-> **Progress**: 9/44 tasks (20%)
+> **Last Updated**: 2026-12-07 12:29
+> **Progress**: 11/44 tasks (25%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -127,13 +127,19 @@ kept report were renamed to state the new behavior (AR-25).
 
 > **Reasoning**: medium — one check site plus a spec change
 > **Expected modification set**: `compiler/src/sema/stmt.rs`, `spec/05-statements.md`, `spec/14-diagnostics.md`, `spec/tests/compile-fail/E10229_duplicate_case_value.clo`, `spec/tests/compile-fail/E10230_duplicate_default_label.clo`, `compiler/src/diag/registry.rs`, `compiler/tests/{compile_fail_spec_test,stage_spec_test,dx_tooling_impl_test,front_end_diagnostics_spec_test}.rs`, both known-limitations files, this plan folder
+> **Phase baseline tree**: 2bb5239eb9756c6f534dd403d8b4f753b3ce408a (HEAD `97d86651`) · scope mode: strict · expected set also covers the Phase 1 minor follow-ups (`compiler/src/sema/expr.rs`, the spec suite; `7ff4f346`)
+
+**Red checkpoint evidence (2026-12-07 12:29).** Scratch `build/tmp/fed-spec-2`; phase-start `clc` (`7ff4f346`) SHA-256
+`768977d6…`; draft suite `73c3492e…` (32 tests): the 7 duplicate-label cases (ST-18–ST-23, ST-25) fail as
+accepted (exit 0) and the explain case (ST-27) fails with exit 2 (unknown code); ST-24, ST-26, ST-58
+and the 21 earlier cases pass. Goldens drafted beside the suite.
 
 ### Step 2.1: Specification tests
 
 **Reference**: 03-01 §4–§5 · AR-2, AR-9, AR-23, AR-28, AR-35
 
-- [ ] 2.1.1 [spec-author] Author ST-18–ST-26 and ST-58 in the isolated suite; draft both goldens in the scratch directory.
-- [ ] 2.1.2 Red checkpoint: ST-18–ST-23 and ST-25 fail (accepted today); ST-24, ST-26, and ST-58 pass; record the evidence.
+- [x] 2.1.1 [spec-author] Author ST-18–ST-26 and ST-58 in the isolated suite; draft both goldens in the scratch directory. ✅ (completed: 2026-12-07 12:29)
+- [x] 2.1.2 Red checkpoint: ST-18–ST-23 and ST-25 fail (accepted today); ST-24, ST-26, and ST-58 pass; record the evidence. ✅ (completed: 2026-12-07 12:29)
 
 ### Step 2.2: Implementation
 
