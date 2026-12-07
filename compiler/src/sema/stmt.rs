@@ -105,13 +105,6 @@ impl Checker<'_, '_> {
     /// rejected before its initializer is checked.
     fn check_let(&mut self, decl: &LetStmt) {
         let declared = decl.ty.as_ref().map(|ty| self.resolve_type(ty));
-        if let (Some(written), Some(ty)) = (&decl.ty, &declared) {
-            // A written type that names a type parameter is measured at each
-            // instance of the generic body.
-            if crate::types::contains_param(ty) {
-                self.record_opaque_size(ty, written.span);
-            }
-        }
         if let Some(ty) = &declared {
             self.check_nullable_type(ty, decl.span);
             // The overlay's own literal reports the same statement already.

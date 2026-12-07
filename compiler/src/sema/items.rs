@@ -195,7 +195,7 @@ impl Checker<'_, '_> {
             return;
         }
         if crate::types::contains_param(ty) {
-            self.record_opaque_size(ty, span);
+            self.record_opaque_size(ty, span, false);
             return;
         }
         let Some(size) = too_large_on_its_own(self.table, ty) else {
@@ -207,9 +207,10 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Records a literal or written local type in a generic body whose type
-    /// mentions a type parameter, so each instance measures it.
-    pub(super) fn record_opaque_size(&mut self, ty: &Ty, span: Span) {
+    /// Records a literal (`written` false) or a written type (`written` true)
+    /// in a generic function whose type mentions a type parameter, so each
+    /// instance measures it; outside a function nothing is recorded.
+    pub(super) fn record_opaque_size(&mut self, ty: &Ty, span: Span, written: bool) {
         let Some(function) = self.function_name.clone() else {
             return;
         };
@@ -217,6 +218,7 @@ impl Checker<'_, '_> {
             function,
             span,
             ty: ty.clone(),
+            written,
             profile: self.profile.name(),
         });
     }

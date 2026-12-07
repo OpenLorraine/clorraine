@@ -25,3 +25,8 @@
 | SR-302 | 3 | MINOR | consts/deps.rs type parameter scope | fixed |
 | RV-501 | 3 | MAJOR | consts/deps.rs function-field extents (AR-44) | fixed |
 | RV-502 | 3 | MINOR | consts/deps.rs offsetof slowdown (AR-44) | fixed |
+| SR-401 | 4 | MAJOR | sema/mod.rs written types in generic functions (= RV-601) | fixed |
+| SR-402 | 4 | MAJOR | own/instance_check.rs written-type parts | fixed |
+| RV-601 | 4 | MAJOR | generic return literal | fixed |
+| SR-403 | 4 | MINOR | sema/items.rs inferred-context skip (= RV-602) | deferred |
+| RV-602 | 4 | MINOR | sema/items.rs inferred-context skip | deferred |

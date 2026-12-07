@@ -1506,22 +1506,21 @@ fn check_view_fields(
     }
 }
 
-/// Reports `E11202` once per site when a literal or a written local type in
-/// a generic body is too large at an instance.
+/// Reports `E11202` once per site when a literal or a written type in a
+/// generic function is too large at an instance.
 ///
 /// Each instance substitutes the recorded type and measures it by the rule
 /// the concrete literal and the written type follow: it reports only a type
-/// too large on its own. A type made too large by a too-large type argument
-/// (`W2<T>` with an argument that is itself too large, or a bare `T`) adds
-/// nothing, since that argument was reported where it was written or built.
-/// One site reports once, at its first offending instance, naming the
-/// instance type, as the other per-instance reports do.
+/// too large on its own. A written type is judged part by part, innermost
+/// first, as `check_written_size` judges a concrete one, and reports the
+/// first part built in the body (`W2<T>` inside `G<W2<T>>`) that is too
+/// large on its own; a part that is a bare type parameter is the caller's
+/// argument, reported where the caller wrote or built it. A literal judges
+/// only the value it builds. One site reports once, at its first offending
+/// instance, naming the instance type, as the other per-instance reports do.
 fn check_opaque_sizes(program: &ProgramInfo, sema: &SemaOutput, mono: &Monomorphization, diagnostics: &mut Diagnostics) {
     let mut reported = BTreeSet::new();
     for site in &sema.opaque_sizes {
-        if site.ty.is_param() {
-            continue;
-        }
         let Some(Callee::User(decl)) = program.callee(&site.function) else {
             continue;
         };
@@ -1530,8 +1529,15 @@ fn check_opaque_sizes(program: &ProgramInfo, sema: &SemaOutput, mono: &Monomorph
             if instance.function != site.function {
                 continue;
             }
-            let ty = substitute_instance(&site.ty, &params, &instance.args);
-            let Some(size) = crate::sema::too_large_on_its_own(&sema.table, &ty) else {
+            let found = if site.written {
+                first_too_large_part(&sema.table, &site.ty, &params, &instance.args)
+            } else if site.ty.is_param() {
+                None
+            } else {
+                let ty = substitute_instance(&site.ty, &params, &instance.args);
+                crate::sema::too_large_on_its_own(&sema.table, &ty).map(|size| (ty, size))
+            };
+            let Some((ty, size)) = found else {
                 continue;
             };
             if reported.insert(site_key(&site.function, site.span)) {
@@ -1551,6 +1557,33 @@ fn check_opaque_sizes(program: &ProgramInfo, sema: &SemaOutput, mono: &Monomorph
             break;
         }
     }
+}
+
+/// The innermost part of a written type, substituted at one instance, that
+/// is too large on its own, with its size.
+///
+/// The parts are the element of an array, the arguments of a generic
+/// instance, a pointee, a box element, and a function's parameter and return
+/// types; a pointer, a box, and a function are never too large themselves. A
+/// bare type parameter is the caller's argument and is not judged here.
+fn first_too_large_part(table: &crate::types::TypeTable, declared: &Ty, params: &[String], args: &[Ty]) -> Option<(Ty, usize)> {
+    let parts: Vec<&Ty> = match &declared.kind {
+        TyKind::Param(_) => return None,
+        TyKind::Array { element, .. } | TyKind::Raw(element) | TyKind::Box(element) => vec![element],
+        TyKind::Struct(_, arguments) => arguments.iter().collect(),
+        TyKind::Func(signature) => signature
+            .params
+            .iter()
+            .map(|param| &param.ty)
+            .chain(std::iter::once(&*signature.returns))
+            .collect(),
+        _ => Vec::new(),
+    };
+    if let Some(found) = parts.into_iter().find_map(|part| first_too_large_part(table, part, params, args)) {
+        return Some(found);
+    }
+    let ty = substitute_instance(declared, params, args);
+    crate::sema::too_large_on_its_own(table, &ty).map(|size| (ty, size))
 }
 
 /// Reports a substituted non-duplicable fill for every recorded function
@@ -2256,16 +2289,18 @@ func main(): i32 { return 0; }
         assert_eq!(errors_of(&shift, "E10200"), Vec::<String>::new());
     }
 
-    /// A generic body records each array or struct literal and each written
-    /// local type that names a type parameter, and nothing whose type is
-    /// already concrete.
+    /// A generic function records each array or struct literal and each
+    /// written type (a parameter, a literal's type argument, a local's type)
+    /// that names a type parameter, and nothing whose type is already
+    /// concrete.
     #[test]
-    fn a_generic_size_site_is_recorded_for_parameter_literals_and_written_locals() {
+    fn a_generic_size_site_is_recorded_for_parameter_literals_and_written_types() {
         let sema = sema_of(
             "module test;\nstruct W2<T> { x: T; y: T; }\nfunc f<T>(x: T): i32 {\n    let a = W2<T> {};\n    let b: W2<T>;\n    let c = [x, x];\n    let d = [1, 2];\n    let e: i32 = 3;\n    return e;\n}\nfunc main(): i32 { return 0; }\n",
         );
-        let types: Vec<String> = sema.opaque_sizes.iter().map(|site| site.ty.display()).collect();
-        assert_eq!(types, ["W2<T>", "W2<T>", "T[2]"]);
+        let sites: Vec<(String, bool)> = sema.opaque_sizes.iter().map(|site| (site.ty.display(), site.written)).collect();
+        let expected = [("T", true), ("T", true), ("W2<T>", false), ("W2<T>", true), ("T[2]", false)];
+        assert_eq!(sites, expected.map(|(ty, written)| (ty.to_owned(), written)));
         assert!(sema.opaque_sizes.iter().all(|site| site.function == "f" && site.profile == "host"));
     }
 

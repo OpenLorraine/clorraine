@@ -1271,6 +1271,29 @@ fn should_accept_literals_within_the_limit_and_keep_the_written_report() {
 }
 
 #[test]
+fn should_reject_a_too_large_type_written_anywhere_in_a_generic_body_once() {
+    // A signature's return type, a call or literal type argument, and a
+    // `sizeof` operand are written types of the body too; each reports once
+    // at its instance, naming the instance type, as its concrete twin does.
+    let pair = too_large("W2<u8[1073741824]>", "2147483648");
+    for (tag, decl, call, context, message) in [
+        ("size-return-array", "func dup<T>(x: T): T[2] { return [x, x]; }", "let b = dup(a);", "func dup", too_large("u8[2][1073741824]", "2147483648")),
+        ("size-return-struct", "func wrap<T>(x: T): W2<T> { return W2<T> { x: x, y: x }; }", "let b = wrap(a);", "func wrap", pair.clone()),
+        ("size-call-argument", "func outer<T>(): i32 { return make<W2<T>>(); }", "let b = outer<u8[1073741824]>();", "func outer", pair.clone()),
+        ("size-literal-argument", "struct G<T> { f: T; }\nfunc outer2<T>(): i32 { let g = G<W2<T>> {}; return 0; }", "let b = outer2<u8[1073741824]>();", "func outer2", pair.clone()),
+        ("size-sizeof", "func sizo<T>(): usize { return sizeof(W2<T>); }", "let b = sizo<u8[1073741824]>();", "func sizo", pair.clone()),
+    ] {
+        let source = program(
+            &format!("{SIZE_DECLS}\n{decl}"),
+            &format!("    let a: u8[1073741824] = [; 0];\n    {call}"),
+        );
+        let needle = if tag == "size-return-array" { "T[2]" } else { "W2<T>" };
+        let sites = reject(tag, &source);
+        assert_reports(tag, &sites, "E11202", &[(message.as_str(), site_in(&source, context, needle))]);
+    }
+}
+
+#[test]
 fn should_reject_a_written_local_type_in_a_generic_body_once_naming_the_instance() {
     let source = size_program("    let r = hold<u8[1073741824]>();\n    let s = hold<u8[1073741824]>();");
     reject_once(

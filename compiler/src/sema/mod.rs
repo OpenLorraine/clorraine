@@ -185,7 +185,7 @@ pub struct SemaOutput {
     /// instance resolves the receiver and applies the concrete lookup's
     /// diagnostics for a non-callable field or a name with no candidate.
     pub opaque_dot_calls: Vec<OpaqueDotCall>,
-    /// Array and struct literals, and written local types, in a generic body
+    /// Array and struct literals, and written types, in a generic function
     /// whose type mentions a type parameter, judged per instance.
     ///
     /// The declaration cannot measure a type that names a type parameter;
@@ -658,9 +658,10 @@ pub struct OpaqueUnary {
     pub operand: OpaqueOperand,
 }
 
-/// One place in a generic body that builds or declares a value whose type
-/// mentions a type parameter: an array or struct literal (`W2<T> {}`) or the
-/// written type of a local (`let w: W2<T>;`).
+/// One place in a generic function that builds a value, or writes a type,
+/// whose type mentions a type parameter: an array or struct literal
+/// (`W2<T> {}`), or a type written in the signature or the body (a return
+/// type, `let w: W2<T>;`, `make<W2<T>>()`, `sizeof(W2<T>)`).
 pub struct OpaqueSize {
     /// The enclosing function's name.
     pub function: String,
@@ -668,6 +669,10 @@ pub struct OpaqueSize {
     pub span: Span,
     /// The type at the declaration, substituted per instance.
     pub ty: Ty,
+    /// True for a written type, whose written parts are judged with it; a
+    /// literal judges only the value it builds, since its type arguments are
+    /// written types of their own.
+    pub written: bool,
     /// The name of the profile whose size limit is judged.
     pub profile: &'static str,
 }
@@ -1462,6 +1467,11 @@ impl<'a, 'd> Checker<'a, 'd> {
         );
         self.reject_fixed_array_sequence(&resolved, ty.span);
         self.check_written_size(ty, &resolved);
+        // A type written in a generic body that names a type parameter is
+        // measured at each instance.
+        if crate::types::contains_param(&resolved) {
+            self.record_opaque_size(&resolved, ty.span, true);
+        }
         // The built-in `String` handle is heap-backed: its drop and view use
         // `FreeString`/`cl_string_ptr`/`cl_string_len`, which the freestanding
         // runtime does not provide. The built-in `Box<T>` is also heap-backed
