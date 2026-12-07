@@ -875,6 +875,34 @@ fn should_reject_every_default_after_the_first() {
 }
 
 #[test]
+fn should_mark_only_the_default_keyword_of_a_repeated_default() {
+    let source = switch_program("", "i32", "        default: return 1;\n        default: return 2;", "1");
+    let scratch = ScratchDir::new("dup-default-span");
+    let source_path = scratch.write("main.clo", &source);
+    let command = args(&[
+        "--profile",
+        "host",
+        "--diagnostics=json",
+        "-o",
+        &scratch.path().join("out.c").display().to_string(),
+        &source_path.display().to_string(),
+    ]);
+    let run = run_bounded("dup-default-span", Path::new(env!("CARGO_BIN_EXE_clc")), &command, &[], COMPILER_TIMEOUT);
+    assert_ne!(run.status.code(), Some(0), "the repeated default is rejected");
+    let report = run
+        .stdout
+        .lines()
+        .chain(run.stderr.lines())
+        .find(|line| line.contains("\"E10230\""))
+        .unwrap_or_else(|| panic!("no E10230 report: {}{}", run.stdout, run.stderr));
+    let at = site_nth(&source, "default:", 2);
+    let (line, column) = at.trim_start_matches("main.clo:").split_once(':').expect("a line and a column");
+    let end_column: usize = column.parse::<usize>().expect("a column") + "default".len();
+    assert!(report.contains(&format!("\"line\":{line},\"column\":{column},")), "{report}");
+    assert!(report.contains(&format!("\"endLine\":{line},\"endColumn\":{end_column}}}")), "{report}");
+}
+
+#[test]
 fn should_not_compare_a_label_that_does_not_fit_the_scrutinee() {
     let source = switch_program(
         "",
