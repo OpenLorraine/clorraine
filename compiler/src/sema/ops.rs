@@ -120,7 +120,7 @@ impl Checker<'_, '_> {
                 // `x++` is `x = x + 1`, so its operand must be a place just as
                 // an assignment's left side must be. A path that names a type
                 // has already reported.
-                if !self.is_place(operand) && !self.is_type_param_path(operand) {
+                if !self.is_place(operand) && !self.is_type_name_path(operand) {
                     self.error(
                         "E10221",
                         "left side of an assignment must be a place",

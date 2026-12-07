@@ -1095,7 +1095,8 @@ struct Checker<'a, 'd> {
     opaque_conditions: Vec<OpaqueCondition>,
     /// Dot calls on an opaque member read, judged per instance.
     opaque_dot_calls: Vec<OpaqueDotCall>,
-    /// Generic-body literals and written local types, sized per instance.
+    /// Literals and written types in a generic function (signature or body),
+    /// sized per instance.
     opaque_sizes: Vec<OpaqueSize>,
     /// Raw casts whose operand's type is still open, in check order.
     raw_casts: Vec<RawCastRequirement>,
@@ -1473,8 +1474,8 @@ impl<'a, 'd> Checker<'a, 'd> {
         );
         self.reject_fixed_array_sequence(&resolved, ty.span);
         self.check_written_size(ty, &resolved);
-        // A type written in a generic body that names a type parameter is
-        // measured at each instance.
+        // A type written in a generic function (signature or body) that names
+        // a type parameter is measured at each instance.
         if crate::types::contains_param(&resolved) {
             self.record_opaque_size(&resolved, ty.span, true);
         }

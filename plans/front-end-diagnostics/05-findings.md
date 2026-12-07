@@ -38,3 +38,8 @@
 | SR-503 | 5 | MINOR | compound E10602 span | fixed |
 | SR-504 | 5 | MINOR | rejected-operand skip test | fixed |
 | RV-803 | 5 | MINOR | known-limitations #235 | fixed |
+| RV-F01 | 6 | MINOR | CHANGELOG examples already rejected at the base; #193 enum→enum exception | fixed |
+| RV-F02 | 6 | MINOR | sema/expr.rs `is_type_param_path` → `is_type_name_path` | fixed |
+| RV-F03 | 6 | MINOR | sema/mod.rs stale size-site comments (signature types) | fixed |
+| SR-F01 | 6 | MINOR | negated hex beside a generic float member read judged by bit pattern | deferred (#237, limitations row; `c.v` wording narrowed) |
+| SR-F02 | 6 | MINOR | CHANGELOG `lib.W.v` message | fixed |

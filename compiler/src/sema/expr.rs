@@ -272,7 +272,7 @@ impl Checker<'_, '_> {
     /// True when `expr` is a dotted path that names a type rather than a
     /// value, which its typing has already reported: its head denotes only a
     /// type, or a module path reaches a type ([`Self::module_type_path`]).
-    pub(super) fn is_type_param_path(&self, expr: &Expr) -> bool {
+    pub(super) fn is_type_name_path(&self, expr: &Expr) -> bool {
         match &expr.kind {
             ExprKind::Qualified(name) => {
                 name.segments.len() >= 2

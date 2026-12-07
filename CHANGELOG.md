@@ -8,13 +8,9 @@ These programs were accepted and are now rejected, because their emitted C
 did not build, computed a wrong value, or silently dropped code.
 
 - A struct, enum, or handle name used as a value, bare, imported, or
-  module-qualified (`let y = W;`, `lib.W.v`, `len(Color)`, `W.len()`),
-  reports `E10219 'W' is not declared` once (#215). `Color.len()` keeps its
+  module-qualified (`let y = W;`, `lib.W.v`, `W.len()`), reports `E10219`
+  once, naming the type path as written (#215). `Color.len()` keeps its
   `E10200`, and a constant context keeps its `E10224`.
-- `%`, `&`, `|`, `^`, `<<`, and `>>` report one `E10222` for an operand they
-  do not take and give their result no type, as `+ - * /` do, so nothing
-  that uses the result reports again (#222). A module's own `Box` is an
-  ordinary type name.
 - Beside a float, a negated hex or binary literal (`f == -0xFFFFFFFF`) is
   judged by its value, as its decimal twin: outside the `i32` range it
   reports `E10202` (#219).
@@ -23,26 +19,37 @@ did not build, computed a wrong value, or silently dropped code.
   `default` reports the new `E10230 duplicate default label` (#228). The
   rule is in spec 05 §10 (STMT-18) and spec 14.
 - An extent's `sizeof` operand measures what it names: a non-constant inner
-  extent (`sizeof(u8[G])` with a module `let G`) and a measure that depends
-  on a type parameter (`sizeof(T)` in a generic struct field) report
-  `E10224`; a struct named like the type parameter no longer stands in for
-  it (#176).
+  extent (`sizeof(u8[G])` with a module `let G`) reports `E10224`, and a
+  type-parameter measure (`sizeof(T)` in a generic struct field) reports
+  `E10224` even when a module struct shares the parameter's name, instead
+  of measuring that struct (#176).
 - A type larger than 2^31 − 1 bytes reports `E11202` where a literal builds
   it (`let b = [a, a];`, `W2<Mid> {}`), and once per site where a generic
   function writes or builds it at an instance, naming the instance type
   (#172).
 - Each instance of a generic body is judged as its concrete twin for an
-  ordering between a member read and an integer literal at a float member
-  (`c.v < 1`, #225), for pointer arithmetic outside `unsafe` (`E10602`,
-  #226), and for a compound assignment's store back into its target
-  (`z += n` at an `i8` instance, `E10200`, #227).
+  ordering between a member read and an `i32`-range integer literal at a
+  float member (`c.v < 1`, #225), for pointer arithmetic outside `unsafe`
+  (`E10602`, #226), and for a compound assignment's store back into its
+  target (`z += n` at an `i8` instance, `E10200`, #227).
+
+### Diagnostics
+
+Programs that were already rejected now report each cause once.
+
+- `%`, `&`, `|`, `^`, `<<`, and `>>` report one `E10222` for an operand they
+  do not take and give their result no type, as `+ - * /` do, so nothing
+  that uses the result reports again (#222).
+- `len(Color)` and a value use of a module's own `Box` struct report
+  `E10219` naming the type, instead of a type-specific message (#215).
 
 ### Fixed
 
 - A generic struct field whose extent is a `const` (`struct V<T> { a: T[K]; }`)
   is a fixed array, not a view, so its instances build (#177).
 - Constant chains through `sizeof`, `offsetof`, enum members, and `len` fold
-  in dependency order on bounded compiler stack (#193, the stack part).
+  in dependency order on bounded compiler stack, except chains of enum
+  members that name other enums' members (#193, the stack part).
 
 ## [1.4.1] - 2026-12-04
 

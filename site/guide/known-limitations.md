@@ -175,6 +175,8 @@ Examples include:
   build (issue #232).
 - `x == - -0xFFFFFFFF` with `x: T` at a float instance compares the
   `i32`-wrapped value; the concrete form reports `E10202` (issue #231).
+- A negated hex literal beside a generic float member read (`c.v < -0xFFFFFFFF`)
+  reports `E10200` instead of `E10202`; write it as a float (issue #237).
 - `x == x` and signed/unsigned `==` emit C that fails a strict `-Werror`
   build (issue #221).
 - `$"{r}"` with `r = c.v << 1` (`c: C`) emits an undeclared
