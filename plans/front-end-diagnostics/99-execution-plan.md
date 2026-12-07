@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-07 19:12
-> **Progress**: 43/44 tasks (98%)
+> **Last Updated**: 2026-12-07 20:39
+> **Progress**: 44/44 tasks (100%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -277,7 +277,7 @@ The left-literal ordering follows its concrete twin (AR-45).
 - [x] 6.1 Docs (AR-19): `CHANGELOG.md` Unreleased; re-read for consistency every known-limitations row Phases 1–5 removed or narrowed in both files (#159 and #229 stay). ✅ (completed: 2026-12-07 18:22; CHANGELOG Unreleased written; rows re-read for consistency; #236 row added)
 - [x] 6.2 Emission check (AR-39) against the plan baseline `clc`, four profiles. ✅ (completed: 2026-12-07 18:24; base `80a41c40` vs `0243ad17`: 404 compiles over the corpus, examples, benchmarks, and fuzz sources on host, hosted-amiga, hosted-amiga-13, freestanding — 0 status changes, 0 emitted-C changes)
 - [x] 6.3 Close-out gate: `make gate BASE=<plan baseline tree>` and `make asan`; final correctness + semantics review of the whole diff; findings recorded. ✅ (completed: 2026-12-07 19:12; `make gate BASE=5dd3262a` → check + ubsan passed on `4fc4f83f`; `make asan` 45 suites passed; final correctness + semantics reviews: no critical/major; RV-F01–F03 and SR-F02 fixed, SR-F01 deferred to #237 with a limitations row; the fix delta verified by the sema, front-end, docs-guide, and v1.4.1-residual suites plus the Linux and Windows workspace builds)
-- [ ] 6.4 Issues (AR-29): ask the owner once, then close the fixed issues with commit references, close #225 as narrowed, comment on #193; set the plan status to Done and sync the roadmap row.
+- [x] 6.4 Issues (AR-29): ask the owner once, then close the fixed issues with commit references, close #225 as narrowed, comment on #193; set the plan status to Done and sync the roadmap row. ✅ (completed: 2026-12-07 20:39; owner approved; closed #215, #219, #222, #167, #228, #176, #177, #226, #227, #172 with commit references and #225 as narrowed; commented on #193, open for B2/R14; project board items moved to Done)
 
 **Verify (gate)**: `make gate BASE=<plan baseline tree>`, `make asan`, the AR-39 emission check
 

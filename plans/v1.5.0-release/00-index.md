@@ -23,6 +23,12 @@ recorded here so future releases keep the order, but they are **not** in 1.5.0.
 The release number is a cut point, not a scope cap: if G1 is green before the
 cut, it may join 1.5.0.
 
+Delivery status lives on GitHub: the
+[v1.5.0 milestone](https://github.com/OpenLorraine/clorraine/milestone/1) holds
+the committed issues only, and the
+[Clorraine Delivery project](https://github.com/orgs/OpenLorraine/projects/1)
+tracks every open issue by Release (Committed, Candidate, Later) and Batch.
+
 ## Gate rule
 
 #147 changes the contract for drops, lowering, and C emission. Work that touches
@@ -111,7 +117,7 @@ and no G1–G4 work before B1+G0 is green.
 | `a500-course-workflow` | #99 and #100 | course branch rebase |
 | `amiga-runtime-fixes` | #145, #95, #146, #142, #153 | R1/R5/R9 context |
 | `runtime-size-and-format` | #85, #86, #87 | none |
-| [front-end-diagnostics](../front-end-diagnostics/00-index.md) | #215, #219, #222, #167, #228, #172, #176, #177, #193 (stack), #225 (narrowed), #226, #227 | Plan created 2026-12-07; 0/44 |
+| [front-end-diagnostics](../front-end-diagnostics/00-index.md) | #215, #219, #222, #167, #228, #172, #176, #177, #193 (stack), #225 (narrowed), #226, #227 | Done 2026-12-07: 44/44; close-out gate + `make asan` passed; #193 stays open for B2 |
 | `read-status` | #66 | spec `Status` ruling |
 | `open-vsx` | #97 | account and token |
 | `release-1.5.0` | version, docs, site, acceptance | all of the above |

@@ -1,7 +1,7 @@
 # Front-End Diagnostics Implementation Plan
 
 > **Feature**: Fix the v1.5.0 B1 front-end defects where the checker accepts what it should reject, cascades, or rejects a valid program
-> **Status**: Planning Complete
+> **Status**: Done (2026-12-07)
 > **Created**: 2026-12-07
 > **Implements**: gh:215, gh:219, gh:222, gh:167, gh:228, gh:172, gh:176, gh:177, gh:193, gh:225, gh:226, gh:227
 > **CodeOps Artifact Schema**: 1
