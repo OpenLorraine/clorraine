@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-07 14:48
-> **Progress**: 25/44 tasks (57%)
+> **Progress**: 27/44 tasks (61%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -203,13 +203,19 @@ the control.
 
 > **Reasoning**: high — new report sites in sema and the instance audit; one report per cause
 > **Expected modification set**: `compiler/src/sema/items.rs` (and the literal check's call sites in `sema/`), `compiler/src/sema/mod.rs` (the generic-body size-site record), the recording sites in `compiler/src/sema/{expr,stmt}.rs`, `compiler/src/own/instance_check.rs`, `compiler/tests/front_end_diagnostics_spec_test.rs`, both known-limitations files, this plan folder
+> **Phase baseline tree**: 8724b81feccbf517d37f13844195688fa542c7f6 (HEAD `7604ff73`) · scope mode: strict
+
+**Red checkpoint evidence (2026-12-07 14:48).** Scratch `build/tmp/fed-spec-4`; phase-start `clc` SHA-256 `8f599a5b…`;
+draft suite `1ba12284…` (55 tests): ST-38–ST-44 and ST-59 fail as accepted (exit 0); ST-45 and the 46
+earlier cases pass. The 1 GiB value `a` is a local of `main` (AR-43: a module 1 GiB fill does not
+finish, #180).
 
 ### Step 4.1: Specification tests
 
 **Reference**: 03-02 §4 · AR-3, AR-10, AR-36
 
-- [ ] 4.1.1 [spec-author] Author ST-38–ST-45 and ST-59 in the isolated suite.
-- [ ] 4.1.2 Red checkpoint: ST-38–ST-44 and ST-59 fail (accepted today); ST-45 passes; record the evidence.
+- [x] 4.1.1 [spec-author] Author ST-38–ST-45 and ST-59 in the isolated suite. ✅ (completed: 2026-12-07 14:48)
+- [x] 4.1.2 Red checkpoint: ST-38–ST-44 and ST-59 fail (accepted today); ST-45 passes; record the evidence. ✅ (completed: 2026-12-07 14:48)
 
 ### Step 4.2: Implementation
 
