@@ -134,9 +134,6 @@ Examples include:
   definitions alone build in close to linear time.
 - Releasing a very deep `Box` list or `Array` tree uses C stack in proportion
   to its depth; raise the Amiga task stack for long ones.
-- Extents: a `sizeof` operand with a non-constant inner extent or a type
-  parameter is measured instead of rejected (issue #176); a generic field
-  with a `const` extent is rejected with `E10205` when used (issue #177).
 - A module-level `const` that measures a generic instance emits C that does
   not build (issue #178); measure it in an extent or a function body.
 - `S {}` for a struct whose first field is a nested array or struct fails the
@@ -195,7 +192,7 @@ If you hit one, a minimal reproduction in an issue is valuable.
 |---|---|
 | Source nesting is limited to 1,024 levels and written types to 64 levels; deeper input reports `E20009` once per file | Bind parts to `let` locals, move code into helper functions, or use `switch` for a long `else if` chain |
 | The compiler reserves 512 MiB of address space for its thread; an address-space limit below it stops the binary with "cannot start the compiler thread". Type nesting and inline drop depth are bounded, so a 100,000-struct chain compiles on 8 MiB of stack | Raise `ulimit -v`, or allow overcommit |
-| Tens of thousands of module-level `const` or `let` bindings are slow to compile (about 75 s for 30,000 on a debug build; issue #200), and a long chain of constants whose initializers use enum members, `sizeof`, or conditionals still folds recursively (issue #193) | Keep module-level bindings to a few thousand |
+| Tens of thousands of module-level `const` or `let` bindings are slow to compile (about 75 s for 30,000 on a debug build; issue #200), a long chain of enum members that read another enum's members still folds recursively, and long chains through `sizeof` or enum members compile slowly (issue #193) | Keep module-level bindings to a few thousand |
 | Generic instances are limited to type arguments 96 levels deep and 1,024 type nodes, and to 4,096 instances per program; past these, `E10305` | Do not wrap a type parameter on each recursive call |
 | `sizeof` of a generic instance whose layout counts more than 4,096 instances along its paths (a branching generic chain 9 levels deep) reports `E10224` | Measure a smaller instance or a named non-generic struct |
 | An inferred self-call with a concrete or permuted type argument reports `E10305` | Write the type arguments explicitly |

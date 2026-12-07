@@ -10,15 +10,20 @@
 //! compiler stack.
 //!
 //! The walker follows only the initializer shapes it can classify: literals,
-//! unary and binary operators, casts, and names of module constants, in the
-//! same module or another one. Any other initializer (an enum member, an
-//! intrinsic call, a conditional) is a node without edges here; its fold still
-//! reaches what it names through the folder's own recursion.
+//! unary and binary operators, casts, names of module constants (in the same
+//! module or another one), `sizeof` and `offsetof` (the constants named in
+//! the operand type's extents, and in the fields of the structs it holds),
+//! enum members (the constants named by the explicit values of the member and
+//! of every member before it), and `len`, which names no constant. Any other
+//! initializer is a node without edges here; its fold still reaches what it
+//! names through the folder's own recursion. An enum member read inside an
+//! enum member's value is not classified either, so a chain of enums still
+//! folds through that recursion.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ast::{Expr, ExprKind, Item};
+use crate::ast::{Expr, ExprKind, IntrinsicArg, Item, StructDecl, Type, TypeKind};
 use crate::ir::GlobalId;
 use crate::load::{DeclKind, Loaded, Module};
 use crate::types::facts::graph::Graph;
@@ -150,7 +155,7 @@ pub(super) fn dependency_order(
             continue;
         };
         let mut named = Vec::new();
-        if !classified_references(initializer, module, table, &mut named) {
+        if !classified_references(initializer, module, loaded, table, &mut named) {
             continue;
         }
         for dependency in named {
@@ -187,23 +192,79 @@ pub(super) fn dependency_order(
         .collect()
 }
 
+/// One step of the walk over an initializer: an expression read in a module,
+/// with whether an enum member there is classified, or a type written in a
+/// module.
+enum Step<'a> {
+    /// An expression; the flag is false inside an enum member's value.
+    Expr(&'a Expr, &'a Module, bool),
+    /// A type whose extents, and whose structs' field extents, are read.
+    Type(&'a Type, &'a Module),
+}
+
 /// Collects the module constants a classified initializer names into `out`,
 /// returning false when the initializer has a shape the walker does not
 /// classify.
 ///
 /// Names resolve exactly as the folder resolves them: a bare name is a
 /// constant of its own module or an import of one, and a dotted name is a
-/// module path ending in a constant. A dotted name that starts with an enum
-/// is an enum member, which the walker does not classify.
-pub(super) fn classified_references(expr: &Expr, module: &Module, table: &TypeTable, out: &mut Vec<GlobalId>) -> bool {
+/// module path ending in a constant or an enum member. A `sizeof` or
+/// `offsetof` operand names the constants in its extents and, through every
+/// struct it holds by name, in that struct's field extents, each read in the
+/// module that declares it. An enum member names the constants in the
+/// explicit values of itself and the members before it, exactly the prefix
+/// the folder folds; a later member is never walked, so a member that a
+/// constant reads may itself read that constant's earlier members. The types
+/// and enum values are walked from an explicit list with each struct and enum
+/// visited once, so a long chain through them costs no compiler stack.
+pub(super) fn classified_references<'a>(
+    expr: &'a Expr,
+    module: &'a Module,
+    loaded: &'a Loaded,
+    table: &TypeTable,
+    out: &mut Vec<GlobalId>,
+) -> bool {
+    let mut steps = vec![Step::Expr(expr, module, true)];
+    let mut structs: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut enums: BTreeSet<(String, String)> = BTreeSet::new();
+    while let Some(step) = steps.pop() {
+        match step {
+            Step::Expr(expr, module, members) => {
+                if !expr_references(expr, module, loaded, table, members, &mut enums, &mut steps, out) {
+                    return false;
+                }
+            }
+            Step::Type(ty, module) => type_references(ty, module, loaded, &mut structs, &mut steps),
+        }
+    }
+    true
+}
+
+/// Classifies one expression of the walk: pushes the constants it names to
+/// `out` and the types and enum values it reaches to `steps`; returns false
+/// for a shape the walker does not classify.
+#[allow(clippy::too_many_arguments)]
+fn expr_references<'a>(
+    expr: &'a Expr,
+    module: &'a Module,
+    loaded: &'a Loaded,
+    table: &TypeTable,
+    members: bool,
+    enums: &mut BTreeSet<(String, String)>,
+    steps: &mut Vec<Step<'a>>,
+    out: &mut Vec<GlobalId>,
+) -> bool {
     match &expr.kind {
         ExprKind::Int(..) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Float(_) | ExprKind::Str(_) => true,
-        ExprKind::Unary { operand, .. } => classified_references(operand, module, table, out),
+        ExprKind::Unary { operand, .. } => {
+            expr_references(operand, module, loaded, table, members, enums, steps, out)
+        }
         ExprKind::Binary { left, right, .. } => {
-            classified_references(left, module, table, out) && classified_references(right, module, table, out)
+            expr_references(left, module, loaded, table, members, enums, steps, out)
+                && expr_references(right, module, loaded, table, members, enums, steps, out)
         }
         ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => {
-            classified_references(value, module, table, out)
+            expr_references(value, module, loaded, table, members, enums, steps, out)
         }
         ExprKind::Name(name) => {
             match module.decl(name).map(|decl| decl.kind) {
@@ -222,15 +283,125 @@ pub(super) fn classified_references(expr: &Expr, module: &Module, table: &TypeTa
                 return true;
             }
             if table.is_enum(&name.segments[0]) {
-                return false;
+                if !members {
+                    return false;
+                }
+                let member = name.segments.last().expect("a dotted name");
+                enum_prefix_references(&name.segments[0], member, loaded, enums, steps);
+                return true;
             }
             if let Some((last, head)) = name.segments.split_last() {
                 out.push(GlobalId::new(head.join("."), last.clone()));
             }
             true
         }
+        ExprKind::IntrinsicCall { name, args } => match name.as_str() {
+            "sizeof" | "offsetof" => {
+                if let Some(IntrinsicArg::Type(ty)) = args.first() {
+                    steps.push(Step::Type(ty, module));
+                }
+                true
+            }
+            // `len` reads a literal's length or a module array's resolved
+            // extent and folds no constant of its own.
+            "len" => true,
+            _ => false,
+        },
         _ => false,
     }
+}
+
+/// Queues the explicit values of the enum member `member` and of every
+/// member before it, each read where the enum is declared; an enum already
+/// queued in this walk is not queued again.
+fn enum_prefix_references<'a>(
+    enum_name: &str,
+    member: &str,
+    loaded: &'a Loaded,
+    enums: &mut BTreeSet<(String, String)>,
+    steps: &mut Vec<Step<'a>>,
+) {
+    let Some((module_name, declaration)) = super::ConstFolder::find_enum(loaded, enum_name) else {
+        return;
+    };
+    let Some(declaring) = loaded.module(module_name) else {
+        return;
+    };
+    for declared in &declaration.members {
+        if enums.insert((enum_name.to_owned(), declared.name.clone())) {
+            if let Some(value) = &declared.value {
+                steps.push(Step::Expr(value, declaring, false));
+            }
+        }
+        if declared.name == member {
+            break;
+        }
+    }
+}
+
+/// Queues what a type names: the expressions of its extents, its element,
+/// pointee, parameter, return, and argument types, and the field types of a
+/// struct it names, read in that struct's module; a struct already queued in
+/// this walk is not queued again.
+fn type_references<'a>(
+    ty: &'a Type,
+    module: &'a Module,
+    loaded: &'a Loaded,
+    structs: &mut BTreeSet<(String, String)>,
+    steps: &mut Vec<Step<'a>>,
+) {
+    match &ty.kind {
+        TypeKind::Array { element, extents } => {
+            steps.push(Step::Type(element, module));
+            for extent in extents {
+                if let Some(size) = &extent.size {
+                    steps.push(Step::Expr(size, module, true));
+                }
+            }
+        }
+        TypeKind::Raw(inner) => steps.push(Step::Type(inner, module)),
+        TypeKind::Function { params, returns } => {
+            for param in params {
+                steps.push(Step::Type(&param.ty, module));
+            }
+            steps.push(Step::Type(returns, module));
+        }
+        TypeKind::Named { name, args } => {
+            for arg in args {
+                steps.push(Step::Type(arg, module));
+            }
+            if let Some((declaring, decl)) = named_struct(&name.segments, module, loaded) {
+                if structs.insert((declaring.name.clone(), decl.name.clone())) {
+                    for field in &decl.fields {
+                        steps.push(Step::Type(&field.ty, declaring));
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The struct a written type name denotes in `module`, with its declaring
+/// module: a struct the module declares, one it imports, or one a module
+/// path names.
+fn named_struct<'a>(segments: &[String], module: &'a Module, loaded: &'a Loaded) -> Option<(&'a Module, &'a StructDecl)> {
+    let (declaring, name) = match segments {
+        [name] => match module.decl(name).map(|decl| decl.kind) {
+            Some(DeclKind::Struct) => (module, name.clone()),
+            Some(_) => return None,
+            None => {
+                let binding = module.import(name).filter(|binding| !binding.poisoned)?;
+                (loaded.module(&binding.module)?, binding.original.clone())
+            }
+        },
+        [head @ .., name] => (loaded.module(&head.join("."))?, name.clone()),
+        [] => return None,
+    };
+    declaring.items.iter().find_map(|item| match item {
+        Item::Struct(decl) if decl.name == name => Some((declaring, decl)),
+        _ => None,
+    })
 }
 
 #[cfg(test)]
@@ -286,7 +457,7 @@ mod tests {
     #[test]
     fn an_unclassified_initializer_is_a_node_without_edges() {
         let order = order_of(
-            "module test;\nenum E: u8 { a, b }\nconst K: i32 = 1;\nconst X: i32 = i32(E.b) + K;\n",
+            "module test;\nconst K: i32 = 1;\nconst X: i32 = true ? K : 2;\n",
             "X",
         );
         assert_eq!(order, [(names(&["X"]), false)]);

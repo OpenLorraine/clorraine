@@ -98,6 +98,11 @@ pub struct ConstFolder<'a> {
     /// measures through the target ABI instead of the declared layout; every
     /// other fold keeps the declared sizes.
     extents: bool,
+    /// The type parameters of the generic declaration whose expression is
+    /// being folded, so an intrinsic operand that names one resolves to the
+    /// parameter, never to a struct of the same name. A module constant or an
+    /// enum member folds in its own declaration, where none are in scope.
+    type_params: Vec<String>,
 }
 
 impl<'a> ConstFolder<'a> {
@@ -112,6 +117,7 @@ impl<'a> ConstFolder<'a> {
             values: BTreeMap::new(),
             enum_values: BTreeMap::new(),
             extents: false,
+            type_params: Vec::new(),
         }
     }
 
@@ -140,6 +146,24 @@ impl<'a> ConstFolder<'a> {
     /// ```
     pub fn sharing(self, results: Rc<ConstResults>) -> Self {
         Self { results, ..self }
+    }
+
+    /// Sets the type parameters in scope for the expressions folded next:
+    /// those of the generic declaration being checked, or none.
+    ///
+    /// A `sizeof`, `offsetof`, or `len` whose measured value depends on one
+    /// of them is not constant; a measure that only mentions one (`raw T`,
+    /// `T[]`, `func(T): T`) keeps its fixed size.
+    ///
+    /// # Example
+    ///
+    /// ```text
+    /// folder.set_type_params(&["T".to_owned()]);
+    /// assert_eq!(folder.integer(&sizeof_t), None);
+    /// folder.set_type_params(&[]);
+    /// ```
+    pub fn set_type_params(&mut self, params: &[String]) {
+        params.clone_into(&mut self.type_params);
     }
 
     /// Folds an expression to its constant value without a context type.
@@ -344,7 +368,7 @@ impl<'a> ConstFolder<'a> {
         value: &Expr,
         span: Span,
     ) -> Result<FoldValue, ConstError> {
-        let target = self.resolve_const_type(ty);
+        let target = self.resolve_const_type(ty)?;
         let inner = self.fold_value(value, None)?;
         match (&target.kind, inner.value) {
             (TyKind::Scalar(scalar), ConstValue::Int(v)) if is_integer_scalar(*scalar) => {
@@ -418,12 +442,37 @@ impl<'a> ConstFolder<'a> {
         }
     }
 
-    /// Resolves an AST type, folding constant array extents with this folder.
-    fn resolve_const_type(&mut self, ty: &Type) -> Ty {
+    /// Resolves an intrinsic operand or cast type, folding its array extents
+    /// strictly with this folder and the type parameters in scope.
+    ///
+    /// A written extent that does not fold makes the whole type not constant
+    /// and returns that extent's own error (`G` in `sizeof(u8[G])` with a
+    /// module `let G`), instead of measuring the type as a slice. An omitted
+    /// extent (`T[]`) is a view and stays one.
+    fn resolve_const_type(&mut self, ty: &Type) -> Result<Ty, ConstError> {
         let table = self.table;
-        resolve_ty_with(ty, &[], table, &mut |expr| {
-            self.integer_at(expr, Some(ScalarType::Usize))
-        })
+        let params = self.type_params.clone();
+        let mut failed = None;
+        let resolved = resolve_ty_with(ty, &params, table, &mut |expr| {
+            match self.fold_value(expr, Some(ScalarType::Usize)) {
+                Ok(FoldValue {
+                    value: ConstValue::Int(value),
+                    ..
+                }) => Some(value),
+                Ok(_) => {
+                    failed.get_or_insert(ConstError::NotConstant(expr.span));
+                    None
+                }
+                Err(error) => {
+                    failed.get_or_insert(error);
+                    None
+                }
+            }
+        });
+        match failed {
+            Some(error) => Err(error),
+            None => Ok(resolved),
+        }
     }
 
     /// Resolves a name in a constant context.
@@ -554,6 +603,7 @@ impl<'a> ConstFolder<'a> {
         self.active.insert(key.clone());
         let saved_module = self.module;
         self.module = module;
+        let saved_params = std::mem::take(&mut self.type_params);
         let declared = self.table.global(&id.module, &id.name).cloned();
         let context = declared.as_ref().and_then(integer_scalar);
         let folded = self.fold_value(initializer, context).ok().map(|mut folded| {
@@ -573,6 +623,7 @@ impl<'a> ConstFolder<'a> {
             }
             folded
         });
+        self.type_params = saved_params;
         self.module = saved_module;
         self.active.remove(&key);
         folded
@@ -623,6 +674,7 @@ impl<'a> ConstFolder<'a> {
                 // spells. The emitter uses the same rule.
                 let saved_module = self.module;
                 let saved_extents = self.extents;
+                let saved_params = std::mem::take(&mut self.type_params);
                 self.module = declaring;
                 self.extents = true;
                 let mut current: i128 = 0;
@@ -661,6 +713,7 @@ impl<'a> ConstFolder<'a> {
                 }
                 self.extents = saved_extents;
                 self.module = saved_module;
+                self.type_params = saved_params;
                 result = Some((values, complete));
             }
         }
@@ -724,7 +777,7 @@ impl<'a> ConstFolder<'a> {
                 let Some(IntrinsicArg::Type(ty)) = args.first() else {
                     return Err(ConstError::NotConstant(span));
                 };
-                let resolved = self.resolve_const_type(ty);
+                let resolved = self.resolve_const_type(ty)?;
                 let size = if self.extents {
                     self.table.abi_size_of(&resolved)
                 } else {
@@ -737,7 +790,7 @@ impl<'a> ConstFolder<'a> {
                 let Some(IntrinsicArg::Type(ty)) = args.first() else {
                     return Err(ConstError::NotConstant(span));
                 };
-                let resolved = self.resolve_const_type(ty);
+                let resolved = self.resolve_const_type(ty)?;
                 if !matches!(resolved.kind, TyKind::Struct(..)) {
                     return Err(ConstError::NotConstant(span));
                 }

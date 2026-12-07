@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-07 13:15
-> **Progress**: 19/44 tasks (43%)
+> **Last Updated**: 2026-12-07 13:22
+> **Progress**: 23/44 tasks (52%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -163,7 +163,7 @@ and the 21 earlier cases pass. Goldens drafted beside the suite.
 
 > **Reasoning**: high — the folder feeds emission; prove no emitted-C change
 > **Expected modification set**: `compiler/src/consts/{mod,deps}.rs`, `compiler/src/types/table.rs` (only if the parameter list must be threaded), `compiler/src/own/instance_check.rs` (`check_view_fields`), `compiler/tests/front_end_diagnostics_{spec,impl}_test.rs`, both known-limitations files, this plan folder
-> **Phase baseline tree**: 5fd067f7919d57f06dc7ef3a0a05980423f63718 (HEAD `4614e756`) · scope mode: strict · also covers the Phase 2 minor follow-up (RV-301 test, the spec suite)
+> **Phase baseline tree**: 5fd067f7919d57f06dc7ef3a0a05980423f63718 (HEAD `4614e756`) · scope mode: strict · also covers the Phase 2 minor follow-up (RV-301 test, the spec suite) · mechanical expansion: `compiler/src/sema/{mod,items}.rs` hand the declaration's type parameters to both constant folders (sema's folder reports the extents)
 
 **Red checkpoint evidence (2026-12-07 13:15).** Scratch `build/tmp/fed-spec-3`; phase-start `clc` SHA-256 `61e63d0b…`;
 spec draft `22375544…` (43 tests): ST-28, the struct-`T` variants of ST-29 and ST-30, and ST-32 fail
@@ -185,10 +185,10 @@ the control.
 
 **Reference**: 03-02 §1–§3
 
-- [ ] 3.2.1 Install both suites; type parameters in scope and strict inner extents in `resolve_const_type`; parameter-dependent measures report `E10224` (03-02 §1) — `compiler/src/consts/mod.rs`.
-- [ ] 3.2.2 `check_view_fields` judges the folded field type (03-02 §2) — `compiler/src/own/instance_check.rs`; if #177's C does not build, mark `[!]` and escalate (AR-5).
-- [ ] 3.2.3 Walker edges for `sizeof`/`offsetof` operands and the enum-member prefix; `len` classified as a leaf (03-02 §3) — `compiler/src/consts/deps.rs`.
-- [ ] 3.2.4 Green: both new suites and the earlier phases' suites pass.
+- [x] 3.2.1 Install both suites; type parameters in scope and strict inner extents in `resolve_const_type`; parameter-dependent measures report `E10224` (03-02 §1) — `compiler/src/consts/mod.rs`. ✅ (completed: 2026-12-07 13:22)
+- [x] 3.2.2 `check_view_fields` judges the folded field type (03-02 §2) — `compiler/src/own/instance_check.rs`; if #177's C does not build, mark `[!]` and escalate (AR-5). ✅ (completed: 2026-12-07 13:22)
+- [x] 3.2.3 Walker edges for `sizeof`/`offsetof` operands and the enum-member prefix; `len` classified as a leaf (03-02 §3) — `compiler/src/consts/deps.rs`. ✅ (completed: 2026-12-07 13:22)
+- [x] 3.2.4 Green: both new suites and the earlier phases' suites pass. ✅ (completed: 2026-12-07 13:22; #177's C builds under the strict flags and runs, no escalation)
 
 ### Step 3.3: Internal tests and phase exit
 

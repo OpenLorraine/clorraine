@@ -1342,6 +1342,18 @@ impl<'a, 'd> Checker<'a, 'd> {
         }
     }
 
+    /// Enters (or, with an empty list, leaves) the type parameters of the
+    /// generic declaration being checked.
+    ///
+    /// Both constant folders see the same parameters, so an extent or a
+    /// label that measures a type parameter is not constant, and a struct of
+    /// the parameter's name never stands in for it.
+    fn set_type_params(&mut self, params: Vec<String>) {
+        self.folder.set_type_params(&params);
+        self.extent_folder.set_type_params(&params);
+        self.type_params = params;
+    }
+
     /// Checks a function declaration, its type parameters, and its body.
     fn check_function(&mut self, decl: &FuncDecl) {
         if decl.exported && !decl.type_params.is_empty() {
@@ -1353,7 +1365,7 @@ impl<'a, 'd> Checker<'a, 'd> {
             );
         }
         self.push_scope();
-        self.type_params = decl.type_params.iter().map(|p| p.name.clone()).collect();
+        self.set_type_params(decl.type_params.iter().map(|p| p.name.clone()).collect());
         self.callable_bound_params = decl
             .type_params
             .iter()
@@ -1374,7 +1386,7 @@ impl<'a, 'd> Checker<'a, 'd> {
         self.check_overlay_value(&returns, decl.name_span);
         self.check_block(&decl.body);
         self.function_name = None;
-        self.type_params.clear();
+        self.set_type_params(Vec::new());
         self.callable_bound_params.clear();
         self.pop_scope();
     }

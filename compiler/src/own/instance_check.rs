@@ -1464,6 +1464,11 @@ fn static_view_ty(ty: &Ty) -> bool {
 /// predicate as the declaration-site guard: a `str` or a slice is rejected.
 /// Nullability does not change the predicate, so a substituted `str?` is
 /// rejected too.
+///
+/// The field type is the one the type table resolved with its constant
+/// extents folded, which is the type the emitter declares, so a `const`
+/// extent (`T[K]`) is a fixed array and not a view. A declaration the table
+/// does not keep (a duplicate name) is resolved on its own.
 fn check_view_fields(
     loaded: &Loaded,
     sema: &SemaOutput,
@@ -1476,8 +1481,12 @@ fn check_view_fields(
             continue;
         };
         let params = type_param_names(&decl.type_params);
+        let kept = sema.table.keeps_struct_declared_at(&decl.name, decl.name_span);
         for field in &decl.fields {
-            let declared = resolve_ty(&field.ty, &params, &sema.table);
+            let declared = kept
+                .then(|| sema.table.struct_field(&decl.name, &field.name))
+                .flatten()
+                .unwrap_or_else(|| resolve_ty(&field.ty, &params, &sema.table));
             if !mentions_type_param(&declared) {
                 continue;
             }

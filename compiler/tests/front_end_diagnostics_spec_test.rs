@@ -984,3 +984,143 @@ fn should_explain_both_duplicate_label_codes() {
         assert!(text.contains(&format!("help: {help}")), "{code}: {text}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Constant extents.
+//
+// An extent measures exactly what it names. An inner extent of a `sizeof`
+// operand that does not fold reports `E10224` at itself instead of turning
+// the operand into a slice; a `sizeof`, `offsetof`, or `len` whose measured
+// value depends on a type parameter reports `E10224` at the intrinsic, and a
+// struct named like the type parameter never stands in for it. A measure
+// that mentions a type parameter without depending on it (`raw T`, `T[]`,
+// `func(T): T`) folds as before. A generic field whose extent is a `const`
+// is a fixed array at every instance, not a view.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn should_reject_a_sizeof_operand_whose_inner_extent_is_not_constant() {
+    let source = program(
+        "let G: usize = 4;\nstruct X { v: u8[sizeof(u8[G])]; }",
+        "    let x = X {};\n    println($\"{len(x.v)}\");",
+    );
+    reject_once("extent-inner-let", &source, "E10224", "expression is not constant", "G])");
+}
+
+#[test]
+fn should_reject_a_type_parameter_measured_in_a_struct_extent() {
+    for (tag, extra) in [("extent-param", ""), ("extent-param-struct", "struct T { a: u32; }\n")] {
+        let source = program(
+            &format!("{extra}struct Gn<T> {{ buf: u8[sizeof(T)]; v: T; }}"),
+            "    let g = Gn<u8> {};\n    println($\"{len(g.buf)}\");",
+        );
+        reject_once(tag, &source, "E10224", "expression is not constant", "sizeof(T)");
+    }
+}
+
+#[test]
+fn should_reject_every_measure_that_depends_on_a_type_parameter() {
+    for (tag, extra) in [("extent-measures", ""), ("extent-measures-struct", "struct T { a: u32; }\n")] {
+        let source = program(
+            &format!("{extra}struct A<T> {{ buf: u8[sizeof(T[4])]; v: T; }}\nstruct B<T> {{ buf: u8[len(T[2])]; v: T; }}"),
+            "    let a = A<u8> {};\n    let b = B<u8> {};\n    println($\"{len(a.buf)} {len(b.buf)}\");",
+        );
+        let sites = reject(tag, &source);
+        assert_reports(
+            tag,
+            &sites,
+            "E10224",
+            &[
+                ("expression is not constant", site(&source, "sizeof(T[4])")),
+                ("expression is not constant", site(&source, "len(T[2])")),
+            ],
+        );
+    }
+}
+
+#[test]
+fn should_fold_measures_that_do_not_depend_on_a_type_parameter() {
+    let source = program(
+        "let G2: u8[4] = [; 0];\n\
+         struct P<T> { a: u8[sizeof(raw T)]; b: u8[sizeof(T[])]; c: u8[sizeof(func(T): T)]; v: T; }\n\
+         struct Twin { a: u8[sizeof(raw u8)]; b: u8[sizeof(u8[])]; c: u8[sizeof(func(u8): u8)]; }\n\
+         struct Q { a: u8[sizeof(u8[len(G2)])]; }",
+        "    let p = P<u8> {};\n    let t = Twin {};\n    let q = Q {};\n    println($\"{len(p.a)} {len(p.b)} {len(p.c)}\");\n    println($\"{len(t.a)} {len(t.b)} {len(t.c)}\");\n    println($\"{len(q.a)}\");",
+    );
+    let output = accept_and_run("extent-fixed-measures", &source);
+    let lines: Vec<&str> = output.lines().collect();
+    assert_eq!(lines.len(), 3, "{output}");
+    assert_eq!(lines[0], lines[1], "the generic lengths equal the concrete twin's: {output}");
+    assert_eq!(lines[2], "4", "{output}");
+}
+
+#[test]
+fn should_accept_a_generic_field_whose_extent_is_a_constant() {
+    let source = program(
+        "const K: usize = 4;\nstruct V<T> { a: T[K]; }",
+        "    let v = V<u8> {};\n    let w = V<i32> {};\n    println($\"{len(v.a)} {len(w.a)}\");",
+    );
+    assert_eq!(accept_and_run("extent-const-field", &source), "4 4\n");
+}
+
+#[test]
+fn should_keep_rejecting_a_view_typed_generic_field() {
+    let source = program("struct R<T> { a: T[]; }", "    let r = R<u8> {};");
+    reject_once("extent-view-field", &source, "E10205", "view-typed field 'a' is not allowed", "a: T[]");
+}
+
+// ---------------------------------------------------------------------------
+// Constant chains through intrinsics and enum members.
+//
+// A constant may name another through a `sizeof` or `offsetof` operand's
+// extents, through an enum member's value, or beside a `len`; a long chain
+// of them folds and prints its value. An enum member folds from the members
+// declared before it only, so a constant that names an earlier member may
+// be named by a later member's value.
+// ---------------------------------------------------------------------------
+
+/// The declarations of a chain of `length` constants of one shape after
+/// `C0 = 7`, and the value the last one has.
+fn constant_chain(shape: char, length: usize) -> (String, i64) {
+    let mut decls = String::new();
+    match shape {
+        'c' => decls.push_str("const C0: i32 = 7;\n"),
+        'd' => decls.push_str("let G: u8[4] = [; 0];\nconst C0: usize = 7;\n"),
+        _ => decls.push_str("const C0: usize = 7;\n"),
+    }
+    for k in 1..=length {
+        let previous = k - 1;
+        let line = match shape {
+            'a' => format!("const C{k}: usize = sizeof(u8[C{previous}]);\n"),
+            'b' => format!("struct S{k} {{ a: u8[C{previous}]; b: u8; }}\nconst C{k}: usize = offsetof(S{k}, b);\n"),
+            'c' => format!("enum E{k}: i32 {{ a = C{previous} }}\nconst C{k}: i32 = i32(E{k}.a) + 1;\n"),
+            _ => format!("const C{k}: usize = C{previous} + len(G);\n"),
+        };
+        decls.push_str(&line);
+    }
+    let length = length as i64;
+    let value = match shape {
+        'c' => 7 + length,
+        'd' => 7 + 4 * length,
+        _ => 7,
+    };
+    (decls, value)
+}
+
+#[test]
+fn should_fold_constant_chains_through_intrinsics_and_enum_members() {
+    for shape in ['a', 'b', 'c', 'd'] {
+        let (decls, value) = constant_chain(shape, 40);
+        let source = program(&decls, "    println($\"{C40}\");");
+        assert_eq!(accept_and_run(&format!("chain-{shape}"), &source), format!("{value}\n"), "shape {shape}");
+    }
+}
+
+#[test]
+fn should_fold_an_enum_member_from_the_members_before_it_only() {
+    let source = program(
+        "enum E: u8 { a = 1, b, c = K }\nconst K: u8 = u8(E.b) + 10;",
+        "    println($\"{K} {u8(E.c)}\");",
+    );
+    assert_eq!(accept_and_run("enum-prefix", &source), "12 12\n");
+}

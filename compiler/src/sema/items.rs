@@ -36,7 +36,7 @@ impl Checker<'_, '_> {
             );
         }
         self.check_struct_size(decl);
-        self.type_params = decl.type_params.iter().map(|p| p.name.clone()).collect();
+        self.set_type_params(decl.type_params.iter().map(|p| p.name.clone()).collect());
         for field in &decl.fields {
             let ty = self.resolve_type(&field.ty);
             self.check_nullable_type(&ty, field.name_span);
@@ -50,7 +50,7 @@ impl Checker<'_, '_> {
             }
         }
         self.check_by_value_recursion(decl);
-        self.type_params.clear();
+        self.set_type_params(Vec::new());
     }
 
     /// Reports a struct that contains itself by value, or whose by-value
