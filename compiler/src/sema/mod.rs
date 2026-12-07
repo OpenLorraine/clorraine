@@ -36,7 +36,7 @@ mod items;
 pub(crate) use items::too_large_on_its_own;
 mod ops;
 pub(crate) use ops::{
-    numeric_pair_rejected, operator_spelling, ordering_pair_rejected, rejected_arithmetic_operand, rejected_comparison_operand,
+    numeric_pair_rejected, operator_spelling, ordering_pair_rejected, pointer_arithmetic, rejected_arithmetic_operand, rejected_comparison_operand,
     rejected_unary_operand, unary_operator_spelling,
 };
 mod stmt;
@@ -726,6 +726,12 @@ pub struct OpaqueArithmetic {
     pub left: OpaqueOperand,
     /// The right operand.
     pub right: OpaqueOperand,
+    /// True when the operation sits inside `unsafe`, where pointer
+    /// arithmetic is allowed; a lambda body inherits its enclosing block's.
+    pub in_unsafe: bool,
+    /// True when the operation is a compound assignment (`z += n`): the left
+    /// operand is the target, and the result is stored back into it.
+    pub compound: bool,
 }
 
 /// The arm types of one checked conditional.

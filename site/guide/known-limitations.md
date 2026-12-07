@@ -152,12 +152,9 @@ Examples include:
   (`c.v.f()`) is not judged per instance: a callable field, a generic
   function, or a receiver of the wrong type emits C that may not build; a
   missing member or a non-callable field is reported (issue #203).
-- A generic compound assignment (`z += n` with `z: T`) does not check the
-  store back into the target per instance; write `z = z + n` (issue #227).
-- At a `raw` pointer instance, generic `x + 1` is accepted outside
-  `unsafe`, where the concrete twin reports `E10602` (issue #226).
-- At a float instance, `x < 1` or `x + 1` with `x: T` is accepted, where
-  the concrete `f < 1` reports `E10200`; write `1.0` (issue #225).
+- By design, at a float instance a literal beside a type-parameter value
+  takes the instance type, so `x < 1` and `x + 1` with `x: T` are accepted
+  where the concrete `f < 1` reports `E10200`; write `1.0` (issue #225).
 - Generic arithmetic, an ordering, or `-`/`~` whose operand is a mixed
   generic operation (`(x + y) / z`, `(x + y) < z`, `~(x + y)`) is not
   judged per instance: an instance can compute in the wrong type or fail the

@@ -3801,6 +3801,7 @@ fn check_opaque_arithmetic(
         };
         let params = type_param_names(&decl.type_params);
         let mut reported = false;
+        let mut accepted_reported = false;
         for (index, instance) in mono.instances().iter().enumerate() {
             if instance.function != operation.function {
                 continue;
@@ -3867,6 +3868,15 @@ fn check_opaque_arithmetic(
                 // the pair does not unify, exactly as in the concrete twin.
                 (Some(conversion_rejected(&left, &right, operation.left.span)), true)
             } else {
+                // The instance accepts the operator; what the concrete twin
+                // still judges is the `unsafe` gate of pointer arithmetic
+                // and, for a compound assignment, the store back.
+                if !accepted_reported {
+                    if let Some(report) = accepted_operation_report(operation, &left, &right) {
+                        accepted_reported = true;
+                        diagnostics.push(report);
+                    }
+                }
                 continue;
             };
             rejected.push(RejectedOperation {
@@ -3898,6 +3908,47 @@ fn check_opaque_arithmetic(
     rejected
 }
 
+/// The report an operation the instance accepts still owes, if any.
+///
+/// `raw ± integer` and `integer + raw` outside `unsafe` report `E10602` at
+/// the operation, as the concrete pointer arithmetic does. A compound
+/// assignment (`z += n`) stores the result back into its target, so the
+/// result the plain form `z = z + n` computes must convert to the target's
+/// instance type: `E10200` at the value otherwise. A literal operand takes
+/// the target's instance type, as the concrete operator gives it; a shift
+/// keeps the target's type; other operands unify. Operands still unresolved
+/// at the instance are not judged.
+fn accepted_operation_report(operation: &crate::sema::OpaqueArithmetic, left: &Ty, right: &Ty) -> Option<Diagnostic> {
+    use crate::ast::BinaryOp;
+    let open = |ty: &Ty| ty.is_unknown() || ty.is_param();
+    let pointer = crate::sema::pointer_arithmetic(operation.op, left, right);
+    if pointer.is_some() && !operation.in_unsafe {
+        return Some(
+            Diagnostic::error("E10602", "pointer arithmetic requires 'unsafe'", operation.span)
+                .with_help("wrap the computation in `unsafe`"),
+        );
+    }
+    if !operation.compound || open(left) || open(right) {
+        return None;
+    }
+    let result = match pointer {
+        Some(result) => result,
+        None if operation.right.literal || matches!(operation.op, BinaryOp::Shl | BinaryOp::Shr) => left.clone(),
+        None => crate::types::unify_numeric(left, right)?,
+    };
+    if crate::types::implicit_conversion(&result, left) {
+        return None;
+    }
+    Some(
+        Diagnostic::error(
+            "E10200",
+            format!("cannot convert '{}' to '{}' implicitly", result.display(), left.display()),
+            operation.right.span,
+        )
+        .with_help("use an explicit cast `T(expr)`"),
+    )
+}
+
 /// True when `+ - * /` pairs a member read on an opaque base, resolved to a
 /// float, with an integer literal that fits its own default type.
 ///
@@ -3912,12 +3963,28 @@ fn float_member_beside_literal(
     right: &Ty,
 ) -> bool {
     use crate::ast::BinaryOp;
-    if !matches!(operation.op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div) {
-        return false;
-    }
-    let (member, member_ty, literal) = match (operation.left.literal, operation.right.literal) {
-        (false, true) => (&operation.left, left, &operation.right),
-        (true, false) => (&operation.right, right, &operation.left),
+    matches!(operation.op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div)
+        && float_member_pairs_fitting_literal(sema, &operation.function, (&operation.left, left), (&operation.right, right))
+}
+
+/// True when one operand is a member read on an opaque base whose instance
+/// type is a float and the other an integer literal that fits its own
+/// default type.
+///
+/// The literal takes nothing from such a member, so the pair is a float with
+/// an `i32` and does not unify, exactly as in the concrete `w.v + 1` or
+/// `w.v < 1`. A literal that does not fit its default type keeps its own fit
+/// report instead; a bare type-parameter value, or a member the declaration
+/// already typed by a parameter, gives the literal its type as before.
+fn float_member_pairs_fitting_literal(
+    sema: &SemaOutput,
+    function: &str,
+    (left, left_ty): (&crate::sema::OpaqueOperand, &Ty),
+    (right, right_ty): (&crate::sema::OpaqueOperand, &Ty),
+) -> bool {
+    let (member, member_ty, literal) = match (left.literal, right.literal) {
+        (false, true) => (left, left_ty, right),
+        (true, false) => (right, right_ty, left),
         _ => return false,
     };
     let float = matches!(member_ty.kind, TyKind::Scalar(scalar) if crate::types::is_float_scalar(scalar));
@@ -3926,7 +3993,7 @@ fn float_member_beside_literal(
     }
     sema.opaque_conversions
         .iter()
-        .find(|conversion| conversion.function == operation.function && conversion.span == literal.span)
+        .find(|conversion| conversion.function == function && conversion.span == literal.span)
         .map_or(true, |conversion| conversion.fits_default)
 }
 
@@ -4223,7 +4290,15 @@ fn comparison_report(
             let typed = |operand: &crate::sema::OpaqueOperand| {
                 !operand.literal && !fallback_operation_value(sema, function, operand.span)
             };
-            if !(judged_here && typed(&comparison.left) && typed(&comparison.right)) {
+            // A literal beside a member read at a float member keeps its own
+            // `i32`, as in the concrete `w.v < 1` and `1 > w.v`.
+            let literal_pair = float_member_pairs_fitting_literal(
+                sema,
+                function,
+                (&comparison.left, &left),
+                (&comparison.right, &right),
+            );
+            if !(literal_pair || judged_here && typed(&comparison.left) && typed(&comparison.right)) {
                 return None;
             }
             if !crate::sema::ordering_pair_rejected(&left, &right) {

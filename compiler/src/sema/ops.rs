@@ -355,7 +355,7 @@ impl Checker<'_, '_> {
         let mut right_expected = left_ty.clone();
         right_expected.nullable = false;
         self.judge_conditional_argument(right, &right_expected);
-        self.record_opaque_arithmetic(op, span, (left, &left_ty, left.span), (right, &right_ty, right.span));
+        self.record_opaque_arithmetic(op, span, (left, &left_ty, left.span), (right, &right_ty, right.span), false);
         self.binary_result(op, &left_ty, left.span, &right_ty, right.span)
     }
 
@@ -366,13 +366,14 @@ impl Checker<'_, '_> {
     /// `span` is the whole operation as an operand or a value would be
     /// spanned. Each operand is an expression with its checked type and its
     /// span; the span of a compound assignment's target stands in for its
-    /// operand.
+    /// operand, and `compound` marks that form, whose result is stored back.
     fn record_opaque_arithmetic(
         &mut self,
         op: BinaryOp,
         span: Span,
         left: (&Expr, &Ty, Span),
         right: (&Expr, &Ty, Span),
+        compound: bool,
     ) {
         if !is_arithmetic_operator(op) {
             return;
@@ -420,6 +421,8 @@ impl Checker<'_, '_> {
             span,
             left,
             right,
+            in_unsafe: self.unsafe_depth > 0,
+            compound,
         });
     }
 
@@ -1217,6 +1220,7 @@ impl Checker<'_, '_> {
                         whole,
                         (target, &target_ty, target.span),
                         (value, &value_ty, value.span),
+                        true,
                     );
                     // `x op= y` is `x = x op y`, so the operator result must
                     // convert back to the target exactly as the equivalent
@@ -1466,7 +1470,7 @@ pub(crate) fn unary_operator_spelling(op: UnaryOp) -> &'static str {
 /// unsafe-context check owns the diagnostic instead of reporting an undefined
 /// operator. Any other shape, including `raw - raw`, is left to the ordinary
 /// arithmetic rules.
-fn pointer_arithmetic(op: BinaryOp, left_ty: &Ty, right_ty: &Ty) -> Option<Ty> {
+pub(crate) fn pointer_arithmetic(op: BinaryOp, left_ty: &Ty, right_ty: &Ty) -> Option<Ty> {
     let left_pointer = matches!(left_ty.kind, TyKind::Raw(_));
     let right_pointer = matches!(right_ty.kind, TyKind::Raw(_));
     match op {

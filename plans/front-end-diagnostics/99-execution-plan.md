@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-07 17:03
-> **Progress**: 34/44 tasks (77%)
+> **Last Updated**: 2026-12-07 17:19
+> **Progress**: 38/44 tasks (86%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -256,10 +256,10 @@ The left-literal ordering follows its concrete twin (AR-45).
 
 **Reference**: 03-03 §1–§4
 
-- [ ] 5.2.1 Install the suite; member ordering at a float member (03-03 §1) — `compiler/src/own/instance_check.rs`.
-- [ ] 5.2.2 `in_unsafe` and `compound` on `OpaqueArithmetic`; `E10602` per instance (03-03 §2–§3) — `compiler/src/sema/{mod,ops}.rs`, `compiler/src/own/instance_check.rs`.
-- [ ] 5.2.3 Compound store check (03-03 §4) — `compiler/src/own/instance_check.rs`.
-- [ ] 5.2.4 Green: the suite, the G0 suite, `v141_residuals_spec_test`, and the earlier phases' suites pass.
+- [x] 5.2.1 Install the suite; member ordering at a float member (03-03 §1) — `compiler/src/own/instance_check.rs`. ✅ (completed: 2026-12-07 17:19)
+- [x] 5.2.2 `in_unsafe` and `compound` on `OpaqueArithmetic`; `E10602` per instance (03-03 §2–§3) — `compiler/src/sema/{mod,ops}.rs`, `compiler/src/own/instance_check.rs`. ✅ (completed: 2026-12-07 17:19)
+- [x] 5.2.3 Compound store check (03-03 §4) — `compiler/src/own/instance_check.rs`. ✅ (completed: 2026-12-07 17:19)
+- [x] 5.2.4 Green: the suite, the G0 suite, `v141_residuals_spec_test`, and the earlier phases' suites pass. ✅ (completed: 2026-12-07 17:19; cargo test --workspace --no-fail-fast: 179 binaries pass)
 
 ### Step 5.3: Internal tests and phase exit
 

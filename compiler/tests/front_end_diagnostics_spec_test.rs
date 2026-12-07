@@ -1309,3 +1309,170 @@ fn should_reject_a_written_local_type_in_a_generic_body_once_naming_the_instance
         "W2<T>;",
     );
 }
+
+// ---------------------------------------------------------------------------
+// Per-instance parity for orderings, pointer arithmetic, and compound stores.
+//
+// Each instance of a generic body is judged by the rule its concrete twin
+// gets, reporting the twin's code at the twin's site, once per site:
+//
+// - an ordering between a member read of a type-parameter value and an
+//   integer literal at a float member reports `E10200`, as `w.v < 1` does
+//   with `w.v: f64`; a literal beside a bare `T` value, or beside a member
+//   typed `T`, takes the instance type and stays accepted;
+// - `raw ± integer` and `integer + raw` outside `unsafe` report `E10602`;
+// - a compound assignment stores its result back into the target, and a
+//   result that does not convert to the target's instance type reports
+//   `E10200` at the value, as the plain form `z = z + n` does.
+// ---------------------------------------------------------------------------
+
+/// The generic record the parity cases read members of.
+const PARITY_DECLS: &str = "struct W<T> { v: T; }\nstruct C<T> { v: T; }";
+
+#[test]
+fn should_reject_an_ordering_of_a_float_member_read_with_an_integer_literal() {
+    for (tag, op) in [("ord-lt", "<"), ("ord-le", "<="), ("ord-gt", ">"), ("ord-ge", ">=")] {
+        let source = program(
+            &format!("{PARITY_DECLS}\nfunc f<U>(c: U): bool {{ return c.v {op} 1; }}"),
+            "    let w = W<f64> { v: 2.5 };\n    println($\"{f(w)}\");",
+        );
+        reject_once(tag, &source, "E10200", "cannot convert 'f64' to 'i32' implicitly", "c.v");
+    }
+    // The literal on the left reports where its concrete twin `1 > w.v`
+    // reports: at the literal, converting it to the member's type.
+    let left = program(
+        &format!("{PARITY_DECLS}\nfunc f<U>(c: U): bool {{ return 1 > c.v; }}"),
+        "    let w = W<f64> { v: 2.5 };\n    println($\"{f(w)}\");",
+    );
+    reject_once("ord-left", &left, "E10200", "cannot convert 'i32' to 'f64' implicitly", "1 > c.v");
+    let twin = program(PARITY_DECLS, "    let w = W<f64> { v: 2.5 };\n    println($\"{w.v < 1} {1 > w.v}\");");
+    let sites = reject("ord-twin", &twin);
+    assert_eq!(codes(&sites), ["E10200", "E10200"], "{sites:?}");
+}
+
+#[test]
+fn should_keep_the_fit_report_for_a_wide_literal_beside_a_float_member() {
+    let source = program(
+        &format!("{PARITY_DECLS}\nfunc f<U>(c: U): bool {{ return c.v < 3000000000; }}"),
+        "    let w = W<f64> { v: 2.5 };\n    println($\"{f(w)}\");",
+    );
+    reject_once("ord-wide", &source, "E10202", "literal does not fit 'i32'", "3000000000");
+}
+
+#[test]
+fn should_accept_a_literal_beside_a_parameter_value_or_a_parameter_typed_member() {
+    let source = program(
+        &format!(
+            "{PARITY_DECLS}\n\
+             func lt<T>(x: T): bool {{ return x < 1; }}\n\
+             func up<T>(x: T): T {{ return x + 1; }}\n\
+             func ge<T>(x: T): bool {{ return 1 >= x; }}\n\
+             func cm<T>(c: C<T>): bool {{ return c.v < 1; }}"
+        ),
+        "    println($\"{lt(2.5)} {up(2.5)} {ge(2.5)} {cm(C<f64> { v: 2.5 })}\");",
+    );
+    assert_eq!(accept_and_run("ord-controls", &source), "false 3.5 false false\n");
+}
+
+/// A program whose `main` makes the `raw i32` value `p` and then holds
+/// `body`, after the declarations `decls`.
+fn pointer_program(decls: &str, body: &str) -> String {
+    program(decls, &format!("    let v: i32 = 5;\n    let p: raw i32 = unsafe raw i32(&v);\n{body}"))
+}
+
+#[test]
+fn should_reject_generic_pointer_arithmetic_outside_unsafe() {
+    let source = pointer_program("func inc<T>(x: T): T { return x + 1; }", "    let a = inc(p);");
+    reject_once("ptr-inc", &source, "E10602", "pointer arithmetic requires 'unsafe'", "x + 1");
+}
+
+#[test]
+fn should_reject_every_pointer_arithmetic_form_outside_unsafe() {
+    for (tag, body, needle) in [("ptr-pre", "return 1 + x;", "1 + x"), ("ptr-dec", "return x - 1;", "x - 1")] {
+        let source = pointer_program(&format!("func f<T>(x: T): T {{ {body} }}"), "    let a = f(p);");
+        reject_once(tag, &source, "E10602", "pointer arithmetic requires 'unsafe'", needle);
+    }
+}
+
+#[test]
+fn should_accept_generic_pointer_arithmetic_inside_unsafe_and_at_integers() {
+    let source = pointer_program(
+        "func safe<T>(x: T): T { unsafe { return x + 1; } }\n\
+         func lam<T>(x: T): T { unsafe { let g = [] (y: T) => y + 1; return g(x); } }\n\
+         func inc<T>(x: T): T { return x + 1; }",
+        "    let a = safe(p);\n    let b = lam(p);\n    println($\"{inc(3)}\");",
+    );
+    accept_and_build("ptr-controls", &source);
+    let difference = pointer_program("func diff<T>(x: T, y: T): T { return x - y; }", "    let d = diff(p, p);");
+    reject_once("ptr-diff", &difference, "E10222", "operator '-' is not defined for 'raw i32'", "x - y");
+}
+
+#[test]
+fn should_reject_a_compound_store_that_does_not_convert_to_the_instance_type() {
+    let source = program(
+        "func g<T>(x: T, n: i32): T { let z = x; z += n; return z; }",
+        "    let a: i8 = 1;\n    println($\"{g(a, 2)}\");",
+    );
+    reject_once("store-name", &source, "E10200", "cannot convert 'i32' to 'i8' implicitly", "n; return");
+}
+
+#[test]
+fn should_reject_a_compound_store_of_a_wider_operand() {
+    for (tag, op, call, message) in [
+        ("store-float", "+=", "h(f, d)", "cannot convert 'f64' to 'f32' implicitly"),
+        ("store-bits", "|=", "h(u, w)", "cannot convert 'u16' to 'u8' implicitly"),
+    ] {
+        let source = program(
+            &format!("func h<T, U>(x: T, y: U): T {{ let z = x; z {op} y; return z; }}"),
+            &format!(
+                "    let f: f32 = 1.0;\n    let d: f64 = 2.0;\n    let u: u8 = 1;\n    let w: u16 = 2;\n    println($\"{{{call}}}\");"
+            ),
+        );
+        reject_once(tag, &source, "E10200", message, "y; return");
+    }
+}
+
+#[test]
+fn should_reject_a_compound_store_into_a_member_or_an_element() {
+    for (tag, decls, call, needle) in [
+        (
+            "store-member",
+            "struct C<T> { v: T; }\nfunc m<T>(d: C<T>, n: i32): T { let e = d; e.v += n; return e.v; }",
+            "m(C<i8> { v: 1 }, 2)",
+            "n; return",
+        ),
+        (
+            "store-element",
+            "func el<T>(x: T, n: i32): T { let z: T[2] = [x, x]; z[0] += n; return z[0]; }",
+            "el(a, 2)",
+            "n; return",
+        ),
+    ] {
+        let source = program(decls, &format!("    let a: i8 = 1;\n    println($\"{{{call}}}\");"));
+        reject_once(tag, &source, "E10200", "cannot convert 'i32' to 'i8' implicitly", needle);
+    }
+}
+
+#[test]
+fn should_accept_compound_stores_that_convert_at_the_instance() {
+    let source = program(
+        "func one<T>(x: T): T { let z = x; z += 1; return z; }\n\
+         func g<T>(x: T, n: i32): T { let z = x; z += n; return z; }",
+        "    let a: i8 = 1;\n    println($\"{one(a)} {one(1.5)} {g(5, 2)}\");",
+    );
+    assert_eq!(accept_and_run("store-controls", &source), "2 2.5 7\n");
+}
+
+#[test]
+fn should_report_a_compound_store_once_and_not_after_a_rejected_operation() {
+    let rejected = program(
+        "func g<T>(x: T, n: i32): T { let z = x; z += n; return z; }",
+        "    println($\"{g(true, 1)}\");",
+    );
+    reject_once("store-bool", &rejected, "E10222", "operator '+' is not defined for 'bool'", "z += n");
+    let twice = program(
+        "func g<T>(x: T, n: i32): T { let z = x; z += n; return z; }",
+        "    let a: i8 = 1;\n    let b: i16 = 1;\n    println($\"{g(a, 1)} {g(b, 1)}\");",
+    );
+    reject_once("store-twice", &twice, "E10200", "cannot convert 'i32' to 'i8' implicitly", "n; return");
+}
