@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-07 12:29
-> **Progress**: 11/44 tasks (25%)
+> **Last Updated**: 2026-12-07 12:32
+> **Progress**: 15/44 tasks (34%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -145,10 +145,10 @@ and the 21 earlier cases pass. Goldens drafted beside the suite.
 
 **Reference**: 03-01 §4–§5
 
-- [ ] 2.2.1 Install the suite; spec text (spec 05 §10 sentence and STMT-18 row, spec 14 rows) and the two goldens — `spec/05-statements.md`, `spec/14-diagnostics.md`, `spec/tests/compile-fail/`.
-- [ ] 2.2.2 Code lists and the 121 → 123 counts (AR-28) — `compiler/src/diag/registry.rs`, `compiler/tests/{compile_fail_spec_test,stage_spec_test,dx_tooling_impl_test}.rs`.
-- [ ] 2.2.3 Duplicate-label map and `default` count in `check_switch` — `compiler/src/sema/stmt.rs`.
-- [ ] 2.2.4 Green: the new suite, `compile_fail_spec_test`, `stage_spec_test`, `dx_tooling_impl_test`, and `./spec/check.sh` (ST-27) pass.
+- [x] 2.2.1 Install the suite; spec text (spec 05 §10 sentence and STMT-18 row, spec 14 rows) and the two goldens — `spec/05-statements.md`, `spec/14-diagnostics.md`, `spec/tests/compile-fail/`. ✅ (completed: 2026-12-07 12:32)
+- [x] 2.2.2 Code lists and the 121 → 123 counts (AR-28) — `compiler/src/diag/registry.rs`, `compiler/tests/{compile_fail_spec_test,stage_spec_test,dx_tooling_impl_test}.rs`. ✅ (completed: 2026-12-07 12:32)
+- [x] 2.2.3 Duplicate-label map and `default` count in `check_switch` — `compiler/src/sema/stmt.rs`. ✅ (completed: 2026-12-07 12:32)
+- [x] 2.2.4 Green: the new suite, `compile_fail_spec_test`, `stage_spec_test`, `dx_tooling_impl_test`, and `./spec/check.sh` (ST-27) pass. ✅ (completed: 2026-12-07 12:32; two ST-21/ST-23 site needles aligned with the other label cases, AR-41)
 
 ### Step 2.3: Internal tests and phase exit
 

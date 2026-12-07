@@ -167,7 +167,9 @@ view ends and is created again.
 `switch (expr) { case V: ... default: ... }` is C-exact (B5). A label does not
 end a case body, so control falls through into the next label unless a `break`
 exits the switch. There is no `fallthrough` keyword and no exhaustiveness
-requirement. `default` may appear anywhere among the labels, as in C.
+requirement. `default` may appear anywhere among the labels, as in C. Two
+labels of one `switch` must not have the same value after folding (E10229),
+and a `switch` has at most one `default` (E10230).
 
 ```clorraine
 switch (state) {
@@ -303,3 +305,4 @@ if (f != null) {
 | STMT-15 | Indexing is always checked | E11211 |
 | STMT-16 | A local declared and never used warns | W10000 |
 | STMT-17 | A statement that cannot be reached warns | W10003 |
+| STMT-18 | `switch` labels are distinct; one `default` | E10229, E10230 |

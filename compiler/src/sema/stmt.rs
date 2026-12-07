@@ -4,6 +4,7 @@
 //! is declared after its own initializer has been checked, and control-flow
 //! conditions are required to be `bool`.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use crate::ast::{
@@ -320,23 +321,73 @@ impl Checker<'_, '_> {
     }
 
     /// Checks a `switch` statement: the scrutinee, each label, and each body.
+    ///
+    /// A `switch` is C-exact, and C rejects two labels with the same value
+    /// and a second `default`. Each `case` label is folded after its own
+    /// checks (an enum member to its value); a later label with a value an
+    /// earlier label of the same `switch` already has reports `E10229` at
+    /// itself, and each `default` after the first reports `E10230`. A label
+    /// whose own check reported (it does not fold, or does not fit the
+    /// scrutinee) is not compared, so it reports once. A nested `switch` is
+    /// checked through its own call, with labels of its own.
     fn check_switch(&mut self, decl: &SwitchStmt) {
         let scrutinee = self.check_value(&decl.scrutinee, None);
+        let mut values = BTreeSet::new();
+        let mut has_default = false;
         for clause in &decl.clauses {
             self.push_scope();
-            if let SwitchLabel::Case(value) = &clause.label {
-                self.require_constant(value, integer_scalar(&scrutinee));
-                // A label is a constant context: the folder above is its one
-                // reporter for a constant-only form such as `embed`.
-                let saved_const_context = self.in_const_context;
-                self.in_const_context = true;
-                self.check_value(value, Some(&scrutinee));
-                self.in_const_context = saved_const_context;
+            match &clause.label {
+                SwitchLabel::Case(value) => {
+                    let errors = self.diagnostics.error_count();
+                    self.require_constant(value, integer_scalar(&scrutinee));
+                    // A label is a constant context: the folder above is its
+                    // one reporter for a constant-only form such as `embed`.
+                    let saved_const_context = self.in_const_context;
+                    self.in_const_context = true;
+                    self.check_value(value, Some(&scrutinee));
+                    self.in_const_context = saved_const_context;
+                    if self.diagnostics.error_count() == errors {
+                        self.check_distinct_label(value, &scrutinee, &mut values);
+                    }
+                }
+                SwitchLabel::Default => {
+                    if has_default {
+                        self.error(
+                            "E10230",
+                            "duplicate default label",
+                            "keep one default per switch",
+                            clause.span,
+                        );
+                    }
+                    has_default = true;
+                }
             }
             for statement in &clause.statements {
                 self.check_stmt(statement);
             }
             self.pop_scope();
+        }
+    }
+
+    /// Reports `E10229` when the folded value of a `case` label is already
+    /// in `values`, the folded values of the earlier labels of the same
+    /// `switch`; otherwise adds it.
+    ///
+    /// The label folds at the width its own constant check used, so the
+    /// value is the one the label denotes, printed in decimal. A label in a
+    /// generic body, whose scrutinee is a type parameter, folds in its own
+    /// type. A label that does not fold to an integer is not compared.
+    fn check_distinct_label(&mut self, value: &Expr, scrutinee: &Ty, values: &mut BTreeSet<i128>) {
+        let Some(folded) = self.folder.integer_at(value, integer_scalar(scrutinee)) else {
+            return;
+        };
+        if !values.insert(folded) {
+            self.error(
+                "E10229",
+                format!("duplicate case value {folded}"),
+                "give every label a distinct value",
+                value.span,
+            );
         }
     }
 }

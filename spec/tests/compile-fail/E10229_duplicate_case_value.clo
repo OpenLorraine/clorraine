@@ -1,0 +1,18 @@
+// expect-error E10229
+// trigger: two case labels of one switch fold to the same value
+module tests.compile_fail.E10229;
+
+const A: i32 = 4;
+
+func pick(n: i32): i32 {
+    switch (n) {
+        case 8: return 1;
+        case A * 2: return 2;    // E10229: duplicate case value 8
+        default: return 0;
+    }
+    return 0;
+}
+
+func main(): i32 {
+    return pick(8);
+}

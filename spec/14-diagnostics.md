@@ -112,6 +112,8 @@
 | E10226 | Zero-length array extent | `array extent must be greater than zero` | use a positive extent |
 | E10227 | `Box<T>` whose element is a non-static view (`str`, `cstring`, a slice, or a container of such views) | `view-typed box element is not allowed` | box an owner, or use `static str` for literals |
 | E10228 | A struct that contains itself by value, directly or through other structs or fixed arrays | `struct '{type}' contains itself by value through {path}` | store the link behind a raw pointer or a Box<T>? field |
+| E10229 | Two case labels of one switch with the same value after folding | `duplicate case value {value}` | give every label a distinct value |
+| E10230 | A second default label in one switch | `duplicate default label` | keep one default per switch |
 
 ## 6. Generics (`E103xx`)
 

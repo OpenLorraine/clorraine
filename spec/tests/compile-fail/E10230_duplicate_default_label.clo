@@ -1,0 +1,16 @@
+// expect-error E10230
+// trigger: a switch with a second default label
+module tests.compile_fail.E10230;
+
+func pick(n: i32): i32 {
+    switch (n) {
+        case 1: return 1;
+        default: return 0;
+        default: return 2;       // E10230: duplicate default label
+    }
+    return 0;
+}
+
+func main(): i32 {
+    return pick(1);
+}

@@ -105,10 +105,6 @@ Examples include:
   volatile storage and fail the strict build.
 - A module `const` that does not fold in a `case` label is rejected by the C
   compiler.
-- Two `case` labels with the same value are accepted, and the C compiler
-  rejects the output (issue #167).
-- Two `default` labels in one `switch` are accepted, and one default body
-  is silently dropped (issue #228).
 - The `case` labels of a `switch` on a type-parameter value are not checked
   against each instance type, so a label that does not fit, or two labels
   that collide, fail the C build (issue #229).

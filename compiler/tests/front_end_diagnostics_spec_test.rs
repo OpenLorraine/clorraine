@@ -711,3 +711,217 @@ fn should_accept_negated_hex_literals_inside_i32_and_full_width_unsigned_hex() {
     );
     assert_eq!(accept_and_run("neg-hex-controls", &source), "false 4294967295\n");
 }
+
+// ---------------------------------------------------------------------------
+// Duplicate `case` and `default` labels.
+//
+// A `switch` is C-exact, and C forbids two labels with the same value and a
+// second `default`. Every `case` label is folded with the constant folder,
+// enum members to their values; a label whose folded value an earlier label
+// of the same `switch` already has reports `E10229 duplicate case value
+// {value}` at the later label, in decimal, and each `default` after the
+// first reports `E10230 duplicate default label`. A label that already
+// reported (it does not fold, or does not fit the scrutinee's type) is not
+// compared, and a nested `switch` has labels of its own.
+// ---------------------------------------------------------------------------
+
+/// The `file:line:column` site of the `n`th (1-based) `needle` in `source`.
+fn site_nth(source: &str, needle: &str, n: usize) -> String {
+    let mut offset = 0;
+    for _ in 0..n {
+        let found = source[offset..]
+            .find(needle)
+            .unwrap_or_else(|| panic!("`{needle}` does not occur {n} times in the source"));
+        offset += found + 1;
+    }
+    let offset = offset - 1;
+    let before = &source[..offset];
+    let line = before.matches('\n').count() + 1;
+    let column = offset - before.rfind('\n').map_or(0, |newline| newline + 1) + 1;
+    format!("main.clo:{line}:{column}")
+}
+
+/// A module with the declarations `decls`, a function `f` whose `switch`
+/// on `n` of type `scrutinee` holds `labels`, and a `main` that calls it
+/// with `argument`.
+fn switch_program(decls: &str, scrutinee: &str, labels: &str, argument: &str) -> String {
+    program(
+        &format!(
+            "{decls}\nfunc f(n: {scrutinee}): i32 {{\n    switch (n) {{\n{labels}\n    }}\n    return 9;\n}}"
+        ),
+        &format!("    println($\"{{f({argument})}}\");"),
+    )
+}
+
+#[test]
+fn should_reject_a_case_label_whose_folded_value_repeats_an_earlier_one() {
+    let source = switch_program(
+        "const A: i32 = 4;",
+        "i32",
+        "        case 8: return 1;\n        case A * 2: return 2;\n        default: return 0;",
+        "1",
+    );
+    reject_once("dup-case-folded", &source, "E10229", "duplicate case value 8", "A * 2:");
+}
+
+#[test]
+fn should_compare_hex_and_decimal_labels_by_value() {
+    let source = switch_program("", "i32", "        case 0x10: return 1;\n        case 16: return 2;", "1");
+    reject_once("dup-case-radix", &source, "E10229", "duplicate case value 16", "16:");
+}
+
+#[test]
+fn should_reject_a_repeated_enum_member_label() {
+    let source = switch_program(
+        "enum Color: u8 { red, green }",
+        "Color",
+        "        case Color.red: return 1;\n        case Color.red: return 2;",
+        "Color.red",
+    );
+    let sites = reject("dup-case-enum", &source);
+    assert_reports(
+        "dup-case-enum",
+        &sites,
+        "E10229",
+        &[("duplicate case value 0", site_nth(&source, "Color.red:", 2))],
+    );
+}
+
+#[test]
+fn should_reject_every_later_repeat_of_a_label() {
+    let source = switch_program(
+        "",
+        "i32",
+        "        case 1: return 1;\n        case 1: return 2;\n        case 1: return 3;",
+        "1",
+    );
+    let sites = reject("dup-case-three", &source);
+    assert_reports(
+        "dup-case-three",
+        &sites,
+        "E10229",
+        &[
+            ("duplicate case value 1", site_nth(&source, "1:", 2)),
+            ("duplicate case value 1", site_nth(&source, "1:", 3)),
+        ],
+    );
+}
+
+#[test]
+fn should_print_a_negative_repeated_label_in_decimal() {
+    let source = switch_program("", "i8", "        case -1: return 1;\n        case -1: return 2;", "1");
+    let sites = reject("dup-case-negative", &source);
+    assert_reports(
+        "dup-case-negative",
+        &sites,
+        "E10229",
+        &[("duplicate case value -1", site_nth(&source, "-1:", 2))],
+    );
+}
+
+#[test]
+fn should_reject_a_repeated_label_in_a_generic_body_once() {
+    let source = program(
+        "func sw<T>(x: T): i32 {\n    switch (x) {\n        case 1: return 1;\n        case 1: return 2;\n    }\n    return 0;\n}",
+        "    println($\"{sw<i32>(1)} {sw<u8>(1)}\");",
+    );
+    let sites = reject("dup-case-generic", &source);
+    assert_reports(
+        "dup-case-generic",
+        &sites,
+        "E10229",
+        &[("duplicate case value 1", site_nth(&source, "1:", 2))],
+    );
+}
+
+#[test]
+fn should_not_compare_a_label_that_is_not_constant() {
+    let source = switch_program(
+        "",
+        "i32",
+        "        case n: return 1;\n        case 1: return 2;\n        case n: return 3;",
+        "1",
+    );
+    let sites = reject("dup-case-unfolded", &source);
+    assert_eq!(codes(&sites), ["E10224", "E10224"], "{sites:?}");
+}
+
+#[test]
+fn should_reject_every_default_after_the_first() {
+    let two = switch_program("", "i32", "        default: return 1;\n        default: return 2;", "1");
+    let sites = reject("dup-default-two", &two);
+    assert_reports(
+        "dup-default-two",
+        &sites,
+        "E10230",
+        &[("duplicate default label", site_nth(&two, "default:", 2))],
+    );
+    let three = switch_program(
+        "",
+        "i32",
+        "        default: return 1;\n        case 1: return 2;\n        default: return 3;\n        default: return 4;",
+        "1",
+    );
+    let sites = reject("dup-default-three", &three);
+    assert_reports(
+        "dup-default-three",
+        &sites,
+        "E10230",
+        &[
+            ("duplicate default label", site_nth(&three, "default:", 2)),
+            ("duplicate default label", site_nth(&three, "default:", 3)),
+        ],
+    );
+}
+
+#[test]
+fn should_not_compare_a_label_that_does_not_fit_the_scrutinee() {
+    let source = switch_program(
+        "",
+        "u8",
+        "        case 0: return 1;\n        case 256: return 2;\n        case 255: return 3;\n        case -1: return 4;",
+        "1",
+    );
+    let sites = reject("dup-case-unfit", &source);
+    assert_reports(
+        "dup-case-unfit",
+        &sites,
+        "E10202",
+        &[
+            ("literal does not fit 'u8'", site(&source, "256:")),
+            ("literal does not fit 'u8'", site(&source, "-1:")),
+        ],
+    );
+}
+
+#[test]
+fn should_accept_distinct_labels_with_one_default_anywhere_and_nested_switches() {
+    let source = program(
+        "func first(n: i32): i32 {\n    switch (n) {\n        default: return 0;\n        case 1: return 1;\n        case 2: return 2;\n    }\n    return 9;\n}\n\
+         func middle(n: i32): i32 {\n    switch (n) {\n        case 1: return 1;\n        default: return 0;\n        case 2: return 2;\n    }\n    return 9;\n}\n\
+         func last(n: i32): i32 {\n    switch (n) {\n        case 1: return 1;\n        case 2: return 2;\n        default: return 0;\n    }\n    return 9;\n}\n\
+         func nested(n: i32, m: i32): i32 {\n    switch (n) {\n        case 1:\n            switch (m) {\n                case 1: return 11;\n                case 2: return 12;\n                default: return 10;\n            }\n            return 19;\n        case 2: return 2;\n        default: return 0;\n    }\n    return 9;\n}",
+        "    println($\"{first(2)} {first(5)} {middle(2)} {middle(5)} {last(1)} {last(7)} {nested(1, 2)} {nested(1, 1)} {nested(2, 1)}\");",
+    );
+    assert_eq!(accept_and_run("labels-controls", &source), "2 0 2 0 1 0 12 11 2\n");
+}
+
+#[test]
+fn should_explain_both_duplicate_label_codes() {
+    for (code, message, help) in [
+        ("E10229", "duplicate case value {value}", "give every label a distinct value"),
+        ("E10230", "duplicate default label", "keep one default per switch"),
+    ] {
+        let run = run_bounded(
+            &format!("explain-{code}"),
+            Path::new(env!("CARGO_BIN_EXE_clorraine")),
+            &args(&["--explain", code]),
+            &[],
+            COMPILER_TIMEOUT,
+        );
+        assert_eq!(run.status.code(), Some(0), "{code}: {}", run.stderr);
+        let text = format!("{}{}", run.stdout, run.stderr);
+        assert!(text.contains(&format!("{code}: {message}")), "{code}: {text}");
+        assert!(text.contains(&format!("help: {help}")), "{code}: {text}");
+    }
+}
