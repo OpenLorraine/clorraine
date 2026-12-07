@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-07 (preflight fixes applied)
-> **Progress**: 0/44 tasks (0%)
+> **Last Updated**: 2026-12-07 11:10
+> **Progress**: 2/44 tasks (5%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -87,13 +87,22 @@ first `[ ]`. Mark blockers `[!]` with the reason. Expected-red evidence is not a
 
 > **Reasoning**: high — several value-position and operator paths; keep the v1.4.1 pins green
 > **Expected modification set**: `compiler/src/sema/{expr,ops,mod}.rs`, `compiler/src/own/instance_check.rs` (verdict only), `compiler/tests/front_end_diagnostics_spec_test.rs` (new), `compiler/tests/per_instance_check_completion_spec_test.rs` (five shift tests, AR-25), both known-limitations files, this plan folder
+> **Phase baseline tree**: 5dd3262a2149f5fd82d1ef292e276d43ca840830 (HEAD `80a41c40`; also the plan baseline tree) · scope mode: strict
+
+**Red checkpoint evidence (2026-12-07 11:10).** Scratch `build/tmp/fed-spec-1`; phase-start `clc`
+SHA-256 `5342c3e1…1865`; `front_end_diagnostics_spec_test.rs` `c3246f09…02c9` (17 tests: 13 fail —
+type names ×6, integer-only operators ×5, negated literals ×2 — each for its stated reason: accepted,
+an extra `E10200`/`E10212`/`E10309`, or the twin's `E10202` missing; 4 controls pass);
+`per_instance_check_completion_spec_test.rs` copy `1eb99a8c…62d1` (71 tests: the five shift pins
+fail with `E10222` plus `E10200`/`E10202`/`E10218`; 66 pass). The two G0 shift tests that pinned a
+kept report were renamed to state the new behavior (AR-25).
 
 ### Step 1.1: Specification tests
 
 **Reference**: 03-01 §1–§3 · AR-6, AR-7, AR-8, AR-25, AR-26, AR-27, AR-30, AR-33, AR-37
 
-- [ ] 1.1.1 [spec-author] Author ST-1–ST-13, ST-15–ST-17, and ST-57 in the isolated `front_end_diagnostics_spec_test.rs`; copy the G0 suite to the same scratch directory and change only its five shift tests to ST-14's expectation (AR-25).
-- [ ] 1.1.2 Red checkpoint for both files: ST-1–ST-6, ST-10–ST-13, ST-15, ST-16, ST-57 and the five ST-14 cases fail for their stated reasons; ST-7–ST-9 and ST-17 pass; record the evidence.
+- [x] 1.1.1 [spec-author] Author ST-1–ST-13, ST-15–ST-17, and ST-57 in the isolated `front_end_diagnostics_spec_test.rs`; copy the G0 suite to the same scratch directory and change only its five shift tests to ST-14's expectation (AR-25). ✅ (completed: 2026-12-07 11:10)
+- [x] 1.1.2 Red checkpoint for both files: ST-1–ST-6, ST-10–ST-13, ST-15, ST-16, ST-57 and the five ST-14 cases fail for their stated reasons; ST-7–ST-9 and ST-17 pass; record the evidence. ✅ (completed: 2026-12-07 11:10)
 
 ### Step 1.2: Implementation
 
