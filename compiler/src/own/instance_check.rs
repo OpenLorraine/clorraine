@@ -2319,6 +2319,15 @@ func main(): i32 { return 0; }
         );
     }
 
+    /// A compound store is not judged at an instance whose operation is
+    /// built from an operation that instance already rejected: the inner
+    /// report stands alone.
+    #[test]
+    fn a_compound_store_beside_a_rejected_operand_adds_no_report() {
+        let source = "module test;\nfunc g<A, B, C>(z0: A, y: B, w: C): A {\n    let z = z0;\n    z += (y + w);\n    return z;\n}\nfunc main(): i32 {\n    let a: u8 = 1;\n    let b: i16 = 2;\n    let c: u16 = 3;\n    let r = g(a, b, c);\n    return 0;\n}\n";
+        assert_eq!(errors(source), [("E10200".to_owned(), "cannot convert 'i16' to 'u16' implicitly".to_owned())]);
+    }
+
     /// A generic function records each array or struct literal and each
     /// written type (a parameter, a literal's type argument, a local's type)
     /// that names a type parameter, and nothing whose type is already
@@ -3829,7 +3838,6 @@ fn check_opaque_arithmetic(
         };
         let params = type_param_names(&decl.type_params);
         let mut reported = false;
-        let mut accepted_reported = false;
         for (index, instance) in mono.instances().iter().enumerate() {
             if instance.function != operation.function {
                 continue;
@@ -3899,9 +3907,9 @@ fn check_opaque_arithmetic(
                 // The instance accepts the operator; what the concrete twin
                 // still judges is the `unsafe` gate of pointer arithmetic
                 // and, for a compound assignment, the store back.
-                if !accepted_reported {
+                if !reported {
                     if let Some(report) = accepted_operation_report(operation, &left, &right) {
-                        accepted_reported = true;
+                        reported = true;
                         diagnostics.push(report);
                     }
                 }
@@ -3939,7 +3947,9 @@ fn check_opaque_arithmetic(
 /// The report an operation the instance accepts still owes, if any.
 ///
 /// `raw ± integer` and `integer + raw` outside `unsafe` report `E10602` at
-/// the operation, as the concrete pointer arithmetic does. A compound
+/// the operation, as the concrete pointer arithmetic does; a compound form
+/// reports it only for a pointer target, at the target, and an operand
+/// declared `raw` was already reported at the declaration. A compound
 /// assignment (`z += n`) stores the result back into its target, so the
 /// result the plain form `z = z + n` computes must convert to the target's
 /// instance type: `E10200` at the value otherwise. A literal operand takes
@@ -3950,9 +3960,16 @@ fn accepted_operation_report(operation: &crate::sema::OpaqueArithmetic, left: &T
     use crate::ast::BinaryOp;
     let open = |ty: &Ty| ty.is_unknown() || ty.is_param();
     let pointer = crate::sema::pointer_arithmetic(operation.op, left, right);
-    if pointer.is_some() && !operation.in_unsafe {
+    let declared_raw = matches!(operation.left.ty.kind, TyKind::Raw(_)) || matches!(operation.right.ty.kind, TyKind::Raw(_));
+    let gated = if operation.compound {
+        matches!(left.kind, TyKind::Raw(_))
+    } else {
+        pointer.is_some()
+    };
+    if gated && !operation.in_unsafe && !declared_raw {
+        let span = if operation.compound { operation.left.span } else { operation.span };
         return Some(
-            Diagnostic::error("E10602", "pointer arithmetic requires 'unsafe'", operation.span)
+            Diagnostic::error("E10602", "pointer arithmetic requires 'unsafe'", span)
                 .with_help("wrap the computation in `unsafe`"),
         );
     }

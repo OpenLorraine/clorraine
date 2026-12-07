@@ -1395,6 +1395,24 @@ fn should_reject_every_pointer_arithmetic_form_outside_unsafe() {
 }
 
 #[test]
+fn should_report_pointer_arithmetic_once_when_the_pointer_is_declared_raw() {
+    // The declaration already reports `k + x` with `k: raw i32`; an instance
+    // adds nothing, as the concrete `k + n` reports once.
+    let source = pointer_program("func g<T>(k: raw i32, x: T): raw i32 { return k + x; }", "    let a = g(p, 1);");
+    reject_once("ptr-declared", &source, "E10602", "pointer arithmetic requires 'unsafe'", "k + x");
+}
+
+#[test]
+fn should_report_the_store_when_a_pointer_is_added_into_an_integer_target() {
+    // `z += y` with an integer `z` and a `raw` `y` stores a pointer into an
+    // integer, as the concrete `k += p` reports.
+    let source = pointer_program("func f<T>(x: T, y: raw i32): T { let z = x; z += y; return z; }", "    let a = f(1, p);");
+    reject_once("ptr-into-integer", &source, "E10200", "cannot convert 'raw i32' to 'i32' implicitly", "y; return");
+    let twin = pointer_program("", "    let k: i32 = 1;\n    k += p;");
+    reject_once("ptr-into-integer-twin", &twin, "E10200", "cannot convert 'raw i32' to 'i32' implicitly", "p;\n    return");
+}
+
+#[test]
 fn should_accept_generic_pointer_arithmetic_inside_unsafe_and_at_integers() {
     let source = pointer_program(
         "func safe<T>(x: T): T { unsafe { return x + 1; } }\n\

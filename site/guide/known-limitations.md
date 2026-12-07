@@ -155,6 +155,8 @@ Examples include:
 - By design, at a float instance a literal beside a type-parameter value
   takes the instance type, so `x < 1` and `x + 1` with `x: T` are accepted
   where the concrete `f < 1` reports `E10200`; write `1.0` (issue #225).
+- `unsafe { p += 1; }` on a raw pointer reports `E10602`; write
+  `p = p + 1` (issue #235).
 - Generic arithmetic, an ordering, or `-`/`~` whose operand is a mixed
   generic operation (`(x + y) / z`, `(x + y) < z`, `~(x + y)`) is not
   judged per instance: an instance can compute in the wrong type or fail the

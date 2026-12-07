@@ -31,3 +31,10 @@
 | SR-403 | 4 | MINOR | sema/items.rs inferred-context skip (= RV-602) | deferred |
 | RV-602 | 4 | MINOR | sema/items.rs inferred-context skip | deferred |
 | RV-701 | 4 | MINOR | own/instance_check.rs report site doc | fixed |
+| SR-501 | 5 | MAJOR | own/instance_check.rs declared-raw E10602 | fixed |
+| RV-801 | 5 | MINOR | own/instance_check.rs compound integer += raw | fixed |
+| SR-502 | 5 | MINOR | one report per operation site (= RV-802) | fixed |
+| RV-802 | 5 | MINOR | one report per operation site | fixed |
+| SR-503 | 5 | MINOR | compound E10602 span | fixed |
+| SR-504 | 5 | MINOR | rejected-operand skip test | fixed |
+| RV-803 | 5 | MINOR | known-limitations #235 | fixed |
