@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-07 17:03
-> **Progress**: 32/44 tasks (73%)
+> **Progress**: 34/44 tasks (77%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -238,13 +238,19 @@ finish, #180).
 
 > **Reasoning**: high — per-instance rules must mirror the concrete twins exactly
 > **Expected modification set**: `compiler/src/sema/{mod,ops}.rs`, `compiler/src/own/instance_check.rs`, `compiler/tests/front_end_diagnostics_spec_test.rs`, both known-limitations files, this plan folder
+> **Phase baseline tree**: 0ae97ee5dfbd4831aec1973833ac1a13848fa00c (HEAD `0355bbc9`) · scope mode: strict
+
+**Red checkpoint evidence (2026-12-07 17:03).** Scratch `build/tmp/fed-spec-5`; phase-start `clc` SHA-256 `1dfadfe4…`;
+draft suite `72a4db91…` (67 tests): ST-46, ST-49, ST-50, ST-52–ST-54 and the two-instance part of ST-56
+fail as accepted; ST-47, ST-48, ST-51, ST-55, the `bool` part of ST-56 and the 56 earlier cases pass.
+The left-literal ordering follows its concrete twin (AR-45).
 
 ### Step 5.1: Specification tests
 
 **Reference**: 03-03 §1–§4 · AR-14, AR-15, AR-16, AR-31, AR-32
 
-- [ ] 5.1.1 [spec-author] Author ST-46–ST-56 in the isolated suite.
-- [ ] 5.1.2 Red checkpoint: ST-46, ST-49, ST-50, ST-52–ST-54 and the two-instance part of ST-56 fail; ST-47, ST-48, ST-51, ST-55 and the `bool` part of ST-56 pass; record the evidence.
+- [x] 5.1.1 [spec-author] Author ST-46–ST-56 in the isolated suite. ✅ (completed: 2026-12-07 17:03)
+- [x] 5.1.2 Red checkpoint: ST-46, ST-49, ST-50, ST-52–ST-54 and the two-instance part of ST-56 fail; ST-47, ST-48, ST-51, ST-55 and the `bool` part of ST-56 pass; record the evidence. ✅ (completed: 2026-12-07 17:03)
 
 ### Step 5.2: Implementation
 
