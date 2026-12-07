@@ -2291,6 +2291,34 @@ func main(): i32 { return 0; }
         assert_eq!(errors_of(&shift, "E10200"), Vec::<String>::new());
     }
 
+    /// An operation records whether it sits inside `unsafe` (a lambda body
+    /// inherits its enclosing block's) and whether it is a compound
+    /// assignment.
+    #[test]
+    fn an_opaque_operation_records_its_unsafe_context_and_compound_form() {
+        let sema = sema_of(
+            "module test;\nfunc f<T>(x: T, n: i32): T {\n    let a = x + 1;\n    unsafe { let b = x + 2; }\n    unsafe { let g = [] (y: T) => y + 3; }\n    let z = x;\n    z += n;\n    return z;\n}\nfunc main(): i32 { return 0; }\n",
+        );
+        let fields: Vec<(bool, bool)> = sema.opaque_arithmetic.iter().map(|operation| (operation.in_unsafe, operation.compound)).collect();
+        assert_eq!(fields, [(false, false), (true, false), (true, false), (false, true)]);
+    }
+
+    /// A compound store is judged only where the operation itself is
+    /// accepted: a rejected operator reports alone, and the store of a
+    /// result that converts adds nothing.
+    #[test]
+    fn a_compound_store_is_judged_only_after_an_accepted_operation() {
+        let program = |call: &str| {
+            format!("module test;\nfunc g<T>(x: T, n: i32): T {{ let z = x; z += n; return z; }}\nfunc main(): i32 {{\n    let r = {call};\n    return 0;\n}}\n")
+        };
+        assert_eq!(errors(&program("g(true, 1)")), [("E10222".to_owned(), "operator '+' is not defined for 'bool'".to_owned())]);
+        assert_eq!(errors(&program("g(5, 1)")), Vec::<(String, String)>::new());
+        assert_eq!(
+            errors(&program("g(i8(5), 1)")),
+            [("E10200".to_owned(), "cannot convert 'i32' to 'i8' implicitly".to_owned())]
+        );
+    }
+
     /// A generic function records each array or struct literal and each
     /// written type (a parameter, a literal's type argument, a local's type)
     /// that names a type parameter, and nothing whose type is already
