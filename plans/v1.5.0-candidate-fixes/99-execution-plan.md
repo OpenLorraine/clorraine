@@ -1,0 +1,219 @@
+# Execution Plan: v1.5.0 Candidate Fixes
+
+> **Document**: 99-execution-plan.md
+> **Parent**: [Index](00-index.md)
+> **Last Updated**: 2026-12-08 21:37
+> **Progress**: 0/37 tasks (0%)
+> **CodeOps Artifact Schema**: 1
+
+## Overview
+
+Fix the fifteen in-control v1.5.0 candidate issues (01 R1–R9) inside the pre-IR-gate rule, in six
+phases (AR-14).
+
+**🚨 Update this document after EACH completed task!**
+
+---
+
+## Implementation Phases
+
+| Phase | Title | Tasks |
+| ----- | ----- | ----- |
+| 1 | Checker parity: labels, generics, imported names (#233, #234, #224, #229, #231, #237, #230, #232) | 8 |
+| 2 | False rejections (#235, #236) | 6 |
+| 3 | Header macros (#240) | 6 |
+| 4 | Read errors (#66) | 6 |
+| 5 | Tooling (#241, #103, #194) | 7 |
+| 6 | Close-out | 4 |
+
+**Total: 37 tasks across 6 phases**
+
+> **⚠️ EXECUTION RULE — APPLIES TO EVERY AGENT EXECUTING THIS PLAN:**
+>
+> The task checkboxes in the phase sections below are the **single source of truth** for
+> progress. Every task line appears exactly once in this document. The executing agent MUST:
+>
+> 1. **On implementation:** mark the task `[~]` with a timestamp —
+>    `- [~] 1.1.1 Task description ⏳ (implemented: YYYY-MM-DD HH:MM)`
+> 2. **On verify pass:** promote it to `[x]` —
+>    `- [x] 1.1.1 Task description ✅ (completed: YYYY-MM-DD HH:MM)`
+> 3. **Update the Progress header** and the Last Updated stamp after EVERY task. Only `[x]`
+>    counts as complete.
+> 4. **Resume** at the first `[~]` task, else the first `[ ]` task.
+> 5. **On blocker:** mark the task `[!]` and append `Blocked: <short reason>`.
+>
+> Timestamps come from `date '+%Y-%m-%d %H:%M'` — never invented.
+
+---
+
+## Phase 1: Checker parity
+
+> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Reasoning**: high — language-rule diagnostics across sema and the per-instance audit; parity with existing twins
+
+### Step 1.1: Specification tests
+
+**Reference**: 03-01 §Labels, §Instances, §Names · AR-7, AR-12
+
+- [ ] 1.1.1 [spec-author] Write ST-1..ST-12 in `compiler/tests/candidate_fixes_spec_test.rs`, one group per issue
+- [ ] 1.1.2 Run them on the phase baseline — every case fails (red); record the observed outputs
+
+### Step 1.2: Implementation
+
+- [ ] 1.2.1 `case` labels by the initializer rule; `E10229` on converted values — `compiler/src/sema/stmt.rs` (03-01 §Labels)
+- [ ] 1.2.2 Generic parity for #224, #229, #231, #237 — `compiler/src/sema/ops.rs`, `compiler/src/types/mod.rs`, `compiler/src/own/instance_check.rs` (03-01 §Instances)
+- [ ] 1.2.3 Imported enum receivers and the imported built-in `Box` — `compiler/src/sema/expr.rs`, `compiler/src/sema/call.rs`, `compiler/src/sema/mod.rs` (03-01 §Names)
+- [ ] 1.2.4 ST-1..ST-12 pass (green); the corpus and spec suites stay green
+
+### Step 1.3: Implementation tests & hardening
+
+- [ ] 1.3.1 Impl cases for the label conversion edges and nested negation — `compiler/tests/candidate_fixes_impl_test.rs`
+- [ ] 1.3.2 Remove the known-limitations rows for #224, #229–#234, #237 (docs and site); CHANGELOG "now rejected"; phase review (correctness + semantics reviewer, AR-14); fixes for critical/major findings
+
+**Task verify**: `cargo test --test candidate_fixes_spec_test --test candidate_fixes_impl_test` (in the container)
+**Verify (gate)**: `make gate BASE=<phase baseline tree>`
+
+---
+
+## Phase 2: False rejections
+
+> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Reasoning**: high — the ownership stage's unsafe gate and the per-instance conversion; must not widen what `unsafe` allows
+
+### Step 2.1: Specification tests
+
+**Reference**: 03-01 §Unsafe · AR-13
+
+- [ ] 2.1.1 [spec-author] Write ST-13, ST-14 in `compiler/tests/candidate_fixes_spec_test.rs`
+- [ ] 2.1.2 Run them on the phase baseline — the accepted forms fail (red); the outside-`unsafe` controls already report `E10602`
+
+### Step 2.2: Implementation
+
+- [ ] 2.2.1 Compound pointer arithmetic consults the `unsafe` depth — `compiler/src/own/expr.rs` (:1762, :5435)
+- [ ] 2.2.2 A `raw` instance's `x + n` is typed `raw` — `compiler/src/own/instance_check.rs`, `compiler/src/sema/ops.rs`; ST-13, ST-14 pass (green)
+
+### Step 2.3: Implementation tests & hardening
+
+- [ ] 2.3.1 Impl cases: `p -= n`, `n + p`, nested `unsafe`, a lambda inside `unsafe` — `compiler/tests/candidate_fixes_impl_test.rs`
+- [ ] 2.3.2 Remove the #235, #236 known-limitations rows; CHANGELOG "Fixed"; phase review (correctness + semantics reviewer); fixes
+
+**Task verify**: `cargo test --test candidate_fixes_spec_test --test candidate_fixes_impl_test`
+**Verify (gate)**: `make gate BASE=<phase baseline tree>` (selects `ubsan`/`asan` for `own/`)
+
+---
+
+## Phase 3: Header macros
+
+> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Reasoning**: high — a codegen-stage check and a new committed data list kept complete per compile leg
+
+### Step 3.1: Specification tests
+
+**Reference**: 03-02 · AR-3, AR-6
+
+- [ ] 3.1.1 [spec-author] Write ST-15, ST-16 in `compiler/tests/candidate_fixes_spec_test.rs` and ST-17 in `compiler/tests/c_name_integrity_impl_test.rs`
+- [ ] 3.1.2 Run them on the phase baseline — ST-15 and ST-17 fail (red); ST-16 passes (control)
+
+### Step 3.2: Implementation
+
+- [ ] 3.2.1 Extract the function-like macros in the C-name integrity suite and write `compiler/src/codegen/c_macros.txt` from its report (03-02)
+- [ ] 3.2.2 Reject a user `ffi` name in the list with `E11101` and the macro help — `compiler/src/codegen.rs`; ST-15..ST-17 pass (green)
+
+### Step 3.3: Implementation tests & hardening
+
+- [ ] 3.3.1 Impl cases: the list is sorted and free of object-like macros; an embedded module's `ffi` is not checked — `compiler/tests/candidate_fixes_impl_test.rs`
+- [ ] 3.3.2 Known limitations (§ emitted names: the macro case); CHANGELOG "now rejected"; phase review (correctness + semantics + emission-integrity auditor); fixes
+
+**Task verify**: `cargo test --test candidate_fixes_spec_test --test c_name_integrity_impl_test`
+**Verify (gate)**: `make gate BASE=<phase baseline tree>`
+
+---
+
+## Phase 4: Read errors
+
+> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Reasoning**: medium — two shim functions and a documented contract; the Amiga platform review applies
+
+### Step 4.1: Specification tests
+
+**Reference**: 03-03 · AR-8
+
+- [ ] 4.1.1 [spec-author] Write ST-18, ST-19 in `compiler/tests/candidate_fixes_spec_test.rs` (ST-20 is the existing corpus)
+- [ ] 4.1.2 Run them on the phase baseline — ST-18 fails (prints `0`) (red); ST-19 passes (control)
+
+### Step 4.2: Implementation
+
+- [ ] 4.2.1 `Read` returns `-1` on an error with no bytes moved — `compiler/runtime/shim_host.c`, `compiler/runtime/shim_hosted_amiga.c` (03-03)
+- [ ] 4.2.2 The contract in `stdlib/std.io.clo` (module and `readFile` doc comments) and an appendix-stdlib `readFile` row (AR-8); ST-18..ST-20 pass (green)
+
+### Step 4.3: Implementation tests & hardening
+
+- [ ] 4.3.1 Impl case pinning both shims' `Read` (`ferror`, `-1`, zero length) — `compiler/tests/candidate_fixes_impl_test.rs`
+- [ ] 4.3.2 CHANGELOG "Fixed"; phase review (correctness + memory-safety auditor + amiga-platform reviewer); fixes
+
+**Task verify**: `cargo test --test candidate_fixes_spec_test --test candidate_fixes_impl_test --test corpus_spec_test`
+**Verify (gate)**: `make gate BASE=<phase baseline tree>` (selects `verify` for the hosted-Amiga shim)
+
+---
+
+## Phase 5: Tooling
+
+> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Reasoning**: medium — gate rules, vbcc invocations, and one example; bounded and mechanical
+
+### Step 5.1: Specification tests
+
+**Reference**: 03-04 · AR-9, AR-10, AR-11
+
+- [ ] 5.1.1 [spec-author] Write ST-21..ST-23 in `tools/gate/tests/` and ST-25, ST-26 (source checks) in `compiler/tests/candidate_fixes_impl_test.rs`
+- [ ] 5.1.2 Run them on the phase baseline — all fail (red)
+
+### Step 5.2: Implementation
+
+- [ ] 5.2.1 Per-gate rules, fixture rules, the shared-helper rule; new legs in `LEG_ORDER` and `SUBSUMED_BY["verify"]` — `tools/gate/gate.py`; AGENTS.md's `make gate` row (03-04 §Gate)
+- [ ] 5.2.2 Explicit `+/opt/amiga/bin/vc.config` in the eight callers; remove the retries (03-04 §vbcc); record ST-24's 400-compile run
+- [ ] 5.2.3 Direct literals in `examples/amiga/gui.clo` (03-04 §Example); ST-21..ST-26 pass (green)
+
+### Step 5.3: Implementation tests & hardening
+
+- [ ] 5.3.1 Gate selector unit tests for overlapping rules (a shim plus a gate script selects `verify` once) — `tools/gate/tests/`
+- [ ] 5.3.2 CHANGELOG; phase review (correctness + amiga-platform reviewer); fixes
+
+**Task verify**: `make gate-test` and `cargo test --test candidate_fixes_impl_test`
+**Verify (gate)**: `make gate BASE=<phase baseline tree>` (selects `sdk-a500-gui` for `gui.clo`)
+
+---
+
+## Phase 6: Close-out
+
+> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Reasoning**: medium — whole-plan gates and bookkeeping
+
+- [ ] 6.1 Close-out gate: `make gate BASE=<plan baseline>` and `make asan`, then `make verify` once (AR-15)
+- [ ] 6.2 Whole-diff review (correctness + semantics + amiga-platform); fixes for critical/major findings
+- [ ] 6.3 Known limitations re-evaluated (docs and site); CHANGELOG reconciled with the commits; release index and roadmap updated (AR-18)
+- [ ] 6.4 Ask the owner once, then close the fifteen issues, each with its commits; move their board cards to Done (AR-17)
+
+**Verify (gate)**: `make gate BASE=<plan baseline>` + `make asan` + `make verify`
+
+---
+
+## Dependencies
+
+```
+Phase 1 → Phase 2 → Phase 3 → Phase 4 → Phase 5 → Phase 6
+```
+
+Phases 1–3 touch the checker and are ordered to keep each phase's review small; phase 4 changes
+the shims; phase 5 changes the gate selector, so the phases before it use the current selector.
+
+---
+
+## Success Criteria
+
+1. ✅ All phases completed; ST-1..ST-26 pass, each seen failing first
+2. ✅ `make gate` per phase; close-out `make gate`, `make asan`, `make verify`
+3. ✅ No warnings; no dead code
+4. ✅ Known limitations, CHANGELOG, std.io and appendix-stdlib, release index, roadmap updated
+5. ✅ Reviews per AR-14 with no open critical or major finding
+6. ✅ The fifteen issues closed after the owner's confirmation

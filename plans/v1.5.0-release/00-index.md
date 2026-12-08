@@ -119,8 +119,8 @@ and no G1–G4 work before B1+G0 is green.
 | [runtime-size-and-format](../runtime-size-and-format/99-execution-plan.md) | #85, #86, #87, #142, #145, #95, #146, #153 | Done 2026-12-08: 12/12; all closed; `make verify` passed |
 | [b1-small-fixes](../b1-small-fixes/99-execution-plan.md) | #138, #154, #144, #214, #152 | Done 2026-12-08: 11/11; all closed |
 | [front-end-diagnostics](../front-end-diagnostics/00-index.md) | #215, #219, #222, #167, #228, #172, #176, #177, #193 (stack), #225 (narrowed), #226, #227 | Done 2026-12-07: 44/44; close-out gate + `make asan` passed; #193 stays open for B2 |
-| `read-status` | #66 | spec `Status` ruling |
-| `open-vsx` | #97 | account and token |
+| [v1.5.0-candidate-fixes](../v1.5.0-candidate-fixes/00-index.md) | #240, #234, #66, #241, #103, #194, #224, #229, #230, #231, #232, #233, #235, #236, #237 | Plan Created 2026-12-08: 0/37; #66 ruled (`-1` on a read error); deferred #242, #97, #101, #238, #239 |
+| `open-vsx` | #97 | Deferred 2026-12-08: needs the owner's Open VSX account and token (known limitations) |
 | `release-1.5.0` | version, docs, site, acceptance | all of the above |
 
 The names are working names; `make-plan` may split or merge them.
