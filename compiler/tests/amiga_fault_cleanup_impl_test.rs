@@ -1443,9 +1443,12 @@ fn a_refresh_ends_before_the_event_reaches_the_program() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/shim_hosted_amiga_optional_ui.c");
     let ui = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+    let gadtools = body(&ui, "BOOL cl_gt_next_event(void *window_handle, BOOL wait)");
+    assert_lacks("gadtools refresh", gadtools, "CL_EVENT_REFRESH");
+    assert_lacks("gadtools refresh", gadtools, "sizable");
     assert_order(
         "gadtools refresh",
-        body(&ui, "BOOL cl_gt_next_event(void *window_handle, BOOL wait)"),
+        gadtools,
         &[
             "GT_BeginRefresh(handle->window);",
             "GT_EndRefresh(handle->window, TRUE);",

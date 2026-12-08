@@ -148,8 +148,11 @@ docker run --rm --name "${container}" \
     > "${work}/fs-uae.log" 2>&1 &
 runner=$!
 
+# The loop ends as soon as every report is in. The bound is generous because
+# the resize probe reports only about three emulated seconds after the
+# driver's resize, and emulation slows on a loaded host.
 ready=0
-for _ in $(seq 1 90); do
+for _ in $(seq 1 180); do
     sleep 1
     if [ -f "${hd}/svc.txt" ] &&
        grep -aq '^startwb 1 screen [1-9a-f]' "${hd}/wb-start.txt" 2>/dev/null &&

@@ -63,7 +63,7 @@ edge cases and their workarounds, is
   network proves a TCP echo through `tcpEcho`. `drawDTObject` blits the
   laid-out, remapped picture because the 3.1 class's `DTM_DRAW` draws nothing;
   a drawn picture keeps its window open until it is disposed, and a custom
-  screen that closes first releases it. Nonvolatile stores pad with
+  screen that closes first, or a failed layout, releases it (open it again). Nonvolatile stores pad with
   zeros; vbcc builds do not guard against the 3.1 library's `DeleteNV`
   changing register D2. The full list is in the authoritative document.
 - **Screen captures hold the drawing queued before the call.** The layer

@@ -1,4 +1,5 @@
-/* Test-only fixture for the A500 fault-cleanup gate.
+/* Test-only fixture for the A500 fault-cleanup gate, also run by the A1200
+ * add-ons gate around its dt-order probe to compare screen and window counts.
  *
  * Prints one line describing the system state a program that ends abnormally
  * could leave damaged:
@@ -38,7 +39,8 @@
  * state is read under Forbid (Disable for the interrupt chain) and printed
  * afterwards, so no output call runs with task switching off.
  *
- * Build: m68k-amigaos-gcc -mcrt=nix13 -O2 -Wall -Wextra -Werror. */
+ * Build: m68k-amigaos-gcc -mcrt=nix13 -O2 -Wall -Wextra -Werror for the A500
+ * gate; the A1200 gate's copy is built with -mcrt=nix20. */
 
 #include <exec/types.h>
 #include <exec/execbase.h>

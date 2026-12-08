@@ -99,7 +99,8 @@ These are deliberate boundaries, not hidden gaps:
   picture keeps its window open until the picture is disposed. A custom
   screen that closes first releases the picture (and that window) before it
   closes; drawing that picture again returns false, so open it again to draw
-  it on another screen. The A1200/KS3.1 gate's `dt-order` probe checks this
+  it on another screen. A draw whose layout fails releases the picture the
+  same way; open it again to retry. The A1200/KS3.1 gate's `dt-order` probe checks this
   order. The licensed 3.1
   `ilbm.datatype` leaves `PDTA_NumColors` at zero, so the shim falls back to
   `1 << depth`; the gate cannot distinguish a 16-color palette from the

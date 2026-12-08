@@ -426,7 +426,9 @@ sdk-a500-fault-cleanup:
 	docker/scripts/a500-fault-cleanup-smoke.sh
 
 # Advanced 2.0+ build: the Workbench and services demos plus the two test-only
-# Workbench fixtures and the test-only interrupt-chain fixture. The demos are
+# Workbench fixtures, the test-only interrupt-chain fixture, the resize-probe
+# driver, and a nix20 build of the test-only system-state walker (the A1200
+# add-ons gate runs it around dt-order). The demos are
 # compiled once with the debug warning line (a developer copy is kept under
 # build/amiga-sdk) and then rebuilt with the
 # shipped release flags, which the A600/A1200 gates run. The gates boot

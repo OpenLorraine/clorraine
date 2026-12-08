@@ -66,3 +66,9 @@ Workbench course lab a real repaint and native resize path (#99).
 | SR-011: a failed re-layout left the previous screen untracked | minor | A failed layout releases the picture |
 | SR-012: SDK-INT-010 in a core bundle | minor | Moved to `8-workbench` (advanced, 2.0) |
 
+## Second re-review (44c5c19b) and gate
+
+- No blocking findings; SR-007, SR-008, SR-011, SR-012 resolved. Minors fixed: the GadTools test now also asserts the loop never names `CL_EVENT_REFRESH` or `sizable` (it passed on the old body); the known limitations say a failed layout releases the picture; the walker's descriptions name its A1200 use.
+- `make gate BASE=b5875ba5` failed in `sdk-a1200-workbench` with "the run did not finish": the driver's report was in, the resize probe's was not; the probe reports about three emulated seconds after the resize, past the 90-second wall-clock bound on the loaded host. The bound is now 180 seconds (the loop still ends as soon as every report is in).
+- Pre-existing gate-selector gap filed as #241.
+
