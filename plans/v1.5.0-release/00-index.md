@@ -112,11 +112,12 @@ and no G1–G4 work before B1+G0 is green.
 
 | Plan | Scope | Status / prerequisite |
 |---|---|---|
-| `test-and-gate-integrity` (#47) | R8: fuzzer and gate reach | to create |
+| [test-and-gate-integrity](../test-and-gate-integrity/99-execution-plan.md) | #47 (R8: fuzzer and gate reach) | Done 2026-12-08: 6/6; #47 closed; #238, #239 filed |
 | [per-instance-check-completion](../per-instance-check-completion/00-index.md) | G0: #212, #213, #216, #220 and the diagnostic/path parts of #199, #203, #217 | Done 2026-12-07: 31/31, `make verify` + `make asan` passed ([findings](../per-instance-check-completion/05-findings.md)) |
-| `a500-course-workflow` | #99 and #100 | course branch rebase |
-| `amiga-runtime-fixes` | #145, #95, #146, #142, #153 | R1/R5/R9 context |
-| `runtime-size-and-format` | #85, #86, #87 | none |
+| [a500-course-workflow](../a500-course-workflow/99-execution-plan.md) | #99 and #100 | Done 2026-12-08: 6/6; both closed; the course-side rerun waits for a released installer; gate stall tracked in #242 |
+| `amiga-runtime-fixes` | #145, #95, #146, #142, #153 | Merged into runtime-size-and-format; all closed 2026-12-08 |
+| [runtime-size-and-format](../runtime-size-and-format/99-execution-plan.md) | #85, #86, #87, #142, #145, #95, #146, #153 | Done 2026-12-08: 12/12; all closed; `make verify` passed |
+| [b1-small-fixes](../b1-small-fixes/99-execution-plan.md) | #138, #154, #144, #214, #152 | Done 2026-12-08: 11/11; all closed |
 | [front-end-diagnostics](../front-end-diagnostics/00-index.md) | #215, #219, #222, #167, #228, #172, #176, #177, #193 (stack), #225 (narrowed), #226, #227 | Done 2026-12-07: 44/44; close-out gate + `make asan` passed; #193 stays open for B2 |
 | `read-status` | #66 | spec `Status` ruling |
 | `open-vsx` | #97 | account and token |

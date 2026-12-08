@@ -1,7 +1,7 @@
 # Task T-09.5: Test and gate integrity (#47, R8)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 4/6 tasks (67%)
+> **Progress**: 6/6 tasks (100%)
 > **Reasoning**: medium — harness and gate changes; no compiler change
 > **Release**: v1.5.0 milestone (Committed); scope per the release index: R8 fuzzer generators for calls, owned values, generics, module data, and identifiers; behavioural gates
 
@@ -36,8 +36,8 @@ assessment found (ASM-WS8-001, ASM-WS8-002, ASM-WS0-001).
 - [x] 1.2 `fuzz-smoke` matrix green with the new families ✅ cases=28 host=28 sanitizer=16 target=16 failures=0
 - [x] 1.3 Flag-audit floor for data-dominated host benchmarks ✅ perf harness 105/105 with a new case
 - [x] 1.4 Fault-cleanup walker: lock identity, cases from `SYS:S` ✅ walker builds -Werror for nix13; proven by `sdk-a500-fault-cleanup` in the release gate
-- [ ] 2.1 Gate (`make gate`, selects `verify` through the A500 gate) and review
-- [ ] 2.2 Close #47 with the finding map; #239 carries ASM-WS8-004's structural part
+- [x] 2.1 Gate (`make gate`, selects `verify` through the A500 gate) and review ✅ correctness review minors RV-006/RV-007 fixed; `make verify` passed on d841b553 (A500 fault-cleanup with the lock-identity walker)
+- [x] 2.2 Close #47 with the finding map; #239 carries ASM-WS8-004's structural part ✅ closed 2026-12-08
 
 **Verify**: `make gate BASE=<task baseline tree>`; `make fuzz-smoke`; `make bench-test`
 

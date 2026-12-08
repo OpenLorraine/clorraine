@@ -1,7 +1,7 @@
 # Task T-09.4: Amiga runtime size, format, and fixes (#85, #86, #87, #142, #145, #95, #146)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 10/12 tasks (83%)
+> **Progress**: 12/12 tasks (100%)
 > **Reasoning**: high — runtime shim change on every Amiga program; measured on the bench lens
 > **Release**: v1.5.0 milestone (Committed); B1 — runtime shim only, no `codegen/`, `ir/`, or `own/` change
 
@@ -35,8 +35,8 @@ program's output.
 - [x] 1.8 #153 datatypes draw and colorwheel explanation ✅ `drawDTObject` lays out for the window's screen and blits the remapped bitmap (the 3.1 class's DTM_DRAW draws nothing); `sdk-a1200-addons` checks the drawn picture and its golden; test-only colorwheel probe on `sdk-a1200-ks30-addons`: `wheel: ok hue 40 sat c0 hsb 40 c0 small 0` (32-bit fractions; 42 reads back 0)
 - [x] 2.1 Bench: `make bench-base COMMIT=<develop>` + `make bench` + `make bench-compare` with `REQUIRE` on `strings` instructions and the scored `.text` ✅ `compare: passed`: `.text` −42.4% to −71.7% on all eight; `strings` −18.5% net instructions
 - [x] 2.2 Amiga platform: corpus-amiga, run-fault-amiga, and the FS-UAE legs that use ports and DOS (`make gate` selects `verify`) ✅ combined `make gate BASE=ddca0a5d` (asan, verify, site-check) passed on `3ee533c1`, incl. `irq-handler-fault` (A500/KS1.3), `clip-text` (A1200), the regenerated menu crops
-- [ ] 2.3 Review: correctness reviewer + amiga-platform-reviewer ✅ platform review: SR-001..004 minors fixed; correctness review: RV-RT-01 (spec ruling recorded above), RV-RT-02..05 fixed; the #153 and #100/#99 additions get their own review
-- [ ] 2.4 Known limitations re-evaluated; CHANGELOG; close #85, #86, #87
+- [x] 2.3 Review: correctness reviewer + amiga-platform-reviewer ✅ platform review: SR-001..004 minors fixed; correctness review: RV-RT-01 (spec ruling recorded above), RV-RT-02..05 fixed; the #153 and #100/#99 additions get their own review
+- [x] 2.4 Known limitations re-evaluated; CHANGELOG; close #85, #86, #87 ✅ closed 2026-12-08 with #95, #142, #145, #146, #153 (each comment names its commits); final re-reviews clean; `make verify` passed on d841b553
 
 **Verify**: `make gate BASE=<task baseline tree>` (selects `verify` for runtime paths); `make bench-compare REQUIRE=…`
 

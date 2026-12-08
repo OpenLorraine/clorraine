@@ -1,7 +1,7 @@
 # Task T-09.6: A500 course workflow (#99, #100)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 4/6 tasks (67%)
+> **Progress**: 6/6 tasks (100%)
 > **Reasoning**: high — public driver options, a spec addition, and two emulator recipes
 > **Release**: v1.5.0 milestone (Committed); B1 — driver, runtime shim, stdlib, VS Code extension, docs
 
@@ -32,8 +32,8 @@ Workbench course lab a real repaint and native resize path (#99).
 - [x] 1.2 #99 shim, stdlib, and spec rows ✅ spec check OK; kickstart13 and C-name checks green
 - [x] 1.3 #99 A1200/KS3.1 gate: `wb-resize` probe + test-only `wb-resize-driver` fixture ✅ `make sdk-a1200-workbench`: `wbresize: ok bad true refreshed true resized true painted true dw 100 dh 40`, `wbdriver: ok found 1 covered 1 drawn 1 widened 1`
 - [x] 1.4 Docs: Linux and Windows CLI guides, CHANGELOG, VS Code README, AGENTS.md gate rows ✅
-- [ ] 2.1 Review (correctness + amiga-platform), gate (`make gate`, selects `verify`)
-- [ ] 2.2 Close #99 and #100; the course-side rerun (ST-38 and the lesson) needs a released installer and stays with the course
+- [x] 2.1 Review (correctness + amiga-platform), gate (`make gate`, selects `verify`) ✅ three review rounds, no open critical/major; `make verify` passed on d841b553; on 7e55eb5f `make check`, `make site-check`, and `sdk-a1200-workbench` twice (one #242 stall recovered by the retry)
+- [x] 2.2 Close #99 and #100; the course-side rerun (ST-38 and the lesson) needs a released installer and stays with the course ✅ closed 2026-12-08
 
 **Verify**: `make gate BASE=<task baseline tree>`
 
