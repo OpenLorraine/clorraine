@@ -20,7 +20,7 @@ edge cases and their workarounds, is
 | Toolchain and emulator | rc24 only; FS-UAE 3.2.0+; a licensed Kickstart 3.1 A1200 ROM for `hosted-amiga` runs and a licensed Kickstart 1.3 ROM (`--kickstart13`) for `hosted-amiga-13` A500 runs | KS3.0 is untested; the emulated A500 has 512 KB of slow RAM besides its 512 KB of chip RAM; AROS is manual-only and not an acceptance path |
 | Emulator runs end after 90 seconds | `clorraine run --emulator` stops a program that has not finished, Amiga boot included | Programs that run forever, such as the showcase demos, play [in the browser](/examples/) |
 | No Workbench in the emulator run | The FS-UAE run boots straight into your program, without a Workbench screen | Programs that open windows on Workbench need a Workbench setup of your own |
-| VS Code extension on the Visual Studio Marketplace only | VSCodium and other Open VSX editors cannot install it | Use VS Code (Microsoft's build); the installers install the [extension](https://marketplace.visualstudio.com/items?itemName=openlorraine.clorraine) from the Marketplace, and rerunning one moves a v1.2.0 install onto automatic updates |
+| VS Code extension on the Visual Studio Marketplace only | VSCodium and other Open VSX editors cannot install it (#97) | Use VS Code (Microsoft's build); the installers install the [extension](https://marketplace.visualstudio.com/items?itemName=openlorraine.clorraine) from the Marketplace, and rerunning one moves a v1.2.0 install onto automatic updates |
 | Windows: host floor | Windows 11 x64; Windows 10 and PowerShell 7 are untested; ARM64 is refused | Use Windows 11 x64 with Windows PowerShell 5.1 |
 | Windows: execution policy | Scripts do not run by default; Group Policy takes precedence over the bypass | Run the installer with the one-time `-ExecutionPolicy Bypass` |
 | Windows: administrator step | Installing rc24 asks for UAC approval once | Approve it, or pass `-Toolchain` with an existing rc24 |
@@ -182,6 +182,9 @@ Examples include:
   the module-local spellings report `E10200` and `E10212` (issue #230).
 - `let b = Box;` after `import { Box } from std.mem;` emits C that does not
   build (issue #232).
+- A function named like a standard-library `ffi` call (`func Write(...)` beside
+  `std.io`) captures the library's own call, and the C build fails; rename it
+  (issue #238).
 - `x == - -0xFFFFFFFF` with `x: T` at a float instance compares the
   `i32`-wrapped value; the concrete form reports `E10202` (issue #231).
 - A negated hex literal beside a generic float member read (`c.v < -0xFFFFFFFF`)
