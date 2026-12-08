@@ -185,6 +185,9 @@ Examples include:
 - A function named like a standard-library `ffi` call (`func Write(...)` beside
   `std.io`) captures the library's own call, and the C build fails; rename it
   (issue #238).
+- An `ffi` binding to a C library function the headers already declare, with
+  other C types (`func strlen(s: cstring): usize;`), emits a conflicting
+  prototype and the C build fails (issue #243).
 - `x == - -0xFFFFFFFF` with `x: T` at a float instance compares the
   `i32`-wrapped value; the concrete form reports `E10202` (issue #231).
 - A negated hex literal beside a generic float member read (`c.v < -0xFFFFFFFF`)
