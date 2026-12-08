@@ -43,9 +43,10 @@ func main(): i32 {
     let ticks: i32 = 0;
     let steps: i32 = 0;
     // Bounded by loop steps, events included, so no stream of events can keep
-    // it running. It ends 3 s after the first resize, so the fixture has read
-    // the repainted bar.
-    while (steps < 4000 && afterResize < 150) {
+    // it running, and by 1000 idle ticks (about 20 s) without a resize, so a
+    // lost resize ends in a report that says so. It ends 3 s after the first
+    // resize, so the fixture has read the repainted bar.
+    while (steps < 4000 && afterResize < 150 && (resizes > 0 || ticks < 1000)) {
         steps = steps + 1;
         let event: WindowEvent = pollEvent(window);
         if (event.kind == EVENT_REFRESH) {

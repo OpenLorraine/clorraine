@@ -11,6 +11,7 @@
  * part of the public SDK.
  */
 #include <exec/types.h>
+#include <exec/execbase.h>
 #include <intuition/intuition.h>
 #include <intuition/screens.h>
 #include <graphics/rastport.h>
@@ -65,13 +66,34 @@ static int fail(const char *line, struct Screen *screen)
     return 1;
 }
 
+/* True while `task` is on Exec's ready or wait list. The caller holds
+ * Forbid, so neither list changes meanwhile. */
+static int task_alive(struct Task *task)
+{
+    struct Node *node;
+
+    for (node = SysBase->TaskReady.lh_Head; node->ln_Succ != NULL; node = node->ln_Succ) {
+        if (node == &task->tc_Node) {
+            return 1;
+        }
+    }
+    for (node = SysBase->TaskWait.lh_Head; node->ln_Succ != NULL; node = node->ln_Succ) {
+        if (node == &task->tc_Node) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* Wait mode (`wb-resize-driver trace`), run as the startup-sequence's last
- * line: it keeps the boot shell alive until the probe has closed its window
- * (at most two minutes), because a probe still running when the shell ends
- * has been seen to hang. Once a second it records whether the probe's window
- * is open and, if so, the state of the task that owns it (not compared by the
- * gate). The screen is locked only for each look, and the window list is
- * read under Forbid, so the window cannot go away meanwhile. */
+ * line: it keeps the boot shell alive until the probe has ended (at most two
+ * minutes), because a probe still running when the shell ends has been seen
+ * to hang. The probe writes its report after closing its window, so the wait
+ * lasts until the task that owned the window is gone. Once a second it
+ * records whether the window is open and the state of that task (not
+ * compared by the gate). The screen is locked only for each look, and the
+ * window list and the task lists are read under Forbid, so nothing they name
+ * can go away meanwhile. */
 static int trace(void)
 {
     FILE *out = fopen("CNEXT:wbprobe.txt", "w");
@@ -81,6 +103,7 @@ static int trace(void)
         return 1;
     }
     int seen = 0;
+    struct Task *probe_task = NULL;
 
     for (second = 0; second < 120; second++) {
         struct Screen *screen;
@@ -101,12 +124,17 @@ static int trace(void)
                     ? window->UserPort->mp_SigTask : NULL;
                 open = 1;
                 if (task != NULL) {
-                    state = task->tc_State;
-                    wait = task->tc_SigWait;
-                    received = task->tc_SigRecvd;
+                    probe_task = task;
                 }
                 break;
             }
+        }
+        if (probe_task != NULL && task_alive(probe_task)) {
+            state = probe_task->tc_State;
+            wait = probe_task->tc_SigWait;
+            received = probe_task->tc_SigRecvd;
+        } else {
+            probe_task = NULL;
         }
         Permit();
         UnlockPubScreen(NULL, screen);
@@ -118,7 +146,7 @@ static int trace(void)
                 second, open, (unsigned long)state, (unsigned long)wait,
                 (unsigned long)received);
         fflush(out);
-        if (!open) {
+        if (!open && probe_task == NULL) {
             break;
         }
     }

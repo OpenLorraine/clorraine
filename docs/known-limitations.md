@@ -704,11 +704,13 @@ The A1200/KS3.1 gate proves the refresh after another window uncovers part of
 the window and the resize event after `SizeWindow`; a resize by dragging the
 sizing gadget, and Kickstart 2.0x, have no gate run.
 
-A program started asynchronously (`SystemTags` with `SYS_Asynch`) by a program
-the boot shell runs has been seen to stop before finishing once that shell
-ended, on FS-UAE's A1200/KS3.1 booting a directory drive (#242). The cause is
-not known yet. The resize gate keeps the boot shell alive until its probe
-ends, so it does not depend on this.
+In the A1200/KS3.1 Workbench gate, the asynchronously started resize probe
+stalls in about one run in six: a `Delay` that never returns, or a task that
+Intuition has signalled and that never runs again (#242). A plain C twin of
+the probe, built without the Clorraine runtime, stalls at the same rate, so
+the cause lies in the emulated system or the harness, not in Clorraine; it is
+not known yet. The gate retries a run that does not finish once, in a fresh
+emulator, and keeps the first attempt's diagnostics.
 
 ## 22. The Kickstart 1.3 build compiles against 3.2 headers
 

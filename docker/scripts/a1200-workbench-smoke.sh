@@ -62,7 +62,7 @@ if [ "${capture_golden}" != "1" ] && { [ ! -f "${golden}" ] || [ ! -f "${icon_go
     echo "a1200-workbench-smoke: run with CAPTURE_GOLDEN=1 once" >&2
     exit 2
 fi
-for tool in convert compare identify sha1sum python3; do
+for tool in convert compare identify import sha1sum python3; do
     command -v "${tool}" >/dev/null 2>&1 \
         || { echo "a1200-workbench-smoke: missing host tool '${tool}'" >&2; exit 2; }
 done
@@ -90,9 +90,9 @@ cp "${resize_bin}" "${hd}/wb-resize"
 cp "${resize_driver_bin}" "${hd}/wb-resize-driver"
 # The repaint and resize probe runs after the Workbench demo, so the
 # Workbench capture is unchanged; the fixture covers, uncovers, and resizes
-# the probe's window while it runs. The fixture's `trace` run then keeps the
-# boot shell alive until the probe has closed its window: a probe still
-# running when the shell ended has been seen to hang (#242), and the gate must not depend on that race.
+# the probe's window while it runs. The fixture's `trace` run then waits until
+# the probe's task has ended and logs its state once a second (wbprobe.txt),
+# which the gate prints when a run does not finish (#242).
 cat > "${hd}/s/startup-sequence" <<'EOF'
 CNEXT:services >CNEXT:svc.txt
 CNEXT:workbench-start >CNEXT:wb-start.txt
@@ -182,7 +182,9 @@ wait "${runner}" 2>/dev/null || true
 
 if [ "${ready}" -ne 1 ]; then
     echo "a1200-workbench-smoke: the run did not finish" >&2
-    echo "a1200-workbench-smoke: the emulator's last screen: ${work}/stuck.png" >&2
+    if [ -f "${work}/stuck.png" ]; then
+        echo "a1200-workbench-smoke: the emulator's last screen: ${work}/stuck.png" >&2
+    fi
     for file in wb-start.txt wb-ready.txt wb.txt wb-post.txt wb-done.txt svc.txt \
         wbresize.txt wbdriver.txt wbprobe.txt; do
         if [ -f "${hd}/${file}" ]; then
@@ -191,6 +193,18 @@ if [ "${ready}" -ne 1 ]; then
         fi
     done
     tail -20 "${work}/fs-uae.log" >&2 || true
+    # The emulated system has been seen to stall in about one run in six,
+    # with a plain C probe as well as the Clorraine one (#242). A run that did
+    # not finish is retried once, in a fresh emulator, after its diagnostics
+    # are kept beside the work directory; a regression fails both attempts.
+    if [ "${A1200_WORKBENCH_ATTEMPT:-1}" = "1" ]; then
+        rm -rf "${work}-attempt1"
+        cp -r "${work}" "${work}-attempt1" 2>/dev/null || true
+        echo "a1200-workbench-smoke: retrying once; the first attempt is kept in ${work}-attempt1" >&2
+        cleanup
+        A1200_WORKBENCH_ATTEMPT=2 "${BASH_SOURCE[0]}" "$@"
+        exit $?
+    fi
     exit 1
 fi
 
