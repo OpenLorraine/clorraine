@@ -41,9 +41,12 @@ func main(): i32 {
     let paints: i32 = 1;
     let afterResize: i32 = 0;
     let ticks: i32 = 0;
-    // Bounded: about 40 s, or 3 s after the first resize, so the fixture can
-    // read the repainted bar before the window closes.
-    while (ticks < 2000 && afterResize < 150) {
+    let steps: i32 = 0;
+    // Bounded by loop steps, events included, so no stream of events can keep
+    // it running. It ends 3 s after the first resize, so the fixture has read
+    // the repainted bar.
+    while (steps < 4000 && afterResize < 150) {
+        steps = steps + 1;
         let event: WindowEvent = pollEvent(window);
         if (event.kind == EVENT_REFRESH) {
             paint(window);
@@ -66,5 +69,7 @@ func main(): i32 {
     let resized: bool = resizes > 0;
     let painted: bool = paints >= 2;
     println($"wbresize: ok bad {badNull} refreshed {refreshed} resized {resized} painted {painted} dw {w1 - w0} dh {h1 - h0}");
+    // Not compared by the gate; printed when the first line does not match.
+    println($"wbresize-detail: refreshes {refreshes} resizes {resizes} ticks {ticks} steps {steps}");
     return 0;
 }

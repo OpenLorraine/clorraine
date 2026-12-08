@@ -90,12 +90,15 @@ cp "${resize_bin}" "${hd}/wb-resize"
 cp "${resize_driver_bin}" "${hd}/wb-resize-driver"
 # The repaint and resize probe runs after the Workbench demo, so the
 # Workbench capture is unchanged; the fixture covers, uncovers, and resizes
-# the probe's window while it runs.
+# the probe's window while it runs. The fixture's `trace` run then keeps the
+# boot shell alive until the probe has closed its window: a probe still
+# running when the shell ended has been seen to hang (#242), and the gate must not depend on that race.
 cat > "${hd}/s/startup-sequence" <<'EOF'
 CNEXT:services >CNEXT:svc.txt
 CNEXT:workbench-start >CNEXT:wb-start.txt
 CNEXT:workbench-post >CNEXT:wb-post.txt
 CNEXT:wb-resize-driver
+CNEXT:wb-resize-driver trace
 EOF
 
 # Run Xvfb inside the SDK image so FS-UAE gets a compatible GLX context.
@@ -169,13 +172,19 @@ for _ in $(seq 1 180); do
 done
 
 sleep 1
+# A run that did not finish keeps a picture of the emulator's screen, so a
+# requester or a crash can be seen.
+if [ "${ready}" -ne 1 ]; then
+    import -display "${xvfb_display}" -window root "${work}/stuck.png" 2>/dev/null || true
+fi
 docker stop -t 8 "${container}" >/dev/null 2>&1 || true
 wait "${runner}" 2>/dev/null || true
 
 if [ "${ready}" -ne 1 ]; then
     echo "a1200-workbench-smoke: the run did not finish" >&2
+    echo "a1200-workbench-smoke: the emulator's last screen: ${work}/stuck.png" >&2
     for file in wb-start.txt wb-ready.txt wb.txt wb-post.txt wb-done.txt svc.txt \
-        wbresize.txt wbdriver.txt; do
+        wbresize.txt wbdriver.txt wbprobe.txt; do
         if [ -f "${hd}/${file}" ]; then
             echo "--- ${file}" >&2
             cat "${hd}/${file}" >&2
@@ -209,7 +218,7 @@ if [ "${posted}" != "posted" ]; then
     echo "a1200-workbench-smoke: fixture did not report posted" >&2
     exit 1
 fi
-actual_resize="$(tr -d '\r' < "${hd}/wbresize.txt")"
+actual_resize="$(tr -d '\r' < "${hd}/wbresize.txt" | sed -n 1p)"
 actual_resize_driver="$(tr -d '\r' < "${hd}/wbdriver.txt")"
 if [ "${actual_resize}" != "${expected_resize}" ] ||
    [ "${actual_resize_driver}" != "${expected_resize_driver}" ]; then
@@ -218,6 +227,7 @@ if [ "${actual_resize}" != "${expected_resize}" ] ||
     echo "  actual:   ${actual_resize}" >&2
     echo "  expected: ${expected_resize_driver}" >&2
     echo "  actual:   ${actual_resize_driver}" >&2
+    sed -n 2p "${hd}/wbresize.txt" >&2 || true
     exit 1
 fi
 

@@ -65,7 +65,68 @@ static int fail(const char *line, struct Screen *screen)
     return 1;
 }
 
-int main(void)
+/* Wait mode (`wb-resize-driver trace`), run as the startup-sequence's last
+ * line: it keeps the boot shell alive until the probe has closed its window
+ * (at most two minutes), because a probe still running when the shell ends
+ * has been seen to hang. Once a second it records whether the probe's window
+ * is open and, if so, the state of the task that owns it (not compared by the
+ * gate). The screen is locked only for each look, and the window list is
+ * read under Forbid, so the window cannot go away meanwhile. */
+static int trace(void)
+{
+    FILE *out = fopen("CNEXT:wbprobe.txt", "w");
+    int second;
+
+    if (out == NULL) {
+        return 1;
+    }
+    int seen = 0;
+
+    for (second = 0; second < 120; second++) {
+        struct Screen *screen;
+        struct Window *window;
+        ULONG state = 0, wait = 0, received = 0;
+        int open = 0;
+
+        Delay(50);
+        screen = LockPubScreen(NULL);
+        if (screen == NULL) {
+            break;
+        }
+        Forbid();
+        for (window = screen->FirstWindow; window != NULL; window = window->NextWindow) {
+            if (window->Title != NULL &&
+                strcmp((char *)window->Title, "Resize Probe") == 0) {
+                struct Task *task = window->UserPort != NULL
+                    ? window->UserPort->mp_SigTask : NULL;
+                open = 1;
+                if (task != NULL) {
+                    state = task->tc_State;
+                    wait = task->tc_SigWait;
+                    received = task->tc_SigRecvd;
+                }
+                break;
+            }
+        }
+        Permit();
+        UnlockPubScreen(NULL, screen);
+        if (!open && !seen) {
+            continue;
+        }
+        seen = 1;
+        fprintf(out, "wbprobe: t %d open %d state %lu wait %08lx recvd %08lx\n",
+                second, open, (unsigned long)state, (unsigned long)wait,
+                (unsigned long)received);
+        fflush(out);
+        if (!open) {
+            break;
+        }
+    }
+    fclose(out);
+    return 0;
+}
+
+int main(int argc, char **argv)
 {
     struct Screen *screen;
     struct Window *probe = NULL;
@@ -79,6 +140,12 @@ int main(void)
     GfxBase = (struct GfxBase *)OpenLibrary((STRPTR)"graphics.library", 37);
     if (IntuitionBase == NULL || GfxBase == NULL) {
         return fail("wbdriver: err libraries", NULL);
+    }
+    if (argc > 1 && strcmp(argv[1], "trace") == 0) {
+        int rc = trace();
+        CloseLibrary((struct Library *)GfxBase);
+        CloseLibrary((struct Library *)IntuitionBase);
+        return rc;
     }
     screen = LockPubScreen(NULL);
     if (screen == NULL) {
@@ -134,7 +201,6 @@ int main(void)
         widened = probe->GZZWidth == width + 100
                && inner_pen(screen, probe, probe->GZZWidth - 3, 3) == 1;
     }
-    UnlockPubScreen(NULL, screen);
     {
         FILE *report = fopen("CNEXT:wbdriver.txt", "w");
         if (report != NULL) {
@@ -143,6 +209,7 @@ int main(void)
             fclose(report);
         }
     }
+    UnlockPubScreen(NULL, screen);
     CloseLibrary((struct Library *)GfxBase);
     CloseLibrary((struct Library *)IntuitionBase);
     return 0;
