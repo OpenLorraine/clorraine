@@ -17,8 +17,10 @@ cd "${repo_dir}"
 expected_pool="pool: ok 1"
 expected_boopsi="boopsi: ok val 42"
 # The colorwheel probe (test-only) reads back a quarter turn at three-quarter
-# saturation and the small integer 42 set as a hue.
-expected_wheel="wheel: PENDING"
+# saturation exactly (top bytes 40 and c0), through WHEEL_Hue/Saturation and
+# WHEEL_HSB; the small integer 42 set as a hue reads back 0, because the
+# wheel's values are 32-bit fractions of a turn.
+expected_wheel="wheel: ok hue 40 sat c0 hsb 40 c0 small 0"
 wheel_bin="build/amiga-sdk/colorwheel-probe"
 work="${repo_dir}/build/amiga-sdk/a1200-ks30-addons"
 hd="${work}/hd"

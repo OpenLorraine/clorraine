@@ -58,8 +58,9 @@ edge cases and their workarounds, is
   device from `DEVS:` again, which can show a volume requester on a floppy-only
   system; the behaviour is proven on the Workbench 2.04 and 3.1 devices, and
   3.1.4 and later are untested. Serial, parallel, and printer prove typed
-  open/close; datatypes proves parsing but not visible `DTM_DRAW` rendering;
-  network proves a TCP echo through `tcpEcho`. Nonvolatile stores pad with
+  open/close; datatypes proves parsing and a drawn picture;
+  network proves a TCP echo through `tcpEcho`. `drawDTObject` blits the
+  laid-out, remapped picture because the 3.1 class's `DTM_DRAW` draws nothing. Nonvolatile stores pad with
   zeros; vbcc builds do not guard against the 3.1 library's `DeleteNV`
   changing register D2. The full list is in the authoritative document.
 - **Screen captures hold the drawing queued before the call.** The layer

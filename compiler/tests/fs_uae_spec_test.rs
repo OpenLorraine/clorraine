@@ -588,7 +588,10 @@ fn a_capture_write_failure_retains_the_private_run() {
 fn the_a500_profile_boots_the_a500_with_kickstart_13() {
     let s = Scratch::new("a500");
     let toolchain = s.toolchain("toolchain");
-    let body = format!("cp \"$PWD/run.fs-uae\" \"$TEST_LOG/run.fs-uae\"\n{SUCCESS}");
+    let body = format!(
+        "cp \"$PWD/run.fs-uae\" \"$TEST_LOG/run.fs-uae\"\n\
+         cp \"$drive/s/startup-sequence\" \"$TEST_LOG/startup-sequence\"\n{SUCCESS}"
+    );
     let emulator = s.fs_uae("fs-uae", "3.2.35", &body);
     let rom = s.rom13("kick13.rom", 34);
     let args = run_args(&toolchain, Some(&emulator), Some(&rom), "hosted-amiga-13", &[]);
@@ -604,8 +607,15 @@ fn the_a500_profile_boots_the_a500_with_kickstart_13() {
         "the A500 program keeps the nix13 runtime, got:\n{compile}"
     );
     assert!(
-        compile.lines().any(|line| line.contains("-mcrt=nix13") && line.contains("drive/runner")),
-        "the A500 wrapper uses the nix13 runtime, got:\n{compile}"
+        compile.lines().any(|line| line.contains("-mcrt=nix13")
+            && line.contains("-DCLORRAINE_RUNNER_13")
+            && line.contains("drive/runner")),
+        "the A500 wrapper uses the nix13 runtime and the 1.3 recipe, got:\n{compile}"
+    );
+    assert_eq!(
+        s.read(&s.logs_path("startup-sequence")),
+        "CNEXT:runner failat\nCNEXT:program >CNEXT:clorraine-result.txt\nCNEXT:runner record\n",
+        "Kickstart 1.3 has no SystemTagList, so the script runs the program between the wrapper's steps"
     );
     let config = s.read(&s.logs_path("run.fs-uae"));
     assert!(

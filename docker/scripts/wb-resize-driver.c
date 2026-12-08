@@ -1,12 +1,14 @@
 /* Test-only Workbench repaint and resize fixture.
  *
- * Finds the "Resize Probe" window on the default public screen, covers its
+ * Starts the probe asynchronously with its output in CNEXT:wbresize.txt,
+ * finds its "Resize Probe" window on the default public screen, covers its
  * marker bar with a window of its own and closes that again, then reads the
  * screen to check that the probe repainted the bar (a simple-refresh window
  * keeps no copy of covered contents). It then resizes the probe natively
  * with SizeWindow, the same NEWSIZE path a sizing-gadget drag takes, and
- * reads the bar's new right end. It prints one report line. It is not part
- * of the public SDK.
+ * reads the bar's new right end. It writes one report line to
+ * CNEXT:wbdriver.txt itself, because it runs in the background. It is not
+ * part of the public SDK.
  */
 #include <exec/types.h>
 #include <intuition/intuition.h>
@@ -16,6 +18,7 @@
 #include <proto/dos.h>
 #include <proto/intuition.h>
 #include <proto/graphics.h>
+#include <dos/dostags.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -67,6 +70,17 @@ int main(void)
         printf("wbdriver: err screen\n");
         return 1;
     }
+    {
+        BPTR in = Open((STRPTR)"NIL:", MODE_OLDFILE);
+        BPTR out = Open((STRPTR)"CNEXT:wbresize.txt", MODE_NEWFILE);
+        /* The probe owns both handles and closes them when it ends. */
+        if (in == 0 || out == 0 ||
+            SystemTags((STRPTR)"CNEXT:wb-resize", SYS_Input, in, SYS_Output, out,
+                       SYS_Asynch, TRUE, TAG_DONE) != 0) {
+            printf("wbdriver: err start\n");
+            return 1;
+        }
+    }
     for (tries = 0; tries < 300 && probe == NULL; tries++) {
         Delay(10);
         probe = find_probe(screen);
@@ -101,7 +115,14 @@ int main(void)
                && inner_pen(screen, probe, probe->GZZWidth - 3, 3) == 1;
     }
     UnlockPubScreen(NULL, screen);
-    printf("wbdriver: ok found %d covered %d drawn %d widened %d\n", found, covered, drawn, widened);
+    {
+        FILE *report = fopen("CNEXT:wbdriver.txt", "w");
+        if (report != NULL) {
+            fprintf(report, "wbdriver: ok found %d covered %d drawn %d widened %d\n",
+                    found, covered, drawn, widened);
+            fclose(report);
+        }
+    }
     CloseLibrary((struct Library *)GfxBase);
     CloseLibrary((struct Library *)IntuitionBase);
     return 0;

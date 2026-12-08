@@ -56,8 +56,10 @@ export func dtColors(borrow object: DTObject): i32 {
 
 /// Draws the picture into `window` at `(x, y)`.
 ///
-/// The window must stay open for the call. Returns false for a null object
-/// or window.
+/// The picture is laid out for the window's screen, remapped to that screen's
+/// colours, and copied into the window. The window must stay open for the
+/// call. Returns false for a null object or window, or when the datatype
+/// produces no bitmap.
 export func drawDTObject(borrow object: DTObject, borrow window: Window,
                          x: i32, y: i32): bool {
     return cl_dt_draw(object, window, x, y);

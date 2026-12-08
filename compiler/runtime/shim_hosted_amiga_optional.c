@@ -1284,16 +1284,17 @@ BOOL cl_dt_draw(void *handle, void *window_handle, LONG x, LONG y)
 {
     cl_dt *object = (cl_dt *)handle;
     cl_window *window = (cl_window *)window_handle;
-    struct dtDraw draw;
 
     if (object == NULL || object->object == NULL || window == NULL ||
         window->window == NULL || object->width <= 0 || object->height <= 0) {
         return FALSE;
     }
-    /* picture.datatype renders only an object that has been laid out, and
-     * it lays out into a screen's colours: name the window's screen as the
-     * remap target, run the layout synchronously, then draw. Without the
-     * layout DTM_DRAW returns without rendering anything. */
+    /* The licensed 3.1 picture.datatype's DTM_DRAW leaves the window
+     * unchanged, with or without a layout first. The shim therefore lays the
+     * object out synchronously for the window's screen (remapping it to that
+     * screen's colours) and blits the bitmap the layout produced: the
+     * remapped destination bitmap, or the source bitmap when the class keeps
+     * no remapped copy. */
     {
         struct TagItem remap[3];
         struct gpLayout layout;
@@ -1313,14 +1314,24 @@ BOOL cl_dt_draw(void *handle, void *window_handle, LONG x, LONG y)
             return FALSE;
         }
     }
-    memset(&draw, 0, sizeof draw);
-    draw.MethodID = DTM_DRAW;
-    draw.dtd_RPort = window->window->RPort;
-    draw.dtd_Left = x;
-    draw.dtd_Top = y;
-    draw.dtd_Width = object->width;
-    draw.dtd_Height = object->height;
-    draw.dtd_AttrList = NULL;
-    (void)DoDTMethodA(object->object, window->window, NULL, (Msg)&draw);
+    {
+        struct BitMap *bitmap = NULL;
+        struct TagItem query[2];
+
+        query[0].ti_Tag = PDTA_DestBitMap;
+        query[0].ti_Data = (ULONG)&bitmap;
+        query[1].ti_Tag = TAG_DONE;
+        query[1].ti_Data = 0;
+        (void)GetDTAttrsA(object->object, query);
+        if (bitmap == NULL) {
+            query[0].ti_Tag = PDTA_BitMap;
+            (void)GetDTAttrsA(object->object, query);
+        }
+        if (bitmap == NULL) {
+            return FALSE;
+        }
+        BltBitMapRastPort(bitmap, 0, 0, window->window->RPort, (WORD)x, (WORD)y,
+                          (WORD)object->width, (WORD)object->height, 0xC0);
+    }
     return TRUE;
 }

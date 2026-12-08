@@ -8,12 +8,13 @@
  *
  * The IO, memory, and text helpers use the libc the toolchain's libnix runtime
  * supplies (`nix20` for `hosted-amiga`, `nix13` for `hosted-amiga-13`), matching
- * the platform norm. The shim also calls `dos.library` (delay), `exec.library`
- * (ports, messages, interrupts), `graphics.library`, and `intuition.library`.
- * The DOS `Delay` primitive is declared here with the standard-argument
- * attribute the library requires rather than including `proto/dos.h`, whose
- * prototypes for `Open`, `Close`, `Read`, and `Write` would conflict with the
- * ABI prototypes the standard library declares and the shim defines.
+ * the platform norm. The shim also calls `dos.library` (delay, locks, files),
+ * `exec.library` (ports, messages, interrupts), `graphics.library`, and
+ * `intuition.library`. The DOS calls are inline library-vector calls written
+ * in the shim (vbcc keeps standard-argument prototypes) rather than the ones
+ * `proto/dos.h` declares, whose `Open`, `Close`, `Read`, and `Write` would
+ * conflict with the ABI functions the standard library declares and the shim
+ * defines.
  */
 
 #include <exec/types.h>
@@ -467,10 +468,13 @@ static int cl_irq_print_fault(void)
     return 1;
 }
 
-/* Leave the main task with a handler's fault, if one is pending. */
+/* Leave the main task with a handler's fault, if one is pending. A pending
+ * Ctrl-C is cleared first: libnix's output calls check for a break and would
+ * end the program as `***Break` before the fault line is written. */
 static void cl_irq_check_fault(void)
 {
     if (cl_irq_fault_kind != CL_FAULT_NONE && !cl_irq_fault_reported && !cl_exiting) {
+        SetSignal(0, SIGBREAKF_CTRL_C);
         (void)cl_irq_print_fault();
         exit(20);
     }

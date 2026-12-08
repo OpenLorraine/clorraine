@@ -57,9 +57,13 @@ The Bundle 9 services are runtime-proven at these baselines:
 
 These are deliberate boundaries, not hidden gaps:
 
-- **BOOPSI** uses the native Intuition `strgclass` (2.0+). The licensed 3.0/3.1
-  `colorwheel.gadget` loads but its color attributes did not round-trip in
-  probes, so the module does not claim them (#153). The runtime gate runs on A1200/KS3.0.
+- **BOOPSI** uses the native Intuition `strgclass` (2.0+); the runtime gate
+  runs on A1200/KS3.0. `colorwheel.gadget` is not wrapped. Its `WHEEL_Hue`,
+  `WHEEL_Saturation`, and `WHEEL_HSB` values are 32-bit fractions of a full
+  turn and full saturation: a test-only probe on the same gate reads a quarter
+  turn at three-quarter saturation back exactly, and a small integer such as
+  42 reads back as 0, which is why earlier probes that set small values saw
+  no round trip.
 - **Clipboard** writes accept only one IFF `FORM`; other data, including
   `CAT` and `LIST` clips, returns false and writes nothing. (The 2.04 and 3.1
   devices discard raw data on an empty unit and store it padded to eight bytes
@@ -86,8 +90,12 @@ These are deliberate boundaries, not hidden gaps:
   proves open/close only and does not claim output or a `PRD_RAWWRITE` result
   because no driver/prefs sink is configured.
 - **Datatypes** proves the V40 object opens and parses the 320x200x4 ILBM
-  (width, height, depth, colors). Its `DTM_DRAW` did not render visibly on the
-  custom screen, so no visual capture is claimed (#153). The licensed 3.1
+  (width, height, depth, colors). The licensed 3.1 picture.datatype's
+  `DTM_DRAW` leaves the window unchanged, so `drawDTObject` lays the picture
+  out for the window's screen (remapping it to that screen's colours) and
+  blits the resulting bitmap; the A1200/KS3.1 gate checks the drawn picture in
+  the capture. On a 16-colour custom screen with the default palette the remap
+  uses few of its colours. The licensed 3.1
   `ilbm.datatype` leaves `PDTA_NumColors` at zero, so the shim falls back to
   `1 << depth`; the gate cannot distinguish a 16-color palette from the
   depth-derived fallback. `GetDTAttrsA` writes through a `ULONG` slot even

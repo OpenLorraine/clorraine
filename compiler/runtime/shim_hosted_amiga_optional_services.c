@@ -982,8 +982,9 @@ static BOOL cl_clipboard_read_at(cl_clipboard *clipboard, APTR data,
 /* Copy the first CHRS chunk of the current FTXT clip into `data`, at most
  * `length` bytes, and return the count, or -1. The form header and each
  * chunk header are read at their offsets, only within the size the form
- * declares, and a short read ends the walk, so no read starts past the end of
- * the clip. The whole walk is retried for an obsolete read ID. */
+ * declares, and a short read ends the walk. A clip whose declared size matches
+ * its data is therefore never read past its end; a foreign clip that
+ * overstates its size can cost one read at the end. The whole walk is retried for an obsolete read ID. */
 LONG cl_clipboard_read_text(void *handle, APTR data, ULONG length)
 {
     cl_clipboard *clipboard = (cl_clipboard *)handle;

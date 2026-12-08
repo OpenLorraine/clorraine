@@ -245,14 +245,15 @@ impl Emulator {
     fn stage(&self, root: &Path, program: &Path, compiler: &Path) -> Result<Setup, String> {
         self.stage_files(root, program)?;
         // The wrapper runs on the booted Kickstart, so it links that
-        // Kickstart's runtime.
-        let crt = match self.machine {
-            Machine::A1200 => "-mcrt=nix20",
-            Machine::A500 => "-mcrt=nix13",
+        // Kickstart's runtime; on 1.3 it is built for the script-driven
+        // recipe, because SystemTagList is a 2.0 call.
+        let flags: &[&str] = match self.machine {
+            Machine::A1200 => &["-mcrt=nix20"],
+            Machine::A500 => &["-mcrt=nix13", "-DCLORRAINE_RUNNER_13"],
         };
         storage::compile_wrapper(
             compiler,
-            crt,
+            flags,
             &root.join("emulator_runner.c"),
             &root.join("drive/runner"),
         )?;
@@ -276,7 +277,15 @@ impl Emulator {
                 fs::create_dir_all(root.join(directory))?;
             }
             fs::copy(program, root.join("drive/program"))?;
-            fs::write(root.join("drive/s/startup-sequence"), b"CNEXT:runner\n")?;
+            // On 1.3 the script runs the program between the wrapper's two
+            // steps: raise the fail level, then record the return code.
+            let script: &[u8] = match self.machine {
+                Machine::A1200 => b"CNEXT:runner\n",
+                Machine::A500 => {
+                    b"CNEXT:runner failat\nCNEXT:program >CNEXT:clorraine-result.txt\nCNEXT:runner record\n"
+                }
+            };
+            fs::write(root.join("drive/s/startup-sequence"), script)?;
             fs::write(root.join("emulator_runner.c"), WRAPPER_SOURCE.as_bytes())?;
             Ok(())
         };

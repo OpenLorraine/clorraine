@@ -338,19 +338,39 @@ if [ ! -f "${hd}/irq.txt" ] || [ ! -f "${hd}/irqchain.txt" ]; then
 elif ! irq_chain_check "a1200-addons-smoke: irq-probe" "$(line "${hd}/irq.txt")" "$(line "${hd}/irqchain.txt")"; then
     status=1
 fi
-# The datatypes demo draws the 16-colour ILBM with DTM_DRAW into its window
-# and saves the screen. A draw that renders nothing leaves the window's
-# background, one or two colours; the drawn picture fills the middle of the
-# window with many.
+# The datatypes demo draws the ILBM, remapped to its custom screen's colours,
+# into its window and saves the screen. A draw that renders nothing leaves the
+# window's inner area one background colour; the picture covers a large part
+# of it. The capture is then compared with its golden, which was checked by
+# eye against the picture (CAPTURE_GOLDEN=1 rewrites it).
+dt_golden="${repo_dir}/docs/amiga-sdk/a1200-datatypes.png"
 if [ "$(head -c 4 "${hd}/a1200-datatypes.cscr" 2>/dev/null)" != "CSCR" ]; then
     echo "a1200-addons-smoke: datatypes: a1200-datatypes.cscr is not a CSCR capture" >&2
     status=1
 else
     python3 "${script_dir}/cscr2png.py" "${hd}/a1200-datatypes.cscr" "${work}/datatypes.png" >/dev/null
-    dt_colors="$(convert "${work}/datatypes.png" -crop 160x100+80+50 +repage -format '%k' info: 2>/dev/null || echo 0)"
-    if [ "${dt_colors}" -lt 6 ] 2>/dev/null; then
-        echo "a1200-addons-smoke: datatypes: DTM_DRAW drew nothing visible (${dt_colors} colours in the window)" >&2
+    # Inner area of the 320x200 window, in screen pixels: below the title bar
+    # and inside the borders.
+    convert "${work}/datatypes.png" -crop 300x170+10+20 +repage "${work}/datatypes-inner.png"
+    background="$(convert "${work}/datatypes-inner.png" -format '%[pixel:p{0,0}]' info:)"
+    convert -size 300x170 "xc:${background}" "${work}/datatypes-blank.png"
+    differing="$(compare -metric AE "${work}/datatypes-inner.png" "${work}/datatypes-blank.png" null: 2>&1 || true)"
+    differing="${differing%% *}"
+    if [ "${differing}" -lt 2550 ] 2>/dev/null; then
+        echo "a1200-addons-smoke: datatypes: the picture was not drawn (${differing} pixels differ from the background)" >&2
         status=1
+    elif [ "${CAPTURE_GOLDEN:-0}" = "1" ]; then
+        cp "${work}/datatypes.png" "${dt_golden}"
+        echo "a1200-addons-smoke: captured ${dt_golden}"
+    elif [ ! -f "${dt_golden}" ]; then
+        echo "a1200-addons-smoke: datatypes: missing golden ${dt_golden}" >&2
+        status=1
+    else
+        dt_metric="$(compare -metric AE "${work}/datatypes.png" "${dt_golden}" null: 2>&1 || true)"
+        if [ "${dt_metric%% *}" != "0" ]; then
+            echo "a1200-addons-smoke: datatypes: the capture differs from its golden (AE=${dt_metric})" >&2
+            status=1
+        fi
     fi
 fi
 if [ "$(head -c 4 "${hd}/pub.cscr" 2>/dev/null)" != "CSCR" ]; then

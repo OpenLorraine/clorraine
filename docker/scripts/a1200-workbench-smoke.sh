@@ -95,8 +95,7 @@ cat > "${hd}/s/startup-sequence" <<'EOF'
 CNEXT:services >CNEXT:svc.txt
 CNEXT:workbench-start >CNEXT:wb-start.txt
 CNEXT:workbench-post >CNEXT:wb-post.txt
-Run >CNEXT:wbresize.txt CNEXT:wb-resize
-CNEXT:wb-resize-driver >CNEXT:wbdriver.txt
+CNEXT:wb-resize-driver
 EOF
 
 # Run Xvfb inside the SDK image so FS-UAE gets a compatible GLX context.
