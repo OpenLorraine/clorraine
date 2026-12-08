@@ -36,6 +36,43 @@ const ROM_KS31_A1200: u64 = 524_299;
 /// A 256 KB Kickstart 1.3 image.
 const ROM_256K: u64 = 262_144;
 
+/// A Cloanto-encrypted 256 KB image: the `AMIROMTYPE1` header and the data.
+const ROM_256K_ENCRYPTED: u64 = 262_155;
+
+/// The machine an Amiga profile boots: `hosted-amiga` the A1200 with
+/// Kickstart 3.1, `hosted-amiga-13` the A500 with Kickstart 1.3.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Machine {
+    A1200,
+    A500,
+}
+
+impl Machine {
+    /// The command-line flag that names this machine's ROM.
+    pub(super) fn flag(self) -> &'static str {
+        match self {
+            Machine::A1200 => "--kickstart",
+            Machine::A500 => "--kickstart13",
+        }
+    }
+
+    /// The environment variable that names this machine's ROM.
+    pub(super) fn variable(self) -> &'static str {
+        match self {
+            Machine::A1200 => "CLORRAINE_KICKSTART",
+            Machine::A500 => "CLORRAINE_KICKSTART13",
+        }
+    }
+
+    /// The `setup` config key that remembers this machine's ROM.
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            Machine::A1200 => "kickstart",
+            Machine::A500 => "kickstart13",
+        }
+    }
+}
+
 /// The largest FS-UAE executable whose version resource is read on Windows.
 ///
 /// The FS-UAE 3.2.35 executable is about 66 MiB, so the bound leaves room for
@@ -186,35 +223,46 @@ pub fn kickstart_key_missing_for(os: HostOs, rom: &Path, header: &[u8]) -> bool 
         && !rom.parent().is_some_and(|folder| folder.join("rom.key").is_file())
 }
 
-/// Resolves and size-checks the Kickstart image.
-pub(super) fn resolve_rom(explicit: Option<&str>) -> Result<Rom, EnvironmentError> {
-    resolve_rom_for(HostOs::current(), explicit)
+/// Resolves and checks the Kickstart image for `machine`.
+pub(super) fn resolve_rom(machine: Machine, explicit: Option<&str>) -> Result<Rom, EnvironmentError> {
+    resolve_rom_for(HostOs::current(), machine, explicit)
 }
 
 /// [`resolve_rom`] for an explicit host family.
-fn resolve_rom_for(os: HostOs, explicit: Option<&str>) -> Result<Rom, EnvironmentError> {
+fn resolve_rom_for(os: HostOs, machine: Machine, explicit: Option<&str>) -> Result<Rom, EnvironmentError> {
+    let flag = machine.flag();
     let selected = match explicit
         .map(OsString::from)
-        .or_else(|| std::env::var_os("CLORRAINE_KICKSTART"))
+        .or_else(|| std::env::var_os(machine.variable()))
     {
         Some(selected) => Some(selected),
-        None => remembered(|config| config.kickstart)?,
+        None => remembered(|config| match machine {
+            Machine::A1200 => config.kickstart,
+            Machine::A500 => config.kickstart13,
+        })?,
     };
     let selected = selected
         .ok_or_else(|| {
+            let wanted = match machine {
+                Machine::A1200 => "a Kickstart 3.1 A1200 ROM is required",
+                Machine::A500 => "a Kickstart 1.3 ROM is required for the A500 (hosted-amiga-13)",
+            };
             input_error(
                 2,
-                "--kickstart",
-                "a Kickstart 3.1 A1200 ROM is required; pass --kickstart PATH, set CLORRAINE_KICKSTART, or remember it with clorraine setup --kickstart PATH",
+                flag,
+                &format!(
+                    "{wanted}; pass {flag} PATH, set {}, or remember it with clorraine setup --toolchain PATH {flag} PATH",
+                    machine.variable()
+                ),
             )
         })?;
     let path = absolute(Path::new(&selected))
-        .map_err(|error| input_error(2, "--kickstart", &error.to_string()))?;
-    safe_path(&path, "--kickstart")?;
+        .map_err(|error| input_error(2, flag, &error.to_string()))?;
+    safe_path(&path, flag)?;
     let media = open_media(&path).map_err(|error| {
         input_error(
             2,
-            "--kickstart",
+            flag,
             &format!(
                 "'{}' is not a readable ordinary file: {error}",
                 path.display()
@@ -223,27 +271,68 @@ fn resolve_rom_for(os: HostOs, explicit: Option<&str>) -> Result<Rom, Environmen
     })?;
     let size = media
         .metadata()
-        .map_err(|error| input_error(2, "--kickstart", &error.to_string()))?
+        .map_err(|error| input_error(2, flag, &error.to_string()))?
         .len();
-    match size {
-        ROM_512K | ROM_KS31_A1200 => {}
-        ROM_256K => {
+    match (machine, size) {
+        (Machine::A1200, ROM_512K | ROM_KS31_A1200) => {}
+        (Machine::A500, ROM_256K | ROM_256K_ENCRYPTED) => {}
+        (Machine::A1200, ROM_256K | ROM_256K_ENCRYPTED) => {
             return Err(input_error(
                 2,
-                "--kickstart",
+                flag,
                 "a 256 KB Kickstart 1.3 ROM cannot boot the A1200 recipe;\n\
-                 supply a 512 KB Kickstart 3.1 A1200 ROM",
+                 supply a 512 KB Kickstart 3.1 A1200 ROM, or run the A500 with -p hosted-amiga-13 --kickstart13",
             ));
         }
-        other => {
+        (Machine::A500, ROM_512K | ROM_KS31_A1200) => {
             return Err(input_error(
                 2,
-                "--kickstart",
+                flag,
+                "a 512 KB ROM cannot boot the A500 recipe;\n\
+                 supply a 256 KB Kickstart 1.3 ROM (262144 bytes)",
+            ));
+        }
+        (Machine::A1200, other) => {
+            return Err(input_error(
+                2,
+                flag,
                 &format!(
                     "'{}' is {other} bytes; expected a 512 KB Kickstart 3.1 A1200 ROM (524288 bytes)",
                     path.display()
                 ),
             ));
+        }
+        (Machine::A500, other) => {
+            return Err(input_error(
+                2,
+                flag,
+                &format!(
+                    "'{}' is {other} bytes; expected a 256 KB Kickstart 1.3 ROM (262144 bytes)",
+                    path.display()
+                ),
+            ));
+        }
+    }
+    // A plain image names its Kickstart version in the word at offset 12
+    // (34 for 1.3); an encrypted image cannot be read without its key.
+    if machine == Machine::A500 && size == ROM_256K {
+        let mut start = [0u8; 16];
+        let read = File::open(&path)
+            .and_then(|mut file| io::Read::read(&mut file, &mut start))
+            .unwrap_or(0);
+        if read == start.len() {
+            let version = u16::from_be_bytes([start[12], start[13]]);
+            let revision = u16::from_be_bytes([start[14], start[15]]);
+            if version != 34 {
+                return Err(input_error(
+                    2,
+                    flag,
+                    &format!(
+                        "'{}' is Kickstart {version}.{revision}; the A500 recipe needs Kickstart 1.3 (34.x)",
+                        path.display()
+                    ),
+                ));
+            }
         }
     }
     // Only Windows reads the header, so Linux opens the image once, as before.
@@ -258,7 +347,7 @@ fn resolve_rom_for(os: HostOs, explicit: Option<&str>) -> Result<Rom, Environmen
     if kickstart_key_missing_for(os, &path, &header[..read]) {
         return Err(input_error(
             2,
-            "--kickstart",
+            flag,
             &format!(
                 "'{}' is an encrypted Cloanto ROM; put its rom.key in the same folder",
                 path.display()
@@ -325,7 +414,7 @@ mod tests {
     #[test]
     fn windows_refuses_an_encrypted_rom_without_its_key() {
         let rom = encrypted_rom("missing");
-        let result = resolve_rom_for(HostOs::Windows, rom.to_str());
+        let result = resolve_rom_for(HostOs::Windows, Machine::A1200, rom.to_str());
         let _ = fs::remove_dir_all(rom.parent().expect("folder"));
         let error = result.err().expect("an encrypted ROM without rom.key is refused");
         assert_eq!(error.code, 2);
@@ -337,8 +426,8 @@ mod tests {
         let rom = encrypted_rom("present");
         let key = rom.with_file_name("rom.key");
         fs::write(&key, b"key").expect("write the key");
-        let result = resolve_rom_for(HostOs::Windows, rom.to_str());
-        let linux = resolve_rom_for(HostOs::Unix, rom.to_str()).is_ok();
+        let result = resolve_rom_for(HostOs::Windows, Machine::A1200, rom.to_str());
+        let linux = resolve_rom_for(HostOs::Unix, Machine::A1200, rom.to_str()).is_ok();
         let _ = fs::remove_dir_all(rom.parent().expect("folder"));
         let accepted = result.unwrap_or_else(|error| panic!("{}", error.message));
         assert_eq!(accepted.key.as_deref(), Some(key.as_path()));
@@ -418,6 +507,7 @@ pub(super) fn uses_remembered(explicit: Option<&str>, variable: &str, key: &str)
     match setup::stored_config() {
         Ok(config) => match key {
             "fs-uae" => config.fs_uae.is_some(),
+            "kickstart13" => config.kickstart13.is_some(),
             _ => config.kickstart.is_some(),
         },
         Err(_) => false,

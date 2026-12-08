@@ -2153,6 +2153,8 @@ typedef struct cl_window {
     int console_refs;   /* open console.device handles on this window */
     int ui_refs;        /* gadtools/BOOPSI handles on this window */
     int close_pending;  /* the Window handle closed while a child was open */
+    UBYTE sizable;      /* a sizable Workbench window: refresh and resize events are delivered */
+    UBYTE refreshing;   /* BeginRefresh is in effect until the next event call or close */
     cl_res res;         /* recorded from open until the window is destroyed */
 } cl_window;
 
@@ -2288,8 +2290,16 @@ void *cl_open_window(void *screen_handle, LONG x, LONG y, LONG width,
 extern struct Screen * __stdargs LockPubScreen(CONST_STRPTR name);
 extern void __stdargs UnlockPubScreen(CONST_STRPTR name, struct Screen *screen);
 #endif
-void *cl_open_workbench_window(LONG x, LONG y, LONG width, LONG height,
-                               char *title)
+/* The size limits of a sizable window: outer minimum and maximum. */
+typedef struct cl_window_limits {
+    LONG min_width;
+    LONG min_height;
+    LONG max_width;
+    LONG max_height;
+} cl_window_limits;
+
+static void *cl_open_workbench_window_with(LONG x, LONG y, LONG width, LONG height,
+                                           const cl_window_limits *limits, char *title)
 {
     cl_window *handle;
     struct NewWindow nw;
@@ -2339,15 +2349,21 @@ void *cl_open_workbench_window(LONG x, LONG y, LONG width, LONG height,
                   | IDCMP_REFRESHWINDOW;
     nw.Flags = WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET
              | WFLG_ACTIVATE | WFLG_GIMMEZEROZERO;
+    if (limits != NULL) {
+        /* A simple-refresh window keeps no copy of covered contents, so the
+         * program redraws what Intuition reports as damaged. */
+        nw.IDCMPFlags |= IDCMP_NEWSIZE;
+        nw.Flags |= WFLG_SIZEGADGET | WFLG_SIMPLE_REFRESH;
+    }
     nw.FirstGadget = NULL;
     nw.CheckMark = NULL;
     nw.Title = (STRPTR)title_copy;
     nw.Screen = public_screen;
     nw.BitMap = NULL;
-    nw.MinWidth = 0;
-    nw.MinHeight = 0;
-    nw.MaxWidth = 0;
-    nw.MaxHeight = 0;
+    nw.MinWidth = limits != NULL ? (WORD)limits->min_width : 0;
+    nw.MinHeight = limits != NULL ? (WORD)limits->min_height : 0;
+    nw.MaxWidth = limits != NULL ? (UWORD)limits->max_width : 0;
+    nw.MaxHeight = limits != NULL ? (UWORD)limits->max_height : 0;
     nw.Type = CUSTOMSCREEN;
 
     handle->window = OpenWindow(&nw);
@@ -2358,9 +2374,40 @@ void *cl_open_workbench_window(LONG x, LONG y, LONG width, LONG height,
         return NULL;
     }
     handle->public_screen = public_screen;
+    handle->sizable = limits != NULL;
     WindowToFront(handle->window);
     ActivateWindow(handle->window);
     return cl_window_recorded(handle);
+}
+
+/* Open a fixed-size window on the default public screen. */
+void *cl_open_workbench_window(LONG x, LONG y, LONG width, LONG height,
+                               char *title)
+{
+    return cl_open_workbench_window_with(x, y, width, height, NULL, title);
+}
+
+/* Open a window on the default public screen with a sizing gadget. The outer
+ * size starts at `width` x `height` and the user can size it between the
+ * minimum and maximum, which must contain it; the limits are outer sizes, as
+ * Intuition's are. Refresh and resize are delivered as events. */
+void *cl_open_workbench_window_sizable(LONG x, LONG y, LONG width, LONG height,
+                                       LONG min_width, LONG min_height,
+                                       LONG max_width, LONG max_height,
+                                       char *title)
+{
+    cl_window_limits limits;
+
+    if (min_width <= 0 || min_height <= 0 || min_width > width || min_height > height
+        || max_width < width || max_height < height
+        || max_width > 0x7FFF || max_height > 0x7FFF) {
+        return NULL;
+    }
+    limits.min_width = min_width;
+    limits.min_height = min_height;
+    limits.max_width = max_width;
+    limits.max_height = max_height;
+    return cl_open_workbench_window_with(x, y, width, height, &limits, title);
 }
 
 /* Release the wrapper-owned allocations and the Intuition window. */
@@ -2370,6 +2417,10 @@ static void cl_window_destroy(cl_window *handle)
         return;
     }
     cl_res_remove(&handle->res);
+    if (handle->window != NULL && handle->refreshing) {
+        EndRefresh(handle->window, TRUE);
+        handle->refreshing = 0;
+    }
     if (handle->window != NULL) {
         if (handle->pointer_shown) {
             ClearPointer(handle->window);
@@ -3656,6 +3707,8 @@ BOOL cl_screen_save_native(void *screen_handle, char *path)
 #define CL_EVENT_KEY 5
 #define CL_EVENT_ACTIVE 6
 #define CL_EVENT_INACTIVE 7
+#define CL_EVENT_REFRESH 8
+#define CL_EVENT_RESIZE 9
 
 /* Resolve a gadget IAddress to the caller's id. */
 static LONG cl_window_gadget_id(cl_window *handle, APTR address)
@@ -3749,13 +3802,19 @@ static bool cl_window_fill_event(cl_window *handle, struct IntuiMessage *msg)
     case IDCMP_INACTIVEWINDOW:
         handle->last_event.kind = CL_EVENT_INACTIVE;
         return true;
+    case IDCMP_NEWSIZE:
+        handle->last_event.kind = CL_EVENT_RESIZE;
+        return true;
     default:
         return false;
     }
 }
 
-/* Wait for (or poll) one event. Refresh messages are acknowledged and skipped.
- * Every other message is copied to last_event and replied before returning. */
+/* Wait for (or poll) one event. Every message is copied to last_event and
+ * replied before returning. A refresh message of a fixed window is
+ * acknowledged here and skipped. A sizable window's refresh is delivered
+ * after BeginRefresh, so the program's drawing until its next event call
+ * repairs only the damaged area; that call (or closing the window) ends it. */
 BOOL cl_window_next_event(void *window_handle, BOOL wait)
 {
     cl_window *handle = (cl_window *)window_handle;
@@ -3764,6 +3823,10 @@ BOOL cl_window_next_event(void *window_handle, BOOL wait)
     if (handle == NULL || handle->window == NULL
         || handle->window->UserPort == NULL) {
         return false;
+    }
+    if (handle->refreshing) {
+        EndRefresh(handle->window, TRUE);
+        handle->refreshing = 0;
     }
     for (;;) {
         if (wait) {
@@ -3775,6 +3838,13 @@ BOOL cl_window_next_event(void *window_handle, BOOL wait)
         }
         if (msg->Class == IDCMP_REFRESHWINDOW) {
             BeginRefresh(handle->window);
+            if (handle->sizable) {
+                (void)cl_window_fill_event(handle, msg);
+                handle->last_event.kind = CL_EVENT_REFRESH;
+                handle->refreshing = 1;
+                ReplyMsg((struct Message *)msg);
+                return true;
+            }
             EndRefresh(handle->window, TRUE);
             ReplyMsg((struct Message *)msg);
             continue;

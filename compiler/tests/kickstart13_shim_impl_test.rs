@@ -73,8 +73,8 @@ const V36_PLUS_PREFIXES: &[&str] = &[
 /// guard text that function's body must contain to keep 1.3 away from it.
 const REVIEWED: &[(&str, &str, &str)] = &[
     // Public screens are V37: the open returns null below intuition V37.
-    ("LockPubScreen", "cl_open_workbench_window", "lib_Version < 37"),
-    ("UnlockPubScreen", "cl_open_workbench_window", "lib_Version < 37"),
+    ("LockPubScreen", "cl_open_workbench_window_with", "lib_Version < 37"),
+    ("UnlockPubScreen", "cl_open_workbench_window_with", "lib_Version < 37"),
     // Only a window opened on a locked public screen carries one to unlock.
     ("UnlockPubScreen", "cl_window_destroy", "handle->public_screen != NULL"),
     // The capture reads 32-bit palette entries only on graphics V39.

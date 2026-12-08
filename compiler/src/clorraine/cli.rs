@@ -62,8 +62,12 @@ pub struct Options {
     pub toolchain: Option<String>,
     /// Explicit FS-UAE executable for a native Amiga emulator run.
     pub fs_uae: Option<String>,
-    /// Explicit user-provided Kickstart ROM for a native Amiga emulator run.
+    /// Explicit user-provided Kickstart 3.1 A1200 ROM for a `hosted-amiga`
+    /// emulator run.
     pub kickstart: Option<String>,
+    /// Explicit user-provided Kickstart 1.3 ROM for a `hosted-amiga-13`
+    /// (A500) emulator run.
+    pub kickstart13: Option<String>,
     /// Write the program stdout to `out.txt` and print that path.
     pub capture: bool,
     /// Diagnostic output format.
@@ -111,7 +115,8 @@ Options:
       --emulator                      Amiga run: verified FS-UAE guest run (marked SDK container: host handoff)
       --toolchain PATH                Toolchain root (setup/build/run; or CLORRAINE_TOOLCHAIN)
       --fs-uae PATH                   FS-UAE executable for an emulator run or setup (or CLORRAINE_FS_UAE, setup, then PATH)
-      --kickstart PATH                Kickstart 3.1 A1200 ROM for an emulator run or setup (or CLORRAINE_KICKSTART, then setup)
+      --kickstart PATH                Kickstart 3.1 A1200 ROM for a hosted-amiga emulator run or setup (or CLORRAINE_KICKSTART, then setup)
+      --kickstart13 PATH              Kickstart 1.3 ROM for a hosted-amiga-13 (A500) emulator run or setup (or CLORRAINE_KICKSTART13, then setup)
       --capture                       Write program stdout to out.txt; print its path (verified guest: success only)
   -o FILE                             emit only: write C to FILE (default: stdout)
       --doc [-o DIR] FILE...          Generate Markdown from /// comments (default: build/doc)
@@ -267,6 +272,7 @@ fn parse_options(command: Command, rest: &[String]) -> Result<Options, String> {
         toolchain: None,
         fs_uae: None,
         kickstart: None,
+        kickstart13: None,
         capture: false,
         diagnostics: DiagnosticFormat::Human,
         output: None,
@@ -303,6 +309,10 @@ fn parse_options(command: Command, rest: &[String]) -> Result<Options, String> {
             "--kickstart" => {
                 index += 1;
                 options.kickstart = Some(path_value(rest, index, arg)?);
+            }
+            "--kickstart13" => {
+                index += 1;
+                options.kickstart13 = Some(path_value(rest, index, arg)?);
             }
             "--release" => select_mode(&mut options.mode, BuildMode::Release)?,
             "--size" => select_mode(&mut options.mode, BuildMode::Size)?,
@@ -379,6 +389,7 @@ fn validate(options: &Options) -> Result<(), String> {
             || options.toolchain.is_some()
             || options.fs_uae.is_some()
             || options.kickstart.is_some()
+            || options.kickstart13.is_some()
             || options.output.is_some()
             || options.diagnostics == crate::diag::DiagnosticFormat::Json
         {
@@ -421,13 +432,18 @@ fn validate(options: &Options) -> Result<(), String> {
     let amiga_emulator = options.command == Command::Run
         && options.emulator
         && matches!(options.profile, Profile::HostedAmiga | Profile::HostedAmiga13);
-    for (flag, setting) in [
-        ("--fs-uae", &options.fs_uae),
-        ("--kickstart", &options.kickstart),
-    ] {
-        if setting.is_some() && !amiga_emulator {
-            return Err(format!("{flag} is only valid with an Amiga 'run --emulator'"));
-        }
+    if options.fs_uae.is_some() && !amiga_emulator {
+        return Err("--fs-uae is only valid with an Amiga 'run --emulator'".to_owned());
+    }
+    // The machine follows the profile: hosted-amiga boots the A1200 with
+    // Kickstart 3.1, hosted-amiga-13 the A500 with Kickstart 1.3.
+    if options.kickstart.is_some() && !(amiga_emulator && options.profile == Profile::HostedAmiga) {
+        return Err("--kickstart is only valid with a hosted-amiga 'run --emulator' (the A1200); \
+                    hosted-amiga-13 boots the A500 with --kickstart13"
+            .to_owned());
+    }
+    if options.kickstart13.is_some() && !(amiga_emulator && options.profile == Profile::HostedAmiga13) {
+        return Err("--kickstart13 is only valid with a hosted-amiga-13 'run --emulator' (the A500)".to_owned());
     }
     if options.command == Command::Emit {
         // `emit` stops after producing C, so build-and-run flags do not apply.

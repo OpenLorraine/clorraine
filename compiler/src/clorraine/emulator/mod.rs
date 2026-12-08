@@ -34,6 +34,7 @@ use crate::diag::DiagnosticFormat;
 use observe::Outcome;
 pub use guard::{guard_main, GUARD_COMMAND};
 pub use select::{fs_uae_version_for, kickstart_key_missing_for};
+use select::Machine;
 use storage::Storage;
 
 /// Guest wrapper source compiled into every private run.
@@ -43,15 +44,21 @@ use storage::Storage;
 /// of the install layout.
 const WRAPPER_SOURCE: &str = include_str!("../../../runtime/emulator_runner.c");
 
+/// The emulator paths `setup` remembers: FS-UAE, the Kickstart 3.1 ROM, and
+/// the Kickstart 1.3 ROM.
+pub(super) type Media = (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>);
+
 /// Validates the emulator paths `setup` is asked to remember.
 ///
 /// Each named path gets the same checks as an emulator run: FS-UAE must be an
-/// executable 3.2.0 or newer, and the Kickstart must be a readable 512 KB
-/// image. Returns the absolute paths to store.
+/// executable 3.2.0 or newer, the Kickstart a readable 512 KB A1200 image,
+/// and the Kickstart 1.3 a readable 256 KB image. Returns the absolute paths
+/// to store.
 pub(super) fn validate_media(
     fs_uae: Option<&str>,
     kickstart: Option<&str>,
-) -> Result<(Option<PathBuf>, Option<PathBuf>), EnvironmentError> {
+    kickstart13: Option<&str>,
+) -> Result<Media, EnvironmentError> {
     let executable = match fs_uae {
         Some(path) => {
             let executable = select::resolve_executable(Some(path), OsStr::new(""))?;
@@ -61,14 +68,20 @@ pub(super) fn validate_media(
         None => None,
     };
     let rom = match kickstart {
-        Some(path) => Some(select::resolve_rom(Some(path))?.path),
+        Some(path) => Some(select::resolve_rom(Machine::A1200, Some(path))?.path),
         None => None,
     };
-    Ok((executable, rom))
+    let rom13 = match kickstart13 {
+        Some(path) => Some(select::resolve_rom(Machine::A500, Some(path))?.path),
+        None => None,
+    };
+    Ok((executable, rom, rom13))
 }
 
 /// The selected emulator inputs, validated before a build starts.
 pub(super) struct Emulator {
+    /// The machine the profile boots.
+    machine: Machine,
     /// Absolute FS-UAE executable.
     executable: PathBuf,
     /// Validated Kickstart image.
@@ -105,7 +118,16 @@ impl Emulator {
     /// `--fs-uae` value never falls back to the environment or `PATH`.
     pub(super) fn prepare(options: &Options, path: &OsStr) -> Result<Self, EnvironmentError> {
         let fs_uae = options.fs_uae.as_deref();
-        let kickstart = options.kickstart.as_deref();
+        // The machine follows the profile: hosted-amiga-13 is the A500.
+        let machine = if options.profile == crate::profile::Profile::HostedAmiga13 {
+            Machine::A500
+        } else {
+            Machine::A1200
+        };
+        let kickstart = match machine {
+            Machine::A1200 => options.kickstart.as_deref(),
+            Machine::A500 => options.kickstart13.as_deref(),
+        };
         let hint = |remembered: bool, key: &'static str| {
             move |error: EnvironmentError| {
                 if remembered { select::remembered_hint(error, key) } else { error }
@@ -115,10 +137,10 @@ impl Emulator {
         let executable = select::resolve_executable(fs_uae, path)
             .map_err(hint(remembered, "fs-uae"))?;
         select::check_version(&executable).map_err(hint(remembered, "fs-uae"))?;
-        let remembered = select::uses_remembered(kickstart, "CLORRAINE_KICKSTART", "kickstart");
-        let rom = select::resolve_rom(kickstart).map_err(hint(remembered, "kickstart"))?;
+        let remembered = select::uses_remembered(kickstart, machine.variable(), machine.key());
+        let rom = select::resolve_rom(machine, kickstart).map_err(hint(remembered, machine.key()))?;
         let timeout = select::resolve_timeout()?;
-        Ok(Self { executable, rom, timeout })
+        Ok(Self { machine, executable, rom, timeout })
     }
 
     /// Stages, runs, and cleans up one verified guest run.
@@ -222,8 +244,15 @@ impl Emulator {
     /// failure never starts FS-UAE.
     fn stage(&self, root: &Path, program: &Path, compiler: &Path) -> Result<Setup, String> {
         self.stage_files(root, program)?;
+        // The wrapper runs on the booted Kickstart, so it links that
+        // Kickstart's runtime.
+        let crt = match self.machine {
+            Machine::A1200 => "-mcrt=nix20",
+            Machine::A500 => "-mcrt=nix13",
+        };
         storage::compile_wrapper(
             compiler,
+            crt,
             &root.join("emulator_runner.c"),
             &root.join("drive/runner"),
         )?;
@@ -282,11 +311,18 @@ impl Emulator {
             self.rom.path.clone()
         };
         let config = root.join("run.fs-uae");
+        // The A500 is FS-UAE's PAL A500 model: 68000, OCS, Kickstart 1.3.
+        let model = match self.machine {
+            Machine::A1200 => "A1200",
+            Machine::A500 => "A500",
+        };
         fs::write(
             &config,
-            b"[fs-uae]\nend_config=1\namiga_model=A1200\n\
-              hard_drive_0_label=CNEXT\nhard_drive_0_priority=0\n\
-              floppy_drive_0=\nfloppy_drive_1=\ncdrom_drive_0=\n",
+            format!(
+                "[fs-uae]\nend_config=1\namiga_model={model}\n\
+                 hard_drive_0_label=CNEXT\nhard_drive_0_priority=0\n\
+                 floppy_drive_0=\nfloppy_drive_1=\ncdrom_drive_0=\n"
+            ),
         )
         .map_err(|error| format!("cannot write the FS-UAE configuration: {error}"))?;
         let paths = vec![

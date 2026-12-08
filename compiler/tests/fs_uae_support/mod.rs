@@ -212,6 +212,17 @@ impl Scratch {
         path
     }
 
+    /// Writes a 256 KB ROM-shaped file whose header names Kickstart
+    /// `version`.5, as a plain Kickstart 1.3 image (34.5) does at offset 12.
+    pub fn rom13(&self, name: &str, version: u16) -> PathBuf {
+        let path = self.root.join(name);
+        let mut bytes = vec![0u8; 262_144];
+        bytes[12..14].copy_from_slice(&version.to_be_bytes());
+        bytes[14..16].copy_from_slice(&5u16.to_be_bytes());
+        fs::write(&path, bytes).expect("write ROM fixture");
+        path
+    }
+
     /// Writes a ROM-shaped file of `size` zero bytes.
     pub fn rom(&self, name: &str, size: usize) -> PathBuf {
         let path = self.root.join(name);
@@ -304,7 +315,9 @@ pub fn run_args(
         args.push(fs_uae.display().to_string());
     }
     if let Some(kickstart) = kickstart {
-        args.push("--kickstart".to_owned());
+        // The machine follows the profile, and so does the ROM flag.
+        let flag = if profile == "hosted-amiga-13" { "--kickstart13" } else { "--kickstart" };
+        args.push(flag.to_owned());
         args.push(kickstart.display().to_string());
     }
     args.extend(extra.iter().map(|item| (*item).to_owned()));

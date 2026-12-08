@@ -970,6 +970,8 @@ CL_EVENT_KEY
 CL_EVENT_MENU
 CL_EVENT_MOUSE
 CL_EVENT_NONE
+CL_EVENT_REFRESH
+CL_EVENT_RESIZE
 CL_FAULT_NONE
 CL_FAULT_PANIC
 CL_FAULT_TRAP
@@ -7649,6 +7651,8 @@ cl_open_screen_hires
 cl_open_screen_mode
 cl_open_window
 cl_open_workbench_window
+cl_open_workbench_window_sizable
+cl_open_workbench_window_with
 cl_own_port_holds
 cl_own_ports_hold
 cl_panic
@@ -8003,6 +8007,7 @@ cl_window_gadget_geometry_ok
 cl_window_gadget_id
 cl_window_height
 cl_window_id_taken
+cl_window_limits
 cl_window_menu_detach
 cl_window_menu_head
 cl_window_menu_id

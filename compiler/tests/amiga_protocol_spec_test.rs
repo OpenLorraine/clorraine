@@ -32,6 +32,7 @@ const PROBES: &[(&str, &[Profile])] = &[
     ("chip-io.clo", &[Profile::Amiga13]),
     ("clip-reject.clo", &[Profile::Amiga]),
     ("clip-text.clo", &[Profile::Amiga]),
+    ("wb-resize.clo", &[Profile::Amiga]),
 ];
 
 /// A hosted Amiga profile and the libnix runtime its programs link.

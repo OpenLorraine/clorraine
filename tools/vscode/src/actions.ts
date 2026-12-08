@@ -280,7 +280,12 @@ export function registerActions(
         }
         if (action.emulator) {
           args.push("--emulator");
-          for (const [key, flag] of [["fsUae.path", "--fs-uae"], ["kickstart.path", "--kickstart"]] as const) {
+          // The machine follows the profile: hosted-amiga-13 boots the A500
+          // with its Kickstart 1.3 ROM, hosted-amiga the A1200 with 3.1.
+          const rom = profile === "hosted-amiga-13"
+            ? (["kickstart13.path", "--kickstart13"] as const)
+            : (["kickstart.path", "--kickstart"] as const);
+          for (const [key, flag] of [["fsUae.path", "--fs-uae"], rom] as const) {
             const value = machinePath(key);
             if (value) {
               args.push(flag, value);

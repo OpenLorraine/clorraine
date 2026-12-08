@@ -96,9 +96,10 @@ export func clipboardWriteText(borrow clipboard: Clipboard, text: str): bool {
 /// at most `len(buf)` of them, and returns the count.
 ///
 /// Returns -1 when the clip is not a `FORM` of type `FTXT`, has no `CHRS`
-/// chunk, or cannot be read. The chunks are found from their headers, and no
-/// read goes past the end of the clip. An empty `buf` reads nothing for the
-/// text and returns 0 when the clip has a `CHRS` chunk.
+/// chunk, or cannot be read. The chunks are found from their headers within
+/// the size the `FORM` declares, so no read goes past the end of a clip whose
+/// declared size matches its data. An empty `buf` reads nothing for the text
+/// and returns 0 when the clip has a `CHRS` chunk.
 export func clipboardReadText(borrow clipboard: Clipboard, borrow buf: u8[]): i32 {
     unsafe {
         return cl_clipboard_read_text(clipboard, raw u8(buf.ptr), u32(len(buf)));

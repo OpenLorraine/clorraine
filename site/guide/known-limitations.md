@@ -65,9 +65,12 @@ edge cases and their workarounds, is
 - **Screen captures hold the drawing queued before the call.** The layer
   calls all wait for the blitter. A source check proves the waits; the
   Kickstart 1.3 gate confirms them but cannot catch every race.
+- **Menu labels are proven on Kickstart 1.3 custom screens.** Workbench and
+  2.0+ screens use the same pens but no gate captures a menu there.
 - **Device I/O that needs chip memory goes through chip memory.**
   `deviceDoIO` copies a buffer outside chip memory through a chip copy below
-  Kickstart 2.0 and for `trackdisk.device`'s raw commands on every version; a
+  Kickstart 2.0 and for `trackdisk.device`'s raw commands on every version (the
+  2.0+ raw path is source-tested only); a
   Zorro II DMA driver that needs 24-bit memory needs a suitable buffer from the
   caller, and a command whose device keeps the data pointer after the request
   is outside the safe surface.

@@ -129,11 +129,13 @@ function run(scenario: Scenario = {}) {
       "sdk.path": scenario.legacySdk ? join(external, "legacy SDK ; literal", "amiga") : "",
       "fsUae.path": scenario.configuredPaths ? join(external, "fs-uae") : "",
       "kickstart.path": scenario.configuredPaths ? join(external, "Kick ; literal.rom") : "",
+      "kickstart13.path": scenario.configuredPaths ? join(external, "Kick 13 ; literal.rom") : "",
     };
     if (scenario.configuredPaths) {
       mkdirSync(settings["toolchain.path"], { recursive: true });
       copyFileSync(driver, settings["fsUae.path"]);
       writeFileSync(settings["kickstart.path"], "Test-only bytes, not licensed media.\n");
+      writeFileSync(settings["kickstart13.path"], "Test-only bytes, not licensed media.\n");
     }
     if (scenario.legacySdk) mkdirSync(settings["sdk.path"], { recursive: true });
     for (const workspace of [first, second]) {
@@ -280,7 +282,8 @@ for (const profile of profiles) {
       for (const [flag, value, applies] of [
         ["--toolchain", settings["toolchain.path"] || settings["sdk.path"], profile !== "host"],
         ["--fs-uae", settings["fsUae.path"], emulator],
-        ["--kickstart", settings["kickstart.path"], emulator],
+        ["--kickstart", settings["kickstart.path"], emulator && profile === "hosted-amiga"],
+        ["--kickstart13", settings["kickstart13.path"], emulator && profile === "hosted-amiga-13"],
       ] as const) {
         assert.equal(task.args.filter((arg) => arg === flag).length, applies ? 1 : 0, flag);
         if (applies) assert.equal(task.args[task.args.indexOf(flag) + 1], value);

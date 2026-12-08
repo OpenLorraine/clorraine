@@ -51,7 +51,8 @@ empty to use the installed tools.
 | `clorraine.driver.path` | Clorraine driver executable |
 | `clorraine.toolchain.path` | Amiga toolchain root containing `bin/m68k-amigaos-gcc` |
 | `clorraine.fsUae.path` | FS-UAE executable for Run in FS-UAE |
-| `clorraine.kickstart.path` | Your licensed Kickstart ROM for Run in FS-UAE |
+| `clorraine.kickstart.path` | Your licensed Kickstart 3.1 A1200 ROM for Run in FS-UAE with `hosted-amiga` |
+| `clorraine.kickstart13.path` | Your licensed Kickstart 1.3 ROM for Run in FS-UAE with `hosted-amiga-13` (boots an A500) |
 
 An invalid path setting is reported as an error; the extension never falls
 back to a different installation.

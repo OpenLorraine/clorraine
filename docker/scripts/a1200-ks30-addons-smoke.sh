@@ -16,6 +16,10 @@ cd "${repo_dir}"
 
 expected_pool="pool: ok 1"
 expected_boopsi="boopsi: ok val 42"
+# The colorwheel probe (test-only) reads back a quarter turn at three-quarter
+# saturation and the small integer 42 set as a hue.
+expected_wheel="wheel: PENDING"
+wheel_bin="build/amiga-sdk/colorwheel-probe"
 work="${repo_dir}/build/amiga-sdk/a1200-ks30-addons"
 hd="${work}/hd"
 work_rel="${work#${repo_dir}/}"
@@ -72,12 +76,14 @@ stage30="$(wb_stage /amiga/adf/amiga-os-300-workbench.adf "${work}/stage30")"
 wb_copy "${stage30}" "${hd}" Libs Devs C Classes
 cp build/clorraine/optional-pool/hosted-amiga/optional-pool "${hd}/optional-pool"
 cp build/clorraine/optional-boopsi/hosted-amiga/optional-boopsi "${hd}/optional-boopsi"
+cp "${wheel_bin}" "${hd}/colorwheel-probe"
 
 {
     wb_assigns "${hd}"
     cat <<'EOF'
 CNEXT:optional-pool >CNEXT:pool.txt
 CNEXT:optional-boopsi >CNEXT:boopsi.txt
+CNEXT:colorwheel-probe >CNEXT:wheel.txt
 EOF
 } > "${hd}/s/startup-sequence"
 
@@ -129,7 +135,7 @@ runner=$!
 
 for _ in $(seq 1 60); do
     sleep 1
-    if [ -f "${hd}/pool.txt" ] && [ -f "${hd}/boopsi.txt" ]; then
+    if [ -f "${hd}/pool.txt" ] && [ -f "${hd}/boopsi.txt" ] && [ -s "${hd}/wheel.txt" ]; then
         break
     fi
 done
@@ -137,7 +143,7 @@ sleep 1
 docker stop -t 8 "${container}" >/dev/null 2>&1 || true
 wait "${runner}" 2>/dev/null || true
 
-for file in pool.txt boopsi.txt; do
+for file in pool.txt boopsi.txt wheel.txt; do
     if [ ! -f "${hd}/${file}" ]; then
         echo "a1200-ks30-addons-smoke: missing ${file}" >&2
         tail -20 "${work}/fs-uae.log" >&2 || true
@@ -152,6 +158,11 @@ if [ "${pool}" != "${expected_pool}" ]; then
 fi
 if [ "${boopsi}" != "${expected_boopsi}" ]; then
     echo "a1200-ks30-addons-smoke: BOOPSI mismatch: ${boopsi}" >&2
+    exit 1
+fi
+wheel="$(tr -d '\r' < "${hd}/wheel.txt")"
+if [ "${wheel}" != "${expected_wheel}" ]; then
+    echo "a1200-ks30-addons-smoke: colorwheel mismatch: ${wheel}" >&2
     exit 1
 fi
 
@@ -184,4 +195,4 @@ if [ "${metric}" != "0" ]; then
     exit 1
 fi
 
-echo "a1200-ks30-addons-smoke: OK (${pool}; ${boopsi}; ${golden})"
+echo "a1200-ks30-addons-smoke: OK (${pool}; ${boopsi}; ${wheel}; ${golden})"

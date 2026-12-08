@@ -87,14 +87,18 @@ clorraine setup --toolchain ~/.local/share/clorraine/toolchains/rc24 \
   --kickstart ~/amiga/roms/amiga-os-310-a1200.rom --fs-uae /usr/bin/fs-uae
 ```
 
+For A500 runs, add your Kickstart 1.3 ROM with `--kickstart13 PATH` (in the
+same `setup` or a later one).
+
 Each value is checked before the config is replaced. A later `setup` that does
-not name the Kickstart or FS-UAE keeps the remembered values. The values are
+not name a Kickstart or FS-UAE keeps the remembered values. The values are
 resolved in this order:
 
 | Input | Order |
 |---|---|
 | Toolchain | `--toolchain`, `CLORRAINE_TOOLCHAIN`, the config |
-| Kickstart ROM | `--kickstart`, `CLORRAINE_KICKSTART`, the config |
+| Kickstart 3.1 ROM (A1200) | `--kickstart`, `CLORRAINE_KICKSTART`, the config |
+| Kickstart 1.3 ROM (A500) | `--kickstart13`, `CLORRAINE_KICKSTART13`, the config |
 | FS-UAE | `--fs-uae`, `CLORRAINE_FS_UAE`, the config, then `PATH` |
 
 A remembered path that no longer works is reported with the config file and the
@@ -102,8 +106,13 @@ A remembered path that no longer works is reported with the config file and the
 
 ## Emulator runs
 
-`run --emulator` boots an Amiga 1200 with Kickstart 3.1 in FS-UAE from a private
-directory drive and runs the program through a compiled wrapper. The wrapper
+`run --emulator` boots an Amiga in FS-UAE from a private directory drive and
+runs the program through a compiled wrapper. The machine follows the profile:
+`-p hosted-amiga` boots an Amiga 1200 with Kickstart 3.1, and
+`-p hosted-amiga-13` boots an Amiga 500 (68000, OCS, PAL) with your
+Kickstart 1.3 ROM (`--kickstart13`). The 1.3 ROM must be a 256 KB image; a
+plain image must be Kickstart 34.x, and an encrypted Cloanto image needs its
+`rom.key` beside it. The wrapper
 records the return code and writes a status marker only for zero; the CLI reads
 both before cleaning up. `--capture` writes a successful program's output to
 `out.txt`. A failed or timed-out run prints its output and keeps its private
@@ -112,8 +121,8 @@ directory.
 - A run ends after 90 seconds, Amiga boot included
   (`CLORRAINE_EMULATOR_TIMEOUT_SECONDS`, 1–3600).
 - The run boots straight into the program, without Workbench.
-- The A500 (`hosted-amiga-13`) profile builds run on the A1200, but that is not
-  a Kickstart 1.3 test.
+- `--kickstart` is only for the A1200 and `--kickstart13` only for the A500; a
+  ROM of the wrong size or Kickstart version is refused before the build.
 - FS-UAE's built-in AROS can boot manually, but it is not a supported path and
   the CLI does not launch it.
 

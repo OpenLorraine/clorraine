@@ -140,9 +140,11 @@ fn invoke(options: Options, marker: &str, search_path: &OsStr) -> i32 {
             return error.code;
         }
     };
-    if native.is_none() && (options.fs_uae.is_some() || options.kickstart.is_some()) {
+    if native.is_none()
+        && (options.fs_uae.is_some() || options.kickstart.is_some() || options.kickstart13.is_some())
+    {
         report_error(options.diagnostics,
-            "usage error: --fs-uae and --kickstart require a native toolchain; select --toolchain or run 'clorraine setup --toolchain PATH'");
+            "usage error: --fs-uae, --kickstart, and --kickstart13 require a native toolchain; select --toolchain or run 'clorraine setup --toolchain PATH'");
         return EXIT_USAGE;
     }
     let override_cc = std::env::var_os("CLORRAINE_CC");

@@ -17,7 +17,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const packageRoot = resolve(here, "..");
 const staged = resolve(packageRoot, "../../build/vscode/extension");
 const toolNames = ["clorraine-lsp", "clorraine"] as const;
-const pathSettings = ["lsp.path", "driver.path", "toolchain.path", "fsUae.path", "kickstart.path"];
+const pathSettings = ["lsp.path", "driver.path", "toolchain.path", "fsUae.path", "kickstart.path", "kickstart13.path"];
 const profiles = ["hosted-amiga", "hosted-amiga-13", "host", "freestanding"];
 const workspaceLevels = ["workspaceValue", "workspaceFolderValue",
   "workspaceLanguageValue", "workspaceFolderLanguageValue"];

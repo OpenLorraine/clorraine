@@ -1290,6 +1290,29 @@ BOOL cl_dt_draw(void *handle, void *window_handle, LONG x, LONG y)
         window->window == NULL || object->width <= 0 || object->height <= 0) {
         return FALSE;
     }
+    /* picture.datatype renders only an object that has been laid out, and
+     * it lays out into a screen's colours: name the window's screen as the
+     * remap target, run the layout synchronously, then draw. Without the
+     * layout DTM_DRAW returns without rendering anything. */
+    {
+        struct TagItem remap[3];
+        struct gpLayout layout;
+
+        remap[0].ti_Tag = PDTA_Screen;
+        remap[0].ti_Data = (ULONG)window->window->WScreen;
+        remap[1].ti_Tag = PDTA_Remap;
+        remap[1].ti_Data = TRUE;
+        remap[2].ti_Tag = TAG_DONE;
+        remap[2].ti_Data = 0;
+        (void)SetDTAttrsA(object->object, window->window, NULL, remap);
+        memset(&layout, 0, sizeof layout);
+        layout.MethodID = DTM_PROCLAYOUT;
+        layout.gpl_GInfo = NULL;
+        layout.gpl_Initial = TRUE;
+        if (DoDTMethodA(object->object, window->window, NULL, (Msg)&layout) == 0) {
+            return FALSE;
+        }
+    }
     memset(&draw, 0, sizeof draw);
     draw.MethodID = DTM_DRAW;
     draw.dtd_RPort = window->window->RPort;

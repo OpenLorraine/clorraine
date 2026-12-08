@@ -41,15 +41,16 @@ pub(super) struct Storage {
     pub(super) cleanup_safe: bool,
 }
 
-/// Compiles the embedded guest wrapper with the selected rc24 compiler.
+/// Compiles the embedded guest wrapper with the selected rc24 compiler and the
+/// booted Kickstart's runtime (`-mcrt=nix20` or `-mcrt=nix13`).
 ///
-/// The command line is pinned: a different runtime or warning set would make a
-/// green guest run mean something different from the accepted recipe.
-pub(super) fn compile_wrapper(compiler: &Path, source: &Path, runner: &Path) -> Result<(), String> {
+/// The rest of the command line is pinned: a different warning set would make
+/// a green guest run mean something different from the accepted recipe.
+pub(super) fn compile_wrapper(compiler: &Path, crt: &str, source: &Path, runner: &Path) -> Result<(), String> {
     let output = platform::tool_command(compiler)
         .args([
             "-std=c99",
-            "-mcrt=nix20",
+            crt,
             "-m68000",
             "-fwrapv",
             "-O2",

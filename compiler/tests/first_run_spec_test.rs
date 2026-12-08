@@ -329,6 +329,41 @@ fn setup_replaces_a_malformed_config() {
     assert_eq!(config, format!("toolchain={}\n", root.display()));
 }
 
+/// `setup --kickstart13` remembers the A500's Kickstart 1.3 ROM beside the
+/// A1200's, and an A500 run reads it from the config.
+#[test]
+fn setup_remembers_the_kickstart_13_rom_for_the_a500() {
+    let s = Scratch::new("setup13");
+    let root = s.toolchain();
+    let fs_uae = s.fs_uae("fs-uae", "3.2.35");
+    let rom = s.rom("kick13.rom", 262_144);
+    let mut bytes = fs::read(&rom).expect("rom");
+    bytes[12..14].copy_from_slice(&34u16.to_be_bytes());
+    fs::write(&rom, &bytes).expect("rom header");
+    let stdout = exit(&s.run(&[
+        "setup", "--toolchain", root.to_str().unwrap(),
+        "--kickstart13", rom.to_str().unwrap(), "--fs-uae", fs_uae.to_str().unwrap(),
+    ]), 0);
+    let config = fs::read_to_string(s.config_file()).expect("config");
+    assert!(config.contains(&format!("kickstart13={}", rom.display())), "{config}");
+    assert!(stdout.contains("Kickstart 1.3"), "{stdout}");
+    fs::write(s.work.join("hello.clo"), "module hello;\nfunc main(): i32 { return 0; }\n").expect("program");
+
+    // Replacing the remembered ROM with a 512 KB image proves that the A500
+    // run read it from the config.
+    fs::write(&rom, vec![0u8; 524_288]).expect("swap rom");
+    let output = s.run(&["run", "-p", "hosted-amiga-13", "--emulator", "hello.clo"]);
+    exit(&output, 2);
+    let text = stderr(&output);
+    assert!(text.contains("a 512 KB ROM cannot boot the A500 recipe"), "{text}");
+    assert!(text.contains("--kickstart13 PATH"), "the remembered-path hint names the flag: {text}");
+
+    // A 512 KB ROM is refused by setup too, and the config is kept.
+    let output = s.run(&["setup", "--toolchain", root.to_str().unwrap(), "--kickstart13", rom.to_str().unwrap()]);
+    exit(&output, 2);
+    assert!(stderr(&output).contains("--kickstart13"), "{}", stderr(&output));
+}
+
 /// `run --emulator` uses the remembered paths when no flag or environment
 /// variable names them.
 #[test]

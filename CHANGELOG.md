@@ -4,12 +4,23 @@
 
 ### Added
 
+- `std.amiga.intuition`: `openWorkbenchWindowSizable` opens a Workbench
+  window with a native sizing gadget; it delivers `EVENT_REFRESH` when part
+  of it must be redrawn and `EVENT_RESIZE` when its size changes (spec
+  appendix §8) (#99).
+- `clorraine setup --kickstart13 PATH`, `--kickstart13`, and
+  `CLORRAINE_KICKSTART13` select a Kickstart 1.3 ROM for A500 emulator runs;
+  the VS Code extension's `clorraine.kickstart13.path` passes it (#100).
 - `std.amiga.clipboard`: `clipboardWriteText` writes text as one IFF `FTXT`
   clip with a `CHRS` chunk, and `clipboardReadText` reads the first `CHRS`
   chunk's bytes back (spec appendix §14.18) (#146).
 
 ### Changed
 
+- `clorraine run --emulator -p hosted-amiga-13` boots an Amiga 500 (68000,
+  OCS, PAL) with your Kickstart 1.3 ROM instead of the Amiga 1200; the guest
+  wrapper links the 1.3 runtime. `-p hosted-amiga` keeps the A1200 with
+  Kickstart 3.1 (#100).
 - Amiga programs carry a much smaller runtime: the fault line is written
   without `printf`, the shim's DOS calls are inline library calls, and
   message ports no longer come from amiga.lib, so a program links only the

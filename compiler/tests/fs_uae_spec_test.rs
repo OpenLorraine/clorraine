@@ -13,7 +13,7 @@
 mod support;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use support::*;
@@ -582,12 +582,15 @@ fn a_capture_write_failure_retains_the_private_run() {
     let _ = fs::remove_dir_all(retained);
 }
 
+// The machine follows the profile: hosted-amiga-13 boots FS-UAE's A500 with
+// a Kickstart 1.3 ROM, and the guest wrapper links the 1.3 runtime too.
 #[test]
-fn the_a500_profile_also_runs_through_the_verified_runner() {
+fn the_a500_profile_boots_the_a500_with_kickstart_13() {
     let s = Scratch::new("a500");
     let toolchain = s.toolchain("toolchain");
-    let emulator = successful(&s, "fs-uae");
-    let rom = s.rom("kickstart.rom", 524_299);
+    let body = format!("cp \"$PWD/run.fs-uae\" \"$TEST_LOG/run.fs-uae\"\n{SUCCESS}");
+    let emulator = s.fs_uae("fs-uae", "3.2.35", &body);
+    let rom = s.rom13("kick13.rom", 34);
     let args = run_args(&toolchain, Some(&emulator), Some(&rom), "hosted-amiga-13", &[]);
     let output = s.run(&argv(&args), &[]);
     exit(&output, 0);
@@ -601,8 +604,53 @@ fn the_a500_profile_also_runs_through_the_verified_runner() {
         "the A500 program keeps the nix13 runtime, got:\n{compile}"
     );
     assert!(
-        compile.lines().any(|line| line.contains("-mcrt=nix20") && line.contains("drive/runner")),
-        "the wrapper always uses the nix20 runtime"
+        compile.lines().any(|line| line.contains("-mcrt=nix13") && line.contains("drive/runner")),
+        "the A500 wrapper uses the nix13 runtime, got:\n{compile}"
+    );
+    let config = s.read(&s.logs_path("run.fs-uae"));
+    assert!(
+        config.lines().any(|line| line == "amiga_model=A500"),
+        "the A500 config names the A500 model:\n{config}"
+    );
+    let args = s.read(&s.logs_path("fs-uae.log"));
+    assert!(
+        args.contains(&format!("--kickstart_file={}", rom.display())),
+        "the A500 boots the Kickstart 1.3 ROM:\n{args}"
+    );
+}
+
+// The A500 needs a Kickstart 1.3 ROM, and each wrong ROM is an actionable
+// selection error before anything is built.
+#[test]
+fn the_a500_rejects_a_missing_or_wrong_rom() {
+    let s = Scratch::new("a500-rom");
+    let toolchain = s.toolchain("toolchain");
+    let emulator = successful(&s, "fs-uae");
+    let cases: Vec<(Option<PathBuf>, &str)> = vec![
+        (None, "a Kickstart 1.3 ROM is required for the A500 (hosted-amiga-13); pass --kickstart13 PATH"),
+        (Some(s.rom("kick31.rom", 524_288)), "a 512 KB ROM cannot boot the A500 recipe"),
+        (Some(s.rom13("kick12.rom", 33)), "is Kickstart 33.5; the A500 recipe needs Kickstart 1.3 (34.x)"),
+        (Some(s.rom("odd.rom", 12_345)), "is 12345 bytes; expected a 256 KB Kickstart 1.3 ROM"),
+    ];
+    for (rom, expected) in cases {
+        let args = run_args(&toolchain, Some(&emulator), rom.as_deref(), "hosted-amiga-13", &[]);
+        let stderr = exit(&s.run(&argv(&args), &[]), 2);
+        assert!(stderr.contains(expected), "expected '{expected}', got:\n{stderr}");
+    }
+    assert!(
+        !toolchain.join("compiler.log").exists()
+            || !s.read(&toolchain.join("compiler.log")).contains("hello.c"),
+        "a selection error stops before the build"
+    );
+    // The A1200's flag does not select the A500's ROM.
+    let rom31 = s.rom("kick31b.rom", 524_299);
+    let mut args = run_args(&toolchain, Some(&emulator), None, "hosted-amiga-13", &[]);
+    args.insert(args.len() - 1, "--kickstart".to_owned());
+    args.insert(args.len() - 1, rom31.display().to_string());
+    let stderr = exit(&s.run(&argv(&args), &[]), 2);
+    assert!(
+        stderr.contains("--kickstart is only valid with a hosted-amiga 'run --emulator'"),
+        "got:\n{stderr}"
     );
 }
 

@@ -439,6 +439,7 @@ sdk-advanced-build:
 	$(DOCKER_MAKE) exec CMD="m68k-amigaos-gcc -std=c99 -mcrt=nix20 -m68000 -fwrapv -O0 -Wall -Wextra -Werror -o build/amiga-sdk/workbench-start docker/scripts/workbench-start.c -lamiga -lm"
 	$(DOCKER_MAKE) exec CMD="m68k-amigaos-gcc -std=c99 -mcrt=nix20 -m68000 -fwrapv -O0 -Wall -Wextra -Werror -o build/amiga-sdk/workbench-post docker/scripts/workbench-post.c -lamiga -lm"
 	$(DOCKER_MAKE) exec CMD="m68k-amigaos-gcc -std=c99 -mcrt=nix20 -m68000 -fwrapv -O0 -Wall -Wextra -Werror -o build/amiga-sdk/irq-chain docker/scripts/irq-chain.c -lamiga -lm"
+	$(DOCKER_MAKE) exec CMD="m68k-amigaos-gcc -std=c99 -mcrt=nix20 -m68000 -fwrapv -O0 -Wall -Wextra -Werror -o build/amiga-sdk/wb-resize-driver docker/scripts/wb-resize-driver.c -lamiga -lm && ./target/debug/clorraine build --release --profile hosted-amiga examples/robustness/protocol/wb-resize.clo"
 
 sdk-a600-services: sdk-advanced-build
 	docker/scripts/a600-services-smoke.sh build/clorraine/workbench/hosted-amiga/workbench build/clorraine/services/hosted-amiga/services
@@ -456,10 +457,10 @@ sdk-a500-diskfont:
 	docker/scripts/a500-diskfont-smoke.sh build/clorraine/diskfont/hosted-amiga-13/diskfont
 
 # The A600 gate also checks that the GadTools text and string gadgets draw no
-# label to their left, and runs the IFF clipboard probe and the probe that raw
-# clips are refused on the 2.04 clipboard.device.
+# label to their left, and runs the IFF clipboard probe, the probe that raw
+# clips are refused, and the text-clip probe on the 2.04 clipboard.device.
 sdk-a600-addons: sdk-bundle9-build
-	$(DOCKER_MAKE) exec CMD="./target/debug/clorraine build --release --profile hosted-amiga examples/robustness/crash-safety/clip-iff.clo && ./target/debug/clorraine build --release --profile hosted-amiga examples/robustness/protocol/clip-reject.clo"
+	$(DOCKER_MAKE) exec CMD="./target/debug/clorraine build --release --profile hosted-amiga examples/robustness/crash-safety/clip-iff.clo && ./target/debug/clorraine build --release --profile hosted-amiga examples/robustness/protocol/clip-reject.clo && ./target/debug/clorraine build --release --profile hosted-amiga examples/robustness/protocol/clip-text.clo"
 	docker/scripts/a600-addons-smoke.sh
 
 # The A600/KS3.1 gate also runs the nonvolatile padding probe.
@@ -468,6 +469,7 @@ sdk-a600-ks31-addons: sdk-bundle9-build
 	docker/scripts/a600-ks31-addons-smoke.sh
 
 sdk-a1200-ks30-addons: sdk-bundle9-build
+	$(DOCKER_MAKE) exec CMD="mkdir -p build/amiga-sdk && m68k-amigaos-gcc -std=c99 -mcrt=nix20 -m68000 -fwrapv -O0 -Wall -Wextra -Werror -o build/amiga-sdk/colorwheel-probe docker/scripts/colorwheel-probe.c -lamiga -lm"
 	docker/scripts/a1200-ks30-addons-smoke.sh
 
 # The A1200 gate also runs the crash-safety probes after its legs: each one

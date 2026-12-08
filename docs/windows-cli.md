@@ -143,9 +143,10 @@ clorraine setup --toolchain C:\ProgramData\Clorraine\amiga-gcc-16.2-rc24 `
   --fs-uae "$env:LOCALAPPDATA\Programs\Clorraine\fs-uae\3.2.35\FS-UAE\Windows\x86-64\fs-uae.exe"
 ```
 
-The resolution order is the same as on Linux (`--toolchain`,
-`CLORRAINE_TOOLCHAIN`, the config; likewise for the Kickstart and FS-UAE, with
-`PATH` last for FS-UAE). The config file is always
+For A500 runs, add your Kickstart 1.3 ROM with `--kickstart13 PATH`. The
+resolution order is the same as on Linux (`--toolchain`, `CLORRAINE_TOOLCHAIN`,
+the config; likewise for both Kickstarts and FS-UAE, with `PATH` last for
+FS-UAE). The config file is always
 `%APPDATA%\clorraine\config`; `HOME` and `XDG_CONFIG_HOME` are ignored on
 Windows, so Git Bash and MSYS2 shells share it. `CLORRAINE_CC` names the C
 compiler for PC builds; without it the CLI uses the first of `gcc.exe`,
@@ -154,6 +155,7 @@ compiler for PC builds; without it the CLI uses the first of `gcc.exe`,
 ## Emulator runs
 
 `run --emulator` works as on Linux: it boots an Amiga 1200 with Kickstart 3.1
+(`-p hosted-amiga`) or an Amiga 500 with Kickstart 1.3 (`-p hosted-amiga-13`)
 in FS-UAE from a private folder in the temporary folder (`%TMP%`, normally
 the same as `%TEMP%`), ends a run after 90 seconds
 (`CLORRAINE_EMULATOR_TIMEOUT_SECONDS`, 1–3600), and keeps the private folder

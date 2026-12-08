@@ -75,7 +75,10 @@ These are deliberate boundaries, not hidden gaps:
   from the start of the clip and never a further read past its end. While
   another program keeps the unit open, a read of an empty unit, or of a clip
   that is not an IFF form (those devices' reads return no data for it), still
-  holds off writes until that program closes the unit. Each operation may load `clipboard.device` from `DEVS:` again after a
+  holds off writes until that program closes the unit. `clipboardReadText`
+  reads only within the size a clip's `FORM` declares; a clip another program
+  left with a declared size larger than its data can make it issue one read at
+  the clip's end, which holds off writes the same way. Each operation may load `clipboard.device` from `DEVS:` again after a
   low-memory expunge; on a floppy-only system that can show a volume
   requester. The 3.1.4 and later device (45.x) is untested.
 - **Serial and parallel I/O** are typed and bounded, but the runtime gate proves
@@ -502,7 +505,8 @@ Drops are still skipped on a fault, panic, or break. The limits are:
   display turns on, and writes a program makes through `std.amiga.custom` as they are.
 - **Faults in interrupt context.** A runtime fault or panic inside an interrupt handler is not
   printed there: the runtime stops calling that handler, and the main task reports the line and
-  exits with code 20 at its next breakable wait, `delayTicks`, or `waitVBlank`. A main task that
+  exits with code 20 at its next breakable wait, `delayTicks` (once the whole delay has passed),
+  or `waitVBlank`. A main task that
   busy-loops without reaching one keeps running until it does or until it exits, when the line is
   printed with the program's own exit code. Only the first such fault is reported, and a panic
   message longer than 120 bytes is cut there.
@@ -521,7 +525,9 @@ Drops are still skipped on a fault, panic, or break. The limits are:
   through a chip copy and back. Other commands are not copied at 2.0 and
   later: a Zorro II DMA driver on a 32-bit machine that DMAs into a buffer it
   cannot reach (`MEMF_24BITDMA`) needs suitable memory from the caller. That
-  is a design limit; the runtime cannot tell such a driver from the name.
+  is a design limit; the runtime cannot tell such a driver from the name. The
+  raw-command copy at 2.0 and later is checked by source tests only; the
+  target gate reads through `CMD_READ` on Kickstart 1.3.
   A command whose device keeps the data pointer after the request completes
   (an input handler, for example) is outside the safe surface: the caller's
   buffer can be freed later, and below 2.0 the chip copy is freed at once. A
@@ -642,6 +648,11 @@ would end past the screen's width is refused (`addMenu` returns -1), and so is
 an item whose drawn menu box would pass the screen's right or bottom edge. The
 limits:
 
+- **Menu label pens are proven on Kickstart 1.3 custom screens only.** Item
+  labels are drawn in the screen's DetailPen on the BlockPen box Intuition
+  fills a classic menu with. The A500/KS1.3 gate captures this on an
+  `openScreen` screen; Kickstart 2.0+ and Workbench screens follow the same
+  rule, but no gate captures a menu there.
 - **No submenus, checkmarks, or toggles.**
 - **A header that ends within the bar's border of the screen's edge** can be
   drawn slightly clipped in the title bar; the refusal measures the header

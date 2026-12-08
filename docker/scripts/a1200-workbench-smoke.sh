@@ -5,8 +5,10 @@
 # the ROM-resident Workbench with the test-only fixture, runs the Workbench and
 # services demos, posts the three AppMessages, asserts the report lines, and
 # compares the native Workbench capture and AppIcon crop with the committed
-# goldens. The gate starts its own private Xvfb display and needs no host
-# input.
+# goldens. It then runs the repaint and resize probe with its test-only
+# fixture, which covers, uncovers, and natively resizes the probe's sizable
+# window and reads the repainted marker back from the screen. The gate starts
+# its own private Xvfb display and needs no host input.
 #
 # Usage:
 #   scripts/a1200-workbench-smoke.sh [workbench-binary] [services-binary]
@@ -22,10 +24,14 @@ workbench_bin="${1:-build/clorraine/workbench/hosted-amiga/workbench}"
 services_bin="${2:-build/clorraine/services/hosted-amiga/services}"
 start_bin="${START_BIN:-build/amiga-sdk/workbench-start}"
 post_bin="${POST_BIN:-build/amiga-sdk/workbench-post}"
+resize_bin="build/clorraine/wb-resize/hosted-amiga/wb-resize"
+resize_driver_bin="build/amiga-sdk/wb-resize-driver"
 golden="${repo_dir}/docs/amiga-sdk/a1200-workbench.png"
 icon_golden="${repo_dir}/docs/amiga-sdk/a1200-workbench-icon.png"
 expected_wb="wb: ok icon 1 win 1 menu 1 types 8 7 9 ids 7 8 9 users 42 43 44 classes 0 0 0 args 0 0 0"
 expected_svc="svc: ok icon 3 exp 2 man 2011 prod 82 card 1 status 0 key 1"
+expected_resize="wbresize: ok bad true refreshed true resized true painted true dw 100 dh 40"
+expected_resize_driver="wbdriver: ok found 1 covered 1 drawn 1 widened 1"
 work="${repo_dir}/build/amiga-sdk/a1200-workbench"
 hd="${work}/hd"
 work_rel="${work#"${repo_dir}/"}"
@@ -39,7 +45,8 @@ done
 xvfb_display=":${xvfb_num}"
 xvfb_container="clorraine-$(basename "${BASH_SOURCE[0]}" .sh)-xvfb-$$"
 
-for binary in "${workbench_bin}" "${services_bin}" "${start_bin}" "${post_bin}"; do
+for binary in "${workbench_bin}" "${services_bin}" "${start_bin}" "${post_bin}" \
+    "${resize_bin}" "${resize_driver_bin}"; do
     if [ ! -f "${binary}" ]; then
         echo "a1200-workbench-smoke: missing binary: ${binary}" >&2
         echo "a1200-workbench-smoke: build it with make sdk-advanced-build" >&2
@@ -79,10 +86,17 @@ cp "${workbench_bin}" "${hd}/wb-demo"
 cp "${services_bin}" "${hd}/services"
 cp "${start_bin}" "${hd}/workbench-start"
 cp "${post_bin}" "${hd}/workbench-post"
+cp "${resize_bin}" "${hd}/wb-resize"
+cp "${resize_driver_bin}" "${hd}/wb-resize-driver"
+# The repaint and resize probe runs after the Workbench demo, so the
+# Workbench capture is unchanged; the fixture covers, uncovers, and resizes
+# the probe's window while it runs.
 cat > "${hd}/s/startup-sequence" <<'EOF'
 CNEXT:services >CNEXT:svc.txt
 CNEXT:workbench-start >CNEXT:wb-start.txt
 CNEXT:workbench-post >CNEXT:wb-post.txt
+Run >CNEXT:wbresize.txt CNEXT:wb-resize
+CNEXT:wb-resize-driver >CNEXT:wbdriver.txt
 EOF
 
 # Run Xvfb inside the SDK image so FS-UAE gets a compatible GLX context.
@@ -144,7 +158,9 @@ for _ in $(seq 1 90); do
        grep -aq '^wb: ok ' "${hd}/wb.txt" 2>/dev/null &&
        grep -aq '^posted$' "${hd}/wb-post.txt" 2>/dev/null &&
        grep -aq '^done$' "${hd}/wb-done.txt" 2>/dev/null &&
-       grep -aq '^svc: ok ' "${hd}/svc.txt" 2>/dev/null; then
+       grep -aq '^svc: ok ' "${hd}/svc.txt" 2>/dev/null &&
+       grep -aq '^wbdriver: ' "${hd}/wbdriver.txt" 2>/dev/null &&
+       grep -aq '^wbresize: ' "${hd}/wbresize.txt" 2>/dev/null; then
         ready=1
         break
     fi
@@ -156,7 +172,8 @@ wait "${runner}" 2>/dev/null || true
 
 if [ "${ready}" -ne 1 ]; then
     echo "a1200-workbench-smoke: the run did not finish" >&2
-    for file in wb-start.txt wb-ready.txt wb.txt wb-post.txt wb-done.txt svc.txt; do
+    for file in wb-start.txt wb-ready.txt wb.txt wb-post.txt wb-done.txt svc.txt \
+        wbresize.txt wbdriver.txt; do
         if [ -f "${hd}/${file}" ]; then
             echo "--- ${file}" >&2
             cat "${hd}/${file}" >&2
@@ -188,6 +205,17 @@ if [ "${done}" != "done" ]; then
 fi
 if [ "${posted}" != "posted" ]; then
     echo "a1200-workbench-smoke: fixture did not report posted" >&2
+    exit 1
+fi
+actual_resize="$(tr -d '\r' < "${hd}/wbresize.txt")"
+actual_resize_driver="$(tr -d '\r' < "${hd}/wbdriver.txt")"
+if [ "${actual_resize}" != "${expected_resize}" ] ||
+   [ "${actual_resize_driver}" != "${expected_resize_driver}" ]; then
+    echo "a1200-workbench-smoke: repaint/resize report mismatch" >&2
+    echo "  expected: ${expected_resize}" >&2
+    echo "  actual:   ${actual_resize}" >&2
+    echo "  expected: ${expected_resize_driver}" >&2
+    echo "  actual:   ${actual_resize_driver}" >&2
     exit 1
 fi
 
@@ -228,4 +256,4 @@ if [ "${icon_metric}" != "0" ]; then
     exit 1
 fi
 
-echo "a1200-workbench-smoke: OK (${actual_wb}; ${actual_svc}; ${golden})"
+echo "a1200-workbench-smoke: OK (${actual_wb}; ${actual_svc}; ${actual_resize}; ${actual_resize_driver}; ${golden})"

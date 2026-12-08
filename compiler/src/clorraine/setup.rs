@@ -67,13 +67,16 @@ pub enum Validation {
 pub struct Config {
     /// The selected toolchain root.
     pub toolchain: Option<PathBuf>,
-    /// The Kickstart image for emulator runs.
+    /// The Kickstart 3.1 A1200 image for `hosted-amiga` emulator runs.
     pub kickstart: Option<PathBuf>,
+    /// The Kickstart 1.3 image for `hosted-amiga-13` (A500) emulator runs.
+    pub kickstart13: Option<PathBuf>,
     /// The FS-UAE executable for emulator runs.
     pub fs_uae: Option<PathBuf>,
 }
 
-/// Runs `setup --toolchain PATH [--kickstart PATH] [--fs-uae PATH]`.
+/// Runs `setup --toolchain PATH [--kickstart PATH] [--kickstart13 PATH]
+/// [--fs-uae PATH]`.
 ///
 /// The stored config is replaced only after every named input validates. An
 /// emulator path that is not named keeps its remembered value.
@@ -83,15 +86,19 @@ pub fn run(options: &Options) -> Result<(), SetupError> {
         .as_deref()
         .ok_or_else(|| error(2, "--toolchain is required with 'setup'"))?;
     let toolchain = validate(Path::new(selected), Validation::Full)?;
-    let (fs_uae, kickstart) =
-        emulator::validate_media(options.fs_uae.as_deref(), options.kickstart.as_deref())
-            .map_err(|failure| SetupError { code: failure.code, message: failure.message })?;
+    let (fs_uae, kickstart, kickstart13) = emulator::validate_media(
+        options.fs_uae.as_deref(),
+        options.kickstart.as_deref(),
+        options.kickstart13.as_deref(),
+    )
+    .map_err(|failure| SetupError { code: failure.code, message: failure.message })?;
     // An unreadable or malformed old config must not block the repair that
     // setup exists for; it is replaced as a whole below.
     let stored = stored_config().unwrap_or_default();
     let config = Config {
         toolchain: Some(toolchain.root.clone()),
         kickstart: kickstart.clone().or(stored.kickstart),
+        kickstart13: kickstart13.clone().or(stored.kickstart13),
         fs_uae: fs_uae.clone().or(stored.fs_uae),
     };
     write_config(&config)?;
@@ -102,6 +109,9 @@ pub fn run(options: &Options) -> Result<(), SetupError> {
     println!("{}", display::sanitize(&toolchain.version));
     if let Some(path) = &kickstart {
         println!("configured Kickstart {}", display::sanitize(&path.display().to_string()));
+    }
+    if let Some(path) = &kickstart13 {
+        println!("configured Kickstart 1.3 {}", display::sanitize(&path.display().to_string()));
     }
     if let Some(path) = &fs_uae {
         println!("configured FS-UAE {}", display::sanitize(&path.display().to_string()));
@@ -294,6 +304,7 @@ fn parse_config(text: &str, path: &Path) -> Result<Config, SetupError> {
         let slot = match key {
             "toolchain" => &mut config.toolchain,
             "kickstart" => &mut config.kickstart,
+            "kickstart13" => &mut config.kickstart13,
             "fs-uae" => &mut config.fs_uae,
             _ => continue,
         };
@@ -317,6 +328,7 @@ fn render_config(config: &Config) -> String {
     for (key, value) in [
         ("toolchain", &config.toolchain),
         ("kickstart", &config.kickstart),
+        ("kickstart13", &config.kickstart13),
         ("fs-uae", &config.fs_uae),
     ] {
         if let Some(value) = value {
@@ -605,10 +617,14 @@ mod tests {
         let config = Config {
             toolchain: Some(PathBuf::from("/t")),
             kickstart: Some(PathBuf::from("/roms/kick 31.rom")),
+            kickstart13: Some(PathBuf::from("/roms/kick 13.rom")),
             fs_uae: Some(PathBuf::from("/usr/bin/fs-uae")),
         };
         let text = render_config(&config);
-        assert_eq!(text, "toolchain=/t\nkickstart=/roms/kick 31.rom\nfs-uae=/usr/bin/fs-uae\n");
+        assert_eq!(
+            text,
+            "toolchain=/t\nkickstart=/roms/kick 31.rom\nkickstart13=/roms/kick 13.rom\nfs-uae=/usr/bin/fs-uae\n"
+        );
         let parsed = parse_config(&format!("{text}future=1\n"), Path::new("/config")).expect("parse");
         assert_eq!(parsed, config);
     }

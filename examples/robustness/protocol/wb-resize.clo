@@ -1,0 +1,70 @@
+// Workbench repaint and resize probe for Kickstart 2.0+. A sizable window on
+// the default public screen keeps no copy of covered contents, so after the
+// test fixture covers and uncovers it the program must repaint on
+// EVENT_REFRESH, and after the fixture resizes it natively the program sees
+// EVENT_RESIZE with the new inner size. The marker bar spans the window's
+// current inner width, so the fixture can read it back from the screen.
+module robustness.protocol.wb_resize;
+
+import { Window, WindowEvent, openWorkbenchWindowSizable, closeWindow,
+         windowWidth, windowHeight, pollEvent,
+         EVENT_REFRESH, EVENT_RESIZE } from std.amiga.intuition;
+import { windowClear, windowFill } from std.amiga.graphics;
+import { delayTicks } from std.amiga.dos;
+import { String, stringOf, toCString } from std.text;
+import { println } from std.io;
+
+// Clears the drawable area and draws the marker bar across its whole width.
+func paint(borrow window: Window): void {
+    windowClear(window, 0);
+    windowFill(window, 0, 0, windowWidth(window) - 1, 7, 1);
+}
+
+func main(): i32 {
+    let title: String = stringOf("Resize Probe");
+    // A start size below the minimum is invalid geometry.
+    let bad: Window? = openWorkbenchWindowSizable(60, 30, 100, 60, 120, 40, 600, 200,
+                                                  toCString(title));
+    let badNull: bool = bad == null;
+    let opened: Window? = openWorkbenchWindowSizable(60, 30, 260, 110, 120, 60, 600, 220,
+                                                     toCString(title));
+    if (opened == null) {
+        println("wbresize: err open");
+        return 1;
+    }
+    let window: Window = opened;
+    paint(window);
+    let w0: i32 = windowWidth(window);
+    let h0: i32 = windowHeight(window);
+    let refreshes: i32 = 0;
+    let resizes: i32 = 0;
+    let paints: i32 = 1;
+    let afterResize: i32 = 0;
+    let ticks: i32 = 0;
+    // Bounded: about 40 s, or 3 s after the first resize, so the fixture can
+    // read the repainted bar before the window closes.
+    while (ticks < 2000 && afterResize < 150) {
+        let event: WindowEvent = pollEvent(window);
+        if (event.kind == EVENT_REFRESH) {
+            paint(window);
+            refreshes = refreshes + 1;
+            paints = paints + 1;
+        } else if (event.kind == EVENT_RESIZE) {
+            resizes = resizes + 1;
+        } else {
+            delayTicks(u32(1));
+            ticks = ticks + 1;
+            if (resizes > 0) {
+                afterResize = afterResize + 1;
+            }
+        }
+    }
+    let w1: i32 = windowWidth(window);
+    let h1: i32 = windowHeight(window);
+    closeWindow(window);
+    let refreshed: bool = refreshes > 0;
+    let resized: bool = resizes > 0;
+    let painted: bool = paints >= 2;
+    println($"wbresize: ok bad {badNull} refreshed {refreshed} resized {resized} painted {painted} dw {w1 - w0} dh {h1 - h0}");
+    return 0;
+}

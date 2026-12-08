@@ -27,7 +27,7 @@
 //! A runtime fault or panic inside a handler cannot be reported in interrupt
 //! context. The runtime stops calling that handler and the main task reports
 //! the fault line and leaves with exit code 20 at its next breakable wait,
-//! `delayTicks`, or `waitVBlank`. A program that reaches none of them gets the
+//! `delayTicks` (once the whole delay has passed), or `waitVBlank`. A program that reaches none of them gets the
 //! line at exit, with its own exit code. Only the first such fault is kept.
 
 module std.amiga.interrupt;

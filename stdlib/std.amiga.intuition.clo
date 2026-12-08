@@ -61,6 +61,13 @@ export const EVENT_KEY: i32 = 5;
 export const EVENT_ACTIVE: i32 = 6;
 /// The window became inactive.
 export const EVENT_INACTIVE: i32 = 7;
+/// Part of a sizable window was uncovered or exposed and must be redrawn.
+/// Drawing before the next `waitEvent`, `pollEvent`, or `closeWindow` repairs
+/// only the damaged area; that call ends the repair.
+export const EVENT_REFRESH: i32 = 8;
+/// A sizable window changed size; `windowWidth` and `windowHeight` return the
+/// new inner size.
+export const EVENT_RESIZE: i32 = 9;
 
 ffi stdintuition {
     func cl_open_screen(width: i32, height: i32, depth: u8, title: cstring): Screen?;
@@ -71,6 +78,10 @@ ffi stdintuition {
                         height: i32, title: cstring): Window?;
     func cl_open_workbench_window(x: i32, y: i32, width: i32, height: i32,
                                   title: cstring): Window?;
+    func cl_open_workbench_window_sizable(x: i32, y: i32, width: i32, height: i32,
+                                          minWidth: i32, minHeight: i32,
+                                          maxWidth: i32, maxHeight: i32,
+                                          title: cstring): Window?;
     func cl_close_window(take window: Window): void;
     func cl_window_width(borrow window: Window): i32;
     func cl_window_height(borrow window: Window): i32;
@@ -173,6 +184,25 @@ export func openWindow(borrow screen: Screen, x: i32, y: i32, width: i32,
 export func openWorkbenchWindow(x: i32, y: i32, width: i32, height: i32,
                                 title: cstring): Window? {
     return cl_open_workbench_window(x, y, width, height, title);
+}
+
+/// Opens a window on the default public screen that the user can resize with
+/// its sizing gadget, between `minWidth` x `minHeight` and `maxWidth` x
+/// `maxHeight`; all four are outer sizes and must contain `width` x `height`.
+///
+/// The window keeps no copy of covered contents. Uncovering or exposing part
+/// of it delivers `EVENT_REFRESH`, and the program redraws then; a native
+/// resize delivers `EVENT_RESIZE`, and `windowWidth`/`windowHeight` return the
+/// new inner size. A fixed `openWorkbenchWindow` window delivers neither.
+///
+/// Returns `null` for invalid limits, when no public screen is available
+/// (Kickstart 1.3 has none), or when Intuition cannot open the window.
+export func openWorkbenchWindowSizable(x: i32, y: i32, width: i32, height: i32,
+                                       minWidth: i32, minHeight: i32,
+                                       maxWidth: i32, maxHeight: i32,
+                                       title: cstring): Window? {
+    return cl_open_workbench_window_sizable(x, y, width, height, minWidth, minHeight,
+                                            maxWidth, maxHeight, title);
 }
 
 /// Closes an owned window now; the generated drop would otherwise close it at

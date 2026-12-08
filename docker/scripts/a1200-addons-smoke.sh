@@ -338,6 +338,21 @@ if [ ! -f "${hd}/irq.txt" ] || [ ! -f "${hd}/irqchain.txt" ]; then
 elif ! irq_chain_check "a1200-addons-smoke: irq-probe" "$(line "${hd}/irq.txt")" "$(line "${hd}/irqchain.txt")"; then
     status=1
 fi
+# The datatypes demo draws the 16-colour ILBM with DTM_DRAW into its window
+# and saves the screen. A draw that renders nothing leaves the window's
+# background, one or two colours; the drawn picture fills the middle of the
+# window with many.
+if [ "$(head -c 4 "${hd}/a1200-datatypes.cscr" 2>/dev/null)" != "CSCR" ]; then
+    echo "a1200-addons-smoke: datatypes: a1200-datatypes.cscr is not a CSCR capture" >&2
+    status=1
+else
+    python3 "${script_dir}/cscr2png.py" "${hd}/a1200-datatypes.cscr" "${work}/datatypes.png" >/dev/null
+    dt_colors="$(convert "${work}/datatypes.png" -crop 160x100+80+50 +repage -format '%k' info: 2>/dev/null || echo 0)"
+    if [ "${dt_colors}" -lt 6 ] 2>/dev/null; then
+        echo "a1200-addons-smoke: datatypes: DTM_DRAW drew nothing visible (${dt_colors} colours in the window)" >&2
+        status=1
+    fi
+fi
 if [ "$(head -c 4 "${hd}/pub.cscr" 2>/dev/null)" != "CSCR" ]; then
     echo "a1200-addons-smoke: pubscreen-wb: pub.cscr is not a CSCR capture" >&2
     status=1

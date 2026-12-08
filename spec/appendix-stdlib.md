@@ -194,7 +194,8 @@ A500 gate is the runtime proof; the `hosted-amiga` profile is compile-verified.
 | drop (generated) | `void` | `cl_close_screen(take screen)` runs exactly once; it is null-safe |
 | `openWindow(borrow screen: Screen, x: i32, y: i32, width: i32, height: i32, title: cstring)` | `Window?` | opens a window at screen pixel (`x`,`y`). `width`/`height` are the outer size; the inner drawable area is `windowWidth`/`windowHeight`. The window has a drag bar, depth gadget, close gadget, and `WFLG_GIMMEZEROZERO`. `null` for a null screen, a null or over-long title, a non-positive size, a size larger than the screen, or a rectangle that leaves the screen |
 | `closeWindow(take window: Window)` | `void` | closes now instead of at scope end; clears the menu strip and pointer, then releases the window, gadgets, menus, strings, and pointer image |
-| `windowWidth(borrow window: Window)` / `windowHeight(borrow window: Window)` | `i32` | inner drawable size in pixels; 0 on a null window |
+| `openWorkbenchWindowSizable(x: i32, y: i32, width: i32, height: i32, minWidth: i32, minHeight: i32, maxWidth: i32, maxHeight: i32, title: cstring)` | `Window?` | Kickstart 2.0+: opens a window on the default public screen with a drag bar, depth, close, and sizing gadget, simple refresh, and `WFLG_GIMMEZEROZERO`. The limits are outer sizes and must contain `width` x `height`; the user resizes the window natively between them. It delivers `EVENT_REFRESH` and `EVENT_RESIZE` (§8.2). `null` for invalid limits, no public screen (always on Kickstart 1.3), or a window Intuition cannot open |
+| `windowWidth(borrow window: Window)` / `windowHeight(borrow window: Window)` | `i32` | inner drawable size in pixels, the current size after a resize; 0 on a null window |
 | drop (generated) | `void` | `cl_close_window(take window)` runs exactly once; it is null-safe |
 
 `title` names the screen and must stay alive for as long as the screen is open:
@@ -243,6 +244,8 @@ caller's id when the event names a gadget or menu item, and 0 otherwise.
 | `EVENT_MOUSE` | a mouse button event; `code`, `qualifier`, and the mouse fields are set |
 | `EVENT_KEY` | a raw or vanilla key event; `code` and `qualifier` are set |
 | `EVENT_ACTIVE` / `EVENT_INACTIVE` | the window became active or inactive |
+| `EVENT_REFRESH` | part of a sizable window was uncovered or exposed; the runtime has called `BeginRefresh`, so drawing until the next `waitEvent`, `pollEvent`, or `closeWindow` repairs only the damaged area, and that call ends the refresh with `EndRefresh` |
+| `EVENT_RESIZE` | a sizable window changed size natively; `windowWidth`/`windowHeight` return the new inner size |
 
 | API | Returns | Rules |
 |---|---|---|
@@ -250,8 +253,10 @@ caller's id when the event names a gadget or menu item, and 0 otherwise.
 | `pollEvent(borrow window: Window)` | `WindowEvent` | returns the next queued event, or `EVENT_NONE` when the queue is empty |
 
 Both calls reply the Intuition message before returning, so the queue cannot
-grow without bound. Refresh events are acknowledged inside the shim and are not
-delivered; the window is not resizable.
+grow without bound. A refresh of a window that is not sizable is acknowledged
+inside the shim and not delivered, and such a window cannot be resized; only a
+window opened with `openWorkbenchWindowSizable` delivers `EVENT_REFRESH` and
+`EVENT_RESIZE`.
 
 ### 8.3 Gadgets and menus
 
@@ -986,7 +991,9 @@ one text clip: `FORM`, size, `FTXT`, then one `CHRS` chunk holding the text's
 bytes, with the IFF pad byte after an odd length. `clipboardReadText` copies
 the bytes of the first `CHRS` chunk of the current `FTXT` clip into `buf`, at
 most `len(buf)` of them. Both pass bytes through unchanged (IFF `FTXT` text is
-Latin-1; no character-set conversion), and neither reads past the clip's end.
+Latin-1; no character-set conversion). `clipboardReadText` finds the chunks
+from their headers within the size the `FORM` declares, so for a clip whose
+declared size matches its data it never reads past the clip's end.
 
 | API | Returns | Rules |
 |---|---|---|

@@ -32,8 +32,10 @@ expected_gt="gt: ok gad 4"
 expected_asl="asl: ok path 1"
 expected_clipiff="clip: ok r1 8 r2 24 r3 24 c 109"
 expected_clipreject="clipreject: ok w1 false w2 true r1 24 r2 12"
+expected_cliptext="cliptext: ok w true r1 32 t1 12 same true cut 2 r2 24 pad true t2 3 t3 0 t4 2 hi true t5 -1"
 clip_iff_bin=build/clorraine/clip-iff/hosted-amiga/clip-iff
 clip_reject_bin=build/clorraine/clip-reject/hosted-amiga/clip-reject
+clip_text_bin=build/clorraine/clip-text/hosted-amiga/clip-text
 
 work="${repo_dir}/build/amiga-sdk/a600-addons"
 hd="${work}/hd"
@@ -52,7 +54,7 @@ for bin in \
     build/clorraine/optional-args/hosted-amiga/optional-args \
     build/clorraine/optional-services/hosted-amiga/optional-services \
     build/clorraine/optional-intuition/hosted-amiga/optional-intuition \
-    "${clip_iff_bin}" "${clip_reject_bin}"; do
+    "${clip_iff_bin}" "${clip_reject_bin}" "${clip_text_bin}"; do
     if [ ! -f "${bin}" ]; then
         echo "a600-addons-smoke: missing binary: ${bin}" >&2
         echo "a600-addons-smoke: build it with make sdk-advanced-build" >&2
@@ -105,6 +107,7 @@ cp build/clorraine/optional-services/hosted-amiga/optional-services "${hd}/optio
 cp build/clorraine/optional-intuition/hosted-amiga/optional-intuition "${hd}/optional-intuition"
 cp "${clip_iff_bin}" "${hd}/clip-iff"
 cp "${clip_reject_bin}" "${hd}/clip-reject"
+cp "${clip_text_bin}" "${hd}/clip-text"
 
 {
     wb_assigns "${hd}"
@@ -116,6 +119,7 @@ CNEXT:optional-services >CNEXT:services.txt
 CNEXT:optional-intuition >CNEXT:intuition.txt
 CNEXT:clip-iff >CNEXT:clipiff.txt
 CNEXT:clip-reject >CNEXT:clipreject.txt
+CNEXT:clip-text >CNEXT:cliptext.txt
 Echo >CNEXT:done.txt "done"
 EOF
 } > "${hd}/s/startup-sequence"
@@ -221,7 +225,7 @@ wait "${runner}" 2>/dev/null || true
 
 for file in exec.txt args.txt svc-cmd.txt svc-locale.txt svc-rexx.txt \
     svc-clip.txt svc-ser.txt svc-par.txt svc-prt.txt intuition.txt asl-done.txt \
-    clipiff.txt clipreject.txt done.txt; do
+    clipiff.txt clipreject.txt cliptext.txt done.txt; do
     if [ ! -f "${hd}/${file}" ]; then
         echo "a600-addons-smoke: missing ${file}" >&2
         tail -20 "${work}/fs-uae.log" >&2 || true
@@ -252,6 +256,7 @@ check svc-prt.txt "${expected_prt}"
 check asl-done.txt "ready"
 check clipiff.txt "${expected_clipiff}"
 check clipreject.txt "${expected_clipreject}"
+check cliptext.txt "${expected_cliptext}"
 if ! grep -q "${expected_args}" "${hd}/args.txt" ||
    ! grep -q "${expected_regions}" "${hd}/args.txt" ||
    ! grep -q "${expected_eclock}" "${hd}/args.txt"; then
@@ -306,4 +311,4 @@ if [ "${strip_colors}" != "1" ]; then
     exit 1
 fi
 
-echo "a600-addons-smoke: OK (${expected_exec}; ${expected_cmd}; ${expected_locale}; ${expected_rexx}; ${expected_ser}; ${expected_par}; ${expected_gt}; ${expected_asl}; ${expected_clipiff}; ${expected_clipreject})"
+echo "a600-addons-smoke: OK (${expected_exec}; ${expected_cmd}; ${expected_locale}; ${expected_rexx}; ${expected_ser}; ${expected_par}; ${expected_gt}; ${expected_asl}; ${expected_clipiff}; ${expected_clipreject}; ${expected_cliptext})"
