@@ -172,7 +172,8 @@ Code command is stopped after five minutes (`CLORRAINE_EDITOR_TIMEOUT` sets
 other seconds), and on any failure the installer prints the command to run
 yourself, `code --install-extension openlorraine.clorraine`, and carries on.
 VS Code (Microsoft's build) is the supported editor; VSCodium and other editors
-that use Open VSX cannot install the extension yet.
+that use Open VSX cannot install the extension; an Open VSX listing is not
+planned.
 
 The extension finds `clorraine.exe` and `clorraine-lsp.exe` in
 `%LOCALAPPDATA%\Programs\Clorraine\current\bin`, so it works without the

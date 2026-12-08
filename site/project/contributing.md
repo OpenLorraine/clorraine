@@ -53,7 +53,7 @@ Good places to help:
 - **Platform testing.** macOS and Windows hosts, different Linux distributions,
   and real Amiga hardware.
 - **Installers.** The Linux and Windows installers are developer previews; a
-  macOS installer and an Open VSX listing of the extension are next.
+  macOS installer is next.
 - **Documentation.** Correct a confusing page, add a tested example, or improve
   an error message.
 - **Amiga coverage.** Pick a tracked capability, add a gate, and prove it on the

@@ -29,7 +29,6 @@ Internal planning records are not published here.
 | Item | Why it matters |
 |---|---|
 | macOS installer | Linux x86_64 and Windows 11 x64 are supported; macOS is on the way |
-| VS Code extension on Open VSX | Install the editor support in VSCodium and other Open VSX editors |
 | Clearer NDK setup and diagnostics | Make the Amiga boundary easier to understand |
 | Broader host-platform testing and CI | Catch platform-specific issues before release |
 | More AmigaOS API coverage | Grow the tracked surface beyond the current 81 capabilities |

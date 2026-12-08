@@ -139,7 +139,7 @@ minutes (`CLORRAINE_EDITOR_TIMEOUT` sets other seconds), and on any failure the
 installer prints the command to run yourself,
 `code --install-extension openlorraine.clorraine`, and carries on. VS Code
 (Microsoft's build) is the supported editor; VSCodium and other editors that
-use Open VSX cannot install the extension yet.
+use Open VSX cannot install the extension; an Open VSX listing is not planned.
 
 The extension adds diagnostics, hover, go to definition, completion, document
 symbols, and **Run in FS-UAE** and **Run** buttons in the editor title bar for

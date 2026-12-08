@@ -503,7 +503,8 @@ and a starter project; see [Linux CLI](linux-cli.md).
   `clorraine setup --kickstart13 PATH`.
 - **Editor.** The installers install the VS Code extension from the Visual
   Studio Marketplace. VS Code (Microsoft's build) is the supported editor;
-  VSCodium and other editors that use Open VSX cannot install it yet (#97). An
+  VSCodium and other editors that use Open VSX cannot install it; an Open VSX
+  listing is not planned. An
   extension installed by the v1.2.0 installer is pinned and never updates on its
   own; rerunning the installer reinstalls it from the Marketplace.
 - **Platforms.** Windows is covered in section 17; macOS is on the way; WSL,

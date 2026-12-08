@@ -57,7 +57,7 @@ It does not change move, drop, lowering, or IR-contract decisions.
 | Runtime speed | #85 fault writer without `printf`; #86 unused libamiga stubs; #87 16-bit integer formatting |
 | Stdlib and runtime | #66 `readFile` error vs EOF (needs the `Status` ruling); #138 freestanding text |
 | Front-end diagnostics | #215, #219, #222, #167, #228, #172, #176, #177, #193 (stack), #225 (narrowed), #226, #227 |
-| Tooling and docs | #97 Open VSX (needs account and token); NDK setup and diagnostics; docs/site; `amiga-course` rebase; #214 |
+| Tooling and docs | NDK setup and diagnostics; docs/site; `amiga-course` rebase; #214 |
 
 ### G0 — first gate batch
 
@@ -81,7 +81,7 @@ for their [post-G4 follow-ups](#after-g4--g0-follow-ups). The plan is
 | Item | Condition | If not ready |
 |---|---|---|
 | #66 `readFile` | Spec `Status` ruling | Drops to B2 |
-| #97 Open VSX | Account and token | Ship the Marketplace extension only |
+| #97 Open VSX | Dropped by the owner 2026-12-08 | The Marketplace extension only |
 | #101 ADF packaging | Bootblock provenance cleared | Drops to a later batch |
 | Course integration | `amiga-course` rebased on `develop` | #99/#100 still ship; course follows |
 | Windows acceptance | Owner ruling; recommend mandatory | Record the waiver in the release evidence |
@@ -120,7 +120,7 @@ and no G1–G4 work before B1+G0 is green.
 | [b1-small-fixes](../b1-small-fixes/99-execution-plan.md) | #138, #154, #144, #214, #152 | Done 2026-12-08: 11/11; all closed |
 | [front-end-diagnostics](../front-end-diagnostics/00-index.md) | #215, #219, #222, #167, #228, #172, #176, #177, #193 (stack), #225 (narrowed), #226, #227 | Done 2026-12-07: 44/44; close-out gate + `make asan` passed; #193 stays open for B2 |
 | [v1.5.0-candidate-fixes](../v1.5.0-candidate-fixes/00-index.md) | #240, #234, #66, #241, #103, #194, #224, #229, #230, #231, #232, #233, #235, #236, #237 | Plan Created 2026-12-08: 0/37; #66 ruled (`-1` on a read error); deferred #242, #97, #101, #238, #239 |
-| `open-vsx` | #97 | Deferred 2026-12-08: needs the owner's Open VSX account and token (known limitations) |
+| `open-vsx` | #97 | Dropped by the owner 2026-12-08 (closed as not planned) |
 | `release-1.5.0` | version, docs, site, acceptance | all of the above |
 
 The names are working names; `make-plan` may split or merge them.

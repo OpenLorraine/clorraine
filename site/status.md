@@ -70,7 +70,8 @@ The detailed list is on the [verification page](/project/verification).
 - **Platform scope.** v1.4.1 supports Linux x86_64 and Windows 11 x64; macOS is
   on the way; WSL2 and Remote-WSL are not claimed.
 - **Other editors.** The VS Code extension is on the Visual Studio Marketplace
-  only; VSCodium and other Open VSX editors cannot install it yet.
+  only; VSCodium and other Open VSX editors cannot install it, and an Open VSX
+  listing is not planned.
 - **Broad platform testing.** The host CI runner is Linux. Amiga legs need the
   pinned SDK image, the emulators, and the licensed media described below.
 - **The full AmigaOS API.** The SDK covers 81 tracked capabilities. That is a

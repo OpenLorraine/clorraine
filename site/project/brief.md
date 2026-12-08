@@ -89,8 +89,6 @@ contains no ROM or Workbench image.
 ## Roadmap
 
 - A macOS installer; v1.4.1 installs on Linux x86_64 and Windows 11 x64.
-- The VS Code extension on Open VSX for VSCodium and other editors; it is on the
-  Visual Studio Marketplace today.
 - Clearer NDK setup and diagnostics.
 - Broader host-platform testing and CI coverage.
 - Continued expansion of the tracked AmigaOS API surface.
