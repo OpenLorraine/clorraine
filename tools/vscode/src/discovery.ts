@@ -22,7 +22,8 @@ export type PathSetting =
   | "toolchain.path"
   | "sdk.path"
   | "fsUae.path"
-  | "kickstart.path";
+  | "kickstart.path"
+  | "kickstart13.path";
 
 /**
  * Read a user setting without merging workspace-controlled configuration.

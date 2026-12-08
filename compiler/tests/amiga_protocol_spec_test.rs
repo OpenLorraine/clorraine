@@ -32,6 +32,7 @@ const PROBES: &[(&str, &[Profile])] = &[
     ("chip-io.clo", &[Profile::Amiga13]),
     ("clip-reject.clo", &[Profile::Amiga]),
     ("clip-text.clo", &[Profile::Amiga]),
+    ("dt-order.clo", &[Profile::Amiga]),
     ("wb-resize.clo", &[Profile::Amiga]),
 ];
 

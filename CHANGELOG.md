@@ -6,8 +6,8 @@
 
 - `std.amiga.intuition`: `openWorkbenchWindowSizable` opens a Workbench
   window with a native sizing gadget; it delivers `EVENT_REFRESH` when part
-  of it must be redrawn and `EVENT_RESIZE` when its size changes (spec
-  appendix §8) (#99).
+  of it was exposed and the window must be redrawn, and `EVENT_RESIZE` when
+  its size changes (spec appendix §8) (#99).
 - `clorraine setup --kickstart13 PATH`, `--kickstart13`, and
   `CLORRAINE_KICKSTART13` select a Kickstart 1.3 ROM for A500 emulator runs;
   the VS Code extension's `clorraine.kickstart13.path` passes it (#100).
@@ -20,7 +20,10 @@
 - `clorraine run --emulator -p hosted-amiga-13` boots an Amiga 500 (68000,
   OCS, PAL) with your Kickstart 1.3 ROM instead of the Amiga 1200; the guest
   wrapper links the 1.3 runtime. `-p hosted-amiga` keeps the A1200 with
-  Kickstart 3.1 (#100).
+  Kickstart 3.1 (#100). **Breaking:** for `-p hosted-amiga-13`, `--kickstart`
+  is now a usage error, and `CLORRAINE_KICKSTART` and the remembered
+  `kickstart=` no longer apply; remember the 1.3 ROM once with
+  `clorraine setup --toolchain PATH --kickstart13 PATH`.
 - Amiga programs carry a much smaller runtime: the fault line is written
   without `printf`, the shim's DOS calls are inline library calls, and
   message ports no longer come from amiga.lib, so a program links only the
@@ -83,6 +86,12 @@ Programs that were already rejected now report each cause once.
 - A runtime fault or panic inside an interrupt handler no longer crashes the
   machine: the handler stops being called and the main task reports the
   fault line with exit code 20 at its next wait (#95).
+- `drawDTObject` draws the picture: it lays the object out for the window's
+  screen and blits the remapped bitmap, because the 3.1 picture class's
+  `DTM_DRAW` drew nothing into the window (spec appendix §14.8). A drawn
+  picture keeps its window open until it is disposed, and a custom screen
+  that closes first releases it, so no pen is released on a closed screen
+  (#153).
 - Ctrl+C during `clorraine run --emulator` stops FS-UAE and removes the
   private `clorraine-emulator-*` run folder, on Windows and Linux, as a run
   that ends normally does (#152).
@@ -95,6 +104,19 @@ Programs that were already rejected now report each cause once.
 - Constant chains through `sizeof`, `offsetof`, enum members, and `len` fold
   in dependency order on bounded compiler stack, except chains of enum
   members that name other enums' members (#193, the stack part).
+
+### Verification
+
+- The differential fuzzer generates six more program families, each checked
+  against an output computed independently of the compiler: call argument
+  order, `defer` order (with an owned value's release checked under
+  AddressSanitizer), generic instances, module initialization
+  order, names that collide with C keywords and C library functions, and
+  lambdas (#47). The first runs found #238.
+- The A500 fault-cleanup gate compares the Shell's current-directory lock, not
+  only its name, and starts every case in `SYS:S` (#47).
+- The Kickstart 1.3 build is held to the 1.3 boundary by a source check of the
+  shared runtime's 2.0+ names (#144).
 
 ## [1.4.1] - 2026-12-04
 

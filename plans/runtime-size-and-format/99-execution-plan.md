@@ -39,3 +39,15 @@ program's output.
 - [ ] 2.4 Known limitations re-evaluated; CHANGELOG; close #85, #86, #87
 
 **Verify**: `make gate BASE=<task baseline tree>` (selects `verify` for runtime paths); `make bench-compare REQUIRE=…`
+
+## Owner rulings (2026-12-08)
+
+- **§14.18 clipboard text** — the two rows `clipboardWriteText` / `clipboardReadText` (task 1.7), and the narrowed sentence "for a clip whose declared size matches its data it never reads past the clip's end"; the foreign-clip case is in the known limitations' clipboard hold-off entry.
+- **§14.8 datatypes** — `drawDTObject` lays the object out for the window's screen (`PDTA_Screen`, `PDTA_Remap`, `DTM_PROCLAYOUT`) and blits with `BltBitMapRastPort`; false for a null object or window or no bitmap; a drawn object keeps its window open until disposed, so its pens are released before the screen closes; Rules cell `layout + blit`.
+
+## Final review (60d8eaad..d84c2883, #153 part)
+
+- Platform SR-002 / correctness RV-003 (major): a remapped picture could outlive its screen. Fixed: the picture retains its window (`cl_window_retain_ui`), and a closing custom screen releases its pictures first through a screen-close hook; new A1200 probe `dt-order` (`dtorder: ok first true again false`; on base the second draw is true).
+- Platform SR-003 (major): §14.8 still said `DTM_DRAW`. Fixed under the ruling above.
+- Correctness RV-002 (critical): the §14.18 narrowing had no recorded ruling. Ruling recorded above.
+

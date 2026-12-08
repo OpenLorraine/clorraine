@@ -17,7 +17,7 @@ edge cases and their workarounds, is
 | Developer preview | Interfaces, the installer, and platform support may change | Use it for experiments and feedback, not production work |
 | Linux x86_64 and Windows 11 x64 only | v1.4.1 installs on Linux x86_64 and Windows 11 x64; WSL2 and Remote-WSL are not claimed | macOS is on the way |
 | Host floor | glibc 2.38+; Ubuntu 24.04 is the minimum baseline | Ubuntu 22.04 cannot run the rc24 host tools |
-| Toolchain and emulator | rc24 only; FS-UAE 3.2.0+; a licensed Kickstart 3.1 A1200 ROM for Amiga runs | KS3.0 is untested; AROS is manual-only and not an acceptance path |
+| Toolchain and emulator | rc24 only; FS-UAE 3.2.0+; a licensed Kickstart 3.1 A1200 ROM for `hosted-amiga` runs and a licensed Kickstart 1.3 ROM (`--kickstart13`) for `hosted-amiga-13` A500 runs | KS3.0 is untested; the emulated A500 has 512 KB of slow RAM besides its 512 KB of chip RAM; AROS is manual-only and not an acceptance path |
 | Emulator runs end after 90 seconds | `clorraine run --emulator` stops a program that has not finished, Amiga boot included | Programs that run forever, such as the showcase demos, play [in the browser](/examples/) |
 | No Workbench in the emulator run | The FS-UAE run boots straight into your program, without a Workbench screen | Programs that open windows on Workbench need a Workbench setup of your own |
 | VS Code extension on the Visual Studio Marketplace only | VSCodium and other Open VSX editors cannot install it | Use VS Code (Microsoft's build); the installers install the [extension](https://marketplace.visualstudio.com/items?itemName=openlorraine.clorraine) from the Marketplace, and rerunning one moves a v1.2.0 install onto automatic updates |
@@ -54,13 +54,16 @@ edge cases and their workarounds, is
   accept only one IFF `FORM` (not `CAT` or `LIST`); `clipboardWriteText` and
   `clipboardReadText` handle text clips.
   The clipboard opens its unit for each read or write, and a read can still
-  hold off later writes while another program keeps the unit open. Each operation may load the clipboard
+  hold off later writes while another program keeps the unit open, or when
+  another program left a clip that declares more data than it holds. Each operation may load the clipboard
   device from `DEVS:` again, which can show a volume requester on a floppy-only
   system; the behaviour is proven on the Workbench 2.04 and 3.1 devices, and
   3.1.4 and later are untested. Serial, parallel, and printer prove typed
   open/close; datatypes proves parsing and a drawn picture;
   network proves a TCP echo through `tcpEcho`. `drawDTObject` blits the
-  laid-out, remapped picture because the 3.1 class's `DTM_DRAW` draws nothing. Nonvolatile stores pad with
+  laid-out, remapped picture because the 3.1 class's `DTM_DRAW` draws nothing;
+  a drawn picture keeps its window open until it is disposed, and a custom
+  screen that closes first releases it. Nonvolatile stores pad with
   zeros; vbcc builds do not guard against the 3.1 library's `DeleteNV`
   changing register D2. The full list is in the authoritative document.
 - **Screen captures hold the drawing queued before the call.** The layer
@@ -68,6 +71,9 @@ edge cases and their workarounds, is
   Kickstart 1.3 gate confirms them but cannot catch every race.
 - **Menu labels are proven on Kickstart 1.3 custom screens.** Workbench and
   2.0+ screens use the same pens but no gate captures a menu there.
+- **Sizable Workbench windows need Kickstart 2.0.** `EVENT_REFRESH` asks for a
+  redraw of the whole window; the refresh and the `SizeWindow` resize are
+  proven on Kickstart 3.1 only.
 - **Device I/O that needs chip memory goes through chip memory.**
   `deviceDoIO` copies a buffer outside chip memory through a chip copy below
   Kickstart 2.0 and for `trackdisk.device`'s raw commands on every version (the

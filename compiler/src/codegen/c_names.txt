@@ -7476,8 +7476,11 @@ cl_dt
 cl_dt_colors
 cl_dt_depth
 cl_dt_draw
+cl_dt_drawn
 cl_dt_height
 cl_dt_open_picture
+cl_dt_release_picture
+cl_dt_screen_closing
 cl_dt_width
 cl_eclock
 cl_eclock_frequency
@@ -7796,6 +7799,7 @@ cl_sample_new
 cl_sample_period
 cl_sample_volume
 cl_save_public_screen
+cl_screen_closing_fn
 cl_screen_save_native
 cl_semaphore
 cl_serial

@@ -82,9 +82,10 @@ The detailed list is on the [verification page](/project/verification).
 
 The A500, A600, A1200, and A4000 FS-UAE gates use licensed media supplied by the
 person running the gate. No ROM or Workbench image is committed or distributed.
-`vamos` runs need no ROM. The Linux CLI's verified FS-UAE runner requires a
-licensed Kickstart 3.1 A1200 ROM; FS-UAE's built-in AROS is manual-only and is
-not an acceptance path.
+`vamos` runs need no ROM. The CLI's verified FS-UAE runner requires a
+licensed Kickstart 3.1 A1200 ROM for `hosted-amiga` and a licensed Kickstart
+1.3 ROM for `hosted-amiga-13` (an Amiga 500); FS-UAE's built-in AROS is
+manual-only and is not an acceptance path.
 
 Read the [licensing and provenance page](/project/licensing) for the media and
 NDK policy.

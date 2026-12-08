@@ -314,13 +314,12 @@ fn resolve_rom_for(os: HostOs, machine: Machine, explicit: Option<&str>) -> Resu
         }
     }
     // A plain image names its Kickstart version in the word at offset 12
-    // (34 for 1.3); an encrypted image cannot be read without its key.
+    // (34 for 1.3); an encrypted image cannot be read without its key. The
+    // header comes from the handle already validated above, so it is the
+    // same file.
     if machine == Machine::A500 && size == ROM_256K {
         let mut start = [0u8; 16];
-        let read = File::open(&path)
-            .and_then(|mut file| io::Read::read(&mut file, &mut start))
-            .unwrap_or(0);
-        if read == start.len() {
+        if io::Read::read_exact(&mut &media, &mut start).is_ok() {
             let version = u16::from_be_bytes([start[12], start[13]]);
             let revision = u16::from_be_bytes([start[14], start[15]]);
             if version != 34 {
@@ -335,7 +334,8 @@ fn resolve_rom_for(os: HostOs, machine: Machine, explicit: Option<&str>) -> Resu
             }
         }
     }
-    // Only Windows reads the header, so Linux opens the image once, as before.
+    // Only Windows reads the encryption header, so the A1200 recipe opens the
+    // image once on Linux, as before.
     let mut header = [0u8; 11];
     let read = if matches!(os, HostOs::Windows) {
         File::open(&path)

@@ -454,7 +454,7 @@ def _identifiers(seed: int) -> Generated:
     source = f"""module fuzz.S{seed};
 import {{ println }} from std.io;
 
-struct {ty.capitalize() if ty[0].islower() else ty}Box {{ {field}: i32; }}
+struct {ty} {{ {field}: i32; }}
 
 func {fn}({param}: i32): i32 {{
     let {local}: i32 = {param} * 2;
@@ -462,7 +462,7 @@ func {fn}({param}: i32): i32 {{
 }}
 
 func main(): i32 {{
-    let box: {ty.capitalize() if ty[0].islower() else ty}Box = {ty.capitalize() if ty[0].islower() else ty}Box {{ {field}: {fn}({value}) }};
+    let box: {ty} = {ty} {{ {field}: {fn}({value}) }};
     println($"v: {{box.{field}}}");
     return 0;
 }}
@@ -501,12 +501,27 @@ GENERATORS = [
 ]
 
 
+def family_of(seed: int) -> int:
+    """The index in `GENERATORS` of the family that generates `seed`."""
+    return decide(seed, 0, "family", len(GENERATORS))
+
+
+def family_representatives(seed_start: int) -> list[int]:
+    """The first seed at or after `seed_start` of every family, so a bounded
+    run can put each family under the sanitizers and on the target."""
+    found: dict[int, int] = {}
+    seed = seed_start
+    while len(found) < len(GENERATORS):
+        found.setdefault(family_of(seed), seed)
+        seed += 1
+    return sorted(found.values())
+
+
 def generate_case(seed: int) -> tuple[str, str | None]:
     """Generates one accepted program for `seed` and the stdout its effects
     must produce, or `None` when only the host, sanitizer, and target legs
     must agree."""
-    family = decide(seed, 0, "family", len(GENERATORS))
-    generated = GENERATORS[family](seed)
+    generated = GENERATORS[family_of(seed)](seed)
     if isinstance(generated, Generated):
         # Compared like a committed seed's golden: normalized once here.
         return generated.source, normalize(generated.expected_stdout)
@@ -898,19 +913,20 @@ def mode_counts(mode: str, count: int | None) -> int:
 
 
 def generated_matrix(mode: str, seed_start: int, count: int):
-    """Yields `(seed, sanitizer, target)` for the generated seed range."""
-    for offset in range(count):
-        seed = seed_start + offset
-        if mode == "full":
-            sanitizer = True
-            target = offset % 8 == 0
-        elif mode == "smoke-host":
-            sanitizer = offset < 4
-            target = False
-        else:
-            sanitizer = offset < 4
-            target = offset < 4
-        yield seed, sanitizer, target
+    """Yields `(seed, sanitizer, target)` for the generated seeds.
+
+    `full` runs the range under the sanitizers and every eighth seed on the
+    target. The smoke modes run the range on the host and add each family's
+    first seed, which also runs under the sanitizers and (`smoke`) on the
+    target, so every family reaches every leg however the range falls."""
+    if mode == "full":
+        for offset in range(count):
+            yield seed_start + offset, True, offset % 8 == 0
+        return
+    representatives = set(family_representatives(seed_start))
+    for seed in sorted(set(range(seed_start, seed_start + count)) | representatives):
+        chosen = seed in representatives
+        yield seed, chosen, chosen and mode == "smoke"
 
 
 def run_mode(args: argparse.Namespace) -> int:

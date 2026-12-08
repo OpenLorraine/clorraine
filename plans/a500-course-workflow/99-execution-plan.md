@@ -36,3 +36,22 @@ Workbench course lab a real repaint and native resize path (#99).
 - [ ] 2.2 Close #99 and #100; the course-side rerun (ST-38 and the lesson) needs a released installer and stays with the course
 
 **Verify**: `make gate BASE=<task baseline tree>`
+
+## Owner rulings (2026-12-08)
+
+- **#100** — `-p hosted-amiga-13` emulator runs boot an A500 with a Kickstart 1.3 ROM from `--kickstart13`, `CLORRAINE_KICKSTART13`, or `setup --kickstart13`; `-p hosted-amiga` keeps the A1200.
+- **#99** — `openWorkbenchWindowSizable` and `EVENT_REFRESH` / `EVENT_RESIZE` (§8). Amended the same day: `EVENT_REFRESH` is acknowledged by the runtime (`BeginRefresh` + `EndRefresh`) before delivery and means "redraw the window's contents", because a `BeginRefresh` left in effect locks the screen's layers while program code runs.
+
+## Final review (60d8eaad..d84c2883)
+
+| Finding | Severity | Disposition |
+|---|---|---|
+| Platform SR-001 / correctness RV-005: refresh lock held across user code | major | Fixed under the amended ruling; the GadTools loop delivers a sizable window's refresh the same way (SR-005) |
+| Platform SR-004 / correctness RV-004: stale emulator docs, no #99 limitation | major | Fixed: known limitations (guest media, emulator runs, sizable windows), site emulator, CLI reference, status, quick start, known-limitations summary, `--help` |
+| Correctness RV-001: VS Code `PathSetting` lacked `kickstart13.path` | major | Fixed; `tsc --noEmit` clean |
+| Platform SR-006: 2.0+ evidence on a 1.3 core row | minor | New registry row SDK-INT-010 (2.0, proven on 3.1 only) |
+| Correctness RV-008: A500 version check reopened the ROM by path | minor | Reads the validated handle |
+| Correctness RV-009: CHANGELOG omitted the breaking part | minor | Added |
+| Correctness RV-010: fixture error paths leaked | minor | Fixed in both fixtures |
+| Platform Q1/Q2: A500 slow RAM; encrypted ROM version unchecked | question | Documented in the known limitations |
+

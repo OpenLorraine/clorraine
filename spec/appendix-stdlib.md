@@ -244,7 +244,7 @@ caller's id when the event names a gadget or menu item, and 0 otherwise.
 | `EVENT_MOUSE` | a mouse button event; `code`, `qualifier`, and the mouse fields are set |
 | `EVENT_KEY` | a raw or vanilla key event; `code` and `qualifier` are set |
 | `EVENT_ACTIVE` / `EVENT_INACTIVE` | the window became active or inactive |
-| `EVENT_REFRESH` | part of a sizable window was uncovered or exposed; the runtime has called `BeginRefresh`, so drawing until the next `waitEvent`, `pollEvent`, or `closeWindow` repairs only the damaged area, and that call ends the refresh with `EndRefresh` |
+| `EVENT_REFRESH` | part of a sizable window was uncovered or exposed and the runtime has already acknowledged the refresh; redraw the window's contents |
 | `EVENT_RESIZE` | a sizable window changed size natively; `windowWidth`/`windowHeight` return the new inner size |
 
 | API | Returns | Rules |
@@ -814,8 +814,13 @@ strings, `/N` is numeric, and `/S` is a switch; `/M`, `/T`, and `/F` are rejecte
 
 `openPicture` creates a `NewDTObjectA` picture object at datatypes V40 (Kickstart
 3.1). `dtWidth`/`dtHeight`/`dtDepth`/`dtColors` read the bitmap header and color
-count; `drawDTObject` sends `DTM_DRAW` with a `dtDraw` message. `disposeDTObject`
-releases the object.
+count. `drawDTObject` lays the object out for the window's screen
+(`PDTA_Screen`, `PDTA_Remap`, `DTM_PROCLAYOUT`) and blits the laid-out bitmap
+with `BltBitMapRastPort`; it returns false for a null object or window, or when
+no bitmap is produced. A drawn object keeps that window open (the window's
+close is deferred until the object is disposed), so the pens it took on the
+screen are released before the screen closes. `disposeDTObject` releases the
+object.
 
 | API | Returns | Rules |
 |---|---|---|
@@ -823,7 +828,7 @@ releases the object.
 | `disposeDTObject(take)` | — | `DisposeDTObject` |
 | `dtWidth/Height/Depth(borrow)` | `i32` | `PDTA_BitMapHeader` |
 | `dtColors(borrow)` | `i32` | `PDTA_NumColors` |
-| `drawDTObject(borrow, window, x, y)` | `bool` | `dtDraw`/`DTM_DRAW` |
+| `drawDTObject(borrow, window, x, y)` | `bool` | layout + blit |
 
 ### 14.9 Regions (`std.amiga.regions`)
 

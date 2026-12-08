@@ -770,9 +770,16 @@ fn windows_unregister_where_they_are_destroyed() {
     );
     for signature in [
         "void *cl_open_window(void *screen_handle, LONG x, LONG y, LONG width,",
-        "void *cl_open_workbench_window(LONG x, LONG y, LONG width, LONG height,",
+        "static void *cl_open_workbench_window_with(LONG x, LONG y, LONG width, LONG height,",
     ] {
         assert_order(signature, body_from(&shim, signature), &["OpenWindow(&nw);", "return cl_window_recorded(handle);"]);
+    }
+    // Both Workbench entry points open through the recorded helper.
+    for signature in [
+        "void *cl_open_workbench_window(LONG x, LONG y, LONG width, LONG height,",
+        "void *cl_open_workbench_window_sizable(LONG x, LONG y, LONG width, LONG height,",
+    ] {
+        assert_order(signature, body_from(&shim, signature), &["return cl_open_workbench_window_with("]);
     }
     assert_order(
         "destroy",
@@ -1412,4 +1419,37 @@ fn the_unbreakable_waits_are_unchanged() {
     assert_contains("devices", devices, "DoIO(");
     assert_lacks("devices", devices, "cl_break");
     assert_lacks("devices", devices, "cl_wait_or_break");
+}
+
+/// `BeginRefresh` locks the screen's layers, so both event loops end a
+/// refresh before they return: a sizable window's `EVENT_REFRESH` reaches the
+/// program after `EndRefresh`, never with the lock still held.
+#[test]
+fn a_refresh_ends_before_the_event_reaches_the_program() {
+    let shim = shim();
+    let next = body(&shim, "BOOL cl_window_next_event(void *window_handle, BOOL wait)");
+    assert_order(
+        "window refresh",
+        next,
+        &[
+            "BeginRefresh(handle->window);",
+            "EndRefresh(handle->window, TRUE);",
+            "handle->last_event.kind = CL_EVENT_REFRESH;",
+            "return true;",
+        ],
+    );
+    assert_lacks("window refresh", &shim, "refreshing");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/shim_hosted_amiga_optional_ui.c");
+    let ui = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+    assert_order(
+        "gadtools refresh",
+        body(&ui, "BOOL cl_gt_next_event(void *window_handle, BOOL wait)"),
+        &[
+            "GT_BeginRefresh(handle->window);",
+            "GT_EndRefresh(handle->window, TRUE);",
+            "handle->last_event.kind = CL_EVENT_REFRESH;",
+            "return TRUE;",
+        ],
+    );
 }

@@ -61,9 +61,8 @@ export const EVENT_KEY: i32 = 5;
 export const EVENT_ACTIVE: i32 = 6;
 /// The window became inactive.
 export const EVENT_INACTIVE: i32 = 7;
-/// Part of a sizable window was uncovered or exposed and must be redrawn.
-/// Drawing before the next `waitEvent`, `pollEvent`, or `closeWindow` repairs
-/// only the damaged area; that call ends the repair.
+/// Part of a sizable window was uncovered or exposed. The runtime has already
+/// acknowledged the refresh; redraw the window's contents.
 export const EVENT_REFRESH: i32 = 8;
 /// A sizable window changed size; `windowWidth` and `windowHeight` return the
 /// new inner size.

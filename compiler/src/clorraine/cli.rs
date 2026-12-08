@@ -130,8 +130,9 @@ Exit codes:
   1  Clorraine diagnostic, missing tool/media, C compiler or guest failure
   2  usage error, invalid/missing toolchain, or invalid emulator, ROM, or timeout selection
 
-A native emulator run uses FS-UAE 3.2.0 or newer with a 512 KB Kickstart 3.1
-A1200 ROM. A verified guest writes out.txt only on success; a failed guest
+A native emulator run uses FS-UAE 3.2.0 or newer: hosted-amiga boots an A1200
+with a 512 KB Kickstart 3.1 ROM, hosted-amiga-13 an A500 with a 256 KB
+Kickstart 1.3 ROM. A verified guest writes out.txt only on success; a failed guest
 prints its output and retains the run. The marked SDK container prints the
 FS-UAE host handoff instead.
 

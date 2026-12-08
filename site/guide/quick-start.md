@@ -41,6 +41,7 @@ Without a toolchain, the installer skips steps 3 and 4.
 | A C compiler (`cc`) | Yes | Used for the hello program on your PC |
 | FS-UAE 3.2.0 or newer | For the Amiga | Ubuntu 24.04's 3.1.66 package is too old |
 | A licensed Kickstart 3.1 A1200 ROM | For the Amiga | Clorraine never bundles or downloads it |
+| A licensed Kickstart 1.3 ROM (optional) | For Amiga 500 runs (`-p hosted-amiga-13`); add it with `clorraine setup --kickstart13 PATH` | Clorraine never bundles or downloads it |
 | VS Code | Optional | The installer adds the Clorraine extension |
 
 ### Verify the download first

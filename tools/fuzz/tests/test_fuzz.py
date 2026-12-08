@@ -95,12 +95,22 @@ class GenerationTests(unittest.TestCase):
                 shapes.add(match.group(1))
         self.assertGreaterEqual(len(shapes), 3, f"fill shapes: {sorted(shapes)}")
 
+    def test_every_family_reaches_the_sanitizers_and_the_target_in_smoke(self) -> None:
+        legs = {}
+        for seed, sanitizer, target in fuzz.generated_matrix("smoke", 0, 16):
+            if sanitizer and target:
+                legs.setdefault(fuzz.family_of(seed), seed)
+        self.assertEqual(sorted(legs), list(range(len(fuzz.GENERATORS))))
+
     def test_generated_matrix_counts(self) -> None:
+        families = len(fuzz.GENERATORS)
         smoke = list(fuzz.generated_matrix("smoke", 0, 16))
-        self.assertEqual(sum(1 for _, sanitizer, _ in smoke if sanitizer), 4)
-        self.assertEqual(sum(1 for _, _, target in smoke if target), 4)
+        self.assertEqual(sum(1 for _, sanitizer, _ in smoke if sanitizer), families)
+        self.assertEqual(sum(1 for _, _, target in smoke if target), families)
+        self.assertTrue({seed for seed, _, _ in smoke} >= set(range(16)))
         host = list(fuzz.generated_matrix("smoke-host", 0, 16))
         self.assertEqual(sum(1 for _, _, target in host if target), 0)
+        self.assertEqual(sum(1 for _, sanitizer, _ in host if sanitizer), families)
         full = list(fuzz.generated_matrix("full", 0, 64))
         self.assertEqual(sum(1 for _, sanitizer, _ in full if sanitizer), 64)
         self.assertEqual(sum(1 for _, _, target in full if target), 8)

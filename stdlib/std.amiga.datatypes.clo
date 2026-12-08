@@ -3,8 +3,8 @@
 //! This module belongs to `hosted-amiga`; the host, `hosted-amiga-13`, and
 //! freestanding profiles reject it with `E11200`. A `DTObject` owns one
 //! picture object created by `NewDTObjectA`; the picture header supplies the
-//! dimensions and color count. The caller keeps the target window alive for
-//! `drawDTObject`.
+//! dimensions and color count. A drawn picture keeps the window it was drawn
+//! into open until the picture is disposed.
 
 module std.amiga.datatypes;
 
@@ -57,9 +57,14 @@ export func dtColors(borrow object: DTObject): i32 {
 /// Draws the picture into `window` at `(x, y)`.
 ///
 /// The picture is laid out for the window's screen, remapped to that screen's
-/// colours, and copied into the window. The window must stay open for the
-/// call. Returns false for a null object or window, or when the datatype
-/// produces no bitmap.
+/// colours, and copied into the window. Returns false for a null object or
+/// window, or when the datatype produces no bitmap.
+///
+/// Laying the picture out takes pens on the screen, which the picture holds
+/// until it is disposed or drawn on another screen. So a drawn picture keeps
+/// the window open: closing the window waits until the picture is disposed.
+/// A custom screen that closes first releases the picture together with the
+/// window, and drawing the released picture returns false.
 export func drawDTObject(borrow object: DTObject, borrow window: Window,
                          x: i32, y: i32): bool {
     return cl_dt_draw(object, window, x, y);

@@ -1148,8 +1148,58 @@ typedef struct cl_dt {
     LONG height;
     LONG depth;
     LONG colors;
+    cl_window *owner;        /* the window last drawn into, kept open */
+    struct Screen *screen;   /* the screen the picture is laid out for */
+    struct cl_dt *next_drawn;
     cl_res res;
 } cl_dt;
+
+/* Pictures laid out for a screen. picture.datatype takes pens on that
+ * screen's colour map and releases them only when the object is disposed or
+ * laid out again, so every such picture is released before its screen
+ * closes. */
+static cl_dt *cl_dt_drawn;
+
+/* Dispose the picture's datatype object and drop its window reference. The
+ * wrapper stays valid: a later draw returns false and dispose frees it. */
+static void cl_dt_release_picture(cl_dt *object)
+{
+    cl_dt **link;
+    cl_window *owner;
+
+    for (link = &cl_dt_drawn; *link != NULL; link = &(*link)->next_drawn) {
+        if (*link == object) {
+            *link = object->next_drawn;
+            break;
+        }
+    }
+    object->next_drawn = NULL;
+    object->screen = NULL;
+    if (object->object != NULL) {
+        DisposeDTObject(object->object);
+        object->object = NULL;
+    }
+    owner = object->owner;
+    object->owner = NULL;
+    if (owner != NULL) {
+        cl_window_release_ui(owner);
+    }
+}
+
+/* Release every picture laid out for `screen`; installed as the screen-close
+ * hook by the first draw. */
+static void cl_dt_screen_closing(struct Screen *screen)
+{
+    cl_dt *object = cl_dt_drawn;
+
+    while (object != NULL) {
+        cl_dt *next = object->next_drawn;
+        if (object->screen == screen) {
+            cl_dt_release_picture(object);
+        }
+        object = next;
+    }
+}
 
 void cl_dispose_dt_object(void *handle);
 
@@ -1235,9 +1285,7 @@ void cl_dispose_dt_object(void *handle)
         return;
     }
     cl_res_remove(&object->res);
-    if (object->object != NULL) {
-        DisposeDTObject(object->object);
-    }
+    cl_dt_release_picture(object);
     if (object->template_object != NULL) {
         DisposeDTObject(object->template_object);
     }
@@ -1284,6 +1332,8 @@ BOOL cl_dt_draw(void *handle, void *window_handle, LONG x, LONG y)
 {
     cl_dt *object = (cl_dt *)handle;
     cl_window *window = (cl_window *)window_handle;
+    cl_window *previous;
+    BOOL laid_out;
 
     if (object == NULL || object->object == NULL || window == NULL ||
         window->window == NULL || object->width <= 0 || object->height <= 0) {
@@ -1305,12 +1355,34 @@ BOOL cl_dt_draw(void *handle, void *window_handle, LONG x, LONG y)
         remap[1].ti_Data = TRUE;
         remap[2].ti_Tag = TAG_DONE;
         remap[2].ti_Data = 0;
+        /* The window is retained before the layout takes pens on its
+         * screen, and the previous window is released only afterwards, so
+         * the screen of every laid-out picture stays reachable. */
+        cl_window_retain_ui(window);
+        previous = object->owner;
+        object->owner = window;
+        object->screen = window->window->WScreen;
+        {
+            cl_dt *drawn = cl_dt_drawn;
+            while (drawn != NULL && drawn != object) {
+                drawn = drawn->next_drawn;
+            }
+            if (drawn == NULL) {
+                object->next_drawn = cl_dt_drawn;
+                cl_dt_drawn = object;
+            }
+        }
+        cl_screen_closing_fn = cl_dt_screen_closing;
         (void)SetDTAttrsA(object->object, window->window, NULL, remap);
         memset(&layout, 0, sizeof layout);
         layout.MethodID = DTM_PROCLAYOUT;
         layout.gpl_GInfo = NULL;
         layout.gpl_Initial = TRUE;
-        if (DoDTMethodA(object->object, window->window, NULL, (Msg)&layout) == 0) {
+        laid_out = DoDTMethodA(object->object, window->window, NULL, (Msg)&layout) != 0;
+        if (previous != NULL) {
+            cl_window_release_ui(previous);
+        }
+        if (!laid_out) {
             return FALSE;
         }
     }

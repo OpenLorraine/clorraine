@@ -39,7 +39,8 @@ Commands:
 | `--emit-c` | Print the generated C after building |
 | `--emulator` | Amiga run: verified FS-UAE guest run with a native toolchain; the marked SDK container keeps its legacy handoff |
 | `--fs-uae PATH` | FS-UAE executable for an emulator run or `setup` (then `CLORRAINE_FS_UAE`, the path stored by `setup`, then `PATH`) |
-| `--kickstart PATH` | Kickstart 3.1 A1200 ROM for an emulator run or `setup` (then `CLORRAINE_KICKSTART`, then the path stored by `setup`) |
+| `--kickstart PATH` | Kickstart 3.1 A1200 ROM for a `hosted-amiga` emulator run or `setup` (then `CLORRAINE_KICKSTART`, then the path stored by `setup`) |
+| `--kickstart13 PATH` | Kickstart 1.3 ROM for a `hosted-amiga-13` (Amiga 500) emulator run or `setup` (then `CLORRAINE_KICKSTART13`, then the path stored by `setup`) |
 | `--toolchain PATH` | Toolchain root for `setup`, non-host `build`, and non-host `run` |
 | `--capture` | Write program stdout to `out.txt` and print its path (verified guest: success only) |
 | `-o FILE` | `emit` only: write C to `FILE` (default stdout) |
@@ -54,8 +55,8 @@ For `--diagnostics=json`, place the option after the command:
 `clorraine build --diagnostics=json -p host file.clo`.
 
 The installer runs `setup` for you. `setup --toolchain PATH` validates the
-upstream rc24 root and stores its canonical path; with `--kickstart PATH` and
-`--fs-uae PATH` it also checks and remembers the emulator inputs, so a later
+upstream rc24 root and stores its canonical path; with `--kickstart PATH`,
+`--kickstart13 PATH`, and `--fs-uae PATH` it also checks and remembers the emulator inputs, so a later
 `run --emulator` needs no extra options. A later `setup` that does not name them
 keeps the remembered values. `build` and `run` resolve a toolchain in this
 order: `--toolchain`, `CLORRAINE_TOOLCHAIN`, then the stored config. Host builds
@@ -68,7 +69,9 @@ extension recommendation, and a **Run in FS-UAE** default build task. It never
 writes into a folder that is not empty.
 
 An Amiga `run` on your machine uses `--emulator`: it requires FS-UAE 3.2.0 or
-newer and a 512 KB Kickstart 3.1 A1200 ROM. Without `--emulator`, a
+newer and the profile's ROM. `-p hosted-amiga` boots an Amiga 1200 from a
+512 KB Kickstart 3.1 A1200 ROM; `-p hosted-amiga-13` boots an Amiga 500 (68000,
+OCS, PAL) from a 256 KB Kickstart 1.3 ROM. Without `--emulator`, a
 `hosted-amiga` run uses `vamos`, which the installer does not provide. The timeout defaults to 90 seconds
 (`CLORRAINE_EMULATOR_TIMEOUT_SECONDS`, 1–3600). The guest success oracle is the
 compiled wrapper: rc 0 plus status `ok`. For a verified guest, `--capture`

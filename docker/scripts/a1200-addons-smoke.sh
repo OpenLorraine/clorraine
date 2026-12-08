@@ -52,6 +52,8 @@ peer_pid=""
 # empty read is the one that used to hold off every later write. clip-reject
 # checks that a raw clip is refused and a clear leaves the empty FTXT clip.
 # clip-text writes and reads text clips through the FTXT/CHRS helpers.
+# dt-order draws a picture on a custom screen that closes before the picture
+# is disposed; the screen must release it first, so a later draw is false.
 # card-twice
 # asks for card.resource twice; asking must not remove it. Each entry is
 # `<probe>|<result file>|<expected line>`; the Makefile recipe builds every
@@ -65,6 +67,7 @@ PROBES=(
     "clip-iff|clipiff.txt|clip: ok r1 8 r2 24 r3 24 c 109"
     "clip-reject|clipreject.txt|clipreject: ok w1 false w2 true r1 24 r2 12"
     "clip-text|cliptext.txt|cliptext: ok w true r1 32 t1 12 same true cut 2 r2 24 pad true t2 3 t3 0 t4 2 hi true t5 -1"
+    "dt-order|dtorder.txt|dtorder: ok first true again false"
     "card-twice|card.txt|card: ok a true b true"
     "text-offscreen|text.txt|text: ok after"
 )

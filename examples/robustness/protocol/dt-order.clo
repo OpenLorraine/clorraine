@@ -1,0 +1,49 @@
+// Datatypes lifetime probe for Kickstart 3.1. Drawing a picture lays it out
+// for the window's screen, which takes pens on that screen's colour map. Here
+// the picture outlives the custom screen it was drawn on: the window drops
+// first (its close waits for the picture), then the screen, which must
+// release the picture and the window before it closes, so nothing is left
+// pointing at the freed colour map. Drawing the released picture again then
+// returns false.
+module robustness.protocol.dt_order;
+
+import { DTObject, openPicture, drawDTObject } from std.amiga.datatypes;
+import { Screen, Window, openScreen, openWindow, openWorkbenchWindow }
+    from std.amiga.intuition;
+import { String, stringOf, toCString } from std.text;
+import { println } from std.io;
+
+func drawOnCustomScreen(borrow picture: DTObject): bool {
+    let title: String = stringOf("dt-order");
+    let screenCreated: Screen? = openScreen(320, 200, 4, toCString(title));
+    if (screenCreated == null) {
+        return false;
+    }
+    let screen: Screen = screenCreated;
+    let windowCreated: Window? = openWindow(screen, 0, 0, 320, 200, toCString(title));
+    if (windowCreated == null) {
+        return false;
+    }
+    let window: Window = windowCreated;
+    return drawDTObject(picture, window, 0, 0);
+}
+
+func main(): i32 {
+    let pictureCreated: DTObject? = openPicture("CNEXT:image.ilbm");
+    if (pictureCreated == null) {
+        println("dtorder: err open");
+        return 1;
+    }
+    let picture: DTObject = pictureCreated;
+    let first: bool = drawOnCustomScreen(picture);
+    let title: String = stringOf("dt-order");
+    let windowCreated: Window? = openWorkbenchWindow(20, 20, 200, 80, toCString(title));
+    if (windowCreated == null) {
+        println("dtorder: err window");
+        return 1;
+    }
+    let window: Window = windowCreated;
+    let again: bool = drawDTObject(picture, window, 0, 0);
+    println($"dtorder: ok first {first} again {again}");
+    return 0;
+}

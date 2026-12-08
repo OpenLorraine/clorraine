@@ -11,7 +11,7 @@
 | 3-audio-input | core | 1.3 | 6 | 6 | 0 | #4 |
 | 4-text-layers | core | 1.3 | 4 | 4 | 0 | #5 |
 | 5-dos-assets | core | 1.3 | 5 | 5 | 0 | #6 |
-| 6-intuition | core | 1.3 | 6 | 6 | 0 | #7 |
+| 6-intuition | core | 1.3 | 7 | 7 | 0 | #7 |
 | 7-exec-devices | core | 1.3 | 8 | 8 | 0 | #8 |
 | 8-workbench | advanced | 2.0 | 4 | 4 | 0 | #9 |
 | 9-optional | optional | 1.3 | 20 | 20 | 0 | #10 |
@@ -112,6 +112,7 @@ Tier: core; min OS: 1.3; min hardware: OCS/68000/512K.
 | SDK-INT-004 | Requesters and alerts | should | done | int_requesters |
 | SDK-INT-005 | Pointer and palette | could | done | int_pointer |
 | SDK-INT-009 | GUI demo | must | done | gui_demo |
+| SDK-INT-010 | Sizable Workbench window (2.0+) | could | done | int_sizable |
 
 ## 7-exec-devices — Exec and devices
 

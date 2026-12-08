@@ -1984,11 +1984,21 @@ struct Library *LayersBase = NULL;
 /* The sprite module clears attached channels when their screen closes. */
 static void cl_sprite_screen_closing(struct Screen *screen);
 
-/* Detach the screen's sprite channels and close it. */
+/* Set by the datatypes module once a picture has been laid out for a
+ * screen: it releases those pictures (and the pens they took on the screen's
+ * colour map) before the screen closes. Null in every other program, so the
+ * datatypes code is not linked through this path. */
+static void (*cl_screen_closing_fn)(struct Screen *screen);
+
+/* Release what depends on the screen, detach its sprite channels, and close
+ * it. */
 static void cl_release_screen(void *handle)
 {
     struct Screen *screen = (struct Screen *)handle;
 
+    if (cl_screen_closing_fn != NULL) {
+        cl_screen_closing_fn(screen);
+    }
     cl_sprite_screen_closing(screen);
     CloseScreen(screen);
 }
@@ -2158,7 +2168,6 @@ typedef struct cl_window {
     int ui_refs;        /* gadtools/BOOPSI handles on this window */
     int close_pending;  /* the Window handle closed while a child was open */
     UBYTE sizable;      /* a sizable Workbench window: refresh and resize events are delivered */
-    UBYTE refreshing;   /* BeginRefresh is in effect until the next event call or close */
     cl_res res;         /* recorded from open until the window is destroyed */
 } cl_window;
 
@@ -2421,10 +2430,6 @@ static void cl_window_destroy(cl_window *handle)
         return;
     }
     cl_res_remove(&handle->res);
-    if (handle->window != NULL && handle->refreshing) {
-        EndRefresh(handle->window, TRUE);
-        handle->refreshing = 0;
-    }
     if (handle->window != NULL) {
         if (handle->pointer_shown) {
             ClearPointer(handle->window);
@@ -3815,10 +3820,11 @@ static bool cl_window_fill_event(cl_window *handle, struct IntuiMessage *msg)
 }
 
 /* Wait for (or poll) one event. Every message is copied to last_event and
- * replied before returning. A refresh message of a fixed window is
- * acknowledged here and skipped. A sizable window's refresh is delivered
- * after BeginRefresh, so the program's drawing until its next event call
- * repairs only the damaged area; that call (or closing the window) ends it. */
+ * replied before returning. A refresh message is always acknowledged here
+ * with BeginRefresh and EndRefresh: BeginRefresh locks the screen's layers,
+ * so it must never stay in effect while program code runs, which may open a
+ * window or requester or wait. A fixed window's refresh is then skipped; a
+ * sizable window's is delivered as a request to redraw its contents. */
 BOOL cl_window_next_event(void *window_handle, BOOL wait)
 {
     cl_window *handle = (cl_window *)window_handle;
@@ -3827,10 +3833,6 @@ BOOL cl_window_next_event(void *window_handle, BOOL wait)
     if (handle == NULL || handle->window == NULL
         || handle->window->UserPort == NULL) {
         return false;
-    }
-    if (handle->refreshing) {
-        EndRefresh(handle->window, TRUE);
-        handle->refreshing = 0;
     }
     for (;;) {
         if (wait) {
@@ -3842,14 +3844,13 @@ BOOL cl_window_next_event(void *window_handle, BOOL wait)
         }
         if (msg->Class == IDCMP_REFRESHWINDOW) {
             BeginRefresh(handle->window);
+            EndRefresh(handle->window, TRUE);
             if (handle->sizable) {
                 (void)cl_window_fill_event(handle, msg);
                 handle->last_event.kind = CL_EVENT_REFRESH;
-                handle->refreshing = 1;
                 ReplyMsg((struct Message *)msg);
                 return true;
             }
-            EndRefresh(handle->window, TRUE);
             ReplyMsg((struct Message *)msg);
             continue;
         }

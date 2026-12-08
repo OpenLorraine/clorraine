@@ -22,8 +22,8 @@ assessment found (ASM-WS8-001, ASM-WS8-002, ASM-WS0-001).
   host and under ASan/UBSan, and the m68k leg against the host.
 - Behavioural gates (ASM-WS8-002 B/C rows): most were closed by the shim
   protocol work (run-fault leak detection, palette-checked goldens, gadget
-  checks, card-twice, pointer/menu crops); drop order is now asserted by the
-  `defer` family; the fault-cleanup walker adds the directory lock identity
+  checks, card-twice, pointer/menu crops); `defer` order is now asserted by the
+  `_drops` family's stdout, and its owned value's single release by ASan; the fault-cleanup walker adds the directory lock identity
   and every case starts in `SYS:S`.
 - The flag audit floors data-dominated host benchmarks (`lookup`) on `.text`
   (ASM-WS0-001).
@@ -40,3 +40,11 @@ assessment found (ASM-WS8-001, ASM-WS8-002, ASM-WS0-001).
 - [ ] 2.2 Close #47 with the finding map; #239 carries ASM-WS8-004's structural part
 
 **Verify**: `make gate BASE=<task baseline tree>`; `make fuzz-smoke`; `make bench-test`
+
+## Final review (d84c2883)
+
+| Finding | Severity | Disposition |
+|---|---|---|
+| Correctness RV-006: the identifier family's struct name never collided with C | minor | The struct is named with the drawn C name itself |
+| Correctness RV-007: with 12 families the smoke sanitizer/target seeds missed `_drops`, `_narrow`, `_float`, and four new families | minor | Smoke adds the first seed of every family on all three legs (`family_representatives`); a unit test asserts every family reaches both; the plan's "drop order asserted" claim is narrowed to the `defer` order visible in stdout |
+

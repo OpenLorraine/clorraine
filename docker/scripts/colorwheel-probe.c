@@ -19,6 +19,19 @@
 struct IntuitionBase *IntuitionBase;
 struct Library *ColorWheelBase;
 
+/* Close whatever was opened, for the early error returns. */
+static int fail(const char *line)
+{
+    printf("%s\n", line);
+    if (ColorWheelBase != NULL) {
+        CloseLibrary(ColorWheelBase);
+    }
+    if (IntuitionBase != NULL) {
+        CloseLibrary((struct Library *)IntuitionBase);
+    }
+    return 1;
+}
+
 int main(void)
 {
     struct Screen *screen;
@@ -29,13 +42,11 @@ int main(void)
     IntuitionBase = (struct IntuitionBase *)OpenLibrary((STRPTR)"intuition.library", 39);
     ColorWheelBase = OpenLibrary((STRPTR)"gadgets/colorwheel.gadget", 39);
     if (IntuitionBase == NULL || ColorWheelBase == NULL) {
-        printf("wheel: err open\n");
-        return 1;
+        return fail("wheel: err open");
     }
     screen = LockPubScreen(NULL);
     if (screen == NULL) {
-        printf("wheel: err screen\n");
-        return 1;
+        return fail("wheel: err screen");
     }
     wheel = NewObject(NULL, (UBYTE *)"colorwheel.gadget",
                       GA_Left, 10, GA_Top, 10, GA_Width, 60, GA_Height, 60,
@@ -45,8 +56,7 @@ int main(void)
                       TAG_DONE);
     if (wheel == NULL) {
         UnlockPubScreen(NULL, screen);
-        printf("wheel: err new\n");
-        return 1;
+        return fail("wheel: err new");
     }
     GetAttr(WHEEL_Hue, wheel, &hue);
     GetAttr(WHEEL_Saturation, wheel, &sat);

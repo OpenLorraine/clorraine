@@ -95,7 +95,12 @@ These are deliberate boundaries, not hidden gaps:
   out for the window's screen (remapping it to that screen's colours) and
   blits the resulting bitmap; the A1200/KS3.1 gate checks the drawn picture in
   the capture. On a 16-colour custom screen with the default palette the remap
-  uses few of its colours. The licensed 3.1
+  uses few of its colours. The layout takes pens on the screen, so a drawn
+  picture keeps its window open until the picture is disposed. A custom
+  screen that closes first releases the picture (and that window) before it
+  closes; drawing that picture again returns false, so open it again to draw
+  it on another screen. The A1200/KS3.1 gate's `dt-order` probe checks this
+  order. The licensed 3.1
   `ilbm.datatype` leaves `PDTA_NumColors` at zero, so the shim falls back to
   `1 << depth`; the gate cannot distinguish a 16-color palette from the
   depth-derived fallback. `GetDTAttrsA` writes through a `ULONG` slot even
@@ -475,14 +480,24 @@ and a starter project; see [Linux CLI](linux-cli.md).
   or redistribute it. Other versions are rejected by `setup`.
 - **Emulator host.** FS-UAE 3.2.0 or newer. Ubuntu 24.04's `fs-uae` package is
   3.1.66, below the requirement.
-- **Guest media.** A licensed 512 KB Kickstart 3.1 A1200 ROM. KS3.0 is
-  untested. FS-UAE's built-in AROS can boot manually, but it is not a supported
+- **Guest media.** A licensed 512 KB Kickstart 3.1 A1200 ROM for
+  `hosted-amiga` runs (`--kickstart`), and a licensed 256 KB Kickstart 1.3 ROM
+  for `hosted-amiga-13` runs (`--kickstart13`). KS3.0 is untested. A plain 1.3
+  image must name Kickstart 34.x; an encrypted Cloanto image cannot be read
+  without its key, so its version is not checked and FS-UAE boots whatever it
+  holds. FS-UAE's built-in AROS can boot manually, but it is not a supported
   path and the CLI does not launch it.
 - **Emulator runs.** `run --emulator` ends a run after 90 seconds, Amiga boot
   included, and boots straight into the program without Workbench. Programs
   that run until reset, such as the showcase demos, are watched in the browser
-  player instead. The A500/Kickstart 1.3 profile builds run on the A1200, which
-  is not a Kickstart 1.3 test.
+  player instead. `-p hosted-amiga` boots an A1200 with Kickstart 3.1, and
+  `-p hosted-amiga-13` an A500 with Kickstart 1.3: FS-UAE's A500 model, a
+  68000 with OCS, 512 KB of chip RAM, and 512 KB of slow RAM. A program that
+  needs the slow RAM runs there but not on a stock 512 KB A500. The
+  `hosted-amiga-13` emulator run is a breaking change from earlier releases:
+  `--kickstart`, `CLORRAINE_KICKSTART`, and the remembered `kickstart=` apply
+  only to `hosted-amiga`, so an A500 run needs `--kickstart13` or
+  `clorraine setup --kickstart13 PATH`.
 - **Editor.** The installers install the VS Code extension from the Visual
   Studio Marketplace. VS Code (Microsoft's build) is the supported editor;
   VSCodium and other editors that use Open VSX cannot install it yet. An
@@ -675,6 +690,14 @@ limits:
 
 GadTools gadget lists attach, draw, and remove every gadget the program adds;
 a build that fails part-way frees what it created and can be retried.
+
+Sizable Workbench windows (`openWorkbenchWindowSizable`) need Kickstart 2.0 or
+later and return null on 1.3. A refresh is acknowledged by the runtime before
+`EVENT_REFRESH` reaches the program, so the program redraws the whole window,
+not only the uncovered part; the GadTools event calls deliver it the same way.
+The A1200/KS3.1 gate proves the refresh after another window uncovers part of
+the window and the resize event after `SizeWindow`; a resize by dragging the
+sizing gadget, and Kickstart 2.0x, have no gate run.
 
 ## 22. The Kickstart 1.3 build compiles against 3.2 headers
 

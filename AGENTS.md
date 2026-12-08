@@ -101,7 +101,7 @@ path needs a different leg.
 | `make ubsan` | Run every suite that references `RDC_UBSAN` under UndefinedBehaviorSanitizer; a known-overflow probe proves the leg is active, and the runner links children with `-no-pie`; part of `make verify` |
 | `make drop-helpers` | Run `codegen_run_spec_test`, `corpus_spec_test`, `array_value_integrity_spec_test`, `deep_type_walks_spec_test`, and `run_fault_spec_test` under AddressSanitizer (a `cc` wrapper; an activation probe must fire), then `fuzz-smoke`, `corpus-amiga`, and `run-fault-amiga`, all with `CLORRAINE_FORCE_DROP_HELPERS=1` so every droppable struct and fixed array is released through a generated drop helper; part of `make verify` |
 | `make fuzz-test` | Fuzzer unit tests; part of `make check` |
-| `make fuzz-smoke` | Bounded deterministic differential fuzzer matrix (12 seeds + generated 0–15); part of `make check` |
+| `make fuzz-smoke` | Bounded deterministic differential fuzzer matrix (12 seeds, generated 0–15 on host, and the first seed of every generator family also under ASan/UBSan and on m68k); part of `make check` |
 | `make fuzz-smoke-host` | Host-only fuzzer fallback; no m68k leg |
 | `make fuzz` | Longer local fuzzer run (generated 0–255, full host/sanitizer matrix) |
 | `make differential` | Compare host and hosted-amiga stdout for `buffer-container`, `file-copier`, and `string-parser`; `DIFF_ONLY=1` re-diffs an existing `OUTDIR` |
@@ -137,7 +137,7 @@ path needs a different leg.
 | `make sdk-a600-addons` | Boot A600/KS2.05, assert the Exec/args/services/intuition lines, drive the ASL requester on Xvfb, assert the intuition capture's default palette, that its integer gadget is drawn, and that its text and string gadgets draw no label to their left, then run the `clip-iff` crash-safety probe and the `clip-reject` and `clip-text` protocol probes on the 2.04 clipboard device and wait for the startup-sequence's `done.txt` |
 | `make sdk-a600-ks31-addons` | Boot A600/KS3.1 and assert `ll: ok v 40`, `nv: ok n 23 size 30`, and the zero-padding line `nvpad: ok size 30 pad 0` |
 | `make sdk-a1200-ks30-addons` | Boot A1200/KS3.0, assert `pool: ok 1`, `boopsi: ok val 42`, and the test-only colorwheel probe's line, assert the capture's default palette, and compare the BOOPSI capture |
-| `make sdk-a1200-addons` | Boot A1200/KS3.1 with Workbench and the host echo peer, assert the datatypes, network, and AmigaGuide lines and the drawn datatypes picture (`docs/amiga-sdk/a1200-datatypes.png`), then run the six crash-safety probes from `examples/robustness/crash-safety/` (`clip-raw` before `clip-iff`, while the clipboard unit is still empty; `text-offscreen` last of them) and the `clip-reject`, `clip-text`, and `card-twice` protocol probes, then `irq-probe` under the test-only `irq-chain` fixture, and wait for the startup-sequence's `done.txt` |
+| `make sdk-a1200-addons` | Boot A1200/KS3.1 with Workbench and the host echo peer, assert the datatypes, network, and AmigaGuide lines and the drawn datatypes picture (`docs/amiga-sdk/a1200-datatypes.png`), then run the six crash-safety probes from `examples/robustness/crash-safety/` (`clip-raw` before `clip-iff`, while the clipboard unit is still empty; `text-offscreen` last of them) and the `clip-reject`, `clip-text`, `dt-order`, and `card-twice` protocol probes, then `irq-probe` under the test-only `irq-chain` fixture, and wait for the startup-sequence's `done.txt` |
 | `make sdk-a1200-rtg` | Boot A1200/KS3.1 with Picasso96 and FS-UAE UAEGFX, assert the 32-bit RTG report and PPM capture, and write `docs/amiga-sdk/a1200-rtg.png` |
 | `make sdk-a4000-rtg-piv` | Boot A4000/KS3.1 with Picasso96, the emulated Picasso IV Zorro III card, and the 7.4 flash ROM, assert the 24-bit RTG report and PPM capture, and write `docs/amiga-sdk/a4000-rtg-piv.png` |
 | `cargo test --workspace` | Rust tests; run inside the container via `make check` |
@@ -229,8 +229,9 @@ path needs a different leg.
   `make asan` and `make ubsan` apply the same cap. The host `/tmp` is a small
   tmpfs with a per-user quota, so unbounded logs there fail with `EDQUOT`.
 - `tools/fuzz/fuzz.py` is a SHA-256-seeded, typed template generator. The
-  smoke target runs the committed seeds on host, ASan/UBSan, and m68k, plus a
-  bounded generated range; `make fuzz` is the longer local run. Seed goldens
+  smoke target runs the committed seeds on host, ASan/UBSan, and m68k, a
+  bounded generated range on host, and the first seed of every generator
+  family on all three legs; `make fuzz` is the longer local run. Seed goldens
   catch shared host/m68k wrong values; the differential catches divergence.
 - `make differential` is a convenience gate over the same host and hosted-amiga
   outputs the corpus pins; it is not an independent signal. The CI workflow is

@@ -49,6 +49,22 @@ static LONG inner_pen(struct Screen *screen, struct Window *window, LONG x, LONG
                      window->TopEdge + window->BorderTop + y);
 }
 
+/* Close whatever was opened, for the early error returns. */
+static int fail(const char *line, struct Screen *screen)
+{
+    printf("%s\n", line);
+    if (screen != NULL) {
+        UnlockPubScreen(NULL, screen);
+    }
+    if (GfxBase != NULL) {
+        CloseLibrary((struct Library *)GfxBase);
+    }
+    if (IntuitionBase != NULL) {
+        CloseLibrary((struct Library *)IntuitionBase);
+    }
+    return 1;
+}
+
 int main(void)
 {
     struct Screen *screen;
@@ -62,23 +78,27 @@ int main(void)
     IntuitionBase = (struct IntuitionBase *)OpenLibrary((STRPTR)"intuition.library", 37);
     GfxBase = (struct GfxBase *)OpenLibrary((STRPTR)"graphics.library", 37);
     if (IntuitionBase == NULL || GfxBase == NULL) {
-        printf("wbdriver: err libraries\n");
-        return 1;
+        return fail("wbdriver: err libraries", NULL);
     }
     screen = LockPubScreen(NULL);
     if (screen == NULL) {
-        printf("wbdriver: err screen\n");
-        return 1;
+        return fail("wbdriver: err screen", NULL);
     }
     {
         BPTR in = Open((STRPTR)"NIL:", MODE_OLDFILE);
         BPTR out = Open((STRPTR)"CNEXT:wbresize.txt", MODE_NEWFILE);
-        /* The probe owns both handles and closes them when it ends. */
+        /* Once started, the probe owns both handles and closes them when it
+         * ends; until then they are this program's to close. */
         if (in == 0 || out == 0 ||
             SystemTags((STRPTR)"CNEXT:wb-resize", SYS_Input, in, SYS_Output, out,
                        SYS_Asynch, TRUE, TAG_DONE) != 0) {
-            printf("wbdriver: err start\n");
-            return 1;
+            if (in != 0) {
+                Close(in);
+            }
+            if (out != 0) {
+                Close(out);
+            }
+            return fail("wbdriver: err start", screen);
         }
     }
     for (tries = 0; tries < 300 && probe == NULL; tries++) {
