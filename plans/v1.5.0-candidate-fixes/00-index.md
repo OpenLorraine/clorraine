@@ -1,7 +1,7 @@
 # v1.5.0 Candidate Fixes Implementation Plan
 
 > **Feature**: Fix the 15 v1.5.0 candidate issues that are in the project's control: accepted programs that emit invalid C or wrong values, two false rejections, an `ffi` binding that breaks the m68k build, `readFile` read errors, and three tooling defects
-> **Status**: Planning Complete
+> **Status**: Planning Complete; preflight passed with notes (2026-12-08, [report](00-preflight-report.md))
 > **Created**: 2026-12-08
 > **Implements**: none (issue-driven; scope from AR-1)
 > **Release**: v1.5.0 milestone (Committed); B1 + G0 — diagnostics, false-rejection fixes, stdlib/shim, and tooling; no change to emitted C shapes, `own/` move/drop/lowering, or `ir/`
@@ -48,7 +48,7 @@ gate-script change (AR-9).
 |---------|------|----------|----------------------|------------|---------------|------------|
 | Product and scope | the 15 issues against AR-1 | every issue reproduced on develop 8834ef36 | — | CV-1 (#233 and #234 share one rule) | → AR-7 | high |
 | Behavior and edges | `readFile` callers; partial read then error; `case` label folding | the three callers stop on `<= 0` | freestanding has no files (traps E11214) | CV-2 (error after a partial read) | → AR-8 | high |
-| Technical and data | `E11101` sites; header macro data; gate rules; vbcc callers | `codegen.rs` ffi clash check; `c_names.txt`; `gate.py` RULES; eight `+aos68k` callers | vbcc's headers use prototypes, not macros | CV-3 (macro data source) | → AR-6 | medium |
+| Technical and data | `E11101` sites; header macro data; gate rules; vbcc callers | `codegen.rs` ffi clash check; `c_names.txt`; `gate.py` RULES; six `vc` invokers (eight first counted; corrected by preflight PF-002) | vbcc's headers use prototypes, not macros | CV-3 (macro data source) | → AR-6 | medium |
 | Risk and stakeholders | rejecting programs that work today | no in-tree `ffi` block binds an NDK macro name | — | CV-4 (gate cost of per-gate legs) | → AR-9 | high |
 
 **Source note:** CV-1 → AR-7; CV-2 → AR-8; CV-3 → AR-6; CV-4 → AR-9. Residual limit: the hunt ran
@@ -102,6 +102,7 @@ _Detection evidence: `.opencode/agents/` holds the five reviewers named in AGENT
 `compiler/src/codegen/c_macros.txt` (new), `compiler/tests/c_name_integrity_impl_test.rs`,
 `compiler/tests/candidate_fixes_spec_test.rs` (new), `compiler/tests/candidate_fixes_impl_test.rs`
 (new), `stdlib/std.io.clo`, `compiler/runtime/shim_host.c`, `compiler/runtime/shim_hosted_amiga.c`,
-`spec/appendix-stdlib.md`, `tools/gate/gate.py`, `tools/gate/tests/`, the eight vbcc callers
-(03-04), `examples/amiga/gui.clo`, `docs/known-limitations.md`, `site/guide/known-limitations.md`,
-`CHANGELOG.md`.
+`spec/appendix-stdlib.md`, `docs/c-to-clorraine.md`, `site/language/from-c.md`,
+`tools/gate/gate.py`, `tools/gate/tests/`, the six vbcc invokers and the assessment template
+(03-04 §vbcc), `examples/amiga/gui.clo`, `docs/known-limitations.md`,
+`site/guide/known-limitations.md`, `CHANGELOG.md`.

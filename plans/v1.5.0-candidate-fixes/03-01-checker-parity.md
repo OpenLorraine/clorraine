@@ -42,11 +42,14 @@ wrong type:
   values. Record the ordering with the operation's per-instance result type (the type the instance
   computes for `x + y`), not the declaration's fallback (`sema/ops.rs`), so the audit applies the
   concrete numeric-unification check: at `T = U = u32, V = i32`, `E10200 cannot convert 'u32' to
-  'i32' implicitly` at `(x + y)`, once per offending instance.
+  'i32' implicitly` at `(x + y)`, at the first offending instance.
 - **#229** `switch (x)` with `x: T`: record the switch's labels with the scrutinee's parameter
-  type; at each instance apply §Labels with the instance's scrutinee type: `u8` with `case 257:`
-  → `E10202 literal does not fit 'u8'`; `u32` with `case -1:` → `E10202 literal does not fit
-  'u32'`; converted duplicates → `E10229`.
+  type; at each instance apply §Labels' conversion with the instance's scrutinee type: `u8` with
+  `case 257:` → `E10202 literal does not fit 'u8'`; `u32` with `case -1:` → `E10202 literal does
+  not fit 'u32'`. The audit reports no `E10229`: sema already reports a repeated label in a
+  generic body once, folded in the label's own type (`sema/stmt.rs:382–402`), and an accepted
+  label converts without changing its value (AR-7), so an instance can never create a new
+  duplicate.
 - **#231** `x == - -0xFFFFFFFF` with `x: T`: `int_literal_value` (`types/mod.rs:1178`) and the
   literal record accept any number of nested negations, with the value folded (`- -L` = `L`), so
   at a float instance the audit judges the inner literal by value as the concrete form does:
@@ -56,7 +59,12 @@ wrong type:
   literal by its value (`negated_bit_pattern_literal`, `sema/ops.rs:1340`), as the decimal twin
   and the concrete form do: `E10202 literal does not fit 'i32'` at the literal.
 
-Every report is made once per site and instance, at the same span the twin uses.
+Every report follows the audit's convention: one site reports once, at its first offending
+instance in instantiation order (`own/instance_check.rs:240–243` `reported_sites`; doc comments
+at :558, :1519, :3815), at the span the twin uses, so the first offending instance decides the
+message's type name. A site sema already reported is not reported again by the audit. The spec
+test `should_reject_a_repeated_label_in_a_generic_body_once`
+(`front_end_diagnostics_spec_test.rs`) stays green unchanged.
 
 ## §Names — imported names behave like module-local ones (#230, #232)
 
@@ -71,10 +79,15 @@ Every report is made once per site and instance, at the same span the twin uses.
 
 ## §Unsafe — valid pointer arithmetic is accepted (#235, #236)
 
-- **#235**: the compound pointer-arithmetic gate in `own/expr.rs` (:1762, and the parallel site
-  :5435) consults the enclosing `unsafe` depth, as the plain `p = p + 1` path does
-  (`own/expr.rs:765`): `unsafe { p += 1; }` is accepted; outside `unsafe` it still reports
-  `E10602`.
+- **#235**: the compound pointer-arithmetic gate in `check_assign` (`own/expr.rs:1762`, the only
+  gate that skips the depth) consults the enclosing `unsafe` depth, as the plain `p + n` gate
+  does (`own/expr.rs:839`); the raw-index (:765) and element-store (:5435) gates already consult
+  it and do not change. `unsafe { p += 1; }` is accepted; outside `unsafe` it still reports
+  `E10602`. The accepted store lowers through `emit_compound_store` (`own/expr.rs:4879`), which
+  no accepted program reaches with a `raw` target today, so ST-13 runs the result and compares
+  the emitted statement with the `p = p + 1` twin's. If the accepted form needs an emitted shape
+  the twin does not already produce, stop for a ruling: that is an emission change the pre-gate
+  rule forbids.
 - **#236**: the deferred conversion of an opaque operation's value
   (`own/instance_check.rs`) types `x + n` at a `raw` instance as `raw` (pointer plus integer),
   not as the integer operand's type, so `return x + n;` inside `unsafe` at `T = raw i32` is
@@ -86,7 +99,7 @@ Every report is made once per site and instance, at the same span the twin uses.
 | Error Case | Handling Strategy | AR Ref |
 | ---------- | ----------------- | ------ |
 | Label that does not convert | the initializer's report; label excluded from the duplicate set | AR-7 |
-| Generic form whose twin reports | the twin's report at the twin's span, once per site and instance | AR-12 |
+| Generic form whose twin reports | the twin's report at the twin's span, once per site, at the first offending instance | AR-12 |
 | Imported name used as its module-local twin | the module-local report | AR-12 |
 | Valid unsafe pointer arithmetic | accepted; outside `unsafe` still `E10602` | AR-13 |
 

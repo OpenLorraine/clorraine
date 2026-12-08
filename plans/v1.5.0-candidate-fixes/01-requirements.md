@@ -25,8 +25,8 @@ five out-of-control or later-batch issues documented (AR-2).
   `unsafe`, and generic `x + n` at a `raw` instance inside `unsafe` (AR-13; 03-01 §Unsafe;
   ST-13, ST-14).
 - [ ] **R5 — `ffi` bindings to header macros are rejected** (#240): `E11101` at the `ffi`
-  declaration whose name a compile leg's headers define as a function-like macro (AR-3, AR-6;
-  03-02; ST-15..ST-17).
+  declaration whose name a compile leg of the compiling profile defines as a function-like macro
+  (AR-3, AR-6; 03-02; ST-15..ST-17).
 - [ ] **R6 — `readFile` reports read errors** (#66): `-1` on a read error, `0` at end of file
   (AR-8; 03-03; ST-18..ST-20).
 - [ ] **R7 — gate scripts and fixtures select their gates** (#241) (AR-9; 03-04 §Gate;
@@ -76,9 +76,11 @@ five out-of-control or later-batch issues documented (AR-2).
 
 ## Acceptance Criteria
 
-1. [ ] ST-1..ST-26 pass; each fails on the base tree before its fix.
+1. [ ] ST-1..ST-26 pass; each fails on the base tree before its fix, except the controls named in
+   07 §Coverage Goals.
 2. [ ] `make gate` passes per phase; the close-out runs `make gate`, `make asan`, and one
-   `make verify` (AR-15).
+   `make verify` (AR-15); the close-out `make gate` selects `asan` and `verify` itself, so each
+   runs once (99 task 6.1).
 3. [ ] The fixed issues' known-limitations rows are removed (docs and site); CHANGELOG, the std.io
    doc comment, the appendix-stdlib `readFile` row, the release index, and the roadmap are
    updated (AR-18).

@@ -26,8 +26,14 @@ end of file both return `0`. The owner's ruling (AR-8): `readFile` returns `-1` 
   partial read that hit an error returns `-1`. A `len` of zero returns `0` without calling `fread`.
 - `compiler/runtime/shim_freestanding.c` `Read` is unchanged (file I/O traps `E11214`).
 - `stdlib/std.io.clo`: the module comment and the `readFile` doc comment state the contract.
-- `spec/appendix-stdlib.md`: a `readFile` row records the contract (the owner's ruling; the
-  `recvSocket` row is the precedent).
+- `spec/appendix-stdlib.md`: the appendix has no `std.io` section, so a new `### 4.1 Byte
+  transfers (std.io)` subsection after the §4 convention table holds a `readFile` row in the
+  §14.21 table shape (`readFile(borrow, buf)` | `i32` | bytes, 0 EOF, -1 error) (the owner's
+  ruling; the `recvSocket` row at §14.21 is the precedent).
+- `docs/c-to-clorraine.md` (§3 after the `readFile` sample, and the "Count plus status" row of the
+  error-shape table) and `site/language/from-c.md` (after its `readFile` sample) say today that a
+  count of zero or less is end of file or an error and that a caller must wrap the count to tell
+  them apart; both state the new contract instead (`0` end of file, `-1` a read error).
 - `writeBytes` is unchanged (out of scope, AR-1).
 
 ## Error Handling

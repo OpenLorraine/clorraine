@@ -8,7 +8,10 @@
 ### Coverage Goals
 
 Every ST case below is a behavior the fix owes; each must fail on the base tree before its fix
-(red phase). Coverage targets follow the project's practice: every changed checker path has a
+(red phase), except the controls, which pass on the base and guard what must not change: ST-3
+(the base already reports `E10229`), ST-4 and the `u32, u32, u32` half of ST-5 (accepted at the
+base), the outside-`unsafe` halves of ST-13 and ST-14, ST-16, ST-19, ST-20, the `Makefile` case
+of ST-22, and the unchanged-capture half of ST-26. Coverage targets follow the project's practice: every changed checker path has a
 spec case and, where it adds a helper, an impl case.
 
 - Test names state behavior: `should_<expected>_when_<condition>`.
@@ -34,7 +37,7 @@ N/A — full verify only (no test map). Task verify uses the named suites; phase
 |------|------------------|----------------------------|--------|
 | ST-1 | `switch (n)` with `n: u8` and `case ~0:`; separately `case 200 + 100:` | exit 1; `error E10200: cannot convert 'i32' to 'u8' implicitly` at each label; no C written | #234, AR-7 |
 | ST-2 | `const K: u8 = 200;` and `switch (n)` with `n: i8` and `case K:` | exit 1; `error E10200: cannot convert 'u8' to 'i8' implicitly` at `K` | #233, AR-7 |
-| ST-3 | `const K: i16 = 1;` and `switch (n)` with `n: i32`, `case 1:` then `case K:` | exit 1; `error E10229: duplicate case value 1` at the second label | AR-7, spec 05 §10 |
+| ST-3 | `const K: i16 = 1;` and `switch (n)` with `n: i32`, `case 1:` then `case K:` | exit 1; `error E10229: duplicate case value 1` at the second label (control: the base reports the same) | AR-7, spec 05 §10 |
 | ST-4 | `switch (n)` with `n: u16` and `case K:` where `const K: u8 = 7`, `n = 7`; and the `string-parser` corpus | accepted; strict C builds; prints the `case K:` branch's line; the corpus output is unchanged | AR-7 (widening converts implicitly) |
 
 ### Generic parity (#224, #229, #231, #237)
@@ -59,16 +62,16 @@ N/A — full verify only (no test map). Task verify uses the named suites; phase
 
 | # | Input / Scenario | Expected Output / Behavior | Source |
 |------|------------------|----------------------------|--------|
-| ST-13 | `let p: raw i32 = unsafe raw i32(&v); unsafe { p += 1; }`; and the same `p += 1;` outside `unsafe` | the first is accepted and builds strict; the second reports `error E10602: pointer arithmetic requires 'unsafe'` | #235, AR-13, spec 04 §4 §7 |
-| ST-14 | `func f<T>(x: T, n: i32): T { unsafe { return x + n; } }` called with a `raw i32`; and `struct W<T> { v: T; }` with `unsafe { return c.v + x; }` at `W<raw i32>` | both accepted and build strict; the same bodies without `unsafe` report `error E10602` | #236, AR-13 |
+| ST-13 | `let a: i32[3] = [10, 20, 30]; let p: raw i32 = unsafe raw i32(&a[0]); unsafe { p += 1; }` then print `unsafe p[0]`; and the same `p += 1;` outside `unsafe` | the first is accepted, builds strict, and prints `20` (one element step); its emitted store statement is the one the `unsafe { p = p + 1; }` twin emits; the second reports `error E10602: pointer arithmetic requires 'unsafe'` | #235, AR-13, spec 04 §4 §7 |
+| ST-14 | `func f<T>(x: T, n: i32): T { unsafe { return x + n; } }` called with a `raw i32` into `[10, 20, 30]` and `n = 2`; and `struct W<T> { v: T; }` with `unsafe { return c.v + x; }` at `W<raw i32>` | both accepted, build strict, and print `30` through the returned pointer, as the concrete twins do; the same bodies without `unsafe` report `error E10602` | #236, AR-13 |
 
 ### Header macros (#240)
 
 | # | Input / Scenario | Expected Output / Behavior | Source |
 |------|------------------|----------------------------|--------|
 | ST-15 | `ffi execmem { func AvailMem(requirements: u32): u32; }` in module `probe.av`, `--profile hosted-amiga` | exit 1; `error E11101: duplicate declaration of 'AvailMem' in module 'probe.av'` at `AvailMem`, help naming the header macro; no C written | #240, AR-3, AR-6 |
-| ST-16 | a user `ffi` binding to a name no header defines (`func clorraineProbeHelper(n: i32): i32;`), on `host` and `hosted-amiga` | the checker accepts it (exit 0, C written; the binding itself is the user's to link) | AR-6 (only header macros are rejected; header prototypes with another C type are #243, out of scope) |
-| ST-17 | `compiler/src/codegen/c_macros.txt` | contains `AvailMem`; is sorted bytewise; every function-like macro `-dM` reports on each SDK leg is in it (the C-name integrity suite) | AR-6 |
+| ST-16 | a user `ffi` binding to a name no header defines (`func clorraineProbeHelper(n: i32): i32;`), on `host` and `hosted-amiga`; and the ST-15 module (`AvailMem`) on `host` | the checker accepts each (exit 0, C written; the binding itself is the user's to link): a name listed only for other profiles is not rejected | AR-6, 03-02 (only the compiling profile's header macros are rejected; header prototypes with another C type are #243, out of scope) |
+| ST-17 | `compiler/src/codegen/c_macros.txt` | contains `AvailMem` tagged `hosted-amiga` and `hosted-amiga-13`; does not contain `abs` for `host`; is sorted bytewise by name; every function-like macro each SDK leg's unit `-dM` reports is listed with that leg's profile (the C-name integrity suite) | AR-6, 03-02 |
 
 ### Read errors (#66)
 
@@ -83,10 +86,10 @@ N/A — full verify only (no test map). Task verify uses the named suites; phase
 | # | Input / Scenario | Expected Output / Behavior | Source |
 |------|------------------|----------------------------|--------|
 | ST-21 | `gate.select(["docker/scripts/a1200-workbench-smoke.sh"])` | legs `["sdk-a1200-workbench"]` | #241, AR-9 |
-| ST-22 | `fault-cleanup-walker.c`; `rtg-smoke.sh`; `emulator.sh`; `Makefile` | `{sdk-a500-fault-cleanup, sdk-a1200-addons}`; `{sdk-a1200-rtg, sdk-a4000-rtg-piv}`; `{verify}`; `{check}` | AR-9 |
-| ST-23 | every file in `docker/scripts/` that is a gate script, fixture, or shared helper | selects at least one leg other than `check` | AR-9 |
+| ST-22 | `fault-cleanup-walker.c`; `colorwheel-probe.c`; `rtg-smoke.sh`; `emulator.sh`; `Makefile` | `{sdk-a500-fault-cleanup, sdk-a600-services, sdk-a1200-workbench, sdk-a1200-addons}`; `{sdk-a1200-ks30-addons}`; `{sdk-a1200-rtg, sdk-a4000-rtg-piv}`; `{verify}`; `{check}` | AR-9, 03-04 §Gate table |
+| ST-23 | every file in `docker/scripts/` | selects a leg through a rule other than the `check` fallback, or is on the test's explicit host-tool list (03-04 §Gate) | AR-9 |
 | ST-24 | 400 compiles `vc +/opt/amiga/bin/vc.config -c99 -c` in the SDK image (one-off, recorded in the plan) | 0 failures | #103, AR-10 |
-| ST-25 | the eight vbcc callers (03-04 §vbcc) | each passes `+/opt/amiga/bin/vc.config` when it exists; no `No config file!` retry remains | AR-10 |
+| ST-25 | the six vbcc invokers (03-04 §vbcc table) | each passes `+/opt/amiga/bin/vc.config` when it exists; no `No config file!` retry remains in them or in the assessment template; `spec/17-codegen.md` and `clorraine_driver_spec_test.rs` are byte-identical to the base | AR-10 |
 | ST-26 | `examples/amiga/gui.clo`; `make sdk-a500-gui` | no literal `toCString(stringOf("…"))` call argument remains (the intentional `String` uses stay); the gate's capture, crops, and report line are unchanged | #194, AR-11 |
 
 ## Test Categories
@@ -105,7 +108,7 @@ N/A — full verify only (no test map). Task verify uses the named suites; phase
 
 | Test File | Description | Priority |
 | --------- | ----------- | -------- |
-| `compiler/tests/candidate_fixes_impl_test.rs` | the label conversion helper's edge values (`i8` −128/127, `u32` max); nested negation folding; the shims' `Read` pinned in source (`ferror`, `-1`) | High |
+| `compiler/tests/candidate_fixes_impl_test.rs` | the label conversion helper's edge values (`i8` −128/127, `u32` max); nested negation folding; one report per generic site across two offending instances; the shims' `Read` pinned in source (`ferror`, `-1`) | High |
 
 ### End-to-End Tests
 
@@ -119,4 +122,4 @@ N/A — full verify only (no test map). Task verify uses the named suites; phase
 - [ ] Spec tests written before implementation and seen failing (red)
 - [ ] All pass after implementation (green)
 - [ ] Impl tests for the edges
-- [ ] No regressions (`make gate` per phase; close-out `make gate`, `make asan`, `make verify`)
+- [ ] No regressions (`make gate` per phase; the close-out `make gate`, whose selection runs `asan` and `verify` once each)

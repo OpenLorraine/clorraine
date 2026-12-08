@@ -33,17 +33,17 @@ Reproduced on `develop` 8834ef36 (2026-12-08) with `target/debug/clc --profile h
 | `compiler/src/sema/expr.rs` | `check_name_read` (:153), `qualified_receiver_type` (:1121) | imported/qualified enum receivers and an imported built-in `Box` (#230, #232) |
 | `compiler/src/sema/call.rs` | dotted callee typing | `len()` on an imported/qualified enum (#230) |
 | `compiler/src/sema/mod.rs` | `name_is_value` (:1889), `is_box_name` (:1934) | the import of `std.mem`'s `Box` (#232) |
-| `compiler/src/own/expr.rs` | compound pointer-arithmetic gate (:1762, :5435) | consult the `unsafe` depth (#235) |
+| `compiler/src/own/expr.rs` | `check_assign`'s compound pointer-arithmetic gate (:1762) reports without consulting `unsafe_depth`; the plain `p ± n` gate (:839), the raw-index gate (:765), and the element-store gate (:5435) already consult it | consult the `unsafe` depth at :1762 (#235) |
 | `compiler/src/codegen.rs` | `ffi` clash check, `E11101` (:600–640); `C_NAMES` (:1666) | reject a header function-like macro name (#240) |
 | `compiler/src/codegen/c_names.txt` | header and runtime names, kept complete by the C-name integrity suite | unchanged; a sibling `c_macros.txt` is added (AR-6) |
-| `compiler/tests/c_name_integrity_impl_test.rs` | re-derives the header names per leg (`-dM` at :772) | also derive the function-like macro names and check `c_macros.txt` |
+| `compiler/tests/c_name_integrity_impl_test.rs` | re-derives the header names per leg (`-dM` at :772, plus the vbcc leg's directory scan at :777) | also derive the function-like macro names from the unit `-dM` alone, with each leg's profile, and check `c_macros.txt` |
 | `stdlib/std.io.clo` | `readFile` (:50), doc comment (:47–49, module :9–11) | state the `-1` contract (#66) |
 | `compiler/runtime/shim_host.c` | `Read` (:645) = `fread` count | `-1` on `ferror` with no bytes moved (#66) |
 | `compiler/runtime/shim_hosted_amiga.c` | `Read` (:1944) = `fread` count | the same (#66) |
 | `compiler/runtime/shim_freestanding.c` | `Read` (:300) traps `E11214` | unchanged |
 | `spec/appendix-stdlib.md` | §4 status convention; no `std.io` rows | a `readFile` row (AR-8) |
 | `tools/gate/gate.py` | RULES (:126); the Amiga rule matches `docker/scripts/sdk-*`, which no gate script is named | per-gate legs (#241) |
-| `compiler/tests/{c_name_integrity_spec,c_name_integrity_impl,clorraine_driver_spec,evaluation_order_and_temporaries_spec}_test.rs`, `docker/scripts/{corpus-amiga,smoke-test,bench-shape}.sh`, `tools/assessment/emit-all.sh` | vbcc callers using `+aos68k` (one already uses the explicit config) | explicit `+/opt/amiga/bin/vc.config`; drop the retries in `corpus-amiga.sh` and `bench-shape.sh` (#103) |
+| `compiler/tests/{c_name_integrity_spec,evaluation_order_and_temporaries_spec}_test.rs`, `docker/scripts/{corpus-amiga,smoke-test,bench-shape}.sh`, `tools/assessment/emit-all.sh` | the six vbcc invokers (one already uses the explicit config; five keep a `No config file!` retry) | explicit `+/opt/amiga/bin/vc.config`; drop every retry (#103; 03-04 §vbcc table) |
 | `examples/amiga/gui.clo` | 19 `toCString(stringOf("…"))` call arguments | pass the literals (#194) |
 
 ## Gaps Identified
@@ -67,6 +67,7 @@ The gaps are the "Today" column above; the governing designs are 03-01..03-04.
 | ---- | ---------- | ------ | ---------- |
 | R1 rejects a fitting typed-constant label someone relies on | Low | Low | in-tree code has none (01 §Compatibility); CHANGELOG names it |
 | `c_macros.txt` includes object-like macros or misses a leg | Med | Med | the integrity suite extracts only `#define NAME(` and runs on every leg (03-02) |
+| The list rejects a binding that builds today (a vbcc directory-scan macro such as `abs`, or an Amiga-only macro on `host`) | Med | High | unit `-dM` only, tagged by profile and checked for the compiling profile; the spec tests binding `abs`, `Write`, `Open`, `Read`, `Close` stay green (03-02) |
 | A `Read` error return breaks a caller that adds the count | Low | Med | all three callers stop on `<= 0` (02, checked) |
 | Per-gate legs miss a shared helper | Med | Med | unit tests over every file in `docker/scripts/` (ST-23) |
 | The A1200 Workbench gate stall (#242) during the close-out `verify` | Med | Low | the gate retries once (7e55eb5f) |

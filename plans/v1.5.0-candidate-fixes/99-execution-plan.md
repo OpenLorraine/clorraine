@@ -56,7 +56,7 @@ phases (AR-14).
 **Reference**: 03-01 §Labels, §Instances, §Names · AR-7, AR-12
 
 - [ ] 1.1.1 [spec-author] Write ST-1..ST-12 in `compiler/tests/candidate_fixes_spec_test.rs`, one group per issue
-- [ ] 1.1.2 Run them on the phase baseline — every case fails (red); record the observed outputs
+- [ ] 1.1.2 Run them on the phase baseline — every case fails (red) except the controls ST-3, ST-4, and the accepted half of ST-5 (07 §Coverage Goals); record the observed outputs
 
 ### Step 1.2: Implementation
 
@@ -67,7 +67,7 @@ phases (AR-14).
 
 ### Step 1.3: Implementation tests & hardening
 
-- [ ] 1.3.1 Impl cases for the label conversion edges and nested negation — `compiler/tests/candidate_fixes_impl_test.rs`
+- [ ] 1.3.1 Impl cases for the label conversion edges and nested negation, and for multiplicity: `sw<T>` with `case 257:` called at `u8` and at `i8` reports one `E10202`, at the first instance, and `lt` called with two offending triples reports one `E10200` — `compiler/tests/candidate_fixes_impl_test.rs`
 - [ ] 1.3.2 Remove the known-limitations rows for #224, #229–#234, #237 (docs and site); CHANGELOG "now rejected"; phase review (correctness + semantics reviewer, AR-14); fixes for critical/major findings
 
 **Task verify**: `cargo test --test candidate_fixes_spec_test --test candidate_fixes_impl_test` (in the container)
@@ -89,7 +89,7 @@ phases (AR-14).
 
 ### Step 2.2: Implementation
 
-- [ ] 2.2.1 Compound pointer arithmetic consults the `unsafe` depth — `compiler/src/own/expr.rs` (:1762, :5435)
+- [ ] 2.2.1 Compound pointer arithmetic consults the `unsafe` depth — `compiler/src/own/expr.rs` (`check_assign`, :1762; the other gates already consult it)
 - [ ] 2.2.2 A `raw` instance's `x + n` is typed `raw` — `compiler/src/own/instance_check.rs`, `compiler/src/sema/ops.rs`; ST-13, ST-14 pass (green)
 
 ### Step 2.3: Implementation tests & hardening
@@ -116,12 +116,12 @@ phases (AR-14).
 
 ### Step 3.2: Implementation
 
-- [ ] 3.2.1 Extract the function-like macros in the C-name integrity suite and write `compiler/src/codegen/c_macros.txt` from its report (03-02)
-- [ ] 3.2.2 Reject a user `ffi` name in the list with `E11101` and the macro help — `compiler/src/codegen.rs`; ST-15..ST-17 pass (green)
+- [ ] 3.2.1 Extract the function-like macros from each leg's unit `-dM` (not the vbcc directory scan) with their profiles in the C-name integrity suite and write `compiler/src/codegen/c_macros.txt` from its report (03-02)
+- [ ] 3.2.2 Reject a user `ffi` name listed for the compiling profile with `E11101` and the macro help — `compiler/src/codegen.rs`; ST-15..ST-17 pass (green); the spec tests 03-02 names (`abs`, `Write`, `Open`/`Read`/`Close`) stay green
 
 ### Step 3.3: Implementation tests & hardening
 
-- [ ] 3.3.1 Impl cases: the list is sorted and free of object-like macros; an embedded module's `ffi` is not checked — `compiler/tests/candidate_fixes_impl_test.rs`
+- [ ] 3.3.1 Impl cases: the list is sorted, free of object-like macros, and every profile tag is a known profile; an embedded module's `ffi` is not checked — `compiler/tests/candidate_fixes_impl_test.rs`
 - [ ] 3.3.2 Known limitations (§ emitted names: the macro case); CHANGELOG "now rejected"; phase review (correctness + semantics + emission-integrity auditor); fixes
 
 **Task verify**: `cargo test --test candidate_fixes_spec_test --test c_name_integrity_impl_test`
@@ -144,7 +144,7 @@ phases (AR-14).
 ### Step 4.2: Implementation
 
 - [ ] 4.2.1 `Read` returns `-1` on an error with no bytes moved — `compiler/runtime/shim_host.c`, `compiler/runtime/shim_hosted_amiga.c` (03-03)
-- [ ] 4.2.2 The contract in `stdlib/std.io.clo` (module and `readFile` doc comments) and an appendix-stdlib `readFile` row (AR-8); ST-18..ST-20 pass (green)
+- [ ] 4.2.2 The contract in `stdlib/std.io.clo` (module and `readFile` doc comments), an appendix-stdlib `readFile` row in a new §4.1, `docs/c-to-clorraine.md`, and `site/language/from-c.md` (AR-8; 03-03); ST-18..ST-20 pass (green)
 
 ### Step 4.3: Implementation tests & hardening
 
@@ -166,21 +166,21 @@ phases (AR-14).
 **Reference**: 03-04 · AR-9, AR-10, AR-11
 
 - [ ] 5.1.1 [spec-author] Write ST-21..ST-23 in `tools/gate/tests/` and ST-25, ST-26 (source checks) in `compiler/tests/candidate_fixes_impl_test.rs`
-- [ ] 5.1.2 Run them on the phase baseline — all fail (red)
+- [ ] 5.1.2 Run them on the phase baseline — all fail (red) except the controls (the `Makefile` case of ST-22, the unchanged-capture half of ST-26)
 
 ### Step 5.2: Implementation
 
 - [ ] 5.2.1 Per-gate rules, fixture rules, the shared-helper rule; new legs in `LEG_ORDER` and `SUBSUMED_BY["verify"]` — `tools/gate/gate.py`; AGENTS.md's `make gate` row (03-04 §Gate)
-- [ ] 5.2.2 Explicit `+/opt/amiga/bin/vc.config` in the eight callers; remove the retries (03-04 §vbcc); record ST-24's 400-compile run
+- [ ] 5.2.2 Explicit `+/opt/amiga/bin/vc.config` in the six invokers; remove the retries and update the assessment template (03-04 §vbcc table); run `make -C docker smoke`, `make bench-shape`, and the two spec tests' vbcc legs once; record ST-24's 400-compile run
 - [ ] 5.2.3 Direct literals in `examples/amiga/gui.clo` (03-04 §Example); ST-21..ST-26 pass (green)
 
 ### Step 5.3: Implementation tests & hardening
 
 - [ ] 5.3.1 Gate selector unit tests for overlapping rules (a shim plus a gate script selects `verify` once) — `tools/gate/tests/`
-- [ ] 5.3.2 CHANGELOG; phase review (correctness + amiga-platform reviewer); fixes
+- [ ] 5.3.2 CHANGELOG; the known-limitations row for a bare `vc +aos68k` (03-04 §vbcc; docs and site); phase review (correctness + amiga-platform reviewer); fixes
 
 **Task verify**: `make gate-test` and `cargo test --test candidate_fixes_impl_test`
-**Verify (gate)**: `make gate BASE=<phase baseline tree>` (selects `sdk-a500-gui` for `gui.clo`)
+**Verify (gate)**: `make gate BASE=<phase baseline tree>` (selects `verify` for `examples/amiga/gui.clo`, which runs `sdk-a500-gui`, and for the changed gate scripts)
 
 ---
 
@@ -189,12 +189,12 @@ phases (AR-14).
 > **Phase baseline tree**: _(recorded by the exec-plan skill)_
 > **Reasoning**: medium — whole-plan gates and bookkeeping
 
-- [ ] 6.1 Close-out gate: `make gate BASE=<plan baseline>` and `make asan`, then `make verify` once (AR-15)
+- [ ] 6.1 Close-out gate: preview `make gate BASE=<plan baseline> DRY=1` and confirm it selects `asan` and `verify` (the plan's diff holds both shims, `own/expr.rs`, and `gui.clo`), then run `make gate BASE=<plan baseline>`, which runs each once; run `make asan` or `make verify` directly only for a leg the preview did not select, so `verify` runs once (AR-15)
 - [ ] 6.2 Whole-diff review (correctness + semantics + amiga-platform); fixes for critical/major findings
 - [ ] 6.3 Known limitations re-evaluated (docs and site); CHANGELOG reconciled with the commits; release index and roadmap updated (AR-18)
 - [ ] 6.4 Ask the owner once, then close the fifteen issues, each with its commits; move their board cards to Done (AR-17)
 
-**Verify (gate)**: `make gate BASE=<plan baseline>` + `make asan` + `make verify`
+**Verify (gate)**: `make gate BASE=<plan baseline>`, which selects `asan` and `verify` (6.1); `verify` runs once
 
 ---
 
@@ -211,7 +211,7 @@ the shims; phase 5 changes the gate selector, so the phases before it use the cu
 
 ## Success Criteria
 
-1. ✅ All phases completed; ST-1..ST-26 pass, each seen failing first
+1. ✅ All phases completed; ST-1..ST-26 pass, each seen failing first except the named controls
 2. ✅ `make gate` per phase; close-out `make gate`, `make asan`, `make verify`
 3. ✅ No warnings; no dead code
 4. ✅ Known limitations, CHANGELOG, std.io and appendix-stdlib, release index, roadmap updated
