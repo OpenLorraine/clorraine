@@ -46,7 +46,7 @@ Workbench course lab a real repaint and native resize path (#99).
 
 | Finding | Severity | Disposition |
 |---|---|---|
-| Platform SR-001 / correctness RV-005: refresh lock held across user code | major | Fixed under the amended ruling; the GadTools loop delivers a sizable window's refresh the same way (SR-005) |
+| Platform SR-001 / correctness RV-005: refresh lock held across user code | major | Fixed under the amended ruling. SR-005: the GadTools loop keeps acknowledging every refresh itself and never delivers `EVENT_REFRESH` (delivering it invited a full redraw that wipes the gadgets, re-review SR-009); documented in the known limitations |
 | Platform SR-004 / correctness RV-004: stale emulator docs, no #99 limitation | major | Fixed: known limitations (guest media, emulator runs, sizable windows), site emulator, CLI reference, status, quick start, known-limitations summary, `--help` |
 | Correctness RV-001: VS Code `PathSetting` lacked `kickstart13.path` | major | Fixed; `tsc --noEmit` clean |
 | Platform SR-006: 2.0+ evidence on a 1.3 core row | minor | New registry row SDK-INT-010 (2.0, proven on 3.1 only) |
@@ -54,4 +54,15 @@ Workbench course lab a real repaint and native resize path (#99).
 | Correctness RV-009: CHANGELOG omitted the breaking part | minor | Added |
 | Correctness RV-010: fixture error paths leaked | minor | Fixed in both fixtures |
 | Platform Q1/Q2: A500 slow RAM; encrypted ROM version unchecked | question | Documented in the known limitations |
+
+## Re-review (b5875ba5)
+
+| Finding | Severity | Disposition |
+|---|---|---|
+| SR-007: the A500 header read moved the ROM handle's offset, so a copied ROM (path ending in a space) lost its first 16 bytes | major | Fixed: the check rewinds the handle and the copy seeks to 0; spec case `a_copied_kickstart_13_rom_is_the_whole_image` (fails without the fix) |
+| SR-008: `dt-order` could not see a leaked screen | minor | The A1200 gate runs the test-only walker before and after `dt-order` and requires equal screen and window counts |
+| SR-009: GadTools refresh delivery invited a redraw that wipes gadgets | minor | GadTools delivery reverted; documented |
+| SR-010: §14.8 understated the lifetime rule | minor | Amended under the owner's ruling of 2026-12-08 |
+| SR-011: a failed re-layout left the previous screen untracked | minor | A failed layout releases the picture |
+| SR-012: SDK-INT-010 in a core bundle | minor | Moved to `8-workbench` (advanced, 2.0) |
 

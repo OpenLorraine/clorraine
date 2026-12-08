@@ -1383,6 +1383,9 @@ BOOL cl_dt_draw(void *handle, void *window_handle, LONG x, LONG y)
             cl_window_release_ui(previous);
         }
         if (!laid_out) {
+            /* The class may still hold pens on the previous screen, which is
+             * no longer tracked; disposing the object releases them now. */
+            cl_dt_release_picture(object);
             return FALSE;
         }
     }

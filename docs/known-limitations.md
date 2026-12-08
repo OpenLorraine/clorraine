@@ -694,7 +694,11 @@ a build that fails part-way frees what it created and can be retried.
 Sizable Workbench windows (`openWorkbenchWindowSizable`) need Kickstart 2.0 or
 later and return null on 1.3. A refresh is acknowledged by the runtime before
 `EVENT_REFRESH` reaches the program, so the program redraws the whole window,
-not only the uncovered part; the GadTools event calls deliver it the same way.
+not only the uncovered part. The GadTools event calls (`gadgetWaitEvent`,
+`gadgetPollEvent`) never deliver `EVENT_REFRESH`: they refresh the gadgets
+themselves, and a program's own drawing in an uncovered part of a sizable
+GadTools window is not repainted. Use `waitEvent`/`pollEvent` for a window
+whose drawing must survive being covered.
 The A1200/KS3.1 gate proves the refresh after another window uncovers part of
 the window and the resize event after `SizeWindow`; a resize by dragging the
 sizing gadget, and Kickstart 2.0x, have no gate run.

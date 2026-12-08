@@ -439,6 +439,7 @@ sdk-advanced-build:
 	$(DOCKER_MAKE) exec CMD="m68k-amigaos-gcc -std=c99 -mcrt=nix20 -m68000 -fwrapv -O0 -Wall -Wextra -Werror -o build/amiga-sdk/workbench-start docker/scripts/workbench-start.c -lamiga -lm"
 	$(DOCKER_MAKE) exec CMD="m68k-amigaos-gcc -std=c99 -mcrt=nix20 -m68000 -fwrapv -O0 -Wall -Wextra -Werror -o build/amiga-sdk/workbench-post docker/scripts/workbench-post.c -lamiga -lm"
 	$(DOCKER_MAKE) exec CMD="m68k-amigaos-gcc -std=c99 -mcrt=nix20 -m68000 -fwrapv -O0 -Wall -Wextra -Werror -o build/amiga-sdk/irq-chain docker/scripts/irq-chain.c -lamiga -lm"
+	$(DOCKER_MAKE) exec CMD="m68k-amigaos-gcc -std=c99 -mcrt=nix20 -m68000 -O2 -Wall -Wextra -Werror -s -o build/amiga-sdk/walker docker/scripts/fault-cleanup-walker.c"
 	$(DOCKER_MAKE) exec CMD="m68k-amigaos-gcc -std=c99 -mcrt=nix20 -m68000 -fwrapv -O0 -Wall -Wextra -Werror -o build/amiga-sdk/wb-resize-driver docker/scripts/wb-resize-driver.c -lamiga -lm && ./target/debug/clorraine build --release --profile hosted-amiga examples/robustness/protocol/wb-resize.clo"
 
 sdk-a600-services: sdk-advanced-build

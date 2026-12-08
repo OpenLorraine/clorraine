@@ -43,7 +43,7 @@ program's output.
 ## Owner rulings (2026-12-08)
 
 - **§14.18 clipboard text** — the two rows `clipboardWriteText` / `clipboardReadText` (task 1.7), and the narrowed sentence "for a clip whose declared size matches its data it never reads past the clip's end"; the foreign-clip case is in the known limitations' clipboard hold-off entry.
-- **§14.8 datatypes** — `drawDTObject` lays the object out for the window's screen (`PDTA_Screen`, `PDTA_Remap`, `DTM_PROCLAYOUT`) and blits with `BltBitMapRastPort`; false for a null object or window or no bitmap; a drawn object keeps its window open until disposed, so its pens are released before the screen closes; Rules cell `layout + blit`.
+- **§14.8 datatypes** — `drawDTObject` lays the object out for the window's screen (`PDTA_Screen`, `PDTA_Remap`, `DTM_PROCLAYOUT`) and blits with `BltBitMapRastPort`; false for a null object or window or no bitmap; a drawn object keeps its window open until disposed, so its pens are released before the screen closes; Rules cell `layout + blit`. Amended the same day after the re-review: the window kept open is the one last drawn into (drawing into another window releases it), and a custom screen that closes first releases the object, after which `drawDTObject` returns false.
 
 ## Final review (60d8eaad..d84c2883, #153 part)
 

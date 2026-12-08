@@ -304,6 +304,10 @@ impl Emulator {
                 .media
                 .try_clone()
                 .map_err(|error| format!("cannot reopen the Kickstart image: {error}"))?;
+            // A clone shares the file offset, so the copy starts from the
+            // beginning whatever an earlier check read.
+            io::Seek::seek(&mut source, io::SeekFrom::Start(0))
+                .map_err(|error| format!("cannot copy the Kickstart image: {error}"))?;
             let mut destination = OpenOptions::new()
                 .write(true)
                 .create_new(true)

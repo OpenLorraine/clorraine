@@ -817,9 +817,11 @@ strings, `/N` is numeric, and `/S` is a switch; `/M`, `/T`, and `/F` are rejecte
 count. `drawDTObject` lays the object out for the window's screen
 (`PDTA_Screen`, `PDTA_Remap`, `DTM_PROCLAYOUT`) and blits the laid-out bitmap
 with `BltBitMapRastPort`; it returns false for a null object or window, or when
-no bitmap is produced. A drawn object keeps that window open (the window's
-close is deferred until the object is disposed), so the pens it took on the
-screen are released before the screen closes. `disposeDTObject` releases the
+no bitmap is produced. A drawn object keeps the window it was last drawn into
+open (that window's close is deferred until the object is disposed or drawn
+into another window), so the pens it took on the screen are released before
+the screen closes; a custom screen that closes first releases the object, and
+a later `drawDTObject` on it returns false. `disposeDTObject` releases the
 object.
 
 | API | Returns | Rules |

@@ -1423,7 +1423,8 @@ fn the_unbreakable_waits_are_unchanged() {
 
 /// `BeginRefresh` locks the screen's layers, so both event loops end a
 /// refresh before they return: a sizable window's `EVENT_REFRESH` reaches the
-/// program after `EndRefresh`, never with the lock still held.
+/// program after `EndRefresh`, never with the lock still held, and the
+/// GadTools loop acknowledges every refresh itself.
 #[test]
 fn a_refresh_ends_before_the_event_reaches_the_program() {
     let shim = shim();
@@ -1448,8 +1449,8 @@ fn a_refresh_ends_before_the_event_reaches_the_program() {
         &[
             "GT_BeginRefresh(handle->window);",
             "GT_EndRefresh(handle->window, TRUE);",
-            "handle->last_event.kind = CL_EVENT_REFRESH;",
-            "return TRUE;",
+            "GT_ReplyIMsg(msg);",
+            "continue;",
         ],
     );
 }

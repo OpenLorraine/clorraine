@@ -629,6 +629,29 @@ fn the_a500_profile_boots_the_a500_with_kickstart_13() {
     );
 }
 
+// A ROM path that ends in a space is copied into the private run, because
+// FS-UAE cannot take it as an option value. The A500 version check reads the
+// image's header first; the copy must still be the whole image, byte for byte.
+#[test]
+fn a_copied_kickstart_13_rom_is_the_whole_image() {
+    let s = Scratch::new("a500-copy");
+    let toolchain = s.toolchain("toolchain");
+    let body = format!(
+        "for argument in \"$@\"; do\n\
+           case \"$argument\" in --kickstart_file=*) cp \"${{argument#--kickstart_file=}}\" \"$TEST_LOG/staged.rom\" ;; esac\n\
+         done\n{SUCCESS}"
+    );
+    let emulator = s.fs_uae("fs-uae", "3.2.35", &body);
+    let rom = s.rom13("kick13.rom ", 34);
+    let args = run_args(&toolchain, Some(&emulator), Some(&rom), "hosted-amiga-13", &[]);
+    let output = s.run(&argv(&args), &[]);
+    exit(&output, 0);
+    let staged = fs::read(s.logs_path("staged.rom")).expect("the emulator received a ROM copy");
+    let source = fs::read(&rom).expect("read the ROM fixture");
+    assert_eq!(staged.len(), source.len(), "the staged copy has the image's length");
+    assert!(staged == source, "the staged copy is the image, byte for byte");
+}
+
 // The A500 needs a Kickstart 1.3 ROM, and each wrong ROM is an actionable
 // selection error before anything is built.
 #[test]

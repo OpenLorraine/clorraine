@@ -72,8 +72,8 @@ edge cases and their workarounds, is
 - **Menu labels are proven on Kickstart 1.3 custom screens.** Workbench and
   2.0+ screens use the same pens but no gate captures a menu there.
 - **Sizable Workbench windows need Kickstart 2.0.** `EVENT_REFRESH` asks for a
-  redraw of the whole window; the refresh and the `SizeWindow` resize are
-  proven on Kickstart 3.1 only.
+  redraw of the whole window, and the GadTools event calls never deliver it;
+  the refresh and the `SizeWindow` resize are proven on Kickstart 3.1 only.
 - **Device I/O that needs chip memory goes through chip memory.**
   `deviceDoIO` copies a buffer outside chip memory through a chip copy below
   Kickstart 2.0 and for `trackdisk.device`'s raw commands on every version (the

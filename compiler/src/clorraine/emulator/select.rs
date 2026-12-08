@@ -316,10 +316,14 @@ fn resolve_rom_for(os: HostOs, machine: Machine, explicit: Option<&str>) -> Resu
     // A plain image names its Kickstart version in the word at offset 12
     // (34 for 1.3); an encrypted image cannot be read without its key. The
     // header comes from the handle already validated above, so it is the
-    // same file.
+    // same file; the handle is rewound afterwards because a run may copy
+    // the image from it.
     if machine == Machine::A500 && size == ROM_256K {
         let mut start = [0u8; 16];
-        if io::Read::read_exact(&mut &media, &mut start).is_ok() {
+        let read = io::Read::read_exact(&mut &media, &mut start);
+        io::Seek::seek(&mut &media, io::SeekFrom::Start(0))
+            .map_err(|error| input_error(2, flag, &error.to_string()))?;
+        if read.is_ok() {
             let version = u16::from_be_bytes([start[12], start[13]]);
             let revision = u16::from_be_bytes([start[14], start[15]]);
             if version != 34 {

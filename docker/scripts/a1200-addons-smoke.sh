@@ -35,6 +35,7 @@ work_rel="${work#${repo_dir}/}"
 rom="${work}/ks31.rom"
 start_bin="${START_BIN:-build/amiga-sdk/workbench-start}"
 irq_chain_bin="build/amiga-sdk/irq-chain"
+walker_bin="build/amiga-sdk/walker"
 irq_probe_bin="build/clorraine/irq-probe/hosted-amiga/irq-probe"
 container="clorraine-a1200-addons-$$"
 net_port=12345
@@ -92,7 +93,7 @@ for entry in "${PROBES[@]}"; do
         exit 2
     fi
 done
-for bin in "${irq_chain_bin}" "${irq_probe_bin}"; do
+for bin in "${irq_chain_bin}" "${irq_probe_bin}" "${walker_bin}"; do
     if [ ! -f "${bin}" ]; then
         echo "a1200-addons-smoke: missing ${bin}; run make sdk-a1200-addons" >&2
         exit 2
@@ -152,6 +153,7 @@ for entry in "${PROBES[@]}"; do
     cp "$(probe_bin "${name}")" "${hd}/${name}"
 done
 cp "${irq_chain_bin}" "${hd}/irq-chain"
+cp "${walker_bin}" "${hd}/walker"
 cp "${irq_probe_bin}" "${hd}/irq-probe"
 chmod +x "${hd}/irq-chain"
 
@@ -166,7 +168,15 @@ CNEXT:optional-guide >CNEXT:guide.txt
 EOF
     for entry in "${PROBES[@]}"; do
         IFS='|' read -r name file _ <<< "${entry}"
+        # dt-order must leave no screen or window behind: the test-only
+        # walker counts both before and after it.
+        if [ "${name}" = "dt-order" ]; then
+            echo "CNEXT:walker before >CNEXT:dtorder.wb"
+        fi
         echo "CNEXT:${name} >CNEXT:${file}"
+        if [ "${name}" = "dt-order" ]; then
+            echo "CNEXT:walker after >CNEXT:dtorder.wa"
+        fi
     done
     echo "CNEXT:irq-chain >CNEXT:irqchain.txt \"CNEXT:irq-probe >CNEXT:irq.txt\""
     echo "Echo >CNEXT:done.txt \"done\""
@@ -320,6 +330,17 @@ fi
 
 # Every probe is checked, so one red run names all of its failures.
 status=0
+# The custom screen dt-order draws on must really close: a CloseScreen that
+# fails because a window is still open would leave both counts higher.
+counts() {
+    sed -n 's/.* \(screens [0-9]* windows [0-9]*\) .*/\1/p' "$1" 2>/dev/null | head -1
+}
+dt_before="$(counts "${hd}/dtorder.wb")"
+dt_after="$(counts "${hd}/dtorder.wa")"
+if [ -z "${dt_before}" ] || [ "${dt_before}" != "${dt_after}" ]; then
+    echo "a1200-addons-smoke: dt-order: screens/windows before '${dt_before}', after '${dt_after}'" >&2
+    status=1
+fi
 for entry in "${PROBES[@]}"; do
     IFS='|' read -r name file expected <<< "${entry}"
     if [ ! -f "${hd}/${file}" ]; then

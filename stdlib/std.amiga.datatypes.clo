@@ -64,7 +64,8 @@ export func dtColors(borrow object: DTObject): i32 {
 /// until it is disposed or drawn on another screen. So a drawn picture keeps
 /// the window open: closing the window waits until the picture is disposed.
 /// A custom screen that closes first releases the picture together with the
-/// window, and drawing the released picture returns false.
+/// window, and so does a layout that fails; drawing a released picture
+/// returns false.
 export func drawDTObject(borrow object: DTObject, borrow window: Window,
                          x: i32, y: i32): bool {
     return cl_dt_draw(object, window, x, y);

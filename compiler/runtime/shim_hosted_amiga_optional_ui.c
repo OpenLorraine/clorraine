@@ -320,14 +320,6 @@ BOOL cl_gt_next_event(void *window_handle, BOOL wait)
         if (msg->Class == IDCMP_REFRESHWINDOW) {
             GT_BeginRefresh(handle->window);
             GT_EndRefresh(handle->window, TRUE);
-            /* As for the plain event loop: a sizable window's exposed area is
-             * the program's to redraw, so its refresh is delivered. */
-            if (handle->sizable) {
-                (void)cl_window_fill_event(handle, msg);
-                handle->last_event.kind = CL_EVENT_REFRESH;
-                GT_ReplyIMsg(msg);
-                return TRUE;
-            }
             GT_ReplyIMsg(msg);
             continue;
         }
