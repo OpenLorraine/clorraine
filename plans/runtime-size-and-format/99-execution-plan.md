@@ -1,7 +1,7 @@
-# Task T-09.4: Runtime size and integer formatting on the 68000 (#85, #86, #87)
+# Task T-09.4: Amiga runtime size, format, and fixes (#85, #86, #87, #142, #145, #95, #146)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 3/7 tasks (43%)
+> **Progress**: 5/7 tasks (71%)
 > **Reasoning**: high — runtime shim change on every Amiga program; measured on the bench lens
 > **Release**: v1.5.0 milestone (Committed); B1 — runtime shim only, no `codegen/`, `ir/`, or `own/` change
 
@@ -28,8 +28,8 @@ program's output.
 - [x] 1.1 Spec suite `compiler/tests/runtime_size_spec_test.rs`: no formatted-output engine with only a fault line (float control still links it); exact fault line and exit 20; hello links no amiga.lib port or DOS stub; integer boundary values on both profiles, debug and release ✅ red on base: the engine, `CreatePort`, and `Lock` are linked (nm)
 - [x] 1.2 #85 + #87 in `compiler/runtime/shim_hosted_amiga.c` ✅ fault tests green
 - [x] 1.3 #86 inline DOS calls and shim-local ports (main shim and the optional services suffix) ✅ suite 4/4; vbcc builds the shim; hello `.text` 23,680 → 6,676 (hosted-amiga), 23,628 → 6,624 (hosted-amiga-13)
-- [ ] 2.1 Bench: `make bench-base COMMIT=<develop>` + `make bench` + `make bench-compare` with `REQUIRE` on `strings` instructions and the scored `.text`
-- [ ] 2.2 Amiga platform: corpus-amiga, run-fault-amiga, and the FS-UAE legs that use ports and DOS (`make gate` selects `verify`)
+- [x] 2.1 Bench: `make bench-base COMMIT=<develop>` + `make bench` + `make bench-compare` with `REQUIRE` on `strings` instructions and the scored `.text` ✅ `compare: passed`: `.text` −42.4% to −71.7% on all eight; `strings` −18.5% net instructions
+- [x] 2.2 Amiga platform: corpus-amiga, run-fault-amiga, and the FS-UAE legs that use ports and DOS (`make gate` selects `verify`) ✅ combined `make gate BASE=ddca0a5d` (asan, verify, site-check) passed on `3ee533c1`, incl. `irq-handler-fault` (A500/KS1.3), `clip-text` (A1200), the regenerated menu crops
 - [ ] 2.3 Review: correctness reviewer + amiga-platform-reviewer (+ memory-safety auditor for the port lifetime)
 - [ ] 2.4 Known limitations re-evaluated; CHANGELOG; close #85, #86, #87
 

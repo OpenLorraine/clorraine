@@ -1,7 +1,7 @@
 # Task T-09.3: v1.5.0 small fixes (#138, #154, #144, #214, #152)
 
 > **Type**: Task (lightweight) · **CodeOps Artifact Schema**: 1
-> **Progress**: 10/11 tasks (91%)
+> **Progress**: 11/11 tasks (100%)
 > **Reasoning**: medium — five bounded fixes, each with its own regression check
 > **Release**: v1.5.0 milestone (Committed); B1 gate rule — no `codegen/`, `ir/`, or `own/` move/drop/lowering change
 
@@ -40,7 +40,7 @@ that fails without the fix and a known-limitations update.
 - [x] 5.1 #152 reproduce on winbox; implement console-control handling that stops FS-UAE and removes the folder ✅ the crate forbids unsafe, so no console handler: the driver starts itself as a guard (`__emulator-guard`) in a separate process group, holding a pipe; no `done` before EOF ⇒ kill FS-UAE, remove the run (only a `clorraine-emulator-*` dir directly in the temp folder). Linux spec case (SIGINT to the driver's group, emulator ignoring it) red on base (emulator outlives), green in 0.4 s
 - [x] 5.2 #152 verify on winbox (desktop session); docs §17 and `docs/windows-cli.md` updated ✅ real CTRL_C_EVENT to the driver console, pinned rc24 + FS-UAE 3.2.35: base left `clorraine-emulator-7796-0`; head left 0 emulators and 0 folders; winbox restored (rc24 uninstalled, ProgramData and kit removed); docs rows removed
 - [x] 6.1 Known limitations re-evaluated (both files); CHANGELOG Unreleased entries ✅ #138 and #152 rows removed, §14 #154 row removed and the release-programs row states the plain-line case, §22 rewritten (#144); CHANGELOG entries for #138, #152, #154
-- [ ] 6.2 Gate (`make gate BASE=<task baseline>`), review per AGENTS.md dispatch, close the five issues
+- [x] 6.2 Gate (`make gate BASE=<task baseline>`), review per AGENTS.md dispatch, close the five issues ✅ `make gate BASE=ddca0a5d` → check + ubsan + site-check passed on `cbd1874f`; after the review fixes the combined gate (asan 46 suites, full `verify`, site-check) passed on `3ee533c1`; correctness review: 4 minors fixed
 
 **Verify**: `make gate BASE=<task baseline tree>`; FS-UAE capture for #214; winbox run for #152
 
