@@ -323,3 +323,73 @@ func main(): i32 {
     assert!(reports[0].0.starts_with("E10200: cannot convert 'u32' to 'i32' implicitly"), "{reports:?}");
     assert_eq!(reports[0].1, at(source, "return (x", "x + y"));
 }
+
+/// Asserts that the generic `source` reports exactly one `expected` error at
+/// the first `needle` after `context`.
+fn reject_once(tag: &str, source: &str, expected: &str, context: &str, needle: &str) {
+    let reports = errors(tag, source);
+    assert_eq!(reports.len(), 1, "{tag}: {reports:?}");
+    assert!(reports[0].0.starts_with(expected), "{tag}: {reports:?}");
+    assert_eq!(reports[0].1, at(source, context, needle), "{tag}");
+}
+
+#[test]
+fn generic_arithmetic_over_a_mixed_sum_is_judged_by_the_computed_type() {
+    let source = "\
+module m;
+func f<T, U, V>(x: T, y: U, z: V): V { return (x + y) / z; }
+func main(): i32 {
+    let a: u32 = 3;
+    let b: u32 = 0;
+    let c: i32 = -1;
+    let r = f(a, b, c);
+    return r;
+}
+";
+    reject_once("arithmetic-mixed-sum", source, "E10200: cannot convert 'u32' to 'i32' implicitly", "return (x", "(x + y)");
+}
+
+#[test]
+fn a_float_sum_times_an_integer_reports_before_its_ordering() {
+    let source = "\
+module m;
+func f<T, U, V>(x: T, y: U, z: V): bool { return (x + y) * z > 0; }
+func main(): i32 {
+    if (f(1.5, 2.5, 3)) { return 1; }
+    return 0;
+}
+";
+    reject_once("float-sum-product", source, "E10200: cannot convert 'f64' to 'i32' implicitly", "return (x", "(x + y)");
+}
+
+#[test]
+fn a_complement_of_a_float_sum_reports_the_operator() {
+    let source = "\
+module m;
+func f<T>(x: T, y: T): T { return ~(x + y); }
+func main(): i32 {
+    let r = f(1.5, 2.5);
+    if (r > 0.0) { return 1; }
+    return 0;
+}
+";
+    reject_once("complement-float-sum", source, "E10222: operator '~' is not defined for 'f64'", "~(", "(x + y)");
+}
+
+#[test]
+fn a_literal_beside_a_mixed_sum_is_judged_against_the_type_the_instance_emits() {
+    // The instance emits `x + y` in the right operand's type, so a literal
+    // that does not fit that type stays rejected even where the concrete sum
+    // is wider: accepting it would compare a narrowed value.
+    let source = "\
+module m;
+func f<T, U>(x: T, y: U): bool { return (x + y) == 300; }
+func main(): i32 {
+    let a: u16 = 1;
+    let b: u8 = 2;
+    if (f(a, b)) { return 1; }
+    return 0;
+}
+";
+    reject_once("literal-mixed-sum", source, "E10202: literal does not fit 'u8'", "==", "300");
+}

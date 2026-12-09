@@ -3843,8 +3843,23 @@ fn check_opaque_arithmetic(
                 continue;
             }
             let bindings = crate::types::instance_bindings(&params, &instance.args);
-            let left = resolve_opaque_operand(sema, &operation.function, &operation.left, &bindings);
-            let right = resolve_opaque_operand(sema, &operation.function, &operation.right, &bindings);
+            // An operand that is an operation typed with a declaration
+            // fallback takes the type the instance computes for it, when it
+            // computes one, as the concrete operator types `(a + b)`.
+            let computed = |operand: &crate::sema::OpaqueOperand| {
+                if operand.literal || !fallback_operation_value(sema, &operation.function, operand.span) {
+                    return None;
+                }
+                operation_instance_type(sema, &operation.function, operand.span, &bindings)
+            };
+            let left_computed = computed(&operation.left);
+            let right_computed = computed(&operation.right);
+            let left = left_computed
+                .clone()
+                .unwrap_or_else(|| resolve_opaque_operand(sema, &operation.function, &operation.left, &bindings));
+            let right = right_computed
+                .clone()
+                .unwrap_or_else(|| resolve_opaque_operand(sema, &operation.function, &operation.right, &bindings));
             // An operand that is an operation already rejected here is
             // treated as an error. `+ - * /` then judge nothing more;
             // `% & | ^ << >>` still require the other operand to be an
@@ -3871,9 +3886,12 @@ fn check_opaque_arithmetic(
             };
             // Only a pair whose types are the instance's own is unified: a
             // literal takes its sibling's type, and an operation value typed
-            // with a declaration fallback is not evidence of its type.
-            let unified_here = |operand: &crate::sema::OpaqueOperand, ty: &Ty| {
-                !operand.literal && !open(ty) && !fallback_operation_value(sema, &operation.function, operand.span)
+            // with a declaration fallback is not evidence of its type unless
+            // the instance computed it.
+            let unified_here = |operand: &crate::sema::OpaqueOperand, ty: &Ty, computed: &Option<Ty>| {
+                !operand.literal
+                    && !open(ty)
+                    && (computed.is_some() || !fallback_operation_value(sema, &operation.function, operand.span))
             };
             // The report, if any, and whether the concrete checker still
             // types the rejected value: an operator rejected for its own
@@ -3894,8 +3912,8 @@ fn check_opaque_arithmetic(
                     operator_report(&right, operation.right.span)
                 };
                 (Some(report), false)
-            } else if unified_here(&operation.left, &left)
-                && unified_here(&operation.right, &right)
+            } else if unified_here(&operation.left, &left, &left_computed)
+                && unified_here(&operation.right, &right, &right_computed)
                 && crate::sema::numeric_pair_rejected(operation.op, &left, &right)
             {
                 (Some(conversion_rejected(&left, &right, operation.left.span)), true)
@@ -4453,9 +4471,7 @@ fn check_opaque_unaries(
         let Some(Callee::User(decl)) = program.callee(&unary.function) else {
             continue;
         };
-        if fallback_operation_value(sema, &unary.function, unary.operand.span) {
-            continue;
-        }
+        let fallback = fallback_operation_value(sema, &unary.function, unary.operand.span);
         let params = type_param_names(&decl.type_params);
         for (index, instance) in mono.instances().iter().enumerate() {
             if instance.function != unary.function {
@@ -4468,7 +4484,16 @@ fn check_opaque_unaries(
                 continue;
             }
             let bindings = crate::types::instance_bindings(&params, &instance.args);
-            let operand = resolve_opaque_operand(sema, &unary.function, &unary.operand, &bindings);
+            // An operation value typed with a declaration fallback is judged
+            // by the type the instance computes for it, when it computes one.
+            let operand = if fallback {
+                match operation_instance_type(sema, &unary.function, unary.operand.span, &bindings) {
+                    Some(computed) => computed,
+                    None => continue,
+                }
+            } else {
+                resolve_opaque_operand(sema, &unary.function, &unary.operand, &bindings)
+            };
             if !crate::sema::rejected_unary_operand(unary.op, &operand) {
                 continue;
             }
