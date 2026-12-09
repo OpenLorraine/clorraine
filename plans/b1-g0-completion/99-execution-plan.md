@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 23:07
-> **Progress**: 6/40 tasks (15%)
+> **Last Updated**: 2026-12-09 23:23
+> **Progress**: 8/40 tasks (20%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -46,10 +46,10 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 - [x] 1.2.2 #244, #248, #249 (both shapes) — `sema/expr.rs`, `sema/call.rs` (03-01) ✅ (completed: 2026-12-09 22:48). ST-4, ST-7, ST-8 green; library and candidate suites green; host corpus C identical
 - [x] 1.2.3 #246, #247 (unknown/type-parameter exemption, opaque-operand record for every generic scrutinee shape, label suppression at a rejected instance), #250 — `sema/ops.rs`, `sema/stmt.rs`, `sema/mod.rs`, `own/instance_check.rs` (03-01) ✅ (completed: 2026-12-09 22:52). ST-5, ST-6, ST-9 green; library and candidate suites green; host and hosted-amiga corpus C identical (165 units). Mechanical test correction: ST-6's site helper matched the `c` inside `switch`; the case now locates the scrutinee after `switch (` (expectation unchanged)
 - [x] 1.2.4 #252: object-like macros in `c_macros.txt` (whole-unit derivation, reserved-shaped names listed, the alias filter, exact match on the pinned SDK legs); the keyword set (GCC's reserved words for the pinned GCC versions, each probed on the pinned legs, everywhere; vbcc words on `hosted-amiga`) with its help; the rc24 subset check recorded; binary search; retire `should_list_no_object_like_macro_when_the_sdk_legs_define_it`; update the "function-like" comments — `codegen.rs`, `codegen/c_macros.txt`, `c_name_integrity_impl_test.rs`, `candidate_fixes_impl_test.rs` (03-01 §#252); rc24-only macros resolved by the owner (AR-46) ✅ (completed: 2026-12-09 23:07). ST-10, ST-11 green; c_macros.txt 8,271 lines / 287,562 bytes (41 lines with `:rc24` tokens, AR-46); keyword set: 118 GCC words probed on the six SDK legs, Ubuntu GCC 15.2 and rc24 GCC 16.2.1b, 31 vbcc words probed with `vc +aos68k`; rc24 case green on the host; four-profile corpus C identical (281 units, no verdict change)
-- [ ] 1.2.5 ST-1..ST-11 green; the workspace suites stay green
+- [x] 1.2.5 ST-1..ST-11 green; the workspace suites stay green ✅ (completed: 2026-12-09 23:21). cargo test --workspace: 5,392 passed, 0 failed, 5 ignored
 
 ### Step 1.3: Implementation tests & hardening
-- [ ] 1.3.1 Impl cases: alias imports (`import { Color as C }`, rejection cases only: accepted alias values hit #150), a local shadowing the head, generic instances, once-per-site, a `popen`-style alias macro stays bindable and a `__*_va` stub does not — `compiler/tests/b1_g0_completion_impl_test.rs`
+- [x] 1.3.1 Impl cases: alias imports (`import { Color as C }`, rejection cases only: accepted alias values hit #150), a local shadowing the head, generic instances, once-per-site, a `popen`-style alias macro stays bindable and a `__*_va` stub does not — `compiler/tests/b1_g0_completion_impl_test.rs` ✅ (completed: 2026-12-09 23:23). 6 impl cases green
 - [ ] 1.3.2 Known limitations, `docs/` and `site/guide/known-limitations.md` (§8 rows removed or narrowed; the #258 residue: generic calls, array-literal bindings, qualified/alias values, the qualified label; §7 macro text, the whole-unit over-approximation, and that a newer host GCC can add keywords; #252 typedef/object names); CHANGELOG ("now rejected"; **Breaking:** for every #258 parity rejection of a program that builds today, #246, and the hosted-amiga suffix-only macro names); file the AR-39 follow-ups
 - [ ] 1.3.3 Phase review: correctness + memory-safety + emission-integrity (ST-29 over the phase) + semantics, in waves of two when the load is 10+; fixes for critical/major findings
 
