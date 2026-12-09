@@ -325,8 +325,13 @@ impl Checker<'_, '_> {
     /// Checks a `switch` statement: the scrutinee, each label, and each body.
     ///
     /// A `switch` is C-exact, and C rejects two labels with the same value
-    /// and a second `default`. Each `case` label is folded after its own
-    /// checks (an enum member to its value); a later label with a value an
+    /// and a second `default`. Each `case` label is checked as an initializer
+    /// of the scrutinee's type, so a label that does not convert implicitly
+    /// (`case ~0:` or a `u8` constant on an `i8` scrutinee) reports `E10200`
+    /// and one that does not fit reports `E10202`, as `let x: T = label;`
+    /// would; at a generic scrutinee that judgment is recorded for each
+    /// instance. Each label is folded after its own checks (an enum member
+    /// to its value); a later label with a value an
     /// earlier label of the same `switch` already has reports `E10229` at
     /// itself, and each `default` after the first reports `E10230`. A label
     /// whose own check reported (it does not fold, or does not fit the
@@ -344,9 +349,14 @@ impl Checker<'_, '_> {
                     self.require_constant(value, integer_scalar(&scrutinee));
                     // A label is a constant context: the folder above is its
                     // one reporter for a constant-only form such as `embed`.
+                    // The label is judged as an initializer of the
+                    // scrutinee's type (`let x: T = label;`), so it reports
+                    // exactly what that initializer reports; on a generic
+                    // scrutinee the conversion is recorded and judged at
+                    // each instance.
                     let saved_const_context = self.in_const_context;
                     self.in_const_context = true;
-                    self.check_value(value, Some(&scrutinee));
+                    self.check_into_slot(value, &scrutinee);
                     self.in_const_context = saved_const_context;
                     if self.diagnostics.error_count() == errors {
                         self.check_distinct_label(value, &scrutinee, &mut values);
