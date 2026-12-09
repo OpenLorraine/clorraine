@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 23:27
-> **Progress**: 9/40 tasks (22%)
+> **Last Updated**: 2026-12-10 00:39
+> **Progress**: 10/40 tasks (25%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -51,7 +51,7 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 ### Step 1.3: Implementation tests & hardening
 - [x] 1.3.1 Impl cases: alias imports (`import { Color as C }`, rejection cases only: accepted alias values hit #150), a local shadowing the head, generic instances, once-per-site, a `popen`-style alias macro stays bindable and a `__*_va` stub does not — `compiler/tests/b1_g0_completion_impl_test.rs` ✅ (completed: 2026-12-09 23:23). 6 impl cases green
 - [x] 1.3.2 Known limitations, `docs/` and `site/guide/known-limitations.md` (§8 rows removed or narrowed; the #258 residue: generic calls, array-literal bindings, qualified/alias values, the qualified label; §7 macro text, the whole-unit over-approximation, and that a newer host GCC can add keywords; #252 typedef/object names); CHANGELOG ("now rejected"; **Breaking:** for every #258 parity rejection of a program that builds today, #246, and the hosted-amiga suffix-only macro names); file the AR-39 follow-ups ✅ (completed: 2026-12-09 23:27). known limitations §7 (macros of both kinds, the alias filter, the rc24 tag, reserved words, the whole-unit over-approximation, newer GCC, #260), §8 (#244/#259 and #258 narrowed; #246-#250, #252 removed; #262 added), §18 #263, §20 #264, and the site summary; CHANGELOG rejections and Breaking items; issues #259-#264 filed (Inbox, proposed Release/Batch); docs_guide_spec_test green
-- [ ] 1.3.3 Phase review: correctness + memory-safety + emission-integrity (ST-29 over the phase) + semantics, in waves of two when the load is 10+; fixes for critical/major findings
+- [x] 1.3.3 Phase review: correctness + memory-safety + emission-integrity (ST-29 over the phase) + semantics, in waves of two when the load is 10+; fixes for critical/major findings ✅ (completed: 2026-12-10 00:39). Reviews: correctness (RV-001..RV-006), semantics (SR-001..SR-005), emission-integrity (no C change over 281 corpus units on four profiles; SR-E-001..SR-E-005 minor), memory-safety (no findings); major fixes e3b353c9, re-review RV-101 corrected in b52f4a01; ledger 05-findings.md. Phase gate `make gate BASE=dbd161ff…` passed on e3b353c9 (check, ubsan, asan, corpus-amiga, differential); b52f4a01 is in phase 2's gate range (base e3b353c9)
 
 **Task verify**: `make -C docker exec CMD="cargo test --test b1_g0_completion_spec_test --test b1_g0_completion_impl_test --test c_name_integrity_impl_test --test candidate_fixes_spec_test --test candidate_fixes_impl_test"`
 **Task verify evidence**: task 1.1.1 creates both new suites (the impl suite empty); `c_name_integrity_impl_test` runs 25 tests today (2026-12-09)
@@ -61,7 +61,7 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 
 ## Phase 2: B1 fixes and tooling
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Phase baseline tree**: commit e3b353c9 (gate base and review range `e3b353c9..HEAD`; the range starts with the phase 1 correction b52f4a01, gated here; scope: strict)
 > **Reasoning**: high — an approved `own/` route for intrinsic dot calls plus small tooling edits
 
 ### Step 2.1: Specification tests
