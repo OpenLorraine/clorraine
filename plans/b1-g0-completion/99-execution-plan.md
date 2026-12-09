@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 (preflight fixes applied)
-> **Progress**: 0/40 tasks (0%)
+> **Last Updated**: 2026-12-09 22:37
+> **Progress**: 2/40 tasks (5%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -33,13 +33,13 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 
 ## Phase 1: G0 checker gaps
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Phase baseline tree**: dbd161ff7cb0a5134157996782c3e9c6fc7e049c (HEAD bdce7792; scope: strict)
 > **Reasoning**: high — checker rules across sema, the instance audit, and the codegen-stage ffi check; parity with existing twins
 
 ### Step 1.1: Specification tests
 **Reference**: 03-01 · AR-3, AR-4, AR-16, AR-17, AR-23, AR-25..AR-28, AR-36, AR-42
-- [ ] 1.1.1 Write ST-1..ST-10 in `compiler/tests/b1_g0_completion_spec_test.rs`; create `compiler/tests/b1_g0_completion_impl_test.rs` (module doc, no cases yet); write ST-11 complete (both kinds, alias filter, exact both ways, pinned SDK legs) in `compiler/tests/c_name_integrity_impl_test.rs`
-- [ ] 1.1.2 Run them on the phase baseline — red except the controls (07 §Coverage Goals); record the observed outputs
+- [x] 1.1.1 Write ST-1..ST-10 in `compiler/tests/b1_g0_completion_spec_test.rs`; create `compiler/tests/b1_g0_completion_impl_test.rs` (module doc, no cases yet); write ST-11 complete (both kinds, alias filter, exact both ways, pinned SDK legs) in `compiler/tests/c_name_integrity_impl_test.rs` ✅ (completed: 2026-12-09 22:37)
+- [x] 1.1.2 Run them on the phase baseline — red except the controls (07 §Coverage Goals); record the observed outputs ✅ (completed: 2026-12-09 22:37). Red: spec suite 12 failed / 4 controls passed (ST-3 controls and qualified label `E10224`, ST-6 controls, ST-10 controls). ST-1/2/3/4/7/10 imported or bound forms accepted (exit 0); ST-5 accepted; ST-6 concrete and generic report the label `E10200` (`c.v` accepted); ST-8 two identical `E10212`; ST-9 `z += null` accepted and `z += 1` at the value (4:10). ST-11: 10,388 `missing:` pairs (6,711 new names; ~8,230 lines with today's 1,522), 0 `stale:`; `c_name_integrity_impl_test` 24/25, the candidate suites green
 
 ### Step 1.2: Implementation
 - [ ] 1.2.1 #258 judgment lookup at every twin site (conversions before the opaque-member return, labels, binary/unary/compound/ordering operators, conditions, `text()` and templates, array and conditional elements) and the judgment-only binding type (an initializer judged as the enum: a member, a conditional of members, a copy); `case lib.Color.blue:` keeps `E10224` — `sema/expr.rs`, `sema/stmt.rs`, `sema/ops.rs`, `sema/call.rs` (03-01 §#258)

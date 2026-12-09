@@ -2168,9 +2168,37 @@ fn function_like_name(line: &str) -> Option<&str> {
     rest[name.len()..].starts_with('(').then_some(name)
 }
 
-/// Every function-like macro the leg's view of the emitted unit defines, at
-/// every optimization level the leg is read with.
-fn function_like_macros(leg: &Leg) -> BTreeSet<String> {
+/// The body of an object-like `-dM` line, trimmed: the text after the name,
+/// or `None` for a function-like macro or a line that defines nothing.
+fn object_like_body(line: &str) -> Option<&str> {
+    let name = defined_name(line)?;
+    let rest = line.trim_start().strip_prefix('#')?.trim_start().strip_prefix("define")?.trim_start();
+    let after = &rest[name.len()..];
+    (!after.starts_with('(')).then(|| after.trim())
+}
+
+/// True when an object-like macro with `body` only renames a function the
+/// leg declares, so an `ffi` binding of the macro's name still reaches that
+/// function and stays valid C.
+///
+/// The body must be one identifier that `functions` declares and that is not
+/// itself a macro (`macros`, the leg's `-dM` names), and not a `__*_va`
+/// varargs stub, whose prototype a binding cannot match. A leg without a
+/// declaration report passes no functions, so none of its macros is an alias.
+fn is_function_alias(body: &str, functions: &BTreeSet<String>, macros: &BTreeSet<String>) -> bool {
+    let identifier = !body.is_empty()
+        && !body.starts_with(|ch: char| ch.is_ascii_digit())
+        && body.chars().all(|ch| ch == '_' || ch.is_ascii_alphanumeric());
+    identifier
+        && functions.contains(body)
+        && !macros.contains(body)
+        && !(body.starts_with("__") && body.ends_with("_va"))
+}
+
+/// Every macro of either kind the leg's view of the emitted unit defines, at
+/// every optimization level the leg is read with, except the object-like
+/// macros that only rename a function the leg declares at that level.
+fn header_macros(leg: &Leg) -> BTreeSet<String> {
     let scratch = ScratchDir::new(&format!("macros-{}", leg.name.replace(' ', "-")));
     let c_path = emit_sample(&scratch, leg.profile);
     let levels: Vec<Option<&str>> = if leg.levels.is_empty() {
@@ -2178,44 +2206,68 @@ fn function_like_macros(leg: &Leg) -> BTreeSet<String> {
     } else {
         leg.levels.iter().copied().map(Some).collect()
     };
+    let report_path = scratch.path().join("aux-info.txt");
+    let report_arg = report_path.display().to_string();
     let mut names = BTreeSet::new();
     for level in levels {
-        let mut extra: Vec<&str> = level.into_iter().collect();
-        extra.extend(["-E", "-dM"]);
-        for line in run_compiler(leg, &extra, &c_path).lines() {
+        let with = |extra: &[&'static str]| -> Vec<&str> { level.into_iter().chain(extra.iter().copied()).collect() };
+        let defines = run_compiler(leg, &with(&["-E", "-dM"]), &c_path);
+        let macros: BTreeSet<String> = defines.lines().filter_map(defined_name).map(str::to_owned).collect();
+        let mut functions = BTreeSet::new();
+        if leg.aux_info {
+            let mut extra = with(&["-fsyntax-only", "-aux-info"]);
+            extra.push(&report_arg);
+            run_compiler(leg, &extra, &c_path);
+            let report = std::fs::read_to_string(&report_path)
+                .unwrap_or_else(|err| panic!("{}: cannot read the -aux-info report: {err}", leg.name));
+            functions = aux_info_functions(&report);
+        }
+        for line in defines.lines() {
             if let Some(name) = function_like_name(line) {
                 names.insert(name.to_owned());
+            } else if let (Some(name), Some(body)) = (defined_name(line), object_like_body(line)) {
+                if !is_function_alias(body, &functions, &macros) {
+                    names.insert(name.to_owned());
+                }
             }
         }
     }
     names
 }
 
-/// Asserts every function-like macro each leg's unit defines is listed for
-/// the leg's profile, naming each missing one.
+/// Every header macro each leg derives, keyed by name and the leg's profile,
+/// with the legs that derive it.
+fn derived_macros<'leg>(legs: &'leg [Leg]) -> BTreeMap<(String, &'static str), Vec<&'leg str>> {
+    let mut derived: BTreeMap<(String, &'static str), Vec<&str>> = BTreeMap::new();
+    for leg in legs {
+        for name in header_macros(leg) {
+            derived.entry((name, leg.profile)).or_default().push(leg.name);
+        }
+    }
+    derived
+}
+
+/// The `missing:` line of every derived macro the list lacks for its profile.
+fn missing_macro_lines(derived: &BTreeMap<(String, &'static str), Vec<&str>>) -> Vec<String> {
+    let listed: BTreeMap<&str, BTreeSet<&str>> = committed_macros().into_iter().collect();
+    derived
+        .iter()
+        .filter(|((name, profile), _)| !listed.get(name.as_str()).is_some_and(|profiles| profiles.contains(profile)))
+        .map(|((name, profile), legs)| format!("missing: {name}\t{profile} ({})", legs.join(", ")))
+        .collect()
+}
+
+/// Asserts every header macro each leg's unit defines is listed for the
+/// leg's profile, naming each missing one.
 ///
 /// The failure prints one `missing: <name>\t<profile>` line per pair, so the
 /// list can be extended from the log.
 fn assert_macros_listed(legs: &[Leg]) {
-    let listed: BTreeMap<&str, BTreeSet<&str>> = committed_macros().into_iter().collect();
-    let mut missing: BTreeMap<(String, &str), Vec<&str>> = BTreeMap::new();
-    for leg in legs {
-        for name in function_like_macros(leg) {
-            if !listed.get(name.as_str()).is_some_and(|profiles| profiles.contains(leg.profile)) {
-                missing.entry((name, leg.profile)).or_default().push(leg.name);
-            }
-        }
-    }
-    if missing.is_empty() {
-        return;
-    }
-    let lines: Vec<String> = missing
-        .iter()
-        .map(|((name, profile), legs)| format!("missing: {name}\t{profile} ({})", legs.join(", ")))
-        .collect();
-    panic!(
-        "{} function-like header macros are not in compiler/src/codegen/c_macros.txt:\n{}",
-        missing.len(),
+    let lines = missing_macro_lines(&derived_macros(legs));
+    assert!(
+        lines.is_empty(),
+        "{} header macros are not in compiler/src/codegen/c_macros.txt:\n{}",
+        lines.len(),
         lines.join("\n")
     );
 }
@@ -2246,19 +2298,43 @@ fn should_list_header_macros_by_profile_when_the_macro_list_is_read() {
     assert_eq!(names, sorted, "c_macros.txt must be sorted bytewise with each name once");
 }
 
-/// Every function-like macro the SDK image's legs define is in the macro
-/// list for the leg's profile.
+/// The macro list is exactly what the SDK image's legs derive: every macro
+/// of either kind a leg's unit defines, reserved-shaped names included, is
+/// listed for the leg's profile unless it only renames a declared function;
+/// and every listed entry is derived by some leg of its profile, so a stale
+/// entry cannot reject a binding the headers no longer own.
+///
+/// The failure prints `missing: <name>\t<profile> (<legs>)` and
+/// `stale: <name>\t<profile>` lines. A profile with an absent leg is not
+/// checked for stale entries, since the absent leg may be the one that
+/// defines them.
 #[test]
-fn should_list_every_function_like_macro_when_any_sdk_leg_preprocesses_the_unit() {
+fn should_list_every_header_macro_exactly_when_the_sdk_legs_preprocess_the_unit() {
     let mut present = Vec::new();
+    let mut incomplete = BTreeSet::new();
     for leg in sdk_legs() {
         if tool_available(&leg.compiler) {
             present.push(leg);
         } else {
             eprintln!("skip: {} ({} is absent)", leg.name, leg.compiler);
+            incomplete.insert(leg.profile);
         }
     }
-    assert_macros_listed(&present);
+    let derived = derived_macros(&present);
+    let mut lines = missing_macro_lines(&derived);
+    for (name, profiles) in committed_macros() {
+        for profile in profiles {
+            if !incomplete.contains(profile) && !derived.contains_key(&(name.to_owned(), profile)) {
+                lines.push(format!("stale: {name}\t{profile}"));
+            }
+        }
+    }
+    assert!(
+        lines.is_empty(),
+        "{} entries of compiler/src/codegen/c_macros.txt differ from the SDK legs' macros:\n{}",
+        lines.len(),
+        lines.join("\n")
+    );
 }
 
 /// No name the macro list holds for a profile is only an object-like macro
