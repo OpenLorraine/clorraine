@@ -305,6 +305,12 @@ impl Checker<'_, '_> {
             let module = self.loaded.module(&binding.module)?;
             return enum_in(module, &binding.original).then(|| binding.original.clone());
         }
+        // A head that names a value of this module (a global, a constant, a
+        // function) is read as that value, as the path's typing reads it, so
+        // `lib.Color.blue` is a field path when `lib` is a global.
+        if self.name_is_value(first) {
+            return None;
+        }
         let (name, head) = segments.split_last()?;
         let module = head.join(".");
         let declared = if module == self.module.name {

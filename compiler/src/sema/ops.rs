@@ -556,10 +556,14 @@ impl Checker<'_, '_> {
             expected_member: Some(member),
             sibling,
             // The default fit is judged only where the member resolves to a
-            // float, and beside a float a negated hex or binary literal is
-            // judged by its value with the sign applied, as its decimal twin.
+            // float. A negated hex or binary literal written after such a
+            // member (`c.v < -0xFFFFFFFF`) is judged by its value with the
+            // sign applied, as the concrete operand after a float is; written
+            // before it, the concrete checker keeps the bit-pattern fit, and
+            // so does this record.
             fits_default: literal_fits_default(literal)
-                && negated_bit_pattern_literal(literal).map_or(true, |(value, _, _)| int_fits(value, ScalarType::I32)),
+                && (literal.span.start < member_read.span.start
+                    || negated_bit_pattern_literal(literal).map_or(true, |(value, _, _)| int_fits(value, ScalarType::I32))),
             float_only: false,
         });
     }

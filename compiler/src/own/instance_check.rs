@@ -3832,6 +3832,7 @@ fn check_opaque_arithmetic(
     diagnostics: &mut Diagnostics,
 ) -> Vec<RejectedOperation> {
     let mut rejected: Vec<RejectedOperation> = Vec::new();
+    let cache = OperationTypeCache::default();
     for operation in &sema.opaque_arithmetic {
         let Some(Callee::User(decl)) = program.callee(&operation.function) else {
             continue;
@@ -3850,7 +3851,7 @@ fn check_opaque_arithmetic(
                 if operand.literal || !fallback_operation_value(sema, &operation.function, operand.span) {
                     return None;
                 }
-                operation_instance_type(sema, &operation.function, operand.span, &bindings)
+                operation_instance_type(sema, &operation.function, operand.span, &bindings, index, &cache)
             };
             let left_computed = computed(&operation.left);
             let right_computed = computed(&operation.right);
@@ -4180,8 +4181,9 @@ fn operation_value<'a>(sema: &'a SemaOutput, function: &str, span: Span) -> Opti
 /// The declaration types an operation with an opaque operand by one of its
 /// operands, which is not evidence of the type the instance computes when
 /// both operands bring their own type (`x + y`, `x + n`, `c.v + 4`), so an
-/// audit does not judge that value's own type. Two shapes are exact and stay
-/// judged: a shift, whose value has its left operand's type, and an integer
+/// audit judges such a value only by the type [`operation_instance_type`]
+/// computes for it at the instance, and leaves it alone when none is
+/// computed. Two shapes are exact and stay judged by their declared type: a shift, whose value has its left operand's type, and an integer
 /// literal beside a type-parameter value (`x + 1`), which takes that value's
 /// type as the concrete operator gives it.
 fn fallback_operation_value(sema: &SemaOutput, function: &str, span: Span) -> bool {
@@ -4217,7 +4219,42 @@ fn fallback_operation_value(sema: &SemaOutput, function: &str, span: Span) -> bo
 /// operator rejects an operand, the pair does not unify, or a literal sits
 /// beside a non-integer: each of those is judged, or left alone, by the
 /// operation's own audit, so a value depending on it is not judged again.
-fn operation_instance_type(sema: &SemaOutput, function: &str, span: Span, bindings: &BTreeMap<String, Ty>) -> Option<Ty> {
+///
+/// `instance` is the instance's index in the monomorphization; each answer
+/// is kept in `cache` under that index and the operation's site, so a long
+/// chain of nested operations is resolved once per instance, not once per
+/// enclosing operation.
+fn operation_instance_type(
+    sema: &SemaOutput,
+    function: &str,
+    span: Span,
+    bindings: &BTreeMap<String, Ty>,
+    instance: usize,
+    cache: &OperationTypeCache,
+) -> Option<Ty> {
+    let key = (instance, site_key(function, span));
+    if let Some(known) = cache.borrow().get(&key) {
+        return known.clone();
+    }
+    let computed = compute_operation_instance_type(sema, function, span, bindings, instance, cache);
+    cache.borrow_mut().insert(key, computed.clone());
+    computed
+}
+
+/// The memo [`operation_instance_type`] keeps for one audit: the computed
+/// type of each operation site, per instance index.
+type OperationTypeCache =
+    std::cell::RefCell<BTreeMap<(usize, (String, crate::span::FileId, u32, u32)), Option<Ty>>>;
+
+/// Computes what [`operation_instance_type`] answers, without the memo.
+fn compute_operation_instance_type(
+    sema: &SemaOutput,
+    function: &str,
+    span: Span,
+    bindings: &BTreeMap<String, Ty>,
+    instance: usize,
+    cache: &OperationTypeCache,
+) -> Option<Ty> {
     use crate::ast::BinaryOp;
     let operation = operation_value(sema, function, span)?;
     let resolve = |operand: &crate::sema::OpaqueOperand| -> Option<Ty> {
@@ -4225,7 +4262,7 @@ fn operation_instance_type(sema: &SemaOutput, function: &str, span: Span, bindin
             return None;
         }
         let ty = if fallback_operation_value(sema, function, operand.span) {
-            operation_instance_type(sema, function, operand.span, bindings)?
+            operation_instance_type(sema, function, operand.span, bindings, instance, cache)?
         } else {
             resolve_opaque_operand(sema, function, operand, bindings)
         };
@@ -4297,6 +4334,7 @@ fn check_opaque_comparisons(
     diagnostics: &mut Diagnostics,
 ) {
     let mut reported = BTreeSet::new();
+    let cache = OperationTypeCache::default();
     for comparison in &sema.opaque_comparisons {
         let Some(Callee::User(decl)) = program.callee(&comparison.function) else {
             continue;
@@ -4313,7 +4351,7 @@ fn check_opaque_comparisons(
             };
             let untyped = (untyped(&comparison.left), untyped(&comparison.right));
             let bindings = crate::types::instance_bindings(&params, &instance.args);
-            let Some(report) = comparison_report(sema, comparison, &bindings, untyped) else {
+            let Some(report) = comparison_report(sema, comparison, &bindings, untyped, (index, &cache)) else {
                 continue;
             };
             if reported.insert(site_key(&comparison.function, comparison.left.span)) {
@@ -4333,6 +4371,7 @@ fn comparison_report(
     comparison: &crate::sema::OpaqueComparison,
     bindings: &BTreeMap<String, Ty>,
     untyped: (bool, bool),
+    (instance, cache): (usize, &OperationTypeCache),
 ) -> Option<Diagnostic> {
     let function = comparison.function.as_str();
     let resolve = |operand: &crate::sema::OpaqueOperand, untyped: bool| -> Ty {
@@ -4347,24 +4386,38 @@ fn comparison_report(
         }
         ty
     };
-    // An operand the declaration could not type: a type-parameter value or a
-    // member read on an opaque base, but not a literal and not an operation
-    // value typed with a fallback.
-    let open = |operand: &crate::sema::OpaqueOperand| {
-        !operand.literal
-            && (operand.ty.is_param() || operand.member.is_some())
-            && !fallback_operation_value(sema, function, operand.span)
+    // An operand that is an operation typed with a declaration fallback
+    // (`(x + y) < z`) takes the type the instance computes for it, as the
+    // concrete operator types `(a + b)`, whenever the instance computes one;
+    // every rule below then judges that type.
+    let computed = |operand: &crate::sema::OpaqueOperand, untyped: bool| {
+        if untyped || operand.literal || !fallback_operation_value(sema, function, operand.span) {
+            return None;
+        }
+        operation_instance_type(sema, function, operand.span, bindings, instance, cache)
     };
-    let left = resolve(&comparison.left, untyped.0);
-    let right = resolve(&comparison.right, untyped.1);
+    let left_computed = computed(&comparison.left, untyped.0);
+    let right_computed = computed(&comparison.right, untyped.1);
+    // An operand the declaration could not type: a type-parameter value, a
+    // member read on an opaque base, or an operation whose type only the
+    // instance computes, but not a literal and not an operation value left
+    // with its fallback type.
+    let open = |operand: &crate::sema::OpaqueOperand, computed: &Option<Ty>| {
+        computed.is_some()
+            || !operand.literal
+                && (operand.ty.is_param() || operand.member.is_some())
+                && !fallback_operation_value(sema, function, operand.span)
+    };
+    let left = left_computed.clone().unwrap_or_else(|| resolve(&comparison.left, untyped.0));
+    let right = right_computed.clone().unwrap_or_else(|| resolve(&comparison.right, untyped.1));
     if let Some(left_rejected) = crate::sema::rejected_comparison_operand(comparison.op, &left, &right) {
-        let (operand, ty) = if left_rejected {
-            (&comparison.left, &left)
+        let (operand, ty, computed) = if left_rejected {
+            (&comparison.left, &left, &left_computed)
         } else {
-            (&comparison.right, &right)
+            (&comparison.right, &right, &right_computed)
         };
         // A verdict on an operand the declaration typed was reported there.
-        if !open(operand) {
+        if !open(operand, computed) {
             return None;
         }
         return Some(
@@ -4404,25 +4457,8 @@ fn comparison_report(
             )
         }
         _ => {
-            // An operand that is an operation typed with a declaration
-            // fallback (`(x + y) < z`) takes the type the instance computes
-            // for it, as the concrete operator types `(a + b)`, whenever the
-            // instance computes one.
-            let computed = |operand: &crate::sema::OpaqueOperand, untyped: bool| {
-                if untyped || operand.literal || !fallback_operation_value(sema, function, operand.span) {
-                    return None;
-                }
-                operation_instance_type(sema, function, operand.span, bindings)
-            };
-            let left_computed = computed(&comparison.left, untyped.0);
-            let right_computed = computed(&comparison.right, untyped.1);
-            let left = left_computed.clone().unwrap_or(left);
-            let right = right_computed.clone().unwrap_or(right);
             // Only a pair the declaration could not judge is judged here.
-            let judged_here = open(&comparison.left)
-                || open(&comparison.right)
-                || left_computed.is_some()
-                || right_computed.is_some();
+            let judged_here = open(&comparison.left, &left_computed) || open(&comparison.right, &right_computed);
             let typed = |operand: &crate::sema::OpaqueOperand, computed: &Option<Ty>| {
                 computed.is_some() || !operand.literal && !fallback_operation_value(sema, function, operand.span)
             };
@@ -4456,8 +4492,9 @@ fn comparison_report(
 /// expression does. An operand that is an operation the instance already
 /// rejected without a type (any operator its operands do not support) adds no
 /// report; an operation rejected because its operands do not unify keeps its
-/// left operand's type and is judged by it. An operation
-/// value typed with a declaration fallback (`~(x + y)`) is not judged. One
+/// left operand's type and is judged by it. An operation value typed with a
+/// declaration fallback (`~(x + y)`) is judged by the type the instance
+/// computes for it, and is not judged when the instance computes none. One
 /// site reports once, at its first offending instance.
 fn check_opaque_unaries(
     program: &ProgramInfo,
@@ -4467,6 +4504,7 @@ fn check_opaque_unaries(
     diagnostics: &mut Diagnostics,
 ) {
     let mut reported = BTreeSet::new();
+    let cache = OperationTypeCache::default();
     for unary in &sema.opaque_unaries {
         let Some(Callee::User(decl)) = program.callee(&unary.function) else {
             continue;
@@ -4487,7 +4525,7 @@ fn check_opaque_unaries(
             // An operation value typed with a declaration fallback is judged
             // by the type the instance computes for it, when it computes one.
             let operand = if fallback {
-                match operation_instance_type(sema, &unary.function, unary.operand.span, &bindings) {
+                match operation_instance_type(sema, &unary.function, unary.operand.span, &bindings, index, &cache) {
                     Some(computed) => computed,
                     None => continue,
                 }

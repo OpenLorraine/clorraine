@@ -69,19 +69,23 @@ did not build, computed a wrong value, or silently dropped code.
   `let x: T = label;` is: `case ~0:` and `case 200 + 100:` on a `u8`, or a
   `u8` constant on an `i8`, report `E10200`, and a label that does not fit
   reports `E10202` (#233, #234). In a generic body each instance judges its
-  labels: `case 257:` at a `u8` instance reports `E10202` (#229). A typed
-  constant label of another type whose value happens to fit
-  (`case K:` with `K: u8 = 100` on an `i8`) is now rejected too, exactly
-  as `let m: i8 = K;` is.
+  labels: `case 257:` at a `u8` instance reports `E10202` (#229). Labels
+  that built before but are not valid initializers of the scrutinee's type
+  are now rejected too, exactly as the `let` is: a typed constant of another
+  type whose value happens to fit (`case K:` with `K: u8 = 100` on an `i8`),
+  `case 1:` on an enum or a `bool`, `case Color.green:` on an `i32`, and
+  `case sizeof(i32):` on a `u8`.
 - A generic ordering, arithmetic, or `-`/`~` whose operand is a mixed
   generic operation (`(x + y) < z`, `(x + y) / z`, `~(x + y)`) is judged by
   the type the instance computes for it, and reports `E10200` or `E10222`
-  as its concrete twin (#224).
+  as its concrete twin, including pointer arithmetic at a `raw` instance
+  (#224).
 - At a float instance, a doubly negated hex or binary literal beside a
   type-parameter value (`x == - -0xFFFFFFFF`) reports `E10202` at the inner
   negation (#231), and a negated hex or binary literal beside a generic
   float member read (`c.v < -0xFFFFFFFF`) reports `E10202` at the literal
-  instead of `E10200` at the read (#237), as their concrete twins do.
+  instead of `E10200` at the read (#237), as its decimal generic twin
+  (`c.v < -4294967295`) does.
 - An imported or module-qualified enum name (`Color.len()` after
   `import { Color } from lib;`, `lib.Color.len()`, `m.Color.blue`) reports
   what the module-local name reports: `E10200` for `len()` and `E10212` for

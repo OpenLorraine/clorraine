@@ -171,6 +171,10 @@ Examples include:
   not build; call `ap(dbl, 3)` (issue #218).
 - A dot call on a member of an imported enum (`Color.green.name()`) emits C
   that does not build; call `name(Color.green)` (issue #244).
+- `c.v == - -0xFFFFFFFF` with `c: U` at a float member compares the
+  `i32`-wrapped value; the concrete form reports `E10202` (issue #246).
+- A `switch` on a float scrutinee emits C that does not build (issue #247).
+- `let b = std.mem.Box;` emits C that does not build (issue #248).
 - A function named like a standard-library `ffi` call (`func Write(...)` beside
   `std.io`) captures the library's own call, and the C build fails; rename it
   (issue #238).

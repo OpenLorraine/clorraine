@@ -393,3 +393,72 @@ func main(): i32 {
 ";
     reject_once("literal-mixed-sum", source, "E10202: literal does not fit 'u8'", "==", "300");
 }
+
+#[test]
+fn a_generic_ordering_of_pointer_arithmetic_reports_the_pointer_as_its_twin() {
+    // `x + y` is a `raw u8` at this instance, which `<` does not take, so the
+    // report is the concrete `E10222` at the sum, not a pass or a report at
+    // the other operand.
+    let source = "\
+module m;
+func f<T, U, V>(x: T, y: U, z: V): i32 { unsafe { let r = (x + y) < z; } return 0; }
+func main(): i32 {
+    let a: raw u8 = raw u8(4096);
+    let b: usize = 2;
+    let c: raw u16 = raw u16(4096);
+    return f(a, b, c);
+}
+";
+    reject_once("ordering-pointer-sum", source, "E10222: operator '<' is not defined for 'raw u8'", "let r", "(x + y)");
+}
+
+#[test]
+fn a_module_global_named_like_a_module_keeps_its_field_path() {
+    // `lib` is a global of this module, so `lib.Color.blue` reads its fields
+    // even while a module `lib` exports an enum `Color`.
+    let scratch = ScratchDir::new("global-named-module");
+    let main = "\
+module m;
+import { println } from std.io;
+struct In { blue: i32; }
+struct S { Color: In; }
+let lib: S = S { Color: In { blue: 9 } };
+func main(): i32 {
+    println($\"{lib.Color.blue}\");
+    return 0;
+}
+";
+    let main_path = scratch.path.join("main.clo");
+    let lib_path = scratch.path.join("lib.clo");
+    std::fs::write(&main_path, main).expect("write main");
+    std::fs::write(&lib_path, "module lib;\nexport enum Color: u8 { red, green }\n").expect("write lib");
+    let c_path = scratch.path.join("out.c");
+    let (code, stderr) = run_limited(
+        Path::new(env!("CARGO_BIN_EXE_clc")),
+        &[
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &main_path.display().to_string(),
+            &lib_path.display().to_string(),
+        ],
+    );
+    assert_eq!(code, Some(0), "the field path was rejected:\n{stderr}");
+}
+
+#[test]
+fn a_negated_hex_literal_before_a_float_member_keeps_its_bit_pattern_fit() {
+    // Written before the member read, the literal is judged as the concrete
+    // `-0xFFFFFFFF > w.v` judges it: the pair reports `E10200`.
+    let source = "\
+module m;
+struct C { v: f64; }
+func f<U>(c: U): bool { return -0xFFFFFFFF > c.v; }
+func main(): i32 {
+    if (f(C { v: 2.5 })) { return 1; }
+    return 0;
+}
+";
+    reject_once("literal-before-member", source, "E10200: cannot convert 'i32' to 'f64' implicitly", "return -", "-0x");
+}

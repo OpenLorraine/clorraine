@@ -68,7 +68,7 @@ phases (AR-14).
 
 ### Step 1.3: Implementation tests & hardening
 
-- [x] 1.3.1 Impl cases for the label conversion edges and nested negation, and for multiplicity: `sw<T>` with `case 257:` called at `u8` and at `i8` reports one `E10202`, at the first instance, and `lt` called with two offending triples reports one `E10200` — `compiler/tests/candidate_fixes_impl_test.rs` ✅ (completed: 2026-12-09 09:24; 10 impl cases green with the 16 spec cases)
+- [x] 1.3.1 Impl cases for the label conversion edges and nested negation, and for multiplicity: `sw<T>` with `case 257:` called at `u8` and at `i8` reports one `E10202`, at the first instance, and `lt` called with two offending triples reports one `E10200` — `compiler/tests/candidate_fixes_impl_test.rs` ✅ (completed: 2026-12-09 09:24; 10 impl cases at completion, 17 after the extended #224 shapes and the review fixes; with the 16 spec cases)
 - [~] 1.3.2 Remove the known-limitations rows for #224, #229–#234, #237 (docs and site); CHANGELOG "now rejected"; phase review (correctness + semantics reviewer, AR-14); fixes for critical/major findings ⏳ (implemented: 2026-12-09 09:52)
 
 **Task verify**: `cargo test --test candidate_fixes_spec_test --test candidate_fixes_impl_test` (in the container)
