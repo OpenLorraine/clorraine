@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 23:23
-> **Progress**: 8/40 tasks (20%)
+> **Last Updated**: 2026-12-09 23:27
+> **Progress**: 9/40 tasks (22%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -50,7 +50,7 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 
 ### Step 1.3: Implementation tests & hardening
 - [x] 1.3.1 Impl cases: alias imports (`import { Color as C }`, rejection cases only: accepted alias values hit #150), a local shadowing the head, generic instances, once-per-site, a `popen`-style alias macro stays bindable and a `__*_va` stub does not — `compiler/tests/b1_g0_completion_impl_test.rs` ✅ (completed: 2026-12-09 23:23). 6 impl cases green
-- [ ] 1.3.2 Known limitations, `docs/` and `site/guide/known-limitations.md` (§8 rows removed or narrowed; the #258 residue: generic calls, array-literal bindings, qualified/alias values, the qualified label; §7 macro text, the whole-unit over-approximation, and that a newer host GCC can add keywords; #252 typedef/object names); CHANGELOG ("now rejected"; **Breaking:** for every #258 parity rejection of a program that builds today, #246, and the hosted-amiga suffix-only macro names); file the AR-39 follow-ups
+- [x] 1.3.2 Known limitations, `docs/` and `site/guide/known-limitations.md` (§8 rows removed or narrowed; the #258 residue: generic calls, array-literal bindings, qualified/alias values, the qualified label; §7 macro text, the whole-unit over-approximation, and that a newer host GCC can add keywords; #252 typedef/object names); CHANGELOG ("now rejected"; **Breaking:** for every #258 parity rejection of a program that builds today, #246, and the hosted-amiga suffix-only macro names); file the AR-39 follow-ups ✅ (completed: 2026-12-09 23:27). known limitations §7 (macros of both kinds, the alias filter, the rc24 tag, reserved words, the whole-unit over-approximation, newer GCC, #260), §8 (#244/#259 and #258 narrowed; #246-#250, #252 removed; #262 added), §18 #263, §20 #264, and the site summary; CHANGELOG rejections and Breaking items; issues #259-#264 filed (Inbox, proposed Release/Batch); docs_guide_spec_test green
 - [ ] 1.3.3 Phase review: correctness + memory-safety + emission-integrity (ST-29 over the phase) + semantics, in waves of two when the load is 10+; fixes for critical/major findings
 
 **Task verify**: `make -C docker exec CMD="cargo test --test b1_g0_completion_spec_test --test b1_g0_completion_impl_test --test c_name_integrity_impl_test --test candidate_fixes_spec_test --test candidate_fixes_impl_test"`

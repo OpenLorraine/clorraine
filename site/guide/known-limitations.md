@@ -92,7 +92,8 @@ edge cases and their workarounds, is
   does text whose visible part is far wider than the screen or that cannot get
   its small chip-memory raster. Clipping is proven on Kickstart 1.3 with the ROM
   topaz font; kerned and right-to-left disk fonts follow the same rule but have
-  no target run.
+  no target run. `textWidth` wraps negative for a string wider than 32,767
+  pixels (#263), and `fill` and `draw` are not clipped to the screen (#264).
 - **The NDK is not redistributed.** The SDK image builds from public upstream
   sources and verifies downloaded inputs.
 
@@ -173,33 +174,34 @@ Examples include:
   `E10200`; a float member is reported (issue #217).
 - A function name as a dot-call receiver (`dbl.ap(3)`) emits C that does
   not build; call `ap(dbl, 3)` (issue #218).
-- A dot call on a member of an imported enum (`Color.green.name()`) emits C
-  that does not build; call `name(Color.green)` (issue #244).
-- A member of an imported enum has no type, so a wrong conversion or `case`
-  label with it is accepted and a generic call with it does not build
+- A dot call on an enum member with a function of that name
+  (`Color.green.name()` with `func name(c: Color)`) is rejected in every
+  spelling; call `name(Color.green)` (issues #244, #259).
+- An imported enum member is judged as the module-local one everywhere but a
+  generic call (`f(Color.red)`), an array literal of members bound to a local,
+  and `case lib.Color.blue:` (`E10224`); the first two do not build
   (issue #258).
-- `c.v == - -0xFFFFFFFF` with `c: U` at a float member compares the
-  `i32`-wrapped value; the concrete form reports `E10202` (issue #246).
-- A `switch` on a float scrutinee emits C that does not build (issue #247).
-- `let b = std.mem.Box;` emits C that does not build (issue #248).
-- A dot call on a missing member of a value (`lib.Color.len()` with a
-  function `lib`) reports `E10212` twice (issue #249).
-- `let z = null; z += null;` emits C that does not build (issue #250).
+- `panic(3)` and other non-string `panic` values emit C that does not build;
+  pass a string (issue #262).
 - On the Amiga profiles a failed `seekFile` leaves the file in error, so
   later `readFile` calls return -1; reopen the file (issue #256).
 - A function named like a standard-library `ffi` call (`func Write(...)` beside
   `std.io`) captures the library's own call, and the C build fails; rename it
   (issue #238).
-- An `ffi` binding to a name the target's headers define as a function-like
-  macro reports `E11101`: on the Amiga profiles the exec, graphics, and
-  intuition calls (`AvailMem`, `Wait`), and on `hosted-amiga` vbcc's libc
-  macros (`memcpy`, `strlen`, `abs`, …); call them through a standard-library
-  module or a runtime helper.
+- An `ffi` binding to a name the target's headers define as a macro of
+  either kind, or its C compiler reserves, reports `E11101`: on the Amiga
+  profiles the exec, graphics, and intuition calls (`AvailMem`, `Wait`) and
+  constants (`MEMF_ANY`), on host `EOF` and `NULL`, on `hosted-amiga` vbcc's
+  libc macros (`memcpy`, `strlen`, `abs`, …) and keywords (`__reg`), and a C
+  or GCC keyword (`inline`, `_Alignof`, `__func__`) everywhere; call them
+  through a standard-library module or a runtime helper. A name only the
+  runtime appended after the program defines is rejected too, although it
+  would build, and a newer GCC can reserve a word the list lacks.
 - An `ffi` binding to a C library function the headers already declare, with
   other C types (`func strlen(s: cstring): usize;`), emits a conflicting
   prototype and the C build fails (issue #243).
-- An `ffi` function named like an object-like header macro (`EOF`) or a C
-  keyword emits a prototype that does not build (issue #252).
+- An `ffi` function named like a header typedef or object (`size_t`,
+  `FILE`) emits a prototype that does not build (issue #260).
 - `let g = abs;` with an `ffi` function `abs` emits a wrong local type;
   annotate it as `func(i32): i32` (issue #253).
 - `x == x` and signed/unsigned `==` emit C that fails a strict `-Werror`

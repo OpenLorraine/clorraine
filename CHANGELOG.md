@@ -108,10 +108,51 @@ did not build, computed a wrong value, or silently dropped code.
   `hosted-amiga` the list also holds the C library functions vbcc's headers
   define as macros (`memcpy`, `strlen`, `labs`, …), so binding one of those
   is rejected there, including some that built with m68k GCC.
+- A member of an imported or module-qualified enum (`Color.blue` after
+  `import { Color } from lib;`), and a local inferred from one
+  (`let q = Color.green;`), is judged with its enum type as the
+  module-local member is: a conversion or `case` label reports `E10200`
+  (`let f: f64 = Color.blue;`), an operator `E10222` (`Color.blue + 1`,
+  `-q`, `q < Color.red`), a condition `E10218` (`if (Color.blue)`), and
+  `text(q)` or `$"{q}"` `E10500` (#258). The template and `text` forms did
+  not build. **Breaking:** the conversions, labels, operators, and conditions
+  built before (the member was emitted as its integer value) and are now
+  rejected, as their module-local twins are. A generic call with such a
+  member (`f(Color.red)`) and an array literal of members are not judged yet.
+- A dot call on an imported or module-qualified enum member
+  (`Color.green.name()`) reports the module-local twin's `E10212` and
+  `E10309`; its C did not build (#244). The false rejection all spellings
+  share is #259.
+- A `switch` scrutinee must be an integer, an enum, or `bool`: a float,
+  `str`, struct, array, `raw`, or view scrutinee reports `E10222 operator
+  'switch' is not defined for '{type}'` once, at the scrutinee, and its
+  labels are not judged against it; a generic scrutinee reports at its first
+  offending instance (#247).
+- `let b = std.mem.Box;` reports `E10219 'Box' is a type, not a value`, as
+  the bare and imported spellings do; its C did not build (#248).
+- A compound assignment to a null-shaped target (`let z = null; z += null;`,
+  `z += 1`) reports `E10012` at the target, as `z = z + null` does; the
+  first did not build (#250).
+- At a float member, `c.v == - -0xFFFFFFFF` with `c: U` reports `E10202` at
+  the inner negation, as its concrete twin does (#246). **Breaking:** it
+  built before and compared the `i32`-wrapped value.
+- An `ffi` binding to a name the compiling profile's headers define as an
+  object-like macro (`func EOF(): u32;` on host, `MEMF_ANY` on the Amiga
+  profiles), or a word its C compilers reserve (`inline`, `_Alignof`,
+  `__func__` everywhere; `__reg` on `hosted-amiga`), reports `E11101` with a
+  help naming the macro or the keyword; its prototype did not build (#252).
+  An object-like macro that only renames a declared function (`popen` on
+  MinGW-w64) stays bindable. **Breaking:** on `hosted-amiga` the list holds
+  every macro of the whole unit, so a name only the 2.0+ runtime's headers
+  define (they follow the program) is rejected although it built.
 
 ### Diagnostics
 
 Programs that were already rejected now report each cause once.
+
+- A dot call whose receiver path starts with a value that has no such
+  member (`lib.Color.len()` with a function `lib`, or a struct `lib` without
+  a `Color` field) reports `E10212` once instead of twice (#249).
 
 - `%`, `&`, `|`, `^`, `<<`, and `>>` report one `E10222` for an operand they
   do not take and give their result no type, as `+ - * /` do, so nothing

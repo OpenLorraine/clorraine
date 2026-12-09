@@ -191,24 +191,42 @@ test re-reads every available leg and fails, naming each missing name, when a
 header or shim change adds one.
 
 An `ffi` declaration names its C function directly, so a name the target's
-headers define as a function-like macro would expand the emitted prototype:
-on the Amiga profiles every exec, graphics, intuition, layers, and diskfont
-library call (`AvailMem`, `Wait`, `Text`) is such a macro through the inline
-`proto/*.h` headers the runtime includes; dos.library calls (`Open`,
-`Write`, `Delay`) are not. The checker rejects that
-binding at its declaration with `E11101 duplicate declaration of '{name}' in
-module '{module}'` and a help that names the macro. The function-like macros
-are a second committed list, `compiler/src/codegen/c_macros.txt`, read from
-each leg's `-dM` report of the emitted unit and tagged with the profiles whose
-legs define each name; a binding is rejected only for those profiles, so a
-host program may still bind `Wait`. The same test fails when a leg defines a
-function-like macro the list lacks.
+headers define as a macro would expand the emitted prototype: on the Amiga
+profiles every exec, graphics, intuition, layers, and diskfont library call
+(`AvailMem`, `Wait`, `Text`) is such a macro through the inline `proto/*.h`
+headers the runtime includes, and so are constants such as `MEMF_ANY`; on
+host, `EOF`, `NULL`, and `INT_MAX` are. dos.library calls (`Open`, `Write`,
+`Delay`) are not. The checker rejects that binding at its declaration with
+`E11101 duplicate declaration of '{name}' in module '{module}'` and a help
+that names the macro. The macros of both kinds are a second committed list,
+`compiler/src/codegen/c_macros.txt`, read from each leg's `-dM` report of the
+emitted unit and tagged with the profiles whose legs define each name; a
+binding is rejected only for those profiles, so a host program may still bind
+`Wait`. An object-like macro that only renames a function the same leg
+declares (`#define popen _popen` on MinGW-w64) is left out, so a binding of
+its name still reaches that function; one that names a `__*_va` varargs stub
+is kept. A test re-derives the list from the SDK image's legs and fails on a
+missing or a stale entry. The rc24 toolchain's headers define 40 names the
+SDK's do not (`FOPEN_MAX`, `NAME_MAX`, `__align_down`); those entries carry
+`:rc24` on their profile, and the rc24 case checks them both ways on a host
+with `CLORRAINE_RC24_ROOT` set.
+
+A name a compile leg's C compiler reserves is rejected the same way, with a
+help that names the keyword: the C99 keywords, the C11 and later keywords
+(`_Alignof`, `_Static_assert`, `_BitInt`), GCC's extension keywords and
+built-in names (`__inline`, `__attribute__`, `__int128`, `__func__`,
+`__LINE__`), on every profile, and on `hosted-amiga` vbcc's own keywords
+(`__reg`, `__chip`, `__saveds`, `__section`). The GCC words were probed on
+each pinned GCC: the SDK image's host, MinGW-w64, and m68k compilers, Ubuntu's
+GCC 15, and the rc24 GCC 16.
 
 | Limit | Effect | Guidance |
 |---|---|---|
 | Other C libraries and toolchains | The list covers the legs above; a host build against another C library or another compiler can still meet a macro the list does not hold | Use the SDK image or the rc24 toolchain, or rename the local |
 | vbcc predefined macros | vbcc cannot print its own predefines. Every predefine found by probing `vbccm68k` on the compile matrix's line is reserved-shaped (`__VBCC__`, `__M68000`, `__INTSIZE`, …) and escaped by that rule; a non-reserved predefine nobody has found would be missed | Rename a local that a vbcc predefine rewrites |
-| An `ffi` binding to a name only the runtime pieces appended after the program define as a function-like macro | The macro list holds every function-like macro the whole unit defines, including those of the runtime pieces that follow the program, which cannot reach a user prototype; such a binding is rejected although it would build | Call the function through a standard-library module, a runtime helper, or a differently named C wrapper |
+| An `ffi` binding to a name only the runtime pieces appended after the program define as a macro | The macro list holds every macro the whole unit defines, including those of the runtime pieces that follow the program (on `hosted-amiga`, the 2.0+ runtime's headers), which cannot reach a user prototype; such a binding is rejected although it would build | Call the function through a standard-library module, a runtime helper, or a differently named C wrapper |
+| A C compiler newer than the probed ones | A newer GCC can reserve a word the list does not hold; a binding of that name is accepted and fails the C build | Rename the binding; report the word so it joins the list |
+| An `ffi` function named like a typedef or an object the headers declare (`size_t`, `FILE`) (issue #260) | Accepted; the prototype redeclares the name and the C build fails | Bind a differently named C wrapper |
 | An `ffi` binding on `hosted-amiga` to a C library function vbcc's headers define as a macro (`memcpy`, `memset`, `strlen`, `strcmp`, `putchar`, `abs`, `atoi`, and 19 more) | Rejected with `E11101`: vbcc's headers rewrite the call to an inline (`strlen(p)` becomes `__asm_strlen(p)`), which breaks some prototypes on vbcc; others (`labs`, `strcmp`) would still build on both compilers | Use the standard-library equivalent, or bind a differently named C wrapper |
 | A local spelled like one of the program's own symbols | A local named like a mangled function or global (`cl_Main_helper`) or a generated type (`ClPoint`, `ClSlice_u8`) is not escaped and hides that symbol inside its function | Do not name locals with the `cl_` or `Cl` prefixes |
 
@@ -394,17 +412,12 @@ cases.
 | A generic arithmetic operation over two operands of different types that unify (`x + y` with `x: T`, `y: U` at `T = u16`, `U = u8`) (issue #245) | Accepted, as the concrete twin is, but emitted in the right operand's type: the sum is narrowed (`(x + y) > 200` prints `false` for `300` and `2`), and a literal beside it is judged against that narrow type (`(x + y) == 300` reports `E10202 literal does not fit 'u8'`). Pairs that do not unify are reported per instance as their concrete twins (`(x + y) < z`, `(x + y) / z`, `~(x + y)`). | Convert the operands to one type before the operation, or use one type parameter for both. |
 | Arithmetic between a member read on a type-parameter value and an integer literal (`c.v + 4` with `c: U`) at an integer member other than `i32` (issue #217) | The operation is typed and emitted as `i32` at every instance: a `u32` member fails the strict C build, and a typed destination of the member's own type reports a false `E10200` (`let r: u8 = c.v + 4` reports `cannot convert 'i32' to 'u8'`). A float member reports `E10200` per instance, and a literal that does not fit the member (or `i32` beside a float member) is reported; a literal beside a member read whose base is a call result (`id(c.v).v + 300`) is not checked per instance. | Bind the member to a local of its concrete type in a concrete helper, or pass the value in. |
 | A function name used as a dot-call receiver (`dbl.ap(3)`) (issue #218) | Accepted; the emitted C names an undeclared identifier and does not build. | Call the function form: `ap(dbl, 3)`. |
-| A dot call on a member of an imported enum (`Color.green.name()` after `import { Color, name } from lib;`; `lib.Color.red.name()`) (issue #244) | Accepted, and the emitted C names an undeclared `Color` and does not build. The module-local spelling reports `E10212` and `E10309`. | Call the function form: `name(Color.green)`. |
-| A member of an imported enum used as a value (`let f: f64 = Color.blue;`, `case Color.green:` on an `i32`, a generic call `f(Color.red)`) after `import { Color } from lib;` (issue #258) | The member has no type: a conversion or `case` label the module-local twin reports with `E10200` is accepted, an inferred local is emitted as `i32`, and a generic call instantiates `unknown` and the C build fails. A module-qualified member as a `case` label (`case lib.Color.blue:`) reports `E10224`. | Use the members inside the declaring module, or convert explicitly (`u8(Color.blue)`). |
-| A doubly negated hex or binary literal beside a member read on a type-parameter value at a float member (`c.v == - -0xFFFFFFFF` with `c: U` called with a struct whose `v` is `f64`) (issue #246) | Accepted, and the comparison uses the `i32`-wrapped value. The concrete form reports `E10202`; the bare type-parameter form (`x == - -0xFFFFFFFF`) reports it too. | Write the literal as a float, or drop the double negation. |
-| A `switch` on a float scrutinee (`switch (x)` with `x: f64`), concrete or at a float instance (issue #247) | Accepted; the C build fails (`switch quantity not an integer`). An integer `case` label on it reports `E10200`. | Switch on an integer, for example a converted value. |
-| The built-in `Box` used as a value through its module path (`let b = std.mem.Box;`) (issue #248) | Accepted, and the emitted C names an undeclared `std`. The bare and imported spellings report `E10219`. | Use `Box<T>` in a type position, or `boxNew` to create a box. |
-| A dot call whose receiver path starts with a value that has no such member (`lib.Color.len()` where `lib` is a function or a struct global without a `Color` field) (issue #249) | Rejected, but `E10212` is reported twice at the same span. | Fix the reported member; the second line is the same report. |
-| A compound assignment between two null-shaped operands (`let z = null; z += null;`) (issue #250) | Accepted for every compound operator; the emitted C does not build. `z = z + null` reports `E10012` at `z`, and `z += 1` reports it at the value. | Give the binding a type (`let z: raw i32? = null;`). |
+| A dot call on an enum member with a function of that name in scope (`Color.green.name()` with `func name(c: Color)`; also through an import and as `lib.Color.red.name()`) (issues #244, #259) | Rejected in every spelling with `E10212` and `E10309`, although the function form is accepted. | Call the function form: `name(Color.green)`. |
+| A member of an imported enum where its type is not judged (issue #258): a generic call (`f(Color.red)`, or `f(q)` with `let q = Color.red;`), a binding from an array literal of members (`let arr = [Color.red, Color.blue];` then `$"{arr[0]}"`), and the module-qualified `case lib.Color.blue:` | A generic call instantiates `unknown` and the C build fails; formatting an element of the array emits an undeclared `cl_text_unknown`; the qualified label reports `E10224`. Conversions, `case` labels, operators, conditions, and text formatting judge an imported member, and a local inferred from one, as the module-local member and report what it reports. | Use the members inside the declaring module, convert explicitly (`u8(Color.blue)`), or import the enum and write `case Color.blue:`. |
+| `panic` with a value that is not a string (`panic(3)`, `panic(true)`) (issue #262) | Accepted, and the emitted C passes the value to the runtime's string parameter, so the C build fails. | Pass a string: `panic("…")`, or `panic($"{n}")`. |
 | A failed `seekFile` or `fileLength` on `hosted-amiga` or `hosted-amiga-13` (a position past the end of a file opened for reading) (issue #256) | The C library keeps the stream in its error state: every later `readFile` returns -1 and every later seek fails, although no read error happened. Not proven on a target; no gate exercises a failed seek. | Reopen the file after a failed seek. |
 | A user function named like a standard-library `ffi` declaration (`func Write(n: i32): i32` in a program that imports `std.io`) (issue #238) | Accepted, but the library's own call to its `ffi` `Write` is emitted as a call to the user's function, so the C build fails. Other library `ffi` names (`Open`, `Read`, `Close`, …) can do the same. The fix belongs to the typed C printer after the IR boundary work. | Give the function another name. |
 | A user `ffi` binding to a C library function the headers already declare, with a signature whose C spelling differs (`func strlen(s: cstring): usize;`) (issue #243) | Accepted on `host` and `hosted-amiga-13`; the emitted prototype conflicts with the header's declaration, and the C build fails. On `hosted-amiga`, where vbcc's headers define `strlen` as a macro, the binding reports `E11101` instead. | Bind it with the header's exact C types, or call it through a standard-library module. |
-| A user `ffi` function named like an object-like header macro or a C keyword (`func EOF(): u32;`, `MEMF_ANY` on the Amiga profiles, `_Static_assert`) (issue #252) | Accepted; the emitted prototype does not build. Function-like macros report `E11101`. | Bind a differently named C wrapper. |
 | A local inferred from an `ffi` function used as a value (`let g = abs;`) (issue #253) | The local is emitted with the function's return type, and the C build fails. | Annotate the local: `let g: func(i32): i32 = abs;`. |
 | A value compared with itself (`x == x`), or `==`/`!=` between a signed and an unsigned operand (`a == b` with `i32` and `u32`) (issue #221) | Accepted, but the emitted C fails a strict build (`-Werror=tautological-compare`, `-Werror=sign-compare`); it builds without `-Werror`. | Convert one operand explicitly; drop a self-comparison. |
 | A template placeholder of some operations on a member read of a type-parameter value (`let r = c.v << 1; println($"{r}");` with `c: C`; also `c.v * c.v`, `(x + 1) % c.v`) (issue #223) | Accepted, but the emitted C calls an undeclared `cl_text_unknown` and does not build. `c.v + 2` works. | Bind the result to a local with a declared concrete type in a concrete helper, or format the member itself. |
@@ -642,6 +655,9 @@ is rendered into a small chip-memory raster and copied for the visible part.
   `Text()` does. It is proven on Kickstart 1.3 with the ROM topaz font only;
   right-to-left (`FPF_REVPATH`) and kerned disk fonts are measured by the same
   rule but have no target run.
+- `textWidth` returns the font's `TextLength` result, a 16-bit value, so the
+  width of a string wider than 32,767 pixels wraps negative (issue #263).
+  Not proven on a target.
 
 ## 19. Interrupt servers never claim an interrupt
 
@@ -655,6 +671,11 @@ test-only fixture whose servers sit below the program's and count every pass
 that reaches them.
 
 ## 20. Graphics: blitter waits, captures, and sprites
+
+- **Unclipped fills and lines.** `fill` and `draw` draw on the screen's own
+  RastPort, which has no layer to clip them, so coordinates outside the
+  screen's bitmap may write outside it (issue #264). Keep them inside the
+  screen. Not proven on a target.
 
 - **Blitter waits.** `layerFill`, `layerClear`, `layerText`, `layerMove`,
   `layerSize`, `newLayer`, and `freeLayer` return after the blitter has
