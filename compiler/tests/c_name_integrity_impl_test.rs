@@ -2260,3 +2260,42 @@ fn should_list_every_function_like_macro_when_any_sdk_leg_preprocesses_the_unit(
     }
     assert_macros_listed(&present);
 }
+
+/// No name the macro list holds for a profile is only an object-like macro
+/// of that profile's SDK legs: a listed name that a leg defines is defined
+/// function-like by some leg of the same profile.
+#[test]
+fn should_list_no_object_like_macro_when_the_sdk_legs_define_it() {
+    let listed = committed_macros();
+    let mut function_like: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    let mut object_like: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for leg in sdk_legs() {
+        if !tool_available(&leg.compiler) {
+            eprintln!("skip: {} ({} is absent)", leg.name, leg.compiler);
+            continue;
+        }
+        let scratch = ScratchDir::new(&format!("object-like-{}", leg.name));
+        let c_path = emit_sample(&scratch, leg.profile);
+        let level: Vec<&str> = leg.levels.first().into_iter().copied().collect();
+        let mut extra = level.clone();
+        extra.extend(["-E", "-dM"]);
+        for line in run_compiler(&leg, &extra, &c_path).lines() {
+            match (function_like_name(line), defined_name(line)) {
+                (Some(name), _) => function_like.entry(leg.profile).or_default().insert(name.to_owned()),
+                (None, Some(name)) => object_like.entry(leg.profile).or_default().insert(name.to_owned()),
+                (None, None) => false,
+            };
+        }
+    }
+    let mut wrong = Vec::new();
+    for (name, profiles) in &listed {
+        for profile in profiles {
+            let object = object_like.get(profile).is_some_and(|names| names.contains(*name));
+            let function = function_like.get(profile).is_some_and(|names| names.contains(*name));
+            if object && !function {
+                wrong.push(format!("{name}\t{profile}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "object-like macros listed as function-like:\n{}", wrong.join("\n"));
+}

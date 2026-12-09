@@ -533,3 +533,57 @@ fn a_compound_pointer_step_by_null_reports_as_its_plain_twin() {
         }
     }
 }
+
+/// The committed list of function-like header macros.
+const C_MACROS: &str = include_str!("../src/codegen/c_macros.txt");
+
+/// The profiles a macro list line may name, in their canonical order.
+const PROFILES: [&str; 4] = ["host", "hosted-amiga", "hosted-amiga-13", "freestanding"];
+
+#[test]
+fn every_macro_list_line_names_known_profiles_in_canonical_order() {
+    for line in C_MACROS.lines() {
+        let (name, profiles) = line.split_once('\t').unwrap_or_else(|| panic!("`{line}` has no tab"));
+        assert!(
+            !name.is_empty() && name.bytes().all(|byte| byte == b'_' || byte.is_ascii_alphanumeric()),
+            "`{name}` is not an identifier"
+        );
+        let listed: Vec<&str> = profiles.split(' ').collect();
+        assert!(!listed.is_empty() && listed.iter().all(|profile| PROFILES.contains(profile)), "{line}");
+        let canonical: Vec<&str> = PROFILES.iter().copied().filter(|profile| listed.contains(profile)).collect();
+        assert_eq!(listed, canonical, "`{line}`: profiles must appear once each, in canonical order");
+    }
+}
+
+#[test]
+fn no_standard_library_ffi_binding_is_a_listed_header_macro() {
+    // The checker leaves the embedded modules' own `ffi` blocks alone, so
+    // none of them may bind a name a profile's headers define as a macro.
+    let listed: std::collections::BTreeSet<&str> =
+        C_MACROS.lines().filter_map(|line| line.split_once('\t')).map(|(name, _)| name).collect();
+    let stdlib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../stdlib");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(&stdlib).expect("read the standard library") {
+        let path = entry.expect("a directory entry").path();
+        if path.extension().is_none_or(|extension| extension != "clo") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("read a module");
+        let mut in_ffi = false;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("ffi ") && trimmed.ends_with('{') {
+                in_ffi = true;
+            } else if in_ffi && trimmed == "}" {
+                in_ffi = false;
+            } else if in_ffi {
+                if let Some(rest) = trimmed.strip_prefix("func ") {
+                    let name = rest.split('(').next().unwrap_or_default().trim();
+                    checked += 1;
+                    assert!(!listed.contains(name), "{}: ffi `{name}` is a listed header macro", path.display());
+                }
+            }
+        }
+    }
+    assert!(checked > 20, "only {checked} standard-library ffi functions were found; the scan is broken");
+}
