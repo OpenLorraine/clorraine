@@ -192,8 +192,10 @@ header or shim change adds one.
 
 An `ffi` declaration names its C function directly, so a name the target's
 headers define as a function-like macro would expand the emitted prototype:
-on `hosted-amiga` every NDK library call (`AvailMem`, `Wait`, `Text`) is such
-a macro through the inline `proto/*.h` headers. The checker rejects that
+on the Amiga profiles every exec, graphics, intuition, layers, and diskfont
+library call (`AvailMem`, `Wait`, `Text`) is such a macro through the inline
+`proto/*.h` headers the runtime includes; dos.library calls (`Open`,
+`Write`, `Delay`) are not. The checker rejects that
 binding at its declaration with `E11101 duplicate declaration of '{name}' in
 module '{module}'` and a help that names the macro. The function-like macros
 are a second committed list, `compiler/src/codegen/c_macros.txt`, read from
@@ -206,7 +208,8 @@ function-like macro the list lacks.
 |---|---|---|
 | Other C libraries and toolchains | The list covers the legs above; a host build against another C library or another compiler can still meet a macro the list does not hold | Use the SDK image or the rc24 toolchain, or rename the local |
 | vbcc predefined macros | vbcc cannot print its own predefines. Every predefine found by probing `vbccm68k` on the compile matrix's line is reserved-shaped (`__VBCC__`, `__M68000`, `__INTSIZE`, …) and escaped by that rule; a non-reserved predefine nobody has found would be missed | Rename a local that a vbcc predefine rewrites |
-| An `ffi` binding to a name a profile's runtime defines as a macro only after the program | The macro list holds every function-like macro the whole unit defines, including those of the runtime pieces appended after the program, which cannot reach a user prototype; such a binding is rejected although it would build. On `hosted-amiga` the vbcc leg also lists `abs` and `strlen`, so binding those names reports `E11101` there | Call the function through a standard-library module, a runtime helper, or a differently named C wrapper |
+| An `ffi` binding to a name only the runtime pieces appended after the program define as a function-like macro | The macro list holds every function-like macro the whole unit defines, including those of the runtime pieces that follow the program, which cannot reach a user prototype; such a binding is rejected although it would build | Call the function through a standard-library module, a runtime helper, or a differently named C wrapper |
+| An `ffi` binding on `hosted-amiga` to a C library function vbcc's headers define as a macro (`memcpy`, `memset`, `strlen`, `strcmp`, `putchar`, `abs`, `atoi`, and 19 more) | Rejected with `E11101`: the vbcc build of the unit expands the prototype, although the m68k GCC build would accept it | Use the standard-library equivalent, or bind a differently named C wrapper |
 | A local spelled like one of the program's own symbols | A local named like a mangled function or global (`cl_Main_helper`) or a generated type (`ClPoint`, `ClSlice_u8`) is not escaped and hides that symbol inside its function | Do not name locals with the `cl_` or `Cl` prefixes |
 
 ### Runtime symbols and generated helpers

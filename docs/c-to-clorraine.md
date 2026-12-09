@@ -335,19 +335,22 @@ These are the shapes to copy when wrapping one more C facility.
 ### Opaque handle
 
 ```clorraine
-export handle Device freedBy closeDevice;
+export handle Widget freedBy closeWidget;
 
-ffi devices {
-    func CloseDevice(take device: Device): void;
+ffi widgets {
+    func widget_close(take widget: Widget): void;
 }
 
-export func closeDevice(take device: Device): void {
-    CloseDevice(device);
+export func closeWidget(take widget: Widget): void {
+    widget_close(widget);
 }
 ```
 
-The handle owns the C resource. A caller that receives `Device` may pass it to
-another `take` function or let it drop; it may not copy it.
+The handle owns the C resource. A caller that receives `Widget` may pass it to
+another `take` function or let it drop; it may not copy it. Bind a C function,
+not a macro: an NDK library call such as `CloseDevice` is a macro in the
+Amiga headers, so binding it reports `E11101`; reach it through the
+standard-library module that wraps it.
 
 ### Borrowed view accessor
 

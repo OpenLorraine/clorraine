@@ -182,8 +182,10 @@ Examples include:
   `std.io`) captures the library's own call, and the C build fails; rename it
   (issue #238).
 - An `ffi` binding to a name the target's headers define as a function-like
-  macro (`AvailMem` on `hosted-amiga`, and vbcc's `abs` and `strlen`) reports
-  `E11101`; call it through a standard-library module or a runtime helper.
+  macro reports `E11101`: on the Amiga profiles the exec, graphics, and
+  intuition calls (`AvailMem`, `Wait`), and on `hosted-amiga` vbcc's libc
+  macros (`memcpy`, `strlen`, `abs`, …); call them through a standard-library
+  module or a runtime helper.
 - An `ffi` binding to a C library function the headers already declare, with
   other C types (`func strlen(s: cstring): usize;`), emits a conflicting
   prototype and the C build fails (issue #243).
