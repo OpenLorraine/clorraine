@@ -606,8 +606,9 @@ fn shim_function(file: &str, signature: &str) -> String {
 fn both_hosted_shims_read_with_the_error_contract() {
     // A read error cannot be produced from a hosted-Amiga program (opening a
     // directory fails first), so the shim's `Read` is pinned in source: an
-    // empty request reads nothing, and a read that moved no bytes with the
-    // stream's error indicator set returns `-1`.
+    // empty request reads nothing, a stream that already failed returns `-1`
+    // before reading again, and a read that moved no bytes with the stream's
+    // error indicator set returns `-1`.
     for (file, signature, stream) in [
         ("shim_host.c", "int Read(void *file, void *buf, int len)", "(ClFile)file"),
         ("shim_hosted_amiga.c", "LONG Read(BPTR file, APTR buffer, LONG length)", "(FILE *)(intptr_t)file"),
@@ -615,6 +616,11 @@ fn both_hosted_shims_read_with_the_error_contract() {
         let body = shim_function(file, signature);
         let compact: String = body.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(compact.contains("<= 0) { return 0; }"), "{file}: an empty request must return 0:\n{body}");
+        let failed_before = format!("if (ferror({stream})) {{ return -1; }} got = fread(");
+        assert!(
+            compact.contains(&failed_before),
+            "{file}: a stream that already failed must return -1 before reading again:\n{body}"
+        );
         assert!(
             compact.contains(&format!("if (got == 0 && ferror({stream})) {{ return -1; }}")),
             "{file}: a failed read that moved no bytes must return -1:\n{body}"

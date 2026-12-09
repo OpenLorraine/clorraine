@@ -1942,13 +1942,18 @@ void Close(BPTR file)
 
 /* Read up to `length` bytes into `buffer` and return the count moved: `0` at
  * the end of the file, `-1` on a read error that moved no bytes. The stream's
- * error indicator stays set, so after a read that moved some bytes and then
- * failed, the next call returns `-1`. */
+ * error indicator stays set and is checked first, so after a read that moved
+ * some bytes and then failed, the next call returns `-1`. */
 LONG Read(BPTR file, APTR buffer, LONG length)
 {
     size_t got;
     if (length <= 0) {
         return 0;
+    }
+    /* A stream that already failed reports the error again, whatever the C
+     * library would do with another read. */
+    if (ferror((FILE *)(intptr_t)file)) {
+        return -1;
     }
     got = fread(buffer, 1, (size_t)length, (FILE *)(intptr_t)file);
     if (got == 0 && ferror((FILE *)(intptr_t)file)) {

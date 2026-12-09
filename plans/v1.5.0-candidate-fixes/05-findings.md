@@ -20,3 +20,5 @@
 | EI-1 (p3) | 3 | MINOR | c_macros.txt suffix over-approximation | accepted |
 | EI-2 (p3) | 3 | MINOR | docs/known-limitations.md vbcc row | fixed |
 | SR-001 (p3) | 3 | MINOR | spec/14 E11101 wording | deferred |
+| RV-001 (p4) | 4 | MINOR | runtime shims Read ferror pre-check | fixed |
+| RV-002 (p4) | 4 | MINOR | known limitations statement | fixed |
