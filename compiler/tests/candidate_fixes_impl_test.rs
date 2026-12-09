@@ -462,3 +462,57 @@ func main(): i32 {
 ";
     reject_once("literal-before-member", source, "E10200: cannot convert 'i32' to 'f64' implicitly", "return -", "-0x");
 }
+
+/// A program whose `main` steps the pointer `p` into `[10, 20, 30]` with
+/// `body` and returns the element `p` then points at.
+fn pointer_step_program(body: &str) -> String {
+    format!(
+        "module m;\nfunc main(): i32 {{\n    let a: i32[3] = [10, 20, 30];\n    let p: raw i32 = unsafe raw i32(&a[0]);\n    let n: i32 = 1;\n{body}\n    return unsafe p[0];\n}}\n"
+    )
+}
+
+/// The exit code and standard error of compiling `source`.
+fn compile_code(tag: &str, source: &str) -> (Option<i32>, String) {
+    let (_scratch, code, stderr, _c_path) = compile(tag, source);
+    (code, stderr)
+}
+
+#[test]
+fn a_compound_pointer_step_is_gated_exactly_as_its_plain_twin() {
+    // Each pair spells one step as a compound and as the plain assignment;
+    // both must be accepted or both rejected, wherever `unsafe` sits.
+    let pairs = [
+        ("    unsafe { p -= n; p += 2; }", "    unsafe { p = p - n; p = p + 2; }"),
+        ("    unsafe { unsafe { p += n; } }", "    unsafe { unsafe { p = p + n; } }"),
+        ("    unsafe { if (n > 0) { p += n; } }", "    unsafe { if (n > 0) { p = p + n; } }"),
+        ("    p += n;", "    p = p + n;"),
+        (
+            "    unsafe { ([borrow p, n] () => { p += n; })(); }",
+            "    unsafe { ([borrow p, n] () => { p = p + n; })(); }",
+        ),
+    ];
+    for (compound, plain) in pairs {
+        let (compound_code, compound_stderr) = compile_code("compound", &pointer_step_program(compound));
+        let (plain_code, plain_stderr) = compile_code("plain", &pointer_step_program(plain));
+        assert_eq!(
+            compound_code, plain_code,
+            "`{compound}` and `{plain}` disagree:\ncompound:\n{compound_stderr}\nplain:\n{plain_stderr}"
+        );
+    }
+}
+
+#[test]
+fn a_pointer_step_down_and_an_integer_plus_pointer_are_accepted_inside_unsafe() {
+    accept_and_build("step-down", &pointer_step_program("    unsafe { p += 2; p -= n; }"));
+    accept_and_build("integer-plus-pointer", &pointer_step_program("    unsafe { p = n + p; }"));
+    accept_and_build("lambda-step", &pointer_step_program("    unsafe { ([borrow p, n] () => { p += n; })(); }"));
+}
+
+#[test]
+fn a_compound_step_outside_unsafe_still_reports_at_the_target() {
+    let source = pointer_step_program("    p -= n;");
+    let reports = errors("step-outside", &source);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].0.starts_with("E10602: pointer arithmetic requires 'unsafe'"), "{reports:?}");
+    assert_eq!(reports[0].1, at(&source, "p -= n", "p"));
+}

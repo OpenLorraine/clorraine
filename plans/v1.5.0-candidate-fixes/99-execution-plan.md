@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 12:32
-> **Progress**: 12/37 tasks (32%)
+> **Last Updated**: 2026-12-09 12:33
+> **Progress**: 13/37 tasks (35%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -96,7 +96,7 @@ phases (AR-14).
 
 ### Step 2.3: Implementation tests & hardening
 
-- [ ] 2.3.1 Impl cases: `p -= n`, `n + p`, nested `unsafe`, a lambda inside `unsafe` — `compiler/tests/candidate_fixes_impl_test.rs`
+- [x] 2.3.1 Impl cases: `p -= n`, `n + p`, nested `unsafe`, a lambda inside `unsafe` — `compiler/tests/candidate_fixes_impl_test.rs` ✅ (completed: 2026-12-09 12:33; impl 20/20: compound vs plain parity (p -= n, nested unsafe, if inside unsafe, outside unsafe, a borrow-capture lambda inside unsafe); n + p; outside report site)
 - [ ] 2.3.2 Remove the #235, #236 known-limitations rows; CHANGELOG "Fixed"; phase review (correctness + semantics reviewer); fixes
 
 **Task verify**: `cargo test --test candidate_fixes_spec_test --test candidate_fixes_impl_test`
