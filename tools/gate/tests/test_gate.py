@@ -105,6 +105,35 @@ class GateScriptTest(unittest.TestCase):
         self.assertEqual(self.legs("emulator.sh"), {"verify"})
         self.assertEqual(set(select(["Makefile"]).legs), {"check"})
 
+    def test_a_shim_and_a_gate_script_select_verify_once(self):
+        selection = select(["compiler/runtime/shim_hosted_amiga.c", "docker/scripts/a500-gui-smoke.sh"])
+        self.assertEqual(selection.legs, ["asan", "verify"])
+        self.assertEqual(
+            selection.reasons["verify"],
+            ["compiler/runtime/shim_hosted_amiga.c"],
+        )
+
+    def test_two_gate_scripts_run_both_gates_in_order(self):
+        selection = select(["docker/scripts/a1200-addons-smoke.sh", "docker/scripts/a500-gui-smoke.sh"])
+        self.assertEqual(selection.legs, ["sdk-a500-gui", "sdk-a1200-addons"])
+
+    def test_a_shared_fixture_and_its_gate_script_select_each_gate_once(self):
+        selection = select(["docker/scripts/irq-chain.c", "docker/scripts/a1200-addons-smoke.sh"])
+        self.assertEqual(
+            selection.legs,
+            ["sdk-a500-fault-cleanup", "sdk-a600-services", "sdk-a1200-workbench", "sdk-a1200-addons"],
+        )
+        self.assertEqual(
+            selection.reasons["sdk-a1200-addons"],
+            ["docker/scripts/irq-chain.c", "docker/scripts/a1200-addons-smoke.sh"],
+        )
+
+    def test_every_gate_leg_is_a_make_target(self):
+        makefile = (Path(__file__).resolve().parents[3] / "Makefile").read_text()
+        for leg in LEG_ORDER:
+            if leg.startswith("sdk-"):
+                self.assertIn(f"\n{leg}:", makefile, f"{leg} is not a Makefile target")
+
     def test_every_script_is_placed_by_a_rule_or_as_a_host_tool(self):
         unplaced = [
             path.name

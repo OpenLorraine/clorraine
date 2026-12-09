@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 16:47
-> **Progress**: 31/37 tasks (83%)
+> **Last Updated**: 2026-12-09 16:48
+> **Progress**: 32/37 tasks (86%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -181,7 +181,7 @@ phases (AR-14).
 
 ### Step 5.3: Implementation tests & hardening
 
-- [ ] 5.3.1 Gate selector unit tests for overlapping rules (a shim plus a gate script selects `verify` once) — `tools/gate/tests/`
+- [x] 5.3.1 Gate selector unit tests for overlapping rules (a shim plus a gate script selects `verify` once) — `tools/gate/tests/` ✅ (completed: 2026-12-09 16:48; gate-test 20/20: shim + gate script → asan, verify once; two gate scripts in order; shared fixture + its gate script → each gate once; every sdk-* leg is a Makefile target)
 - [ ] 5.3.2 CHANGELOG; the known-limitations row for a bare `vc +aos68k` (03-04 §vbcc; docs and site); phase review (correctness + amiga-platform reviewer); fixes
 
 **Task verify**: `make gate-test` and `cargo test --test candidate_fixes_impl_test`
