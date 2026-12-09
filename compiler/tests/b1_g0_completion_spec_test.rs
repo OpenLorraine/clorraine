@@ -363,6 +363,23 @@ fn site_in(source: &str, context: &str, needle: &str) -> String {
     format!("main.clo:{line}:{column}")
 }
 
+/// The `file:line:column` site of the first `needle` after the end of the
+/// first `context` in `source`, for a needle the context itself may contain.
+fn site_after(source: &str, context: &str, needle: &str) -> String {
+    let start = source
+        .find(context)
+        .unwrap_or_else(|| panic!("`{context}` does not occur in the source"))
+        + context.len();
+    let inner = source[start..]
+        .find(needle)
+        .unwrap_or_else(|| panic!("`{needle}` does not occur after `{context}`"));
+    let offset = start + inner;
+    let before = &source[..offset];
+    let line = before.matches('\n').count() + 1;
+    let column = offset - before.rfind('\n').map_or(0, |newline| newline + 1) + 1;
+    format!("main.clo:{line}:{column}")
+}
+
 /// One expected report: its code, a fragment of its message, and its site.
 type Expected = (&'static str, String, String);
 
@@ -830,7 +847,7 @@ fn switch_program(prelude: &str, param: &str, scrutinee: &str, call: &str) -> St
 /// A case whose single report is the `switch` rejection for `ty` at the
 /// scrutinee `scrutinee`.
 fn switch_rejection(tag: &'static str, source: String, scrutinee: &str, ty: &str) -> Rejection {
-    let site = site_in(&source, "switch (", scrutinee);
+    let site = site_after(&source, "switch (", scrutinee);
     Rejection {
         tag,
         source,

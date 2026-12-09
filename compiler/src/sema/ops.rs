@@ -509,7 +509,7 @@ impl Checker<'_, '_> {
     /// operand's) own type, so the read's per-instance type is the value's
     /// exact type, as in the concrete `-w.v`. Any other expression has no such
     /// read.
-    fn opaque_value_member(&self, expr: &Expr, ty: &Ty) -> Option<(String, Span)> {
+    pub(super) fn opaque_value_member(&self, expr: &Expr, ty: &Ty) -> Option<(String, Span)> {
         if let Some(read) = self.opaque_member_read(expr, ty) {
             return Some(read);
         }
@@ -550,6 +550,7 @@ impl Checker<'_, '_> {
             return;
         };
         let Some(value) = int_literal_value(literal) else {
+            self.record_float_only_negation_beside_member(literal, member_read, member_ty, operand, sibling);
             return;
         };
         // A `-`, `~`, or shift of the read has the read's type, so the
@@ -581,6 +582,49 @@ impl Checker<'_, '_> {
                 && (literal.span.start < member_read.span.start
                     || negated_bit_pattern_literal(literal).map_or(true, |(value, _, _)| int_fits(value, ScalarType::I32))),
             float_only: false,
+        });
+    }
+
+    /// Records the innermost negation of a hex or binary literal under a
+    /// further `-` (`- -0xFFFFFFFF`), written beside a member read on an
+    /// opaque base, whose negated value does not fit `i32`.
+    ///
+    /// The whole operand is no literal, so only a float member judges the
+    /// record: beside a float the concrete checker judges the inner negation
+    /// by its value and reports `E10202` there, once. Any other member types
+    /// the operand as the `i32` value it is.
+    fn record_float_only_negation_beside_member(
+        &mut self,
+        operand_expr: &Expr,
+        member_read: &Expr,
+        member_ty: &Ty,
+        operand: super::LiteralOperand,
+        sibling: Option<Span>,
+    ) {
+        let Some((value, negation, _)) = negated_bit_pattern_literal(operand_expr) else {
+            return;
+        };
+        if int_fits(value, ScalarType::I32) {
+            return;
+        }
+        let Some(member) = self.opaque_value_member(member_read, member_ty) else {
+            return;
+        };
+        let Some(function) = self.function_name.clone() else {
+            return;
+        };
+        self.opaque_conversions.push(super::OpaqueConversion {
+            function,
+            source: Ty::i32_ty(),
+            expected: Ty::unknown(),
+            span: negation,
+            literal: Some(super::ConversionLiteral::Int(value)),
+            borrow_slot: false,
+            operand: Some(operand),
+            expected_member: Some(member),
+            sibling,
+            fits_default: false,
+            float_only: true,
         });
     }
 
@@ -1288,6 +1332,13 @@ impl Checker<'_, '_> {
             }
             _ => {
                 let value_ty = self.check_value(value, None);
+                // `x op= y` is `x = x op y`, and a target with the null shape
+                // has no operator surface, so it reports at the target, as
+                // `x = x op y` reports at its left operand.
+                if is_null_shaped(&target_ty) {
+                    self.report_null_literal(target.span);
+                    return Ty::void();
+                }
                 // `x op= y` is `x = x op y`, so an imported enum member on
                 // either side is an operand of the enum type, as in the
                 // equivalent binary operator.

@@ -73,9 +73,14 @@ pub fn check(
     check_opaque_comparisons(program, sema, mono, &rejected_arithmetic, diagnostics);
     check_opaque_unaries(program, sema, mono, &rejected_arithmetic, diagnostics);
     check_opaque_conditions(program, sema, mono, &rejected_arithmetic, diagnostics);
+    // A `switch` an instance rejects leaves its labels unjudged there, as the
+    // concrete `switch` does, so the label conversions see those labels as
+    // rejected values.
+    let mut rejected_values = rejected_arithmetic;
+    rejected_values.extend(check_opaque_switches(program, sema, mono, &rejected_values, diagnostics));
     check_len_operand_requirements(program, mono, diagnostics);
     check_template_placeholder_requirements(program, mono, diagnostics);
-    check_deferred_conversions(program, sema, mono, &rejected_arithmetic, diagnostics);
+    check_deferred_conversions(program, sema, mono, &rejected_values, diagnostics);
     check_out_slot_requirements(program, mono, diagnostics);
     check_storable_slot_requirements(program, sema, mono, diagnostics);
     check_whole_out_slot_store_requirements(program, sema, mono, diagnostics);
@@ -4611,6 +4616,99 @@ fn check_opaque_conditions(
             break;
         }
     }
+}
+
+/// Re-applies the concrete `switch` scrutinee rule at each instance.
+///
+/// The declaration accepts a scrutinee whose type is a type parameter or a
+/// member read on one; each instance resolves it and reports `E10222` at it
+/// when the substituted type is not an integer, an enum, or `bool`, exactly
+/// as the concrete `switch` does. An arithmetic, bitwise, or shift value is
+/// judged by what the concrete operator gives it: an operation the instance
+/// rejected without a type adds no report, one rejected because its operands
+/// do not unify keeps its left operand's type, and an accepted one has a
+/// non-integer type when any of its written operands has one (only the left
+/// operand for a shift). One site reports once, at its first offending
+/// instance.
+///
+/// Returns the `case` labels of every instance whose scrutinee is rejected,
+/// so their deferred conversions are not judged there.
+fn check_opaque_switches(
+    program: &ProgramInfo,
+    sema: &SemaOutput,
+    mono: &Monomorphization,
+    rejected_arithmetic: &[RejectedOperation],
+    diagnostics: &mut Diagnostics,
+) -> Vec<RejectedOperation> {
+    let switchable = |ty: &Ty| ty.is_integer() || ty.is_bool() || matches!(ty.kind, TyKind::Enum(_));
+    let open = |ty: &Ty| ty.is_unknown() || ty.is_param();
+    let mut unjudged_labels = Vec::new();
+    let mut reported = BTreeSet::new();
+    for switch in &sema.opaque_switches {
+        let Some(Callee::User(decl)) = program.callee(&switch.function) else {
+            continue;
+        };
+        let operation = operation_value(sema, &switch.function, switch.operand.span);
+        let params = type_param_names(&decl.type_params);
+        for (index, instance) in mono.instances().iter().enumerate() {
+            if instance.function != switch.function {
+                continue;
+            }
+            let rejection = rejected_arithmetic
+                .iter()
+                .find(|entry| entry.is(index, switch.operand.span));
+            if rejection.is_some_and(|entry| !entry.typed) {
+                continue;
+            }
+            let bindings = crate::types::instance_bindings(&params, &instance.args);
+            let scrutinee = match (operation, rejection) {
+                (Some(operation), Some(_)) => {
+                    resolve_opaque_operand(sema, &switch.function, &operation.left, &bindings)
+                }
+                (Some(operation), None) => {
+                    let shift = matches!(operation.op, crate::ast::BinaryOp::Shl | crate::ast::BinaryOp::Shr);
+                    let written: Vec<Ty> = [&operation.left, &operation.right]
+                        .into_iter()
+                        .take(if shift { 1 } else { 2 })
+                        .filter(|operand| !operand.literal)
+                        .map(|operand| resolve_opaque_operand(sema, &switch.function, operand, &bindings))
+                        .collect();
+                    if written.iter().any(|ty| open(ty)) {
+                        continue;
+                    }
+                    match written.iter().find(|ty| !switchable(ty)) {
+                        Some(ty) => ty.clone(),
+                        None => Ty::i32_ty(),
+                    }
+                }
+                (None, _) => resolve_opaque_operand(sema, &switch.function, &switch.operand, &bindings),
+            };
+            if open(&scrutinee) || switchable(&scrutinee) {
+                continue;
+            }
+            unjudged_labels.extend(switch.labels.iter().map(|&span| RejectedOperation {
+                instance: index,
+                span,
+                typed: false,
+            }));
+            if reported.insert(site_key(&switch.function, switch.operand.span)) {
+                let shown = if crate::types::is_null_shaped(&scrutinee) {
+                    "null".to_owned()
+                } else {
+                    scrutinee.display()
+                };
+                diagnostics.push(
+                    Diagnostic::error(
+                        "E10222",
+                        format!("operator 'switch' is not defined for '{shown}'"),
+                        switch.operand.span,
+                    )
+                    .with_help("switch on an integer, an enum, or `bool`; compare other values with `if`"),
+                );
+            }
+        }
+    }
+    unjudged_labels
 }
 
 /// Re-applies the null rule to a literal-null comparison at each instance.

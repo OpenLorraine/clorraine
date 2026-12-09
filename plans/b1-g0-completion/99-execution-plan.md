@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 22:48
-> **Progress**: 4/40 tasks (10%)
+> **Last Updated**: 2026-12-09 22:52
+> **Progress**: 5/40 tasks (12%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -44,7 +44,7 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 ### Step 1.2: Implementation
 - [x] 1.2.1 #258 judgment lookup at every twin site (conversions before the opaque-member return, labels, binary/unary/compound/ordering operators, conditions, `text()` and templates, array and conditional elements) and the judgment-only binding type (an initializer judged as the enum: a member, a conditional of members, a copy); `case lib.Color.blue:` keeps `E10224` — `sema/expr.rs`, `sema/stmt.rs`, `sema/ops.rs`, `sema/call.rs` (03-01 §#258) ✅ (completed: 2026-12-09 22:45). ST-1..ST-3 and the controls green; host corpus C identical to the baseline (44 units), and an accepted imported-enum program emits identical C
 - [x] 1.2.2 #244, #248, #249 (both shapes) — `sema/expr.rs`, `sema/call.rs` (03-01) ✅ (completed: 2026-12-09 22:48). ST-4, ST-7, ST-8 green; library and candidate suites green; host corpus C identical
-- [ ] 1.2.3 #246, #247 (unknown/type-parameter exemption, opaque-operand record for every generic scrutinee shape, label suppression at a rejected instance), #250 — `sema/ops.rs`, `sema/stmt.rs`, `sema/mod.rs`, `own/instance_check.rs` (03-01)
+- [x] 1.2.3 #246, #247 (unknown/type-parameter exemption, opaque-operand record for every generic scrutinee shape, label suppression at a rejected instance), #250 — `sema/ops.rs`, `sema/stmt.rs`, `sema/mod.rs`, `own/instance_check.rs` (03-01) ✅ (completed: 2026-12-09 22:52). ST-5, ST-6, ST-9 green; library and candidate suites green; host and hosted-amiga corpus C identical (165 units). Mechanical test correction: ST-6's site helper matched the `c` inside `switch`; the case now locates the scrutinee after `switch (` (expectation unchanged)
 - [ ] 1.2.4 #252: object-like macros in `c_macros.txt` (whole-unit derivation, reserved-shaped names listed, the alias filter, exact match on the pinned SDK legs); the keyword set (GCC's reserved words for the pinned GCC versions, each probed on the pinned legs, everywhere; vbcc words on `hosted-amiga`) with its help; the rc24 subset check recorded; binary search; retire `should_list_no_object_like_macro_when_the_sdk_legs_define_it`; update the "function-like" comments — `codegen.rs`, `codegen/c_macros.txt`, `c_name_integrity_impl_test.rs`, `candidate_fixes_impl_test.rs` (03-01 §#252)
 - [ ] 1.2.5 ST-1..ST-11 green; the workspace suites stay green
 

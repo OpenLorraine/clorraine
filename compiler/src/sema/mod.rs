@@ -178,6 +178,13 @@ pub struct SemaOutput {
     /// `bool`; each instance resolves it and applies the concrete condition
     /// rule (`E10218`).
     pub opaque_conditions: Vec<OpaqueCondition>,
+    /// `switch` scrutinees whose type comes from a type parameter, judged per
+    /// instance.
+    ///
+    /// The declaration cannot tell whether the substituted scrutinee is an
+    /// integer, an enum, or `bool`; each instance resolves it and applies the
+    /// concrete scrutinee rule (`E10222`).
+    pub opaque_switches: Vec<OpaqueSwitch>,
     /// Dot calls whose receiver is a member read on an opaque base, judged
     /// per instance.
     ///
@@ -509,7 +516,8 @@ pub struct OpaqueConversion {
     pub fits_default: bool,
     /// True for the innermost `-literal` of a hex or binary literal under a
     /// further `-` (`- -0xFFFFFFFF`) written beside a bare type-parameter
-    /// operand, whose negated value does not fit `i32`.
+    /// operand or a member read on an opaque base, whose negated value does
+    /// not fit `i32`.
     ///
     /// The whole operand is no literal, so an integer or `bool` instance
     /// types it as the `i32` value it is, exactly as the concrete operand,
@@ -698,6 +706,18 @@ pub struct OpaqueCondition {
     pub operand: OpaqueOperand,
 }
 
+/// One `switch` whose scrutinee's type comes from a type parameter.
+pub struct OpaqueSwitch {
+    /// The enclosing function's name.
+    pub function: String,
+    /// The scrutinee: a type-parameter value, or a value with the type of a
+    /// member read on an opaque base, resolved per instance.
+    pub operand: OpaqueOperand,
+    /// The spans of the `case` labels. An instance that rejects the
+    /// scrutinee does not judge them, as the concrete `switch` does not.
+    pub labels: Vec<Span>,
+}
+
 /// One dot call whose receiver is a member read on an opaque base
 /// (`c.v.get()`, `(c.v).get()`, or `d.get()` with `let d = c.v;`).
 ///
@@ -865,6 +885,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
     let mut opaque_negations: Vec<(Span, Span)> = Vec::new();
     let mut opaque_unaries: Vec<OpaqueUnary> = Vec::new();
     let mut opaque_conditions: Vec<OpaqueCondition> = Vec::new();
+    let mut opaque_switches: Vec<OpaqueSwitch> = Vec::new();
     let mut opaque_dot_calls: Vec<OpaqueDotCall> = Vec::new();
     let mut opaque_sizes: Vec<OpaqueSize> = Vec::new();
     let mut raw_casts: Vec<RawCastRequirement> = Vec::new();
@@ -903,6 +924,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
         opaque_negations.extend(checker.opaque_negations.drain(..));
         opaque_unaries.extend(checker.opaque_unaries.drain(..));
         opaque_conditions.extend(checker.opaque_conditions.drain(..));
+        opaque_switches.extend(checker.opaque_switches.drain(..));
         opaque_dot_calls.extend(checker.opaque_dot_calls.drain(..));
         opaque_sizes.extend(checker.opaque_sizes.drain(..));
         raw_casts.extend(checker.raw_casts.drain(..));
@@ -930,6 +952,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
         opaque_negations,
         opaque_unaries,
         opaque_conditions,
+        opaque_switches,
         opaque_dot_calls,
         opaque_sizes,
         raw_casts,
@@ -1111,6 +1134,8 @@ struct Checker<'a, 'd> {
     opaque_unaries: Vec<OpaqueUnary>,
     /// Conditions whose operand is judged per instance.
     opaque_conditions: Vec<OpaqueCondition>,
+    /// `switch` scrutinees judged per instance.
+    opaque_switches: Vec<OpaqueSwitch>,
     /// Dot calls on an opaque member read, judged per instance.
     opaque_dot_calls: Vec<OpaqueDotCall>,
     /// Literals and written types in a generic function (signature or body),
@@ -1227,6 +1252,7 @@ impl<'a, 'd> Checker<'a, 'd> {
             opaque_negations: Vec::new(),
             opaque_unaries: Vec::new(),
             opaque_conditions: Vec::new(),
+            opaque_switches: Vec::new(),
             opaque_dot_calls: Vec::new(),
             opaque_sizes: Vec::new(),
             raw_casts: Vec::new(),

@@ -362,16 +362,46 @@ impl Checker<'_, '_> {
     /// whose own check reported (it does not fold, or does not fit the
     /// scrutinee) is not compared, so it reports once. A nested `switch` is
     /// checked through its own call, with labels of its own.
+    ///
+    /// The scrutinee must be an integer, an enum, or `bool`, as a C `switch`
+    /// needs an integer. Any other scrutinee reports `E10222` once, at
+    /// itself, and its labels are walked but not judged against it. A
+    /// scrutinee whose type is unresolved or a type parameter is judged at
+    /// each instance instead.
     fn check_switch(&mut self, decl: &SwitchStmt) {
         let scrutinee = self.check_value(&decl.scrutinee, None);
         // A scrutinee that is an imported enum member, or a local judged as
         // one, takes labels of that enum, as the module-local scrutinee does.
         let judged_scrutinee = self.judged_type(&decl.scrutinee, &scrutinee);
+        let rejected = !switchable(&judged_scrutinee);
+        if rejected {
+            let shown = if crate::types::is_null_shaped(&judged_scrutinee) {
+                "null".to_owned()
+            } else {
+                judged_scrutinee.display()
+            };
+            self.error(
+                "E10222",
+                format!("operator 'switch' is not defined for '{shown}'"),
+                "switch on an integer, an enum, or `bool`; compare other values with `if`",
+                decl.scrutinee.span,
+            );
+        } else {
+            self.record_opaque_switch(decl, &scrutinee);
+        }
         let mut values = BTreeSet::new();
         let mut has_default = false;
         for clause in &decl.clauses {
             self.push_scope();
             match &clause.label {
+                SwitchLabel::Case(value) if rejected => {
+                    // The scrutinee has no `switch`, so the label is only
+                    // walked for its own errors.
+                    let saved_const_context = self.in_const_context;
+                    self.in_const_context = true;
+                    self.check_value(value, None);
+                    self.in_const_context = saved_const_context;
+                }
                 SwitchLabel::Case(value) => {
                     let errors = self.diagnostics.error_count();
                     self.require_constant(value, integer_scalar(&scrutinee));
@@ -410,6 +440,38 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// Records a `switch` whose scrutinee only an instance can judge: a value
+    /// whose type is a type parameter, or a value with the type of a member
+    /// read on an opaque base. The label spans go with it, so an instance
+    /// that rejects the scrutinee leaves its labels unjudged.
+    fn record_opaque_switch(&mut self, decl: &SwitchStmt, scrutinee: &Ty) {
+        let member = self.opaque_value_member(&decl.scrutinee, scrutinee);
+        if !(scrutinee.is_param() || member.is_some()) {
+            return;
+        }
+        let Some(function) = self.function_name.clone() else {
+            return;
+        };
+        let labels = decl
+            .clauses
+            .iter()
+            .filter_map(|clause| match &clause.label {
+                SwitchLabel::Case(value) => Some(value.span),
+                SwitchLabel::Default => None,
+            })
+            .collect();
+        self.opaque_switches.push(super::OpaqueSwitch {
+            function,
+            operand: super::OpaqueOperand {
+                ty: scrutinee.clone(),
+                member,
+                span: decl.scrutinee.span,
+                literal: false,
+            },
+            labels,
+        });
+    }
+
     /// Reports `E10229` when the folded value of a `case` label is already
     /// in `values`, the folded values of the earlier labels of the same
     /// `switch`; otherwise adds it.
@@ -439,4 +501,16 @@ impl Checker<'_, '_> {
             );
         }
     }
+}
+
+/// True when a value of `ty` may be a `switch` scrutinee: an integer, an
+/// enum, or `bool`, as a C `switch` needs an integer. A type that is still
+/// unresolved or a type parameter is accepted here and judged at each
+/// instance; the null shape has no `switch`.
+pub(super) fn switchable(ty: &Ty) -> bool {
+    ty.is_integer()
+        || ty.is_bool()
+        || matches!(ty.kind, TyKind::Enum(_))
+        || ty.is_param()
+        || (ty.is_unknown() && !crate::types::is_null_shaped(ty))
 }
