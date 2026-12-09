@@ -24,3 +24,6 @@
 | RV-002 (p4) | 4 | MINOR | known limitations statement | fixed |
 | SR-001 (p4, amiga) | 4 | MINOR | std.amiga.dos seek error state (#256) | fixed |
 | SR-002 (p4, amiga) | 4 | MINOR | candidate_fixes_impl_test comment | fixed |
+| RV-001 (p5) | 5 | MAJOR | tools/gate run.sh placement | fixed |
+| RV-002 (p5) | 5 | MINOR | tools/gate/gate.py comment | fixed |
+| RV-003 (p5) | 5 | MINOR | tools/gate/tests comment | fixed |

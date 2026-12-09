@@ -77,8 +77,9 @@ class GateScriptTest(unittest.TestCase):
 
     SCRIPTS = Path(__file__).resolve().parents[3] / "docker" / "scripts"
 
-    # Scripts that run only host tools or host-side suites, so no Amiga leg
-    # observes them; each one is placed by hand here.
+    # Scripts no FS-UAE rule places: the sanitizer and benchmark runners and
+    # the image smoke test. Each one is placed by hand here, so a new script
+    # must be given a rule or added to this list.
     HOST_TOOLS = {
         "asan-suite.sh",
         "ubsan-suite.sh",
@@ -86,7 +87,6 @@ class GateScriptTest(unittest.TestCase):
         "bench-base.sh",
         "bench-shape.sh",
         "smoke-test.sh",
-        "run.sh",
     }
 
     def legs(self, name: str) -> set[str]:
@@ -103,6 +103,7 @@ class GateScriptTest(unittest.TestCase):
         self.assertEqual(self.legs("colorwheel-probe.c"), {"sdk-a1200-ks30-addons"})
         self.assertEqual(self.legs("rtg-smoke.sh"), {"sdk-a1200-rtg", "sdk-a4000-rtg-piv"})
         self.assertEqual(self.legs("emulator.sh"), {"verify"})
+        self.assertEqual(self.legs("run.sh"), {"verify"})
         self.assertEqual(set(select(["Makefile"]).legs), {"check"})
 
     def test_a_shim_and_a_gate_script_select_verify_once(self):

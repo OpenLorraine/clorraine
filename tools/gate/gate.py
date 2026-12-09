@@ -17,8 +17,8 @@ not ignore count as changed. `--dry-run` prints the selection without
 running it.
 
 The full `make verify` is selected only for a change that reaches the Amiga
-platform (`std.amiga.*`, the hosted-Amiga shims, the helpers every FS-UAE gate
-shares, the Amiga examples), because only its emulator legs observe those
+platform (`std.amiga.*`, the hosted-Amiga shims, the helpers several FS-UAE
+legs share, the Amiga examples), because only its emulator legs observe those
 paths. A change to one FS-UAE gate's script or fixture selects that gate's own
 `sdk-*` target instead (the gates that use a fixture, through their recipe,
 their script, or a make prerequisite). Run `make verify` directly before a
@@ -176,12 +176,13 @@ RULES = [
         ),
         ("verify",),
     ),
-    # The helpers every FS-UAE gate shares: the emulator wrapper and its
-    # environment, the Workbench media installer, the Bundle 9 demo build,
-    # and the capture converter.
+    # Helpers shared by several FS-UAE legs: the `run.sh`/`emulator.sh`
+    # launcher the FS-UAE corpus runs and its environment, the Workbench media
+    # installer, the Bundle 9 demo build, and the capture converter.
     Rule(
         "shared FS-UAE gate helper",
         (
+            "docker/scripts/run.sh",
             "docker/scripts/emulator.sh",
             "docker/scripts/init-env.sh",
             "docker/scripts/workbench-media.sh",
