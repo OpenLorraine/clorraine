@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 15:25
-> **Progress**: 25/37 tasks (67%)
+> **Last Updated**: 2026-12-09 16:41
+> **Progress**: 26/37 tasks (70%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -153,7 +153,7 @@ phases (AR-14).
 ### Step 4.3: Implementation tests & hardening
 
 - [x] 4.3.1 Impl case pinning both shims' `Read` (`ferror`, `-1`, zero length) — `compiler/tests/candidate_fixes_impl_test.rs` ✅ (completed: 2026-12-09 15:25; impl 24/24: both shims' Read pinned (empty request 0; got == 0 && ferror → -1); freestanding has no fread)
-- [~] 4.3.2 CHANGELOG "Fixed"; phase review (correctness + memory-safety auditor + amiga-platform reviewer); fixes ⏳ (implemented: 2026-12-09 15:25)
+- [x] 4.3.2 CHANGELOG "Fixed"; phase review (correctness + memory-safety auditor + amiga-platform reviewer); fixes ✅ (completed: 2026-12-09 16:41; CHANGELOG Fixed; review: correctness (RV-001 ferror pre-check fixed in d2e8a5b5, RV-002) + memory-safety (clean) + amiga-platform (SR-001 → doc sentence, #256 and known-limitations row; SR-002 comment); phase gate make gate BASE=e029e556 (asan + full verify) passed on d2e8a5b5; the later doc-comment and test-comment edits are covered by the close-out gate)
 
 **Task verify**: `cargo test --test candidate_fixes_spec_test --test candidate_fixes_impl_test --test corpus_spec_test`
 **Verify (gate)**: `make gate BASE=<phase baseline tree>` (selects `verify` for the hosted-Amiga shim)

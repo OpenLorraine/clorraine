@@ -22,3 +22,5 @@
 | SR-001 (p3) | 3 | MINOR | spec/14 E11101 wording | deferred |
 | RV-001 (p4) | 4 | MINOR | runtime shims Read ferror pre-check | fixed |
 | RV-002 (p4) | 4 | MINOR | known limitations statement | fixed |
+| SR-001 (p4, amiga) | 4 | MINOR | std.amiga.dos seek error state (#256) | fixed |
+| SR-002 (p4, amiga) | 4 | MINOR | candidate_fixes_impl_test comment | fixed |

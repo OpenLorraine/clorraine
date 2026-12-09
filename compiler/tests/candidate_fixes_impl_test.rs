@@ -604,8 +604,9 @@ fn shim_function(file: &str, signature: &str) -> String {
 
 #[test]
 fn both_hosted_shims_read_with_the_error_contract() {
-    // A read error cannot be produced from a hosted-Amiga program (opening a
-    // directory fails first), so the shim's `Read` is pinned in source: an
+    // No gate can produce a read error on a hosted-Amiga program (`vamos`
+    // models no media errors, and opening a directory fails first), so the
+    // shim's `Read` is pinned in source: an
     // empty request reads nothing, a stream that already failed returns `-1`
     // before reading again, and a read that moved no bytes with the stream's
     // error indicator set returns `-1`.

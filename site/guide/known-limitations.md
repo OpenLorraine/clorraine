@@ -178,6 +178,8 @@ Examples include:
 - A dot call on a missing member of a value (`lib.Color.len()` with a
   function `lib`) reports `E10212` twice (issue #249).
 - `let z = null; z += null;` emits C that does not build (issue #250).
+- On the Amiga profiles a failed `seekFile` leaves the file in error, so
+  later `readFile` calls return -1; reopen the file (issue #256).
 - A function named like a standard-library `ffi` call (`func Write(...)` beside
   `std.io`) captures the library's own call, and the C build fails; rename it
   (issue #238).
