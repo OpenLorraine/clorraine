@@ -177,6 +177,7 @@ Examples include:
 - `let b = std.mem.Box;` emits C that does not build (issue #248).
 - A dot call on a missing member of a value (`lib.Color.len()` with a
   function `lib`) reports `E10212` twice (issue #249).
+- `let z = null; z += null;` emits C that does not build (issue #250).
 - A function named like a standard-library `ffi` call (`func Write(...)` beside
   `std.io`) captures the library's own call, and the C build fails; rename it
   (issue #238).

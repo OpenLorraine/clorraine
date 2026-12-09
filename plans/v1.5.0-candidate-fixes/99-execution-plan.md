@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 12:38
-> **Progress**: 13/37 tasks (35%)
+> **Last Updated**: 2026-12-09 13:26
+> **Progress**: 14/37 tasks (37%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -97,7 +97,7 @@ phases (AR-14).
 ### Step 2.3: Implementation tests & hardening
 
 - [x] 2.3.1 Impl cases: `p -= n`, `n + p`, nested `unsafe`, a lambda inside `unsafe` — `compiler/tests/candidate_fixes_impl_test.rs` ✅ (completed: 2026-12-09 12:33; impl 20/20: compound vs plain parity (p -= n, nested unsafe, if inside unsafe, outside unsafe, a borrow-capture lambda inside unsafe); n + p; outside report site)
-- [~] 2.3.2 Remove the #235 known-limitations rows and narrow the #236 row (AR-21); CHANGELOG "Fixed"; phase review (correctness + semantics reviewer); fixes ⏳ (implemented: 2026-12-09 12:38)
+- [x] 2.3.2 Remove the #235 known-limitations rows and narrow the #236 row (AR-21); CHANGELOG "Fixed"; phase review (correctness + semantics reviewer); fixes ✅ (completed: 2026-12-09 13:26; #235 rows removed, #236 row narrowed (AR-21), #250 filed and documented; CHANGELOG Fixed; review: correctness (RV-001 minor) + semantics (SR-001 major: p += null) fixed in aa0346a9, one re-review clean; phase gate make gate BASE=9759743b (check + ubsan + asan) passed)
 
 **Task verify**: `cargo test --test candidate_fixes_spec_test --test candidate_fixes_impl_test`
 **Verify (gate)**: `make gate BASE=<phase baseline tree>` (selects `ubsan`/`asan` for `own/`)
