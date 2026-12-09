@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 16:41
-> **Progress**: 26/37 tasks (70%)
+> **Last Updated**: 2026-12-09 16:42
+> **Progress**: 28/37 tasks (75%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -162,15 +162,16 @@ phases (AR-14).
 
 ## Phase 5: Tooling
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Phase baseline tree**: 2ab7359c9c2b0f8502b526e366b887f5166f037f
+> **Expected modification set**: `tools/gate/gate.py`, `tools/gate/tests/test_gate.py`, `AGENTS.md`, `compiler/tests/{c_name_integrity_spec,evaluation_order_and_temporaries_spec}_test.rs` (vbcc invocation only, AR-10), `docker/scripts/{corpus-amiga,bench-shape,smoke-test}.sh`, `tools/assessment/emit-all.sh`, `tools/assessment/template/03-01-method-and-evidence.md`, `examples/amiga/gui.clo`, `compiler/tests/candidate_fixes_impl_test.rs`, `docs/known-limitations.md`, `site/guide/known-limitations.md`, `CHANGELOG.md`, this plan · Scope mode: strict
 > **Reasoning**: medium — gate rules, vbcc invocations, and one example; bounded and mechanical
 
 ### Step 5.1: Specification tests
 
 **Reference**: 03-04 · AR-9, AR-10, AR-11
 
-- [ ] 5.1.1 [spec-author] Write ST-21..ST-23 in `tools/gate/tests/` and ST-25, ST-26 (source checks) in `compiler/tests/candidate_fixes_impl_test.rs`
-- [ ] 5.1.2 Run them on the phase baseline — all fail (red) except the controls (the `Makefile` case of ST-22, the unchanged-capture half of ST-26)
+- [x] 5.1.1 [spec-author] Write ST-21..ST-23 in `tools/gate/tests/` and ST-25, ST-26 (source checks) in `compiler/tests/candidate_fixes_impl_test.rs` ✅ (completed: 2026-12-09 16:42; ST-21..ST-23 as GateScriptTest in tools/gate/tests/test_gate.py; ST-25, ST-26 source checks (plus the frozen vbcc row control) in candidate_fixes_impl_test)
+- [x] 5.1.2 Run them on the phase baseline — all fail (red) except the controls (the `Makefile` case of ST-22, the unchanged-capture half of ST-26) ✅ (completed: 2026-12-09 16:42; red: ST-21, ST-22 (fixtures select check), ST-23 (unplaced scripts) fail; ST-25 (no config path, retries) and ST-26 (19 toCString(stringOf literal arguments) fail; controls pass: Makefile → check, the frozen vbcc row)
 
 ### Step 5.2: Implementation
 

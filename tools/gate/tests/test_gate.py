@@ -71,5 +71,50 @@ class SelectTest(unittest.TestCase):
         self.assertTrue(legs <= set(LEG_ORDER), legs - set(LEG_ORDER))
 
 
+
+class GateScriptTest(unittest.TestCase):
+    """A gate script, fixture, or helper selects the gates that run it."""
+
+    SCRIPTS = Path(__file__).resolve().parents[3] / "docker" / "scripts"
+
+    # Scripts that run only host tools or host-side suites, so no Amiga leg
+    # observes them; each one is placed by hand here.
+    HOST_TOOLS = {
+        "asan-suite.sh",
+        "ubsan-suite.sh",
+        "drop-helpers.sh",
+        "bench-base.sh",
+        "bench-shape.sh",
+        "smoke-test.sh",
+        "run.sh",
+    }
+
+    def legs(self, name: str) -> set[str]:
+        return set(select([f"docker/scripts/{name}"]).legs)
+
+    def test_a_gate_script_selects_its_own_gate(self):
+        self.assertEqual(select(["docker/scripts/a1200-workbench-smoke.sh"]).legs, ["sdk-a1200-workbench"])
+
+    def test_fixtures_and_helpers_select_the_gates_that_use_them(self):
+        self.assertEqual(
+            self.legs("fault-cleanup-walker.c"),
+            {"sdk-a500-fault-cleanup", "sdk-a600-services", "sdk-a1200-workbench", "sdk-a1200-addons"},
+        )
+        self.assertEqual(self.legs("colorwheel-probe.c"), {"sdk-a1200-ks30-addons"})
+        self.assertEqual(self.legs("rtg-smoke.sh"), {"sdk-a1200-rtg", "sdk-a4000-rtg-piv"})
+        self.assertEqual(self.legs("emulator.sh"), {"verify"})
+        self.assertEqual(set(select(["Makefile"]).legs), {"check"})
+
+    def test_every_script_is_placed_by_a_rule_or_as_a_host_tool(self):
+        unplaced = [
+            path.name
+            for path in sorted(self.SCRIPTS.iterdir())
+            if path.is_file()
+            and path.name not in self.HOST_TOOLS
+            and not any(rule.matches(f"docker/scripts/{path.name}") for rule in RULES)
+        ]
+        self.assertEqual(unplaced, [], "every docker/scripts file needs a gate rule or a host-tool entry")
+
+
 if __name__ == "__main__":
     unittest.main()

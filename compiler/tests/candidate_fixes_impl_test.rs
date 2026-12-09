@@ -630,3 +630,52 @@ fn both_hosted_shims_read_with_the_error_contract() {
     let freestanding = shim_function("shim_freestanding.c", "int Read(void *file, void *buffer, int count)");
     assert!(!freestanding.contains("fread"), "freestanding has no files:\n{freestanding}");
 }
+
+/// A repository file's text, by its path from the repository root.
+fn repository_file(relative: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(relative);
+    std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("cannot read {}: {err}", path.display()))
+}
+
+/// The harnesses and scripts that run vbcc's `vc`.
+const VBCC_INVOKERS: [&str; 6] = [
+    "compiler/tests/c_name_integrity_spec_test.rs",
+    "compiler/tests/evaluation_order_and_temporaries_spec_test.rs",
+    "docker/scripts/corpus-amiga.sh",
+    "docker/scripts/bench-shape.sh",
+    "docker/scripts/smoke-test.sh",
+    "tools/assessment/emit-all.sh",
+];
+
+#[test]
+fn every_vbcc_invoker_names_the_configuration_and_keeps_no_retry() {
+    for invoker in VBCC_INVOKERS {
+        let text = repository_file(invoker);
+        assert!(text.contains("/opt/amiga/bin/vc.config"), "{invoker} must pass the explicit vbcc configuration");
+        for line in text.lines().filter(|line| line.contains("No config file!")) {
+            let comment = line.trim_start().starts_with("//") || line.trim_start().starts_with('#');
+            assert!(comment, "{invoker} still acts on `No config file!`: {line}");
+        }
+    }
+    let template = repository_file("tools/assessment/template/03-01-method-and-evidence.md");
+    assert!(!template.contains("retried once"), "the assessment template still documents the vbcc retry");
+}
+
+#[test]
+fn the_documented_vbcc_line_stays_as_the_frozen_specification_has_it() {
+    // The user-facing compile matrix keeps `vc +aos68k`; only the harnesses
+    // name the configuration file.
+    let row = "`vc +aos68k -c99 -O2 -cpu=68000 -I/opt/amiga/m68k-amigaos/ndk-include -o demo demo.c -lamiga -lmieee`";
+    assert!(repository_file("spec/17-codegen.md").contains(row));
+    assert!(repository_file("compiler/tests/clorraine_driver_spec_test.rs").contains(row));
+}
+
+#[test]
+fn the_gui_example_passes_string_literals_directly() {
+    let gui = repository_file("examples/amiga/gui.clo");
+    assert!(
+        !gui.contains("toCString(stringOf(\""),
+        "examples/amiga/gui.clo still builds a String only to pass a literal"
+    );
+    assert!(gui.contains("stringOf("), "the intentional String uses stay");
+}
