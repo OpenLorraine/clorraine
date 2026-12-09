@@ -431,7 +431,7 @@ const VBCC_CONFIG: &str = "/opt/amiga/bin/vc.config";
 /// The vbcc leg: emit for `hosted-amiga` and build it, with any extra C
 /// files, with vbcc. Only the exit status counts, because the NDK headers
 /// carry vbcc warnings of their own. The image's configuration is named when
-/// it exists; a `No config file!` failure is still retried once.
+/// it exists.
 fn vbcc_leg(scratch: &ScratchDir, build: &Build) -> Result<(), String> {
     let c_path = scratch.path().join("vbcc.c");
     emit("vbcc", Profile::HostedAmiga, &build.sources, &c_path)?;
@@ -461,10 +461,7 @@ fn vbcc_leg(scratch: &ScratchDir, build: &Build) -> Result<(), String> {
             .expect("failed to spawn vc")
     };
     let combined = |output: &Output| format!("{}{}", text(&output.stdout), text(&output.stderr));
-    let mut built = attempt();
-    if !built.status.success() && combined(&built).contains("No config file!") {
-        built = attempt();
-    }
+    let built = attempt();
     if built.status.success() {
         Ok(())
     } else {

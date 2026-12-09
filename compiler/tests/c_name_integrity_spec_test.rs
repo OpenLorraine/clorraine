@@ -388,18 +388,28 @@ fn m68k_leg(
     check_run(&leg, run.status.code(), &text(&run.stdout), &text(&run.stderr), expected)
 }
 
+/// The SDK image's vbcc configuration. Named explicitly, it is always read;
+/// found through `vc`'s own lookup for `+aos68k`, it is missed at random with
+/// `No config file!`.
+const VBCC_CONFIG: &str = "/opt/amiga/bin/vc.config";
+
 /// The vbcc leg: emit for `hosted-amiga` and build it with the vbcc line of
-/// the compile matrix. Only the exit status counts, because the NDK headers
-/// carry vbcc warnings of their own. vbcc sometimes reports `No config file!`
-/// on its first run in a fresh container; that failure is retried once.
+/// the compile matrix, naming the image's configuration when it exists. Only
+/// the exit status counts, because the NDK headers carry vbcc warnings of
+/// their own.
 fn vbcc_leg(scratch: &ScratchDir, tag: &str, sources: &[PathBuf]) -> Result<(), String> {
     let c_path = scratch.path().join("vbcc.c");
     emit(tag, Profile::HostedAmiga, sources, &c_path);
     let binary = scratch.path().join("vbcc-program");
+    let config = if Path::new(VBCC_CONFIG).is_file() {
+        format!("+{VBCC_CONFIG}")
+    } else {
+        "+aos68k".to_owned()
+    };
     let attempt = || {
         Command::new("vc")
+            .arg(&config)
             .args([
-                "+aos68k",
                 "-c99",
                 "-O2",
                 "-cpu=68000",
@@ -415,10 +425,7 @@ fn vbcc_leg(scratch: &ScratchDir, tag: &str, sources: &[PathBuf]) -> Result<(), 
             .expect("failed to spawn vc")
     };
     let combined = |output: &Output| format!("{}{}", text(&output.stdout), text(&output.stderr));
-    let mut built = attempt();
-    if !built.status.success() && combined(&built).contains("No config file!") {
-        built = attempt();
-    }
+    let built = attempt();
     if built.status.success() {
         return Ok(());
     }

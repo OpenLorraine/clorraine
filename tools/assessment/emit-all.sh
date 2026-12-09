@@ -30,7 +30,13 @@ host_flags=(-std=c99 -O2 -ffunction-sections -fdata-sections)
 nix20=(-std=c99 -mcrt=nix20 -m68000 -fwrapv -O2 -ffunction-sections -fdata-sections)
 nix13=(-std=c99 -mcrt=nix13 -m68000 -fwrapv -O2 -ffunction-sections -fdata-sections)
 free=(-std=c99 -ffreestanding -fno-builtin -nostdlib -m68000 -fwrapv -O2)
-vbcc=(+aos68k -c99 -O2 -cpu=68000 -I/opt/amiga/m68k-amigaos/ndk-include)
+# The SDK image's vbcc configuration, named explicitly: found through vc's own
+# lookup for +aos68k it is missed at random ("No config file!").
+vbcc_target=+aos68k
+if [ -f /opt/amiga/bin/vc.config ]; then
+  vbcc_target=+/opt/amiga/bin/vc.config
+fi
+vbcc=("$vbcc_target" -c99 -O2 -cpu=68000 -I/opt/amiga/m68k-amigaos/ndk-include)
 
 now() { date +%s%N; }
 
@@ -42,11 +48,6 @@ compile() {
   t0=$(now)
   timeout 600 "$@" > "$log" 2>&1
   rc=$?
-  if [ "$rc" -ne 0 ] && grep -q 'No config file!' "$log"; then
-    t0=$(now)
-    timeout 600 "$@" > "$log" 2>&1
-    rc=$?
-  fi
   t1=$(now)
   if [ "$rc" -eq 0 ]; then
     echo "ok $(( (t1 - t0) / 1000000 ))"

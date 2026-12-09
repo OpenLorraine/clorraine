@@ -23,7 +23,7 @@ verification protocol. The workstream checklists (03-02, 03-03) and the report (
 | Bounded probes | Each command runs under `timeout` with `ulimit -f 1048576`; outputs go to `build/tmp/assessment/<WS>/` | AGENTS.md §Testing |
 | Container | Toolchain commands run through `make -C docker exec CMD="..."`: no nested quotes, and `$` written as `$$`; longer sequences go into a probe script under `probes/<WS>/` | AGENTS.md §Commands, PF-025 |
 | Sanitizer builds | ASan: `-fsanitize=address -no-pie` with `ASAN_OPTIONS=detect_leaks=1`; UBSan: `-fsanitize=undefined -fno-sanitize-recover=all -no-pie` | AGENTS.md §Testing, PF-025 |
-| vbcc | A first invocation failing with "No config file!" in a fresh container is retried once; that message is never a finding | PF-025 |
+| vbcc | Every invocation names the image's configuration (`+/opt/amiga/bin/vc.config`), so `vc` reads it every time; a `No config file!` failure is a finding | PF-025 |
 | FS-UAE | Ad-hoc probes run host-side through `docker/scripts/run.sh` (compose `emulator` service, private Xvfb), one emulator at a time; the KS1.3 ROM is decrypted into `build/tmp/assessment/` and deleted on exit, as the gates do; `build/run/out.txt` is copied to `build/tmp/assessment/<WS>/` after each run; no licensed media is copied into `plans/` | AR #6, PF-024 |
 | Effort | Per phase, up to `xhigh`; `max` is never requested | AR #4, AR #19 |
 | GitHub | Reading issues and labels is allowed in any phase; the label set already exists (created at planning on the user's instruction); creating issues or comments happens only in Phase 10, after the user approves the full list (03-04 §GitHub issues); commits are pushed only when the user asks | AR #24, AR #27 |

@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 16:42
-> **Progress**: 29/37 tasks (78%)
+> **Last Updated**: 2026-12-09 16:47
+> **Progress**: 30/37 tasks (81%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -176,7 +176,7 @@ phases (AR-14).
 ### Step 5.2: Implementation
 
 - [x] 5.2.1 Per-gate rules, fixture rules, the shared-helper rule; new legs in `LEG_ORDER` and `SUBSUMED_BY["verify"]` — `tools/gate/gate.py`; AGENTS.md's `make gate` row (03-04 §Gate) ✅ (completed: 2026-12-09 16:42; per-gate rules for 18 scripts, fixture rules (rtg-smoke, walker/irq-chain, irq-chain-check, Workbench fixtures, colorwheel), shared-helper rule → verify; 18 sdk-* legs in LEG_ORDER and SUBSUMED_BY[verify]; AGENTS.md make gate row; make gate-test passes (ST-21..ST-23 green))
-- [ ] 5.2.2 Explicit `+/opt/amiga/bin/vc.config` in the six invokers; remove the retries and update the assessment template (03-04 §vbcc table); run `make -C docker smoke`, `make bench-shape`, and the two spec tests' vbcc legs once; record ST-24's 400-compile run
+- [x] 5.2.2 Explicit `+/opt/amiga/bin/vc.config` in the six invokers; remove the retries and update the assessment template (03-04 §vbcc table); run `make -C docker smoke`, `make bench-shape`, and the two spec tests' vbcc legs once; record ST-24's 400-compile run ✅ (completed: 2026-12-09 16:47; six invokers name +/opt/amiga/bin/vc.config when it exists, retries removed, template updated; ST-24: 400 compiles vc +/opt/amiga/bin/vc.config -c99 -c → 0 failures; make bench-shape ok; repository smoke-test.sh in the container ok (uses the explicit config; the image's baked copy updates at the next image build); c_name_integrity_spec 29/29 and evaluation_order spec 103/103 vbcc legs ok; ST-25 green)
 - [ ] 5.2.3 Direct literals in `examples/amiga/gui.clo` (03-04 §Example); ST-21..ST-26 pass (green)
 
 ### Step 5.3: Implementation tests & hardening

@@ -30,7 +30,14 @@ VAMOS="${VAMOS:-vamos}"
 
 # The exact lines from the compile matrix for the two m68k toolchains.
 GCC_FLAGS=(-std=c99 -mcrt=nix20 -m68000 -fwrapv -O0 -g -Wall -Wextra -Werror)
-VBCC_FLAGS=(+aos68k -c99 -O2 -cpu=68000 -I/opt/amiga/m68k-amigaos/ndk-include)
+# The SDK image's vbcc configuration, named explicitly: found through vc's own
+# lookup for +aos68k it is missed at random ("No config file!").
+if [ -f /opt/amiga/bin/vc.config ]; then
+    VBCC_TARGET=+/opt/amiga/bin/vc.config
+else
+    VBCC_TARGET=+aos68k
+fi
+VBCC_FLAGS=("${VBCC_TARGET}" -c99 -O2 -cpu=68000 -I/opt/amiga/m68k-amigaos/ndk-include)
 
 # The portable programs: each prints its recorded output and exits zero.
 PROGRAMS=(file-copier string-parser buffer-container volatile-mmio)
@@ -68,22 +75,11 @@ for name in "${PROGRAMS[@]}"; do
     fi
 done
 
-# The vbcc front end occasionally reports "No config file!" on its first
-# invocation in a fresh container even though /opt/amiga/bin/vc.config is
-# present. The same command succeeds on the next attempt; retry once and keep
-# any other failure fatal.
-retry_vbcc() {
+# Runs a command with its output in a log file and returns its status.
+run_logged() {
     local log="$1"
     shift
-    if "$@" > "${log}" 2>&1; then
-        return 0
-    fi
-    if grep -q 'No config file!' "${log}" && [ -f /opt/amiga/bin/vc.config ]; then
-        echo "corpus-amiga: retrying vbcc after the transient config probe" >&2
-        "$@" > "${log}" 2>&1
-        return $?
-    fi
-    return 1
+    "$@" > "${log}" 2>&1
 }
 
 # The vbcc leg is build-only: it proves the same emitted C compiles with the
@@ -94,7 +90,7 @@ retry_vbcc() {
 # are outside this leg's contract.
 echo "corpus-amiga: file-copier: vbcc build-only"
 vbcc_log="${OUTDIR}/file-copier/vbcc.log"
-if ! retry_vbcc "${vbcc_log}" "${VC}" "${VBCC_FLAGS[@]}" \
+if ! run_logged "${vbcc_log}" "${VC}" "${VBCC_FLAGS[@]}" \
     -o "${OUTDIR}/file-copier/program-vbcc" \
     "${OUTDIR}/file-copier/program.c" -lamiga -lmieee; then
     echo "corpus-amiga: file-copier: vbcc build failed" >&2
@@ -119,7 +115,7 @@ guide_c="${OUTDIR}/amigaguide-vbcc.c"
 guide_log="${OUTDIR}/amigaguide-vbcc.log"
 echo "corpus-amiga: amigaguide: vbcc build-only"
 "${CLC}" --profile hosted-amiga -o "${guide_c}" "${guide_src}"
-if retry_vbcc "${guide_log}" "${VC}" "${VBCC_FLAGS[@]}" \
+if run_logged "${guide_log}" "${VC}" "${VBCC_FLAGS[@]}" \
     -o "${OUTDIR}/amigaguide-vbcc" "${guide_c}" -lamiga -lmieee; then
     if grep -i 'warning' "${guide_log}" | grep -q 'amigaguide-vbcc\.c'; then
         echo "corpus-amiga: amigaguide: vbcc emitted warnings in the emitted C" >&2
@@ -154,7 +150,7 @@ else
     status=1
 fi
 echo "corpus-amiga: rtg: vbcc build-only"
-if retry_vbcc "${OUTDIR}/rtg-vbcc.log" "${VC}" "${VBCC_FLAGS[@]}" \
+if run_logged "${OUTDIR}/rtg-vbcc.log" "${VC}" "${VBCC_FLAGS[@]}" \
     -o "${OUTDIR}/rtg-vbcc" "${rtg_vbcc_c}" -lamiga -lmieee; then
     if grep -i 'warning' "${OUTDIR}/rtg-vbcc.log" | grep -q 'rtg-vbcc\.c'; then
         echo "corpus-amiga: rtg: vbcc emitted warnings in the emitted C" >&2
