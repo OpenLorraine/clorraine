@@ -189,6 +189,10 @@ Examples include:
 - An `ffi` binding to a C library function the headers already declare, with
   other C types (`func strlen(s: cstring): usize;`), emits a conflicting
   prototype and the C build fails (issue #243).
+- An `ffi` function named like an object-like header macro (`EOF`) or a C
+  keyword emits a prototype that does not build (issue #252).
+- `let g = abs;` with an `ffi` function `abs` emits a wrong local type;
+  annotate it as `func(i32): i32` (issue #253).
 - `x == x` and signed/unsigned `==` emit C that fails a strict `-Werror`
   build (issue #221).
 - `$"{r}"` with `r = c.v << 1` (`c: C`) emits an undeclared

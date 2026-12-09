@@ -582,7 +582,9 @@ impl<'a> Emitter<'a> {
     /// internal shim helper, or a name the emitter defines for this program
     /// (a generic instance, a fixed prelude helper, or an emitted Box, zero,
     /// lambda, or hook helper) would make the translation unit fail to
-    /// compile. Report it at the declaration instead.
+    /// compile. A name the compiling profile's headers define as a
+    /// function-like macro is rejected too: the macro would expand the
+    /// emitted prototype. Report it at the declaration instead.
     fn check_ffi_collisions(&mut self) {
         let mut embedded: BTreeMap<String, String> = BTreeMap::new();
         for ((module, _), signature) in &self.ffi_functions {
@@ -614,10 +616,10 @@ impl<'a> Emitter<'a> {
                 (*expected != self.ffi_signature(signature)).then_some(RUNTIME_CLASH_HELP)
             } else if self.is_module_initializer(&signature.name) {
                 Some(GENERATED_CLASH_HELP)
-            } else if is_header_macro(&signature.name, self.profile) {
-                Some(HEADER_MACRO_HELP)
             } else if self.reserved_symbols.contains(&signature.name) {
                 Some(RUNTIME_CLASH_HELP)
+            } else if is_header_macro(&signature.name, self.profile) {
+                Some(HEADER_MACRO_HELP)
             } else if self.is_emitted_symbol(&signature.name) {
                 Some(GENERATED_CLASH_HELP)
             } else {

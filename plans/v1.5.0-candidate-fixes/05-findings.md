@@ -13,3 +13,9 @@
 | RV-004 | 1 | MINOR | docs/known-limitations.md (#246) | fixed |
 | SR-001 (p2) | 2 | MAJOR | sema/ops.rs check_assign compound null | fixed |
 | RV-001 (p2) | 2 | MINOR | plans 99 task 2.3.2 text | fixed |
+| RV-001 (p3) | 3 | MINOR | docs/known-limitations.md macro scope | fixed |
+| RV-002 (p3) | 3 | MINOR | codegen.rs clash order | fixed |
+| RV-003 (p3) | 3 | MINOR | codegen.rs docs | fixed |
+| RV-004 (p3) | 3 | MINOR | plans/independent-assessment probe 050 | deferred |
+| EI-1 (p3) | 3 | MINOR | c_macros.txt suffix over-approximation | accepted |
+| EI-2 (p3) | 3 | MINOR | docs/known-limitations.md vbcc row | fixed |
