@@ -516,3 +516,20 @@ fn a_compound_step_outside_unsafe_still_reports_at_the_target() {
     assert!(reports[0].0.starts_with("E10602: pointer arithmetic requires 'unsafe'"), "{reports:?}");
     assert_eq!(reports[0].1, at(&source, "p -= n", "p"));
 }
+
+#[test]
+fn a_compound_pointer_step_by_null_reports_as_its_plain_twin() {
+    // `p += null` is `p = p + null`: the null shape takes no arithmetic, so
+    // both spellings report `E10012` at the value, inside `unsafe` too.
+    for (compound, plain) in [
+        ("    unsafe { p += null; }", "    unsafe { p = p + null; }"),
+        ("    unsafe { p -= null; }", "    unsafe { p = p - null; }"),
+        ("    let z = null;\n    unsafe { p += z; }", "    let z = null;\n    unsafe { p = p + z; }"),
+    ] {
+        for source in [pointer_step_program(compound), pointer_step_program(plain)] {
+            let reports = errors("step-by-null", &source);
+            assert_eq!(reports.len(), 1, "{source}: {reports:?}");
+            assert!(reports[0].0.starts_with("E10012: 'null' is not allowed here"), "{source}: {reports:?}");
+        }
+    }
+}

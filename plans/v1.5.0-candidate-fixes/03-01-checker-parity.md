@@ -88,7 +88,8 @@ test `should_reject_a_repeated_label_in_a_generic_body_once`
   the emitted statement with the `p = p + 1` twin's. If the accepted form needs an emitted shape
   the twin does not already produce, stop for a ruling: that is an emission change the pre-gate
   rule forbids.
-- **#236**: the deferred conversion of an opaque operation's value
+- **#236** (**deferred to G4 by AR-21**: accepting it needs the instance to emit the sum as pointer
+  arithmetic, an emission change): the deferred conversion of an opaque operation's value
   (`own/instance_check.rs`) types `x + n` at a `raw` instance as `raw` (pointer plus integer),
   not as the integer operand's type, so `return x + n;` inside `unsafe` at `T = raw i32` is
   accepted, as its concrete twin is; the same for `c.v + x` at `W<raw i32>`. Outside `unsafe`,

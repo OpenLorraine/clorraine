@@ -11,3 +11,5 @@
 | RV-002 | 1 | MINOR | own/instance_check.rs docs | fixed |
 | RV-003 | 1 | MINOR | plans 99 task 1.3.1 | fixed |
 | RV-004 | 1 | MINOR | docs/known-limitations.md (#246) | fixed |
+| SR-001 (p2) | 2 | MAJOR | sema/ops.rs check_assign compound null | fixed |
+| RV-001 (p2) | 2 | MINOR | plans 99 task 2.3.2 text | fixed |

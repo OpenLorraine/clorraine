@@ -23,7 +23,8 @@ five out-of-control or later-batch issues documented (AR-2).
   value, report what the module-local spelling reports (AR-12; 03-01 §Names; ST-10..ST-12).
 - [ ] **R4 — valid unsafe pointer arithmetic is accepted** (#235, #236): `p += n` inside
   `unsafe`, and generic `x + n` at a `raw` instance inside `unsafe` (AR-13; 03-01 §Unsafe;
-  ST-13, ST-14).
+  ST-13, ST-14). **Runtime ruling AR-21:** the generic half (#236) is deferred to G4 (it needs an
+  emission change); ST-14 stays in the suite, ignored.
 - [ ] **R5 — `ffi` bindings to header macros are rejected** (#240): `E11101` at the `ffi`
   declaration whose name a compile leg of the compiling profile defines as a function-like macro
   (AR-3, AR-6; 03-02; ST-15..ST-17).

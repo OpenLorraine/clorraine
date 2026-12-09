@@ -63,7 +63,7 @@ N/A — full verify only (no test map). Task verify uses the named suites; phase
 | # | Input / Scenario | Expected Output / Behavior | Source |
 |------|------------------|----------------------------|--------|
 | ST-13 | `let a: i32[3] = [10, 20, 30]; let p: raw i32 = unsafe raw i32(&a[0]); unsafe { p += 1; }` then print `unsafe p[0]`; and the same `p += 1;` outside `unsafe` | the first is accepted, builds strict, and prints `20` (one element step); its emitted store statement is the one the `unsafe { p = p + 1; }` twin emits; the second reports `error E10602: pointer arithmetic requires 'unsafe'` | #235, AR-13, spec 04 §4 §7 |
-| ST-14 | `func f<T>(x: T, n: i32): T { unsafe { return x + n; } }` called with a `raw i32` into `[10, 20, 30]` and `n = 2`; and `struct W<T> { v: T; }` with `unsafe { return c.v + x; }` at `W<raw i32>` | both accepted, build strict, and print `30` through the returned pointer, as the concrete twins do; the same bodies without `unsafe` report `error E10602` | #236, AR-13 |
+| ST-14 | `func f<T>(x: T, n: i32): T { unsafe { return x + n; } }` called with a `raw i32` into `[10, 20, 30]` and `n = 2`; and `struct W<T> { v: T; }` with `unsafe { return c.v + x; }` at `W<raw i32>` | both accepted, build strict, and print `30` through the returned pointer, as the concrete twins do; the same bodies without `unsafe` report `error E10602` | #236, AR-13; **deferred by AR-21** (ignored until the emission changes) |
 
 ### Header macros (#240)
 

@@ -1252,6 +1252,13 @@ impl Checker<'_, '_> {
             }
             _ => {
                 let value_ty = self.check_value(value, None);
+                // `x op= null` is `x = x op null`, and no arithmetic operator
+                // takes the null shape, so it reports as the plain operator
+                // does, before a pointer target could take it as an offset.
+                if is_null_shaped(&value_ty) && !is_null_shaped(&target_ty) {
+                    self.report_null_literal(value.span);
+                    return Ty::void();
+                }
                 // A compound assignment is `x = x op y`, so a literal right
                 // operand takes the target's type exactly as it would in the
                 // equivalent binary operator.
