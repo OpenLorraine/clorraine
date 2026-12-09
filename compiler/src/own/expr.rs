@@ -5128,6 +5128,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// element locations are materialized before the right-hand side is
     /// lowered, because the target's location evaluates first and a later
     /// update must not change the slot the store reaches.
+    /// Runs the read walk on each index of the store path `place`, from the
+    /// outermost in, through member steps and `unsafe` wrappers; the base
+    /// binding itself is the store's destination, not a read.
+    fn eval_store_path_indexes(&mut self, place: &'a Expr) {
+        match &place.kind {
+            ExprKind::Index { base, index } => {
+                self.eval_store_path_indexes(base);
+                self.eval(index);
+            }
+            ExprKind::Member { base, .. } => self.eval_store_path_indexes(base),
+            ExprKind::Unsafe(inner) => self.eval_store_path_indexes(inner),
+            _ => {}
+        }
+    }
+
     fn indexed_target(
         &mut self,
         target: &'a Expr,
@@ -5219,6 +5234,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // target pins every base and index at this position; a whole-element
         // target keeps its existing guarded position.
         let pin = super::lower::contains_update(value);
+        // Every index of the store path is a read of every local it names, at
+        // any depth and through member steps (`grid[d][1]`, `s[k].v[0]`,
+        // `rows[a].v`), as the innermost index of a whole-element target is
+        // (`indexed_target` walks that one): without this walk a local used
+        // only there would be reported unused, and an uninitialized or moved
+        // one accepted. An increment's operand is walked whole before its
+        // update, so only the assignment's target is walked here.
+        self.eval_store_path_indexes(store_path_above_element(target, self.is_member_store_target(target)));
         if self.is_member_store_target(target) {
             let (element, place, element_ty) = self.indexed_member_target(target);
             self.emit(Statement::Guards {
@@ -5465,6 +5488,21 @@ fn has_element_selection(value: &Value) -> bool {
         ValueKind::Index { .. } => true,
         ValueKind::Member { base, .. } => has_element_selection(base),
         _ => false,
+    }
+}
+
+/// The part of a store target whose indexes a store walks itself: the
+/// whole target when it ends in a member (`rows[a].v`), and the indexed
+/// base of a whole-element target (`grid[d]` in `grid[d][1]`), whose own
+/// innermost index the element builder walks.
+fn store_path_above_element(target: &Expr, member: bool) -> &Expr {
+    let mut path = target;
+    while let ExprKind::Unsafe(inner) = &path.kind {
+        path = inner;
+    }
+    match &path.kind {
+        ExprKind::Index { base, .. } if !member => base,
+        _ => path,
     }
 }
 
