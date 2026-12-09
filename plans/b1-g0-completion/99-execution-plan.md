@@ -2,7 +2,7 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09
+> **Last Updated**: 2026-12-09 (preflight fixes applied)
 > **Progress**: 0/40 tasks (0%)
 > **CodeOps Artifact Schema**: 1
 
@@ -38,23 +38,23 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 
 ### Step 1.1: Specification tests
 **Reference**: 03-01 · AR-3, AR-4, AR-16, AR-17, AR-23, AR-25..AR-28, AR-36, AR-42
-- [ ] 1.1.1 Write ST-1..ST-10 in `compiler/tests/b1_g0_completion_spec_test.rs` and ST-11 in `compiler/tests/c_name_integrity_impl_test.rs`
+- [ ] 1.1.1 Write ST-1..ST-10 in `compiler/tests/b1_g0_completion_spec_test.rs`; create `compiler/tests/b1_g0_completion_impl_test.rs` (module doc, no cases yet); write ST-11 complete (both kinds, alias filter, exact both ways, pinned SDK legs) in `compiler/tests/c_name_integrity_impl_test.rs`
 - [ ] 1.1.2 Run them on the phase baseline — red except the controls (07 §Coverage Goals); record the observed outputs
 
 ### Step 1.2: Implementation
-- [ ] 1.2.1 #258 judgment route and the qualified label fold — `sema/expr.rs`, `sema/stmt.rs`, `sema/ops.rs`, `consts/` (03-01 §#258)
-- [ ] 1.2.2 #244, #248, #249 — `sema/expr.rs`, `sema/call.rs` (03-01)
-- [ ] 1.2.3 #246, #247, #250 — `sema/ops.rs`, `sema/stmt.rs`, `own/instance_check.rs` (03-01)
-- [ ] 1.2.4 #252: object-like macros in `c_macros.txt` (derived by the integrity suite, alias filter, exact match), the keyword set, help texts, binary search — `codegen.rs`, `codegen/c_macros.txt`, `c_name_integrity_impl_test.rs` (03-01 §#252)
+- [ ] 1.2.1 #258 judgment lookup at every twin site (conversions before the opaque-member return, labels, binary/unary/compound/ordering operators, conditions, `text()` and templates, array and conditional elements) and the judgment-only binding type (an initializer judged as the enum: a member, a conditional of members, a copy); `case lib.Color.blue:` keeps `E10224` — `sema/expr.rs`, `sema/stmt.rs`, `sema/ops.rs`, `sema/call.rs` (03-01 §#258)
+- [ ] 1.2.2 #244, #248, #249 (both shapes) — `sema/expr.rs`, `sema/call.rs` (03-01)
+- [ ] 1.2.3 #246, #247 (unknown/type-parameter exemption, opaque-operand record for every generic scrutinee shape, label suppression at a rejected instance), #250 — `sema/ops.rs`, `sema/stmt.rs`, `sema/mod.rs`, `own/instance_check.rs` (03-01)
+- [ ] 1.2.4 #252: object-like macros in `c_macros.txt` (whole-unit derivation, reserved-shaped names listed, the alias filter, exact match on the pinned SDK legs); the keyword set (GCC's reserved words for the pinned GCC versions, each probed on the pinned legs, everywhere; vbcc words on `hosted-amiga`) with its help; the rc24 subset check recorded; binary search; retire `should_list_no_object_like_macro_when_the_sdk_legs_define_it`; update the "function-like" comments — `codegen.rs`, `codegen/c_macros.txt`, `c_name_integrity_impl_test.rs`, `candidate_fixes_impl_test.rs` (03-01 §#252)
 - [ ] 1.2.5 ST-1..ST-11 green; the workspace suites stay green
 
 ### Step 1.3: Implementation tests & hardening
-- [ ] 1.3.1 Impl cases: aliases (`import { Color as C }`), a local shadowing the head, generic instances, once-per-site, `fopen`-style alias macros stay bindable — `compiler/tests/b1_g0_completion_impl_test.rs`
-- [ ] 1.3.2 Known limitations (rows removed or narrowed; #258 residue; #252 typedef/object names); CHANGELOG ("now rejected"; **Breaking:** for the #258 parity rejections of programs that build today); file the AR-39 follow-ups
-- [ ] 1.3.3 Phase review: correctness + semantics reviewer + emission-integrity auditor (ST-29 over the phase); fixes for critical/major findings
+- [ ] 1.3.1 Impl cases: alias imports (`import { Color as C }`, rejection cases only: accepted alias values hit #150), a local shadowing the head, generic instances, once-per-site, a `popen`-style alias macro stays bindable and a `__*_va` stub does not — `compiler/tests/b1_g0_completion_impl_test.rs`
+- [ ] 1.3.2 Known limitations, `docs/` and `site/guide/known-limitations.md` (§8 rows removed or narrowed; the #258 residue: generic calls, array-literal bindings, qualified/alias values, the qualified label; §7 macro text, the whole-unit over-approximation, and that a newer host GCC can add keywords; #252 typedef/object names); CHANGELOG ("now rejected"; **Breaking:** for every #258 parity rejection of a program that builds today, #246, and the hosted-amiga suffix-only macro names); file the AR-39 follow-ups
+- [ ] 1.3.3 Phase review: correctness + memory-safety + emission-integrity (ST-29 over the phase) + semantics, in waves of two when the load is 10+; fixes for critical/major findings
 
-**Task verify**: `make -C docker exec CMD="cargo test --test b1_g0_completion_spec_test --test b1_g0_completion_impl_test --test c_name_integrity_impl_test"`
-**Task verify evidence**: the two new suites are created by 1.1.1; `c_name_integrity_impl_test` runs 25 tests today (2026-12-09)
+**Task verify**: `make -C docker exec CMD="cargo test --test b1_g0_completion_spec_test --test b1_g0_completion_impl_test --test c_name_integrity_impl_test --test candidate_fixes_spec_test --test candidate_fixes_impl_test"`
+**Task verify evidence**: task 1.1.1 creates both new suites (the impl suite empty); `c_name_integrity_impl_test` runs 25 tests today (2026-12-09)
 **Verify (gate)**: `make gate BASE=<phase baseline tree>`
 
 ---
@@ -65,20 +65,20 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 > **Reasoning**: high — an approved `own/` route for intrinsic dot calls plus small tooling edits
 
 ### Step 2.1: Specification tests
-**Reference**: 03-02 · AR-18, AR-34, AR-35, AR-38
-- [ ] 2.1.1 Write ST-12, ST-13 in the spec suite; ST-14 in `tools/gate/tests/test_gate.py`; ST-15 in the impl suite
+**Reference**: 03-02 · AR-18, AR-34, AR-35, AR-38, AR-44, AR-45
+- [ ] 2.1.1 Write ST-12, ST-13 in the spec suite; ST-14 in `tools/gate/tests/test_gate.py`
 - [ ] 2.1.2 Run them on the phase baseline — red except the controls; record
 
 ### Step 2.2: Implementation
-- [ ] 2.2.1 #126 sema dot-call resolution and the `own/` route to the existing lowering — `sema/call.rs`, `sema/expr.rs`, `own/statements.rs`, `own/lower.rs` (03-02)
-- [ ] 2.2.2 #127 — `own/` use tracking (03-02)
-- [ ] 2.2.3 #257 rules and `HOST_TOOLS`; #251 probe seed; ST-12..ST-15 green — `tools/gate/`, `plans/independent-assessment/probes/WS1/050-ffi-all-modules.expected`
-- [ ] 2.2.4 #39 credits page, sidebar, footer, licensing link; `make site-check` (ST-16) — `site/` (03-02)
+- [ ] 2.2.1 #126: the sema branch and its `SemaOutput` record (`panic` for string receivers only); the `own/` statement route with the factored free-form helpers and the receiver pin; the `emit_call` receiver guard (AR-18 widened) — `sema/call.rs`, `sema/expr.rs`, `sema/mod.rs`, `own/statements.rs`, `own/call.rs`, `codegen/function.rs` (03-02)
+- [ ] 2.2.2 #127: the read walk on every index of the store path (any depth, member steps, compound stores) — `own/expr.rs`; stop for a ruling if ST-29 shows a C change beyond AR-44's exception (03-02)
+- [ ] 2.2.3 #257 rules and `HOST_TOOLS`; #251 probe seed, then run probe 050 with `probe.py --only 050 --contrast` in the container and record it (ST-15); ST-12..ST-14 green — `tools/gate/`, `plans/independent-assessment/probes/WS1/050-ffi-all-modules.expected`
+- [ ] 2.2.4 #39 credits page, sidebar, footer, licensing link; each entry checked upstream (read-only fetches; URL and date recorded); `make site-check` (ST-16) — `site/` (03-02)
 - [ ] 2.2.5 WS0-001: `make bench-flags` recorded (ST-17)
 
 ### Step 2.3: Implementation tests & hardening
-- [ ] 2.3.1 Impl cases: `assert` with a non-bool receiver reports as `assert(x, m)` does; `panic` on a `String`; nested and generic receivers; a local used in both indexes — impl suite
-- [ ] 2.3.2 Known limitations; CHANGELOG; phase review: correctness + semantics + emission-integrity (the #126 route); fixes
+- [ ] 2.3.1 Impl cases: the dot and free forms emit byte-identical C (an expression statement, a `for` step, a void lambda body); `panic` on a `String` with an owned message (evaluated and dropped, under ASan); nested and generic receivers; a dot call in a value position reports as the free form; a local used in both indexes — impl suite
+- [ ] 2.3.2 Known limitations, `docs/` and `site/guide/known-limitations.md` (§8 #126 and #127 rows; the field miscompile note), CHANGELOG (**Breaking:** the #127 `E10020`/`E10021` rejections); phase review: correctness + memory-safety + emission-integrity (the #126 route, the guard, ST-29) + semantics, in waves of two when the load is 10+; fixes
 
 **Task verify**: `make -C docker exec CMD="cargo test --test b1_g0_completion_spec_test --test b1_g0_completion_impl_test"` and `make gate-test`
 **Verify (gate)**: `make gate BASE=<phase baseline tree>`
@@ -96,14 +96,14 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 - [ ] 3.1.2 Run them on the phase baseline — red; record
 
 ### Step 3.2: Implementation
-- [ ] 3.2.1 WS6-003 host `cl_text_f64`; WS5-021 host `cl_memcpy` guards, freestanding `memmove`, generic `_start` — `shim_host.c`, `shim_freestanding.c` (03-03)
-- [ ] 3.2.2 Spec rows (AR-6, AR-21): `spec/04-expressions.md`, `spec/appendix-stdlib.md`, `spec/appendix-amiga.md`; `./spec/check.sh`; ST-19..ST-21 green
+- [ ] 3.2.1 WS6-003 host `cl_text_f64`; WS5-021 host `cl_memcpy`, `cl_buffer_write`, `cl_buffer_append` guards and the `Write` length check, freestanding `memmove`, `_start` only in the m68k, x86-64 Linux, and AArch64 Linux branches; new shim names in `c_names.txt` (and macros in `c_macros.txt`) — `shim_host.c`, `shim_freestanding.c`, `codegen/c_names.txt` (03-03)
+- [ ] 3.2.2 Spec rows (AR-6, AR-21 as reopened and extended): `spec/04-expressions.md`, `spec/appendix-stdlib.md` (§5 text row, the `Box` rows :89-92, the ASL rows :919/:923), `spec/appendix-amiga.md` (:27, :235-250); `./spec/check.sh`; ST-19..ST-21 green
 
 ### Step 3.3: Implementation tests & hardening
-- [ ] 3.3.1 Impl cases: `f32` non-finite values; a NaN with a payload; a zero-length copy from a slice of an empty buffer under ASan
-- [ ] 3.3.2 Known limitations; CHANGELOG; phase review: correctness + memory-safety auditor; fixes
+- [ ] 3.3.1 Impl cases: `f32` non-finite values; a NaN with a payload; `-0.0` keeps its `%g` text
+- [ ] 3.3.2 Known limitations (`docs/` and `site/guide/`); CHANGELOG; phase review: correctness + memory-safety + emission-integrity (the `c_names.txt` change; ST-29 over the phase), in waves of two when the load is 10+; fixes
 
-**Task verify**: `make -C docker exec CMD="cargo test --test b1_g0_completion_spec_test --test b1_g0_completion_impl_test"` and `./spec/check.sh`
+**Task verify**: `make -C docker exec CMD="cargo test --test b1_g0_completion_spec_test --test b1_g0_completion_impl_test --test c_name_integrity_impl_test"` and `./spec/check.sh`
 **Verify (gate)**: `make gate BASE=<phase baseline tree>`
 
 ---
@@ -114,24 +114,24 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 > **Reasoning**: high — Kickstart 1.3–3.1 protocols, FS-UAE goldens, and the break path
 
 ### Step 4.1: Specification tests
-**Reference**: 03-04 · AR-7, AR-9, AR-12, AR-15, AR-19..AR-22, AR-29..AR-32, AR-40, AR-41
-- [ ] 4.1.1 Write ST-18 in the spec suite; ST-22..ST-27 in the impl suite; run #107's probe on the baseline and record the recording (ST-28 red)
-- [ ] 4.1.2 Run them on the phase baseline — red; record
+**Reference**: 03-04 · AR-7, AR-9, AR-12, AR-15 (narrowed), AR-19..AR-22, AR-29..AR-32, AR-40, AR-41
+- [ ] 4.1.1 Write ST-18 in the spec suite; ST-20's Amiga half and ST-22..ST-27 in the impl suite; run #107's probe on the baseline (A1200/KS3.1, OpenAL wave writer, dominant frequency near 440 Hz) and record the recording (ST-28 red)
+- [ ] 4.1.2 Run them on the phase baseline — red; record (including today's `asl-path.txt` from the A600 addons run)
 
 ### Step 4.2: Implementation
-- [ ] 4.2.1 #105 (both shims, `std.mem`); WS6-003 and WS5-021 hosted-amiga halves — `shim_host.c`, `shim_hosted_amiga.c`, `stdlib/std.mem.clo` (03-04)
-- [ ] 4.2.2 #256 seek/tell/length — `shim_hosted_amiga.c`, `stdlib/std.amiga.dos.clo` (03-04)
-- [ ] 4.2.3 WS5-020 `***Break` extension; WS5-015 broker activation — the shims, `std.amiga.exec` docs (03-04)
-- [ ] 4.2.4 WS5-019 a, c–g, i, j, m, o, p; n closed with evidence (03-04 table)
-- [ ] 4.2.5 WS5-019 b `openDisplay` and the Boing, image viewer, scroller golden recapture (AR-9, AR-20)
-- [ ] 4.2.6 #107 per AR-30; ST-28 recorded; ST-18, ST-22..ST-28 green
+- [ ] 4.2.1 #105 (both shims, `std.mem`; the 1-byte rule for size 0); WS6-003 and WS5-021 hosted-amiga halves (the three copy helpers, `Write`) — `shim_host.c`, `shim_hosted_amiga.c`, `stdlib/std.mem.clo`, `codegen/c_names.txt` (03-04)
+- [ ] 4.2.2 #256 seek/tell/length (write-stream flush first; the failure paths) — `shim_hosted_amiga.c`, `stdlib/std.amiga.dos.clo` (03-04)
+- [ ] 4.2.3 WS5-020 `***Break` extension as AR-15 narrowed it (user-visible audio waits, device waits, sliced `delayTicks`; requesters, the alert, clipboard, sockets documented as unbreakable); WS5-015 broker activation — the shims, `std.amiga.exec` and `std.amiga.interrupt` docs (03-04)
+- [ ] 4.2.4 WS5-019 a, c–g, i, j, m, o per the 03-04 table (with the stdlib module-header, `std.amiga.layers.clo:87`, `std.amiga.workbench.clo`, and `std.amiga.arexx.clo` doc text; `a600-addons-smoke.sh:273` an exact path comparison); n and p closed with evidence; the `amiga_*_impl_test` pins updated as intended changes
+- [ ] 4.2.5 WS5-019 b `openDisplay` (AR-9, AR-20): re-derive the crop geometry from a kept `screen.png` and update `a500-{boing,assets,text}-smoke.sh`; recapture the six goldens in `docs/amiga-sdk/` and `site/public/screenshots/a500-{boing,assets,text}.webp`; correct `std.amiga.video.clo:289-293` and the shim comment at `:6002`
+- [ ] 4.2.6 #107 per AR-30 (inline `BEGINIO` under GCC, the vbcc stub, the hello no-link pin, the comment); ST-28 recorded; ST-18, ST-22..ST-28 green
 
 ### Step 4.3: Implementation tests & hardening
-- [ ] 4.3.1 Impl cases: a seek error after an earlier read error keeps `-1`; `bufferFrom` of an empty slice; the break helpers' coverage list
-- [ ] 4.3.2 Known limitations (§16 break coverage, DMACON, AppWindow, #256, the "not proven on a target" notes per AR-41); CHANGELOG (the visible `openDisplay` change); phase review: correctness + memory-safety + amiga-platform reviewer; fixes
+- [ ] 4.3.1 Impl cases: a seek error after an earlier read error keeps `-1`; `bufferNew(0)` and `bufferFrom` of an empty slice return a non-null empty buffer; the break helpers' coverage list and the plain `WaitIO` in the audio release path
+- [ ] 4.3.2 Known limitations, `docs/` and `site/guide/` (§16 break coverage and the unbreakable waits, the interrupt-fault `delayTicks` bullet, DMACON, #256, the "not proven on a target" notes per AR-41); CHANGELOG (the visible `openDisplay` change, the 2.04 ASL save mode); phase review: correctness + memory-safety + amiga-platform reviewer + emission-integrity (`c_names.txt`/`c_macros.txt`; ST-29 over the phase), in waves of two when the load is 10+; fixes
 
-**Task verify**: `make -C docker exec CMD="cargo test --test b1_g0_completion_spec_test --test b1_g0_completion_impl_test --test runtime_size_spec_test"`
-**Verify (gate)**: `make gate BASE=<phase baseline tree>` (selects `verify`)
+**Task verify**: `make -C docker exec CMD="cargo test --test b1_g0_completion_spec_test --test b1_g0_completion_impl_test --test runtime_size_spec_test --test c_name_integrity_impl_test --test amiga_fault_cleanup_impl_test --test amiga_crash_safety_impl_test --test amiga_workbench_impl_test --test amiga_protocol_impl_test --test amiga_optional_impl_test --test amiga_video_impl_test --test amiga_exec_impl_test"`
+**Verify (gate)**: `make gate BASE=<phase baseline tree>` (selects `asan` and `verify`)
 
 ---
 
@@ -140,13 +140,13 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 > **Phase baseline tree**: _(recorded by the exec-plan skill)_
 > **Reasoning**: medium — whole-plan gate and bookkeeping
 
-- [ ] 5.1 Close-out gate: preview `make gate BASE=<plan baseline> DRY=1`, then run it once (ST-30)
-- [ ] 5.2 Whole-diff review (correctness + semantics + amiga-platform); ST-29 base/head emission diff; fixes for critical/major findings
-- [ ] 5.3 Known limitations re-evaluated (docs and site); CHANGELOG reconciled with the commits; release index and roadmap updated
-- [ ] 5.4 Ask the owner once, then close the fixed issues with their commits, tick the #92/#93/#88 items, close finished trackers; board cards to Done (AR-13)
+- [ ] 5.1 Whole-diff review (correctness + semantics, which also confirms `spec/appendix-stdlib.md:1357`, + amiga-platform, then memory-safety + emission-integrity running ST-29's base/head emission diff; waves of two when the load is 10+); fixes for critical/major findings
+- [ ] 5.2 Known limitations re-evaluated (`docs/` and `site/guide/`); CHANGELOG reconciled with the commits; release index and roadmap updated
+- [ ] 5.3 Close-out gate after the fixes and docs: preview `make gate BASE=<plan baseline> DRY=1`, then run it once (ST-30)
+- [ ] 5.4 Ask the owner once, then close the fixed issues with their commits (#258 stays open, narrowed; #39 closes when its page is live on `main`), tick the #92/#93/#88 items, close finished trackers; board cards to Done (AR-13)
 - [ ] 5.5 Release decision point for the owner (AR header: release decided after this cycle)
 
-**Verify (gate)**: `make gate BASE=<plan baseline>` (selects `verify` once)
+**Verify (gate)**: `make gate BASE=<plan baseline>` (selects `asan` and `verify` once), run by 5.3 after the review fixes and the docs
 
 ---
 
@@ -157,7 +157,8 @@ Phase 1 → Phase 2 → Phase 3 → Phase 4 → Phase 5
 ```
 
 Phase 1 lands #252 before phase 2 re-checks #251's seed; phase 3 keeps every hosted-amiga edit
-for phase 4 so `verify` runs at phase 4 and close-out only (AR-37).
+for phase 4 so `verify` runs at phase 4 and close-out only (AR-37). Phase 5 reviews, fixes, and updates
+the docs before its single gate, so every fix and doc edit is gated.
 
 ## Success Criteria
 
