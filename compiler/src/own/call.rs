@@ -61,7 +61,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     }
 
     /// Lowers the receiver of a dot-call to a place value, when it has one.
-    fn lower_dot_receiver(&mut self, callee: &'a Expr) -> Option<Value> {
+    pub(super) fn lower_dot_receiver(&mut self, callee: &'a Expr) -> Option<Value> {
         match &callee.kind {
             ExprKind::Member { base, .. } => Some(self.lower_value(base)),
             ExprKind::Qualified(name) if name.segments.len() >= 2 => {

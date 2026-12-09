@@ -159,7 +159,7 @@ impl Checker<'_, '_> {
             if let Some(receiver) = self.opaque_receiver_read(base, &base_ty) {
                 self.record_opaque_dot_call(receiver, name, callee.span);
             }
-            return self.check_dot_call(Some(base), base_ty, name, type_args, args, callee.span);
+            return self.check_dot_call(Some(base), base_ty, name, type_args, args, callee.span, call_site);
         }
         // Set when a dotted callee's receiver is a member read of a type
         // parameter value (`c.v.len()` with `c: U`): the last segment then
@@ -321,6 +321,7 @@ impl Checker<'_, '_> {
                             type_args,
                             args,
                             name.span,
+                            call_site,
                         );
                     }
                     if module == &self.module.name
@@ -390,6 +391,7 @@ impl Checker<'_, '_> {
                             type_args,
                             args,
                             name.span,
+                            call_site,
                         );
                     }
                 }
@@ -1312,7 +1314,10 @@ impl Checker<'_, '_> {
     /// A callable field wins over a free function and carries no receiver
     /// parameter. A free-function candidate takes the receiver as its first
     /// parameter, so the receiver is checked against it and the remaining
-    /// parameters are matched against the written arguments.
+    /// parameters are matched against the written arguments. With neither,
+    /// `x.assert(m)` and `m.panic()` are the `assert` and `panic` intrinsics
+    /// with the receiver as their first argument. `call_site` is the call
+    /// expression's address.
     fn check_dot_call(
         &mut self,
         receiver_expr: Option<&Expr>,
@@ -1321,6 +1326,7 @@ impl Checker<'_, '_> {
         type_args: &[Type],
         args: &[Arg],
         span: Span,
+        call_site: usize,
     ) -> Ty {
         let call = self.dot_call(&receiver, name);
         // Only the intrinsic `len` receiver is a length operand; a callable
@@ -1360,6 +1366,13 @@ impl Checker<'_, '_> {
                 )
             }
             None => {
+                if self.field_type(&receiver, name).is_none() {
+                    if let Some(ty) =
+                        self.check_dot_intrinsic(receiver_expr, &receiver, name, type_args, args, span, call_site)
+                    {
+                        return ty;
+                    }
+                }
                 // A field of a bare type parameter is not callable: its
                 // substitution may be any type, and the fix is to declare a
                 // callable bound on the parameter. A bound parameter's field
@@ -1400,6 +1413,79 @@ impl Checker<'_, '_> {
                 Ty::unknown()
             }
         }
+    }
+
+    /// Checks `x.assert(m)` as `assert(x, m)` and `m.panic()` as `panic(m)`,
+    /// recording the call so the ownership stage lowers it as the free form;
+    /// returns `None` for any other dot call, which keeps the ordinary
+    /// member report.
+    ///
+    /// `assert` takes any receiver whose type is known: the receiver is the
+    /// condition, judged as the free form judges it (`E10218` for a
+    /// non-`bool`, per instance for a type parameter), and the arguments are
+    /// the message. `panic` takes a string receiver (`str`, `static str`, or
+    /// `String`) and no argument. Both are `void`, so a dot form outside an
+    /// expression statement reports as the free form does there.
+    fn check_dot_intrinsic(
+        &mut self,
+        receiver_expr: Option<&Expr>,
+        receiver: &Ty,
+        name: &str,
+        type_args: &[Type],
+        args: &[Arg],
+        span: Span,
+        call_site: usize,
+    ) -> Option<Ty> {
+        if receiver.is_unknown() {
+            return None;
+        }
+        let condition_span = receiver_expr.map_or(span, |expr| expr.span);
+        match name {
+            "assert" => {
+                self.check_non_generic_type_args(name, type_args, span);
+                match receiver_expr {
+                    Some(expr) => self.require_condition(expr, receiver),
+                    None => {
+                        self.require_bool(receiver, condition_span);
+                        self.record_opaque_receiver_condition(receiver, condition_span);
+                    }
+                }
+                for arg in args {
+                    self.check_value(&arg.value, None);
+                }
+            }
+            "panic" => {
+                let string = matches!(receiver.kind, TyKind::Str | TyKind::StaticStr)
+                    || matches!(&receiver.kind, TyKind::Handle(handle) if handle == "String");
+                if !string || !args.is_empty() || !type_args.is_empty() {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        self.dot_intrinsic_calls.insert(call_site);
+        Some(Ty::void())
+    }
+
+    /// Records a dot-call `assert` receiver spelled as a path (`x.assert(m)`)
+    /// whose type is a type parameter, so each instance judges the condition
+    /// as the free form's `assert(x, m)` is judged.
+    fn record_opaque_receiver_condition(&mut self, receiver: &Ty, span: Span) {
+        if !receiver.is_param() {
+            return;
+        }
+        let Some(function) = self.function_name.clone() else {
+            return;
+        };
+        self.opaque_conditions.push(super::OpaqueCondition {
+            function,
+            operand: super::OpaqueOperand {
+                ty: receiver.clone(),
+                member: None,
+                span,
+                literal: false,
+            },
+        });
     }
 
     /// Checks a dot-call receiver against the candidate's first parameter.

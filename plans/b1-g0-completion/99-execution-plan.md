@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-10 00:41
-> **Progress**: 12/40 tasks (30%)
+> **Last Updated**: 2026-12-10 00:46
+> **Progress**: 13/40 tasks (32%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -70,7 +70,7 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 - [x] 2.1.2 Run them on the phase baseline — red except the controls; record ✅ (completed: 2026-12-10 00:41). Red: ST-12 6 cases fail (dot forms E10212; the field control's C fails, cl_panic), `n.panic()` control passes; ST-13 2 cases fail (W10000 for d/e; outer uninitialized/moved accepted); ST-14 runner-script case fails, existing-selection controls pass ({check} for bench-base.sh, smoke-test.sh)
 
 ### Step 2.2: Implementation
-- [ ] 2.2.1 #126: the sema branch and its `SemaOutput` record (`panic` for string receivers only); the `own/` statement route with the factored free-form helpers and the receiver pin; the `emit_call` receiver guard (AR-18 widened) — `sema/call.rs`, `sema/expr.rs`, `sema/mod.rs`, `own/statements.rs`, `own/call.rs`, `codegen/function.rs` (03-02)
+- [x] 2.2.1 #126: the sema branch and its `SemaOutput` record (`panic` for string receivers only); the `own/` statement route with the factored free-form helpers and the receiver pin; the `emit_call` receiver guard (AR-18 widened) — `sema/call.rs`, `sema/expr.rs`, `sema/mod.rs`, `own/statements.rs`, `own/call.rs`, `codegen/function.rs` (03-02) ✅ (completed: 2026-12-10 00:46). ST-12 green; dot and free forms emit identical C (statement, for step, lambda body, global/call/local receivers); a type-parameter receiver reports E10218 per instance as the free form; four-profile corpus C identical (281 units)
 - [ ] 2.2.2 #127: the read walk on every index of the store path (any depth, member steps, compound stores) — `own/expr.rs`; stop for a ruling if ST-29 shows a C change beyond AR-44's exception (03-02)
 - [ ] 2.2.3 #257 rules and `HOST_TOOLS`; #251 probe seed, then run probe 050 with `probe.py --only 050 --contrast` in the container and record it (ST-15); ST-12..ST-14 green — `tools/gate/`, `plans/independent-assessment/probes/WS1/050-ffi-all-modules.expected`
 - [ ] 2.2.4 #39 credits page, sidebar, footer, licensing link; each entry checked upstream (read-only fetches; URL and date recorded); `make site-check` (ST-16) — `site/` (03-02)

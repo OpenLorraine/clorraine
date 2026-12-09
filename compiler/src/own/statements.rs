@@ -239,6 +239,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 type_args,
                 args,
             } => {
+                // `ok.assert(m)` and `m.panic()` are the intrinsics with the
+                // receiver as their first argument, so they lower exactly as
+                // the free forms `assert(ok, m)` and `panic(m)` do.
+                if self.sema.dot_intrinsic_calls.contains(&(expr as *const Expr as usize)) {
+                    self.emit_dot_intrinsic(callee, args);
+                    return;
+                }
                 // A directly invoked lambda is an ephemeral closure call, not a
                 // named function call. The whole expression lowers to the
                 // two-word call; an owned or maybe-owning result binds to a
@@ -308,13 +315,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
             }
             ExprKind::IntrinsicCall { name, args } if name == "assert" => {
-                // `assert(cond, msg)` evaluates like a call: the condition,
-                // then the message, and the message runs whether or not the
-                // condition holds. The condition is stored first when the
-                // message could observe or change it; the message then runs
-                // as a discarded expression (its runtime checks, its effects,
-                // and the release of an owned result), and the assertion tests
-                // the condition last.
                 let operands: Vec<&'a Expr> = args
                     .iter()
                     .filter_map(|arg| match arg {
@@ -325,31 +325,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let pins = self.operand_pins(
                     &operands.iter().map(|expr| (*expr, None)).collect::<Vec<_>>(),
                 );
-                let mut condition = None;
-                for (position, operand) in operands.iter().enumerate() {
-                    if position == 0 {
-                        let value = self.lower_value(operand);
-                        // A condition with a runtime check of its own is also
-                        // stored first: the message's checks run before the
-                        // assertion statement, and the condition's must run
-                        // before them.
-                        let pin = pins[0]
-                            || (operands.len() > 1 && crate::ir::value_needs_guards(&value));
-                        condition = Some(if pin { self.pin_update_value(value) } else { value });
-                    } else {
-                        self.lower_discarded_with(operand, true);
-                    }
-                }
-                self.emit(Statement::Call {
-                    callee: "assert".to_owned(),
-                    type_args: Vec::new(),
-                    args: condition.into_iter().collect(),
-                    receiver: None,
-                    result: None,
-                });
+                let condition = operands.first().map(|operand| self.lower_value(operand));
+                let messages = operands.get(1..).unwrap_or_default();
+                self.emit_assert(condition, pins.first().copied().unwrap_or(false), messages);
             }
             ExprKind::IntrinsicCall { name, args } if name == "panic" => {
-                let name = name.clone();
                 let args = args
                     .iter()
                     .filter_map(|arg| match arg {
@@ -357,15 +337,73 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         IntrinsicArg::Type(_) => None,
                     })
                     .collect();
-                self.emit(Statement::Call {
-                    callee: name,
-                    type_args: Vec::new(),
-                    args,
-                    receiver: None,
-                    result: None,
-                });
+                self.emit_panic(args);
             }
             _ => self.lower_discarded(expr),
+        }
+    }
+
+    /// Emits `assert` of an already lowered `condition`.
+    ///
+    /// `assert(cond, msg)` evaluates like a call: the condition, then the
+    /// message, and the message runs whether or not the condition holds. The
+    /// condition is stored first when `pin` says the message could observe or
+    /// change it, or when it has a runtime check of its own (the message's
+    /// checks run before the assertion statement, and the condition's must
+    /// run before them). Each message then runs as a discarded expression
+    /// (its runtime checks, its effects, and the release of an owned result),
+    /// and the assertion tests the condition last.
+    fn emit_assert(&mut self, condition: Option<Value>, pin: bool, messages: &[&'a Expr]) {
+        let condition = condition.map(|value| {
+            let pin = pin || (!messages.is_empty() && crate::ir::value_needs_guards(&value));
+            if pin {
+                self.pin_update_value(value)
+            } else {
+                value
+            }
+        });
+        for message in messages {
+            self.lower_discarded_with(message, true);
+        }
+        self.emit(Statement::Call {
+            callee: "assert".to_owned(),
+            type_args: Vec::new(),
+            args: condition.into_iter().collect(),
+            receiver: None,
+            result: None,
+        });
+    }
+
+    /// Emits `panic` with its already lowered arguments.
+    fn emit_panic(&mut self, args: Vec<Value>) {
+        self.emit(Statement::Call {
+            callee: "panic".to_owned(),
+            type_args: Vec::new(),
+            args,
+            receiver: None,
+            result: None,
+        });
+    }
+
+    /// Lowers a dot-call `assert` or `panic` the checker recorded as its
+    /// free form: the receiver is the condition or the message, evaluated
+    /// first and pinned against the arguments' effects as the free form pins
+    /// its first operand, and the written arguments are the assertion's
+    /// message.
+    fn emit_dot_intrinsic(&mut self, callee: &'a Expr, args: &'a [crate::ast::Arg]) {
+        let name = match &callee.kind {
+            ExprKind::Member { name, .. } => name.as_str(),
+            ExprKind::Qualified(path) => path.segments.last().map_or("", String::as_str),
+            _ => "",
+        };
+        let (pin, _) = self.call_operand_pins(callee, args, false, None);
+        let receiver = self.lower_dot_receiver(callee);
+        debug_assert!(receiver.is_some(), "a recorded dot intrinsic has a receiver");
+        if name == "assert" {
+            let messages: Vec<&'a Expr> = args.iter().map(|arg| &arg.value).collect();
+            self.emit_assert(receiver, pin, &messages);
+        } else {
+            self.emit_panic(receiver.into_iter().collect());
         }
     }
 

@@ -1337,8 +1337,10 @@ impl<'a> Emitter<'a> {
         receiver: Option<&ir::Value>,
         result: Option<&Place>,
     ) {
+        // `assert` and `panic` are the intrinsics only as free calls; a call
+        // with a receiver is a callable field of that name.
         match callee {
-            "assert" => {
+            "assert" if receiver.is_none() => {
                 self.emit_line_directive(span);
                 if let Some(condition) = args.first() {
                     self.emit_guards(condition);
@@ -1348,7 +1350,7 @@ impl<'a> Emitter<'a> {
                     ));
                 }
             }
-            "panic" => {
+            "panic" if receiver.is_none() => {
                 self.emit_line_directive(span);
                 self.emit_panic(args.first());
             }
