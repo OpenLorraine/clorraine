@@ -55,7 +55,7 @@ It does not change move, drop, lowering, or IR-contract decisions.
 | Test integrity | R8 (#47): fuzzer generators for calls, owned values, generics, module data, and identifiers; behavioural gates |
 | Platform and course | #99 Workbench repaint/resize; #100 A500 launch workflow; #101 ADF packaging (conditional); #145 raw DMA; #95 interrupt-fault path; #146 clipboard text; #142 menu pen; #153 colorwheel; #152 Windows Ctrl-C; #154 linker probe; #144 nix13 headers |
 | Runtime speed | #85 fault writer without `printf`; #86 unused libamiga stubs; #87 16-bit integer formatting |
-| Stdlib and runtime | #66 `readFile` error vs EOF (needs the `Status` ruling); #138 freestanding text |
+| Stdlib and runtime | #66 `readFile` error vs EOF (ruled: `-1` on a read error; done); #138 freestanding text |
 | Front-end diagnostics | #215, #219, #222, #167, #228, #172, #176, #177, #193 (stack), #225 (narrowed), #226, #227 |
 | Tooling and docs | NDK setup and diagnostics; docs/site; `amiga-course` rebase; #214 |
 
@@ -80,7 +80,7 @@ for their [post-G4 follow-ups](#after-g4--g0-follow-ups). The plan is
 
 | Item | Condition | If not ready |
 |---|---|---|
-| #66 `readFile` | Spec `Status` ruling | Drops to B2 |
+| #66 `readFile` | Ruled 2026-12-08 (`-1` on a read error, appendix §4.1); done 2026-12-09 | — |
 | #97 Open VSX | Dropped by the owner 2026-12-08 | The Marketplace extension only |
 | #101 ADF packaging | Bootblock provenance cleared | Drops to a later batch |
 | Course integration | `amiga-course` rebased on `develop` | #99/#100 still ship; course follows |
@@ -119,7 +119,7 @@ and no G1–G4 work before B1+G0 is green.
 | [runtime-size-and-format](../runtime-size-and-format/99-execution-plan.md) | #85, #86, #87, #142, #145, #95, #146, #153 | Done 2026-12-08: 12/12; all closed; `make verify` passed |
 | [b1-small-fixes](../b1-small-fixes/99-execution-plan.md) | #138, #154, #144, #214, #152 | Done 2026-12-08: 11/11; all closed |
 | [front-end-diagnostics](../front-end-diagnostics/00-index.md) | #215, #219, #222, #167, #228, #172, #176, #177, #193 (stack), #225 (narrowed), #226, #227 | Done 2026-12-07: 44/44; close-out gate + `make asan` passed; #193 stays open for B2 |
-| [v1.5.0-candidate-fixes](../v1.5.0-candidate-fixes/00-index.md) | #240, #234, #66, #241, #103, #194, #224, #229, #230, #231, #232, #233, #235, #236, #237 | Plan Created 2026-12-08: 0/37; #66 ruled (`-1` on a read error); deferred #242, #101, #238, #239, #243 (G4) |
+| [v1.5.0-candidate-fixes](../v1.5.0-candidate-fixes/00-index.md) | #240, #234, #66, #241, #103, #194, #224, #229, #230, #231, #232, #233, #235, #236, #237 | Done 2026-12-09: 37/37; fourteen fixed; #236 deferred to G4 by the owner (AR-21); close-out `make gate` (asan + verify) passed; follow-ups filed #244–#258 ([findings](../v1.5.0-candidate-fixes/05-findings.md)); deferred #242, #101, #238, #239, #243 (G4) |
 | `open-vsx` | #97 | Dropped by the owner 2026-12-08 (closed as not planned) |
 | `release-1.5.0` | version, docs, site, acceptance | all of the above |
 
@@ -170,8 +170,10 @@ batch covers. `spec/17-codegen.md` §2 needs a ruling before this batch.
 
 ### Deferred to G4 — C emission and names
 
-#198, #148, #221, #223, #218, #125, #151, #179, #181, #190, #178. These change
-emitted C or declaration order and are replaced by the typed printer.
+#198, #148, #221, #223, #218, #125, #151, #179, #181, #190, #178, #236, #245. These change
+emitted C or declaration order and are replaced by the typed printer. #236 (generic
+pointer arithmetic at a `raw` instance) and #245 (a generic sum emitted in one operand's
+type) need the per-instance result typing; the owner deferred #236 on 2026-12-09.
 
 ### Deferred to B2 — speed and conformance
 
