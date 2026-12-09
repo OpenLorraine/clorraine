@@ -65,6 +65,29 @@ did not build, computed a wrong value, or silently dropped code.
   float member (`c.v < 1`, #225), for pointer arithmetic outside `unsafe`
   (`E10602`, #226), and for a compound assignment's store back into its
   target (`z += n` at an `i8` instance, `E10200`, #227).
+- A `case` label is judged as an initializer of the scrutinee's type, as
+  `let x: T = label;` is: `case ~0:` and `case 200 + 100:` on a `u8`, or a
+  `u8` constant on an `i8`, report `E10200`, and a label that does not fit
+  reports `E10202` (#233, #234). In a generic body each instance judges its
+  labels: `case 257:` at a `u8` instance reports `E10202` (#229). A typed
+  constant label of another type whose value happens to fit
+  (`case K:` with `K: u8 = 100` on an `i8`) is now rejected too, exactly
+  as `let m: i8 = K;` is.
+- A generic ordering, arithmetic, or `-`/`~` whose operand is a mixed
+  generic operation (`(x + y) < z`, `(x + y) / z`, `~(x + y)`) is judged by
+  the type the instance computes for it, and reports `E10200` or `E10222`
+  as its concrete twin (#224).
+- At a float instance, a doubly negated hex or binary literal beside a
+  type-parameter value (`x == - -0xFFFFFFFF`) reports `E10202` at the inner
+  negation (#231), and a negated hex or binary literal beside a generic
+  float member read (`c.v < -0xFFFFFFFF`) reports `E10202` at the literal
+  instead of `E10200` at the read (#237), as their concrete twins do.
+- An imported or module-qualified enum name (`Color.len()` after
+  `import { Color } from lib;`, `lib.Color.len()`, `m.Color.blue`) reports
+  what the module-local name reports: `E10200` for `len()` and `E10212` for
+  a member the enum does not have (#230).
+- `let b = Box;` after `import { Box } from std.mem;` reports `E10219 'Box'
+  is a type, not a value`, as the unimported name does (#232).
 
 ### Diagnostics
 

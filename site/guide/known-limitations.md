@@ -114,14 +114,6 @@ Examples include:
   volatile storage and fail the strict build.
 - A module `const` that does not fold in a `case` label is rejected by the C
   compiler.
-- A `case` label of another type than the scrutinee (`case K:` with a `u8`
-  constant on an `i8`) is not judged by the conversion rule, and a repeat
-  that only shows after the conversion is not reported (issue #233).
-- A `case` label that wraps at a narrow scrutinee (`case ~0:` on a `u8`) is
-  emitted unwrapped and fails the strict C build (issue #234).
-- The `case` labels of a `switch` on a type-parameter value are not checked
-  against each instance type, so a label that does not fit, or two labels
-  that collide, fail the C build (issue #229).
 - A `cstring` made from a temporary and passed to an API that keeps the
   pointer, such as an `openScreen` title or a `createPublicPort` name, lives
   only until the function that opened the screen or port returns. Keep the
@@ -168,30 +160,23 @@ Examples include:
   `p = p + 1` (issue #235).
 - Generic `unsafe { return x + n; }` at a `raw` instance reports a false
   `E10200`; write the pointer arithmetic in a concrete function (issue #236).
-- Generic arithmetic, an ordering, or `-`/`~` whose operand is a mixed
-  generic operation (`(x + y) / z`, `(x + y) < z`, `~(x + y)`) is not
-  judged per instance: an instance can compute in the wrong type or fail the
-  strict C build (issue #224).
+- A generic `x + y` over two operand types that unify (`u16` and `u8`) is
+  emitted in the right operand's type, so the sum is narrowed and a literal
+  beside it is judged against that type; convert the operands to one type
+  first (issue #245).
 - `c.v + 4` with `c: U` is typed `i32` at every instance: a `u32` member
   fails the strict C build and `let r: u8 = c.v + 4` reports a false
   `E10200`; a float member is reported (issue #217).
 - A function name as a dot-call receiver (`dbl.ap(3)`) emits C that does
   not build; call `ap(dbl, 3)` (issue #218).
-- `Color.len()` on an imported or module-qualified enum, or a member an
-  imported enum does not have (`Color.blue`), emits C that does not build;
-  the module-local spellings report `E10200` and `E10212` (issue #230).
-- `let b = Box;` after `import { Box } from std.mem;` emits C that does not
-  build (issue #232).
+- A dot call on a member of an imported enum (`Color.green.name()`) emits C
+  that does not build; call `name(Color.green)` (issue #244).
 - A function named like a standard-library `ffi` call (`func Write(...)` beside
   `std.io`) captures the library's own call, and the C build fails; rename it
   (issue #238).
 - An `ffi` binding to a C library function the headers already declare, with
   other C types (`func strlen(s: cstring): usize;`), emits a conflicting
   prototype and the C build fails (issue #243).
-- `x == - -0xFFFFFFFF` with `x: T` at a float instance compares the
-  `i32`-wrapped value; the concrete form reports `E10202` (issue #231).
-- A negated hex literal beside a generic float member read (`c.v < -0xFFFFFFFF`)
-  reports `E10200` instead of `E10202`; write it as a float (issue #237).
 - `x == x` and signed/unsigned `==` emit C that fails a strict `-Werror`
   build (issue #221).
 - `$"{r}"` with `r = c.v << 1` (`c: C`) emits an undeclared
