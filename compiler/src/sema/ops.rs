@@ -555,7 +555,12 @@ impl Checker<'_, '_> {
             operand: Some(operand),
             expected_member: Some(member),
             sibling,
-            fits_default: literal_fits_default(literal),
+            // The default fit is judged only where the member resolves to a
+            // float, and beside a float a negated hex or binary literal is
+            // judged by its value with the sign applied, as its decimal twin.
+            fits_default: literal_fits_default(literal)
+                && negated_bit_pattern_literal(literal).map_or(true, |(value, _, _)| int_fits(value, ScalarType::I32)),
+            float_only: false,
         });
     }
 
@@ -596,6 +601,16 @@ impl Checker<'_, '_> {
                     // the sign is not judged a second time on its own.
                     self.clear_pending_default(literal);
                     self.record_pending_default(negation);
+                }
+            }
+        }
+        // Beside a bare type parameter the same negation is judged at each
+        // float instance, as above; a single negation is a literal and is
+        // recorded below with its value.
+        if operand.is_some() && matches!(target.kind, TyKind::Param(_)) && !target.nullable && int_literal_value(expr).is_none() {
+            if let Some((value, negation, _)) = negated_bit_pattern_literal(expr) {
+                if !int_fits(value, ScalarType::I32) {
+                    self.record_float_only_negation(value, target, negation, operand);
                 }
             }
         }
@@ -657,6 +672,39 @@ impl Checker<'_, '_> {
             expected_member: None,
             sibling,
             fits_default,
+            float_only: false,
+        });
+    }
+
+    /// Records the innermost negation of a hex or binary literal under a
+    /// further `-`, written beside a bare type-parameter operand, whose
+    /// negated `value` does not fit `i32`; `span` is that negation's.
+    ///
+    /// Only a float instance judges the record, reporting `E10202` at the
+    /// negation as the concrete operand beside a float does; any other
+    /// instance types the whole operand as its `i32` value.
+    fn record_float_only_negation(
+        &mut self,
+        value: i128,
+        target: &Ty,
+        span: Span,
+        operand: Option<super::LiteralOperand>,
+    ) {
+        let Some(function) = self.function_name.clone() else {
+            return;
+        };
+        self.opaque_conversions.push(super::OpaqueConversion {
+            function,
+            source: Ty::i32_ty(),
+            expected: target.clone(),
+            span,
+            literal: Some(super::ConversionLiteral::Int(value)),
+            borrow_slot: false,
+            operand,
+            expected_member: None,
+            sibling: None,
+            fits_default: false,
+            float_only: true,
         });
     }
 

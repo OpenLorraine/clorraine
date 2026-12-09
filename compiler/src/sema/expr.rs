@@ -778,6 +778,7 @@ impl Checker<'_, '_> {
             expected_member: None,
             sibling: None,
             fits_default: true,
+            float_only: false,
         });
     }
 

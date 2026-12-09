@@ -4187,6 +4187,59 @@ fn fallback_operation_value(sema: &SemaOutput, function: &str, span: Span) -> bo
     }
 }
 
+/// The type the value of a recorded opaque operation has at one instance,
+/// when the instance computes it exactly as the concrete operator would.
+///
+/// `span` is the operation's value, or a `-` or `~` stacked around it. Both
+/// operands resolve at the instance (an operand that is itself such an
+/// operation through this same rule), and the result is what the concrete
+/// operator gives them: `raw ± integer` the pointer, a shift its left
+/// operand, an integer literal its integer sibling's type, and any other
+/// pair the type both unify to. `None` when an operand stays unresolved, the
+/// operator rejects an operand, the pair does not unify, or a literal sits
+/// beside a non-integer: each of those is judged, or left alone, by the
+/// operation's own audit, so a value depending on it is not judged again.
+fn operation_instance_type(sema: &SemaOutput, function: &str, span: Span, bindings: &BTreeMap<String, Ty>) -> Option<Ty> {
+    use crate::ast::BinaryOp;
+    let operation = operation_value(sema, function, span)?;
+    let resolve = |operand: &crate::sema::OpaqueOperand| -> Option<Ty> {
+        if operand.literal {
+            return None;
+        }
+        let ty = if fallback_operation_value(sema, function, operand.span) {
+            operation_instance_type(sema, function, operand.span, bindings)?
+        } else {
+            resolve_opaque_operand(sema, function, operand, bindings)
+        };
+        (!ty.is_unknown() && !ty.is_param()).then_some(ty)
+    };
+    let (left, right) = match (operation.left.literal, operation.right.literal) {
+        (true, true) => return None,
+        (false, true) => {
+            let left = resolve(&operation.left)?;
+            return left.is_integer().then_some(left);
+        }
+        (true, false) => {
+            let right = resolve(&operation.right)?;
+            if matches!(operation.op, BinaryOp::Shl | BinaryOp::Shr) {
+                return None;
+            }
+            return right.is_integer().then_some(right);
+        }
+        (false, false) => (resolve(&operation.left)?, resolve(&operation.right)?),
+    };
+    if crate::sema::rejected_arithmetic_operand(operation.op, &left, &right).is_some() {
+        return None;
+    }
+    if let Some(pointer) = crate::sema::pointer_arithmetic(operation.op, &left, &right) {
+        return Some(pointer);
+    }
+    if matches!(operation.op, BinaryOp::Shl | BinaryOp::Shr) {
+        return Some(left);
+    }
+    crate::types::unify_numeric(&left, &right)
+}
+
 /// The per-site key the once-per-site audits deduplicate by.
 fn site_key(function: &str, span: Span) -> (String, crate::span::FileId, u32, u32) {
     (function.to_owned(), span.file, span.start, span.end)
@@ -4214,7 +4267,10 @@ fn site_key(function: &str, span: Span) -> (String, crate::span::FileId, u32, u3
 /// is unknown there, which every comparison takes, so only the other operand
 /// can still report; an operation rejected because its operands do not unify
 /// keeps its left operand's type and is judged by it, as in the concrete
-/// checker. One comparison reports once, at its first offending instance.
+/// checker. An operand that is an operation the declaration typed with a
+/// fallback (`(x + y) < z`) is judged in an ordering by the type the
+/// instance computes for it, when it computes one. One comparison reports
+/// once, at its first offending instance.
 fn check_opaque_comparisons(
     program: &ProgramInfo,
     sema: &SemaOutput,
@@ -4330,10 +4386,27 @@ fn comparison_report(
             )
         }
         _ => {
+            // An operand that is an operation typed with a declaration
+            // fallback (`(x + y) < z`) takes the type the instance computes
+            // for it, as the concrete operator types `(a + b)`, whenever the
+            // instance computes one.
+            let computed = |operand: &crate::sema::OpaqueOperand, untyped: bool| {
+                if untyped || operand.literal || !fallback_operation_value(sema, function, operand.span) {
+                    return None;
+                }
+                operation_instance_type(sema, function, operand.span, bindings)
+            };
+            let left_computed = computed(&comparison.left, untyped.0);
+            let right_computed = computed(&comparison.right, untyped.1);
+            let left = left_computed.clone().unwrap_or(left);
+            let right = right_computed.clone().unwrap_or(right);
             // Only a pair the declaration could not judge is judged here.
-            let judged_here = open(&comparison.left) || open(&comparison.right);
-            let typed = |operand: &crate::sema::OpaqueOperand| {
-                !operand.literal && !fallback_operation_value(sema, function, operand.span)
+            let judged_here = open(&comparison.left)
+                || open(&comparison.right)
+                || left_computed.is_some()
+                || right_computed.is_some();
+            let typed = |operand: &crate::sema::OpaqueOperand, computed: &Option<Ty>| {
+                computed.is_some() || !operand.literal && !fallback_operation_value(sema, function, operand.span)
             };
             // A literal beside a member read at a float member keeps its own
             // `i32`, as in the concrete `w.v < 1` and `1 > w.v`.
@@ -4343,7 +4416,9 @@ fn comparison_report(
                 (&comparison.left, &left),
                 (&comparison.right, &right),
             );
-            if !(literal_pair || judged_here && typed(&comparison.left) && typed(&comparison.right)) {
+            if !(literal_pair
+                || judged_here && typed(&comparison.left, &left_computed) && typed(&comparison.right, &right_computed))
+            {
                 return None;
             }
             if !crate::sema::ordering_pair_rejected(&left, &right) {
@@ -4607,6 +4682,13 @@ fn check_deferred_conversions(
                 None => crate::types::substitute(&conversion.expected, &bindings),
             };
             if crate::types::contains_param(&expected) || expected.is_void() {
+                continue;
+            }
+            // The inner negation of `- -literal` is judged at a float instance
+            // only; anywhere else the whole operand is an `i32` value.
+            let float_instance =
+                matches!(expected.kind, TyKind::Scalar(scalar) if crate::types::is_float_scalar(scalar));
+            if conversion.float_only && !float_instance {
                 continue;
             }
             // A nullable borrow slot's report belongs to the out-slot place

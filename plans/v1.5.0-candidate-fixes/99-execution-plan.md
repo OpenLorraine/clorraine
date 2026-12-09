@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 08:49
-> **Progress**: 3/37 tasks (8%)
+> **Last Updated**: 2026-12-09 09:08
+> **Progress**: 4/37 tasks (10%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -62,7 +62,7 @@ phases (AR-14).
 ### Step 1.2: Implementation
 
 - [x] 1.2.1 `case` labels by the initializer rule; `E10229` on converted values — `compiler/src/sema/stmt.rs` (03-01 §Labels) ✅ (completed: 2026-12-09 08:49; ST-1, ST-2, ST-6, ST-7 green; ST-3, ST-4 controls green; front_end_diagnostics, checker_conformance, compile_fail, stage, per_instance_check_completion, corpus suites green)
-- [ ] 1.2.2 Generic parity for #224, #229, #231, #237 — `compiler/src/sema/ops.rs`, `compiler/src/types/mod.rs`, `compiler/src/own/instance_check.rs` (03-01 §Instances)
+- [x] 1.2.2 Generic parity for #224, #229, #231, #237 — `compiler/src/sema/ops.rs`, `compiler/src/types/mod.rs`, `compiler/src/own/instance_check.rs` (03-01 §Instances) ✅ (completed: 2026-12-09 09:08; ST-5..ST-9 green (ST-6/ST-7 through the label rule); cargo test --workspace --no-fail-fast: every suite green except the four ST-10..ST-12 cases owned by 1.2.3)
 - [ ] 1.2.3 Imported enum receivers and the imported built-in `Box` — `compiler/src/sema/expr.rs`, `compiler/src/sema/call.rs`, `compiler/src/sema/mod.rs` (03-01 §Names)
 - [ ] 1.2.4 ST-1..ST-12 pass (green); the corpus and spec suites stay green
 

@@ -507,6 +507,16 @@ pub struct OpaqueConversion {
     /// A literal beside an operation an instance rejects without a type keeps
     /// that default type, so this is the only fit judged there.
     pub fits_default: bool,
+    /// True for the innermost `-literal` of a hex or binary literal under a
+    /// further `-` (`- -0xFFFFFFFF`) written beside a bare type-parameter
+    /// operand, whose negated value does not fit `i32`.
+    ///
+    /// The whole operand is no literal, so an integer or `bool` instance
+    /// types it as the `i32` value it is, exactly as the concrete operand,
+    /// and judges nothing here. Only a float instance judges this record:
+    /// beside a float the concrete checker judges the inner negation by its
+    /// value, so it reports `E10202` at that negation.
+    pub float_only: bool,
 }
 
 /// The operator an integer literal is an operand of, when its type comes from
