@@ -156,10 +156,10 @@ Examples include:
 - By design, at a float instance a literal beside a type-parameter value
   takes the instance type, so `x < 1` and `x + 1` with `x: T` are accepted
   where the concrete `f < 1` reports `E10200`; write `1.0` (issue #225).
-- `unsafe { p += 1; }` on a raw pointer reports `E10602`; write
-  `p = p + 1` (issue #235).
 - Generic `unsafe { return x + n; }` at a `raw` instance reports a false
-  `E10200`; write the pointer arithmetic in a concrete function (issue #236).
+  `E10200`, and `let r = x + y;` there emits C that does not build; write
+  the pointer arithmetic in a concrete function or use a literal offset
+  (issue #236).
 - A generic `x + y` over two operand types that unify (`u16` and `u8`) is
   emitted in the right operand's type, so the sum is narrowed and a literal
   beside it is judged against that type; convert the operands to one type
