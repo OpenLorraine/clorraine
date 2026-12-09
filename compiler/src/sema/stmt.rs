@@ -451,9 +451,16 @@ impl Checker<'_, '_> {
             return;
         };
         let span = decl.scrutinee.span;
+        // An `unsafe` wrapper keeps the wrapped value and its type, so the
+        // read or the operation inside it is the scrutinee's.
+        let mut inner = &decl.scrutinee;
+        while let ExprKind::Unsafe(wrapped) = &inner.kind {
+            inner = wrapped;
+        }
+        let value = inner.span;
         let open = scrutinee.is_unknown() && !scrutinee.nullable;
         let member = self.opaque_value_member(&decl.scrutinee, scrutinee).or_else(|| {
-            let read = self.opaque_read_at(span).filter(|_| open)?;
+            let read = self.opaque_read_at(value).filter(|_| open)?;
             let projection = &self.opaque_projections[read];
             Some((projection.member().to_owned(), projection.span))
         });
@@ -461,7 +468,7 @@ impl Checker<'_, '_> {
             && self
                 .opaque_arithmetic
                 .iter()
-                .any(|operation| operation.function == function && operation.span == span);
+                .any(|operation| operation.function == function && operation.span == value);
         if !(scrutinee.is_param() || member.is_some() || operation) {
             return;
         }
@@ -481,6 +488,7 @@ impl Checker<'_, '_> {
                 span,
                 literal: false,
             },
+            value,
             labels,
         });
     }

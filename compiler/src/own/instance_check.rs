@@ -4629,8 +4629,9 @@ fn check_opaque_conditions(
 /// one rejected because its operands
 /// do not unify keeps its left operand's type, and an accepted one has a
 /// non-integer type when any of its written operands has one (only the left
-/// operand for a shift). One site reports once, at its first offending
-/// instance.
+/// operand for a shift). An operand that is itself a recorded operation
+/// (`(c.v + c.w) + c.v`) takes that operation's type the same way. One site
+/// reports once, at its first offending instance.
 ///
 /// Returns the `case` labels of every instance whose scrutinee is rejected,
 /// so their deferred conversions are not judged there.
@@ -4641,7 +4642,6 @@ fn check_opaque_switches(
     rejected_arithmetic: &[RejectedOperation],
     diagnostics: &mut Diagnostics,
 ) -> Vec<RejectedOperation> {
-    let switchable = |ty: &Ty| ty.is_integer() || ty.is_bool() || matches!(ty.kind, TyKind::Enum(_));
     let open = |ty: &Ty| ty.is_unknown() || ty.is_param();
     let mut unjudged_labels = Vec::new();
     let mut reported = BTreeSet::new();
@@ -4649,7 +4649,7 @@ fn check_opaque_switches(
         let Some(Callee::User(decl)) = program.callee(&switch.function) else {
             continue;
         };
-        let operation = operation_value(sema, &switch.function, switch.operand.span);
+        let operation = operation_value(sema, &switch.function, switch.value);
         let params = type_param_names(&decl.type_params);
         for (index, instance) in mono.instances().iter().enumerate() {
             if instance.function != switch.function {
@@ -4657,7 +4657,7 @@ fn check_opaque_switches(
             }
             let rejection = rejected_arithmetic
                 .iter()
-                .find(|entry| entry.is(index, switch.operand.span));
+                .find(|entry| entry.is(index, switch.value));
             // An operation the instance rejected without a type has already
             // reported; as in the concrete `switch`, its labels are not
             // judged against it.
@@ -4675,27 +4675,12 @@ fn check_opaque_switches(
             let bindings = crate::types::instance_bindings(&params, &instance.args);
             let scrutinee = match (operation, rejection) {
                 (Some(operation), Some(_)) => {
-                    resolve_opaque_operand(sema, &switch.function, &operation.left, &bindings)
+                    switch_operand_type(sema, &switch.function, &operation.left, &bindings, 0)
                 }
-                (Some(operation), None) => {
-                    let shift = matches!(operation.op, crate::ast::BinaryOp::Shl | crate::ast::BinaryOp::Shr);
-                    let written: Vec<Ty> = [&operation.left, &operation.right]
-                        .into_iter()
-                        .take(if shift { 1 } else { 2 })
-                        .filter(|operand| !operand.literal)
-                        .map(|operand| resolve_opaque_operand(sema, &switch.function, operand, &bindings))
-                        .collect();
-                    if written.iter().any(|ty| open(ty)) {
-                        continue;
-                    }
-                    match written.iter().find(|ty| !switchable(ty)) {
-                        Some(ty) => ty.clone(),
-                        None => Ty::i32_ty(),
-                    }
-                }
+                (Some(operation), None) => switch_operation_type(sema, &switch.function, operation, &bindings, 0),
                 (None, _) => resolve_opaque_operand(sema, &switch.function, &switch.operand, &bindings),
             };
-            if open(&scrutinee) || switchable(&scrutinee) {
+            if open(&scrutinee) || is_switchable(&scrutinee) {
                 continue;
             }
             unjudged(&mut unjudged_labels);
@@ -4717,6 +4702,62 @@ fn check_opaque_switches(
         }
     }
     unjudged_labels
+}
+
+/// True when a value of `ty` may be a concrete `switch` scrutinee: an
+/// integer, an enum, or `bool`.
+fn is_switchable(ty: &Ty) -> bool {
+    ty.is_integer() || ty.is_bool() || matches!(ty.kind, TyKind::Enum(_))
+}
+
+/// The type an accepted arithmetic, bitwise, or shift operation gives its
+/// value at one instance, as far as the `switch` rule needs it: the first
+/// written operand (only the left one for a shift) that is not an integer,
+/// an enum, or `bool`, else `i32`; unknown while an operand is still open.
+/// A literal operand takes its sibling's type, so it decides nothing.
+fn switch_operation_type(
+    sema: &SemaOutput,
+    function: &str,
+    operation: &crate::sema::OpaqueArithmetic,
+    bindings: &BTreeMap<String, Ty>,
+    depth: usize,
+) -> Ty {
+    let shift = matches!(operation.op, crate::ast::BinaryOp::Shl | crate::ast::BinaryOp::Shr);
+    let written: Vec<Ty> = [&operation.left, &operation.right]
+        .into_iter()
+        .take(if shift { 1 } else { 2 })
+        .filter(|operand| !operand.literal)
+        .map(|operand| switch_operand_type(sema, function, operand, bindings, depth))
+        .collect();
+    if written.iter().any(|ty| ty.is_unknown() || ty.is_param()) {
+        return Ty::unknown();
+    }
+    written
+        .into_iter()
+        .find(|ty| !is_switchable(ty))
+        .unwrap_or_else(Ty::i32_ty)
+}
+
+/// The type one operand of a recorded operation has at one instance, for the
+/// `switch` rule: the operand's own resolution, or, for an operand that is
+/// itself a recorded operation (`c.v + c.w` in `(c.v + c.w) + c.v`), that
+/// operation's type. A chain deeper than [`RAW_CAST_OPERAND_DEPTH_LIMIT`]
+/// stays unknown.
+fn switch_operand_type(
+    sema: &SemaOutput,
+    function: &str,
+    operand: &crate::sema::OpaqueOperand,
+    bindings: &BTreeMap<String, Ty>,
+    depth: usize,
+) -> Ty {
+    let ty = resolve_opaque_operand(sema, function, operand, bindings);
+    if !ty.is_unknown() || operand.member.is_some() || depth >= RAW_CAST_OPERAND_DEPTH_LIMIT {
+        return ty;
+    }
+    match operation_value(sema, function, operand.span) {
+        Some(inner) => switch_operation_type(sema, function, inner, bindings, depth + 1),
+        None => ty,
+    }
 }
 
 /// Re-applies the null rule to a literal-null comparison at each instance.

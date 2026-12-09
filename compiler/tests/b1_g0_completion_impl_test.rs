@@ -334,3 +334,44 @@ func main(): i32 { return g(true); }
     let compiled = compile("switch-rejected-operation", "host", source, &[]);
     assert_eq!(compiled.errors(), ["E10222: operator '+' is not defined for 'bool'"], "{}", compiled.stderr);
 }
+
+#[test]
+fn should_judge_a_generic_switch_on_a_chained_operation_or_an_unsafe_indexed_read() {
+    let shapes = [
+        ("c.v + c.w + c.v", "g(C { v: X, w: X })", "0\n"),
+        ("(c.v + c.w) * c.v", "g(C { v: X, w: X })", "0\n"),
+        ("c.v * (c.v + c.w)", "g(C { v: X, w: X })", "0\n"),
+        ("unsafe c.v[0]", "g(A { v: [X, X] })", "1\n"),
+    ];
+    for (scrutinee, call, expected) in shapes {
+        let float = compile("switch-chain-float", "host", &member_switch("f64", scrutinee, &call.replace('X', "1.0")), &[]);
+        assert_eq!(
+            float.errors(),
+            ["E10222: operator 'switch' is not defined for 'f64'"],
+            "{scrutinee}: {}",
+            float.stderr
+        );
+        let integer = compile("switch-chain-integer", "host", &member_switch("i32", scrutinee, &call.replace('X', "1")), &[]);
+        assert_eq!(build_and_run("switch-chain-integer", &integer), expected, "{scrutinee}");
+    }
+}
+
+#[test]
+fn should_reject_std_mem_box_as_a_dot_call_receiver() {
+    let source = "module m;\nfunc main(): i32 {\n    let n = std.mem.Box.len();\n    return 0;\n}\n";
+    let compiled = compile("box-receiver", "host", source, &[]);
+    assert_eq!(compiled.errors(), ["E10219: 'Box' is a type, not a value"], "{}", compiled.stderr);
+}
+
+#[test]
+fn should_reject_the_variadic_macro_words_as_ffi_names() {
+    for name in ["__VA_ARGS__", "__VA_OPT__"] {
+        let compiled = compile("va-word", "host", &ffi_binding(name, "(): u32"), &[]);
+        assert_eq!(
+            compiled.errors(),
+            [format!("E11101: duplicate declaration of '{name}' in module 'probe.names'")],
+            "{}",
+            compiled.stderr
+        );
+    }
+}

@@ -12,8 +12,12 @@
 //! and the C compiler and the built program run under a limit too: a crash or
 //! a hang is never an acceptable answer.
 //!
-//! An accepted program is always compiled once with the strict flags
-//! (`-std=c99 -O0 -Wall -Wextra -Werror -c`). A case that runs its program
+//! An accepted program that a case builds is compiled once with the strict
+//! flags (`-std=c99 -O0 -Wall -Wextra -Werror -c`). The `ffi` binding
+//! controls only check that the program is accepted and its C is written:
+//! a binding with a signature other than the header's does not build, and a
+//! function only an Amiga library defines does not link on the host. A case
+//! that runs its program
 //! then links it with the strict flags and runs it. When `RDC_ASAN` or
 //! `RDC_UBSAN` is set, as `make asan` and `make ubsan` set them, the program
 //! is linked with the active sanitizers instead, and that build is the one

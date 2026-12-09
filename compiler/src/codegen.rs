@@ -1683,16 +1683,16 @@ const RESERVED_WORD_HELP: &str = "the target's C compiler reserves this name for
 /// order: the C11 and later keywords, GCC's extension keywords, built-in type
 /// names, and the names its preprocessor defines without a `#define`
 /// (`__LINE__`, `__has_include`). Each one makes `extern int NAME(void);`
-/// fail to compile on some compile leg, or, for a type keyword such as
-/// `_Alignas`, turns it into a declaration of nothing that a strict build
-/// rejects. A newer GCC may add words.
+/// fail to compile on some compile leg, or a strict build reject it: a type
+/// keyword such as `_Alignas` declares nothing, and `__VA_ARGS__` may appear
+/// only inside a variadic macro. A newer GCC may add words.
 const RESERVED_WORDS: &[&str] = &[
     "_Alignas", "_Alignof", "_Atomic", "_BitInt", "_Countof", "_Decimal128", "_Decimal32",
     "_Decimal64", "_Decimal64x", "_Float128", "_Float128x", "_Float16", "_Float32", "_Float32x", "_Float64",
     "_Float64x", "_Generic", "_Maxof", "_Minof", "_Noreturn", "_Pragma", "_Static_assert",
     "_Thread_local", "__BASE_FILE__", "__COUNTER__", "__DATE__", "__FILE_NAME__", "__FILE__",
     "__FUNCTION__", "__GIMPLE", "__INCLUDE_LEVEL__", "__LINE__", "__PHI", "__PRETTY_FUNCTION__",
-    "__RTL", "__TIMESTAMP__", "__TIME__", "__alignof", "__alignof__", "__asm", "__asm__",
+    "__RTL", "__TIMESTAMP__", "__TIME__", "__VA_ARGS__", "__VA_OPT__", "__alignof", "__alignof__", "__asm", "__asm__",
     "__attribute", "__attribute__", "__auto_type", "__bf16", "__builtin_assoc_barrier",
     "__builtin_call_with_static_chain", "__builtin_choose_expr", "__builtin_complex",
     "__builtin_convertvector", "__builtin_counted_by_ref", "__builtin_has_attribute",

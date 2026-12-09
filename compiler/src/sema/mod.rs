@@ -713,6 +713,9 @@ pub struct OpaqueSwitch {
     /// The scrutinee: a type-parameter value, or a value with the type of a
     /// member read on an opaque base, resolved per instance.
     pub operand: OpaqueOperand,
+    /// The scrutinee's span inside any `unsafe` wrapper, where the operation
+    /// the scrutinee computes is recorded.
+    pub value: Span,
     /// The spans of the `case` labels. An instance that rejects the
     /// scrutinee does not judge them, as the concrete `switch` does not.
     pub labels: Vec<Span>,

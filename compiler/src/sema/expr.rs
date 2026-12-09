@@ -1303,6 +1303,17 @@ impl Checker<'_, '_> {
             if let Some(ty) = self.module_path_type(&name.segments[..last], name.span) {
                 return ty;
             }
+            // The built-in `Box` reached through its module path is a type, so
+            // it is no receiver, as the bare and the imported name are not.
+            if self.is_builtin_box_path(&name.segments[..last]) {
+                self.error(
+                    "E10219",
+                    "'Box' is a type, not a value",
+                    "use `Box<T>` in a type position, or `boxNew` to create a box",
+                    name.span,
+                );
+                return Ty::unknown();
+            }
             // An imported or module-qualified enum receiver (`Color.len()`
             // after an import, `lib.Color.len()`) is the enum type, as a
             // module-local enum name is, so the call is judged as there.
