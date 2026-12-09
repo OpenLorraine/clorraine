@@ -167,10 +167,16 @@ impl Checker<'_, '_> {
         }
         // The built-in `Box` is the meaning only while the module declares
         // nothing named `Box`; a module's own `Box` is an ordinary type name.
-        if name == "Box" && !self.name_is_value(name) && self.module.decl(name).is_none() {
+        // An import of `std.mem`'s `Box` names the same built-in type, so it
+        // is no value either, unless a local of the same name shadows it.
+        let builtin_box = match self.module.import(name) {
+            Some(_) => self.is_box_name(name) && !self.is_local(name),
+            None => name == "Box" && !self.name_is_value(name) && self.module.decl(name).is_none(),
+        };
+        if builtin_box {
             self.error(
                 "E10219",
-                "'Box' is a type, not a value",
+                format!("'{name}' is a type, not a value"),
                 "use `Box<T>` in a type position, or `boxNew` to create a box",
                 span,
             );
@@ -267,6 +273,47 @@ impl Checker<'_, '_> {
         !self.is_local(name)
             && self.module.import(name).is_some()
             && matches!(self.visible_decl_kind(name), Some(crate::load::DeclKind::Enum))
+    }
+
+    /// The enum an imported or module-qualified path names, when it names
+    /// one: `Color` bound by `import { Color } from lib;`, or `lib.Color` and
+    /// `m.Color` reaching an enum the module declares (and exports, unless
+    /// it is the checker's own module).
+    ///
+    /// The result is the enum's declared name, as a module-local `Color`
+    /// names it. A bare module-local enum is not included: its own path
+    /// already types it. A lexical binding of the head's name shadows the
+    /// path, as on every dotted path.
+    pub(super) fn imported_or_qualified_enum(&self, segments: &[String]) -> Option<String> {
+        let first = segments.first()?;
+        if self.is_local(first) {
+            return None;
+        }
+        let enum_in = |module: &crate::load::Module, name: &str| {
+            module
+                .decl(name)
+                .is_some_and(|decl| matches!(decl.kind, crate::load::DeclKind::Enum))
+        };
+        if let [name] = segments {
+            if self.module.decl(name).is_some() {
+                return None;
+            }
+            let binding = self.module.import(name)?;
+            if binding.poisoned {
+                return None;
+            }
+            let module = self.loaded.module(&binding.module)?;
+            return enum_in(module, &binding.original).then(|| binding.original.clone());
+        }
+        let (name, head) = segments.split_last()?;
+        let module = head.join(".");
+        let declared = if module == self.module.name {
+            enum_in(self.module, name)
+        } else {
+            self.loaded.module(&module).is_some_and(|loaded| enum_in(loaded, name))
+                && self.loaded.module_exports(&module, name)
+        };
+        declared.then(|| name.clone())
     }
 
     /// True when `expr` is a dotted path that names a type rather than a
@@ -951,6 +998,22 @@ impl Checker<'_, '_> {
                 if self.reject_module_type_path(name, name.span) {
                     return Ty::unknown();
                 }
+                // A member path through an imported or module-qualified enum
+                // (`Color.blue` after an import, `lib.Color.blue`) names a
+                // member the enum must declare, as a module-local path does.
+                if let Some((member, head)) = name.segments.split_last() {
+                    if let Some(enum_name) = self.imported_or_qualified_enum(head) {
+                        if !self.table.enum_has_member(&enum_name, member) {
+                            self.error(
+                                "E10212",
+                                format!("'{member}' is not a member of '{enum_name}'"),
+                                "check the declaration or the spelling",
+                                name.span,
+                            );
+                            return Ty::unknown();
+                        }
+                    }
+                }
             }
             // A dotted name that starts with a value in scope is member access,
             // for example `point.x`; the parser cannot tell that apart from a
@@ -1130,6 +1193,12 @@ impl Checker<'_, '_> {
         if !self.is_local(first) {
             if let Some(ty) = self.module_path_type(&name.segments[..last], name.span) {
                 return ty;
+            }
+            // An imported or module-qualified enum receiver (`Color.len()`
+            // after an import, `lib.Color.len()`) is the enum type, as a
+            // module-local enum name is, so the call is judged as there.
+            if let Some(enum_name) = self.imported_or_qualified_enum(&name.segments[..last]) {
+                return Ty::enum_(enum_name);
             }
         }
         // An enum heading the path keeps its meaning, also where a type
