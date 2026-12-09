@@ -641,10 +641,21 @@ void Close(void *file)
     }
 }
 
-/* Read up to `len` bytes into `buf` and return the count moved. */
+/* Read up to `len` bytes into `buf` and return the count moved: `0` at the
+ * end of the file, `-1` on a read error that moved no bytes. The stream's
+ * error indicator stays set, so after a read that moved some bytes and then
+ * failed, the next call returns `-1`. */
 int Read(void *file, void *buf, int len)
 {
-    return (int)fread(buf, 1, (size_t)len, (ClFile)file);
+    size_t got;
+    if (len <= 0) {
+        return 0;
+    }
+    got = fread(buf, 1, (size_t)len, (ClFile)file);
+    if (got == 0 && ferror((ClFile)file)) {
+        return -1;
+    }
+    return (int)got;
 }
 
 /* Write `len` bytes from `buf` and return the count moved. */

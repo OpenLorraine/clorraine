@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 15:00
-> **Progress**: 22/37 tasks (59%)
+> **Last Updated**: 2026-12-09 15:12
+> **Progress**: 23/37 tasks (62%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -147,7 +147,7 @@ phases (AR-14).
 
 ### Step 4.2: Implementation
 
-- [ ] 4.2.1 `Read` returns `-1` on an error with no bytes moved — `compiler/runtime/shim_host.c`, `compiler/runtime/shim_hosted_amiga.c` (03-03)
+- [x] 4.2.1 `Read` returns `-1` on an error with no bytes moved — `compiler/runtime/shim_host.c`, `compiler/runtime/shim_hosted_amiga.c` (03-03) ✅ (completed: 2026-12-09 15:12; both shims: len <= 0 returns 0; fread 0 with ferror returns -1; ST-18 green; workspace 183/183 (runtime_size, kickstart13 shim checks included))
 - [ ] 4.2.2 The contract in `stdlib/std.io.clo` (module and `readFile` doc comments), an appendix-stdlib `readFile` row in a new §4.1, `docs/c-to-clorraine.md`, and `site/language/from-c.md` (AR-8; 03-03); ST-18..ST-20 pass (green)
 
 ### Step 4.3: Implementation tests & hardening
