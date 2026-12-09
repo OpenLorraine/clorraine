@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 09:52
-> **Progress**: 7/37 tasks (18%)
+> **Last Updated**: 2026-12-09 10:32
+> **Progress**: 8/37 tasks (21%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -69,7 +69,7 @@ phases (AR-14).
 ### Step 1.3: Implementation tests & hardening
 
 - [x] 1.3.1 Impl cases for the label conversion edges and nested negation, and for multiplicity: `sw<T>` with `case 257:` called at `u8` and at `i8` reports one `E10202`, at the first instance, and `lt` called with two offending triples reports one `E10200` — `compiler/tests/candidate_fixes_impl_test.rs` ✅ (completed: 2026-12-09 09:24; 10 impl cases at completion, 17 after the extended #224 shapes and the review fixes; with the 16 spec cases)
-- [~] 1.3.2 Remove the known-limitations rows for #224, #229–#234, #237 (docs and site); CHANGELOG "now rejected"; phase review (correctness + semantics reviewer, AR-14); fixes for critical/major findings ⏳ (implemented: 2026-12-09 09:52)
+- [x] 1.3.2 Remove the known-limitations rows for #224, #229–#234, #237 (docs and site); CHANGELOG "now rejected"; phase review (correctness + semantics reviewer, AR-14); fixes for critical/major findings ✅ (completed: 2026-12-09 10:32; rows removed for #224, #229–#234, #237; residues #244–#249 filed and documented; CHANGELOG; review: correctness (RV-001..004 minor) + semantics (SR-001, SR-002 major; SR-003..005 minor), all fixed in de56ec68, one re-review clean; ledger 05-findings.md; phase gate make gate BASE=b0454fd0 (check + ubsan) passed)
 
 **Task verify**: `cargo test --test candidate_fixes_spec_test --test candidate_fixes_impl_test` (in the container)
 **Verify (gate)**: `make gate BASE=<phase baseline tree>`
