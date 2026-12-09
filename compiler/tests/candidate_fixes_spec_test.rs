@@ -909,3 +909,57 @@ func main(): i32 { return clorraineProbeHelper(1); }
     assert_accepted("other-profile-macro", &compiled.run);
     assert!(compiled.c_path.exists(), "other-profile-macro: no C was written");
 }
+
+// ---------------------------------------------------------------------------
+// `readFile` tells a read error from the end of the file.
+//
+// It returns the count of bytes moved, `0` at the end of the file, and `-1`
+// on a read error that moved no bytes.
+// ---------------------------------------------------------------------------
+
+/// A host program that opens `path` for reading and prints what `readFile`
+/// returns into an 8-byte buffer, `reads` times.
+fn read_program(path: &Path, reads: usize) -> String {
+    let path = path.display().to_string().replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        "module m;
+import {{ File, openFile, readFile, println, MODE_OLDFILE }} from std.io;
+import {{ Buffer, bufferNew, bufferBytes }} from std.mem;
+import {{ stringOf, toCString }} from std.text;
+func main(): i32 {{
+    let f: File? = openFile(toCString(stringOf(\"{path}\")), MODE_OLDFILE);
+    if (f == null) {{
+        println(\"open failed\");
+        return 0;
+    }}
+    let buf: Buffer? = bufferNew(8);
+    if (buf == null) {{
+        return 1;
+    }}
+    let i: usize = 0;
+    while (i < {reads}) {{
+        let got: i32 = readFile(f, borrow bufferBytes(buf));
+        println($\"{{got}}\");
+        i = i + 1;
+    }}
+    return 0;
+}}
+"
+    )
+}
+
+#[test]
+fn should_return_minus_one_when_a_read_fails_before_any_byte() {
+    // Opening a directory for reading succeeds on the host, and reading it
+    // fails with `EISDIR`.
+    let directory = ScratchDir::new("read-error-dir");
+    assert_eq!(accept_and_run("read-error", &read_program(directory.path(), 1)), "-1\n");
+}
+
+#[test]
+fn should_return_the_count_then_zero_at_the_end_of_a_file() {
+    // A control: a short file reads as its length, then `0`.
+    let data = ScratchDir::new("read-eof-data");
+    let file = data.write("five.bin", "abcde");
+    assert_eq!(accept_and_run("read-eof", &read_program(&file, 2)), "5\n0\n");
+}

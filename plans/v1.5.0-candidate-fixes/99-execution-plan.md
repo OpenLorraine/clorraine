@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 14:59
-> **Progress**: 20/37 tasks (54%)
+> **Last Updated**: 2026-12-09 15:00
+> **Progress**: 22/37 tasks (59%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -134,15 +134,16 @@ phases (AR-14).
 
 ## Phase 4: Read errors
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Phase baseline tree**: e029e5568382cb257842450ac251634fe1af8d60
+> **Expected modification set**: `compiler/runtime/shim_host.c`, `compiler/runtime/shim_hosted_amiga.c`, `stdlib/std.io.clo`, `spec/appendix-stdlib.md` (AR-8 ruling), `docs/c-to-clorraine.md`, `site/language/from-c.md`, `compiler/tests/candidate_fixes_{spec,impl}_test.rs`, `CHANGELOG.md`, this plan · Scope mode: strict
 > **Reasoning**: medium — two shim functions and a documented contract; the Amiga platform review applies
 
 ### Step 4.1: Specification tests
 
 **Reference**: 03-03 · AR-8
 
-- [ ] 4.1.1 [spec-author] Write ST-18, ST-19 in `compiler/tests/candidate_fixes_spec_test.rs` (ST-20 is the existing corpus)
-- [ ] 4.1.2 Run them on the phase baseline — ST-18 fails (prints `0`) (red); ST-19 passes (control)
+- [x] 4.1.1 [spec-author] Write ST-18, ST-19 in `compiler/tests/candidate_fixes_spec_test.rs` (ST-20 is the existing corpus) ✅ (completed: 2026-12-09 15:00; ST-18, ST-19 in candidate_fixes_spec_test (ST-20 is the existing corpus))
+- [x] 4.1.2 Run them on the phase baseline — ST-18 fails (prints `0`) (red); ST-19 passes (control) ✅ (completed: 2026-12-09 15:00; red: ST-18 prints 0 (expected -1); control ST-19 prints 5 then 0)
 
 ### Step 4.2: Implementation
 
