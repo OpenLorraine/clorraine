@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-08 21:37
-> **Progress**: 0/37 tasks (0%)
+> **Last Updated**: 2026-12-09 08:48
+> **Progress**: 2/37 tasks (5%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -48,15 +48,16 @@ phases (AR-14).
 
 ## Phase 1: Checker parity
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Phase baseline tree**: b0454fd07dc07b7777eaf994bc79b110d6870d62
+> **Expected modification set**: `compiler/src/sema/{stmt,ops,expr,call,mod}.rs`, `compiler/src/types/mod.rs`, `compiler/src/own/instance_check.rs`, `compiler/tests/candidate_fixes_{spec,impl}_test.rs`, `docs/known-limitations.md`, `site/guide/known-limitations.md`, `CHANGELOG.md`, this plan · Scope mode: strict
 > **Reasoning**: high — language-rule diagnostics across sema and the per-instance audit; parity with existing twins
 
 ### Step 1.1: Specification tests
 
 **Reference**: 03-01 §Labels, §Instances, §Names · AR-7, AR-12
 
-- [ ] 1.1.1 [spec-author] Write ST-1..ST-12 in `compiler/tests/candidate_fixes_spec_test.rs`, one group per issue
-- [ ] 1.1.2 Run them on the phase baseline — every case fails (red) except the controls ST-3, ST-4, and the accepted half of ST-5 (07 §Coverage Goals); record the observed outputs
+- [x] 1.1.1 [spec-author] Write ST-1..ST-12 in `compiler/tests/candidate_fixes_spec_test.rs`, one group per issue ✅ (completed: 2026-12-09 08:48; written inline — no spec-test-author agent in this environment)
+- [x] 1.1.2 Run them on the phase baseline — every case fails (red) except the controls ST-3, ST-4, and the accepted half of ST-5 (07 §Coverage Goals); record the observed outputs ✅ (completed: 2026-12-09 08:48; 16 cases: 12 red — ST-1, ST-2, ST-5 reject half, ST-6, ST-7, ST-8, ST-10 ×2, ST-11, ST-12 accepted (exit 0); ST-9 hex and binary report only `E10200 cannot convert 'f64' to 'i32'` at `c.v`; 4 controls pass — ST-3 `E10229`, ST-4 widening and the `string-parser` corpus, ST-5 `u32,u32,u32` prints `true`)
 
 ### Step 1.2: Implementation
 
