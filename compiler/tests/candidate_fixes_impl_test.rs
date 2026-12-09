@@ -534,7 +534,7 @@ fn a_compound_pointer_step_by_null_reports_as_its_plain_twin() {
     }
 }
 
-/// The committed list of function-like header macros.
+/// The committed list of header macros of both kinds.
 const C_MACROS: &str = include_str!("../src/codegen/c_macros.txt");
 
 /// The profiles a macro list line may name, in their canonical order.
@@ -548,7 +548,18 @@ fn every_macro_list_line_names_known_profiles_in_canonical_order() {
             !name.is_empty() && name.bytes().all(|byte| byte == b'_' || byte.is_ascii_alphanumeric()),
             "`{name}` is not an identifier"
         );
-        let listed: Vec<&str> = profiles.split(' ').collect();
+        // A profile only the rc24 toolchain's legs define carries `:rc24`;
+        // only the two Amiga profiles have such legs.
+        let listed: Vec<&str> = profiles
+            .split(' ')
+            .map(|token| match token.strip_suffix(":rc24") {
+                Some(profile) => {
+                    assert!(profile.starts_with("hosted-amiga"), "`{line}`: {profile} has no rc24 legs");
+                    profile
+                }
+                None => token,
+            })
+            .collect();
         assert!(!listed.is_empty() && listed.iter().all(|profile| PROFILES.contains(profile)), "{line}");
         let canonical: Vec<&str> = PROFILES.iter().copied().filter(|profile| listed.contains(profile)).collect();
         assert_eq!(listed, canonical, "`{line}`: profiles must appear once each, in canonical order");

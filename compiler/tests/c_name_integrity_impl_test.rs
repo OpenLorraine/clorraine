@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// The committed list of header and runtime names, one per line, sorted.
 const C_NAMES: &str = include_str!("../src/codegen/c_names.txt");
 
-/// The committed list of function-like header macros: one name per line,
+/// The committed list of header macros of both kinds: one name per line,
 /// sorted, each followed by a tab and the profiles whose units define it.
 const C_MACROS: &str = include_str!("../src/codegen/c_macros.txt");
 
@@ -2115,8 +2115,10 @@ fn should_name_the_written_file_when_the_driver_spells_a_source_relative_to_the_
 }
 
 /// Every name the rc24 toolchain's hosted legs define or declare is in the
-/// committed list. The case runs only with `CLORRAINE_RC24_ROOT` set, and a
-/// set but unusable root fails rather than skips.
+/// committed list, and the macro list's `:rc24` entries are exactly the
+/// macros those legs define beyond the SDK entries. The case runs only with
+/// `CLORRAINE_RC24_ROOT` set, and a set but unusable root fails rather than
+/// skips.
 #[test]
 fn should_list_every_rc24_header_name_when_the_rc24_root_is_given() {
     let Some(root) = std::env::var_os("CLORRAINE_RC24_ROOT") else {
@@ -2132,22 +2134,28 @@ fn should_list_every_rc24_header_name_when_the_rc24_root_is_given() {
         );
     }
     assert_legs_covered(&legs);
-    assert_macros_listed(&legs);
+    assert_rc24_macros_exact(&legs);
 }
 
 // ---------------------------------------------------------------------------
-// Function-like header macros.
+// Header macros.
 //
-// A function-like macro the unit's headers define expands an `ffi`
+// A macro of either kind the unit's headers define expands an `ffi`
 // prototype of the same name, so the checker rejects such a binding for the
-// profiles whose units define it. Those names are data too: the sorted list
-// in `compiler/src/codegen/c_macros.txt`, re-derived here from each leg's
-// `-dM` report of the emitted unit (never from a whole header directory,
-// whose macros the unit does not include).
+// profiles whose units define it. An object-like macro that only renames a
+// function the same leg declares is the exception: a binding of its name
+// still reaches that function. Those names are data too: the sorted list in
+// `compiler/src/codegen/c_macros.txt`, re-derived here from each leg's `-dM`
+// report of the emitted unit (never from a whole header directory, whose
+// macros the unit does not include).
 // ---------------------------------------------------------------------------
 
 /// The committed macro list: each name with its profiles, in file order.
-fn committed_macros() -> Vec<(&'static str, BTreeSet<&'static str>)> {
+///
+/// Each profile maps to `true` when the entry is marked `profile:rc24`: only
+/// the rc24 toolchain's legs of that profile define the macro, so the rc24
+/// case owns that entry and the SDK image's case leaves it alone.
+fn committed_macros() -> Vec<(&'static str, BTreeMap<&'static str, bool>)> {
     C_MACROS
         .lines()
         .filter(|line| !line.is_empty())
@@ -2155,7 +2163,14 @@ fn committed_macros() -> Vec<(&'static str, BTreeSet<&'static str>)> {
             let (name, profiles) = line
                 .split_once('\t')
                 .unwrap_or_else(|| panic!("c_macros.txt: `{line}` has no tab before its profiles"));
-            (name, profiles.split(' ').collect())
+            let profiles = profiles
+                .split(' ')
+                .map(|token| match token.strip_suffix(":rc24") {
+                    Some(profile) => (profile, true),
+                    None => (token, false),
+                })
+                .collect();
+            (name, profiles)
         })
         .collect()
 }
@@ -2248,25 +2263,58 @@ fn derived_macros<'leg>(legs: &'leg [Leg]) -> BTreeMap<(String, &'static str), V
 }
 
 /// The `missing:` line of every derived macro the list lacks for its profile.
-fn missing_macro_lines(derived: &BTreeMap<(String, &'static str), Vec<&str>>) -> Vec<String> {
-    let listed: BTreeMap<&str, BTreeSet<&str>> = committed_macros().into_iter().collect();
+///
+/// A pair the SDK image's legs derive (`rc24` false) must be listed without
+/// the rc24 mark; a pair the rc24 legs derive may be listed either way, since
+/// a macro both toolchains define is an SDK entry.
+fn missing_macro_lines(derived: &BTreeMap<(String, &'static str), Vec<&str>>, rc24: bool) -> Vec<String> {
+    let listed: BTreeMap<&str, BTreeMap<&str, bool>> = committed_macros().into_iter().collect();
     derived
         .iter()
-        .filter(|((name, profile), _)| !listed.get(name.as_str()).is_some_and(|profiles| profiles.contains(profile)))
+        .filter(|((name, profile), _)| {
+            !listed
+                .get(name.as_str())
+                .and_then(|profiles| profiles.get(profile))
+                .is_some_and(|&rc24_only| rc24 || !rc24_only)
+        })
         .map(|((name, profile), legs)| format!("missing: {name}\t{profile} ({})", legs.join(", ")))
         .collect()
 }
 
-/// Asserts every header macro each leg's unit defines is listed for the
-/// leg's profile, naming each missing one.
-///
-/// The failure prints one `missing: <name>\t<profile>` line per pair, so the
-/// list can be extended from the log.
-fn assert_macros_listed(legs: &[Leg]) {
-    let lines = missing_macro_lines(&derived_macros(legs));
+/// The `stale:` line of every listed entry with the given rc24 mark that no
+/// leg in `derived` defines, skipping the profiles in `unchecked`, whose legs
+/// were not all present.
+fn stale_macro_lines(
+    derived: &BTreeMap<(String, &'static str), Vec<&str>>,
+    rc24: bool,
+    unchecked: &BTreeSet<&str>,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (name, profiles) in committed_macros() {
+        for (profile, rc24_only) in profiles {
+            if rc24_only == rc24 && !unchecked.contains(profile) && !derived.contains_key(&(name.to_owned(), profile)) {
+                lines.push(format!("stale: {name}\t{profile}{}", if rc24 { ":rc24" } else { "" }));
+            }
+        }
+    }
+    lines
+}
+
+/// Asserts the rc24-marked entries of the macro list are exactly what the
+/// rc24 legs derive beyond the SDK entries: every macro a leg defines is
+/// listed for its profile, and every marked entry is defined by a leg.
+fn assert_rc24_macros_exact(legs: &[Leg]) {
+    let derived = derived_macros(legs);
+    let profiles: BTreeSet<&str> = legs.iter().map(|leg| leg.profile).collect();
+    let unchecked: BTreeSet<&str> = ["host", "hosted-amiga", "hosted-amiga-13", "freestanding"]
+        .into_iter()
+        .filter(|profile| !profiles.contains(profile))
+        .collect();
+    let mut lines = missing_macro_lines(&derived, true);
+    lines.extend(stale_macro_lines(&derived, true, &unchecked));
     assert!(
         lines.is_empty(),
-        "{} header macros are not in compiler/src/codegen/c_macros.txt:\n{}",
+        "{} rc24 entries of compiler/src/codegen/c_macros.txt differ from the rc24 legs' macros:\n{}",
         lines.len(),
         lines.join("\n")
     );
@@ -2284,11 +2332,11 @@ fn should_list_header_macros_by_profile_when_the_macro_list_is_read() {
         .map(|(_, profiles)| profiles.clone())
         .unwrap_or_default();
     assert!(
-        avail.contains("hosted-amiga") && avail.contains("hosted-amiga-13"),
+        avail.get("hosted-amiga") == Some(&false) && avail.get("hosted-amiga-13") == Some(&false),
         "AvailMem must be listed for both Amiga profiles: {avail:?}"
     );
     assert!(
-        !macros.iter().any(|(name, profiles)| *name == "abs" && profiles.contains("host")),
+        !macros.iter().any(|(name, profiles)| *name == "abs" && profiles.contains_key("host")),
         "abs is not a host macro"
     );
     let names: Vec<&str> = macros.iter().map(|(name, _)| *name).collect();
@@ -2298,11 +2346,12 @@ fn should_list_header_macros_by_profile_when_the_macro_list_is_read() {
     assert_eq!(names, sorted, "c_macros.txt must be sorted bytewise with each name once");
 }
 
-/// The macro list is exactly what the SDK image's legs derive: every macro
-/// of either kind a leg's unit defines, reserved-shaped names included, is
-/// listed for the leg's profile unless it only renames a declared function;
-/// and every listed entry is derived by some leg of its profile, so a stale
-/// entry cannot reject a binding the headers no longer own.
+/// The macro list's unmarked entries are exactly what the SDK image's legs
+/// derive: every macro of either kind a leg's unit defines, reserved-shaped
+/// names included, is listed for the leg's profile unless it only renames a
+/// declared function; and every unmarked entry is derived by some leg of its
+/// profile, so a stale entry cannot reject a binding the headers no longer
+/// own. Entries marked `:rc24` belong to the rc24 case.
 ///
 /// The failure prints `missing: <name>\t<profile> (<legs>)` and
 /// `stale: <name>\t<profile>` lines. A profile with an absent leg is not
@@ -2321,57 +2370,12 @@ fn should_list_every_header_macro_exactly_when_the_sdk_legs_preprocess_the_unit(
         }
     }
     let derived = derived_macros(&present);
-    let mut lines = missing_macro_lines(&derived);
-    for (name, profiles) in committed_macros() {
-        for profile in profiles {
-            if !incomplete.contains(profile) && !derived.contains_key(&(name.to_owned(), profile)) {
-                lines.push(format!("stale: {name}\t{profile}"));
-            }
-        }
-    }
+    let mut lines = missing_macro_lines(&derived, false);
+    lines.extend(stale_macro_lines(&derived, false, &incomplete));
     assert!(
         lines.is_empty(),
         "{} entries of compiler/src/codegen/c_macros.txt differ from the SDK legs' macros:\n{}",
         lines.len(),
         lines.join("\n")
     );
-}
-
-/// No name the macro list holds for a profile is only an object-like macro
-/// of that profile's SDK legs: a listed name that a leg defines is defined
-/// function-like by some leg of the same profile.
-#[test]
-fn should_list_no_object_like_macro_when_the_sdk_legs_define_it() {
-    let listed = committed_macros();
-    let mut function_like: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
-    let mut object_like: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
-    for leg in sdk_legs() {
-        if !tool_available(&leg.compiler) {
-            eprintln!("skip: {} ({} is absent)", leg.name, leg.compiler);
-            continue;
-        }
-        let scratch = ScratchDir::new(&format!("object-like-{}", leg.name));
-        let c_path = emit_sample(&scratch, leg.profile);
-        let level: Vec<&str> = leg.levels.first().into_iter().copied().collect();
-        let mut extra = level.clone();
-        extra.extend(["-E", "-dM"]);
-        for line in run_compiler(&leg, &extra, &c_path).lines() {
-            match (function_like_name(line), defined_name(line)) {
-                (Some(name), _) => function_like.entry(leg.profile).or_default().insert(name.to_owned()),
-                (None, Some(name)) => object_like.entry(leg.profile).or_default().insert(name.to_owned()),
-                (None, None) => false,
-            };
-        }
-    }
-    let mut wrong = Vec::new();
-    for (name, profiles) in &listed {
-        for profile in profiles {
-            let object = object_like.get(profile).is_some_and(|names| names.contains(*name));
-            let function = function_like.get(profile).is_some_and(|names| names.contains(*name));
-            if object && !function {
-                wrong.push(format!("{name}\t{profile}"));
-            }
-        }
-    }
-    assert!(wrong.is_empty(), "object-like macros listed as function-like:\n{}", wrong.join("\n"));
 }

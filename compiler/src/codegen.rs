@@ -582,9 +582,10 @@ impl<'a> Emitter<'a> {
     /// internal shim helper, or a name the emitter defines for this program
     /// (a generic instance, a fixed prelude helper, or an emitted Box, zero,
     /// lambda, or hook helper) would make the translation unit fail to
-    /// compile. A name the compiling profile's headers define as a
-    /// function-like macro is rejected too: the macro would expand the
-    /// emitted prototype. Report it at the declaration instead.
+    /// compile. A name the compiling profile's C compilers reserve as a
+    /// keyword, or its headers define as a macro of either kind, is rejected
+    /// too: the keyword cannot name a function, and the macro would expand
+    /// the emitted prototype. Report it at the declaration instead.
     fn check_ffi_collisions(&mut self) {
         let mut embedded: BTreeMap<String, String> = BTreeMap::new();
         for ((module, _), signature) in &self.ffi_functions {
@@ -610,14 +611,17 @@ impl<'a> Emitter<'a> {
             // A clash with the runtime or an embedded module is cured by
             // importing that module; a clash with a symbol the compiler
             // generates for this program is not, so the help names the cause.
-            // A function-like macro the profile's headers define would
-            // expand the emitted prototype, so it is a clash of its own.
+            // A keyword the profile's compilers reserve, or a macro its
+            // headers define, breaks the emitted prototype, so each is a
+            // clash of its own.
             let cause = if let Some(expected) = embedded.get(&signature.name) {
                 (*expected != self.ffi_signature(signature)).then_some(RUNTIME_CLASH_HELP)
             } else if self.is_module_initializer(&signature.name) {
                 Some(GENERATED_CLASH_HELP)
             } else if self.reserved_symbols.contains(&signature.name) {
                 Some(RUNTIME_CLASH_HELP)
+            } else if is_reserved_word(&signature.name, self.profile) {
+                Some(RESERVED_WORD_HELP)
             } else if is_header_macro(&signature.name, self.profile) {
                 Some(HEADER_MACRO_HELP)
             } else if self.is_emitted_symbol(&signature.name) {
@@ -1669,25 +1673,120 @@ const RUNTIME_CLASH_HELP: &str =
 const GENERATED_CLASH_HELP: &str = "the compiler generates a C symbol of this name for this program (a generic instance or a generated helper), so a C function of this name cannot be bound";
 
 /// The help of an `ffi` binding whose name the target's headers define as a
-/// function-like macro.
+/// macro.
 const HEADER_MACRO_HELP: &str = "the target's C headers define this name as a macro, so it cannot be bound with ffi; call it through a standard-library module or a runtime helper";
 
-/// The function-like macros the emitted unit's headers define, one per line
+/// The help of an `ffi` binding whose name the target's C compiler reserves.
+const RESERVED_WORD_HELP: &str = "the target's C compiler reserves this name as a keyword, so no C function can have it and it cannot be bound with ffi";
+
+/// The words the pinned C compilers reserve beyond the C99 keywords, in byte
+/// order: the C11 and later keywords, GCC's extension keywords, built-in type
+/// names, and the names its preprocessor defines without a `#define`
+/// (`__LINE__`, `__has_include`). Each one makes `extern int NAME(void);`
+/// fail to compile on some compile leg. A newer GCC may add words.
+const RESERVED_WORDS: &[&str] = &[
+    "_Alignof", "_Atomic", "_BitInt", "_Countof", "_Decimal128", "_Decimal32", "_Decimal64",
+    "_Decimal64x", "_Float128", "_Float128x", "_Float16", "_Float32", "_Float32x", "_Float64",
+    "_Float64x", "_Generic", "_Maxof", "_Minof", "_Noreturn", "_Pragma", "_Static_assert",
+    "_Thread_local", "__BASE_FILE__", "__COUNTER__", "__DATE__", "__FILE_NAME__", "__FILE__",
+    "__FUNCTION__", "__GIMPLE", "__INCLUDE_LEVEL__", "__LINE__", "__PHI", "__PRETTY_FUNCTION__",
+    "__RTL", "__TIMESTAMP__", "__TIME__", "__alignof", "__alignof__", "__asm", "__asm__",
+    "__attribute", "__attribute__", "__auto_type", "__bf16", "__builtin_assoc_barrier",
+    "__builtin_call_with_static_chain", "__builtin_choose_expr", "__builtin_complex",
+    "__builtin_convertvector", "__builtin_counted_by_ref", "__builtin_has_attribute",
+    "__builtin_ms_va_list", "__builtin_offsetof", "__builtin_shuffle", "__builtin_shufflevector",
+    "__builtin_stdc_bit_ceil", "__builtin_stdc_bit_floor", "__builtin_stdc_bit_width",
+    "__builtin_stdc_count_ones", "__builtin_stdc_count_zeros", "__builtin_stdc_first_leading_one",
+    "__builtin_stdc_first_leading_zero", "__builtin_stdc_first_trailing_one",
+    "__builtin_stdc_first_trailing_zero", "__builtin_stdc_has_single_bit",
+    "__builtin_stdc_leading_ones", "__builtin_stdc_leading_zeros", "__builtin_stdc_rotate_left",
+    "__builtin_stdc_rotate_right", "__builtin_stdc_trailing_ones", "__builtin_stdc_trailing_zeros",
+    "__builtin_sysv_va_list", "__builtin_tgmath", "__builtin_types_compatible_p",
+    "__builtin_va_arg", "__builtin_va_list", "__complex", "__complex__", "__const", "__const__",
+    "__extension__", "__float128", "__float80", "__func__", "__has_attribute", "__has_builtin",
+    "__has_c_attribute", "__has_cpp_attribute", "__has_embed", "__has_extension", "__has_feature",
+    "__has_include", "__has_include_next", "__imag", "__imag__", "__inline", "__inline__",
+    "__int128", "__int128_t", "__label__", "__null", "__real", "__real__", "__restrict",
+    "__restrict__", "__signed", "__signed__", "__thread", "__transaction_atomic",
+    "__transaction_cancel", "__transaction_relaxed", "__typeof", "__typeof__", "__typeof_unqual",
+    "__typeof_unqual__", "__uint128_t", "__volatile", "__volatile__",
+];
+
+/// The words the hosted-amiga profile's vbcc compiler reserves beyond
+/// [`RESERVED_WORDS`], in byte order: its storage, register, and calling
+/// keywords. GCC's legs accept them as ordinary names.
+const VBCC_RESERVED_WORDS: &[&str] = &[
+    "__alwaysreturn", "__amigainterrupt", "__attr", "__chip", "__ctype_b_loc", "__entry", "__far",
+    "__fp0ret", "__interrupt", "__mask", "__modsint64_020", "__near", "__noinline", "__noreturn",
+    "__nosidefx", "__oldvlasp", "__readsmem", "__reg", "__regargs", "__regsused", "__saveds",
+    "__section", "__stack", "__stack2", "__stdargs", "__str", "__varsmodified", "__varsused",
+    "__vattr", "__vbccargs", "__writesmem",
+];
+
+/// True when a compile leg of `profile` reserves `name`, so a C function of
+/// that name cannot be declared: a C99 keyword, a word every GCC leg's
+/// compiler may reserve, or on `hosted-amiga` a vbcc keyword.
+fn is_reserved_word(name: &str, profile: Profile) -> bool {
+    is_c_keyword(name)
+        || RESERVED_WORDS.binary_search(&name).is_ok()
+        || (profile == Profile::HostedAmiga && VBCC_RESERVED_WORDS.binary_search(&name).is_ok())
+}
+
+/// The macros of both kinds the emitted unit's headers define, one per line
 /// in byte order, each followed by a tab and the space-separated profiles
-/// whose compile legs define it.
+/// whose compile legs define it. A profile written `profile:rc24` is one only
+/// the rc24 product toolchain's legs of that profile define, which marks
+/// where the list is re-derived, not what it means here. An object-like
+/// macro that only renames a function the same leg declares is left out,
+/// because a binding of its name still reaches that function.
 const C_MACROS: &str = include_str!("codegen/c_macros.txt");
 
-/// True when a compile leg of `profile` defines `name` as a function-like
-/// macro, which would expand an `ffi` prototype of that name.
+/// True when a compile leg of `profile` defines `name` as a macro, which
+/// would expand an `ffi` prototype of that name.
 ///
 /// A macro breaks only the units of the profiles whose headers define it, so
 /// a name listed for the Amiga profiles alone stays bindable on `host`.
 fn is_header_macro(name: &str, profile: Profile) -> bool {
-    C_MACROS
-        .lines()
-        .filter_map(|line| line.split_once('\t'))
-        .find(|(listed, _)| *listed == name)
-        .is_some_and(|(_, profiles)| profiles.split(' ').any(|listed| listed == profile.name()))
+    listed_macro_profiles(name).is_some_and(|profiles| {
+        profiles
+            .split(' ')
+            .any(|listed| listed.split_once(':').map_or(listed, |(listed, _)| listed) == profile.name())
+    })
+}
+
+/// The profiles the macro list names for `name`, when it lists the name.
+///
+/// The list is sorted by name, so the embedded text is binary-searched in
+/// place by line, as [`is_listed_c_name`] searches the name list: a lookup
+/// parses and allocates nothing.
+fn listed_macro_profiles(name: &str) -> Option<&'static str> {
+    let text = C_MACROS.as_bytes();
+    let key = name.as_bytes();
+    // Every line that starts before `low` sorts below `name`; every line that
+    // starts at or after `high` sorts above it.
+    let (mut low, mut high) = (0, text.len());
+    while low < high {
+        let middle = low + (high - low) / 2;
+        let start = text[low..middle]
+            .iter()
+            .rposition(|&byte| byte == b'\n')
+            .map_or(low, |index| low + index + 1);
+        let end = text[start..high]
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .map_or(high, |index| start + index);
+        let line = text[start..end].strip_suffix(b"\r").unwrap_or(&text[start..end]);
+        let listed = line.split(|&byte| byte == b'\t').next().unwrap_or(line);
+        match listed.cmp(key) {
+            std::cmp::Ordering::Equal if !listed.is_empty() => {
+                let (_, profiles) = C_MACROS[start..end].trim_end_matches('\r').split_once('\t')?;
+                return Some(profiles);
+            }
+            std::cmp::Ordering::Equal | std::cmp::Ordering::Less => low = (end + 1).min(high),
+            std::cmp::Ordering::Greater => high = start,
+        }
+    }
+    None
 }
 
 /// The names the emitted unit's headers and runtime define or declare at file
@@ -1729,6 +1828,52 @@ fn is_listed_c_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_reserved_word_tables_are_sorted_unique_and_disjoint() {
+        for table in [RESERVED_WORDS, VBCC_RESERVED_WORDS] {
+            assert!(
+                table.windows(2).all(|pair| pair[0].as_bytes() < pair[1].as_bytes()),
+                "a reserved-word table is not in strict byte order"
+            );
+        }
+        for word in VBCC_RESERVED_WORDS {
+            assert!(RESERVED_WORDS.binary_search(word).is_err(), "{word} is in both tables");
+        }
+        for word in RESERVED_WORDS.iter().chain(VBCC_RESERVED_WORDS) {
+            assert!(!is_c_keyword(word), "{word} is a C99 keyword, which is_c_keyword covers");
+        }
+    }
+
+    #[test]
+    fn a_vbcc_word_is_reserved_on_hosted_amiga_only() {
+        assert!(is_reserved_word("__reg", Profile::HostedAmiga));
+        for profile in [Profile::Host, Profile::HostedAmiga13, Profile::Freestanding] {
+            assert!(!is_reserved_word("__reg", profile), "{profile:?}");
+            assert!(is_reserved_word("_Alignof", profile), "{profile:?}");
+            assert!(is_reserved_word("inline", profile), "{profile:?}");
+        }
+        assert!(!is_reserved_word("strlen", Profile::Host));
+    }
+
+    #[test]
+    fn the_macro_lookup_finds_every_listed_name_and_no_other() {
+        for line in C_MACROS.lines() {
+            let (name, profiles) = line.split_once('\t').expect("a tab before the profiles");
+            assert_eq!(listed_macro_profiles(name), Some(profiles), "{name}");
+        }
+        for name in ["", "A", "zzzz_not_a_macro", "EOFX", "EO"] {
+            assert_eq!(listed_macro_profiles(name), None, "{name}");
+        }
+        assert!(is_header_macro("EOF", Profile::Host));
+        assert!(!is_header_macro("EOF", Profile::Freestanding));
+        assert!(is_header_macro("MEMF_ANY", Profile::HostedAmiga));
+        assert!(!is_header_macro("MEMF_ANY", Profile::Host));
+        // A macro only the rc24 toolchain's headers define is listed for the
+        // profile all the same.
+        assert!(is_header_macro("FOPEN_MAX", Profile::HostedAmiga13));
+        assert!(!is_header_macro("FOPEN_MAX", Profile::Freestanding));
+    }
 
     #[test]
     fn the_body_index_keys_by_module_and_keeps_the_first_record() {

@@ -112,11 +112,10 @@ value is null-shaped or concrete, as `z = z + null` and `z = z + 1` report at `z
 - **The check.** The C-name integrity suite derives both kinds and checks the list both ways (exact
   match) on the pinned SDK legs only. A missing or stale entry fails with `missing:`/`stale:`
   lines.
-  - The rc24 legs (when `CLORRAINE_RC24_ROOT` is set) keep today's missing-only check
-    (`c_name_integrity_impl_test.rs:2120-2136`).
-  - Task 1.2.4 derives the rc24 set once and records that it is a subset of the SDK legs' set.
-    Today's function-like list has no rc24-only name. An rc24-only name, if one is found, stops the
-    task for a ruling.
+  - The rc24 legs (when `CLORRAINE_RC24_ROOT` is set) check every rc24 macro missing-only.
+  - Runtime ruling (AR-46): rc24 defines 40 names the SDK legs do not, so those entries are tagged
+    `profile:rc24`. The image's case checks the untagged entries both ways; the host's rc24 case
+    checks the tagged entries both ways. The compiler matches a token's profile part.
   - The guard test `should_list_no_object_like_macro_when_the_sdk_legs_define_it`
     (`c_name_integrity_impl_test.rs:2264-2301`) is replaced.
   - The "function-like" comments are updated: `codegen.rs:585-587`, `:613-614`, `:1671-1681`;
