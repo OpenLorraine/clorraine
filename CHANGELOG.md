@@ -149,6 +149,17 @@ Programs that were already rejected now report each cause once.
 
 ### Verification
 
+- `make gate` selects one FS-UAE gate's own `sdk-*` target for a change to
+  its script, and every gate that uses a fixture for a change to that
+  fixture (through its recipe, its script, or a make prerequisite); the
+  helpers every gate shares select `verify` (#241). Before, a gate script
+  or fixture selected only `check`.
+- Every vbcc invocation in the harnesses and scripts names the image's
+  configuration (`+/opt/amiga/bin/vc.config`), so `vc` reads it every time,
+  and the `No config file!` retries are gone (#103); 400 compiles in a row
+  had no failure. A hand-typed `vc +aos68k` is in the known limitations.
+- `examples/amiga/gui.clo` passes its string literals directly instead of
+  building a `String` only to convert it (#194).
 - The differential fuzzer generates six more program families, each checked
   against an output computed independently of the compiler: call argument
   order, `defer` order (with an owned value's release checked under

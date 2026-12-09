@@ -182,7 +182,7 @@ phases (AR-14).
 ### Step 5.3: Implementation tests & hardening
 
 - [x] 5.3.1 Gate selector unit tests for overlapping rules (a shim plus a gate script selects `verify` once) — `tools/gate/tests/` ✅ (completed: 2026-12-09 16:48; gate-test 20/20: shim + gate script → asan, verify once; two gate scripts in order; shared fixture + its gate script → each gate once; every sdk-* leg is a Makefile target)
-- [ ] 5.3.2 CHANGELOG; the known-limitations row for a bare `vc +aos68k` (03-04 §vbcc; docs and site); phase review (correctness + amiga-platform reviewer); fixes
+- [~] 5.3.2 CHANGELOG; the known-limitations row for a bare `vc +aos68k` (03-04 §vbcc; docs and site); phase review (correctness + amiga-platform reviewer); fixes ⏳ (implemented: 2026-12-09 16:48)
 
 **Task verify**: `make gate-test` and `cargo test --test candidate_fixes_impl_test`
 **Verify (gate)**: `make gate BASE=<phase baseline tree>` (selects `verify` for `examples/amiga/gui.clo`, which runs `sdk-a500-gui`, and for the changed gate scripts)

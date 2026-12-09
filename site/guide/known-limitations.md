@@ -142,6 +142,9 @@ Examples include:
   type (issue #181).
 - A 2 GiB module array with a fill initializer does not finish compiling
   (issue #180).
+- In the SDK image, `vc +aos68k …` can report `No config file!` at random;
+  name the configuration instead: `vc +/opt/amiga/bin/vc.config …`
+  (issue #103).
 - A row slice used only inside a function-pointer field is declared after
   the struct, so the C does not build (issue #198).
 - A local inferred from a member read on a type-parameter value
