@@ -94,7 +94,7 @@ path needs a different leg.
 
 | Command | Purpose |
 |---------|---------|
-| `make gate [BASE=…] [DRY=1]` | Smallest covering gate: maps the paths changed since `BASE` (default `HEAD`) to legs (`check`, `ubsan`, `asan`, `corpus-amiga`, `differential`, tool suites, docs links, `site-check`, or `verify` for Amiga-platform paths), prints the reason for each, and runs them; `DRY=1` prints only |
+| `make gate [BASE=…] [DRY=1]` | Smallest covering gate: maps the paths changed since `BASE` (default `HEAD`) to legs (`check`, `ubsan`, `asan`, `corpus-amiga`, `differential`, tool suites, docs links, `site-check`, one FS-UAE gate's `sdk-*` target for its own script or fixture, or `verify` for Amiga-platform paths and the shared FS-UAE helpers), prints the reason for each, and runs them; `DRY=1` prints only |
 | `make gate-test` | Unit tests of the gate selector; part of `make check` |
 | `make check` | Fast gate: `./spec/check.sh`, `tools/amiga-sdk/registry_test.sh`, `make setup-check`, `make dist-check`, `cargo test --workspace` and `cargo check --workspace --target x86_64-pc-windows-gnu` in the container, then `bench-test`, `fuzz-test`, `fuzz-smoke`, and `gate-test` |
 | `make asan` | Run every suite that references `RDC_ASAN` under AddressSanitizer, one suite per process; the runner links ASan children with `-no-pie` |

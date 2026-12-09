@@ -17,9 +17,12 @@ not ignore count as changed. `--dry-run` prints the selection without
 running it.
 
 The full `make verify` is selected only for a change that reaches the Amiga
-platform (`std.amiga.*`, the hosted-Amiga shims, the FS-UAE and SDK gate
-scripts, the Amiga examples), because only its emulator legs observe those
-paths. Run `make verify` directly before a release.
+platform (`std.amiga.*`, the hosted-Amiga shims, the helpers every FS-UAE gate
+shares, the Amiga examples), because only its emulator legs observe those
+paths. A change to one FS-UAE gate's script or fixture selects that gate's own
+`sdk-*` target instead (the gates that use a fixture, through their recipe,
+their script, or a make prerequisite). Run `make verify` directly before a
+release.
 
 The tool uses only the standard library and never modifies the tree.
 """
@@ -49,6 +52,24 @@ LEG_ORDER = [
     "corpus-amiga",
     "differential",
     "run-fault-amiga",
+    "sdk-a500-smoke",
+    "sdk-a500-boing",
+    "sdk-a500-sprites",
+    "sdk-a500-paddle",
+    "sdk-a500-text",
+    "sdk-a500-assets",
+    "sdk-a500-gui",
+    "sdk-a500-exec",
+    "sdk-a500-fault-cleanup",
+    "sdk-a500-diskfont",
+    "sdk-a600-services",
+    "sdk-a600-addons",
+    "sdk-a600-ks31-addons",
+    "sdk-a1200-workbench",
+    "sdk-a1200-ks30-addons",
+    "sdk-a1200-addons",
+    "sdk-a1200-rtg",
+    "sdk-a4000-rtg-piv",
     "verify",
     "vscode-check",
     "demo-check",
@@ -58,7 +79,7 @@ LEG_ORDER = [
 # Legs that a broader leg already runs, so selecting the broader one drops
 # them. `check` runs the spec check, the docs-guide test (inside the
 # workspace tests), and the tool suites; `verify` runs `check`, `ubsan`, the
-# Amiga corpus, the differential, and the runtime faults.
+# Amiga corpus, the differential, the runtime faults, and every FS-UAE gate.
 SUBSUMED_BY = {
     "check": {
         "spec-check",
@@ -84,6 +105,24 @@ SUBSUMED_BY = {
         "corpus-amiga",
         "differential",
         "run-fault-amiga",
+        "sdk-a500-smoke",
+        "sdk-a500-boing",
+        "sdk-a500-sprites",
+        "sdk-a500-paddle",
+        "sdk-a500-text",
+        "sdk-a500-assets",
+        "sdk-a500-gui",
+        "sdk-a500-exec",
+        "sdk-a500-fault-cleanup",
+        "sdk-a500-diskfont",
+        "sdk-a600-services",
+        "sdk-a600-addons",
+        "sdk-a600-ks31-addons",
+        "sdk-a1200-workbench",
+        "sdk-a1200-ks30-addons",
+        "sdk-a1200-addons",
+        "sdk-a1200-rtg",
+        "sdk-a4000-rtg-piv",
     },
 }
 
@@ -132,14 +171,73 @@ RULES = [
             "compiler/runtime/picasso96.h",
             "examples/amiga/*",
             "examples/robustness/*",
-            "docker/scripts/sdk-*",
             "docker/scripts/*fs-uae*",
-            "docker/scripts/workbench-*",
-            "docker/scripts/cscr2png.py",
             "tools/amiga-sdk/*",
         ),
         ("verify",),
     ),
+    # The helpers every FS-UAE gate shares: the emulator wrapper and its
+    # environment, the Workbench media installer, the Bundle 9 demo build,
+    # and the capture converter.
+    Rule(
+        "shared FS-UAE gate helper",
+        (
+            "docker/scripts/emulator.sh",
+            "docker/scripts/init-env.sh",
+            "docker/scripts/workbench-media.sh",
+            "docker/scripts/build-bundle9-demos.sh",
+            "docker/scripts/cscr2png.py",
+        ),
+        ("verify",),
+    ),
+    *(
+        Rule(f"FS-UAE gate script {script}", (f"docker/scripts/{script}",), (target,))
+        for script, target in (
+            ("a500-smoke.sh", "sdk-a500-smoke"),
+            ("a500-boing-smoke.sh", "sdk-a500-boing"),
+            ("a500-sprite-smoke.sh", "sdk-a500-sprites"),
+            ("a500-paddle-smoke.sh", "sdk-a500-paddle"),
+            ("a500-text-smoke.sh", "sdk-a500-text"),
+            ("a500-assets-smoke.sh", "sdk-a500-assets"),
+            ("a500-gui-smoke.sh", "sdk-a500-gui"),
+            ("a500-exec-smoke.sh", "sdk-a500-exec"),
+            ("a500-fault-cleanup-smoke.sh", "sdk-a500-fault-cleanup"),
+            ("a500-diskfont-smoke.sh", "sdk-a500-diskfont"),
+            ("a600-services-smoke.sh", "sdk-a600-services"),
+            ("a600-addons-smoke.sh", "sdk-a600-addons"),
+            ("a600-ks31-addons-smoke.sh", "sdk-a600-ks31-addons"),
+            ("a1200-workbench-smoke.sh", "sdk-a1200-workbench"),
+            ("a1200-ks30-addons-smoke.sh", "sdk-a1200-ks30-addons"),
+            ("a1200-addons-smoke.sh", "sdk-a1200-addons"),
+            ("a1200-rtg-smoke.sh", "sdk-a1200-rtg"),
+            ("a4000-rtg-piv-smoke.sh", "sdk-a4000-rtg-piv"),
+        )
+    ),
+    # A fixture or a script one gate sources selects every gate that uses
+    # it: through its own recipe, its script, or the recipe of one of its
+    # make prerequisites (the fixtures build with `-Werror`, so a compile
+    # break there fails every dependent gate).
+    Rule("RTG gate body", ("docker/scripts/rtg-smoke.sh",), ("sdk-a1200-rtg", "sdk-a4000-rtg-piv")),
+    Rule(
+        "system-state and interrupt fixtures",
+        ("docker/scripts/fault-cleanup-walker.c", "docker/scripts/irq-chain.c"),
+        ("sdk-a500-fault-cleanup", "sdk-a600-services", "sdk-a1200-workbench", "sdk-a1200-addons"),
+    ),
+    Rule(
+        "interrupt-chain check",
+        ("docker/scripts/irq-chain-check.sh",),
+        ("sdk-a500-fault-cleanup", "sdk-a1200-addons"),
+    ),
+    Rule(
+        "Workbench fixtures",
+        (
+            "docker/scripts/workbench-start.c",
+            "docker/scripts/workbench-post.c",
+            "docker/scripts/wb-resize-driver.c",
+        ),
+        ("sdk-a600-services", "sdk-a1200-workbench", "sdk-a1200-addons"),
+    ),
+    Rule("colorwheel fixture", ("docker/scripts/colorwheel-probe.c",), ("sdk-a1200-ks30-addons",)),
     Rule(
         "emission, ownership, IR, or runtime",
         (
