@@ -608,27 +608,26 @@ impl<'a> Emitter<'a> {
             // A clash with the runtime or an embedded module is cured by
             // importing that module; a clash with a symbol the compiler
             // generates for this program is not, so the help names the cause.
+            // A function-like macro the profile's headers define would
+            // expand the emitted prototype, so it is a clash of its own.
             let cause = if let Some(expected) = embedded.get(&signature.name) {
-                (*expected != self.ffi_signature(signature)).then_some(false)
+                (*expected != self.ffi_signature(signature)).then_some(RUNTIME_CLASH_HELP)
             } else if self.is_module_initializer(&signature.name) {
-                Some(true)
+                Some(GENERATED_CLASH_HELP)
+            } else if is_header_macro(&signature.name, self.profile) {
+                Some(HEADER_MACRO_HELP)
             } else if self.reserved_symbols.contains(&signature.name) {
-                Some(false)
+                Some(RUNTIME_CLASH_HELP)
             } else if self.is_emitted_symbol(&signature.name) {
-                Some(true)
+                Some(GENERATED_CLASH_HELP)
             } else {
                 None
             };
-            if let Some(generated) = cause {
-                conflicts.push((module.clone(), signature.name.clone(), signature.name_span, generated));
+            if let Some(help) = cause {
+                conflicts.push((module.clone(), signature.name.clone(), signature.name_span, help));
             }
         }
-        for (module, name, span, generated) in conflicts {
-            let help = if generated {
-                "the compiler generates a C symbol of this name for this program (a generic instance or a generated helper), so a C function of this name cannot be bound"
-            } else {
-                "the runtime or an embedded module already declares this C symbol; import the standard-library module instead"
-            };
+        for (module, name, span, help) in conflicts {
             self.diagnostics.push(
                 crate::diag::Diagnostic::error(
                     "E11101",
@@ -1659,6 +1658,35 @@ const GENERATED_HELPER_FAMILIES: [&str; 7] = [
     "cl_lambda_",
     "cl_hook_",
 ];
+
+/// The help of an `ffi` clash with the runtime or an embedded module.
+const RUNTIME_CLASH_HELP: &str =
+    "the runtime or an embedded module already declares this C symbol; import the standard-library module instead";
+
+/// The help of an `ffi` clash with a symbol the compiler generates.
+const GENERATED_CLASH_HELP: &str = "the compiler generates a C symbol of this name for this program (a generic instance or a generated helper), so a C function of this name cannot be bound";
+
+/// The help of an `ffi` binding whose name the target's headers define as a
+/// function-like macro.
+const HEADER_MACRO_HELP: &str = "the target's C headers define this name as a macro, so it cannot be bound with ffi; call it through a standard-library module or a runtime helper";
+
+/// The function-like macros the emitted unit's headers define, one per line
+/// in byte order, each followed by a tab and the space-separated profiles
+/// whose compile legs define it.
+const C_MACROS: &str = include_str!("codegen/c_macros.txt");
+
+/// True when a compile leg of `profile` defines `name` as a function-like
+/// macro, which would expand an `ffi` prototype of that name.
+///
+/// A macro breaks only the units of the profiles whose headers define it, so
+/// a name listed for the Amiga profiles alone stays bindable on `host`.
+fn is_header_macro(name: &str, profile: Profile) -> bool {
+    C_MACROS
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .find(|(listed, _)| *listed == name)
+        .is_some_and(|(_, profiles)| profiles.split(' ').any(|listed| listed == profile.name()))
+}
 
 /// The names the emitted unit's headers and runtime define or declare at file
 /// scope on any supported toolchain: macros of both kinds, typedefs,

@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 13:28
-> **Progress**: 16/37 tasks (43%)
+> **Last Updated**: 2026-12-09 13:41
+> **Progress**: 18/37 tasks (48%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -119,8 +119,8 @@ phases (AR-14).
 
 ### Step 3.2: Implementation
 
-- [ ] 3.2.1 Extract the function-like macros from each leg's unit `-dM` (not the vbcc directory scan) with their profiles in the C-name integrity suite and write `compiler/src/codegen/c_macros.txt` from its report (03-02)
-- [ ] 3.2.2 Reject a user `ffi` name listed for the compiling profile with `E11101` and the macro help — `compiler/src/codegen.rs`; ST-15..ST-17 pass (green); the spec tests 03-02 names (`abs`, `Write`, `Open`/`Read`/`Close`) stay green
+- [x] 3.2.1 Extract the function-like macros from each leg's unit `-dM` (not the vbcc directory scan) with their profiles in the C-name integrity suite and write `compiler/src/codegen/c_macros.txt` from its report (03-02) ✅ (completed: 2026-12-09 13:41; c_macros.txt written from the suite's missing: report: 1522 names (hosted-amiga+13 735, hosted-amiga 612 incl. vbcc's abs/strlen, host 145, host+amiga 18, all four 12))
+- [x] 3.2.2 Reject a user `ffi` name listed for the compiling profile with `E11101` and the macro help — `compiler/src/codegen.rs`; ST-15..ST-17 pass (green); the spec tests 03-02 names (`abs`, `Write`, `Open`/`Read`/`Close`) stay green ✅ (completed: 2026-12-09 13:41; is_header_macro in check_ffi_collisions with the macro help; ST-15..ST-17 green; workspace 183/183 incl. the abs/Write/Open/Read/Close spec tests)
 
 ### Step 3.3: Implementation tests & hardening
 

@@ -1,0 +1,1522 @@
+ARG0	hosted-amiga
+ARG1	hosted-amiga
+ARG2	hosted-amiga
+AbortIO	hosted-amiga hosted-amiga-13
+AbortInterfaceConfig	hosted-amiga
+ActivateGadget	hosted-amiga hosted-amiga-13
+ActivateWindow	hosted-amiga hosted-amiga-13
+AddAnimOb	hosted-amiga hosted-amiga-13
+AddBob	hosted-amiga hosted-amiga-13
+AddClass	hosted-amiga
+AddDevice	hosted-amiga hosted-amiga-13
+AddDomainNameServer	hosted-amiga
+AddFont	hosted-amiga hosted-amiga-13
+AddGList	hosted-amiga hosted-amiga-13
+AddGadget	hosted-amiga hosted-amiga-13
+AddHead	hosted-amiga hosted-amiga-13
+AddHeadMinList	hosted-amiga
+AddIntServer	hosted-amiga hosted-amiga-13
+AddInterfaceTagList	hosted-amiga
+AddInterfaceTags	hosted-amiga
+AddLibrary	hosted-amiga hosted-amiga-13
+AddMemHandler	hosted-amiga
+AddMemList	hosted-amiga hosted-amiga-13
+AddNetMonitorHookTagList	hosted-amiga
+AddNetMonitorHookTags	hosted-amiga
+AddPort	hosted-amiga hosted-amiga-13
+AddResource	hosted-amiga hosted-amiga-13
+AddRouteTagList	hosted-amiga
+AddRouteTags	hosted-amiga
+AddSemaphore	hosted-amiga hosted-amiga-13
+AddTail	hosted-amiga hosted-amiga-13
+AddTailMinList	hosted-amiga
+AddTask	hosted-amiga hosted-amiga-13
+AddVSprite	hosted-amiga hosted-amiga-13
+Alert	hosted-amiga hosted-amiga-13
+AllocAbs	hosted-amiga hosted-amiga-13
+AllocBitMap	hosted-amiga
+AllocDBufInfo	hosted-amiga
+AllocEntry	hosted-amiga hosted-amiga-13
+AllocMem	hosted-amiga hosted-amiga-13
+AllocPooled	hosted-amiga
+AllocRaster	hosted-amiga hosted-amiga-13
+AllocRemember	hosted-amiga hosted-amiga-13
+AllocScreenBuffer	hosted-amiga
+AllocSignal	hosted-amiga hosted-amiga-13
+AllocSpriteDataA	hosted-amiga
+AllocTrap	hosted-amiga hosted-amiga-13
+AllocVec	hosted-amiga
+Allocate	hosted-amiga hosted-amiga-13
+AlohaWorkbench	hosted-amiga hosted-amiga-13
+AndRectRegion	hosted-amiga hosted-amiga-13
+AndRegionRegion	hosted-amiga hosted-amiga-13
+Animate	hosted-amiga hosted-amiga-13
+AreaCircle	hosted-amiga hosted-amiga-13
+AreaDraw	hosted-amiga hosted-amiga-13
+AreaEllipse	hosted-amiga hosted-amiga-13
+AreaEnd	hosted-amiga hosted-amiga-13
+AreaMove	hosted-amiga hosted-amiga-13
+AskFont	hosted-amiga hosted-amiga-13
+AskSoftStyle	hosted-amiga hosted-amiga-13
+AttachPalExtra	hosted-amiga
+AttemptLockLayerRom	hosted-amiga hosted-amiga-13
+AttemptSemaphore	hosted-amiga hosted-amiga-13
+AttemptSemaphoreShared	hosted-amiga
+AutoRequest	hosted-amiga hosted-amiga-13
+AvailFonts	hosted-amiga hosted-amiga-13
+AvailMem	hosted-amiga hosted-amiga-13
+BADDR	hosted-amiga hosted-amiga-13
+BASEOBJECT	hosted-amiga
+BITMAPFLAGS_ARE_EXTENDED	hosted-amiga hosted-amiga-13
+BNDRYOFF	hosted-amiga hosted-amiga-13
+BeginInterfaceConfig	hosted-amiga
+BeginRefresh	hosted-amiga hosted-amiga-13
+BeginUpdate	hosted-amiga hosted-amiga-13
+BehindLayer	hosted-amiga hosted-amiga-13
+BestModeIDA	hosted-amiga
+BitMapScale	hosted-amiga
+BltBitMap	hosted-amiga hosted-amiga-13
+BltBitMapRastPort	hosted-amiga hosted-amiga-13
+BltClear	hosted-amiga hosted-amiga-13
+BltMaskBitMapRastPort	hosted-amiga hosted-amiga-13
+BltPattern	hosted-amiga hosted-amiga-13
+BltTemplate	hosted-amiga hosted-amiga-13
+BuildEasyRequestArgs	hosted-amiga
+BuildSysRequest	hosted-amiga hosted-amiga-13
+CBump	hosted-amiga hosted-amiga-13
+CEND	hosted-amiga hosted-amiga-13
+CHECKREXXMSG	hosted-amiga
+CINIT	hosted-amiga hosted-amiga-13
+CLVALUE	hosted-amiga
+CL_BADDR	hosted-amiga hosted-amiga-13
+CL_DOS_CALL1	hosted-amiga hosted-amiga-13
+CL_DOS_CALL1_VOID	hosted-amiga hosted-amiga-13
+CL_DOS_CALL2	hosted-amiga hosted-amiga-13
+CMOVE	hosted-amiga hosted-amiga-13
+CMSG_DATA	hosted-amiga
+CMSG_FIRSTHDR	hosted-amiga
+CMSG_NXTHDR	hosted-amiga
+CMove	hosted-amiga hosted-amiga-13
+CUSTOM_HOOK	hosted-amiga hosted-amiga-13
+CWAIT	hosted-amiga hosted-amiga-13
+CWait	hosted-amiga hosted-amiga-13
+CacheClearE	hosted-amiga
+CacheClearU	hosted-amiga
+CacheControl	hosted-amiga
+CachePostDMA	hosted-amiga
+CachePreDMA	hosted-amiga
+CalcIVG	hosted-amiga
+Cause	hosted-amiga hosted-amiga-13
+ChangeExtSpriteA	hosted-amiga
+ChangeRoadshowData	hosted-amiga
+ChangeScreenBuffer	hosted-amiga
+ChangeSprite	hosted-amiga hosted-amiga-13
+ChangeVPBitMap	hosted-amiga
+ChangeWindowBox	hosted-amiga
+CheckIO	hosted-amiga hosted-amiga-13
+ClearDMRequest	hosted-amiga hosted-amiga-13
+ClearEOL	hosted-amiga hosted-amiga-13
+ClearMenuStrip	hosted-amiga hosted-amiga-13
+ClearPointer	hosted-amiga hosted-amiga-13
+ClearRectRegion	hosted-amiga hosted-amiga-13
+ClearRegion	hosted-amiga hosted-amiga-13
+ClearScreen	hosted-amiga hosted-amiga-13
+ClipBlit	hosted-amiga hosted-amiga-13
+CloseDevice	hosted-amiga hosted-amiga-13
+CloseFont	hosted-amiga hosted-amiga-13
+CloseLibrary	hosted-amiga hosted-amiga-13
+CloseMonitor	hosted-amiga
+CloseOutlineFont	hosted-amiga
+CloseScreen	hosted-amiga hosted-amiga-13
+CloseSocket	hosted-amiga
+CloseWindow	hosted-amiga hosted-amiga-13
+CloseWorkBench	hosted-amiga hosted-amiga-13
+CoerceMode	hosted-amiga
+ColdReboot	hosted-amiga
+ConfigureInterfaceTagList	hosted-amiga
+ConfigureInterfaceTags	hosted-amiga
+CopyMem	hosted-amiga hosted-amiga-13
+CopyMemQuick	hosted-amiga hosted-amiga-13
+CopySBitMap	hosted-amiga hosted-amiga-13
+CreateAddrAllocMessage	hosted-amiga
+CreateAddrAllocMessageA	hosted-amiga
+CreateBehindHookLayer	hosted-amiga hosted-amiga-13
+CreateBehindLayer	hosted-amiga hosted-amiga-13
+CreateIORequest	hosted-amiga
+CreateMsgPort	hosted-amiga
+CreatePool	hosted-amiga
+CreateUpfrontHookLayer	hosted-amiga hosted-amiga-13
+CreateUpfrontLayer	hosted-amiga hosted-amiga-13
+CurrentTime	hosted-amiga hosted-amiga-13
+CxCustom	hosted-amiga
+CxDebug	hosted-amiga
+CxFilter	hosted-amiga
+CxSender	hosted-amiga
+CxSignal	hosted-amiga
+CxTranslate	hosted-amiga
+Deallocate	hosted-amiga hosted-amiga-13
+Debug	hosted-amiga hosted-amiga-13
+DeleteAddrAllocMessage	hosted-amiga
+DeleteIORequest	hosted-amiga
+DeleteLayer	hosted-amiga hosted-amiga-13
+DeleteMsgPort	hosted-amiga
+DeletePool	hosted-amiga
+DeleteRouteTagList	hosted-amiga
+DeleteRouteTags	hosted-amiga
+Disable	hosted-amiga hosted-amiga-13
+DisownBlitter	hosted-amiga hosted-amiga-13
+DisplayAlert	hosted-amiga hosted-amiga-13
+DisplayBeep	hosted-amiga hosted-amiga-13
+DisposeFontContents	hosted-amiga hosted-amiga-13
+DisposeLayerInfo	hosted-amiga hosted-amiga-13
+DisposeObject	hosted-amiga
+DisposeRegion	hosted-amiga hosted-amiga-13
+DoCollision	hosted-amiga hosted-amiga-13
+DoGadgetMethodA	hosted-amiga
+DoHookClipRects	hosted-amiga hosted-amiga-13
+DoIO	hosted-amiga hosted-amiga-13
+DoubleClick	hosted-amiga hosted-amiga-13
+Draw	hosted-amiga hosted-amiga-13
+DrawBorder	hosted-amiga hosted-amiga-13
+DrawCircle	hosted-amiga hosted-amiga-13
+DrawEllipse	hosted-amiga hosted-amiga-13
+DrawGList	hosted-amiga hosted-amiga-13
+DrawImage	hosted-amiga hosted-amiga-13
+DrawImageState	hosted-amiga
+Dup2Socket	hosted-amiga
+ECOFFSET	hosted-amiga
+EC_MEMADDR	hosted-amiga
+ECloseEngine	hosted-amiga
+EObtainInfoA	hosted-amiga
+EOpenEngine	hosted-amiga
+EROFFSET	hosted-amiga
+ERT_MEMNEEDED	hosted-amiga
+ERT_SLOTSNEEDED	hosted-amiga
+EReleaseInfoA	hosted-amiga
+ESetInfoA	hosted-amiga
+EasyRequestArgs	hosted-amiga
+Enable	hosted-amiga hosted-amiga-13
+EndRefresh	hosted-amiga hosted-amiga-13
+EndRequest	hosted-amiga hosted-amiga-13
+EndUpdate	hosted-amiga hosted-amiga-13
+Enqueue	hosted-amiga hosted-amiga-13
+EraseImage	hosted-amiga
+EraseRect	hosted-amiga
+Errno	hosted-amiga
+ExtendFont	hosted-amiga
+FD_CLR	hosted-amiga
+FD_COPY	hosted-amiga
+FD_ISSET	hosted-amiga
+FD_SET	hosted-amiga
+FD_ZERO	hosted-amiga
+FULLMENUNUM	hosted-amiga hosted-amiga-13
+FattenLayerInfo	hosted-amiga hosted-amiga-13
+FindColor	hosted-amiga
+FindDisplayInfo	hosted-amiga
+FindName	hosted-amiga hosted-amiga-13
+FindPort	hosted-amiga hosted-amiga-13
+FindResident	hosted-amiga hosted-amiga-13
+FindSemaphore	hosted-amiga hosted-amiga-13
+FindTask	hosted-amiga hosted-amiga-13
+Flood	hosted-amiga hosted-amiga-13
+FontExtent	hosted-amiga
+Forbid	hosted-amiga hosted-amiga-13
+FreeBitMap	hosted-amiga
+FreeClass	hosted-amiga
+FreeColorMap	hosted-amiga hosted-amiga-13
+FreeCopList	hosted-amiga hosted-amiga-13
+FreeCprList	hosted-amiga hosted-amiga-13
+FreeDBufInfo	hosted-amiga
+FreeEntry	hosted-amiga hosted-amiga-13
+FreeGBuffers	hosted-amiga hosted-amiga-13
+FreeMem	hosted-amiga hosted-amiga-13
+FreePooled	hosted-amiga
+FreeRaster	hosted-amiga hosted-amiga-13
+FreeRemember	hosted-amiga hosted-amiga-13
+FreeRouteInfo	hosted-amiga
+FreeScreenBuffer	hosted-amiga
+FreeScreenDrawInfo	hosted-amiga
+FreeSignal	hosted-amiga hosted-amiga-13
+FreeSprite	hosted-amiga hosted-amiga-13
+FreeSpriteData	hosted-amiga
+FreeSysRequest	hosted-amiga hosted-amiga-13
+FreeTrap	hosted-amiga hosted-amiga-13
+FreeVPortCopLists	hosted-amiga hosted-amiga-13
+FreeVec	hosted-amiga
+GTMENUITEM_USERDATA	hosted-amiga
+GTMENU_USERDATA	hosted-amiga
+GadgetMouse	hosted-amiga
+GetAPen	hosted-amiga
+GetAttr	hosted-amiga
+GetBPen	hosted-amiga
+GetBitMapAttr	hosted-amiga
+GetCC	hosted-amiga hosted-amiga-13
+GetColorMap	hosted-amiga hosted-amiga-13
+GetDefPrefs	hosted-amiga hosted-amiga-13
+GetDefaultDomainName	hosted-amiga
+GetDefaultPubScreen	hosted-amiga
+GetDiskFontCtrl	hosted-amiga
+GetDisplayInfoData	hosted-amiga
+GetDrMd	hosted-amiga
+GetExtSpriteA	hosted-amiga
+GetGBuffers	hosted-amiga hosted-amiga-13
+GetMsg	hosted-amiga hosted-amiga-13
+GetNetworkStatistics	hosted-amiga
+GetOutlinePen	hosted-amiga
+GetPrefs	hosted-amiga hosted-amiga-13
+GetRGB32	hosted-amiga
+GetRGB4	hosted-amiga hosted-amiga-13
+GetRPAttrsA	hosted-amiga
+GetRouteInfo	hosted-amiga
+GetScreenData	hosted-amiga hosted-amiga-13
+GetScreenDrawInfo	hosted-amiga
+GetSocketEvents	hosted-amiga
+GetSprite	hosted-amiga hosted-amiga-13
+GetVPModeID	hosted-amiga
+GfxAssociate	hosted-amiga
+GfxFree	hosted-amiga
+GfxLookUp	hosted-amiga
+GfxNew	hosted-amiga
+HTONL	hosted-amiga
+HTONS	hosted-amiga
+HelpControl	hosted-amiga
+HideLayer	hosted-amiga hosted-amiga-13
+HideWindow	hosted-amiga
+INST_DATA	hosted-amiga
+INT16_C	host hosted-amiga hosted-amiga-13
+INT32_C	host hosted-amiga hosted-amiga-13
+INT64_C	host hosted-amiga hosted-amiga-13
+INT8_C	host hosted-amiga hosted-amiga-13
+INTMAX_C	host hosted-amiga hosted-amiga-13
+IN_BADCLASS	hosted-amiga
+IN_CLASSA	hosted-amiga
+IN_CLASSB	hosted-amiga
+IN_CLASSC	hosted-amiga
+IN_CLASSD	hosted-amiga
+IN_EXPERIMENTAL	hosted-amiga
+IN_MULTICAST	hosted-amiga
+ITEMNUM	hosted-amiga hosted-amiga-13
+IVALUE	hosted-amiga
+In_CanForward	hosted-amiga
+In_LocalAddr	hosted-amiga
+Inet_LnaOf	hosted-amiga
+Inet_MakeAddr	hosted-amiga
+Inet_NetOf	hosted-amiga
+Inet_NtoA	hosted-amiga
+InitAnimate	hosted-amiga hosted-amiga-13
+InitArea	hosted-amiga hosted-amiga-13
+InitBitMap	hosted-amiga hosted-amiga-13
+InitCode	hosted-amiga hosted-amiga-13
+InitGMasks	hosted-amiga hosted-amiga-13
+InitGels	hosted-amiga hosted-amiga-13
+InitLayers	hosted-amiga hosted-amiga-13
+InitMasks	hosted-amiga hosted-amiga-13
+InitRastPort	hosted-amiga hosted-amiga-13
+InitRequester	hosted-amiga hosted-amiga-13
+InitResident	hosted-amiga hosted-amiga-13
+InitSemaphore	hosted-amiga hosted-amiga-13
+InitStruct	hosted-amiga hosted-amiga-13
+InitTmpRas	hosted-amiga hosted-amiga-13
+InitVPort	hosted-amiga hosted-amiga-13
+InitView	hosted-amiga hosted-amiga-13
+Insert	hosted-amiga hosted-amiga-13
+InsertMinNode	hosted-amiga
+InstallClipRegion	hosted-amiga hosted-amiga-13
+InstallLayerHook	hosted-amiga hosted-amiga-13
+InstallLayerInfoHook	hosted-amiga hosted-amiga-13
+IntuiTextLength	hosted-amiga hosted-amiga-13
+Intuition	hosted-amiga hosted-amiga-13
+IntuitionControlA	hosted-amiga
+IoctlSocket	hosted-amiga
+IsListEmpty	hosted-amiga hosted-amiga-13
+IsMsgPortEmpty	hosted-amiga hosted-amiga-13
+ItemAddress	hosted-amiga hosted-amiga-13
+LLOFFSET	hosted-amiga
+LLVERS	hosted-amiga
+LP0	hosted-amiga
+LP0FR	hosted-amiga
+LP0NR	hosted-amiga
+LP1	hosted-amiga
+LP10	hosted-amiga
+LP10A4	hosted-amiga
+LP10NR	hosted-amiga
+LP11	hosted-amiga
+LP1A5	hosted-amiga
+LP1A5FP	hosted-amiga
+LP1FP	hosted-amiga
+LP1FPFR	hosted-amiga
+LP1FR	hosted-amiga
+LP1NR	hosted-amiga
+LP1NRA5	hosted-amiga
+LP1NRFP	hosted-amiga
+LP2	hosted-amiga
+LP2A5	hosted-amiga
+LP2FP	hosted-amiga
+LP2FPFR	hosted-amiga
+LP2NB	hosted-amiga
+LP2NR	hosted-amiga
+LP2NRFP	hosted-amiga
+LP3	hosted-amiga
+LP3A5	hosted-amiga
+LP3FP	hosted-amiga
+LP3FP2	hosted-amiga
+LP3FP3	hosted-amiga
+LP3NB	hosted-amiga
+LP3NR	hosted-amiga
+LP3NRFP	hosted-amiga
+LP3NRFP2	hosted-amiga
+LP3NRFP3	hosted-amiga
+LP3NRNB	hosted-amiga
+LP4	hosted-amiga
+LP4FP	hosted-amiga
+LP4FP4	hosted-amiga
+LP4NR	hosted-amiga
+LP4NRFP3	hosted-amiga
+LP5	hosted-amiga
+LP5A4	hosted-amiga
+LP5A4FP	hosted-amiga
+LP5FP	hosted-amiga
+LP5NR	hosted-amiga
+LP5NRA4	hosted-amiga
+LP5NRA5	hosted-amiga
+LP6	hosted-amiga
+LP6A4	hosted-amiga
+LP6A4FP	hosted-amiga
+LP6FP	hosted-amiga
+LP6NR	hosted-amiga
+LP6NRA4	hosted-amiga
+LP6a	hosted-amiga
+LP7	hosted-amiga
+LP7A4	hosted-amiga
+LP7A4FP	hosted-amiga
+LP7NR	hosted-amiga
+LP7NRA4	hosted-amiga
+LP7NRFP6	hosted-amiga
+LP8	hosted-amiga
+LP8A4	hosted-amiga
+LP8NR	hosted-amiga
+LP8NRA4	hosted-amiga
+LP9	hosted-amiga
+LP9A4	hosted-amiga
+LP9NR	hosted-amiga
+LP9NRA4	hosted-amiga
+LayerOccluded	hosted-amiga hosted-amiga-13
+LendMenus	hosted-amiga
+LoadRGB32	hosted-amiga
+LoadRGB4	hosted-amiga hosted-amiga-13
+LoadView	hosted-amiga hosted-amiga-13
+LockIBase	hosted-amiga hosted-amiga-13
+LockLayer	hosted-amiga hosted-amiga-13
+LockLayerInfo	hosted-amiga hosted-amiga-13
+LockLayerRom	hosted-amiga hosted-amiga-13
+LockLayers	hosted-amiga hosted-amiga-13
+LockPubScreen	hosted-amiga
+LockPubScreenList	hosted-amiga
+MAKE_ID	hosted-amiga
+MENUNUM	hosted-amiga hosted-amiga-13
+MENU_USERDATA	hosted-amiga
+MKBADDR	hosted-amiga hosted-amiga-13
+MakeClass	hosted-amiga
+MakeFunctions	hosted-amiga hosted-amiga-13
+MakeLibrary	hosted-amiga hosted-amiga-13
+MakeScreen	hosted-amiga hosted-amiga-13
+MakeVPort	hosted-amiga hosted-amiga-13
+ModeNotAvailable	hosted-amiga
+ModifyIDCMP	hosted-amiga hosted-amiga-13
+ModifyProp	hosted-amiga hosted-amiga-13
+Move	hosted-amiga hosted-amiga-13
+MoveLayer	hosted-amiga hosted-amiga-13
+MoveLayerInFrontOf	hosted-amiga hosted-amiga-13
+MoveScreen	hosted-amiga hosted-amiga-13
+MoveSizeLayer	hosted-amiga hosted-amiga-13
+MoveSprite	hosted-amiga hosted-amiga-13
+MoveWindow	hosted-amiga hosted-amiga-13
+MoveWindowInFrontOf	hosted-amiga
+MrgCop	hosted-amiga hosted-amiga-13
+NTOHL	hosted-amiga
+NTOHS	hosted-amiga
+NULL_IX	hosted-amiga
+NewFontContents	hosted-amiga hosted-amiga-13
+NewLayerInfo	hosted-amiga hosted-amiga-13
+NewMinList	hosted-amiga
+NewModifyProp	hosted-amiga hosted-amiga-13
+NewObjectA	hosted-amiga
+NewRegion	hosted-amiga hosted-amiga-13
+NewScaledDiskFont	hosted-amiga
+NextDisplayInfo	hosted-amiga
+NextObject	hosted-amiga
+NextPubScreen	hosted-amiga
+OCLASS	hosted-amiga
+ObtainBestPenA	hosted-amiga
+ObtainCharsetInfo	hosted-amiga
+ObtainDomainNameServerList	hosted-amiga
+ObtainGIRPort	hosted-amiga
+ObtainInterfaceList	hosted-amiga
+ObtainPen	hosted-amiga
+ObtainQuickVector	hosted-amiga
+ObtainRoadshowData	hosted-amiga
+ObtainSemaphore	hosted-amiga hosted-amiga-13
+ObtainSemaphoreList	hosted-amiga hosted-amiga-13
+ObtainSemaphoreShared	hosted-amiga
+ObtainServerSocket	hosted-amiga
+ObtainSocket	hosted-amiga
+OffGadget	hosted-amiga hosted-amiga-13
+OffMenu	hosted-amiga hosted-amiga-13
+OldOpenLibrary	hosted-amiga hosted-amiga-13
+OnGadget	hosted-amiga hosted-amiga-13
+OnMenu	hosted-amiga hosted-amiga-13
+OpenDevice	hosted-amiga hosted-amiga-13
+OpenDiskFont	hosted-amiga hosted-amiga-13
+OpenFont	hosted-amiga hosted-amiga-13
+OpenIntuition	hosted-amiga hosted-amiga-13
+OpenLibrary	hosted-amiga hosted-amiga-13
+OpenMonitor	hosted-amiga
+OpenOutlineFont	hosted-amiga
+OpenResource	hosted-amiga hosted-amiga-13
+OpenScreen	hosted-amiga hosted-amiga-13
+OpenScreenTagList	hosted-amiga
+OpenWindow	hosted-amiga hosted-amiga-13
+OpenWindowTagList	hosted-amiga
+OpenWorkBench	hosted-amiga hosted-amiga-13
+OrRectRegion	hosted-amiga hosted-amiga-13
+OrRegionRegion	hosted-amiga hosted-amiga-13
+OwnBlitter	hosted-amiga hosted-amiga-13
+Permit	hosted-amiga hosted-amiga-13
+PointInImage	hosted-amiga
+PolyDraw	hosted-amiga hosted-amiga-13
+PrintIText	hosted-amiga hosted-amiga-13
+ProcessIsServer	hosted-amiga
+Procure	hosted-amiga hosted-amiga-13
+PubScreenStatus	hosted-amiga
+PutMsg	hosted-amiga hosted-amiga-13
+QBSBlit	hosted-amiga hosted-amiga-13
+QBlit	hosted-amiga hosted-amiga-13
+QueryInterfaceTagList	hosted-amiga
+QueryInterfaceTags	hosted-amiga
+QueryOverscan	hosted-amiga
+RASSIZE	hosted-amiga hosted-amiga-13
+RTTTOPRHZ	hosted-amiga
+RawDoFmt	hosted-amiga hosted-amiga-13
+ReadPixel	hosted-amiga hosted-amiga-13
+ReadPixelArray8	hosted-amiga
+ReadPixelLine8	hosted-amiga
+RectFill	hosted-amiga hosted-amiga-13
+RefreshGList	hosted-amiga hosted-amiga-13
+RefreshGadgets	hosted-amiga hosted-amiga-13
+RefreshWindowFrame	hosted-amiga hosted-amiga-13
+ReleaseCopyOfSocket	hosted-amiga
+ReleaseDomainNameServerList	hosted-amiga
+ReleaseGIRPort	hosted-amiga
+ReleaseInterfaceList	hosted-amiga
+ReleasePen	hosted-amiga
+ReleaseRoadshowData	hosted-amiga
+ReleaseSemaphore	hosted-amiga hosted-amiga-13
+ReleaseSemaphoreList	hosted-amiga hosted-amiga-13
+ReleaseSocket	hosted-amiga
+RemBob	hosted-amiga hosted-amiga-13
+RemDevice	hosted-amiga hosted-amiga-13
+RemFont	hosted-amiga hosted-amiga-13
+RemHead	hosted-amiga hosted-amiga-13
+RemHeadMinList	hosted-amiga
+RemIBob	hosted-amiga hosted-amiga-13
+RemIntServer	hosted-amiga hosted-amiga-13
+RemLibrary	hosted-amiga hosted-amiga-13
+RemMemHandler	hosted-amiga
+RemPort	hosted-amiga hosted-amiga-13
+RemResource	hosted-amiga hosted-amiga-13
+RemSemaphore	hosted-amiga hosted-amiga-13
+RemTail	hosted-amiga hosted-amiga-13
+RemTailMinList	hosted-amiga
+RemTask	hosted-amiga hosted-amiga-13
+RemVSprite	hosted-amiga hosted-amiga-13
+RemakeDisplay	hosted-amiga hosted-amiga-13
+Remove	hosted-amiga hosted-amiga-13
+RemoveClass	hosted-amiga
+RemoveDomainNameServer	hosted-amiga
+RemoveGList	hosted-amiga hosted-amiga-13
+RemoveGadget	hosted-amiga hosted-amiga-13
+RemoveInterface	hosted-amiga
+RemoveMinNode	hosted-amiga
+RemoveNetMonitorHook	hosted-amiga
+ReplyMsg	hosted-amiga hosted-amiga-13
+ReportMouse	hosted-amiga hosted-amiga-13
+ReportMouse1	hosted-amiga
+Request	hosted-amiga hosted-amiga-13
+ResetMenuStrip	hosted-amiga
+RethinkDisplay	hosted-amiga hosted-amiga-13
+SBTC_ERRNOPTR	hosted-amiga
+SBTM_CODE	hosted-amiga
+SBTM_GETREF	hosted-amiga
+SBTM_GETVAL	hosted-amiga
+SBTM_SETREF	hosted-amiga
+SBTM_SETVAL	hosted-amiga
+SHAKNUM	hosted-amiga hosted-amiga-13
+SHIFTITEM	hosted-amiga hosted-amiga-13
+SHIFTMENU	hosted-amiga hosted-amiga-13
+SHIFTSUB	hosted-amiga hosted-amiga-13
+SIGN	hosted-amiga hosted-amiga-13
+SIZEOF_INSTANCE	hosted-amiga
+SPARNUM	hosted-amiga hosted-amiga-13
+SRBNUM	hosted-amiga hosted-amiga-13
+SSBNUM	hosted-amiga hosted-amiga-13
+SUBNUM	hosted-amiga hosted-amiga-13
+SWBNUM	hosted-amiga hosted-amiga-13
+SafeSetOutlinePen	hosted-amiga hosted-amiga-13
+SafeSetWriteMask	hosted-amiga hosted-amiga-13
+ScalerDiv	hosted-amiga
+ScreenDepth	hosted-amiga
+ScreenPosition	hosted-amiga
+ScreenToBack	hosted-amiga hosted-amiga-13
+ScreenToFront	hosted-amiga hosted-amiga-13
+ScrollLayer	hosted-amiga hosted-amiga-13
+ScrollRaster	hosted-amiga hosted-amiga-13
+ScrollRasterBF	hosted-amiga
+ScrollVPort	hosted-amiga hosted-amiga-13
+ScrollWindowRaster	hosted-amiga
+SendIO	hosted-amiga hosted-amiga-13
+SetABPenDrMd	hosted-amiga
+SetAPen	hosted-amiga hosted-amiga-13
+SetAfPt	hosted-amiga hosted-amiga-13
+SetAttrsA	hosted-amiga
+SetBPen	hosted-amiga hosted-amiga-13
+SetChipRev	hosted-amiga
+SetCollision	hosted-amiga hosted-amiga-13
+SetDMRequest	hosted-amiga hosted-amiga-13
+SetDefaultDomainName	hosted-amiga
+SetDefaultPubScreen	hosted-amiga
+SetDiskFontCtrlA	hosted-amiga
+SetDrMd	hosted-amiga hosted-amiga-13
+SetDrPt	hosted-amiga hosted-amiga-13
+SetEditHook	hosted-amiga
+SetErrnoPtr	hosted-amiga
+SetExcept	hosted-amiga hosted-amiga-13
+SetFont	hosted-amiga hosted-amiga-13
+SetFunction	hosted-amiga hosted-amiga-13
+SetGadgetAttrsA	hosted-amiga
+SetIntVector	hosted-amiga hosted-amiga-13
+SetLayerInfoBounds	hosted-amiga hosted-amiga-13
+SetMaxPen	hosted-amiga
+SetMenuStrip	hosted-amiga hosted-amiga-13
+SetMouseQueue	hosted-amiga
+SetOPen	hosted-amiga hosted-amiga-13
+SetOutlinePen	hosted-amiga
+SetPointer	hosted-amiga hosted-amiga-13
+SetPrefs	hosted-amiga hosted-amiga-13
+SetPubScreenModes	hosted-amiga
+SetRGB32	hosted-amiga
+SetRGB32CM	hosted-amiga
+SetRGB4	hosted-amiga hosted-amiga-13
+SetRGB4CM	hosted-amiga hosted-amiga-13
+SetRPAttrsA	hosted-amiga
+SetRast	hosted-amiga hosted-amiga-13
+SetSR	hosted-amiga hosted-amiga-13
+SetSignal	hosted-amiga hosted-amiga-13
+SetSocketSignals	hosted-amiga
+SetSoftStyle	hosted-amiga hosted-amiga-13
+SetTaskPri	hosted-amiga hosted-amiga-13
+SetWindowPointerA	hosted-amiga
+SetWindowTitles	hosted-amiga hosted-amiga-13
+SetWrMsk	hosted-amiga hosted-amiga-13
+SetWriteMask	hosted-amiga
+ShowLayer	hosted-amiga hosted-amiga-13
+ShowTitle	hosted-amiga hosted-amiga-13
+ShowWindow	hosted-amiga
+Signal	hosted-amiga hosted-amiga-13
+SizeLayer	hosted-amiga hosted-amiga-13
+SizeNVData	hosted-amiga
+SizeWindow	hosted-amiga hosted-amiga-13
+SocketBaseTagList	hosted-amiga
+SocketBaseTags	hosted-amiga
+SortGList	hosted-amiga hosted-amiga-13
+SortLayerCR	hosted-amiga hosted-amiga-13
+StackSwap	hosted-amiga
+StripFont	hosted-amiga
+SumKickData	hosted-amiga hosted-amiga-13
+SumLibrary	hosted-amiga hosted-amiga-13
+SuperState	hosted-amiga hosted-amiga-13
+Supervisor	hosted-amiga hosted-amiga-13
+SwapBitsRastPortClipRect	hosted-amiga hosted-amiga-13
+SyncSBitMap	hosted-amiga hosted-amiga-13
+SysReqHandler	hosted-amiga
+TCPT_RANGESET	hosted-amiga
+TOBB	hosted-amiga hosted-amiga-13
+Text	hosted-amiga hosted-amiga-13
+TextExtent	hosted-amiga
+TextFit	hosted-amiga
+TextLength	hosted-amiga hosted-amiga-13
+ThinLayerInfo	hosted-amiga hosted-amiga-13
+TimedDisplayAlert	hosted-amiga
+TypeOfMem	hosted-amiga hosted-amiga-13
+UCopperListInit	hosted-amiga hosted-amiga-13
+UINT16_C	host hosted-amiga hosted-amiga-13
+UINT32_C	host hosted-amiga hosted-amiga-13
+UINT64_C	host hosted-amiga hosted-amiga-13
+UINT8_C	host hosted-amiga hosted-amiga-13
+UINTMAX_C	host hosted-amiga hosted-amiga-13
+UnlockIBase	hosted-amiga hosted-amiga-13
+UnlockLayer	hosted-amiga hosted-amiga-13
+UnlockLayerInfo	hosted-amiga hosted-amiga-13
+UnlockLayerRom	hosted-amiga hosted-amiga-13
+UnlockLayers	hosted-amiga hosted-amiga-13
+UnlockPubScreen	hosted-amiga
+UnlockPubScreenList	hosted-amiga
+UpfrontLayer	hosted-amiga hosted-amiga-13
+UserState	hosted-amiga hosted-amiga-13
+VBeamPos	hosted-amiga hosted-amiga-13
+Vacate	hosted-amiga hosted-amiga-13
+VideoControl	hosted-amiga
+ViewAddress	hosted-amiga hosted-amiga-13
+ViewPortAddress	hosted-amiga hosted-amiga-13
+WBenchToBack	hosted-amiga hosted-amiga-13
+WBenchToFront	hosted-amiga hosted-amiga-13
+Wait	hosted-amiga hosted-amiga-13
+WaitBOVP	hosted-amiga hosted-amiga-13
+WaitBlit	hosted-amiga hosted-amiga-13
+WaitIO	hosted-amiga hosted-amiga-13
+WaitPort	hosted-amiga hosted-amiga-13
+WaitSelect	hosted-amiga
+WaitTOF	hosted-amiga hosted-amiga-13
+WeighTAMatch	hosted-amiga
+WhichLayer	hosted-amiga hosted-amiga-13
+WindowLimits	hosted-amiga hosted-amiga-13
+WindowToBack	hosted-amiga hosted-amiga-13
+WindowToFront	hosted-amiga hosted-amiga-13
+WriteChunkyPixels	hosted-amiga
+WriteDiskFontHeaderA	hosted-amiga
+WriteFontContents	hosted-amiga
+WritePixel	hosted-amiga hosted-amiga-13
+WritePixelArray8	hosted-amiga
+WritePixelLine8	hosted-amiga
+XorRectRegion	hosted-amiga hosted-amiga-13
+XorRegionRegion	hosted-amiga hosted-amiga-13
+ZipWindow	hosted-amiga
+_ADDRESSOF	host
+_ATTRIBUTE	hosted-amiga hosted-amiga-13
+_Alignof	hosted-amiga hosted-amiga-13
+_CRT_ALIGN	host
+_CRT_DEPRECATE_TEXT	host
+_CRT_INSECURE_DEPRECATE_GLOBALS	host
+_CRT_INSECURE_DEPRECATE_MEMORY	host
+_CRT_OBSOLETE	host
+_CRT_STRINGIZE	host
+_CRT_UNUSED	host
+_CRT_WIDE	host
+_FPOSOFF	host
+_OBJ	hosted-amiga
+_OBJECT	hosted-amiga
+_PTR_LD	host
+_STATIC_ASSERT	host
+_STRUCT_NAME	host
+_Static_assert	host
+_UNION_NAME	host
+__ASMNAME	host hosted-amiga hosted-amiga-13
+__ASMNAME2	host
+__AbortIO_base	hosted-amiga hosted-amiga-13
+__ActivateGadget_base	hosted-amiga hosted-amiga-13
+__ActivateWindow_base	hosted-amiga hosted-amiga-13
+__AddAnimOb_base	hosted-amiga hosted-amiga-13
+__AddBob_base	hosted-amiga hosted-amiga-13
+__AddClass_base	hosted-amiga
+__AddDevice_base	hosted-amiga hosted-amiga-13
+__AddFont_base	hosted-amiga hosted-amiga-13
+__AddGList_base	hosted-amiga hosted-amiga-13
+__AddGadget_base	hosted-amiga hosted-amiga-13
+__AddHeadMinList_base	hosted-amiga
+__AddHead_base	hosted-amiga hosted-amiga-13
+__AddIntServer_base	hosted-amiga hosted-amiga-13
+__AddLibrary_base	hosted-amiga hosted-amiga-13
+__AddMemHandler_base	hosted-amiga
+__AddMemList_base	hosted-amiga hosted-amiga-13
+__AddPort_base	hosted-amiga hosted-amiga-13
+__AddResource_base	hosted-amiga hosted-amiga-13
+__AddSemaphore_base	hosted-amiga hosted-amiga-13
+__AddTailMinList_base	hosted-amiga
+__AddTail_base	hosted-amiga hosted-amiga-13
+__AddTask_base	hosted-amiga hosted-amiga-13
+__AddVSprite_base	hosted-amiga hosted-amiga-13
+__Alert_base	hosted-amiga hosted-amiga-13
+__AllocAbs_base	hosted-amiga hosted-amiga-13
+__AllocBitMap_base	hosted-amiga
+__AllocDBufInfo_base	hosted-amiga
+__AllocEntry_base	hosted-amiga hosted-amiga-13
+__AllocMem_base	hosted-amiga hosted-amiga-13
+__AllocPooled_base	hosted-amiga
+__AllocRaster_base	hosted-amiga hosted-amiga-13
+__AllocRemember_base	hosted-amiga hosted-amiga-13
+__AllocScreenBuffer_base	hosted-amiga
+__AllocSignal_base	hosted-amiga hosted-amiga-13
+__AllocSpriteDataA_base	hosted-amiga
+__AllocTrap_base	hosted-amiga hosted-amiga-13
+__AllocVec_base	hosted-amiga
+__Allocate_base	hosted-amiga hosted-amiga-13
+__AlohaWorkbench_base	hosted-amiga hosted-amiga-13
+__AndRectRegion_base	hosted-amiga hosted-amiga-13
+__AndRegionRegion_base	hosted-amiga hosted-amiga-13
+__Animate_base	hosted-amiga hosted-amiga-13
+__AreaDraw_base	hosted-amiga hosted-amiga-13
+__AreaEllipse_base	hosted-amiga hosted-amiga-13
+__AreaEnd_base	hosted-amiga hosted-amiga-13
+__AreaMove_base	hosted-amiga hosted-amiga-13
+__AskFont_base	hosted-amiga hosted-amiga-13
+__AskSoftStyle_base	hosted-amiga hosted-amiga-13
+__AttachPalExtra_base	hosted-amiga
+__AttemptLockLayerRom_base	hosted-amiga hosted-amiga-13
+__AttemptSemaphoreShared_base	hosted-amiga
+__AttemptSemaphore_base	hosted-amiga hosted-amiga-13
+__AutoRequest_base	hosted-amiga hosted-amiga-13
+__AvailFonts_base	hosted-amiga hosted-amiga-13
+__AvailMem_base	hosted-amiga hosted-amiga-13
+__BeginRefresh_base	hosted-amiga hosted-amiga-13
+__BeginUpdate_base	hosted-amiga hosted-amiga-13
+__BehindLayer_base	hosted-amiga hosted-amiga-13
+__BestModeIDA_base	hosted-amiga
+__BitMapScale_base	hosted-amiga
+__BltBitMapRastPort_base	hosted-amiga hosted-amiga-13
+__BltBitMap_base	hosted-amiga hosted-amiga-13
+__BltClear_base	hosted-amiga hosted-amiga-13
+__BltMaskBitMapRastPort_base	hosted-amiga hosted-amiga-13
+__BltPattern_base	hosted-amiga hosted-amiga-13
+__BltTemplate_base	hosted-amiga hosted-amiga-13
+__BuildEasyRequestArgs_base	hosted-amiga
+__BuildSysRequest_base	hosted-amiga hosted-amiga-13
+__CBump_base	hosted-amiga hosted-amiga-13
+__CLIB_PROTOTYPE	hosted-amiga hosted-amiga-13
+__CMove_base	hosted-amiga hosted-amiga-13
+__CONCAT	host hosted-amiga hosted-amiga-13
+__CONCAT1	hosted-amiga hosted-amiga-13
+__COPYRIGHT	hosted-amiga hosted-amiga-13
+__CRT_SECURE_CPP_OVERLOAD_STANDARD_NAMES_MEMORY_0_3_	host
+__CRT_STRINGIZE	host
+__CRT_UUID_DECL	host
+__CRT_WIDE	host
+__CWait_base	hosted-amiga hosted-amiga-13
+__CacheClearE_base	hosted-amiga
+__CacheClearU_base	hosted-amiga
+__CacheControl_base	hosted-amiga
+__CachePostDMA_base	hosted-amiga
+__CachePreDMA_base	hosted-amiga
+__CalcIVG_base	hosted-amiga
+__Cause_base	hosted-amiga hosted-amiga-13
+__ChangeExtSpriteA_base	hosted-amiga
+__ChangeScreenBuffer_base	hosted-amiga
+__ChangeSprite_base	hosted-amiga hosted-amiga-13
+__ChangeVPBitMap_base	hosted-amiga
+__ChangeWindowBox_base	hosted-amiga
+__CheckIO_base	hosted-amiga hosted-amiga-13
+__ClearDMRequest_base	hosted-amiga hosted-amiga-13
+__ClearEOL_base	hosted-amiga hosted-amiga-13
+__ClearMenuStrip_base	hosted-amiga hosted-amiga-13
+__ClearPointer_base	hosted-amiga hosted-amiga-13
+__ClearRectRegion_base	hosted-amiga hosted-amiga-13
+__ClearRegion_base	hosted-amiga hosted-amiga-13
+__ClearScreen_base	hosted-amiga hosted-amiga-13
+__ClipBlit_base	hosted-amiga hosted-amiga-13
+__CloseDevice_base	hosted-amiga hosted-amiga-13
+__CloseFont_base	hosted-amiga hosted-amiga-13
+__CloseLibrary_base	hosted-amiga hosted-amiga-13
+__CloseMonitor_base	hosted-amiga
+__CloseOutlineFont_base	hosted-amiga
+__CloseScreen_base	hosted-amiga hosted-amiga-13
+__CloseWindow_base	hosted-amiga hosted-amiga-13
+__CloseWorkBench_base	hosted-amiga hosted-amiga-13
+__CoerceMode_base	hosted-amiga
+__ColdReboot_base	hosted-amiga
+__CopyMemQuick_base	hosted-amiga hosted-amiga-13
+__CopyMem_base	hosted-amiga hosted-amiga-13
+__CopySBitMap_base	hosted-amiga hosted-amiga-13
+__CreateBehindHookLayer_base	hosted-amiga hosted-amiga-13
+__CreateBehindLayer_base	hosted-amiga hosted-amiga-13
+__CreateIORequest_base	hosted-amiga
+__CreateMsgPort_base	hosted-amiga
+__CreatePool_base	hosted-amiga
+__CreateUpfrontHookLayer_base	hosted-amiga hosted-amiga-13
+__CreateUpfrontLayer_base	hosted-amiga hosted-amiga-13
+__CurrentTime_base	hosted-amiga hosted-amiga-13
+__DECONST	hosted-amiga hosted-amiga-13
+__DEFINE_CPP_OVERLOAD_SECURE_FUNC_0_0	host
+__DEFINE_CPP_OVERLOAD_SECURE_FUNC_0_1	host
+__DEFINE_CPP_OVERLOAD_SECURE_FUNC_0_1_ARGLIST	host
+__DEFINE_CPP_OVERLOAD_SECURE_FUNC_0_2	host
+__DEFINE_CPP_OVERLOAD_SECURE_FUNC_0_2_ARGLIST	host
+__DEFINE_CPP_OVERLOAD_SECURE_FUNC_0_3	host
+__DEFINE_CPP_OVERLOAD_SECURE_FUNC_0_4	host
+__DEFINE_CPP_OVERLOAD_SECURE_FUNC_1_1	host
+__DEFINE_CPP_OVERLOAD_SECURE_FUNC_1_2	host
+__DEFINE_CPP_OVERLOAD_SECURE_FUNC_1_3	host
+__DEFINE_CPP_OVERLOAD_SECURE_FUNC_2_0	host
+__DEFINE_CPP_OVERLOAD_SECURE_FUNC_SPLITPATH	host
+__DEFINE_CPP_OVERLOAD_STANDARD_FUNC_0_0	host
+__DEFINE_CPP_OVERLOAD_STANDARD_FUNC_0_0_EX	host
+__DEFINE_CPP_OVERLOAD_STANDARD_FUNC_0_1	host
+__DEFINE_CPP_OVERLOAD_STANDARD_FUNC_0_1_EX	host
+__DEFINE_CPP_OVERLOAD_STANDARD_FUNC_0_2	host
+__DEFINE_CPP_OVERLOAD_STANDARD_FUNC_0_2_EX	host
+__DEFINE_CPP_OVERLOAD_STANDARD_FUNC_0_3	host
+__DEFINE_CPP_OVERLOAD_STANDARD_FUNC_0_3_EX	host
+__DEFINE_CPP_OVERLOAD_STANDARD_FUNC_0_4	host
+__DEFINE_CPP_OVERLOAD_STANDARD_FUNC_0_4_EX	host
+__DEQUALIFY	hosted-amiga hosted-amiga-13
+__DEVOLATILE	hosted-amiga hosted-amiga-13
+__Deallocate_base	hosted-amiga hosted-amiga-13
+__Debug_base	hosted-amiga hosted-amiga-13
+__DeleteIORequest_base	hosted-amiga
+__DeleteLayer_base	hosted-amiga hosted-amiga-13
+__DeleteMsgPort_base	hosted-amiga
+__DeletePool_base	hosted-amiga
+__Disable_base	hosted-amiga hosted-amiga-13
+__DisownBlitter_base	hosted-amiga hosted-amiga-13
+__DisplayAlert_base	hosted-amiga hosted-amiga-13
+__DisplayBeep_base	hosted-amiga hosted-amiga-13
+__DisposeFontContents_base	hosted-amiga hosted-amiga-13
+__DisposeLayerInfo_base	hosted-amiga hosted-amiga-13
+__DisposeObject_base	hosted-amiga
+__DisposeRegion_base	hosted-amiga hosted-amiga-13
+__DoCollision_base	hosted-amiga hosted-amiga-13
+__DoGadgetMethodA_base	hosted-amiga
+__DoHookClipRects_base	hosted-amiga hosted-amiga-13
+__DoIO_base	hosted-amiga hosted-amiga-13
+__DoubleClick_base	hosted-amiga hosted-amiga-13
+__DrawBorder_base	hosted-amiga hosted-amiga-13
+__DrawEllipse_base	hosted-amiga hosted-amiga-13
+__DrawGList_base	hosted-amiga hosted-amiga-13
+__DrawImageState_base	hosted-amiga
+__DrawImage_base	hosted-amiga hosted-amiga-13
+__Draw_base	hosted-amiga hosted-amiga-13
+__ECloseEngine_base	hosted-amiga
+__EObtainInfoA_base	hosted-amiga
+__EOpenEngine_base	hosted-amiga
+__EReleaseInfoA_base	hosted-amiga
+__ESetInfoA_base	hosted-amiga
+__EasyRequestArgs_base	hosted-amiga
+__Enable_base	hosted-amiga hosted-amiga-13
+__EndRefresh_base	hosted-amiga hosted-amiga-13
+__EndRequest_base	hosted-amiga hosted-amiga-13
+__EndUpdate_base	hosted-amiga hosted-amiga-13
+__Enqueue_base	hosted-amiga hosted-amiga-13
+__EraseImage_base	hosted-amiga
+__EraseRect_base	hosted-amiga
+__ExtendFont_base	hosted-amiga
+__FBSDID	hosted-amiga hosted-amiga-13
+__FattenLayerInfo_base	hosted-amiga hosted-amiga-13
+__FindColor_base	hosted-amiga
+__FindDisplayInfo_base	hosted-amiga
+__FindName_base	hosted-amiga hosted-amiga-13
+__FindPort_base	hosted-amiga hosted-amiga-13
+__FindResident_base	hosted-amiga hosted-amiga-13
+__FindSemaphore_base	hosted-amiga hosted-amiga-13
+__FindTask_base	hosted-amiga hosted-amiga-13
+__Flood_base	hosted-amiga hosted-amiga-13
+__FontExtent_base	hosted-amiga
+__Forbid_base	hosted-amiga hosted-amiga-13
+__FreeBitMap_base	hosted-amiga
+__FreeClass_base	hosted-amiga
+__FreeColorMap_base	hosted-amiga hosted-amiga-13
+__FreeCopList_base	hosted-amiga hosted-amiga-13
+__FreeCprList_base	hosted-amiga hosted-amiga-13
+__FreeDBufInfo_base	hosted-amiga
+__FreeEntry_base	hosted-amiga hosted-amiga-13
+__FreeGBuffers_base	hosted-amiga hosted-amiga-13
+__FreeMem_base	hosted-amiga hosted-amiga-13
+__FreePooled_base	hosted-amiga
+__FreeRaster_base	hosted-amiga hosted-amiga-13
+__FreeRemember_base	hosted-amiga hosted-amiga-13
+__FreeScreenBuffer_base	hosted-amiga
+__FreeScreenDrawInfo_base	hosted-amiga
+__FreeSignal_base	hosted-amiga hosted-amiga-13
+__FreeSpriteData_base	hosted-amiga
+__FreeSprite_base	hosted-amiga hosted-amiga-13
+__FreeSysRequest_base	hosted-amiga hosted-amiga-13
+__FreeTrap_base	hosted-amiga hosted-amiga-13
+__FreeVPortCopLists_base	hosted-amiga hosted-amiga-13
+__FreeVec_base	hosted-amiga
+__GLIBC_PREREQ	host
+__GLIBC_USE	host
+__GNUC_PREREQ	host hosted-amiga hosted-amiga-13
+__GNUC_PREREQ__	hosted-amiga hosted-amiga-13
+__GadgetMouse_base	hosted-amiga
+__GetAPen_base	hosted-amiga
+__GetAttr_base	hosted-amiga
+__GetBPen_base	hosted-amiga
+__GetBitMapAttr_base	hosted-amiga
+__GetCC_base	hosted-amiga hosted-amiga-13
+__GetColorMap_base	hosted-amiga hosted-amiga-13
+__GetDefPrefs_base	hosted-amiga hosted-amiga-13
+__GetDefaultPubScreen_base	hosted-amiga
+__GetDiskFontCtrl_base	hosted-amiga
+__GetDisplayInfoData_base	hosted-amiga
+__GetDrMd_base	hosted-amiga
+__GetExtSpriteA_base	hosted-amiga
+__GetGBuffers_base	hosted-amiga hosted-amiga-13
+__GetMsg_base	hosted-amiga hosted-amiga-13
+__GetOutlinePen_base	hosted-amiga
+__GetPrefs_base	hosted-amiga hosted-amiga-13
+__GetRGB32_base	hosted-amiga
+__GetRGB4_base	hosted-amiga hosted-amiga-13
+__GetRPAttrsA_base	hosted-amiga
+__GetScreenData_base	hosted-amiga hosted-amiga-13
+__GetScreenDrawInfo_base	hosted-amiga
+__GetSprite_base	hosted-amiga hosted-amiga-13
+__GetVPModeID_base	hosted-amiga
+__GfxAssociate_base	hosted-amiga
+__GfxFree_base	hosted-amiga
+__GfxLookUp_base	hosted-amiga
+__GfxNew_base	hosted-amiga
+__HelpControl_base	hosted-amiga
+__HideLayer_base	hosted-amiga hosted-amiga-13
+__HideWindow_base	hosted-amiga
+__INT16_C	host hosted-amiga hosted-amiga-13 freestanding
+__INT32_C	host hosted-amiga hosted-amiga-13 freestanding
+__INT64_C	host hosted-amiga hosted-amiga-13 freestanding
+__INT8_C	host hosted-amiga hosted-amiga-13 freestanding
+__INTMAX_C	host hosted-amiga hosted-amiga-13 freestanding
+__InitArea_base	hosted-amiga hosted-amiga-13
+__InitBitMap_base	hosted-amiga hosted-amiga-13
+__InitCode_base	hosted-amiga hosted-amiga-13
+__InitGMasks_base	hosted-amiga hosted-amiga-13
+__InitGels_base	hosted-amiga hosted-amiga-13
+__InitLayers_base	hosted-amiga hosted-amiga-13
+__InitMasks_base	hosted-amiga hosted-amiga-13
+__InitRastPort_base	hosted-amiga hosted-amiga-13
+__InitRequester_base	hosted-amiga hosted-amiga-13
+__InitResident_base	hosted-amiga hosted-amiga-13
+__InitSemaphore_base	hosted-amiga hosted-amiga-13
+__InitStruct_base	hosted-amiga hosted-amiga-13
+__InitTmpRas_base	hosted-amiga hosted-amiga-13
+__InitVPort_base	hosted-amiga hosted-amiga-13
+__InitView_base	hosted-amiga hosted-amiga-13
+__InsertMinNode_base	hosted-amiga
+__Insert_base	hosted-amiga hosted-amiga-13
+__InstallClipRegion_base	hosted-amiga hosted-amiga-13
+__InstallLayerHook_base	hosted-amiga hosted-amiga-13
+__InstallLayerInfoHook_base	hosted-amiga hosted-amiga-13
+__IntuiTextLength_base	hosted-amiga hosted-amiga-13
+__IntuitionControlA_base	hosted-amiga
+__Intuition_base	hosted-amiga hosted-amiga-13
+__ItemAddress_base	hosted-amiga hosted-amiga-13
+__LDBL_REDIR	host
+__LDBL_REDIR1	host
+__LDBL_REDIR1_NTH	host
+__LDBL_REDIR2_DECL	host
+__LDBL_REDIR_DECL	host
+__LDBL_REDIR_NTH	host
+__LOCK_INIT	hosted-amiga hosted-amiga-13
+__LOCK_INIT_RECURSIVE	hosted-amiga hosted-amiga-13
+__LayerOccluded_base	hosted-amiga hosted-amiga-13
+__LendMenus_base	hosted-amiga
+__LoadRGB32_base	hosted-amiga
+__LoadRGB4_base	hosted-amiga hosted-amiga-13
+__LoadView_base	hosted-amiga hosted-amiga-13
+__LockIBase_base	hosted-amiga hosted-amiga-13
+__LockLayerInfo_base	hosted-amiga hosted-amiga-13
+__LockLayerRom_base	hosted-amiga hosted-amiga-13
+__LockLayer_base	hosted-amiga hosted-amiga-13
+__LockLayers_base	hosted-amiga hosted-amiga-13
+__LockPubScreenList_base	hosted-amiga
+__LockPubScreen_base	hosted-amiga
+__MINGW64_STRINGIFY	host
+__MINGW_ASM_CALL	host
+__MINGW_ASM_CRT_CALL	host
+__MINGW_ATTRIB_DEPRECATED_MSG	host
+__MINGW_ATTRIB_DEPRECATED_STR	host
+__MINGW_ATTRIB_NONNULL	host
+__MINGW_BROKEN_INTERFACE	host
+__MINGW_CRT_NAME_CONCAT2	host
+__MINGW_GNUC_PREREQ	host
+__MINGW_GNU_PRINTF	host
+__MINGW_GNU_SCANF	host
+__MINGW_IMP_LSYMBOL	host
+__MINGW_IMP_SYMBOL	host
+__MINGW_LSYMBOL	host
+__MINGW_MSC_PREREQ	host
+__MINGW_MS_PRINTF	host
+__MINGW_MS_SCANF	host
+__MINGW_POISON_NAME	host
+__MINGW_PRAGMA_PARAM	host
+__MINGW_USYMBOL	host
+__MSABI_LONG	host
+__MakeClass_base	hosted-amiga
+__MakeFunctions_base	hosted-amiga hosted-amiga-13
+__MakeLibrary_base	hosted-amiga hosted-amiga-13
+__MakeScreen_base	hosted-amiga hosted-amiga-13
+__MakeVPort_base	hosted-amiga hosted-amiga-13
+__ModeNotAvailable_base	hosted-amiga
+__ModifyIDCMP_base	hosted-amiga hosted-amiga-13
+__ModifyProp_base	hosted-amiga hosted-amiga-13
+__MoveLayerInFrontOf_base	hosted-amiga hosted-amiga-13
+__MoveLayer_base	hosted-amiga hosted-amiga-13
+__MoveScreen_base	hosted-amiga hosted-amiga-13
+__MoveSizeLayer_base	hosted-amiga hosted-amiga-13
+__MoveSprite_base	hosted-amiga hosted-amiga-13
+__MoveWindowInFrontOf_base	hosted-amiga
+__MoveWindow_base	hosted-amiga hosted-amiga-13
+__Move_base	hosted-amiga hosted-amiga-13
+__MrgCop_base	hosted-amiga hosted-amiga-13
+__NTH	host
+__NTHNL	host
+__NewFontContents_base	hosted-amiga hosted-amiga-13
+__NewLayerInfo_base	hosted-amiga hosted-amiga-13
+__NewMinList_base	hosted-amiga
+__NewModifyProp_base	hosted-amiga hosted-amiga-13
+__NewObjectA_base	hosted-amiga
+__NewRegion_base	hosted-amiga hosted-amiga-13
+__NewScaledDiskFont_base	hosted-amiga
+__NextDisplayInfo_base	hosted-amiga
+__NextObject_base	hosted-amiga
+__NextPubScreen_base	hosted-amiga
+__ObtainBestPenA_base	hosted-amiga
+__ObtainCharsetInfo_base	hosted-amiga
+__ObtainGIRPort_base	hosted-amiga
+__ObtainPen_base	hosted-amiga
+__ObtainQuickVector_base	hosted-amiga
+__ObtainSemaphoreList_base	hosted-amiga hosted-amiga-13
+__ObtainSemaphoreShared_base	hosted-amiga
+__ObtainSemaphore_base	hosted-amiga hosted-amiga-13
+__OffGadget_base	hosted-amiga hosted-amiga-13
+__OffMenu_base	hosted-amiga hosted-amiga-13
+__OldOpenLibrary_base	hosted-amiga hosted-amiga-13
+__OnGadget_base	hosted-amiga hosted-amiga-13
+__OnMenu_base	hosted-amiga hosted-amiga-13
+__OpenDevice_base	hosted-amiga hosted-amiga-13
+__OpenDiskFont_base	hosted-amiga hosted-amiga-13
+__OpenFont_base	hosted-amiga hosted-amiga-13
+__OpenIntuition_base	hosted-amiga hosted-amiga-13
+__OpenLibrary_base	hosted-amiga hosted-amiga-13
+__OpenMonitor_base	hosted-amiga
+__OpenOutlineFont_base	hosted-amiga
+__OpenResource_base	hosted-amiga hosted-amiga-13
+__OpenScreenTagList_base	hosted-amiga
+__OpenScreen_base	hosted-amiga hosted-amiga-13
+__OpenWindowTagList_base	hosted-amiga
+__OpenWindow_base	hosted-amiga hosted-amiga-13
+__OpenWorkBench_base	hosted-amiga hosted-amiga-13
+__OrRectRegion_base	hosted-amiga hosted-amiga-13
+__OrRegionRegion_base	hosted-amiga hosted-amiga-13
+__OwnBlitter_base	hosted-amiga hosted-amiga-13
+__P	host hosted-amiga hosted-amiga-13
+__PMT	host hosted-amiga hosted-amiga-13
+__Permit_base	hosted-amiga hosted-amiga-13
+__PointInImage_base	hosted-amiga
+__PolyDraw_base	hosted-amiga hosted-amiga-13
+__PrintIText_base	hosted-amiga hosted-amiga-13
+__Procure_base	hosted-amiga hosted-amiga-13
+__PubScreenStatus_base	hosted-amiga
+__PutMsg_base	hosted-amiga hosted-amiga-13
+__QBSBlit_base	hosted-amiga hosted-amiga-13
+__QBlit_base	hosted-amiga hosted-amiga-13
+__QueryOverscan_base	hosted-amiga
+__RCSID	hosted-amiga hosted-amiga-13
+__RCSID_SOURCE	hosted-amiga hosted-amiga-13
+__REDIRECT	host
+__REDIRECT_LDBL	host
+__REDIRECT_NTH	host
+__REDIRECT_NTHNL	host
+__REDIRECT_NTH_LDBL	host
+__REG__	hosted-amiga hosted-amiga-13
+__RawDoFmt_base	hosted-amiga hosted-amiga-13
+__ReadPixelArray8_base	hosted-amiga
+__ReadPixelLine8_base	hosted-amiga
+__ReadPixel_base	hosted-amiga hosted-amiga-13
+__RectFill_base	hosted-amiga hosted-amiga-13
+__RefreshGList_base	hosted-amiga hosted-amiga-13
+__RefreshGadgets_base	hosted-amiga hosted-amiga-13
+__RefreshWindowFrame_base	hosted-amiga hosted-amiga-13
+__ReleaseGIRPort_base	hosted-amiga
+__ReleasePen_base	hosted-amiga
+__ReleaseSemaphoreList_base	hosted-amiga hosted-amiga-13
+__ReleaseSemaphore_base	hosted-amiga hosted-amiga-13
+__RemDevice_base	hosted-amiga hosted-amiga-13
+__RemFont_base	hosted-amiga hosted-amiga-13
+__RemHeadMinList_base	hosted-amiga
+__RemHead_base	hosted-amiga hosted-amiga-13
+__RemIBob_base	hosted-amiga hosted-amiga-13
+__RemIntServer_base	hosted-amiga hosted-amiga-13
+__RemLibrary_base	hosted-amiga hosted-amiga-13
+__RemMemHandler_base	hosted-amiga
+__RemPort_base	hosted-amiga hosted-amiga-13
+__RemResource_base	hosted-amiga hosted-amiga-13
+__RemSemaphore_base	hosted-amiga hosted-amiga-13
+__RemTailMinList_base	hosted-amiga
+__RemTail_base	hosted-amiga hosted-amiga-13
+__RemTask_base	hosted-amiga hosted-amiga-13
+__RemVSprite_base	hosted-amiga hosted-amiga-13
+__RemakeDisplay_base	hosted-amiga hosted-amiga-13
+__RemoveClass_base	hosted-amiga
+__RemoveGList_base	hosted-amiga hosted-amiga-13
+__RemoveGadget_base	hosted-amiga hosted-amiga-13
+__RemoveMinNode_base	hosted-amiga
+__Remove_base	hosted-amiga hosted-amiga-13
+__ReplyMsg_base	hosted-amiga hosted-amiga-13
+__ReportMouse1_base	hosted-amiga
+__ReportMouse_base	hosted-amiga hosted-amiga-13
+__Request_base	hosted-amiga hosted-amiga-13
+__ResetMenuStrip_base	hosted-amiga
+__RethinkDisplay_base	hosted-amiga hosted-amiga-13
+__SCCSID	hosted-amiga hosted-amiga-13
+__STDINT_EXP	hosted-amiga hosted-amiga-13
+__STDIO_LOCK	hosted-amiga hosted-amiga-13
+__STDIO_UNLOCK	hosted-amiga hosted-amiga-13
+__STRING	host hosted-amiga hosted-amiga-13
+__STRINGIFY	host
+__ScalerDiv_base	hosted-amiga
+__ScreenDepth_base	hosted-amiga
+__ScreenPosition_base	hosted-amiga
+__ScreenToBack_base	hosted-amiga hosted-amiga-13
+__ScreenToFront_base	hosted-amiga hosted-amiga-13
+__ScrollLayer_base	hosted-amiga hosted-amiga-13
+__ScrollRasterBF_base	hosted-amiga
+__ScrollRaster_base	hosted-amiga hosted-amiga-13
+__ScrollVPort_base	hosted-amiga hosted-amiga-13
+__ScrollWindowRaster_base	hosted-amiga
+__SendIO_base	hosted-amiga hosted-amiga-13
+__SetABPenDrMd_base	hosted-amiga
+__SetAPen_base	hosted-amiga hosted-amiga-13
+__SetAttrsA_base	hosted-amiga
+__SetBPen_base	hosted-amiga hosted-amiga-13
+__SetChipRev_base	hosted-amiga
+__SetCollision_base	hosted-amiga hosted-amiga-13
+__SetDMRequest_base	hosted-amiga hosted-amiga-13
+__SetDefaultPubScreen_base	hosted-amiga
+__SetDiskFontCtrlA_base	hosted-amiga
+__SetDrMd_base	hosted-amiga hosted-amiga-13
+__SetEditHook_base	hosted-amiga
+__SetExcept_base	hosted-amiga hosted-amiga-13
+__SetFont_base	hosted-amiga hosted-amiga-13
+__SetFunction_base	hosted-amiga hosted-amiga-13
+__SetGadgetAttrsA_base	hosted-amiga
+__SetIntVector_base	hosted-amiga hosted-amiga-13
+__SetLayerInfoBounds_base	hosted-amiga hosted-amiga-13
+__SetMaxPen_base	hosted-amiga
+__SetMenuStrip_base	hosted-amiga hosted-amiga-13
+__SetMouseQueue_base	hosted-amiga
+__SetOutlinePen_base	hosted-amiga
+__SetPointer_base	hosted-amiga hosted-amiga-13
+__SetPrefs_base	hosted-amiga hosted-amiga-13
+__SetPubScreenModes_base	hosted-amiga
+__SetRGB32CM_base	hosted-amiga
+__SetRGB32_base	hosted-amiga
+__SetRGB4CM_base	hosted-amiga hosted-amiga-13
+__SetRGB4_base	hosted-amiga hosted-amiga-13
+__SetRPAttrsA_base	hosted-amiga
+__SetRast_base	hosted-amiga hosted-amiga-13
+__SetSR_base	hosted-amiga hosted-amiga-13
+__SetSignal_base	hosted-amiga hosted-amiga-13
+__SetSoftStyle_base	hosted-amiga hosted-amiga-13
+__SetTaskPri_base	hosted-amiga hosted-amiga-13
+__SetWindowPointerA_base	hosted-amiga
+__SetWindowTitles_base	hosted-amiga hosted-amiga-13
+__SetWriteMask_base	hosted-amiga
+__ShowLayer_base	hosted-amiga hosted-amiga-13
+__ShowTitle_base	hosted-amiga hosted-amiga-13
+__ShowWindow_base	hosted-amiga
+__Signal_base	hosted-amiga hosted-amiga-13
+__SizeLayer_base	hosted-amiga hosted-amiga-13
+__SizeWindow_base	hosted-amiga hosted-amiga-13
+__SortGList_base	hosted-amiga hosted-amiga-13
+__SortLayerCR_base	hosted-amiga hosted-amiga-13
+__StackSwap_base	hosted-amiga
+__StripFont_base	hosted-amiga
+__SumKickData_base	hosted-amiga hosted-amiga-13
+__SumLibrary_base	hosted-amiga hosted-amiga-13
+__SuperState_base	hosted-amiga hosted-amiga-13
+__Supervisor_base	hosted-amiga hosted-amiga-13
+__SwapBitsRastPortClipRect_base	hosted-amiga hosted-amiga-13
+__SyncSBitMap_base	hosted-amiga hosted-amiga-13
+__SysReqHandler_base	hosted-amiga
+__TextExtent_base	hosted-amiga
+__TextFit_base	hosted-amiga
+__TextLength_base	hosted-amiga hosted-amiga-13
+__Text_base	hosted-amiga hosted-amiga-13
+__ThinLayerInfo_base	hosted-amiga hosted-amiga-13
+__TimedDisplayAlert_base	hosted-amiga
+__TypeOfMem_base	hosted-amiga hosted-amiga-13
+__UCopperListInit_base	hosted-amiga hosted-amiga-13
+__UINT16_C	host hosted-amiga hosted-amiga-13 freestanding
+__UINT32_C	host hosted-amiga hosted-amiga-13 freestanding
+__UINT64_C	host hosted-amiga hosted-amiga-13 freestanding
+__UINT8_C	host hosted-amiga hosted-amiga-13 freestanding
+__UINTMAX_C	host hosted-amiga hosted-amiga-13 freestanding
+__UNUSED_PARAM	host
+__UnlockIBase_base	hosted-amiga hosted-amiga-13
+__UnlockLayerInfo_base	hosted-amiga hosted-amiga-13
+__UnlockLayerRom_base	hosted-amiga hosted-amiga-13
+__UnlockLayer_base	hosted-amiga hosted-amiga-13
+__UnlockLayers_base	hosted-amiga hosted-amiga-13
+__UnlockPubScreenList_base	hosted-amiga
+__UnlockPubScreen_base	hosted-amiga
+__UpfrontLayer_base	hosted-amiga hosted-amiga-13
+__UserState_base	hosted-amiga hosted-amiga-13
+__VBeamPos_base	hosted-amiga hosted-amiga-13
+__Vacate_base	hosted-amiga hosted-amiga-13
+__VideoControl_base	hosted-amiga
+__ViewAddress_base	hosted-amiga hosted-amiga-13
+__ViewPortAddress_base	hosted-amiga hosted-amiga-13
+__WBenchToBack_base	hosted-amiga hosted-amiga-13
+__WBenchToFront_base	hosted-amiga hosted-amiga-13
+__WaitBOVP_base	hosted-amiga hosted-amiga-13
+__WaitBlit_base	hosted-amiga hosted-amiga-13
+__WaitIO_base	hosted-amiga hosted-amiga-13
+__WaitPort_base	hosted-amiga hosted-amiga-13
+__WaitTOF_base	hosted-amiga hosted-amiga-13
+__Wait_base	hosted-amiga hosted-amiga-13
+__WeighTAMatch_base	hosted-amiga
+__WhichLayer_base	hosted-amiga hosted-amiga-13
+__WindowLimits_base	hosted-amiga hosted-amiga-13
+__WindowToBack_base	hosted-amiga hosted-amiga-13
+__WindowToFront_base	hosted-amiga hosted-amiga-13
+__WriteChunkyPixels_base	hosted-amiga
+__WriteDiskFontHeaderA_base	hosted-amiga
+__WriteFontContents_base	hosted-amiga
+__WritePixelArray8_base	hosted-amiga
+__WritePixelLine8_base	hosted-amiga
+__WritePixel_base	hosted-amiga hosted-amiga-13
+__XSTRING	hosted-amiga hosted-amiga-13
+__XorRectRegion_base	hosted-amiga hosted-amiga-13
+__XorRegionRegion_base	hosted-amiga hosted-amiga-13
+__ZipWindow_base	hosted-amiga
+__aligned	hosted-amiga hosted-amiga-13
+__alloc_align	hosted-amiga hosted-amiga-13
+__alloc_size	hosted-amiga hosted-amiga-13
+__arg_type_tag	hosted-amiga hosted-amiga-13
+__asserts_exclusive	hosted-amiga hosted-amiga-13
+__asserts_shared	hosted-amiga hosted-amiga-13
+__attr_access	host
+__attr_access_none	host
+__attr_dealloc	host
+__attribute_alloc_align__	host
+__attribute_alloc_size__	host
+__attribute_copy__	host
+__attribute_deprecated_msg__	host
+__attribute_format_arg__	host
+__attribute_format_strfmon__	host hosted-amiga hosted-amiga-13
+__attribute_nonnull__	host
+__bos	host
+__bos0	host
+__check	hosted-amiga
+__compiler_membar	hosted-amiga hosted-amiga-13
+__containerof	hosted-amiga hosted-amiga-13
+__crt_typefix	host
+__datatype_type_tag	hosted-amiga hosted-amiga-13
+__declspec	host
+__errordecl	host
+__f128	host
+__f32	host
+__f32x	host
+__f64	host
+__f64x	host
+__feof_unlocked_body	host
+__ferror_unlocked_body	host
+__format_arg	hosted-amiga hosted-amiga-13
+__fortified_attr_access	host
+__generic	hosted-amiga hosted-amiga-13
+__getc	hosted-amiga
+__getc_unlocked_body	host
+__glibc_clang_prereq	host
+__glibc_fortify	host
+__glibc_fortify_n	host
+__glibc_has_attribute	host
+__glibc_has_builtin	host
+__glibc_has_extension	host
+__glibc_likely	host
+__glibc_macro_warning	host
+__glibc_macro_warning1	host
+__glibc_objsize	host
+__glibc_objsize0	host
+__glibc_safe_len_cond	host
+__glibc_safe_or_unknown_len	host
+__glibc_unlikely	host
+__glibc_unsafe_len	host
+__glibc_unsigned_or_positive	host
+__guarded_by	hosted-amiga hosted-amiga-13
+__lock_acquire	hosted-amiga hosted-amiga-13
+__lock_acquire_recursive	hosted-amiga hosted-amiga-13
+__lock_annotate	hosted-amiga hosted-amiga-13
+__lock_close	hosted-amiga hosted-amiga-13
+__lock_close_recursive	hosted-amiga hosted-amiga-13
+__lock_init	hosted-amiga hosted-amiga-13
+__lock_init_recursive	hosted-amiga hosted-amiga-13
+__lock_release	hosted-amiga hosted-amiga-13
+__lock_release_recursive	hosted-amiga hosted-amiga-13
+__lock_try_acquire	hosted-amiga hosted-amiga-13
+__lock_try_acquire_recursive	hosted-amiga hosted-amiga-13
+__locks_exclusive	hosted-amiga hosted-amiga-13
+__locks_shared	hosted-amiga hosted-amiga-13
+__max	host
+__min	host
+__min_size	hosted-amiga hosted-amiga-13
+__nonnull	host hosted-amiga hosted-amiga-13
+__offsetof	hosted-amiga hosted-amiga-13
+__predict_false	hosted-amiga hosted-amiga-13
+__predict_true	hosted-amiga hosted-amiga-13
+__printf0like	hosted-amiga hosted-amiga-13
+__printflike	hosted-amiga hosted-amiga-13
+__pt_guarded_by	hosted-amiga hosted-amiga-13
+__putc	hosted-amiga
+__putc_unlocked_body	host
+__rangeof	hosted-amiga hosted-amiga-13
+__requires_exclusive	hosted-amiga hosted-amiga-13
+__requires_shared	hosted-amiga hosted-amiga-13
+__requires_unlocked	hosted-amiga hosted-amiga-13
+__scanflike	hosted-amiga hosted-amiga-13
+__section	hosted-amiga hosted-amiga-13
+__spinLock	hosted-amiga hosted-amiga-13
+__spinUnlock	hosted-amiga hosted-amiga-13
+__strfmonlike	hosted-amiga hosted-amiga-13
+__strftimelike	hosted-amiga hosted-amiga-13
+__strong_reference	hosted-amiga hosted-amiga-13
+__trylocks_exclusive	hosted-amiga hosted-amiga-13
+__trylocks_shared	hosted-amiga hosted-amiga-13
+__unlocks	hosted-amiga hosted-amiga-13
+__unreachable	hosted-amiga hosted-amiga-13
+__va_align	hosted-amiga
+__va_arg_pack	host
+__va_arg_pack_len	host
+__va_copy	hosted-amiga hosted-amiga-13
+__va_do_align	hosted-amiga
+__va_mem	hosted-amiga
+__warn_references	hosted-amiga hosted-amiga-13
+__warnattr	host
+__weak_reference	hosted-amiga hosted-amiga-13
+_alloca	host
+_countof	host
+_crt_va_arg	host
+_crt_va_copy	host
+_crt_va_end	host
+_crt_va_start	host
+_fgetc_nolock	host
+_fputc_nolock	host
+_getc_nolock	host
+_getchar_nolock	host
+_getwchar_nolock	host
+_malloca	host
+_putc_nolock	host
+_putchar_nolock	host
+_putwchar_nolock	host
+abs	hosted-amiga
+accept	hosted-amiga
+alloca	host
+atof	hosted-amiga
+atoi	hosted-amiga
+atol	hosted-amiga
+bind	hosted-amiga
+bpf_close	hosted-amiga
+bpf_data_waiting	hosted-amiga
+bpf_ioctl	hosted-amiga
+bpf_open	hosted-amiga
+bpf_read	hosted-amiga
+bpf_set_interrupt_mask	hosted-amiga
+bpf_set_notify_mask	hosted-amiga
+bpf_write	hosted-amiga
+cl_zero	host hosted-amiga hosted-amiga-13 freestanding
+clearerr	hosted-amiga
+connect	hosted-amiga
+div	hosted-amiga
+dtom	hosted-amiga
+endnetent	hosted-amiga
+endprotoent	hosted-amiga
+endservent	hosted-amiga
+feof	hosted-amiga
+ferror	hosted-amiga
+freeaddrinfo	hosted-amiga
+fsetpos	hosted-amiga
+gai_strerror	hosted-amiga
+getaddrinfo	hosted-amiga
+getc	hosted-amiga
+getchar	hosted-amiga
+getdtablesize	hosted-amiga
+gethostbyaddr	hosted-amiga
+gethostbyaddr_r	hosted-amiga
+gethostbyname	hosted-amiga
+gethostbyname_r	hosted-amiga
+gethostid	hosted-amiga
+gethostname	hosted-amiga
+getnameinfo	hosted-amiga
+getnetbyaddr	hosted-amiga
+getnetbyname	hosted-amiga
+getnetent	hosted-amiga
+getpeername	hosted-amiga
+getprotobyname	hosted-amiga
+getprotobynumber	hosted-amiga
+getprotoent	hosted-amiga
+getservbyname	hosted-amiga
+getservbyport	hosted-amiga
+getservent	hosted-amiga
+getsockname	hosted-amiga
+getsockopt	hosted-amiga
+getwc	host
+getwchar	host
+howmany	hosted-amiga
+htonl	hosted-amiga
+htons	hosted-amiga
+inet_addr	hosted-amiga
+inet_aton	hosted-amiga
+inet_network	hosted-amiga
+inet_ntop	hosted-amiga
+inet_pton	hosted-amiga
+labs	hosted-amiga
+ldiv	hosted-amiga
+listen	hosted-amiga
+llabs	hosted-amiga
+major	hosted-amiga hosted-amiga-13
+makedev	hosted-amiga hosted-amiga-13
+mbuf_adj	hosted-amiga
+mbuf_cat	hosted-amiga
+mbuf_copyback	hosted-amiga
+mbuf_copydata	hosted-amiga
+mbuf_copym	hosted-amiga
+mbuf_free	hosted-amiga
+mbuf_freem	hosted-amiga
+mbuf_get	hosted-amiga
+mbuf_gethdr	hosted-amiga
+mbuf_prepend	hosted-amiga
+mbuf_pullup	hosted-amiga
+memcpy	hosted-amiga
+memset	hosted-amiga
+minor	hosted-amiga hosted-amiga-13
+mtod	hosted-amiga
+ntohl	hosted-amiga
+ntohs	hosted-amiga
+offsetof	host hosted-amiga hosted-amiga-13 freestanding
+p96AllocBitMap	hosted-amiga
+p96BestModeIDTagList	hosted-amiga
+p96CloseScreen	hosted-amiga
+p96FreeBitMap	hosted-amiga
+p96GetBitMapAttr	hosted-amiga
+p96GetModeIDAttr	hosted-amiga
+p96GetRTGDataTagList	hosted-amiga
+p96OpenScreenTagList	hosted-amiga
+p96ReadPixel	hosted-amiga
+p96ReadPixelArray	hosted-amiga
+p96RectFill	hosted-amiga
+p96WritePixel	hosted-amiga
+putc	hosted-amiga
+putchar	hosted-amiga
+putwc	host
+putwchar	host
+recv	hosted-amiga
+recvfrom	hosted-amiga
+recvmsg	hosted-amiga
+rt_key	hosted-amiga
+rt_mask	hosted-amiga
+send	hosted-amiga
+sendmsg	hosted-amiga
+sendto	hosted-amiga
+setnetent	hosted-amiga
+setprotoent	hosted-amiga
+setservent	hosted-amiga
+setsockopt	hosted-amiga
+shutdown	hosted-amiga
+socket	hosted-amiga
+strcat	hosted-amiga
+strcmp	hosted-amiga
+strcpy	hosted-amiga
+strlen	hosted-amiga
+strncat	hosted-amiga
+strncmp	hosted-amiga
+strncpy	hosted-amiga
+strrchr	hosted-amiga
+syslog	hosted-amiga
+va_arg	hosted-amiga hosted-amiga-13
+va_copy	hosted-amiga hosted-amiga-13
+va_end	hosted-amiga hosted-amiga-13
+va_start	hosted-amiga hosted-amiga-13
+vsyslog	hosted-amiga
