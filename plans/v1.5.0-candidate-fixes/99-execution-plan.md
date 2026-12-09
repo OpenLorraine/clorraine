@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 19:45
-> **Progress**: 36/37 tasks (97%)
+> **Last Updated**: 2026-12-09 20:03
+> **Progress**: 37/37 tasks (100%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -197,7 +197,7 @@ phases (AR-14).
 - [x] 6.1 Close-out gate: preview `make gate BASE=<plan baseline> DRY=1` and confirm it selects `asan` and `verify` (the plan's diff holds both shims, `own/expr.rs`, and `gui.clo`), then run `make gate BASE=<plan baseline>`, which runs each once; run `make asan` or `make verify` directly only for a leg the preview did not select, so `verify` runs once (AR-15) ✅ (completed: 2026-12-09 19:45; DRY preview selected asan + verify (shims, own/expr.rs, gui.clo, std.amiga.dos); make gate BASE=b0454fd0 ran asan then verify once — all legs passed, incl. every FS-UAE gate and sdk-a500-gui (gui: ok win 1 gad 2 menu 2 str 3 req 2); no tracked file changed by the run. Docs-only commits landed while it ran (CHANGELOG, known limitations, a std.amiga.dos doc comment); the docs/stdlib suites were re-run green for them)
 - [x] 6.2 Whole-diff review (correctness + semantics + amiga-platform); fixes for critical/major findings ✅ (completed: 2026-12-09 18:49; whole diff 842fa63f..HEAD: correctness (RV-001..003 minor, docs), semantics (SR-001/002 minor, docs; PRE-001 filed #258), amiga-platform (SR-001/002 minor, docs) — no critical or major; all fixed (988b502e, e6af55d9, this commit); ledger 05-findings.md)
 - [x] 6.3 Known limitations re-evaluated (docs and site); CHANGELOG reconciled with the commits; release index and roadmap updated (AR-18) ✅ (completed: 2026-12-09 19:45; known limitations re-evaluated in every phase and at close-out (docs and site; rows removed for the fixed issues, residues #236 #244–#258 documented); CHANGELOG reconciled with the fix commits (compound-by-null entry added, Breaking markers); release index row, #66 rows, G4 deferral list (#236, #245) and roadmap T-09.7 updated)
-- [ ] 6.4 Ask the owner once, then close the fifteen issues, each with its commits; move their board cards to Done (AR-17)
+- [x] 6.4 Ask the owner once, then close the fifteen issues, each with its commits; move their board cards to Done (AR-17) ✅ (completed: 2026-12-09 20:03; owner confirmed once (2026-12-09); closed #233 #234 #229 #224 #231 #237 #230 #232 #235 #240 #66 #241 #103 #194, each with its commits; 14 board cards moved to Done; #236 stays open (G4, AR-21); follow-ups #244–#258 added to the board as Inbox with a proposed batch, Release Later)
 
 **Verify (gate)**: `make gate BASE=<plan baseline>`, which selects `asan` and `verify` (6.1); `verify` runs once
 

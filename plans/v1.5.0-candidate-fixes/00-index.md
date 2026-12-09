@@ -1,7 +1,7 @@
 # v1.5.0 Candidate Fixes Implementation Plan
 
 > **Feature**: Fix the 15 v1.5.0 candidate issues that are in the project's control: accepted programs that emit invalid C or wrong values, two false rejections, an `ffi` binding that breaks the m68k build, `readFile` read errors, and three tooling defects
-> **Status**: Done 2026-12-09 (36/37; 6.4 closes the issues after the owner confirms); preflight passed with notes ([report](00-preflight-report.md))
+> **Status**: Done 2026-12-09 (37/37; fourteen issues closed, #236 deferred to G4); preflight passed with notes ([report](00-preflight-report.md))
 > **Created**: 2026-12-08
 > **Implements**: none (issue-driven; scope from AR-1)
 > **Release**: v1.5.0 milestone (Committed); B1 + G0 — diagnostics, false-rejection fixes, stdlib/shim, and tooling; no change to emitted C shapes, `own/` move/drop/lowering, or `ir/`
