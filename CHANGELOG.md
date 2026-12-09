@@ -105,6 +105,9 @@ Programs that were already rejected now report each cause once.
 
 ### Fixed
 
+- A compound pointer step inside `unsafe` (`unsafe { p += 1; }` on a
+  `raw` pointer) is accepted and emitted as `p = p + 1`, as the spec's
+  `p += n` means; outside `unsafe` it still reports `E10602` (#235).
 - Menu item labels are drawn in the screen's detail pen, so they show on
   custom screens and on Workbench instead of matching the menu box (#142).
 - `deviceDoIO` and `deviceSetBuffer` use chip memory for
