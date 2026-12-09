@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 09:23
-> **Progress**: 6/37 tasks (16%)
+> **Last Updated**: 2026-12-09 09:24
+> **Progress**: 7/37 tasks (18%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -63,12 +63,12 @@ phases (AR-14).
 
 - [x] 1.2.1 `case` labels by the initializer rule; `E10229` on converted values — `compiler/src/sema/stmt.rs` (03-01 §Labels) ✅ (completed: 2026-12-09 08:49; ST-1, ST-2, ST-6, ST-7 green; ST-3, ST-4 controls green; front_end_diagnostics, checker_conformance, compile_fail, stage, per_instance_check_completion, corpus suites green)
 - [x] 1.2.2 Generic parity for #224, #229, #231, #237 — `compiler/src/sema/ops.rs`, `compiler/src/types/mod.rs`, `compiler/src/own/instance_check.rs` (03-01 §Instances) ✅ (completed: 2026-12-09 09:08; ST-5..ST-9 green (ST-6/ST-7 through the label rule); cargo test --workspace --no-fail-fast: every suite green except the four ST-10..ST-12 cases owned by 1.2.3)
-- [x] 1.2.3 Imported enum receivers and the imported built-in `Box` — `compiler/src/sema/expr.rs`, `compiler/src/sema/call.rs`, `compiler/src/sema/mod.rs` (03-01 §Names) ✅ (completed: 2026-12-09 09:23; ST-10..ST-12 green; module-qualified own-module / report too; a still-accepted imported-enum program emits byte-identical C)
+- [x] 1.2.3 Imported enum receivers and the imported built-in `Box` — `compiler/src/sema/expr.rs`, `compiler/src/sema/call.rs`, `compiler/src/sema/mod.rs` (03-01 §Names) ✅ (completed: 2026-12-09 09:23; ST-10..ST-12 green; module-qualified own-module `m.Color.len()` and `m.Color.blue` report too; only `sema/expr.rs` changed; a still-accepted imported-enum program emits byte-identical C)
 - [x] 1.2.4 ST-1..ST-12 pass (green); the corpus and spec suites stay green ✅ (completed: 2026-12-09 09:23; 16/16 spec cases green; cargo test --workspace --no-fail-fast: 182/182 targets ok)
 
 ### Step 1.3: Implementation tests & hardening
 
-- [ ] 1.3.1 Impl cases for the label conversion edges and nested negation, and for multiplicity: `sw<T>` with `case 257:` called at `u8` and at `i8` reports one `E10202`, at the first instance, and `lt` called with two offending triples reports one `E10200` — `compiler/tests/candidate_fixes_impl_test.rs`
+- [x] 1.3.1 Impl cases for the label conversion edges and nested negation, and for multiplicity: `sw<T>` with `case 257:` called at `u8` and at `i8` reports one `E10202`, at the first instance, and `lt` called with two offending triples reports one `E10200` — `compiler/tests/candidate_fixes_impl_test.rs` ✅ (completed: 2026-12-09 09:24; 10 impl cases green with the 16 spec cases)
 - [ ] 1.3.2 Remove the known-limitations rows for #224, #229–#234, #237 (docs and site); CHANGELOG "now rejected"; phase review (correctness + semantics reviewer, AR-14); fixes for critical/major findings
 
 **Task verify**: `cargo test --test candidate_fixes_spec_test --test candidate_fixes_impl_test` (in the container)

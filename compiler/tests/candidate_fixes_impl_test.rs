@@ -1,0 +1,325 @@
+//! Implementation tests for the defects fixed for the 1.5.0 release
+//! candidate.
+//!
+//! These pin the edges of the fixes: the range ends a `case` label converts
+//! at, the nested negations the per-instance audit folds, and the audit's
+//! convention that one generic site reports once, at its first offending
+//! instance, however many instances offend.
+//!
+//! Every compiler run is bounded by a CPU-time limit, and an accepted
+//! program is compiled once with the strict host C flags.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// The CPU-time limit, in seconds, of one compiler or C compiler run.
+const CPU_SECONDS: &str = "60";
+
+/// The strict host flags every accepted program is compiled with.
+const STRICT_FLAGS: &[&str] = &["-std=c99", "-O0", "-Wall", "-Wextra", "-Werror", "-c"];
+
+/// Temporary directory that removes itself when the test finishes.
+struct ScratchDir {
+    path: PathBuf,
+}
+
+impl ScratchDir {
+    /// Creates a unique directory for one test process and tag.
+    fn new(tag: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "clc-candidate-impl-{}-{tag}-{sequence}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path)
+            .unwrap_or_else(|err| panic!("cannot create {}: {err}", path.display()));
+        Self { path }
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Runs `program` with `args` under the CPU-time limit and returns its exit
+/// code and standard error.
+fn run_limited(program: &Path, args: &[&str]) -> (Option<i32>, String) {
+    let output = Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -S -t \"$1\" && shift && exec \"$@\"")
+        .arg("sh")
+        .arg(CPU_SECONDS)
+        .arg(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap_or_else(|err| panic!("cannot run {}: {err}", program.display()));
+    (output.status.code(), String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+/// Compiles the host module `source`; returns the scratch directory, the
+/// compiler's exit code and standard error, and the C output path.
+fn compile(tag: &str, source: &str) -> (ScratchDir, Option<i32>, String, PathBuf) {
+    let scratch = ScratchDir::new(tag);
+    let source_path = scratch.path.join("main.clo");
+    std::fs::write(&source_path, source).expect("write the source");
+    let c_path = scratch.path.join("out.c");
+    let (code, stderr) = run_limited(
+        Path::new(env!("CARGO_BIN_EXE_clc")),
+        &["--profile", "host", "-o", &c_path.display().to_string(), &source_path.display().to_string()],
+    );
+    (scratch, code, stderr, c_path)
+}
+
+/// Asserts the compiler accepts `source` and the strict C build passes.
+fn accept_and_build(tag: &str, source: &str) {
+    let (scratch, code, stderr, c_path) = compile(tag, source);
+    assert_eq!(code, Some(0), "{tag}: rejected:\n{stderr}");
+    let object = scratch.path.join("out.o");
+    let mut args: Vec<String> = STRICT_FLAGS.iter().map(|flag| (*flag).to_owned()).collect();
+    args.extend(["-o".to_owned(), object.display().to_string(), c_path.display().to_string()]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (cc, cc_stderr) = run_limited(Path::new("cc"), &args);
+    assert_eq!(cc, Some(0), "{tag}: the strict C build failed:\n{cc_stderr}");
+}
+
+/// The `error` lines the compiler reports for `source`, each with the
+/// `line:column` of its location; the case fails when it accepts.
+fn errors(tag: &str, source: &str) -> Vec<(String, String)> {
+    let (_scratch, code, stderr, _c_path) = compile(tag, source);
+    assert_eq!(code, Some(1), "{tag}: expected a rejection:\n{stderr}");
+    let lines: Vec<&str> = stderr.lines().collect();
+    let mut reports = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        if let Some(error) = line.strip_prefix("error ") {
+            let location = lines
+                .get(index + 1)
+                .and_then(|next| next.trim_start().strip_prefix("--> "))
+                .and_then(|path| path.rsplit_once("main.clo:"))
+                .map(|(_, at)| at.to_owned())
+                .unwrap_or_default();
+            reports.push((error.to_owned(), location));
+        }
+    }
+    reports
+}
+
+/// The `line:column` of the first `needle` after the first `context`.
+fn at(source: &str, context: &str, needle: &str) -> String {
+    let start = source.find(context).expect("the context occurs");
+    let offset = start + source[start..].find(needle).expect("the needle occurs");
+    let before = &source[..offset];
+    let line = before.matches('\n').count() + 1;
+    let column = offset - before.rfind('\n').map_or(0, |newline| newline + 1) + 1;
+    format!("{line}:{column}")
+}
+
+/// A function switching on a scrutinee of `scrutinee` with the labels
+/// `labels`, each returning its position, and a `main` calling it.
+fn switch_program(scrutinee: &str, labels: &[&str]) -> String {
+    let mut cases = String::new();
+    for (index, label) in labels.iter().enumerate() {
+        cases.push_str(&format!("        case {label}: return {index};\n"));
+    }
+    format!(
+        "module m;\nfunc f(n: {scrutinee}): i32 {{\n    switch (n) {{\n{cases}        default: return 9;\n    }}\n    return 9;\n}}\nfunc main(): i32 {{ return f(0); }}\n"
+    )
+}
+
+#[test]
+fn a_label_at_either_end_of_its_scrutinee_range_is_accepted() {
+    accept_and_build("label-i8-ends", &switch_program("i8", &["-128", "127"]));
+    accept_and_build("label-u32-max", &switch_program("u32", &["4294967295", "0"]));
+    accept_and_build("label-u32-hex", &switch_program("u32", &["0xFFFFFFFF", "1"]));
+}
+
+#[test]
+fn a_label_one_past_either_end_of_its_scrutinee_range_does_not_fit() {
+    for (scrutinee, label) in [("i8", "128"), ("i8", "-129"), ("u32", "-1"), ("u8", "256")] {
+        let source = switch_program(scrutinee, &[label]);
+        let reports = errors("label-past-end", &source);
+        assert_eq!(reports.len(), 1, "{scrutinee} {label}: {reports:?}");
+        assert!(
+            reports[0].0.starts_with(&format!("E10202: literal does not fit '{scrutinee}'")),
+            "{scrutinee} {label}: {reports:?}"
+        );
+        assert_eq!(reports[0].1, at(&source, "case", label), "{scrutinee} {label}");
+    }
+}
+
+#[test]
+fn a_constant_label_that_narrows_reports_and_is_not_compared() {
+    // `K` does not convert to `i8`, so it reports and stays out of the
+    // duplicate set: the later `case 1:` is no duplicate of anything.
+    let source = "\
+module m;
+const K: i16 = 1;
+func f(n: i8): i32 {
+    switch (n) {
+        case K: return 1;
+        case 1: return 2;
+        default: return 0;
+    }
+    return 9;
+}
+func main(): i32 { return f(1); }
+";
+    let reports = errors("label-narrow", source);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].0.starts_with("E10200: cannot convert 'i16' to 'i8' implicitly"), "{reports:?}");
+}
+
+#[test]
+fn a_widened_constant_label_is_compared_by_its_converted_value() {
+    let source = "\
+module m;
+const K: u8 = 1;
+func f(n: u16): i32 {
+    switch (n) {
+        case 1: return 1;
+        case K: return 2;
+        default: return 0;
+    }
+    return 9;
+}
+func main(): i32 { return f(1); }
+";
+    let reports = errors("label-widened-duplicate", source);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].0.starts_with("E10229: duplicate case value 1"), "{reports:?}");
+    assert_eq!(reports[0].1, at(source, "case K", "K"));
+}
+
+#[test]
+fn nested_negations_report_where_the_concrete_float_operand_does() {
+    for minus in ["- -", "- - -"] {
+        let generic = format!(
+            "module m;\nfunc t<T>(x: T): bool {{ return x == {minus}0xFFFFFFFF; }}\nfunc main(): i32 {{\n    if (t(-1.0)) {{ return 1; }}\n    return 0;\n}}\n"
+        );
+        let concrete = format!(
+            "module m;\nfunc t(x: f64): bool {{ return x == {minus}0xFFFFFFFF; }}\nfunc main(): i32 {{\n    if (t(-1.0)) {{ return 1; }}\n    return 0;\n}}\n"
+        );
+        let generic_reports = errors("nested-generic", &generic);
+        let concrete_reports = errors("nested-concrete", &concrete);
+        assert_eq!(generic_reports.len(), 1, "{minus}: {generic_reports:?}");
+        assert!(generic_reports[0].0.starts_with("E10202: literal does not fit 'i32'"), "{minus}: {generic_reports:?}");
+        // The concrete line has as many characters before the literal as the
+        // generic one, less the `<T>` and the `T` that `f64` replaces.
+        let generic_column: usize = generic_reports[0].1.rsplit(':').next().unwrap().parse().unwrap();
+        let concrete_column: usize = concrete_reports[0].1.rsplit(':').next().unwrap().parse().unwrap();
+        assert_eq!(generic_reports[0].0, concrete_reports[0].0, "{minus}");
+        assert_eq!(generic_column, concrete_column + "<T>".len() + "T".len() - "f64".len(), "{minus}");
+    }
+}
+
+#[test]
+fn a_doubly_negated_literal_at_an_integer_instance_is_accepted_as_its_concrete_twin() {
+    let generic = "\
+module m;
+func t<T>(x: T): bool { return x == - -0xFFFFFFFF; }
+func main(): i32 {
+    let v: u32 = 1;
+    if (t(v)) { return 1; }
+    return 0;
+}
+";
+    let concrete = "\
+module m;
+func t(x: u32): bool { return x == - -0xFFFFFFFF; }
+func main(): i32 {
+    let v: u32 = 1;
+    if (t(v)) { return 1; }
+    return 0;
+}
+";
+    let (_a, generic_code, generic_stderr, _) = compile("nested-integer-generic", generic);
+    let (_b, concrete_code, concrete_stderr, _) = compile("nested-integer-concrete", concrete);
+    assert_eq!(generic_code, concrete_code, "generic:\n{generic_stderr}\nconcrete:\n{concrete_stderr}");
+}
+
+#[test]
+fn a_generic_label_reports_once_at_its_first_offending_instance() {
+    let source = "\
+module m;
+func sw<T>(x: T): i32 {
+    switch (x) {
+        case 1: return 1;
+        case 257: return 2;
+        default: return 0;
+    }
+    return 9;
+}
+func main(): i32 {
+    let a: u8 = 1;
+    let b: i8 = 1;
+    return sw(a) + sw(b);
+}
+";
+    let reports = errors("label-once", source);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].0.starts_with("E10202: literal does not fit 'u8'"), "{reports:?}");
+    assert_eq!(reports[0].1, at(source, "case 257", "257"));
+}
+
+#[test]
+fn a_generic_ordering_reports_once_across_two_offending_instances() {
+    let source = "\
+module m;
+func lt<T, U, V>(x: T, y: U, z: V): bool { return (x + y) < z; }
+func main(): i32 {
+    let a: u32 = 1;
+    let c: i32 = 4;
+    let d: u16 = 2;
+    let e: i8 = 3;
+    if (lt(a, a, c) || lt(d, d, e)) { return 1; }
+    return 0;
+}
+";
+    let reports = errors("ordering-once", source);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].0.starts_with("E10200: cannot convert 'u32' to 'i32' implicitly"), "{reports:?}");
+    assert_eq!(reports[0].1, at(source, "return (x", "(x + y)"));
+}
+
+#[test]
+fn a_generic_ordering_of_a_nested_sum_is_judged_by_the_computed_type() {
+    // `(x + y) + w` computes `u32` at this instance, which does not unify
+    // with `i32`, exactly as the concrete `((a + b) + a) < c`.
+    let source = "\
+module m;
+func lt<T, U, W, V>(x: T, y: U, w: W, z: V): bool { return ((x + y) + w) < z; }
+func main(): i32 {
+    let a: u32 = 1;
+    let c: i32 = 4;
+    if (lt(a, a, a, c)) { return 1; }
+    return 0;
+}
+";
+    let reports = errors("ordering-nested", source);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].0.starts_with("E10200: cannot convert 'u32' to 'i32' implicitly"), "{reports:?}");
+}
+
+#[test]
+fn a_generic_ordering_whose_sum_does_not_unify_reports_only_the_sum() {
+    // The sum itself reports at the instance; the ordering adds nothing.
+    let source = "\
+module m;
+func lt<T, U, V>(x: T, y: U, z: V): bool { return (x + y) < z; }
+func main(): i32 {
+    let a: u32 = 1;
+    let b: i32 = 2;
+    let c: u32 = 4;
+    if (lt(a, b, c)) { return 1; }
+    return 0;
+}
+";
+    let reports = errors("ordering-sum-rejected", source);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].0.starts_with("E10200: cannot convert 'u32' to 'i32' implicitly"), "{reports:?}");
+    assert_eq!(reports[0].1, at(source, "return (x", "x + y"));
+}
