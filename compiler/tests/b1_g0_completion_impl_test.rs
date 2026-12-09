@@ -229,3 +229,108 @@ fn should_keep_an_alias_macro_bindable_and_reject_a_varargs_stub_macro() {
     );
     assert!(stub.stderr.contains("define this name as a macro"), "{}", stub.stderr);
 }
+
+#[test]
+fn should_reject_the_alignas_keyword_as_an_ffi_name() {
+    // `extern int _Alignas(void);` is only a warning to GCC, which reads a
+    // type keyword declaring nothing, so the strict build and any call fail.
+    let compiled = compile("alignas", "host", &ffi_binding("_Alignas", "(): u32"), &[]);
+    assert_eq!(compiled.code, Some(1), "{}", compiled.stderr);
+    assert_eq!(compiled.errors(), ["E11101: duplicate declaration of '_Alignas' in module 'probe.names'"]);
+    assert!(compiled.stderr.contains("reserves this name for a keyword"), "{}", compiled.stderr);
+}
+
+#[test]
+fn should_read_std_mem_box_as_fields_when_a_global_is_named_std() {
+    let source = "\
+module m;
+import { println } from std.io;
+struct Inner { Box: i32; }
+struct Outer { mem: Inner; }
+let std: Outer = Outer { mem: Inner { Box: 7 } };
+func main(): i32 {
+    let b = std.mem.Box;
+    println($\"{b}\");
+    return 0;
+}
+";
+    let compiled = compile("std-global", "host", source, &[]);
+    assert_eq!(build_and_run("std-global", &compiled), "7\n");
+}
+
+#[test]
+fn should_judge_a_captured_local_inferred_from_an_imported_member() {
+    let lib = &[("lib.clo", COLOR_LIBRARY)];
+    let text = "\
+module m;
+import { println } from std.io;
+import { text } from std.fmt;
+import { Color } from lib;
+func main(): i32 {
+    let q = Color.green;
+    ([q] () => println(text(q)))();
+    return 0;
+}
+";
+    let compiled = compile("capture-text", "host", text, lib);
+    assert_eq!(compiled.errors(), ["E10500: type 'Color' is not formattable"], "{}", compiled.stderr);
+    let operator = "\
+module m;
+import { Color } from lib;
+func main(): i32 {
+    let q = Color.green;
+    let n = ([q] () => q + 1)();
+    return 0;
+}
+";
+    let compiled = compile("capture-operator", "host", operator, lib);
+    assert_eq!(compiled.errors(), ["E10222: operator '+' is not defined for 'Color'"], "{}", compiled.stderr);
+}
+
+/// A program whose generic `g` switches on `scrutinee` over `c: T`, with
+/// `struct C { v: F; w: F; }` and `struct A { v: F[2]; }` for the field type
+/// `F`, called by `main` with `call`.
+fn member_switch(field: &str, scrutinee: &str, call: &str) -> String {
+    format!(
+        "module m;\nimport {{ println }} from std.io;\nstruct C {{ v: {field}; w: {field}; }}\nstruct A {{ v: {field}[2]; }}\nfunc g<T>(c: T): i32 {{\n    switch ({scrutinee}) {{\n        case 1: return 1;\n        default: return 0;\n    }}\n    return 9;\n}}\nfunc main(): i32 {{\n    println($\"{{{call}}}\");\n    return 0;\n}}\n"
+    )
+}
+
+#[test]
+fn should_judge_a_generic_switch_on_an_operation_or_an_index_of_member_reads() {
+    // Each shape with the `case 1:` it selects at an integer instance of 1s:
+    // `1 * 1` and `v[0]` match, `1 + 1` does not.
+    let shapes = [
+        ("c.v * c.v", "g(C { v: X, w: X })", "1\n"),
+        ("c.v + c.w", "g(C { v: X, w: X })", "0\n"),
+        ("c.v[0]", "g(A { v: [X, X] })", "1\n"),
+    ];
+    for (scrutinee, call, expected) in shapes {
+        let float = compile("switch-float-shape", "host", &member_switch("f64", scrutinee, &call.replace('X', "1.0")), &[]);
+        assert_eq!(
+            float.errors(),
+            ["E10222: operator 'switch' is not defined for 'f64'"],
+            "{scrutinee}: {}",
+            float.stderr
+        );
+        let integer = compile("switch-integer-shape", "host", &member_switch("i32", scrutinee, &call.replace('X', "1")), &[]);
+        assert_eq!(build_and_run("switch-integer-shape", &integer), expected, "{scrutinee}");
+    }
+}
+
+#[test]
+fn should_leave_the_labels_unjudged_when_an_instance_rejects_the_scrutinee_operation() {
+    let source = "\
+module m;
+func g<T>(c: T): i32 {
+    switch (c + c) {
+        case 1: return 1;
+        default: return 0;
+    }
+    return 9;
+}
+func main(): i32 { return g(true); }
+";
+    let compiled = compile("switch-rejected-operation", "host", source, &[]);
+    assert_eq!(compiled.errors(), ["E10222: operator '+' is not defined for 'bool'"], "{}", compiled.stderr);
+}

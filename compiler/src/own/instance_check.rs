@@ -4625,7 +4625,8 @@ fn check_opaque_conditions(
 /// when the substituted type is not an integer, an enum, or `bool`, exactly
 /// as the concrete `switch` does. An arithmetic, bitwise, or shift value is
 /// judged by what the concrete operator gives it: an operation the instance
-/// rejected without a type adds no report, one rejected because its operands
+/// rejected without a type adds no report and leaves the labels unjudged,
+/// one rejected because its operands
 /// do not unify keeps its left operand's type, and an accepted one has a
 /// non-integer type when any of its written operands has one (only the left
 /// operand for a shift). One site reports once, at its first offending
@@ -4657,7 +4658,18 @@ fn check_opaque_switches(
             let rejection = rejected_arithmetic
                 .iter()
                 .find(|entry| entry.is(index, switch.operand.span));
+            // An operation the instance rejected without a type has already
+            // reported; as in the concrete `switch`, its labels are not
+            // judged against it.
+            let unjudged = |unjudged_labels: &mut Vec<RejectedOperation>| {
+                unjudged_labels.extend(switch.labels.iter().map(|&span| RejectedOperation {
+                    instance: index,
+                    span,
+                    typed: false,
+                }));
+            };
             if rejection.is_some_and(|entry| !entry.typed) {
+                unjudged(&mut unjudged_labels);
                 continue;
             }
             let bindings = crate::types::instance_bindings(&params, &instance.args);
@@ -4686,11 +4698,7 @@ fn check_opaque_switches(
             if open(&scrutinee) || switchable(&scrutinee) {
                 continue;
             }
-            unjudged_labels.extend(switch.labels.iter().map(|&span| RejectedOperation {
-                instance: index,
-                span,
-                typed: false,
-            }));
+            unjudged(&mut unjudged_labels);
             if reported.insert(site_key(&switch.function, switch.operand.span)) {
                 let shown = if crate::types::is_null_shaped(&scrutinee) {
                     "null".to_owned()

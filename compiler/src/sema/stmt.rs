@@ -441,17 +441,30 @@ impl Checker<'_, '_> {
     }
 
     /// Records a `switch` whose scrutinee only an instance can judge: a value
-    /// whose type is a type parameter, or a value with the type of a member
-    /// read on an opaque base. The label spans go with it, so an instance
-    /// that rejects the scrutinee leaves its labels unjudged.
+    /// whose type is a type parameter, a value with the type of a member read
+    /// on an opaque base (an index of one included, `c.v[0]`), or an
+    /// arithmetic, bitwise, or shift operation the instance types
+    /// (`c.v * c.v`). The label spans go with it, so an instance that rejects
+    /// the scrutinee leaves its labels unjudged.
     fn record_opaque_switch(&mut self, decl: &SwitchStmt, scrutinee: &Ty) {
-        let member = self.opaque_value_member(&decl.scrutinee, scrutinee);
-        if !(scrutinee.is_param() || member.is_some()) {
-            return;
-        }
         let Some(function) = self.function_name.clone() else {
             return;
         };
+        let span = decl.scrutinee.span;
+        let open = scrutinee.is_unknown() && !scrutinee.nullable;
+        let member = self.opaque_value_member(&decl.scrutinee, scrutinee).or_else(|| {
+            let read = self.opaque_read_at(span).filter(|_| open)?;
+            let projection = &self.opaque_projections[read];
+            Some((projection.member().to_owned(), projection.span))
+        });
+        let operation = open
+            && self
+                .opaque_arithmetic
+                .iter()
+                .any(|operation| operation.function == function && operation.span == span);
+        if !(scrutinee.is_param() || member.is_some() || operation) {
+            return;
+        }
         let labels = decl
             .clauses
             .iter()
@@ -465,7 +478,7 @@ impl Checker<'_, '_> {
             operand: super::OpaqueOperand {
                 ty: scrutinee.clone(),
                 member,
-                span: decl.scrutinee.span,
+                span,
                 literal: false,
             },
             labels,

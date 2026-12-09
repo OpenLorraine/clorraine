@@ -126,8 +126,10 @@ did not build, computed a wrong value, or silently dropped code.
 - A `switch` scrutinee must be an integer, an enum, or `bool`: a float,
   `str`, struct, array, `raw`, or view scrutinee reports `E10222 operator
   'switch' is not defined for '{type}'` once, at the scrutinee, and its
-  labels are not judged against it; a generic scrutinee reports at its first
-  offending instance (#247).
+  labels are not judged against it. A generic scrutinee that is a type
+  parameter, a member read on one (also indexed), or an operation over them
+  reports at its first offending instance; a few other generic shapes are
+  not judged yet (#247).
 - `let b = std.mem.Box;` reports `E10219 'Box' is a type, not a value`, as
   the bare and imported spellings do; its C did not build (#248).
 - A compound assignment to a null-shaped target (`let z = null; z += null;`,

@@ -179,10 +179,13 @@ Examples include:
   spelling; call `name(Color.green)` (issues #244, #259).
 - An imported enum member is judged as the module-local one everywhere but a
   generic call (`f(Color.red)`), an array literal of members bound to a local,
-  and `case lib.Color.blue:` (`E10224`); the first two do not build
-  (issue #258).
+  an assignment into a local inferred from one, and `case lib.Color.blue:`
+  (`E10224`); the first two do not build (issue #258).
 - `panic(3)` and other non-string `panic` values emit C that does not build;
   pass a string (issue #262).
+- A generic `switch` on `id(c.v)`, `ok ? c.v : c.w`, `c.v[0] + c.v[1]`, or
+  `-(c.v * c.v)` at a float member emits C that does not build; other generic
+  scrutinees report `E10222` per instance (issue #247).
 - On the Amiga profiles a failed `seekFile` leaves the file in error, so
   later `readFile` calls return -1; reopen the file (issue #256).
 - A function named like a standard-library `ffi` call (`func Write(...)` beside

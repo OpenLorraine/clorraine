@@ -1677,16 +1677,18 @@ const GENERATED_CLASH_HELP: &str = "the compiler generates a C symbol of this na
 const HEADER_MACRO_HELP: &str = "the target's C headers define this name as a macro, so it cannot be bound with ffi; call it through a standard-library module or a runtime helper";
 
 /// The help of an `ffi` binding whose name the target's C compiler reserves.
-const RESERVED_WORD_HELP: &str = "the target's C compiler reserves this name as a keyword, so no C function can have it and it cannot be bound with ffi";
+const RESERVED_WORD_HELP: &str = "the target's C compiler reserves this name for a keyword or a built-in name, so no C function can have it and it cannot be bound with ffi";
 
 /// The words the pinned C compilers reserve beyond the C99 keywords, in byte
 /// order: the C11 and later keywords, GCC's extension keywords, built-in type
 /// names, and the names its preprocessor defines without a `#define`
 /// (`__LINE__`, `__has_include`). Each one makes `extern int NAME(void);`
-/// fail to compile on some compile leg. A newer GCC may add words.
+/// fail to compile on some compile leg, or, for a type keyword such as
+/// `_Alignas`, turns it into a declaration of nothing that a strict build
+/// rejects. A newer GCC may add words.
 const RESERVED_WORDS: &[&str] = &[
-    "_Alignof", "_Atomic", "_BitInt", "_Countof", "_Decimal128", "_Decimal32", "_Decimal64",
-    "_Decimal64x", "_Float128", "_Float128x", "_Float16", "_Float32", "_Float32x", "_Float64",
+    "_Alignas", "_Alignof", "_Atomic", "_BitInt", "_Countof", "_Decimal128", "_Decimal32",
+    "_Decimal64", "_Decimal64x", "_Float128", "_Float128x", "_Float16", "_Float32", "_Float32x", "_Float64",
     "_Float64x", "_Generic", "_Maxof", "_Minof", "_Noreturn", "_Pragma", "_Static_assert",
     "_Thread_local", "__BASE_FILE__", "__COUNTER__", "__DATE__", "__FILE_NAME__", "__FILE__",
     "__FUNCTION__", "__GIMPLE", "__INCLUDE_LEVEL__", "__LINE__", "__PHI", "__PRETTY_FUNCTION__",
@@ -1714,7 +1716,9 @@ const RESERVED_WORDS: &[&str] = &[
 
 /// The words the hosted-amiga profile's vbcc compiler reserves beyond
 /// [`RESERVED_WORDS`], in byte order: its storage, register, and calling
-/// keywords. GCC's legs accept them as ordinary names.
+/// keywords, and the few built-in names its compiler declares itself
+/// (`__ctype_b_loc`). Each one makes `extern int NAME(void);` fail on vbcc;
+/// GCC's legs accept them as ordinary names.
 const VBCC_RESERVED_WORDS: &[&str] = &[
     "__alwaysreturn", "__amigainterrupt", "__attr", "__chip", "__ctype_b_loc", "__entry", "__far",
     "__fp0ret", "__interrupt", "__mask", "__modsint64_020", "__near", "__noinline", "__noreturn",

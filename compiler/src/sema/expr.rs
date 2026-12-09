@@ -379,11 +379,13 @@ impl Checker<'_, '_> {
     }
 
     /// True when `segments` spell `std.mem.Box` and that path reaches the
-    /// built-in `Box`: `std` is no lexical binding and `std.mem` declares
+    /// built-in `Box`: `std` names no value (a local or a module-level
+    /// binding, whose fields the path would read) and `std.mem` declares
     /// nothing named `Box` of its own.
     fn is_builtin_box_path(&self, segments: &[String]) -> bool {
         matches!(segments, [std, mem, name] if std == "std" && mem == "mem" && name == "Box")
             && !self.is_local("std")
+            && !self.name_is_value("std")
             && self.qualified_decl_kind("std.mem", "Box").is_none()
             && self.table.global("std.mem", "Box").is_none()
     }
@@ -532,11 +534,17 @@ impl Checker<'_, '_> {
             } else {
                 None
             };
+            // A capture of a local judged as an imported enum is judged the
+            // same way inside the body.
+            let judged = self.binding_judged(&info.name);
             match origin {
                 Some(origin) => {
                     self.declare_with_lend_origin(&info.name, info.ty.clone(), lend, origin)
                 }
                 None => self.declare_with_lend(&info.name, info.ty.clone(), lend),
+            }
+            if let Some(judged) = judged {
+                self.set_binding_judged(&info.name, judged);
             }
         }
         for (param, ty) in params.iter().zip(&param_types) {

@@ -78,6 +78,9 @@ A generic scrutinee of any shape (`switch (x)`, `switch (c.v)`, `c[0]`, `c + c`,
 recorded as an opaque operand, the `OpaqueCondition` pattern (`own/instance_check.rs:4569-4613`).
 The instance audit reports `E10222` once, at the first offending instance. At an instance whose
 scrutinee is rejected, it suppresses the labels' deferred conversions, as the concrete twin does.
+Runtime (AR-47): an operation over member reads (`c.v * c.v`) and an indexed member read
+(`c.v[0]`) are recorded too; `id(c.v)`, a conditional of member reads, arithmetic over indexed
+reads, and a negated operation stay #247's documented residue, and #247 stays open, narrowed.
 
 ## #248 — `std.mem.Box` as a value
 
