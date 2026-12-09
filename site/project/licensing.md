@@ -142,6 +142,9 @@ The repository includes two notable third-party components:
 The full texts and attribution are in
 [THIRD_PARTY_NOTICES.md](https://github.com/OpenLorraine/clorraine/blob/main/THIRD_PARTY_NOTICES.md).
 
+See also: [Credits and thanks](./credits), which thanks the projects and
+people Clorraine builds on.
+
 ## This site
 
 The site is static. It sets no cookies, runs no analytics, and includes no

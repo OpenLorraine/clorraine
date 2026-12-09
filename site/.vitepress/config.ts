@@ -230,6 +230,7 @@ export default defineConfig({
           items: [
             { text: "Project brief", link: "/project/brief" },
             { text: "Licensing and provenance", link: "/project/licensing" },
+            { text: "Credits and thanks", link: "/project/credits" },
             { text: "Verification", link: "/project/verification" },
             { text: "Contributing", link: "/project/contributing" },
             { text: "About", link: "/project/about" },
@@ -276,7 +277,8 @@ export default defineConfig({
     footer: {
       message:
         "Clorraine is an independent project. Amiga, AmigaOS, Kickstart, and Workbench are trademarks of Amiga Corporation. Not affiliated with or endorsed by Amiga Corporation or Hyperion Entertainment.",
-      copyright: "Apache 2.0 · © 2026 OpenLorraine",
+      // The footer is raw HTML, so its link carries the `/clorraine/` base.
+      copyright: 'Apache 2.0 · © 2026 OpenLorraine · <a href="/clorraine/project/credits">Credits and thanks</a>',
     },
   },
 });

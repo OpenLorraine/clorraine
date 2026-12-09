@@ -73,7 +73,7 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 - [x] 2.2.1 #126: the sema branch and its `SemaOutput` record (`panic` for string receivers only); the `own/` statement route with the factored free-form helpers and the receiver pin; the `emit_call` receiver guard (AR-18 widened) — `sema/call.rs`, `sema/expr.rs`, `sema/mod.rs`, `own/statements.rs`, `own/call.rs`, `codegen/function.rs` (03-02) ✅ (completed: 2026-12-10 00:46). ST-12 green; dot and free forms emit identical C (statement, for step, lambda body, global/call/local receivers); a type-parameter receiver reports E10218 per instance as the free form; four-profile corpus C identical (281 units)
 - [x] 2.2.2 #127: the read walk on every index of the store path (any depth, member steps, compound stores) — `own/expr.rs`; stop for a ruling if ST-29 shows a C change beyond AR-44's exception (03-02) ✅ (completed: 2026-12-10 00:51). ST-13 green; the walk covers whole-element and member-ending assignment targets (`rows[a].v = …`), not an increment's operand, which its statement walks whole (walking it again falsely rejected `grid[eat(take s)][0]++`; the base's same false E10020 for the innermost index filed as #267); emitted C unchanged over the four-profile corpus and the move/compound/member probes (AR-44: no C change)
 - [x] 2.2.3 #257 rules and `HOST_TOOLS`; #251 probe seed, then run probe 050 with `probe.py --only 050 --contrast` in the container and record it (ST-15); ST-12..ST-14 green — `tools/gate/`, `plans/independent-assessment/probes/WS1/050-ffi-all-modules.expected` ✅ (completed: 2026-12-10 00:52). #257: runner rules (asan-suite.sh→asan, ubsan-suite.sh→ubsan, drop-helpers.sh and bench-shape.sh→verify, run-fault-amiga.sh +run-fault-amiga), HOST_TOOLS keeps bench-base.sh and smoke-test.sh; make gate-test 22/22. #251: seed binds strchr; ST-15 `probe.py --only 050 --contrast` in the image: PASS (C build rc=1, conflicting types for 'strchr'). ST-12..ST-14 green
-- [ ] 2.2.4 #39 credits page, sidebar, footer, licensing link; each entry checked upstream (read-only fetches; URL and date recorded); `make site-check` (ST-16) — `site/` (03-02)
+- [x] 2.2.4 #39 credits page, sidebar, footer, licensing link; each entry checked upstream (read-only fetches; URL and date recorded); `make site-check` (ST-16) — `site/` (03-02) ✅ (completed: 2026-12-10 01:00). `site/project/credits.md` (six groups, per-entry fields), sidebar entry after Licensing, footer link, licensing "See also"; 17 upstream links return 200; facts in §Task evidence; ST-16 `make site-check` passes
 - [ ] 2.2.5 WS0-001: `make bench-flags` recorded (ST-17)
 
 ### Step 2.3: Implementation tests & hardening
@@ -168,3 +168,22 @@ the docs before its single gate, so every fix and doc edit is gated.
 4. ✅ Known limitations, CHANGELOG, spec rows, release index, roadmap updated
 5. ✅ Reviews with no open critical or major finding
 6. ✅ Fixed issues closed after the owner's confirmation; follow-ups filed
+
+## Task Evidence
+
+### 2.2.4 — #39 upstream checks (read-only, 2026-12-10)
+
+| Entry | Checked at | Fact used |
+|---|---|---|
+| m68k-amigaos-gcc | github.com/AmigaPorts/m68k-amigaos-gcc (README, repo licence) | "the AmigaPorts continuation of bebbo's amiga-gcc"; GPL-2.0; Bebbo's name from his GitHub profile (`Stefan "Bebbo" Franke`) |
+| vbcc, vasm, vlink | compilers.de/vbcc.html, compilers.de/vlink.html | vbcc by Volker Barthelmann; vlink "written by Frank Wille"; no licence stated, so none given |
+| AmigaOS 3.2 NDK | aminet.net/package/dev/misc/NDK3.2 | author Hyperion Entertainment CVBA; no licence stated, so none given |
+| FS-UAE | github.com/FrodeSolheim/fs-uae, fs-uae.net | Frode Solheim; GPL-2.0 or later |
+| amitools / vamos | github.com/cnvogelg/amitools; AmigaPorts fork (GitHub API: fork of cnvogelg) | Christian Vogelgsang; GPL-2.0 or later |
+| Copperline | copperline.dev/projects/ | GPL v3 or later; lists Clorraine (the only "lists Clorraine" wording) |
+| AROS | AROS Public License 1.1 text; github.com/aros-development-team/AROS | AROS Development Team; APL 1.1 |
+| P96Develop | aminet.net/package/dev/misc/P96Develop; THIRD_PARTY_NOTICES.md | author Jens Schönfeld; P96 API by Alexander Kneer and Tobias Abt; CC BY 4.0 |
+| bumbershoot | github.com/michaelcmartin/bumbershoot | Michael C. Martin; MIT; Hamurabi is his C99 port |
+| VitePress, Shiki, VHS | GitHub API (vuejs/vitepress, shikijs/shiki, charmbracelet/vhs) | MIT each |
+| FFmpeg | ffmpeg.org/legal.html | LGPL-2.1 or later, optional GPL-2.0-or-later parts |
+| Google Chrome, Aminet | google.com/chrome, aminet.net | no licence given (Chrome); Aminet by Urban Müller and the Aminet team |
