@@ -731,3 +731,106 @@ func main(): i32 {
         &[("E10219", "'Box' is a type, not a value", site_in(source, "let b", "Box;"))],
     );
 }
+
+// ---------------------------------------------------------------------------
+// Pointer arithmetic inside `unsafe` is accepted in every spelling.
+//
+// `p += n` is `p = p + n`, and `raw ± integer` is legal inside `unsafe`, also
+// where a generic instance makes the operand a `raw` pointer. Outside
+// `unsafe` each spelling still reports `E10602`.
+// ---------------------------------------------------------------------------
+
+/// The emitted statements that store into the local `p`, trimmed.
+fn stores_into_p(c_path: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(c_path).expect("read the emitted C");
+    text.lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("p = "))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn should_accept_a_compound_pointer_step_inside_unsafe_as_its_plain_twin() {
+    let program = |step: &str| {
+        format!(
+            "module m;\nimport {{ println }} from std.io;\nfunc main(): i32 {{\n    let a: i32[3] = [10, 20, 30];\n    let p: raw i32 = unsafe raw i32(&a[0]);\n    unsafe {{ {step} }}\n    println($\"{{unsafe p[0]}}\");\n    return 0;\n}}\n"
+        )
+    };
+    let compound = program("p += 1;");
+    let plain = program("p = p + 1;");
+    let compound_build = compile_files("compound-step", "host", &compound, &[]);
+    assert_accepted("compound-step", &compound_build.run);
+    let plain_build = compile_files("plain-step", "host", &plain, &[]);
+    assert_accepted("plain-step", &plain_build.run);
+    let compound_stores = stores_into_p(&compound_build.c_path);
+    assert!(!compound_stores.is_empty(), "compound-step: no store into `p` was emitted");
+    assert_eq!(compound_stores, stores_into_p(&plain_build.c_path), "the compound step is emitted as its plain twin");
+    assert_eq!(build_and_run("compound-step", &compound_build.scratch, &compound_build.c_path), "20\n");
+}
+
+#[test]
+fn should_reject_a_compound_pointer_step_outside_unsafe() {
+    // A control: the base compiler already reports this.
+    let source = "\
+module m;
+func main(): i32 {
+    let a: i32[3] = [10, 20, 30];
+    let p: raw i32 = unsafe raw i32(&a[0]);
+    p += 1;
+    return 0;
+}
+";
+    let sites = reject("compound-step-outside", source);
+    assert_reports(
+        "compound-step-outside",
+        &sites,
+        &[("E10602", "pointer arithmetic requires 'unsafe'", site_in(source, "p += 1", "p"))],
+    );
+}
+
+#[test]
+fn should_accept_generic_pointer_arithmetic_inside_unsafe_at_a_raw_instance() {
+    let source = "\
+module m;
+import { println } from std.io;
+struct W<T> { v: T; }
+func f<T>(x: T, n: i32): T { unsafe { return x + n; } }
+func g<T>(c: W<T>, x: i32): T { unsafe { return c.v + x; } }
+func main(): i32 {
+    let a: i32[3] = [10, 20, 30];
+    let p: raw i32 = unsafe raw i32(&a[0]);
+    let q = f(p, 2);
+    println($\"{unsafe q[0]}\");
+    let r = g(W<raw i32> { v: p }, 2);
+    println($\"{unsafe r[0]}\");
+    return 0;
+}
+";
+    assert_eq!(accept_and_run("generic-pointer-step", source), "30\n30\n");
+}
+
+#[test]
+fn should_reject_generic_pointer_arithmetic_outside_unsafe_at_a_raw_instance() {
+    // A control: outside `unsafe` both bodies report the pointer rule.
+    let source = "\
+module m;
+struct W<T> { v: T; }
+func f<T>(x: T, n: i32): T { return x + n; }
+func g<T>(c: W<T>, x: i32): T { return c.v + x; }
+func main(): i32 {
+    let a: i32[3] = [10, 20, 30];
+    let p: raw i32 = unsafe raw i32(&a[0]);
+    let q = f(p, 2);
+    let r = g(W<raw i32> { v: p }, 2);
+    return 0;
+}
+";
+    let sites = reject("generic-pointer-step-outside", source);
+    let found = codes(&sites);
+    assert!(found.iter().any(|code| code == "E10602"), "generic-pointer-step-outside: {sites:?}");
+    assert!(
+        found.iter().all(|code| code == "E10602"),
+        "generic-pointer-step-outside: only the pointer rule reports: {sites:?}"
+    );
+}

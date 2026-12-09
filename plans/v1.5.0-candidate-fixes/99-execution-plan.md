@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-09 10:32
-> **Progress**: 8/37 tasks (21%)
+> **Progress**: 10/37 tasks (27%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -78,15 +78,16 @@ phases (AR-14).
 
 ## Phase 2: False rejections
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Phase baseline tree**: 9759743baf953f9e2913a0912defd4a52796916b
+> **Expected modification set**: `compiler/src/own/expr.rs`, `compiler/src/own/instance_check.rs`, `compiler/src/sema/ops.rs`, `compiler/tests/candidate_fixes_{spec,impl}_test.rs`, `docs/known-limitations.md`, `site/guide/known-limitations.md`, `CHANGELOG.md`, this plan · Scope mode: strict
 > **Reasoning**: high — the ownership stage's unsafe gate and the per-instance conversion; must not widen what `unsafe` allows
 
 ### Step 2.1: Specification tests
 
 **Reference**: 03-01 §Unsafe · AR-13
 
-- [ ] 2.1.1 [spec-author] Write ST-13, ST-14 in `compiler/tests/candidate_fixes_spec_test.rs`
-- [ ] 2.1.2 Run them on the phase baseline — the accepted forms fail (red); the outside-`unsafe` controls already report `E10602`
+- [x] 2.1.1 [spec-author] Write ST-13, ST-14 in `compiler/tests/candidate_fixes_spec_test.rs` ✅ (completed: 2026-12-09 10:32; 4 cases; written inline)
+- [x] 2.1.2 Run them on the phase baseline — the accepted forms fail (red); the outside-`unsafe` controls already report `E10602` ✅ (completed: 2026-12-09 10:32; red: ST-13 accepted form E10602; ST-14 accepted form E10200 'i32'→'raw i32' at both bodies; ST-14 outside-unsafe half reports E10602 plus the same false E10200 (red); control ST-13 outside half reports E10602 (passes))
 
 ### Step 2.2: Implementation
 
