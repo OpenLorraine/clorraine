@@ -651,7 +651,7 @@ const VBCC_INVOKERS: [&str; 6] = [
 fn every_vbcc_invoker_names_the_configuration_and_keeps_no_retry() {
     for invoker in VBCC_INVOKERS {
         let text = repository_file(invoker);
-        assert!(text.contains("/opt/amiga/bin/vc.config"), "{invoker} must pass the explicit vbcc configuration");
+        assert!(text.contains("/opt/amiga/bin/aos68k"), "{invoker} must pass the explicit vbcc configuration");
         for line in text.lines().filter(|line| line.contains("No config file!")) {
             let comment = line.trim_start().starts_with("//") || line.trim_start().starts_with('#');
             assert!(comment, "{invoker} still acts on `No config file!`: {line}");

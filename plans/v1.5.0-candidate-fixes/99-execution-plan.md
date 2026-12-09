@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 16:48
-> **Progress**: 32/37 tasks (86%)
+> **Last Updated**: 2026-12-09 18:34
+> **Progress**: 33/37 tasks (89%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -182,7 +182,7 @@ phases (AR-14).
 ### Step 5.3: Implementation tests & hardening
 
 - [x] 5.3.1 Gate selector unit tests for overlapping rules (a shim plus a gate script selects `verify` once) — `tools/gate/tests/` ✅ (completed: 2026-12-09 16:48; gate-test 20/20: shim + gate script → asan, verify once; two gate scripts in order; shared fixture + its gate script → each gate once; every sdk-* leg is a Makefile target)
-- [~] 5.3.2 CHANGELOG; the known-limitations row for a bare `vc +aos68k` (03-04 §vbcc; docs and site); phase review (correctness + amiga-platform reviewer); fixes ⏳ (implemented: 2026-12-09 16:48)
+- [x] 5.3.2 CHANGELOG; the known-limitations row for a bare `vc +aos68k` (03-04 §vbcc; docs and site); phase review (correctness + amiga-platform reviewer); fixes ✅ (completed: 2026-12-09 18:34; CHANGELOG; known-limitations row for a hand-typed vc +aos68k (docs and site); review: correctness (RV-001 major run.sh, RV-002/003 minor; fixed in f4e9bbde, re-review clean) + amiga-platform (SR-001 major → AR-22 explicit /opt/amiga/bin/aos68k, SR-002 = RV-001, SR-003 → #257); phase gate make gate BASE=2ab7359c (verify, incl. sdk-a500-gui: capture, crops, and report line unchanged — ST-26) passed; after AR-22: ST-24 rerun 400/400, bench-shape, repo smoke, corpus-amiga, c_name_integrity spec 29/29, evaluation_order spec 103/103 pass)
 
 **Task verify**: `make gate-test` and `cargo test --test candidate_fixes_impl_test`
 **Verify (gate)**: `make gate BASE=<phase baseline tree>` (selects `verify` for `examples/amiga/gui.clo`, which runs `sdk-a500-gui`, and for the changed gate scripts)

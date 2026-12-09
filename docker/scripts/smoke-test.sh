@@ -71,11 +71,11 @@ echo "ndk_probe.o built"
 
 echo "=== vbcc: C hello ==="
 vbcc_config=""
-# The SDK image's configuration first, named explicitly: found through vc's
-# own lookup for +aos68k it is missed at random ("No config file!").
+# The configuration `+aos68k` names, given by its path, first: vc's own
+# lookup for the bare name misses it at random ("No config file!").
 vbcc_candidates=(+aos68k +a68k)
-if [ -f /opt/amiga/bin/vc.config ]; then
-    vbcc_candidates=(+/opt/amiga/bin/vc.config "${vbcc_candidates[@]}")
+if [ -f /opt/amiga/bin/aos68k ]; then
+    vbcc_candidates=(+/opt/amiga/bin/aos68k "${vbcc_candidates[@]}")
 fi
 for cfg in "${vbcc_candidates[@]}"; do
     if vc "${cfg}" -c99 -O2 -o hello_vbcc hello.c >/dev/null 2>&1; then

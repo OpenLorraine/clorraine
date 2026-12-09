@@ -27,3 +27,6 @@
 | RV-001 (p5) | 5 | MAJOR | tools/gate run.sh placement | fixed |
 | RV-002 (p5) | 5 | MINOR | tools/gate/gate.py comment | fixed |
 | RV-003 (p5) | 5 | MINOR | tools/gate/tests comment | fixed |
+| SR-001 (p5, amiga) | 5 | MAJOR | vbcc configuration path (AR-22) | fixed |
+| SR-002 (p5, amiga) | 5 | MAJOR | tools/gate run.sh (same as RV-001) | fixed |
+| SR-003 (p5, amiga) | 5 | MINOR | bench-shape/smoke-test leg placement (#257) | deferred |

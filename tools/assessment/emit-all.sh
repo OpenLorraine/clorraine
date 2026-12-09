@@ -30,11 +30,11 @@ host_flags=(-std=c99 -O2 -ffunction-sections -fdata-sections)
 nix20=(-std=c99 -mcrt=nix20 -m68000 -fwrapv -O2 -ffunction-sections -fdata-sections)
 nix13=(-std=c99 -mcrt=nix13 -m68000 -fwrapv -O2 -ffunction-sections -fdata-sections)
 free=(-std=c99 -ffreestanding -fno-builtin -nostdlib -m68000 -fwrapv -O2)
-# The SDK image's vbcc configuration, named explicitly: found through vc's own
-# lookup for +aos68k it is missed at random ("No config file!").
+# The configuration `+aos68k` names, given by its path: vc's own lookup for
+# the bare name misses it at random ("No config file!").
 vbcc_target=+aos68k
-if [ -f /opt/amiga/bin/vc.config ]; then
-  vbcc_target=+/opt/amiga/bin/vc.config
+if [ -f /opt/amiga/bin/aos68k ]; then
+  vbcc_target=+/opt/amiga/bin/aos68k
 fi
 vbcc=("$vbcc_target" -c99 -O2 -cpu=68000 -I/opt/amiga/m68k-amigaos/ndk-include)
 

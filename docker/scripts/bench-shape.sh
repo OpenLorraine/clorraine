@@ -26,10 +26,10 @@ FIXTURE="${FIXTURE:-tools/perf/fixtures/shapes.clo}"
 
 GCC_FLAGS=(-std=c99 -mcrt=nix20 -m68000 -fwrapv -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -s -Wall -Wextra -Werror)
 GCC13_FLAGS=(-std=c99 -mcrt=nix13 -m68000 -fwrapv -O2 -ffunction-sections -fdata-sections -Wall -Wextra -Werror)
-# The SDK image's vbcc configuration, named explicitly: found through vc's own
-# lookup for +aos68k it is missed at random ("No config file!").
-if [ -f /opt/amiga/bin/vc.config ]; then
-    VBCC_TARGET=+/opt/amiga/bin/vc.config
+# The configuration `+aos68k` names, given by its path: vc's own lookup for
+# the bare name misses it at random ("No config file!").
+if [ -f /opt/amiga/bin/aos68k ]; then
+    VBCC_TARGET=+/opt/amiga/bin/aos68k
 else
     VBCC_TARGET=+aos68k
 fi

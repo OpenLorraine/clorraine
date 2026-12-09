@@ -388,10 +388,10 @@ fn m68k_leg(
     check_run(&leg, run.status.code(), &text(&run.stdout), &text(&run.stderr), expected)
 }
 
-/// The SDK image's vbcc configuration. Named explicitly, it is always read;
-/// found through `vc`'s own lookup for `+aos68k`, it is missed at random with
-/// `No config file!`.
-const VBCC_CONFIG: &str = "/opt/amiga/bin/vc.config";
+/// The SDK image's configuration for `+aos68k`, the compile matrix's vbcc
+/// line, given by its path: named this way it is always read, while `vc`'s own
+/// lookup for the bare name misses it at random with `No config file!`.
+const VBCC_CONFIG: &str = "/opt/amiga/bin/aos68k";
 
 /// The vbcc leg: emit for `hosted-amiga` and build it with the vbcc line of
 /// the compile matrix, naming the image's configuration when it exists. Only
