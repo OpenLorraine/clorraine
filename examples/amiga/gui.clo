@@ -107,30 +107,30 @@ func runGui(): GuiResult {
     clear(screen, 0);
 
     let badWindow: Window? = openWindow(screen, -1, 0, 100, 100,
-                                        toCString(stringOf("bad")));
+                                        "bad");
     if (badWindow != null) {
         return failedAt(2);
     }
 
     let window: Window? = openWindow(screen, 32, 32, 576, 208,
-                                      toCString(stringOf("Clorraine GUI")));
+                                      "Clorraine GUI");
     if (window == null) {
         return failedAt(3);
     }
 
     let badButton: bool = addButton(window, 1000, 0, 20, 20,
-                                    toCString(stringOf("x")), 1);
+                                    "x", 1);
     if (badButton) {
         return failedAt(4);
     }
     let badString: bool = addString(window, 0, 0, 20, 20,
-                                    toCString(stringOf("x")),
-                                    toCString(stringOf("y")), 0, 2);
+                                    "x",
+                                    "y", 0, 2);
     if (badString) {
         return failedAt(5);
     }
     let badId: bool = addButton(window, 0, 0, 20, 20,
-                                toCString(stringOf("x")), 0);
+                                "x", 0);
     if (badId) {
         return failedAt(6);
     }
@@ -141,7 +141,7 @@ func runGui(): GuiResult {
         return failedAt(7);
     }
 
-    let font: Font? = openFont(toCString(stringOf("topaz.font")), 8, 0);
+    let font: Font? = openFont("topaz.font", 8, 0);
     if (font == null) {
         font = defaultFont();
     }
@@ -165,13 +165,13 @@ func runGui(): GuiResult {
 
     windowText(window, font, 20, 68, 1, bytes(stringOf("Name:")));
     let field: bool = addString(window, 72, 62, 320, 20,
-                                toCString(stringOf("")),
-                                toCString(stringOf("")), 32, 2);
+                                "",
+                                "", 32, 2);
     if (!field) {
         return failedAt(9);
     }
     let button: bool = addButton(window, 20, 94, 150, 24,
-                                 toCString(stringOf("Say hello")), 1);
+                                 "Say hello", 1);
     if (!button) {
         return failedAt(10);
     }
@@ -183,25 +183,25 @@ func runGui(): GuiResult {
     windowText(window, font, 20, 152, 5,
                bytes(stringOf("H  Hello        A  About        Q  Quit")));
 
-    let file: i32 = addMenu(window, toCString(stringOf("File")));
+    let file: i32 = addMenu(window, "File");
     if (file != 0) {
         return failedAt(11);
     }
-    let hello: bool = addMenuItemKey(window, file, toCString(stringOf("Hello")),
+    let hello: bool = addMenuItemKey(window, file, "Hello",
                                      10, u8(72));
     if (!hello) {
         return failedAt(12);
     }
-    let quit: bool = addMenuItemKey(window, file, toCString(stringOf("Quit")),
+    let quit: bool = addMenuItemKey(window, file, "Quit",
                                     11, u8(81));
     if (!quit) {
         return failedAt(13);
     }
-    let help: i32 = addMenu(window, toCString(stringOf("Help")));
+    let help: i32 = addMenu(window, "Help");
     if (help != 1) {
         return failedAt(14);
     }
-    let about: bool = addMenuItemKey(window, help, toCString(stringOf("About")),
+    let about: bool = addMenuItemKey(window, help, "About",
                                      20, u8(65));
     if (!about) {
         return failedAt(15);
@@ -213,7 +213,7 @@ func runGui(): GuiResult {
     if (!activateGadget(window, 2)) {
         return failedAt(16);
     }
-    if (!saveScreen(screen, toCString(stringOf("DF0:gui.cscr")))) {
+    if (!saveScreen(screen, "DF0:gui.cscr")) {
         return failedAt(17);
     }
     mark("ready");
@@ -239,7 +239,7 @@ func runGui(): GuiResult {
             }
             if (event.gadget == 1 || event.gadget == 2) {
                 let answer: bool = askYesNo(window,
-                                            toCString(stringOf("Continue?")));
+                                            "Continue?");
                 if (answer) {
                     reqCount = reqCount + 1;
                     drawStatus(window, font, bytes(stringOf("yes")));
@@ -257,7 +257,7 @@ func runGui(): GuiResult {
                 running = false;
             } else if (event.menu == 20) {
                 let aboutAnswer: bool =
-                    askYesNo(window, toCString(stringOf("Clorraine GUI / A500")));
+                    askYesNo(window, "Clorraine GUI / A500");
                 if (aboutAnswer) {
                     reqCount = reqCount + 1;
                 }
@@ -290,7 +290,7 @@ func main(): i32 {
         $"gui: ok win {result.win} gad {result.gad} menu {result.menu} str {result.chars} req {result.req}";
     println(line);
     {
-        let file: File? = createFile(toCString(stringOf("DF0:gui.txt")));
+        let file: File? = createFile("DF0:gui.txt");
         if (file != null) {
             writeBytes(file, bytes(line));
         }
