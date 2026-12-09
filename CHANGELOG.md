@@ -74,7 +74,9 @@ did not build, computed a wrong value, or silently dropped code.
   are now rejected too, exactly as the `let` is: a typed constant of another
   type whose value happens to fit (`case K:` with `K: u8 = 100` on an `i8`),
   `case 1:` on an enum or a `bool` (also at such a generic instance),
-  `case Color.green:` on an `i32`, and `case sizeof(i32):` on a `u8`.
+  `case Color.green:` on an `i32` with the module's own `Color`, and
+  `case sizeof(i32):` on a `u8`. A member of an imported enum is not judged
+  yet (#258).
 - A generic ordering, arithmetic, or `-`/`~` whose operand is a mixed
   generic operation (`(x + y) < z`, `(x + y) / z`, `~(x + y)`) is judged by
   the type the instance computes for it, and reports `E10200` or `E10222`

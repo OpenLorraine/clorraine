@@ -160,7 +160,8 @@ Examples include:
   takes the instance type, so `x < 1` and `x + 1` with `x: T` are accepted
   where the concrete `f < 1` reports `E10200`; write `1.0` (issue #225).
 - Generic `unsafe { return x + n; }` at a `raw` instance reports a false
-  `E10200`, and `let r = x + y;` there emits C that does not build; write
+  `E10200`, and `let r = x + y;` or `(x + n) == z` there emits C that does
+  not build; write
   the pointer arithmetic in a concrete function or use a literal offset
   (issue #236).
 - A generic `x + y` over two operand types that unify (`u16` and `u8`) is
@@ -174,6 +175,9 @@ Examples include:
   not build; call `ap(dbl, 3)` (issue #218).
 - A dot call on a member of an imported enum (`Color.green.name()`) emits C
   that does not build; call `name(Color.green)` (issue #244).
+- A member of an imported enum has no type, so a wrong conversion or `case`
+  label with it is accepted and a generic call with it does not build
+  (issue #258).
 - `c.v == - -0xFFFFFFFF` with `c: U` at a float member compares the
   `i32`-wrapped value; the concrete form reports `E10202` (issue #246).
 - A `switch` on a float scrutinee emits C that does not build (issue #247).

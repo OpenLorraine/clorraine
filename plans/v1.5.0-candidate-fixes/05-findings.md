@@ -33,3 +33,5 @@
 | RV-001 (close-out) | 6 | MINOR | CHANGELOG #240 vbcc names; KL #243 row | fixed |
 | RV-002 (close-out) | 6 | MINOR | CHANGELOG case-label Breaking marker | fixed |
 | RV-003 (close-out) | 6 | MINOR | KL #148 row | fixed |
+| SR-001 (close-out) | 6 | MINOR | CHANGELOG label claim; KL #258 | fixed |
+| SR-002 (close-out) | 6 | MINOR | KL #236 comparison form | fixed |
