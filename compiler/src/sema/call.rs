@@ -1961,10 +1961,13 @@ impl Checker<'_, '_> {
             );
         }
         for arg in args {
-            let ty = self.check_value(&arg.value, None);
+            let recorded = self.check_value(&arg.value, None);
             if args.len() != 1 {
                 continue;
             }
+            // An imported enum member is judged with its enum type, as the
+            // module-local member is.
+            let ty = self.judged_type(&arg.value, &recorded);
             // The explicit converter applies the same formattability rule as a
             // template placeholder. A null-shaped value has no concrete
             // formattable type; an opaque member or index over a parameter has

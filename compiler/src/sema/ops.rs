@@ -83,6 +83,13 @@ impl Checker<'_, '_> {
         } else {
             self.check_value(operand, None)
         };
+        // An imported enum member is judged with its enum type by the
+        // operators that judge their operand, as the module-local member is;
+        // taking an address or dereferencing keeps the recorded type.
+        let ty = match op {
+            UnaryOp::AddressOf | UnaryOp::Deref => ty,
+            _ => self.judged_type(operand, &ty),
+        };
         match op {
             UnaryOp::Not => {
                 if crate::types::is_null_shaped(&ty) {
@@ -148,7 +155,10 @@ impl Checker<'_, '_> {
     /// Requires a `bool` condition, as [`Checker::require_bool`] does, and
     /// records a condition only an instance can judge.
     pub(super) fn require_condition(&mut self, condition: &Expr, ty: &Ty) {
-        self.require_bool(ty, condition.span);
+        // An imported enum member is no `bool`, as the module-local member is
+        // none.
+        let judged = self.judged_type(condition, ty);
+        self.require_bool(&judged, condition.span);
         self.record_opaque_condition(condition, ty);
     }
 
@@ -229,6 +239,12 @@ impl Checker<'_, '_> {
                 self.check_value(right, None),
             )
         };
+        // An imported enum member, or a local judged as one, is an operand of
+        // the enum type, as the module-local member is. Every operator but
+        // `==` and `!=` rejects an enum operand, and those two give `bool`
+        // either way, so an accepted expression keeps its recorded type.
+        let left_ty = self.judged_type(left, &left_ty);
+        let right_ty = self.judged_type(right, &right_ty);
         // A literal operand of `&&` or `||` keeps its own type next to a type
         // parameter, so the condition rule rejects it exactly as it rejects
         // `b && 1`.
@@ -993,6 +1009,13 @@ impl Checker<'_, '_> {
         self.require_condition(condition, &condition_ty);
         let then_ty = self.check_value(then_value, expected);
         let else_ty = self.check_value(else_value, expected);
+        // An arm that is an imported enum member is judged with its enum type,
+        // so the arms agree or report as the module-local member's arms do.
+        // The recorded arm types stay what the site records and returns: a
+        // conditional of two such members keeps the type the emitter reads.
+        let then_judged = self.judged_type(then_value, &then_ty);
+        let else_judged = self.judged_type(else_value, &else_ty);
+        let judged_arm = then_judged != then_ty || else_judged != else_ty;
         let mut null_reported = if let Some(expected) = expected {
             self.report_null_conditional_arm(&then_ty, expected, then_value.span)
                 | self.report_null_conditional_arm(&else_ty, expected, else_value.span)
@@ -1004,18 +1027,18 @@ impl Checker<'_, '_> {
         // the empty state rejects the null at its own span; a view-like result
         // keeps the empty state, and a handle/`Box` result is nullable and is
         // judged later at the use.
-        let settled_is_bool = crate::types::conditional_result(&then_ty, &else_ty)
+        let settled_is_bool = crate::types::conditional_result(&then_judged, &else_judged)
             .is_some_and(|result| result.is_bool());
         if expected.is_none() && (!in_condition || settled_is_bool) {
             if matches!(
-                crate::types::settle_null_arm(&then_ty, &else_ty),
+                crate::types::settle_null_arm(&then_judged, &else_judged),
                 Some(crate::types::NullArmSettlement::NotAllowed)
             ) {
                 self.report_null_literal(then_value.span);
                 null_reported = true;
             }
             if matches!(
-                crate::types::settle_null_arm(&else_ty, &then_ty),
+                crate::types::settle_null_arm(&else_judged, &then_judged),
                 Some(crate::types::NullArmSettlement::NotAllowed)
             ) {
                 self.report_null_literal(else_value.span);
@@ -1070,6 +1093,19 @@ impl Checker<'_, '_> {
                 self.conditional_index.insert(key, self.conditional_arms.len());
                 self.conditional_arms.push(arms);
             }
+        }
+        if judged_arm && !null_reported && crate::types::conditional_result(&then_judged, &else_judged).is_none() {
+            self.error(
+                "E10200",
+                format!(
+                    "cannot convert '{}' to '{}' implicitly",
+                    else_judged.display(),
+                    then_judged.display()
+                ),
+                "use an explicit cast `T(expr)`",
+                else_value.span,
+            );
+            return then_ty;
         }
         if let Some(result) = crate::types::conditional_result(&then_ty, &else_ty) {
             return result;
@@ -1252,6 +1288,11 @@ impl Checker<'_, '_> {
             }
             _ => {
                 let value_ty = self.check_value(value, None);
+                // `x op= y` is `x = x op y`, so an imported enum member on
+                // either side is an operand of the enum type, as in the
+                // equivalent binary operator.
+                let target_ty = self.judged_type(target, &target_ty);
+                let value_ty = self.judged_type(value, &value_ty);
                 // `x op= null` is `x = x op null`, and no arithmetic operator
                 // takes the null shape, so it reports as the plain operator
                 // does, before a pointer target could take it as an offset.

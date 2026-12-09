@@ -145,6 +145,7 @@ impl Checker<'_, '_> {
                 // An initializer that reads a member of an opaque value gives
                 // the binding that read's type at each instance.
                 let provenance = self.opaque_member_read(value, &ty);
+                let judged = self.inferred_judgment(value, &ty);
                 if super::needs_raw_cast_origin(&ty) {
                     // An unresolved initializer keeps its shape so a later raw
                     // cast through this binding can follow a substituted box.
@@ -155,6 +156,9 @@ impl Checker<'_, '_> {
                 }
                 if let Some(provenance) = provenance {
                     self.set_binding_provenance(&decl.name, provenance);
+                }
+                if let Some(judged) = judged {
+                    self.set_binding_judged(&decl.name, judged);
                 }
             }
             (None, None) => self.declare(&decl.name, Ty::unknown()),
@@ -230,7 +234,28 @@ impl Checker<'_, '_> {
         // initializer is: the value's move may not escape, so the capture rule
         // is recorded here for the per-instance judgment.
         self.record_generic_capture_move(&decl.value);
+        let judged = match decl.ty {
+            Some(_) => None,
+            None => self.inferred_judgment(&decl.value, &ty),
+        };
         self.declare(&decl.name, ty);
+        if let Some(judged) = judged {
+            self.set_binding_judged(&decl.name, judged);
+        }
+    }
+
+    /// The enum an inferred local is judged as when its initializer `value`,
+    /// recorded as `ty`, is judged as one: an imported or module-qualified
+    /// member, a local judged as one, or a conditional of such values.
+    ///
+    /// The local's recorded type stays the initializer's, so its emitted
+    /// declaration is unchanged; its reads are judged as the module-local
+    /// enum's would be.
+    fn inferred_judgment(&self, value: &Expr, ty: &Ty) -> Option<Ty> {
+        if !ty.is_unknown() || ty.nullable {
+            return None;
+        }
+        self.judged_enum(value)
     }
 
     /// Checks an `if` statement, including a chained `else if`.
@@ -339,6 +364,9 @@ impl Checker<'_, '_> {
     /// checked through its own call, with labels of its own.
     fn check_switch(&mut self, decl: &SwitchStmt) {
         let scrutinee = self.check_value(&decl.scrutinee, None);
+        // A scrutinee that is an imported enum member, or a local judged as
+        // one, takes labels of that enum, as the module-local scrutinee does.
+        let judged_scrutinee = self.judged_type(&decl.scrutinee, &scrutinee);
         let mut values = BTreeSet::new();
         let mut has_default = false;
         for clause in &decl.clauses {
@@ -356,7 +384,7 @@ impl Checker<'_, '_> {
                     // each instance.
                     let saved_const_context = self.in_const_context;
                     self.in_const_context = true;
-                    self.check_into_slot(value, &scrutinee);
+                    self.check_into_slot(value, &judged_scrutinee);
                     self.in_const_context = saved_const_context;
                     if self.diagnostics.error_count() == errors {
                         self.check_distinct_label(value, &scrutinee, &mut values);

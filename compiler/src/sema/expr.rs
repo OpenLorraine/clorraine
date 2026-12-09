@@ -322,6 +322,53 @@ impl Checker<'_, '_> {
         declared.then(|| name.clone())
     }
 
+    /// The type the checker judges `expr` as, given its recorded type `ty`.
+    ///
+    /// An imported or module-qualified enum member (`Color.blue` after
+    /// `import { Color } from lib;`, or `lib.Color.blue`) is recorded as
+    /// unknown, because the ownership stage and the emitter read the recorded
+    /// type and must keep writing what they write today. It still denotes a
+    /// member of that enum, so a conversion, a `case` label, an operator, a
+    /// condition, and text formatting judge it with the enum type and report
+    /// what the module-local `Color.blue` reports. A local initialized from
+    /// such a value is judged the same way. Every other expression is judged
+    /// as recorded.
+    pub(super) fn judged_type(&self, expr: &Expr, ty: &Ty) -> Ty {
+        if !ty.is_unknown() || ty.nullable {
+            return ty.clone();
+        }
+        self.judged_enum(expr).unwrap_or_else(|| ty.clone())
+    }
+
+    /// The enum type `expr` is judged as when its recorded type is unknown:
+    /// an imported or module-qualified member of a declared enum, a local
+    /// judged as one, an `unsafe` wrapper of either, or a conditional whose
+    /// arms are both judged as the same enum. `None` for anything else,
+    /// including a member the enum does not declare, which has already
+    /// reported.
+    pub(super) fn judged_enum(&self, expr: &Expr) -> Option<Ty> {
+        match &expr.kind {
+            ExprKind::Qualified(name) => {
+                let (member, head) = name.segments.split_last()?;
+                let enum_name = self.imported_or_qualified_enum(head)?;
+                self.table
+                    .enum_has_member(&enum_name, member)
+                    .then(|| Ty::enum_(enum_name))
+            }
+            ExprKind::Name(name) => self.binding_judged(name),
+            ExprKind::Unsafe(inner) => self.judged_enum(inner),
+            ExprKind::Conditional {
+                then_value,
+                else_value,
+                ..
+            } => {
+                let then_ty = self.judged_enum(then_value)?;
+                (self.judged_enum(else_value)? == then_ty).then_some(then_ty)
+            }
+            _ => None,
+        }
+    }
+
     /// True when `expr` is a dotted path that names a type rather than a
     /// value, which its typing has already reported: its head denotes only a
     /// type, or a module path reaches a type ([`Self::module_type_path`]).
@@ -744,7 +791,10 @@ impl Checker<'_, '_> {
         while let ExprKind::Unsafe(inner) = &read.kind {
             read = inner;
         }
-        if ty.is_unknown() {
+        // An imported enum member, or a local judged as one, converts as the
+        // module-local member does; it is no read on an opaque base.
+        let judged = self.judged_type(expr, &ty);
+        if judged.is_unknown() {
             if let Some(name) = member_read_name(read) {
                 if let Some(function) = self.function_name.clone() {
                     self.opaque_member_uses.push(OpaqueMemberUse {
@@ -766,9 +816,9 @@ impl Checker<'_, '_> {
         // site keeps the destination the instance audit substitutes.
         let deferred_conditional = self.note_conditional_destination(expr, expected);
         if !deferred_conditional {
-            self.record_deferred_conversion_with(&ty, expected, expr.span, literal, false);
+            self.record_deferred_conversion_with(&judged, expected, expr.span, literal, false);
         }
-        self.check_conversion(&ty, expected, expr.span);
+        self.check_conversion(&judged, expected, expr.span);
         ty
     }
 
@@ -2254,7 +2304,10 @@ impl Checker<'_, '_> {
                 if first_placeholder.is_none() {
                     first_placeholder = Some(expr.span);
                 }
-                let ty = self.check_value(expr, None);
+                let recorded = self.check_value(expr, None);
+                // An imported enum member is judged with its enum type, as
+                // the module-local member is.
+                let ty = self.judged_type(expr, &recorded);
                 // A concrete non-formattable type is E10500. An opaque member
                 // or index expression is rejected too, rather than emitting a
                 // nonexistent converter at the instance. The gate uses the

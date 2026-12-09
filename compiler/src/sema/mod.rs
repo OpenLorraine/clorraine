@@ -993,6 +993,14 @@ struct Binding {
     /// never replaces it: an inferred binding's type comes from its
     /// initializer alone.
     provenance: Option<(String, Span)>,
+    /// The enum type an inferred local is judged as, when its initializer is
+    /// an imported or module-qualified enum member (or a value judged as
+    /// one) whose recorded type stays unknown.
+    ///
+    /// The recorded type is what the ownership stage and the emitter read, so
+    /// it is left unknown; the checker's own judgments of the local's reads
+    /// use this type instead, as they would for a module-local enum.
+    judged: Option<Ty>,
 }
 
 /// True when a binding's type is open enough that a raw cast through it needs
@@ -1572,6 +1580,7 @@ impl<'a, 'd> Checker<'a, 'd> {
                     lend,
                     origin: None,
                     provenance: None,
+                    judged: None,
                 },
             );
         }
@@ -1590,6 +1599,7 @@ impl<'a, 'd> Checker<'a, 'd> {
                     lend: false,
                     origin: Some(origin),
                     provenance: None,
+                    judged: None,
                 },
             );
         }
@@ -1615,6 +1625,7 @@ impl<'a, 'd> Checker<'a, 'd> {
                     lend,
                     origin: Some(origin),
                     provenance: None,
+                    judged: None,
                 },
             );
         }
@@ -1626,6 +1637,25 @@ impl<'a, 'd> Checker<'a, 'd> {
         if let Some(binding) = self.scopes.last_mut().and_then(|scope| scope.get_mut(name)) {
             binding.provenance = Some(provenance);
         }
+    }
+
+    /// Records the enum type an inferred local in the innermost scope is
+    /// judged as.
+    fn set_binding_judged(&mut self, name: &str, judged: Ty) {
+        if let Some(binding) = self.scopes.last_mut().and_then(|scope| scope.get_mut(name)) {
+            binding.judged = Some(judged);
+        }
+    }
+
+    /// The enum type the innermost binding of `name` is judged as, when it
+    /// has one.
+    fn binding_judged(&self, name: &str) -> Option<Ty> {
+        for scope in self.scopes.iter().rev() {
+            if let Some(binding) = scope.get(name) {
+                return binding.judged.clone();
+            }
+        }
+        None
     }
 
     /// The member read the innermost binding of `name` was initialized from,
