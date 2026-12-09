@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 13:26
-> **Progress**: 14/37 tasks (37%)
+> **Last Updated**: 2026-12-09 13:28
+> **Progress**: 16/37 tasks (43%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -106,15 +106,16 @@ phases (AR-14).
 
 ## Phase 3: Header macros
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Phase baseline tree**: fa90408d6141cd13d6b070d0b71f283c28224fe1
+> **Expected modification set**: `compiler/src/codegen.rs`, `compiler/src/codegen/c_macros.txt` (new), `compiler/tests/c_name_integrity_impl_test.rs`, `compiler/tests/candidate_fixes_{spec,impl}_test.rs`, `docs/known-limitations.md`, `site/guide/known-limitations.md`, `CHANGELOG.md`, this plan · Scope mode: strict
 > **Reasoning**: high — a codegen-stage check and a new committed data list kept complete per compile leg
 
 ### Step 3.1: Specification tests
 
 **Reference**: 03-02 · AR-3, AR-6
 
-- [ ] 3.1.1 [spec-author] Write ST-15, ST-16 in `compiler/tests/candidate_fixes_spec_test.rs` and ST-17 in `compiler/tests/c_name_integrity_impl_test.rs`
-- [ ] 3.1.2 Run them on the phase baseline — ST-15 and ST-17 fail (red); ST-16 passes (control)
+- [x] 3.1.1 [spec-author] Write ST-15, ST-16 in `compiler/tests/candidate_fixes_spec_test.rs` and ST-17 in `compiler/tests/c_name_integrity_impl_test.rs` ✅ (completed: 2026-12-09 13:28; ST-15, ST-16 in candidate_fixes_spec_test; ST-17 (list shape + per-leg completeness, and the rc24 case) in c_name_integrity_impl_test)
+- [x] 3.1.2 Run them on the phase baseline — ST-15 and ST-17 fail (red); ST-16 passes (control) ✅ (completed: 2026-12-09 13:28; red: ST-15 accepted (exit 0); ST-17 list check and completeness fail (2329 name/profile pairs missing from the empty list); control ST-16 passes)
 
 ### Step 3.2: Implementation
 

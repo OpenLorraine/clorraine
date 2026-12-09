@@ -837,3 +837,75 @@ func main(): i32 {
         "generic-pointer-step-outside: only the pointer rule reports: {sites:?}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// An `ffi` binding to a name the target's headers define as a macro.
+//
+// A function-like macro of the compiling profile's headers expands the
+// emitted prototype, so the binding is rejected at its declaration with
+// `E11101` and a help that names the macro. A name only another profile's
+// headers define stays bindable.
+// ---------------------------------------------------------------------------
+
+/// A module `probe.av` that binds `AvailMem` through `ffi` and calls it.
+const AVAILMEM_BINDING: &str = "\
+module probe.av;
+ffi execmem {
+    func AvailMem(requirements: u32): u32;
+}
+func main(): i32 {
+    let free = AvailMem(0);
+    if (free == 0) { return 1; }
+    return 0;
+}
+";
+
+#[test]
+fn should_reject_an_ffi_binding_to_a_header_macro_of_the_compiling_profile() {
+    let compiled = compile_files("macro-binding", "hosted-amiga", AVAILMEM_BINDING, &[]);
+    assert_eq!(
+        compiled.run.status.code(),
+        Some(1),
+        "macro-binding: expected a rejection; stderr:\n{}",
+        tail(&compiled.run.stderr)
+    );
+    assert!(!compiled.c_path.exists(), "macro-binding: a rejected program wrote C");
+    let sites = compiled.run.error_sites();
+    assert_reports(
+        "macro-binding",
+        &sites,
+        &[(
+            "E11101",
+            "duplicate declaration of 'AvailMem' in module 'probe.av'",
+            site_in(AVAILMEM_BINDING, "func AvailMem", "AvailMem"),
+        )],
+    );
+    let help = compiled
+        .run
+        .stderr
+        .lines()
+        .find(|line| line.trim_start().starts_with("help:"))
+        .unwrap_or_default();
+    assert!(help.contains("macro"), "macro-binding: the help must name the header macro: {help:?}");
+}
+
+#[test]
+fn should_accept_an_ffi_binding_no_header_defines_and_a_macro_of_another_profile() {
+    // Controls: a name no header defines is the user's to link, and
+    // `AvailMem` is a macro only in the Amiga headers.
+    let unlisted = "\
+module probe.helper;
+ffi helper {
+    func clorraineProbeHelper(n: i32): i32;
+}
+func main(): i32 { return clorraineProbeHelper(1); }
+";
+    for profile in ["host", "hosted-amiga"] {
+        let compiled = compile_files("unlisted-binding", profile, unlisted, &[]);
+        assert_accepted(&format!("unlisted-binding {profile}"), &compiled.run);
+        assert!(compiled.c_path.exists(), "unlisted-binding {profile}: no C was written");
+    }
+    let compiled = compile_files("other-profile-macro", "host", AVAILMEM_BINDING, &[]);
+    assert_accepted("other-profile-macro", &compiled.run);
+    assert!(compiled.c_path.exists(), "other-profile-macro: no C was written");
+}

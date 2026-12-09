@@ -28,6 +28,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// The committed list of header and runtime names, one per line, sorted.
 const C_NAMES: &str = include_str!("../src/codegen/c_names.txt");
 
+/// The committed list of function-like header macros: one name per line,
+/// sorted, each followed by a tab and the profiles whose units define it.
+const C_MACROS: &str = include_str!("../src/codegen/c_macros.txt");
+
 /// The fixed program every leg emits.
 ///
 /// It imports nothing, so the unit holds exactly the runtime prefix, the
@@ -2128,4 +2132,131 @@ fn should_list_every_rc24_header_name_when_the_rc24_root_is_given() {
         );
     }
     assert_legs_covered(&legs);
+    assert_macros_listed(&legs);
+}
+
+// ---------------------------------------------------------------------------
+// Function-like header macros.
+//
+// A function-like macro the unit's headers define expands an `ffi`
+// prototype of the same name, so the checker rejects such a binding for the
+// profiles whose units define it. Those names are data too: the sorted list
+// in `compiler/src/codegen/c_macros.txt`, re-derived here from each leg's
+// `-dM` report of the emitted unit (never from a whole header directory,
+// whose macros the unit does not include).
+// ---------------------------------------------------------------------------
+
+/// The committed macro list: each name with its profiles, in file order.
+fn committed_macros() -> Vec<(&'static str, BTreeSet<&'static str>)> {
+    C_MACROS
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let (name, profiles) = line
+                .split_once('\t')
+                .unwrap_or_else(|| panic!("c_macros.txt: `{line}` has no tab before its profiles"));
+            (name, profiles.split(' ').collect())
+        })
+        .collect()
+}
+
+/// The name a `-dM` line defines as a function-like macro: `#define NAME(`
+/// with no blank before the parameter list.
+fn function_like_name(line: &str) -> Option<&str> {
+    let name = defined_name(line)?;
+    let rest = line.trim_start().strip_prefix('#')?.trim_start().strip_prefix("define")?.trim_start();
+    rest[name.len()..].starts_with('(').then_some(name)
+}
+
+/// Every function-like macro the leg's view of the emitted unit defines, at
+/// every optimization level the leg is read with.
+fn function_like_macros(leg: &Leg) -> BTreeSet<String> {
+    let scratch = ScratchDir::new(&format!("macros-{}", leg.name.replace(' ', "-")));
+    let c_path = emit_sample(&scratch, leg.profile);
+    let levels: Vec<Option<&str>> = if leg.levels.is_empty() {
+        vec![None]
+    } else {
+        leg.levels.iter().copied().map(Some).collect()
+    };
+    let mut names = BTreeSet::new();
+    for level in levels {
+        let mut extra: Vec<&str> = level.into_iter().collect();
+        extra.extend(["-E", "-dM"]);
+        for line in run_compiler(leg, &extra, &c_path).lines() {
+            if let Some(name) = function_like_name(line) {
+                names.insert(name.to_owned());
+            }
+        }
+    }
+    names
+}
+
+/// Asserts every function-like macro each leg's unit defines is listed for
+/// the leg's profile, naming each missing one.
+///
+/// The failure prints one `missing: <name>\t<profile>` line per pair, so the
+/// list can be extended from the log.
+fn assert_macros_listed(legs: &[Leg]) {
+    let listed: BTreeMap<&str, BTreeSet<&str>> = committed_macros().into_iter().collect();
+    let mut missing: BTreeMap<(String, &str), Vec<&str>> = BTreeMap::new();
+    for leg in legs {
+        for name in function_like_macros(leg) {
+            if !listed.get(name.as_str()).is_some_and(|profiles| profiles.contains(leg.profile)) {
+                missing.entry((name, leg.profile)).or_default().push(leg.name);
+            }
+        }
+    }
+    if missing.is_empty() {
+        return;
+    }
+    let lines: Vec<String> = missing
+        .iter()
+        .map(|((name, profile), legs)| format!("missing: {name}\t{profile} ({})", legs.join(", ")))
+        .collect();
+    panic!(
+        "{} function-like header macros are not in compiler/src/codegen/c_macros.txt:\n{}",
+        missing.len(),
+        lines.join("\n")
+    );
+}
+
+/// The macro list names `AvailMem` for both Amiga profiles, does not list a
+/// macro only a header directory the unit never includes defines (`abs` on
+/// host), and is sorted bytewise with known profiles only.
+#[test]
+fn should_list_header_macros_by_profile_when_the_macro_list_is_read() {
+    let macros = committed_macros();
+    let avail = macros
+        .iter()
+        .find(|(name, _)| *name == "AvailMem")
+        .map(|(_, profiles)| profiles.clone())
+        .unwrap_or_default();
+    assert!(
+        avail.contains("hosted-amiga") && avail.contains("hosted-amiga-13"),
+        "AvailMem must be listed for both Amiga profiles: {avail:?}"
+    );
+    assert!(
+        !macros.iter().any(|(name, profiles)| *name == "abs" && profiles.contains("host")),
+        "abs is not a host macro"
+    );
+    let names: Vec<&str> = macros.iter().map(|(name, _)| *name).collect();
+    let mut sorted = names.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(names, sorted, "c_macros.txt must be sorted bytewise with each name once");
+}
+
+/// Every function-like macro the SDK image's legs define is in the macro
+/// list for the leg's profile.
+#[test]
+fn should_list_every_function_like_macro_when_any_sdk_leg_preprocesses_the_unit() {
+    let mut present = Vec::new();
+    for leg in sdk_legs() {
+        if tool_available(&leg.compiler) {
+            present.push(leg);
+        } else {
+            eprintln!("skip: {} ({} is absent)", leg.name, leg.compiler);
+        }
+    }
+    assert_macros_listed(&present);
 }
