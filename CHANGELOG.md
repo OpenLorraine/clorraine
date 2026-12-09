@@ -69,12 +69,12 @@ did not build, computed a wrong value, or silently dropped code.
   `let x: T = label;` is: `case ~0:` and `case 200 + 100:` on a `u8`, or a
   `u8` constant on an `i8`, report `E10200`, and a label that does not fit
   reports `E10202` (#233, #234). In a generic body each instance judges its
-  labels: `case 257:` at a `u8` instance reports `E10202` (#229). Labels
-  that built before but are not valid initializers of the scrutinee's type
+  labels: `case 257:` at a `u8` instance reports `E10202` (#229).
+  **Breaking:** labels that built before but are not valid initializers of the scrutinee's type
   are now rejected too, exactly as the `let` is: a typed constant of another
   type whose value happens to fit (`case K:` with `K: u8 = 100` on an `i8`),
-  `case 1:` on an enum or a `bool`, `case Color.green:` on an `i32`, and
-  `case sizeof(i32):` on a `u8`.
+  `case 1:` on an enum or a `bool` (also at such a generic instance),
+  `case Color.green:` on an `i32`, and `case sizeof(i32):` on a `u8`.
 - A generic ordering, arithmetic, or `-`/`~` whose operand is a mixed
   generic operation (`(x + y) < z`, `(x + y) / z`, `~(x + y)`) is judged by
   the type the instance computes for it, and reports `E10200` or `E10222`
@@ -98,7 +98,10 @@ did not build, computed a wrong value, or silently dropped code.
   `E11101 duplicate declaration of 'AvailMem' in module '…'` with a help
   that names the macro; its prototype did not build (#240). The names are
   the new committed list `compiler/src/codegen/c_macros.txt`; a name listed
-  only for the Amiga profiles stays bindable on `host`.
+  only for the Amiga profiles stays bindable on `host`. **Breaking:** on
+  `hosted-amiga` the list also holds the C library functions vbcc's headers
+  define as macros (`memcpy`, `strlen`, `labs`, …), so binding one of those
+  is rejected there, including some that built with m68k GCC.
 
 ### Diagnostics
 

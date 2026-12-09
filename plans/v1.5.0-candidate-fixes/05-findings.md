@@ -30,3 +30,6 @@
 | SR-001 (p5, amiga) | 5 | MAJOR | vbcc configuration path (AR-22) | fixed |
 | SR-002 (p5, amiga) | 5 | MAJOR | tools/gate run.sh (same as RV-001) | fixed |
 | SR-003 (p5, amiga) | 5 | MINOR | bench-shape/smoke-test leg placement (#257) | deferred |
+| RV-001 (close-out) | 6 | MINOR | CHANGELOG #240 vbcc names; KL #243 row | fixed |
+| RV-002 (close-out) | 6 | MINOR | CHANGELOG case-label Breaking marker | fixed |
+| RV-003 (close-out) | 6 | MINOR | KL #148 row | fixed |
