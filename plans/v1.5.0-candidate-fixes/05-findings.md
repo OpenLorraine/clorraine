@@ -19,3 +19,4 @@
 | RV-004 (p3) | 3 | MINOR | plans/independent-assessment probe 050 | deferred |
 | EI-1 (p3) | 3 | MINOR | c_macros.txt suffix over-approximation | accepted |
 | EI-2 (p3) | 3 | MINOR | docs/known-limitations.md vbcc row | fixed |
+| SR-001 (p3) | 3 | MINOR | spec/14 E11101 wording | deferred |

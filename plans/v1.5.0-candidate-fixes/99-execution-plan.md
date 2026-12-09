@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 13:42
-> **Progress**: 19/37 tasks (51%)
+> **Last Updated**: 2026-12-09 14:59
+> **Progress**: 20/37 tasks (54%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -125,7 +125,7 @@ phases (AR-14).
 ### Step 3.3: Implementation tests & hardening
 
 - [x] 3.3.1 Impl cases: the list is sorted, free of object-like macros, and every profile tag is a known profile; an embedded module's `ffi` is not checked — `compiler/tests/candidate_fixes_impl_test.rs` ✅ (completed: 2026-12-09 13:41; candidate_fixes_impl 23/23 (tag format, no stdlib ffi binds a listed macro — the embedded exemption is never load-bearing); c_name_integrity_impl 25/25 (no object-like macro listed); the sorted check lives in ST-17)
-- [~] 3.3.2 Known limitations (§ emitted names: the macro case); CHANGELOG "now rejected"; phase review (correctness + semantics + emission-integrity auditor); fixes ⏳ (implemented: 2026-12-09 13:42)
+- [x] 3.3.2 Known limitations (§ emitted names: the macro case); CHANGELOG "now rejected"; phase review (correctness + semantics + emission-integrity auditor); fixes ✅ (completed: 2026-12-09 14:59; known limitations §7 rule + limit rows; CHANGELOG; review: correctness (RV-001..004 minor; RV-004 filed #251) + emission-integrity (clean; 1,068 emissions byte-identical) + semantics (SR-001 minor → #254); pre-existing filed #252–#255; phase gate make gate BASE=fa90408d (check, ubsan, asan, corpus-amiga, differential) passed)
 
 **Task verify**: `cargo test --test candidate_fixes_spec_test --test c_name_integrity_impl_test`
 **Verify (gate)**: `make gate BASE=<phase baseline tree>`
