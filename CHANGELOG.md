@@ -92,6 +92,13 @@ did not build, computed a wrong value, or silently dropped code.
   a member the enum does not have (#230).
 - `let b = Box;` after `import { Box } from std.mem;` reports `E10219 'Box'
   is a type, not a value`, as the unimported name does (#232).
+- An `ffi` binding to a name the compiling profile's C headers define as a
+  function-like macro (`func AvailMem(requirements: u32): u32;` on
+  `hosted-amiga`, where `proto/exec.h` defines it inline) reports
+  `E11101 duplicate declaration of 'AvailMem' in module '…'` with a help
+  that names the macro; its prototype did not build (#240). The names are
+  the new committed list `compiler/src/codegen/c_macros.txt`; a name listed
+  only for the Amiga profiles stays bindable on `host`.
 
 ### Diagnostics
 

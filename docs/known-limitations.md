@@ -190,10 +190,23 @@ leg reads the unit with `_FORTIFY_SOURCE=3` so `make check` sees them too. A
 test re-reads every available leg and fails, naming each missing name, when a
 header or shim change adds one.
 
+An `ffi` declaration names its C function directly, so a name the target's
+headers define as a function-like macro would expand the emitted prototype:
+on `hosted-amiga` every NDK library call (`AvailMem`, `Wait`, `Text`) is such
+a macro through the inline `proto/*.h` headers. The checker rejects that
+binding at its declaration with `E11101 duplicate declaration of '{name}' in
+module '{module}'` and a help that names the macro. The function-like macros
+are a second committed list, `compiler/src/codegen/c_macros.txt`, read from
+each leg's `-dM` report of the emitted unit and tagged with the profiles whose
+legs define each name; a binding is rejected only for those profiles, so a
+host program may still bind `Wait`. The same test fails when a leg defines a
+function-like macro the list lacks.
+
 | Limit | Effect | Guidance |
 |---|---|---|
 | Other C libraries and toolchains | The list covers the legs above; a host build against another C library or another compiler can still meet a macro the list does not hold | Use the SDK image or the rc24 toolchain, or rename the local |
 | vbcc predefined macros | vbcc cannot print its own predefines. Every predefine found by probing `vbccm68k` on the compile matrix's line is reserved-shaped (`__VBCC__`, `__M68000`, `__INTSIZE`, …) and escaped by that rule; a non-reserved predefine nobody has found would be missed | Rename a local that a vbcc predefine rewrites |
+| An `ffi` binding to a name a profile's runtime defines as a macro only after the program | The macro list holds every function-like macro the whole unit defines, including those of the runtime pieces appended after the program, which cannot reach a user prototype; such a binding is rejected although it would build. On `hosted-amiga` the vbcc leg also lists `abs` and `strlen`, so binding those names reports `E11101` there | Call the function through a standard-library module, a runtime helper, or a differently named C wrapper |
 | A local spelled like one of the program's own symbols | A local named like a mangled function or global (`cl_Main_helper`) or a generated type (`ClPoint`, `ClSlice_u8`) is not escaped and hides that symbol inside its function | Do not name locals with the `cl_` or `Cl` prefixes |
 
 ### Runtime symbols and generated helpers
