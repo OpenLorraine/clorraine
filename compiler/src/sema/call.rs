@@ -168,6 +168,10 @@ impl Checker<'_, '_> {
         // A dot call whose receiver is a bare local holding an opaque member
         // read: its callee path names only the call.
         let mut local_receiver = false;
+        // Where a value-headed dotted callee's reports start: its receiver
+        // walk and the callee's own value check can reach the same missing
+        // member, which is reported once.
+        let mut dotted_reports = None;
         if let ExprKind::Qualified(name) = &callee.kind {
             // A module path that names a function reaches that declaration
             // directly. A lexical binding of the head still shadows the path.
@@ -298,6 +302,7 @@ impl Checker<'_, '_> {
                     return Ty::unknown();
                 }
                 let last = name.segments.len() - 1;
+                dotted_reports = Some(self.diagnostics.items().len());
                 let module_binding = self.module_path_binding(&name.segments[..last]);
                 let recorded = self.opaque_projections.len();
                 let receiver = self.qualified_receiver_type(name);
@@ -485,6 +490,9 @@ impl Checker<'_, '_> {
             }
         }
         let callee_ty = self.check_value(callee, None);
+        if let Some(mark) = dotted_reports {
+            self.diagnostics.dedupe_from(mark);
+        }
         if opaque_receiver {
             self.drop_dot_call_member(callee);
         }

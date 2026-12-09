@@ -369,6 +369,25 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// The longest proper prefix of `segments` that names an imported or
+    /// module-qualified enum, as its length and the enum's name: `Color` in
+    /// `Color.green` after an import, `lib.Color` in `lib.Color.red`.
+    fn enum_path_prefix(&self, segments: &[String]) -> Option<(usize, String)> {
+        (1..segments.len())
+            .rev()
+            .find_map(|split| self.imported_or_qualified_enum(&segments[..split]).map(|name| (split, name)))
+    }
+
+    /// True when `segments` spell `std.mem.Box` and that path reaches the
+    /// built-in `Box`: `std` is no lexical binding and `std.mem` declares
+    /// nothing named `Box` of its own.
+    fn is_builtin_box_path(&self, segments: &[String]) -> bool {
+        matches!(segments, [std, mem, name] if std == "std" && mem == "mem" && name == "Box")
+            && !self.is_local("std")
+            && self.qualified_decl_kind("std.mem", "Box").is_none()
+            && self.table.global("std.mem", "Box").is_none()
+    }
+
     /// True when `expr` is a dotted path that names a type rather than a
     /// value, which its typing has already reported: its head denotes only a
     /// type, or a module path reaches a type ([`Self::module_type_path`]).
@@ -1054,6 +1073,17 @@ impl Checker<'_, '_> {
                 if self.reject_module_type_path(name, name.span) {
                     return Ty::unknown();
                 }
+                // The built-in `Box` reached through its module path is a
+                // type, as the bare and the imported name are.
+                if self.is_builtin_box_path(&name.segments) {
+                    self.error(
+                        "E10219",
+                        "'Box' is a type, not a value",
+                        "use `Box<T>` in a type position, or `boxNew` to create a box",
+                        name.span,
+                    );
+                    return Ty::unknown();
+                }
                 // A member path through an imported or module-qualified enum
                 // (`Color.blue` after an import, `lib.Color.blue`) names a
                 // member the enum must declare, as a module-local path does.
@@ -1067,6 +1097,21 @@ impl Checker<'_, '_> {
                                 name.span,
                             );
                             return Ty::unknown();
+                        }
+                    } else if let Some((_, enum_name)) = self.enum_path_prefix(head) {
+                        // A longer path through such an enum
+                        // (`Color.green.name`) reads its last segment as the
+                        // enum's member, as the module-local path does; a
+                        // missing member leaves the enum type, so a call of
+                        // the path reports that the enum is not callable.
+                        if !self.table.enum_has_member(&enum_name, member) {
+                            self.error(
+                                "E10212",
+                                format!("'{member}' is not a member of '{enum_name}'"),
+                                "check the declaration or the spelling",
+                                name.span,
+                            );
+                            return Ty::enum_(enum_name);
                         }
                     }
                 }
@@ -1255,6 +1300,17 @@ impl Checker<'_, '_> {
             // module-local enum name is, so the call is judged as there.
             if let Some(enum_name) = self.imported_or_qualified_enum(&name.segments[..last]) {
                 return Ty::enum_(enum_name);
+            }
+            // A longer receiver through such an enum (`Color.green.name()`)
+            // walks its members from the enum type, as the module-local
+            // receiver walks them from the enum name.
+            if let Some((split, enum_name)) = self.enum_path_prefix(&name.segments[..last]) {
+                let mut ty = Ty::enum_(enum_name);
+                let mut opaque = None;
+                for segment in &name.segments[split..last] {
+                    ty = self.chain_member_type(&ty, segment, name.span, &mut opaque);
+                }
+                return ty;
             }
         }
         // An enum heading the path keeps its meaning, also where a type
