@@ -92,6 +92,10 @@ did not build, computed a wrong value, or silently dropped code.
   `import { Color } from lib;`, `lib.Color.len()`, `m.Color.blue`) reports
   what the module-local name reports: `E10200` for `len()` and `E10212` for
   a member the enum does not have (#230).
+- A compound assignment by `null` (`p += null` on a `raw` pointer inside
+  `unsafe`, `b += null` on a `Box<i32>?`) reports `E10012 'null' is not
+  allowed here` at the value, as `p = p + null` does; it was accepted and
+  emitted `p + NULL` or a silent `p + 0`.
 - `let b = Box;` after `import { Box } from std.mem;` reports `E10219 'Box'
   is a type, not a value`, as the unimported name does (#232).
 - An `ffi` binding to a name the compiling profile's C headers define as a
