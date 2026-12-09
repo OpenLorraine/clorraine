@@ -110,6 +110,16 @@ Detail-carrying failures use one status struct; `T?` stays detail-free (E1, E6):
 | partial IO | return the count moved plus a `Status`; `ok` means the request completed |
 | libraries | wrappers return `Status`; they never hide a failure behind `panic` (E4) |
 
+### 4.1 Byte transfers (`std.io`)
+
+A byte transfer returns the OS count, as `recvSocket` does (§14.21): a read
+tells the end of the file from a read error by its sign. A read that moves some
+bytes and then fails returns the count; the next call returns `-1`.
+
+| API | Returns | Rules |
+|---|---|---|
+| `readFile(borrow, buf)` | `i32` | bytes, 0 EOF, -1 |
+
 ## 5. Format helpers
 
 Templates desugar to these helpers (P8a); a non-formattable type is E10500.

@@ -177,9 +177,8 @@ func readFirst(path: cstring): i32 {
 }
 ```
 
-A count of zero or less is end of file or an error. Loop when the whole request
-matters; wrap the count in a status struct when the caller must distinguish the
-two.
+`readFile` returns the count of bytes moved, `0` at the end of the file, and
+`-1` on a read error. Loop when the whole request matters.
 
 ## Where to go next
 

@@ -7,7 +7,8 @@
 //! application code never writes `ffi` and never touches `unsafe`.
 //!
 //! `readFile` and `writeBytes` return the number of bytes moved; a short count
-//! is not an error, so a caller loops when it needs the whole request. A
+//! is not an error, so a caller loops when it needs the whole request.
+//! `readFile` returns `0` at the end of the file and `-1` on a read error. A
 //! returned `File` is owned by the caller and released by `Close`.
 //!
 //! The print helpers write the bytes of a `str` view directly. They do not
@@ -45,8 +46,16 @@ export func createFile(path: cstring): File? {
 
 /// Reads up to `buf.len` bytes into `buf` and returns the count moved.
 ///
-/// A count of zero or less means end of file or an error; a positive count
-/// below the buffer length is a short read the caller may repeat.
+/// The result is the count of bytes moved (a positive count below the buffer
+/// length is a short read the caller may repeat), `0` at the end of the file
+/// or for an empty `buf`, and `-1` on a read error that moved no bytes. A
+/// read that moves some bytes and then fails returns the count, and the next
+/// call returns `-1`. On `freestanding` there are no files: the call traps.
+///
+/// ```clorraine
+/// let got: i32 = readFile(f, borrow bufferBytes(buf));
+/// if (got < 0) { println("read error"); }
+/// ```
 export func readFile(borrow f: File, borrow buf: u8[]): i32 {
     unsafe {
         return Read(f, raw u8(buf.ptr), i32(len(buf)));

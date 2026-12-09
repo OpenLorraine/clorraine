@@ -123,9 +123,10 @@ func readFirst(path: cstring): i32 {
 }
 ```
 
-A count of zero or less is end of file or an error. Loop when the whole
-request matters; when the caller must distinguish the two, wrap the count in a
-status struct such as the `ReadResult` recipe in section 11. The DOS surface also provides
+`readFile` returns the count of bytes moved, `0` at the end of the file, and
+`-1` on a read error, so a caller tells the two apart by the sign. Loop when
+the whole request matters; a richer status struct such as the `ReadResult`
+recipe in section 11 is still a good fit when a caller wants more detail. The DOS surface also provides
 `std.amiga.dos.lockPath`, `pathInfo`, `volumeInfo`, and the delay helpers.
 
 ## 4. Strings
@@ -287,7 +288,7 @@ matches the operation:
 | ----- | ------- |
 | Nullable return | `openFile` returns `File?`; narrow with `if (f != null)` |
 | Status struct | A `bool`/enum code plus the payload |
-| Count plus status | `readFile` returns the bytes moved; a short count is expected |
+| Count plus status | `readFile` returns the bytes moved, `0` at the end of the file, and `-1` on a read error; a short count is expected |
 | Trap | `panic("invariant")` for a broken program, not for user input |
 
 ```clorraine
