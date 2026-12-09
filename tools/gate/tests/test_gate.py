@@ -77,15 +77,11 @@ class GateScriptTest(unittest.TestCase):
 
     SCRIPTS = Path(__file__).resolve().parents[3] / "docker" / "scripts"
 
-    # Scripts no FS-UAE rule places: the sanitizer and benchmark runners and
-    # the image smoke test. Each one is placed by hand here, so a new script
-    # must be given a rule or added to this list.
+    # Scripts no rule places: the benchmark base builder and the image smoke
+    # test, which no gate leg runs. Each one is placed by hand here, so a new
+    # script must be given a rule or added to this list.
     HOST_TOOLS = {
-        "asan-suite.sh",
-        "ubsan-suite.sh",
-        "drop-helpers.sh",
         "bench-base.sh",
-        "bench-shape.sh",
         "smoke-test.sh",
     }
 

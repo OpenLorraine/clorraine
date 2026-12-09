@@ -239,6 +239,17 @@ RULES = [
         ("sdk-a600-services", "sdk-a1200-workbench", "sdk-a1200-addons"),
     ),
     Rule("colorwheel fixture", ("docker/scripts/colorwheel-probe.c",), ("sdk-a1200-ks30-addons",)),
+    # The runner scripts each leg runs: a change to one runs that leg, which
+    # the catch-all `check` would not.
+    Rule("AddressSanitizer runner", ("docker/scripts/asan-suite.sh",), ("asan",)),
+    Rule("UndefinedBehaviorSanitizer runner", ("docker/scripts/ubsan-suite.sh",), ("ubsan",)),
+    # Only `make verify` runs the drop-helper and generated-C shape legs.
+    Rule(
+        "verify-only runners",
+        ("docker/scripts/drop-helpers.sh", "docker/scripts/bench-shape.sh"),
+        ("verify",),
+    ),
+    Rule("runtime-fault runner", ("docker/scripts/run-fault-amiga.sh",), ("run-fault-amiga",)),
     Rule(
         "emission, ownership, IR, or runtime",
         (

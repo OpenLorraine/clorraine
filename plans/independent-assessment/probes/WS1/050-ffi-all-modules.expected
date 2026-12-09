@@ -15,7 +15,11 @@ expect: output
 # once across the program), so it never reaches the C compiler. The new seed
 # declares libc strlen (declared by the shim's <string.h>) with a different
 # return type; the C build must fail with conflicting types.
-contrast: func main(): i32 { ==> ffi probe {\n    func strlen(s: cstring): u16;\n}\n\nfunc main(): i32 {
+# Amended contrast (2026-12-10, #251): since #240 clc rejects an ffi binding to
+# strlen on hosted-amiga with E11101 (vbcc's <string.h> defines it as a macro),
+# so the seed binds libc strchr, which no profile's macro list holds, with a
+# different return type; the C build must fail with conflicting types.
+contrast: func main(): i32 { ==> ffi probe {\n    func strchr(s: cstring, c: i32): u16;\n}\n\nfunc main(): i32 {
 contrast-expect: build-fails
 --- output
 all modules
