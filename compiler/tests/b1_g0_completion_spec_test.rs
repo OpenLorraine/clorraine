@@ -1124,3 +1124,302 @@ func main(): i32 {
         assert!(compiled.c_path.exists(), "{tag}: no C was written");
     }
 }
+
+// ---------------------------------------------------------------------------
+// `assert` and `panic` as dot calls are their free forms.
+//
+// `x.assert(m)` is `assert(x, m)` and `m.panic()` is `panic(m)`: the same
+// judgment, the same evaluation order (the receiver before the message), and
+// the same fault. A callable struct field of either name is called instead.
+// ---------------------------------------------------------------------------
+
+/// How a built program ended: its exit code, or the signal that ended it,
+/// and the fault lines it wrote to standard error.
+#[derive(Debug, PartialEq, Eq)]
+struct Ending {
+    /// The exit code, when the program exited.
+    code: Option<i32>,
+    /// The signal, when one ended the program (an `abort` is `SIGABRT`).
+    signal: Option<i32>,
+    /// The `error …` and `panic: …` lines of standard error.
+    fault: Vec<String>,
+    /// Everything the program wrote to standard output.
+    stdout: String,
+}
+
+/// Compiles the host module `source`, builds it with the strict flags (and
+/// the active sanitizers), runs it under the CPU-time limit, and returns how
+/// it ended, a fault included.
+fn build_and_end(tag: &str, source: &str) -> Ending {
+    let compiled = compile_files(tag, "host", source, &[]);
+    assert_accepted(tag, &compiled.run);
+    let mut object_flags = STRICT_FLAGS.to_vec();
+    object_flags.push("-c");
+    run_cc(tag, &object_flags, &compiled.c_path, &compiled.scratch.path().join("out.o"), CC_TIMEOUT);
+    let program = compiled.scratch.path().join("prog");
+    let mut flags = STRICT_FLAGS.to_vec();
+    flags.extend(sanitizer_flags());
+    if flags.len() > STRICT_FLAGS.len() {
+        flags.push("-no-pie");
+    }
+    run_cc(tag, &flags, &compiled.c_path, &program, CC_TIMEOUT);
+    let output = Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -S -t \"$1\" && shift && exec \"$@\"")
+        .arg("sh")
+        .arg(RUN_TIMEOUT.as_secs().to_string())
+        .arg(&program)
+        .env("ASAN_OPTIONS", "detect_leaks=0:symbolize=0")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap_or_else(|err| panic!("{tag}: cannot run the program: {err}"));
+    use std::os::unix::process::ExitStatusExt;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    Ending {
+        code: output.status.code(),
+        signal: output.status.signal(),
+        fault: stderr
+            .lines()
+            .filter(|line| line.starts_with("error ") || line.starts_with("panic:"))
+            .map(str::to_owned)
+            .collect(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+    }
+}
+
+/// A host program whose `main` runs `statement` and then prints `done`.
+fn statement_program(statement: &str) -> String {
+    format!("module m;\nimport {{ println }} from std.io;\nfunc main(): i32 {{\n    {statement}\n    println(\"done\");\n    return 0;\n}}\n")
+}
+
+#[test]
+fn should_run_a_true_assert_dot_call_as_its_free_form() {
+    let source = "\
+module m;
+import { println } from std.io;
+func main(): i32 {
+    let ok = true;
+    ok.assert(\"must hold\");
+    println(\"done\");
+    return 0;
+}
+";
+    let compiled = compile_files("dot-assert-true", "host", source, &[]);
+    assert_accepted("dot-assert-true", &compiled.run);
+    assert_eq!(build_and_run("dot-assert-true", &compiled.scratch, &compiled.c_path), "done\n");
+}
+
+#[test]
+fn should_fault_as_the_free_form_when_a_dot_assert_or_panic_fails() {
+    let pairs = [
+        ("assert", "false.assert(\"bad\");", "assert(false, \"bad\");"),
+        ("panic", "\"boom\".panic();", "panic(\"boom\");"),
+    ];
+    for (tag, dot, free) in pairs {
+        let dot_ending = build_and_end(&format!("dot-{tag}"), &statement_program(dot));
+        let free_ending = build_and_end(&format!("free-{tag}"), &statement_program(free));
+        assert!(!free_ending.fault.is_empty(), "{tag}: the free form did not fault: {free_ending:?}");
+        assert_eq!(dot_ending, free_ending, "{tag}: the dot form must end as the free form");
+    }
+}
+
+#[test]
+fn should_evaluate_an_assert_dot_receiver_before_its_message() {
+    // `G.assert(flip())` is `assert(G, flip())`: `G` is read before `flip`
+    // sets it to false, so the assertion holds.
+    let global = "\
+module m;
+import { println } from std.io;
+let G: bool = true;
+func flip(): str { G = false; return \"flipped\"; }
+func main(): i32 {
+    G.assert(flip());
+    println(\"done\");
+    return 0;
+}
+";
+    let compiled = compile_files("dot-assert-global", "host", global, &[]);
+    assert_accepted("dot-assert-global", &compiled.run);
+    assert_eq!(build_and_run("dot-assert-global", &compiled.scratch, &compiled.c_path), "done\n");
+    // The receiver's own effect comes before the message's.
+    let effects = "\
+module m;
+import { println } from std.io;
+func check(): bool { println(\"check\"); return true; }
+func log(): str { println(\"log\"); return \"m\"; }
+func main(): i32 {
+    check().assert(log());
+    println(\"done\");
+    return 0;
+}
+";
+    let compiled = compile_files("dot-assert-effects", "host", effects, &[]);
+    assert_accepted("dot-assert-effects", &compiled.run);
+    assert_eq!(
+        build_and_run("dot-assert-effects", &compiled.scratch, &compiled.c_path),
+        "check\nlog\ndone\n"
+    );
+}
+
+#[test]
+fn should_judge_an_assert_dot_receiver_as_the_free_form_condition() {
+    let source = "\
+module m;
+func main(): i32 {
+    let n: i32 = 3;
+    n.assert(\"m\");
+    return 0;
+}
+";
+    let compiled = compile_files("dot-assert-i32", "host", source, &[]);
+    let expected = [("E10218", "condition must be 'bool'".to_owned(), site_in(source, "n.assert", "n"))];
+    if let Some(mismatch) = rejection_mismatch("dot-assert-i32", &compiled, &expected) {
+        panic!("{mismatch}");
+    }
+}
+
+#[test]
+fn should_keep_rejecting_a_panic_dot_call_on_a_value_that_is_no_string() {
+    let source = "\
+module m;
+func main(): i32 {
+    let n: i32 = 3;
+    n.panic();
+    return 0;
+}
+";
+    let compiled = compile_files("dot-panic-i32", "host", source, &[]);
+    let expected = [("E10212", "'panic' is not a member of 'i32'".to_owned(), site_in(source, "n.panic", "n"))];
+    if let Some(mismatch) = rejection_mismatch("dot-panic-i32", &compiled, &expected) {
+        panic!("{mismatch}");
+    }
+}
+
+#[test]
+fn should_call_a_callable_field_named_assert_or_panic() {
+    let source = "\
+module m;
+import { println } from std.io;
+struct S { assert: func(i32): i32; panic: func(i32): i32; }
+func one(x: i32): i32 { println($\"field {x}\"); return x; }
+func main(): i32 {
+    let s = S { assert: one, panic: one };
+    s.assert(1);
+    s.panic(2);
+    let r = s.assert(41);
+    println($\"{r}\");
+    return 0;
+}
+";
+    let compiled = compile_files("field-assert", "host", source, &[]);
+    assert_accepted("field-assert", &compiled.run);
+    assert_eq!(
+        build_and_run("field-assert", &compiled.scratch, &compiled.c_path),
+        "field 1\nfield 2\nfield 41\n41\n"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Every index of a store target is a read.
+//
+// An outer index (`grid[d][1] = 3`) reads its locals as an inner index does:
+// it marks them used, and an uninitialized or moved local there reports what
+// it reports in the innermost index.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn should_count_an_outer_store_index_as_a_use() {
+    let source = "\
+module Probe.Main;
+import { println } from std.io;
+func say(n: i32): i32 { println($\"say {n}\"); return n; }
+func main(): i32 {
+    let grid: i32[7][2] = [[0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0]];
+    let d: i32 = 1;
+    grid[d + 5][1] = 3;
+    let e: i32 = 1;
+    grid[e][say(1)] = 4;
+    let row: i32[3] = [0, 0, 0];
+    let f: i32 = 1;
+    row[f + say(0)] = 5;
+    println($\"{grid[6][1]} {grid[1][1]} {row[1]}\");
+    return 0;
+}
+";
+    let compiled = compile_files("outer-index", "host", source, &[]);
+    assert_accepted("outer-index", &compiled.run);
+    assert!(!compiled.run.stderr.contains("W10000"), "outer-index: {}", compiled.run.stderr);
+    assert_eq!(
+        build_and_run("outer-index", &compiled.scratch, &compiled.c_path),
+        "say 1\nsay 0\n3 4 5\n"
+    );
+    // Deeper and member-stepped paths, plain and compound.
+    let deep = "\
+module m;
+import { println } from std.io;
+struct Row { v: i32[2]; }
+func main(): i32 {
+    let cube: i32[2][2][2] = [[[0, 0], [0, 0]], [[0, 0], [0, 0]]];
+    let a: i32 = 1;
+    let b: i32 = 0;
+    let c: i32 = 1;
+    cube[a][b][c] = 3;
+    let p: i32 = 1;
+    cube[p][0][0] += 2;
+    let s: Row[2] = [Row { v: [0, 0] }, Row { v: [0, 0] }];
+    let k: i32 = 1;
+    s[k].v[0] = 3;
+    println($\"{cube[1][0][1]} {cube[1][0][0]} {s[1].v[0]}\");
+    return 0;
+}
+";
+    let compiled = compile_files("outer-index-deep", "host", deep, &[]);
+    assert_accepted("outer-index-deep", &compiled.run);
+    assert!(!compiled.run.stderr.contains("W10000"), "outer-index-deep: {}", compiled.run.stderr);
+    assert_eq!(build_and_run("outer-index-deep", &compiled.scratch, &compiled.c_path), "3 2 3\n");
+}
+
+#[test]
+fn should_reject_an_uninitialized_or_moved_local_in_an_outer_store_index() {
+    let uninitialized = "\
+module m;
+func main(): i32 {
+    let grid: i32[3][2] = [[0, 0], [0, 0], [0, 0]];
+    let d: i32;
+    grid[d][1] = 3;
+    return 0;
+}
+";
+    let moved = "\
+module m;
+import { stringOf } from std.text;
+func main(): i32 {
+    let grid: i32[3][2] = [[0, 0], [0, 0], [0, 0]];
+    let s = stringOf(\"a\");
+    let t = s;
+    grid[s.len()][1] = 3;
+    return 0;
+}
+";
+    let cases = [
+        Rejection {
+            tag: "outer-uninitialized",
+            source: uninitialized.to_owned(),
+            expected: vec![(
+                "E10021",
+                "'d' may be used before it is initialized".to_owned(),
+                site_after(uninitialized, "grid[", "d"),
+            )],
+        },
+        Rejection {
+            tag: "outer-moved",
+            source: moved.to_owned(),
+            expected: vec![(
+                "E10020",
+                "'s' was moved and cannot be used".to_owned(),
+                site_in(moved, "grid[s", "s"),
+            )],
+        },
+    ];
+    assert_rejections("host", &[], &cases);
+}

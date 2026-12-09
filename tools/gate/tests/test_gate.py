@@ -135,6 +135,17 @@ class GateScriptTest(unittest.TestCase):
             if leg.startswith("sdk-"):
                 self.assertIn(f"\n{leg}:", makefile, f"{leg} is not a Makefile target")
 
+    def test_a_runner_script_selects_the_leg_that_runs_it(self):
+        self.assertEqual(self.legs("asan-suite.sh"), {"asan"})
+        self.assertEqual(self.legs("ubsan-suite.sh"), {"ubsan"})
+        self.assertEqual(self.legs("drop-helpers.sh"), {"verify"})
+        self.assertEqual(self.legs("bench-shape.sh"), {"verify"})
+        self.assertEqual(self.legs("run-fault-amiga.sh"), {"corpus-amiga", "differential", "run-fault-amiga"})
+
+    def test_the_other_host_tools_keep_their_selection(self):
+        self.assertEqual(self.legs("bench-base.sh"), {"check"})
+        self.assertEqual(self.legs("smoke-test.sh"), {"check"})
+
     def test_every_script_is_placed_by_a_rule_or_as_a_host_tool(self):
         unplaced = [
             path.name

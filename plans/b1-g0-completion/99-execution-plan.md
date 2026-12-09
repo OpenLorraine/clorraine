@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-10 00:39
-> **Progress**: 10/40 tasks (25%)
+> **Last Updated**: 2026-12-10 00:41
+> **Progress**: 12/40 tasks (30%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -66,8 +66,8 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 
 ### Step 2.1: Specification tests
 **Reference**: 03-02 · AR-18, AR-34, AR-35, AR-38, AR-44, AR-45
-- [ ] 2.1.1 Write ST-12, ST-13 in the spec suite; ST-14 in `tools/gate/tests/test_gate.py`
-- [ ] 2.1.2 Run them on the phase baseline — red except the controls; record
+- [x] 2.1.1 Write ST-12, ST-13 in the spec suite; ST-14 in `tools/gate/tests/test_gate.py` ✅ (completed: 2026-12-10 00:41). ST-12, ST-13 in the spec suite; ST-14 in test_gate.py
+- [x] 2.1.2 Run them on the phase baseline — red except the controls; record ✅ (completed: 2026-12-10 00:41). Red: ST-12 6 cases fail (dot forms E10212; the field control's C fails, cl_panic), `n.panic()` control passes; ST-13 2 cases fail (W10000 for d/e; outer uninitialized/moved accepted); ST-14 runner-script case fails, existing-selection controls pass ({check} for bench-base.sh, smoke-test.sh)
 
 ### Step 2.2: Implementation
 - [ ] 2.2.1 #126: the sema branch and its `SemaOutput` record (`panic` for string receivers only); the `own/` statement route with the factored free-form helpers and the receiver pin; the `emit_call` receiver guard (AR-18 widened) — `sema/call.rs`, `sema/expr.rs`, `sema/mod.rs`, `own/statements.rs`, `own/call.rs`, `codegen/function.rs` (03-02)
