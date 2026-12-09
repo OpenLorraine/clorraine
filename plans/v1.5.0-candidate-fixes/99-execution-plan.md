@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 10:32
-> **Progress**: 10/37 tasks (27%)
+> **Last Updated**: 2026-12-09 10:45
+> **Progress**: 11/37 tasks (29%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -91,8 +91,8 @@ phases (AR-14).
 
 ### Step 2.2: Implementation
 
-- [ ] 2.2.1 Compound pointer arithmetic consults the `unsafe` depth — `compiler/src/own/expr.rs` (`check_assign`, :1762; the other gates already consult it)
-- [ ] 2.2.2 A `raw` instance's `x + n` is typed `raw` — `compiler/src/own/instance_check.rs`, `compiler/src/sema/ops.rs`; ST-13, ST-14 pass (green)
+- [x] 2.2.1 Compound pointer arithmetic consults the `unsafe` depth — `compiler/src/own/expr.rs` (`check_assign`, :1762; the other gates already consult it) ✅ (completed: 2026-12-09 10:45; ST-13 green (emitted C identical to the p = p + 1 twin apart from #line file names; prints 20); p *= 2 still E10222; workspace: only the two #236 cases fail)
+- [!] 2.2.2 A `raw` instance's `x + n` is typed `raw` — `compiler/src/own/instance_check.rs`, `compiler/src/sema/ops.rs`; ST-13, ST-14 pass (green) Blocked: accepting x + n at a raw instance needs an emission change (the instance emits (i32)((u32)x + n): pointer-to-int cast, invalid C) — reserved by the pre-IR-gate rule; owner ruling pending (AR-21)
 
 ### Step 2.3: Implementation tests & hardening
 

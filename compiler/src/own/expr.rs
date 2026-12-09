@@ -1758,7 +1758,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     pub(super) fn check_assign(&mut self, op: AssignOp, target: &'a Expr, value: &'a Expr) {
         let target_ty = self.ty(target);
         let compound = op.binary_op();
-        if compound.is_some() && matches!(target_ty.kind, TyKind::Raw(_)) {
+        // `p += n` is `p = p + n`, so a pointer target is gated exactly as
+        // the plain `p + n` is: legal inside `unsafe`, `E10602` outside.
+        if compound.is_some() && matches!(target_ty.kind, TyKind::Raw(_)) && self.unsafe_depth == 0 {
             self.report_unsafe(UnsafeOp::PointerArithmetic, target.span);
         }
         // An `unsafe` prefix on a field store is the enclosing context for the
