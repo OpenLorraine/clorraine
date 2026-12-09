@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-09 15:25
-> **Progress**: 24/37 tasks (64%)
+> **Progress**: 25/37 tasks (67%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -152,8 +152,8 @@ phases (AR-14).
 
 ### Step 4.3: Implementation tests & hardening
 
-- [ ] 4.3.1 Impl case pinning both shims' `Read` (`ferror`, `-1`, zero length) — `compiler/tests/candidate_fixes_impl_test.rs`
-- [ ] 4.3.2 CHANGELOG "Fixed"; phase review (correctness + memory-safety auditor + amiga-platform reviewer); fixes
+- [x] 4.3.1 Impl case pinning both shims' `Read` (`ferror`, `-1`, zero length) — `compiler/tests/candidate_fixes_impl_test.rs` ✅ (completed: 2026-12-09 15:25; impl 24/24: both shims' Read pinned (empty request 0; got == 0 && ferror → -1); freestanding has no fread)
+- [~] 4.3.2 CHANGELOG "Fixed"; phase review (correctness + memory-safety auditor + amiga-platform reviewer); fixes ⏳ (implemented: 2026-12-09 15:25)
 
 **Task verify**: `cargo test --test candidate_fixes_spec_test --test candidate_fixes_impl_test --test corpus_spec_test`
 **Verify (gate)**: `make gate BASE=<phase baseline tree>` (selects `verify` for the hosted-Amiga shim)

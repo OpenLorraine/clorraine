@@ -587,3 +587,39 @@ fn no_standard_library_ffi_binding_is_a_listed_header_macro() {
     }
     assert!(checked > 20, "only {checked} standard-library ffi functions were found; the scan is broken");
 }
+
+/// The body of the C function whose definition line starts with `signature`
+/// in the runtime shim `file`, up to its closing brace at column zero.
+fn shim_function(file: &str, signature: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime").join(file);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("cannot read {}: {err}", path.display()));
+    let start = text
+        .lines()
+        .position(|line| line.starts_with(signature))
+        .unwrap_or_else(|| panic!("{file}: no definition starts with `{signature}`"));
+    let lines: Vec<&str> = text.lines().skip(start).collect();
+    let end = lines.iter().position(|line| *line == "}").expect("a closing brace");
+    lines[..=end].join("\n")
+}
+
+#[test]
+fn both_hosted_shims_read_with_the_error_contract() {
+    // A read error cannot be produced from a hosted-Amiga program (opening a
+    // directory fails first), so the shim's `Read` is pinned in source: an
+    // empty request reads nothing, and a read that moved no bytes with the
+    // stream's error indicator set returns `-1`.
+    for (file, signature, stream) in [
+        ("shim_host.c", "int Read(void *file, void *buf, int len)", "(ClFile)file"),
+        ("shim_hosted_amiga.c", "LONG Read(BPTR file, APTR buffer, LONG length)", "(FILE *)(intptr_t)file"),
+    ] {
+        let body = shim_function(file, signature);
+        let compact: String = body.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(compact.contains("<= 0) { return 0; }"), "{file}: an empty request must return 0:\n{body}");
+        assert!(
+            compact.contains(&format!("if (got == 0 && ferror({stream})) {{ return -1; }}")),
+            "{file}: a failed read that moved no bytes must return -1:\n{body}"
+        );
+    }
+    let freestanding = shim_function("shim_freestanding.c", "int Read(void *file, void *buffer, int count)");
+    assert!(!freestanding.contains("fread"), "freestanding has no files:\n{freestanding}");
+}

@@ -112,6 +112,11 @@ Programs that were already rejected now report each cause once.
 
 ### Fixed
 
+- `readFile` returns `-1` on a read error that moved no bytes, so a caller
+  can tell an error from the end of the file (`0`) on `host` and the Amiga
+  profiles (#66). A read that moves some bytes and then fails returns the
+  count; the next call returns `-1`. Callers that stop on `<= 0` keep working.
+  The contract is in `std.io` and spec appendix §4.1.
 - A compound pointer step inside `unsafe` (`unsafe { p += 1; }` on a
   `raw` pointer) is accepted and emitted as `p = p + 1`, as the spec's
   `p += n` means; outside `unsafe` it still reports `E10602` (#235).
