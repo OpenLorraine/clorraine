@@ -159,7 +159,7 @@ Programs that were already rejected now report each cause once.
   fixture (through its recipe, its script, or a make prerequisite); the
   helpers every gate shares select `verify` (#241). Before, a gate script
   or fixture selected only `check`.
-- Every vbcc invocation in the harnesses and scripts names the image's
+- Every vbcc invocation in the gate harnesses and the SDK scripts names the image's
   configuration (`+/opt/amiga/bin/aos68k`), so `vc` reads it every time,
   and the `No config file!` retries are gone (#103); 400 compiles in a row
   had no failure. A hand-typed `vc +aos68k` is in the known limitations.

@@ -35,3 +35,5 @@
 | RV-003 (close-out) | 6 | MINOR | KL #148 row | fixed |
 | SR-001 (close-out) | 6 | MINOR | CHANGELOG label claim; KL #258 | fixed |
 | SR-002 (close-out) | 6 | MINOR | KL #236 comparison form | fixed |
+| SR-001 (close-out, amiga) | 6 | MINOR | CHANGELOG/KL vbcc scope | fixed |
+| SR-002 (close-out, amiga) | 6 | MINOR | std.amiga.dos seekFile doc | fixed |

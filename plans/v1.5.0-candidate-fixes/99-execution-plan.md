@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-09 18:34
-> **Progress**: 33/37 tasks (89%)
+> **Last Updated**: 2026-12-09 18:49
+> **Progress**: 34/37 tasks (91%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -191,11 +191,11 @@ phases (AR-14).
 
 ## Phase 6: Close-out
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Phase baseline tree**: plan baseline b0454fd07dc07b7777eaf994bc79b110d6870d62 (the phase 1 tree, commit 842fa63f)
 > **Reasoning**: medium — whole-plan gates and bookkeeping
 
-- [ ] 6.1 Close-out gate: preview `make gate BASE=<plan baseline> DRY=1` and confirm it selects `asan` and `verify` (the plan's diff holds both shims, `own/expr.rs`, and `gui.clo`), then run `make gate BASE=<plan baseline>`, which runs each once; run `make asan` or `make verify` directly only for a leg the preview did not select, so `verify` runs once (AR-15)
-- [ ] 6.2 Whole-diff review (correctness + semantics + amiga-platform); fixes for critical/major findings
+- [~] 6.1 Close-out gate: preview `make gate BASE=<plan baseline> DRY=1` and confirm it selects `asan` and `verify` (the plan's diff holds both shims, `own/expr.rs`, and `gui.clo`), then run `make gate BASE=<plan baseline>`, which runs each once; run `make asan` or `make verify` directly only for a leg the preview did not select, so `verify` runs once (AR-15) ⏳ (implemented: 2026-12-09 18:34)
+- [x] 6.2 Whole-diff review (correctness + semantics + amiga-platform); fixes for critical/major findings ✅ (completed: 2026-12-09 18:49; whole diff 842fa63f..HEAD: correctness (RV-001..003 minor, docs), semantics (SR-001/002 minor, docs; PRE-001 filed #258), amiga-platform (SR-001/002 minor, docs) — no critical or major; all fixed (988b502e, e6af55d9, this commit); ledger 05-findings.md)
 - [ ] 6.3 Known limitations re-evaluated (docs and site); CHANGELOG reconciled with the commits; release index and roadmap updated (AR-18)
 - [ ] 6.4 Ask the owner once, then close the fifteen issues, each with its commits; move their board cards to Done (AR-17)
 

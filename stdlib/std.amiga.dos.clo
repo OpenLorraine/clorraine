@@ -85,8 +85,11 @@ export func ticks(): u32 {
 ///
 /// An unknown `whence`, a closed file, or an out-of-range position returns
 /// `false`. The file's content is never changed. On the Amiga profiles a
-/// failed seek leaves the file in its error state, so every later `readFile`
+/// seek the C library rejects (for example one past the end of a file opened
+/// for reading) leaves the file in its error state, so every later `readFile`
 /// returns -1 and every later seek fails; reopen the file to read it again.
+/// An unknown `whence` or a closed file leaves the file as it was. The error
+/// state follows the C library's source and is not proven on a target.
 export func seekFile(borrow f: File, offset: i32, whence: i32): bool {
     return cl_dos_seek(f, offset, whence);
 }
