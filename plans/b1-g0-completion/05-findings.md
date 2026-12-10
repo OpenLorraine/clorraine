@@ -114,4 +114,5 @@
 | AP open question 2 | 5 | — | `docs/amiga-sdk/a500-boing.png` unreferenced by scripts | kept: the recorded evidence of the amiga-sdk-native-video plan |
 | AP PE-AP-1 | 5 | pre-existing (MAJOR) | `std.amiga.custom.setDma` writes BLTDDAT, not DMACON, without SETCLR; the spec example has the same layout | filed #281 (Candidate, Spec ruling); documented with a `writeVolatile16` workaround |
 | MS (close-out) | 5 | — | whole-plan memory-safety audit with fault-injection sweeps | no findings |
+| EI (close-out, ST-29) | 5 | — | whole-plan emission audit: corpus (976 unit-profiles) and 5,254 inline programs on four profiles; builds on every leg; name lists (SDK and rc24 legs) | no findings; program C changes only in the allowed classes (runtime text, `#line`, the `std.mem` bodies, the `emit_call` guard); every accepted-to-rejected change has a CHANGELOG entry |
 
