@@ -106,10 +106,10 @@ compiler intrinsic; `std.mem` exposes the safe surface:
 
 | API | Meaning |
 |---|---|
-| `boxNew<T>(value: take T): Box<T>` | allocate and move `value` into a new box |
-| `boxSet<T>(box: borrow Box<T>, value: take T): void` | replace and drop the old pointee |
-| `boxWith<T, F: func(T): void>(box: borrow Box<T>, f: F): void` | lend the pointee to a callable-bound callback for the duration of the call |
-| `boxPtr<T>(box: borrow Box<T>): raw T` | internal helper: the pointee address for library code; not exported |
+| `boxNew<T>(take value: T): Box<T>` | allocate and move `value` into a new box |
+| `boxSet<T>(borrow box: Box<T>, take value: T): void` | replace and drop the old pointee |
+| `boxWith<T, F: func(T): void>(borrow box: Box<T>, f: F): void` | lend the pointee to a callable-bound callback for the duration of the call |
+| `boxPtr<T>(borrow box: Box<T>): raw T` | internal helper: the pointee address for library code; not exported |
 
 The allocation uses `cl_box_alloc` (which calls `cl_alloc`) and frees through
 `cl_box_free` (`cl_free`). The block is zeroed. An allocation failure uses the

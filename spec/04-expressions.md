@@ -286,7 +286,8 @@ recognized by the parser, which reports E10501 before semantic analysis, in the
 same way the parser reports E10204 and E10208.
 
 Float placeholders print with a fixed precision of six significant digits in
-v1 (S2a); precision control is deferred (S6). A template
+v1 (S2a); precision control is deferred (S6). A non-finite value prints `nan`
+(of either sign), `inf`, or `-inf` on every profile that formats. A template
 with placeholders allocates one `String`; a placeholder-free template is a
 `str` and allocates nothing (S5).
 

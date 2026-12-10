@@ -24,7 +24,7 @@ devices) is available on both hosted profiles; the KS1.3 A500 Exec gate is its
 runtime proof. The 2.0+ Exec additions (signal semaphores, hooks, and the
 utility library) are covered in §1.6.
 
-The `hosted-amiga` profile also provides the Kickstart 2.0+ Workbench surface:
+The `hosted-amiga` profile also provides the Kickstart 2.04+ (V37) Workbench surface:
 `std.amiga.workbench` (AppIcon, AppWindow, AppMenuItem, and AppMessage),
 `std.amiga.icon` (DiskObject read/write/default/type), and
 `std.amiga.expansion` (expansion boards, the PCMCIA card resource, and a raw-key
@@ -233,17 +233,17 @@ OS structs in application code. The detailed API tables are in
 | Module | Surface | Min OS |
 |---|---|---|
 | `std.amiga.semaphore` | Signal semaphores | 2.0 |
-| `std.amiga.utility` | Tag lists, date stamps, capture-less hooks | 2.0 |
+| `std.amiga.utility` | Tag lists, date stamps, capture-less hooks | 2.04 (V37) |
 | `std.amiga.pool` | `utility.library` memory pools | 3.0 |
-| `std.amiga.gadtools` | Typed gadget builder and `GT_*` events | 2.0 |
-| `std.amiga.asl` | File requester | 2.0 (save mode 2.04) |
+| `std.amiga.gadtools` | Typed gadget builder and `GT_*` events | 2.04 (V37) |
+| `std.amiga.asl` | File requester | 2.04 (V37), save mode included |
 | `std.amiga.boopsi` | Native `strgclass` object, attach, set/get | 2.0 |
 | `std.amiga.args` | `ReadArgs` template parsing | 2.0 |
 | `std.amiga.datatypes` | Picture datatype objects (V40) | 3.1 |
-| `std.amiga.regions` | Graphics regions and layer clipping | 2.0 |
+| `std.amiga.regions` | Graphics regions and layer clipping | 2.04 (V37) |
 | `std.amiga.eclock` | `timer.device` EClock | 2.0 |
 | `std.amiga.lowlevel` | `ReadJoyPort` and type-aware decoding | 3.1 |
-| `std.amiga.commodities` | Commodity broker lifecycle | 2.0 |
+| `std.amiga.commodities` | Commodity broker lifecycle | 2.04 (V37) |
 | `std.amiga.locale` | Locale fields | 2.1 |
 | `std.amiga.arexx` | ARexx message packet | 2.0 |
 | `std.amiga.clipboard` | Clipboard device | 2.0 |

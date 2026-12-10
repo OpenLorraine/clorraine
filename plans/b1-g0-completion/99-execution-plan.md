@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-10 00:52
-> **Progress**: 22/40 tasks (55%)
+> **Progress**: 23/40 tasks (58%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -97,7 +97,7 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 
 ### Step 3.2: Implementation
 - [x] 3.2.1 WS6-003 host `cl_text_f64`; WS5-021 host `cl_memcpy`, `cl_buffer_write`, `cl_buffer_append` guards and the `Write` length check, freestanding `memmove`, `_start` only in the m68k, x86-64 Linux, and AArch64 Linux branches; new shim names in `c_names.txt` (and macros in `c_macros.txt`) — `shim_host.c`, `shim_freestanding.c`, `codegen/c_names.txt` (03-03) ✅ (completed: 2026-12-10 08:15). ST-19, ST-20 green; `cl_buffer_write` guards only its copy, so an empty write keeps today's length rule (delegated); `memmove` and the shim names were already in `c_names.txt`, and no shim macro was added, so neither list changes; c_name_integrity, freestanding and stage suites green
-- [ ] 3.2.2 Spec rows (AR-6, AR-21 as reopened and extended): `spec/04-expressions.md`, `spec/appendix-stdlib.md` (§5 text row, the `Box` rows :89-92, the ASL rows :919/:923), `spec/11-memory.md` (the `Box` rows :109-112, AR-21 as extended), `spec/appendix-amiga.md` (:27, :235-250); `./spec/check.sh`; ST-19..ST-21 green
+- [x] 3.2.2 Spec rows (AR-6, AR-21 as reopened and extended): `spec/04-expressions.md`, `spec/appendix-stdlib.md` (§5 text row, the `Box` rows :89-92, the ASL rows :919/:923), `spec/11-memory.md` (the `Box` rows :109-112, AR-21 as extended), `spec/appendix-amiga.md` (:27, :235-250); `./spec/check.sh`; ST-19..ST-21 green ✅ (completed: 2026-12-10 08:20). 04 §float text; appendix-stdlib text row, `Box` rows, ASL save mode 2.04+; 11-memory `Box` rows; appendix-amiga :27 and the five V37 rows (utility, gadtools, asl, regions, commodities; each opens V37 in the shims); `./spec/check.sh` OK; ST-19..ST-21 green; no site or docs page repeats these rows
 
 ### Step 3.3: Implementation tests & hardening
 - [ ] 3.3.1 Impl cases: `f32` non-finite values; a NaN with a payload; `-0.0` keeps its `%g` text

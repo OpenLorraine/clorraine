@@ -86,10 +86,10 @@ intrinsic; `std.mem` exposes the safe surface:
 
 | API | Result | Meaning |
 |---|---|---|
-| `boxNew<T>(value: take T)` | `Box<T>` | allocate and move `value` into a new box |
-| `boxSet<T>(box: borrow Box<T>, value: take T)` | `void` | replace the pointee, dropping the old value |
-| `boxWith<T, F: func(T): void>(box: borrow Box<T>, f: F)` | `void` | lend the pointee to a callable-bound callback for the call |
-| `boxPtr<T>(box: borrow Box<T>)` | `raw T` | internal helper; not exported |
+| `boxNew<T>(take value: T)` | `Box<T>` | allocate and move `value` into a new box |
+| `boxSet<T>(borrow box: Box<T>, take value: T)` | `void` | replace the pointee, dropping the old value |
+| `boxWith<T, F: func(T): void>(borrow box: Box<T>, f: F)` | `void` | lend the pointee to a callable-bound callback for the call |
+| `boxPtr<T>(borrow box: Box<T>)` | `raw T` | internal helper; not exported |
 
 The allocation uses `cl_box_alloc` (`cl_alloc`) and frees through `cl_box_free`
 (`cl_free`); the block is zeroed. An allocation failure uses the existing `E1`
@@ -127,7 +127,7 @@ Format specs are not in v1 (S3), so call a helper instead (E10501).
 
 | Helper | Returns | Direction |
 |---|---|---|
-| `text(v)` | `String` | formattable value or `str` to an owned `String`; floats use six significant digits (S2a) |
+| `text(v)` | `String` | formattable value or `str` to an owned `String`; floats use six significant digits (S2a), and a non-finite float is `nan`, `inf`, or `-inf` |
 | `toHex(v: u32)` | `String` | unsigned value to `0x`-prefixed hex |
 | `toDecimal(v: i32)` | `String` | signed value to decimal |
 | `padLeft(s: str, width: usize, fill: u8)` | `String` | left-pad to `width` |
@@ -916,7 +916,8 @@ the window, so `freeGadgetList` may run before or after `closeWindow`.
 are copied and the path is split into `ASLFR_InitialDrawer`/`InitialFile`.
 `requestFile` is modal on the parent window; `fileRequesterPath` returns the
 accepted drawer/file path (an absolute file wins), or -1 on cancel.
-`freeFileRequester` releases it. Save mode is V38/2.04+.
+`freeFileRequester` releases it. Save mode works on 2.04+, the module's
+minimum.
 
 | API | Returns | Rules |
 |---|---|---|
