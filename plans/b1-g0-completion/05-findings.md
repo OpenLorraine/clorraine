@@ -87,4 +87,10 @@
 | EI P3 (p4) | 4 | pre-existing | libnix accepts a negative absolute seek | filed #277; documented |
 | EI P2 (p4) | 4 | pre-existing | vbcc `-O2` folds `x / x` to 1 | filed #278; documented |
 | EX pre-existing | 4 | pre-existing | vbcc `readFile` at end of file writes 255 into the buffer | filed #279; documented |
+| re-review (p4) | 4 | — | fix commits 9b513cc7..d9284ec3 | pass; no critical or major finding |
+| RV-201 | 4 | MINOR | #277 wider than documented (libnix hides any failed DOS `Seek` on a read stream; the move to the end is `vamos`) | fixed (rows, site bullet, `seekFile` doc); evidence added to #277, retitled |
+| RV-202 | 4 | MINOR | the vbcc case failed instead of skipping without `vc` | fixed |
+| RV-203 | 4 | MINOR | task notes called the flush harmless | fixed (superseded by AR-51) |
+| EI-001 pin | 4 | — | the 2 GiB guard had no pin | added |
+| gate (p4) | 4 | — | `make gate BASE=8297373e` (asan, verify, site-check) | all passed; ASL path exact on A600/KS2.05 |
 

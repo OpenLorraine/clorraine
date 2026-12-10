@@ -1357,6 +1357,11 @@ fn should_allocate_a_buffer_without_trapping_and_return_null_before_writing() {
         assert!(body.contains("malloc(size == 0 ? 1 : size)"), "{file}: an empty buffer takes one byte:\n{body}");
         assert_before(file, &body, "if (buffer->data == NULL) { free(buffer); return NULL; }", "buffer->len = size;");
     }
+    // No Amiga object reaches 2 GiB, and GCC rejects an inlined `malloc` of a
+    // constant above the largest object, so the Amiga entry refuses such a
+    // size first.
+    let amiga = shim_function("shim_hosted_amiga.c", "void *cl_buffer_try_new(ULONG size)");
+    assert_before("cl_buffer_try_new", &amiga, "if (size > 0x7fffffffUL) { return NULL; }", "malloc(sizeof *buffer)");
     let mem = repository_file("stdlib/std.mem.clo").split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(mem.contains("func cl_buffer_try_new(size: usize): Buffer?;"), "std.mem binds the entry");
     assert!(mem.contains("export func bufferNew(size: usize): Buffer? { return cl_buffer_try_new(size); }"));
@@ -1644,11 +1649,20 @@ fn should_start_an_audio_write_through_beginio() {
 /// vbcc's C library: a relative seek and a length after a buffered read
 /// keep the position, and a seek it rejects leaves the file readable, so the
 /// read that follows reads from the restored position instead of reporting
-/// -1. libnix accepts the same negative seek, so only the vbcc build reaches
-/// the failure path under `vamos`.
+/// -1. libnix hides the same failed seek on a read file, so only the vbcc
+/// build reaches the failure path there under `vamos`.
 #[test]
 fn should_seek_after_a_read_and_read_on_after_a_failed_seek_in_a_vbcc_build() {
     if !amiga_sdk_present() {
+        return;
+    }
+    let vbcc = Command::new("sh")
+        .args(["-c", "command -v vc"])
+        .stdout(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    if !vbcc {
+        eprintln!("skip: vbcc is absent");
         return;
     }
     let source = "module m;

@@ -87,14 +87,15 @@ export func ticks(): u32 {
 /// or `SEEK_END`) and reports success.
 ///
 /// An unknown `whence`, a closed file, or an out-of-range position returns
-/// `false`. The file's content is never changed. A failed seek leaves the
-/// file as it was: at its position, and without an error state it did not
-/// already have, so a later `readFile` reads on. A file written to has its
-/// pending bytes written first; if that fails, the write error stays, and so
-/// does an error the file already had (a later `readFile` returns -1). A vbcc
-/// build shows the recovery under `vamos`; an m68k GCC build's C library
-/// accepts a negative position (it moves to the end), and no FS-UAE gate
-/// proves the recovery on a target.
+/// `false`, except on a file opened for reading in an m68k GCC build: its C
+/// library hides a seek DOS rejects and returns `true`. The file's content is
+/// never changed. A failed seek leaves the file as it was: at its position,
+/// and without an error state it did not already have, so a later `readFile`
+/// reads on. A file written to has its pending bytes written first; if that
+/// fails, the write error stays, and so does an error the file already had
+/// (a later `readFile` returns -1). `vamos` shows the recovery for a vbcc
+/// build and for a GCC build's file opened for writing; no FS-UAE gate proves
+/// it on a target.
 export func seekFile(borrow f: File, offset: i32, whence: i32): bool {
     return cl_dos_seek(f, offset, whence);
 }

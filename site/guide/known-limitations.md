@@ -207,8 +207,9 @@ Examples include:
 - On the Amiga profiles a failed `seekFile` now leaves the file readable;
   a vbcc build shows it under `vamos`, but no FS-UAE gate proves it on a
   target (issue #256).
-- An m68k GCC build accepts `seekFile` to a negative position and moves to
-  the end of the file instead of returning `false` (issue #277).
+- On an m68k GCC build, `seekFile` on a file opened for reading returns
+  `true` for a position the file does not have, negative or past its end
+  (issue #277).
 - vbcc builds: `-O2` folds `z / z` to `1`, so `0.0 / 0.0` prints `1`
   (issue #278), and `readFile` at the end of a file writes `255` into the
   buffer's first byte (issue #279).
