@@ -13,14 +13,15 @@ host and hosted-amiga shim entries must arrive together (AR-37).
 
 ## WS5-021 — host and freestanding edges
 
-- **Zero-length copies.** `cl_memcpy`, `cl_buffer_write` and `cl_buffer_append` (host
-  `shim_host.c:106-109`, `:212`, `:229`) return without calling `memcpy` when `n == 0`, so a NULL
-  source is then legal.
+- **Zero-length copies.** `cl_memcpy` and `cl_buffer_append` (host `shim_host.c:106-109`, `:212`)
+  return without calling `memcpy` when `n == 0`, and `cl_buffer_write` (`:229`) skips only its
+  copy, so an empty write still extends the length to its offset (AR-50); a NULL source is then
+  legal.
   - `cl_memcpy` has no caller today.
   - `bufferFrom` reaches `cl_buffer_write` with `src.ptr`, and the zero-state empty view has a
     NULL pointer (`shim_host.c:60-62`).
-- **Negative lengths.** The host `Write` (`shim_host.c:667-670`) returns -1 for `len < 0`, as
-  `Read` does. Today it casts a negative `int` to `size_t`. `writeBytes` passes
+- **Negative and empty lengths.** The host `Write` (`shim_host.c:667-670`) returns -1 for
+  `len < 0` and 0 for `len == 0`, before `fwrite` (AR-50); `Read` returns 0 for both. Today it casts a negative `int` to `size_t`. `writeBytes` passes
   `i32(len(buf))` (`std.io.clo:68`), which wraps negative for a slice of 2 GiB or more.
 - **Freestanding.** The freestanding shim gains `memmove` (GCC may emit calls to it).
   - `_start` (`shim_freestanding.c:331-334`, unconditional today) is defined only for the m68k,

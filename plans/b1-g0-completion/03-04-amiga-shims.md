@@ -43,9 +43,10 @@ one.
     - host under `ulimit -v`, on the plain leg only;
     - `vamos` with a request larger than its memory, on both Amiga profiles;
     - a source pin for `bufferFrom`'s null path.
-- **WS5-021.** The same `n == 0` guards go into the hosted-amiga `cl_memcpy` (`:1401`),
-  `cl_buffer_append` (`:1507`) and `cl_buffer_write` (`:1524`). `Write` (`:1966-1969`) returns -1
-  for `len < 0`. Proof: function-scoped source pins, the Amiga half of ST-20, written in task
+- **WS5-021.** The same guards go into the hosted-amiga `cl_memcpy` (`:1401`),
+  `cl_buffer_append` (`:1507`) and `cl_buffer_write` (`:1524`), with the host's rules (AR-50:
+  `cl_buffer_write` skips only its copy). `Write` (`:1966-1969`) returns -1 for `len < 0` and 0
+  for `len == 0`. Proof: function-scoped source pins, the Amiga half of ST-20, written in task
   4.1.1.
 - **WS6-003.** The hosted-amiga `cl_text_f64` prints `nan`, `inf` and `-inf`. Proof: `vamos`, on
   both Amiga profiles.
@@ -129,8 +130,8 @@ is unchanged.
 | o | Add `narrator.device` to the extended-request list after checking its request size against the NDK's `devices/narrator.h` | source pin |
 | p | Closed with evidence: the GCC inline declares `d0` clobbered and ignores the return value, and the vbcc stub ABI is the same. Not a defect, so no edit (AR-8) | — |
 
-The stdlib module headers of gadtools, asl, regions and commodities say "Kickstart 2.04+", since
-each opens V37. The `openDisplayAt` doc (`std.amiga.video.clo:289-293`) and the shim comment at
+The stdlib module headers of gadtools, asl, regions, commodities, workbench, icon and expansion
+say "Kickstart 2.04+", since each opens V37 (phase 3 review RV-002). The `openDisplayAt` doc (`std.amiga.video.clo:289-293`) and the shim comment at
 `:6002` stop describing the old offset as intended.
 
 ## #107 — audio (AR-7, AR-30)

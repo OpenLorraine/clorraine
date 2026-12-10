@@ -602,7 +602,7 @@ let error: i32 = deviceWaitIO(device, borrow buffer);
 
 ## 14. Icon, Workbench, and expansion
 
-This section covers the Kickstart 2.0+ services. The three modules are
+This section covers the Kickstart 2.04+ (V37) services. The three modules are
 available only on `hosted-amiga`; the host and `hosted-amiga-13` profiles
 reject them with `E11200`. The Workbench-disk services (commodities, locale,
 ARexx, clipboard, serial/parallel/printer) and `nonvolatile.library` are not

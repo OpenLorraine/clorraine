@@ -183,6 +183,9 @@ Examples include:
 - Inside `unsafe`, a store through a raw dereference (`(*p).f = v`) does
   not check its right-hand side, so a moved local or a view of one there is
   accepted and reads freed memory (issue #271).
+- `readFile` and `writeBytes` with a view of 2 GiB or more transfer nothing:
+  `readFile` returns `0`, as at end of file; read in smaller chunks
+  (issue #272).
 - Volatile intrinsics called as dot calls (`p.readVolatile8()`) report
   `E10212`; call `readVolatile8(p)` (issue #261).
 - An imported enum member is judged as the module-local one everywhere but a

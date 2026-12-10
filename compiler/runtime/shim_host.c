@@ -688,12 +688,17 @@ int Read(void *file, void *buf, int len)
     return (int)got;
 }
 
-/* Write `len` bytes from `buf` and return the count moved, or -1 for a
- * negative length, as `Read` does. */
+/* Write `len` bytes from `buf` and return the count moved. A negative length
+ * (a view of 2 GiB or more, whose length wrapped) is an error, -1; an empty
+ * write moves nothing and returns 0 without touching `buf`, which an empty
+ * view leaves null. */
 int Write(void *file, void *buf, int len)
 {
     if (len < 0) {
         return -1;
+    }
+    if (len == 0) {
+        return 0;
     }
     return (int)fwrite(buf, 1, (size_t)len, (ClFile)file);
 }

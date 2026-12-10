@@ -17,7 +17,8 @@
 
 ### Changed
 
-- The spec gives the Kickstart minimum of the Workbench surface and of
+- The spec gives the Kickstart minimum of the Workbench, icon, and
+  expansion modules and of
   `std.amiga.utility`, `gadtools`, `asl`, `regions`, and `commodities` as
   2.04 (V37), the version they open; the ASL save mode works on that
   minimum, and the `Box` rows write the parameter mode first
@@ -186,11 +187,12 @@ Programs that were already rejected now report each cause once.
 - Templates and `text()` print a non-finite float as `nan`, `inf`, or `-inf`
   on host, as spec 04 now states for every profile that formats; glibc
   printed `-nan` for `0.0/0.0` (#93).
-- On host, `Write` returns `-1` for a negative length, as `Read` does, and
-  the runtime's copy helpers accept an empty range with a null pointer. The
-  freestanding unit defines `memmove`, which GCC may call, and defines
-  `_start` only for m68k, x86-64 Linux, and AArch64 Linux; any other host's
-  C runtime supplies the entry (#92).
+- On host, `Write` returns `-1` for a negative length (a view of 2 GiB or
+  more) instead of writing past the view, and `0` for an empty one without
+  touching its buffer; the runtime's copy helpers accept an empty range
+  with a null pointer. The freestanding unit defines `memmove`, which GCC
+  may call, and defines `_start` only for m68k, x86-64 Linux, and AArch64
+  Linux; any other host's C runtime supplies the entry (#92).
 - A dereference in an index of a prefix-`unsafe` store target
   (`unsafe row[*q] = 6`, `unsafe grid[*q][0] = 3`) is accepted, since the
   prefix covers the whole target; the innermost index reported a false

@@ -1,8 +1,9 @@
 /* Freestanding runtime shim for generated Clorraine C.
  *
- * The freestanding profile has no operating system and no C library: the
- * program is linked with `-nostdlib` and starts at `_start`, which this shim
- * defines. Three layers make that work:
+ * The freestanding profile has no operating system and no C library: on m68k,
+ * x86-64 Linux, and AArch64 Linux the program is linked with `-nostdlib` and
+ * starts at `_start`, which this shim defines; any other host links its
+ * platform C runtime, which supplies the entry. Three layers make that work:
  *
  *   1. A portable runtime: the byte helpers GCC injects, the console and trap
  *      helpers `std.io` binds, and a file-I/O stub that traps.

@@ -991,7 +991,8 @@ fn assert_before(tag: &str, body: &str, first: &str, then: &str) {
 }
 
 /// An empty copy touches no memory, so a null source is legal; a negative
-/// write length is an error, as a negative read length is.
+/// write length (a view whose length wrapped) is an error, and an empty write
+/// moves nothing without touching its buffer.
 #[test]
 fn should_skip_the_copy_of_an_empty_range_and_refuse_a_negative_write_on_host() {
     let copy = shim_function("shim_host.c", "void *cl_memcpy(void *dst, const void *src, unsigned int n)");
@@ -1009,6 +1010,7 @@ fn should_skip_the_copy_of_an_empty_range_and_refuse_a_negative_write_on_host() 
     assert_before("cl_buffer_write", &write, "if (n > 0) { memcpy(", "buffer->len = needed;");
     let file_write = shim_function("shim_host.c", "int Write(void *file, void *buf, int len)");
     assert_before("Write", &file_write, "if (len < 0) { return -1; }", "fwrite(");
+    assert_before("Write", &file_write, "if (len == 0) { return 0; }", "fwrite(");
 }
 
 /// The freestanding unit defines `memmove`, which GCC may call for an
@@ -1074,6 +1076,8 @@ fn should_state_the_ruled_spec_rows() {
     }
     let amiga = repository_file("spec/appendix-amiga.md");
     assert!(amiga.contains("the Kickstart 2.04+ (V37) Workbench surface"));
+    assert!(repository_file("spec/15-profiles.md").contains("The 2.04+ (V37) modules (`std.amiga.workbench`,"));
+    assert!(stdlib.contains("This section covers the Kickstart 2.04+ (V37) services."));
     for module in ["utility", "gadtools", "regions", "commodities"] {
         let row = amiga
             .lines()

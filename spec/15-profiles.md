@@ -101,7 +101,7 @@ The profile provides the Kickstart 1.3-safe standard-library subset:
 `std.io`, `std.mem`, `std.text`, `std.fmt`, `std.amiga.custom`,
 `std.amiga.dos`, `std.amiga.graphics`, `std.amiga.intuition`,
 `std.amiga.interrupt`, and `std.amiga.exec`. The classic Exec surface is
-available on both hosted profiles. The 2.0+ modules (`std.amiga.workbench`,
+available on both hosted profiles. The 2.04+ (V37) modules (`std.amiga.workbench`,
 `std.amiga.icon`, and `std.amiga.expansion`) are available only on
 `hosted-amiga`; the 1.3 profile rejects them with `E11200`.
 

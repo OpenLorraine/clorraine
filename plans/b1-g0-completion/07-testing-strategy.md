@@ -64,7 +64,7 @@ In-code comments state behavior, never these IDs.
 | # | Input | Expected | Source |
 |---|---|---|---|
 | ST-19 | host: `0.0/0.0`, `-(0.0/0.0)`, `1.0/0.0` and `-1.0/0.0`, through a template and through `text()` | `nan`, `nan`, `inf`, `-inf`, each way | WS6-003, AR-6, AR-33 |
-| ST-20 | function-scoped source pins: host `cl_memcpy`, `cl_buffer_write`, `cl_buffer_append` and `Write`; the freestanding unit | each copy returns before `memcpy` when `n == 0`, and `Write` returns -1 for `len < 0`. The freestanding unit defines `memmove`, and `_start` is defined only in the m68k, x86-64 Linux and AArch64 Linux branches, never in the generic `#else` branch | WS5-021 |
+| ST-20 | function-scoped source pins: host `cl_memcpy`, `cl_buffer_write`, `cl_buffer_append` and `Write`; the freestanding unit | `cl_memcpy` and `cl_buffer_append` return before `memcpy` when `n == 0`, `cl_buffer_write` skips its copy, and `Write` returns -1 for `len < 0` and 0 for `len == 0` before `fwrite` (AR-50). The freestanding unit defines `memmove`, and `_start` is defined only in the m68k, x86-64 Linux and AArch64 Linux branches, never in the generic `#else` branch | WS5-021 |
 | ST-21 | the spec rows; `./spec/check.sh` | present: the float spelling rows; the V37 minimums (the table and `appendix-amiga.md:27`); the 2.04 ASL save rows (both appendices); the `take value: T` and `borrow box: Box<T>` rows (`appendix-stdlib.md` and `11-memory.md`). The check passes | AR-6, AR-21 |
 
 ### Phase 4 — Amiga shims

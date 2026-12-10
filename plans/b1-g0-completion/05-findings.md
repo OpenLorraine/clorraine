@@ -55,3 +55,12 @@
 | RV-102 (re-review) | 2 | MINOR | the store walk runs under the right-hand side's literal-view context | accepted (delegated): a frame literal inside an index (`qs[Q { vs: [s], n: 1 }.n] = qs[0]`) is accepted, as its read twin is; the base's E10033 there was a false rejection; C unchanged |
 | RV-103 (re-review) | 2 | MINOR | one case pins the phase change, not the fix | recorded (RV-007 row) |
 | re-review | 2 | — | fix commits ac17df0d..6620426b | pass; no critical or major finding |
+| RV (phase 3) | 3 | — | correctness review | pass |
+| RV-001 (p3) | 3 | MINOR | `Write` "as `Read` does" wording (`Read` returns 0) | fixed (comments, CHANGELOG, test doc) |
+| RV-002 (p3) | 3 | MINOR | two more spec lines said 2.0+ for the Workbench modules | fixed by the owner's ruling (AR-21 extended again); three stdlib headers added to phase 4 |
+| RV-003 (p3) | 3 | MINOR | the `cl_buffer_write` decision recorded only in a task note | fixed (AR-50; 03-03, ST-20, 03-04 aligned) |
+| RV-004 (p3) | 3 | MINOR | stale freestanding header comment | fixed |
+| MS (phase 3) | 3 | — | memory-safety audit | no findings in the change |
+| MS-001 (p3) / PE-1 (p3) | 3 | pre-existing (MINOR) | host `Write(f, NULL, 0)` passed NULL to `fwrite` | fixed under WS5-021 (AR-50) |
+| PE-2 (p3) | 3 | pre-existing | `readFile`/`writeBytes` of 2 GiB or more | filed #272; documented |
+
