@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-10 16:55 (close-out review complete)
-> **Progress**: 37/40 tasks (93%)
+> **Last Updated**: 2026-12-10 18:09 (close-out gate passed)
+> **Progress**: 38/40 tasks (95%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -142,7 +142,7 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 
 - [x] 5.1 Whole-diff review (correctness + semantics, which also confirms `spec/appendix-stdlib.md:1357`, + amiga-platform, then memory-safety + emission-integrity running ST-29's base/head emission diff; waves of two when the load is 10+); fixes for critical/major findings ✅ (completed: 2026-12-10 15:49). Wave 1: correctness (pass; R1–R10 covered; RV-501..508 minors) + semantics (pass; SR-501 minor; the :1357 row true but incomplete). Owner rulings 2026-12-10: the layers row rewritten, `openWorkbenchWindowSizable` 2.04+ (V37), the `openSerial` order respelled (AR-21, third extension); the strict AppWindow rule kept, the runtime's retain a safety net (AR-52). Every minor fixed; #280 filed, #258 commented. Wave 2: amiga-platform (pass; AP-501, AP-502 minors fixed; #281 filed) + memory-safety (no findings, fault-injection sweeps). Wave 3: emission-integrity, ST-29 over the whole plan (no findings; program C changes only in the allowed classes; every verdict change in the CHANGELOG)
 - [x] 5.2 Known limitations re-evaluated (`docs/` and `site/guide/`); CHANGELOG reconciled with the commits; release index and roadmap updated ✅ (completed: 2026-12-10 15:49). Known limitations re-evaluated with every phase and the close-out minors (#258 widened; #256/#277 narrowed; sizable window 2.04; AppWindow safety net; seek caveat); CHANGELOG reconciled with the 39 commits (#257 and #39 entries added; the stale #258 sentence fixed); release index: plan row, the owner-approved pre-gate exceptions, the follow-ups #259–#280; roadmap updated
-- [ ] 5.3 Close-out gate after the fixes and docs: preview `make gate BASE=<plan baseline> DRY=1`, then run it once (ST-30)
+- [x] 5.3 Close-out gate after the fixes and docs: preview `make gate BASE=<plan baseline> DRY=1`, then run it once (ST-30) ✅ (completed: 2026-12-10 18:09). ST-30: preview selected `asan`, `verify`, `site-check`; `make gate BASE=bdce7792` on d9cc3683: all passed (18 FS-UAE gates OK; the A600/KS2.05 ASL path exactly `CNEXT:asl.txt`); no tracked file changed
 - [ ] 5.4 Ask the owner once, then close the fixed issues with their commits (#258 stays open, narrowed; #39 closes when its page is live on `main`), tick the #92/#93/#88 items, close finished trackers; board cards to Done (AR-13)
 - [ ] 5.5 Release decision point for the owner (AR header: release decided after this cycle)
 
