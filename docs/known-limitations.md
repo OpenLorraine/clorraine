@@ -554,10 +554,13 @@ program on every exit: a normal return, a runtime fault, a panic, a worker fault
 Drops are still skipped on a fault, panic, or break. The limits are:
 
 - **Breakable waits only.** Ctrl-C ends window, GadTools, AppMessage, and AmigaGuide waits, the
-  timer wait, generic device I/O, task joins, and `waitSignals`. Every other blocking call is not
-  routed through the runtime's break handling, including audio waits, the clipboard, serial,
-  parallel, and printer device calls, `delayTicks`, the Intuition and ASL requesters, and socket
-  calls. libnix notices a break only at its next stdio read or write; a program that does none
+  timer wait, generic device I/O, task joins, `waitSignals`, `audioStop`, the serial, parallel, and
+  printer reads and writes, and `delayTicks` (after its current slice of at most 10 ticks). These
+  stay unbreakable, because each blocks inside the OS on a wait the runtime cannot join: the
+  Intuition requesters (`AutoRequest`), the ASL requester (asl.library has no abort call before
+  V44), `showAlert`, the clipboard, and socket calls. The `sdk-a500-fault-cleanup` gate presses
+  Ctrl-C during a timer wait and a `waitSignals` call; the break in `audioStop`, the device
+  transfers, and `delayTicks` is pinned in the runtime's source only, not proven on a target. libnix notices a break only at its next stdio read or write; a program that does none
   exits normally and leaves the break pending for the Shell.
 - **Aborting device I/O.** A break during device I/O aborts the request and waits for it to come
   back. A device that cannot abort the command finishes it first, so the break is delayed.

@@ -114,6 +114,9 @@ void *cl_commodity_open(char *name, char *title, char *description,
         FreeMem(commodity, (ULONG)sizeof *commodity);
         return NULL;
     }
+    /* A new broker is inactive until activated; the messages it sends to the
+     * caller's port are replied by that port's owner. */
+    ActivateCxObj(commodity->broker, TRUE);
     if (!cl_res_add(&commodity->res, cl_commodity_close, commodity)) {
         cl_commodity_close(commodity);
         return NULL;
@@ -1139,6 +1142,19 @@ void cl_serial_close(void *handle)
     FreeMem(serial, (ULONG)sizeof *serial);
 }
 
+/* Sends `request` and waits for it to come back, or for a break, which aborts
+ * and reaps it before the program leaves. Returns the request's error, as
+ * DoIO does. The transfers wait on another device or a peer, so a break must
+ * be able to end them. */
+static BYTE cl_device_wait_or_break(struct IORequest *request)
+{
+    int pending = 1;
+
+    SendIO(request);
+    cl_wait_io_or_break(request, &pending);
+    return (BYTE)WaitIO(request);
+}
+
 LONG cl_serial_write(void *handle, APTR data, ULONG length)
 {
     cl_serial *serial = (cl_serial *)handle;
@@ -1149,7 +1165,7 @@ LONG cl_serial_write(void *handle, APTR data, ULONG length)
     serial->request->IOSer.io_Command = CMD_WRITE;
     serial->request->IOSer.io_Data = (APTR)data;
     serial->request->IOSer.io_Length = length;
-    if (DoIO((struct IORequest *)serial->request) != 0) {
+    if (cl_device_wait_or_break((struct IORequest *)serial->request) != 0) {
         return -1;
     }
     return (LONG)serial->request->IOSer.io_Actual;
@@ -1165,7 +1181,7 @@ LONG cl_serial_read(void *handle, APTR data, ULONG length)
     serial->request->IOSer.io_Command = CMD_READ;
     serial->request->IOSer.io_Data = (APTR)data;
     serial->request->IOSer.io_Length = length;
-    if (DoIO((struct IORequest *)serial->request) != 0) {
+    if (cl_device_wait_or_break((struct IORequest *)serial->request) != 0) {
         return -1;
     }
     return (LONG)serial->request->IOSer.io_Actual;
@@ -1246,7 +1262,7 @@ LONG cl_parallel_write(void *handle, APTR data, ULONG length)
     parallel->request->IOPar.io_Command = CMD_WRITE;
     parallel->request->IOPar.io_Data = (APTR)data;
     parallel->request->IOPar.io_Length = length;
-    if (DoIO((struct IORequest *)parallel->request) != 0) {
+    if (cl_device_wait_or_break((struct IORequest *)parallel->request) != 0) {
         return -1;
     }
     return (LONG)parallel->request->IOPar.io_Actual;
@@ -1318,7 +1334,7 @@ LONG cl_printer_write(void *handle, APTR data, ULONG length)
     printer->request->io_Command = PRD_RAWWRITE;
     printer->request->io_Data = (APTR)data;
     printer->request->io_Length = length;
-    if (DoIO((struct IORequest *)printer->request) != 0) {
+    if (cl_device_wait_or_break((struct IORequest *)printer->request) != 0) {
         return -1;
     }
     return (LONG)printer->request->io_Actual;

@@ -189,13 +189,21 @@ static void cl_port_delete(struct MsgPort *port)
     FreeMem(port, sizeof(struct MsgPort));
 }
 
-/* Suspends the calling task for `ticks` vertical-blank intervals. A
- * handler's fault raised meanwhile is reported on return. */
+/* Suspends the calling task for `ticks` vertical-blank intervals, in slices
+ * of at most 10 ticks: a break, or a handler's fault raised meanwhile, ends the
+ * wait after the current slice. A zero-length slice is never issued, since
+ * dos.library documents `Delay(0)` as unreliable before 2.0. */
 static void cl_irq_check_fault(void);
+static void cl_check_break(void);
 void cl_delay_ticks(ULONG ticks)
 {
-    Delay((LONG)ticks);
-    cl_irq_check_fault();
+    while (ticks > 0) {
+        ULONG slice = ticks > 10 ? 10 : ticks;
+        Delay((LONG)slice);
+        ticks -= slice;
+        cl_check_break();
+        cl_irq_check_fault();
+    }
 }
 
 /* Returns the DOS tick counter (1/50 s on PAL) as one 32-bit value. */
@@ -7036,8 +7044,11 @@ void *cl_audio_open(UBYTE channels)
     return audio;
 }
 
-/* Abort a pending write and stop a channel. */
-static void cl_audio_finish_channel(cl_audio *audio, int channel)
+/* Abort a pending write and stop a channel. A `breakable` finish, the one
+ * `audioStop` asks for, ends on a break while it waits for the write; the
+ * release path waits plainly, so a break can never leave the channels
+ * allocated system-wide. */
+static void cl_audio_finish_channel(cl_audio *audio, int channel, int breakable)
 {
     struct IOAudio *write;
     struct IOAudio *control;
@@ -7059,6 +7070,9 @@ static void cl_audio_finish_channel(cl_audio *audio, int channel)
         return;
     }
     (void)DoIO(&control->ioa_Request);
+    if (breakable) {
+        cl_wait_io_or_break(&write->ioa_Request, &audio->write_pending[channel]);
+    }
     (void)WaitIO(&write->ioa_Request);
     audio->write_pending[channel] = 0;
 }
@@ -7077,7 +7091,7 @@ void cl_audio_free(void *handle)
         audio->open_block->ioa_Request.io_Device != NULL) {
         for (index = 0; index < 4; index++) {
             if (audio->channels[index] != NULL) {
-                cl_audio_finish_channel(audio, index);
+                cl_audio_finish_channel(audio, index, 0);
             }
         }
         audio->open_block->ioa_Request.io_Unit =
@@ -7160,7 +7174,7 @@ void cl_audio_stop(void *handle, UBYTE channel)
         (audio->mask & (UBYTE)(1U << (unsigned)channel)) == 0) {
         return;
     }
-    cl_audio_finish_channel(audio, (int)channel);
+    cl_audio_finish_channel(audio, (int)channel, 1);
 }
 
 /* Change the period and volume of a playing channel. */

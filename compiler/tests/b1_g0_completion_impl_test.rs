@@ -971,12 +971,13 @@ fn repository_file(relative: &str) -> String {
 
 /// The body of the C function whose definition line starts with `signature`
 /// in the runtime shim `file`, up to its closing brace at column zero, with
-/// its whitespace collapsed to single spaces.
+/// its whitespace collapsed to single spaces. A prototype of the same name is
+/// skipped.
 fn shim_function(file: &str, signature: &str) -> String {
     let text = repository_file(&format!("compiler/runtime/{file}"));
     let start = text
         .lines()
-        .position(|line| line.starts_with(signature))
+        .position(|line| line.starts_with(signature) && !line.trim_end().ends_with(';'))
         .unwrap_or_else(|| panic!("{file}: no definition starts with `{signature}`"));
     let lines: Vec<&str> = text.lines().skip(start).collect();
     let end = lines.iter().position(|line| *line == "}").expect("a closing brace");

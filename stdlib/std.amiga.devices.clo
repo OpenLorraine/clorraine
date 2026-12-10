@@ -4,7 +4,9 @@
 //! freestanding profiles reject it with `E11200`. Each handle owns its typed
 //! request structure and private reply port. Serial applies `SDCMD_SETPARAMS`
 //! after opening; parallel applies `PDCMD_SETPARAMS`; printer exposes
-//! `PRD_RAWWRITE`. The generic `openDevice` rejects audio, timer, serial,
+//! `PRD_RAWWRITE`. A pending Ctrl-C during a read or write aborts and
+//! collects the request, then ends the program with `***Break`; a device that
+//! cannot abort the command finishes it first. The generic `openDevice` rejects audio, timer, serial,
 //! parallel, and clipboard: each needs a request larger than `IOStdReq`, so
 //! use the typed module that owns the correct request instead.
 

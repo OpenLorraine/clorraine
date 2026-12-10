@@ -7438,6 +7438,7 @@ cl_device_send_io
 cl_device_set_buffer
 cl_device_set_offset
 cl_device_wait_io
+cl_device_wait_or_break
 cl_device_write_buffer
 cl_disk_object_recorded
 cl_disk_object_type

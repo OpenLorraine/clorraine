@@ -1405,20 +1405,20 @@ fn the_listed_waits_are_breakable() {
     );
 }
 
-/// The waits documented as unbreakable stay as they were: audio, the
-/// clipboard, serial, parallel, and printer devices, and DOS `Delay`.
+/// The waits documented as unbreakable stay so: the clipboard keeps its
+/// `DoIO`, and the audio drop finishes its channels with a plain wait, so a
+/// break can never leave them allocated. `audioStop`, the serial, parallel,
+/// and printer transfers, and `delayTicks` end on a break.
 #[test]
-fn the_unbreakable_waits_are_unchanged() {
+fn the_waits_documented_unbreakable_stay_unbreakable() {
     let shim = shim();
-    assert_contains("delay", body(&shim, "void cl_delay_ticks(ULONG ticks)"), "Delay((LONG)ticks);");
-    let audio_start = shim.find("void *cl_audio_open(UBYTE channels)").expect("audio");
-    let audio_end = shim.find("void *cl_timer_open(void)").expect("timer");
-    assert_lacks("audio", &shim[audio_start..audio_end], "cl_break");
+    assert_contains("audio drop", body(&shim, "void cl_audio_free(void *handle)"), "cl_audio_finish_channel(audio, index, 0);");
     let services = suffix("shim_hosted_amiga_optional_services.c");
-    let devices = &services[services.find("/* Clipboard.").expect("clipboard")..services.find("typedef struct cl_nv_data").expect("nv")];
-    assert_contains("devices", devices, "DoIO(");
-    assert_lacks("devices", devices, "cl_break");
-    assert_lacks("devices", devices, "cl_wait_or_break");
+    let clipboard = &services[services.find("/* Clipboard.").expect("clipboard")..services.find("void *cl_serial_open(LONG unit, ULONG baud)").expect("serial")];
+    assert_contains("clipboard", clipboard, "DoIO(");
+    assert_lacks("clipboard", clipboard, "cl_break");
+    assert_lacks("clipboard", clipboard, "cl_wait_or_break");
+    assert_lacks("clipboard", clipboard, "cl_device_wait_or_break");
 }
 
 /// `BeginRefresh` locks the screen's layers, so both event loops end a

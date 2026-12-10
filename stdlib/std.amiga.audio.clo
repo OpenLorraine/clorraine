@@ -58,7 +58,8 @@ export func audioPlay(borrow audio: Audio, channel: u8, borrow sample: Sample): 
     return cl_audio_play(audio, channel, sample);
 }
 
-/// Aborts the sound on `channel`.
+/// Aborts the sound on `channel`. A pending Ctrl-C while it waits for the
+/// channel's write to come back ends the program with `***Break`.
 export func audioStop(borrow audio: Audio, channel: u8): void {
     cl_audio_stop(audio, channel);
 }
