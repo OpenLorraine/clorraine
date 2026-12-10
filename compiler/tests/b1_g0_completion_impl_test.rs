@@ -1216,12 +1216,47 @@ fn vamos_run(tag: &str, profile: &str, crt: &str, source: &str) -> (Option<i32>,
     .collect();
     let (code, _, stderr) = run_limited(Path::new("m68k-amigaos-gcc"), &gcc);
     assert_eq!(code, Some(0), "{tag}: m68k-amigaos-gcc rejected the C:\n{stderr}");
-    // The program runs in its scratch directory, so a file it creates lands
-    // there and not in the test's working directory.
+    run_under_vamos(tag, &compiled.scratch.path, &program)
+}
+
+/// Builds `source` for `hosted-amiga` with vbcc, as the compile matrix's
+/// vbcc leg does, and runs it under `vamos`, returning its exit code and
+/// output. vbcc links its own C library, whose stdio differs from libnix's.
+fn vamos_run_vbcc(tag: &str, source: &str) -> (Option<i32>, String) {
+    let compiled = compile(tag, "hosted-amiga", source, &[]);
+    assert_eq!(compiled.code, Some(0), "{tag}: the program was rejected:\n{}", compiled.stderr);
+    let program = compiled.scratch.path.join("prog");
+    // The configuration is named by its path: vc's lookup of the bare name
+    // misses it at random.
+    let target = if Path::new("/opt/amiga/bin/aos68k").is_file() { "+/opt/amiga/bin/aos68k" } else { "+aos68k" };
+    let vc: Vec<String> = [
+        target,
+        "-c99",
+        "-O2",
+        "-cpu=68000",
+        "-I/opt/amiga/m68k-amigaos/ndk-include",
+        "-o",
+        &program.display().to_string(),
+        &compiled.c_path.display().to_string(),
+        "-lmieee",
+        "-lamiga",
+    ]
+    .iter()
+    .map(|arg| (*arg).to_owned())
+    .collect();
+    let (code, stdout, stderr) = run_limited(Path::new("vc"), &vc);
+    assert_eq!(code, Some(0), "{tag}: vbcc rejected the C:\n{stdout}{stderr}");
+    run_under_vamos(tag, &compiled.scratch.path, &program)
+}
+
+/// Runs `program` under `vamos` in `dir`, so a file it creates lands there
+/// and not in the test's working directory, and returns its exit code and
+/// output.
+fn run_under_vamos(tag: &str, dir: &Path, program: &Path) -> (Option<i32>, String) {
     let output = Command::new("sh")
         .args(["-c", "ulimit -S -t \"$1\" && shift && exec \"$@\"", "sh", CPU_SECONDS, "vamos"])
-        .arg(&program)
-        .current_dir(&compiled.scratch.path)
+        .arg(program)
+        .current_dir(dir)
         .stdin(Stdio::null())
         .output()
         .unwrap_or_else(|err| panic!("{tag}: cannot run vamos: {err}"));
@@ -1329,8 +1364,9 @@ fn should_allocate_a_buffer_without_trapping_and_return_null_before_writing() {
     assert_before("bufferFrom", from, "if (b == null) { return null; }", "cl_buffer_write(");
 }
 
-/// A failed seek, tell, or length leaves the stream as it was: a write
-/// stream flushes first and keeps a flush error, an error the call itself
+/// A failed seek, tell, or length leaves the stream as it was: the stream is
+/// settled first with a seek to its own position, which writes a write
+/// stream's pending bytes and keeps a write error, an error the call itself
 /// set is cleared and the position restored, and an earlier error stays.
 #[test]
 fn should_restore_the_stream_after_a_failed_seek_tell_or_length() {
@@ -1338,8 +1374,7 @@ fn should_restore_the_stream_after_a_failed_seek_tell_or_length() {
     let seek = shim_function(file, "BOOL cl_dos_seek(BPTR file, LONG offset, LONG whence)");
     let order = [
         "had_error = ferror(stream) != 0;",
-        "(void)fflush(stream);",
-        "if (!had_error && ferror(stream)) { return FALSE; }",
+        "if (fseek(stream, 0L, SEEK_CUR) != 0 && !had_error && ferror(stream)) { return FALSE; }",
         "position = ftell(stream);",
         "if (fseek(stream, (long)offset, origin) == 0) { return TRUE; }",
         "if (!had_error) { clearerr(stream); (void)fseek(stream, position, SEEK_SET); }",
@@ -1348,6 +1383,9 @@ fn should_restore_the_stream_after_a_failed_seek_tell_or_length() {
         assert_before("cl_dos_seek", &seek, pair[0], pair[1]);
     }
     assert_before("cl_dos_seek", &seek, "if (position < 0) {", "if (fseek(stream, (long)offset, origin)");
+    // C leaves `fflush` undefined on an input stream, and vbcc's drops the
+    // read buffer, so neither call settles the stream with it.
+    assert!(!seek.contains("fflush(stream)"), "cl_dos_seek: {seek}");
     let tell = shim_function(file, "LONG cl_dos_tell(BPTR file)");
     assert_before("cl_dos_tell", &tell, "had_error = ferror(stream) != 0;", "position = ftell(stream);");
     assert!(tell.contains("if (!had_error) { clearerr(stream); }"), "cl_dos_tell: {tell}");
@@ -1355,8 +1393,7 @@ fn should_restore_the_stream_after_a_failed_seek_tell_or_length() {
     let length = shim_function(file, "LONG cl_dos_file_length(BPTR file)");
     for pair in [
         "had_error = ferror(stream) != 0;",
-        "(void)fflush(stream);",
-        "if (!had_error && ferror(stream)) { return -1; }",
+        "if (fseek(stream, 0L, SEEK_CUR) != 0 && !had_error && ferror(stream)) { return -1; }",
         "if (fseek(stream, 0L, SEEK_END) == 0) { end = ftell(stream); }",
         "if (end < 0 && !had_error) { clearerr(stream); }",
         "if (fseek(stream, position, SEEK_SET) != 0) { return -1; }",
@@ -1604,3 +1641,46 @@ fn should_start_an_audio_write_through_beginio() {
     }
 }
 
+/// vbcc's C library: a relative seek and a length after a buffered read
+/// keep the position, and a seek it rejects leaves the file readable, so the
+/// read that follows reads from the restored position instead of reporting
+/// -1. libnix accepts the same negative seek, so only the vbcc build reaches
+/// the failure path under `vamos`.
+#[test]
+fn should_seek_after_a_read_and_read_on_after_a_failed_seek_in_a_vbcc_build() {
+    if !amiga_sdk_present() {
+        return;
+    }
+    let source = "module m;
+import { println, File, openFile, createFile, readFile, writeBytes, MODE_OLDFILE } from std.io;
+import { toCString } from std.text;
+import { seekFile, filePosition, fileLength } from std.amiga.dos;
+import { slice } from std.mem;
+func write(): i32 {
+    let w: File? = createFile(toCString(\"seek.bin\"));
+    if (w == null) { return -1; }
+    let data: u8[8] = [1, 2, 3, 4, 5, 6, 7, 8];
+    return writeBytes(w, slice(data, 0, 8));
+}
+func main(): i32 {
+    println($\"wrote {write()}\");
+    let r: File? = openFile(toCString(\"seek.bin\"), MODE_OLDFILE);
+    if (r == null) { return 2; }
+    let buf: u8[2] = [0, 0];
+    println($\"read {readFile(r, slice(buf, 0, 2))} first {buf[0]} pos {filePosition(r)}\");
+    println($\"cur {seekFile(r, 1, 1)} pos {filePosition(r)}\");
+    println($\"read {readFile(r, slice(buf, 0, 2))} first {buf[0]}\");
+    println($\"len {fileLength(r)} pos {filePosition(r)}\");
+    println($\"read {readFile(r, slice(buf, 0, 2))} first {buf[0]}\");
+    println($\"bad {seekFile(r, -5, 0)} pos {filePosition(r)}\");
+    println($\"read {readFile(r, slice(buf, 0, 2))} first {buf[0]}\");
+    return 0;
+}
+";
+    let (code, output) = vamos_run_vbcc("vbcc-seek", source);
+    assert_eq!(code, Some(0), "{output}");
+    assert_eq!(
+        output,
+        "wrote 8\nread 2 first 1 pos 2\ncur true pos 3\nread 2 first 4\nlen 8 pos 5\nread 2 first 6\nbad false pos 7\nread 1 first 8\n"
+    );
+}

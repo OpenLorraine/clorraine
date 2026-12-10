@@ -701,11 +701,14 @@ static LONG cl_dos_bytes(LONG blocks, LONG bytes_per_block)
 
 /* Move the libc stream behind `file`; the File contract is a FILE pointer.
  *
- * A failed seek leaves the stream as it was. A write stream's pending bytes go
- * out first, and a flush that fails keeps its error, so a lost write is never
- * cleared. A seek that fails clears the error it set and returns to the
- * position read before it; a failing restore keeps the error. An error the
- * stream already had stays: a read error keeps reporting -1. */
+ * A failed seek leaves the stream as it was. The stream is settled first with
+ * a seek to its own position: a write stream's pending bytes go out there, and
+ * a write that fails keeps its error, so a lost write is never cleared. On a
+ * read stream that seek keeps the position; `fflush` would not do, since C
+ * leaves it undefined on an input stream, and vbcc's drops the read buffer.
+ * A seek that fails clears the error it set and returns to the position read
+ * before it; a failing restore keeps the error. An error the stream already
+ * had stays: a read error keeps reporting -1. */
 BOOL cl_dos_seek(BPTR file, LONG offset, LONG whence)
 {
     FILE *stream = (FILE *)(intptr_t)file;
@@ -726,8 +729,7 @@ BOOL cl_dos_seek(BPTR file, LONG offset, LONG whence)
         return FALSE;
     }
     had_error = ferror(stream) != 0;
-    (void)fflush(stream);
-    if (!had_error && ferror(stream)) {
+    if (fseek(stream, 0L, SEEK_CUR) != 0 && !had_error && ferror(stream)) {
         return FALSE;
     }
     position = ftell(stream);
@@ -769,9 +771,10 @@ LONG cl_dos_tell(BPTR file)
     return (LONG)position;
 }
 
-/* The stream length, restoring the original position, or -1. The failure
- * rules are the seek's: a flush error stays, an error the call set is cleared,
- * and a failing restore keeps its error. */
+/* The stream length, restoring the original position, or -1. The stream is
+ * settled as the seek settles it, and the failure rules are the seek's: a
+ * write error stays, an error the call set is cleared, and a failing restore
+ * keeps its error. */
 LONG cl_dos_file_length(BPTR file)
 {
     FILE *stream = (FILE *)(intptr_t)file;
@@ -783,8 +786,7 @@ LONG cl_dos_file_length(BPTR file)
         return -1;
     }
     had_error = ferror(stream) != 0;
-    (void)fflush(stream);
-    if (!had_error && ferror(stream)) {
+    if (fseek(stream, 0L, SEEK_CUR) != 0 && !had_error && ferror(stream)) {
         return -1;
     }
     position = ftell(stream);
@@ -1520,10 +1522,18 @@ void *cl_buffer_new(ULONG size)
 
 /* Allocate a buffer with `size` readable bytes without trapping: a failure
  * of either allocation returns NULL and leaves nothing allocated. A size of 0
- * still takes one byte, as `cl_alloc` does, so an empty buffer is not null. */
+ * still takes one byte, as `cl_alloc` does, so an empty buffer is not null.
+ * No Amiga object can reach 2 GiB, so a larger size is refused before
+ * `malloc`, whose inlined call GCC would otherwise reject for a constant
+ * size above the largest object. */
 void *cl_buffer_try_new(ULONG size)
 {
-    cl_buffer_block *buffer = (cl_buffer_block *)malloc(sizeof *buffer);
+    cl_buffer_block *buffer;
+
+    if (size > 0x7fffffffUL) {
+        return NULL;
+    }
+    buffer = (cl_buffer_block *)malloc(sizeof *buffer);
     if (buffer == NULL) {
         return NULL;
     }

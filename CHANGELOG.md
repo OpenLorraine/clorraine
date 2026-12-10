@@ -204,7 +204,7 @@ Programs that were already rejected now report each cause once.
 - A failed `seekFile` or `fileLength` on the Amiga profiles leaves the file
   at its position and readable; it left the file in error, so every later
   `readFile` returned `-1`. An earlier read or write error still stays.
-  Not proven on a target (#256).
+  Shown under `vamos` for vbcc builds; not proven on a target (#256).
 - A commodity broker is activated once it is built, so it receives its
   events (#92).
 - Amiga shim fixes (#92): a failed `layerBeginUpdate` is ended without

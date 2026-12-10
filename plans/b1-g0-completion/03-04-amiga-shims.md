@@ -55,7 +55,7 @@ one.
 
 Covers `cl_dos_seek`, `cl_dos_tell` and `cl_dos_file_length` (`shim_hosted_amiga.c:668-724`).
 
-- **Write-mode streams.** A seek first calls `fflush`, and any error the flush reports stays: a
+- **Write-mode streams.** A seek first settles the stream with `fseek(stream, 0L, SEEK_CUR)` (AR-51; it was `fflush`, which C leaves undefined on the `"rb"` streams and vbcc's drops the read buffer), and any error that reports stays: a
   lost write is never cleared.
 - **The seek.** Read `ferror` and `ftell` before the call.
   - If that `ftell` fails, return `FALSE` without seeking.

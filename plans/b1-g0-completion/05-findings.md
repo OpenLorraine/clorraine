@@ -78,4 +78,13 @@
 | AP open question 1 | 4 | — | the SDK registry cannot record 2.04 | filed #275 |
 | AP pre-existing | 4 | pre-existing | graphics `fill`/`draw` docs claim clipping | commented on #264 (the fill doc now also gives the corner order) |
 | AP open question 2 | 4 | — | pointer-corner mask | each A500 gate passed a fresh run with the mask; the phase gate's `verify` reruns all three |
+| MS (phase 4) | 4 | — | memory-safety audit (host ASan with fault injection, `vamos`, host harnesses of the ASL and AppWindow code) | no findings; the AppWindow control reproduces the base's use-after-free the phase fixes |
+| MS pre-existing (p4) | 4 | pre-existing | at exit a playing sample is freed before its channel is finished | filed #276 |
+| EI (phase 4) | 4 | — | emission audit | program C changes only by `#line` shifts and the `std.mem` bodies; every leg builds (vbcc `optional-network` link: documented) |
+| EI-001 (p4) | 4 | MINOR | `bufferNew(<constant ≥ 2^31>)` failed m68k `-O2 -Werror` (inlined `malloc`) | fixed (the Amiga entry refuses a size above `0x7fffffff`) |
+| EX-001 (execution probe) | 4 | MAJOR | #256's `fflush` on an input stream: under vbcc an ordinary relative seek after a read failed and moved to the end | fixed (AR-51: settle with `fseek(stream, 0L, SEEK_CUR)`); vbcc `vamos` case added; write streams unchanged on GCC and vbcc |
+| EI note (p4) | 4 | — | `vamos` can fail a seek in a vbcc build | the #256 recovery is now shown there (vbcc case); docs narrowed |
+| EI P3 (p4) | 4 | pre-existing | libnix accepts a negative absolute seek | filed #277; documented |
+| EI P2 (p4) | 4 | pre-existing | vbcc `-O2` folds `x / x` to 1 | filed #278; documented |
+| EX pre-existing | 4 | pre-existing | vbcc `readFile` at end of file writes 255 into the buffer | filed #279; documented |
 
