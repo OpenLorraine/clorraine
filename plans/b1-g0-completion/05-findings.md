@@ -33,7 +33,7 @@
 | SR-004 | 2 | MINOR | sema/call.rs extra E10012 on a null-arm receiver | accepted (rejected either way) |
 | RV-005 | 2 | MINOR | CHANGELOG field note | fixed |
 | RV-006 | 2 | MINOR | own/expr.rs misattached doc comment | fixed |
-| RV-007 | 2 | MINOR | member-ending store untested | fixed (impl cases) |
+| RV-007 | 2 | MINOR | member-ending store untested | fixed (impl cases; `should_read_the_indexes_of_a_member_ending_store_target` pins the phase's #127 walk, so it fails on e3b353c9, not on ac17df0d — re-review RV-103) |
 | RV-008 | 2 | MINOR | gate.py docstring, AGENTS.md | fixed |
 | RV-009 | 2 | MINOR | credits.md Picasso96 wording | fixed |
 | RV-010 | 2 | MINOR | plan progress header | fixed |
@@ -51,3 +51,7 @@
 | EI-002 | 2 | MAJOR | own/expr.rs store walk outside a prefix `unsafe` | fixed (the walk raises the unsafe depth; the raw path's index reads sit inside its prefix bump) |
 | P-1 (emission) | 2 | pre-existing | `unsafe row[*q] = 3` false E10600 | fixed with EI-002 (CHANGELOG) |
 | P-2 (emission) | 2 | pre-existing | raw-deref store reads an uninitialized local | added to #271 |
+| RV-101 (re-review) | 2 | MINOR | CHANGELOG Breaking note lacks the index-clears-narrowing E10010 | fixed |
+| RV-102 (re-review) | 2 | MINOR | the store walk runs under the right-hand side's literal-view context | accepted (delegated): a frame literal inside an index (`qs[Q { vs: [s], n: 1 }.n] = qs[0]`) is accepted, as its read twin is; the base's E10033 there was a false rejection; C unchanged |
+| RV-103 (re-review) | 2 | MINOR | one case pins the phase change, not the fix | recorded (RV-007 row) |
+| re-review | 2 | — | fix commits ac17df0d..6620426b | pass; no critical or major finding |

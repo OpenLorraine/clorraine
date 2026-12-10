@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-10 00:52
-> **Progress**: 18/40 tasks (45%)
+> **Progress**: 19/40 tasks (48%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -78,7 +78,7 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 
 ### Step 2.3: Implementation tests & hardening
 - [x] 2.3.1 Impl cases: the dot and free forms emit byte-identical C (an expression statement, a `for` step, a void lambda body); `panic` on a `String` with an owned message (evaluated and dropped, under ASan); nested and generic receivers; a dot call in a value position reports as the free form; a local used in both indexes — impl suite ✅ (completed: 2026-12-10 01:20). 7 cases (21 in the suite): whole-unit C identity of the dot and free forms across a statement, a `for` step, a void lambda body, nested-field, indexed and string-field receivers, and a generic `bool` instance; an owned `String` message, taken and untaken, same C and behaviour (ASan under `RDC_ASAN`); value position E10217 for both; both indexes read (control) and an uninitialized local reported at each read (base: once). The generic `x.panic()` keeps `E10212` (AR-48). Each non-control case fails on the base
-- [ ] 2.3.2 Known limitations, `docs/` and `site/guide/known-limitations.md` (§8 #126 and #127 rows; the field miscompile note), CHANGELOG (**Breaking:** the #127 `E10020`/`E10021` rejections); phase review: correctness + memory-safety + emission-integrity (the #126 route, the guard, ST-29) + semantics, in waves of two when the load is 10+; fixes
+- [x] 2.3.2 Known limitations, `docs/` and `site/guide/known-limitations.md` (§8 #126 and #127 rows; the field miscompile note), CHANGELOG (**Breaking:** the #127 `E10020`/`E10021` rejections); phase review: correctness + memory-safety + emission-integrity (the #126 route, the guard, ST-29) + semantics, in waves of two when the load is 10+; fixes ✅ (completed: 2026-12-10 07:55). Docs: #126/#127/#267 CHANGELOG entries (Breaking: uninitialized, moved, and narrowing-clearing index rejections), the field note, rows for #261, #269, #271, the #258 correction. Reviews: correctness + semantics (wave 1: 2 majors, both the store-walk order), memory-safety (no findings in the diff; MS-001 pre-existing → #271), emission-integrity (corpus 281 identical; EI-001, EI-002 majors fixed), one re-review of the fixes (pass). Owner rulings 2026-12-10: AR-44 extended (every store index before the right-hand side, #267 fixed), AR-21 extended (11-memory rows). Fix commits f2ba61b8, d95b1c2c, 6620426b; ledger 05-findings.md. Gate `make gate BASE=e3b353c9` (check, ubsan, asan, corpus-amiga, differential, site-check): all passed
 
 **Task verify**: `make -C docker exec CMD="cargo test --test b1_g0_completion_spec_test --test b1_g0_completion_impl_test"` and `make gate-test`
 **Verify (gate)**: `make gate BASE=<phase baseline tree>`
