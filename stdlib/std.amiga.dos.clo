@@ -93,9 +93,10 @@ export func ticks(): u32 {
 /// and without an error state it did not already have, so a later `readFile`
 /// reads on. A file written to has its pending bytes written first; if that
 /// fails, the write error stays, and so does an error the file already had
-/// (a later `readFile` returns -1). `vamos` shows the recovery for a vbcc
-/// build and for a GCC build's file opened for writing; no FS-UAE gate proves
-/// it on a target.
+/// (a later `readFile` returns -1), and a stream that cannot seek at all (a
+/// console or pipe opened by name) may keep the error. `vamos` shows the
+/// recovery for a vbcc build and for a GCC build's file opened for writing;
+/// no FS-UAE gate proves it on a target.
 export func seekFile(borrow f: File, offset: i32, whence: i32): bool {
     return cl_dos_seek(f, offset, whence);
 }
@@ -109,7 +110,7 @@ export func filePosition(borrow f: File): i32 {
 ///
 /// The current position is restored, also after a failure, and a failure
 /// leaves the file without an error state it did not already have, as a
-/// failed `seekFile` does.
+/// failed `seekFile` does; a stream that cannot seek at all may keep it.
 export func fileLength(borrow f: File): i32 {
     return cl_dos_file_length(f);
 }

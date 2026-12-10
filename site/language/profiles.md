@@ -56,7 +56,7 @@ subset:
 `std.amiga.dos`, `std.amiga.graphics`, `std.amiga.intuition`,
 `std.amiga.interrupt`, and `std.amiga.exec`.
 
-The 2.0+ modules (`std.amiga.workbench`, `std.amiga.icon`, and
+The 2.04+ (V37) modules (`std.amiga.workbench`, `std.amiga.icon`, and
 `std.amiga.expansion`) are available only on `hosted-amiga`; the 1.3 profile
 rejects them with `E11200`.
 

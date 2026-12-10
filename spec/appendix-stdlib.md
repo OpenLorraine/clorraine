@@ -204,7 +204,7 @@ A500 gate is the runtime proof; the `hosted-amiga` profile is compile-verified.
 | drop (generated) | `void` | `cl_close_screen(take screen)` runs exactly once; it is null-safe |
 | `openWindow(borrow screen: Screen, x: i32, y: i32, width: i32, height: i32, title: cstring)` | `Window?` | opens a window at screen pixel (`x`,`y`). `width`/`height` are the outer size; the inner drawable area is `windowWidth`/`windowHeight`. The window has a drag bar, depth gadget, close gadget, and `WFLG_GIMMEZEROZERO`. `null` for a null screen, a null or over-long title, a non-positive size, a size larger than the screen, or a rectangle that leaves the screen |
 | `closeWindow(take window: Window)` | `void` | closes now instead of at scope end; clears the menu strip and pointer, then releases the window, gadgets, menus, strings, and pointer image |
-| `openWorkbenchWindowSizable(x: i32, y: i32, width: i32, height: i32, minWidth: i32, minHeight: i32, maxWidth: i32, maxHeight: i32, title: cstring)` | `Window?` | Kickstart 2.0+: opens a window on the default public screen with a drag bar, depth, close, and sizing gadget, simple refresh, and `WFLG_GIMMEZEROZERO`. The limits are outer sizes and must contain `width` x `height`; the user resizes the window natively between them. It delivers `EVENT_REFRESH` and `EVENT_RESIZE` (§8.2). `null` for invalid limits, no public screen (always on Kickstart 1.3), or a window Intuition cannot open |
+| `openWorkbenchWindowSizable(x: i32, y: i32, width: i32, height: i32, minWidth: i32, minHeight: i32, maxWidth: i32, maxHeight: i32, title: cstring)` | `Window?` | Kickstart 2.04+ (V37): opens a window on the default public screen with a drag bar, depth, close, and sizing gadget, simple refresh, and `WFLG_GIMMEZEROZERO`. The limits are outer sizes and must contain `width` x `height`; the user resizes the window natively between them. It delivers `EVENT_REFRESH` and `EVENT_RESIZE` (§8.2). `null` for invalid limits, no public screen (always on Kickstart 1.3), or a window Intuition cannot open |
 | `windowWidth(borrow window: Window)` / `windowHeight(borrow window: Window)` | `i32` | inner drawable size in pixels, the current size after a resize; 0 on a null window |
 | drop (generated) | `void` | `cl_close_window(take window)` runs exactly once; it is null-safe |
 
@@ -1025,7 +1025,7 @@ declared size matches its data it never reads past the clip's end.
 
 ### 14.19 Serial, parallel, printer (`std.amiga.devices`)
 
-`openSerial` owns `IOExtSer`, sets `io_Baud`, opens, and sends
+`openSerial` owns `IOExtSer`, opens the device, sets `io_Baud`, and sends
 `SDCMD_SETPARAMS`; `serialWrite`/`serialRead` use `CMD_WRITE`/`CMD_READ`.
 `openParallel` owns `IOExtPar`, sets `io_ParFlags`, and sends
 `PDCMD_SETPARAMS`; `parallelWrite` uses `CMD_WRITE`. `openPrinter` owns an
@@ -1355,7 +1355,7 @@ calls `CreateUpfrontLayer(..., LAYERSIMPLE, NULL)`. It does not write
 | `layerClear(borrow layer, pen)` | `void` | `SetRast` on the layer RastPort |
 | `layerFill(borrow layer, x1, y1, x2, y2, pen)` | `void` | `RectFill`; coordinates are layer-local |
 | `layerText(borrow layer, borrow font, x, y, pen, const text)` | `void` | `SetFont`/`SetAPen`/`Move`/`Text`; coordinates are layer-local |
-| `layerBeginUpdate` / `layerEndUpdate` | `bool` / `void` | `BeginUpdate` reports whether drawing may proceed; `EndUpdate(... TRUE)` completes the redraw |
+| `layerBeginUpdate` / `layerEndUpdate` | `bool` / `void` | `BeginUpdate` reports whether drawing may proceed; call `layerEndUpdate` after every `layerBeginUpdate`: after a successful begin it calls `EndUpdate(... TRUE)`, completing the redraw, after a failed one `EndUpdate(... FALSE)`, keeping the damage; with no update open it does nothing |
 
 The layer RastPort uses layer-local coordinates: (0,0) is the layer's
 upper-left, and the layers library adds the layer origin and clips every draw

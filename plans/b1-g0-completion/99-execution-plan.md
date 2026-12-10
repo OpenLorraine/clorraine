@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-10 13:08 (phase 4 closed)
-> **Progress**: 35/40 tasks (88%)
+> **Last Updated**: 2026-12-10 15:49 (close-out: 5.1 wave 1 and 5.2)
+> **Progress**: 37/40 tasks (93%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -67,7 +67,7 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 ### Step 2.1: Specification tests
 **Reference**: 03-02 · AR-18, AR-34, AR-35, AR-38, AR-44, AR-45
 - [x] 2.1.1 Write ST-12, ST-13 in the spec suite; ST-14 in `tools/gate/tests/test_gate.py` ✅ (completed: 2026-12-10 00:41). ST-12, ST-13 in the spec suite; ST-14 in test_gate.py
-- [x] 2.1.2 Run them on the phase baseline — red except the controls; record ✅ (completed: 2026-12-10 00:41). Red: ST-12 6 cases fail (dot forms E10212; the field control's C fails, cl_panic), `n.panic()` control passes; ST-13 2 cases fail (W10000 for d/e; outer uninitialized/moved accepted); ST-14 runner-script case fails, existing-selection controls pass ({check} for bench-base.sh, smoke-test.sh)
+- [x] 2.1.2 Run them on the phase baseline — red except the controls; record ✅ (completed: 2026-12-10 00:41). Red: ST-12 6 cases fail (dot forms E10212; the field control's C fails, cl_panic), `n.panic()` control passes; ST-13 2 cases fail (W10000 for d/e; outer uninitialized/moved accepted); ST-14 runner-script case fails, existing-selection controls pass ({check} for bench-base.sh, smoke-test.sh). ST-15 and ST-16 (recorded at close-out, review RV-507): on e3b353c9 probe 050's contrast seed `func strlen(s: cstring): u16;` was rejected with `E11101` (since #240), so the contrast never reached its C build (#251's report); the credits page, its sidebar entry, footer link, and licensing line did not exist, so ST-16's build had nothing of #39 to check
 
 ### Step 2.2: Implementation
 - [x] 2.2.1 #126: the sema branch and its `SemaOutput` record (`panic` for string receivers only); the `own/` statement route with the factored free-form helpers and the receiver pin; the `emit_call` receiver guard (AR-18 widened) — `sema/call.rs`, `sema/expr.rs`, `sema/mod.rs`, `own/statements.rs`, `own/call.rs`, `codegen/function.rs` (03-02) ✅ (completed: 2026-12-10 00:46). ST-12 green; dot and free forms emit identical C (statement, for step, lambda body, global/call/local receivers); a type-parameter receiver reports E10218 per instance as the free form; four-profile corpus C identical (281 units)
@@ -137,11 +137,11 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 
 ## Phase 5: Close-out
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Phase baseline tree**: commit bae78946 (whole-plan review range and close-out gate base `bdce7792..HEAD`; scope: strict)
 > **Reasoning**: medium — whole-plan gate and bookkeeping
 
-- [ ] 5.1 Whole-diff review (correctness + semantics, which also confirms `spec/appendix-stdlib.md:1357`, + amiga-platform, then memory-safety + emission-integrity running ST-29's base/head emission diff; waves of two when the load is 10+); fixes for critical/major findings
-- [ ] 5.2 Known limitations re-evaluated (`docs/` and `site/guide/`); CHANGELOG reconciled with the commits; release index and roadmap updated
+- [x] 5.1 Whole-diff review (correctness + semantics, which also confirms `spec/appendix-stdlib.md:1357`, + amiga-platform, then memory-safety + emission-integrity running ST-29's base/head emission diff; waves of two when the load is 10+); fixes for critical/major findings ✅ (completed: 2026-12-10 15:49). Wave 1: correctness (pass; R1–R10 covered; RV-501..508 minors) + semantics (pass; SR-501 minor; the :1357 row true but incomplete). Owner rulings 2026-12-10: the layers row rewritten, `openWorkbenchWindowSizable` 2.04+ (V37), the `openSerial` order respelled (AR-21, third extension); the strict AppWindow rule kept, the runtime's retain a safety net (AR-52). Every minor fixed; #280 filed, #258 commented. Wave 2 (amiga-platform + memory-safety) and wave 3 (emission-integrity, ST-29 over the whole plan) run on the fixed tree before the gate
+- [x] 5.2 Known limitations re-evaluated (`docs/` and `site/guide/`); CHANGELOG reconciled with the commits; release index and roadmap updated ✅ (completed: 2026-12-10 15:49). Known limitations re-evaluated with every phase and the close-out minors (#258 widened; #256/#277 narrowed; sizable window 2.04; AppWindow safety net; seek caveat); CHANGELOG reconciled with the 39 commits (#257 and #39 entries added; the stale #258 sentence fixed); release index: plan row, the owner-approved pre-gate exceptions, the follow-ups #259–#280; roadmap updated
 - [ ] 5.3 Close-out gate after the fixes and docs: preview `make gate BASE=<plan baseline> DRY=1`, then run it once (ST-30)
 - [ ] 5.4 Ask the owner once, then close the fixed issues with their commits (#258 stays open, narrowed; #39 closes when its page is live on `main`), tick the #92/#93/#88 items, close finished trackers; board cards to Done (AR-13)
 - [ ] 5.5 Release decision point for the owner (AR header: release decided after this cycle)

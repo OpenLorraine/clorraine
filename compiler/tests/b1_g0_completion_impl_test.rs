@@ -1079,6 +1079,14 @@ fn should_state_the_ruled_spec_rows() {
     assert!(amiga.contains("the Kickstart 2.04+ (V37) Workbench surface"));
     assert!(repository_file("spec/15-profiles.md").contains("The 2.04+ (V37) modules (`std.amiga.workbench`,"));
     assert!(stdlib.contains("This section covers the Kickstart 2.04+ (V37) services."));
+    for row in [
+        "| `Window?` | Kickstart 2.04+ (V37): opens a window on the default public screen",
+        "`openSerial` owns `IOExtSer`, opens the device, sets `io_Baud`, and sends\n`SDCMD_SETPARAMS`;",
+        "call `layerEndUpdate` after every `layerBeginUpdate`: after a successful begin it calls `EndUpdate(... TRUE)`, completing the redraw, after a failed one `EndUpdate(... FALSE)`, keeping the damage; with no update open it does nothing |",
+        "`AppWindow` borrows the `Window`: remove it\nbefore the window closes.",
+    ] {
+        assert!(stdlib.contains(row), "spec/appendix-stdlib.md lacks {row:?}");
+    }
     for module in ["utility", "gadtools", "regions", "commodities"] {
         let row = amiga
             .lines()
@@ -1466,7 +1474,7 @@ fn should_activate_a_commodity_broker_after_building_it() {
     );
 }
 
-/// The WS5-019 fixes, each in its function body.
+/// The Amiga shim's minor protocol fixes, each pinned in its function body.
 #[test]
 fn should_pin_the_amiga_shim_minor_fixes() {
     let main = "shim_hosted_amiga.c";

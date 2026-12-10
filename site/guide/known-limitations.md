@@ -193,9 +193,11 @@ Examples include:
 - An imported enum member is judged as the module-local one everywhere but a
   generic call (`f(Color.red)`), an array literal of members bound to a local,
   an assignment into a local inferred from one, a member read or dot call
-  through such a local, a conditional with a `null` arm, and
-  `case lib.Color.blue:` (`E10224`); all but the assignment and the label do
-  not build (issue #258).
+  through such a local, a dot `assert` or `panic` on a parenthesized or
+  conditional imported member, a conditional with a `null` arm, and
+  `case lib.Color.blue:` (`E10224`). All but the assignment and the label do
+  not build, except `q.assert(m)` and `(Color.red).assert(m)`, which build,
+  assert the member's integer value, and skip `m` (issue #258).
 - `panic(3)` and other non-string `panic` values emit C that does not build;
   pass a string (issue #262).
 - A generic `switch` on a call over a member read (`id(c.v)`, `c.v.val()`),

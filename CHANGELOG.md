@@ -4,6 +4,8 @@
 
 ### Added
 
+- The site has a Credits and thanks page: the projects and people Clorraine
+  builds on, ships, or downloads, and how it uses each (#39).
 - `std.amiga.intuition`: `openWorkbenchWindowSizable` opens a Workbench
   window with a native sizing gadget; it delivers `EVENT_REFRESH` when part
   of it was exposed and the window must be redrawn, and `EVENT_RESIZE` when
@@ -93,8 +95,8 @@ did not build, computed a wrong value, or silently dropped code.
   type whose value happens to fit (`case K:` with `K: u8 = 100` on an `i8`),
   `case 1:` on an enum or a `bool` (also at such a generic instance),
   `case Color.green:` on an `i32` with the module's own `Color`, and
-  `case sizeof(i32):` on a `u8`. A member of an imported enum is not judged
-  yet (#258).
+  `case sizeof(i32):` on a `u8`. A module-qualified label
+  (`case lib.Color.blue:`) still reports `E10224` (#258).
 - A generic ordering, arithmetic, or `-`/`~` whose operand is a mixed
   generic operation (`(x + y) < z`, `(x + y) / z`, `~(x + y)`) is judged by
   the type the instance computes for it, and reports `E10200` or `E10222`
@@ -211,7 +213,8 @@ Programs that were already rejected now report each cause once.
   claiming a complete redraw; the screen, window, and layer fills accept
   their corners in either order; text draws and widths bound their count
   to 32767; the AppIcon's V44 position tag is passed only on V44+; an
-  AppWindow keeps its window open until it is removed; an initial ASL path
+  AppWindow keeps its window open until it is removed (a safety net; remove
+  the AppWindow first, as the spec requires); an initial ASL path
   like `DH0:foo` splits into `DH0:` and `foo`, and the accepted path joins
   as `AddPart` does (it returned `CNEXT:asl.txt/asl.txt`); a replied,
   dropped, or deleted ARexx command reports RC 0; the requested serial baud
@@ -276,6 +279,11 @@ Programs that were already rejected now report each cause once.
 
 ### Verification
 
+- `make gate` selects the leg that runs each runner script: `asan` for
+  `asan-suite.sh`, `ubsan` for `ubsan-suite.sh`, `run-fault-amiga` for its
+  script, and `verify` for the scripts only `make verify` runs
+  (`drop-helpers.sh`, `bench-shape.sh`). Before, a runner script selected
+  only `check`, which never ran it (#257).
 - `make gate` selects one FS-UAE gate's own `sdk-*` target for a change to
   its script, and every gate that uses a fixture for a change to that
   fixture (through its recipe, its script, or a make prerequisite); the

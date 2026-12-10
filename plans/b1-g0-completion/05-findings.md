@@ -93,4 +93,18 @@
 | RV-203 | 4 | MINOR | task notes called the flush harmless | fixed (superseded by AR-51) |
 | EI-001 pin | 4 | — | the 2 GiB guard had no pin | added |
 | gate (p4) | 4 | — | `make gate BASE=8297373e` (asan, verify, site-check) | all passed; ASL path exact on A600/KS2.05 |
+| SR (close-out) | 5 | — | whole-plan semantics review | pass |
+| SR-501 | 5 | MINOR | parenthesized or conditional imported-enum receivers of dot `assert`/`panic` undocumented (as on the base) | fixed (#258 row and site bullet widened); reproductions added to #258 |
+| SR :1357 judgment | 5 | — | the layers update row was true but incomplete | owner ruling: rewritten (AR-21, third extension) |
+| SR PE-1 (close-out) | 5 | pre-existing | generic condition over arithmetic of member reads not judged per instance | filed #280 |
+| SR PE-2 (close-out) | 5 | pre-existing | `openWorkbenchWindowSizable` documented as 2.0+ | owner ruling: 2.04+ (V37) in the spec row and known limitations |
+| RV (close-out) | 5 | — | whole-plan correctness review | pass; R1-R10 covered |
+| RV-501 | 5 | MINOR | stale CHANGELOG #258 sentence | fixed |
+| RV-502 | 5 | MINOR | site #258 bullet contradicted the docs row | fixed |
+| RV-503 | 5 | MINOR | `site/language/profiles.md` repeated the old 2.0+ spec row | fixed |
+| RV-504 | 5 | MINOR | spec rows stale after phase 4 (serial order, AppWindow rule) | owner rulings: serial row respelled (AR-21); AppWindow strict rule kept, the runtime retain documented as a safety net (AR-52) |
+| RV-505 | 5 | MINOR | `seekFile`/`fileLength` docs missed the unseekable-stream caveat | fixed |
+| RV-506 | 5 | MINOR | assessment identifier in a test doc comment | fixed |
+| RV-507 | 5 | MINOR | ST-15/ST-16 red-first evidence missing | recorded in task 2.1.2 |
+| RV-508 | 5 | MINOR | CHANGELOG lacked #257 and #39 | fixed |
 
