@@ -1860,11 +1860,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // it counts as used and its own state checks run exactly once.
                 self.eval(pointer_expr);
                 // Each index on the path is a read too, before the right-hand
-                // side, as on a local or global target.
+                // side, as on a local or global target; a prefix `unsafe`
+                // covers them as it covers the dereference.
+                if prefixed {
+                    self.unsafe_depth += 1;
+                }
                 for projection in &projections {
                     if let RawStoreProjection::Index { index, .. } = projection {
                         self.eval(index);
                     }
+                }
+                if prefixed {
+                    self.unsafe_depth -= 1;
                 }
                 let pin = super::lower::contains_update(value);
                 let element_ty = target_ty.clone();
@@ -5159,7 +5166,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.eval(index);
             }
             ExprKind::Member { base, .. } => self.eval_store_path_indexes(base),
-            ExprKind::Unsafe(inner) => self.eval_store_path_indexes(inner),
+            // A prefix `unsafe` covers the whole target, so a dereference in
+            // one of its indexes is legal there.
+            ExprKind::Unsafe(inner) => {
+                self.unsafe_depth += 1;
+                self.eval_store_path_indexes(inner);
+                self.unsafe_depth -= 1;
+            }
             _ => {}
         }
     }

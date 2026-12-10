@@ -46,3 +46,8 @@
 | MS (no ID) | 2 | — | memory-safety audit of the phase diff | no findings |
 | MS-001 | 2 | pre-existing (MAJOR) | own/expr.rs raw-deref store never checks its right-hand side | filed #271; documented (known limitations §8); not in this phase's scope |
 | MS-002 | 2 | MINOR | the global-target and raw-deref walks never ran under a sanitizer | fixed (impl cases run both) |
+| EI (corpus) | 2 | — | base/head emission, four profiles | 281 identical, 0 changed, 0 verdict changes; inline programs: only the intended guard and B1 cases |
+| EI-001 | 2 | MAJOR | own/statements.rs constant receiver read storage | fixed (folded as the free form; C identity case with own, qualified, imported, and module constants) |
+| EI-002 | 2 | MAJOR | own/expr.rs store walk outside a prefix `unsafe` | fixed (the walk raises the unsafe depth; the raw path's index reads sit inside its prefix bump) |
+| P-1 (emission) | 2 | pre-existing | `unsafe row[*q] = 3` false E10600 | fixed with EI-002 (CHANGELOG) |
+| P-2 (emission) | 2 | pre-existing | raw-deref store reads an uninitialized local | added to #271 |

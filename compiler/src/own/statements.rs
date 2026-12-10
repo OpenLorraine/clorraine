@@ -422,6 +422,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         operands.extend(args.iter().map(|arg| (&arg.value, None)));
         let pin = self.operand_pins(&operands).first().copied().unwrap_or(false);
         let receiver = self.lower_dot_receiver(callee);
+        // A module-level constant receiver folds to its value, as the free
+        // form's operand does, instead of reading storage the module
+        // initializer may not have written yet.
+        let receiver = receiver.map(|value| match &callee.kind {
+            ExprKind::Qualified(_) => self.fold_global_const_read(receiver_expr, &value.ty).unwrap_or(value),
+            _ => value,
+        });
         debug_assert!(receiver.is_some(), "a recorded dot intrinsic has a receiver");
         if name == "assert" {
             let messages: Vec<&'a Expr> = args.iter().map(|arg| &arg.value).collect();

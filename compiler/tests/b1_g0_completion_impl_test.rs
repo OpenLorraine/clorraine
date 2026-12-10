@@ -863,3 +863,76 @@ func main(): i32 {{
         uninitialized.stderr
     );
 }
+
+/// A module-level constant receiver folds to its value, as the free form's
+/// operand does, so the assertion holds even before the module initializer
+/// stores the constant.
+#[test]
+fn should_fold_a_constant_receiver_of_an_assert_dot_call_as_the_free_form() {
+    let library = "module lib;\nexport const K: bool = true;\n";
+    let program = |calls: [&str; 4]| {
+        let [own, qualified, imported, module] = calls;
+        format!(
+            "module m;
+import {{ println }} from std.io;
+import {{ K }} from lib;
+func f(): i32 {{
+    {own}
+    {qualified}
+    {imported}
+    {module}
+    return 1;
+}}
+let G2: i32 = f();
+const C: bool = true;
+func main(): i32 {{
+    println($\"done {{G2}}\");
+    return 0;
+}}
+"
+        )
+    };
+    let dot = compile(
+        "const-dot",
+        "host",
+        &program(["C.assert(\"c\");", "m.C.assert(\"m\");", "K.assert(\"k\");", "lib.K.assert(\"l\");"]),
+        &[("lib.clo", library)],
+    );
+    let free = compile(
+        "const-free",
+        "host",
+        &program(["assert(C, \"c\");", "assert(m.C, \"m\");", "assert(K, \"k\");", "assert(lib.K, \"l\");"]),
+        &[("lib.clo", library)],
+    );
+    assert_eq!(emitted_c("const-dot", &dot), emitted_c("const-free", &free));
+    assert_eq!(build_and_run("const-dot", &dot), "done 1\n");
+}
+
+/// A prefix `unsafe` covers the whole store target, so a dereference in any
+/// of its indexes is legal on a local, a global, and a raw-dereference
+/// target.
+#[test]
+fn should_accept_a_dereference_in_an_index_of_a_prefix_unsafe_store_target() {
+    let source = "module m;
+import { println } from std.io;
+let GG: i32[2][2] = [[0, 0], [0, 0]];
+struct In { w: i32[2]; }
+struct H { rows: In[2]; }
+func put(p: raw H, q: raw i32): void { unsafe (*p).rows[*q].w[0] = 5; }
+func main(): i32 {
+    let grid: i32[2][2] = [[0, 0], [0, 0]];
+    let row: i32[2] = [0, 0];
+    let k: i32 = 1;
+    let q: raw i32 = unsafe &k;
+    unsafe grid[*q][0] = 3;
+    unsafe GG[*q][0] = 4;
+    unsafe row[*q] = 6;
+    let h = H { rows: [In { w: [0, 0] }, In { w: [0, 0] }] };
+    unsafe { put(&h, q); }
+    println($\"{grid[1][0]} {GG[1][0]} {row[1]} {h.rows[1].w[0]}\");
+    return 0;
+}
+";
+    let compiled = compile("unsafe-prefix-target", "host", source, &[]);
+    assert_eq!(build_and_run("unsafe-prefix-target", &compiled), "3 4 6 5\n");
+}

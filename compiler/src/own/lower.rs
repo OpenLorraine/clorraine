@@ -963,7 +963,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// in its declaring module, at its declared integer width, and is skipped
     /// entirely when the program takes its address: an accepted raw write can
     /// change the storage between reads, so a literal would be wrong.
-    fn fold_global_const_read(&self, expr: &Expr, ty: &Ty) -> Option<Value> {
+    pub(super) fn fold_global_const_read(&self, expr: &Expr, ty: &Ty) -> Option<Value> {
         let PlaceTarget::Global(id, projections) = self.place_target(expr)? else {
             return None;
         };

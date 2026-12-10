@@ -176,6 +176,10 @@ Programs that were already rejected now report each cause once.
 
 ### Fixed
 
+- A dereference in an index of a prefix-`unsafe` store target
+  (`unsafe row[*q] = 6`, `unsafe grid[*q][0] = 3`) is accepted, since the
+  prefix covers the whole target; the innermost index reported a false
+  `E10600`.
 - `x.assert(m)` and `m.panic()` (with a string `m`), also on a module
   binding (`lib.ok.assert(m)`), are `assert(x, m)` and `panic(m)` when no
   field or function of that name applies, and emit the free forms' C; they
