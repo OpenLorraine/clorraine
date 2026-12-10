@@ -608,3 +608,231 @@ fn should_report_an_uninitialized_local_in_both_indexes_at_each_read() {
     }
 }
 
+
+/// A dot form whose message has an effect pins its receiver exactly as the
+/// free form pins its condition, so the C is the same.
+#[test]
+fn should_emit_the_free_form_c_for_an_assert_dot_call_with_an_effectful_message() {
+    let program = |call: &str| {
+        format!(
+            "module m;
+import {{ println }} from std.io;
+import {{ stringOf }} from std.text;
+func log(): str {{ println(\"logged\"); return \"m\"; }}
+func main(): i32 {{
+    let ok = true;
+    let i = 3;
+    {call}
+    return 0;
+}}
+"
+        )
+    };
+    for (dot, free) in [
+        ("ok.assert(log());", "assert(ok, log());"),
+        ("ok.assert($\"bad {i}\");", "assert(ok, $\"bad {i}\");"),
+        ("ok.assert(stringOf(\"own\"));", "assert(ok, stringOf(\"own\"));"),
+    ] {
+        let dot_run = compile("effect-dot", "host", &program(dot), &[]);
+        let free_run = compile("effect-free", "host", &program(free), &[]);
+        assert_eq!(emitted_c("effect-dot", &dot_run), emitted_c("effect-free", &free_run), "{dot}");
+    }
+}
+
+/// A module binding as the receiver is the free form's first operand.
+#[test]
+fn should_lower_an_assert_or_panic_dot_call_on_a_module_binding_as_the_free_form() {
+    let library = "module lib;\nexport let flag: bool = true;\nexport let msg: static str = \"lib\";\n";
+    let program = |assert_lib: &str, assert_own: &str, panic_lib: &str| {
+        format!(
+            "module m;
+import {{ println }} from std.io;
+let G: bool = true;
+func main(): i32 {{
+    {assert_lib}
+    {assert_own}
+    if (!G) {{
+        {panic_lib}
+    }}
+    println(\"ok\");
+    return 0;
+}}
+"
+        )
+    };
+    let dot = compile(
+        "module-dot",
+        "host",
+        &program("lib.flag.assert(\"q\");", "m.G.assert(\"g\");", "lib.msg.panic();"),
+        &[("lib.clo", library)],
+    );
+    let free = compile(
+        "module-free",
+        "host",
+        &program("assert(lib.flag, \"q\");", "assert(m.G, \"g\");", "panic(lib.msg);"),
+        &[("lib.clo", library)],
+    );
+    assert_eq!(emitted_c("module-dot", &dot), emitted_c("module-free", &free));
+    assert_eq!(build_and_run("module-dot", &dot), "ok\n");
+}
+
+/// The intrinsic writes nothing, so a global's null narrowing survives it, as
+/// it survives the free form.
+#[test]
+fn should_keep_a_global_narrowed_across_an_assert_dot_call() {
+    let source = "module m;
+import { println } from std.io;
+let GS: static str? = \"x\";
+func main(): i32 {
+    let ok = true;
+    if (GS != null) {
+        ok.assert(\"m\");
+        let t: static str = GS;
+        println(t);
+    }
+    return 0;
+}
+";
+    let compiled = compile("narrowed-global", "host", source, &[]);
+    assert_eq!(build_and_run("narrowed-global", &compiled), "x\n");
+}
+
+// ---------------------------------------------------------------------------
+// Store indexes read before the right-hand side.
+//
+// The target's location evaluates before the right-hand side, so every index
+// of a store path reads its locals first, at any depth, through member steps,
+// and through a raw dereference.
+// ---------------------------------------------------------------------------
+
+/// The declarations the store-order programs share.
+const STORE_PRELUDE: &str = "module m;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+func eat(take s: String): i32 { return i32(s.len()); }
+func touch(borrow s: String): i32 { return 1; }
+struct R { v: i32; w: i32[2]; }
+";
+
+/// A program whose `main` runs `body`.
+fn store_program(body: &str) -> String {
+    format!("{STORE_PRELUDE}func main(): i32 {{\n{body}\n    return 0;\n}}\n")
+}
+
+#[test]
+fn should_accept_a_right_hand_side_that_moves_or_lends_a_local_an_index_read() {
+    let cases = [
+        (
+            "    let t: String[2][2] = [[stringOf(\"a\"), stringOf(\"b\")], [stringOf(\"c\"), stringOf(\"d\")]];
+    let s = stringOf(\"z\");
+    t[i32(s.len()) - 1][0] = s;
+    println(t[0][0]);",
+            "z\n",
+        ),
+        (
+            "    let t: String[2] = [stringOf(\"a\"), stringOf(\"b\")];
+    let s = stringOf(\"z\");
+    t[i32(s.len()) - 1] = s;
+    println(t[0]);",
+            "z\n",
+        ),
+        (
+            "    let rows: R[2] = [R { v: 0, w: [0, 0] }, R { v: 0, w: [0, 0] }];
+    let s = stringOf(\"ab\");
+    rows[i32(s.len()) - 1].v = eat(take s);
+    println($\"{rows[1].v}\");",
+            "2\n",
+        ),
+        (
+            "    let grid: i32[2][2] = [[0, 0], [0, 0]];
+    let s = stringOf(\"a\");
+    grid[i32(s.len()) - 1][0] += eat(take s);
+    println($\"{grid[0][0]}\");",
+            "1\n",
+        ),
+        (
+            "    let grid: i32[2][2] = [[0, 0], [0, 0]];
+    let s = stringOf(\"ab\");
+    let v: str = s;
+    grid[i32(v.len()) - 1][0] = touch(borrow s);
+    println($\"{grid[1][0]}\");",
+            "1\n",
+        ),
+    ];
+    for (body, expected) in cases {
+        let compiled = compile("index-before-value", "host", &store_program(body), &[]);
+        assert_eq!(build_and_run("index-before-value", &compiled), expected, "{body}");
+    }
+}
+
+/// An index that moves a local the right-hand side reads, at the innermost
+/// or an outer position, is a use after the move.
+#[test]
+fn should_reject_a_right_hand_side_that_reads_a_local_an_index_moved() {
+    for target in ["row[eat(take s)]", "grid[eat(take s)][0]"] {
+        let body = format!(
+            "    let row: i32[4] = [0, 0, 0, 0];\n    let grid: i32[4][2] = [[0, 0], [0, 0], [0, 0], [0, 0]];\n    let s = stringOf(\"abc\");\n    {target} = i32(s.len());\n    println($\"{{row[0]}} {{grid[0][0]}}\");"
+        );
+        let compiled = compile("index-moved", "host", &store_program(&body), &[]);
+        assert_eq!(compiled.errors(), ["E10020: 's' was moved and cannot be used"], "{target}: {}", compiled.stderr);
+    }
+}
+
+/// An increment walks its whole operand once, so an index that moves a local
+/// moves it once.
+#[test]
+fn should_move_a_local_once_in_an_incremented_element_index() {
+    let body = "    let grid: i32[2][4] = [[0, 0, 0, 0], [0, 0, 0, 0]];
+    let s = stringOf(\"abc\");
+    grid[0][eat(take s)]++;
+    println($\"{grid[0][3]}\");";
+    let compiled = compile("increment-move", "host", &store_program(body), &[]);
+    assert_eq!(build_and_run("increment-move", &compiled), "1\n");
+}
+
+/// A store target that ends in a member reads the locals of its indexes.
+#[test]
+fn should_read_the_indexes_of_a_member_ending_store_target() {
+    let used = "    let rows: R[2] = [R { v: 0, w: [0, 0] }, R { v: 0, w: [0, 0] }];
+    let d: i32 = 1;
+    rows[d].v = 9;
+    rows[d].v += 2;
+    println($\"{rows[1].v}\");";
+    let compiled = compile("member-target", "host", &store_program(used), &[]);
+    assert!(!compiled.stderr.contains("W10000"), "{}", compiled.stderr);
+    assert_eq!(build_and_run("member-target", &compiled), "11\n");
+    let uninitialized = "    let rows: R[2] = [R { v: 0, w: [0, 0] }, R { v: 0, w: [0, 0] }];
+    let d: i32;
+    rows[d].v = 9;
+    println($\"{rows[1].v}\");";
+    let compiled = compile("member-target-uninit", "host", &store_program(uninitialized), &[]);
+    assert_eq!(compiled.errors(), ["E10021: 'd' may be used before it is initialized"], "{}", compiled.stderr);
+}
+
+/// A store through a raw dereference reads the locals of its indexes.
+#[test]
+fn should_read_the_indexes_of_a_raw_dereference_store_target() {
+    let program = |init: &str| {
+        format!(
+            "module m;
+struct In {{ w: i32[2]; }}
+struct H {{ rows: In[2]; }}
+func put(p: raw H): void {{
+    let d: i32{init};
+    unsafe {{ (*p).rows[d].w[0] = 5; }}
+}}
+func main(): i32 {{ return 0; }}
+"
+        )
+    };
+    let used = compile("raw-target", "host", &program(" = 1"), &[]);
+    assert_eq!(used.code, Some(0), "{}", used.stderr);
+    assert!(!used.stderr.contains("W10000"), "{}", used.stderr);
+    let uninitialized = compile("raw-target-uninit", "host", &program(""), &[]);
+    assert_eq!(
+        uninitialized.errors(),
+        ["E10021: 'd' may be used before it is initialized"],
+        "{}",
+        uninitialized.stderr
+    );
+}

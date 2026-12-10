@@ -396,7 +396,31 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ExprKind::Qualified(path) => path.segments.last().map_or("", String::as_str),
             _ => "",
         };
-        let (pin, _) = self.call_operand_pins(callee, args, false, None);
+        // The free form classifies its condition as an operand of its own, so
+        // the receiver is classified the same way: a dotted path is spelled
+        // here as the name or path the free form would write.
+        let spelled;
+        let receiver_expr: &Expr = match &callee.kind {
+            ExprKind::Member { base, .. } => base,
+            ExprKind::Qualified(path) => {
+                let prefix = &path.segments[..path.segments.len().saturating_sub(1)];
+                spelled = Expr {
+                    kind: match prefix {
+                        [single] => ExprKind::Name(single.clone()),
+                        _ => ExprKind::Qualified(crate::ast::QualifiedName {
+                            segments: prefix.to_vec(),
+                            span: path.span,
+                        }),
+                    },
+                    span: path.span,
+                };
+                &spelled
+            }
+            _ => callee,
+        };
+        let mut operands: Vec<(&Expr, Option<crate::ast::Mode>)> = vec![(receiver_expr, None)];
+        operands.extend(args.iter().map(|arg| (&arg.value, None)));
+        let pin = self.operand_pins(&operands).first().copied().unwrap_or(false);
         let receiver = self.lower_dot_receiver(callee);
         debug_assert!(receiver.is_some(), "a recorded dot intrinsic has a receiver");
         if name == "assert" {

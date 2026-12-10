@@ -135,6 +135,17 @@ did not build, computed a wrong value, or silently dropped code.
 - A compound assignment to a null-shaped target (`let z = null; z += null;`,
   `z += 1`) reports `E10012` at the target, as `z = z + null` does; the
   first did not build (#250).
+- Every index of a store target is read before the right-hand side, at any
+  depth and through member steps and raw dereferences, as spec 04 §3 orders
+  them (#127, #267). A local used only in an outer index (`grid[d][1] = 3`,
+  `rows[a].v = 9`, `(*p).rows[d].w[0] = 5`) no longer reports a false
+  `W10000`, and an uninitialized or moved one reports `E10021` or `E10020`.
+  A right-hand side that moves a local an index reads (`t[s.len() - 1] = s`)
+  and an update whose index moves one (`grid[0][eat(take s)]++`) are
+  accepted; they reported a false `E10020`. **Breaking:** a store whose
+  index reads an uninitialized or moved local, or whose right-hand side
+  reads a local its index moved (`row[eat(take s)] = i32(s.len())`, which
+  read the moved string), built before and is now rejected.
 - At a float member, `c.v == - -0xFFFFFFFF` with `c: U` reports `E10202` at
   the inner negation, as its concrete twin does (#246). **Breaking:** it
   built before and compared the `i32`-wrapped value.
@@ -164,6 +175,14 @@ Programs that were already rejected now report each cause once.
 
 ### Fixed
 
+- `x.assert(m)` and `m.panic()` (with a string `m`), also on a module
+  binding (`lib.ok.assert(m)`), are `assert(x, m)` and `panic(m)` when no
+  field or function of that name applies, and emit the free forms' C; they
+  reported `E10212` or `E10219` (#126). A few generic and `cstring`
+  receivers are not resolved yet (#269). A callable struct field named
+  `assert` or `panic`, called as a statement, now calls the field: an
+  `assert` field was never called (the statement asserted its first
+  argument), and a `panic` field's C did not build.
 - `readFile` returns `-1` on a read error that moved no bytes, so a caller
   can tell an error from the end of the file (`0`) on `host` and the Amiga
   profiles (#66). A read that moves some bytes and then fails returns the

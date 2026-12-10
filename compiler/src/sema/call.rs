@@ -339,6 +339,19 @@ impl Checker<'_, '_> {
                             );
                         }
                     }
+                    // `lib.ok.assert(m)` and `lib.msg.panic()` are the free
+                    // forms with the module binding as their first operand.
+                    if let Some(ty) = self.check_dot_intrinsic(
+                        None,
+                        &receiver,
+                        &member,
+                        type_args,
+                        args,
+                        name.span,
+                        call_site,
+                    ) {
+                        return ty;
+                    }
                     if member == "len" {
                         self.check_non_generic_type_args("len", type_args, name.span);
                         if !args.is_empty() {

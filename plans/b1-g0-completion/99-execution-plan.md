@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-10 00:52
-> **Progress**: 15/40 tasks (38%)
+> **Progress**: 18/40 tasks (45%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -97,7 +97,7 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 
 ### Step 3.2: Implementation
 - [ ] 3.2.1 WS6-003 host `cl_text_f64`; WS5-021 host `cl_memcpy`, `cl_buffer_write`, `cl_buffer_append` guards and the `Write` length check, freestanding `memmove`, `_start` only in the m68k, x86-64 Linux, and AArch64 Linux branches; new shim names in `c_names.txt` (and macros in `c_macros.txt`) — `shim_host.c`, `shim_freestanding.c`, `codegen/c_names.txt` (03-03)
-- [ ] 3.2.2 Spec rows (AR-6, AR-21 as reopened and extended): `spec/04-expressions.md`, `spec/appendix-stdlib.md` (§5 text row, the `Box` rows :89-92, the ASL rows :919/:923), `spec/appendix-amiga.md` (:27, :235-250); `./spec/check.sh`; ST-19..ST-21 green
+- [ ] 3.2.2 Spec rows (AR-6, AR-21 as reopened and extended): `spec/04-expressions.md`, `spec/appendix-stdlib.md` (§5 text row, the `Box` rows :89-92, the ASL rows :919/:923), `spec/11-memory.md` (the `Box` rows :109-112, AR-21 as extended), `spec/appendix-amiga.md` (:27, :235-250); `./spec/check.sh`; ST-19..ST-21 green
 
 ### Step 3.3: Implementation tests & hardening
 - [ ] 3.3.1 Impl cases: `f32` non-finite values; a NaN with a payload; `-0.0` keeps its `%g` text
@@ -182,7 +182,7 @@ the docs before its single gate, so every fix and doc edit is gated.
 | amitools / vamos | github.com/cnvogelg/amitools; AmigaPorts fork (GitHub API: fork of cnvogelg) | Christian Vogelgsang; GPL-2.0 or later |
 | Copperline | copperline.dev/projects/ | GPL v3 or later; lists Clorraine (the only "lists Clorraine" wording) |
 | AROS | AROS Public License 1.1 text; github.com/aros-development-team/AROS | AROS Development Team; APL 1.1 |
-| P96Develop | aminet.net/package/dev/misc/P96Develop; THIRD_PARTY_NOTICES.md | author Jens Schönfeld; P96 API by Alexander Kneer and Tobias Abt; CC BY 4.0 |
+| P96Develop | aminet.net/package/dev/misc/P96Develop; THIRD_PARTY_NOTICES.md | author Jens Schönfeld (jens@icomp.de, so iComp); uploader Thomas Richter; P96 API by Alexander Kneer and Tobias Abt; CC BY 4.0 |
 | bumbershoot | github.com/michaelcmartin/bumbershoot | Michael C. Martin; MIT; Hamurabi is his C99 port |
 | VitePress, Shiki, VHS | GitHub API (vuejs/vitepress, shikijs/shiki, charmbracelet/vhs) | MIT each |
 | FFmpeg | ffmpeg.org/legal.html | LGPL-2.1 or later, optional GPL-2.0-or-later parts |

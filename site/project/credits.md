@@ -78,8 +78,8 @@ vlink linker.
 
 ## Libraries and headers
 
-**Picasso96 developer files**, published on Aminet by Jens Schönfeld (iComp);
-the P96 API definitions are by Alexander Kneer and Tobias Abt.
+**Picasso96 developer files**, by Jens Schönfeld (iComp), on Aminet; the P96
+API definitions are by Alexander Kneer and Tobias Abt.
 - **What it is:** the development files for P96, the Amiga RTG graphics
   software.
 - **How Clorraine uses it:** the compiler ships a minimal header derived from

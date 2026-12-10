@@ -1157,7 +1157,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         self.check_text_argument(&arg.value);
                     }
                 }
-                if self.call_may_write_globals(callee) {
+                // A recorded `x.assert(m)` or `m.panic()` is the intrinsic,
+                // which writes nothing, as its free form does not; any call in
+                // its receiver or message clears the narrowing on its own.
+                let dot_intrinsic = self.sema.dot_intrinsic_calls.contains(&(expr as *const Expr as usize));
+                if !dot_intrinsic && self.call_may_write_globals(callee) {
                     self.state.global_narrowed.clear();
                 }
                 self.discarded_conditional = saved_discarded;
@@ -1855,6 +1859,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // The store reads the pointer's value, so the binding that names
                 // it counts as used and its own state checks run exactly once.
                 self.eval(pointer_expr);
+                // Each index on the path is a read too, before the right-hand
+                // side, as on a local or global target.
+                for projection in &projections {
+                    if let RawStoreProjection::Index { index, .. } = projection {
+                        self.eval(index);
+                    }
+                }
                 let pin = super::lower::contains_update(value);
                 let element_ty = target_ty.clone();
                 let pointer = self.lower_value(pointer_expr);
@@ -2108,6 +2119,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let view_elements = self.view_destination_adopts
                     && is_view_like(&target_ty)
                     && matches!(&value.kind, ExprKind::ArrayLiteral { .. });
+                // The target's location evaluates before the right-hand
+                // side, so the store path's indexes read their locals first.
+                if has_runtime_element(&projections) {
+                    self.eval_store_target_indexes(target);
+                }
                 if view_elements {
                     self.view_array_literal_depth += 1;
                 }
@@ -2558,6 +2574,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // write skips the emission below.
                 let immutable_view_write = (!is_const || through_pointer)
                     && self.check_global_immutable_view_write(&id, &projections, target.span);
+                // As for a local, the store path's indexes read their locals
+                // before the right-hand side; a write rejected above keeps its
+                // one diagnostic.
+                if (!is_const || through_pointer) && !immutable_view_write && has_runtime_element(&projections) {
+                    self.eval_store_target_indexes(target);
+                }
                 self.eval(value);
                 if !projections.is_empty() && self.place_target(value).is_some() {
                     self.consume_owned_place(value, value.span);
@@ -5112,6 +5134,36 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         Some((place, ty))
     }
 
+    /// Walks every index of an assignment's store path as a read.
+    ///
+    /// Each index reads every local it names, at any depth and through member
+    /// steps (`grid[d][1]`, `s[k].v[0]`, `rows[a].v`): without this walk a
+    /// local used only there would be reported unused, and an uninitialized or
+    /// moved one accepted. The target's location evaluates before the
+    /// right-hand side, so the assignment runs the walk first: a right-hand
+    /// side may move a local an index reads (`t[s.len() - 1] = s`), and an
+    /// index may move one the right-hand side reads. The element builders do
+    /// not walk the indexes again, and an increment's operand is walked whole
+    /// before its update.
+    fn eval_store_target_indexes(&mut self, target: &'a Expr) {
+        self.eval_store_path_indexes(target);
+    }
+
+    /// Runs the read walk on each index of the store path `place`, from the
+    /// outermost in, through member steps and `unsafe` wrappers; the base
+    /// binding itself is the store's destination, not a read.
+    fn eval_store_path_indexes(&mut self, place: &'a Expr) {
+        match &place.kind {
+            ExprKind::Index { base, index } => {
+                self.eval_store_path_indexes(base);
+                self.eval(index);
+            }
+            ExprKind::Member { base, .. } => self.eval_store_path_indexes(base),
+            ExprKind::Unsafe(inner) => self.eval_store_path_indexes(inner),
+            _ => {}
+        }
+    }
+
     /// Lowers an indexed element target to its element read and its address.
     ///
     /// The base and the run-time index are materialized once so the element
@@ -5128,21 +5180,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// element locations are materialized before the right-hand side is
     /// lowered, because the target's location evaluates first and a later
     /// update must not change the slot the store reaches.
-    /// Runs the read walk on each index of the store path `place`, from the
-    /// outermost in, through member steps and `unsafe` wrappers; the base
-    /// binding itself is the store's destination, not a read.
-    fn eval_store_path_indexes(&mut self, place: &'a Expr) {
-        match &place.kind {
-            ExprKind::Index { base, index } => {
-                self.eval_store_path_indexes(base);
-                self.eval(index);
-            }
-            ExprKind::Member { base, .. } => self.eval_store_path_indexes(base),
-            ExprKind::Unsafe(inner) => self.eval_store_path_indexes(inner),
-            _ => {}
-        }
-    }
-
     fn indexed_target(
         &mut self,
         target: &'a Expr,
@@ -5175,9 +5212,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // An assignment through a conditional base materializes it, which
         // moves the chosen owned arm.
         self.mark_read_conditional_move(base);
-        // The index is a read of every local it names; without this walk a
-        // local used only as a store index would be reported unused.
-        self.eval(index);
+        // The index was walked as a read before the right-hand side: by the
+        // assignment's store-path walk, or with an increment's whole operand.
         let index_value = self.lower_value(index);
         // A compound store reads the element and takes its address, so the
         // index and base appear in two guarded positions. An impure operand is
@@ -5234,14 +5270,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // target pins every base and index at this position; a whole-element
         // target keeps its existing guarded position.
         let pin = super::lower::contains_update(value);
-        // Every index of the store path is a read of every local it names, at
-        // any depth and through member steps (`grid[d][1]`, `s[k].v[0]`,
-        // `rows[a].v`), as the innermost index of a whole-element target is
-        // (`indexed_target` walks that one): without this walk a local used
-        // only there would be reported unused, and an uninitialized or moved
-        // one accepted. An increment's operand is walked whole before its
-        // update, so only the assignment's target is walked here.
-        self.eval_store_path_indexes(store_path_above_element(target, self.is_member_store_target(target)));
         if self.is_member_store_target(target) {
             let (element, place, element_ty) = self.indexed_member_target(target);
             self.emit(Statement::Guards {
@@ -5488,21 +5516,6 @@ fn has_element_selection(value: &Value) -> bool {
         ValueKind::Index { .. } => true,
         ValueKind::Member { base, .. } => has_element_selection(base),
         _ => false,
-    }
-}
-
-/// The part of a store target whose indexes a store walks itself: the
-/// whole target when it ends in a member (`rows[a].v`), and the indexed
-/// base of a whole-element target (`grid[d]` in `grid[d][1]`), whose own
-/// innermost index the element builder walks.
-fn store_path_above_element(target: &Expr, member: bool) -> &Expr {
-    let mut path = target;
-    while let ExprKind::Unsafe(inner) = &path.kind {
-        path = inner;
-    }
-    match &path.kind {
-        ExprKind::Index { base, .. } if !member => base,
-        _ => path,
     }
 }
 

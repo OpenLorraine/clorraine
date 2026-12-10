@@ -177,6 +177,11 @@ Examples include:
 - A dot call on an enum member with a function of that name
   (`Color.green.name()` with `func name(c: Color)`) is rejected in every
   spelling; call `name(Color.green)` (issues #244, #259).
+- A few `assert` and `panic` dot calls are still rejected where the free
+  form works: `x.panic()` with `x: T`, `c.panic()` on a `cstring`, and
+  `c.v.assert(m)` with `c: T`; call the free form (issue #269).
+- Volatile intrinsics called as dot calls (`p.readVolatile8()`) report
+  `E10212`; call `readVolatile8(p)` (issue #261).
 - An imported enum member is judged as the module-local one everywhere but a
   generic call (`f(Color.red)`), an array literal of members bound to a local,
   an assignment into a local inferred from one, a member read or dot call

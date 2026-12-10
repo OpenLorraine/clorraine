@@ -23,3 +23,23 @@
 | RV-101 | 1 (re-review) | MAJOR | own/instance_check.rs, sema/stmt.rs switch chains | fixed (one correction under auto-design; AR-47 amended) |
 | RV-102 | 1 (re-review) | MINOR | docs #247 row | fixed |
 | RV-103 | 1 (re-review) | pre-existing | indexed member read truncation | commented on #217; #217 row amended |
+| RV-001 / SR-001 | 2 | MAJOR | own/expr.rs store-index walk order | fixed (outer walk before the right-hand side); AR-44 extended by the owner: every index, innermost and raw-deref included |
+| PE-1 (sem.) / PE-1 (corr.) | 2 | pre-existing | own/expr.rs innermost index after the RHS (false E10020; accepted use after move) | fixed under AR-44 as extended; #267 fixed with it |
+| PE-2 (corr.) | 2 | pre-existing | own/expr.rs raw-deref store indexes never read | fixed under AR-44 as extended |
+| RV-002 | 2 | MINOR | own/expr.rs null narrowing cleared by a dot intrinsic | fixed (AR-49) |
+| RV-003 | 2 | MINOR | own/statements.rs dot receiver pin | fixed (AR-49; identity case with effectful messages) |
+| RV-004 / SR-002 | 2 | MINOR | sema/call.rs module-binding receiver; generic and cstring receivers | module binding fixed; the rest documented, filed #269 |
+| SR-003 | 2 | MINOR | docs volatile dot calls | fixed (#261 rows) |
+| SR-004 | 2 | MINOR | sema/call.rs extra E10012 on a null-arm receiver | accepted (rejected either way) |
+| RV-005 | 2 | MINOR | CHANGELOG field note | fixed |
+| RV-006 | 2 | MINOR | own/expr.rs misattached doc comment | fixed |
+| RV-007 | 2 | MINOR | member-ending store untested | fixed (impl cases) |
+| RV-008 | 2 | MINOR | gate.py docstring, AGENTS.md | fixed |
+| RV-009 | 2 | MINOR | credits.md Picasso96 wording | fixed |
+| RV-010 | 2 | MINOR | plan progress header | fixed |
+| PE-2 (sem.) / PE-5 (corr.) | 2 | pre-existing | #258 row: `q.assert(m)` builds | fixed (row corrected) |
+| PE-3 (sem.), PE-5 (sem.) | 2 | pre-existing | intrinsic arity and message types | filed #270 |
+| PE-4 (sem.) | 2 | pre-existing | panic not diverging for definite initialization | filed #268 |
+| PE-6 (sem.) | 2 | pre-existing | switch-audit diagnostic counts on rejected operations | accepted (rejected either way) |
+| PE-3 (corr.) | 2 | pre-existing | `c.v + c.w + 1` truncation | commented on #217 |
+| PE-4 (corr.) | 2 | pre-existing | `std.mem.Box.v.len()` | commented on #248 |

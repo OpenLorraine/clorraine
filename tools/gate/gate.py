@@ -19,7 +19,8 @@ running it.
 The full `make verify` is selected only for a change that reaches the Amiga
 platform (`std.amiga.*`, the hosted-Amiga shims, the helpers several FS-UAE
 legs share, the Amiga examples), because only its emulator legs observe those
-paths. A change to one FS-UAE gate's script or fixture selects that gate's own
+paths, and for the runner scripts only `make verify` runs (`drop-helpers.sh`,
+`bench-shape.sh`). A change to one FS-UAE gate's script or fixture selects that gate's own
 `sdk-*` target instead (the gates that use a fixture, through their recipe,
 their script, or a make prerequisite). Run `make verify` directly before a
 release.

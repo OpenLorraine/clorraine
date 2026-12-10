@@ -54,6 +54,7 @@ The hosted-amiga shim changes in phase 4.
   - `spec/appendix-stdlib.md:919` ("Save mode is V38/2.04+") says 2.04+.
   - `:923` stays consistent with that.
 - **`Box` rows.** `spec/appendix-stdlib.md:89-92` spell `take value: T` and `borrow box: Box<T>`,
-  with the parameter mode first, as `spec/grammar.ebnf.md:86` requires.
+  with the parameter mode first, as `spec/grammar.ebnf.md:86` requires. The four parallel rows in
+  `spec/11-memory.md:109-112` are respelled the same way (AR-21 as extended, 2026-12-10).
 
 `./spec/check.sh` stays green.
