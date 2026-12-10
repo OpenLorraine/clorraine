@@ -3,7 +3,8 @@
 //! This module belongs to `hosted-amiga`; the host, `hosted-amiga-13`, and
 //! freestanding profiles reject it with `E11200`. A `Commodity` owns one
 //! `CxBroker` object and copied name/title/description. The caller's message
-//! port is borrowed and must outlive the broker. This minimal surface covers
+//! port is borrowed and must outlive the broker; the broker is active once
+//! opened, and the port's owner replies the messages it queues there. This minimal surface covers
 //! broker registration, uniqueness, and clean shutdown; the controller
 //! input-event network is not exposed.
 

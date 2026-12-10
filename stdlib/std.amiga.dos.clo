@@ -67,7 +67,8 @@ ffi stddos {
 
 /// Suspends the calling task for `ticks` vertical-blank intervals.
 ///
-/// A delay of zero returns at once. The wait runs in slices of at most 10
+/// A delay of zero returns at once, after reporting a pending interrupt
+/// handler's fault as any delay does. The wait runs in slices of at most 10
 /// ticks: a pending Ctrl-C ends the program with `***Break` (exit code 20)
 /// after the current slice.
 export func delayTicks(ticks: u32): void {

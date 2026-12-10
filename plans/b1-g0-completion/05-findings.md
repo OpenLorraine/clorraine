@@ -66,4 +66,16 @@
 | EI (phase 3) | 3 | — | emission audit | program C unchanged on all four profiles (runtime text only); hosted-amiga identical |
 | EI-001 (p3) | 3 | MINOR | freestanding `memmove` conflicts with a user `ffi memmove` binding (#243 class) | documented (#243 row, site); commented on #243 |
 | PE-1 (p3 emission) | 3 | pre-existing | freestanding m68k debug link of float code | filed #273; documented |
+| RV-001 (p4) / AP-001 | 4 | MAJOR | services: a held ARexx command replied at exit reported RC 0 | fixed (`cl_rexx_succeed` returns while exiting; pinned) |
+| RV-002 (p4) | 4 | MINOR | `layerEndUpdate` doc | fixed |
+| RV-003 (p4) | 4 | MINOR | commodities port rule missing from the module doc | fixed |
+| RV-004 (p4) | 4 | MINOR | plan completion stamps not from the commits; task verify not rerun | fixed (stamps from commit times; task verify run: all suites green) |
+| AP-002 | 4 | MINOR | AppIcon tag list must be NULL before V44 (wb.doc) | fixed |
+| AP-003 | 4 | MINOR | sockets documented unbreakable; bsdsocket's default break mask returns -1 on Ctrl-C | fixed (§16, CHANGELOG) |
+| AP-004 | 4 | MINOR | `delayTicks(0)` stopped reporting a handler fault | fixed (zero delay checks the fault, still no `Delay(0)`) |
+| AP-005 | 4 | MINOR | per-item AppWindow docs stale | fixed |
+| AP pre-existing | 4 | pre-existing | ASL leading `/` treated as absolute | filed #274 |
+| AP open question 1 | 4 | — | the SDK registry cannot record 2.04 | filed #275 |
+| AP pre-existing | 4 | pre-existing | graphics `fill`/`draw` docs claim clipping | commented on #264 (the fill doc now also gives the corner order) |
+| AP open question 2 | 4 | — | pointer-corner mask | each A500 gate passed a fresh run with the mask; the phase gate's `verify` reruns all three |
 

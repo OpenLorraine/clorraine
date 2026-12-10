@@ -622,9 +622,14 @@ void *cl_rexx_receive(void *port)
 /* A received ARexx command the program replies to reports success, RC 0
  * with no result. Only a valid ARexx command packet another program sent is
  * touched: a short foreign message has no result fields, and a packet this
- * program created keeps what its receiver set. */
+ * program created keeps what its receiver set. At exit a held command never
+ * ran: the exit release marks it failed and deletes it through the same
+ * path, so nothing is reported as a success then. */
 static void cl_rexx_succeed(struct RexxMsg *message)
 {
+    if (cl_exiting) {
+        return;
+    }
     if (message->rm_Node.mn_Length >= sizeof(struct RexxMsg) &&
         IsRexxMsg(message) && !cl_rexx_has_lifetime(message) &&
         (message->rm_Action & RXCODEMASK) == RXCOMM) {

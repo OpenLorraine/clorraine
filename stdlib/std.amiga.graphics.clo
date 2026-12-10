@@ -36,8 +36,8 @@ export func setColor(borrow screen: Screen, pen: u8, r: u8, g: u8, b: u8): void 
 
 /// Fills the rectangle from (`x1`,`y1`) to (`x2`,`y2`) with color `pen`.
 ///
-/// Coordinates are pixels and inclusive; `graphics.library` clips anything
-/// outside the screen.
+/// Coordinates are pixels and inclusive, and the corners may come in either
+/// order; `graphics.library` clips anything outside the screen.
 export func fill(borrow screen: Screen, x1: i32, y1: i32, x2: i32, y2: i32, pen: u8): void {
     cl_fill(screen, x1, y1, x2, y2, pen);
 }

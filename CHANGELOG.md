@@ -26,8 +26,9 @@
   it asked for asl.library V38 (#93).
 - Ctrl-C ends `audioStop`, the serial, parallel, and printer reads and
   writes, and `delayTicks` (after its current slice of at most 10 ticks)
-  with `***Break`; the requesters, `showAlert`, the clipboard, and sockets
-  stay unbreakable, as documented (#92).
+  with `***Break`; the requesters, `showAlert`, and the clipboard stay
+  unbreakable, and a socket call returns -1 on Ctrl-C, as documented
+  (#92).
 - The spec gives the Kickstart minimum of the Workbench, icon, and
   expansion modules and of
   `std.amiga.utility`, `gadtools`, `asl`, `regions`, and `commodities` as

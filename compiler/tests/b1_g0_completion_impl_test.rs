@@ -1374,18 +1374,17 @@ fn should_restore_the_stream_after_a_failed_seek_tell_or_length() {
 fn should_end_the_user_visible_device_waits_on_a_break() {
     let file = "shim_hosted_amiga.c";
     let delay = shim_function(file, "void cl_delay_ticks(ULONG ticks)");
-    for pair in [
-        "while (ticks > 0) {",
-        "ULONG slice = ticks > 10 ? 10 : ticks;",
-        "Delay((LONG)slice);",
-        "cl_check_break();",
-        "cl_irq_check_fault();",
-    ]
-    .windows(2)
-    {
-        assert_before("cl_delay_ticks", &delay, pair[0], pair[1]);
-    }
-    assert!(!delay.contains("Delay((LONG)ticks)"), "delayTicks waits in slices: {delay}");
+    assert!(
+        delay.contains("if (ticks == 0) { cl_irq_check_fault(); return; }"),
+        "a zero delay reports a handler's fault without Delay(0): {delay}"
+    );
+    assert!(
+        delay.contains(
+            "while (ticks > 0) { ULONG slice = ticks > 10 ? 10 : ticks; Delay((LONG)slice); ticks -= slice; cl_check_break(); cl_irq_check_fault(); }"
+        ),
+        "delayTicks waits in slices and checks after each: {delay}"
+    );
+    assert!(!delay.contains("Delay((LONG)ticks)") && !delay.contains("Delay(0)"), "delayTicks waits in slices: {delay}");
     let finish = shim_function(file, "static void cl_audio_finish_channel(cl_audio *audio, int channel, int breakable)");
     assert!(
         finish.contains(
@@ -1463,8 +1462,8 @@ fn should_pin_the_amiga_shim_minor_fixes() {
     }
     let icon = shim_function("shim_hosted_amiga_20.c", "void *cl_add_app_icon(void *port_handle");
     assert!(
-        icon.contains("if (WorkbenchBase->lib_Version >= 44) { tags[0].ti_Tag = WBAPPICONA_PropagatePosition;"),
-        "f: the V44 tag is passed only on V44+: {icon}"
+        icon.contains("object, WorkbenchBase->lib_Version >= 44 ? tags : NULL);"),
+        "f: the V44 tag list is passed only on V44+, NULL before: {icon}"
     );
     let ui = "shim_hosted_amiga_optional_ui.c";
     let asl = shim_function(ui, "void *cl_asl_new(char *title, char *initial, BOOL save)");
@@ -1486,6 +1485,7 @@ fn should_pin_the_amiga_shim_minor_fixes() {
     assert!(smoke.contains("CNEXT:asl.txt"), "i: the expected ASL path");
     let services = "shim_hosted_amiga_optional_services.c";
     let succeed = shim_function(services, "static void cl_rexx_succeed(struct RexxMsg *message)");
+    assert_before("j: a held command replied at exit stays failed", &succeed, "if (cl_exiting) { return; }", "message->rm_Result1 = 0;");
     for needle in [
         "message->rm_Node.mn_Length >= sizeof(struct RexxMsg)",
         "IsRexxMsg(message)",

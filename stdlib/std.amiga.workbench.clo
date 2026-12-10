@@ -27,8 +27,8 @@ export handle AppIcon freedBy cl_remove_app_icon;
 
 /// An AppWindow registered with Workbench. The generated drop removes it.
 ///
-/// The AppWindow borrows the `Window`; the window must stay open until the
-/// AppWindow is removed.
+/// The AppWindow keeps its `Window` open: a window closed first really closes
+/// once the AppWindow is removed.
 export handle AppWindow freedBy cl_remove_app_window;
 
 /// An AppMenuItem registered with Workbench. The generated drop removes it.
@@ -85,8 +85,9 @@ export func removeAppIcon(take icon: AppIcon): void {
 
 /// Registers `window` as an AppWindow on `port`, or returns `null`.
 ///
-/// The window must stay open until the AppWindow is removed. The generated
-/// drop removes an unremoved AppWindow.
+/// The window stays open until the AppWindow is removed, even when the
+/// program closes it first. The generated drop removes an unremoved
+/// AppWindow.
 export func addAppWindow(borrow window: Window, borrow port: MsgPort,
                          id: u32, userData: u32): AppWindow? {
     return cl_add_app_window(window, port, id, userData);

@@ -90,7 +90,9 @@ export func layerBeginUpdate(borrow layer: Layer): bool {
     return cl_layer_begin_update(layer);
 }
 
-/// Ends the layer damage/update protocol, marking the redraw complete.
+/// Ends the layer damage/update protocol: after a successful
+/// `layerBeginUpdate` it marks the redraw complete; after a failed one it ends
+/// the update and keeps the damage; with no update open it does nothing.
 export func layerEndUpdate(borrow layer: Layer): void {
     cl_layer_end_update(layer);
 }

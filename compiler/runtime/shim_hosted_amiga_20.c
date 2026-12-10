@@ -169,18 +169,15 @@ void *cl_add_app_icon(void *port_handle, char *title, ULONG id,
         FreeMem(title_copy, title_size);
         return NULL;
     }
-    /* WBAPPICONA_PropagatePosition is a V44 tag; an older workbench.library
-     * gets an empty list. */
-    tags[0].ti_Tag = TAG_DONE;
-    tags[0].ti_Data = 0;
+    /* WBAPPICONA_PropagatePosition is a V44 tag, and before V44 the tag list
+     * must be NULL (wb.doc), so an older workbench.library gets none. */
+    tags[0].ti_Tag = WBAPPICONA_PropagatePosition;
+    tags[0].ti_Data = TRUE;
     tags[1].ti_Tag = TAG_DONE;
     tags[1].ti_Data = 0;
-    if (WorkbenchBase->lib_Version >= 44) {
-        tags[0].ti_Tag = WBAPPICONA_PropagatePosition;
-        tags[0].ti_Data = TRUE;
-    }
     record->icon = AddAppIconA(id, user_data, (STRPTR)title_copy, port, 0,
-                               object, tags);
+                               object,
+                               WorkbenchBase->lib_Version >= 44 ? tags : NULL);
     if (record->icon == NULL) {
         FreeDiskObject(object);
         FreeMem(title_copy, title_size);

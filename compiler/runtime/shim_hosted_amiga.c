@@ -219,6 +219,11 @@ static void cl_irq_check_fault(void);
 static void cl_check_break(void);
 void cl_delay_ticks(ULONG ticks)
 {
+    /* A zero delay waits for nothing but still reports a handler's fault. */
+    if (ticks == 0) {
+        cl_irq_check_fault();
+        return;
+    }
     while (ticks > 0) {
         ULONG slice = ticks > 10 ? 10 : ticks;
         Delay((LONG)slice);

@@ -567,7 +567,9 @@ Drops are still skipped on a fault, panic, or break. The limits are:
   printer reads and writes, and `delayTicks` (after its current slice of at most 10 ticks). These
   stay unbreakable, because each blocks inside the OS on a wait the runtime cannot join: the
   Intuition requesters (`AutoRequest`), the ASL requester (asl.library has no abort call before
-  V44), `showAlert`, the clipboard, and socket calls. The `sdk-a500-fault-cleanup` gate presses
+  V44), `showAlert`, and the clipboard. A blocking socket call is ended by bsdsocket.library's own
+  break mask, which defaults to Ctrl-C: the call returns -1 and the program carries on, without
+  `***Break`. The `sdk-a500-fault-cleanup` gate presses
   Ctrl-C during a timer wait and a `waitSignals` call; the break in `audioStop`, the device
   transfers, and `delayTicks` is pinned in the runtime's source only, not proven on a target.
   libnix notices a break only at its next stdio read or write; a program that does none exits
