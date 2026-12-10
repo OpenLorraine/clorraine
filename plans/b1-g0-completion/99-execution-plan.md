@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-10 00:52
-> **Progress**: 33/40 tasks (83%)
+> **Progress**: 34/40 tasks (85%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -127,7 +127,7 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 - [x] 4.2.6 #107 per AR-30 (inline `BEGINIO` under GCC, the vbcc stub, the hello no-link pin, the comment); ST-28 recorded; ST-18, ST-22..ST-28 green ✅ (completed: 2026-12-10 15:05). `audioPlay` starts its write with `cl_begin_io` (GCC: inline jump through the device's BEGINIO vector, a6 the device base, a1 the request; vbcc: amiga.lib `BeginIO`), so `ADIOF_PERVOL` (1<<4) reaches audio.device; the comment corrected (SendIO zeroed `io_Flags`); `BeginIO` added to hello's no-link pin; `c_names.txt` += `cl_begin_io`. ST-28 green: the unchanged probe now plays 1.1 s at 440.0 Hz on A1200/KS3.1 (rc24, FS-UAE 3.2.35, OpenAL wave writer; baseline 0 s), the `audioControl` control 1.0 s at 440.0 Hz. An audio program builds with m68k GCC at -O0/-O2 (no amiga.lib BeginIO member) and vbcc on both Amiga profiles; `sdk-a500-paddle` passes. ST-18, ST-22..ST-28 green
 
 ### Step 4.3: Implementation tests & hardening
-- [ ] 4.3.1 Impl cases: a seek error after an earlier read error keeps `-1`; `bufferNew(0)` and `bufferFrom` of an empty slice return a non-null empty buffer; the break helpers' coverage list and the plain `WaitIO` in the audio release path
+- [x] 4.3.1 Impl cases: a seek error after an earlier read error keeps `-1`; `bufferNew(0)` and `bufferFrom` of an empty slice return a non-null empty buffer; the break helpers' coverage list and the plain `WaitIO` in the audio release path ✅ (completed: 2026-12-10 15:25). 4 cases (50 in the suite): ordinary seeks on written and read files under `vamos` on both Amiga profiles (control: the added flush is harmless); an earlier error survives a failed seek (every clear is guarded by `!had_error`; `Read` keeps -1); `bufferFrom` of an empty slice is an empty non-null buffer and a full copy holds its bytes (control); `audioPlay` starts its write through `cl_begin_io` (fails on 8297373e). `bufferNew(0)` is ST-18/ST-22; the break helpers' coverage and the audio drop's plain wait are ST-25 and the rewritten fault-cleanup pin. The `vamos` helper now runs each program in its scratch directory
 - [ ] 4.3.2 Known limitations, `docs/` and `site/guide/` (§16 break coverage and the unbreakable waits, the interrupt-fault `delayTicks` bullet, DMACON, #256, the "not proven on a target" notes per AR-41); CHANGELOG (the visible `openDisplay` change, the 2.04 ASL save mode); phase review: correctness + memory-safety + amiga-platform reviewer + emission-integrity (`c_names.txt`/`c_macros.txt`; ST-29 over the phase), in waves of two when the load is 10+; fixes
 
 **Task verify**: `make -C docker exec CMD="cargo test --test b1_g0_completion_spec_test --test b1_g0_completion_impl_test --test runtime_size_spec_test --test c_name_integrity_impl_test --test amiga_fault_cleanup_impl_test --test amiga_crash_safety_impl_test --test amiga_workbench_impl_test --test amiga_protocol_impl_test --test amiga_optional_impl_test --test amiga_video_impl_test --test amiga_exec_impl_test"`

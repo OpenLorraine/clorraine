@@ -1216,8 +1216,19 @@ fn vamos_run(tag: &str, profile: &str, crt: &str, source: &str) -> (Option<i32>,
     .collect();
     let (code, _, stderr) = run_limited(Path::new("m68k-amigaos-gcc"), &gcc);
     assert_eq!(code, Some(0), "{tag}: m68k-amigaos-gcc rejected the C:\n{stderr}");
-    let (code, stdout, stderr) = run_limited(Path::new("vamos"), &[program.display().to_string()]);
-    (code, format!("{stdout}{stderr}"))
+    // The program runs in its scratch directory, so a file it creates lands
+    // there and not in the test's working directory.
+    let output = Command::new("sh")
+        .args(["-c", "ulimit -S -t \"$1\" && shift && exec \"$@\"", "sh", CPU_SECONDS, "vamos"])
+        .arg(&program)
+        .current_dir(&compiled.scratch.path)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap_or_else(|err| panic!("{tag}: cannot run vamos: {err}"));
+    (
+        output.status.code(),
+        format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr)),
+    )
 }
 
 /// A buffer larger than `vamos` memory is `null`, and an empty one is not.
@@ -1497,3 +1508,99 @@ fn should_pin_the_amiga_shim_minor_fixes() {
     let extended = shim_function(main, "static int cl_device_is_extended(const char *name)");
     assert!(extended.contains("\"narrator.device\","), "o: {extended}");
 }
+
+/// Ordinary seeks on a written and on a read file behave as before the
+/// failed-seek recovery: the flush a seek now starts with is harmless on a
+/// stream that was only read.
+#[test]
+fn should_seek_and_read_on_written_and_read_files_on_amiga() {
+    if !amiga_sdk_present() {
+        return;
+    }
+    let source = "module m;
+import { println, File, openFile, createFile, readFile, writeBytes, MODE_OLDFILE } from std.io;
+import { toCString } from std.text;
+import { seekFile, filePosition, fileLength } from std.amiga.dos;
+import { slice } from std.mem;
+func main(): i32 {
+    let w: File? = createFile(toCString(\"seek.bin\"));
+    if (w == null) { return 1; }
+    let data: u8[6] = [1, 2, 3, 4, 5, 6];
+    println($\"wrote {writeBytes(w, slice(data, 0, 6))} seek {seekFile(w, 2, 0)} pos {filePosition(w)} len {fileLength(w)}\");
+    let r: File? = openFile(toCString(\"seek.bin\"), MODE_OLDFILE);
+    if (r == null) { return 2; }
+    let buf: u8[4] = [0, 0, 0, 0];
+    println($\"seek {seekFile(r, 3, 0)} read {readFile(r, slice(buf, 0, 4))} first {buf[0]} pos {filePosition(r)}\");
+    println($\"rewind {seekFile(r, 0, 0)} read {readFile(r, slice(buf, 0, 4))} first {buf[0]} len {fileLength(r)} pos {filePosition(r)}\");
+    return 0;
+}
+";
+    for (profile, crt) in AMIGA_PROFILES {
+        let (code, output) = vamos_run("amiga-seek", profile, crt, source);
+        assert_eq!(code, Some(0), "{profile}: {output}");
+        assert_eq!(
+            output,
+            "wrote 6 seek true pos 2 len 6\nseek true read 3 first 4 pos 6\nrewind true read 4 first 1 len 6 pos 4\n",
+            "{profile}"
+        );
+    }
+}
+
+/// An error the file already had survives a failed seek, so a read error
+/// keeps reporting -1: the seek clears and restores only under `!had_error`.
+#[test]
+fn should_keep_an_earlier_read_error_after_a_failed_seek() {
+    let seek = shim_function("shim_hosted_amiga.c", "BOOL cl_dos_seek(BPTR file, LONG offset, LONG whence)");
+    let clears = seek.matches("clearerr(stream);").count();
+    let guarded = seek.matches("if (!had_error) { clearerr(stream);").count();
+    assert!(clears > 0 && clears == guarded, "every clear is guarded: {seek}");
+    let read = shim_function("shim_hosted_amiga.c", "LONG Read(BPTR file, APTR buffer, LONG length)");
+    assert_before("Read", &read, "if (ferror((FILE *)(intptr_t)file)) { return -1; }", "fread(");
+}
+
+/// `bufferFrom` of an empty slice is an empty buffer, not null, and a copy
+/// of a non-empty one holds its bytes.
+#[test]
+fn should_copy_an_empty_or_non_empty_slice_into_a_buffer() {
+    let source = "module m;
+import { println } from std.io;
+import { bufferFrom, bufferBytes, bufferLen, slice } from std.mem;
+func main(): i32 {
+    let data: u8[3] = [7, 8, 9];
+    let empty = bufferFrom(slice(data, 0, 0));
+    if (empty == null) {
+        println(\"null\");
+        return 1;
+    }
+    println($\"empty {bufferLen(empty)}\");
+    let full = bufferFrom(slice(data, 0, 3));
+    if (full == null) {
+        println(\"null\");
+        return 1;
+    }
+    let bytes = bufferBytes(full);
+    println($\"full {len(bytes)} {bytes[0]} {bytes[2]}\");
+    return 0;
+}
+";
+    let compiled = compile("buffer-from", "host", source, &[]);
+    assert_eq!(build_and_run("buffer-from", &compiled), "empty 0\nfull 3 7 9\n");
+}
+
+/// `audioPlay` starts its write through the device's BEGINIO vector, which
+/// passes the request's flags; SendIO would zero them.
+#[test]
+fn should_start_an_audio_write_through_beginio() {
+    let play = shim_function("shim_hosted_amiga.c", "BOOL cl_audio_play(void *handle, UBYTE channel, void *sample_handle)");
+    assert_before("audioPlay", &play, "block->ioa_Request.io_Flags = ADIOF_PERVOL;", "cl_begin_io(&block->ioa_Request);");
+    assert!(!play.contains("SendIO("), "audioPlay: {play}");
+    let begin = shim_function("shim_hosted_amiga.c", "static inline void cl_begin_io(struct IORequest *request)");
+    for needle in [
+        "register struct IORequest *cl_a1 __asm(\"a1\") = request;",
+        "register void *cl_base __asm(\"a6\") = request->io_Device;",
+        "jsr %/a6@(-30:W)",
+    ] {
+        assert!(begin.contains(needle), "cl_begin_io: {needle}: {begin}");
+    }
+}
+
