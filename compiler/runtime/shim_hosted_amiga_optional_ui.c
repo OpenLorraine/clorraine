@@ -378,8 +378,12 @@ static void cl_asl_split(char *initial, char **drawer, char **file)
         return;
     }
     if (*last == ':') {
+        /* The drawer keeps its colon (`DH0:`), so its terminator goes after
+         * it: the file part moves up into the copy's slack byte. */
+        memmove(last + 2, last + 1, strlen(last + 1) + 1);
+        last[1] = '\0';
         *drawer = initial;
-        *file = last + 1;
+        *file = last + 2;
     } else {
         *last = '\0';
         *drawer = initial;
@@ -403,9 +407,15 @@ void *cl_asl_new(char *title, char *initial, BOOL save)
         return NULL;
     }
     handle->title = cl_ui_strdup(title);
-    handle->initial = cl_ui_strdup(initial);
     handle->title_size = title == NULL ? 0 : (ULONG)strlen(title) + 1UL;
-    handle->initial_size = initial == NULL ? 0 : (ULONG)strlen(initial) + 1UL;
+    /* The path copy keeps one byte of slack: splitting `DH0:foo` moves the
+     * file part up one byte to terminate the drawer after its colon. */
+    handle->initial_size = initial == NULL ? 0 : (ULONG)strlen(initial) + 2UL;
+    handle->initial = initial == NULL ? NULL
+        : (char *)AllocMem(handle->initial_size, MEMF_ANY | MEMF_CLEAR);
+    if (handle->initial != NULL) {
+        memcpy(handle->initial, initial, (size_t)handle->initial_size - 1);
+    }
     if ((title != NULL && handle->title == NULL) ||
         (initial != NULL && handle->initial == NULL)) {
         cl_asl_free_text(handle->title, handle->title_size);
@@ -428,8 +438,10 @@ void *cl_asl_new(char *title, char *initial, BOOL save)
         tag_count++;
     }
     if (save) {
-        tags[tag_count].ti_Tag = ASLFR_DoSaveMode;
-        tags[tag_count].ti_Data = TRUE;
+        /* FRF_DOSAVEMODE in ASLFR_Flags1 is save mode on asl.library V36 and
+         * later; ASLFR_DoSaveMode would need V38. */
+        tags[tag_count].ti_Tag = ASLFR_Flags1;
+        tags[tag_count].ti_Data = FRF_DOSAVEMODE;
         tag_count++;
     }
     tags[tag_count].ti_Tag = TAG_DONE;
@@ -489,7 +501,10 @@ LONG cl_asl_path(void *handle_void, APTR buffer, ULONG length)
             ((char *)buffer)[count] = drawer[count];
             count++;
         }
-        if (file != NULL && file[0] != '\0' && count + 1UL < length) {
+        /* Joined as AddPart does: no `/` after a drawer that ends in `:`
+         * or `/`. */
+        if (file != NULL && file[0] != '\0' && count + 1UL < length &&
+            count > 0 && drawer[count - 1] != ':' && drawer[count - 1] != '/') {
             ((char *)buffer)[count++] = '/';
         }
     }

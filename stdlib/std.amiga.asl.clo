@@ -1,4 +1,4 @@
-//! Amiga ASL file requester (Kickstart 2.0+; save mode 2.04+).
+//! Amiga ASL file requester (Kickstart 2.04+, save mode included).
 //!
 //! This module belongs to `hosted-amiga`; the host, `hosted-amiga-13`, and
 //! freestanding profiles reject it with `E11200`. A `FileRequester` owns one
@@ -23,8 +23,9 @@ ffi stdasl {
 
 /// Creates a file requester, or returns null.
 ///
-/// `initialPath` may be a file name, a drawer, or `drawer/file`; it is split
-/// into the initial drawer and file tags. `save` selects save mode (V38).
+/// `initialPath` may be a file name, a drawer (`DH0:`, `work/`), or a drawer
+/// and a file (`DH0:foo`, `work/foo`); it is split into the initial drawer and
+/// file tags. `save` selects save mode (2.04+).
 export func newFileRequester(title: cstring, initialPath: cstring,
                              save: bool): FileRequester? {
     return cl_asl_new(title, initialPath, save);
@@ -38,7 +39,8 @@ export func requestFile(borrow request: FileRequester,
 
 /// Copies the accepted path and returns its length, or -1 on cancel.
 ///
-/// The path is `fr_Drawer` + `/` + `fr_File`; an absolute `fr_File` wins.
+/// The path is `fr_Drawer` joined with `fr_File` as `AddPart` joins them: no
+/// `/` after a drawer that ends in `:` or `/`. An absolute `fr_File` wins.
 export func fileRequesterPath(borrow request: FileRequester,
                               borrow buf: u8[]): i32 {
     unsafe {

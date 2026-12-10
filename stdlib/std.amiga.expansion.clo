@@ -1,7 +1,7 @@
 //! Amiga advanced services: expansion boards, the PCMCIA card resource, and
 //! raw-key mapping.
 //!
-//! This module belongs to the hosted-Amiga profiles that provide the 2.0+
+//! This module belongs to the hosted-Amiga profiles that provide the 2.04+
 //! libraries. The host and `hosted-amiga-13` profiles reject it with `E11200`.
 //! The wrappers reach the profile C shim through `ffi`, so application code
 //! never writes `ffi` and never touches `unsafe`.

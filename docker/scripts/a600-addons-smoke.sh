@@ -270,8 +270,11 @@ if ! grep -q "${expected_gt}" "${hd}/intuition.txt" ||
     cat "${hd}/intuition.txt" >&2
     exit 1
 fi
-if ! grep -aq 'asl.txt' "${hd}/asl-path.txt" 2>/dev/null; then
-    echo "a600-addons-smoke: ASL path missing" >&2
+# The requester opens on `CNEXT:asl.txt`; the accepted path must come back
+# exactly so, joined as AddPart joins a drawer that ends in `:`.
+asl_path="$(tr -d '\r\n' < "${hd}/asl-path.txt" 2>/dev/null || true)"
+if [ "${asl_path}" != "CNEXT:asl.txt" ]; then
+    echo "a600-addons-smoke: ASL path is '${asl_path}', not 'CNEXT:asl.txt'" >&2
     exit 1
 fi
 

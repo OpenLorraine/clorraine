@@ -1,7 +1,7 @@
 //! Amiga icon library: `DiskObject` read, write, default, and type.
 //!
 //! This module belongs to the hosted-Amiga profiles that provide
-//! `icon.library` (Kickstart 2.0+). The host and `hosted-amiga-13` profiles do
+//! `icon.library` (Kickstart 2.04+). The host and `hosted-amiga-13` profiles do
 //! not provide the library, so the module is rejected there with `E11200`.
 //! The wrappers reach the profile C shim through `ffi`, so application code
 //! never writes `ffi` and never touches `unsafe`.

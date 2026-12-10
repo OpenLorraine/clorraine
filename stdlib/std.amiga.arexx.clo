@@ -8,7 +8,9 @@
 //! real ARexx host (`IsRexxMsg`) or match a packet this process created; a
 //! short or foreign message is replied and not exposed. The sender reclaims the reply with
 //! `reclaimRexxMessage`. `deleteRexxMessage` deletes a shim-created packet
-//! (including a received reply) and replies a foreign message.
+//! (including a received reply) and replies a foreign message. A received
+//! ARexx command that is replied, dropped, or deleted reports RC 0 to its
+//! sender.
 
 module std.amiga.arexx;
 

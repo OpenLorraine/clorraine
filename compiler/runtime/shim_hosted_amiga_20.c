@@ -169,10 +169,16 @@ void *cl_add_app_icon(void *port_handle, char *title, ULONG id,
         FreeMem(title_copy, title_size);
         return NULL;
     }
-    tags[0].ti_Tag = WBAPPICONA_PropagatePosition;
-    tags[0].ti_Data = TRUE;
+    /* WBAPPICONA_PropagatePosition is a V44 tag; an older workbench.library
+     * gets an empty list. */
+    tags[0].ti_Tag = TAG_DONE;
+    tags[0].ti_Data = 0;
     tags[1].ti_Tag = TAG_DONE;
     tags[1].ti_Data = 0;
+    if (WorkbenchBase->lib_Version >= 44) {
+        tags[0].ti_Tag = WBAPPICONA_PropagatePosition;
+        tags[0].ti_Data = TRUE;
+    }
     record->icon = AddAppIconA(id, user_data, (STRPTR)title_copy, port, 0,
                                object, tags);
     if (record->icon == NULL) {
@@ -483,32 +489,56 @@ void *cl_map_raw_key(UWORD code, UWORD qualifier)
     cl_string_append(text, buffer, (ULONG)length);
     return text;
 }
-/* The exit release of an AppWindow the program holds. */
+/* An AppWindow and the window it is registered on. The window is retained
+ * while the AppWindow exists, so a window the program closes first really
+ * closes only once the AppWindow is removed. */
+typedef struct cl_app_window {
+    struct AppWindow *app;
+    cl_window *window;
+} cl_app_window;
+
+/* The release of an AppWindow, at removal or at exit: remove it, then let its
+ * window go. */
 static void cl_release_app_window(void *handle)
 {
-    (void)RemoveAppWindow((struct AppWindow *)handle);
+    cl_app_window *record = (cl_app_window *)handle;
+
+    (void)RemoveAppWindow(record->app);
+    cl_window_release_ui(record->window);
+    FreeMem(record, (ULONG)sizeof *record);
 }
 
-/* Register an AppWindow on the caller's window. The window must outlive the
- * AppWindow; the wrapper does not close it. */
+/* Register an AppWindow on the caller's window, retaining the window until
+ * the AppWindow is removed. */
 void *cl_add_app_window(void *window_handle, void *port_handle, ULONG id,
                         ULONG user_data)
 {
-    const cl_window *window = (const cl_window *)window_handle;
+    cl_window *window = (cl_window *)window_handle;
     struct MsgPort *port = (struct MsgPort *)port_handle;
-    struct AppWindow *app_window;
+    cl_app_window *record;
 
     if (window == NULL || window->window == NULL || port == NULL
         || !cl_workbench_open()) {
         return NULL;
     }
-    app_window = AddAppWindowA(id, user_data, window->window, port, NULL);
-    if (app_window != NULL &&
-        !cl_res_track(cl_release_app_window, app_window)) {
-        (void)RemoveAppWindow(app_window);
+    record = (cl_app_window *)AllocMem((ULONG)sizeof *record,
+                                       MEMF_PUBLIC | MEMF_CLEAR);
+    if (record == NULL) {
         return NULL;
     }
-    return (void *)app_window;
+    record->window = window;
+    cl_window_retain_ui(window);
+    record->app = AddAppWindowA(id, user_data, window->window, port, NULL);
+    if (record->app == NULL) {
+        cl_window_release_ui(window);
+        FreeMem(record, (ULONG)sizeof *record);
+        return NULL;
+    }
+    if (!cl_res_track(cl_release_app_window, record)) {
+        cl_release_app_window(record);
+        return NULL;
+    }
+    return (void *)record;
 }
 
 /* Remove an AppWindow; null-safe. */

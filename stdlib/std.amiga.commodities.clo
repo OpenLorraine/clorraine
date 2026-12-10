@@ -1,4 +1,4 @@
-//! Amiga commodities broker (Kickstart 2.0+).
+//! Amiga commodities broker (Kickstart 2.04+).
 //!
 //! This module belongs to `hosted-amiga`; the host, `hosted-amiga-13`, and
 //! freestanding profiles reject it with `E11200`. A `Commodity` owns one

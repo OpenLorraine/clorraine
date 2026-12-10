@@ -123,7 +123,16 @@ These are deliberate boundaries, not hidden gaps:
 - **ARexx** copies the extension and host strings for the packet lifetime and
   deletes each owned argument string directly; it does not call
   `ClearRexxMsg`, which crashed after the reply on the licensed 2.05 library.
-  The reply port must stay open until the reply is reclaimed.
+  The reply port must stay open until the reply is reclaimed. A received
+  command the program replies to, drops, or deletes reports RC 0; that
+  result is pinned in the runtime's source only, not proven on a target.
+- **ASL** save mode is `ASLFR_Flags1 = FRF_DOSAVEMODE`, which asl.library
+  takes from 2.04 on. No gate opens a save requester, so save mode is not
+  proven on a target.
+- **AppWindow** keeps its window open until the AppWindow is removed, so a
+  window closed first really closes after the removal. The order is pinned in
+  the runtime's source only; the A1200 Workbench gate registers an
+  AppWindow but does not close its window first.
 - **m68k shim memory safety** cannot use host AddressSanitizer. The optional
   shim is reviewed statically, with host record models and m68k runtime gates;
   `make asan` does not instrument the new m68k-only code.
@@ -567,9 +576,10 @@ Drops are still skipped on a fault, panic, or break. The limits are:
 - **Where Ctrl-C comes from.** From the keyboard, a program started from a Shell receives Ctrl-C
   only through the console window that started it; a key pressed in the program's own Intuition
   window or console unit is not a break. The `Break` command sends the same signal.
-- **Chip state.** The runtime restores two pieces of chip state it changes: the sprite collision
-  register and the screen sprite flag. It leaves `DMACON`, including the raster DMA the native
-  display turns on, and writes a program makes through `std.amiga.custom` as they are.
+- **Chip state.** The runtime restores three pieces of chip state it changes: the sprite collision
+  register, the screen sprite flag, and the raster DMA the native display turns on when it was off
+  (freeing the display turns that one bit off again). It leaves the rest of `DMACON`, and writes a
+  program makes through `std.amiga.custom`, as they are.
 - **Faults in interrupt context.** A runtime fault or panic inside an interrupt handler is not
   printed there: the runtime stops calling that handler, and the main task reports the line and
   exits with code 20 at its next breakable wait, `delayTicks` (once the whole delay has passed),

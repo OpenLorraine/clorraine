@@ -7329,6 +7329,7 @@ cl_app_message_class
 cl_app_message_id
 cl_app_message_type
 cl_app_message_user_data
+cl_app_window
 cl_arg_count
 cl_arg_number
 cl_arg_present
@@ -7658,6 +7659,7 @@ cl_open_window
 cl_open_workbench_window
 cl_open_workbench_window_sizable
 cl_open_workbench_window_with
+cl_order_rect
 cl_own_port_holds
 cl_own_ports_hold
 cl_panic
@@ -7753,6 +7755,7 @@ cl_rexx_return
 cl_rexx_send
 cl_rexx_set_action
 cl_rexx_set_arg
+cl_rexx_succeed
 cl_rexx_take_lifetime
 cl_rtg_alloc_bitmap
 cl_rtg_bitmap

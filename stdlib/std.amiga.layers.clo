@@ -84,7 +84,8 @@ export func layerText(borrow layer: Layer, borrow font: Font, x: i32, y: i32, pe
 
 /// Begins the layer damage/update protocol.
 ///
-/// Draw only when this returns `true`; call `layerEndUpdate` after the redraw.
+/// Draw only when this returns `true`; call `layerEndUpdate` after
+/// `layerBeginUpdate`, whatever it returned.
 export func layerBeginUpdate(borrow layer: Layer): bool {
     return cl_layer_begin_update(layer);
 }

@@ -2186,11 +2186,30 @@ void cl_set_color(void *screen_handle, UBYTE pen, UBYTE r, UBYTE g, UBYTE b)
     }
 }
 
+/* Order a rectangle's corners: RectFill's result is undefined when a
+ * minimum exceeds its maximum, so the fills accept the corners either way. */
+static void cl_order_rect(LONG *x1, LONG *y1, LONG *x2, LONG *y2)
+{
+    LONG swap;
+
+    if (*x1 > *x2) {
+        swap = *x1;
+        *x1 = *x2;
+        *x2 = swap;
+    }
+    if (*y1 > *y2) {
+        swap = *y1;
+        *y1 = *y2;
+        *y2 = swap;
+    }
+}
+
 /* Fill the rectangle (`x1`,`y1`)-(`x2`,`y2`) with color `pen`. */
 void cl_fill(void *screen_handle, LONG x1, LONG y1, LONG x2, LONG y2, UBYTE pen)
 {
     struct Screen *screen = (struct Screen *)screen_handle;
     if (screen != NULL) {
+        cl_order_rect(&x1, &y1, &x2, &y2);
         SetAPen(&screen->RastPort, (ULONG)pen);
         RectFill(&screen->RastPort, x1, y1, x2, y2);
     }
@@ -2668,6 +2687,7 @@ void cl_window_fill(void *window_handle, LONG x1, LONG y1, LONG x2, LONG y2,
     if (handle == NULL || handle->window == NULL) {
         return;
     }
+    cl_order_rect(&x1, &y1, &x2, &y2);
     SetAPen(handle->window->RPort, (ULONG)pen);
     RectFill(handle->window->RPort, x1, y1, x2, y2);
 }
@@ -4774,6 +4794,7 @@ static int cl_device_is_extended(const char *name)
         "serial.device",
         "parallel.device",
         "clipboard.device",
+        "narrator.device",
     };
     unsigned int index;
 
@@ -5249,6 +5270,7 @@ typedef struct cl_video_display {
     int front;
     int built;
     int failed;
+    int raster_set; /* raster DMA was off, and this display turned it on */
     cl_res res;
 } cl_video_display;
 
@@ -6183,8 +6205,11 @@ void cl_video_display_flip(void *handle)
          * on, as Intuition's ON_DISPLAY does, once the new view is active.
          * Where the system already enabled it, the write changes nothing.
          */
-        ((volatile struct Custom *)CL_VIDEO_CUSTOM_BASE)->dmacon =
-            (UWORD)(DMAF_SETCLR | DMAF_RASTER);
+        {
+            volatile struct Custom *custom = (volatile struct Custom *)CL_VIDEO_CUSTOM_BASE;
+            display->raster_set = (custom->dmaconr & DMAF_RASTER) == 0;
+            custom->dmacon = (UWORD)(DMAF_SETCLR | DMAF_RASTER);
+        }
         display->front = 0;
         display->built = 1;
         return;
@@ -6222,6 +6247,11 @@ void cl_video_display_free(void *handle)
     cl_res_remove(&display->res);
     if (display->built) {
         LoadView(display->old_view);
+        if (display->raster_set) {
+            /* Raster DMA was off before this display turned it on, so it is
+             * turned off again; no other DMA channel is touched. */
+            ((volatile struct Custom *)CL_VIDEO_CUSTOM_BASE)->dmacon = (UWORD)DMAF_RASTER;
+        }
         WaitTOF();
         WaitTOF();
         for (index = 0; index < 2; index++) {
@@ -7401,7 +7431,7 @@ typedef struct cl_layer {
     int bitmap_height;
     int width;
     int height;
-    UBYTE updating; /* layerBeginUpdate ran and layerEndUpdate has not */
+    UBYTE updating; /* 1 after a successful layerBeginUpdate, 2 after a failed one, until layerEndUpdate */
     cl_res res;
 } cl_layer;
 
@@ -7523,6 +7553,10 @@ LONG cl_text_width(void *handle, APTR text, ULONG count)
 
     if (font == NULL || font->font == NULL || text == NULL) {
         return 0;
+    }
+    /* TextLength takes a WORD count. */
+    if (count > 32767) {
+        count = 32767;
     }
     InitRastPort(&rast_port);
     (void)SetFont(&rast_port, font->font);
@@ -7827,6 +7861,10 @@ void cl_window_text_draw(void *window_handle, void *font_handle, LONG x,
         || font->font == NULL || text == NULL) {
         return;
     }
+    /* Text takes a WORD count. */
+    if (count > 32767) {
+        count = 32767;
+    }
     rast_port = handle->window->RPort;
     old_font = rast_port->Font;
     (void)SetFont(rast_port, font->font);
@@ -7999,6 +8037,7 @@ void cl_layer_fill(void *handle, LONG x1, LONG y1, LONG x2, LONG y2, UBYTE pen)
     if (layer == NULL || layer->layer == NULL) {
         return;
     }
+    cl_order_rect(&x1, &y1, &x2, &y2);
     SetAPen(layer->layer->rp, (ULONG)pen);
     RectFill(layer->layer->rp, x1, y1, x2, y2);
     WaitBlit();
@@ -8030,6 +8069,10 @@ void cl_layer_text(void *handle, void *font_handle, LONG x, LONG y, UBYTE pen,
         font->font == NULL || text == NULL) {
         return;
     }
+    /* Text takes a WORD count. */
+    if (count > 32767) {
+        count = 32767;
+    }
     rast_port = layer->layer->rp;
     old_font = rast_port->Font;
     (void)SetFont(rast_port, font->font);
@@ -8044,23 +8087,27 @@ void cl_layer_text(void *handle, void *font_handle, LONG x, LONG y, UBYTE pen,
 BOOL cl_layer_begin_update(void *handle)
 {
     cl_layer *layer = (cl_layer *)handle;
+    LONG began;
 
     if (layer == NULL || layer->layer == NULL) {
         return FALSE;
     }
     /* Recorded whatever BeginUpdate returns: a failed begin still needs its
-     * EndUpdate, which freeing the layer then supplies. */
-    layer->updating = 1;
-    return BeginUpdate(layer->layer) ? TRUE : FALSE;
+     * EndUpdate, with FALSE, since no damage list was installed to redraw. */
+    began = BeginUpdate(layer->layer);
+    layer->updating = began ? 1 : 2;
+    return began ? TRUE : FALSE;
 }
 
-/* End the layer damage protocol; TRUE means the redraw is complete. */
+/* End the layer damage protocol: TRUE after a successful begin, since the
+ * redraw is complete; FALSE after a failed one; nothing when no update is
+ * open. */
 void cl_layer_end_update(void *handle)
 {
     cl_layer *layer = (cl_layer *)handle;
 
-    if (layer != NULL && layer->layer != NULL) {
-        EndUpdate(layer->layer, TRUE);
+    if (layer != NULL && layer->layer != NULL && layer->updating != 0) {
+        EndUpdate(layer->layer, layer->updating == 1 ? TRUE : FALSE);
         layer->updating = 0;
     }
 }

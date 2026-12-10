@@ -301,6 +301,8 @@ static void cl_rexx_return(struct RexxMsg *message)
     }
 }
 
+static void cl_rexx_succeed(struct RexxMsg *message);
+
 /* True when this process created the packet and still holds its lifetime
  * record. The record is the ownership truth: a received reply that is not
  * ours must never be passed to DeleteRexxMsg or have its arguments freed. */
@@ -518,6 +520,7 @@ void cl_rexx_delete(void *handle_void)
             cl_rexx_free_args(handle->message);
             DeleteRexxMsg(handle->message);
         } else {
+            cl_rexx_succeed(handle->message);
             cl_rexx_return(handle->message);
         }
     }
@@ -577,6 +580,7 @@ void cl_rexx_send(void *port, void *handle_void)
             cl_rexx_free_args(handle->message);
             DeleteRexxMsg(handle->message);
         } else {
+            cl_rexx_succeed(handle->message);
             cl_rexx_return(handle->message);
         }
     }
@@ -615,6 +619,20 @@ void *cl_rexx_receive(void *port)
     return cl_rexx_recorded(handle);
 }
 
+/* A received ARexx command the program replies to reports success, RC 0
+ * with no result. Only a valid ARexx command packet another program sent is
+ * touched: a short foreign message has no result fields, and a packet this
+ * program created keeps what its receiver set. */
+static void cl_rexx_succeed(struct RexxMsg *message)
+{
+    if (message->rm_Node.mn_Length >= sizeof(struct RexxMsg) &&
+        IsRexxMsg(message) && !cl_rexx_has_lifetime(message) &&
+        (message->rm_Action & RXCODEMASK) == RXCOMM) {
+        message->rm_Result1 = 0;
+        message->rm_Result2 = 0;
+    }
+}
+
 void cl_rexx_reply(void *handle_void)
 {
     cl_rexx_message *handle = (cl_rexx_message *)handle_void;
@@ -627,6 +645,7 @@ void cl_rexx_reply(void *handle_void)
         if (handle->message->rm_Node.mn_ReplyPort != NULL) {
             cl_rexx_hand_off(handle->message);
         }
+        cl_rexx_succeed(handle->message);
         cl_rexx_return(handle->message);
     }
     FreeMem(handle, (ULONG)sizeof *handle);
@@ -1100,7 +1119,6 @@ void *cl_serial_open(LONG unit, ULONG baud)
         return NULL;
     }
     serial->request->io_SerFlags = 0;
-    serial->request->io_Baud = baud;
     serial->request->IOSer.io_Message.mn_ReplyPort = serial->port;
     if (OpenDevice((STRPTR)"serial.device", unit,
                    (struct IORequest *)serial->request, 0) != 0) {
@@ -1109,6 +1127,9 @@ void *cl_serial_open(LONG unit, ULONG baud)
         FreeMem(serial, (ULONG)sizeof *serial);
         return NULL;
     }
+    /* OpenDevice fills the request from the serial preferences, so the
+     * requested baud rate is set after it, for SDCMD_SETPARAMS to apply. */
+    serial->request->io_Baud = baud;
     serial->request->IOSer.io_Command = SDCMD_SETPARAMS;
     if (DoIO((struct IORequest *)serial->request) != 0) {
         CloseDevice((struct IORequest *)serial->request);

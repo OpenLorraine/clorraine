@@ -227,9 +227,11 @@ fn a_freed_layer_ends_its_open_update_and_unclips_before_deletion() {
     assert!(!unclip.contains("EndUpdate"), "unclipping never ends an update:\n{unclip}");
 }
 
-/// The update flag is set on every layerBeginUpdate, before BeginUpdate runs
-/// and whatever it returns; layerEndUpdate still completes the redraw with
-/// EndUpdate(TRUE) and then clears the flag.
+/// The update flag is set on every layerBeginUpdate, whatever BeginUpdate
+/// returns, and records whether it succeeded; layerEndUpdate completes the
+/// redraw with EndUpdate(TRUE) after a successful begin, ends a failed one
+/// with EndUpdate(FALSE), does nothing when no update is open, and then
+/// clears the flag.
 #[test]
 fn the_update_flag_follows_the_programs_begin_and_end_calls() {
     let source = shim("shim_hosted_amiga.c");
@@ -237,11 +239,14 @@ fn the_update_flag_follows_the_programs_begin_and_end_calls() {
     assert_order(
         "begin",
         begin,
-        &["layer->updating = 1;", "return BeginUpdate(layer->layer) ? TRUE : FALSE;"],
+        &["began = BeginUpdate(layer->layer);", "layer->updating = began ? 1 : 2;", "return began ? TRUE : FALSE;"],
     );
     let end = body(&source, "void cl_layer_end_update(void *handle)");
-    assert_order("end", end, &["EndUpdate(layer->layer, TRUE);", "layer->updating = 0;"]);
-    assert!(!end.contains("FALSE"), "the program's end completes the redraw:\n{end}");
+    assert_order(
+        "end",
+        end,
+        &["layer->updating != 0", "EndUpdate(layer->layer, layer->updating == 1 ? TRUE : FALSE);", "layer->updating = 0;"],
+    );
 }
 
 /// Freeing a region unclips every live layer that has it installed before it

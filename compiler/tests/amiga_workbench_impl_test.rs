@@ -403,16 +403,18 @@ fn the_app_icon_record_owns_the_title_and_object() {
     }
 }
 
-/// The AppWindow borrows the wrapper's raw window and the AppMenuItem owns a
-/// copied title.
+/// The AppWindow retains the wrapper's window until it is removed, and the
+/// AppMenuItem owns a copied title.
 #[test]
 fn the_app_window_and_menu_item_are_pinned() {
     let shim = shim();
     for needle in [
-        "const cl_window *window = (const cl_window *)window_handle;",
+        "cl_window *window = (cl_window *)window_handle;",
+        "cl_window_retain_ui(window);",
         "window == NULL || window->window == NULL || port == NULL",
         "AddAppWindowA(id, user_data, window->window, port, NULL)",
-        "RemoveAppWindow((struct AppWindow *)handle)",
+        "(void)RemoveAppWindow(record->app);",
+        "cl_window_release_ui(record->window);",
         "typedef struct cl_app_menu_item",
         "AddAppMenuItemA(id, user_data, (STRPTR)title_copy, port,",
         "if (record->item != NULL)",

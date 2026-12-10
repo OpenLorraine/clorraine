@@ -2,7 +2,7 @@
 //! AppMessage.
 //!
 //! This module belongs to the hosted-Amiga profiles that provide
-//! `workbench.library` (Kickstart 2.0+). The host and `hosted-amiga-13`
+//! `workbench.library` (Kickstart 2.04+). The host and `hosted-amiga-13`
 //! profiles reject it with `E11200`. The wrappers reach the profile C shim
 //! through `ffi`, so application code never writes `ffi` and never touches
 //! `unsafe`.
@@ -10,8 +10,9 @@
 //! An `AppIcon`, `AppWindow`, or `AppMenuItem` registers an application object
 //! with Workbench and returns an owned handle. Workbench sends an `AppMessage`
 //! to the port the object was created with; the receiver replies it with
-//! `replyAppMessage` or the generated drop. An `AppWindow` borrows its
-//! `Window`: remove the AppWindow before the window closes.
+//! `replyAppMessage` or the generated drop. An `AppWindow` keeps its `Window`
+//! open: a window the program closes while an AppWindow is registered on it
+//! closes once the AppWindow is removed.
 //!
 //! The module does not start Workbench. The acceptance harness starts the
 //! ROM-resident Workbench task with a test-only fixture, mirroring `C:LoadWB`.
