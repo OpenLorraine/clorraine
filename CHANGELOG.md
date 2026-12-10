@@ -17,6 +17,11 @@
 
 ### Changed
 
+- The spec gives the Kickstart minimum of the Workbench surface and of
+  `std.amiga.utility`, `gadtools`, `asl`, `regions`, and `commodities` as
+  2.04 (V37), the version they open; the ASL save mode works on that
+  minimum, and the `Box` rows write the parameter mode first
+  (`take value: T`), as the grammar does (#93).
 - `clorraine run --emulator -p hosted-amiga-13` boots an Amiga 500 (68000,
   OCS, PAL) with your Kickstart 1.3 ROM instead of the Amiga 1200; the guest
   wrapper links the 1.3 runtime. `-p hosted-amiga` keeps the A1200 with
@@ -178,6 +183,14 @@ Programs that were already rejected now report each cause once.
 
 ### Fixed
 
+- Templates and `text()` print a non-finite float as `nan`, `inf`, or `-inf`
+  on host, as spec 04 now states for every profile that formats; glibc
+  printed `-nan` for `0.0/0.0` (#93).
+- On host, `Write` returns `-1` for a negative length, as `Read` does, and
+  the runtime's copy helpers accept an empty range with a null pointer. The
+  freestanding unit defines `memmove`, which GCC may call, and defines
+  `_start` only for m68k, x86-64 Linux, and AArch64 Linux; any other host's
+  C runtime supplies the entry (#92).
 - A dereference in an index of a prefix-`unsafe` store target
   (`unsafe row[*q] = 6`, `unsafe grid[*q][0] = 3`) is accepted, since the
   prefix covers the whole target; the innermost index reported a false
