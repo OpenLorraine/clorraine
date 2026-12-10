@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-10 00:52
-> **Progress**: 21/40 tasks (53%)
+> **Progress**: 22/40 tasks (55%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -96,7 +96,7 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 - [x] 3.1.2 Run them on the phase baseline — red; record ✅ (completed: 2026-12-10 08:08). Red on 7ee02eaf: ST-19 prints `-nan` for `0.0/0.0`; ST-20 finds no `n == 0` guard in host `cl_memcpy` and no freestanding `memmove`; ST-21 finds no non-finite float row; every other case passes (spec 24, impl 32)
 
 ### Step 3.2: Implementation
-- [ ] 3.2.1 WS6-003 host `cl_text_f64`; WS5-021 host `cl_memcpy`, `cl_buffer_write`, `cl_buffer_append` guards and the `Write` length check, freestanding `memmove`, `_start` only in the m68k, x86-64 Linux, and AArch64 Linux branches; new shim names in `c_names.txt` (and macros in `c_macros.txt`) — `shim_host.c`, `shim_freestanding.c`, `codegen/c_names.txt` (03-03)
+- [x] 3.2.1 WS6-003 host `cl_text_f64`; WS5-021 host `cl_memcpy`, `cl_buffer_write`, `cl_buffer_append` guards and the `Write` length check, freestanding `memmove`, `_start` only in the m68k, x86-64 Linux, and AArch64 Linux branches; new shim names in `c_names.txt` (and macros in `c_macros.txt`) — `shim_host.c`, `shim_freestanding.c`, `codegen/c_names.txt` (03-03) ✅ (completed: 2026-12-10 08:15). ST-19, ST-20 green; `cl_buffer_write` guards only its copy, so an empty write keeps today's length rule (delegated); `memmove` and the shim names were already in `c_names.txt`, and no shim macro was added, so neither list changes; c_name_integrity, freestanding and stage suites green
 - [ ] 3.2.2 Spec rows (AR-6, AR-21 as reopened and extended): `spec/04-expressions.md`, `spec/appendix-stdlib.md` (§5 text row, the `Box` rows :89-92, the ASL rows :919/:923), `spec/11-memory.md` (the `Box` rows :109-112, AR-21 as extended), `spec/appendix-amiga.md` (:27, :235-250); `./spec/check.sh`; ST-19..ST-21 green
 
 ### Step 3.3: Implementation tests & hardening

@@ -64,6 +64,26 @@ void *memset(void *destination, int value, unsigned long count)
     return destination;
 }
 
+/* GCC may also lower an overlapping aggregate copy to `memmove`. The copy runs
+ * backwards when the destination starts inside the source, so every source
+ * byte is read before it is overwritten. */
+void *memmove(void *destination, const void *source, unsigned long count)
+{
+    unsigned char *to = (unsigned char *)destination;
+    const unsigned char *from = (const unsigned char *)source;
+    unsigned long index;
+    if (to <= from || to >= from + count) {
+        for (index = 0; index < count; index++) {
+            to[index] = from[index];
+        }
+    } else {
+        for (index = count; index > 0; index--) {
+            to[index - 1] = from[index - 1];
+        }
+    }
+    return destination;
+}
+
 int memcmp(const void *left, const void *right, unsigned long count)
 {
     const unsigned char *a = (const unsigned char *)left;
@@ -319,12 +339,18 @@ int Write(void *file, void *buffer, int count)
 
 int main(void);
 
-/* The entry the host's no-libc link starts at. The host ABI expects `main` to
- * be entered with a 16-byte-aligned call stack, but a raw entry does not
- * guarantee it, so a 16-byte-aligned local store inside `main` faults. The
- * attribute realigns the frame on entry there; a target whose placement is
- * already aligned (m68k's 2-byte one) needs nothing, so the attribute is
- * selected for x86-64 only. */
+/* The entry a no-libc link starts at, for the platforms whose layer above has
+ * no C runtime: m68k, x86-64 Linux, and AArch64 Linux. Any other host links
+ * its platform C runtime, which supplies the entry and calls `main`, so a
+ * second `_start` there would clash with it.
+ *
+ * The host ABI expects `main` to be entered with a 16-byte-aligned call stack,
+ * but a raw entry does not guarantee it, so a 16-byte-aligned local store
+ * inside `main` faults. The attribute realigns the frame on entry there; a
+ * target whose placement is already aligned (m68k's 2-byte one) needs nothing,
+ * so the attribute is selected for x86-64 only. */
+#if defined(__m68k__) || (defined(__x86_64__) && defined(__linux__)) || \
+    (defined(__aarch64__) && defined(__linux__))
 #if defined(__x86_64__)
 __attribute__((force_align_arg_pointer))
 #endif
@@ -332,3 +358,4 @@ void _start(void)
 {
     cl_exit(main());
 }
+#endif
