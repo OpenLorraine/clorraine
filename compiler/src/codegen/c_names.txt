@@ -7373,6 +7373,7 @@ cl_buffer_len
 cl_buffer_new
 cl_buffer_ptr
 cl_buffer_reserve
+cl_buffer_try_new
 cl_buffer_write
 cl_call_hook
 cl_card_present

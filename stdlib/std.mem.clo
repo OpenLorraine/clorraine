@@ -28,6 +28,7 @@ struct Array<T> {
 ffi stdmem {
     func FreeBuffer(take b: Buffer): void;
     func cl_buffer_new(size: usize): Buffer;
+    func cl_buffer_try_new(size: usize): Buffer?;
     func cl_buffer_ptr(borrow b: Buffer): raw u8;
     func cl_buffer_len(borrow b: Buffer): usize;
     func cl_buffer_reserve(borrow b: Buffer, cap: usize): void;
@@ -41,12 +42,15 @@ intrinsic func slice<T>(v: T[], lo: usize, hi: usize): T[];
 intrinsic func len(v: usize): usize;
 
 export func bufferNew(size: usize): Buffer? {
-    return cl_buffer_new(size);
+    return cl_buffer_try_new(size);
 }
 
 export func bufferFrom(src: u8[]): Buffer? {
     unsafe {
-        let b: Buffer = cl_buffer_new(len(src));
+        let b: Buffer? = cl_buffer_try_new(len(src));
+        if (b == null) {
+            return null;
+        }
         cl_buffer_write(b, 0, src.ptr, len(src));
         return b;
     }

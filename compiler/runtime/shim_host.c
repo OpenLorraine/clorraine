@@ -141,6 +141,25 @@ void *cl_buffer_new(unsigned int size)
     return buffer;
 }
 
+/* Allocate a buffer with `size` readable bytes without trapping: a failure
+ * of either allocation returns NULL and leaves nothing allocated. A size of 0
+ * still takes one byte, as `cl_alloc` does, so an empty buffer is not null. */
+void *cl_buffer_try_new(unsigned int size)
+{
+    cl_buffer_block *buffer = (cl_buffer_block *)malloc(sizeof *buffer);
+    if (buffer == NULL) {
+        return NULL;
+    }
+    buffer->data = (unsigned char *)malloc(size == 0 ? 1 : size);
+    if (buffer->data == NULL) {
+        free(buffer);
+        return NULL;
+    }
+    buffer->len = size;
+    buffer->cap = size;
+    return buffer;
+}
+
 /* Release a buffer's data and descriptor. Null-safe. */
 void FreeBuffer(void *handle)
 {

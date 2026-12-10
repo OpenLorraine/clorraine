@@ -1397,9 +1397,13 @@ void cl_box_free(void *block)
     cl_free(block);
 }
 
-/* Byte copy and compare helpers the library may bind. */
+/* Byte copy and compare helpers the library may bind. An empty copy touches
+ * no memory, so a null pointer is legal there, as C's `memcpy` does not allow. */
 void *cl_memcpy(void *dst, const void *src, ULONG n)
 {
+    if (n == 0) {
+        return dst;
+    }
     return memcpy(dst, src, (size_t)n);
 }
 
@@ -1427,6 +1431,25 @@ void *cl_buffer_new(ULONG size)
 {
     cl_buffer_block *buffer = (cl_buffer_block *)cl_alloc(sizeof *buffer);
     buffer->data = (unsigned char *)cl_alloc(size);
+    buffer->len = size;
+    buffer->cap = size;
+    return buffer;
+}
+
+/* Allocate a buffer with `size` readable bytes without trapping: a failure
+ * of either allocation returns NULL and leaves nothing allocated. A size of 0
+ * still takes one byte, as `cl_alloc` does, so an empty buffer is not null. */
+void *cl_buffer_try_new(ULONG size)
+{
+    cl_buffer_block *buffer = (cl_buffer_block *)malloc(sizeof *buffer);
+    if (buffer == NULL) {
+        return NULL;
+    }
+    buffer->data = (unsigned char *)malloc(size == 0 ? 1 : size);
+    if (buffer->data == NULL) {
+        free(buffer);
+        return NULL;
+    }
     buffer->len = size;
     buffer->cap = size;
     return buffer;
@@ -1493,10 +1516,14 @@ void cl_buffer_reserve(void *handle, ULONG cap)
     buffer->cap = grown_cap;
 }
 
-/* Append `n` bytes from `src` to a buffer, growing it as needed. */
+/* Append `n` bytes from `src` to a buffer, growing it as needed. An empty
+ * append reads nothing, so `src` may be null, as an empty view's pointer is. */
 void cl_buffer_append(void *handle, APTR src, ULONG n)
 {
     cl_buffer_block *buffer = (cl_buffer_block *)handle;
+    if (n == 0) {
+        return;
+    }
     if (n > ULONG_MAX - buffer->len) {
         cl_trap("E1", "buffer too large");
     }
@@ -1510,7 +1537,8 @@ void cl_buffer_append(void *handle, APTR src, ULONG n)
 
 /* Write `n` bytes from `src` at `off`, growing the buffer as needed. The
  * offset and count are both bounded so `off + n` cannot wrap and the copy stays
- * inside the buffer. */
+ * inside the buffer. An empty write copies nothing, so `src` may be null, and
+ * still extends the length to `off` as any other write does. */
 void cl_buffer_write(void *handle, ULONG off, APTR src, ULONG n)
 {
     cl_buffer_block *buffer = (cl_buffer_block *)handle;
@@ -1521,7 +1549,9 @@ void cl_buffer_write(void *handle, ULONG off, APTR src, ULONG n)
     if (needed > buffer->cap) {
         cl_buffer_reserve(handle, needed);
     }
-    memcpy(buffer->data + off, src, (size_t)n);
+    if (n > 0) {
+        memcpy(buffer->data + off, src, (size_t)n);
+    }
     if (needed > buffer->len) {
         buffer->len = needed;
     }
@@ -1839,10 +1869,24 @@ void *cl_text_u32(ULONG value)
     return string;
 }
 
-/* Six significant digits: `%g` is the C default-precision spelling of that. */
+/* Six significant digits: `%g` is the C default-precision spelling of that.
+ * A non-finite value prints `nan`, `inf`, or `-inf` on every profile, so it is
+ * told apart by its bits before `%g`, whose spelling of them (libnix's `NaN`)
+ * varies with the C library. */
 void *cl_text_f64(double value)
 {
     char buffer[32];
+    unsigned long long bits;
+    memcpy(&bits, &value, sizeof bits);
+    if ((bits & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL) {
+        if ((bits & 0x000fffffffffffffULL) != 0) {
+            return cl_string_from("nan", 3);
+        }
+        if ((bits >> 63) != 0) {
+            return cl_string_from("-inf", 4);
+        }
+        return cl_string_from("inf", 3);
+    }
     int written = snprintf(buffer, sizeof buffer, "%g", value);
     if (written < 0) {
         cl_trap("E1", "text formatting failed");
@@ -1965,6 +2009,15 @@ LONG Read(BPTR file, APTR buffer, LONG length)
 /* Write `length` bytes from `buffer` and return the count moved. */
 LONG Write(BPTR file, APTR buffer, LONG length)
 {
+    /* A negative length (a view of 2 GiB or more, whose length wrapped) is an
+     * error; an empty write moves nothing and leaves its buffer alone, which
+     * an empty view leaves null. */
+    if (length < 0) {
+        return -1;
+    }
+    if (length == 0) {
+        return 0;
+    }
     return (LONG)fwrite(buffer, 1, (size_t)length, (FILE *)(intptr_t)file);
 }
 
