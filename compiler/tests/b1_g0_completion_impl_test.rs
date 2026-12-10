@@ -1162,3 +1162,328 @@ func main(): i32 {
     let compiled = compile("finite-text", "host", source, &[]);
     assert_eq!(build_and_run("finite-text", &compiled), "-0\n1.5\n1e+20\n-0.000123\n");
 }
+
+// ---------------------------------------------------------------------------
+// The Amiga shims.
+//
+// `vamos` observes the buffer and float-text fixes on both Amiga profiles;
+// the cases skip themselves when the m68k cross compiler or `vamos` is
+// absent. The other fixes are pinned in the one function body each lives in,
+// since no gate can provoke them.
+// ---------------------------------------------------------------------------
+
+/// The Amiga profiles and the libnix runtime each links.
+const AMIGA_PROFILES: [(&str, &str); 2] = [("hosted-amiga", "nix20"), ("hosted-amiga-13", "nix13")];
+
+/// True when the m68k cross compiler and `vamos` are both on PATH.
+fn amiga_sdk_present() -> bool {
+    let present = Command::new("sh")
+        .args(["-c", "command -v m68k-amigaos-gcc && command -v vamos"])
+        .stdout(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    if !present {
+        eprintln!("skip: the m68k cross compiler or vamos is absent");
+    }
+    present
+}
+
+/// Builds `source` for `profile` with the debug line of the compile matrix
+/// and runs it under `vamos`, returning its exit code and output.
+fn vamos_run(tag: &str, profile: &str, crt: &str, source: &str) -> (Option<i32>, String) {
+    let compiled = compile(tag, profile, source, &[]);
+    assert_eq!(compiled.code, Some(0), "{tag}: the program was rejected:\n{}", compiled.stderr);
+    let program = compiled.scratch.path.join("prog");
+    let gcc: Vec<String> = [
+        "-std=c99",
+        &format!("-mcrt={crt}"),
+        "-m68000",
+        "-fwrapv",
+        "-O0",
+        "-g",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-o",
+        &program.display().to_string(),
+        &compiled.c_path.display().to_string(),
+        "-lamiga",
+        "-lm",
+    ]
+    .iter()
+    .map(|arg| (*arg).to_owned())
+    .collect();
+    let (code, _, stderr) = run_limited(Path::new("m68k-amigaos-gcc"), &gcc);
+    assert_eq!(code, Some(0), "{tag}: m68k-amigaos-gcc rejected the C:\n{stderr}");
+    let (code, stdout, stderr) = run_limited(Path::new("vamos"), &[program.display().to_string()]);
+    (code, format!("{stdout}{stderr}"))
+}
+
+/// A buffer larger than `vamos` memory is `null`, and an empty one is not.
+#[test]
+fn should_return_null_for_a_buffer_larger_than_amiga_memory() {
+    if !amiga_sdk_present() {
+        return;
+    }
+    let source = "module m;
+import { println } from std.io;
+import { bufferNew, bufferLen } from std.mem;
+func main(): i32 {
+    let empty = bufferNew(0);
+    if (empty == null) {
+        println(\"null empty\");
+    } else {
+        println($\"empty {bufferLen(empty)}\");
+    }
+    let big = bufferNew(67108864);
+    if (big == null) {
+        println(\"null buffer\");
+        return 0;
+    }
+    println($\"buffer {bufferLen(big)}\");
+    return 0;
+}
+";
+    for (profile, crt) in AMIGA_PROFILES {
+        let (code, output) = vamos_run("amiga-buffer-null", profile, crt, source);
+        assert_eq!(code, Some(0), "{profile}: {output}");
+        assert_eq!(output, "empty 0\nnull buffer\n", "{profile}");
+    }
+}
+
+/// Non-finite floats print `nan`, `inf`, and `-inf` on the Amiga profiles,
+/// as on host.
+#[test]
+fn should_print_non_finite_floats_as_nan_inf_and_minus_inf_on_amiga() {
+    if !amiga_sdk_present() {
+        return;
+    }
+    let source = "module m;
+import { println } from std.io;
+import { text } from std.fmt;
+func main(): i32 {
+    let zero: f64 = 0.0;
+    let values: f64[4] = [zero / zero, -(zero / zero), 1.0 / zero, -1.0 / zero];
+    for (v in values) {
+        println($\"{v}\");
+        println(text(v));
+    }
+    return 0;
+}
+";
+    for (profile, crt) in AMIGA_PROFILES {
+        let (code, output) = vamos_run("amiga-non-finite", profile, crt, source);
+        assert_eq!(code, Some(0), "{profile}: {output}");
+        assert_eq!(output, "nan\nnan\nnan\nnan\ninf\ninf\n-inf\n-inf\n", "{profile}");
+    }
+}
+
+/// The Amiga copy helpers and `Write` follow the host's empty-range rules.
+#[test]
+fn should_skip_the_copy_of_an_empty_range_and_refuse_a_negative_write_on_amiga() {
+    let file = "shim_hosted_amiga.c";
+    let copy = shim_function(file, "void *cl_memcpy(void *dst, const void *src, ULONG n)");
+    assert_before("cl_memcpy", &copy, "if (n == 0) { return dst; }", "memcpy(dst, src, (size_t)n)");
+    let append = shim_function(file, "void cl_buffer_append(void *handle, APTR src, ULONG n)");
+    assert_before("cl_buffer_append", &append, "if (n == 0) { return; }", "memcpy(");
+    let write = shim_function(file, "void cl_buffer_write(void *handle, ULONG off, APTR src, ULONG n)");
+    assert!(
+        write.contains("if (n > 0) { memcpy(buffer->data + off, src, (size_t)n); }"),
+        "cl_buffer_write: the copy must be skipped for an empty write:\n{write}"
+    );
+    let file_write = shim_function(file, "LONG Write(BPTR file, APTR buffer, LONG length)");
+    assert_before("Write", &file_write, "if (length < 0) { return -1; }", "fwrite(");
+    assert_before("Write", &file_write, "if (length == 0) { return 0; }", "fwrite(");
+}
+
+/// A buffer that cannot be allocated is null on every hosted profile: the
+/// shim entry allocates without trapping and frees the descriptor when the
+/// data fails, and `bufferFrom` returns before it writes.
+#[test]
+fn should_allocate_a_buffer_without_trapping_and_return_null_before_writing() {
+    for (file, signature) in [
+        ("shim_host.c", "void *cl_buffer_try_new(unsigned int size)"),
+        ("shim_hosted_amiga.c", "void *cl_buffer_try_new(ULONG size)"),
+    ] {
+        let body = shim_function(file, signature);
+        assert!(!body.contains("cl_trap"), "{file}: the entry must not trap:\n{body}");
+        assert!(body.contains("malloc(size == 0 ? 1 : size)"), "{file}: an empty buffer takes one byte:\n{body}");
+        assert_before(file, &body, "if (buffer->data == NULL) { free(buffer); return NULL; }", "buffer->len = size;");
+    }
+    let mem = repository_file("stdlib/std.mem.clo").split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(mem.contains("func cl_buffer_try_new(size: usize): Buffer?;"), "std.mem binds the entry");
+    assert!(mem.contains("export func bufferNew(size: usize): Buffer? { return cl_buffer_try_new(size); }"));
+    let from = &mem[mem.find("export func bufferFrom").expect("bufferFrom")..];
+    assert_before("bufferFrom", from, "if (b == null) { return null; }", "cl_buffer_write(");
+}
+
+/// A failed seek, tell, or length leaves the stream as it was: a write
+/// stream flushes first and keeps a flush error, an error the call itself
+/// set is cleared and the position restored, and an earlier error stays.
+#[test]
+fn should_restore_the_stream_after_a_failed_seek_tell_or_length() {
+    let file = "shim_hosted_amiga.c";
+    let seek = shim_function(file, "BOOL cl_dos_seek(BPTR file, LONG offset, LONG whence)");
+    let order = [
+        "had_error = ferror(stream) != 0;",
+        "(void)fflush(stream);",
+        "if (!had_error && ferror(stream)) { return FALSE; }",
+        "position = ftell(stream);",
+        "if (fseek(stream, (long)offset, origin) == 0) { return TRUE; }",
+        "if (!had_error) { clearerr(stream); (void)fseek(stream, position, SEEK_SET); }",
+    ];
+    for pair in order.windows(2) {
+        assert_before("cl_dos_seek", &seek, pair[0], pair[1]);
+    }
+    assert_before("cl_dos_seek", &seek, "if (position < 0) {", "if (fseek(stream, (long)offset, origin)");
+    let tell = shim_function(file, "LONG cl_dos_tell(BPTR file)");
+    assert_before("cl_dos_tell", &tell, "had_error = ferror(stream) != 0;", "position = ftell(stream);");
+    assert!(tell.contains("if (!had_error) { clearerr(stream); }"), "cl_dos_tell: {tell}");
+    assert!(!tell.contains("fseek("), "cl_dos_tell has no position to restore: {tell}");
+    let length = shim_function(file, "LONG cl_dos_file_length(BPTR file)");
+    for pair in [
+        "had_error = ferror(stream) != 0;",
+        "(void)fflush(stream);",
+        "if (!had_error && ferror(stream)) { return -1; }",
+        "if (fseek(stream, 0L, SEEK_END) == 0) { end = ftell(stream); }",
+        "if (end < 0 && !had_error) { clearerr(stream); }",
+        "if (fseek(stream, position, SEEK_SET) != 0) { return -1; }",
+    ]
+    .windows(2)
+    {
+        assert_before("cl_dos_file_length", &length, pair[0], pair[1]);
+    }
+}
+
+/// `audioStop`, the serial, parallel, and printer transfers, and
+/// `delayTicks` end on a break; the audio drop keeps a plain wait, so a break
+/// can never leave channels allocated.
+#[test]
+fn should_end_the_user_visible_device_waits_on_a_break() {
+    let file = "shim_hosted_amiga.c";
+    let delay = shim_function(file, "void cl_delay_ticks(ULONG ticks)");
+    for pair in [
+        "while (ticks > 0) {",
+        "ULONG slice = ticks > 10 ? 10 : ticks;",
+        "Delay((LONG)slice);",
+        "cl_check_break();",
+        "cl_irq_check_fault();",
+    ]
+    .windows(2)
+    {
+        assert_before("cl_delay_ticks", &delay, pair[0], pair[1]);
+    }
+    assert!(!delay.contains("Delay((LONG)ticks)"), "delayTicks waits in slices: {delay}");
+    let finish = shim_function(file, "static void cl_audio_finish_channel(cl_audio *audio, int channel, int breakable)");
+    assert!(
+        finish.contains(
+            "if (breakable) { cl_wait_io_or_break(&write->ioa_Request, &audio->write_pending[channel]); } (void)WaitIO(&write->ioa_Request);"
+        ),
+        "the finish waits breakably only when asked: {finish}"
+    );
+    let stop = shim_function(file, "void cl_audio_stop(void *handle, UBYTE channel)");
+    assert!(stop.contains("cl_audio_finish_channel(audio, (int)channel, 1);"), "audioStop: {stop}");
+    let free = shim_function(file, "void cl_audio_free(void *handle)");
+    assert!(free.contains("cl_audio_finish_channel(audio, index, 0);"), "the drop: {free}");
+    let services = "shim_hosted_amiga_optional_services.c";
+    let helper = shim_function(services, "static BYTE cl_device_wait_or_break(struct IORequest *request)");
+    for pair in ["SendIO(request);", "cl_wait_io_or_break(request, &pending);", "return (BYTE)WaitIO(request);"].windows(2) {
+        assert_before("cl_device_wait_or_break", &helper, pair[0], pair[1]);
+    }
+    for signature in [
+        "LONG cl_serial_write(void *handle, APTR data, ULONG length)",
+        "LONG cl_serial_read(void *handle, APTR data, ULONG length)",
+        "LONG cl_parallel_write(void *handle, APTR data, ULONG length)",
+        "LONG cl_printer_write(void *handle, APTR data, ULONG length)",
+    ] {
+        let body = shim_function(services, signature);
+        assert!(body.contains("cl_device_wait_or_break(") && !body.contains("DoIO("), "{signature}: {body}");
+    }
+}
+
+/// A commodity broker is activated once it is built.
+#[test]
+fn should_activate_a_commodity_broker_after_building_it() {
+    let body = shim_function("shim_hosted_amiga_optional_services.c", "void *cl_commodity_open(char *name");
+    assert_before(
+        "cl_commodity_open",
+        &body,
+        "commodity->broker = CxBroker(&broker, &error);",
+        "ActivateCxObj(commodity->broker, TRUE);",
+    );
+}
+
+/// The WS5-019 fixes, each in its function body.
+#[test]
+fn should_pin_the_amiga_shim_minor_fixes() {
+    let main = "shim_hosted_amiga.c";
+    let begin = shim_function(main, "BOOL cl_layer_begin_update(void *handle)");
+    assert!(begin.contains("layer->updating = began ? 1 : 2;"), "a: {begin}");
+    let end = shim_function(main, "void cl_layer_end_update(void *handle)");
+    assert!(end.contains("EndUpdate(layer->layer, layer->updating == 1 ? TRUE : FALSE);"), "a: {end}");
+    let open = shim_function(main, "void *cl_video_display_open(void *front_handle, void *back_handle)");
+    assert!(open.contains("cl_video_display_open_at(front_handle, back_handle, 0, 0)"), "b: {open}");
+    let flip = shim_function(main, "void cl_video_display_flip(void *handle)");
+    assert_before(
+        "c",
+        &flip,
+        "display->raster_set = (custom->dmaconr & DMAF_RASTER) == 0;",
+        "custom->dmacon = (UWORD)(DMAF_SETCLR | DMAF_RASTER);",
+    );
+    let free = shim_function(main, "void cl_video_display_free(void *handle)");
+    assert_before("c", &free, "LoadView(display->old_view);", "if (display->raster_set) {");
+    assert!(free.contains("->dmacon = (UWORD)DMAF_RASTER;"), "c: only the raster bit is cleared: {free}");
+    for signature in [
+        "void cl_fill(void *screen_handle",
+        "void cl_window_fill(void *window_handle",
+        "void cl_layer_fill(void *handle",
+    ] {
+        let body = shim_function(main, signature);
+        assert_before(signature, &body, "cl_order_rect(&x1, &y1, &x2, &y2);", "RectFill(");
+    }
+    for (signature, call) in [
+        ("LONG cl_text_width(void *handle", "TextLength("),
+        ("void cl_window_text_draw(void *window_handle", "Text("),
+        ("void cl_layer_text(void *handle", "Text("),
+    ] {
+        let body = shim_function(main, signature);
+        assert_before(signature, &body, "if (count > 32767) { count = 32767; }", call);
+    }
+    let icon = shim_function("shim_hosted_amiga_20.c", "void *cl_add_app_icon(void *port_handle");
+    assert_before("f", &icon, "if (WorkbenchBase->lib_Version >= 44) {", "WBAPPICONA_PropagatePosition");
+    let ui = "shim_hosted_amiga_optional_ui.c";
+    let asl = shim_function(ui, "void *cl_asl_new(char *title, char *initial, BOOL save)");
+    assert!(asl.contains("ASLFR_Flags1") && asl.contains("FRF_DOSAVEMODE") && !asl.contains("ASLFR_DoSaveMode"), "f: {asl}");
+    let window = shim_function("shim_hosted_amiga_20.c", "void *cl_add_app_window(void *window_handle");
+    assert_before("g", &window, "cl_window_retain_ui(", "AddAppWindowA(");
+    let release = shim_function("shim_hosted_amiga_20.c", "static void cl_release_app_window(void *handle)");
+    assert_before("g", &release, "RemoveAppWindow(record->app);", "cl_window_release_ui(record->window);");
+    let split = shim_function(ui, "static void cl_asl_split(char *initial, char **drawer, char **file)");
+    assert_before("i", &split, "memmove(last + 2, last + 1, strlen(last + 1) + 1);", "last[1] = '\\0';");
+    let path = shim_function(ui, "LONG cl_asl_path(void *handle_void, APTR buffer, ULONG length)");
+    assert!(path.contains("drawer[count - 1] != ':' && drawer[count - 1] != '/'"), "i: {path}");
+    let smoke = repository_file("docker/scripts/a600-addons-smoke.sh");
+    assert!(!smoke.contains("grep -aq 'asl.txt'"), "i: the ASL path is compared exactly");
+    assert!(smoke.contains("CNEXT:asl.txt"), "i: the expected ASL path");
+    let services = "shim_hosted_amiga_optional_services.c";
+    let succeed = shim_function(services, "static void cl_rexx_succeed(struct RexxMsg *message)");
+    for needle in [
+        "message->rm_Node.mn_Length >= sizeof(struct RexxMsg)",
+        "IsRexxMsg(message)",
+        "!cl_rexx_has_lifetime(message)",
+        "(message->rm_Action & RXCODEMASK) == RXCOMM",
+        "message->rm_Result1 = 0; message->rm_Result2 = 0;",
+    ] {
+        assert!(succeed.contains(needle), "j: {needle}: {succeed}");
+    }
+    let reply = shim_function(services, "void cl_rexx_reply(void *handle_void)");
+    assert_before("j", &reply, "cl_rexx_succeed(handle->message);", "cl_rexx_return(handle->message);");
+    let returned = shim_function(services, "static void cl_rexx_return(struct RexxMsg *message)");
+    assert!(!returned.contains("rm_Result"), "j: the plain return sets no result: {returned}");
+    let serial = shim_function(services, "void *cl_serial_open(LONG unit, ULONG baud)");
+    for pair in ["OpenDevice(", "serial->request->io_Baud = baud;", "SDCMD_SETPARAMS"].windows(2) {
+        assert_before("m", &serial, pair[0], pair[1]);
+    }
+    let extended = shim_function(main, "static int cl_device_is_extended(const char *name)");
+    assert!(extended.contains("\"narrator.device\","), "o: {extended}");
+}

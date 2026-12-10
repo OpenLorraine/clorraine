@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-10 00:52
-> **Progress**: 25/40 tasks (63%)
+> **Progress**: 27/40 tasks (68%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -110,13 +110,13 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 
 ## Phase 4: Amiga shims
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill)_
+> **Phase baseline tree**: commit 8297373e (gate base and review range `8297373e..HEAD`; scope: strict)
 > **Reasoning**: high — Kickstart 1.3–3.1 protocols, FS-UAE goldens, and the break path
 
 ### Step 4.1: Specification tests
 **Reference**: 03-04 · AR-7, AR-9, AR-12, AR-15 (narrowed), AR-19..AR-22, AR-29..AR-32, AR-40, AR-41
-- [ ] 4.1.1 Write ST-18 in the spec suite; ST-20's Amiga half and ST-22..ST-27 in the impl suite; run #107's probe on the baseline (A1200/KS3.1, OpenAL wave writer, dominant frequency near 440 Hz) and record the recording (ST-28 red)
-- [ ] 4.1.2 Run them on the phase baseline — red; record (including today's `asl-path.txt` from the A600 addons run)
+- [x] 4.1.1 Write ST-18 in the spec suite; ST-20's Amiga half and ST-22..ST-27 in the impl suite; run #107's probe on the baseline (A1200/KS3.1, OpenAL wave writer, dominant frequency near 440 Hz) and record the recording (ST-28 red) ✅ (completed: 2026-12-10 11:05). ST-18 (spec suite, plain host leg); ST-20's Amiga half, ST-22, ST-23 (`vamos`, both Amiga profiles), ST-24..ST-27 and the #105 pins (impl suite). ST-28 baseline: rc24 + host FS-UAE 3.2.35 on A1200/KS3.1 with OpenAL Soft's wave writer; the unchanged probe has 0 windows at 440 Hz, the `audioControl` control 1.0 s at 440.0 Hz (red, reproduces #107)
+- [x] 4.1.2 Run them on the phase baseline — red; record (including today's `asl-path.txt` from the A600 addons run) ✅ (completed: 2026-12-10 11:10). Red on 8297373e: ST-18 traps `E1: out of memory` under `ulimit -v`; ST-22 traps the same under `vamos`; ST-23 prints libnix's `NaN`; every pin finds the old body; all other cases pass (spec 25, impl 38). The A600 addons `asl-path.txt` is recorded from a baseline `make sdk-a600-addons` run
 
 ### Step 4.2: Implementation
 - [ ] 4.2.1 #105 (both shims, `std.mem`; the 1-byte rule for size 0); WS6-003 and WS5-021 hosted-amiga halves (the three copy helpers, `Write`) — `shim_host.c`, `shim_hosted_amiga.c`, `stdlib/std.mem.clo`, `codegen/c_names.txt` (03-04)

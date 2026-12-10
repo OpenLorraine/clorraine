@@ -1453,3 +1453,53 @@ func main(): i32 {
         "nan\nnan\nnan\nnan\ninf\ninf\n-inf\n-inf\n"
     );
 }
+
+// ---------------------------------------------------------------------------
+// A buffer the heap cannot hold is null.
+//
+// `bufferNew` and `bufferFrom` return `Buffer?`: a size the heap cannot hold
+// gives `null` instead of a trap, and a size of 0 gives an empty buffer that
+// is not null. The memory limit runs on the plain leg only, since a sanitizer
+// runtime reserves more address space than the limit allows.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn should_return_null_for_a_buffer_the_heap_cannot_hold() {
+    if !sanitizer_flags().is_empty() {
+        eprintln!("skip: the memory limit runs on the plain leg only");
+        return;
+    }
+    let source = "\
+module m;
+import { println } from std.io;
+import { bufferNew, bufferLen } from std.mem;
+func main(): i32 {
+    let empty = bufferNew(0);
+    if (empty == null) {
+        println(\"null empty\");
+    } else {
+        println($\"empty {bufferLen(empty)}\");
+    }
+    let big = bufferNew(67108864);
+    if (big == null) {
+        println(\"null buffer\");
+        return 0;
+    }
+    println($\"buffer {bufferLen(big)}\");
+    return 0;
+}
+";
+    let compiled = compile_files("buffer-null", "host", source, &[]);
+    assert_accepted("buffer-null", &compiled.run);
+    let program = compiled.scratch.path().join("prog");
+    run_cc("buffer-null", STRICT_FLAGS, &compiled.c_path, &program, CC_TIMEOUT);
+    let limited = args(&["-c", "ulimit -v 32768 && exec \"$0\"", &program.display().to_string()]);
+    let run = run_bounded("buffer-null-run", Path::new("sh"), &limited, &[], RUN_TIMEOUT);
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "buffer-null: the program did not exit 0; stderr:\n{}",
+        tail(&run.stderr)
+    );
+    assert_eq!(run.stdout, "empty 0\nnull buffer\n");
+}
