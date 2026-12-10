@@ -17,6 +17,17 @@
 
 ### Changed
 
+- `openDisplay` shows the whole view at the system's normal display
+  position. It used the ViewPort offsets 0x81, 0x2c, which counted that
+  position twice and pushed the display right and down past the visible
+  area. **Visible:** a program's display moves up and left;
+  `openDisplayAt(front, back, 0x81, 0x2c)` keeps the old placement (#92).
+- ASL save mode (`newFileRequester(…, true)`) works from Kickstart 2.04;
+  it asked for asl.library V38 (#93).
+- Ctrl-C ends `audioStop`, the serial, parallel, and printer reads and
+  writes, and `delayTicks` (after its current slice of at most 10 ticks)
+  with `***Break`; the requesters, `showAlert`, the clipboard, and sockets
+  stay unbreakable, as documented (#92).
 - The spec gives the Kickstart minimum of the Workbench, icon, and
   expansion modules and of
   `std.amiga.utility`, `gadtools`, `asl`, `regions`, and `commodities` as
@@ -184,13 +195,35 @@ Programs that were already rejected now report each cause once.
 
 ### Fixed
 
+- `bufferNew` and `bufferFrom` return `null` for a size the heap cannot
+  hold, on every hosted profile, instead of trapping; a size of 0 still
+  gives an empty buffer (#105).
+- `audioPlay` plays at the sample's own period and volume; on the A1200 it
+  played no tone until `audioControl` set them (#107).
+- A failed `seekFile` or `fileLength` on the Amiga profiles leaves the file
+  at its position and readable; it left the file in error, so every later
+  `readFile` returned `-1`. An earlier read or write error still stays.
+  Not proven on a target (#256).
+- A commodity broker is activated once it is built, so it receives its
+  events (#92).
+- Amiga shim fixes (#92): a failed `layerBeginUpdate` is ended without
+  claiming a complete redraw; the screen, window, and layer fills accept
+  their corners in either order; text draws and widths bound their count
+  to 32767; the AppIcon's V44 position tag is passed only on V44+; an
+  AppWindow keeps its window open until it is removed; an initial ASL path
+  like `DH0:foo` splits into `DH0:` and `foo`, and the accepted path joins
+  as `AddPart` does (it returned `CNEXT:asl.txt/asl.txt`); a replied,
+  dropped, or deleted ARexx command reports RC 0; the requested serial baud
+  rate is applied; the generic device handle refuses `narrator.device`; and
+  the native display turns raster DMA off at free only when it turned it
+  on.
 - Templates and `text()` print a non-finite float as `nan`, `inf`, or `-inf`
-  on host, as spec 04 now states for every profile that formats; glibc
-  printed `-nan` for `0.0/0.0` (#93).
-- On host, `Write` returns `-1` for a negative length (a view of 2 GiB or
-  more) instead of writing past the view, and `0` for an empty one without
-  touching its buffer; the runtime's copy helpers accept an empty range
-  with a null pointer. The freestanding unit defines `memmove`, which GCC
+  on every profile that formats, as spec 04 now states; glibc printed
+  `-nan` for `0.0/0.0` and libnix `NaN` (#93).
+- On host and the Amiga profiles, `Write` returns `-1` for a negative length
+  (a view of 2 GiB or more) instead of writing past the view, and `0` for an
+  empty one without touching its buffer; the runtime's copy helpers accept
+  an empty range with a null pointer. The freestanding unit defines `memmove`, which GCC
   may call, and defines `_start` only for m68k, x86-64 Linux, and AArch64
   Linux; any other host's C runtime supplies the entry (#92).
 - A dereference in an index of a prefix-`unsafe` store target

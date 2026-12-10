@@ -569,8 +569,9 @@ Drops are still skipped on a fault, panic, or break. The limits are:
   Intuition requesters (`AutoRequest`), the ASL requester (asl.library has no abort call before
   V44), `showAlert`, the clipboard, and socket calls. The `sdk-a500-fault-cleanup` gate presses
   Ctrl-C during a timer wait and a `waitSignals` call; the break in `audioStop`, the device
-  transfers, and `delayTicks` is pinned in the runtime's source only, not proven on a target. libnix notices a break only at its next stdio read or write; a program that does none
-  exits normally and leaves the break pending for the Shell.
+  transfers, and `delayTicks` is pinned in the runtime's source only, not proven on a target.
+  libnix notices a break only at its next stdio read or write; a program that does none exits
+  normally and leaves the break pending for the Shell.
 - **Aborting device I/O.** A break during device I/O aborts the request and waits for it to come
   back. A device that cannot abort the command finishes it first, so the break is delayed.
 - **Where Ctrl-C comes from.** From the keyboard, a program started from a Shell receives Ctrl-C
@@ -582,8 +583,8 @@ Drops are still skipped on a fault, panic, or break. The limits are:
   program makes through `std.amiga.custom`, as they are.
 - **Faults in interrupt context.** A runtime fault or panic inside an interrupt handler is not
   printed there: the runtime stops calling that handler, and the main task reports the line and
-  exits with code 20 at its next breakable wait, `delayTicks` (once the whole delay has passed),
-  or `waitVBlank`. A main task that
+  exits with code 20 at its next breakable wait, `delayTicks` (after its current slice of at most
+  10 ticks), or `waitVBlank`. A main task that
   busy-loops without reaching one keeps running until it does or until it exits, when the line is
   printed with the program's own exit code. Only the first such fault is reported, and a panic
   message longer than 120 bytes is cut there.
