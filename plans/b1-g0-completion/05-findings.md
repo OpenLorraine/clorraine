@@ -63,4 +63,7 @@
 | MS (phase 3) | 3 | — | memory-safety audit | no findings in the change |
 | MS-001 (p3) / PE-1 (p3) | 3 | pre-existing (MINOR) | host `Write(f, NULL, 0)` passed NULL to `fwrite` | fixed under WS5-021 (AR-50) |
 | PE-2 (p3) | 3 | pre-existing | `readFile`/`writeBytes` of 2 GiB or more | filed #272; documented |
+| EI (phase 3) | 3 | — | emission audit | program C unchanged on all four profiles (runtime text only); hosted-amiga identical |
+| EI-001 (p3) | 3 | MINOR | freestanding `memmove` conflicts with a user `ffi memmove` binding (#243 class) | documented (#243 row, site); commented on #243 |
+| PE-1 (p3 emission) | 3 | pre-existing | freestanding m68k debug link of float code | filed #273; documented |
 

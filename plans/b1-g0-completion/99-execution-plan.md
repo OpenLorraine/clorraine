@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-10 00:52
-> **Progress**: 24/40 tasks (60%)
+> **Progress**: 25/40 tasks (63%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -101,7 +101,7 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 
 ### Step 3.3: Implementation tests & hardening
 - [x] 3.3.1 Impl cases: `f32` non-finite values; a NaN with a payload; `-0.0` keeps its `%g` text ✅ (completed: 2026-12-10 08:24). 3 cases (38 in the suite): `f32` non-finite values through a template and `text()`; three payload NaNs (quiet, signaling, negative) from an extra C source through `ffi`; `-0.0`, `1.5`, `1e+20`, `-0.000123` keep their `%g` text (control). The first two fail on 7ee02eaf (`-nan`)
-- [ ] 3.3.2 Known limitations (`docs/` and `site/guide/`); CHANGELOG; phase review: correctness + memory-safety + emission-integrity (the `c_names.txt` change; ST-29 over the phase), in waves of two when the load is 10+; fixes
+- [x] 3.3.2 Known limitations (`docs/` and `site/guide/`); CHANGELOG; phase review: correctness + memory-safety + emission-integrity (the `c_names.txt` change; ST-29 over the phase), in waves of two when the load is 10+; fixes ✅ (completed: 2026-12-10 10:20). Docs: CHANGELOG (non-finite text, `Write` and copy edges, freestanding `memmove`/`_start`, the spec rows); known limitations: #272 (2 GiB transfers), #273 (freestanding m68k float link), #243 extended to freestanding. Reviews: correctness (pass, 4 minors fixed), memory-safety (no findings; the empty `Write` null buffer fixed under AR-50), emission-integrity (program C unchanged on all four profiles; EI-001 documented). Owner ruling 2026-12-10: AR-21 extended to `15-profiles.md` and `appendix-stdlib.md:605`. Fix commit e7995722; gate `make gate BASE=7ee02eaf` (check, ubsan, asan, corpus-amiga, differential): all passed
 
 **Task verify**: `make -C docker exec CMD="cargo test --test b1_g0_completion_spec_test --test b1_g0_completion_impl_test --test c_name_integrity_impl_test"` and `./spec/check.sh`
 **Verify (gate)**: `make gate BASE=<phase baseline tree>`

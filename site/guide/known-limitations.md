@@ -186,6 +186,8 @@ Examples include:
 - `readFile` and `writeBytes` with a view of 2 GiB or more transfer nothing:
   `readFile` returns `0`, as at end of file; read in smaller chunks
   (issue #272).
+- A `freestanding` m68k debug build with float arithmetic does not link;
+  build with `--release` (issue #273).
 - Volatile intrinsics called as dot calls (`p.readVolatile8()`) report
   `E10212`; call `readVolatile8(p)` (issue #261).
 - An imported enum member is judged as the module-local one everywhere but a
@@ -218,7 +220,9 @@ Examples include:
   would build, and a newer GCC can reserve a word the list lacks.
 - An `ffi` binding to a C library function the headers already declare, with
   other C types (`func strlen(s: cstring): usize;`), emits a conflicting
-  prototype and the C build fails (issue #243).
+  prototype and the C build fails; on `freestanding` the same holds for the
+  runtime's own `memcpy`, `memset`, `memmove`, `memcmp`, and `strlen`
+  (issue #243).
 - An `ffi` function named like a header typedef or object (`size_t`,
   `FILE`) emits a prototype that does not build (issue #260).
 - `let g = abs;` with an `ffi` function `abs` emits a wrong local type;
