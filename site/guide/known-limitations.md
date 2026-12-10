@@ -204,8 +204,8 @@ Examples include:
   emits C that does not build (`c.v[0] * 2` switches on a truncated value).
   A type parameter, a member read on one, and an operation over them report
   `E10222` per instance (issue #247).
-- On the Amiga profiles a failed `seekFile` leaves the file in error, so
-  later `readFile` calls return -1; reopen the file (issue #256).
+- On the Amiga profiles a failed `seekFile` now leaves the file readable,
+  but that recovery is not proven on a target (issue #256).
 - A function named like a standard-library `ffi` call (`func Write(...)` beside
   `std.io`) captures the library's own call, and the C build fails; rename it
   (issue #238).

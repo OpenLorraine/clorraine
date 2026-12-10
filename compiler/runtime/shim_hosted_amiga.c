@@ -664,11 +664,19 @@ static LONG cl_dos_bytes(LONG blocks, LONG bytes_per_block)
     return blocks * bytes_per_block;
 }
 
-/* Move the libc stream behind `file`; the File contract is a FILE pointer. */
+/* Move the libc stream behind `file`; the File contract is a FILE pointer.
+ *
+ * A failed seek leaves the stream as it was. A write stream's pending bytes go
+ * out first, and a flush that fails keeps its error, so a lost write is never
+ * cleared. A seek that fails clears the error it set and returns to the
+ * position read before it; a failing restore keeps the error. An error the
+ * stream already had stays: a read error keeps reporting -1. */
 BOOL cl_dos_seek(BPTR file, LONG offset, LONG whence)
 {
     FILE *stream = (FILE *)(intptr_t)file;
     int origin;
+    int had_error;
+    long position;
 
     if (stream == NULL) {
         return FALSE;
@@ -682,47 +690,86 @@ BOOL cl_dos_seek(BPTR file, LONG offset, LONG whence)
     } else {
         return FALSE;
     }
-    return fseek(stream, (long)offset, origin) == 0 ? TRUE : FALSE;
+    had_error = ferror(stream) != 0;
+    (void)fflush(stream);
+    if (!had_error && ferror(stream)) {
+        return FALSE;
+    }
+    position = ftell(stream);
+    if (position < 0) {
+        if (!had_error) {
+            clearerr(stream);
+        }
+        return FALSE;
+    }
+    if (fseek(stream, (long)offset, origin) == 0) {
+        return TRUE;
+    }
+    if (!had_error) {
+        clearerr(stream);
+        (void)fseek(stream, position, SEEK_SET);
+    }
+    return FALSE;
 }
 
-/* The current libc stream position, or -1. */
+/* The current libc stream position, or -1. A failing position read clears
+ * only the error it set itself. */
 LONG cl_dos_tell(BPTR file)
 {
     FILE *stream = (FILE *)(intptr_t)file;
+    int had_error;
     long position;
 
     if (stream == NULL) {
         return -1;
     }
+    had_error = ferror(stream) != 0;
     position = ftell(stream);
     if (position < 0) {
+        if (!had_error) {
+            clearerr(stream);
+        }
         return -1;
     }
     return (LONG)position;
 }
 
-/* The stream length, restoring the original position, or -1. */
+/* The stream length, restoring the original position, or -1. The failure
+ * rules are the seek's: a flush error stays, an error the call set is cleared,
+ * and a failing restore keeps its error. */
 LONG cl_dos_file_length(BPTR file)
 {
     FILE *stream = (FILE *)(intptr_t)file;
+    int had_error;
     long position;
     long end;
 
     if (stream == NULL) {
         return -1;
     }
+    had_error = ferror(stream) != 0;
+    (void)fflush(stream);
+    if (!had_error && ferror(stream)) {
+        return -1;
+    }
     position = ftell(stream);
     if (position < 0) {
+        if (!had_error) {
+            clearerr(stream);
+        }
         return -1;
     }
-    if (fseek(stream, 0L, SEEK_END) != 0) {
+    end = -1;
+    if (fseek(stream, 0L, SEEK_END) == 0) {
+        end = ftell(stream);
+    }
+    if (end < 0 && !had_error) {
+        clearerr(stream);
+    }
+    if (fseek(stream, position, SEEK_SET) != 0) {
         return -1;
     }
-    end = ftell(stream);
-    if (end < 0 || fseek(stream, position, SEEK_SET) != 0) {
-        return -1;
-    }
-    return (LONG)end;
+    return end < 0 ? -1 : (LONG)end;
 }
 
 /* The exit release of a lock the program holds. */

@@ -84,12 +84,12 @@ export func ticks(): u32 {
 /// or `SEEK_END`) and reports success.
 ///
 /// An unknown `whence`, a closed file, or an out-of-range position returns
-/// `false`. The file's content is never changed. On the Amiga profiles a
-/// seek the C library rejects (for example one past the end of a file opened
-/// for reading) leaves the file in its error state, so every later `readFile`
-/// returns -1 and every later seek fails; reopen the file to read it again.
-/// An unknown `whence` or a closed file leaves the file as it was. The error
-/// state follows the C library's source and is not proven on a target.
+/// `false`. The file's content is never changed. A failed seek leaves the
+/// file as it was: at its position, and without an error state it did not
+/// already have, so a later `readFile` reads on. A file written to has its
+/// pending bytes written first; if that fails, the write error stays, and so
+/// does an error the file already had (a later `readFile` returns -1). The
+/// recovery follows the C library's source and is not proven on a target.
 export func seekFile(borrow f: File, offset: i32, whence: i32): bool {
     return cl_dos_seek(f, offset, whence);
 }
@@ -101,9 +101,9 @@ export func filePosition(borrow f: File): i32 {
 
 /// Returns the total size of `f` in bytes, or -1 on failure.
 ///
-/// The current position is restored on success; a failure makes a best effort
-/// to restore it before returning -1, and leaves the file in its error state,
-/// as a failed `seekFile` does.
+/// The current position is restored, also after a failure, and a failure
+/// leaves the file without an error state it did not already have, as a
+/// failed `seekFile` does.
 export func fileLength(borrow f: File): i32 {
     return cl_dos_file_length(f);
 }

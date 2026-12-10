@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-10 00:52
-> **Progress**: 28/40 tasks (70%)
+> **Progress**: 29/40 tasks (73%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -120,7 +120,7 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 
 ### Step 4.2: Implementation
 - [x] 4.2.1 #105 (both shims, `std.mem`; the 1-byte rule for size 0); WS6-003 and WS5-021 hosted-amiga halves (the three copy helpers, `Write`) — `shim_host.c`, `shim_hosted_amiga.c`, `stdlib/std.mem.clo`, `codegen/c_names.txt` (03-04) ✅ (completed: 2026-12-10 11:30). `cl_buffer_try_new` in both shims (1-byte rule; the descriptor freed when the data fails), bound by `bufferNew` and `bufferFrom` (null before writing), `cl_buffer_new` unchanged; Amiga `cl_memcpy`/`cl_buffer_append`/`cl_buffer_write`/`Write` per AR-50; Amiga `cl_text_f64` bit tests; `c_names.txt` += `cl_buffer_try_new`. ST-18, ST-20 (Amiga), ST-22, ST-23, #105 pins green; c_name_integrity green. Baseline `asl-path.txt` (recorded for 4.1.2): `CNEXT:asl.txt/asl.txt`
-- [ ] 4.2.2 #256 seek/tell/length (write-stream flush first; the failure paths) — `shim_hosted_amiga.c`, `stdlib/std.amiga.dos.clo` (03-04)
+- [x] 4.2.2 #256 seek/tell/length (write-stream flush first; the failure paths) — `shim_hosted_amiga.c`, `stdlib/std.amiga.dos.clo` (03-04) ✅ (completed: 2026-12-10 11:50). `cl_dos_seek`, `cl_dos_tell`, `cl_dos_file_length`: the error read first, a flush that newly fails keeps its error, an error the call set is cleared and the position restored, a failing restore keeps its error; a pre-seek `ftell` failure returns without seeking. ST-24 green. `vamos` probe: ordinary seeks on read and write streams behave as before on both Amiga profiles (the added flush is harmless on a read stream). Docs: `std.amiga.dos` seek/length text, the #256 row (now a not-proven-on-a-target note) and site bullet
 - [ ] 4.2.3 WS5-020 `***Break` extension as AR-15 narrowed it (user-visible audio waits, device waits, sliced `delayTicks`; requesters, the alert, clipboard, sockets documented as unbreakable); WS5-015 broker activation — the shims, `std.amiga.exec` and `std.amiga.interrupt` docs (03-04)
 - [ ] 4.2.4 WS5-019 a, c–g, i, j, m, o per the 03-04 table (with the stdlib module-header, `std.amiga.layers.clo:87`, `std.amiga.workbench.clo`, and `std.amiga.arexx.clo` doc text; `a600-addons-smoke.sh:273` an exact path comparison); n and p closed with evidence; the `amiga_*_impl_test` pins updated as intended changes
 - [ ] 4.2.5 WS5-019 b `openDisplay` (AR-9, AR-20): re-derive the crop geometry from a kept `screen.png` and update `a500-{boing,assets,text}-smoke.sh`; recapture the six goldens in `docs/amiga-sdk/` and `site/public/screenshots/a500-{boing,assets,text}.webp`; correct `std.amiga.video.clo:289-293` and the shim comment at `:6002`
