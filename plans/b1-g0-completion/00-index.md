@@ -1,7 +1,7 @@
 # B1 + G0 Completion Implementation Plan
 
 > **Feature**: Empty the B1 and G0 columns of the delivery board: the remaining checker gaps that accept programs whose C does not build, the small B1 fixes and tooling, the runtime and standard-library defects, and the Amiga shim minors from the independent assessment
-> **Status**: Planning Complete (2026-12-09); preflight passed with notes (2026-12-09, [report](00-preflight-report.md))
+> **Status**: Done (2026-12-10): 40/40; close-out review passed and close-out `make gate` (asan, verify, site-check) passed; preflight passed with notes (2026-12-09, [report](00-preflight-report.md))
 > **Created**: 2026-12-09
 > **Implements**: none (issue-driven; scope from AR-1)
 > **Release**: decided after this cycle (the owner: implement as much as possible, then decide)

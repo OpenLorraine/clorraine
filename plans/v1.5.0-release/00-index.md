@@ -128,7 +128,7 @@ and no G1–G4 work before B1+G0 is green.
 | [b1-small-fixes](../b1-small-fixes/99-execution-plan.md) | #138, #154, #144, #214, #152 | Done 2026-12-08: 11/11; all closed |
 | [front-end-diagnostics](../front-end-diagnostics/00-index.md) | #215, #219, #222, #167, #228, #172, #176, #177, #193 (stack), #225 (narrowed), #226, #227 | Done 2026-12-07: 44/44; close-out gate + `make asan` passed; #193 stays open for B2 |
 | [v1.5.0-candidate-fixes](../v1.5.0-candidate-fixes/00-index.md) | #240, #234, #66, #241, #103, #194, #224, #229, #230, #231, #232, #233, #235, #236, #237 | Done 2026-12-09: 37/37; fourteen fixed; #236 deferred to G4 by the owner (AR-21); close-out `make gate` (asan + verify) passed; follow-ups filed #244–#258 ([findings](../v1.5.0-candidate-fixes/05-findings.md)); deferred #242, #101, #238, #239, #243 (G4) |
-| [b1-g0-completion](../b1-g0-completion/00-index.md) | G0: #258 (narrowed), #244, #246–#250, #252; B1: #126, #127, #105, #107, #256, #39, #257, #251; #92 (WS5-015, -019, -020, -021), #93 (WS6-003, -005), #88 (WS0-001) | Done 2026-12-10 but the issue closes and release decision: 38/40; close-out review passed; close-out `make gate` (asan, verify, site-check) passed. Follow-ups #259–#280 filed ([findings](../b1-g0-completion/05-findings.md)) |
+| [b1-g0-completion](../b1-g0-completion/00-index.md) | G0: #258 (narrowed), #244, #246–#250, #252; B1: #126, #127, #105, #107, #256, #39, #257, #251; #92 (WS5-015, -019, -020, -021), #93 (WS6-003, -005), #88 (WS0-001) | Done 2026-12-10: 40/40; close-out review and close-out `make gate` (asan, verify, site-check) passed; 14 issues closed, #92 and #88 closed, #93 ticked. Owner: fix the Candidate set (#269, #270, #271, #280, #281 after its spec ruling, #282) before `release-1.5.0`. Follow-ups #259–#280 filed ([findings](../b1-g0-completion/05-findings.md)) |
 | `open-vsx` | #97 | Dropped by the owner 2026-12-08 (closed as not planned) |
 | `release-1.5.0` | version, docs, site, acceptance | all of the above |
 
@@ -207,7 +207,9 @@ residue), #270 (intrinsic arity), #271 (raw-dereference store right-hand
 side), #272 (2 GiB transfers), #273 (freestanding m68k float link), #274
 (ASL leading `/`), #275 (registry 2.04), #276 (exit frees a playing sample),
 #277 (libnix hides a failed seek), #278 (vbcc folds `x / x`), #279 (vbcc
-end-of-file read), #280 (generic condition over member arithmetic). #258,
+end-of-file read), #280 (generic condition over member arithmetic), #281
+(`setDma` register layout; spec ruling), #282 (a path continued past
+`std.mem.Box`). #258,
 #247, and #217 stay open, narrowed.
 
 ### Standing rules

@@ -116,3 +116,6 @@
 | MS (close-out) | 5 | — | whole-plan memory-safety audit with fault-injection sweeps | no findings |
 | EI (close-out, ST-29) | 5 | — | whole-plan emission audit: corpus (976 unit-profiles) and 5,254 inline programs on four profiles; builds on every leg; name lists (SDK and rc24 legs) | no findings; program C changes only in the allowed classes (runtime text, `#line`, the `std.mem` bodies, the `emit_call` guard); every accepted-to-rejected change has a CHANGELOG entry |
 | gate (close-out, ST-30) | 5 | — | `make gate BASE=bdce7792` (asan, verify, site-check) | all passed |
+| issue closes (5.4) | 5 | — | owner: close all as listed | 14 issues closed with their commits; #92 and #88 closed; #93 ticked; #248 residue → #282 |
+| release decision (5.5) | 5 | — | owner: fix the Candidate set first | #269, #270, #271, #280, #281 (after its spec ruling), #282 → next plan, then release-1.5.0 |
+

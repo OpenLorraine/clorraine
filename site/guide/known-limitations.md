@@ -234,6 +234,11 @@ Examples include:
   (issue #243).
 - An `ffi` function named like a header typedef or object (`size_t`,
   `FILE`) emits a prototype that does not build (issue #260).
+- An `ffi` binding to a GCC built-in with another signature
+  (`func sqrt(x: i32): i32;`) fails the strict C build (issue #266).
+- A path continued past an enum member or `Box` (`Color.green.red`,
+  `std.mem.Box.v.len()`) is accepted and emits C that does not build
+  (issues #265, #282).
 - `let g = abs;` with an `ffi` function `abs` emits a wrong local type;
   annotate it as `func(i32): i32` (issue #253).
 - `x == x` and signed/unsigned `==` emit C that fails a strict `-Werror`
