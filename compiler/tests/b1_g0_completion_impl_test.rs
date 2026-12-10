@@ -132,6 +132,28 @@ fn build_and_run_status(tag: &str, compiled: &Compiled) -> (Option<i32>, String,
     run_limited(&program, &[])
 }
 
+/// Builds an accepted host program with one extra C source `extra`, as
+/// [`build_and_run_status`] does, runs it, and returns its output; the
+/// program must succeed.
+fn build_and_run_with_c(tag: &str, compiled: &Compiled, extra: &str) -> String {
+    assert_eq!(compiled.code, Some(0), "{tag}: the program was rejected:\n{}", compiled.stderr);
+    let program = compiled.scratch.path.join("prog");
+    let extra_path = compiled.scratch.write("extra.c", extra);
+    let mut args: Vec<String> = STRICT_FLAGS.iter().map(|flag| (*flag).to_owned()).collect();
+    args.extend(sanitizer_flags().into_iter().map(str::to_owned));
+    args.extend([
+        "-o".to_owned(),
+        program.display().to_string(),
+        compiled.c_path.display().to_string(),
+        extra_path.display().to_string(),
+    ]);
+    let (code, _, stderr) = run_limited(Path::new("cc"), &args);
+    assert_eq!(code, Some(0), "{tag}: cc rejected the C:\n{stderr}");
+    let (code, stdout, stderr) = run_limited(&program, &[]);
+    assert_eq!(code, Some(0), "{tag}: the program failed:\n{stderr}");
+    stdout
+}
+
 /// Builds and runs an accepted host program that must succeed, and returns
 /// its output.
 fn build_and_run(tag: &str, compiled: &Compiled) -> String {
@@ -1060,4 +1082,79 @@ fn should_state_the_ruled_spec_rows() {
         assert!(row.ends_with("| 2.04 (V37) |"), "{row}");
     }
     assert!(amiga.contains("| `std.amiga.asl` | File requester | 2.04 (V37), save mode included |"));
+}
+
+// ---------------------------------------------------------------------------
+// Non-finite float text.
+// ---------------------------------------------------------------------------
+
+/// An `f32` is formatted through its `f64` value, so its non-finite values
+/// print as an `f64`'s do.
+#[test]
+fn should_print_non_finite_f32_values_as_nan_inf_and_minus_inf() {
+    let source = "module m;
+import { println } from std.io;
+import { text } from std.fmt;
+func main(): i32 {
+    let zero: f32 = f32(0.0);
+    let values: f32[4] = [zero / zero, -(zero / zero), f32(1.0) / zero, f32(-1.0) / zero];
+    for (v in values) {
+        println($\"{v}\");
+        println(text(v));
+    }
+    return 0;
+}
+";
+    let compiled = compile("non-finite-f32", "host", source, &[]);
+    assert_eq!(build_and_run("non-finite-f32", &compiled), "nan\nnan\nnan\nnan\ninf\ninf\n-inf\n-inf\n");
+}
+
+/// A NaN prints `nan` whatever its payload and sign, quiet or signaling.
+#[test]
+fn should_print_a_nan_with_a_payload_as_nan() {
+    let source = "module m;
+import { println } from std.io;
+ffi probe {
+    func probeNan(which: i32): f64;
+}
+func main(): i32 {
+    for (let which: i32 = 0; which < 3; which += 1) {
+        let v = probeNan(which);
+        println($\"{v}\");
+    }
+    return 0;
+}
+";
+    let extra = "#include <string.h>
+double probeNan(int which)
+{
+    static const unsigned long long patterns[3] = {
+        0x7ff80000deadbeefULL, 0xfff0000000000001ULL, 0x7ff0000000c0ffeeULL,
+    };
+    double value;
+    memcpy(&value, &patterns[which], sizeof value);
+    return value;
+}
+";
+    let compiled = compile("nan-payload", "host", source, &[]);
+    assert_eq!(build_and_run_with_c("nan-payload", &compiled, extra), "nan\nnan\nnan\n");
+}
+
+/// Negative zero is finite: it keeps the `%g` spelling `-0`, beside the
+/// ordinary values the change leaves alone.
+#[test]
+fn should_keep_the_g_text_of_negative_zero_and_finite_values() {
+    let source = "module m;
+import { println } from std.io;
+func main(): i32 {
+    let zero: f64 = 0.0;
+    let values: f64[4] = [-zero, 1.5, 1.0e20, -0.000123];
+    for (v in values) {
+        println($\"{v}\");
+    }
+    return 0;
+}
+";
+    let compiled = compile("finite-text", "host", source, &[]);
+    assert_eq!(build_and_run("finite-text", &compiled), "-0\n1.5\n1e+20\n-0.000123\n");
 }

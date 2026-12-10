@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-10 00:52
-> **Progress**: 23/40 tasks (58%)
+> **Progress**: 24/40 tasks (60%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -100,7 +100,7 @@ Implement the remaining in-control B1 and G0 items (01 R1–R10) in five phases 
 - [x] 3.2.2 Spec rows (AR-6, AR-21 as reopened and extended): `spec/04-expressions.md`, `spec/appendix-stdlib.md` (§5 text row, the `Box` rows :89-92, the ASL rows :919/:923), `spec/11-memory.md` (the `Box` rows :109-112, AR-21 as extended), `spec/appendix-amiga.md` (:27, :235-250); `./spec/check.sh`; ST-19..ST-21 green ✅ (completed: 2026-12-10 08:20). 04 §float text; appendix-stdlib text row, `Box` rows, ASL save mode 2.04+; 11-memory `Box` rows; appendix-amiga :27 and the five V37 rows (utility, gadtools, asl, regions, commodities; each opens V37 in the shims); `./spec/check.sh` OK; ST-19..ST-21 green; no site or docs page repeats these rows
 
 ### Step 3.3: Implementation tests & hardening
-- [ ] 3.3.1 Impl cases: `f32` non-finite values; a NaN with a payload; `-0.0` keeps its `%g` text
+- [x] 3.3.1 Impl cases: `f32` non-finite values; a NaN with a payload; `-0.0` keeps its `%g` text ✅ (completed: 2026-12-10 08:24). 3 cases (38 in the suite): `f32` non-finite values through a template and `text()`; three payload NaNs (quiet, signaling, negative) from an extra C source through `ffi`; `-0.0`, `1.5`, `1e+20`, `-0.000123` keep their `%g` text (control). The first two fail on 7ee02eaf (`-nan`)
 - [ ] 3.3.2 Known limitations (`docs/` and `site/guide/`); CHANGELOG; phase review: correctness + memory-safety + emission-integrity (the `c_names.txt` change; ST-29 over the phase), in waves of two when the load is 10+; fixes
 
 **Task verify**: `make -C docker exec CMD="cargo test --test b1_g0_completion_spec_test --test b1_g0_completion_impl_test --test c_name_integrity_impl_test"` and `./spec/check.sh`
