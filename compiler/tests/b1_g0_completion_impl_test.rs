@@ -104,18 +104,49 @@ fn compile(tag: &str, profile: &str, main: &str, others: &[(&str, &str)]) -> Com
     Compiled { scratch, code, stderr, c_path }
 }
 
-/// Builds an accepted host program with the strict flags, runs it, and
-/// returns its output.
-fn build_and_run(tag: &str, compiled: &Compiled) -> String {
+/// The link flags of the active sanitizers: AddressSanitizer under
+/// `RDC_ASAN` and UndefinedBehaviorSanitizer under `RDC_UBSAN`, as
+/// `make asan` and `make ubsan` set them.
+fn sanitizer_flags() -> Vec<&'static str> {
+    let mut flags = Vec::new();
+    if std::env::var_os("RDC_ASAN").is_some() {
+        flags.extend(["-fsanitize=address", "-fno-omit-frame-pointer"]);
+    }
+    if std::env::var_os("RDC_UBSAN").is_some() {
+        flags.extend(["-fsanitize=undefined", "-fno-sanitize-recover=all"]);
+    }
+    flags
+}
+
+/// Builds an accepted host program with the strict flags and the active
+/// sanitizers, runs it, and returns its exit code, output, and standard
+/// error.
+fn build_and_run_status(tag: &str, compiled: &Compiled) -> (Option<i32>, String, String) {
     assert_eq!(compiled.code, Some(0), "{tag}: the program was rejected:\n{}", compiled.stderr);
     let program = compiled.scratch.path.join("prog");
     let mut args: Vec<String> = STRICT_FLAGS.iter().map(|flag| (*flag).to_owned()).collect();
+    args.extend(sanitizer_flags().into_iter().map(str::to_owned));
     args.extend(["-o".to_owned(), program.display().to_string(), compiled.c_path.display().to_string()]);
     let (code, _, stderr) = run_limited(Path::new("cc"), &args);
     assert_eq!(code, Some(0), "{tag}: cc rejected the C:\n{stderr}");
-    let (code, stdout, stderr) = run_limited(&program, &[]);
+    run_limited(&program, &[])
+}
+
+/// Builds and runs an accepted host program that must succeed, and returns
+/// its output.
+fn build_and_run(tag: &str, compiled: &Compiled) -> String {
+    let (code, stdout, stderr) = build_and_run_status(tag, compiled);
     assert_eq!(code, Some(0), "{tag}: the program failed:\n{stderr}");
     stdout
+}
+
+/// The C an accepted program emitted, with its scratch directory removed
+/// from the line directives so two spellings of one program compare equal.
+fn emitted_c(tag: &str, compiled: &Compiled) -> String {
+    assert_eq!(compiled.code, Some(0), "{tag}: the program was rejected:\n{}", compiled.stderr);
+    let text = std::fs::read_to_string(&compiled.c_path)
+        .unwrap_or_else(|err| panic!("{tag}: cannot read {}: {err}", compiled.c_path.display()));
+    text.replace(&compiled.scratch.path.display().to_string(), "")
 }
 
 /// A library module exporting a three-member enum.
@@ -375,3 +406,205 @@ fn should_reject_the_variadic_macro_words_as_ffi_names() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// `assert` and `panic` dot calls.
+//
+// `x.assert(m)` is `assert(x, m)` and `m.panic()` is `panic(m)`, so each dot
+// form emits exactly the free form's C wherever an expression statement
+// stands, whatever its receiver.
+// ---------------------------------------------------------------------------
+
+/// A program with one `assert` or `panic` call in each statement position
+/// and on each receiver shape: an expression statement, a `for` step, a void
+/// lambda body, a nested field, an indexed element, and a string field.
+fn intrinsic_positions(calls: [&str; 6]) -> String {
+    let [statement, step, lambda, nested, indexed, panic] = calls;
+    format!(
+        "module m;
+import {{ println }} from std.io;
+struct Flag {{ ok: bool; }}
+struct Row {{ flag: Flag; label: static str; }}
+func main(): i32 {{
+    let ok = true;
+    {statement}
+    for (let i: i32 = 0; i < 2; {step}) {{
+        i = i + 1;
+    }}
+    ([ok] () => {lambda})();
+    let row = Row {{ flag: Flag {{ ok: true }}, label: \"row\" }};
+    {nested}
+    let rows: Flag[2] = [Flag {{ ok: true }}, Flag {{ ok: true }}];
+    {indexed}
+    if (!ok) {{
+        {panic}
+    }}
+    println(\"done\");
+    return 0;
+}}
+"
+    )
+}
+
+#[test]
+fn should_emit_the_free_form_c_for_an_assert_or_panic_dot_call_in_every_position() {
+    let dot = compile(
+        "dot-positions",
+        "host",
+        &intrinsic_positions([
+            "ok.assert(\"statement\");",
+            "ok.assert(\"step\")",
+            "ok.assert(\"lambda\")",
+            "row.flag.ok.assert(\"nested\");",
+            "rows[1].ok.assert(\"indexed\");",
+            "row.label.panic();",
+        ]),
+        &[],
+    );
+    let free = compile(
+        "free-positions",
+        "host",
+        &intrinsic_positions([
+            "assert(ok, \"statement\");",
+            "assert(ok, \"step\")",
+            "assert(ok, \"lambda\")",
+            "assert(row.flag.ok, \"nested\");",
+            "assert(rows[1].ok, \"indexed\");",
+            "panic(row.label);",
+        ]),
+        &[],
+    );
+    assert_eq!(emitted_c("dot-positions", &dot), emitted_c("free-positions", &free));
+    assert_eq!(build_and_run("dot-positions", &dot), "done\n");
+}
+
+/// A generic function that asserts its argument, at a `bool` instance.
+fn generic_assert(call: &str) -> String {
+    format!(
+        "module m;
+import {{ println }} from std.io;
+func check<T>(x: T): void {{
+    {call}
+}}
+func main(): i32 {{
+    check(true);
+    println(\"checked\");
+    return 0;
+}}
+"
+    )
+}
+
+#[test]
+fn should_emit_the_free_form_c_for_an_assert_dot_call_on_a_type_parameter_receiver() {
+    let dot = compile("generic-dot", "host", &generic_assert("x.assert(\"g\");"), &[]);
+    let free = compile("generic-free", "host", &generic_assert("assert(x, \"g\");"), &[]);
+    assert_eq!(emitted_c("generic-dot", &dot), emitted_c("generic-free", &free));
+    assert_eq!(build_and_run("generic-dot", &dot), "checked\n");
+}
+
+/// The `panic` dot call takes a string receiver only. A type-parameter
+/// receiver keeps the member report it had: the free form accepts such an
+/// argument at every instance, a non-string one included.
+#[test]
+fn should_keep_the_member_report_for_a_panic_dot_call_on_a_type_parameter_receiver() {
+    let source = "module m;\nfunc h<T>(x: T): void { x.panic(); }\nfunc main(): i32 { h(\"s\"); return 0; }\n";
+    let compiled = compile("generic-panic", "host", source, &[]);
+    assert_eq!(compiled.errors(), ["E10212: 'panic' is not a member of 'T'"], "{}", compiled.stderr);
+}
+
+/// A function that builds an owned message and panics with it when `n` is
+/// greater than five, then prints it.
+fn owned_panic(call: &str, n: i32) -> String {
+    format!(
+        "module m;
+import {{ println }} from std.io;
+func check(n: i32): void {{
+    let msg = $\"boom {{n}}\";
+    if (n > 5) {{
+        {call}
+    }}
+    println(msg);
+}}
+func main(): i32 {{
+    check({n});
+    return 0;
+}}
+"
+    )
+}
+
+/// The message stays owned by its binding: a panic that is not taken leaves
+/// it to its ordinary drop, and one that is taken reports it and aborts, as
+/// the free form does. Under `RDC_ASAN` the run also proves the message is
+/// released exactly once.
+#[test]
+fn should_panic_with_an_owned_string_message_as_the_free_form() {
+    for n in [1, 7] {
+        let dot = compile("owned-panic-dot", "host", &owned_panic("msg.panic();", n), &[]);
+        let free = compile("owned-panic-free", "host", &owned_panic("panic(msg);", n), &[]);
+        assert_eq!(emitted_c("owned-panic-dot", &dot), emitted_c("owned-panic-free", &free), "n = {n}");
+        let (code, stdout, stderr) = build_and_run_status("owned-panic-dot", &dot);
+        if n > 5 {
+            assert_ne!(code, Some(0), "n = {n}: the panic did not stop the program");
+            assert!(stdout.is_empty(), "n = {n}: {stdout}");
+            assert!(stderr.contains("panic: boom 7"), "n = {n}: {stderr}");
+        } else {
+            assert_eq!(code, Some(0), "n = {n}: {stderr}");
+            assert_eq!(stdout, "boom 1\n");
+        }
+    }
+}
+
+#[test]
+fn should_report_a_dot_call_in_a_value_position_as_the_free_form() {
+    for call in ["ok.assert(\"m\")", "assert(ok, \"m\")"] {
+        let source = format!("module m;\nfunc main(): i32 {{\n    let ok = true;\n    let v = {call};\n    return 0;\n}}\n");
+        let compiled = compile("value-position", "host", &source, &[]);
+        assert_eq!(
+            compiled.errors(),
+            ["E10217: assignment result is 'void' and cannot be used as a value"],
+            "{call}: {}",
+            compiled.stderr
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A local in both indexes of a store target.
+// ---------------------------------------------------------------------------
+
+/// A local in both indexes is read once per index and stores into the
+/// element it names. The inner index was always read, so this case guards
+/// the outer read against counting the local twice or moving the store.
+#[test]
+fn should_read_a_local_used_in_both_indexes_of_a_store() {
+    let source = "module m;
+import { println } from std.io;
+func main(): i32 {
+    let grid: i32[2][2] = [[0, 0], [0, 0]];
+    let d: i32 = 1;
+    grid[d][d] = 3;
+    println($\"{grid[1][1]}\");
+    return 0;
+}
+";
+    let compiled = compile("both-indexes", "host", source, &[]);
+    assert!(!compiled.stderr.contains("W10000"), "{}", compiled.stderr);
+    assert_eq!(build_and_run("both-indexes", &compiled), "3\n");
+}
+
+/// An uninitialized local in both indexes reports at each read, as the same
+/// two reads in a value (`let y = grid[d][d];`) do.
+#[test]
+fn should_report_an_uninitialized_local_in_both_indexes_at_each_read() {
+    for statement in ["grid[d][d] = 3;", "let y = grid[d][d];"] {
+        let source = format!(
+            "module m;\nfunc main(): i32 {{\n    let grid: i32[2][2] = [[0, 0], [0, 0]];\n    let d: i32;\n    {statement}\n    return grid[1][1];\n}}\n"
+        );
+        let compiled = compile("both-indexes-uninit", "host", &source, &[]);
+        let expected = "E10021: 'd' may be used before it is initialized";
+        assert_eq!(compiled.errors(), [expected, expected], "{statement}: {}", compiled.stderr);
+    }
+}
+
