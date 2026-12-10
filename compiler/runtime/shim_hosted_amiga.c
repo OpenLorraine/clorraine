@@ -144,6 +144,28 @@ extern void __stdargs Delay(LONG timeout);
 extern BPTR __stdargs ParentDir(BPTR lock);
 #endif
 
+/* Start a device request through the device's own BEGINIO vector, as
+ * amiga.lib's BeginIO does: unlike SendIO, which zeroes io_Flags, it passes
+ * the request's flags to the device. Under GCC the call jumps through the
+ * vector inline (a6 the device base, a1 the request), for the same reason the
+ * DOS calls above do; vbcc calls its amiga.lib stub. */
+#ifndef __VBCC__
+static inline void cl_begin_io(struct IORequest *request)
+{
+    register struct IORequest *cl_a1 __asm("a1") = request;
+    register void *cl_base __asm("a6") = request->io_Device;
+    __asm volatile("jsr %/a6@(-30:W)"
+                   : "+a"(cl_a1)
+                   : "a"(cl_base)
+                   : "fp0", "fp1", "cc", "memory", "d0", "d1", "a0");
+}
+#else
+static inline void cl_begin_io(struct IORequest *request)
+{
+    BeginIO(request);
+}
+#endif
+
 /* A message port with amiga.lib's `CreatePort` semantics: a fresh signal,
  * public memory, and `AddPort` for a named port. It is written here so the
  * library member is not linked into every program that carries the shim. */
@@ -7191,9 +7213,12 @@ BOOL cl_audio_play(void *handle, UBYTE channel, void *sample_handle)
     block->ioa_Period = sample->period;
     block->ioa_Volume = sample->volume;
     block->ioa_Cycles = sample->cycles;
-    /* SendIO keeps ADIOF_PERVOL (0x02); DoIO clears audio flags. The
-     * command does not use ADIOF_NOWAIT (0x01), so it cannot alias IOF_QUICK. */
-    SendIO(&block->ioa_Request);
+    /* ADIOF_PERVOL (1<<4) tells audio.device to take this request's period
+     * and volume. SendIO zeroes io_Flags, which dropped it, so the channel
+     * kept its previous settings and played no tone; BeginIO passes the flags
+     * through. IOF_QUICK (bit 0) is clear, so the device replies to the port
+     * exactly as after SendIO. */
+    cl_begin_io(&block->ioa_Request);
     audio->write_pending[channel] = 1;
     return TRUE;
 }

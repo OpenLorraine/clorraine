@@ -7356,6 +7356,7 @@ cl_audio_free
 cl_audio_open
 cl_audio_play
 cl_audio_stop
+cl_begin_io
 cl_boopsi
 cl_boopsi_attach
 cl_boopsi_detach

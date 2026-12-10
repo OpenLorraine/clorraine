@@ -254,7 +254,7 @@ fn hello_links_no_amiga_lib_port_or_dos_stubs() {
         let binary = build(&scratch, "hello", profile, crt, &hello, Build::ReleaseUnstripped);
         for symbol in [
             "CreatePort", "DeletePort", "Lock", "UnLock", "Examine", "Info", "CreateDir",
-            "DeleteFile", "Rename", "CurrentDir", "ParentDir", "DateStamp", "Delay",
+            "DeleteFile", "Rename", "CurrentDir", "ParentDir", "DateStamp", "Delay", "BeginIO",
         ] {
             assert!(
                 !defines_symbol(&binary, symbol),
