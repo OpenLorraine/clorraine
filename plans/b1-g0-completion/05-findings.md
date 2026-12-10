@@ -43,3 +43,6 @@
 | PE-6 (sem.) | 2 | pre-existing | switch-audit diagnostic counts on rejected operations | accepted (rejected either way) |
 | PE-3 (corr.) | 2 | pre-existing | `c.v + c.w + 1` truncation | commented on #217 |
 | PE-4 (corr.) | 2 | pre-existing | `std.mem.Box.v.len()` | commented on #248 |
+| MS (no ID) | 2 | — | memory-safety audit of the phase diff | no findings |
+| MS-001 | 2 | pre-existing (MAJOR) | own/expr.rs raw-deref store never checks its right-hand side | filed #271; documented (known limitations §8); not in this phase's scope |
+| MS-002 | 2 | MINOR | the global-target and raw-deref walks never ran under a sanitizer | fixed (impl cases run both) |

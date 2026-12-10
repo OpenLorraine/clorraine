@@ -180,6 +180,9 @@ Examples include:
 - A few `assert` and `panic` dot calls are still rejected where the free
   form works: `x.panic()` with `x: T`, `c.panic()` on a `cstring`, and
   `c.v.assert(m)` with `c: T`; call the free form (issue #269).
+- Inside `unsafe`, a store through a raw dereference (`(*p).f = v`) does
+  not check its right-hand side, so a moved local or a view of one there is
+  accepted and reads freed memory (issue #271).
 - Volatile intrinsics called as dot calls (`p.readVolatile8()`) report
   `E10212`; call `readVolatile8(p)` (issue #261).
 - An imported enum member is judged as the module-local one everywhere but a

@@ -765,6 +765,26 @@ fn should_accept_a_right_hand_side_that_moves_or_lends_a_local_an_index_read() {
     }
 }
 
+/// A global target's indexes read their locals before the right-hand side
+/// too.
+#[test]
+fn should_accept_a_right_hand_side_that_moves_a_local_a_global_target_index_read() {
+    let source = "module m;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+func eat(take s: String): i32 { return i32(s.len()); }
+let G: i32[2][2] = [[0, 0], [0, 0]];
+func main(): i32 {
+    let s = stringOf(\"ab\");
+    G[i32(s.len()) - 1][0] = eat(take s);
+    println($\"{G[1][0]}\");
+    return 0;
+}
+";
+    let compiled = compile("global-target", "host", source, &[]);
+    assert_eq!(build_and_run("global-target", &compiled), "2\n");
+}
+
 /// An index that moves a local the right-hand side reads, at the innermost
 /// or an outer position, is a use after the move.
 #[test]
@@ -809,25 +829,32 @@ fn should_read_the_indexes_of_a_member_ending_store_target() {
     assert_eq!(compiled.errors(), ["E10021: 'd' may be used before it is initialized"], "{}", compiled.stderr);
 }
 
-/// A store through a raw dereference reads the locals of its indexes.
+/// A store through a raw dereference reads the locals of its indexes; the
+/// accepted program runs the store.
 #[test]
 fn should_read_the_indexes_of_a_raw_dereference_store_target() {
     let program = |init: &str| {
         format!(
             "module m;
+import {{ println }} from std.io;
 struct In {{ w: i32[2]; }}
 struct H {{ rows: In[2]; }}
 func put(p: raw H): void {{
     let d: i32{init};
     unsafe {{ (*p).rows[d].w[0] = 5; }}
 }}
-func main(): i32 {{ return 0; }}
+func main(): i32 {{
+    let h = H {{ rows: [In {{ w: [0, 0] }}, In {{ w: [0, 0] }}] }};
+    unsafe {{ put(&h); }}
+    println($\"{{h.rows[1].w[0]}}\");
+    return 0;
+}}
 "
         )
     };
     let used = compile("raw-target", "host", &program(" = 1"), &[]);
-    assert_eq!(used.code, Some(0), "{}", used.stderr);
     assert!(!used.stderr.contains("W10000"), "{}", used.stderr);
+    assert_eq!(build_and_run("raw-target", &used), "5\n");
     let uninitialized = compile("raw-target-uninit", "host", &program(""), &[]);
     assert_eq!(
         uninitialized.errors(),

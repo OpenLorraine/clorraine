@@ -145,7 +145,8 @@ did not build, computed a wrong value, or silently dropped code.
   accepted; they reported a false `E10020`. **Breaking:** a store whose
   index reads an uninitialized or moved local, or whose right-hand side
   reads a local its index moved (`row[eat(take s)] = i32(s.len())`, which
-  read the moved string), built before and is now rejected.
+  read the moved string), built before and is now rejected; through a raw
+  dereference the right-hand side is not checked yet (#271).
 - At a float member, `c.v == - -0xFFFFFFFF` with `c: U` reports `E10202` at
   the inner negation, as its concrete twin does (#246). **Breaking:** it
   built before and compared the `i32`-wrapped value.
