@@ -184,7 +184,12 @@ while [ "${step}" -lt 90 ]; do
     # The held acceptance frame is deterministic; comparing the display crop
     # proves the copper gradient, palette, background, and ball together. The
     # animation frames differ in ball position, so only the hold matches.
-    convert "${screenshot}" -crop 408x438+418+102 +repage "${display}"
+    # The crop is the whole display, which the native view places at the
+    # system's normal position; the system pointer sprite sits over its
+    # top-left corner and changes its image during the hold, so that 48x48
+    # corner is masked in both the crop and the golden.
+    convert "${screenshot}" -crop 640x512+160+14 +repage \
+        -fill black -draw "rectangle 0,0 47,47" "${display}"
     frame_metric="$(compare -metric AE "${display}" "${frame_golden}" null: 2>&1 || true)"
     frame_metric="${frame_metric%% *}"
     if [ "${frame_metric}" = "0" ] && [ "${frame_matched}" -eq 0 ]; then

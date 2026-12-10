@@ -183,7 +183,12 @@ while [ "${step}" -lt 90 ]; do
     # The held acceptance frame is deterministic; comparing the display crop
     # proves the decoded image, the palette, and the caption. A second
     # consecutive match proves the hold is stable rather than a transient.
-    convert "${screenshot}" -crop 414x410+418+98 +repage "${display}"
+    # The crop is the whole 320x200 picture at 2x, which the native view
+    # places at the system's normal position; the system pointer sprite sits
+    # over its top-left corner and changes its image, so that 48x48 corner is
+    # masked in both the crop and the golden.
+    convert "${screenshot}" -crop 640x400+160+14 +repage \
+        -fill black -draw "rectangle 0,0 47,47" "${display}"
     frame_metric="$(compare -metric AE "${display}" "${frame_golden}" null: 2>&1 || true)"
     frame_metric="${frame_metric%% *}"
     if [ "${frame_metric}" = "0" ]; then

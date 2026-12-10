@@ -6129,10 +6129,13 @@ void *cl_video_display_open_at(void *front_handle, void *back_handle,
     return display;
 }
 
-/* Open a display at the classic centred position. */
+/* Open a display at the system's normal position. A ViewPort's offsets add
+ * to its View's, so the default offsets are zero, as the showcase demos'
+ * `openDisplayAt(front, back, 0, 0)` uses; the classic 0x81, 0x2c counted that
+ * position twice and pushed the display right and down. */
 void *cl_video_display_open(void *front_handle, void *back_handle)
 {
-    return cl_video_display_open_at(front_handle, back_handle, 0x81, 0x2c);
+    return cl_video_display_open_at(front_handle, back_handle, 0, 0);
 }
 
 /* Queue a copper for both viewports before the first flip. */

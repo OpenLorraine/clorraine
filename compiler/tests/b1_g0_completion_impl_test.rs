@@ -1451,10 +1451,17 @@ fn should_pin_the_amiga_shim_minor_fixes() {
         assert_before(signature, &body, "if (count > 32767) { count = 32767; }", call);
     }
     let icon = shim_function("shim_hosted_amiga_20.c", "void *cl_add_app_icon(void *port_handle");
-    assert_before("f", &icon, "if (WorkbenchBase->lib_Version >= 44) {", "WBAPPICONA_PropagatePosition");
+    assert!(
+        icon.contains("if (WorkbenchBase->lib_Version >= 44) { tags[0].ti_Tag = WBAPPICONA_PropagatePosition;"),
+        "f: the V44 tag is passed only on V44+: {icon}"
+    );
     let ui = "shim_hosted_amiga_optional_ui.c";
     let asl = shim_function(ui, "void *cl_asl_new(char *title, char *initial, BOOL save)");
-    assert!(asl.contains("ASLFR_Flags1") && asl.contains("FRF_DOSAVEMODE") && !asl.contains("ASLFR_DoSaveMode"), "f: {asl}");
+    assert!(
+        asl.contains("tags[tag_count].ti_Tag = ASLFR_Flags1; tags[tag_count].ti_Data = FRF_DOSAVEMODE;")
+            && !asl.contains("ti_Tag = ASLFR_DoSaveMode"),
+        "f: save mode is the V36 flag: {asl}"
+    );
     let window = shim_function("shim_hosted_amiga_20.c", "void *cl_add_app_window(void *window_handle");
     assert_before("g", &window, "cl_window_retain_ui(", "AddAppWindowA(");
     let release = shim_function("shim_hosted_amiga_20.c", "static void cl_release_app_window(void *handle)");
@@ -1482,9 +1489,11 @@ fn should_pin_the_amiga_shim_minor_fixes() {
     let returned = shim_function(services, "static void cl_rexx_return(struct RexxMsg *message)");
     assert!(!returned.contains("rm_Result"), "j: the plain return sets no result: {returned}");
     let serial = shim_function(services, "void *cl_serial_open(LONG unit, ULONG baud)");
-    for pair in ["OpenDevice(", "serial->request->io_Baud = baud;", "SDCMD_SETPARAMS"].windows(2) {
-        assert_before("m", &serial, pair[0], pair[1]);
-    }
+    assert_before("m", &serial, "OpenDevice(", "serial->request->io_Baud = baud;");
+    assert!(
+        serial.contains("serial->request->io_Baud = baud; serial->request->IOSer.io_Command = SDCMD_SETPARAMS;"),
+        "m: the baud rate is set right before SDCMD_SETPARAMS: {serial}"
+    );
     let extended = shim_function(main, "static int cl_device_is_extended(const char *name)");
     assert!(extended.contains("\"narrator.device\","), "o: {extended}");
 }
