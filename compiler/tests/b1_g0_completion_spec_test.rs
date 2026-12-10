@@ -1423,3 +1423,33 @@ func main(): i32 {
     ];
     assert_rejections("host", &[], &cases);
 }
+
+// ---------------------------------------------------------------------------
+// Non-finite floats.
+//
+// A template and `text()` print a float with six significant digits; a NaN
+// of either sign prints `nan`, and the infinities `inf` and `-inf`, on every
+// profile that formats.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn should_print_non_finite_floats_as_nan_inf_and_minus_inf() {
+    let source = "\
+module m;
+import { println } from std.io;
+import { text } from std.fmt;
+func main(): i32 {
+    let zero: f64 = 0.0;
+    let values: f64[4] = [zero / zero, -(zero / zero), 1.0 / zero, -1.0 / zero];
+    for (v in values) {
+        println($\"{v}\");
+        println(text(v));
+    }
+    return 0;
+}
+";
+    assert_eq!(
+        accept_and_run_with("non-finite", source, &[]),
+        "nan\nnan\nnan\nnan\ninf\ninf\n-inf\n-inf\n"
+    );
+}

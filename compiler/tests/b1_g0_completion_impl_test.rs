@@ -936,3 +936,128 @@ func main(): i32 {
     let compiled = compile("unsafe-prefix-target", "host", source, &[]);
     assert_eq!(build_and_run("unsafe-prefix-target", &compiled), "3 4 6 5\n");
 }
+
+// ---------------------------------------------------------------------------
+// Runtime shim edges, read from the one function body each guard lives in.
+// ---------------------------------------------------------------------------
+
+/// A repository file's text, by its path from the repository root.
+fn repository_file(relative: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(relative);
+    std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("cannot read {}: {err}", path.display()))
+}
+
+/// The body of the C function whose definition line starts with `signature`
+/// in the runtime shim `file`, up to its closing brace at column zero, with
+/// its whitespace collapsed to single spaces.
+fn shim_function(file: &str, signature: &str) -> String {
+    let text = repository_file(&format!("compiler/runtime/{file}"));
+    let start = text
+        .lines()
+        .position(|line| line.starts_with(signature))
+        .unwrap_or_else(|| panic!("{file}: no definition starts with `{signature}`"));
+    let lines: Vec<&str> = text.lines().skip(start).collect();
+    let end = lines.iter().position(|line| *line == "}").expect("a closing brace");
+    lines[..=end].join("\n").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Asserts that `first` occurs in `body` and before `then`.
+fn assert_before(tag: &str, body: &str, first: &str, then: &str) {
+    let at = body.find(first).unwrap_or_else(|| panic!("{tag}: no `{first}` in:\n{body}"));
+    let later = body.find(then).unwrap_or_else(|| panic!("{tag}: no `{then}` in:\n{body}"));
+    assert!(at < later, "{tag}: `{first}` must come before `{then}`:\n{body}");
+}
+
+/// An empty copy touches no memory, so a null source is legal; a negative
+/// write length is an error, as a negative read length is.
+#[test]
+fn should_skip_the_copy_of_an_empty_range_and_refuse_a_negative_write_on_host() {
+    let copy = shim_function("shim_host.c", "void *cl_memcpy(void *dst, const void *src, unsigned int n)");
+    assert_before("cl_memcpy", &copy, "if (n == 0) { return dst; }", "memcpy(dst, src, n)");
+    let append = shim_function("shim_host.c", "void cl_buffer_append(void *handle, void *src, unsigned int n)");
+    assert_before("cl_buffer_append", &append, "if (n == 0) { return; }", "memcpy(");
+    let write = shim_function(
+        "shim_host.c",
+        "void cl_buffer_write(void *handle, unsigned int off, void *src, unsigned int n)",
+    );
+    assert!(
+        write.contains("if (n > 0) { memcpy(buffer->data + off, src, n); }"),
+        "cl_buffer_write: the copy must be skipped for an empty write:\n{write}"
+    );
+    assert_before("cl_buffer_write", &write, "if (n > 0) { memcpy(", "buffer->len = needed;");
+    let file_write = shim_function("shim_host.c", "int Write(void *file, void *buf, int len)");
+    assert_before("Write", &file_write, "if (len < 0) { return -1; }", "fwrite(");
+}
+
+/// The freestanding unit defines `memmove`, which GCC may call for an
+/// overlapping copy, and defines `_start` only where no platform C runtime
+/// supplies the entry.
+#[test]
+fn should_define_memmove_and_a_raw_entry_only_for_the_raw_platforms_in_freestanding() {
+    let shim = repository_file("compiler/runtime/shim_freestanding.c");
+    let memmove = shim_function(
+        "shim_freestanding.c",
+        "void *memmove(void *destination, const void *source, unsigned long count)",
+    );
+    assert!(memmove.contains("to[index - 1] = from[index - 1];"), "memmove must copy backwards on overlap:\n{memmove}");
+    assert_eq!(shim.matches("void _start(void)").count(), 1, "one `_start` definition");
+    let entry = shim.find("void _start(void)").expect("a `_start` definition");
+    let guard = shim[..entry].rfind("#if defined(__m68k__) ||").expect("a guard before `_start`");
+    let guarded = shim[guard..entry].split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        guarded.starts_with(
+            "#if defined(__m68k__) || (defined(__x86_64__) && defined(__linux__)) || \\ (defined(__aarch64__) && defined(__linux__))"
+        ),
+        "`_start` must be guarded by the raw platforms:\n{guarded}"
+    );
+    let close = shim[entry..].find("#endif").map(|at| entry + at).expect("the guard's #endif");
+    assert!(
+        !shim[guard..close].contains("#else"),
+        "`_start` must not be defined for the other hosts:\n{}",
+        &shim[guard..close]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Spec text rows.
+// ---------------------------------------------------------------------------
+
+/// The owner-ruled spec rows: the non-finite float spelling, the 2.04 (V37)
+/// minimums of the modules that open V37, the 2.04 ASL save mode, and the
+/// `Box` rows of both chapters with the parameter mode first.
+#[test]
+fn should_state_the_ruled_spec_rows() {
+    let expressions = repository_file("spec/04-expressions.md");
+    assert!(expressions.contains("A non-finite value prints `nan`\n(of either sign), `inf`, or `-inf` on every profile that formats."));
+    let stdlib = repository_file("spec/appendix-stdlib.md");
+    for row in [
+        "floats use six significant digits (S2a), and a non-finite float is `nan`, `inf`, or `-inf` |",
+        "| `boxNew<T>(take value: T)` |",
+        "| `boxSet<T>(borrow box: Box<T>, take value: T)` |",
+        "| `boxWith<T, F: func(T): void>(borrow box: Box<T>, f: F)` |",
+        "| `boxPtr<T>(borrow box: Box<T>)` |",
+        "Save mode works on 2.04+, the module's\nminimum.",
+    ] {
+        assert!(stdlib.contains(row), "spec/appendix-stdlib.md lacks {row:?}");
+    }
+    assert!(!stdlib.contains("V38/2.04+"), "the ASL save mode needs no V38");
+    let memory = repository_file("spec/11-memory.md");
+    for row in [
+        "| `boxNew<T>(take value: T): Box<T>` |",
+        "| `boxSet<T>(borrow box: Box<T>, take value: T): void` |",
+        "| `boxWith<T, F: func(T): void>(borrow box: Box<T>, f: F): void` |",
+        "| `boxPtr<T>(borrow box: Box<T>): raw T` |",
+    ] {
+        assert!(memory.contains(row), "spec/11-memory.md lacks {row:?}");
+    }
+    let amiga = repository_file("spec/appendix-amiga.md");
+    assert!(amiga.contains("the Kickstart 2.04+ (V37) Workbench surface"));
+    for module in ["utility", "gadtools", "regions", "commodities"] {
+        let row = amiga
+            .lines()
+            .find(|line| line.starts_with(&format!("| `std.amiga.{module}` |")))
+            .unwrap_or_else(|| panic!("no {module} row"));
+        assert!(row.ends_with("| 2.04 (V37) |"), "{row}");
+    }
+    assert!(amiga.contains("| `std.amiga.asl` | File requester | 2.04 (V37), save mode included |"));
+}
