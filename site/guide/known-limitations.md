@@ -71,7 +71,7 @@ edge cases and their workarounds, is
   Kickstart 1.3 gate confirms them but cannot catch every race.
 - **Menu labels are proven on Kickstart 1.3 custom screens.** Workbench and
   2.0+ screens use the same pens but no gate captures a menu there.
-- **Sizable Workbench windows need Kickstart 2.0.** `EVENT_REFRESH` asks for a
+- **Sizable Workbench windows need Kickstart 2.04 (V37).** `EVENT_REFRESH` asks for a
   redraw of the whole window, and the GadTools event calls never deliver it;
   the refresh and the `SizeWindow` resize are proven on Kickstart 3.1 only.
   Their FS-UAE gate stalls in about one run in six, with a plain C probe as

@@ -194,8 +194,8 @@ export func openWorkbenchWindow(x: i32, y: i32, width: i32, height: i32,
 /// resize delivers `EVENT_RESIZE`, and `windowWidth`/`windowHeight` return the
 /// new inner size. A fixed `openWorkbenchWindow` window delivers neither.
 ///
-/// Returns `null` for invalid limits, when no public screen is available
-/// (Kickstart 1.3 has none), or when Intuition cannot open the window.
+/// Returns `null` for invalid limits, below Kickstart 2.04 (V37) (1.3 has no
+/// public screen), or when Intuition cannot open the window.
 export func openWorkbenchWindowSizable(x: i32, y: i32, width: i32, height: i32,
                                        minWidth: i32, minHeight: i32,
                                        maxWidth: i32, maxHeight: i32,

@@ -5,7 +5,8 @@
 # decrypted image stays in gitignored build/ and is removed on exit), boots the
 # ILBM image viewer from a clean ADF under FS-UAE configured as an A500, polls
 # for the live custom display and its held frame, then polls for the final
-# report line. The held frame proves the decoded image, palette, and caption;
+# report line. The held frame proves the decoded image, palette, and caption
+# (all but the masked pointer corner, which hides the caption's first glyph);
 # the line crop proves the DOS self-test mask, the pixel hash, and the volume
 # bit.
 #
@@ -181,7 +182,8 @@ while [ "${step}" -lt 90 ]; do
         exit 1
     fi
     # The held acceptance frame is deterministic; comparing the display crop
-    # proves the decoded image, the palette, and the caption. A second
+    # proves the decoded image, the palette, and the caption, all but the
+    # first glyph under the masked pointer corner below. A second
     # consecutive match proves the hold is stable rather than a transient.
     # The crop is the whole 320x200 picture at 2x, which the native view
     # places at the system's normal position; the system pointer sprite sits

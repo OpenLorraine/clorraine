@@ -107,4 +107,11 @@
 | RV-506 | 5 | MINOR | assessment identifier in a test doc comment | fixed |
 | RV-507 | 5 | MINOR | ST-15/ST-16 red-first evidence missing | recorded in task 2.1.2 |
 | RV-508 | 5 | MINOR | CHANGELOG lacked #257 and #39 | fixed |
+| AP (close-out) | 5 | — | whole-plan amiga-platform review | pass; shim parity host/nix20/nix13/vbcc and every Kickstart minimum checked |
+| AP-501 | 5 | MINOR | site summary still said 2.0 for sizable Workbench windows | fixed (site; the stdlib doc names the 2.04 minimum) |
+| AP-502 | 5 | MINOR | broker activation, serial baud, raster restore, and the failed-begin `EndUpdate(FALSE)` stated without a not-proven note (AR-41) | fixed (§5 and §16 notes) |
+| AP open question 1 | 5 | — | the assets mask also hides the caption's first glyph | gate comment narrowed |
+| AP open question 2 | 5 | — | `docs/amiga-sdk/a500-boing.png` unreferenced by scripts | kept: the recorded evidence of the amiga-sdk-native-video plan |
+| AP PE-AP-1 | 5 | pre-existing (MAJOR) | `std.amiga.custom.setDma` writes BLTDDAT, not DMACON, without SETCLR; the spec example has the same layout | filed #281 (Candidate, Spec ruling); documented with a `writeVolatile16` workaround |
+| MS (close-out) | 5 | — | whole-plan memory-safety audit with fault-injection sweeps | no findings |
 

@@ -129,6 +129,12 @@ These are deliberate boundaries, not hidden gaps:
 - **ASL** save mode is `ASLFR_Flags1 = FRF_DOSAVEMODE`, which asl.library
   takes from 2.04 on. No gate opens a save requester, so save mode is not
   proven on a target.
+- **Commodities and serial**: a broker is activated once it is built, and
+  `openSerial` applies the requested baud rate after `OpenDevice`. Both are
+  pinned in the runtime's source only, not proven on a target: the A600 gate
+  checks that a broker opens, rejects a duplicate, and reopens, which an
+  inactive broker does too, and `SDCMD_SETPARAMS` succeeds whatever baud is
+  set.
 - **AppWindow**: remove it before its window closes, as the spec requires.
   As a safety net the runtime keeps the window open until the AppWindow is
   removed, so a window closed first really closes after the removal; that
@@ -406,6 +412,7 @@ cases.
 | A store through a raw dereference whose right-hand side reads a moved local or a view of one (`unsafe { (*p).rows[eat(take s)].w[0] = i32(v[0]); }` with `let v: str = s;`) (issue #271) | Accepted: the right-hand side of a raw-dereference store is not checked for moves and lends, so the store reads freed memory. A local or global target reports `E10020` or `E10022`. | Read the value into a local before the move, or store through a local first. |
 | `readFile` or `writeBytes` with a view of 2 GiB or more (issue #272) | The length is passed as an `i32` and wraps negative: `readFile` returns `0`, which reads as end of file, and `writeBytes` returns `-1`; nothing is transferred. | Transfer in chunks below 2 GiB. |
 | A `freestanding` m68k debug build of a program with float arithmetic (issue #273) | The link fails: the soft-float helpers in `libg.a` refer to the AmigaOS math library bases, which no freestanding object defines. Release builds (`-O2`, `-Os`) of the same programs link when the float operations fold away. | Build with `--release`, or keep float arithmetic out of freestanding code. |
+| `setDma` in `std.amiga.custom` (issue #281) | The register overlay puts `dmacon` at `$DFF000` (BLTDDAT) instead of DMACON (`$DFF096`), and the write has no SETCLR bit, so copper DMA is not switched. The spec's own example uses the same layout, so the fix needs a spec ruling. | Write DMACON with the `writeVolatile16` intrinsic inside `unsafe`, at `0x00DFF096`: `0x8080` enables copper DMA, `0x0080` disables it. |
 | A volatile intrinsic called as a dot call (`p.readVolatile8()`) (issue #261) | Rejected with `E10212`; the free form works. | Call it as a free function: `readVolatile8(p)`. |
 | A `let` in a nested C `for` whose conditions make temporaries and whose inner body has a `continue` (issue #137) | Rejected with a false `E10021` ("may be used before it is initialized"). | Move the `let` out of the inner loop, or restructure the `continue`. |
 | `offsetof` under vbcc (#150) | vbcc's headers do not declare `offsetof` for the emitted unit, so a hosted-amiga program that uses `offsetof` fails the vbcc build with an implicit declaration; m68k GCC builds it. | Use m68k GCC for a program that needs `offsetof`. |
@@ -586,7 +593,9 @@ Drops are still skipped on a fault, panic, or break. The limits are:
 - **Chip state.** The runtime restores three pieces of chip state it changes: the sprite collision
   register, the screen sprite flag, and the raster DMA the native display turns on when it was off
   (freeing the display turns that one bit off again). It leaves the rest of `DMACON`, and writes a
-  program makes through `std.amiga.custom`, as they are.
+  program makes through `std.amiga.custom`, as they are. The raster restore, like a failed
+  `layerBeginUpdate` ending with `EndUpdate(FALSE)`, is pinned in the runtime's source only, not
+  proven on a target: no gate starts with raster DMA off or makes `BeginUpdate` fail.
 - **Faults in interrupt context.** A runtime fault or panic inside an interrupt handler is not
   printed there: the runtime stops calling that handler, and the main task reports the line and
   exits with code 20 at its next breakable wait, `delayTicks` (after its current slice of at most
