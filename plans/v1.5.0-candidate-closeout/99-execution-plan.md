@@ -1,8 +1,8 @@
 # Execution Plan: v1.5.0 Candidate close-out
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 11:50
-> **Progress**: 20/28 tasks (71%)
+> **Last Updated**: 2026-12-11 12:20
+> **Progress**: 21/28 tasks (75%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `fec22d59` (`develop`)
 > **Execution baseline tree**: `835819557855251e69c89e9fa12c2adf0d300cdf` (`2b12430c` plus unchanged pre-existing local files)
@@ -156,7 +156,10 @@ Reference: [Amiga corrections](03-02-amiga-corrections.md) · R6, R7 · AR-01, A
 - [x] 3.2.3 In scratch, update `tools/amiga-sdk/registry.sh`, the two SDK TSVs, `docs/amiga-sdk/README.md`, and the public minimums and derived counts listed in the [registry design](03-02-amiga-corrections.md#registry-minimums-r7-ar-01). Regenerate `docs/amiga-sdk/coverage.md` using `make sdk-registry`. Verify ST-19 before landing the test, renderer, TSVs, generated table and docs together. ✅ (completed: 2026-12-11 11:50)
   - `registry.sh` accepts `2.04` and renders a `Min OS` column in each per-capability table. The registry README documents `2.04` (V37) and keeps tested-ROM labels and hardware out of `min_os`. Bundle 8 and the ten named rows changed from `2.0` to `2.04`, and their "(2.0+)" capability labels now read "(2.04+)". The KS2.05/KS3.1 evidence text, Bundle 9 (`1.3`), `SDK-EXE-007` (`3.0`) and the V36 rows (`2.0`) are unchanged. `make sdk-registry` regenerated `coverage.md`, and `registry.sh check` reports 82 capabilities in 11 bundles. Public pages: `site/amiga/sdk-coverage.md` shows Bundle 8 as 2.04 with 5/5 and the total as 82/82 (was 2.0, 4/4 and 81). The 82 count is synchronized in `site/amiga/index.md`, `site/status.md`, `site/guide/roadmap.md`, `site/language/index.md` and `site/project/brief.md`; no stale 81 count remains. `site/amiga/index.md` and `site/amiga/profiles.md` state the Workbench/icon/expansion V37 minimum while the `hosted-amiga` profile stays 2.0+. `CHANGELOG.md` records the change (#275).
   - ST-19 green: the red-tested `registry_test.sh` blob `e64b8089…` landed unchanged and reports `OK (11 bundles)`. All 17 red problems are resolved, and the V36/V39 and Bundle 9 controls still hold. Known limitations: unchanged. The Kickstart 2.04 minimum for sizable Workbench windows was already documented, and no limitation described the registry gap.
-- [ ] 3.2.4 Verify all three checkpoints together. Run `./spec/check.sh`, the SDK registry and protocol tests, and `make corpus-amiga`; record ST-17–ST-20 evidence with the observed ROM and profile.
+- [x] 3.2.4 Verify all three checkpoints together. Run `./spec/check.sh`, the SDK registry and protocol tests, and `make corpus-amiga`; record ST-17–ST-20 evidence with the observed ROM and profile. ✅ (completed: 2026-12-11 12:20)
+  - Live snapshot `68508756d0556ba7b5e1d3840d9438ad4be144f6` (`ea7f27e3`; unchanged before and after): spec check OK (27 files, 121 compile-fail), protocol suite 2/2, corpus suite 6/6, `registry_test: OK (11 bundles)`. `make corpus-amiga` emitted and built `volatile-mmio` on `hosted-amiga` with output matching the golden, and all portable programs matched. vbcc builds stayed warning-free, and the build-only programs built.
+  - ST-17: A500, Kickstart 1.3 ROM, `hosted-amiga-13` (nix13 release line), FS-UAE through `make sdk-a500-fault-cleanup`. Red failed only `dma-control`, on the enable readback, with the machine restored and the done marker reached. Green printed `dmacontrol: ok` with unchanged walker state. ST-18 and ST-19 are recorded under 3.1.2, 3.2.2 and 3.2.3. ST-20: the layout pin changed only `CustomRegs`, the MMIO corpus input and stdout are unchanged, its host-import rejection is still covered by the corpus suite, and `vamos` completes it. The positive snippets strict-built on nix20 and nix13.
+  - ST-21: 364 unit/profile pairs from the corpus, `spec/tests/run`, examples and benchmarks were compared on four profiles, base compiler (phase 3 baseline) against head. 156 were byte-identical and 188 rejected by both, with no status change. 16 differ only in `#line` numbers, because the `std.amiga.graphics` contract comment grew by three lines. 4 changed code: `volatile-mmio` and `dma-control` on `hosted-amiga`/`hosted-amiga-13`. Their diff is exactly the overlay change: the `cop1lc` member is removed, the base moves from 14675968 (`$DFF000`) to 14676118 (`$DFF096`), and the two `dmacon` read-modify-writes become `32768u | 128u` and `128u` stores. Known limitations: unchanged beyond 3.2.1–3.2.2.
 
 ### Session 3.3: Hardening and gate
 
