@@ -1,10 +1,12 @@
 # Execution Plan: v1.5.0 Candidate close-out
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 02:52
-> **Progress**: 0/28 tasks (0%)
+> **Last Updated**: 2026-12-11 03:22
+> **Progress**: 1/28 tasks (4%)
 > **CodeOps Artifact Schema**: 1
-> **Discovery baseline**: `fec22d59` (`develop`); record the actual plan baseline before execution
+> **Discovery baseline**: `fec22d59` (`develop`)
+> **Execution baseline tree**: `835819557855251e69c89e9fa12c2adf0d300cdf` (`2b12430c` plus unchanged pre-existing local files)
+> **Execution mode**: strict scope; `--auto-commit --auto-design` (`candidate-exec-2026-12-11-2b12430c`, policy v1)
 
 ## Implementation Phases
 
@@ -47,14 +49,22 @@ CI usage low and request owner rulings on critical or major findings.
 
 ## Phase 1: Compiler diagnostic parity
 
-> **Phase baseline tree**: Record at phase start.
+> **Phase baseline tree**: `835819557855251e69c89e9fa12c2adf0d300cdf`
 > **Reasoning**: high — resolution precedence, nullable operands and deferred instance diagnostics
+> **Expected changes:** phase-1 plan evidence, `compiler/tests/candidate_diagnostics_spec_test.rs`, compiler semantic and ownership checks, the two approved expression-spec sections, the known-limitations pages and `CHANGELOG.md`.
 
 Reference: [Compiler checks](03-01-compiler-checks.md) · R1, R4, R5 · AR-02, AR-03, AR-06, AR-11
 
+The exact phase baseline built `clc` and passed all 26 B1/G0 invariant tests
+in the SDK. Strict C builds passed for 14 corpus/profile pairs: 3 host,
+6 `hosted-amiga` (nix20), 4 `hosted-amiga-13` (nix13), and 1 freestanding.
+These baseline C units and the baseline compiler are retained in the phase
+scratch worktree for the candidate comparison.
+
 ### Session 1.1: Specification tests
 
-- [ ] 1.1.1 [spec-author] Write arity, message, evaluation and compatibility tests in scratch — `compiler/tests/candidate_diagnostics_spec_test.rs` (ST-01–ST-05). Verify with the suite's `--no-run` build.
+- [x] 1.1.1 [spec-author] Write arity, message, evaluation and compatibility tests in scratch — `compiler/tests/candidate_diagnostics_spec_test.rs` (ST-01–ST-05). Verify with the suite's `--no-run` build. ✅ (completed: 2026-12-11 03:22)
+  - SDK `--no-run` built the scratch test; the B1/G0 invariant suite passed 26/26. Draft blob: `4641de1e960d3bd5508a63f59ab362ef10970614`. Known limitations: unchanged.
 - [ ] 1.1.2 [spec-author] Add path, constant-context and condition cases to the scratch suite (ST-06–ST-09). Verify with `--no-run`.
 - [ ] 1.1.3 Run the scratch suite against baseline sources. Verify the exact expected red and the compatibility controls; record the red-overlay tree.
 
