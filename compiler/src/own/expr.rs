@@ -1636,8 +1636,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
-    /// Reads an intrinsic message once. If its type needs an instance, save
-    /// the flow facts observed at its result instead of reporting eagerly.
     /// Reads the receiver of a resolved `c.panic()` on a `cstring` as the
     /// free `panic(c)` reads its message.
     ///
@@ -1666,6 +1664,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
+    /// Reads an intrinsic message once. If its type needs an instance, save
+    /// the flow facts observed at its result instead of reporting eagerly.
     fn eval_intrinsic_message(&mut self, expr: &'a Expr) {
         let span = expr.span;
         let site = (span.file, span.start, span.end);

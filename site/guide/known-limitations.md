@@ -183,6 +183,10 @@ Examples include:
 - A few `assert` and `panic` dot calls are still rejected where the free
   form works: `x.panic()` with `x: T` and `c.v.assert(m)` with `c: T`; call
   the free form (issue #269).
+- Inside `unsafe`, storing a view of a temporary through a raw dereference
+  (`*pv = stringOf("temp")`) releases the temporary when the statement ends,
+  so the stored view dangles; store a view of a named `String` instead
+  (issue #283).
 - `readFile` and `writeBytes` with a view of 2 GiB or more transfer nothing:
   `readFile` returns `0`, as at end of file; read in smaller chunks
   (issue #272).

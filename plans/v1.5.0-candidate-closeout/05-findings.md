@@ -20,6 +20,8 @@
 | RV-014 | 1 | MAJOR | folded-path-visibility | accepted |
 | RV-015 | 1 | MAJOR | folded-qualified-functions | accepted |
 | RV-016 | 1 | MAJOR | folded-call-only-declarations | accepted |
+| RV-017 | 2 | MINOR | doc-comment-placement | accepted |
+| MS-001 | 2 | MAJOR (pre-existing) | raw-store-temporary-view | documented, #283 |
 
 ## Phase 1 review ruling
 
@@ -169,3 +171,41 @@ in module `Mode.low`, `let callback = Mode.low.high;` emits
 same direct qualified call builds and runs on host. Both limitations
 pages now record the overlap and the direct-call workaround. Check for
 an existing tracker during issue close-out.
+
+## Phase 2 reviews
+
+The first wave reviewed `7093fbbf`, the landed form of candidate tree
+`00a0877e…`. The correctness review and memory-safety audit found no
+critical or major finding in the diff.
+
+The correctness review compiled about 80 base/head probes. Raw-store
+values had no false positives and no duplicate reports. Covered values
+include conditional owners, borrowed-parameter arms, generic instances,
+updates, lambdas and prefixed `unsafe` targets. New rejections
+included two real base double moves: `*p = s; *p = s;` and the same
+store in a loop. Twenty free/dot `cstring` panic pairs reported
+identical diagnostics. RV-017 is MINOR: the new function separated
+`eval_intrinsic_message` from its doc comment. The repair moves the
+comment only.
+
+The memory audit ran about 30 accepted probes under ASan/UBSan. They
+covered owning replacement, self-copy arms, `take` inside values,
+loops with `break`/`continue`/`return`, generic instances and dot
+`cstring` panic from heap, global and conditional receivers. Each was
+clean and byte-identical between base and head. A dot receiver that is
+a heap temporary keeps that temporary until function exit, while the
+free form releases it at the statement end. That code follows
+`cl_panic`, which never returns, so it neither leaks nor frees twice.
+The equal-C claim holds for the named, call, module, narrowed-raw and
+conditional receivers in the matrix, not for heap-temporary receivers.
+
+MS-001 is pre-existing and outside the diff. Storing a view of a
+compiler-generated temporary through a raw dereference
+(`unsafe { *pv = stringOf("temp"); }`) is accepted by base and head
+with byte-identical C. The temporary is released when the statement
+ends, so the view dangles. Fixing it changes temporary-release
+lowering, which is outside the pre-IR scope. Filed as #283 (project
+Inbox; proposed Later/G2) and documented on both limitations pages as an
+exception to the temporary-lifetime row. Storing a view through a raw
+pointer and then moving its owner is the existing `unsafe` aliasing
+contract, so it was not filed.
