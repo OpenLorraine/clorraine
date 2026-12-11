@@ -124,6 +124,9 @@ impl Checker<'_, '_> {
                 self.condition_judged = condition_judged;
                 let ty = self.check_value(inner, expected);
                 self.unsafe_depth -= 1;
+                if self.recorded_arithmetic_span(inner).is_some() {
+                    self.opaque_operation_wrappers.push((expr.span, inner.span));
+                }
                 ty
             }
             ExprKind::IntrinsicCall { name, args } => {
@@ -1467,7 +1470,16 @@ impl Checker<'_, '_> {
         // The projection records the whole read's span, not only the base's:
         // the instance audit must be able to tell a bare opaque member from a
         // longer nested chain that merely starts at the same place.
-        self.member_type(&base_ty, name, expr.span)
+        // Parentheses turn a dotted enum continuation into a member node.
+        // Keep any type already resolved by ordinary lookup; otherwise judge
+        // a written enum member as the local form without retyping the base.
+        let written_base = super::ops::unwrap_unsafe(base);
+        let member_base = if matches!(written_base.kind, ExprKind::Qualified(_)) {
+            self.judged_type(written_base, &base_ty)
+        } else {
+            base_ty
+        };
+        self.member_type(&member_base, name, expr.span)
     }
 
     /// The type of a named field on a struct value, with the instance's type
@@ -2419,7 +2431,14 @@ impl Checker<'_, '_> {
     ) {
         let recorded = self.check_value(expr, None);
         let ty = self.judged_type(expr, &recorded);
-        let member = self.opaque_value_member(expr, &ty);
+        let member = self.opaque_value_member(expr, &ty).or_else(|| {
+            if !ty.is_unknown() || ty.nullable {
+                return None;
+            }
+            let span = opaque_read_span(expr)?;
+            let projection = &self.opaque_projections[self.opaque_read_at(span)?];
+            Some((projection.member().to_owned(), span))
+        });
         let operation = self.recorded_arithmetic_span(expr);
         if ty.is_param() || member.is_some() || operation.is_some() || condition.is_some() {
             if let Some(function) = self.function_name.clone() {

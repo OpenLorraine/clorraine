@@ -166,11 +166,10 @@ pub struct SemaOutput {
     /// instance that has no such operator reports exactly as the concrete
     /// expression does.
     pub opaque_arithmetic: Vec<OpaqueArithmetic>,
-    /// Unary `-` and `~` applied to a value whose type is a type parameter,
-    /// as (the whole negation, its operand) spans: at an instance where the
-    /// operand is a rejected operation, the negation is that operation's
-    /// dependent too.
-    pub opaque_negations: Vec<(Span, Span)>,
+    /// Outer and inner spans for `unsafe`, `-`, and `~` around an operation
+    /// whose type needs an instance. A rejected operation stays rejected
+    /// through a wrapper, so a consumer cannot trust its provisional type.
+    pub opaque_operation_wrappers: Vec<(Span, Span)>,
     /// Unary `-` and `~` whose operand's type comes from a type parameter,
     /// judged per instance.
     ///
@@ -918,7 +917,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
     let mut opaque_null_comparisons: Vec<OpaqueNullComparison> = Vec::new();
     let mut opaque_comparisons: Vec<OpaqueComparison> = Vec::new();
     let mut opaque_arithmetic: Vec<OpaqueArithmetic> = Vec::new();
-    let mut opaque_negations: Vec<(Span, Span)> = Vec::new();
+    let mut opaque_operation_wrappers: Vec<(Span, Span)> = Vec::new();
     let mut opaque_unaries: Vec<OpaqueUnary> = Vec::new();
     let mut opaque_conditions: Vec<OpaqueCondition> = Vec::new();
     let mut opaque_intrinsic_messages = BTreeMap::new();
@@ -958,7 +957,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
         opaque_null_comparisons.extend(checker.opaque_null_comparisons.drain(..));
         opaque_comparisons.extend(checker.opaque_comparisons.drain(..));
         opaque_arithmetic.extend(checker.opaque_arithmetic.drain(..));
-        opaque_negations.extend(checker.opaque_negations.drain(..));
+        opaque_operation_wrappers.append(&mut checker.opaque_operation_wrappers);
         opaque_unaries.extend(checker.opaque_unaries.drain(..));
         opaque_conditions.extend(checker.opaque_conditions.drain(..));
         opaque_intrinsic_messages.append(&mut checker.opaque_intrinsic_messages);
@@ -989,7 +988,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
         opaque_null_comparisons,
         opaque_comparisons,
         opaque_arithmetic,
-        opaque_negations,
+        opaque_operation_wrappers,
         opaque_unaries,
         opaque_conditions,
         opaque_intrinsic_messages,
@@ -1172,7 +1171,7 @@ struct Checker<'a, 'd> {
     /// Operations whose operator surface is judged per instance.
     opaque_arithmetic: Vec<OpaqueArithmetic>,
     /// Negations of type-parameter values, as (whole, operand) spans.
-    opaque_negations: Vec<(Span, Span)>,
+    opaque_operation_wrappers: Vec<(Span, Span)>,
     /// Unary `-` and `~` whose operand is judged per instance.
     opaque_unaries: Vec<OpaqueUnary>,
     /// Conditions whose operand is judged per instance.
@@ -1294,7 +1293,7 @@ impl<'a, 'd> Checker<'a, 'd> {
             opaque_null_comparisons: Vec::new(),
             opaque_comparisons: Vec::new(),
             opaque_arithmetic: Vec::new(),
-            opaque_negations: Vec::new(),
+            opaque_operation_wrappers: Vec::new(),
             opaque_unaries: Vec::new(),
             opaque_conditions: Vec::new(),
             opaque_intrinsic_messages: BTreeMap::new(),

@@ -1,0 +1,171 @@
+# Review findings: v1.5.0 Candidate close-out
+
+| Finding | Phase | Severity | Area | Ruling |
+|---|---|---|---|---|
+| RV-001, SR-001 | 1 | MAJOR | literal-left-shift | accepted |
+| RV-002, SR-002 | 1 | MAJOR | conditional-message | accepted |
+| RV-003, SR-003 | 1 | MAJOR | wrapped-arithmetic | accepted |
+| RV-004 | 1 | MAJOR | folded-enum-path | accepted |
+| RV-005 | 1 | MAJOR | postfix-enum-path | accepted |
+| RV-006, SR-004 | 1 | MAJOR | indexed-message | accepted |
+| SR-005 | 1 | MINOR | typed-operator-result | accepted |
+| SR-006 | 1 | MINOR | qualified-message | accepted |
+| RV-007 | 1 | MAJOR | enum-module-precedence | accepted |
+| RV-008 | 1 | MAJOR | nullable-literal-arm | accepted |
+| RV-009 | 1 | MAJOR | nested-typed-rejection | accepted |
+| RV-010 | 1 | MAJOR | fold-only-expression-path | accepted |
+| RV-011 | 1 | MAJOR | nested-null-message | accepted |
+| RV-012 | 1 | MAJOR | nested-switch-recovery | accepted |
+| RV-013 | 1 | MAJOR | compound-operand-diagnostic | accepted |
+| RV-014 | 1 | MAJOR | folded-path-visibility | accepted |
+| RV-015 | 1 | MAJOR | folded-qualified-functions | accepted |
+| RV-016 | 1 | MAJOR | folded-call-only-declarations | accepted |
+
+## Phase 1 review ruling
+
+**Authority:** AI — delegated by `--auto-design`, policy v1, invocation
+`candidate-exec-2026-12-11-2b12430c`. Accepted for repair; verification and
+re-review remain required.
+
+**Eligibility and objective:** These are diagnostic corrections under
+R1/R4/R5 and the existing owner rulings. Preserve source acceptance and C for
+valid programs, including ordinary calls, and keep the generic callee and
+lowering boundary.
+
+**Decision and evidence:** Use the existing ownership flow with a message
+result mode, checking each arm before its guard is restored. Preserve
+intermediate raw and nullable checks. Resolve arithmetic by the value's
+underlying operation and the concrete result, keeping the written report
+span. Reuse the exact indexed projection. Extend the existing fold-only
+walk and apply the existing enum judgment to a written postfix receiver.
+The red overlay `b902d7d3520be12fe2b95be9f8aeaa392304b723` adds only test
+blob `dae9436904bf7915b487a90c4a175d360a01041d` to the first green tree.
+All ten new groups failed as expected while the original fifty passed.
+
+**Rejected alternatives:** Replaying guards after the read can restore
+facts invalidated by an arm. Re-running the expression walk can change
+read or move accounting. Recomputing a rejected type from declaration
+fallbacks loses the resolved left operand. A full constant-expression
+typing pass could change existing fold and qualified-label judgments.
+None is needed to preserve the approved behavior.
+
+**Confidence and hardening:** High, subject to the focused green suite and
+re-review. The blind challenger confirmed the same bounded remedies and
+identified the key isolation check: message mode applies only to the
+result and its arms, never a condition or intermediate read. Reopen if an
+accepted control changes C, a failed operation gains a dependent report,
+an ordinary callee is displaced, or a repair needs new lowering.
+
+The emission audit independently confirmed the shift defect generated C
+that failed strict builds on host, nix20 and freestanding. It found no
+other candidate-only strict C failure. Opaque raw sums and opaque messages
+read through an inferred local or conditional can already produce
+ill-typed C on both compilers. They follow the documented projection and
+lowering limits.
+
+The postfix repair's first version incorrectly treated a resolved binding in
+`Probe.Library.Choice` as an enum member because `Probe.Library` also
+declared an enum named `Choice`. The base strict-built the control. Red
+tree `b215eb963c53e6adac15664daa081cef0ab0da6b` reports `E10212` on its valid
+field. Keep the resolved type before applying the existing diagnostic-only
+enum judgment. This is the same lookup-priority ruling and needs no new
+resolution path.
+
+The bounded re-review confirmed the earlier fixes and identified three
+remaining cases. These use the same delegated authority: judge a literal
+null arm by its conditional's already-settled nullability, preserve the
+arithmetic audit's typed recovery in enclosing operations, and extend the
+scoped enum walk to the remaining ordinary expression children of a
+folded array. This keeps both the existing conditional settlement and
+the qualified-case-label policy. Replaying flow or retyping fold-only
+expressions would introduce unrelated rules. Red tree
+`a0db45cc2b9ea06dea8c7171bd18963f78e30a99` adds only the three test groups
+to `2b6d0fe3`; those three failed and the existing 61 passed.
+
+The independent memory check built four valid host controls with non-PIE
+ASan and leak detection. Each exited 0 with the expected output and
+byte-identical baseline C.
+
+Repair tree `205d0c0717c1dc1d29bade94ffe466c7d5ce7b22` passed
+64/64 diagnostic tests, 26/26 B1/G0 tests, 71/71 per-instance tests, and the
+frozen-spec check. Test blob `50cc8fee992932ef496f6c47c880c572725f5f11`
+matches the late red overlay. All 64 earlier C comparisons remained
+byte-identical. An additional host bare-empty `str`/`cstring` conditional
+matched the baseline C, strict-built, and exited 0.
+
+The covering gate then found two extra dependent reports in the existing
+`a_compound_store_beside_a_rejected_operand_adds_no_report` and
+`a_float_member_beside_an_integer_literal_reports_the_pair` unit tests.
+Keep the recovered type for enclosing value and operand-family judgments.
+Leave compound stores and ordering-pair conversions on their established
+error path when the operand already has a rejection. The narrowed repair
+`d5a512cf0920574f414eb09514ace4da9c01e6ec` passed all 632 library tests,
+64 diagnostic tests, 26 B1/G0 tests, 71 per-instance tests and the spec
+check without changing any test. On that exact compiler all 65 C units
+matched the baseline, 56 strict-built again, and the shift reported
+`E10218` before emission on each profile. The remaining nine pairs
+compare emission only. All three host corpus outputs matched their
+goldens, and six valid host controls ran with combined ASan, UBSan and
+leak checking, with the expected output and no sanitizer reports.
+Both limitations pages were rechecked: the
+existing parenthesized and conditional imported-enum dot cases remain
+accepted in both compilers.
+
+The scoped re-review of `d5a512cf` found four boundary cases. That tree's
+gate was stopped. Test-only overlay
+`2df445fb65a9ae1d8a22d978735ea6efc5709156` reproduced all four while the
+original 64 passed. The same delegated rulings apply: judge a null-only
+arm once while still walking its effects; use recorded arithmetic
+recovery before the nested switch fallback; keep independent operator
+family errors before suppressing compound pair/store errors; and respect
+ordinary declaration visibility in a folded path.
+
+Tree `0edd5cb3e294ec9eec484073f2878c60c158f25b` uses the exact red-tested
+blob `60e5c5470f806a67ec1ccbfb95f1f27d05db6df6`. It passed 632 library
+tests, 68 candidate diagnostics, 26 B1/G0 tests, 71 per-instance tests,
+and the frozen-spec check. All 65 previous C pairs remained byte-identical.
+Six new nested bare `str`/`cstring` pairs across host and both hosted
+profiles also matched and strict-built; both host controls ran clean
+with ASan, UBSan and leak checking. The shift still rejected before C on
+all four profiles. Known limitations: unchanged by this follow-up.
+
+The follow-up review confirmed RV-011 through RV-014 and found one
+remaining regression: the binding visibility check also hid qualified
+functions from the folder's enum-path validation. Ordinary reads and
+calls reach those signatures directly. The first fixture used a runtime
+qualified function value and exposed a separate baseline C emission
+limit. The fold-only fixture in red overlay
+`0fed1b7546c3b0f3258f1e7d65a5ff0e9c11d216` still reported `E10212`
+on both extents; all existing 68 tests passed. It keeps both folded
+controls and uses a qualified direct call for the runtime check.
+
+The signature correction in `f4574ef0` leaves global and constant
+bindings behind their existing visibility check. That review found
+that a qualified FFI block name and an unrecognized intrinsic could
+still hide a continued enum receiver. Test-only overlay
+`be58310ff13b4c5f4c663b116e6247b0f77f1c3a` proved both wrongful emissions;
+the real FFI signature control and the other 68 tests passed. The
+correction consults the actual signature or recognized intrinsic
+before skipping the receiver's enum judgment. The gate on `0edd5cb3`
+was stopped. Independent re-review passed both lookup corrections on
+`2b127e3dafb4f34e09cc9aa66982eaf269728ec9`.
+
+The compiler passed all 70 diagnostic cases with exact red-tested blob
+`08d19a312875078d6cb2c8df6b42f2feae2d9cd8`, plus 632 library tests, 26
+B1/G0 tests, 71 per-instance tests and the spec check. All 77 C comparisons
+were byte-identical: 66 strict-buildable pairs and 11 emission-only pairs.
+Folded function and FFI lookup controls strict-built on all four profiles;
+the host control ran successfully. The shift reports `E10218` before
+emission on all four profiles. The selected covering gate passed on
+`efda4abd930d096e3687a5020dd79fce607e5ca6`, which adds only the two
+known-limitations edits to the reviewed compiler tree: `check` (5,523
+Rust test passes), 20 UBSan suites and 48 ASan suites. The snapshot
+matched before and after the gate.
+
+The two new emission-only controls preserve a baseline limitation:
+with `enum Mode: u8 { low = 2, high = 5 }` in the caller and `func high()`
+in module `Mode.low`, `let callback = Mode.low.high;` emits
+`__cl_undeclared_Mode_low` for private and exported declarations. The
+same direct qualified call builds and runs on host. Both limitations
+pages now record the overlap and the direct-call workaround. Check for
+an existing tracker during issue close-out.

@@ -377,7 +377,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     segments: name.segments[..last].to_vec(),
                     span: name.span,
                 };
-                self.eval_qualified(&path, name.span);
+                self.eval_qualified(&path, name.span, true);
                 // The receiver is read for the call, so a possibly-null
                 // receiver reports like any other member read — the check
                 // covers the view-consuming intrinsics reached as dot calls

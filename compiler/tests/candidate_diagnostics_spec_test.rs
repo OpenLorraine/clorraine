@@ -1188,3 +1188,381 @@ fn should_keep_switching_on_a_generic_integer_sum() {
     );
     assert_run("switch-integer-sum", &source, "7\n", None);
 }
+
+#[test]
+fn should_judge_a_generic_shift_with_a_literal_left_operand() {
+    let mut mismatches = Vec::new();
+    for (tag, operator) in [("shift-left", "<<"), ("shift-right", ">>")] {
+        let shift = format!("1 {operator} count");
+        let receiver = format!("({shift})");
+        for (form, call, diagnostic, target) in [
+            ("condition", format!("assert({shift})"), CONDITION_ERROR, shift.as_str()),
+            ("dot-condition", format!("{receiver}.assert()"), CONDITION_ERROR, receiver.as_str()),
+            ("message", format!("panic({shift})"), "E10200:", shift.as_str()),
+        ] {
+            let source = program(
+                &format!("func check<T>(count: T): void {{ {call}; }}"),
+                "check<i32>(1);",
+            );
+            mismatches.push(rejection_mismatch(
+                &format!("{tag}-{form}"), &source, &[], diagnostic, &call, target,
+            ));
+        }
+    }
+    assert_no_mismatches(mismatches);
+}
+
+#[test]
+fn should_use_each_conditional_message_arms_own_nullability_and_guard() {
+    let source = program(
+        r#"import { toCString } from std.text;
+func check(choice: bool): void {
+    let text: cstring? = toCString("text");
+    let empty: cstring = null;
+    if (text != null) { assert(true, choice ? text : empty); }
+    true.assert(text != null ? text : empty);
+}"#,
+        "check(true); check(false);",
+    );
+    assert_run("conditional-cstring-message", &source, "", None);
+}
+
+#[test]
+fn should_keep_narrowing_inside_a_generic_message_conditional() {
+    let source = generic_message_program(
+        "import { String, stringOf } from std.text;",
+        "if (m != null) { assert(true, true ? m : m); }",
+        r#"let text: String? = stringOf("text"); probe<String?>(text);"#,
+    );
+    assert_run("generic-conditional-message", &source, "", None);
+}
+
+#[test]
+fn should_check_only_the_reachable_message_rule_for_a_generic_dot_receiver() {
+    let field = "struct Holder { assert: func(cstring): i32; }\nfunc show(m: cstring): i32 { return 0; }";
+    let cases = [
+        ("boolean", "check<bool>(true);", "E10010:", "probe.main.message"),
+        (
+            "field",
+            "check<Holder>(Holder { assert: show });",
+            CONDITION_ERROR,
+            "c",
+        ),
+    ];
+    let call = "c.assert(probe.main.message)";
+    assert_no_mismatches(cases.into_iter().map(|(tag, invocation, error, target)| {
+        let source = program(
+            &format!(
+                "{field}\nlet message: cstring? = null;\nfunc check<T>(c: T): void {{ {call}; }}"
+            ),
+            invocation,
+        );
+        rejection_mismatch(tag, &source, &[], error, call, target)
+    }));
+}
+
+#[test]
+fn should_judge_the_result_of_a_generic_operation_under_a_unary_operand() {
+    assert_no_mismatches(["-", "~"].into_iter().map(|operator| {
+        let operand = format!("{operator}(c.v + c.w)");
+        let body = format!("if ({operand}) {{ return; }}");
+        let source = program(
+            &format!("{INTEGER_PAIR}\nfunc check<T>(c: T): void {{ {body} }}"),
+            "check<Integers>(Integers { v: 1, w: 2 });",
+        );
+        rejection_mismatch(operator, &source, &[], CONDITION_ERROR, &body, &operand)
+    }));
+}
+
+#[test]
+fn should_keep_the_operator_error_through_unary_and_unsafe_wrappers() {
+    let cases = ["-(c.v + 1)", "~(c.v + 1)", "unsafe (-(c.v + 1))", "(unsafe (c.v + 1)) + c.w"];
+    assert_no_mismatches(cases.into_iter().map(|message| {
+        let call = format!("panic({message})");
+        let source = program(
+            &format!("struct Flag {{ v: bool; w: i32; }}\nfunc check<T>(c: T): void {{ {call}; }}"),
+            "check<Flag>(Flag { v: true, w: 2 });",
+        );
+        rejection_mismatch(
+            message, &source, &[], "E10222: operator '+' is not defined for 'bool'", &call, "c.v",
+        )
+    }));
+}
+
+#[test]
+fn should_judge_indexed_opaque_message_projections() {
+    assert_no_mismatches(MESSAGE_CALLS.into_iter().map(|(tag, prefix)| {
+        let call = format!("{prefix}c.v[0])");
+        let source = program(
+            &format!("struct Row {{ v: i32[2]; }}\nfunc check<T>(c: T): void {{ {call}; }}"),
+            "check<Row>(Row { v: [1, 2] });",
+        );
+        rejection_mismatch(tag, &source, &[], "E10200:", &call, "c.v[0]")
+    }));
+}
+
+#[test]
+fn should_keep_the_left_result_of_a_typed_nested_operator_rejection() {
+    let body = "if ((c.v + c.w) + c.z) { return; }";
+    let source = program(
+        &format!("struct Mixed {{ v: i32; w: i32; z: f64; }}\nfunc check<T>(c: T): void {{ {body} }}"),
+        "check<Mixed>(Mixed { v: 1, w: 2, z: 3.0 });",
+    );
+    assert_no_mismatches([rejection_reports_mismatch(
+        "nested-typed-condition", &source, &[],
+        (&["E10200: cannot convert 'i32' to 'f64' implicitly", CONDITION_ERROR], true),
+        body, "(c.v + c.w) + c.z",
+    )]);
+}
+
+#[test]
+fn should_reject_a_continued_enum_path_inside_folded_type_and_array_operands() {
+    let declarations = [
+        "struct Frame { bytes: u8[sizeof(u8[usize(Mode.low.high)])]; }",
+        "enum Choice: u8 { value = sizeof(u8[usize(Mode.low.high)]) }",
+        "struct Frame { bytes: u8[len([Mode.low.high])]; }",
+    ];
+    assert_no_mismatches(declarations.into_iter().map(|declaration| {
+        let source = program(&format!("{LOCAL_MODES}\n{declaration}"), "");
+        rejection_reports_mismatch(
+            declaration, &source, &[], (&["E10212: 'high' is not a member of "], false),
+            declaration, "Mode.low.high",
+        )
+    }));
+}
+
+#[test]
+fn should_reject_a_postfix_continuation_of_each_enum_member_spelling() {
+    let mut mismatches = Vec::new();
+    for (spelling, declarations, base, modules) in MODE_SPELLINGS {
+        let continuation = format!("({base}.low).high");
+        for (kind, expression) in [
+            ("value", continuation.clone()),
+            ("receiver", format!("{continuation}.len()")),
+        ] {
+            let source = program(declarations, &format!("let selected = {expression};"));
+            mismatches.push(rejection_reports_mismatch(
+                &format!("{spelling}-{kind}"), &source, modules,
+                (&["E10212: 'high' is not a member of "], false), &expression, &continuation,
+            ));
+        }
+    }
+    assert_no_mismatches(mismatches);
+}
+
+#[test]
+fn should_preserve_a_real_module_binding_with_an_enum_shaped_prefix() {
+    let modules = [
+        ("enum.clo", "module Probe.Library;\nexport enum Choice: u8 { blue }\n"),
+        (
+            "value.clo",
+            "module Probe.Library.Choice;\n\
+             export struct Record { value: i32; }\n\
+             export let blue: Record = Record { value: 3 };\n",
+        ),
+    ];
+    let source = program("", "assert((Probe.Library.Choice.blue).value == 3);");
+    let tag = "enum-shaped-module-binding";
+    let scratch = emit(tag, &source, &modules);
+    assert_run_emitted(tag, &scratch, "", None);
+}
+
+#[test]
+fn should_reject_a_null_arm_of_an_explicitly_nullable_message() {
+    let messages = [
+        ("String?", "String, stringOf", "stringOf(\"text\")"),
+        ("cstring?", "toCString", "toCString(\"text\")"),
+    ];
+    let mut mismatches = Vec::new();
+    for (ty, imports, value) in messages {
+        for (form, prefix) in MESSAGE_CALLS {
+            let call = format!("{prefix}false ? text : null)");
+            let source = program(
+                &format!("import {{ {imports} }} from std.text;"),
+                &format!("let text: {ty} = {value};\n    if (text != null) {{ {call}; }}"),
+            );
+            mismatches.push(rejection_mismatch(
+                &format!("{ty}-{form}"), &source, &[], "E10010:", &call, "null",
+            ));
+        }
+    }
+    assert_no_mismatches(mismatches);
+}
+
+#[test]
+fn should_use_the_known_inner_result_in_arithmetic_and_comparison() {
+    let operation = "(unsafe (-(c.v + 1)))";
+    let cases = [
+        (
+            format!("if ({operation} + c.w) {{ return; }}"),
+            vec!["E10200: cannot convert 'f64' to 'i32' implicitly", CONDITION_ERROR],
+        ),
+        (
+            format!("let equal = {operation} == c.flag;"),
+            vec!["E10200: cannot convert 'f64' to 'i32' implicitly"],
+        ),
+    ];
+    assert_no_mismatches(cases.into_iter().map(|(body, reports)| {
+        let source = program(
+            &format!(
+                "struct Pair {{ v: f64; w: f64; flag: bool; }}\n\
+                 func check<T>(c: T): void {{ {body} }}"
+            ),
+            "check<Pair>(Pair { v: 1.0, w: 2.0, flag: true });",
+        );
+        rejection_reports_mismatch(
+            &body, &source, &[], (&reports, true), &body, &body,
+        )
+    }));
+}
+
+#[test]
+fn should_check_nested_expression_paths_in_fold_only_array_elements() {
+    let mut mismatches = Vec::new();
+    for element in [
+        "(Mode.low).high",
+        "unsafe (Mode.low.high)",
+        "true ? Mode.low.high : Mode.low",
+        "first(Mode.low.high)",
+    ] {
+        let extent = format!("len([{element}])");
+        let source = program(
+            &format!(
+                "{LOCAL_MODES}\nfunc first(value: Mode): Mode {{ return value; }}\n\
+                 struct Frame {{ bytes: u8[{extent}]; }}"
+            ),
+            "",
+        );
+        mismatches.push(rejection_reports_mismatch(
+            element, &source, &[], (&["E10212: 'high' is not a member of "], false),
+            &extent, element,
+        ));
+    }
+    assert_no_mismatches(mismatches);
+}
+
+#[test]
+fn should_judge_a_nested_null_arm_once_using_the_settled_message_type() {
+    let arm = "(flag ? null : null)";
+    let call = format!("assert(true, flag ? text : {arm})");
+    let run = "check(true); check(false);";
+    let nullable = program(
+        &format!(
+            "import {{ toCString }} from std.text;\n\
+             func check(flag: bool): void {{ let text: cstring? = toCString(\"text\"); \
+             if (text != null) {{ {call}; }} }}"
+        ),
+        run,
+    );
+    assert_no_mismatches([rejection_mismatch(
+        "nested-nullable-message", &nullable, &[], "E10010:", &call, arm,
+    )]);
+    for ty in ["str", "cstring"] {
+        let source = program(
+            &format!("func check(flag: bool): void {{ let text: {ty} = null; {call}; }}"),
+            run,
+        );
+        let scratch = emit(ty, &source, &[]);
+        assert_run_emitted(ty, &scratch, "", None);
+    }
+}
+
+#[test]
+fn should_use_the_recovered_inner_type_in_a_nested_switch() {
+    let body = "switch ((c.v + c.w) + c.n) { case 0: return; }";
+    let source = program(
+        &format!(
+            "struct Values {{ v: i32; w: f64; n: i32; }}\n\
+             func check<T>(c: T): void {{ {body} }}"
+        ),
+        "check<Values>(Values { v: 1, w: 2.0, n: 3 });",
+    );
+    assert_no_mismatches([rejection_mismatch(
+        "switch-recovery", &source, &[], "E10200: cannot convert 'i32' to 'f64' implicitly",
+        body, "c.v",
+    )]);
+}
+
+#[test]
+fn should_report_the_independent_bad_operand_of_a_compound_store() {
+    let body = "z += (left + right);";
+    let source = program(
+        &format!(
+            "func check<A, B, C>(flag: A, left: B, right: C): void {{ let z = flag; {body} }}"
+        ),
+        "check<bool, i32, f64>(true, 1, 2.0);",
+    );
+    assert_no_mismatches([rejection_reports_mismatch(
+        "compound-bad-target", &source, &[],
+        (&["E10200: cannot convert 'i32' to 'f64' implicitly", "E10222: operator '+' is not defined for 'bool'"], true),
+        body, body,
+    )]);
+}
+
+#[test]
+fn should_not_let_a_private_constant_hide_a_continued_enum_path() {
+    let private = [("const.clo", "module Mode.low;\nconst high: usize = 6;\n")];
+    let exported = [("const.clo", "module Mode.low;\nexport const high: usize = 6;\n")];
+    let mut mismatches = Vec::new();
+    for declaration in [
+        "struct Frame { bytes: u8[Mode.low.high]; }",
+        "enum Result: u8 { value = Mode.low.high }",
+    ] {
+        let source = program(&format!("{LOCAL_MODES}\n{declaration}"), "");
+        mismatches.push(rejection_mismatch(
+            declaration, &source, &private, "E10212: 'high' is not a member of ",
+            declaration, "Mode.low.high",
+        ));
+        let scratch = emit(declaration, &source, &exported);
+        assert_run_emitted(declaration, &scratch, "", None);
+    }
+    assert_no_mismatches(mismatches);
+}
+
+#[test]
+fn should_keep_ordinary_qualified_function_resolution_inside_fold_only_arrays() {
+    let modules = [
+        ("handle.clo", "module Mode.low;\nfunc high(): i32 { return 5; }\n"),
+        ("number.clo", "module Mode.low.high;\nfunc number(): i32 { return 6; }\n"),
+    ];
+    let source = program(
+        &format!(
+            "{LOCAL_MODES}\n\
+             struct ValueLength {{ bytes: u8[len([Mode.low.high])]; }}\n\
+             struct CallLength {{ bytes: u8[len([Mode.low.high.number()])]; }}"
+        ),
+        "assert(Mode.low.high.number() == 6);\n\
+         assert(sizeof(ValueLength) == 1);\n\
+         assert(sizeof(CallLength) == 1);",
+    );
+    let tag = "fold-only-qualified-functions";
+    let scratch = emit(tag, &source, &modules);
+    assert_run_emitted(tag, &scratch, "", None);
+}
+
+#[test]
+fn should_still_check_an_enum_receiver_when_a_call_only_declaration_is_not_a_callee() {
+    let modules = [(
+        "declarations.clo",
+        "module Mode.low.high;\n\
+         ffi library { func foreignValue(): i32; }\n\
+         intrinsic func unknownIntrinsic(): i32;\n",
+    )];
+    let mut mismatches = Vec::new();
+    for call in ["Mode.low.high.library()", "Mode.low.high.unknownIntrinsic()"] {
+        let declaration = format!("struct Frame {{ bytes: u8[len([{call}])]; }}");
+        let source = program(&format!("{LOCAL_MODES}\n{declaration}"), "");
+        mismatches.push(rejection_mismatch(
+            call, &source, &modules, "E10212: 'high' is not a member of 'Mode'",
+            &declaration, call,
+        ));
+    }
+    let source = program(
+        &format!("{LOCAL_MODES}\nstruct Frame {{ bytes: u8[len([Mode.low.high.foreignValue()])]; }}"),
+        "assert(sizeof(Frame) == 1);",
+    );
+    let tag = "fold-only-ffi-signature";
+    let scratch = emit(tag, &source, &modules);
+    assert_run_emitted(tag, &scratch, "", None);
+    assert_no_mismatches(mismatches);
+}

@@ -174,6 +174,9 @@ Examples include:
   `E10200`; a float member is reported (issue #217).
 - A function name as a dot-call receiver (`dbl.ap(3)`) emits C that does
   not build; call `ap(dbl, 3)` (issue #218).
+- A qualified function used as a value (`let f = Mode.low.high;`) can fail
+  the C build when its module path is also an enum member (`Mode.low`).
+  Call it directly or use a local forwarding function as the value.
 - A dot call on an enum member with a function of that name
   (`Color.green.name()` with `func name(c: Color)`) is rejected in every
   spelling; call `name(Color.green)` (issues #244, #259).
@@ -198,9 +201,9 @@ Examples include:
   `case lib.Color.blue:` (`E10224`). All but the assignment and the label do
   not build, except `q.assert(m)` and `(Color.red).assert(m)`, which build,
   assert the member's integer value, and skip `m` (issue #258).
-- `panic(c.m)` can emit C that does not build if the field's text type is
-  known only at a generic instance. Read it in a concrete helper or pass
-  its value as a typed message parameter.
+- A `panic` message that reads a field known only at a generic instance
+  can emit C that does not build, including through a raw sum or an inferred
+  local. Read the field in a concrete helper or pass a typed message parameter.
 - A generic `switch` on a call over a member read (`id(c.v)`, `c.v.val()`),
   a conditional of member reads, arithmetic over indexed reads, an operation
   of two operations, or a negated operation, at a float or struct member,

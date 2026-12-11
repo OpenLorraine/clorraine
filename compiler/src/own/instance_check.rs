@@ -70,11 +70,14 @@ pub fn check(
     // The arithmetic audit runs first: a comparison or unary operator whose
     // operand is an operation an instance rejected has no operand type there,
     // so it adds no dependent report.
-    let rejected_arithmetic = check_opaque_arithmetic(program, sema, mono, diagnostics);
-    check_opaque_comparisons(program, sema, mono, &rejected_arithmetic, diagnostics);
-    check_opaque_unaries(program, sema, mono, &rejected_arithmetic, diagnostics);
-    check_opaque_conditions(program, sema, mono, &rejected_arithmetic, diagnostics);
-    check_intrinsic_messages(program, sema, mono, &rejected_arithmetic, intrinsic_message_narrowing, diagnostics);
+    let operation_types = OperationTypeCache::default();
+    let rejected_arithmetic = check_opaque_arithmetic(program, sema, mono, &operation_types, diagnostics);
+    check_opaque_comparisons(program, sema, mono, &rejected_arithmetic, &operation_types, diagnostics);
+    check_opaque_unaries(program, sema, mono, &rejected_arithmetic, &operation_types, diagnostics);
+    check_opaque_conditions(program, sema, mono, &rejected_arithmetic, &operation_types, diagnostics);
+    check_intrinsic_messages(
+        program, sema, mono, &rejected_arithmetic, &operation_types, intrinsic_message_narrowing, diagnostics,
+    );
     // A `switch` an instance rejects leaves its labels unjudged there, as the
     // concrete `switch` does, so the label conversions see those labels as
     // rejected values.
@@ -3836,10 +3839,10 @@ fn check_opaque_arithmetic(
     program: &ProgramInfo,
     sema: &SemaOutput,
     mono: &Monomorphization,
+    cache: &OperationTypeCache,
     diagnostics: &mut Diagnostics,
 ) -> Vec<RejectedOperation> {
     let mut rejected: Vec<RejectedOperation> = Vec::new();
-    let cache = OperationTypeCache::default();
     for operation in &sema.opaque_arithmetic {
         let Some(Callee::User(decl)) = program.callee(&operation.function) else {
             continue;
@@ -3854,27 +3857,31 @@ fn check_opaque_arithmetic(
             // An operand that is an operation typed with a declaration
             // fallback takes the type the instance computes for it, when it
             // computes one, as the concrete operator types `(a + b)`.
-            let computed = |operand: &crate::sema::OpaqueOperand| {
+            let rejection = |span| rejected.iter().find(|entry| entry.is(index, span));
+            let left_rejection = rejection(operation.left.span);
+            let right_rejection = rejection(operation.right.span);
+            let computed = |operand: &crate::sema::OpaqueOperand, rejection: Option<&RejectedOperation>| {
+                if let Some(entry) = rejection {
+                    return entry.result.clone();
+                }
                 if operand.literal || !fallback_operation_value(sema, &operation.function, operand.span) {
                     return None;
                 }
-                operation_instance_type(sema, &operation.function, operand.span, &bindings, index, &cache)
+                operation_instance_type(sema, &operation.function, operand.span, &bindings, index, cache)
             };
-            let left_computed = computed(&operation.left);
-            let right_computed = computed(&operation.right);
+            let left_computed = computed(&operation.left, left_rejection);
+            let right_computed = computed(&operation.right, right_rejection);
             let left = left_computed
                 .clone()
                 .unwrap_or_else(|| resolve_opaque_operand(sema, &operation.function, &operation.left, &bindings));
             let right = right_computed
                 .clone()
                 .unwrap_or_else(|| resolve_opaque_operand(sema, &operation.function, &operation.right, &bindings));
-            // An operand that is an operation already rejected here is
-            // treated as an error. `+ - * /` then judge nothing more;
-            // `% & | ^ << >>` still require the other operand to be an
-            // integer, so only that operand is judged.
-            let is_rejected = |operand: Span| rejected.iter().any(|entry| entry.is(index, operand));
-            let left_dependent = is_rejected(operation.left.span);
-            let right_dependent = is_rejected(operation.right.span);
+            // An untyped rejection leaves only the independent integer
+            // operand check. A typed rejection can still settle the
+            // operator's operand families.
+            let left_dependent = left_rejection.is_some_and(|entry| entry.result.is_none());
+            let right_dependent = right_rejection.is_some_and(|entry| entry.result.is_none());
             let open = |ty: &Ty| ty.is_unknown() || ty.is_param();
             let numeric = matches!(
                 operation.op,
@@ -3920,6 +3927,11 @@ fn check_opaque_arithmetic(
                     operator_report(&right, operation.right.span)
                 };
                 (Some(report), false)
+            } else if operation.compound && (left_rejection.is_some() || right_rejection.is_some()) {
+                // The operands belong to the operator's families, but
+                // their recovery types do not justify another pair or
+                // store-back diagnostic.
+                (None, false)
             } else if unified_here(&operation.left, &left, &left_computed)
                 && unified_here(&operation.right, &right, &right_computed)
                 && crate::sema::numeric_pair_rejected(operation.op, &left, &right)
@@ -3941,21 +3953,15 @@ fn check_opaque_arithmetic(
                 }
                 continue;
             };
-            rejected.push(RejectedOperation {
-                instance: index,
-                span: operation.span,
-                typed,
-            });
-            // A `-` or `~` around the rejected operation is its dependent
-            // as well, however many are stacked.
-            let mut inner = operation.span;
-            while let Some((whole, _)) = sema.opaque_negations.iter().find(|(_, operand)| *operand == inner) {
-                rejected.push(RejectedOperation {
-                    instance: index,
-                    span: *whole,
-                    typed,
-                });
-                inner = *whole;
+            let result = typed.then_some(left);
+            // Later operations and the other audits must see the rejected
+            // value's actual result (or lack of one), through wrappers too.
+            let mut value = Some(operation.span);
+            while let Some(span) = value {
+                rejected.push(RejectedOperation { instance: index, span, result: result.clone() });
+                cache.borrow_mut().insert((index, site_key(&operation.function, span)), result.clone());
+                value = sema.opaque_operation_wrappers.iter()
+                    .find_map(|&(whole, inner)| (inner == span).then_some(whole));
             }
             let Some(report) = report else {
                 continue;
@@ -4072,13 +4078,11 @@ fn float_member_pairs_fitting_literal(
 struct RejectedOperation {
     /// The instance's index in the monomorphization's instance list.
     instance: usize,
-    /// The operation's span, or that of a `-` or `~` stacked around it.
+    /// The operation's span or the span of a wrapper around it.
     span: Span,
-    /// True when the concrete checker still gives the rejected value a type:
-    /// a pair that does not unify keeps the left operand's type, while an
-    /// operator rejected for its own operands, or an operation rejected
-    /// through an operand, has none.
-    typed: bool,
+    /// A pair that does not unify keeps the computed left operand's type.
+    /// An unsupported operand or a dependency without a type gives no result.
+    result: Option<Ty>,
 }
 
 impl RejectedOperation {
@@ -4177,7 +4181,7 @@ fn operation_value<'a>(sema: &'a SemaOutput, function: &str, span: Span) -> Opti
         {
             return Some(operation);
         }
-        let (_, operand) = sema.opaque_negations.iter().find(|(whole, _)| *whole == inner)?;
+        let (_, operand) = sema.opaque_operation_wrappers.iter().find(|(whole, _)| *whole == inner)?;
         inner = *operand;
     }
 }
@@ -4207,7 +4211,7 @@ fn fallback_operation_value(sema: &SemaOutput, function: &str, span: Span) -> bo
                 || (operation.right.literal && parameter(&operation.left));
             return !(shift || literal_beside_parameter);
         }
-        match sema.opaque_negations.iter().find(|(whole, _)| *whole == inner) {
+        match sema.opaque_operation_wrappers.iter().find(|(whole, _)| *whole == inner) {
             Some((_, operand)) => inner = *operand,
             None => return false,
         }
@@ -4267,7 +4271,10 @@ fn compute_operation_instance_type(
         if operand.literal {
             return None;
         }
-        let ty = if fallback_operation_value(sema, function, operand.span) {
+        let cached = cache.borrow().get(&(instance, site_key(function, operand.span))).cloned();
+        let ty = if let Some(known) = cached {
+            known?
+        } else if fallback_operation_value(sema, function, operand.span) {
             operation_instance_type(sema, function, operand.span, bindings, instance, cache)?
         } else {
             resolve_opaque_operand(sema, function, operand, bindings)
@@ -4293,7 +4300,9 @@ fn compute_operation_instance_type(
         (true, false) => {
             let right = resolve(&operation.right)?;
             if matches!(operation.op, BinaryOp::Shl | BinaryOp::Shr) {
-                return None;
+                // The concrete shift retains the left type. Its literal
+                // takes the type of the resolved integer count.
+                return right.is_integer().then_some(right);
             }
             if let Some(pointer) = crate::sema::pointer_arithmetic(operation.op, &literal, &right) {
                 return Some(pointer);
@@ -4350,10 +4359,10 @@ fn check_opaque_comparisons(
     sema: &SemaOutput,
     mono: &Monomorphization,
     rejected_arithmetic: &[RejectedOperation],
+    cache: &OperationTypeCache,
     diagnostics: &mut Diagnostics,
 ) {
     let mut reported = BTreeSet::new();
-    let cache = OperationTypeCache::default();
     for comparison in &sema.opaque_comparisons {
         let Some(Callee::User(decl)) = program.callee(&comparison.function) else {
             continue;
@@ -4363,14 +4372,12 @@ fn check_opaque_comparisons(
             if instance.function != comparison.function {
                 continue;
             }
-            let untyped = |operand: &crate::sema::OpaqueOperand| {
-                rejected_arithmetic
-                    .iter()
-                    .any(|entry| entry.is(index, operand.span) && !entry.typed)
+            let rejection = |operand: &crate::sema::OpaqueOperand| {
+                rejected_arithmetic.iter().find(|entry| entry.is(index, operand.span))
             };
-            let untyped = (untyped(&comparison.left), untyped(&comparison.right));
+            let rejections = (rejection(&comparison.left), rejection(&comparison.right));
             let bindings = crate::types::instance_bindings(&params, &instance.args);
-            let Some(report) = comparison_report(sema, comparison, &bindings, untyped, (index, &cache)) else {
+            let Some(report) = comparison_report(sema, comparison, &bindings, rejections, (index, cache)) else {
                 continue;
             };
             if reported.insert(site_key(&comparison.function, comparison.left.span)) {
@@ -4383,19 +4390,19 @@ fn check_opaque_comparisons(
 
 /// The report one comparison owes at one instance, if any.
 ///
-/// `untyped` flags the left and the right operand when it is an operation
-/// the instance rejected without a type.
+/// A rejected operand keeps the type the arithmetic audit gave it, or is
+/// unknown when the rejection was untyped.
 fn comparison_report(
     sema: &SemaOutput,
     comparison: &crate::sema::OpaqueComparison,
     bindings: &BTreeMap<String, Ty>,
-    untyped: (bool, bool),
+    rejected: (Option<&RejectedOperation>, Option<&RejectedOperation>),
     (instance, cache): (usize, &OperationTypeCache),
 ) -> Option<Diagnostic> {
     let function = comparison.function.as_str();
-    let resolve = |operand: &crate::sema::OpaqueOperand, untyped: bool| -> Ty {
-        if untyped {
-            return Ty::unknown();
+    let resolve = |operand: &crate::sema::OpaqueOperand, rejection: Option<&RejectedOperation>| -> Ty {
+        if let Some(entry) = rejection {
+            return entry.result.clone().unwrap_or_else(Ty::unknown);
         }
         let ty = resolve_opaque_operand(sema, function, operand, bindings);
         // A literal takes an integer sibling's type and keeps its own `i32`
@@ -4409,14 +4416,17 @@ fn comparison_report(
     // (`(x + y) < z`) takes the type the instance computes for it, as the
     // concrete operator types `(a + b)`, whenever the instance computes one;
     // every rule below then judges that type.
-    let computed = |operand: &crate::sema::OpaqueOperand, untyped: bool| {
-        if untyped || operand.literal || !fallback_operation_value(sema, function, operand.span) {
+    let computed = |operand: &crate::sema::OpaqueOperand, rejection: Option<&RejectedOperation>| {
+        if let Some(entry) = rejection {
+            return entry.result.clone();
+        }
+        if operand.literal || !fallback_operation_value(sema, function, operand.span) {
             return None;
         }
         operation_instance_type(sema, function, operand.span, bindings, instance, cache)
     };
-    let left_computed = computed(&comparison.left, untyped.0);
-    let right_computed = computed(&comparison.right, untyped.1);
+    let left_computed = computed(&comparison.left, rejected.0);
+    let right_computed = computed(&comparison.right, rejected.1);
     // An operand the declaration could not type: a type-parameter value, a
     // member read on an opaque base, or an operation whose type only the
     // instance computes, but not a literal and not an operation value left
@@ -4427,8 +4437,8 @@ fn comparison_report(
                 && (operand.ty.is_param() || operand.member.is_some())
                 && !fallback_operation_value(sema, function, operand.span)
     };
-    let left = left_computed.clone().unwrap_or_else(|| resolve(&comparison.left, untyped.0));
-    let right = right_computed.clone().unwrap_or_else(|| resolve(&comparison.right, untyped.1));
+    let left = left_computed.clone().unwrap_or_else(|| resolve(&comparison.left, rejected.0));
+    let right = right_computed.clone().unwrap_or_else(|| resolve(&comparison.right, rejected.1));
     if let Some(left_rejected) = crate::sema::rejected_comparison_operand(comparison.op, &left, &right) {
         let (operand, ty, computed) = if left_rejected {
             (&comparison.left, &left, &left_computed)
@@ -4476,6 +4486,11 @@ fn comparison_report(
             )
         }
         _ => {
+            // A recovery type can settle an operand's family, but does not
+            // justify a second numeric-pair report on a rejected value.
+            if rejected.0.is_some() || rejected.1.is_some() {
+                return None;
+            }
             // Only a pair the declaration could not judge is judged here.
             let judged_here = open(&comparison.left, &left_computed) || open(&comparison.right, &right_computed);
             let typed = |operand: &crate::sema::OpaqueOperand, computed: &Option<Ty>| {
@@ -4520,31 +4535,31 @@ fn check_opaque_unaries(
     sema: &SemaOutput,
     mono: &Monomorphization,
     rejected_arithmetic: &[RejectedOperation],
+    cache: &OperationTypeCache,
     diagnostics: &mut Diagnostics,
 ) {
     let mut reported = BTreeSet::new();
-    let cache = OperationTypeCache::default();
     for unary in &sema.opaque_unaries {
         let Some(Callee::User(decl)) = program.callee(&unary.function) else {
             continue;
         };
-        let fallback = fallback_operation_value(sema, &unary.function, unary.operand.span);
+        let operation = operation_value(sema, &unary.function, unary.operand.span);
         let params = type_param_names(&decl.type_params);
         for (index, instance) in mono.instances().iter().enumerate() {
             if instance.function != unary.function {
                 continue;
             }
-            if rejected_arithmetic
-                .iter()
-                .any(|entry| entry.is(index, unary.operand.span) && !entry.typed)
-            {
+            let rejection = rejected_arithmetic.iter().find(|entry| entry.is(index, unary.operand.span));
+            if rejection.is_some_and(|entry| entry.result.is_none()) {
                 continue;
             }
             let bindings = crate::types::instance_bindings(&params, &instance.args);
             // An operation value typed with a declaration fallback is judged
             // by the type the instance computes for it, when it computes one.
-            let operand = if fallback {
-                match operation_instance_type(sema, &unary.function, unary.operand.span, &bindings, index, &cache) {
+            let operand = if let Some(result) = rejection.and_then(|entry| entry.result.as_ref()) {
+                result.clone()
+            } else if operation.is_some() {
+                match operation_instance_type(sema, &unary.function, unary.operand.span, &bindings, index, cache) {
                     Some(computed) => computed,
                     None => continue,
                 }
@@ -4590,10 +4605,10 @@ fn check_opaque_conditions(
     sema: &SemaOutput,
     mono: &Monomorphization,
     rejected_arithmetic: &[RejectedOperation],
+    cache: &OperationTypeCache,
     diagnostics: &mut Diagnostics,
 ) {
     let mut reported = BTreeSet::new();
-    let cache = OperationTypeCache::default();
     for condition in &sema.opaque_conditions {
         let Some(Callee::User(decl)) = program.callee(&condition.function) else {
             continue;
@@ -4607,7 +4622,7 @@ fn check_opaque_conditions(
             let rejection = rejected_arithmetic
                 .iter()
                 .find(|entry| entry.is(index, condition.value));
-            if rejection.is_some_and(|entry| !entry.typed) {
+            if rejection.is_some_and(|entry| entry.result.is_none()) {
                 continue;
             }
             let bindings = crate::types::instance_bindings(&params, &instance.args);
@@ -4615,9 +4630,9 @@ fn check_opaque_conditions(
                 // An operation rejected because its operands do not unify
                 // keeps its left operand's type; an accepted one is a number
                 // or a pointer.
-                (Some(operation), Some(_)) => resolve_opaque_operand(sema, &condition.function, &operation.left, &bindings),
+                (_, Some(entry)) => entry.result.clone().unwrap_or_else(Ty::unknown),
                 (Some(_), None) => operation_instance_type(
-                    sema, &condition.function, condition.value, &bindings, index, &cache,
+                    sema, &condition.function, condition.value, &bindings, index, cache,
                 )
                 .unwrap_or_else(Ty::unknown),
                 (None, _) => resolve_opaque_operand(sema, &condition.function, &condition.operand, &bindings),
@@ -4644,10 +4659,10 @@ fn check_intrinsic_messages(
     sema: &SemaOutput,
     mono: &Monomorphization,
     rejected_arithmetic: &[RejectedOperation],
+    cache: &OperationTypeCache,
     narrowing: &BTreeMap<crate::sema::IntrinsicMessageSite, bool>,
     diagnostics: &mut Diagnostics,
 ) {
-    let cache = OperationTypeCache::default();
     for (site, message) in &sema.opaque_intrinsic_messages {
         let Some(Callee::User(decl)) = program.callee(&message.function) else {
             continue;
@@ -4659,7 +4674,7 @@ fn check_intrinsic_messages(
                 continue;
             }
             let rejection = rejected_arithmetic.iter().find(|entry| entry.is(index, message.value));
-            if rejection.is_some_and(|entry| !entry.typed) {
+            if rejection.is_some_and(|entry| entry.result.is_none()) {
                 continue;
             }
             let bindings = crate::types::instance_bindings(&params, &instance.args);
@@ -4667,9 +4682,9 @@ fn check_intrinsic_messages(
                 continue;
             }
             let ty = match (operation, rejection) {
-                (Some(operation), Some(_)) => resolve_opaque_operand(sema, &message.function, &operation.left, &bindings),
+                (_, Some(entry)) => entry.result.clone().unwrap_or_else(Ty::unknown),
                 (Some(_), None) => operation_instance_type(
-                    sema, &message.function, message.value, &bindings, index, &cache,
+                    sema, &message.function, message.value, &bindings, index, cache,
                 )
                 .unwrap_or_else(Ty::unknown),
                 (None, _) => resolve_opaque_operand(sema, &message.function, &message.operand, &bindings),
@@ -4730,9 +4745,8 @@ fn check_opaque_switches(
             if instance.function != switch.function {
                 continue;
             }
-            let rejection = rejected_arithmetic
-                .iter()
-                .find(|entry| entry.is(index, switch.value));
+            let rejection = |span| rejected_arithmetic.iter().find(|entry| entry.is(index, span));
+            let scrutinee_rejection = rejection(switch.value);
             // An operation the instance rejected without a type has already
             // reported; as in the concrete `switch`, its labels are not
             // judged against it.
@@ -4740,19 +4754,22 @@ fn check_opaque_switches(
                 unjudged_labels.extend(switch.labels.iter().map(|&span| RejectedOperation {
                     instance: index,
                     span,
-                    typed: false,
+                    result: None,
                 }));
             };
-            if rejection.is_some_and(|entry| !entry.typed) {
+            if scrutinee_rejection.is_some_and(|entry| entry.result.is_none()) {
                 unjudged(&mut unjudged_labels);
                 continue;
             }
             let bindings = crate::types::instance_bindings(&params, &instance.args);
-            let scrutinee = match (operation, rejection) {
-                (Some(operation), Some(_)) => {
-                    switch_operand_type(sema, &switch.function, &operation.left, &bindings, 0)
+            let recovered = |span| {
+                rejection(span).map(|entry| entry.result.clone().unwrap_or_else(Ty::unknown))
+            };
+            let scrutinee = match (operation, scrutinee_rejection) {
+                (_, Some(entry)) => entry.result.clone().unwrap_or_else(Ty::unknown),
+                (Some(operation), None) => {
+                    switch_operation_type(sema, &switch.function, operation, &bindings, &recovered, 0)
                 }
-                (Some(operation), None) => switch_operation_type(sema, &switch.function, operation, &bindings, 0),
                 (None, _) => resolve_opaque_operand(sema, &switch.function, &switch.operand, &bindings),
             };
             if open(&scrutinee) || is_switchable(&scrutinee) {
@@ -4789,12 +4806,14 @@ fn is_switchable(ty: &Ty) -> bool {
 /// value at one instance, as far as the `switch` rule needs it: the first
 /// written operand (only the left one for a shift) that is not an integer,
 /// an enum, or `bool`, else `i32`; unknown while an operand is still open.
-/// A literal operand takes its sibling's type, so it decides nothing.
+/// A literal operand takes its sibling's type, so it decides nothing. A
+/// rejected inner operand keeps the type recorded by the arithmetic audit.
 fn switch_operation_type(
     sema: &SemaOutput,
     function: &str,
     operation: &crate::sema::OpaqueArithmetic,
     bindings: &BTreeMap<String, Ty>,
+    recovered: &impl Fn(Span) -> Option<Ty>,
     depth: usize,
 ) -> Ty {
     let shift = matches!(operation.op, crate::ast::BinaryOp::Shl | crate::ast::BinaryOp::Shr);
@@ -4802,7 +4821,7 @@ fn switch_operation_type(
         .into_iter()
         .take(if shift { 1 } else { 2 })
         .filter(|operand| !operand.literal)
-        .map(|operand| switch_operand_type(sema, function, operand, bindings, depth))
+        .map(|operand| switch_operand_type(sema, function, operand, bindings, recovered, depth))
         .collect();
     if written.iter().any(|ty| ty.is_unknown() || ty.is_param()) {
         return Ty::unknown();
@@ -4814,23 +4833,26 @@ fn switch_operation_type(
 }
 
 /// The type one operand of a recorded operation has at one instance, for the
-/// `switch` rule: the operand's own resolution, or, for an operand that is
-/// itself a recorded operation (`c.v + c.w` in `(c.v + c.w) + c.v`), that
-/// operation's type. A chain deeper than [`RAW_CAST_OPERAND_DEPTH_LIMIT`]
-/// stays unknown.
+/// `switch` rule: use the audit's recovery type first, then the operand's
+/// own resolution or the type of its inner operation. A chain deeper than
+/// [`RAW_CAST_OPERAND_DEPTH_LIMIT`] stays unknown.
 fn switch_operand_type(
     sema: &SemaOutput,
     function: &str,
     operand: &crate::sema::OpaqueOperand,
     bindings: &BTreeMap<String, Ty>,
+    recovered: &impl Fn(Span) -> Option<Ty>,
     depth: usize,
 ) -> Ty {
+    if let Some(ty) = recovered(operand.span) {
+        return ty;
+    }
     let ty = resolve_opaque_operand(sema, function, operand, bindings);
     if !ty.is_unknown() || operand.member.is_some() || depth >= RAW_CAST_OPERAND_DEPTH_LIMIT {
         return ty;
     }
     match operation_value(sema, function, operand.span) {
-        Some(inner) => switch_operation_type(sema, function, inner, bindings, depth + 1),
+        Some(inner) => switch_operation_type(sema, function, inner, bindings, recovered, depth + 1),
         None => ty,
     }
 }
@@ -4954,7 +4976,7 @@ fn check_deferred_conversions(
             let sibling_untyped = conversion.sibling.is_some_and(|sibling| {
                 rejected_arithmetic
                     .iter()
-                    .any(|entry| entry.is(index, sibling) && !entry.typed)
+                    .any(|entry| entry.is(index, sibling) && entry.result.is_none())
             });
             // The instance's bindings include the element placeholder
             // (`#element of T`), so a source written as an element of the

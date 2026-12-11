@@ -54,6 +54,7 @@ rulings without enlarging the modification set.
 | [Current state](02-current-state.md) | Baseline evidence, affected paths, and post-IR dependencies |
 | [Compiler checks](03-01-compiler-checks.md) | Diagnostics, instance judgment, and ownership reads |
 | [Amiga corrections](03-02-amiga-corrections.md) | DMA, drawing documentation, and SDK registry |
+| [Review findings](05-findings.md) | Review rulings, documented limits, and repair evidence |
 | [Testing strategy](07-testing-strategy.md) | Spec-first cases and evidence requirements |
 | [Execution plan](99-execution-plan.md) | Phases and task checklist |
 | [Preflight report](00-preflight-report.md) | Independent findings, decisions, and verification of corrections |

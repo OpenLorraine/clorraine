@@ -1,8 +1,8 @@
 # Execution Plan: v1.5.0 Candidate close-out
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 04:30
-> **Progress**: 5/28 tasks (18%)
+> **Last Updated**: 2026-12-11 05:52
+> **Progress**: 6/28 tasks (21%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `fec22d59` (`develop`)
 > **Execution baseline tree**: `835819557855251e69c89e9fa12c2adf0d300cdf` (`2b12430c` plus unchanged pre-existing local files)
@@ -81,7 +81,8 @@ scratch worktree for the candidate comparison.
 
 ### Session 1.3: Hardening and gate
 
-- [ ] 1.3.1 Run correctness, semantics and emission review (ST-21), plus memory-safety review where ownership reads changed. Verify fixes with the focused green suite and repeat affected C evidence.
+- [x] 1.3.1 Run correctness, semantics and emission review (ST-21), plus memory-safety review where ownership reads changed. Verify fixes with the focused green suite and repeat affected C evidence. ✅ (completed: 2026-12-11 05:52)
+  - The [findings ledger](05-findings.md) records reviewed trees, delegated repairs, red probes, and memory evidence. Independent review passed `2b127e3dafb4f34e09cc9aa66982eaf269728ec9`. It passed 632 library tests, 70 candidate diagnostics, 26 B1/G0 tests, 71 per-instance tests and the spec check. All 77 C pairs matched the baseline byte-for-byte: 66 strict-buildable and 11 emission-only pairs. Both limitations pages now record the pre-existing enum/module function-value overlap. The covering gate passed on `efda4abd930d096e3687a5020dd79fce607e5ca6`; the ten transferred files match that tree byte-for-byte.
 - [ ] 1.3.2 Preview and run the phase selector; record ST-22.
 
 **Verify (gate)**: `make gate BASE=<phase 1 baseline tree>`

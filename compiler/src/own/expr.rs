@@ -23,6 +23,15 @@ pub(super) struct ViewPosition {
     pub(super) source: Vec<crate::types::PlacePathStep>,
 }
 
+/// How a message result's nullable state is judged during its ordinary read.
+enum MessageRead {
+    /// Judge explicit nullable uses while each arm's guard is active.
+    Concrete,
+    /// Save whether every potentially nullable arm was narrowed so that the
+    /// instance can judge the resolved type first.
+    Deferred { narrowed: bool },
+}
+
 impl<'a, 'd> FunctionChecker<'a, 'd> {
     // -- expressions ---------------------------------------------------------
 
@@ -725,6 +734,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// Checks and walks an expression, returning its type.
     pub(super) fn eval(&mut self, expr: &'a Expr) -> Ty {
+        self.eval_read(expr, None)
+    }
+
+    /// Walks one value and optionally checks it as a message. The message
+    /// judgment follows result arms and transparent wrappers only.
+    fn eval_read(&mut self, expr: &'a Expr, mut message: Option<&mut MessageRead>) -> Ty {
         self.note_opaque_use(expr, expr.span);
         let ty = self.ty(expr);
         match &expr.kind {
@@ -750,7 +765,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.function_value_uses
                         .insert(super::function_identity(self.loaded, decl));
                 }
-                self.eval_qualified(name, expr.span)
+                self.eval_qualified(name, expr.span, message.is_none())
             }
             ExprKind::Member { base, .. } => {
                 let base_ty = self.eval(base);
@@ -849,11 +864,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let (then_facts, else_facts) = self.condition_facts(condition);
                 let then_previous = self.fact_states(&then_facts);
                 self.apply_facts(&then_facts);
-                self.eval(then_value);
+                self.eval_conditional_arm(then_value, message.as_deref_mut(), ty.nullable);
                 self.restore_facts_after(&then_facts, &then_previous, then_value);
                 let else_previous = self.fact_states(&else_facts);
                 self.apply_facts(&else_facts);
-                self.eval(else_value);
+                self.eval_conditional_arm(else_value, message.take(), ty.nullable);
                 self.restore_facts_after(&else_facts, &else_previous, else_value);
             }
             ExprKind::Cast { value, .. } => {
@@ -1074,7 +1089,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             ExprKind::Unsafe(inner) => {
                 self.unsafe_depth += 1;
-                self.eval(inner);
+                self.eval_read(inner, message.take());
                 self.unsafe_depth -= 1;
             }
             ExprKind::IntrinsicCall { name, args } => {
@@ -1089,9 +1104,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.discarded_literal_field = false;
                 for (index, arg) in args.iter().enumerate() {
                     if let crate::ast::IntrinsicArg::Expr(inner) = arg {
-                        self.eval(inner);
                         if name == "panic" || (name == "assert" && index == 1) {
-                            self.check_intrinsic_message_read(inner);
+                            self.eval_intrinsic_message(inner);
+                        } else {
+                            self.eval(inner);
                         }
                         // `len` reads its operand through a view, so a
                         // possibly-null operand widens its handle before that
@@ -1154,7 +1170,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let saved_discarded_field = self.discarded_literal_field;
                 self.discarded_conditional = false;
                 self.discarded_literal_field = false;
-                self.check_call_expr(callee, type_args, args, expr.span);
+                // The resolved intrinsic has no ordinary argument modes.
+                // Read the condition first, then judge the written message
+                // during its read so conditional-arm facts remain available.
+                let dot_intrinsic = self.sema.dot_intrinsic_calls.contains(&(expr as *const Expr as usize));
+                if dot_intrinsic && self.callee_name(callee).as_deref() == Some("assert") {
+                    self.eval_dot_receiver(callee);
+                    if let Some(message) = args.first() {
+                        self.eval_intrinsic_message(&message.value);
+                    }
+                } else {
+                    self.check_call_expr(callee, type_args, args, expr.span);
+                }
                 if self.is_builtin_text_call(callee) {
                     for arg in args {
                         self.check_text_argument(&arg.value);
@@ -1163,18 +1190,25 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // A recorded `x.assert(m)` or `m.panic()` is the intrinsic,
                 // which writes nothing, as its free form does not; any call in
                 // its receiver or message clears the narrowing on its own.
-                let dot_intrinsic = self.sema.dot_intrinsic_calls.contains(&(expr as *const Expr as usize));
-                if dot_intrinsic && self.callee_name(callee).as_deref() == Some("assert") {
-                    if let Some(message) = args.first() {
-                        self.check_intrinsic_message_read(&message.value);
-                    }
-                }
                 if !dot_intrinsic && self.call_may_write_globals(callee) {
                     self.state.global_narrowed.clear();
                 }
                 self.discarded_conditional = saved_discarded;
                 self.discarded_literal_field = saved_discarded_field;
             }
+        }
+        match message {
+            Some(MessageRead::Concrete) if ty.nullable && !ty.is_unknown() => {
+                self.check_nonnull_expr(expr, expr.span);
+            }
+            Some(MessageRead::Deferred { narrowed })
+                if ty.nullable || ty.is_unknown() || ty.is_param() =>
+            {
+                *narrowed &= self.expr_is_narrowed(expr)
+                    || matches!(self.place_target(expr), Some(PlaceTarget::Global(id, path))
+                        if self.state.global_narrowed.contains(&(id.clone(), path.clone())));
+            }
+            _ => {}
         }
         ty
     }
@@ -1183,8 +1217,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     ///
     /// Every segment is walked, not just the first, so a raw pointer reached
     /// part way through a chain (`o.inner.x` where `inner: raw Inner`) still
-    /// reports the implied dereference.
-    pub(super) fn eval_qualified(&mut self, name: &crate::ast::QualifiedName, span: Span) {
+    /// reports the implied dereference. A message's own judgment can take
+    /// over the final slot's null check; intervening slots still need theirs.
+    pub(super) fn eval_qualified(
+        &mut self,
+        name: &crate::ast::QualifiedName,
+        span: Span,
+        check_final_slot: bool,
+    ) {
         let Some(first) = name.segments.first() else {
             return;
         };
@@ -1199,14 +1239,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     .map(|info| info.ty.clone())
                     .unwrap_or_else(Ty::unknown);
                 let mut prefix: Vec<ir::Projection> = Vec::new();
-                if current.nullable {
+                if current.nullable && (check_final_slot || !fields.is_empty()) {
                     self.check_nonnull_global(&global, &prefix, span);
                 }
-                for field in &fields {
+                for (index, field) in fields.iter().enumerate() {
                     self.check_member_raw(&current, span);
                     prefix.push(ir::Projection::Field(field.clone()));
                     current = self.member_type(&current, field);
-                    if current.nullable {
+                    if current.nullable && (check_final_slot || index + 1 < fields.len()) {
                         self.check_nonnull_global(&global, &prefix, span);
                     }
                 }
@@ -1568,25 +1608,45 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             .is_some_and(|(id, projections)| self.state.place(id).is_narrowed(&projections))
     }
 
-    /// Checks explicit nullable messages after their ordinary read. For a
-    /// message judged at an instance, save the flow fact at the same site
-    /// instead of imposing a non-null type on the declaration.
-    fn check_intrinsic_message_read(&mut self, expr: &'a Expr) {
+    /// Reads an arm under its guard. An arm that can only yield `null`
+    /// takes its nullability from the enclosing conditional. Check that
+    /// arm once, even when it contains a nested conditional of nulls.
+    fn eval_conditional_arm(
+        &mut self,
+        arm: &'a Expr,
+        message: Option<&mut MessageRead>,
+        nullable_result: bool,
+    ) {
+        if message.is_some() && crate::types::is_null_shaped(&self.ty(arm)) {
+            self.eval(arm);
+            match message {
+                Some(MessageRead::Concrete) if nullable_result => {
+                    self.report_null_once("value", arm.span);
+                }
+                Some(MessageRead::Deferred { narrowed }) => *narrowed = false,
+                _ => {}
+            }
+        } else {
+            self.eval_read(arm, message);
+        }
+    }
+
+    /// Reads an intrinsic message once. If its type needs an instance, save
+    /// the flow facts observed at its result instead of reporting eagerly.
+    fn eval_intrinsic_message(&mut self, expr: &'a Expr) {
         let span = expr.span;
         let site = (span.file, span.start, span.end);
         if self.sema.opaque_intrinsic_messages.contains_key(&site) {
-            let narrowed = self.expr_is_narrowed(expr)
-                || matches!(self.place_target(expr), Some(PlaceTarget::Global(id, path))
-                    if self.state.global_narrowed.contains(&(id.clone(), path.clone())));
-            self.intrinsic_message_narrowing
-                .entry(site)
-                .and_modify(|previous| *previous &= narrowed)
-                .or_insert(narrowed);
-        } else {
-            let ty = self.ty(expr);
-            if ty.nullable && !ty.is_unknown() {
-                self.check_nonnull_expr(expr, span);
+            let mut read = MessageRead::Deferred { narrowed: true };
+            self.eval_read(expr, Some(&mut read));
+            if let MessageRead::Deferred { narrowed } = read {
+                self.intrinsic_message_narrowing
+                    .entry(site)
+                    .and_modify(|previous| *previous &= narrowed)
+                    .or_insert(narrowed);
             }
+        } else {
+            self.eval_read(expr, Some(&mut MessageRead::Concrete));
         }
     }
 

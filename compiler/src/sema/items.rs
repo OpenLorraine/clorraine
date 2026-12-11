@@ -8,8 +8,9 @@
 //! constant-shaped parts of every type, such as array extents and the type
 //! arguments of a generic struct.
 
-use crate::ast::{EnumDecl, Expr, ExprKind, IntrinsicArg, ScalarType, StructDecl, Type, TypeKind};
+use crate::ast::{EnumDecl, Expr, ExprKind, IntrinsicArg, ScalarType, StructDecl, TemplatePiece, Type, TypeKind};
 use crate::borrow::is_nullable_capable;
+use crate::load::DeclKind;
 use crate::span::Span;
 use crate::types::facts::cycles::CycleKind;
 use crate::types::{int_fits, integer_scalar, resolve_ty_with, Ty, TyKind};
@@ -347,19 +348,131 @@ impl Checker<'_, '_> {
     fn reject_constant_enum_path(&mut self, expr: &Expr) -> bool {
         match &expr.kind {
             ExprKind::Qualified(name) => {
-                self.module_path_binding(&name.segments).is_none()
+                !self.constant_path_resolves(&name.segments, false)
                     && self.reject_enum_continuation(&name.segments, name.span).is_some()
             }
-            ExprKind::Unary { operand, .. } => self.reject_constant_enum_path(operand),
-            ExprKind::Binary { left, right, .. } => {
+            ExprKind::Member { base, name } => {
+                if self.reject_constant_enum_path(base) {
+                    return true;
+                }
+                let ExprKind::Qualified(path) = &super::ops::unwrap_unsafe(base).kind else {
+                    return false;
+                };
+                if self.constant_path_resolves(&path.segments, false) {
+                    return false;
+                }
+                let mut segments = path.segments.clone();
+                segments.push(name.clone());
+                self.reject_enum_continuation(&segments, expr.span).is_some()
+            }
+            ExprKind::Unsafe(operand) | ExprKind::Unary { operand, .. } => {
+                self.reject_constant_enum_path(operand)
+            }
+            ExprKind::Binary { left, right, .. }
+            | ExprKind::Assign { target: left, value: right, .. }
+            | ExprKind::Index { base: left, index: right } => {
                 self.reject_constant_enum_path(left) || self.reject_constant_enum_path(right)
             }
-            ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => {
-                self.reject_constant_enum_path(value)
+            ExprKind::Conditional { condition, then_value, else_value } => {
+                self.reject_constant_enum_path(condition)
+                    || self.reject_constant_enum_path(then_value)
+                    || self.reject_constant_enum_path(else_value)
             }
-            ExprKind::IntrinsicCall { args, .. } => args.iter().any(|arg| {
-                matches!(arg, IntrinsicArg::Expr(value) if self.reject_constant_enum_path(value))
+            ExprKind::Call { callee, type_args, args } => {
+                self.reject_constant_enum_receiver(callee)
+                    || type_args.iter().any(|ty| self.reject_constant_type_enum_path(ty))
+                    || args.iter().any(|arg| self.reject_constant_enum_path(&arg.value))
+            }
+            ExprKind::Cast { ty, value } | ExprKind::RawCast { ty, value } => {
+                self.reject_constant_type_enum_path(ty) || self.reject_constant_enum_path(value)
+            }
+            ExprKind::IntrinsicCall { args, .. } => args.iter().any(|arg| match arg {
+                IntrinsicArg::Expr(value) => self.reject_constant_enum_path(value),
+                IntrinsicArg::Type(ty) => self.reject_constant_type_enum_path(ty),
             }),
+            ExprKind::ArrayLiteral { elements, fill } => elements
+                .iter()
+                .chain(fill.as_deref())
+                .any(|element| self.reject_constant_enum_path(element)),
+            ExprKind::StructLiteral { type_args, fields, .. } => {
+                type_args.iter().any(|ty| self.reject_constant_type_enum_path(ty))
+                    || fields.iter().any(|field| self.reject_constant_enum_path(&field.value))
+            }
+            ExprKind::Template(pieces) => pieces.iter().any(|piece| {
+                matches!(piece, TemplatePiece::Placeholder(value) if self.reject_constant_enum_path(value))
+            }),
+            // A lambda body names bindings in its own scope, and the folder
+            // does not evaluate it.
+            ExprKind::Lambda { .. } | ExprKind::Name(_) | ExprKind::Int(..) | ExprKind::Float(_)
+            | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Null
+            | ExprKind::Error => false,
+        }
+    }
+
+    /// True when ordinary qualified lookup has a declaration to judge
+    /// before the enum path. Global bindings use visibility; a qualified
+    /// function reaches its signature directly. A call-only declaration
+    /// takes precedence as a callee only when the call checker handles it.
+    fn constant_path_resolves(&self, segments: &[String], called: bool) -> bool {
+        if self.module_path_binding(segments).is_some() {
+            return true;
+        }
+        let Some((name, module)) = segments.split_last() else {
+            return false;
+        };
+        if module.is_empty() {
+            return false;
+        }
+        let module = module.join(".");
+        if self.table.function(&module, name).is_some() {
+            return true;
+        }
+        match self.qualified_decl_kind(&module, name) {
+            Some(DeclKind::Ffi) => !called || self.qualified_ffi_signature(&module, name).is_some(),
+            Some(DeclKind::Intrinsic) => {
+                !called || matches!(name.as_str(), "len" | "slice" | "rawSlice" | "rawStr" | "boxAlloc")
+            }
+            Some(DeclKind::Struct | DeclKind::Enum | DeclKind::Handle) => {
+                called || module == self.module.name || self.loaded.module_exports(&module, name)
+            }
+            _ => false,
+        }
+    }
+
+    /// Checks the receiver in a folded argument without treating the called
+    /// name as another segment of the receiver's value path.
+    fn reject_constant_enum_receiver(&mut self, callee: &Expr) -> bool {
+        match &callee.kind {
+            ExprKind::Qualified(path) => {
+                let Some((_, receiver)) = path.segments.split_last() else {
+                    return false;
+                };
+                !self.constant_path_resolves(&path.segments, true)
+                    && self.module_path_binding(receiver).is_none()
+                    && self.reject_enum_continuation(receiver, path.span).is_some()
+            }
+            ExprKind::Member { base, .. } => self.reject_constant_enum_path(base),
+            _ => self.reject_constant_enum_path(callee),
+        }
+    }
+
+    /// Walks the constant extents inside a type measured by the folder,
+    /// without retyping the measured expression or changing its fold policy.
+    fn reject_constant_type_enum_path(&mut self, ty: &Type) -> bool {
+        match &ty.kind {
+            TypeKind::Array { element, extents } => {
+                self.reject_constant_type_enum_path(element)
+                    || extents.iter().filter_map(|extent| extent.size.as_ref())
+                        .any(|size| self.reject_constant_enum_path(size))
+            }
+            TypeKind::Raw(inner) => self.reject_constant_type_enum_path(inner),
+            TypeKind::Named { args, .. } => {
+                args.iter().any(|argument| self.reject_constant_type_enum_path(argument))
+            }
+            TypeKind::Function { params, returns } => {
+                params.iter().any(|param| self.reject_constant_type_enum_path(&param.ty))
+                    || self.reject_constant_type_enum_path(returns)
+            }
             _ => false,
         }
     }

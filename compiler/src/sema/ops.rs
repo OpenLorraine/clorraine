@@ -100,14 +100,18 @@ impl Checker<'_, '_> {
                 Ty::boolean()
             }
             UnaryOp::BitNot => {
-                self.require_integer(&ty, "~", operand.span);
-                self.record_opaque_negation(&ty, expr.span, operand.span);
+                if self.recorded_arithmetic_span(operand).is_none() {
+                    self.require_integer(&ty, "~", operand.span);
+                }
+                self.record_opaque_negation(&ty, expr.span, operand);
                 self.record_opaque_unary(op, &ty, operand);
                 ty
             }
             UnaryOp::Neg => {
-                self.require_numeric(&ty, "-", operand.span);
-                self.record_opaque_negation(&ty, expr.span, operand.span);
+                if self.recorded_arithmetic_span(operand).is_none() {
+                    self.require_numeric(&ty, "-", operand.span);
+                }
+                self.record_opaque_negation(&ty, expr.span, operand);
                 self.record_opaque_unary(op, &ty, operand);
                 ty
             }
@@ -143,12 +147,11 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Records a `-` or `~` whose operand's type is a type parameter, so an
-    /// instance that rejects the operand's operation treats the negation as
-    /// its dependent, as the concrete expression types it as an error.
-    fn record_opaque_negation(&mut self, ty: &Ty, whole: Span, operand: Span) {
-        if matches!(ty.kind, TyKind::Param(_)) {
-            self.opaque_negations.push((whole, operand));
+    /// Records a `-` or `~` whose type is deferred. Its operand's operation
+    /// supplies the type or owns the untyped failure.
+    fn record_opaque_negation(&mut self, ty: &Ty, whole: Span, operand: &Expr) {
+        if ty.is_param() || self.recorded_arithmetic_span(operand).is_some() {
+            self.opaque_operation_wrappers.push((whole, operand.span));
         }
     }
 
@@ -167,10 +170,14 @@ impl Checker<'_, '_> {
     }
 
     /// Finds a recorded arithmetic value without relying on the provisional
-    /// type recorded at its declaration. `unsafe` keeps the inner value.
+    /// type recorded at its declaration. `unsafe`, `-`, and `~` keep the
+    /// type of their inner value.
     pub(super) fn recorded_arithmetic_span(&self, expr: &Expr) -> Option<Span> {
         let function = self.function_name.as_deref()?;
-        let value = unwrap_unsafe(expr);
+        let mut value = unwrap_unsafe(expr);
+        while let ExprKind::Unary { op: UnaryOp::Neg | UnaryOp::BitNot, operand } = &value.kind {
+            value = unwrap_unsafe(operand);
+        }
         if !matches!(value.kind, ExprKind::Binary { op, .. } if is_arithmetic_operator(op)) {
             return None;
         }
@@ -221,7 +228,7 @@ impl Checker<'_, '_> {
     /// substituted operand.
     fn record_opaque_unary(&mut self, op: UnaryOp, ty: &Ty, operand: &Expr) {
         let member = self.opaque_value_member(operand, ty);
-        if !(ty.is_param() || member.is_some()) {
+        if !(ty.is_param() || member.is_some() || self.recorded_arithmetic_span(operand).is_some()) {
             return;
         }
         let Some(function) = self.function_name.clone() else {
@@ -1525,7 +1532,7 @@ fn negated_bit_pattern_literal(expr: &Expr) -> Option<(i128, Span, Span)> {
 
 /// The expression an `unsafe` wrapper holds, however many wrap it; any other
 /// expression is itself. The wrapper leaves the value and its type alone.
-fn unwrap_unsafe(expr: &Expr) -> &Expr {
+pub(super) fn unwrap_unsafe(expr: &Expr) -> &Expr {
     match &expr.kind {
         ExprKind::Unsafe(inner) => unwrap_unsafe(inner),
         _ => expr,
