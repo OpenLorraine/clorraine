@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 15:14
-> **Progress**: 5/13 tasks (38%)
+> **Last Updated**: 2026-12-11 17:00
+> **Progress**: 7/13 tasks (54%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `1b981b46` (`develop`)
 > **Plan baseline tree**: `c6a3cb657c1c61f1086d72ca382403e9b1c4ff17` (snapshot of `de87c869`, 2026-12-11 14:56; AR-15)
@@ -54,8 +54,8 @@ Reference: [Compiler checks](03-01-compiler-checks.md) · R1–R3 · AR-02–AR-
 
 ### Session 1.3: Hardening and gate
 
-- [ ] 1.3.1 Run the correctness and memory-safety reviews, then the semantics and emission-integrity reviews (AGENTS.md dispatch; waves of two). Repair and re-verify findings.
-- [ ] 1.3.2 Preview and run `make gate BASE=<phase 1 baseline>`; record the legs, counts, and that the snapshot is unchanged.
+- [x] 1.3.1 Run the correctness and memory-safety reviews, then the semantics and emission-integrity reviews (AGENTS.md dispatch; waves of two). Repair and re-verify findings. ✅ (completed: 2026-12-11 17:00; correctness (RV-001 major, fixed by AR-16 in 0d0ed4ef, re-review closed), memory safety (no findings; #291 filed), semantics (SR-001 minor, docs fixed in cf8af563), emission integrity (no findings; #292 filed, #150 commented); ledger 05-findings.md)
+- [x] 1.3.2 Preview and run `make gate BASE=<phase 1 baseline>`; record the legs, counts, and that the snapshot is unchanged. ✅ (completed: 2026-12-11 17:00; make gate BASE=c6a3cb65 on tree 790d609c (cf8af563): check, ubsan 22 suites, asan 50 suites, 8,651 Rust test passes, snapshot unchanged)
 
 **Verify (gate)**: `make gate BASE=<phase 1 baseline>`
 

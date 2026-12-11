@@ -189,6 +189,9 @@ Examples include:
   (issue #290).
 - On `host`, text printed before a `panic` or runtime fault is lost when
   stdout is piped or redirected to a file (issue #287).
+- An `unsafe` prefix does not cover a dereference inside the store's pointer
+  expression: `unsafe *hp.ptr = 11;` with `hp: raw HP` reports `E10600`; use
+  `unsafe { *hp.ptr = 11; }` (issue #292).
 - A view of a compiler-generated owner or temporary stored through a raw
   pointer (`*pv = stringOf("t")`) reports `E10030`, even when every read
   happens while the owner is still alive (in the same `unsafe` block, or
