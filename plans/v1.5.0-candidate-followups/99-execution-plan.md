@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 17:51
-> **Progress**: 10/13 tasks (77%)
+> **Last Updated**: 2026-12-11 18:42
+> **Progress**: 11/13 tasks (85%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `1b981b46` (`develop`)
 > **Plan baseline tree**: `c6a3cb657c1c61f1086d72ca382403e9b1c4ff17` (snapshot of `de87c869`, 2026-12-11 14:56; AR-15)
@@ -77,7 +77,7 @@ Reference: [Host runtime](03-02-host-runtime.md) · R4 · AR-07
 > **Phase baseline tree**: the plan baseline tree, for the close-out gate
 > **Reasoning**: high — whole-change review and owner rulings
 
-- [ ] 3.1.1 Run the whole-diff correctness, semantics, memory-safety and emission-integrity reviews in waves of two. Repair findings. Then reconcile `CHANGELOG.md`, both limitations pages (#283 residual, #289, #290), the release index and the roadmap, and check the changed links.
+- [x] 3.1.1 Run the whole-diff correctness, semantics, memory-safety and emission-integrity reviews in waves of two. Repair findings. Then reconcile `CHANGELOG.md`, both limitations pages (#283 residual, #289, #290), the release index and the roadmap, and check the changed links. ✅ (completed: 2026-12-11 18:42; whole-diff correctness (RV-001 struct stores, fixed AR-17; re-review closed it, RV-003 fixed/documented AR-18), semantics (SR-001 = RV-001; SR-002/003 docs), memory safety (F1/F2 fixed, F3 documented AR-19), emission integrity (no major; M1 fixed, M2 documented); suite 58/58 and 9 oracle suites green; CHANGELOG, both limitations pages, release index, roadmap reconciled; links checked)
 - [ ] 3.1.2 Preview and run the close-out `make gate BASE=<plan baseline>` (plus `make site-check` if a changed public page is not selected); record the evidence.
 - [ ] 3.1.3 Request the owner's issue-close and project-card rulings (AR-10). Apply them, and record the handoff to `release-1.5.0`.
 

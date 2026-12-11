@@ -404,6 +404,16 @@ fn should_reject_a_member_of_an_owning_call_stored_in_a_literal_through_a_raw_pa
 }
 
 #[test]
+fn should_keep_a_static_view_from_a_call_with_an_owning_scalar_argument() {
+    // `count` releases its argument; the stored view is a static string.
+    let source = program(
+        &format!("{HOLDER}func count(s: String): usize {{\n    return len(s);\n}}\nfunc pickN(n: usize): str {{\n    return n > 2 ? \"big\" : \"small\";\n}}\nfunc flag(): bool {{\n    return true;\n}}\nfunc put(p: raw Holder): void {{\n    unsafe {{ p.names[0] = flag() ? pickN(count(stringOf(\"abc\"))) : \"x\"; }}\n}}\n"),
+        HOLDER_CALLER,
+    );
+    assert_runs(&source, true, "big\n");
+}
+
+#[test]
 fn should_keep_a_conditional_of_static_struct_literals_stored_through_a_raw_parameter() {
     let source = holder_store(
         "unsafe { p[0] = flag() ? Holder { names: [\"x\", \"u\"] } : Holder { names: [\"a\", \"b\"] }; }",

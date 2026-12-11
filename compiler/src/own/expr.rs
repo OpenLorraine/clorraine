@@ -4122,8 +4122,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     ///
     /// A call argument filled into a named generated owner and a member of
     /// an owning call result both back the view: the first lives in that
-    /// owner, the second in a result nothing releases. Every argument of a
-    /// call is walked, because the view may borrow any of them.
+    /// owner, the second in a result nothing releases. Every argument that
+    /// can hold a view or owns storage is walked, because the view may borrow
+    /// any of them; a scalar argument cannot back it.
     fn collect_nested_view_backings(
         &self,
         value: &Value,
@@ -4170,7 +4171,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             ValueKind::Call { args, .. } => {
                 for arg in args {
-                    self.collect_nested_view_backings(arg, owners, temporary);
+                    if self.sema.table.can_hold_view(&arg.ty) || self.owns_drop(&arg.ty) {
+                        self.collect_nested_view_backings(arg, owners, temporary);
+                    }
                 }
             }
             ValueKind::ArrayLit { elements, fill } => {
