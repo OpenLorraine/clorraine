@@ -710,12 +710,15 @@ The v1.5.0 content was accepted on 2026-12-04. The release roadmap is
 [v1.5.0-release](v1.5.0-release/00-index.md); it owns the scope, the gate rule,
 and the cross-version record.
 
-| Cut | Batches | Purpose |
-|-----|---------|---------|
-| 1.5.0 | B1 + G0 | Platform, correctness, runtime speed, and the first gate batch |
-| 1.6.0 or later | G1 + G2 | Crate split and single-drop authority; behavior-preserving |
-| 1.7.0 or later | G3 + G4 | A-normal form and typed C printer; gate complete |
-| next minor after G4 | B2 | Speed and conformance; templates, `Array`, module fills, compile time, vbcc |
+| Cut | Batches | Purpose | Status (2026-12-12) |
+|-----|---------|---------|---------------------|
+| 1.5.0 | B1 + G0 | Platform, correctness, runtime speed, and the first gate batch | ✅ Released 2026-12-11 (`85b2a246`) |
+| next cut (unreleased, on `develop`) | G0 leftovers | The eight G0 residual issues, check-only (T-13) | ✅ Done 2026-12-12 (`09856dae`, `14f16473`); 7 closed, #269 narrowed; carries **Breaking** entries, so it ships in a minor, not a patch |
+| 1.6.0 or later | G1 + G2 | Crate split and single-drop authority; behavior-preserving | ⬜ Next; not started. Open: G1 1 (#147), G2 28 |
+| 1.7.0 or later | G3 + G4 | A-normal form and typed C printer; gate complete | ⬜ Later. Open: G3 3, G4 27 (incl. #293, #295 and the #269 residual) |
+| next minor after G4 | B2 | Speed and conformance; templates, `Array`, module fills, compile time, vbcc | ⬜ Later. Open: 25 |
+
+Outside the ladder (open, 2026-12-12): B1 13 (4 Candidate: #261, #263, #264, #296), G0 2 Candidate (#269 residual, #294), Spec ruling 4 (#165, #175, #182, #254), Unscheduled 12.
 
 **Gate rule:** before #147, B1 stays on the safe pre-gate surfaces and G0 adds
 diagnostics and path checks. G0 uses the existing emitter for corrected false
