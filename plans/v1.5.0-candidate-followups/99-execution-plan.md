@@ -2,11 +2,11 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 14:55
-> **Progress**: 0/13 tasks (0%)
+> **Last Updated**: 2026-12-11 15:00
+> **Progress**: 2/13 tasks (15%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `1b981b46` (`develop`)
-> **Plan baseline tree**: _(recorded at execution start; AR-15)_
+> **Plan baseline tree**: `c6a3cb657c1c61f1086d72ca382403e9b1c4ff17` (snapshot of `de87c869`, 2026-12-11 14:56; AR-15)
 
 ## Overview
 
@@ -43,8 +43,8 @@ Reference: [Compiler checks](03-01-compiler-checks.md) · R1–R3 · AR-02–AR-
 
 ### Session 1.1: Specification tests
 
-- [ ] 1.1.1 [spec-author] Write ST-01–ST-05 (with ST-01b and ST-02a) in scratch — `compiler/tests/candidate_followups_spec_test.rs`. Verify with `--no-run` and the task verify.
-- [ ] 1.1.2 Run the scratch suite against the phase-baseline sources: every R1–R3 case fails for the reason its row states, and every unchanged control passes. Record the red tree and the test blob.
+- [x] 1.1.1 [spec-author] Write ST-01–ST-05 (with ST-01b and ST-02a) in scratch — `compiler/tests/candidate_followups_spec_test.rs`. Verify with `--no-run` and the task verify. ✅ (completed: 2026-12-11 15:00; suite blob 2f225b9f, 42 tests; --no-run builds with no warnings; task verify 92/92 (70 + 22))
+- [x] 1.1.2 Run the scratch suite against the phase-baseline sources: every R1–R3 case fails for the reason its row states, and every unchanged control passes. Record the red tree and the test blob. ✅ (completed: 2026-12-11 15:00; red tree aaee77ba (baseline sources + suite): 16 passed, 26 failed; 14 ST-01 accepted today; ST-01b E10600/E10024/E10024; ST-03 E10024 x5 and E10600+E10024; ST-05 E10600, two E10600, E10600+E10010; all 16 unchanged controls pass)
 
 ### Session 1.2: Implementation
 
