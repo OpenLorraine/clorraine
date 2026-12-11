@@ -1,8 +1,8 @@
 # Execution Plan: v1.5.0 Candidate close-out
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 03:27
-> **Progress**: 2/28 tasks (7%)
+> **Last Updated**: 2026-12-11 03:29
+> **Progress**: 3/28 tasks (11%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `fec22d59` (`develop`)
 > **Execution baseline tree**: `835819557855251e69c89e9fa12c2adf0d300cdf` (`2b12430c` plus unchanged pre-existing local files)
@@ -67,7 +67,9 @@ scratch worktree for the candidate comparison.
   - SDK `--no-run` built the scratch test; the B1/G0 invariant suite passed 26/26. Draft blob: `4641de1e960d3bd5508a63f59ab362ef10970614`. Known limitations: unchanged.
 - [x] 1.1.2 [spec-author] Add path, constant-context and condition cases to the scratch suite (ST-06–ST-09). Verify with `--no-run`. ✅ (completed: 2026-12-11 03:27)
   - SDK `--no-run` built the full draft; the B1/G0 invariant suite passed 26/26. Draft blob: `00651c90f2b761bf19cfc197aaf0953b5858a542`. Known limitations: unchanged.
-- [ ] 1.1.3 Run the scratch suite against baseline sources. Verify the exact expected red and the compatibility controls; record the red-overlay tree.
+- [x] 1.1.3 Run the scratch suite against baseline sources. Verify the exact expected red and the compatibility controls; record the red-overlay tree. ✅ (completed: 2026-12-11 03:29)
+  - Red overlay `1496b680d789b67291e049406bec4e8b921129ab` adds only test blob `c21a31a7c5b3353014a2b94bad16f98526ee0610` to the phase baseline. The first run exposed monitor stderr mixed with program stderr and an unrelated loop-local error. Separating the streams and omitting the unrelated loop counter retained the approved test judgments.
+  - The serial SDK suite had 33 passing compatibility tests and 17 expected failures. Independent cases recorded 91 erroneous emissions and 9 missing or incorrect reports (typed and untyped arithmetic, dot `panic` arity, null dot `assert`, and the four enum receiver spellings). B1/G0 stayed 26/26. Known limitations: unchanged.
 
 ### Session 1.2: Implementation
 
