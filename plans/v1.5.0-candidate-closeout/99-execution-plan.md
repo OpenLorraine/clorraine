@@ -1,8 +1,8 @@
 # Execution Plan: v1.5.0 Candidate close-out
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 03:22
-> **Progress**: 1/28 tasks (4%)
+> **Last Updated**: 2026-12-11 03:27
+> **Progress**: 2/28 tasks (7%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `fec22d59` (`develop`)
 > **Execution baseline tree**: `835819557855251e69c89e9fa12c2adf0d300cdf` (`2b12430c` plus unchanged pre-existing local files)
@@ -65,7 +65,8 @@ scratch worktree for the candidate comparison.
 
 - [x] 1.1.1 [spec-author] Write arity, message, evaluation and compatibility tests in scratch — `compiler/tests/candidate_diagnostics_spec_test.rs` (ST-01–ST-05). Verify with the suite's `--no-run` build. ✅ (completed: 2026-12-11 03:22)
   - SDK `--no-run` built the scratch test; the B1/G0 invariant suite passed 26/26. Draft blob: `4641de1e960d3bd5508a63f59ab362ef10970614`. Known limitations: unchanged.
-- [ ] 1.1.2 [spec-author] Add path, constant-context and condition cases to the scratch suite (ST-06–ST-09). Verify with `--no-run`.
+- [x] 1.1.2 [spec-author] Add path, constant-context and condition cases to the scratch suite (ST-06–ST-09). Verify with `--no-run`. ✅ (completed: 2026-12-11 03:27)
+  - SDK `--no-run` built the full draft; the B1/G0 invariant suite passed 26/26. Draft blob: `00651c90f2b761bf19cfc197aaf0953b5858a542`. Known limitations: unchanged.
 - [ ] 1.1.3 Run the scratch suite against baseline sources. Verify the exact expected red and the compatibility controls; record the red-overlay tree.
 
 ### Session 1.2: Implementation
