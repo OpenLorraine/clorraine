@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 15:13
-> **Progress**: 4/13 tasks (31%)
+> **Last Updated**: 2026-12-11 15:14
+> **Progress**: 5/13 tasks (38%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `1b981b46` (`develop`)
 > **Plan baseline tree**: `c6a3cb657c1c61f1086d72ca382403e9b1c4ff17` (snapshot of `de87c869`, 2026-12-11 14:56; AR-15)
@@ -50,7 +50,7 @@ Reference: [Compiler checks](03-01-compiler-checks.md) · R1–R3 · AR-02–AR-
 
 - [x] 1.2.1 In scratch, implement R1 in `compiler/src/own/expr.rs` (every raw-crossing store path) and the kept-owner bookkeeping in `compiler/src/own/lower.rs`. Verify ST-01 and ST-02 green (ST-01b needs R2 and R3). ✅ (completed: 2026-12-11 15:06; scratch: kept_owner mark on Binding, split early return, check on the explicit-dereference and local store paths; the crossing walks the root binding's declared type (a member base or dotted path through raw records the pointee); an ST-01 shape (view of a conditional temporary) reaches lowered_temp_owners, so that half is added; suite 30/42, all ST-01, ST-02, ST-04 and the two ST-05 controls green; the 12 left need R2 or R3)
 - [x] 1.2.2 In scratch, implement R2 (`compiler/src/own/place.rs`) and R3 (`compiler/src/own/expr.rs`). Verify the whole suite, the task verify, and the affected oracles listed in [07](07-testing-strategy.md#verification-commands). Land the exact red-tested suite with all three fixes. In the same change, add the `CHANGELOG.md` entries (with **Breaking** for the R1 shapes that built and ran, which excludes the body-level prefix form) and update both limitations pages: narrow #283 to its residual, replace #284 and #288 with #290, and add #289. ✅ (completed: 2026-12-11 15:13; R2 (writes_through_raw_binding in write_place) and R3 (prefix covers a bare dereference); suite 42/42 (blob 2f225b9f, the red-tested one); spec check OK; 17 suites green incl. lib 632, evaluation_order 103 (keep-owner oracles), conditional_projection_residue 230+224, closure_integrity 22, deep_type_walks 76, def_raw_store_integrity 29; CHANGELOG and both limitations pages updated)
-- [ ] 1.2.3 Run ST-07 for the compiler change (all four profiles), and run the new suite under `RDC_ASAN` and `RDC_UBSAN`. Record the evidence.
+- [x] 1.2.3 Run ST-07 for the compiler change (all four profiles), and run the new suite under `RDC_ASAN` and `RDC_UBSAN`. Record the evidence. ✅ (completed: 2026-12-11 15:14; ST-07 base (baseline clc) vs head over 285 inputs x 4 profiles: 316 accepted pairs byte-identical, 737 rejected pairs same stderr; status changes only in the probe cases (42 newly rejected ST-01 shapes, 27 newly accepted R2/R3 shapes, all strict-built), 18 intended diagnostic changes (ST-01b/03/05), no rejected program wrote C; prefix vs block twin C identical with #line removed; suite 42/42 under RDC_ASAN and RDC_UBSAN)
 
 ### Session 1.3: Hardening and gate
 
