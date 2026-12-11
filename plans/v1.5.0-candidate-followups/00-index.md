@@ -1,7 +1,7 @@
 # v1.5.0 Candidate follow-ups
 
 > **Feature**: Fix #284 and #288, keep host stdout before a fault (#287), and stop the #283 use-after-free with a diagnostic
-> **Status**: Plan Preflighted — three iterations, all findings resolved (2026-12-11)
+> **Status**: Done — 13/13 verified; close-out gate passed on `a8c863a2` (2026-12-11)
 > **Created**: 2026-12-11
 > **Implements**: gh:283, gh:284, gh:287, gh:288
 > **Partial issue**: #283 (diagnostic stopgap only; the lowering fix stays with G2)
