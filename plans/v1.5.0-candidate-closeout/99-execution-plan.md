@@ -1,8 +1,8 @@
 # Execution Plan: v1.5.0 Candidate close-out
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 10:20
-> **Progress**: 16/28 tasks (57%)
+> **Last Updated**: 2026-12-11 10:40
+> **Progress**: 17/28 tasks (61%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `fec22d59` (`develop`)
 > **Execution baseline tree**: `835819557855251e69c89e9fa12c2adf0d300cdf` (`2b12430c` plus unchanged pre-existing local files)
@@ -142,7 +142,9 @@ Reference: [Amiga corrections](03-02-amiga-corrections.md) · R6, R7 · AR-01, A
 - [x] 3.1.2 [spec-author] Write the separate vocabulary and renderer checks in scratch — `tools/amiga-sdk/registry_test.sh` (ST-19). Verify `bash -n`; record the ST-18 clipping comparison. ✅ (completed: 2026-12-11 10:20)
   - Test blob `e64b8089…` (`bash -n` clean) collects each problem before failing. It checks `2.04` in each TSV with the other file as committed, the new `Min OS` header, and every capability row rendered with its own `min_os`. It checks the ten V37 rows at `2.04`, the V36 controls `SDK-DOS-004`/`SDK-EXE-011` at `2.0`, `SDK-EXE-007` at `3.0`, Bundle 8 at `2.04` and Bundle 9 at `1.3`. It also checks the public Bundle 8 row and total against registry-derived counts. Changing the same rows to `2.0` is accepted, so a `2.04` rejection is the vocabulary itself.
   - ST-18 side by side: `stdlib/std.amiga.graphics.clo:40,47` and the closing sentence of spec appendix-stdlib §9 promise that `graphics.library` clips screen `fill`/`draw`. Both limitations pages already say the screen calls are not clipped (#264). The window calls' layer-clipping statements agree everywhere. Known limitations: unchanged.
-- [ ] 3.1.3 Run the A500 and registry checks in the red overlay against baseline implementations. Verify the named DMA mismatch, restoration and guest completion; verify each TSV and renderer failure separately. Record the red-overlay tree.
+- [x] 3.1.3 Run the A500 and registry checks in the red overlay against baseline implementations. Verify the named DMA mismatch, restoration and guest completion; verify each TSV and renderer failure separately. Record the red-overlay tree. ✅ (completed: 2026-12-11 10:40)
+  - Red overlay `64431c35d5b189abfe356111b5c3735eddbfa6ee` = the phase baseline plus the four test assets (`dma-control.clo`, the smoke case, the inventory row and `registry_test.sh`); the pre-existing untracked local files are absent. `make sdk-a500-fault-cleanup` booted A500/KS1.3 and printed `dmacontrol: err seed true true on false off true restored true` with the failing rc: the specific enable-readback mismatch. Both seeds and the disable readback held, and the actual control bits were restored. The other 20 cases passed with unchanged walker state, `chip-io` ran last, the done marker was reached, and the six text-clip copies matched. The baseline `setDma(true)` never sets COPEN, because the overlay's `dmacon` field sits at `$DFF000` (`BLTDDAT`), not `DMACON` at `$DFF096`.
+  - `registry_test.sh` reported 17 problems, each on its own line: 2.04 rejected in the registry, 2.04 rejected in the bundles, no `Min OS` column, 82 rows without their minimum, the ten V37 rows at `2.0`, Bundle 8 at `2.0`, and the public Bundle 8 row and total. The V36/V39 controls and Bundle 9 passed. Known limitations: unchanged.
 
 ### Session 3.2: Implementation
 
