@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 17:01
-> **Progress**: 9/13 tasks (69%)
+> **Last Updated**: 2026-12-11 17:51
+> **Progress**: 10/13 tasks (77%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `1b981b46` (`develop`)
 > **Plan baseline tree**: `c6a3cb657c1c61f1086d72ca382403e9b1c4ff17` (snapshot of `de87c869`, 2026-12-11 14:56; AR-15)
@@ -68,7 +68,7 @@ Reference: [Host runtime](03-02-host-runtime.md) · R4 · AR-07
 
 - [x] 2.1.1 [spec-author] Add ST-06 to the suite in scratch, and run it red against the phase baseline: stdout is lost before each fault, while stderr's first line and the abnormal exit already hold. ✅ (completed: 2026-12-11 17:01; 4 ST-06 rows (suite blob e43176f4); red on the phase baseline: each aborts with SIGABRT and fails only the stdout assertion (stdout empty))
 - [x] 2.2.1 In scratch, flush stdout in the host `cl_trap` and `cl_panic`. Verify ST-06 green, the two `probe_flush` suites, `deep_type_walks_spec_test`, `run_fault_spec_test`, and the host leg of ST-07 (only the shim text differs). Land the tests, the fix, `CHANGELOG.md`, and the #287 limitation update. ✅ (completed: 2026-12-11 17:01; fflush(stdout) first in host cl_trap and cl_panic; suite 49/49; evaluation_order 103 and front_end_limits 62 (probe_flush), deep_type_walks 76, run_fault 6 green; host ST-07: 64 accepted units differ only in the shim's flush and comment lines, 0 status changes, 224 rejected by both unchanged; CHANGELOG and both limitations pages (#287 removed))
-- [ ] 2.3.1 Run the correctness and memory-safety reviews, then `make gate BASE=<phase 2 baseline>`; record the evidence.
+- [x] 2.3.1 Run the correctness and memory-safety reviews, then `make gate BASE=<phase 2 baseline>`; record the evidence. ✅ (completed: 2026-12-11 17:51; correctness: no findings; memory safety: MS-001 minor (SIGPIPE on a closed reader), documented; make gate BASE=23c82dad on tree 32b0c86b (6878b62a): check, ubsan 22, asan 50, corpus-amiga, differential; 8,663 Rust test passes; snapshot unchanged)
 
 **Verify (gate)**: `make gate BASE=<phase 2 baseline>`
 
