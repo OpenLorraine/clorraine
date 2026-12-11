@@ -1087,9 +1087,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let saved_discarded_field = self.discarded_literal_field;
                 self.discarded_conditional = false;
                 self.discarded_literal_field = false;
-                for arg in args {
+                for (index, arg) in args.iter().enumerate() {
                     if let crate::ast::IntrinsicArg::Expr(inner) = arg {
                         self.eval(inner);
+                        if name == "panic" || (name == "assert" && index == 1) {
+                            self.check_intrinsic_message_read(inner);
+                        }
                         // `len` reads its operand through a view, so a
                         // possibly-null operand widens its handle before that
                         // read; the widening is a use and reports like a
@@ -1161,6 +1164,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // which writes nothing, as its free form does not; any call in
                 // its receiver or message clears the narrowing on its own.
                 let dot_intrinsic = self.sema.dot_intrinsic_calls.contains(&(expr as *const Expr as usize));
+                if dot_intrinsic && self.callee_name(callee).as_deref() == Some("assert") {
+                    if let Some(message) = args.first() {
+                        self.check_intrinsic_message_read(&message.value);
+                    }
+                }
                 if !dot_intrinsic && self.call_may_write_globals(callee) {
                     self.state.global_narrowed.clear();
                 }
@@ -1558,6 +1566,28 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     pub(super) fn expr_is_narrowed(&self, expr: &Expr) -> bool {
         self.plain_binding(expr)
             .is_some_and(|(id, projections)| self.state.place(id).is_narrowed(&projections))
+    }
+
+    /// Checks explicit nullable messages after their ordinary read. For a
+    /// message judged at an instance, save the flow fact at the same site
+    /// instead of imposing a non-null type on the declaration.
+    fn check_intrinsic_message_read(&mut self, expr: &'a Expr) {
+        let span = expr.span;
+        let site = (span.file, span.start, span.end);
+        if self.sema.opaque_intrinsic_messages.contains_key(&site) {
+            let narrowed = self.expr_is_narrowed(expr)
+                || matches!(self.place_target(expr), Some(PlaceTarget::Global(id, path))
+                    if self.state.global_narrowed.contains(&(id.clone(), path.clone())));
+            self.intrinsic_message_narrowing
+                .entry(site)
+                .and_modify(|previous| *previous &= narrowed)
+                .or_insert(narrowed);
+        } else {
+            let ty = self.ty(expr);
+            if ty.nullable && !ty.is_unknown() {
+                self.check_nonnull_expr(expr, span);
+            }
+        }
     }
 
     /// Records the per-instance duty for a placeholder whose type mentions a

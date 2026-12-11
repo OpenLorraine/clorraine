@@ -370,6 +370,7 @@ pub fn check(
     let mut conditional_narrowing_duties = Vec::new();
     let mut len_operand_duties = Vec::new();
     let mut template_placeholder_duties = Vec::new();
+    let mut intrinsic_message_narrowing = BTreeMap::new();
     let mut take_view_requirements: Vec<TakeViewRequirement> = Vec::new();
     let mut take_call_arguments: Vec<TakeCallArgument> = Vec::new();
     let mut function_value_uses: BTreeSet<String> = BTreeSet::new();
@@ -410,6 +411,7 @@ pub fn check(
                     conditional_narrowing,
                     len_operands,
                     template_placeholders,
+                    message_narrowing,
                     take_requirements,
                     take_calls,
                     value_uses,
@@ -432,6 +434,7 @@ pub fn check(
                 conditional_narrowing_duties.extend(conditional_narrowing);
                 len_operand_duties.extend(len_operands);
                 template_placeholder_duties.extend(template_placeholders);
+                intrinsic_message_narrowing.extend(message_narrowing);
                 take_view_requirements.extend(take_requirements);
                 take_call_arguments.extend(take_calls);
                 function_value_uses.extend(value_uses);
@@ -664,7 +667,9 @@ pub fn check(
         let returns = resolve_ty_folded(&decl.returns, &params, &sema.table, module, loaded);
         check(&returns);
     }
-    instance_check::check(loaded, &program, &functions, sema, &monomorphization, diagnostics);
+    instance_check::check(
+        loaded, &program, &functions, sema, &monomorphization, &intrinsic_message_narrowing, diagnostics,
+    );
     OwnershipOutput {
         functions,
         monomorphization,
@@ -1099,6 +1104,8 @@ struct FunctionChecker<'a, 'd> {
     template_placeholder_requirements: Vec<ir::RequiresTemplatePlaceholder>,
     /// Template placeholder sites already recorded, so one site owes one duty.
     recorded_template_placeholders: BTreeSet<(u32, u32)>,
+    /// Flow narrowing observed at each message that needs an instance type.
+    intrinsic_message_narrowing: BTreeMap<crate::sema::IntrinsicMessageSite, bool>,
     /// Take view stores deferred to the call-site summary.
     take_view_requirements: Vec<TakeViewRequirement>,
     /// Take-view sites already recorded, so one store site reports once.
@@ -1204,6 +1211,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             len_operand_requirements: Vec::new(),
             template_placeholder_requirements: Vec::new(),
             recorded_template_placeholders: BTreeSet::new(),
+            intrinsic_message_narrowing: BTreeMap::new(),
             take_view_requirements: Vec::new(),
             recorded_take_escapes: BTreeSet::new(),
             take_call_arguments: Vec::new(),
@@ -1299,6 +1307,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         Vec<ir::RequiresConditionalArmNarrowing>,
         Vec<ir::RequiresLenOperand>,
         Vec<ir::RequiresTemplatePlaceholder>,
+        BTreeMap<crate::sema::IntrinsicMessageSite, bool>,
         Vec<TakeViewRequirement>,
         Vec<TakeCallArgument>,
         BTreeSet<String>,
@@ -1363,6 +1372,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             self.conditional_narrowing_requirements,
             self.len_operand_requirements,
             self.template_placeholder_requirements,
+            self.intrinsic_message_narrowing,
             self.take_view_requirements,
             self.take_call_arguments,
             self.function_value_uses,

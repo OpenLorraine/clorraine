@@ -1,8 +1,8 @@
 # Execution Plan: v1.5.0 Candidate close-out
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 03:29
-> **Progress**: 3/28 tasks (11%)
+> **Last Updated**: 2026-12-11 04:28
+> **Progress**: 4/28 tasks (14%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `fec22d59` (`develop`)
 > **Execution baseline tree**: `835819557855251e69c89e9fa12c2adf0d300cdf` (`2b12430c` plus unchanged pre-existing local files)
@@ -73,7 +73,8 @@ scratch worktree for the candidate comparison.
 
 ### Session 1.2: Implementation
 
-- [ ] 1.2.1 In scratch, implement the intrinsic and arithmetic checks via `compiler/src/sema/{expr,call,ops}.rs` and the existing ownership narrowing and instance audit. Reject continued paths after lookup, including existing constant validation in `compiler/src/sema/items.rs`. Apply the approved `spec/grammar.ebnf.md` and `spec/04-expressions.md` edits. Verify ST-01–ST-09 and `./spec/check.sh` before landing the tests, fix, affected limitations and changelog together.
+- [x] 1.2.1 In scratch, implement the intrinsic and arithmetic checks via `compiler/src/sema/{expr,call,ops}.rs` and the existing ownership narrowing and instance audit. Reject continued paths after lookup, including existing constant validation in `compiler/src/sema/items.rs`. Apply the approved `spec/grammar.ebnf.md` and `spec/04-expressions.md` edits. Verify ST-01–ST-09 and `./spec/check.sh` before landing the tests, fix, affected limitations and changelog together. ✅ (completed: 2026-12-11 04:28)
+  - Scratch tree `2019dbde11d5c8b00236c162594ed0d5a3a83eb4` passed the 50-case suite with the exact red-tested file, the spec check, B1/G0 (26/26), per-instance checks (71/71), and the selected `check` leg (5,503 Rust tests passed). The overall 20-minute limit interrupted the first UBSan run. Rerunning the selected sanitizer legs on that same tree passed all 20 UBSan and 48 ASan suites. Transferred the exact checked files and updated both known-limitations pages and the changelog.
 - [ ] 1.2.2 Verify the phase checkpoint against the B1/G0, null and one-argument baseline oracles and ST-21's affected case/profile matrix. Record green and the unchanged opaque projected and aliased/qualified enum C limitations.
 
 ### Session 1.3: Hardening and gate

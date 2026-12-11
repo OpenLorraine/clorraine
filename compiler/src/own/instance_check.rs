@@ -49,6 +49,7 @@ pub fn check(
     functions: &[Function],
     sema: &SemaOutput,
     mono: &Monomorphization,
+    intrinsic_message_narrowing: &BTreeMap<crate::sema::IntrinsicMessageSite, bool>,
     diagnostics: &mut Diagnostics,
 ) {
     check_view_fields(loaded, sema, mono, diagnostics);
@@ -73,6 +74,7 @@ pub fn check(
     check_opaque_comparisons(program, sema, mono, &rejected_arithmetic, diagnostics);
     check_opaque_unaries(program, sema, mono, &rejected_arithmetic, diagnostics);
     check_opaque_conditions(program, sema, mono, &rejected_arithmetic, diagnostics);
+    check_intrinsic_messages(program, sema, mono, &rejected_arithmetic, intrinsic_message_narrowing, diagnostics);
     // A `switch` an instance rejects leaves its labels unjudged there, as the
     // concrete `switch` does, so the label conversions see those labels as
     // rejected values.
@@ -4219,11 +4221,10 @@ fn fallback_operation_value(sema: &SemaOutput, function: &str, span: Span) -> bo
 /// operands resolve at the instance (an operand that is itself such an
 /// operation through this same rule), and the result is what the concrete
 /// operator gives them: `raw ± integer` the pointer, a shift its left
-/// operand, an integer literal its integer sibling's type, and any other
-/// pair the type both unify to. `None` when an operand stays unresolved, the
-/// operator rejects an operand, the pair does not unify, or a literal sits
-/// beside a non-integer: each of those is judged, or left alone, by the
-/// operation's own audit, so a value depending on it is not judged again.
+/// operand, and other numeric pairs the type both unify to. A literal can
+/// advance a pointer or adapt to its integer sibling. Beside a bare type
+/// parameter it can also take a floating-point instance's type. When no
+/// result can be computed, the operation's own audit owns the judgment.
 ///
 /// `instance` is the instance's index in the monomorphization; each answer
 /// is kept in `cache` under that index and the operation's site, so a long
@@ -4273,18 +4274,31 @@ fn compute_operation_instance_type(
         };
         (!ty.is_unknown() && !ty.is_param()).then_some(ty)
     };
+    let literal = Ty::i32_ty();
+    let adapted_literal_result = |declared: &crate::sema::OpaqueOperand, ty: Ty| {
+        let generic_float = declared.ty.is_param()
+            && matches!(ty.kind, TyKind::Scalar(crate::ast::ScalarType::F32 | crate::ast::ScalarType::F64))
+            && matches!(operation.op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div);
+        (ty.is_integer() || generic_float).then_some(ty)
+    };
     let (left, right) = match (operation.left.literal, operation.right.literal) {
         (true, true) => return None,
         (false, true) => {
             let left = resolve(&operation.left)?;
-            return left.is_integer().then_some(left);
+            if let Some(pointer) = crate::sema::pointer_arithmetic(operation.op, &left, &literal) {
+                return Some(pointer);
+            }
+            return adapted_literal_result(&operation.left, left);
         }
         (true, false) => {
             let right = resolve(&operation.right)?;
             if matches!(operation.op, BinaryOp::Shl | BinaryOp::Shr) {
                 return None;
             }
-            return right.is_integer().then_some(right);
+            if let Some(pointer) = crate::sema::pointer_arithmetic(operation.op, &literal, &right) {
+                return Some(pointer);
+            }
+            return adapted_literal_result(&operation.right, right);
         }
         (false, false) => (resolve(&operation.left)?, resolve(&operation.right)?),
     };
@@ -4579,11 +4593,12 @@ fn check_opaque_conditions(
     diagnostics: &mut Diagnostics,
 ) {
     let mut reported = BTreeSet::new();
+    let cache = OperationTypeCache::default();
     for condition in &sema.opaque_conditions {
         let Some(Callee::User(decl)) = program.callee(&condition.function) else {
             continue;
         };
-        let operation = operation_value(sema, &condition.function, condition.operand.span);
+        let operation = operation_value(sema, &condition.function, condition.value);
         let params = type_param_names(&decl.type_params);
         for (index, instance) in mono.instances().iter().enumerate() {
             if instance.function != condition.function {
@@ -4591,7 +4606,7 @@ fn check_opaque_conditions(
             }
             let rejection = rejected_arithmetic
                 .iter()
-                .find(|entry| entry.is(index, condition.operand.span));
+                .find(|entry| entry.is(index, condition.value));
             if rejection.is_some_and(|entry| !entry.typed) {
                 continue;
             }
@@ -4601,7 +4616,10 @@ fn check_opaque_conditions(
                 // keeps its left operand's type; an accepted one is a number
                 // or a pointer.
                 (Some(operation), Some(_)) => resolve_opaque_operand(sema, &condition.function, &operation.left, &bindings),
-                (Some(_), None) => Ty::i32_ty(),
+                (Some(_), None) => operation_instance_type(
+                    sema, &condition.function, condition.value, &bindings, index, &cache,
+                )
+                .unwrap_or_else(Ty::unknown),
                 (None, _) => resolve_opaque_operand(sema, &condition.function, &condition.operand, &bindings),
             };
             if operand.is_bool() || operand.is_unknown() || operand.is_param() {
@@ -4614,6 +4632,63 @@ fn check_opaque_conditions(
                 );
             }
             break;
+        }
+    }
+}
+
+/// Judges deferred messages at the first instance that rejects each site.
+/// A bare generic dot receiver must pass the condition rule first. Flow
+/// narrowing comes from the declaration's ordinary ownership walk.
+fn check_intrinsic_messages(
+    program: &ProgramInfo,
+    sema: &SemaOutput,
+    mono: &Monomorphization,
+    rejected_arithmetic: &[RejectedOperation],
+    narrowing: &BTreeMap<crate::sema::IntrinsicMessageSite, bool>,
+    diagnostics: &mut Diagnostics,
+) {
+    let cache = OperationTypeCache::default();
+    for (site, message) in &sema.opaque_intrinsic_messages {
+        let Some(Callee::User(decl)) = program.callee(&message.function) else {
+            continue;
+        };
+        let params = type_param_names(&decl.type_params);
+        let operation = operation_value(sema, &message.function, message.value);
+        for (index, instance) in mono.instances().iter().enumerate() {
+            if instance.function != message.function {
+                continue;
+            }
+            let rejection = rejected_arithmetic.iter().find(|entry| entry.is(index, message.value));
+            if rejection.is_some_and(|entry| !entry.typed) {
+                continue;
+            }
+            let bindings = crate::types::instance_bindings(&params, &instance.args);
+            if message.condition.as_ref().is_some_and(|ty| !crate::types::substitute(ty, &bindings).is_bool()) {
+                continue;
+            }
+            let ty = match (operation, rejection) {
+                (Some(operation), Some(_)) => resolve_opaque_operand(sema, &message.function, &operation.left, &bindings),
+                (Some(_), None) => operation_instance_type(
+                    sema, &message.function, message.value, &bindings, index, &cache,
+                )
+                .unwrap_or_else(Ty::unknown),
+                (None, _) => resolve_opaque_operand(sema, &message.function, &message.operand, &bindings),
+            };
+            if let Some(diagnostic) = crate::sema::intrinsic_message_type_error(&ty, message.allows_raw, message.operand.span) {
+                diagnostics.push(diagnostic);
+                break;
+            }
+            if ty.nullable && !ty.is_unknown() && !ty.is_param() && narrowing.get(site) == Some(&false) {
+                diagnostics.push(
+                    Diagnostic::error(
+                        "E10010",
+                        format!("value '{}' may be null here", message.name),
+                        message.operand.span,
+                    )
+                    .with_help("check `!= null` before the use"),
+                );
+                break;
+            }
         }
     }
 }

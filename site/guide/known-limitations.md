@@ -198,8 +198,9 @@ Examples include:
   `case lib.Color.blue:` (`E10224`). All but the assignment and the label do
   not build, except `q.assert(m)` and `(Color.red).assert(m)`, which build,
   assert the member's integer value, and skip `m` (issue #258).
-- `panic(3)` and other non-string `panic` values emit C that does not build;
-  pass a string (issue #262).
+- `panic(c.m)` can emit C that does not build if the field's text type is
+  known only at a generic instance. Read it in a concrete helper or pass
+  its value as a typed message parameter.
 - A generic `switch` on a call over a member read (`id(c.v)`, `c.v.val()`),
   a conditional of member reads, arithmetic over indexed reads, an operation
   of two operations, or a negated operation, at a float or struct member,
@@ -236,9 +237,6 @@ Examples include:
   `FILE`) emits a prototype that does not build (issue #260).
 - An `ffi` binding to a GCC built-in with another signature
   (`func sqrt(x: i32): i32;`) fails the strict C build (issue #266).
-- A path continued past an enum member or `Box` (`Color.green.red`,
-  `std.mem.Box.v.len()`) is accepted and emits C that does not build
-  (issues #265, #282).
 - `let g = abs;` with an `ffi` function `abs` emits a wrong local type;
   annotate it as `func(i32): i32` (issue #253).
 - `x == x` and signed/unsigned `==` emit C that fails a strict `-Werror`

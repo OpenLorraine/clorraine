@@ -56,6 +56,17 @@
 These programs were accepted and are now rejected, because their emitted C
 did not build, computed a wrong value, or silently dropped code.
 
+- Free and resolved-dot `assert` and `panic` validate their argument counts
+  and message types. `assert(cond)` and `cond.assert()` still work. Untyped
+  `null`, unsupported message types and unnarrowed eligible nullable messages
+  report `E10012`, `E10200` and `E10010` respectively, including at generic
+  instances where the message type is only then known (#262, #270).
+- Recorded generic arithmetic used as a condition is checked at the concrete
+  instance, including in `assert`, `&&` and `||` (#280).
+- Paths continued past an enum member report `E10212` at the first bad
+  part, including in an array extent or enum initializer. Paths that use
+  the built-in `Box` type as a value or receiver report `E10219`
+  (#265, #282).
 - A struct, enum, or handle name used as a value, bare, imported, or
   module-qualified (`let y = W;`, `lib.W.v`, `W.len()`), reports `E10219`
   once, naming the type path as written (#215). `Color.len()` keeps its

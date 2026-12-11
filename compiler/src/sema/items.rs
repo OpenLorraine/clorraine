@@ -8,7 +8,7 @@
 //! constant-shaped parts of every type, such as array extents and the type
 //! arguments of a generic struct.
 
-use crate::ast::{EnumDecl, Expr, ScalarType, StructDecl, Type, TypeKind};
+use crate::ast::{EnumDecl, Expr, ExprKind, IntrinsicArg, ScalarType, StructDecl, Type, TypeKind};
 use crate::borrow::is_nullable_capable;
 use crate::span::Span;
 use crate::types::facts::cycles::CycleKind;
@@ -256,6 +256,9 @@ impl Checker<'_, '_> {
             let Some(value) = &member.value else {
                 continue;
             };
+            if self.reject_constant_enum_path(value) {
+                continue;
+            }
             self.require_constant(value, integer_scalar(&backing));
             // An explicit value is checked here independently of later
             // members: a later non-integer member must not hide an earlier
@@ -336,6 +339,29 @@ impl Checker<'_, '_> {
         let mark = self.diagnostics.items().len();
         self.folder.require_at(expr, context, self.diagnostics);
         self.diagnostics.dedupe_from(mark);
+    }
+
+    /// Checks enum paths in fold-only expressions before trusting their
+    /// values. The folder can recognize a member at the last segment even
+    /// when the path already passed one.
+    fn reject_constant_enum_path(&mut self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Qualified(name) => {
+                self.module_path_binding(&name.segments).is_none()
+                    && self.reject_enum_continuation(&name.segments, name.span).is_some()
+            }
+            ExprKind::Unary { operand, .. } => self.reject_constant_enum_path(operand),
+            ExprKind::Binary { left, right, .. } => {
+                self.reject_constant_enum_path(left) || self.reject_constant_enum_path(right)
+            }
+            ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => {
+                self.reject_constant_enum_path(value)
+            }
+            ExprKind::IntrinsicCall { args, .. } => args.iter().any(|arg| {
+                matches!(arg, IntrinsicArg::Expr(value) if self.reject_constant_enum_path(value))
+            }),
+            _ => false,
+        }
     }
 
     /// Validates the constant-shaped parts of a type.
@@ -438,6 +464,10 @@ impl Checker<'_, '_> {
                 for (index, extent) in extents.iter().enumerate() {
                     match &extent.size {
                         Some(size) => {
+                            if self.reject_constant_enum_path(size) {
+                                valid = false;
+                                continue;
+                            }
                             let folded = self.folder.integer_at(size, Some(ScalarType::Usize));
                             match folded {
                                 Some(_) if self.table.extent_unfolded(size) => {

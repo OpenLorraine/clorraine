@@ -478,7 +478,7 @@ volatile_intrinsic = ( "readVolatile8" | "readVolatile16" | "readVolatile32" )
                      , "(" , expression , "," , expression , ")" ;
 
 runtime_intrinsic = "panic" , "(" , expression , ")"
-                  | "assert" , "(" , expression , "," , expression , ")" ;
+                  | "assert" , "(" , expression , [ "," , expression ] , ")" ;
 
 embed_expr      = "embed" , "(" , string_literal , [ "," , string_literal ] , ")" ;
 

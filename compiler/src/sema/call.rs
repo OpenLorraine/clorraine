@@ -1449,29 +1449,52 @@ impl Checker<'_, '_> {
         span: Span,
         call_site: usize,
     ) -> Option<Ty> {
-        if receiver.is_unknown() {
+        let literal_null_assert = name == "assert"
+            && receiver_expr.is_some_and(|expr| matches!(expr.kind, ExprKind::Null));
+        if receiver.is_unknown() && !literal_null_assert {
+            if name == "assert" {
+                if let Some(expr) = receiver_expr {
+                    if self.recorded_arithmetic_span(expr).is_some() {
+                        // The instance can judge the operation, but cannot
+                        // select a callable field or change lowering here.
+                        self.require_condition(expr, receiver);
+                    }
+                }
+            }
             return None;
         }
         let condition_span = receiver_expr.map_or(span, |expr| expr.span);
         match name {
             "assert" => {
                 self.check_non_generic_type_args(name, type_args, span);
-                match receiver_expr {
-                    Some(expr) => self.require_condition(expr, receiver),
-                    None => {
-                        self.require_bool(receiver, condition_span);
-                        self.record_opaque_receiver_condition(receiver, condition_span);
+                let valid_arity = self.check_message_arity(name, args.len(), 0, 1, span);
+                if valid_arity {
+                    match receiver_expr {
+                        Some(expr) => self.require_condition(expr, receiver),
+                        None => {
+                            self.require_bool(receiver, condition_span);
+                            self.record_opaque_receiver_condition(receiver, condition_span);
+                        }
                     }
                 }
                 for arg in args {
-                    self.check_value(&arg.value, None);
+                    if valid_arity {
+                        let condition = receiver.is_param().then(|| receiver.clone());
+                        self.check_intrinsic_message(&arg.value, false, condition);
+                    } else {
+                        self.check_value(&arg.value, None);
+                    }
                 }
             }
             "panic" => {
                 let string = matches!(receiver.kind, TyKind::Str | TyKind::StaticStr)
                     || matches!(&receiver.kind, TyKind::Handle(handle) if handle == "String");
-                if !string || !args.is_empty() || !type_args.is_empty() {
+                if !string || !type_args.is_empty() {
                     return None;
+                }
+                self.check_message_arity(name, args.len(), 0, 0, span);
+                for arg in args {
+                    self.check_value(&arg.value, None);
                 }
             }
             _ => return None,
@@ -1498,6 +1521,7 @@ impl Checker<'_, '_> {
                 span,
                 literal: false,
             },
+            value: span,
         });
     }
 

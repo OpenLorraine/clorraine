@@ -155,11 +155,30 @@ impl Checker<'_, '_> {
     /// Requires a `bool` condition, as [`Checker::require_bool`] does, and
     /// records a condition only an instance can judge.
     pub(super) fn require_condition(&mut self, condition: &Expr, ty: &Ty) {
+        let operation = self.recorded_arithmetic_span(condition);
+        self.record_opaque_condition(condition, ty, operation);
         // An imported enum member is no `bool`, as the module-local member is
-        // none.
-        let judged = self.judged_type(condition, ty);
-        self.require_bool(&judged, condition.span);
-        self.record_opaque_condition(condition, ty);
+        // none. A recorded operation's declaration type may be a fallback for
+        // an instance whose operator is not defined at all.
+        if operation.is_none() {
+            let judged = self.judged_type(condition, ty);
+            self.require_bool(&judged, condition.span);
+        }
+    }
+
+    /// Finds a recorded arithmetic value without relying on the provisional
+    /// type recorded at its declaration. `unsafe` keeps the inner value.
+    pub(super) fn recorded_arithmetic_span(&self, expr: &Expr) -> Option<Span> {
+        let function = self.function_name.as_deref()?;
+        let value = unwrap_unsafe(expr);
+        if !matches!(value.kind, ExprKind::Binary { op, .. } if is_arithmetic_operator(op)) {
+            return None;
+        }
+        self.opaque_arithmetic
+            .iter()
+            .rev()
+            .any(|operation| operation.function == function && operation.span == value.span)
+            .then_some(value.span)
     }
 
     /// Records a condition operand only an instance can judge: a value whose
@@ -170,12 +189,12 @@ impl Checker<'_, '_> {
     /// A `?:` written as the condition keeps its own per-instance duty, which
     /// already judges its result in the condition position, so it records
     /// nothing here.
-    pub(super) fn record_opaque_condition(&mut self, condition: &Expr, ty: &Ty) {
+    fn record_opaque_condition(&mut self, condition: &Expr, ty: &Ty, operation: Option<Span>) {
         if matches!(condition.kind, ExprKind::Conditional { .. }) {
             return;
         }
         let member = self.opaque_value_member(condition, ty);
-        if !(ty.is_param() || member.is_some()) {
+        if !(ty.is_param() || member.is_some() || operation.is_some()) {
             return;
         }
         let Some(function) = self.function_name.clone() else {
@@ -189,6 +208,7 @@ impl Checker<'_, '_> {
                 span: condition.span,
                 literal: false,
             },
+            value: operation.unwrap_or(condition.span),
         });
     }
 
@@ -228,10 +248,6 @@ impl Checker<'_, '_> {
         let (left_ty, right_ty) = if logical {
             let left_ty = self.check_judged_condition_value(left);
             let right_ty = self.check_judged_condition_value(right);
-            // The operator's own rule judges the operands below; an operand
-            // only an instance can judge is recorded for it.
-            self.record_opaque_condition(left, &left_ty);
-            self.record_opaque_condition(right, &right_ty);
             (left_ty, right_ty)
         } else {
             (
@@ -371,6 +387,11 @@ impl Checker<'_, '_> {
         let mut right_expected = left_ty.clone();
         right_expected.nullable = false;
         self.judge_conditional_argument(right, &right_expected);
+        if logical {
+            self.require_condition(left, &left_ty);
+            self.require_condition(right, &right_ty);
+            return Ty::boolean();
+        }
         self.record_opaque_arithmetic(op, span, (left, &left_ty, left.span), (right, &right_ty, right.span), false);
         self.binary_result(op, &left_ty, left.span, &right_ty, right.span)
     }

@@ -252,11 +252,21 @@ functions, so dot-call works (`xs.len()`). They are listed in
 | `len(expr)` | `usize` | Compile-time for fixed arrays (GF14) |
 | `embed("path"[, "key"])` | byte array | Staged (E90006 in a constant context); constant context only, E10213; unreadable file E10214 [13-data-inclusion.md](13-data-inclusion.md) |
 | `panic(msg)` | never | Aborts without the cleanup ladder (E4) |
-| `assert(cond, msg)` | `void` | A false condition is the runtime fault E11213; aborts without the cleanup ladder (E4); the condition is `bool` |
+| `assert(cond[, msg])` | `void` | A false condition is the runtime fault E11213; aborts without the cleanup ladder (E4); the condition is `bool` |
 | `readVolatile8/16/32(addr)` | integer | Requires `unsafe`, E10604 (T7) |
 | `writeVolatile8/16/32(addr, value)` | `void` | Requires `unsafe`, E10604 (T7) |
 
-`panic` and `assert` abort immediately, so drops and `defer` blocks do not run
+In resolved dot calls, the receiver is the first operand:
+`msg.panic()` takes no written arguments and `cond.assert([msg])` takes
+zero or one. Other argument counts report E10308. A message takes `str`,
+`static str`, `String`, or `cstring`; free `panic` also accepts a raw pointer
+for compatibility. Untyped `null` reports E10012, an unsupported message
+type reports E10200, and an eligible explicitly nullable message must be
+narrowed or reports E10010. Typed empty views and bare `cstring` remain
+valid messages. An assertion evaluates its condition, then its message
+if present, even when the condition is true.
+
+On failure, `panic` and `assert` abort immediately, so drops and `defer` blocks do not run
 [05-statements.md](05-statements.md). The volatile intrinsics are the audited
 hardware primitives (T7); the standard library wraps them.
 

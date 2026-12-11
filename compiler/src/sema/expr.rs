@@ -378,16 +378,53 @@ impl Checker<'_, '_> {
             .find_map(|split| self.imported_or_qualified_enum(&segments[..split]).map(|name| (split, name)))
     }
 
-    /// True when `segments` spell `std.mem.Box` and that path reaches the
-    /// built-in `Box`: `std` names no value (a local or a module-level
-    /// binding, whose fields the path would read) and `std.mem` declares
-    /// nothing named `Box` of its own.
-    fn is_builtin_box_path(&self, segments: &[String]) -> bool {
-        matches!(segments, [std, mem, name] if std == "std" && mem == "mem" && name == "Box")
-            && !self.is_local("std")
+    /// Reports the first invalid segment in a path through an enum. An enum
+    /// member is a value, but it does not have members of its own.
+    pub(super) fn reject_enum_continuation(&mut self, segments: &[String], span: Span) -> Option<String> {
+        let first = segments.first()?;
+        let (prefix, enum_name) = self.enum_path_prefix(segments).or_else(|| {
+            (!self.name_is_value(first)
+                && self.module.decl(first).is_some_and(|decl| matches!(decl.kind, crate::load::DeclKind::Enum)))
+                .then(|| (1, first.clone()))
+        })?;
+        let [member, continuation, ..] = &segments[prefix..] else {
+            return None;
+        };
+        let invalid = if self.table.enum_has_member(&enum_name, member) {
+            continuation
+        } else {
+            member
+        };
+        self.error(
+            "E10212",
+            format!("'{invalid}' is not a member of '{enum_name}'"),
+            "check the declaration or the spelling",
+            span,
+        );
+        Some(enum_name)
+    }
+
+    /// Reports a value path beginning at the built-in `Box` type. Real
+    /// declarations and lexical values keep their ordinary meanings.
+    fn reject_builtin_box_path(&mut self, segments: &[String], span: Span) -> bool {
+        let qualified = matches!(segments, [std, mem, name, ..] if std == "std" && mem == "mem" && name == "Box")
             && !self.name_is_value("std")
             && self.qualified_decl_kind("std.mem", "Box").is_none()
-            && self.table.global("std.mem", "Box").is_none()
+            && self.table.global("std.mem", "Box").is_none();
+        let bare = segments.first().is_some_and(|name| {
+            !self.is_local(name) && self.module.decl(name).is_none() && self.is_box_name(name)
+                && (name != "Box" || self.builtin_box_active())
+        });
+        if !(qualified || bare) {
+            return false;
+        }
+        self.error(
+            "E10219",
+            "'Box' is a type, not a value",
+            "use `Box<T>` in a type position, or `boxNew` to create a box",
+            span,
+        );
+        true
     }
 
     /// True when `expr` is a dotted path that names a type rather than a
@@ -1081,16 +1118,13 @@ impl Checker<'_, '_> {
                 if self.reject_module_type_path(name, name.span) {
                     return Ty::unknown();
                 }
-                // The built-in `Box` reached through its module path is a
-                // type, as the bare and the imported name are.
-                if self.is_builtin_box_path(&name.segments) {
-                    self.error(
-                        "E10219",
-                        "'Box' is a type, not a value",
-                        "use `Box<T>` in a type position, or `boxNew` to create a box",
-                        name.span,
-                    );
+                if self.reject_builtin_box_path(&name.segments, name.span) {
                     return Ty::unknown();
+                }
+                if let Some(enum_name) = self.reject_enum_continuation(&name.segments, name.span) {
+                    // Retain enum recovery for the existing member-call
+                    // diagnostics when the last segment is the callee.
+                    return Ty::enum_(enum_name);
                 }
                 // A member path through an imported or module-qualified enum
                 // (`Color.blue` after an import, `lib.Color.blue`) names a
@@ -1105,21 +1139,6 @@ impl Checker<'_, '_> {
                                 name.span,
                             );
                             return Ty::unknown();
-                        }
-                    } else if let Some((_, enum_name)) = self.enum_path_prefix(head) {
-                        // A longer path through such an enum
-                        // (`Color.green.name`) reads its last segment as the
-                        // enum's member, as the module-local path does; a
-                        // missing member leaves the enum type, so a call of
-                        // the path reports that the enum is not callable.
-                        if !self.table.enum_has_member(&enum_name, member) {
-                            self.error(
-                                "E10212",
-                                format!("'{member}' is not a member of '{enum_name}'"),
-                                "check the declaration or the spelling",
-                                name.span,
-                            );
-                            return Ty::enum_(enum_name);
                         }
                     }
                 }
@@ -1303,15 +1322,10 @@ impl Checker<'_, '_> {
             if let Some(ty) = self.module_path_type(&name.segments[..last], name.span) {
                 return ty;
             }
-            // The built-in `Box` reached through its module path is a type, so
-            // it is no receiver, as the bare and the imported name are not.
-            if self.is_builtin_box_path(&name.segments[..last]) {
-                self.error(
-                    "E10219",
-                    "'Box' is a type, not a value",
-                    "use `Box<T>` in a type position, or `boxNew` to create a box",
-                    name.span,
-                );
+            if self.reject_builtin_box_path(&name.segments[..last], name.span) {
+                return Ty::unknown();
+            }
+            if self.reject_enum_continuation(&name.segments[..last], name.span).is_some() {
                 return Ty::unknown();
             }
             // An imported or module-qualified enum receiver (`Color.len()`
@@ -2287,16 +2301,27 @@ impl Checker<'_, '_> {
                 Ty::usize_ty()
             }
             "assert" => {
+                if !self.check_message_arity(name, args.len(), 1, 2, span) {
+                    self.check_intrinsic_expr_args(args);
+                    return Ty::void();
+                }
                 if let Some(IntrinsicArg::Expr(condition)) = args.first() {
                     let ty = self.check_condition_value(condition);
                     self.require_condition(condition, &ty);
                 }
-                // The first argument was already checked as the condition.
-                self.check_intrinsic_expr_args(args.get(1..).unwrap_or(&[]));
+                if let Some(IntrinsicArg::Expr(message)) = args.get(1) {
+                    self.check_intrinsic_message(message, false, None);
+                }
                 Ty::void()
             }
             "panic" => {
-                self.check_intrinsic_expr_args(args);
+                if self.check_message_arity(name, args.len(), 1, 1, span) {
+                    if let Some(IntrinsicArg::Expr(message)) = args.first() {
+                        self.check_intrinsic_message(message, true, None);
+                    }
+                } else {
+                    self.check_intrinsic_expr_args(args);
+                }
                 Ty::void()
             }
             // The six hardware intrinsics: the address must convert to the
@@ -2358,6 +2383,67 @@ impl Checker<'_, '_> {
             if let IntrinsicArg::Expr(expr) = arg {
                 self.check_value(expr, None);
             }
+        }
+    }
+
+    /// Checks the written arity of an assertion or panic. Dot callers pass
+    /// only the written arguments; the receiver is already an operand.
+    pub(super) fn check_message_arity(
+        &mut self,
+        name: &str,
+        count: usize,
+        min: usize,
+        max: usize,
+        span: Span,
+    ) -> bool {
+        if (min..=max).contains(&count) {
+            return true;
+        }
+        let expected = if min == max { min.to_string() } else { format!("{min} or {max}") };
+        self.error(
+            "E10308",
+            format!("wrong number of arguments for '{name}': expected {expected}, found {count}"),
+            "use the intrinsic's written argument count",
+            span,
+        );
+        false
+    }
+
+    /// Types a written message. Keep the emitter's recorded type and defer
+    /// projection, arithmetic, and parameter judgments to their instances.
+    pub(super) fn check_intrinsic_message(
+        &mut self,
+        expr: &Expr,
+        allows_raw: bool,
+        condition: Option<Ty>,
+    ) {
+        let recorded = self.check_value(expr, None);
+        let ty = self.judged_type(expr, &recorded);
+        let member = self.opaque_value_member(expr, &ty);
+        let operation = self.recorded_arithmetic_span(expr);
+        if ty.is_param() || member.is_some() || operation.is_some() || condition.is_some() {
+            if let Some(function) = self.function_name.clone() {
+                let span = expr.span;
+                self.opaque_intrinsic_messages.insert(
+                    (span.file, span.start, span.end),
+                    super::OpaqueIntrinsicMessage {
+                        function,
+                        operand: super::OpaqueOperand { ty, member, span, literal: false },
+                        value: operation.unwrap_or(span),
+                        allows_raw,
+                        name: match &expr.kind {
+                            ExprKind::Name(name) => name.clone(),
+                            ExprKind::Qualified(path) => path.segments.last().cloned().unwrap_or_else(|| "value".into()),
+                            _ => "value".into(),
+                        },
+                        condition,
+                    },
+                );
+                return;
+            }
+        }
+        if let Some(diagnostic) = intrinsic_message_type_error(&ty, allows_raw, expr.span) {
+            self.diagnostics.push(diagnostic);
         }
     }
 
@@ -2482,6 +2568,32 @@ impl Checker<'_, '_> {
             span,
         );
     }
+}
+
+/// The message type rules shared by declarations and concrete instances.
+/// An unresolved value without the null shape adds no dependent diagnostic.
+pub(crate) fn intrinsic_message_type_error(
+    ty: &Ty,
+    allows_raw: bool,
+    span: Span,
+) -> Option<crate::diag::Diagnostic> {
+    use crate::diag::Diagnostic;
+    if crate::types::is_null_shaped(ty) {
+        return Some(Diagnostic::error("E10012", "'null' is not allowed here", span)
+            .with_help("declare the type `T?` or avoid the empty state"));
+    }
+    if ty.is_unknown() || ty.is_param()
+        || matches!(ty.kind, TyKind::Str | TyKind::StaticStr | TyKind::CString)
+        || matches!(&ty.kind, TyKind::Handle(name) if name == "String")
+        || (allows_raw && matches!(ty.kind, TyKind::Raw(_)))
+    {
+        return None;
+    }
+    Some(Diagnostic::error(
+        "E10200",
+        format!("intrinsic message cannot have type '{}'", ty.display()),
+        span,
+    ).with_help("pass a `str`, `static str`, `String`, or `cstring` message"))
 }
 
 /// The unsigned scalar width a volatile intrinsic accesses, keyed by its name.

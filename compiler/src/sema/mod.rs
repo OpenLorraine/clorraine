@@ -31,6 +31,7 @@ use crate::types::{ AbiLayout, CaptureInfo, CaptureMode, ClosureSite, Ty, TyKind
 pub(crate) mod call;
 mod expr;
 pub(crate) use expr::formattable;
+pub(crate) use expr::intrinsic_message_type_error;
 mod init_cycle;
 mod items;
 pub(crate) use items::too_large_on_its_own;
@@ -184,6 +185,8 @@ pub struct SemaOutput {
     /// `bool`; each instance resolves it and applies the concrete condition
     /// rule (`E10218`).
     pub opaque_conditions: Vec<OpaqueCondition>,
+    /// Messages that are judged per instance, keyed by their source site.
+    pub(crate) opaque_intrinsic_messages: BTreeMap<IntrinsicMessageSite, OpaqueIntrinsicMessage>,
     /// `switch` scrutinees whose type comes from a type parameter, judged per
     /// instance.
     ///
@@ -710,6 +713,29 @@ pub struct OpaqueCondition {
     /// The condition operand: a type-parameter value, or a value with the
     /// type of a member read on an opaque base, resolved per instance.
     pub operand: OpaqueOperand,
+    /// Span of the operation inside a transparent wrapper, or the operand's
+    /// own span when the operand does not compute a recorded operation.
+    pub value: Span,
+}
+
+/// A message site shared by semantic typing and the ownership flow walk.
+pub(crate) type IntrinsicMessageSite = (crate::span::FileId, u32, u32);
+
+/// One `assert` or `panic` message that needs a concrete instance.
+pub(crate) struct OpaqueIntrinsicMessage {
+    /// Enclosing generic function.
+    pub function: String,
+    /// Type, projection, and diagnostic location of the written message.
+    pub operand: OpaqueOperand,
+    /// Operation site inside any `unsafe` wrapper, or the message site.
+    pub value: Span,
+    /// Free `panic` accepts a raw pointer as a compatibility spelling.
+    pub allows_raw: bool,
+    /// Written name used in a possible-null diagnostic.
+    pub name: String,
+    /// An existing parameter-typed dot receiver must be Boolean before its
+    /// instance judges the message.
+    pub condition: Option<Ty>,
 }
 
 /// One `switch` whose scrutinee's type comes from a type parameter.
@@ -895,6 +921,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
     let mut opaque_negations: Vec<(Span, Span)> = Vec::new();
     let mut opaque_unaries: Vec<OpaqueUnary> = Vec::new();
     let mut opaque_conditions: Vec<OpaqueCondition> = Vec::new();
+    let mut opaque_intrinsic_messages = BTreeMap::new();
     let mut opaque_switches: Vec<OpaqueSwitch> = Vec::new();
     let mut opaque_dot_calls: Vec<OpaqueDotCall> = Vec::new();
     let mut opaque_sizes: Vec<OpaqueSize> = Vec::new();
@@ -934,6 +961,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
         opaque_negations.extend(checker.opaque_negations.drain(..));
         opaque_unaries.extend(checker.opaque_unaries.drain(..));
         opaque_conditions.extend(checker.opaque_conditions.drain(..));
+        opaque_intrinsic_messages.append(&mut checker.opaque_intrinsic_messages);
         opaque_switches.extend(checker.opaque_switches.drain(..));
         opaque_dot_calls.extend(checker.opaque_dot_calls.drain(..));
         opaque_sizes.extend(checker.opaque_sizes.drain(..));
@@ -964,6 +992,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
         opaque_negations,
         opaque_unaries,
         opaque_conditions,
+        opaque_intrinsic_messages,
         opaque_switches,
         opaque_dot_calls,
         opaque_sizes,
@@ -1148,6 +1177,7 @@ struct Checker<'a, 'd> {
     opaque_unaries: Vec<OpaqueUnary>,
     /// Conditions whose operand is judged per instance.
     opaque_conditions: Vec<OpaqueCondition>,
+    opaque_intrinsic_messages: BTreeMap<IntrinsicMessageSite, OpaqueIntrinsicMessage>,
     /// `switch` scrutinees judged per instance.
     opaque_switches: Vec<OpaqueSwitch>,
     /// Dot calls on an opaque member read, judged per instance.
@@ -1267,6 +1297,7 @@ impl<'a, 'd> Checker<'a, 'd> {
             opaque_negations: Vec::new(),
             opaque_unaries: Vec::new(),
             opaque_conditions: Vec::new(),
+            opaque_intrinsic_messages: BTreeMap::new(),
             opaque_switches: Vec::new(),
             opaque_dot_calls: Vec::new(),
             opaque_sizes: Vec::new(),
