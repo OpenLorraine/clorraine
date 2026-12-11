@@ -2,7 +2,8 @@
 
 `program.clo` imports the per-chip MMIO wrapper `std.amiga.custom`, sets a color
 through the offset-based volatile intrinsic, toggles DMA through the
-overlay-struct form, and reports success. It is the acceptance target for the
+overlay-struct form (one write per call to the write-only `DMACON`), and
+reports success. It is the acceptance target for the
 volatile intrinsics and the per-chip wrapper on hosted-amiga: the wrapper holds
 the raw register bases and the `unsafe` blocks, so the program itself stays on
 the safe surface.
@@ -21,7 +22,7 @@ the safe surface.
 | `module tests.corpus.VolatileMmio;` first | MOD-1, MOD-2 (Ch 10 §2) |
 | Imports from `std.amiga.custom`, `std.io` | MOD-9, MOD-11, MOD-12, MOD-17 (Ch 10 §4) |
 | `setColor(0, 0x0F00)` offset-based write through `writeVolatile16` | T7 (Ch 04 §11); appendix-amiga.md §4 |
-| `setDma(true)` / `setDma(false)` read-modify-write through the overlay struct | T7, T11 (Ch 04 §11; Ch 02 §7); appendix-amiga.md §4 |
+| `setDma(true)` / `setDma(false)`, one set or clear write each through the overlay struct | T7, T11 (Ch 04 §11; Ch 02 §7); appendix-amiga.md §4 |
 | `const raw` register base inside the wrapper | T7, appendix-amiga.md §4 |
 | Safe wrapper call from application code | X6 (Ch 12 §1); appendix-amiga.md §4 |
 | `println` for the final report | appendix-stdlib.md §4 |
@@ -48,7 +49,7 @@ raw address or `unsafe` block itself.
 ## Friction log
 
 1. **The wrapper writes real custom registers.** `setDma` and `setColor` write
-   to the custom-chip region at `0x00DFF000`/`0x00DFF180`. Under `vamos` the
+   to the custom-chip registers at `0x00DFF096` (`DMACON`) and `0x00DFF180`. Under `vamos` the
    custom-chip region is plain memory, so the writes complete and the program
    reports success; the FS-UAE leg would drive the same registers on real
    hardware. The regression risk is deliberately limited to the register

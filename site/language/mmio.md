@@ -16,9 +16,10 @@ emitted as a C `volatile` member; the compiler does not fold, cache, or reorder
 the access. `volatile` in any other position is rejected (`E10208`).
 
 ```clorraine
-struct Custom {
-    volatile color: u16;
-    volatile dmacon: u16;
+// DMACON at $DFF096. It is write-only: bit 15 sets or clears the other 1
+// bits, and the state reads back from DMACONR at $DFF002.
+struct DmaControl {
+    dmacon: volatile u16;
 }
 ```
 

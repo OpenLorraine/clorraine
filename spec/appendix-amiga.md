@@ -348,7 +348,7 @@ mechanisms for touching them (T7); every one of them is inside `unsafe` (T6).
 |---|---|---|
 | volatile overlay struct | `struct Regs { dmacon: volatile u16; ... }` | the struct is an overlay type; access is only through a `raw` pointer (T11) |
 | six hardware intrinsics | `readVolatile8/16/32`, `writeVolatile8/16/32` | the audited primitives; no folding, caching, or reordering |
-| register base constant | `const CUSTOM_BASE: raw Regs = raw Regs(0x00DFF000);` | a constant `raw` cast of an address; no re-deriving the base in every func |
+| register base constant | `const CUSTOM_BASE: raw Regs = raw Regs(0x00DFF096);` | a constant `raw` cast of an address; no re-deriving the base in every func |
 
 An overlay type cannot be a local, copied, dropped, borrowed, or passed by
 value (E10207). You reach it through a `raw` pointer, and the field access
@@ -356,17 +356,23 @@ implies the dereference:
 
 ```clorraine
 // Wrapper-internal: the standard library owns the register base (T7).
+// DMACON is write-only: bit 15 sets or clears the other 1 bits, and the
+// state reads back from DMACONR at $DFF002.
 struct CustomRegs {
     dmacon: volatile u16;
-    cop1lc: volatile u32;
 }
 
-const CUSTOM_BASE: raw CustomRegs = raw CustomRegs(0x00DFF000);
+const CUSTOM_BASE: raw CustomRegs = raw CustomRegs(0x00DFF096);
 const COP_DMA: u16 = 0x0080;
+const DMA_SET: u16 = 0x8000;
 
-export func enableCopper(): void {
+export func setDma(enabled: bool): void {
     unsafe {
-        CUSTOM_BASE.dmacon = CUSTOM_BASE.dmacon | COP_DMA;
+        if (enabled) {
+            CUSTOM_BASE.dmacon = DMA_SET | COP_DMA;
+        } else {
+            CUSTOM_BASE.dmacon = COP_DMA;
+        }
     }
 }
 ```

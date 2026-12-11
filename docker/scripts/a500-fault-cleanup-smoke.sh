@@ -32,6 +32,10 @@
 # ADF for the end marker while the emulator runs and unpacks the files after
 # it stops. Runs on a private Xvfb display; no window opens on the desktop.
 #
+# The DMA-control probe toggles copper DMA through `setDma` and reads the
+# result back from DMACONR; it restores the machine's DMA control bits
+# before it prints, so a mismatch cannot disturb the later cases.
+#
 # The screen-text crash-safety probe saves its screen to DF1:, and the gate
 # compares each text copy clipped at a screen edge with the same part of a
 # reference copy drawn fully inside the screen. The last case reads the
@@ -88,6 +92,7 @@ CASES=(
     "cd-fault|error E11210: integer division by zero|fail|-"
     "cd-break|waiting\n***Break|fail|-|break"
     "text-clip|textclip: ok w 32 h 8|ok|chip"
+    "dma-control|dmacontrol: ok|ok|-"
     "chip-io|chipio: ok dos 1 buf 1|ok|-"
 )
 

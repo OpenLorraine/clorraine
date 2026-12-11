@@ -140,7 +140,7 @@ The library owns the register addresses and the only `unsafe` volatile access
 
 | Item | Rule |
 |---|---|
-| register bases | `const raw Regs = raw Regs(0x00DFF000);` at module level (T7) |
+| register bases | `const CUSTOM_BASE: raw Regs = raw Regs(0x00DFF096);` at module level (T7) |
 | overlay types | a `struct` with `volatile` fields, used only through a `raw` pointer (T11, E10207) |
 | wrappers | one exported safe function per register operation; the volatile access stays inside |
 | application code | outside `unsafe`; raw volatile access is E10604 |
@@ -150,11 +150,12 @@ module Std.Amiga.Custom;
 
 struct CustomRegs { dmacon: volatile u16; }
 
-const CUSTOM_BASE: raw CustomRegs = raw CustomRegs(0x00DFF000);
+// DMACON at $DFF096 is write-only; bit 15 sets or clears the other 1 bits.
+const CUSTOM_BASE: raw CustomRegs = raw CustomRegs(0x00DFF096);
 
 export func setDma(enabled: bool): void {
     unsafe {
-        if (enabled) { CUSTOM_BASE.dmacon = CUSTOM_BASE.dmacon | 0x0080; }
+        if (enabled) { CUSTOM_BASE.dmacon = 0x8080; } else { CUSTOM_BASE.dmacon = 0x0080; }
     }
 }
 ```

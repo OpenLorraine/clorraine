@@ -166,9 +166,9 @@ is an **overlay type** (T7, T11): it describes memory the program does not
 own, such as memory-mapped registers.
 
 ```clorraine
+// DMACON at $DFF096: write-only; bit 15 sets or clears the other 1 bits.
 struct CustomRegs {
     dmacon: volatile u16;
-    cop1lc: volatile u32;
 }
 ```
 
@@ -184,9 +184,9 @@ value. Access it through a `raw` pointer inside `unsafe`:
 
 ```clorraine
 func enableCopper(): void {
-    let regs = raw CustomRegs(0x00DFF000);
+    let regs = raw CustomRegs(0x00DFF096);
     unsafe {
-        regs.dmacon = regs.dmacon | 0x0080;
+        regs.dmacon = 0x8080;            // set COPEN; one write, no read
     }
 }
 ```

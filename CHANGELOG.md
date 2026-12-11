@@ -219,6 +219,14 @@ Programs that were already rejected now report each cause once.
 
 ### Fixed
 
+- `setDma` in `std.amiga.custom` switches copper DMA. Its register overlay
+  sat at `$DFF000` (`BLTDDAT`) and read-modify-wrote it without the
+  set/clear bit, so `DMACON` never changed. It now writes `DMACON`
+  (`$DFF096`) once per call, `$8080` to enable and `$0080` to disable,
+  without reading the write-only register or touching the other DMA bits;
+  an A500/KS1.3 gate reads the change back from `DMACONR`. The spec's
+  overlay examples, the stdlib appendix's register-base declaration, and
+  the MMIO guide's example now use the same layout (#281).
 - `bufferNew` and `bufferFrom` return `null` for a size the heap cannot
   hold, on every hosted profile, instead of trapping; a size of 0 still
   gives an empty buffer (#105).

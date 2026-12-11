@@ -29,6 +29,7 @@ const PROBES: &[(&str, &[Profile])] = &[
     ("cd-twice.clo", &[Profile::Amiga13]),
     ("cd-fault.clo", &[Profile::Amiga13]),
     ("cd-break.clo", &[Profile::Amiga13]),
+    ("dma-control.clo", &[Profile::Amiga13]),
     ("chip-io.clo", &[Profile::Amiga13]),
     ("clip-reject.clo", &[Profile::Amiga]),
     ("clip-text.clo", &[Profile::Amiga]),
