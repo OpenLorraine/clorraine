@@ -1,7 +1,7 @@
 # Release Roadmap: v1.5.0 — B1 + G0
 
 > **Feature**: v1.5.0 platform, correctness, and the first IR-gate batch
-> **Status**: Planned — content accepted 2026-12-04
+> **Status**: Released — v1.5.0 developer preview published 2026-12-11 from `85b2a246` (prerelease; v1.1.2 stays Latest). Linux acceptance passed every automated check; the in-person editor check and Windows acceptance were waived by the owner.
 > **Created**: 2026-12-04
 > **Implements**: —
 > **CodeOps Artifact Schema**: 1
