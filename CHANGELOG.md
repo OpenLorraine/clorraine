@@ -95,8 +95,9 @@ whose C built and ran before.
   function, a backing the function keeps until it returns (a call argument,
   as in `*pv = view(stringOf("x"))`, outside any loop or `defer` block) is
   still accepted; through a parameter, a capture, a global, or a call
-  result, no generated backing is. Most of these stores left a dangling
-  view. **Breaking:** some rejected stores built and ran before, for
+  result, no generated backing is. A named local or a call result that holds
+  such a view is not traced (see the known limitations). Most of these
+  stores left a dangling view. **Breaking:** some rejected stores built and ran before, for
   example a read of the stored view inside the same `unsafe` block
   (`unsafe { *pv = stringOf("t"); println(v); }`), a store whose view is
   never read or is replaced before any read, a call argument's view stored

@@ -4092,6 +4092,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.collect_raw_store_backings(element, &element_ty, owners, temporary);
                 }
             }
+            // Either arm may be the stored value.
+            ValueKind::Conditional {
+                then_value,
+                else_value,
+                ..
+            } => {
+                self.collect_raw_store_backings(then_value, position_ty, owners, temporary);
+                self.collect_raw_store_backings(else_value, position_ty, owners, temporary);
+            }
             // An owning call result in a view position has no owner at all:
             // nothing releases it, and the view must not outlive it.
             ValueKind::Call { .. } | ValueKind::ClosureCall { .. }

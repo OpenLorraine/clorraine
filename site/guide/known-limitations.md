@@ -197,8 +197,9 @@ Examples include:
   happens while the owner is still alive (in the same `unsafe` block, or
   before the function returns). A call argument's owner stored through a
   local raw pointer that names storage outside the function is still
-  accepted and dangles after the function returns. Store a view of a named
-  `String` instead (issue #283).
+  accepted and dangles after the function returns, and a named local or call
+  result holding such a view is not traced. Store a view of a named `String`
+  instead (issue #283).
 - A template stored as a view through a raw dereference
   (`*pv = $"t{n}"`) leaks its text (issue #289).
 - An owned `String` passed to a generic `take v: T` parameter instantiated

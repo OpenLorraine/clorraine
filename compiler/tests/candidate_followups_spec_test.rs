@@ -375,6 +375,24 @@ fn should_reject_an_owner_converted_in_a_struct_literal_stored_through_a_raw_par
 }
 
 #[test]
+fn should_reject_a_conditional_of_struct_literals_stored_through_a_raw_parameter() {
+    let source = holder_store(
+        "unsafe { p[0] = flag() ? Holder { names: [view(stringOf(\"t\")), \"u\"] } : Holder { names: [\"a\", \"b\"] }; }",
+    )
+    .replace("func put(", "func flag(): bool {\n    return true;\n}\nfunc put(");
+    assert_generated_owner_rejected(&source, "unsafe { p[0] = flag()", "flag() ?");
+}
+
+#[test]
+fn should_keep_a_conditional_of_static_struct_literals_stored_through_a_raw_parameter() {
+    let source = holder_store(
+        "unsafe { p[0] = flag() ? Holder { names: [\"x\", \"u\"] } : Holder { names: [\"a\", \"b\"] }; }",
+    )
+    .replace("func put(", "func flag(): bool {\n    return true;\n}\nfunc put(");
+    assert_runs(&source, true, "x\n");
+}
+
+#[test]
 fn should_reject_a_struct_literal_view_stored_into_a_field_through_a_raw_parameter() {
     for (store, at) in [
         ("unsafe { p.h = Holder { names: [view(stringOf(\"t\")), \"u\"] }; }", "Holder { names: [view"),

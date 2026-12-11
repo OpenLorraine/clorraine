@@ -33,7 +33,7 @@ Close four defects filed during the [candidate close-out](../v1.5.0-candidate-cl
 ## Technical requirements
 
 - **Compatibility:** accepted programs keep byte-identical C; host units differ only in the `cl_trap`/`cl_panic` shim text. Newly accepted programs are only the R2/R3 spellings. Newly rejected programs are only the R1 shapes, which write no C; the changelog marks the ones that built and ran as **Breaking** (AR-12, AR-14).
-- **Security and safety:** R1 closes the in-function use-after-free shapes and every generated-owner store through a non-frame-local root, including the spellings R2 and R3 newly accept. The kept owner stored through a frame-local raw pointer that names outside storage stays documented under #283 (AR-13).
+- **Security and safety:** R1 closes the in-function use-after-free shapes and every generated-owner store through a non-frame-local root whose backing the lowered value shows (direct views, struct and array literals, conditionals), including the spellings R2 and R3 newly accept; a named local or call result that holds such a view is not traced (AR-18). The kept owner stored through a frame-local raw pointer that names outside storage stays documented under #283 (AR-13).
 - **Documentation:** `CHANGELOG.md` [Unreleased] and both limitations pages follow the code (AR-10; AGENTS.md prime directive).
 
 ## Acceptance criteria

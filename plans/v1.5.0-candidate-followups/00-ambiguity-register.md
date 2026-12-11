@@ -1,7 +1,7 @@
 # Ambiguity Register: v1.5.0 Candidate follow-ups
 
-> **Status**: ✅ GATE PASSED — all 17 decisions resolved (AR-13–AR-15 and the revised AR-02, AR-03, AR-04, AR-06, AR-12, AR-13, AR-14 come from preflight iterations 1–2)
-> **Last Updated**: 2026-12-11 18:01
+> **Status**: ✅ GATE PASSED — all 18 decisions resolved (AR-13–AR-15 and the revised AR-02, AR-03, AR-04, AR-06, AR-12, AR-13, AR-14 come from preflight iterations 1–2)
+> **Last Updated**: 2026-12-11 18:14
 > **Discovery baseline**: `1b981b46` (`develop`)
 > **Authority mode**: `--auto-design` (policy v1, root invocation `followups-2026-12-11-c13e9b7b`); reserved rows cite the owner
 
@@ -30,6 +30,7 @@
 | AR-15 | Process | Plan baseline, shared-host controls, and evidence records | The plan baseline is the worktree snapshot taken at execution start (after the preflight commit); phase 1 uses it. Probes and gates run with `timeout`, `nice`, `ulimit -f 1048576`, with scratch under `$CODEOPS_TMPDIR` or `build/tmp`, at most two reviewers at a time, and no worktree writes during a gate. Delegated (process within the owner's standing rules). | ✅ Resolved (PF-014) |
 | AR-16 | Technical (runtime) | Phase 1 review RV-001: a kept owner made in a loop iteration or a `defer` block does not live until return; fix or document? | Fix: `move_binding_to_body_scope` sets `kept_owner` only outside every loop scope (`Scope::in_loop`), outside a `defer` body, and outside a `defer` exit-edge replay (`active_defer_checks`); no lowering change. Conservatively rejects a constant-pointer loop store that ran clean (changelog **Breaking**). Three ST-01 rows pin it. Delegated — see D-16. | ✅ Resolved (runtime) |
 | AR-17 | Technical (runtime) | Close-out RV-001 / SR-001: R2 and R3 newly accept struct stores that carry a generated owner's view (`p[0] = Holder { names: [view(stringOf(..)), "u"] }`) because R1 checked only view-like targets; fix or document? | Fix: both R1 call sites gate on `can_hold_view` and walk struct and array literals by declared field and element type; at a view position an owning call result with no owner counts as an unreleased backing. Owning fields and non-literal struct values are not judged. No lowering change. Delegated — see D-17. | ✅ Resolved (runtime) |
+| AR-18 | Technical (runtime) | Close-out RV-003: R2 newly accepts non-literal values that hold a generated owner's view through a raw parameter (a named local, a call result, a conditional of literals); fix or document? | Fix the conditional (walk both arms). Document a named local and a call result as part of the #283 residual: tracing their backing needs the G2 lowering work, and their explicit `*p = …` twins were already accepted use-after-frees on the base. Delegated — see D-18. | ✅ Resolved (runtime) |
 
 ## Coverage Map
 
@@ -167,6 +168,18 @@ Decision: gate on `can_hold_view`; walk struct and array literals by declared ty
 Evidence: on `8b963988`, `p[0] = Holder{…}`, `unsafe *p = Holder{…}`, `p.h = Holder{…}`, `p.hs[0] = Holder{…}` (use-after-free) and `p[0] = Holder { names: [stringOf("t"), "u"] }` (leak) are accepted through a raw parameter; after the fix each reports one `E10030`, while the same store through a frame-local pointer with a kept owner still runs (`t`). Suite 53/53.
 Rejected alternatives: narrowing the #283 claim leaves newly accepted unsafe programs; widening `lowered_owner_bindings` would also change `adopt_view_backings`, a lowering change.
 Strongest counterargument: the walk relies on declared field types, so a struct value that is not a literal (a call result holding views) is still not judged.
-Confidence: Med-High — the pre-existing non-literal case is unchanged from the base.
+Confidence: Med-High — corrected by AR-18: R2 also newly reaches non-literal values (a named local, a call result) through a raw parameter; their explicit `*p = …` twins were already accepted on the base.
 Policy version: 1 · Root invocation ID: followups-2026-12-11-c13e9b7b
 Reopen triggers: an accepted struct or array store through a non-frame-local root whose view dangles.
+
+**D-18 (AR-18)**
+Authority: AI — delegated by --auto-design
+Eligibility: technical correction and residual scope inside the approved stopgap; the owner already approved #283's G2 fix as the real remedy.
+Objective: close what the lowered value shows; document what needs backing traces.
+Decision: walk conditional arms; document named locals and call results under #283.
+Evidence: on `3bbc4b90`, `p[0] = flag() ? Holder{view…} : Holder{…}` is an accepted use-after-free and now reports one `E10030`; `p[0] = w` with a named view local and `p[0] = mk(view(stringOf("t")))` stay accepted use-after-frees, as `*p = w` and `*p = mk(…)` already were on `de87c869`. Suite 55/55.
+Rejected alternatives: keep `E10024` for every view-carrying R2 store — rejects safe stores of named and static views and changes the approved R2 scope; trace named locals — a backing-provenance change beyond a check.
+Strongest counterargument: R2 adds new spellings of an accepted use-after-free.
+Confidence: Med — the residual is documented on both pages and on #283.
+Policy version: 1 · Root invocation ID: followups-2026-12-11-c13e9b7b
+Reopen triggers: an owner ruling that R2 must not add any spelling of the residual.

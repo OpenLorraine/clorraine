@@ -9,6 +9,7 @@
 | SR-002 (close-out) | 3 | MINOR | field store reading an aliased old value | accepted, #129 row extended |
 | SR-003 (close-out) | 3 | MINOR | Breaking list completeness | accepted, reworded as examples |
 | RV-002 (close-out) | 3 | MINOR | register count and stamp | accepted, fixed |
+| RV-003 (close-out) | 3 | MAJOR | non-literal view-carrying values through a raw parameter | accepted: conditional fixed, named local and call result documented under #283 (AR-18) |
 
 ## Phase 1
 
@@ -37,3 +38,5 @@
 **Whole-diff correctness review (`de87c869..8b963988`).** The suite was red on the base (33 of 33 R1–R4 rows fail, 16 controls pass) and green on head, also under ASan and UBSan. RV-001 (major): R1 checked only view-like targets, so a struct holding a view array stored through a raw parameter (`p[0] = Holder { names: [view(stringOf("t")), "u"] }`, `unsafe *p = …`, `p.h = …`) was newly accepted by R2/R3 and was a use-after-free, or a leak with a bare `stringOf`. Fixed by AR-17. RV-002 (minor): the register's count and stamp were stale; fixed.
 
 **Whole-diff semantics review.** R3 and R4 match the spec; `spec/` is unchanged. SR-001 (major) is RV-001. SR-002 (minor): an implied `p.s = clone(r.s)` with `r` aliasing `p` reads the cleared old value, as the raw-local form already did on the base; the #129 row now names it. SR-003 (minor): the Breaking list is reworded as examples and adds stores whose view is never read. Pre-existing: the copy-capture `p.f` rejection (`E10402`) is added to the #290 row.
+
+**Re-review of the AR-17 fix (`8b963988..3bbc4b90`).** RV-001 closed: every reported struct shape reports one `E10030`; eleven owning, generic, non-literal and kept-owner controls stay accepted and sanitizer-clean. RV-003 (major): R2 also reaches non-literal values that hold a generated owner's view (a named local, a call result, a conditional of literals). The conditional is now walked; the named local and the call result are documented as part of the #283 residual (their explicit twins were already accepted on the base).
