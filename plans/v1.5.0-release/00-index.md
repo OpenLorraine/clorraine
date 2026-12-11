@@ -108,15 +108,17 @@ G2 ownership work.
 
 ## Batch ladder and release cuts
 
-| Batch | Content | Exit rule | Cut | Status (2026-12-12) |
-|---|---|---|---|---|
-| B1 | Safe pre-gate work above | No `own/`, `codegen/`, `ir/`, or emitted-C change | 1.5.0 | ✅ Shipped in 1.5.0. 13 open (4 Candidate: #261, #263, #264, #296; 9 Later) |
-| G0 | Per-instance correctness above | Diagnostics and path checking; no direct emission or lowering changes | 1.5.0 | ✅ Shipped in 1.5.0; leftovers done on `develop` ([g0-leftovers](../g0-leftovers/00-index.md)). 2 open: #269 residual (post-G4), #294 |
-| G1 | #147 phase 1: crate split into front end + ownership, `ir`, `cbackend` | rustc-enforced boundary; emitted C byte-identical; allowlist recorded | 1.6.0 or later | ⬜ Next; needs the #147 owner decisions first |
-| G2 | #147 phase 2: single-drop authority (R7) | shadow compare against `needs_drop`; IR verifier; delete codegen drop sites | 1.6.0 or later | ⬜ After G1; 28 open |
-| G3 | #147 phase 3: A-normal-form lowering | effects in source order; `spec/17-codegen.md` §2 ruling | 1.7.0 or later | ⬜ After G2; 3 open; needs the §2 ruling |
-| G4 | #147 phase 4: typed C printer (R6) | byte-identical until the switch; allowlist empty; #50 unblocks | 1.7.0 or later | ⬜ After G3; 27 open (incl. #293, #295) |
-| B2 | R12, R13, R14, R11; emission fixes; #75, #158, #15 | benchmark floors; full gate | next minor after G4 | ⬜ After G4; 25 open |
+| Batch | Content | Exit rule | Cut | Status (2026-12-12) | Size |
+|---|---|---|---|---|---|
+| B1 | Safe pre-gate work above | No `own/`, `codegen/`, `ir/`, or emitted-C change | 1.5.0 | ✅ Shipped in 1.5.0. 13 open (4 Candidate: #261, #263, #264, #296; 9 Later) | **L** remaining (Candidates **M**) |
+| G0 | Per-instance correctness above | Diagnostics and path checking; no direct emission or lowering changes | 1.5.0 | ✅ Shipped in 1.5.0; leftovers done on `develop` ([g0-leftovers](../g0-leftovers/00-index.md)). 2 open: #269 residual (post-G4), #294 | **S** remaining (#294); the #269 residual moves with G4 |
+| G1 | #147 phase 1: crate split into front end + ownership, `ir`, `cbackend` | rustc-enforced boundary; emitted C byte-identical; allowlist recorded | 1.6.0 or later | ⬜ Next; needs the #147 owner decisions first | **L** |
+| G2 | #147 phase 2: single-drop authority (R7) | shadow compare against `needs_drop`; IR verifier; delete codegen drop sites | 1.6.0 or later | ⬜ After G1; 28 open | **XL** |
+| G3 | #147 phase 3: A-normal-form lowering | effects in source order; `spec/17-codegen.md` §2 ruling | 1.7.0 or later | ⬜ After G2; 3 open; needs the §2 ruling | **X** |
+| G4 | #147 phase 4: typed C printer (R6) | byte-identical until the switch; allowlist empty; #50 unblocks | 1.7.0 or later | ⬜ After G3; 27 open (incl. #293, #295) | **XL** |
+| B2 | R12, R13, R14, R11; emission fixes; #75, #158, #15 | benchmark floors; full gate | next minor after G4 | ⬜ After G4; 25 open | **XL** |
+
+Size is the remaining work, measured in CodeOps plans: **S** a trivial task or mini-plan (up to about 5 tasks); **M** one small plan (about 10–15 tasks); **L** one full plan (about 20–40 tasks, like [g0-leftovers](../g0-leftovers/00-index.md)); **X** two or three plans or a multi-phase plan; **XL** a program of several plans with its own release (like 1.5.0, nine plans).
 
 The cut points are communication and acceptance boundaries, not caps. Adjacent
 batches may be combined when green. The order is fixed: no B2 work before G4,
