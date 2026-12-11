@@ -384,6 +384,26 @@ fn should_reject_a_conditional_of_struct_literals_stored_through_a_raw_parameter
 }
 
 #[test]
+fn should_reject_a_nested_conditional_view_stored_through_a_raw_parameter() {
+    // The arm's call argument fills a generated owner the function releases
+    // when it returns.
+    let source = program(
+        &format!("{HOLDER}func put(p: raw Holder, n: str, flag: bool): void {{\n    unsafe {{ p.names = [flag ? n : view(stringOf(\"x\")), \"u\"]; }}\n}}\n"),
+        "    let hold = Holder { names: [\"a\", \"b\"] };\n    put(unsafe &hold, \"n\", false);\n    println(hold.names[0]);",
+    );
+    assert_generated_owner_rejected(&source, "p.names = [flag", "[flag ? n");
+}
+
+#[test]
+fn should_reject_a_member_of_an_owning_call_stored_in_a_literal_through_a_raw_parameter() {
+    let source = holder_store("unsafe { p[0] = Holder { names: [mkH().name, \"u\"] }; }").replace(
+        "func put(",
+        "struct N { name: String; }\nfunc mkH(): N {\n    return N { name: stringOf(\"h\") };\n}\nfunc put(",
+    );
+    assert_generated_owner_rejected(&source, "unsafe { p[0] = Holder { names: [mkH", "Holder { names: [mkH");
+}
+
+#[test]
 fn should_keep_a_conditional_of_static_struct_literals_stored_through_a_raw_parameter() {
     let source = holder_store(
         "unsafe { p[0] = flag() ? Holder { names: [\"x\", \"u\"] } : Holder { names: [\"a\", \"b\"] }; }",

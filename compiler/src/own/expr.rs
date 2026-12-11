@@ -4111,6 +4111,72 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             _ if is_view_like(position_ty) => {
                 owners.extend(self.lowered_owner_bindings(value));
                 *temporary |= !self.lowered_temp_owners(value).is_empty();
+                self.collect_nested_view_backings(value, owners, temporary);
+            }
+            _ => {}
+        }
+    }
+
+    /// Collects the backings a view position reads through values the owner
+    /// walks do not enter.
+    ///
+    /// A call argument filled into a named generated owner and a member of
+    /// an owning call result both back the view: the first lives in that
+    /// owner, the second in a result nothing releases. Every argument of a
+    /// call is walked, because the view may borrow any of them.
+    fn collect_nested_view_backings(
+        &self,
+        value: &Value,
+        owners: &mut BTreeSet<usize>,
+        temporary: &mut bool,
+    ) {
+        match &value.kind {
+            ValueKind::Materialize {
+                destination,
+                value: inner,
+                ..
+            } => {
+                if let Some(ir::Place {
+                    base: ir::PlaceBase::Local(name),
+                    ..
+                }) = destination
+                {
+                    if let Some(owner) = self.bindings.iter().position(|binding| {
+                        binding.generated && binding.needs_drop && binding.ir_name == *name
+                    }) {
+                        owners.insert(owner);
+                    }
+                }
+                self.collect_nested_view_backings(inner, owners, temporary);
+            }
+            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
+                if matches!(base.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. })
+                    && self.owns_drop(&base.ty)
+                {
+                    *temporary = true;
+                }
+                self.collect_nested_view_backings(base, owners, temporary);
+            }
+            ValueKind::Cast { value: inner, .. } => {
+                self.collect_nested_view_backings(inner, owners, temporary);
+            }
+            ValueKind::Conditional {
+                then_value,
+                else_value,
+                ..
+            } => {
+                self.collect_nested_view_backings(then_value, owners, temporary);
+                self.collect_nested_view_backings(else_value, owners, temporary);
+            }
+            ValueKind::Call { args, .. } => {
+                for arg in args {
+                    self.collect_nested_view_backings(arg, owners, temporary);
+                }
+            }
+            ValueKind::ArrayLit { elements, fill } => {
+                for element in elements.iter().chain(fill.iter().map(|fill| &**fill)) {
+                    self.collect_nested_view_backings(element, owners, temporary);
+                }
             }
             _ => {}
         }

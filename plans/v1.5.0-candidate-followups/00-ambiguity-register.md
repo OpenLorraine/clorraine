@@ -1,7 +1,7 @@
 # Ambiguity Register: v1.5.0 Candidate follow-ups
 
-> **Status**: ✅ GATE PASSED — all 18 decisions resolved (AR-13–AR-15 and the revised AR-02, AR-03, AR-04, AR-06, AR-12, AR-13, AR-14 come from preflight iterations 1–2)
-> **Last Updated**: 2026-12-11 18:14
+> **Status**: ✅ GATE PASSED — all 19 decisions resolved (AR-13–AR-15 and the revised AR-02, AR-03, AR-04, AR-06, AR-12, AR-13, AR-14 come from preflight iterations 1–2)
+> **Last Updated**: 2026-12-11 18:27
 > **Discovery baseline**: `1b981b46` (`develop`)
 > **Authority mode**: `--auto-design` (policy v1, root invocation `followups-2026-12-11-c13e9b7b`); reserved rows cite the owner
 
@@ -31,6 +31,7 @@
 | AR-16 | Technical (runtime) | Phase 1 review RV-001: a kept owner made in a loop iteration or a `defer` block does not live until return; fix or document? | Fix: `move_binding_to_body_scope` sets `kept_owner` only outside every loop scope (`Scope::in_loop`), outside a `defer` body, and outside a `defer` exit-edge replay (`active_defer_checks`); no lowering change. Conservatively rejects a constant-pointer loop store that ran clean (changelog **Breaking**). Three ST-01 rows pin it. Delegated — see D-16. | ✅ Resolved (runtime) |
 | AR-17 | Technical (runtime) | Close-out RV-001 / SR-001: R2 and R3 newly accept struct stores that carry a generated owner's view (`p[0] = Holder { names: [view(stringOf(..)), "u"] }`) because R1 checked only view-like targets; fix or document? | Fix: both R1 call sites gate on `can_hold_view` and walk struct and array literals by declared field and element type; at a view position an owning call result with no owner counts as an unreleased backing. Owning fields and non-literal struct values are not judged. No lowering change. Delegated — see D-17. | ✅ Resolved (runtime) |
 | AR-18 | Technical (runtime) | Close-out RV-003: R2 newly accepts non-literal values that hold a generated owner's view through a raw parameter (a named local, a call result, a conditional of literals); fix or document? | Fix the conditional (walk both arms). Document a named local and a call result as part of the #283 residual: tracing their backing needs the G2 lowering work, and their explicit `*p = …` twins were already accepted use-after-frees on the base. Delegated — see D-18. | ✅ Resolved (runtime) |
+| AR-19 | Technical (runtime) | Close-out memory audit F1–F3: a conditional view inside a literal (`p.names = [flag ? n : view(stringOf(..)), "u"]`), a member of an owning call in a literal (`[mkH().name, "u"]`), and a conditional of owning struct literals with a view field, through a raw parameter | Fix F1 and F2: at a view position, also count a call argument filled into a named generated owner and treat a member of an owning call result as an unreleased backing (all call arguments walked). Document F3 under #283: the owning arm is moved in through a generated owner of struct type whose views only a backing trace can tell from the safe static-field form; its explicit `*p = …` twin was already an accepted use-after-free on the base. Delegated — see D-19. | ✅ Resolved (runtime) |
 
 ## Coverage Map
 
@@ -183,3 +184,15 @@ Strongest counterargument: R2 adds new spellings of an accepted use-after-free.
 Confidence: Med — the residual is documented on both pages and on #283.
 Policy version: 1 · Root invocation ID: followups-2026-12-11-c13e9b7b
 Reopen triggers: an owner ruling that R2 must not add any spelling of the residual.
+
+**D-19 (AR-19)**
+Authority: AI — delegated by --auto-design
+Eligibility: technical correction and residual scope inside the approved stopgap.
+Objective: close what the lowered value shows at a view position.
+Decision: `collect_nested_view_backings` adds named-owner materializations and members of owning call results; F3 is documented.
+Evidence: on `f5f8c0d7` F1 is an accepted use-after-free and F2 a leak; both now report one `E10030`. Controls stay accepted and clean: a static conditional in a literal, the keep-owner oracle shape, `mk(a)` with a named argument, `mk("lit")`. Suite 57/57; 9 oracle suites green.
+Rejected alternatives: keep `E10024` for every view-carrying R2 store (changes approved rows and rejects safe stores); reject every generated owner moved into a view-carrying struct (rejects the static owning conditional that runs clean).
+Strongest counterargument: R2 still adds spellings of the documented residual.
+Confidence: Med.
+Policy version: 1 · Root invocation ID: followups-2026-12-11-c13e9b7b
+Reopen triggers: an accepted raw-parameter store whose lowered value shows a released backing at a view position.
