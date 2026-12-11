@@ -1,8 +1,8 @@
 # Execution Plan: v1.5.0 Candidate close-out
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 09:53
-> **Progress**: 14/28 tasks (50%)
+> **Last Updated**: 2026-12-11 10:20
+> **Progress**: 16/28 tasks (57%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `fec22d59` (`develop`)
 > **Execution baseline tree**: `835819557855251e69c89e9fa12c2adf0d300cdf` (`2b12430c` plus unchanged pre-existing local files)
@@ -130,15 +130,18 @@ retained for the free and dot comparison.
 
 ## Phase 3: Amiga behavior and metadata
 
-> **Phase baseline tree**: Record after phase 2 is verified.
+> **Phase baseline tree**: `a626322153c13e1b9a81ea8a271882aa47fc6ba1` (`6aa3c7bb` plus unchanged pre-existing local files)
 > **Reasoning**: high — chipset state, documentation contract and profile evidence
 
 Reference: [Amiga corrections](03-02-amiga-corrections.md) · R6, R7 · AR-01, AR-07, AR-10
 
 ### Session 3.1: Specification tests
 
-- [ ] 3.1.1 [spec-author] Author the DMA case in scratch — `examples/robustness/protocol/dma-control.clo`, `docker/scripts/a500-fault-cleanup-smoke.sh` and one `Amiga13` inventory row in `compiler/tests/amiga_protocol_spec_test.rs` (ST-17). Verify with `bash -n` and the protocol suite.
-- [ ] 3.1.2 [spec-author] Write the separate vocabulary and renderer checks in scratch — `tools/amiga-sdk/registry_test.sh` (ST-19). Verify `bash -n`; record the ST-18 clipping comparison.
+- [x] 3.1.1 [spec-author] Author the DMA case in scratch — `examples/robustness/protocol/dma-control.clo`, `docker/scripts/a500-fault-cleanup-smoke.sh` and one `Amiga13` inventory row in `compiler/tests/amiga_protocol_spec_test.rs` (ST-17). Verify with `bash -n` and the protocol suite. ✅ (completed: 2026-12-11 10:20)
+  - Probe blob `b7b95f94…` reads `DMACONR & 0x07ff` and saves the actual bits. It then uses bit-only DMACON writes, clearing and then setting only the differing bits, to seed COPEN on and then off. It reads back off → on → off around `setDma(true)` and `setDma(false)` with the other control bits fixed, and restores the actual bits before any output. It prints `dmacontrol: ok` and returns 0, or one `dmacontrol: err seed … on … off … restored …` line and returns 20. The case `dma-control|dmacontrol: ok|ok|-` sits immediately before `chip-io`, which stays last (script blob `98f479a1…`, `bash -n` clean). One `Amiga13` inventory row was added (test blob `834c9507…`). The SDK protocol suite passed 2/2 in scratch, so the probe strict-builds on the debug and release lines. Known limitations: unchanged.
+- [x] 3.1.2 [spec-author] Write the separate vocabulary and renderer checks in scratch — `tools/amiga-sdk/registry_test.sh` (ST-19). Verify `bash -n`; record the ST-18 clipping comparison. ✅ (completed: 2026-12-11 10:20)
+  - Test blob `e64b8089…` (`bash -n` clean) collects each problem before failing. It checks `2.04` in each TSV with the other file as committed, the new `Min OS` header, and every capability row rendered with its own `min_os`. It checks the ten V37 rows at `2.04`, the V36 controls `SDK-DOS-004`/`SDK-EXE-011` at `2.0`, `SDK-EXE-007` at `3.0`, Bundle 8 at `2.04` and Bundle 9 at `1.3`. It also checks the public Bundle 8 row and total against registry-derived counts. Changing the same rows to `2.0` is accepted, so a `2.04` rejection is the vocabulary itself.
+  - ST-18 side by side: `stdlib/std.amiga.graphics.clo:40,47` and the closing sentence of spec appendix-stdlib §9 promise that `graphics.library` clips screen `fill`/`draw`. Both limitations pages already say the screen calls are not clipped (#264). The window calls' layer-clipping statements agree everywhere. Known limitations: unchanged.
 - [ ] 3.1.3 Run the A500 and registry checks in the red overlay against baseline implementations. Verify the named DMA mismatch, restoration and guest completion; verify each TSV and renderer failure separately. Record the red-overlay tree.
 
 ### Session 3.2: Implementation
