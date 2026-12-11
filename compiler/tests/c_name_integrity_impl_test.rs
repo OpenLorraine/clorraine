@@ -2356,9 +2356,15 @@ fn should_list_header_macros_by_profile_when_the_macro_list_is_read() {
 /// The failure prints `missing: <name>\t<profile> (<legs>)` and
 /// `stale: <name>\t<profile>` lines. A profile with an absent leg is not
 /// checked for stale entries, since the absent leg may be the one that
-/// defines them.
+/// defines them. Outside the SDK image (no `m68k-amigaos-gcc`) the host
+/// compiler is not the image's pinned GCC, whose predefined macros the list
+/// records, so the check is skipped there.
 #[test]
 fn should_list_every_header_macro_exactly_when_the_sdk_legs_preprocess_the_unit() {
+    if !tool_available("m68k-amigaos-gcc") {
+        eprintln!("skip: not the SDK image (m68k-amigaos-gcc is absent)");
+        return;
+    }
     let mut present = Vec::new();
     let mut incomplete = BTreeSet::new();
     for leg in sdk_legs() {
