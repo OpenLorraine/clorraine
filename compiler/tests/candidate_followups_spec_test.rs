@@ -4,9 +4,11 @@
 //! compiler-generated owner that is released before the target can be read,
 //! a write through a raw parameter's own pointer is a write to the pointee,
 //! and an `unsafe` prefix covers a bare dereference target as it covers a
-//! field or index target.
+//! field or index target. On `host`, text a program printed before a panic
+//! or runtime fault reaches standard output even when it is a pipe.
 
 use std::fs;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -601,4 +603,48 @@ fn should_keep_parsing_a_prefixed_postfix_update_as_a_pointer_update() {
         "p++",
         "error E10222: operator '++' is not defined for 'raw i32'",
     );
+}
+
+/// Requires the run to end in the host's deliberate abort, with exactly
+/// `stdout` before it and `first_line` starting standard error.
+fn assert_faults(source: &str, stdout: &str, first_line: &str) {
+    let mut result = run(source, true);
+    // A piped core pattern ignores the zero core limit, so `timeout` reports
+    // the deliberate abort's core; that line is not the program's output.
+    let note = b"timeout: the monitored command dumped core\n";
+    if result.stderr.ends_with(note) {
+        result.stderr.truncate(result.stderr.len() - note.len());
+    }
+    assert_eq!(result.status.signal(), Some(6), "{source}\n{result:?}");
+    assert_eq!(String::from_utf8_lossy(&result.stdout), stdout, "{source}\n{result:?}");
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    let first = stderr.lines().next().unwrap_or_default();
+    assert!(first.starts_with(first_line), "{source}\nfirst stderr line: {first:?}\n{stderr}");
+}
+
+#[test]
+fn should_keep_printed_lines_before_a_panic() {
+    assert_faults(&program("", "    println(\"before\");\n    panic(\"b\");"), "before\n", "panic: b");
+}
+
+#[test]
+fn should_keep_printed_text_without_a_newline_before_a_panic() {
+    let source = program("", "    print(\"partial\");\n    panic(\"c\");")
+        .replace("import { println } from std.io;", "import { print, println } from std.io;");
+    assert_faults(&source, "partial", "panic: c");
+}
+
+#[test]
+fn should_keep_printed_lines_before_a_runtime_fault() {
+    let source = program(
+        "func five(): usize {\n    return 5;\n}\n",
+        "    println(\"x\");\n    let xs: i32[2] = [1, 2];\n    let k: i32 = xs[five()];\n    println($\"{k}\");",
+    );
+    assert_faults(&source, "x\n", "error E11211: ");
+}
+
+#[test]
+fn should_keep_printed_lines_before_a_failed_assertion() {
+    let source = program("", "    println(\"y\");\n    assert(false, \"m\");");
+    assert_faults(&source, "y\n", "error E11213: ");
 }

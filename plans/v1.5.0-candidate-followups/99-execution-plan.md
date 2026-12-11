@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 17:00
-> **Progress**: 7/13 tasks (54%)
+> **Last Updated**: 2026-12-11 17:01
+> **Progress**: 9/13 tasks (69%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `1b981b46` (`develop`)
 > **Plan baseline tree**: `c6a3cb657c1c61f1086d72ca382403e9b1c4ff17` (snapshot of `de87c869`, 2026-12-11 14:56; AR-15)
@@ -61,13 +61,13 @@ Reference: [Compiler checks](03-01-compiler-checks.md) · R1–R3 · AR-02–AR-
 
 ## Phase 2: Host runtime flush
 
-> **Phase baseline tree**: _(recorded at phase start)_
+> **Phase baseline tree**: `23c82dad4e48335153abff12b985da762fe3e53c` (snapshot of `d2021d6c`)
 > **Reasoning**: medium — a two-line runtime change with existing oracle patterns
 
 Reference: [Host runtime](03-02-host-runtime.md) · R4 · AR-07
 
-- [ ] 2.1.1 [spec-author] Add ST-06 to the suite in scratch, and run it red against the phase baseline: stdout is lost before each fault, while stderr's first line and the abnormal exit already hold.
-- [ ] 2.2.1 In scratch, flush stdout in the host `cl_trap` and `cl_panic`. Verify ST-06 green, the two `probe_flush` suites, `deep_type_walks_spec_test`, `run_fault_spec_test`, and the host leg of ST-07 (only the shim text differs). Land the tests, the fix, `CHANGELOG.md`, and the #287 limitation update.
+- [x] 2.1.1 [spec-author] Add ST-06 to the suite in scratch, and run it red against the phase baseline: stdout is lost before each fault, while stderr's first line and the abnormal exit already hold. ✅ (completed: 2026-12-11 17:01; 4 ST-06 rows (suite blob e43176f4); red on the phase baseline: each aborts with SIGABRT and fails only the stdout assertion (stdout empty))
+- [x] 2.2.1 In scratch, flush stdout in the host `cl_trap` and `cl_panic`. Verify ST-06 green, the two `probe_flush` suites, `deep_type_walks_spec_test`, `run_fault_spec_test`, and the host leg of ST-07 (only the shim text differs). Land the tests, the fix, `CHANGELOG.md`, and the #287 limitation update. ✅ (completed: 2026-12-11 17:01; fflush(stdout) first in host cl_trap and cl_panic; suite 49/49; evaluation_order 103 and front_end_limits 62 (probe_flush), deep_type_walks 76, run_fault 6 green; host ST-07: 64 accepted units differ only in the shim's flush and comment lines, 0 status changes, 224 rejected by both unchanged; CHANGELOG and both limitations pages (#287 removed))
 - [ ] 2.3.1 Run the correctness and memory-safety reviews, then `make gate BASE=<phase 2 baseline>`; record the evidence.
 
 **Verify (gate)**: `make gate BASE=<phase 2 baseline>`

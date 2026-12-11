@@ -256,6 +256,9 @@ Programs that were already rejected now report each cause once.
   `unsafe *p += 1;`, and `(unsafe *p) = 6;` build and run as their
   `unsafe { }` block forms do; they reported `E10600` (#288). The right-hand
   side keeps its own `unsafe` judgment.
+- On `host`, text a program printed before a `panic` or runtime fault
+  reaches standard output when it is a pipe or a file; the runtime flushed
+  only standard error before aborting (#287).
 - `setDma` in `std.amiga.custom` switches copper DMA. Its register overlay
   sat at `$DFF000` (`BLTDDAT`) and read-modify-wrote it without the
   set/clear bit, so `DMACON` never changed. It now writes `DMACON`

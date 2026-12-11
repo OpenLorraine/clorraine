@@ -35,9 +35,11 @@ static inline int cl_isnan(double value)
 }
 
 /* Abort with a runtime fault. The first line is exactly `error CODE: message`,
- * which is the fault contract the run tests assert. */
+ * which is the fault contract the run tests assert. Output the program already
+ * wrote to stdout is flushed first, so a pipe or file keeps it. */
 static inline void cl_trap(const char *code, const char *message)
 {
+    fflush(stdout);
     fprintf(stderr, "error %s: %s\n", code, message);
     fflush(stderr);
     abort();
@@ -53,9 +55,11 @@ static inline size_t cl_cstring_len(const char *text)
 
 /* Abort on a user-level panic. The message is passed as pointer and length, so
  * a view or handle needs no NUL terminator; the bytes are written exactly as
- * they are. */
+ * they are. Output the program already wrote to stdout is flushed first, so a
+ * pipe or file keeps it. */
 static inline void cl_panic(const unsigned char *message, size_t len)
 {
+    fflush(stdout);
     fwrite("panic: ", 1, 7, stderr);
     /* A zero-length message is the empty view or the zero-state String; its
      * pointer is NULL, which is not a valid fwrite buffer even for zero

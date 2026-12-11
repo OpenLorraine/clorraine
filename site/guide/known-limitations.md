@@ -187,8 +187,6 @@ Examples include:
   (`h.ptr.f = 4`) reports `E10024`, and one through a `const` raw local
   (`q.f = 4`) reports `E10023`; write `(*h.ptr).f = 4` or `(*q).f = 4`
   (issue #290).
-- On `host`, text printed before a `panic` or runtime fault is lost when
-  stdout is piped or redirected to a file (issue #287).
 - An `unsafe` prefix does not cover a dereference inside the store's pointer
   expression: `unsafe *hp.ptr = 11;` with `hp: raw HP` reports `E10600`; use
   `unsafe { *hp.ptr = 11; }` (issue #292).
