@@ -224,7 +224,7 @@ Programs that were already rejected now report each cause once.
   set/clear bit, so `DMACON` never changed. It now writes `DMACON`
   (`$DFF096`) once per call, `$8080` to enable and `$0080` to disable,
   without reading the write-only register or touching the other DMA bits;
-  an A500/KS1.3 gate reads the change back from `DMACONR`. The spec's
+  an emulated A500/KS1.3 (FS-UAE) gate reads the change back from `DMACONR`. The spec's
   overlay examples, the stdlib appendix's register-base declaration, and
   the MMIO guide's example now use the same layout (#281).
 - The screen `fill` and `draw` documentation, in `std.amiga.graphics` and

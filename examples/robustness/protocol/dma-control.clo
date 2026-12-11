@@ -1,10 +1,12 @@
 // DMA-control probe for Kickstart 1.3: `setDma` must turn copper DMA (COPEN
 // in DMACON) on and off with one SET/CLR write each and leave the other DMA
 // control bits alone. DMACON is write-only, so the probe reads the state back
-// from DMACONR. It saves the machine's actual control bits, seeds COPEN with
-// its own bit-only writes (to on, then off), checks off, on, off around the
-// two wrapper calls, and restores the actual bits before it prints anything,
-// also after a mismatch.
+// from DMACONR. It saves the machine's actual COPEN bit, seeds COPEN with its
+// own writes (to on, then off), checks off, on, off around the two wrapper
+// calls with every other control bit unchanged, and restores the actual COPEN
+// bit before it prints anything, also after a mismatch. Every write the probe
+// makes names only COPEN, so a DMA bit another task changes meanwhile is never
+// written back.
 module robustness.protocol.dma_control;
 
 import { setDma } from std.amiga.custom;
@@ -31,32 +33,30 @@ func writeDmacon(value: u16): void {
     }
 }
 
-/// Moves the control bits to `wanted`, clearing and then setting only the
-/// bits that differ, and reports whether the readback equals `wanted`.
-func moveControl(wanted: u16): bool {
-    let current: u16 = readControl();
-    let lower: u16 = current & (CONTROL - wanted);
-    if (lower != 0) {
-        writeDmacon(lower);
+/// Sets or clears COPEN with one write that names only COPEN, and reports
+/// whether the readback shows COPEN in that state.
+func moveCopen(on: bool): bool {
+    if (on) {
+        writeDmacon(SET_BITS | COPEN);
+    } else {
+        writeDmacon(COPEN);
     }
-    let raise: u16 = wanted & (CONTROL - current);
-    if (raise != 0) {
-        writeDmacon(SET_BITS | raise);
-    }
-    return readControl() == wanted;
+    let reads: bool = (readControl() & COPEN) != 0;
+    return reads == on;
 }
 
 func main(): i32 {
     let actual: u16 = readControl();
+    let wasOn: bool = (actual & COPEN) != 0;
     let others: u16 = actual & (CONTROL - COPEN);
     // Restoring COPEN to on must work whatever the actual bit is.
-    let seededOn: bool = moveControl(others | COPEN);
-    let seededOff: bool = moveControl(others);
+    let seededOn: bool = moveCopen(true);
+    let seededOff: bool = moveCopen(false);
     setDma(true);
     let enabled: u16 = readControl();
     setDma(false);
     let disabled: u16 = readControl();
-    let restored: bool = moveControl(actual);
+    let restored: bool = moveCopen(wasOn);
     let on: bool = enabled == (others | COPEN);
     let off: bool = disabled == others;
     if (seededOn && seededOff && on && off && restored) {

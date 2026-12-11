@@ -33,8 +33,9 @@
 # it stops. Runs on a private Xvfb display; no window opens on the desktop.
 #
 # The DMA-control probe toggles copper DMA through `setDma` and reads the
-# result back from DMACONR; it restores the machine's DMA control bits
-# before it prints, so a mismatch cannot disturb the later cases.
+# result back from DMACONR; its own writes name only the copper DMA bit, and
+# it restores that bit before it prints, so a mismatch cannot disturb the
+# later cases.
 #
 # The screen-text crash-safety probe saves its screen to DF1:, and the gate
 # compares each text copy clipped at a screen edge with the same part of a

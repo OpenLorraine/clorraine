@@ -597,7 +597,7 @@ Drops are still skipped on a fault, panic, or break. The limits are:
   register, the screen sprite flag, and the raster DMA the native display turns on when it was off
   (freeing the display turns that one bit off again). It leaves the rest of `DMACON`, and writes a
   program makes through `std.amiga.custom`, as they are. `setDma` writes only the copper DMA bit
-  (`COPEN`): on an A500 with Kickstart 1.3, `DMACONR` reads it off, on, off around `setDma(true)` and
+  (`COPEN`): on an emulated A500 (FS-UAE) with Kickstart 1.3, `DMACONR` reads it off, on, off around `setDma(true)` and
   `setDma(false)` with every other DMA control bit unchanged. The raster restore, like a failed
   `layerBeginUpdate` ending with `EndUpdate(FALSE)`, is pinned in the runtime's source only, not
   proven on a target: no gate starts with raster DMA off or makes `BeginUpdate` fail.

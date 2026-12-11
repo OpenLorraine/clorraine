@@ -67,7 +67,7 @@ import { withBase } from "vitepress";
           <span class="cl-stat__label">target profiles</span>
         </div>
         <div class="cl-stat">
-          <span class="cl-stat__value">81</span>
+          <span class="cl-stat__value">82</span>
           <span class="cl-stat__label">tracked SDK capabilities</span>
         </div>
         <div class="cl-stat">

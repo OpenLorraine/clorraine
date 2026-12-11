@@ -393,9 +393,9 @@ The standard-library per-chip wrappers hold the register bases. Application
 code calls the wrappers and never writes a hardcoded chip address:
 
 ```clorraine
-import { enableCopper } from std.amiga.custom;
+import { setDma } from std.amiga.custom;
 
-enableCopper();
+setDma(true);
 ```
 
 ## 5. Interrupts and hooks

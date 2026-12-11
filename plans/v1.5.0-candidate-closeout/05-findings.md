@@ -25,6 +25,11 @@
 | SR2-001 | 2 | MINOR | changelog-rejection-reason | accepted |
 | SR2-002 | 2 | MINOR (pre-existing) | implied-raw-parameter-store | documented, #284 |
 | SR2-003 | 2 | MINOR (pre-existing) | null-dot-panic-code | documented, #269 comment |
+| RV3-001 | 3 | MAJOR | appendix-setdma-import | accepted |
+| RV3-002, AP-001 | 3 | MAJOR | dma-probe-copen-only | accepted |
+| RV3-003 | 3 | MINOR | home-page-sdk-count | accepted |
+| RV3-004, AP-002 | 3 | MINOR | ergonomics-dmacon-sketch | accepted |
+| RV3-005 | 3 | MINOR | emulated-readback-wording | accepted |
 
 ## Phase 1 review ruling
 
@@ -230,3 +235,35 @@ through the implied dereference of a `raw` parameter (`p.f = 4` in
 (project Inbox; proposed Candidate/G0, a false rejection). `null.panic()`
 reports `E10010` where `panic(null)` reports `E10012`; recorded on #269.
 Both limitations pages now list these gaps.
+
+## Phase 3 reviews
+
+The Amiga-platform review of `6aa3c7bb..8e1a8897` passed with two minor
+findings. It confirmed the DMACON/DMACONR semantics: one 16-bit store per
+branch to `$DFF096`, no read, and DMACONR masked to bits 0–10. It also
+confirmed the gate mechanics (case order, `IF FAIL` class, `chip-io` last),
+the `CustomRegs` pin, and every V37 minimum, checked against the shims'
+library opens. The correctness review reproduced the 17-problem registry
+red against the baseline assets and the registry green. Its two major
+findings blocked the phase.
+
+- RV3-001: the appendix-amiga application snippet still imported the
+  nonexistent `enableCopper`, which AR-07 named. It now imports and calls
+  `setDma`; the same import and call strict-built on nix20 and nix13 in
+  ST-20. The 3.2.1 record overstated that snippet as corrected.
+- RV3-002 / AP-001: the committed probe restored all eleven control bits
+  from its snapshot. A DMA bit another task changed meanwhile could
+  therefore be written back, which is contrary to AR-07's COPEN-only
+  restore. Every probe write now names only COPEN (`$8080`/`$0080`), and
+  the full eleven-bit comparison around the `setDma` calls stays. The new
+  probe blob `a5028f41…` strict-builds (protocol suite 2/2). A500/KS1.3
+  red on the old wrapper, tree `eb78f68d…`, printed `dmacontrol: err seed
+  true true on false off true restored true` with the 20 other cases ok
+  and the text-clip copies matching. The green comes from the phase gate.
+- RV3-003: the home page's stat card still said 81 SDK capabilities; it
+  now says 82.
+- RV3-004 / AP-002: the `docs/ergonomics-corpus.md` E1 sketch keeps the
+  study as written but is marked as not matching the hardware. It points
+  to `setDma`/`setColor`.
+- RV3-005: the limitations note and the changelog now say the readback
+  is from an emulated A500 (FS-UAE), not physical hardware.

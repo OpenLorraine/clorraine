@@ -39,6 +39,12 @@ Personas used to judge each friction:
 
 Workload: write a hardware layer, then keep application code above it safe.
 
+> This sketch records the study as written and does not match the hardware:
+> `dmacon` at `$DFF000` is `BLTDDAT`, and `color00` would land at `$DFF00A`.
+> `DMACON` is the write-only register at `$DFF096`, where bit 15 sets or clears
+> the other 1 bits. `std.amiga.custom`'s `setDma` and `setColor` are the
+> hardware-correct forms.
+
 ```clorraine
 module Demo.Chips;
 

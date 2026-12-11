@@ -1,7 +1,7 @@
 # Execution Plan: v1.5.0 Candidate close-out
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 12:20
+> **Last Updated**: 2026-12-11 13:05
 > **Progress**: 21/28 tasks (75%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `fec22d59` (`develop`)
@@ -163,7 +163,8 @@ Reference: [Amiga corrections](03-02-amiga-corrections.md) · R6, R7 · AR-01, A
 
 ### Session 3.3: Hardening and gate
 
-- [ ] 3.3.1 Run correctness and `amiga-platform-reviewer` reviews, including case isolation/restoration, the layout pin, registry evidence and C blast radius. Verify findings with the focused Amiga and metadata controls.
+- [~] 3.3.1 Run correctness and `amiga-platform-reviewer` reviews, including case isolation/restoration, the layout pin, registry evidence and C blast radius. Verify findings with the focused Amiga and metadata controls. (implemented: 2026-12-11 13:05)
+  - Both reviews returned and their findings are repaired: see the [findings ledger](05-findings.md#phase-3-reviews). RV3-001 (`enableCopper` import → `setDma`) and RV3-002 (COPEN-only probe writes; new red `eb78f68d…`) were major; RV3-003–005 were minor. Completion waits on the A500 green for probe blob `a5028f41…` in the phase gate.
 - [ ] 3.3.2 Preview and run the phase selector with the comparison-mode snapshot controls; record ST-22.
 
 **Verify (gate)**: `make gate BASE=<phase 3 baseline tree>`
