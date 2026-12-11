@@ -1,0 +1,36 @@
+# Preflight Report: G0 leftovers
+
+> **Audit target**: `plans/g0-leftovers/` (all seven documents as written on 2026-12-11, before this report)
+> **Context documents**: AGENTS.md, `plans/v1.5.0-release/00-index.md`, `plans/v1.5.0-candidate-followups/`, `docs/known-limitations.md`, issues #247 #258 #260 #266 #269 #286 #290 #292, `spec/`, `compiler/src`, `compiler/tests`
+> **Independence**: two fresh-context auditor dispatches (clusters ① + ③ and ② + ④ + ⑤), same model family; ⚠️ SAME-SESSION authoring — the lead merged and resolved
+> **Effort**: high→unknown (host disclosure unavailable)
+> **Authority**: `--auto-design` for technical resolutions (fix authorization: the owner's "create a plan, preflight, execute and deliver"); no reserved decision was needed — each scope narrowing applies AR-01's existing rule (no emitter change)
+> **Result**: ✅ PREFLIGHT PASSED — all 23 findings resolved (iteration 1)
+
+The two auditor reports (PA-A*, PA-B*) are merged by root cause.
+
+| PF | Sev | Finding (sources) | Resolution | Applied in |
+|---|---|---|---|---|
+| PF-001 | 🔴 | Existing spec tests pin the behavior R3/R4/R7 flip, and the plan names none (A-001, B-002) | AR-17 lists every pin with its replacement; the owner's AR-01/AR-03 rulings are the authority (each pin documented a limitation "until" its issue). Tasks 1.2.1 and 3.2.1 rewrite them with the fix. | AR-17, 07, 99 |
+| PF-002 | 🔴 | A module-qualified `case` label is lowered as a written value, so making it constant emits invalid C (`lib` undeclared, #150) (B-001) | Out of scope by AR-01's rule: the label keeps `E10224`. The #258 row is closed, and the qualified label is recorded on #150 (AR-18). | AR-10, AR-18, 01, 03, 07 |
+| PF-003 | 🟠 | `c.m.panic()` → free form `panic(c.m)` emits invalid C today (row "panic on a message … opaque projection") (A-002) | Out of scope by AR-01's rule; `c.m.panic()` stays `E10212` with #269's residual. ST-11 removed; ST-11 now pins the rejection. | AR-11, 01, 03, 07 |
+| PF-004 | 🟠 | A callable `assert`/`panic` field at a generic instance is lowered as the intrinsic (`dot_intrinsic_calls` is keyed per expression), and `c.v.assert("called")` with a field already emits invalid C (B-003) | R4: when the receiver's type at an instance has a field of that name, the instance reports `E10218` as shape 3 does, so no invalid C is emitted; ST-12b. | AR-11, 03, 07 |
+| PF-005 | 🟠 | ST-05/ST-06 inputs are wrong: no `i64`; host `LONG` is `int`; `stdout` is a macro; `puts(cstring)` does not build (A-003, B-005, B-008) | ST-05 and ST-06 rebuilt from verified probes: `i32` only; host `i32` mismatch, hosted-amiga `i32` match; a derived non-macro object; `abs(x: i32): i32` as the host control. | 07 |
+| PF-006 | 🟠 | ST-15 expects accepted arithmetic at `bool`/enum members; the twin reports the operator `E10222` (A-004) | ST-15 narrowed: call, dot-call, conditional shapes at `bool`/enum; arithmetic shapes there report the operator's `E10222` and no `switch` report. | 07 |
+| PF-007 | 🟠 | ST-07 omits `q.len()`, `q.assert(m)`, `ok ? Color.green : x.c` from the #258 row (A-005) | Added with their twin codes. | 07 |
+| PF-008 | 🟠 | R5/R6 ignore the rc24 product toolchain (A-006) | Follow the macro-list precedent: `:rc24` profile marks and an rc24 exactness case under `CLORRAINE_RC24_ROOT` (the toolchain is available locally). | AR-08, AR-09, 03, 07 |
+| PF-009 | 🟠 | R7 generic inference flips programs accepted today (`g(1, Color.red)`, `g(x, Color.blue)` build as `i32`); `q = 1.5` already contradicts the compatibility clause (B-004) | Bind from the judged enum as the twin does; the newly rejected forms are listed as **Breaking** in `CHANGELOG.md`; compatibility clause reworded; ST-08 controls. | AR-10, AR-19, 01, 07 |
+| PF-010 | 🟠 | R6 data keyed by profile, but legs of one profile disagree (host Linux vs mingw; freestanding m68k vs host, `-fno-builtin`); GCC prints a partial `mismatch in argument N` for some names; candidate source undefined (B-005, A-010) | Data keyed by **leg** with each leg's profile; a profile rejects a binding when any of its GCC legs disagrees. Derivation: candidates from the pinned `cc1`'s `__builtin_*` names and their library spellings; one batched probe unit per leg declares each candidate with an extra parameter so GCC reports the whole `expected '…'` type; a name GCC reports as an ordinary (header) conflict is excluded. | AR-09, 03 |
+| PF-011 | 🟠 | R5: the scan's flat set cannot separate typedefs/objects from functions, over-approximates, and the vbcc leg has no `-aux-info` (B-006) | Derivation keeps a scanned name only when a probe unit per GCC leg (`int NAME(void);` after the unit) reports `redeclared as different kind of symbol`; vbcc is not judged (recorded limitation). | AR-08, 03 |
+| PF-012 | 🟠 | R8: the per-instance callee of a nested generic call is not available in `own/` (B-007) | Sema records the scrutinee's shape (call with its callee key and argument shapes, dot call, conditional, negation, index, operand, operation); the audit re-derives a generic callee's type arguments by matching its declared parameter types against the arguments' instance types, and types a non-generic callee by its declaration. No `ir/` record. An unresolved shape stays accepted and documented. | AR-12, 03 |
+| PF-013 | 🟡 | R1 design text says "conditions first", but the condition audit consumes arithmetic rejections (A-007, B-010) | Design text aligned with the in-tree rule (`is_condition_value` through operation wrappers); control `if ((c.v + 1) == c.v)` keeps `E10602`. | 03, 07 |
+| PF-014 | 🟡 | R1 "as its concrete twin" vs the ST-01 control (A-008) | R1 narrowed to "the same operation"; the control is a separate program. | 01, 07 |
+| PF-015 | 🟡 | Vague ST-02 control and ST-14 struct row (A-009) | ST-02 control pinned (two `E10600`, at `*hp` and `hp.ptr`); ST-14 struct row lists the shapes. | 07 |
+| PF-016 | 🟡 | Phase 2 review dispatch omits memory safety (A-011, B-011) | Added to 2.3.1. | 99 |
+| PF-017 | 🟡 | #290 extends the #283 residual to `const` locals; copy-capture view stores untested (B-009) | ST-03 controls: a `const` raw local view store with a kept owner (accepted, the #283 residual, documented on the #283 row) and a copy-capture view store (`E10030`, parameter root). | 07, docs |
+| PF-018 | 🟡 | Oracle list incomplete (B-012) | Added `candidate_read_checks_spec_test`, `candidate_diagnostics_spec_test`, `b1_g0_completion_impl_test`. | 07 |
+| PF-019 | 🔵 | Line drift (`reject_capture_write` at `:1901`) (A) | 02 corrected. | 02 |
+| PF-020 | 🔵 | Execution started before preflight; spec file in the live tree (A-012, B-013) | Recorded: the phase 1 red run (`red1.log`) ran on the unmodified baseline sources before any fix edit; the plan baseline is `22a7d2e9` itself (no preflight commit preceded execution). | 99 |
+| PF-021 | 🟡 | The #258 compatibility claim and the #269 "field wins" claim in 01 overstate | Reworded with PF-004/PF-009. | 01 |
+| PF-022 | 🟡 | R7 qualified label removal leaves ST-07's `case lib.Color.blue:` on `u8` (`E10224` + `E10200` vs twin `E10200`) | Kept as a documented difference under #150 (AR-18); removed from ST-07. | 07 |
+| PF-023 | 🔵 | `c.v.assert` with a callable field contradicts the #269 row's claim (B-003) | Docs corrected with PF-004. | docs |

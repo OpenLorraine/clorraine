@@ -2,7 +2,24 @@
 
 ## [Unreleased]
 
-No changes since v1.5.0.
+### Fixed
+
+- A write whose path crosses a raw pointer writes the pointee, so the
+  checker no longer reports it as a write to the binding: `h.ptr.f = 4`
+  through a raw field of a read-only parameter, `q.f = 4` through a `const`
+  raw local, and `p.f = 4` through a copy-captured raw pointer are accepted
+  inside `unsafe`; a write to the pointer itself keeps `E10024`, `E10023`,
+  or `E10402`. In a generic body whose raw step is only known at the
+  instance the old report remains (#293) (#290).
+- `(unsafe null).panic()` and `(unsafe null).assert(m)` report what
+  `panic(unsafe null)` and `assert(unsafe null, m)` report.
+- An `unsafe` prefix on a raw store covers the whole target, including a
+  dereference inside its pointer expression: `unsafe *hp.ptr = 11;` is
+  accepted as its block form is (#292).
+- A raw-pointer sum used as a condition in a generic body reports only
+  `E10218` at the instance, as its concrete twin does; it also reported
+  `E10602` (#286).
+- `null.panic()` reports `E10012`, as `panic(null)` does (#269).
 
 ## [1.5.0] - 2026-12-11
 

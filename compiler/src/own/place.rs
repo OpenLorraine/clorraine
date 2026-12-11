@@ -167,8 +167,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.bindings[id].static_view_carrier = false;
         self.note_opaque_owner_write(id, projections, span, false);
         self.bindings[id].used = true;
+        // A write through a raw pointer on the path writes the pointee, which
+        // neither `const` nor the read-only parameter mode covers.
+        let through_raw = self.writes_through_raw_binding(id, projections);
         let binding = &self.bindings[id];
-        if binding.is_const {
+        if binding.is_const && !through_raw {
             let name = binding.name.clone();
             self.report_state_once(
                 id,
@@ -180,9 +183,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             );
             return;
         }
-        // A field or element write through a raw parameter's own pointer
-        // writes the pointee, which the read-only mode does not cover.
-        if self.is_readonly_param(id) && !self.writes_through_raw_binding(id, projections) {
+        if self.is_readonly_param(id) && !through_raw {
             let name = binding.name.clone();
             self.report_state_once(
                 id,
@@ -430,7 +431,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// and a raw pointer reaches its pointee). A step the type cannot resolve
     /// stays unknown, so no immutable-view judgment rides on an unresolved
     /// type.
-    fn projection_ty(&self, ty: &Ty, projections: &[ir::Projection]) -> Ty {
+    pub(super) fn projection_ty(&self, ty: &Ty, projections: &[ir::Projection]) -> Ty {
         let mut current = ty.clone();
         for projection in projections {
             let next = match projection {

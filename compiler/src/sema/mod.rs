@@ -1902,6 +1902,11 @@ impl<'a, 'd> Checker<'a, 'd> {
         let Some(root) = place_root_name(target) else {
             return;
         };
+        // A step past a raw pointer writes the pointee, not the captured
+        // binding (`p.f = v` with a copied `p: raw S`).
+        if self.place_crosses_raw(target) {
+            return;
+        }
         if matches!(
             self.capture_mode(root),
             Some(CaptureMode::Copy | CaptureMode::ReadOnlyBorrow)
@@ -2049,6 +2054,63 @@ impl<'a, 'd> Checker<'a, 'd> {
             Some(binding) => binding.module == "std.mem" && binding.original == "Box",
             None => name == "Box",
         }
+    }
+
+    /// True when a place's path reaches a `raw` value before its last step,
+    /// so a write through it writes the pointee rather than the root
+    /// binding: `p.f` with `p: raw S`, `h.ptr.f` with a `raw` field `ptr`.
+    /// A path whose types cannot be followed is not judged as crossing.
+    fn place_crosses_raw(&self, target: &Expr) -> bool {
+        let mut steps = Vec::new();
+        let mut current = target;
+        let root = loop {
+            match &current.kind {
+                ExprKind::Name(name) => break name.as_str(),
+                ExprKind::Qualified(name) => {
+                    let Some((first, rest)) = name.segments.split_first() else {
+                        return false;
+                    };
+                    steps.extend(rest.iter().rev().map(|field| Some(field.as_str())));
+                    break first.as_str();
+                }
+                ExprKind::Member { base, name } => {
+                    steps.push(Some(name.as_str()));
+                    current = base;
+                }
+                ExprKind::Index { base, .. } => {
+                    steps.push(None);
+                    current = base;
+                }
+                ExprKind::Unsafe(inner) => current = inner,
+                _ => return false,
+            }
+        };
+        let Some(mut ty) = self
+            .scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(root))
+            .map(|binding| binding.ty.clone())
+        else {
+            return false;
+        };
+        // The steps were collected outermost first.
+        for step in steps.iter().rev() {
+            if matches!(ty.kind, TyKind::Raw(_)) {
+                return true;
+            }
+            ty = match step {
+                Some(field) => match self.table.instance_field(&ty, field) {
+                    Some(field_ty) => field_ty,
+                    None => return false,
+                },
+                None => match &ty.kind {
+                    TyKind::Array { .. } => ty.iterated_element(),
+                    _ => return false,
+                },
+            };
+        }
+        false
     }
 
     /// True when the name is bound in a lexical scope.

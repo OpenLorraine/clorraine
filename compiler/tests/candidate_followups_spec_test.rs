@@ -582,40 +582,30 @@ fn should_keep_rejecting_a_field_write_through_a_read_only_struct_parameter() {
 }
 
 #[test]
-fn should_keep_rejecting_a_write_through_a_raw_field_of_a_read_only_parameter() {
+fn should_accept_a_write_through_a_raw_field_of_a_read_only_parameter() {
     let source = program(
         &format!("{S}struct HS {{ ptr: raw S; }}\nfunc w(h: HS): void {{\n    unsafe {{ h.ptr.f = 4; }}\n}}\n"),
-        "    let x = S { f: 1 };\n    w(HS { ptr: unsafe &x });",
+        "    let x = S { f: 1 };\n    w(HS { ptr: unsafe &x });\n    println($\"{x.f}\");",
     );
-    assert_rejected_after(
-        &source,
-        "func w",
-        "h.ptr.f",
-        "error E10024: cannot write through read-only parameter 'h'",
-    );
+    assert_runs(&source, true, "4\n");
 }
 
 #[test]
-fn should_keep_rejecting_a_write_through_a_const_raw_local() {
+fn should_accept_a_write_through_a_const_raw_local() {
     let source = program(
         S,
-        "    let x = S { f: 1 };\n    const q: raw S = unsafe &x;\n    unsafe { q.f = 4; }",
+        "    let x = S { f: 1 };\n    const q: raw S = unsafe &x;\n    unsafe { q.f = 4; }\n    println($\"{x.f}\");",
     );
-    assert_rejected_after(&source, "unsafe {", "q.f", "error E10023: cannot assign to immutable 'q'");
+    assert_runs(&source, true, "4\n");
 }
 
 #[test]
-fn should_keep_rejecting_a_write_through_a_copy_captured_raw_pointer() {
+fn should_accept_a_write_through_a_copy_captured_raw_pointer() {
     let source = program(
         &format!("{S}func w(p: raw S): void {{\n    ([p] () => {{ unsafe {{ p.f = 4; }} }})();\n}}\n"),
-        "    let x = S { f: 1 };\n    w(unsafe &x);",
+        CALLER_OF_W,
     );
-    assert_rejected_after(
-        &source,
-        "=> {",
-        "p.f",
-        "error E10402: cannot write captured 'p' without '[borrow p]'",
-    );
+    assert_runs(&source, true, "4\n");
 }
 
 #[test]

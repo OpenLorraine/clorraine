@@ -183,21 +183,20 @@ Examples include:
 - A few `assert` and `panic` dot calls are still rejected where the free
   form works: `x.panic()` with `x: T` and `c.v.assert(m)` with `c: T`; call
   the free form (issue #269).
-- Inside `unsafe`, a store through a raw field of a read-only parameter
-  (`h.ptr.f = 4`) reports `E10024`, and one through a `const` raw local
-  (`q.f = 4`) reports `E10023`, and one through a copy-captured raw pointer
-  reports `E10402`; write `(*h.ptr).f = 4`, `(*q).f = 4`, or `(*p).f = 4`
-  (issue #290).
-- An `unsafe` prefix does not cover a dereference inside the store's pointer
-  expression: `unsafe *hp.ptr = 11;` with `hp: raw HP` reports `E10600`; use
-  `unsafe { *hp.ptr = 11; }` (issue #292).
+- In a generic body, a write through a raw value known only at the instance
+  (`h.ptr.f = 4` with `h: T`) reports `E10024`; write `(*h.ptr).f = 4`
+  (issue #293).
+- An `unsafe` prefix on an inner base of a store target (`(unsafe p).f = 4`)
+  is accepted, while the same read reports `E10600`; wrap the whole target
+  (issue #294).
 - A view of a compiler-generated owner or temporary stored through a raw
   pointer (`*pv = stringOf("t")`), also inside a stored struct or array
   literal, reports `E10030`, even when every read
   happens while the owner is still alive (in the same `unsafe` block, or
   before the function returns). A call argument's owner stored through a
   local raw pointer that names storage outside the function is still
-  accepted and dangles after the function returns, and a named local, a call
+  accepted and dangles after the function returns (also through a `const`
+  raw local), and a named local, a call
   result, or a conditional of owning struct literals holding such a view is
   not traced. Store a view of a named `String`
   instead (issue #283).

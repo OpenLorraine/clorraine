@@ -1967,27 +1967,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     } => operand,
                     _ => unreachable!("a raw store target roots at a dereference"),
                 };
-                // A prefix `unsafe` on the target covers the dereference
-                // exactly as the enclosing block does, whether the target is
-                // the bare dereference or a member or element over it. The
+                // A prefix `unsafe` on the target covers the whole target
+                // exactly as the enclosing block does: the dereference, any
+                // dereference inside the pointer expression itself
+                // (`unsafe *hp.ptr = v`), and the indexes on the path. The
                 // right-hand side keeps its own `unsafe` judgment.
                 let prefixed = has_unsafe_prefix(target);
                 if prefixed {
                     self.unsafe_depth += 1;
                 }
                 self.check_deref_raw(pointer_expr, target.span);
-                if prefixed {
-                    self.unsafe_depth -= 1;
-                }
                 // The store reads the pointer's value, so the binding that names
                 // it counts as used and its own state checks run exactly once.
                 self.eval(pointer_expr);
                 // Each index on the path is a read too, before the right-hand
-                // side, as on a local or global target; a prefix `unsafe`
-                // covers them as it covers the dereference.
-                if prefixed {
-                    self.unsafe_depth += 1;
-                }
+                // side, as on a local or global target.
                 for projection in &projections {
                     if let RawStoreProjection::Index { index, .. } = projection {
                         self.eval(index);
@@ -5204,15 +5198,19 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
-    /// True when an assignment to a local or parameter place goes through
-    /// the binding's own `raw` pointer.
+    /// True when an assignment to a local or parameter place goes through a
+    /// `raw` pointer on its path.
     ///
-    /// A raw binding holds the pointer, not the memory it names: a field or
-    /// element store (`p.f = v`, `p[i] = v`) writes the pointee, as the
-    /// explicit `(*p).f = v` does. Only a write with no projection reaches the
-    /// binding itself.
+    /// A raw value holds the pointer, not the memory it names: a step past
+    /// it writes the pointee, as the explicit dereference does. That covers
+    /// the binding's own pointer (`p.f = v`, `p[i] = v`, as `(*p).f = v`) and
+    /// a raw field or element on the path (`h.ptr.f = v`, as
+    /// `(*h.ptr).f = v`). A write that stops at a raw value, or reaches none,
+    /// writes the binding's own storage.
     pub(super) fn writes_through_raw_binding(&self, id: usize, projections: &[ir::Projection]) -> bool {
-        !projections.is_empty() && matches!(self.bindings[id].ty.kind, TyKind::Raw(_))
+        let declared = &self.bindings[id].ty;
+        (0..projections.len())
+            .any(|hop| matches!(self.projection_ty(declared, &projections[..hop]).kind, TyKind::Raw(_)))
     }
 
     /// True when an assignment to a global place goes through a `raw` pointer.

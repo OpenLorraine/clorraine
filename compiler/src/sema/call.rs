@@ -1449,8 +1449,30 @@ impl Checker<'_, '_> {
         span: Span,
         call_site: usize,
     ) -> Option<Ty> {
-        let literal_null_assert = name == "assert"
-            && receiver_expr.is_some_and(|expr| matches!(expr.kind, ExprKind::Null));
+        // An `unsafe` wrapper keeps its operand, so `(unsafe null)` is the
+        // null literal too, as it is in the free forms.
+        let literal_null = receiver_expr.is_some_and(|expr| {
+            let mut inner = expr;
+            while let ExprKind::Unsafe(wrapped) = &inner.kind {
+                inner = wrapped;
+            }
+            matches!(inner.kind, ExprKind::Null)
+        });
+        // `null.panic()` is the free form `panic(null)`: the message is the
+        // null literal, which the message rule rejects.
+        if name == "panic" && literal_null && type_args.is_empty() {
+            let receiver_span = receiver_expr.map_or(span, |expr| expr.span);
+            if self.check_message_arity(name, args.len(), 0, 0, span) {
+                if let Some(diagnostic) = super::expr::intrinsic_message_type_error(receiver, true, receiver_span) {
+                    self.diagnostics.push(diagnostic);
+                }
+            }
+            for arg in args {
+                self.check_value(&arg.value, None);
+            }
+            return Some(Ty::void());
+        }
+        let literal_null_assert = name == "assert" && literal_null;
         if receiver.is_unknown() && !literal_null_assert {
             if name == "assert" {
                 if let Some(expr) = receiver_expr {

@@ -3944,7 +3944,13 @@ fn check_opaque_arithmetic(
             } else {
                 // The instance accepts the operator; what the concrete twin
                 // still judges is the `unsafe` gate of pointer arithmetic
-                // and, for a compound assignment, the store back.
+                // and, for a compound assignment, the store back. A pointer
+                // sum used as a condition is a non-`bool` condition first:
+                // the concrete twin stops at that semantic error, so the
+                // condition audit's `E10218` is its only report.
+                if !reported && !operation.compound && is_condition_value(sema, &operation.function, operation.span) {
+                    continue;
+                }
                 if !reported {
                     if let Some(report) = accepted_operation_report(operation, &left, &right) {
                         reported = true;
@@ -3974,6 +3980,26 @@ fn check_opaque_arithmetic(
         }
     }
     rejected
+}
+
+/// True when the operation at `span` in `function`, or a wrapper around it,
+/// is the value of a recorded condition.
+fn is_condition_value(sema: &SemaOutput, function: &str, span: Span) -> bool {
+    let mut value = Some(span);
+    while let Some(current) = value {
+        if sema
+            .opaque_conditions
+            .iter()
+            .any(|condition| condition.function == function && condition.value == current)
+        {
+            return true;
+        }
+        value = sema
+            .opaque_operation_wrappers
+            .iter()
+            .find_map(|&(whole, inner)| (inner == current).then_some(whole));
+    }
+    false
 }
 
 /// The report an operation the instance accepts still owes, if any.
