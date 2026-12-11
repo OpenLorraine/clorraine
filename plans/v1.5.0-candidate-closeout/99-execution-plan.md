@@ -1,8 +1,8 @@
 # Execution Plan: v1.5.0 Candidate close-out
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 08:40
-> **Progress**: 12/28 tasks (43%)
+> **Last Updated**: 2026-12-11 09:20
+> **Progress**: 13/28 tasks (46%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `fec22d59` (`develop`)
 > **Execution baseline tree**: `835819557855251e69c89e9fa12c2adf0d300cdf` (`2b12430c` plus unchanged pre-existing local files)
@@ -121,7 +121,8 @@ retained for the free and dot comparison.
 
 ### Session 2.3: Hardening and gate
 
-- [ ] 2.3.1 Run correctness, memory-safety, emission-integrity and semantics reviews in waves of two. Verify findings with the focused green suite, sanitizer controls and base/head comparisons (ST-21).
+- [x] 2.3.1 Run correctness, memory-safety, emission-integrity and semantics reviews in waves of two. Verify findings with the focused green suite, sanitizer controls and base/head comparisons (ST-21). ✅ (completed: 2026-12-11 09:20)
+  - Wave 1 (correctness, memory safety) on `7093fbbf` and wave 2 (emission integrity, semantics) on `575d0e11` found no critical or major finding in the change; the [findings ledger](05-findings.md#phase-2-reviews) has the details. Correctness probed about 80 programs, and the memory audit about 30 under ASan/UBSan, all clean. The semantics review swept all 235 `.clo` sources with identical diagnostics and C on base and head. The emission audit diffed those 235 sources on four profiles (940 pairs): zero C or status changes, and every accepted unit strict-built. Dot `cstring` twins matched the free form on all four profiles; newly rejected raw stores wrote no C. Two minor findings were repaired: a doc comment moved in `575d0e11`, and the changelog reason plus **Breaking** note in `65df43bb`. Pre-existing gaps were documented and tracked: #283 (a view of a temporary stored through a raw dereference), #284 (implied raw parameter store `E10024`), and `null.panic()`'s code, recorded on #269. Heap-temporary dot receivers release after the never-returning `cl_panic`, matching base `str` receivers. Known limitations: #283, #284 and `null.panic()` added.
 - [ ] 2.3.2 Preview and run the phase selector; record ST-22.
 
 **Verify (gate)**: `make gate BASE=<phase 2 baseline tree>`
