@@ -221,6 +221,10 @@ end-of-file read), #280 (generic condition over member arithmetic), #281
 `std.mem.Box`). #258,
 #247, and #217 stay open, narrowed.
 
+### Closed by g0-leftovers (2026-12-12)
+
+The [G0 leftovers](../g0-leftovers/00-index.md) plan closed #247, #258, #260, #266, #286, #290 and #292 with check-only changes and narrowed #269 to its post-G4 residuals (shape 3, `c.m.panic()`, indexed receivers). It filed #293 (generic-body twin of #290, G4), #294 (prefix on an inner store base), #295 (`q.id()` on a judged local, G4) and #296 (a flaky driver test), and recorded more #203 and #199 shapes. Accepted programs keep byte-identical C.
+
 ### Standing rules
 
 - Do not start G1–G4 until B1+G0 is green.

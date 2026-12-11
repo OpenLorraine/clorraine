@@ -479,3 +479,479 @@ func main(): i32 { null.panic(); return 0; }
 ";
     assert_rejected_after(source, "null.panic", "null", "error E10012: 'null' is not allowed here");
 }
+
+// An imported enum member is judged as its module-local twin is.
+
+const LIB: &str = "module lib;\nexport enum Color: u8 { red, green, blue }\n";
+
+/// The imported program and its module-local twin: the twin declares the
+/// enum where the imported program imports it.
+fn imported_and_twin(body: &str) -> (String, String) {
+    let imported = format!("module m;\nimport {{ println }} from std.io;\nimport {{ Color }} from lib;\n{body}\n");
+    let twin = format!("module m;\nimport {{ println }} from std.io;\nenum Color: u8 {{ red, green, blue }}\n{body}\n");
+    (imported, twin)
+}
+
+/// Requires the imported program to report exactly `diagnostic` at `at`
+/// after `anchor`, and its module-local twin the same report at the same
+/// place, both writing no C.
+fn assert_imported_like_twin(body: &str, anchor: &str, at: &str, diagnostic: &str) {
+    let (imported, twin) = imported_and_twin(body);
+    assert_rejected_with("host", &[("main.clo", &twin)], &[(anchor, at, diagnostic)]);
+    assert_rejected_with("host", &[("main.clo", &imported), ("lib.clo", LIB)], &[(anchor, at, diagnostic)]);
+}
+
+#[test]
+fn should_report_an_imported_member_array_element_as_not_formattable() {
+    assert_imported_like_twin(
+        "func main(): i32 { let arr = [Color.red, Color.blue]; println($\"{arr[0]}\"); return 0; }",
+        "println(",
+        "arr[0]",
+        "error E10500: type 'Color' is not formattable",
+    );
+}
+
+#[test]
+fn should_reject_a_float_stored_into_a_local_inferred_from_an_imported_member() {
+    assert_imported_like_twin(
+        "func main(): i32 { let q = Color.green; q = 1.5; return 0; }",
+        "q = 1.5",
+        "1.5",
+        "error E10200: cannot convert 'f64' to 'Color' implicitly",
+    );
+}
+
+#[test]
+fn should_reject_members_and_dot_calls_through_a_local_inferred_from_an_imported_member() {
+    for (body, anchor, at, diagnostic) in [
+        ("func main(): i32 { let q = Color.green; println(q.name()); return 0; }", "println(", "q.name", "error E10212: 'name' is not a member of 'Color'"),
+        ("func main(): i32 { let q = Color.green; let r = q.red; return r; }", "let r", "q.red", "error E10212: 'red' is not a member of 'Color'"),
+        ("func main(): i32 { let q = Color.green; let n = q.len(); return 0; }", "let n", "q.len", "error E10200: len is not defined for 'Color'"),
+        ("func main(): i32 { let q = Color.green; q.assert(\"m\"); return 0; }", "q.assert", "q.assert", "error E10218: condition must be 'bool'"),
+    ] {
+        assert_imported_like_twin(body, anchor, at, diagnostic);
+    }
+}
+
+#[test]
+fn should_reject_intrinsic_dot_calls_on_imported_member_receivers() {
+    for (body, anchor, at, diagnostic) in [
+        ("func main(): i32 { (Color.red).assert(\"m\"); return 0; }", "(Color.red)", "(Color.red)", "error E10218: condition must be 'bool'"),
+        ("func main(): i32 { let ok = true; (ok ? Color.red : Color.blue).assert(\"m\"); return 0; }", "(ok ?", "(ok ?", "error E10218: condition must be 'bool'"),
+        ("func main(): i32 { (Color.red).panic(); return 0; }", "(Color.red)", "(Color.red)", "error E10212: 'panic' is not a member of 'Color'"),
+    ] {
+        assert_imported_like_twin(body, anchor, at, diagnostic);
+    }
+}
+
+#[test]
+fn should_reject_conditions_over_imported_members_with_null_or_opaque_arms() {
+    assert_imported_like_twin(
+        "func main(): i32 { let ok = true; if (ok ? Color.blue : null) { } return 0; }",
+        "if (",
+        "ok ? Color",
+        "error E10218: condition must be 'bool'",
+    );
+    assert_imported_like_twin(
+        "struct X { c: Color; }\nfunc h<T>(x: T, ok: bool): i32 { if (ok ? Color.green : x.c) { return 1; } return 0; }\nfunc main(): i32 { return h(X { c: Color.red }, true); }",
+        "if (",
+        "ok ? Color",
+        "error E10218: condition must be 'bool'",
+    );
+}
+
+#[test]
+fn should_instantiate_a_generic_call_at_the_imported_enum() {
+    let (imported, twin) = imported_and_twin(
+        "func f<T>(x: T): T { return x; }\nfunc main(): i32 { let c = f(Color.red); let q = Color.green; let d = f(q); if (c == Color.red && d == Color.green) { println(\"ok\"); } return 0; }",
+    );
+    for files in [vec![("main.clo", imported.as_str()), ("lib.clo", LIB)], vec![("main.clo", twin.as_str())]] {
+        let result = run_files(&files);
+        assert_eq!(result.status.code(), Some(0), "{}\n{result:?}", files[0].1);
+        assert_eq!(String::from_utf8_lossy(&result.stdout), "ok\n", "{}\n{result:?}", files[0].1);
+    }
+}
+
+#[test]
+fn should_reject_a_generic_call_that_mixes_an_imported_member_with_another_type() {
+    assert_imported_like_twin(
+        "func g<T>(a: T, b: T): T { return a; }\nfunc main(): i32 { let c = g(1, Color.red); return 0; }",
+        "g(1,",
+        "1,",
+        "error E10200: cannot convert 'i32' to 'Color' implicitly",
+    );
+    assert_imported_like_twin(
+        "func g<T>(a: T, b: T): T { return a; }\nfunc main(): i32 { let x: i32 = 2; let c = g(x, Color.blue); return 0; }",
+        "g(x,",
+        "Color.blue",
+        "error E10200: cannot convert 'Color' to 'i32' implicitly",
+    );
+}
+
+// Generic `assert` and `panic` dot forms are their free forms.
+
+#[test]
+fn should_panic_with_a_type_parameter_receiver_as_the_free_form_does() {
+    let source = "module m;\nfunc h<T>(x: T): void { x.panic(); }\nfunc main(): i32 { h(\"s\"); return 0; }\n";
+    let result = run_files(&[("main.clo", source)]);
+    assert!(result.status.code() != Some(0), "{source}\n{result:?}");
+    assert!(result.stdout.is_empty(), "{source}\n{result:?}");
+    assert_eq!(String::from_utf8_lossy(&result.stderr).lines().next(), Some("panic: s"), "{source}\n{result:?}");
+}
+
+#[test]
+fn should_report_a_non_text_type_parameter_panic_receiver_at_the_instance() {
+    let source = "module m;\nfunc h<T>(x: T): void { x.panic(); }\nfunc main(): i32 { h(1); return 0; }\n";
+    assert_rejected_after(source, "x.panic", "x.panic", "error E10200: cannot convert 'i32' to 'str' implicitly");
+}
+
+#[test]
+fn should_assert_a_member_of_a_type_parameter_value_as_the_free_form_does() {
+    let dot = "module m;\nstruct C { v: bool; }\nfunc g<T>(c: T): void { c.v.assert(\"m\"); }\nfunc main(): i32 { g(C { v: true }); g(C { v: false }); return 0; }\n";
+    let free = dot.replace("c.v.assert(\"m\")", "assert(c.v, \"m\")");
+    let dot_run = run_files(&[("main.clo", dot)]);
+    let free_run = run_files(&[("main.clo", &free)]);
+    assert!(dot_run.status.code() != Some(0), "{dot}\n{dot_run:?}");
+    assert_eq!(dot_run.status.code(), free_run.status.code(), "{dot}\n{dot_run:?}\n{free_run:?}");
+    assert_eq!(dot_run.stdout, free_run.stdout);
+    assert_eq!(
+        String::from_utf8_lossy(&dot_run.stderr).lines().next(),
+        String::from_utf8_lossy(&free_run.stderr).lines().next()
+    );
+    let first = String::from_utf8_lossy(&dot_run.stderr).lines().next().unwrap_or_default().to_owned();
+    assert!(first.starts_with("error E11213"), "{first}");
+}
+
+#[test]
+fn should_report_a_non_bool_member_assert_receiver_at_the_instance() {
+    let source = "module m;\nstruct C { v: i32; }\nfunc g<T>(c: T): void { c.v.assert(\"m\"); }\nfunc main(): i32 { g(C { v: 1 }); return 0; }\n";
+    assert_rejected_after(source, "c.v.assert", "c.v", "error E10218: condition must be 'bool'");
+}
+
+#[test]
+fn should_keep_rejecting_a_text_member_panic_receiver_and_a_callable_field() {
+    // `panic(c.m)` itself emits C that does not build, so the dot form stays
+    // rejected; a callable `assert` field cannot be called through the
+    // intrinsic at an instance.
+    let text = "module m;\nimport { String, stringOf } from std.text;\nstruct C { m: String; }\nfunc g<T>(c: T): void { c.m.panic(); }\nfunc main(): i32 { g(C { m: stringOf(\"boom\") }); return 0; }\n";
+    assert_rejected_after(text, "c.m.panic", "c.m.panic", "error E10212: 'panic' is not a member of 'String'");
+    let field = "module m;\nimport { println } from std.io;\nstruct S { assert: func(i32): void; }\nfunc say(n: i32): void { println($\"{n}\"); }\nfunc g<T>(c: T): void { c.assert(1); }\nfunc main(): i32 { g(S { assert: say }); return 0; }\n";
+    assert_rejected_after(field, "c.assert", "c", "error E10218: condition must be 'bool'");
+    let member_field = "module m;\nimport { println } from std.io;\nstruct F { assert: func(str): void; }\nstruct C { v: F; }\nfunc say(s: str): void { println(s); }\nfunc g<T>(c: T): void { c.v.assert(\"called\"); }\nfunc main(): i32 { g(C { v: F { assert: say } }); return 0; }\n";
+    assert_rejected_after(member_field, "c.v.assert", "c.v", "error E10218: condition must be 'bool'");
+}
+
+#[test]
+fn should_call_a_callable_assert_field_on_a_concrete_receiver() {
+    let source = "module m;\nimport { println } from std.io;\nstruct S { assert: func(i32): void; }\nfunc say(n: i32): void { println($\"{n}\"); }\nfunc main(): i32 { let s = S { assert: say }; s.assert(7); return 0; }\n";
+    assert_runs(source, "7\n");
+}
+
+// A generic `switch` scrutinee is typed at each instance.
+
+/// A program whose generic `sw` switches on `scrutinee` over a `C` built
+/// from `fields`, with the helpers the shapes call.
+fn switch_program(members: &str, scrutinee: &str, value: &str) -> String {
+    format!(
+        "module m;
+struct P {{ a: i32; }}
+struct C {{ {members} }}
+func id<U>(x: U): U {{ return x; }}
+func val(x: f64): f64 {{ return x; }}
+func sw<T>(c: T, ok: bool): i32 {{ switch ({scrutinee}) {{ default: return 0; }} return 9; }}
+func main(): i32 {{ return sw(C {{ {value} }}, true); }}
+"
+    )
+}
+
+#[test]
+fn should_reject_float_generic_scrutinee_shapes_at_the_instance() {
+    let float = ("v: f64; w: f64;", "v: 1.5, w: 2.0");
+    let floats = ("v: f64[2];", "v: [1.5, 2.0]");
+    for ((members, value), scrutinee) in [
+        (float, "id(c.v)"),
+        (float, "c.v.val()"),
+        (float, "ok ? c.v : c.w"),
+        (floats, "c.v[0] + c.v[1]"),
+        (floats, "c.v[0] * 2"),
+        (float, "(c.v + c.w) * (c.v - c.w)"),
+        (float, "-(c.v * c.v)"),
+    ] {
+        let source = switch_program(members, scrutinee, value);
+        assert_rejected_after(&source, "switch (", scrutinee, "error E10222: operator 'switch' is not defined for 'f64'");
+    }
+}
+
+#[test]
+fn should_reject_struct_generic_scrutinee_shapes_at_the_instance() {
+    for scrutinee in ["id(c.v)", "ok ? c.v : c.w"] {
+        let source = switch_program("v: P; w: P;", scrutinee, "v: P { a: 1 }, w: P { a: 2 }");
+        assert_rejected_after(&source, "switch (", scrutinee, "error E10222: operator 'switch' is not defined for 'P'");
+    }
+}
+
+#[test]
+fn should_run_integer_generic_scrutinee_shapes_as_their_concrete_twins() {
+    let source = "module m;
+struct C { v: i32; w: i32; xs: u8[2]; }
+func id<U>(x: U): U { return x; }
+func val(x: i32): i32 { return x; }
+func sw<T>(c: T, ok: bool): i32 {
+    switch (id(c.v)) { case 3: break; default: return 1; }
+    switch (c.v.val()) { case 3: break; default: return 2; }
+    switch (ok ? c.v : c.w) { case 3: break; default: return 3; }
+    switch (-(c.v * c.w)) { case -12: break; default: return 4; }
+    switch ((c.v + c.w) * (c.v - c.w)) { case -7: break; default: return 5; }
+    switch (c.xs[0] + c.xs[1]) { case 9: break; default: return 6; }
+    return 0;
+}
+func main(): i32 { return sw(C { v: 3, w: 4, xs: [4, 5] }, true); }
+";
+    assert_runs(source, "");
+}
+
+#[test]
+fn should_run_bool_and_enum_generic_scrutinee_calls_and_conditionals() {
+    let source = "module m;
+enum E: u8 { a, b }
+struct C { v: bool; w: bool; e: E; f: E; }
+func id<U>(x: U): U { return x; }
+func sw<T>(c: T, ok: bool): i32 {
+    switch (id(c.v)) { case true: break; default: return 1; }
+    switch (ok ? c.v : c.w) { case true: break; default: return 2; }
+    switch (id(c.e)) { case E.b: break; default: return 3; }
+    switch (ok ? c.e : c.f) { case E.b: break; default: return 4; }
+    return 0;
+}
+func main(): i32 { return sw(C { v: true, w: false, e: E.b, f: E.a }, true); }
+";
+    assert_runs(source, "");
+}
+
+#[test]
+fn should_report_only_the_operator_for_a_bool_arithmetic_scrutinee() {
+    let source = switch_program("v: bool; w: bool;", "c.v * c.w", "v: true, w: false");
+    assert_rejected_after(&source, "switch (", "c.v", "error E10222: operator '*' is not defined for 'bool'");
+}
+
+#[test]
+fn should_keep_the_existing_switch_and_condition_reports() {
+    let float = "module m;\nfunc sw(x: f64): i32 { switch (x) { default: return 0; } return 9; }\nfunc main(): i32 { return sw(1.0); }\n";
+    assert_rejected_after(float, "switch (", "x", "error E10222: operator 'switch' is not defined for 'f64'");
+    let generic = "module m;\nfunc sw<T>(x: T): i32 { switch (x) { default: return 0; } return 9; }\nfunc main(): i32 { return sw<f64>(1.0); }\n";
+    assert_rejected_after(generic, "switch (", "x", "error E10222: operator 'switch' is not defined for 'f64'");
+    let condition = switch_program("v: f64; w: f64;", "1", "v: 1.5, w: 2.0").replace("switch (1) { default: return 0; }", "if (ok ? c.v : c.w) { return 1; }");
+    assert_rejected_after(&condition, "if (", "ok ? c.v", "error E10218: condition must be 'bool'");
+}
+
+#[test]
+fn should_reject_a_float_scrutinee_held_in_a_local_inferred_from_a_member_read() {
+    let source = "module m;\nstruct C { v: f64; }\nfunc sw<T>(c: T): i32 { let d = c.v; switch (d) { default: return 0; } return 9; }\nfunc main(): i32 { return sw(C { v: 1.5 }); }\n";
+    assert_rejected_after(source, "switch (", "d)", "error E10222: operator 'switch' is not defined for 'f64'");
+}
+
+// `ffi` names the unit's headers declare, and GCC built-ins with another
+// type.
+
+const HEADER_DECLARATION_HELP: &str = "  help: the target's C headers declare this name as a type, an object, or a constant, so no C function can have it and it cannot be bound with ffi; bind a differently named C wrapper";
+const BUILTIN_MISMATCH_HELP: &str = "  help: the target's C compiler has a built-in function of this name with another type, so this prototype does not build; declare the binding with the built-in's own parameter and return types, or bind a differently named C wrapper";
+
+fn ffi_program(declaration: &str, body: &str) -> String {
+    format!("module m;\nffi c {{\n    {declaration}\n}}\nfunc main(): i32 {{ {body} return 0; }}\n")
+}
+
+/// Pins one `E11101` at the binding's name with `help`, and no C.
+fn assert_ffi_rejected(profile: &str, declaration: &str, name: &str, help: &str) {
+    let source = ffi_program(declaration, "");
+    let (scratch, result) = compile_files(profile, &[("main.clo", &source)]);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(result.status.code(), Some(1), "{profile}: {source}\n{stderr}");
+    assert!(!scratch.0.join("out.c").try_exists().expect("check output C"), "{source}\nemitted C");
+    let (line, column) = site_of(&source, declaration, &format!("{name}("));
+    assert_eq!(
+        error_reports(&stderr),
+        [(
+            format!("error E11101: duplicate declaration of '{name}' in module 'm'"),
+            format!("  --> main.clo:{line}:{column}")
+        )],
+        "{profile}: {source}\n{stderr}"
+    );
+    assert!(stderr.lines().any(|line| line == help), "{profile}: {source}\n{stderr}");
+}
+
+/// Requires the binding to compile without a diagnostic on `profile`.
+fn assert_ffi_accepted(profile: &str, declaration: &str, body: &str) -> (ScratchDir, String) {
+    let source = ffi_program(declaration, body);
+    let (scratch, result) = compile_files(profile, &[("main.clo", &source)]);
+    assert_eq!(
+        result.status.code(),
+        Some(0),
+        "{profile}: {source}\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    (scratch, source)
+}
+
+/// Builds accepted hosted-amiga C with the strict m68k line when the SDK
+/// compiler is present.
+fn assert_m68k_strict_compiles(scratch: &ScratchDir, source: &str) {
+    let available = Command::new("m68k-amigaos-gcc").arg("--version").output().is_ok_and(|out| out.status.success());
+    if !available {
+        eprintln!("skip: m68k-amigaos-gcc is absent");
+        return;
+    }
+    let built = tool(&scratch.0, "m68k-amigaos-gcc")
+        .args(["-std=c99", "-mcrt=nix20", "-m68000", "-fwrapv", "-O0", "-Wall", "-Wextra", "-Werror", "-c", "out.c", "-o", "out.o"])
+        .output()
+        .expect("run m68k-amigaos-gcc");
+    assert!(built.status.success(), "{source}\nm68k strict compile failed:\n{}", String::from_utf8_lossy(&built.stderr));
+}
+
+#[test]
+fn should_reject_ffi_functions_named_like_host_header_typedefs() {
+    for (declaration, name) in [
+        ("func size_t(): u32;", "size_t"),
+        ("func FILE(): u32;", "FILE"),
+        ("func div_t(): u32;", "div_t"),
+    ] {
+        assert_ffi_rejected("host", declaration, name, HEADER_DECLARATION_HELP);
+    }
+}
+
+#[test]
+fn should_reject_an_ffi_function_named_like_an_amiga_header_typedef_only_on_amiga() {
+    assert_ffi_rejected("hosted-amiga", "func CONST_STRPTR(): u32;", "CONST_STRPTR", HEADER_DECLARATION_HELP);
+    assert_ffi_accepted("host", "func CONST_STRPTR(): u32;", "");
+}
+
+#[test]
+fn should_accept_a_header_function_bound_with_its_own_type() {
+    let source = ffi_program("func abs(x: i32): i32;", "if (abs(-3) != 3) { return 1; }");
+    let result = run_files(&[("main.clo", &source)]);
+    assert_eq!(result.status.code(), Some(0), "{source}\n{result:?}");
+}
+
+#[test]
+fn should_reject_host_builtin_bindings_with_another_type() {
+    assert_ffi_rejected("host", "func sqrt(x: i32): i32;", "sqrt", BUILTIN_MISMATCH_HELP);
+    assert_ffi_rejected("host", "func __builtin_expect(x: i32, y: i32): i32;", "__builtin_expect", BUILTIN_MISMATCH_HELP);
+    assert_ffi_rejected("hosted-amiga", "func sqrt(x: i32): i32;", "sqrt", BUILTIN_MISMATCH_HELP);
+}
+
+#[test]
+fn should_accept_a_builtin_bound_with_gccs_own_type() {
+    let source = ffi_program("func sqrt(x: f64): f64;", "if (sqrt(16.0) != 4.0) { return 1; }");
+    let result = run_files(&[("main.clo", &source)]);
+    assert_eq!(result.status.code(), Some(0), "{source}\n{result:?}");
+    let (scratch, source) = assert_ffi_accepted(
+        "hosted-amiga",
+        "func __builtin_expect(x: i32, y: i32): i32;",
+        "if (__builtin_expect(1, 1) != 1) { return 1; }",
+    );
+    assert_m68k_strict_compiles(&scratch, &source);
+}
+
+#[test]
+fn should_instantiate_generic_calls_whose_imported_member_argument_is_wrapped_or_listed() {
+    for body in [
+        "func f<T>(x: T): T { return x; }\nfunc main(): i32 { let c = f(unsafe Color.blue); if (c == Color.blue) { println(\"ok\"); } return 0; }",
+        "func id<T>(x: T): T { return x; }\nfunc main(): i32 { let c = (Color.red).id(); if (c == Color.red) { println(\"ok\"); } return 0; }",
+        "func h<T>(xs: T[2]): T { return xs[1]; }\nfunc main(): i32 { let c = h([Color.red, Color.blue]); if (c == Color.blue) { println(\"ok\"); } return 0; }",
+        "func id<T>(x: T): T { return x; }\nfunc main(): i32 { let arr = [Color.red, Color.blue]; let y = arr; let c = id(y[0]); if (c == Color.red) { println(\"ok\"); } return 0; }",
+    ] {
+        let (imported, _) = imported_and_twin(body);
+        let result = run_files(&[("main.clo", &imported), ("lib.clo", LIB)]);
+        assert_eq!(result.status.code(), Some(0), "{imported}\n{result:?}");
+        assert_eq!(String::from_utf8_lossy(&result.stdout), "ok\n", "{imported}\n{result:?}");
+    }
+}
+
+#[test]
+fn should_keep_a_generic_call_whose_instance_another_argument_fixes() {
+    let lib = "module lib;\nexport enum Color: u8 { red, green, blue }\nexport func pick(): Color { return Color.green; }\n";
+    let main = "module m;\nimport { println } from std.io;\nimport { Color, pick } from lib;\nfunc s<T>(a: T, b: T): i32 { return 3; }\nfunc main(): i32 { let n = s(pick(), Color.red); println($\"{n}\"); return 0; }\n";
+    let result = run_files(&[("main.clo", main), ("lib.clo", lib)]);
+    assert_eq!(result.status.code(), Some(0), "{main}\n{result:?}");
+    assert_eq!(String::from_utf8_lossy(&result.stdout), "3\n");
+}
+
+#[test]
+fn should_type_a_generic_scrutinee_call_with_a_literal_at_a_concrete_parameter() {
+    let source = "module m;\nstruct C { v: f64; }\nfunc pick<U>(x: U, n: i32): U { return x; }\nfunc sw<T>(c: T): i32 { switch (pick(c.v, 2)) { default: return 0; } return 9; }\nfunc main(): i32 { return sw(C { v: 1.5 }); }\n";
+    assert_rejected_after(source, "switch (", "pick(", "error E10222: operator 'switch' is not defined for 'f64'");
+}
+
+#[test]
+fn should_instantiate_a_generic_call_whose_imported_member_comes_before_the_fixing_argument() {
+    let (imported, _) = imported_and_twin(
+        "func g<T>(a: T, b: T): T { return b; }\nfunc main(): i32 { let x: Color = Color.green; let s = g(Color.blue, x); if (s == Color.green) { println(\"ok\"); } return 0; }",
+    );
+    let result = run_files(&[("main.clo", &imported), ("lib.clo", LIB)]);
+    assert_eq!(result.status.code(), Some(0), "{imported}\n{result:?}");
+    assert_eq!(String::from_utf8_lossy(&result.stdout), "ok\n", "{imported}\n{result:?}");
+}
+
+#[test]
+fn should_reject_a_raw_pointer_panic_receiver_at_the_instance() {
+    let source = "module m;\nfunc h<T>(x: T): void { unsafe { x.panic(); } }\nfunc main(): i32 { let b: u8 = 104; h(unsafe &b); return 0; }\n";
+    // Only the free form takes a raw pointer message, so the dot form reports
+    // the message conversion at the instance.
+    assert_rejected_after(source, "x.panic", "x.panic", "error E10200: cannot convert 'raw u8' to 'str' implicitly");
+}
+
+#[test]
+fn should_type_a_generic_scrutinee_call_with_a_literal_at_a_type_parameter() {
+    for scrutinee in ["id2(c.v, 1.0)", "id2(1.0, c.v)"] {
+        let source = format!("module m;\nstruct C {{ v: f64; }}\nfunc id2<U>(x: U, y: U): U {{ return x; }}\nfunc sw<T>(c: T): i32 {{ switch ({scrutinee}) {{ default: return 0; }} return 9; }}\nfunc main(): i32 {{ return sw(C {{ v: 1.5 }}); }}\n");
+        assert_rejected_after(&source, "switch (", scrutinee, "error E10222: operator 'switch' is not defined for 'f64'");
+    }
+}
+
+
+#[test]
+fn should_report_an_unsafe_wrapped_null_assert_receiver_as_the_free_form_does() {
+    let source = "module Probe.Main;\nfunc main(): i32 { (unsafe null).assert(\"m\"); return 0; }\n";
+    assert_rejected_after(source, "(unsafe null)", "(unsafe null)", "error E10218: condition must be 'bool'");
+}
+
+#[test]
+fn should_judge_loop_elements_over_imported_members_as_the_twin_does() {
+    for (body, anchor, at, diagnostic) in [
+        ("func main(): i32 { for (x in [Color.red, Color.blue]) { println($\"{x}\"); } return 0; }", "println(", "x}", "error E10500: type 'Color' is not formattable"),
+        ("func main(): i32 { let arr = [Color.red, Color.blue]; for (x in arr) { let y: u8 = x; } return 0; }", "let y", "x;", "error E10200: cannot convert 'Color' to 'u8' implicitly"),
+    ] {
+        assert_imported_like_twin(body, anchor, at, diagnostic);
+    }
+    let (imported, _) = imported_and_twin(
+        "func id<T>(x: T): T { return x; }\nfunc main(): i32 { let arr = [Color.red, Color.blue]; for (x in arr) { if (id(x) == Color.blue) { println(\"ok\"); } } return 0; }",
+    );
+    let result = run_files(&[("main.clo", &imported), ("lib.clo", LIB)]);
+    assert_eq!(result.status.code(), Some(0), "{imported}\n{result:?}");
+    assert_eq!(String::from_utf8_lossy(&result.stdout), "ok\n", "{imported}\n{result:?}");
+}
+
+#[test]
+fn should_run_dot_call_and_indexed_scrutinees_at_bool_enum_and_integer_members() {
+    let source = "module m;
+enum E: u8 { a, b }
+struct C { v: bool; e: E; xs: u8[2]; }
+func vb(x: bool): bool { return x; }
+func ve(x: E): E { return x; }
+func sw<T>(c: T): i32 {
+    switch (c.v.vb()) { case true: break; default: return 1; }
+    switch (c.e.ve()) { case E.b: break; default: return 2; }
+    switch (c.xs[0] * 2) { case 8: break; default: return 3; }
+    return 0;
+}
+func main(): i32 { return sw(C { v: true, e: E.b, xs: [4, 5] }); }
+";
+    assert_runs(source, "");
+}
+
+#[test]
+fn should_keep_the_float_and_text_switch_reports() {
+    let float = "module m;\nfunc sw(x: f32): i32 { switch (x) { default: return 0; } return 9; }\nfunc main(): i32 { return sw(1.0); }\n";
+    assert_rejected_after(float, "switch (", "x", "error E10222: operator 'switch' is not defined for 'f32'");
+    let text = "module m;\nfunc main(): i32 { let s = \"a\"; switch (s) { default: return 0; } return 1; }\n";
+    assert_rejected_after(text, "switch (", "s)", "error E10222: operator 'switch' is not defined for 'static str'");
+}

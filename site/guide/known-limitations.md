@@ -180,9 +180,15 @@ Examples include:
 - A dot call on an enum member with a function of that name
   (`Color.green.name()` with `func name(c: Color)`) is rejected in every
   spelling; call `name(Color.green)` (issues #244, #259).
-- A few `assert` and `panic` dot calls are still rejected where the free
-  form works: `x.panic()` with `x: T` and `c.v.assert(m)` with `c: T`; call
-  the free form (issue #269).
+- At a generic instance, `c.assert(1)` or `c.v.assert(m)` whose receiver
+  has a callable `assert` field reports `E10218`, and `c.m.panic()` with a
+  text member or `c.v[1].assert(m)` reports `E10212`, and `x.panic()` at an
+  instance with a `panic` field or a raw pointer reports `E10200`; call the
+  field in a concrete helper or use the free form (issue #269).
+- A dot call to a generic function on a local inferred from an imported
+  enum member (`q.id()`), or such an array local passed whole to a generic
+  parameter, emits C that does not build; call `id(q)` or declare the
+  local's type (issue #295).
 - In a generic body, a write through a raw value known only at the instance
   (`h.ptr.f = 4` with `h: T`) reports `E10024`; write `(*h.ptr).f = 4`
   (issue #293).
@@ -211,23 +217,15 @@ Examples include:
   build with `--release` (issue #273).
 - Volatile intrinsics called as dot calls (`p.readVolatile8()`) report
   `E10212`; call `readVolatile8(p)` (issue #261).
-- An imported enum member is judged as the module-local one everywhere but a
-  generic call (`f(Color.red)`), an array literal of members bound to a local,
-  an assignment into a local inferred from one, a member read or dot call
-  through such a local, a dot `assert` or `panic` on a parenthesized or
-  conditional imported member, a conditional with a `null` arm, and
-  `case lib.Color.blue:` (`E10224`). All but the assignment and the label do
-  not build, except `q.assert(m)` and `(Color.red).assert(m)`, which build,
-  assert the member's integer value, and skip `m` (issue #258).
+- A module-qualified enum member as a `case` label (`case lib.Color.blue:`)
+  reports `E10224`; import the enum and write `case Color.blue:`
+  (issue #150).
 - A `panic` message that reads a field known only at a generic instance
   can emit C that does not build, including through a raw sum or an inferred
   local. Read the field in a concrete helper or pass a typed message parameter.
-- A generic `switch` on a call over a member read (`id(c.v)`, `c.v.val()`),
-  a conditional of member reads, arithmetic over indexed reads, an operation
-  of two operations, or a negated operation, at a float or struct member,
-  emits C that does not build (`c.v[0] * 2` switches on a truncated value).
-  A type parameter, a member read on one, and an operation over them report
-  `E10222` per instance (issue #247).
+- A condition on a generic call over a member read (`if (id(c.v))` with a
+  float member) is accepted and tests the value for truth; compare
+  explicitly (issue #203).
 - On the Amiga profiles a failed `seekFile` now leaves the file readable;
   a vbcc build shows it under `vamos`, but no FS-UAE gate proves it on a
   target (issue #256).
@@ -254,10 +252,9 @@ Examples include:
   prototype and the C build fails; on `freestanding` the same holds for the
   runtime's own `memcpy`, `memset`, `memmove`, `memcmp`, and `strlen`
   (issue #243).
-- An `ffi` function named like a header typedef or object (`size_t`,
-  `FILE`) emits a prototype that does not build (issue #260).
-- An `ffi` binding to a GCC built-in with another signature
-  (`func sqrt(x: i32): i32;`) fails the strict C build (issue #266).
+- An `ffi` function named like a header typedef or a typedef of the vbcc
+  headers is not checked on the vbcc build of `hosted-amiga`; the GCC legs
+  reject it with `E11101`.
 - `let g = abs;` with an `ffi` function `abs` emits a wrong local type;
   annotate it as `func(i32): i32` (issue #253).
 - `x == x` and signed/unsigned `==` emit C that fails a strict `-Werror`

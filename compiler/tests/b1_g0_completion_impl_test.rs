@@ -525,14 +525,17 @@ fn should_emit_the_free_form_c_for_an_assert_dot_call_on_a_type_parameter_receiv
     assert_eq!(build_and_run("generic-dot", &dot), "checked\n");
 }
 
-/// The `panic` dot call takes a string receiver only. A type-parameter
-/// receiver keeps the member report it had: the free form accepts such an
-/// argument at every instance, a non-string one included.
+/// The `panic` dot call on a type-parameter receiver is the free form
+/// `panic(x)`: a text instance compiles, and a non-text one reports the
+/// free form's message conversion at the instance.
 #[test]
-fn should_keep_the_member_report_for_a_panic_dot_call_on_a_type_parameter_receiver() {
+fn should_judge_a_panic_dot_call_on_a_type_parameter_receiver_as_the_free_form() {
     let source = "module m;\nfunc h<T>(x: T): void { x.panic(); }\nfunc main(): i32 { h(\"s\"); return 0; }\n";
     let compiled = compile("generic-panic", "host", source, &[]);
-    assert_eq!(compiled.errors(), ["E10212: 'panic' is not a member of 'T'"], "{}", compiled.stderr);
+    assert!(compiled.errors().is_empty(), "{}", compiled.stderr);
+    let source = "module m;\nfunc h<T>(x: T): void { x.panic(); }\nfunc main(): i32 { h(1); return 0; }\n";
+    let compiled = compile("generic-panic-i32", "host", source, &[]);
+    assert_eq!(compiled.errors(), ["E10200: cannot convert 'i32' to 'str' implicitly"], "{}", compiled.stderr);
 }
 
 /// A function that builds an owned message and panics with it when `n` is

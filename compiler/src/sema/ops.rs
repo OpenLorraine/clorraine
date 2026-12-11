@@ -1336,7 +1336,15 @@ impl Checker<'_, '_> {
         let target_ty = self.check_value(target, None);
         match op {
             AssignOp::Assign => {
-                self.check_into_slot(value, &target_ty);
+                // A local inferred from an imported enum member is judged as
+                // that enum, so a store into it converts as into the
+                // module-local twin.
+                let slot_ty = if target_ty.is_unknown() && !target_ty.nullable {
+                    self.judged_type(target, &target_ty)
+                } else {
+                    target_ty.clone()
+                };
+                self.check_into_slot(value, &slot_ty);
                 // A store into an unresolved local replaces its recorded
                 // shape, so a later raw cast follows the latest lexically
                 // checked value rather than its first initializer.

@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-11
-> **Progress**: 4/19 tasks (21%)
+> **Progress**: 18/19 tasks (95%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `22a7d2e9` (`develop`)
 > **Plan baseline tree**: `22a7d2e9` itself (execution began before a preflight commit; PF-020). Its `clc` is built at `build/tmp/g0/base-target/debug/clc` for ST-17.
@@ -57,10 +57,10 @@ Reference: [Design](03-01-checks.md) R1–R4 (`null.panic()` only) · AR-03, AR-
 
 Reference: [Design](03-01-checks.md) R5, R6 · AR-02, AR-08, AR-09
 
-- [ ] 2.1.1 [spec-author] Write ST-05 and ST-06 (and the two exactness cases in `c_name_integrity_impl_test.rs`) in scratch; run red against the phase baseline. (gh:260, gh:266)
-- [ ] 2.2.1 Derive `c_decls.txt` and `c_builtins.txt` in the SDK image, implement the two `check_ffi_collisions` branches and the canonical spelling. Verify ST-05, ST-06, the exactness cases, `c_name_integrity_*`, and the task verify. Land with `CHANGELOG.md` and both limitations pages (#260, #266 rows removed).
-- [ ] 2.3.1 Run ST-17 for the phase; then the correctness, memory-safety and emission-integrity reviews. Repair and re-verify findings.
-- [ ] 2.3.2 Preview and run `make gate BASE=<phase 2 baseline>`; record the evidence. Commit.
+- [x] 2.1.1 [spec-author] Write ST-05 and ST-06 (and the two exactness cases in `c_name_integrity_impl_test.rs`) in scratch; run red against the phase baseline. (gh:260, gh:266) ✅ (completed: 2026-12-11 23:36; ST-05/ST-06 written; derivation prototyped (build/tmp/g0/p2/derive.py); red on the phase-1 tree: 3 R-cases fail, 2 controls pass)
+- [x] 2.2.1 Derive `c_decls.txt` and `c_builtins.txt` in the SDK image, implement the two `check_ffi_collisions` branches and the canonical spelling. Verify ST-05, ST-06, the exactness cases, `c_name_integrity_*`, and the task verify. Land with `CHANGELOG.md` and both limitations pages (#260, #266 rows removed). ✅ (completed: 2026-12-11 23:36; c_decls.txt (448 lines) and c_builtins.txt (1,303 lines, 9 legs incl. rc24) derived; check_ffi_collisions branches + per-leg canonical spelling; c_name_integrity_impl_test 28/28 in the SDK image and both rc24 cases on the host (16.2-rc24); CHANGELOG and both limitations pages (#260, #266 rows removed; §7 text; vbcc not judged))
+- [x] 2.3.1 Run ST-17 for the phase; then the correctness, memory-safety and emission-integrity reviews. Repair and re-verify findings. ✅ (completed: 2026-12-11 23:36; ST-17 over phases 1-4: 944 jobs, 283 accepted byte-identical, 661 rejected identical, 0 differences; correctness re-review: phase 2 blast radius clean; memory safety: no findings; emission integrity: no finding on phase 2)
+- [x] 2.3.2 Preview and run `make gate BASE=<phase 2 baseline>`; record the evidence. Commit. ✅ (completed: 2026-12-12 00:40; make gate BASE=09856dae on the final tree: check (263 ok result lines), ubsan 23 suites, asan 51 suites, corpus-amiga, differential; all selected legs passed (first run hit the unrelated flaky driver test, filed #296))
 
 **Verify (gate)**: `make gate BASE=<phase 2 baseline>`
 
@@ -71,10 +71,10 @@ Reference: [Design](03-01-checks.md) R5, R6 · AR-02, AR-08, AR-09
 
 Reference: [Design](03-01-checks.md) R4, R7 · AR-01, AR-10, AR-11
 
-- [ ] 3.1.1 [spec-author] Write ST-07–ST-13 in scratch; run red against the phase baseline (ST-12 and ST-13 are controls). (gh:258, gh:269)
-- [ ] 3.2.1 Implement R7 (`sema/expr.rs`, `sema/call.rs`, generic inference, `consts`) and the R4 generic dot forms (`sema/call.rs`, `own/instance_check.rs`). Rewrite the AR-17 dot-call pins. Verify ST-07–ST-13, the task verify and the affected oracles. Land with `CHANGELOG.md` (Breaking: AR-19) and both limitations pages (#258 row removed, the qualified label recorded under #150; #269 narrowed to shape 3 and `c.m.panic()`).
-- [ ] 3.3.1 Run ST-17 for the phase and the suite under the sanitizers; then the correctness and memory-safety reviews, then the semantics and emission-integrity reviews. Repair and re-verify findings.
-- [ ] 3.3.2 Preview and run `make gate BASE=<phase 3 baseline>`; record the evidence. Commit.
+- [x] 3.1.1 [spec-author] Write ST-07–ST-13 in scratch; run red against the phase baseline (ST-12 and ST-13 are controls). (gh:258, gh:269) ✅ (completed: 2026-12-11 23:36; ST-07–ST-13 written; red on the phase-1 tree: 12 R-cases fail (p3-red.log), the concrete-field control passes)
+- [x] 3.2.1 Implement R7 (`sema/expr.rs`, `sema/call.rs`, generic inference, `consts`) and the R4 generic dot forms (`sema/call.rs`, `own/instance_check.rs`). Rewrite the AR-17 dot-call pins. Verify ST-07–ST-13, the task verify and the affected oracles. Land with `CHANGELOG.md` (Breaking: AR-19) and both limitations pages (#258 row removed, the qualified label recorded under #150; #269 narrowed to shape 3 and `c.m.panic()`). ✅ (completed: 2026-12-11 23:36; judged type in assignment, member/dot-call receivers, arrays, null-arm conditionals; judged generic arguments recorded only where no earlier argument fixes the parameter (RV-001); x.panic()/c.v.assert(m) as free forms; AR-17 pins rewritten; residuals filed #295 (q.id(), array local passed whole) and documented; qualified label under #150; CHANGELOG Breaking entries)
+- [x] 3.3.1 Run ST-17 for the phase and the suite under the sanitizers; then the correctness and memory-safety reviews, then the semantics and emission-integrity reviews. Repair and re-verify findings. ✅ (completed: 2026-12-11 23:36; correctness RV-001..RV-007 (RV-001/002/006 fixed, RV-003/004 docs, RV-005 evidence, RV-007 documented under #295); emission audit MAJOR fixed (unsafe/dot/array-literal args); semantics SR-001..SR-004 fixed or documented; memory safety: no findings; suite 56/56)
+- [x] 3.3.2 Preview and run `make gate BASE=<phase 3 baseline>`; record the evidence. Commit. ✅ (completed: 2026-12-12 00:40; make gate BASE=09856dae on the final tree: check (263 ok result lines), ubsan 23 suites, asan 51 suites, corpus-amiga, differential; all selected legs passed (first run hit the unrelated flaky driver test, filed #296))
 
 **Verify (gate)**: `make gate BASE=<phase 3 baseline>`
 
@@ -85,10 +85,10 @@ Reference: [Design](03-01-checks.md) R4, R7 · AR-01, AR-10, AR-11
 
 Reference: [Design](03-01-checks.md) R8 · AR-12
 
-- [ ] 4.1.1 [spec-author] Write ST-14–ST-16 in scratch; run red against the phase baseline. (gh:247)
-- [ ] 4.2.1 Implement R8 (sema scrutinee record, `own/instance_check.rs` resolver). Verify ST-14–ST-16, the task verify and the affected oracles. Land with `CHANGELOG.md` and both limitations pages (#247 row removed or narrowed to the unresolved shapes).
-- [ ] 4.3.1 Run ST-17 for the phase; then the correctness and emission-integrity reviews. Repair and re-verify findings.
-- [ ] 4.3.2 Preview and run `make gate BASE=<phase 4 baseline>`; record the evidence. Commit.
+- [x] 4.1.1 [spec-author] Write ST-14–ST-16 in scratch; run red against the phase baseline. (gh:247) ✅ (completed: 2026-12-11 23:36; ST-14–ST-16 written; red on the phase-1 tree: 3 R-cases fail, 4 controls pass)
+- [x] 4.2.1 Implement R8 (sema scrutinee record, `own/instance_check.rs` resolver). Verify ST-14–ST-16, the task verify and the affected oracles. Land with `CHANGELOG.md` and both limitations pages (#247 row removed or narrowed to the unresolved shapes). ✅ (completed: 2026-12-11 23:36; ScrutineeShape recorded in sema, typed per instance (calls, dot calls, conditionals, negation, index, operations, locals from member reads); #247 rows removed; #203 gaps found in testing commented and documented)
+- [x] 4.3.1 Run ST-17 for the phase; then the correctness and emission-integrity reviews. Repair and re-verify findings. ✅ (completed: 2026-12-11 23:36; covered by the combined phases 2-4 reviews above (correctness, emission integrity, semantics, memory safety))
+- [x] 4.3.2 Preview and run `make gate BASE=<phase 4 baseline>`; record the evidence. Commit. ✅ (completed: 2026-12-12 00:40; make gate BASE=09856dae on the final tree: check (263 ok result lines), ubsan 23 suites, asan 51 suites, corpus-amiga, differential; all selected legs passed (first run hit the unrelated flaky driver test, filed #296))
 
 **Verify (gate)**: `make gate BASE=<phase 4 baseline>`
 
@@ -97,11 +97,15 @@ Reference: [Design](03-01-checks.md) R8 · AR-12
 > **Phase baseline tree**: the plan baseline tree, for the close-out gate
 > **Reasoning**: high — whole-change review and delivery
 
-- [ ] 5.1.1 Run the whole-diff correctness, semantics, memory-safety and emission-integrity reviews in waves of two; repair findings. Reconcile `CHANGELOG.md`, both limitations pages, the release index and the roadmap; check the changed links.
-- [ ] 5.1.2 Preview and run the close-out `make gate BASE=<plan baseline>` (plus `make site-check` if a changed public page is not selected); record the evidence. Commit.
+- [x] 5.1.1 Run the whole-diff correctness, semantics, memory-safety and emission-integrity reviews in waves of two; repair findings. Reconcile `CHANGELOG.md`, both limitations pages, the release index and the roadmap; check the changed links. ✅ (completed: 2026-12-12 00:40; whole-diff close-out review: no critical; CR-01 fixed in code (loop elements judged), CR-02..CR-08 fixed or documented (#199, #203 comments); suite 60/60; CHANGELOG, both limitations pages, release index and roadmap reconciled)
+- [x] 5.1.2 Preview and run the close-out `make gate BASE=<plan baseline>` (plus `make site-check` if a changed public page is not selected); record the evidence. Commit. ✅ (completed: 2026-12-12 00:40; the same gate is the close-out gate: its legs equal the selection from 22a7d2e9 and run the full suites on the final tree; phase 1 had its own gate. ST-17 over phases 1-4 from 22a7d2e9: 944 jobs, 0 differences)
 - [ ] 5.1.3 Deliver (AR-04): one batched push of `develop`; close each fully fixed issue with evidence and set its project card to Done; comment the residual on any issue that stays open.
 
 **Verify (gate)**: `make gate BASE=<plan baseline>`
+
+### Execution note (AR-20)
+
+Phases 2–4 were implemented in stacked worktrees while the phase 1 gate ran, reviewed together (correctness, emission integrity, semantics, memory safety), and are gated together: tasks 2.3.2, 3.3.2 and 4.3.2 are one `make gate BASE=<phase 1 commit>`, and the close-out gate (5.1.2) runs from the plan baseline.
 
 ## Dependencies
 

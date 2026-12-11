@@ -19,7 +19,40 @@
 - A raw-pointer sum used as a condition in a generic body reports only
   `E10218` at the instance, as its concrete twin does; it also reported
   `E10602` (#286).
+- An `ffi` function named like a typedef, an object, or an enumerator the
+  profile's C headers declare (`size_t`, `FILE`) reports `E11101` instead of
+  emitting a prototype that does not build (#260).
+- An `ffi` binding to a GCC built-in function the headers do not declare,
+  with a type other than GCC's (`func sqrt(x: i32): i32;`), reports
+  `E11101`; a binding with GCC's own type (`func sqrt(x: f64): f64;`) keeps
+  building (#266).
 - `null.panic()` reports `E10012`, as `panic(null)` does (#269).
+- An imported enum member, and a local inferred from one, is judged as the
+  module-local member: a generic call (`f(Color.red)`) uses the
+  enum's instance, an array of members is an array of the enum (also as a
+  `for` loop's elements), and stores,
+  member reads, dot calls, `assert`/`panic` receivers, and conditions with a
+  `null` arm report what the module-local twin reports (#258).
+  **Breaking:** programs the twin rejects are now rejected too, including
+  ones that built: `q = 1.5` into a local inferred from a member (`E10200`),
+  `g(1, Color.red)` and `g(x, Color.blue)` with `x: i32` through one
+  generic parameter (`E10200`), `f<u8>(Color.red)`, `arr[0] = 1.5` and
+  `let x: u8 = arr[0]` with `arr` a listed array of members (`E10200`), and
+  `(Color.red).assert(m)` or `q.assert(m)` (`E10218`). A generic dot call on
+  a local inferred from a member (`q.id()`), and such an array local passed
+  whole to a generic parameter, still emit an unknown instance (#295).
+- `x.panic()` with `x: T` and `c.v.assert(m)` on a member of a type-parameter
+  value are their free forms `panic(x)` and `assert(c.v, m)`, judged at each
+  instance; `c.v.assert(m)` whose member has a callable `assert` field
+  reports `E10218` at that instance instead of emitting C that does not
+  build (#269).
+- A generic `switch` whose scrutinee is a call, a dot call, a conditional,
+  a negation, an operation over operations, an indexed member read in an
+  operation, or a local inferred from a member read reports `E10222` at the
+  first instance where its type is not an integer, an enum, or `bool`; it
+  emitted C that did not build, or switched on a truncated value (#247).
+  **Breaking:** a scrutinee that built only by truncating a float
+  (`switch (id(c.v) + 1)` at a float member) is now rejected.
 
 ## [1.5.0] - 2026-12-11
 

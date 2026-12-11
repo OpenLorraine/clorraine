@@ -2385,3 +2385,448 @@ fn should_list_every_header_macro_exactly_when_the_sdk_legs_preprocess_the_unit(
         lines.join("\n")
     );
 }
+
+// ---------------------------------------------------------------------------
+// Header declarations and GCC built-ins.
+//
+// A function prototype named like a typedef, an object, or an enumerator the
+// unit's headers declare redeclares it as a different kind of symbol, and a
+// prototype of a GCC built-in function with another type fails
+// `-Werror=builtin-declaration-mismatch`. Both lists are data:
+// `compiler/src/codegen/c_decls.txt` and `compiler/src/codegen/c_builtins.txt`,
+// re-derived here by asking each GCC leg's own compiler about the emitted
+// unit. vbcc is not GCC and is not judged.
+// ---------------------------------------------------------------------------
+
+/// The committed declaration list.
+const C_DECLS: &str = include_str!("../src/codegen/c_decls.txt");
+
+/// The committed built-in list.
+const C_BUILTINS: &str = include_str!("../src/codegen/c_builtins.txt");
+
+/// The C types an `ffi` prototype spells, whose GCC spelling each leg's
+/// `@leg` line records.
+const FFI_C_TYPES: [&str; 12] =
+    ["APTR", "BOOL", "BYTE", "LONG", "UBYTE", "ULONG", "UWORD", "WORD", "char *", "double", "float", "void"];
+
+/// Runs the leg's compiler on the emitted sample unit followed by `probe`,
+/// in the C locale so diagnostics quote with ASCII, and returns its standard
+/// error.
+fn probe_unit(leg: &Leg, tag: &str, probe: &str) -> String {
+    let scratch = ScratchDir::new(&format!("{tag}-{}", leg.name.replace(' ', "-")));
+    let c_path = emit_sample(&scratch, leg.profile);
+    let mut text = std::fs::read_to_string(&c_path).expect("read the emitted unit");
+    text.push('\n');
+    text.push_str(probe);
+    let probe_path = scratch.path().join("probe.c");
+    std::fs::write(&probe_path, text).expect("write the probe unit");
+    let output = Command::new(&leg.compiler)
+        .env("LC_ALL", "C")
+        .args(&leg.flags)
+        .args(["-fsyntax-only", "-fmax-errors=0"])
+        .arg(&probe_path)
+        .output()
+        .unwrap_or_else(|err| panic!("{}: cannot run {}: {err}", leg.name, leg.compiler));
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// The names between `'` quotes that a diagnostic line holds after `prefix`
+/// and before `suffix`.
+fn quoted_after<'text>(line: &'text str, prefix: &str, suffix: &str) -> Option<&'text str> {
+    let start = line.find(prefix)? + prefix.len();
+    let rest = &line[start..];
+    let end = rest.find(suffix)?;
+    Some(&rest[..end])
+}
+
+/// GCC's type string with no blank after a comma or an opening parenthesis
+/// and none before a closing one, the form the built-in list records.
+fn normalize_type(text: &str) -> String {
+    let mut out = String::new();
+    for ch in text.chars() {
+        if ch == ' ' && (out.ends_with(' ') || out.ends_with(',') || out.ends_with('(')) {
+            continue;
+        }
+        if ch == ')' || ch == ',' {
+            while out.ends_with(' ') {
+                out.pop();
+            }
+        }
+        out.push(ch);
+    }
+    out.trim().to_owned()
+}
+
+/// The typedefs, objects, and enumerators the leg's unit declares: each name
+/// the declaration scan finds that is not a macro, kept when GCC reports a
+/// function prototype of it as a different kind of symbol.
+fn header_declarations(leg: &Leg) -> BTreeSet<String> {
+    let extraction = extract(leg);
+    let candidates: Vec<&String> = extraction
+        .scanned
+        .iter()
+        .filter(|name| !extraction.macros.contains(*name) && !C_KEYWORDS.contains(&name.as_str()))
+        .filter(|name| !PROGRAM_PREFIXES.iter().any(|prefix| name.starts_with(prefix)))
+        .collect();
+    let probe: String = candidates.iter().map(|name| format!("int {name}(void);\n")).collect();
+    probe_unit(leg, "decls", &probe)
+        .lines()
+        .filter_map(|line| quoted_after(line, "error: '", "' redeclared as different kind of symbol"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The built-in function names the leg's compiler knows: every
+/// `__builtin_*` identifier in its `cc1`, and each one's library spelling.
+fn builtin_candidates(leg: &Leg) -> BTreeSet<String> {
+    let output = Command::new(&leg.compiler)
+        .args(&leg.flags)
+        .arg("-print-prog-name=cc1")
+        .output()
+        .unwrap_or_else(|err| panic!("{}: cannot run {}: {err}", leg.name, leg.compiler));
+    let cc1 = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let bytes = std::fs::read(&cc1).unwrap_or_else(|err| panic!("{}: cannot read {cc1}: {err}", leg.name));
+    let mut names = BTreeSet::new();
+    let ident = |byte: u8| byte == b'_' || byte.is_ascii_alphanumeric();
+    let mut index = 0;
+    while let Some(found) = bytes[index..].windows(10).position(|window| window == b"__builtin_") {
+        let start = index + found;
+        let mut end = start + 10;
+        while end < bytes.len() && ident(bytes[end]) {
+            end += 1;
+        }
+        let preceded = start > 0 && ident(bytes[start - 1]);
+        let terminated = end < bytes.len() && bytes[end] == 0;
+        if !preceded && terminated && end > start + 10 {
+            let name = String::from_utf8_lossy(&bytes[start..end]).into_owned();
+            let library = name["__builtin_".len()..].to_owned();
+            if library.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_') {
+                names.insert(library);
+            }
+            names.insert(name);
+        }
+        index = end;
+    }
+    names
+}
+
+/// The GCC built-in functions the leg's unit does not declare, each with
+/// GCC's normalized type: a prototype with more parameters than any built-in
+/// takes makes GCC print the whole expected type for a built-in, and an
+/// ordinary conflict for a function the headers declare.
+fn leg_builtins(leg: &Leg) -> BTreeMap<String, String> {
+    let macros = leg_macros(leg);
+    let candidates: Vec<String> = builtin_candidates(leg)
+        .into_iter()
+        .filter(|name| !C_KEYWORDS.contains(&name.as_str()) && !macros.contains(name))
+        .collect();
+    let params = (0..10).map(|index| format!("struct __clb_{index} *")).collect::<Vec<_>>().join(", ");
+    let probe: String = candidates.iter().map(|name| format!("void {name}({params});\n")).collect();
+    let mut builtins = BTreeMap::new();
+    for line in probe_unit(leg, "builtins", &probe).lines() {
+        let Some(name) = quoted_after(line, "conflicting types for built-in function '", "'; expected '") else {
+            continue;
+        };
+        let Some(ty) = quoted_after(line, "; expected '", "'") else {
+            continue;
+        };
+        builtins.insert(name.to_owned(), normalize_type(ty));
+    }
+    builtins
+}
+
+/// The leg's GCC spelling of each `ffi` C type, from the type GCC names when
+/// a declaration of that type conflicts with a later one.
+fn leg_spellings(leg: &Leg) -> Vec<(&'static str, String)> {
+    let probe: String = FFI_C_TYPES
+        .iter()
+        .enumerate()
+        .filter(|(_, ty)| **ty != "void")
+        .map(|(index, ty)| format!("extern {ty} __clspell_{index}; extern struct __clspell_tag_{index} __clspell_{index};\n"))
+        .collect();
+    let report = probe_unit(leg, "spellings", &probe);
+    FFI_C_TYPES
+        .iter()
+        .enumerate()
+        .map(|(index, ty)| {
+            if *ty == "void" {
+                return (*ty, "void".to_owned());
+            }
+            let marker = format!("previous declaration of '__clspell_{index}' with type '");
+            let line = report
+                .lines()
+                .find(|line| line.contains(&marker))
+                .unwrap_or_else(|| panic!("{}: no spelling for `{ty}`:\n{report}", leg.name));
+            let written = quoted_after(line, &marker, "'").expect("a quoted type");
+            let spelled = quoted_after(line, "{aka '", "'").unwrap_or(written);
+            (*ty, normalize_type(spelled))
+        })
+        .collect()
+}
+
+/// Every macro name the leg's `-dM` report of the emitted unit defines.
+fn leg_macros(leg: &Leg) -> BTreeSet<String> {
+    let scratch = ScratchDir::new(&format!("dm-{}", leg.name.replace(' ', "-")));
+    let c_path = emit_sample(&scratch, leg.profile);
+    run_compiler(leg, &["-E", "-dM"], &c_path)
+        .lines()
+        .filter_map(defined_name)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The legs whose lists are derived: the GCC legs. vbcc borrows only GCC's
+/// preprocessor, so its unit is not judged.
+fn gcc_legs(legs: Vec<Leg>) -> Vec<Leg> {
+    legs.into_iter().filter(|leg| leg.aux_info).collect()
+}
+
+/// The name a leg carries in the built-in list: its table name with blanks
+/// as `-`, so an rc24 leg reads `rc24-hosted-amiga`.
+fn list_leg(leg: &Leg) -> String {
+    leg.name.replace(' ', "-")
+}
+
+/// The committed declaration list: each name with its profile tokens
+/// (`profile` or `profile:rc24`).
+fn committed_decls() -> BTreeMap<String, BTreeSet<String>> {
+    C_DECLS
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let (name, profiles) = line
+                .split_once('\t')
+                .unwrap_or_else(|| panic!("c_decls.txt: `{line}` has no tab before its profiles"));
+            (name.to_owned(), profiles.split(' ').map(str::to_owned).collect())
+        })
+        .collect()
+}
+
+/// The committed built-in list: the `@leg` lines (leg to its profile and
+/// spellings) and each built-in's type per leg.
+#[allow(clippy::type_complexity)]
+fn committed_builtins() -> (BTreeMap<String, (String, String)>, BTreeMap<String, BTreeMap<String, String>>) {
+    let mut legs = BTreeMap::new();
+    let mut builtins: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    for line in C_BUILTINS.lines().filter(|line| !line.is_empty()) {
+        let mut fields = line.split('\t');
+        let first = fields.next().expect("a first field");
+        if first == "@leg" {
+            let leg = fields.next().expect("a leg name").to_owned();
+            let profile = fields.next().expect("a leg profile").to_owned();
+            let spellings: Vec<&str> = fields.collect();
+            legs.insert(leg, (profile, spellings.join("\t")));
+            continue;
+        }
+        let entry = builtins.entry(first.to_owned()).or_default();
+        for group in fields {
+            let (group_legs, ty) = group
+                .split_once('=')
+                .unwrap_or_else(|| panic!("c_builtins.txt: `{line}` has a group without `=`"));
+            for leg in group_legs.split(',') {
+                entry.insert(leg.to_owned(), ty.to_owned());
+            }
+        }
+    }
+    (legs, builtins)
+}
+
+/// Renders the declaration list in its committed form.
+fn render_decls(decls: &BTreeMap<String, BTreeSet<String>>) -> String {
+    decls
+        .iter()
+        .filter(|(_, profiles)| !profiles.is_empty())
+        .map(|(name, profiles)| format!("{name}\t{}\n", profiles.iter().cloned().collect::<Vec<_>>().join(" ")))
+        .collect()
+}
+
+/// Renders the built-in list in its committed form: the `@leg` lines, then
+/// each built-in with its legs grouped by type.
+fn render_builtins(
+    legs: &BTreeMap<String, (String, String)>,
+    builtins: &BTreeMap<String, BTreeMap<String, String>>,
+) -> String {
+    let mut text = String::new();
+    for (leg, (profile, spellings)) in legs {
+        text.push_str(&format!("@leg\t{leg}\t{profile}\t{spellings}\n"));
+    }
+    for (name, per_leg) in builtins {
+        if per_leg.is_empty() {
+            continue;
+        }
+        let mut groups: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for (leg, ty) in per_leg {
+            groups.entry(ty.as_str()).or_default().push(leg.as_str());
+        }
+        let mut entries: Vec<String> = groups.iter().map(|(ty, legs)| format!("{}={ty}", legs.join(","))).collect();
+        entries.sort();
+        text.push_str(&format!("{name}\t{}\n", entries.join("\t")));
+    }
+    text
+}
+
+/// The declaration list with the entries `legs` derive replacing the
+/// committed entries of the same toolchain (`rc24` marks the rc24 legs).
+fn merged_decls(legs: &[Leg], rc24: bool) -> BTreeMap<String, BTreeSet<String>> {
+    let mut merged = committed_decls();
+    for profiles in merged.values_mut() {
+        profiles.retain(|token| token.ends_with(":rc24") != rc24);
+    }
+    let mut derived: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+    for leg in legs {
+        for name in header_declarations(leg) {
+            derived.entry(name).or_default().insert(leg.profile);
+        }
+    }
+    for (name, profiles) in derived {
+        let entry = merged.entry(name).or_default();
+        for profile in profiles {
+            if !rc24 {
+                entry.insert(profile.to_owned());
+            } else if !entry.contains(profile) {
+                entry.insert(format!("{profile}:rc24"));
+            }
+        }
+    }
+    if !rc24 {
+        // An rc24 mark is only for a name the SDK legs do not declare.
+        for profiles in merged.values_mut() {
+            let plain: BTreeSet<String> = profiles.iter().filter(|token| !token.ends_with(":rc24")).cloned().collect();
+            profiles.retain(|token| token.strip_suffix(":rc24").is_none_or(|profile| !plain.contains(profile)));
+        }
+    }
+    merged.retain(|_, profiles| !profiles.is_empty());
+    merged
+}
+
+/// The built-in list with the legs in `legs` re-derived and every other
+/// committed leg kept.
+#[allow(clippy::type_complexity)]
+fn merged_builtins(legs: &[Leg]) -> (BTreeMap<String, (String, String)>, BTreeMap<String, BTreeMap<String, String>>) {
+    let (mut leg_lines, mut builtins) = committed_builtins();
+    let names: BTreeSet<String> = legs.iter().map(list_leg).collect();
+    leg_lines.retain(|leg, _| !names.contains(leg));
+    for per_leg in builtins.values_mut() {
+        per_leg.retain(|leg, _| !names.contains(leg));
+    }
+    for leg in legs {
+        let spellings: Vec<String> = leg_spellings(leg).into_iter().map(|(ty, gcc)| format!("{ty}={gcc}")).collect();
+        leg_lines.insert(list_leg(leg), (leg.profile.to_owned(), spellings.join("\t")));
+        for (name, ty) in leg_builtins(leg) {
+            builtins.entry(name).or_default().insert(list_leg(leg), ty);
+        }
+    }
+    builtins.retain(|_, per_leg| !per_leg.is_empty());
+    (leg_lines, builtins)
+}
+
+/// Asserts a committed list equals its re-derived text. On a difference the
+/// failure names the differing lines, and with `CLORRAINE_REGEN_DIR` set
+/// the re-derived list is written there under `file`.
+fn assert_list_exact(file: &str, committed: &str, derived: &str) {
+    if committed == derived {
+        return;
+    }
+    if let Some(dir) = std::env::var_os("CLORRAINE_REGEN_DIR") {
+        let path = Path::new(&dir).join(file);
+        std::fs::write(&path, derived).unwrap_or_else(|err| panic!("cannot write {}: {err}", path.display()));
+    }
+    let old: BTreeSet<&str> = committed.lines().collect();
+    let new: BTreeSet<&str> = derived.lines().collect();
+    let mut lines: Vec<String> = new.difference(&old).map(|line| format!("missing: {line}")).collect();
+    lines.extend(old.difference(&new).map(|line| format!("stale: {line}")));
+    panic!(
+        "compiler/src/codegen/{file} differs from the derived list in {} lines:\n{}",
+        lines.len(),
+        lines.into_iter().take(200).collect::<Vec<_>>().join("\n")
+    );
+}
+
+/// The SDK legs to derive from, or `None` outside the SDK image, whose host
+/// compiler is not the pinned GCC the lists record.
+fn present_sdk_gcc_legs() -> Option<Vec<Leg>> {
+    if !tool_available("m68k-amigaos-gcc") {
+        eprintln!("skip: not the SDK image (m68k-amigaos-gcc is absent)");
+        return None;
+    }
+    let legs = gcc_legs(sdk_legs());
+    for leg in &legs {
+        assert!(tool_available(&leg.compiler), "the SDK image lacks {}", leg.compiler);
+    }
+    Some(legs)
+}
+
+/// The declaration list's SDK entries are exactly the typedefs, objects, and
+/// enumerators the SDK image's GCC legs declare in the emitted unit.
+#[test]
+fn should_list_every_header_declaration_exactly_when_the_sdk_legs_read_the_unit() {
+    let Some(legs) = present_sdk_gcc_legs() else {
+        return;
+    };
+    assert_list_exact("c_decls.txt", C_DECLS, &render_decls(&merged_decls(&legs, false)));
+}
+
+/// The built-in list's SDK legs are exactly the GCC built-ins each SDK GCC
+/// leg's unit does not declare, with GCC's types and the leg's spellings.
+#[test]
+fn should_list_every_builtin_exactly_when_the_sdk_legs_read_the_unit() {
+    let Some(legs) = present_sdk_gcc_legs() else {
+        return;
+    };
+    let (leg_lines, builtins) = merged_builtins(&legs);
+    assert_list_exact("c_builtins.txt", C_BUILTINS, &render_builtins(&leg_lines, &builtins));
+}
+
+/// The rc24 toolchain's hosted legs: their declarations beyond the SDK
+/// entries carry `:rc24`, and their built-ins are listed under their own
+/// legs. Runs only with `CLORRAINE_RC24_ROOT` set.
+#[test]
+fn should_list_rc24_declarations_and_builtins_when_the_rc24_root_is_given() {
+    let Some(root) = std::env::var_os("CLORRAINE_RC24_ROOT") else {
+        eprintln!("skip: CLORRAINE_RC24_ROOT is not set");
+        return;
+    };
+    let legs = rc24_legs(Path::new(&root));
+    for leg in &legs {
+        assert!(tool_available(&leg.compiler), "CLORRAINE_RC24_ROOT is set, but {} does not run", leg.compiler);
+    }
+    assert_list_exact("c_decls.txt", C_DECLS, &render_decls(&merged_decls(&legs, true)));
+    let (leg_lines, builtins) = merged_builtins(&legs);
+    assert_list_exact("c_builtins.txt", C_BUILTINS, &render_builtins(&leg_lines, &builtins));
+}
+
+/// Both lists are sorted bytewise with each name once, name known profiles
+/// and legs only, and hold the entries the checker's cases rely on.
+#[test]
+fn should_hold_sorted_known_entries_when_the_declaration_and_builtin_lists_are_read() {
+    let profiles = ["host", "hosted-amiga", "hosted-amiga-13", "freestanding"];
+    let names: Vec<&str> = C_DECLS.lines().map(|line| line.split('\t').next().unwrap_or(line)).collect();
+    let mut sorted = names.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(names, sorted, "c_decls.txt must be sorted bytewise with each name once");
+    for (name, tokens) in committed_decls() {
+        for token in tokens {
+            let profile = token.strip_suffix(":rc24").unwrap_or(&token);
+            assert!(profiles.contains(&profile), "c_decls.txt: {name} names an unknown profile {token}");
+        }
+    }
+    assert!(committed_decls().get("size_t").is_some_and(|tokens| tokens.contains("host")));
+    let lines: Vec<&str> = C_BUILTINS.lines().collect();
+    let mut sorted = lines.clone();
+    sorted.sort_unstable();
+    assert_eq!(lines, sorted, "c_builtins.txt must be sorted bytewise");
+    let (legs, builtins) = committed_builtins();
+    for (leg, (profile, _)) in &legs {
+        assert!(profiles.contains(&profile.as_str()), "c_builtins.txt: leg {leg} names an unknown profile {profile}");
+    }
+    for (name, per_leg) in &builtins {
+        for leg in per_leg.keys() {
+            assert!(legs.contains_key(leg), "c_builtins.txt: {name} names an unknown leg {leg}");
+        }
+    }
+    assert_eq!(
+        builtins.get("sqrt").and_then(|per_leg| per_leg.get("host")).map(String::as_str),
+        Some("double(double)")
+    );
+}

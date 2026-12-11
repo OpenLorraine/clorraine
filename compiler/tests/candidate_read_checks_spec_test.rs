@@ -280,26 +280,21 @@ fn should_keep_ordinary_dot_call_priority() {
     assert!(result.stderr.is_empty(), "{result:?}");
 }
 
-/// Concrete `cstring` parity does not settle generic dot-call targets.
+/// The generic dot forms reach their free forms: `x.panic()` with `x: T`
+/// panics as `panic(x)` does, and `c.v.assert(m)` asserts as
+/// `assert(c.v, m)` does. A callable `assert` field known only at the
+/// instance is not called through the intrinsic and keeps the condition
+/// report.
 #[test]
-fn should_keep_the_generic_dot_call_rejections() {
-    let cases = [
-        (
-            "func report<T>(x: T): void { x.panic(); }",
-            "report<str>(\"text\");",
-            "x.panic()",
-            "error E10212: 'panic' is not a member of 'T'",
-        ),
-        (
-            "struct Flag { v: bool; }\nfunc report<T>(c: T): void { c.v.assert(\"text\"); }",
-            "report<Flag>(Flag { v: true });",
-            "c.v.assert",
-            "error E10212: 'assert' is not a member of 'bool'",
-        ),
-    ];
-    for (declarations, body, at, diagnostic) in cases {
-        assert_rejected(&program(declarations, body), at, diagnostic);
-    }
+fn should_judge_the_generic_dot_forms_as_their_free_forms() {
+    let fixture = program("func report<T>(x: T): void { PANIC_CALL; }", "report<str>(\"text\");");
+    assert_panic_twins(&fixture, "x", &[], "text");
+    let source = program(
+        "struct Flag { v: bool; }\nfunc report<T>(c: T): void { c.v.assert(\"text\"); }",
+        "report<Flag>(Flag { v: true });",
+    );
+    let result = run(&source, &[]);
+    assert_eq!(result.status.code(), Some(0), "{source}\n{result:?}");
     for arg in ["1", "null"] {
         let source = program(
             &format!(

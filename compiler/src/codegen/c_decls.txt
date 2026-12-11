@@ -1,0 +1,448 @@
+AMIGAGUIDECONTEXT	hosted-amiga
+AMIGAGUIDEHOST	hosted-amiga
+APTR	freestanding host hosted-amiga hosted-amiga-13
+AmigaGuideBase	hosted-amiga
+AslBase	hosted-amiga
+BOOL	freestanding host hosted-amiga hosted-amiga-13
+BPTR	freestanding host hosted-amiga hosted-amiga-13
+BSTR	hosted-amiga hosted-amiga-13
+BYTE	freestanding host hosted-amiga hosted-amiga-13
+BYTEBITS	hosted-amiga hosted-amiga-13
+CL_P96_BMA_BITSPERPIXEL	hosted-amiga
+CL_P96_BMA_BOARDIOBASE	hosted-amiga
+CL_P96_BMA_BOARDMEMBASE	hosted-amiga
+CL_P96_BMA_BOARDMEMIOBASE	hosted-amiga
+CL_P96_BMA_BYTESPERPIXEL	hosted-amiga
+CL_P96_BMA_BYTESPERROW	hosted-amiga
+CL_P96_BMA_DEPTH	hosted-amiga
+CL_P96_BMA_HEIGHT	hosted-amiga
+CL_P96_BMA_ISONBOARD	hosted-amiga
+CL_P96_BMA_ISP96	hosted-amiga
+CL_P96_BMA_MEMORY	hosted-amiga
+CL_P96_BMA_RGBFORMAT	hosted-amiga
+CL_P96_BMA_WIDTH	hosted-amiga
+CL_P96_IDA_BITSPERPIXEL	hosted-amiga
+CL_P96_IDA_BOARDNAME	hosted-amiga
+CL_P96_IDA_BOARDNUMBER	hosted-amiga
+CL_P96_IDA_BYTESPERPIXEL	hosted-amiga
+CL_P96_IDA_COMPATIBLEFORMATS	hosted-amiga
+CL_P96_IDA_DEPTH	hosted-amiga
+CL_P96_IDA_HEIGHT	hosted-amiga
+CL_P96_IDA_ISP96	hosted-amiga
+CL_P96_IDA_PABLOIVCOMPATIBLE	hosted-amiga
+CL_P96_IDA_PALOMAIVCOMPATIBLE	hosted-amiga
+CL_P96_IDA_RGBFORMAT	hosted-amiga
+CL_P96_IDA_STDBYTESPERROW	hosted-amiga
+CL_P96_IDA_VIDEOCOMPATIBLE	hosted-amiga
+CL_P96_IDA_WIDTH	hosted-amiga
+CL_P96_RGBFB_A8B8G8R8	hosted-amiga
+CL_P96_RGBFB_A8R8G8B8	hosted-amiga
+CL_P96_RGBFB_B5G5R5PC	hosted-amiga
+CL_P96_RGBFB_B5G6R5PC	hosted-amiga
+CL_P96_RGBFB_B8G8R8	hosted-amiga
+CL_P96_RGBFB_B8G8R8A8	hosted-amiga
+CL_P96_RGBFB_CLUT	hosted-amiga
+CL_P96_RGBFB_NONE	hosted-amiga
+CL_P96_RGBFB_R5G5B5	hosted-amiga
+CL_P96_RGBFB_R5G5B5PC	hosted-amiga
+CL_P96_RGBFB_R5G6B5	hosted-amiga
+CL_P96_RGBFB_R5G6B5PC	hosted-amiga
+CL_P96_RGBFB_R8G8B8	hosted-amiga
+CL_P96_RGBFB_R8G8B8A8	hosted-amiga
+CL_P96_RGBFTYPE	hosted-amiga
+CONST_APTR	hosted-amiga hosted-amiga-13
+CONST_STRPTR	hosted-amiga hosted-amiga-13
+COUNT	hosted-amiga hosted-amiga-13
+CPTR	hosted-amiga hosted-amiga-13
+CardResource	hosted-amiga
+ClFile	host
+ClStr	freestanding host hosted-amiga hosted-amiga-13
+ClStrPart	host hosted-amiga hosted-amiga-13
+ClString	freestanding host hosted-amiga hosted-amiga-13
+Class	hosted-amiga
+ClassID	hosted-amiga
+CxBase	hosted-amiga
+CxMsg	hosted-amiga
+CxObj	hosted-amiga
+DOSBase	hosted-amiga hosted-amiga-13
+DOUBLE	hosted-amiga hosted-amiga-13
+DataTypesBase	hosted-amiga
+DiskfontBase	hosted-amiga hosted-amiga-13
+DisplayInfoHandle	hosted-amiga
+ExpansionBase	hosted-amiga
+FILE	host hosted-amiga hosted-amiga-13
+FLOAT	hosted-amiga hosted-amiga-13
+GadToolsBase	hosted-amiga
+GfxBase	hosted-amiga hosted-amiga-13
+HOOKFUNC	hosted-amiga
+IMSGCODE_INTUIRAWKEYDATA	hosted-amiga hosted-amiga-13
+IMSGCODE_INTUIWHEELDATA	hosted-amiga hosted-amiga-13
+IMSGCODE_INTUIWHEELDATAREJECT	hosted-amiga hosted-amiga-13
+IX	hosted-amiga
+IconBase	hosted-amiga
+IntuitionBase	hosted-amiga hosted-amiga-13
+KeymapBase	hosted-amiga
+LC_ID	host
+LONG	freestanding host hosted-amiga hosted-amiga-13
+LONGBITS	hosted-amiga hosted-amiga-13
+LPLC_ID	host
+LayersBase	hosted-amiga hosted-amiga-13
+LocaleBase	hosted-amiga
+LowLevelBase	hosted-amiga
+Msg	hosted-amiga
+NVBase	hosted-amiga
+Object	hosted-amiga
+P96Base	hosted-amiga
+PFL	hosted-amiga
+PLANEPTR	hosted-amiga hosted-amiga-13
+Point	hosted-amiga hosted-amiga-13
+RPTR	hosted-amiga hosted-amiga-13
+RexxSysBase	hosted-amiga
+SBQUAD_T	hosted-amiga
+SHORT	hosted-amiga hosted-amiga-13
+STRPTR	freestanding host hosted-amiga hosted-amiga-13
+SocketBase	hosted-amiga
+StdFileDes	hosted-amiga hosted-amiga-13
+SysBase	hosted-amiga hosted-amiga-13
+TEXT	hosted-amiga hosted-amiga-13
+Tag	hosted-amiga
+TimeRequest_Type	hosted-amiga hosted-amiga-13
+TimeVal_Type	hosted-amiga hosted-amiga-13
+TimerBase	hosted-amiga
+UBYTE	freestanding host hosted-amiga hosted-amiga-13
+UCOUNT	hosted-amiga hosted-amiga-13
+ULONG	freestanding host hosted-amiga hosted-amiga-13
+USHORT	hosted-amiga hosted-amiga-13
+UWORD	freestanding host hosted-amiga hosted-amiga-13
+UtilityBase	hosted-amiga
+WORD	freestanding host hosted-amiga hosted-amiga-13
+WORDBITS	hosted-amiga hosted-amiga-13
+WorkbenchBase	hosted-amiga
+_CRT_DOUBLE	host
+_CRT_FLOAT	host
+_HEAPINFO	host
+_IO_lock_t	host
+_LDBL12	host
+_LDOUBLE	host
+_LOCK_RECURSIVE_T	hosted-amiga hosted-amiga-13
+_LOCK_T	hosted-amiga hosted-amiga-13
+_LONGDOUBLE	host
+__APTR	hosted-amiga
+__BYTE	hosted-amiga
+__FILE	host hosted-amiga hosted-amiga-13
+__LONG	hosted-amiga
+__STRPTR	hosted-amiga
+__TEXT	hosted-amiga
+__UBYTE	hosted-amiga
+__ULONG	hosted-amiga
+__UWORD	hosted-amiga
+__WORD	hosted-amiga
+__blkcnt64_t	host
+__blkcnt_t	host hosted-amiga hosted-amiga-13
+__blksize_t	host hosted-amiga hosted-amiga-13
+__caddr_t	host
+__char16_t	hosted-amiga-13:rc24 hosted-amiga:rc24
+__char32_t	hosted-amiga-13:rc24 hosted-amiga:rc24
+__clock_t	host hosted-amiga hosted-amiga-13
+__clockid_t	host hosted-amiga hosted-amiga-13
+__compar_fn_t	host hosted-amiga hosted-amiga-13
+__daddr_t	host hosted-amiga-13:rc24 hosted-amiga:rc24
+__dev_t	host hosted-amiga hosted-amiga-13
+__errno	hosted-amiga hosted-amiga-13
+__fpos64_t	host
+__fpos_t	host
+__fsblkcnt64_t	host
+__fsblkcnt_t	host hosted-amiga hosted-amiga-13
+__fsfilcnt64_t	host
+__fsfilcnt_t	host hosted-amiga hosted-amiga-13
+__fsid_t	host
+__fsword_t	host
+__gid_t	host hosted-amiga hosted-amiga-13
+__gnuc_va_list	host hosted-amiga hosted-amiga-13
+__id_t	host hosted-amiga hosted-amiga-13
+__imp___argc	host
+__imp___argv	host
+__imp___mb_cur_max	host
+__imp___wargv	host
+__imp__environ	host
+__imp__osplatform	host
+__imp__osver	host
+__imp__pgmptr	host
+__imp__wenviron	host
+__imp__winmajor	host
+__imp__winminor	host
+__imp__winver	host
+__imp__wpgmptr	host
+__ino64_t	host
+__ino_t	host hosted-amiga hosted-amiga-13
+__int16_t	host hosted-amiga hosted-amiga-13
+__int32_t	host hosted-amiga hosted-amiga-13
+__int64_t	host hosted-amiga hosted-amiga-13
+__int8_t	host hosted-amiga hosted-amiga-13
+__int_fast16_t	hosted-amiga-13:rc24 hosted-amiga:rc24
+__int_fast32_t	hosted-amiga-13:rc24 hosted-amiga:rc24
+__int_fast64_t	hosted-amiga-13:rc24 hosted-amiga:rc24
+__int_fast8_t	hosted-amiga-13:rc24 hosted-amiga:rc24
+__int_least16_t	host hosted-amiga hosted-amiga-13
+__int_least32_t	host hosted-amiga hosted-amiga-13
+__int_least64_t	host hosted-amiga hosted-amiga-13
+__int_least8_t	host hosted-amiga hosted-amiga-13
+__intmax_t	host hosted-amiga hosted-amiga-13
+__intptr_t	host hosted-amiga hosted-amiga-13
+__key_t	host hosted-amiga hosted-amiga-13
+__loff_t	host hosted-amiga hosted-amiga-13
+__mbstate_t	host
+__mode_t	host hosted-amiga hosted-amiga-13
+__nl_item	hosted-amiga-13:rc24 hosted-amiga:rc24
+__nlink_t	host hosted-amiga hosted-amiga-13
+__off64_t	host
+__off_t	host hosted-amiga hosted-amiga-13
+__pid_t	host hosted-amiga hosted-amiga-13
+__ptrdiff_t	hosted-amiga-13:rc24 hosted-amiga:rc24
+__quad_t	host
+__rlim64_t	host
+__rlim_t	host
+__sF	hosted-amiga hosted-amiga-13
+__sa_family_t	hosted-amiga hosted-amiga-13
+__sig_atomic_t	host
+__size_t	hosted-amiga hosted-amiga-13
+__socklen_t	host hosted-amiga hosted-amiga-13
+__ssize_t	host hosted-amiga hosted-amiga-13
+__suseconds64_t	host
+__suseconds_t	host hosted-amiga hosted-amiga-13
+__syscall_slong_t	host
+__syscall_ulong_t	host
+__time32_t	host
+__time64_t	host
+__time_t	host hosted-amiga hosted-amiga-13
+__timer_t	host hosted-amiga hosted-amiga-13
+__u_char	host
+__u_int	host
+__u_long	host
+__u_quad_t	host
+__u_short	host
+__uid_t	host hosted-amiga hosted-amiga-13
+__uint16_t	host hosted-amiga hosted-amiga-13
+__uint32_t	host hosted-amiga hosted-amiga-13
+__uint64_t	host hosted-amiga hosted-amiga-13
+__uint8_t	host hosted-amiga hosted-amiga-13
+__uint_fast16_t	hosted-amiga-13:rc24 hosted-amiga:rc24
+__uint_fast32_t	hosted-amiga-13:rc24 hosted-amiga:rc24
+__uint_fast64_t	hosted-amiga-13:rc24 hosted-amiga:rc24
+__uint_fast8_t	hosted-amiga-13:rc24 hosted-amiga:rc24
+__uint_least16_t	host hosted-amiga hosted-amiga-13
+__uint_least32_t	host hosted-amiga hosted-amiga-13
+__uint_least64_t	host hosted-amiga hosted-amiga-13
+__uint_least8_t	host hosted-amiga hosted-amiga-13
+__uintmax_t	host hosted-amiga hosted-amiga-13
+__uintptr_t	hosted-amiga hosted-amiga-13
+__useconds_t	host hosted-amiga hosted-amiga-13
+__va_list	hosted-amiga hosted-amiga-13
+__wchar_t	hosted-amiga-13:rc24 hosted-amiga:rc24
+_amblksiz	host
+_flock_t	hosted-amiga hosted-amiga-13
+_fpos_t	hosted-amiga hosted-amiga-13
+_iconv_t	hosted-amiga hosted-amiga-13
+_locale_t	host
+_locale_tstruct	host
+_mbstate_t	hosted-amiga hosted-amiga-13
+_off64_t	host hosted-amiga hosted-amiga-13
+_off_t	host hosted-amiga hosted-amiga-13
+_sfdc_vararg	hosted-amiga:rc24
+_ssize_t	hosted-amiga hosted-amiga-13
+_sys_errlist	host
+_sys_nerr	host
+blkcnt_t	hosted-amiga hosted-amiga-13
+blksize_t	hosted-amiga hosted-amiga-13
+caddr_t	hosted-amiga hosted-amiga-13
+cl_app_icon	hosted-amiga
+cl_app_menu_item	hosted-amiga
+cl_app_window	hosted-amiga
+cl_args	hosted-amiga
+cl_asl	hosted-amiga
+cl_audio	hosted-amiga hosted-amiga-13
+cl_boopsi	hosted-amiga
+cl_buffer_block	host hosted-amiga hosted-amiga-13
+cl_clipboard	hosted-amiga
+cl_clipboard_empty	hosted-amiga
+cl_commodity	hosted-amiga
+cl_date_stamp	hosted-amiga
+cl_device	hosted-amiga hosted-amiga-13
+cl_dos_dir_changed	hosted-amiga hosted-amiga-13
+cl_dos_pathinfo	hosted-amiga hosted-amiga-13
+cl_dos_start_dir	hosted-amiga hosted-amiga-13
+cl_dos_volumeinfo	hosted-amiga hosted-amiga-13
+cl_dt	hosted-amiga
+cl_dt_drawn	hosted-amiga
+cl_eclock	hosted-amiga
+cl_exit_hook_installed	hosted-amiga hosted-amiga-13
+cl_exit_reply_filter	hosted-amiga hosted-amiga-13
+cl_exiting	hosted-amiga hosted-amiga-13
+cl_flight_head	hosted-amiga hosted-amiga-13
+cl_font	hosted-amiga hosted-amiga-13
+cl_gadget_node	hosted-amiga hosted-amiga-13
+cl_gt_item	hosted-amiga
+cl_gt_list	hosted-amiga
+cl_guide	hosted-amiga
+cl_guide_message	hosted-amiga
+cl_handler_fn	hosted-amiga hosted-amiga-13
+cl_hook	hosted-amiga
+cl_hook_current_result	hosted-amiga
+cl_hook_data_value	hosted-amiga
+cl_hook_fn	hosted-amiga
+cl_irq_escape	hosted-amiga hosted-amiga-13
+cl_irq_fault_code	hosted-amiga hosted-amiga-13
+cl_irq_fault_fn	hosted-amiga hosted-amiga-13
+cl_irq_fault_kind	hosted-amiga hosted-amiga-13
+cl_irq_fault_message	hosted-amiga hosted-amiga-13
+cl_irq_fault_reported	hosted-amiga hosted-amiga-13
+cl_irq_main_task	hosted-amiga hosted-amiga-13
+cl_irq_panic_len	hosted-amiga hosted-amiga-13
+cl_irq_panic_text	hosted-amiga hosted-amiga-13
+cl_irq_signal	hosted-amiga hosted-amiga-13
+cl_kept_count	hosted-amiga hosted-amiga-13
+cl_kept_overflow	hosted-amiga hosted-amiga-13
+cl_kept_ports	hosted-amiga hosted-amiga-13
+cl_layer	hosted-amiga hosted-amiga-13
+cl_lib_count	hosted-amiga hosted-amiga-13
+cl_lib_slots	hosted-amiga hosted-amiga-13
+cl_locale	hosted-amiga
+cl_menu_item_node	hosted-amiga hosted-amiga-13
+cl_menu_node	hosted-amiga hosted-amiga-13
+cl_message	hosted-amiga hosted-amiga-13
+cl_next_token	hosted-amiga hosted-amiga-13
+cl_nv_data	hosted-amiga
+cl_parallel	hosted-amiga
+cl_ports_faulted	hosted-amiga hosted-amiga-13
+cl_ports_handler	hosted-amiga hosted-amiga-13
+cl_ports_server	hosted-amiga hosted-amiga-13
+cl_ports_token	hosted-amiga hosted-amiga-13
+cl_printer	hosted-amiga
+cl_region	hosted-amiga
+cl_res	hosted-amiga hosted-amiga-13
+cl_res_head	hosted-amiga hosted-amiga-13
+cl_res_tail	hosted-amiga hosted-amiga-13
+cl_rexx_lifetime	hosted-amiga
+cl_rexx_lifetimes	hosted-amiga
+cl_rexx_message	hosted-amiga
+cl_rtg_bitmap	hosted-amiga
+cl_rtg_screen	hosted-amiga
+cl_sample	hosted-amiga hosted-amiga-13
+cl_screen_closing_fn	hosted-amiga hosted-amiga-13
+cl_semaphore	hosted-amiga
+cl_serial	hosted-amiga
+cl_server_stub	hosted-amiga hosted-amiga-13
+cl_socket	hosted-amiga
+cl_sprite	hosted-amiga hosted-amiga-13
+cl_sprite_animation	hosted-amiga hosted-amiga-13
+cl_sprite_channels	hosted-amiga hosted-amiga-13
+cl_sprite_collisions_used	hosted-amiga hosted-amiga-13
+cl_string_block	host hosted-amiga hosted-amiga-13
+cl_tag_list	hosted-amiga
+cl_task	hosted-amiga hosted-amiga-13
+cl_text_span	hosted-amiga hosted-amiga-13
+cl_timer	hosted-amiga hosted-amiga-13
+cl_utility_block	hosted-amiga
+cl_utility_pool	hosted-amiga
+cl_vblank_faulted	hosted-amiga hosted-amiga-13
+cl_vblank_handler	hosted-amiga hosted-amiga-13
+cl_vblank_server	hosted-amiga hosted-amiga-13
+cl_vblank_token	hosted-amiga hosted-amiga-13
+cl_video_bitmap	hosted-amiga hosted-amiga-13
+cl_video_chip_buffer	hosted-amiga hosted-amiga-13
+cl_video_copper	hosted-amiga hosted-amiga-13
+cl_video_display	hosted-amiga hosted-amiga-13
+cl_window	hosted-amiga hosted-amiga-13
+cl_window_event	hosted-amiga hosted-amiga-13
+cl_window_limits	hosted-amiga hosted-amiga-13
+cl_window_pointer_template	hosted-amiga hosted-amiga-13
+cl_worker_fault_fn	hosted-amiga hosted-amiga-13
+cl_worker_head	hosted-amiga hosted-amiga-13
+clock_t	hosted-amiga hosted-amiga-13
+clockid_t	hosted-amiga hosted-amiga-13
+daddr_t	hosted-amiga hosted-amiga-13
+dev_t	hosted-amiga hosted-amiga-13
+div_t	host hosted-amiga hosted-amiga-13
+errno_t	host
+fd_mask	hosted-amiga
+fd_set	hosted-amiga
+fpos_t	host hosted-amiga hosted-amiga-13
+fsblkcnt_t	hosted-amiga hosted-amiga-13
+fsfilcnt_t	hosted-amiga hosted-amiga-13
+gid_t	hosted-amiga hosted-amiga-13
+h_errno	hosted-amiga
+i16	freestanding host hosted-amiga hosted-amiga-13
+i32	freestanding host hosted-amiga hosted-amiga-13
+i8	freestanding host hosted-amiga hosted-amiga-13
+id_t	hosted-amiga hosted-amiga-13
+in_addr_t	hosted-amiga
+in_port_t	hosted-amiga
+ino_t	hosted-amiga hosted-amiga-13
+int16_t	host hosted-amiga hosted-amiga-13
+int32_t	host hosted-amiga hosted-amiga-13
+int64_t	host hosted-amiga hosted-amiga-13
+int8_t	host hosted-amiga hosted-amiga-13
+int_fast16_t	host hosted-amiga hosted-amiga-13
+int_fast32_t	host hosted-amiga hosted-amiga-13
+int_fast64_t	host hosted-amiga hosted-amiga-13
+int_fast8_t	host hosted-amiga hosted-amiga-13
+int_least16_t	host hosted-amiga hosted-amiga-13
+int_least32_t	host hosted-amiga hosted-amiga-13
+int_least64_t	host hosted-amiga hosted-amiga-13
+int_least8_t	host hosted-amiga hosted-amiga-13
+intmax_t	host hosted-amiga hosted-amiga-13
+intptr_t	host hosted-amiga hosted-amiga-13
+isize	freestanding host hosted-amiga hosted-amiga-13
+jmp_buf	hosted-amiga hosted-amiga-13
+key_t	hosted-amiga hosted-amiga-13
+ldiv_t	host hosted-amiga hosted-amiga-13
+lldiv_t	host hosted-amiga hosted-amiga-13
+max_align_t	hosted-amiga hosted-amiga-13
+mode_t	hosted-amiga hosted-amiga-13
+nlink_t	hosted-amiga hosted-amiga-13
+off32_t	host
+off64_t	host
+off_t	host hosted-amiga hosted-amiga-13
+pid_t	hosted-amiga hosted-amiga-13
+pthreadlocinfo	host
+pthreadmbcinfo	host
+ptrdiff_t	host hosted-amiga hosted-amiga-13
+register_t	hosted-amiga hosted-amiga-13
+rsize_t	host
+sa_family_t	hosted-amiga
+sbintime_t	hosted-amiga hosted-amiga-13
+size_t	host hosted-amiga hosted-amiga-13
+socklen_t	hosted-amiga
+ssize_t	host hosted-amiga hosted-amiga-13
+suseconds_t	hosted-amiga hosted-amiga-13
+threadlocinfo	host
+time_t	host hosted-amiga hosted-amiga-13
+timer_t	hosted-amiga hosted-amiga-13
+u16	freestanding host hosted-amiga hosted-amiga-13
+u32	freestanding host hosted-amiga hosted-amiga-13
+u8	freestanding host hosted-amiga hosted-amiga-13
+u_int16_t	hosted-amiga hosted-amiga-13
+u_int32_t	hosted-amiga hosted-amiga-13
+u_int64_t	hosted-amiga hosted-amiga-13
+u_int8_t	hosted-amiga hosted-amiga-13
+uid_t	hosted-amiga hosted-amiga-13
+uint16_t	host hosted-amiga hosted-amiga-13
+uint32_t	host hosted-amiga hosted-amiga-13
+uint64_t	host hosted-amiga hosted-amiga-13
+uint8_t	host hosted-amiga hosted-amiga-13
+uint_fast16_t	host hosted-amiga hosted-amiga-13
+uint_fast32_t	host hosted-amiga hosted-amiga-13
+uint_fast64_t	host hosted-amiga hosted-amiga-13
+uint_fast8_t	host hosted-amiga hosted-amiga-13
+uint_least16_t	host hosted-amiga hosted-amiga-13
+uint_least32_t	host hosted-amiga hosted-amiga-13
+uint_least64_t	host hosted-amiga hosted-amiga-13
+uint_least8_t	host hosted-amiga hosted-amiga-13
+uintmax_t	host hosted-amiga hosted-amiga-13
+uintptr_t	freestanding host hosted-amiga hosted-amiga-13
+useconds_t	hosted-amiga hosted-amiga-13
+usize	freestanding host hosted-amiga hosted-amiga-13
+va_list	host hosted-amiga hosted-amiga-13
+wchar_t	host hosted-amiga hosted-amiga-13
+wctype_t	host
+wint_t	host hosted-amiga hosted-amiga-13

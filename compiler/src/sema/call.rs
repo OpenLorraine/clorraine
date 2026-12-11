@@ -85,6 +85,11 @@ impl Checker<'_, '_> {
     /// Whether the caller sees a receiver-taking free function of that name
     /// does not depend on the instance, so it is decided here.
     fn record_opaque_dot_call(&mut self, receiver: (String, Span), name: &str, span: Span) {
+        self.record_opaque_dot_call_as(receiver, name, span, false);
+    }
+
+    /// Records an opaque dot call, marking whether it is the intrinsic.
+    fn record_opaque_dot_call_as(&mut self, receiver: (String, Span), name: &str, span: Span, intrinsic: bool) {
         let Some(function) = self.function_name.clone() else {
             return;
         };
@@ -98,6 +103,7 @@ impl Checker<'_, '_> {
             name: name.to_owned(),
             free_candidate,
             span,
+            intrinsic,
         });
     }
 
@@ -155,9 +161,13 @@ impl Checker<'_, '_> {
             return self.check_type_cast(&target, arg_ty, span);
         }
         if let ExprKind::Member { base, name } = &callee.kind {
-            let base_ty = self.check_value(base, None);
+            let mut base_ty = self.check_value(base, None);
             if let Some(receiver) = self.opaque_receiver_read(base, &base_ty) {
                 self.record_opaque_dot_call(receiver, name, callee.span);
+            } else if base_ty.is_unknown() && !base_ty.nullable {
+                // An imported enum member receiver (`(Color.red).assert(m)`)
+                // is judged as the module-local member is.
+                base_ty = self.judged_type(base, &base_ty);
             }
             return self.check_dot_call(Some(base), base_ty, name, type_args, args, callee.span, call_site);
         }
@@ -392,6 +402,13 @@ impl Checker<'_, '_> {
                 };
                 if let (Some(receiver_read), Some(member)) = (receiver_read, name.segments.last()) {
                     let member = member.clone();
+                    // `c.v.assert(m)` on a member read of a type parameter is
+                    // the free form `assert(c.v, m)`: each instance judges the
+                    // condition, and the call lowers as the intrinsic.
+                    if opaque_receiver && member == "assert" && type_args.is_empty() {
+                        self.record_opaque_dot_call_as(receiver_read.clone(), &member, name.span, true);
+                        return self.check_opaque_dot_assert(receiver_read, args, name.span, call_site);
+                    }
                     self.record_opaque_dot_call(receiver_read, &member, name.span);
                 }
                 if !receiver.is_unknown() {
@@ -816,6 +833,8 @@ impl Checker<'_, '_> {
                 bindings.insert(param.clone(), ty);
             }
         }
+        // The arguments judged as an imported enum (or an array of one).
+        let mut judged_arguments: Vec<usize> = Vec::new();
         // A literal at a parameter that does not name a type parameter is
         // typed by that parameter, exactly as a non-generic call types it: the
         // destination supplies the context, and a value that does not fit
@@ -859,12 +878,72 @@ impl Checker<'_, '_> {
                             (self.check_into(&arg.value, param), true)
                         }
                     }
-                    _ => (self.check_value(&arg.value, None), false),
+                    _ => {
+                        let ty = self.check_value(&arg.value, None);
+                        // An imported enum member (or a local judged as one)
+                        // binds a type parameter as the module-local member
+                        // does; the argument is recorded with that type so the
+                        // instance it selects is the enum's.
+                        let generic = signature.params.get(index).is_some_and(crate::types::contains_param);
+                        match self.judged_argument(&arg.value).filter(|_| {
+                            let open = ty.is_unknown() || matches!(&ty.kind, TyKind::Array { element, .. } if element.is_unknown());
+                            generic && open && !ty.nullable
+                        }) {
+                            Some(judged) => {
+                                judged_arguments.push(index);
+                                (judged, false)
+                            }
+                            None => (ty, false),
+                        }
+                    }
                 };
                 (ty, arg.value.span, judged)
             })
             .collect();
 
+        // A judged argument is recorded with the enum type only where the
+        // other arguments leave a parameter it mentions unbound: there the
+        // generic instance would be keyed on an unknown type and its C would
+        // not build. Elsewhere the instance is already fixed, and the
+        // recorded type stays as it was so the emitted C does not change.
+        if !judged_arguments.is_empty() && type_args.is_empty() {
+            for &judged_index in &judged_arguments {
+                // Inference keeps a parameter's first binding, so only an earlier
+                // argument fixes the instance before this one.
+                let mut fixed: BTreeMap<String, Ty> = BTreeMap::new();
+                for (index, (ty, _, _)) in arg_types.iter().enumerate().take(judged_index) {
+                    // A literal only binds after the other arguments, as in the
+                    // inference below, so it does not fix a parameter here.
+                    let literal = matches!(
+                        args[index].value.kind,
+                        ExprKind::Int(_, _)
+                            | ExprKind::Float(_)
+                            | ExprKind::Char(_)
+                            | ExprKind::Str(_)
+                            | ExprKind::Bool(_)
+                            | ExprKind::Null
+                    );
+                    if judged_arguments.contains(&index) || literal {
+                        continue;
+                    }
+                    if let Some(param) = signature.params.get(index) {
+                        match_param(param, ty, &declared, &mut fixed);
+                    }
+                }
+                let Some(param) = signature.params.get(judged_index) else {
+                    continue;
+                };
+                let mut mentioned: BTreeMap<String, Ty> = BTreeMap::new();
+                match_param(param, param, &declared, &mut mentioned);
+                let bound = mentioned
+                    .keys()
+                    .all(|name| fixed.get(name).is_some_and(|ty| !ty.is_unknown()));
+                if !bound {
+                    let judged = arg_types[judged_index].0.clone();
+                    self.record_judged(&args[judged_index].value, &judged);
+                }
+            }
+        }
         // An argument at a parameter whose type mentions a type parameter
         // (`T`, `G<T>`) travels by value as whatever type it has, so a value
         // that holds an overlay is reported at the argument, the
@@ -1310,6 +1389,16 @@ impl Checker<'_, '_> {
             self.check_args_impl(args, rest, rest_modes, true, Some((name, span)));
             signature.returns.clone()
         } else {
+            // An imported enum member receiver selects the enum's instance,
+            // as at a direct call.
+            // The receiver is the first argument, so nothing earlier fixes
+            // its parameter; a concrete receiver parameter keys nothing.
+            let generic_receiver = signature.params.first().is_some_and(crate::types::contains_param);
+            if let Some(expr) = receiver_expr.filter(|_| generic_receiver) {
+                if matches!(receiver.kind, TyKind::Enum(_)) && self.judged_argument(expr).is_some() {
+                    self.record_judged(expr, &receiver);
+                }
+            }
             self.check_generic_dot_call(
                 receiver_expr,
                 &receiver,
@@ -1511,10 +1600,16 @@ impl Checker<'_, '_> {
             "panic" => {
                 let string = matches!(receiver.kind, TyKind::Str | TyKind::StaticStr | TyKind::CString)
                     || matches!(&receiver.kind, TyKind::Handle(handle) if handle == "String");
-                if !string || !type_args.is_empty() {
+                // A type-parameter receiver is the free form `panic(x)`, whose
+                // message each instance judges.
+                let param = receiver.is_param() && !receiver.nullable;
+                if !(string || param) || !type_args.is_empty() {
                     return None;
                 }
-                self.check_message_arity(name, args.len(), 0, 0, span);
+                let valid_arity = self.check_message_arity(name, args.len(), 0, 0, span);
+                if param && valid_arity {
+                    self.record_param_message(receiver_expr, receiver, condition_span);
+                }
                 for arg in args {
                     self.check_value(&arg.value, None);
                 }
@@ -1523,6 +1618,91 @@ impl Checker<'_, '_> {
         }
         self.dot_intrinsic_calls.insert(call_site);
         Some(Ty::void())
+    }
+
+    /// Records the per-instance message duty of `x.panic()` whose receiver
+    /// is a type-parameter value, as the free form `panic(x)` records it.
+    fn record_param_message(&mut self, receiver_expr: Option<&Expr>, receiver: &Ty, span: Span) {
+        let Some(function) = self.function_name.clone() else {
+            return;
+        };
+        let name = match receiver_expr.map(|expr| &expr.kind) {
+            Some(ExprKind::Name(name)) => name.clone(),
+            _ => "value".into(),
+        };
+        self.opaque_intrinsic_messages.insert(
+            (span.file, span.start, span.end),
+            super::OpaqueIntrinsicMessage {
+                function,
+                operand: super::OpaqueOperand { ty: receiver.clone(), member: None, span, literal: false },
+                value: span,
+                // Only the free `panic` takes a raw pointer message.
+                allows_raw: false,
+                name,
+                condition: None,
+            },
+        );
+    }
+
+    /// The enum type (or array of it) an argument is judged as when it is an
+    /// imported enum member, a local judged as one, an `unsafe` wrapper of
+    /// either, or a listed array literal of such members.
+    fn judged_argument(&self, expr: &Expr) -> Option<Ty> {
+        if let ExprKind::ArrayLiteral { elements, fill: None } = &expr.kind {
+            let first = self.judged_enum(elements.first()?)?;
+            if elements.iter().any(|item| self.judged_enum(item).as_ref() != Some(&first)) {
+                return None;
+            }
+            return Some(Ty::array(first, vec![Some(elements.len())]));
+        }
+        self.judged_enum(expr)
+    }
+
+    /// Records `ty` for a judged argument and the values it wraps, so every
+    /// stage that keys the generic instance on an argument's type reads the
+    /// enum's instance.
+    fn record_judged(&mut self, expr: &Expr, ty: &Ty) {
+        self.recorded.push((expr as *const Expr as usize, ty.clone()));
+        match &expr.kind {
+            ExprKind::Unsafe(inner) => self.record_judged(inner, ty),
+            ExprKind::ArrayLiteral { elements, .. } => {
+                let element = ty.iterated_element();
+                for item in elements {
+                    self.record_judged(item, &element);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Checks `c.v.assert(m)` whose receiver is a member read on an opaque
+    /// base as `assert(c.v, m)`: the receiver is recorded as a condition each
+    /// instance judges, and the call as the intrinsic.
+    fn check_opaque_dot_assert(&mut self, receiver: (String, Span), args: &[Arg], span: Span, call_site: usize) -> Ty {
+        let valid_arity = self.check_message_arity("assert", args.len(), 0, 1, span);
+        if valid_arity {
+            if let Some(function) = self.function_name.clone() {
+                self.opaque_conditions.push(super::OpaqueCondition {
+                    function,
+                    operand: super::OpaqueOperand {
+                        ty: Ty::unknown(),
+                        member: Some(receiver),
+                        span,
+                        literal: false,
+                    },
+                    value: span,
+                });
+            }
+        }
+        for arg in args {
+            if valid_arity {
+                self.check_intrinsic_message(&arg.value, false, None);
+            } else {
+                self.check_value(&arg.value, None);
+            }
+        }
+        self.dot_intrinsic_calls.insert(call_site);
+        Ty::void()
     }
 
     /// Records a dot-call `assert` receiver spelled as a path (`x.assert(m)`)

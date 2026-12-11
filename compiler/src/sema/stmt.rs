@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use crate::ast::{
     Block, ConstStmt, DoWhileStmt, ElseBranch, Expr, ExprKind, ForCStmt, ForInStmt, ForInit, IfStmt,
-    LetStmt, Stmt, SwitchLabel, SwitchStmt,
+    LetStmt, Stmt, SwitchLabel, SwitchStmt, BinaryOp, UnaryOp,
 };
 use crate::consts::ConstValue;
 use crate::span::Span;
@@ -252,7 +252,28 @@ impl Checker<'_, '_> {
     /// declaration is unchanged; its reads are judged as the module-local
     /// enum's would be.
     fn inferred_judgment(&self, value: &Expr, ty: &Ty) -> Option<Ty> {
-        if !ty.is_unknown() || ty.nullable {
+        if ty.nullable {
+            return None;
+        }
+        if let crate::types::TyKind::Array { element, extents } = &ty.kind {
+            // A listed array of such members is an array of the enum.
+            if !element.is_unknown() {
+                return None;
+            }
+            // A local copied from a local judged as such an array.
+            if let ExprKind::Name(name) = &value.kind {
+                return self.binding_judged(name).filter(|judged| matches!(judged.kind, crate::types::TyKind::Array { .. }));
+            }
+            let ExprKind::ArrayLiteral { elements, fill: None } = &value.kind else {
+                return None;
+            };
+            let first = self.judged_enum(elements.first()?)?;
+            if elements.iter().any(|item| self.judged_enum(item).as_ref() != Some(&first)) {
+                return None;
+            }
+            return Some(Ty::array(first, extents.clone()));
+        }
+        if !ty.is_unknown() {
             return None;
         }
         self.judged_enum(value)
@@ -339,10 +360,20 @@ impl Checker<'_, '_> {
             None
         };
         self.push_scope();
+        // A loop over a listed array of imported enum members, or a local
+        // judged as one, binds each element judged as the enum.
+        let judged_element = (element.is_unknown() && !element.nullable)
+            .then(|| self.inferred_judgment(&decl.iterable, &iterable))
+            .flatten()
+            .map(|judged| judged.iterated_element())
+            .filter(|judged| matches!(judged.kind, TyKind::Enum(_)));
         match origin {
             Some(origin) => self.declare_with_origin(&decl.name, element, origin),
             None => self.declare(&decl.name, element),
         };
+        if let Some(judged) = judged_element {
+            self.set_binding_judged(&decl.name, judged);
+        }
         self.check_block(&decl.body);
         self.pop_scope();
     }
@@ -469,7 +500,13 @@ impl Checker<'_, '_> {
                 .opaque_arithmetic
                 .iter()
                 .any(|operation| operation.function == function && operation.span == value);
-        if !(scrutinee.is_param() || member.is_some() || operation) {
+        // A call, a dot call, a conditional, a negation, an index, or an
+        // operation over such values keeps its shape, which each instance
+        // types.
+        let shape = (!(scrutinee.is_param() || member.is_some()) && !self.type_params.is_empty())
+            .then(|| self.scrutinee_shape(inner, 0))
+            .filter(super::ScrutineeShape::is_opaque);
+        if !(scrutinee.is_param() || member.is_some() || operation || shape.is_some()) {
             return;
         }
         let labels = decl
@@ -490,7 +527,133 @@ impl Checker<'_, '_> {
             },
             value,
             labels,
+            shape,
         });
+    }
+
+    /// The recorded type of a checked expression.
+    fn recorded_type(&self, expr: &Expr) -> Ty {
+        let key = expr as *const Expr as usize;
+        self.recorded
+            .iter()
+            .rev()
+            .find(|(recorded, _)| *recorded == key)
+            .map_or_else(Ty::unknown, |(_, ty)| ty.clone())
+    }
+
+    /// The shape of a scrutinee (or one of its parts) an instance types.
+    fn scrutinee_shape(&self, expr: &Expr, depth: usize) -> super::ScrutineeShape {
+        use super::ScrutineeShape as Shape;
+        if depth >= super::SCRUTINEE_SHAPE_DEPTH_LIMIT {
+            return Shape::Unknown;
+        }
+        let ty = self.recorded_type(expr);
+        // A recorded projection at this span is a member read on an opaque
+        // base (an indexed one included), whatever type the declaration
+        // provisionally gave it.
+        if let Some(read) = self.opaque_read_at(expr.span) {
+            let projection = &self.opaque_projections[read];
+            return Shape::Operand(super::OpaqueOperand {
+                ty: Ty::unknown(),
+                member: Some((projection.member().to_owned(), projection.span)),
+                span: expr.span,
+                literal: false,
+            });
+        }
+        // A local inferred from such a read has that read's type.
+        if let ExprKind::Name(name) = &expr.kind {
+            if let Some(read) = self.binding_provenance(name) {
+                return Shape::Operand(super::OpaqueOperand {
+                    ty: Ty::unknown(),
+                    member: Some(read),
+                    span: expr.span,
+                    literal: false,
+                });
+            }
+        }
+        match &expr.kind {
+            ExprKind::Unsafe(inner) => self.scrutinee_shape(inner, depth + 1),
+            ExprKind::Int(..) | ExprKind::Float(_) | ExprKind::Char(_) => Shape::Literal,
+            ExprKind::Unary { op: UnaryOp::Neg | UnaryOp::BitNot, operand } => {
+                Shape::Negate(Box::new(self.scrutinee_shape(operand, depth + 1)))
+            }
+            ExprKind::Conditional { then_value, else_value, .. } => Shape::Conditional(
+                Box::new(self.scrutinee_shape(then_value, depth + 1)),
+                Box::new(self.scrutinee_shape(else_value, depth + 1)),
+            ),
+            ExprKind::Binary { op, left, right } if is_arithmetic_or_bitwise(*op) => Shape::Arithmetic {
+                span: expr.span,
+                shift: matches!(op, BinaryOp::Shl | BinaryOp::Shr),
+                left: Box::new(self.scrutinee_shape(left, depth + 1)),
+                right: Box::new(self.scrutinee_shape(right, depth + 1)),
+            },
+            ExprKind::Index { base, .. } => {
+                // An element of a member read on an opaque base is typed by
+                // the member's element type, whatever the declaration
+                // provisionally recorded for it.
+                let base_shape = self.scrutinee_shape(base, depth + 1);
+                if base_shape.is_opaque() {
+                    return Shape::Index(Box::new(base_shape));
+                }
+                if let Some(member) = self.opaque_value_member(expr, &Ty::unknown()) {
+                    return Shape::Operand(super::OpaqueOperand { ty: Ty::unknown(), member: Some(member), span: expr.span, literal: false });
+                }
+                if ty.is_unknown() { Shape::Unknown } else { Shape::Typed(ty) }
+            }
+            ExprKind::Call { callee, args, type_args } if type_args.is_empty() && ty.is_unknown() => {
+                let callee_shape = match &callee.kind {
+                    ExprKind::Name(name) if !self.is_local(name) => {
+                        self.free_function(name).map(|signature| (signature, Vec::new()))
+                    }
+                    ExprKind::Qualified(path) if path.segments.len() >= 2 => {
+                        // A dot call whose receiver is a member read on an
+                        // opaque base: its receiver goes first.
+                        let receiver = self
+                            .opaque_dot_calls
+                            .iter()
+                            .rev()
+                            .find(|call| call.span == path.span && !call.intrinsic)
+                            .map(|call| call.receiver.clone());
+                        let name = path.segments.last().expect("a dotted callee");
+                        match (receiver, self.free_function(name)) {
+                            (Some(receiver), Some(signature)) => Some((
+                                signature,
+                                vec![Shape::Operand(super::OpaqueOperand {
+                                    ty: Ty::unknown(),
+                                    member: Some(receiver),
+                                    span: path.span,
+                                    literal: false,
+                                })],
+                            )),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                let Some((signature, mut shapes)) = callee_shape else {
+                    return Shape::Unknown;
+                };
+                shapes.extend(args.iter().map(|arg| self.scrutinee_shape(&arg.value, depth + 1)));
+                Shape::Call {
+                    type_params: signature.type_params.iter().map(|param| param.name.clone()).collect(),
+                    params: signature.params.clone(),
+                    returns: signature.returns.clone(),
+                    args: shapes,
+                }
+            }
+            _ => {
+                // A recorded projection marks a member read on an opaque
+                // base, whatever type the declaration provisionally gave it.
+                if let Some(member) = self.opaque_value_member(expr, &Ty::unknown()) {
+                    return Shape::Operand(super::OpaqueOperand { ty: Ty::unknown(), member: Some(member), span: expr.span, literal: false });
+                }
+                if ty.is_unknown() {
+                    Shape::Unknown
+                } else {
+                    Shape::Typed(ty)
+                }
+            }
+        }
     }
 
     /// Reports `E10229` when the folded value of a `case` label is already
@@ -534,4 +697,21 @@ pub(super) fn switchable(ty: &Ty) -> bool {
         || matches!(ty.kind, TyKind::Enum(_))
         || ty.is_param()
         || (ty.is_unknown() && !crate::types::is_null_shaped(ty))
+}
+
+/// True for the operators whose value takes an operand's numeric type.
+fn is_arithmetic_or_bitwise(op: BinaryOp) -> bool {
+    matches!(
+        op,
+        BinaryOp::Add
+            | BinaryOp::Sub
+            | BinaryOp::Mul
+            | BinaryOp::Div
+            | BinaryOp::Rem
+            | BinaryOp::BitAnd
+            | BinaryOp::BitOr
+            | BinaryOp::BitXor
+            | BinaryOp::Shl
+            | BinaryOp::Shr
+    )
 }

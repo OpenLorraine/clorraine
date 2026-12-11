@@ -334,13 +334,38 @@ impl Checker<'_, '_> {
     /// member of that enum, so a conversion, a `case` label, an operator, a
     /// condition, and text formatting judge it with the enum type and report
     /// what the module-local `Color.blue` reports. A local initialized from
-    /// such a value is judged the same way. Every other expression is judged
-    /// as recorded.
+    /// such a value is judged the same way, and so is a conditional of one
+    /// and `null` (as the nullable enum). An argument at a parameter that
+    /// names a type parameter is recorded with the enum type, so the generic
+    /// call instantiates the enum's instance; that call does not build
+    /// otherwise. Every other expression is judged as recorded.
     pub(super) fn judged_type(&self, expr: &Expr, ty: &Ty) -> Ty {
-        if !ty.is_unknown() || ty.nullable {
+        if !ty.is_unknown() {
             return ty.clone();
         }
+        if ty.nullable {
+            // A conditional of such a member and `null` is the nullable enum.
+            return self.judged_nullable_conditional(expr).unwrap_or_else(|| ty.clone());
+        }
         self.judged_enum(expr).unwrap_or_else(|| ty.clone())
+    }
+
+    /// The nullable enum a conditional of an imported member and `null`
+    /// (`ok ? Color.blue : null`) is judged as.
+    fn judged_nullable_conditional(&self, expr: &Expr) -> Option<Ty> {
+        let mut inner = expr;
+        while let ExprKind::Unsafe(wrapped) = &inner.kind {
+            inner = wrapped;
+        }
+        let ExprKind::Conditional { then_value, else_value, .. } = &inner.kind else {
+            return None;
+        };
+        let member = match (&then_value.kind, &else_value.kind) {
+            (ExprKind::Null, _) => self.judged_enum(else_value)?,
+            (_, ExprKind::Null) => self.judged_enum(then_value)?,
+            _ => return None,
+        };
+        Some(Ty { nullable: true, ..member })
     }
 
     /// The enum type `expr` is judged as when its recorded type is unknown:
@@ -358,16 +383,29 @@ impl Checker<'_, '_> {
                     .enum_has_member(&enum_name, member)
                     .then(|| Ty::enum_(enum_name))
             }
-            ExprKind::Name(name) => self.binding_judged(name),
+            ExprKind::Name(name) => self.binding_judged(name).filter(|ty| matches!(ty.kind, TyKind::Enum(_))),
+            // An element of a local judged as an array of the enum.
+            ExprKind::Index { base, .. } => match &base.kind {
+                ExprKind::Name(name) => self
+                    .binding_judged(name)
+                    .map(|ty| ty.iterated_element())
+                    .filter(|ty| matches!(ty.kind, TyKind::Enum(_))),
+                _ => None,
+            },
             ExprKind::Unsafe(inner) => self.judged_enum(inner),
             ExprKind::Conditional {
                 then_value,
                 else_value,
                 ..
-            } => {
-                let then_ty = self.judged_enum(then_value)?;
-                (self.judged_enum(else_value)? == then_ty).then_some(then_ty)
-            }
+            } => match (&then_value.kind, &else_value.kind) {
+                // A conditional of such a member and `null` is the nullable
+                // enum.
+                (ExprKind::Null, _) | (_, ExprKind::Null) => self.judged_nullable_conditional(expr),
+                _ => {
+                    let then_ty = self.judged_enum(then_value)?;
+                    (self.judged_enum(else_value)? == then_ty).then_some(then_ty)
+                }
+            },
             _ => None,
         }
     }
@@ -1154,6 +1192,13 @@ impl Checker<'_, '_> {
             }
             if self.name_is_value(first) {
                 let mut ty = self.check_name_read(first, name.span, true);
+                // A local inferred from an imported enum member has that
+                // enum's members and functions, as the module-local twin has.
+                if ty.is_unknown() && !ty.nullable && name.segments.len() >= 2 {
+                    if let Some(judged) = self.binding_judged(first) {
+                        ty = judged;
+                    }
+                }
                 let last = name.segments.len().saturating_sub(1);
                 let mut opaque = None;
                 // A local initialized from a member read on an opaque value
@@ -1354,6 +1399,13 @@ impl Checker<'_, '_> {
         // parameter of that name is a value and is read as one, capture rules
         // included.
         let mut ty = self.check_name_read(first, name.span, true);
+        // A local inferred from an imported enum member is a receiver of that
+        // enum, as the module-local twin is.
+        if ty.is_unknown() && !ty.nullable {
+            if let Some(judged) = self.binding_judged(first) {
+                ty = judged;
+            }
+        }
         let mut opaque = None;
         let mut middle = &name.segments[1..last];
         // A receiver read through a local that holds an opaque member read

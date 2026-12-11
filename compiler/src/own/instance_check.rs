@@ -2823,6 +2823,12 @@ fn dot_call_report(
         _ => None,
     };
     if let Some(field) = structure.and_then(|structure| sema.table.instance_field(structure, name)) {
+        // A call recorded as the intrinsic is judged by the condition audit:
+        // a receiver with fields is no `bool`, so a callable field of that
+        // name reports the condition rule rather than being called.
+        if call.intrinsic {
+            return None;
+        }
         if matches!(field.kind, TyKind::Func(_)) || field.is_unknown() || crate::types::contains_param(&field) {
             return None;
         }
@@ -2843,7 +2849,7 @@ fn dot_call_report(
     if struct_name == Some("Array") && sema.table.function("std.mem", name).is_some() {
         return None;
     }
-    if call.free_candidate || name == "len" {
+    if call.free_candidate || name == "len" || call.intrinsic {
         return None;
     }
     if let Some(module) = struct_name.and_then(|struct_name| struct_module(loaded, struct_name)) {
@@ -4794,7 +4800,18 @@ fn check_opaque_switches(
             let scrutinee = match (operation, scrutinee_rejection) {
                 (_, Some(entry)) => entry.result.clone().unwrap_or_else(Ty::unknown),
                 (Some(operation), None) => {
-                    switch_operation_type(sema, &switch.function, operation, &bindings, &recovered, 0)
+                    let shaped = switch
+                        .shape
+                        .as_ref()
+                        .map(|shape| scrutinee_shape_type(sema, &switch.function, shape, &bindings, &recovered, 0))
+                        .filter(|ty| !open(ty));
+                    shaped.unwrap_or_else(|| {
+                        switch_operation_type(sema, &switch.function, operation, &bindings, &recovered, 0)
+                    })
+                }
+                (None, None) if switch.shape.is_some() => {
+                    let shape = switch.shape.as_ref().expect("a recorded shape");
+                    scrutinee_shape_type(sema, &switch.function, shape, &bindings, &recovered, 0)
                 }
                 (None, _) => resolve_opaque_operand(sema, &switch.function, &switch.operand, &bindings),
             };
@@ -4820,6 +4837,97 @@ fn check_opaque_switches(
         }
     }
     unjudged_labels
+}
+
+/// The type a recorded scrutinee shape has at one instance, as the concrete
+/// scrutinee is typed: a call takes its callee's return type with the type
+/// arguments its argument types bind, a conditional the type both arms
+/// agree on, a negation and an index their operand's (element) type, and an
+/// operation the type [`switch_operation_type`] gives it. Anything still
+/// open, or deeper than the recorded shape's limit, stays unknown.
+fn scrutinee_shape_type(
+    sema: &SemaOutput,
+    function: &str,
+    shape: &crate::sema::ScrutineeShape,
+    bindings: &BTreeMap<String, Ty>,
+    recovered: &impl Fn(Span) -> Option<Ty>,
+    depth: usize,
+) -> Ty {
+    use crate::sema::ScrutineeShape as Shape;
+    if depth >= crate::sema::SCRUTINEE_SHAPE_DEPTH_LIMIT {
+        return Ty::unknown();
+    }
+    let open = |ty: &Ty| ty.is_unknown() || crate::types::contains_param(ty);
+    let inner = |shape: &Shape| scrutinee_shape_type(sema, function, shape, bindings, recovered, depth + 1);
+    match shape {
+        Shape::Typed(ty) => crate::types::substitute(ty, bindings),
+        Shape::Operand(operand) => switch_operand_type(sema, function, operand, bindings, recovered, depth),
+        Shape::Literal | Shape::Unknown => Ty::unknown(),
+        Shape::Negate(operand) => inner(operand),
+        Shape::Index(base) => match inner(base) {
+            ty if matches!(ty.kind, TyKind::Array { .. }) => ty.iterated_element(),
+            ty if matches!(ty.kind, TyKind::Str | TyKind::StaticStr | TyKind::CString) => Ty::scalar(crate::ast::ScalarType::U8),
+            _ => Ty::unknown(),
+        },
+        Shape::Conditional(then_value, else_value) => {
+            let (then_ty, else_ty) = (inner(then_value), inner(else_value));
+            if open(&then_ty) || open(&else_ty) {
+                return Ty::unknown();
+            }
+            if then_ty == else_ty {
+                return then_ty;
+            }
+            crate::types::unify_numeric(&then_ty, &else_ty).unwrap_or(then_ty)
+        }
+        Shape::Arithmetic { span, shift, left, right } => {
+            // An operation the arithmetic audit rejected at this instance
+            // keeps the type the concrete checker recovers for it.
+            if let Some(ty) = recovered(*span) {
+                return ty;
+            }
+            let written: Vec<Ty> = [left, right]
+                .into_iter()
+                .take(if *shift { 1 } else { 2 })
+                .filter(|operand| !matches!(***operand, Shape::Literal))
+                .map(|operand| inner(operand))
+                .collect();
+            if written.is_empty() || written.iter().any(open) {
+                return Ty::unknown();
+            }
+            written.into_iter().find(|ty| !is_switchable(ty)).unwrap_or_else(Ty::i32_ty)
+        }
+        Shape::Call { type_params, params, returns, args } => {
+            if type_params.is_empty() {
+                return returns.clone();
+            }
+            // Only the arguments at parameters that mention a type parameter
+            // bind it; the others keep their declared parameter type.
+            // A literal takes the type the other arguments bind, as in the
+            // call's own inference, so it binds nothing here.
+            let mut bound_params = Vec::with_capacity(args.len());
+            let mut arg_types = Vec::with_capacity(args.len());
+            for (param, arg) in params.iter().zip(args) {
+                if !crate::types::contains_param(param) || matches!(arg, Shape::Literal) {
+                    continue;
+                }
+                let ty = inner(arg);
+                if open(&ty) {
+                    return Ty::unknown();
+                }
+                bound_params.push(param.clone());
+                arg_types.push(ty);
+            }
+            let params = &bound_params;
+            match crate::sema::call::infer_type_args(type_params, params, &arg_types) {
+                Some(inferred) => {
+                    let callee_bindings = crate::types::instance_bindings(type_params, &inferred);
+                    let ty = crate::types::substitute(returns, &callee_bindings);
+                    if open(&ty) { Ty::unknown() } else { ty }
+                }
+                None => Ty::unknown(),
+            }
+        }
+    }
 }
 
 /// True when a value of `ty` may be a concrete `switch` scrutinee: an

@@ -1,7 +1,7 @@
 # G0 leftovers
 
 > **Feature**: Close the eight open G0 issues with check-only changes before G1
-> **Status**: Preflight passed (23 findings resolved, iteration 1); executing
+> **Status**: Done — close-out gate passed (2026-12-12); seven issues fixed, #269 narrowed
 > **Created**: 2026-12-11
 > **Implements**: gh:247, gh:258, gh:260, gh:266, gh:269, gh:286, gh:290, gh:292
 > **Partial issue**: #269 (shape 3 and `c.m.panic()` stay with #203); the qualified `case` label of #258 moves to #150 (AR-18)

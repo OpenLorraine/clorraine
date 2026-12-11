@@ -750,6 +750,78 @@ pub struct OpaqueSwitch {
     /// The spans of the `case` labels. An instance that rejects the
     /// scrutinee does not judge them, as the concrete `switch` does not.
     pub labels: Vec<Span>,
+    /// The scrutinee's shape, when it is a call, a dot call, a conditional,
+    /// a negation, an index, or an operation over such values, so each
+    /// instance can type it as the concrete scrutinee is typed.
+    pub shape: Option<ScrutineeShape>,
+}
+
+/// How deep a scrutinee's shape is recorded and resolved: a deeper part is
+/// unknown, so the instance leaves the scrutinee unjudged rather than
+/// recursing without bound.
+pub const SCRUTINEE_SHAPE_DEPTH_LIMIT: usize = 256;
+
+/// The shape of a generic `switch` scrutinee that an instance types.
+///
+/// Each node keeps what the instance needs to type it: a read keeps its
+/// opaque operand, a call keeps its callee's declared signature, and a
+/// concrete value keeps its type.
+pub enum ScrutineeShape {
+    /// A value with a concrete or type-parameter type.
+    Typed(Ty),
+    /// A member read on an opaque base, or a value whose type is a type
+    /// parameter.
+    Operand(OpaqueOperand),
+    /// A numeric literal, which takes its sibling operand's type.
+    Literal,
+    /// A call of a function: its type parameters, declared parameter types,
+    /// and declared return type, with the arguments' shapes. A dot call is a
+    /// call with the receiver first.
+    Call {
+        /// The callee's type parameter names.
+        type_params: Vec<String>,
+        /// The callee's declared parameter types.
+        params: Vec<Ty>,
+        /// The callee's declared return type.
+        returns: Ty,
+        /// The arguments, the receiver first for a dot call.
+        args: Vec<ScrutineeShape>,
+    },
+    /// A conditional, typed by both arms.
+    Conditional(Box<ScrutineeShape>, Box<ScrutineeShape>),
+    /// A `-` or `~`, typed by its operand.
+    Negate(Box<ScrutineeShape>),
+    /// An element of an array or view.
+    Index(Box<ScrutineeShape>),
+    /// An arithmetic, bitwise, or shift operation.
+    Arithmetic {
+        /// The operation's span, where the arithmetic audit records an
+        /// instance's rejection and the type it recovers.
+        span: Span,
+        /// True for a shift, which takes its left operand's type.
+        shift: bool,
+        /// The left operand.
+        left: Box<ScrutineeShape>,
+        /// The right operand.
+        right: Box<ScrutineeShape>,
+    },
+    /// A value the instance cannot type.
+    Unknown,
+}
+
+impl ScrutineeShape {
+    /// True when the shape's type depends on the instance.
+    pub fn is_opaque(&self) -> bool {
+        match self {
+            Self::Typed(ty) => ty.is_param() || crate::types::contains_param(ty),
+            Self::Operand(_) => true,
+            Self::Literal | Self::Unknown => false,
+            Self::Call { args, .. } => args.iter().any(Self::is_opaque),
+            Self::Conditional(left, right) => left.is_opaque() || right.is_opaque(),
+            Self::Negate(inner) | Self::Index(inner) => inner.is_opaque(),
+            Self::Arithmetic { left, right, .. } => left.is_opaque() || right.is_opaque(),
+        }
+    }
 }
 
 /// One dot call whose receiver is a member read on an opaque base
@@ -774,6 +846,10 @@ pub struct OpaqueDotCall {
     pub free_candidate: bool,
     /// The callee's span, where the concrete lookup reports.
     pub span: Span,
+    /// True when the call is recorded as the `assert` intrinsic: an instance
+    /// whose receiver has a callable field of that name cannot call it,
+    /// because the call is lowered as the intrinsic at every instance.
+    pub intrinsic: bool,
 }
 
 /// One arithmetic, bitwise, or shift operation with an operand whose type

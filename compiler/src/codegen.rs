@@ -624,6 +624,10 @@ impl<'a> Emitter<'a> {
                 Some(RESERVED_WORD_HELP)
             } else if is_header_macro(&signature.name, self.profile) {
                 Some(HEADER_MACRO_HELP)
+            } else if is_header_declaration(&signature.name, self.profile) {
+                Some(HEADER_DECLARATION_HELP)
+            } else if self.mismatches_builtin(signature) {
+                Some(BUILTIN_MISMATCH_HELP)
             } else if self.is_emitted_symbol(&signature.name) {
                 Some(GENERATED_CLASH_HELP)
             } else {
@@ -643,6 +647,18 @@ impl<'a> Emitter<'a> {
                 .with_help(help),
             );
         }
+    }
+
+    /// True when a GCC compile leg of the profile has a built-in function of
+    /// the binding's name whose type differs from the binding's prototype.
+    fn mismatches_builtin(&self, signature: &crate::ast::FuncSignature) -> bool {
+        let returns = self.ffi_c_type(&resolve_ty(&signature.returns, &[], &self.sema.table));
+        let params: Vec<String> = signature
+            .params
+            .iter()
+            .map(|param| self.ffi_c_type(&resolve_ty(&param.ty, &[], &self.sema.table)))
+            .collect();
+        mismatches_builtin(&signature.name, &returns, &params, self.profile)
     }
 
     /// True when `symbol` is the generated initializer `cl_init_<module>` of
@@ -1676,6 +1692,14 @@ const GENERATED_CLASH_HELP: &str = "the compiler generates a C symbol of this na
 /// macro.
 const HEADER_MACRO_HELP: &str = "the target's C headers define this name as a macro, so it cannot be bound with ffi; call it through a standard-library module or a runtime helper";
 
+/// The help of an `ffi` binding whose name the target's headers declare as
+/// a typedef, an object, or an enumerator.
+const HEADER_DECLARATION_HELP: &str = "the target's C headers declare this name as a type, an object, or a constant, so no C function can have it and it cannot be bound with ffi; bind a differently named C wrapper";
+
+/// The help of an `ffi` binding to a built-in function of the target's C
+/// compiler with another type.
+const BUILTIN_MISMATCH_HELP: &str = "the target's C compiler has a built-in function of this name with another type, so this prototype does not build; declare the binding with the built-in's own parameter and return types, or bind a differently named C wrapper";
+
 /// The help of an `ffi` binding whose name the target's C compiler reserves.
 const RESERVED_WORD_HELP: &str = "the target's C compiler reserves this name for a keyword or a built-in name, so no C function can have it and it cannot be bound with ffi";
 
@@ -1758,13 +1782,96 @@ fn is_header_macro(name: &str, profile: Profile) -> bool {
     })
 }
 
+/// The typedef, object, and enumerator names the emitted unit's headers
+/// declare at file scope, one per line in byte order, each followed by a tab
+/// and the space-separated profiles whose compile legs declare it (a
+/// `profile:rc24` entry is one only the rc24 product toolchain declares). A
+/// function of such a name redeclares it as a different kind of symbol.
+const C_DECLS: &str = include_str!("codegen/c_decls.txt");
+
+/// The GCC built-in functions each compile leg's unit does not declare, with
+/// GCC's own type for each. The `@leg` lines come first: each names a leg,
+/// its profile, and the leg's spelling of every C type an `ffi` prototype
+/// uses. Every other line is a built-in's name followed by one
+/// `leg=type` entry per leg that has it. A type is written as GCC prints it,
+/// with no space after a comma or a parenthesis.
+const C_BUILTINS: &str = include_str!("codegen/c_builtins.txt");
+
+/// True when a compile leg of `profile` declares `name` as a typedef, an
+/// object, or an enumerator, so a function prototype of that name does not
+/// build.
+fn is_header_declaration(name: &str, profile: Profile) -> bool {
+    listed_entry(C_DECLS, name).is_some_and(|profiles| {
+        profiles
+            .split(' ')
+            .any(|listed| listed.split_once(':').map_or(listed, |(listed, _)| listed) == profile.name())
+    })
+}
+
+/// True when a GCC compile leg of `profile` has a built-in function `name`
+/// whose type differs from the prototype `returns(params)`, spelled with the
+/// `ffi` ABI typedefs. GCC rejects such a declaration under
+/// `-Werror=builtin-declaration-mismatch`; a declaration with GCC's own type
+/// builds, so it stays bindable. A part with no spelling on a leg (a struct,
+/// a function pointer) counts as different.
+fn mismatches_builtin(name: &str, returns: &str, params: &[String], profile: Profile) -> bool {
+    let Some(entries) = listed_entry(C_BUILTINS, name) else {
+        return false;
+    };
+    for entry in entries.split('\t') {
+        let Some((legs, expected)) = entry.split_once('=') else {
+            continue;
+        };
+        for leg in legs.split(',') {
+            let Some(spellings) = builtin_leg(leg, profile) else {
+                continue;
+            };
+            if spelled_type(spellings, returns, params).as_deref() != Some(expected) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// The prototype `returns(params)` in a leg's GCC spelling, or `None` when
+/// a part has no spelling on that leg.
+fn spelled_type(spellings: &str, returns: &str, params: &[String]) -> Option<String> {
+    let spell = |c_type: &str| {
+        spellings
+            .split('\t')
+            .find_map(|pair| pair.split_once('=').filter(|(abi, _)| *abi == c_type).map(|(_, gcc)| gcc))
+    };
+    let returns = spell(returns)?;
+    let spelled: Option<Vec<&str>> = params.iter().map(|param| spell(param)).collect();
+    let spelled = spelled?;
+    let params = if spelled.is_empty() { "void".to_owned() } else { spelled.join(",") };
+    Some(format!("{returns}({params})"))
+}
+
+/// The type spellings of the GCC leg `leg` when it compiles `profile`'s
+/// units, from its `@leg` line.
+fn builtin_leg(leg: &str, profile: Profile) -> Option<&'static str> {
+    C_BUILTINS.lines().take_while(|line| line.starts_with('@')).find_map(|line| {
+        let mut fields = line.splitn(4, '\t');
+        let (_, name, leg_profile, spellings) = (fields.next()?, fields.next()?, fields.next()?, fields.next()?);
+        (name == leg && leg_profile == profile.name()).then_some(spellings)
+    })
+}
+
 /// The profiles the macro list names for `name`, when it lists the name.
+fn listed_macro_profiles(name: &str) -> Option<&'static str> {
+    listed_entry(C_MACROS, name)
+}
+
+/// The text after the first tab of the line of `list` whose first field is
+/// `name`, when the list has one.
 ///
-/// The list is sorted by name, so the embedded text is binary-searched in
+/// Each list is sorted by name, so the embedded text is binary-searched in
 /// place by line, as [`is_listed_c_name`] searches the name list: a lookup
 /// parses and allocates nothing.
-fn listed_macro_profiles(name: &str) -> Option<&'static str> {
-    let text = C_MACROS.as_bytes();
+fn listed_entry(list: &'static str, name: &str) -> Option<&'static str> {
+    let text = list.as_bytes();
     let key = name.as_bytes();
     // Every line that starts before `low` sorts below `name`; every line that
     // starts at or after `high` sorts above it.
@@ -1783,7 +1890,7 @@ fn listed_macro_profiles(name: &str) -> Option<&'static str> {
         let listed = line.split(|&byte| byte == b'\t').next().unwrap_or(line);
         match listed.cmp(key) {
             std::cmp::Ordering::Equal if !listed.is_empty() => {
-                let (_, profiles) = C_MACROS[start..end].trim_end_matches('\r').split_once('\t')?;
+                let (_, profiles) = list[start..end].trim_end_matches('\r').split_once('\t')?;
                 return Some(profiles);
             }
             std::cmp::Ordering::Equal | std::cmp::Ordering::Less => low = (end + 1).min(high),

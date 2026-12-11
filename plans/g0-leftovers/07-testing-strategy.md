@@ -26,6 +26,12 @@ All specification tests live in `compiler/tests/g0_leftovers_spec_test.rs` (AR-1
 | ST-16 | Regression controls: the existing `E10222` forms (`f64`, `f32`, `T = f64`, `static str`), `if (id(c.v))` | Unchanged. | R8 |
 | ST-17 | Base (plan baseline `clc`, `22a7d2e9`) against head: emitted C for `spec/tests/{corpus,run,staged,compile-fail}`, examples, benchmarks, fuzz inputs, on `host`, `hosted-amiga`, `hosted-amiga-13` and `freestanding` | Programs accepted by both are byte-identical; programs rejected by both keep identical stderr. Any status change is only in an ST input shape; newly rejected programs write no C. | AR-14 |
 
+## Execution notes
+
+- ST-16's `if (id(c.v))` control is not pinned: that condition is accepted (a pre-existing #203 gap found in testing, documented); the suite pins `if (ok ? c.v : c.w)` instead.
+- ST-09's raw-pointer row (SR-002) pins `E10200` at the instance; ST-15 also covers dot calls at `bool` and enum members and `c.xs[0] * 2` at an integer member; ST-07 gains loop elements (`for (x in [Color.red, Color.blue])`, CR-01).
+- The final suite has 60 tests.
+
 ## Red-phase evidence
 
 Run each phase's new cases against the phase-baseline sources before its fix. Every R-case fails for the reason its row states (acceptance, or the stated baseline code); every unchanged control passes. A crash, harness error, or skip does not count as red. Record the red tree, the test blob and the counts in the execution plan.
