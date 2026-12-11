@@ -111,6 +111,13 @@ pub(super) struct Binding {
     /// view, so the escape checks recognize it without matching on the
     /// generated spelling.
     pub(super) generated: bool,
+    /// True for a generated owner the function keeps until it returns.
+    ///
+    /// A call argument's owner, a literal read base, and an adopted view
+    /// backing move to the function body scope, so a view of them stays valid
+    /// for the rest of the function. Every other generated owner is released
+    /// at the end of the block or statement that made it.
+    pub(super) kept_owner: bool,
     /// True when a lifted lambda's capture points at storage that dies with
     /// the enclosing frame.
     ///

@@ -183,16 +183,20 @@ Examples include:
 - A few `assert` and `panic` dot calls are still rejected where the free
   form works: `x.panic()` with `x: T` and `c.v.assert(m)` with `c: T`; call
   the free form (issue #269).
-- Inside `unsafe`, a store through the implied dereference of a `raw`
-  parameter (`p.f = 4`) reports `E10024`; write `(*p).f = 4` (issue #284).
-- An `unsafe` prefix does not cover a bare dereference target:
-  `unsafe *p = 6;` reports `E10600`; use `unsafe { *p = 6; }` (issue #288).
+- Inside `unsafe`, a store through a raw field of a read-only parameter
+  (`h.ptr.f = 4`) reports `E10024`, and one through a `const` raw local
+  (`q.f = 4`) reports `E10023`; write `(*h.ptr).f = 4` or `(*q).f = 4`
+  (issue #290).
 - On `host`, text printed before a `panic` or runtime fault is lost when
   stdout is piped or redirected to a file (issue #287).
-- Inside `unsafe`, storing a view of a temporary through a raw dereference
-  (`*pv = stringOf("temp")`) releases the temporary when the statement ends,
-  so the stored view dangles; store a view of a named `String` instead
-  (issue #283).
+- A view of a compiler-generated owner or temporary stored through a raw
+  pointer (`*pv = stringOf("t")`) reports `E10030`, even when it is read
+  inside the same `unsafe` block. A call argument's owner stored through a
+  local raw pointer that names storage outside the function is still
+  accepted and dangles after the function returns. Store a view of a named
+  `String` instead (issue #283).
+- A template stored as a view through a raw dereference
+  (`*pv = $"t{n}"`) leaks its text (issue #289).
 - `readFile` and `writeBytes` with a view of 2 GiB or more transfer nothing:
   `readFile` returns `0`, as at end of file; read in smaller chunks
   (issue #272).

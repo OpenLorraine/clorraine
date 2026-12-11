@@ -1967,11 +1967,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     } => operand,
                     _ => unreachable!("a raw store target roots at a dereference"),
                 };
-                // A prefix `unsafe` on a projected target covers the
-                // dereference exactly as the enclosing block does. A bare
-                // prefix target keeps its existing limitation.
-                let prefixed =
-                    !projections.is_empty() && has_unsafe_prefix(target);
+                // A prefix `unsafe` on the target covers the dereference
+                // exactly as the enclosing block does, whether the target is
+                // the bare dereference or a member or element over it. The
+                // right-hand side keeps its own `unsafe` judgment.
+                let prefixed = has_unsafe_prefix(target);
                 if prefixed {
                     self.unsafe_depth += 1;
                 }
@@ -2195,6 +2195,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         }
                     }
                 };
+                if compound.is_none() && is_view_like(&element_ty) {
+                    let frame_root = self.frame_local_root(self.place_target(pointer_expr));
+                    self.check_raw_store_backing(&stored, frame_root, value.span);
+                }
                 self.emit(Statement::StorePointer {
                     pointer,
                     value: stored,
@@ -2527,6 +2531,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     let place = self.target_place(&PlaceTarget::Local(id, projections.clone()));
                     self.emit_assigned(target, place, &target_ty, value, compound)
                 };
+                // A caller slot, a global container, and a loop escape were
+                // judged above, so their store keeps that single report.
+                if compound.is_none()
+                    && !caller_slot
+                    && !loop_escape_reported
+                    && !matches!(alias_root, Some(PlaceTarget::Global(..)))
+                    && is_view_like(&target_ty)
+                    && self.target_crosses_raw(target)
+                {
+                    if let Some(stored) = &lowered {
+                        let frame_root = self
+                            .frame_local_root(Some(PlaceTarget::Local(id, projections.clone())));
+                        self.check_raw_store_backing(stored, frame_root, value.span);
+                    }
+                }
                 // The store was rejected as a loop escape before its fresh root
                 // was bound; the owners the lowered value reads are that
                 // escape's owners, so their liveness report is withheld.
@@ -3922,6 +3941,115 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         false
     }
 
+    /// True when a store target reaches its storage through a raw pointer:
+    /// a base on the target's member and element chain has a raw type.
+    fn target_crosses_raw(&self, target: &Expr) -> bool {
+        self.target_chain(target).1
+    }
+
+    /// The type of a store target's chain position, and whether the chain
+    /// up to it crosses a raw pointer.
+    ///
+    /// The type stage records a member base through a raw pointer as its
+    /// pointee, so the walk starts from the root binding's declared type and
+    /// steps through each member, as the place walk does. An element takes
+    /// its own recorded type, which is the element's.
+    fn target_chain(&self, expr: &Expr) -> (Ty, bool) {
+        match &expr.kind {
+            ExprKind::Member { base, name } => {
+                let (base_ty, crosses) = self.target_chain(base);
+                let raw = matches!(base_ty.kind, TyKind::Raw(_));
+                (self.member_type(&base_ty, name), crosses || raw)
+            }
+            ExprKind::Index { base, .. } => {
+                let (base_ty, crosses) = self.target_chain(base);
+                let raw = matches!(base_ty.kind, TyKind::Raw(_));
+                let ty = self.recorded_ty(expr).unwrap_or_else(Ty::unknown);
+                (ty, crosses || raw)
+            }
+            ExprKind::Unsafe(inner) => self.target_chain(inner),
+            // A name, or a dotted path whose head is a binding, names a root
+            // binding and the fields selected from it.
+            _ => {
+                let (root_ty, projections) = match self.place_target(expr) {
+                    Some(PlaceTarget::Local(id, projections)) => {
+                        (self.bindings[id].ty.clone(), projections)
+                    }
+                    Some(PlaceTarget::Global(id, projections)) => (
+                        self.program
+                            .globals
+                            .get(&id)
+                            .map(|global| global.ty.clone())
+                            .unwrap_or_else(Ty::unknown),
+                        projections,
+                    ),
+                    None => return (self.recorded_ty(expr).unwrap_or_else(Ty::unknown), false),
+                };
+                let mut current = root_ty;
+                let mut crosses = false;
+                for projection in &projections {
+                    crosses |= matches!(current.kind, TyKind::Raw(_));
+                    current = match projection {
+                        ir::Projection::Field(field) => self.member_type(&current, field),
+                        ir::Projection::Element(_) | ir::Projection::ElementTemp(_) => {
+                            Ty::unknown()
+                        }
+                    };
+                }
+                (current, crosses)
+            }
+        }
+    }
+
+    /// True when a raw store's pointer is read from a local of this frame.
+    ///
+    /// A `for (borrow e in xs)` element alias is judged at the container it
+    /// names. A parameter, a capture, a global, and a pointer computed by any
+    /// other expression are not frame locals.
+    fn frame_local_root(&self, root: Option<PlaceTarget>) -> bool {
+        let Some(PlaceTarget::Local(id, _)) = root else {
+            return false;
+        };
+        let id = match &self.bindings[id].alias_root {
+            Some(PlaceTarget::Local(container, _)) => *container,
+            Some(PlaceTarget::Global(..)) => return false,
+            None => id,
+        };
+        self.bindings[id].kind == BindingKind::Local && self.bindings[id].base.is_none()
+    }
+
+    /// Rejects a view stored through a raw pointer whose backing is a
+    /// compiler-generated owner or temporary released before the target can
+    /// be read.
+    ///
+    /// The checker cannot see where a raw pointer points, so the stored view
+    /// must outlive whatever the pointer names. Through a pointer held by a
+    /// frame local, an owner the function keeps until it returns is accepted.
+    /// Any other pointer may name storage that outlives the frame, so no
+    /// generated owner backs the view long enough. A statement temporary dies
+    /// with its statement wherever the pointer points. The store reports
+    /// once, at the value.
+    fn check_raw_store_backing(&mut self, stored: &Value, frame_root: bool, span: Span) {
+        let owners: Vec<usize> = self
+            .lowered_owner_bindings(stored)
+            .into_iter()
+            .filter(|owner| !(frame_root && self.bindings[*owner].kept_owner))
+            .collect();
+        if owners.is_empty() && self.lowered_temp_owners(stored).is_empty() {
+            return;
+        }
+        let subject = super::liveness::owner_subject("", true);
+        self.error(
+            "E10030",
+            format!("borrow of {subject} does not live long enough"),
+            "finish the use before the owner's scope ends",
+            span,
+        );
+        if self.report_diagnostics {
+            self.reported_escape_owners.extend(owners);
+        }
+    }
+
     fn check_escaping_view_store(
         &mut self,
         value: &Expr,
@@ -4939,6 +5067,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
             }
         }
+    }
+
+    /// True when an assignment to a local or parameter place goes through
+    /// the binding's own `raw` pointer.
+    ///
+    /// A raw binding holds the pointer, not the memory it names: a field or
+    /// element store (`p.f = v`, `p[i] = v`) writes the pointee, as the
+    /// explicit `(*p).f = v` does. Only a write with no projection reaches the
+    /// binding itself.
+    pub(super) fn writes_through_raw_binding(&self, id: usize, projections: &[ir::Projection]) -> bool {
+        !projections.is_empty() && matches!(self.bindings[id].ty.kind, TyKind::Raw(_))
     }
 
     /// True when an assignment to a global place goes through a `raw` pointer.

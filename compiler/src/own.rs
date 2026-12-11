@@ -1934,6 +1934,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             base: None,
             alias_root: None,
             generated: false,
+            kept_owner: false,
             capture_dies_with_frame: false,
             capture_caller_slot: false,
             capture_read_only: false,

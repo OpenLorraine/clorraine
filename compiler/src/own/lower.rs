@@ -2107,6 +2107,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 base: Some(base),
                 alias_root: None,
                 generated: false,
+                kept_owner: false,
                 capture_dies_with_frame: capture_dies
                     .get(&info.name)
                     .copied()
@@ -7514,7 +7515,11 @@ fn pointer_capture_needed(&self, value: &Value) -> bool {
         // A defer body's owner keeps the block's own cleanup: the deferred
         // copy runs from every cleanup edge, so a body-scope release would run
         // once for the whole program instead of once per execution.
-        if self.scopes.len() <= 1 || self.defer_body {
+        if self.defer_body {
+            return;
+        }
+        self.bindings[id].kept_owner = true;
+        if self.scopes.len() <= 1 {
             return;
         }
         let innermost = self.scopes.len() - 1;

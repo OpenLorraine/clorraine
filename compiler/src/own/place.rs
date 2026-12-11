@@ -180,7 +180,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             );
             return;
         }
-        if self.is_readonly_param(id) {
+        // A field or element write through a raw parameter's own pointer
+        // writes the pointee, which the read-only mode does not cover.
+        if self.is_readonly_param(id) && !self.writes_through_raw_binding(id, projections) {
             let name = binding.name.clone();
             self.report_state_once(
                 id,

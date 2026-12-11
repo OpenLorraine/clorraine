@@ -85,6 +85,18 @@ whose C built and ran before.
   or volatile access to the right of an `unsafe`-prefixed target
   (`unsafe (*p).f = *q;`) built before; the prefix covers only the target,
   so write `unsafe (*p).f = unsafe *q;` or use an `unsafe { }` block.
+- A view stored through a raw pointer (`*pv = v`, `pv[i] = v`,
+  `q.names[0] = v`, `h.ptr[0] = v`) reports `E10030 borrow of a
+  compiler-generated owner does not live long enough` when a
+  compiler-generated owner or temporary that is released before the target
+  can be read backs it (#283). Through a pointer held by a local of the
+  function, a backing the function keeps until it returns (a call argument,
+  as in `*pv = view(stringOf("x"))`) is still accepted; through a parameter,
+  a capture, a global, or a call result, no generated backing is. These
+  stores left a dangling view. **Breaking:** a read of the stored view inside
+  the same `unsafe` block (`unsafe { *pv = stringOf("t"); println(v); }`)
+  built and ran before; keep the value in a named `String` that outlives
+  every read of the stored view.
 - Paths continued past an enum member report `E10212` at the first bad
   part, including in an array extent or enum initializer. Paths that use
   the built-in `Box` type as a value or receiver report `E10219`
@@ -231,6 +243,14 @@ Programs that were already rejected now report each cause once.
 
 ### Fixed
 
+- Inside `unsafe`, a field or element store through a raw parameter's own
+  pointer (`p.f = 4`, `p.f += 3`, `p[1] = 4`, also with a `const` parameter)
+  writes the pointee; it reported `E10024` (#284). A write to the parameter
+  itself (`p = q`) keeps `E10024`.
+- An `unsafe` prefix covers a bare dereference target: `unsafe *p = 6;`,
+  `unsafe *p += 1;`, and `(unsafe *p) = 6;` build and run as their
+  `unsafe { }` block forms do; they reported `E10600` (#288). The right-hand
+  side keeps its own `unsafe` judgment.
 - `setDma` in `std.amiga.custom` switches copper DMA. Its register overlay
   sat at `$DFF000` (`BLTDDAT`) and read-modify-wrote it without the
   set/clear bit, so `DMACON` never changed. It now writes `DMACON`
