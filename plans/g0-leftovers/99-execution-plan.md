@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-11
-> **Progress**: 18/19 tasks (95%)
+> **Progress**: 19/19 tasks (100%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `22a7d2e9` (`develop`)
 > **Plan baseline tree**: `22a7d2e9` itself (execution began before a preflight commit; PF-020). Its `clc` is built at `build/tmp/g0/base-target/debug/clc` for ST-17.
@@ -99,7 +99,7 @@ Reference: [Design](03-01-checks.md) R8 · AR-12
 
 - [x] 5.1.1 Run the whole-diff correctness, semantics, memory-safety and emission-integrity reviews in waves of two; repair findings. Reconcile `CHANGELOG.md`, both limitations pages, the release index and the roadmap; check the changed links. ✅ (completed: 2026-12-12 00:40; whole-diff close-out review: no critical; CR-01 fixed in code (loop elements judged), CR-02..CR-08 fixed or documented (#199, #203 comments); suite 60/60; CHANGELOG, both limitations pages, release index and roadmap reconciled)
 - [x] 5.1.2 Preview and run the close-out `make gate BASE=<plan baseline>` (plus `make site-check` if a changed public page is not selected); record the evidence. Commit. ✅ (completed: 2026-12-12 00:40; the same gate is the close-out gate: its legs equal the selection from 22a7d2e9 and run the full suites on the final tree; phase 1 had its own gate. ST-17 over phases 1-4 from 22a7d2e9: 944 jobs, 0 differences)
-- [ ] 5.1.3 Deliver (AR-04): one batched push of `develop`; close each fully fixed issue with evidence and set its project card to Done; comment the residual on any issue that stays open.
+- [x] 5.1.3 Deliver (AR-04): one batched push of `develop`; close each fully fixed issue with evidence and set its project card to Done; comment the residual on any issue that stays open. ✅ (completed: 2026-12-12 00:41; pushed develop 22a7d2e9..14f16473; closed #247 #258 #260 #266 #286 #290 #292 with evidence, cards Done; #269 commented and kept open for its post-G4 residuals; qualified label recorded on #150)
 
 **Verify (gate)**: `make gate BASE=<plan baseline>`
 
