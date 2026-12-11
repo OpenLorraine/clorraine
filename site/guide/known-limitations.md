@@ -190,8 +190,9 @@ Examples include:
 - On `host`, text printed before a `panic` or runtime fault is lost when
   stdout is piped or redirected to a file (issue #287).
 - A view of a compiler-generated owner or temporary stored through a raw
-  pointer (`*pv = stringOf("t")`) reports `E10030`, even when it is read
-  inside the same `unsafe` block. A call argument's owner stored through a
+  pointer (`*pv = stringOf("t")`) reports `E10030`, even when every read
+  happens while the owner is still alive (in the same `unsafe` block, or
+  before the function returns). A call argument's owner stored through a
   local raw pointer that names storage outside the function is still
   accepted and dangles after the function returns. Store a view of a named
   `String` instead (issue #283).

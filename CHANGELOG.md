@@ -93,12 +93,15 @@ whose C built and ran before.
   function, a backing the function keeps until it returns (a call argument,
   as in `*pv = view(stringOf("x"))`, outside any loop or `defer` block) is
   still accepted; through a parameter, a capture, a global, or a call
-  result, no generated backing is. These stores left a dangling view.
-  **Breaking:** a read of the stored view inside the same `unsafe` block
-  (`unsafe { *pv = stringOf("t"); println(v); }`), and a call argument's
-  view stored on every pass of a loop through the same pointer, built and
-  ran before; keep the value in a named `String` that outlives every read
-  of the stored view.
+  result, no generated backing is. Most of these stores left a dangling
+  view. **Breaking:** three kinds of rejected store built and ran before: a
+  read of the stored view inside the same `unsafe` block
+  (`unsafe { *pv = stringOf("t"); println(v); }`), a call argument's view
+  stored on every pass of a loop through the same pointer, and a call
+  argument's view stored through a parameter, capture, global, or call
+  result and read only before the function returns
+  (`unsafe { *p = view(stringOf("x")); println(*p); }`). Keep the value in
+  a named `String` that outlives every read of the stored view.
 - Paths continued past an enum member report `E10212` at the first bad
   part, including in an array extent or enum initializer. Paths that use
   the built-in `Box` type as a value or receiver report `E10219`
