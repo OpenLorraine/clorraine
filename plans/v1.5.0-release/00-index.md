@@ -54,6 +54,12 @@ over every store index before the right-hand side (AR-44, extended). Each
 keeps the C of every program that stays accepted unchanged, except the guard's
 field calls, which emitted the intrinsic before.
 
+For the Candidate close-out (owner, 2026-12-11), the approved ownership
+exceptions are the concrete `cstring` panic receiver read and one ordinary RHS
+read walk for explicit raw-dereference stores. See
+[AR-04 and AR-05](../v1.5.0-candidate-closeout/00-ambiguity-register.md) for the
+accepted-program emission boundary and the stop conditions.
+
 ## Accepted 1.5.0 scope
 
 ### B1 — before the gate
@@ -129,6 +135,7 @@ and no G1–G4 work before B1+G0 is green.
 | [front-end-diagnostics](../front-end-diagnostics/00-index.md) | #215, #219, #222, #167, #228, #172, #176, #177, #193 (stack), #225 (narrowed), #226, #227 | Done 2026-12-07: 44/44; close-out gate + `make asan` passed; #193 stays open for B2 |
 | [v1.5.0-candidate-fixes](../v1.5.0-candidate-fixes/00-index.md) | #240, #234, #66, #241, #103, #194, #224, #229, #230, #231, #232, #233, #235, #236, #237 | Done 2026-12-09: 37/37; fourteen fixed; #236 deferred to G4 by the owner (AR-21); close-out `make gate` (asan + verify) passed; follow-ups filed #244–#258 ([findings](../v1.5.0-candidate-fixes/05-findings.md)); deferred #242, #101, #238, #239, #243 (G4) |
 | [b1-g0-completion](../b1-g0-completion/00-index.md) | G0: #258 (narrowed), #244, #246–#250, #252; B1: #126, #127, #105, #107, #256, #39, #257, #251; #92 (WS5-015, -019, -020, -021), #93 (WS6-003, -005), #88 (WS0-001) | Done 2026-12-10: 40/40; close-out review and close-out `make gate` (asan, verify, site-check) passed; 14 issues closed, #92 and #88 closed, #93 ticked. Owner: fix the Candidate set (#269, #270, #271, #280, #281 after its spec ruling, #282) before `release-1.5.0`. Follow-ups #259–#280 filed ([findings](../b1-g0-completion/05-findings.md)) |
+| [v1.5.0-candidate-closeout](../v1.5.0-candidate-closeout/00-index.md) | #269 concrete `cstring`, #270/#262, #271, #280, #281, #282/#265, #264 documentation and #275 registry | [Plan Preflighted](../v1.5.0-candidate-closeout/00-preflight-report.md) 2026-12-11; 18 findings resolved, 0/28 tasks. Release waits for verified #281 and the rest of the approved scope. Generic #269 stays open with #203. |
 | `open-vsx` | #97 | Dropped by the owner 2026-12-08 (closed as not planned) |
 | `release-1.5.0` | version, docs, site, acceptance | all of the above |
 
@@ -197,6 +204,7 @@ R12 module fills and footprint (#68, #180), R13 templates and `Array` (#84,
 | #199 | Carry the inferred local type to C emission so a valid read through the local builds and runs; today the local is emitted as `i32`, so a struct member fails the C build and a float member is silently truncated. |
 | #203 | Resolve valid opaque-receiver dot calls before emission; discover the generic instance and use its signature and symbol. |
 | #217 | Propagate the valid arithmetic result type to its destination and the emitter so the unsigned cases type-check and build. |
+| #269 (generic residual) | Revisit bare `T.panic()`, opaque-member `assert`, and instance callable-field precedence with #203 when per-instance callee identity can reach lowering. The concrete `cstring` fix is a v1.5.0 prerequisite. |
 
 ### Filed by b1-g0-completion
 

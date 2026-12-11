@@ -1,0 +1,143 @@
+# Execution Plan: v1.5.0 Candidate close-out
+
+> **Parent**: [Index](00-index.md)
+> **Last Updated**: 2026-12-11 02:52
+> **Progress**: 0/28 tasks (0%)
+> **CodeOps Artifact Schema**: 1
+> **Discovery baseline**: `fec22d59` (`develop`); record the actual plan baseline before execution
+
+## Implementation Phases
+
+| Phase | Scope | Tasks |
+|---|---|---:|
+| 1 | Compiler diagnostic parity | 7 |
+| 2 | Ownership read repairs | 7 |
+| 3 | Amiga behavior and metadata | 9 |
+| 4 | Close-out and release handoff | 5 |
+
+> **Execution rule:** This checklist is the only task-progress record. On
+> implementation mark `[~]` with an `implemented:` timestamp; after verification
+> promote to `[x]` with a `completed:` timestamp. Update the header immediately
+> after each task. Resume the first `[~]`, otherwise the first `[ ]`. Mark `[!]`
+> with `Blocked:` and a reason when progress needs an owner decision. Record
+> all baselines and verification evidence here or in the findings ledger.
+
+**Task verify**: `make -C docker exec CMD="cargo test --test b1_g0_completion_spec_test -- --test-threads=1"`
+
+**Task verify evidence**: Preflight ran this invariant check on `fec22d59`:
+26 passed. Run it on the candidate along with the required check on each
+task line, using the [testing strategy](07-testing-strategy.md#verification-commands).
+A verified spec-author or red task records scratch evidence only; the
+live candidate does not contain deliberately red tests. Keep authoring,
+red and implementation tasks separate. For a green checkpoint, copy the
+exact red-tested assets with the fix only after its focused checks pass.
+Use normal full-gate fallback on shared infrastructure or scope changes,
+the phase gate at phase exit, and the whole-plan gate at close-out.
+
+### Start conditions
+
+Complete the independent plan preflight required by the
+[release roadmap](../v1.5.0-release/00-index.md), record the plan baseline,
+and apply the [testing controls](07-testing-strategy.md#shared-host-and-oracle-controls)
+through all phases. Re-evaluate the limitations pages after every change;
+update them in the same change where the evidence alters a limitation.
+The [owner's rulings](00-ambiguity-register.md) define the authorized
+specification and pre-IR exceptions. Use the project quality profile, keep
+CI usage low and request owner rulings on critical or major findings.
+
+## Phase 1: Compiler diagnostic parity
+
+> **Phase baseline tree**: Record at phase start.
+> **Reasoning**: high — resolution precedence, nullable operands and deferred instance diagnostics
+
+Reference: [Compiler checks](03-01-compiler-checks.md) · R1, R4, R5 · AR-02, AR-03, AR-06, AR-11
+
+### Session 1.1: Specification tests
+
+- [ ] 1.1.1 [spec-author] Write arity, message, evaluation and compatibility tests in scratch — `compiler/tests/candidate_diagnostics_spec_test.rs` (ST-01–ST-05). Verify with the suite's `--no-run` build.
+- [ ] 1.1.2 [spec-author] Add path, constant-context and condition cases to the scratch suite (ST-06–ST-09). Verify with `--no-run`.
+- [ ] 1.1.3 Run the scratch suite against baseline sources. Verify the exact expected red and the compatibility controls; record the red-overlay tree.
+
+### Session 1.2: Implementation
+
+- [ ] 1.2.1 In scratch, implement the intrinsic and arithmetic checks via `compiler/src/sema/{expr,call,ops}.rs` and the existing ownership narrowing and instance audit. Reject continued paths after lookup, including existing constant validation in `compiler/src/sema/items.rs`. Apply the approved `spec/grammar.ebnf.md` and `spec/04-expressions.md` edits. Verify ST-01–ST-09 and `./spec/check.sh` before landing the tests, fix, affected limitations and changelog together.
+- [ ] 1.2.2 Verify the phase checkpoint against the B1/G0, null and one-argument baseline oracles and ST-21's affected case/profile matrix. Record green and the unchanged opaque projected and aliased/qualified enum C limitations.
+
+### Session 1.3: Hardening and gate
+
+- [ ] 1.3.1 Run correctness, semantics and emission review (ST-21), plus memory-safety review where ownership reads changed. Verify fixes with the focused green suite and repeat affected C evidence.
+- [ ] 1.3.2 Preview and run the phase selector; record ST-22.
+
+**Verify (gate)**: `make gate BASE=<phase 1 baseline tree>`
+
+## Phase 2: Ownership read repairs
+
+> **Phase baseline tree**: Record after phase 1 is verified.
+> **Reasoning**: xhigh — moves, views, call reads and evaluation order
+
+Reference: [Ownership read repairs](03-01-compiler-checks.md#ownership-read-repairs-r2-r3-ar-04-ar-05) · R2, R3 · AR-04, AR-05
+
+### Session 2.1: Specification tests
+
+- [ ] 2.1.1 [spec-author] Write concrete `cstring` read controls in scratch — `compiler/tests/candidate_read_checks_spec_test.rs` (ST-10–ST-11). Verify with `--no-run`.
+- [ ] 2.1.2 [spec-author] Add raw-store rejection, content and evaluation controls to the scratch suite (ST-12–ST-16). Verify with `--no-run`.
+- [ ] 2.1.3 Run the scratch suite against baseline sources. Verify the exact expected red and the compatibility controls; record the red-overlay tree.
+
+### Session 2.2: Implementation
+
+- [ ] 2.2.1 In scratch, fix concrete `cstring` panic via `compiler/src/sema/call.rs` and `compiler/src/own/{expr,call_check}.rs` and the raw-store RHS read via `compiler/src/own/expr.rs`. Verify ST-10–ST-16, then land the tests, fix, limitations and changelog together.
+- [ ] 2.2.2 Verify the phase checkpoint with the existing ownership/intrinsic oracles, ST-21's affected profile matrix, and the valid ownership controls under the sanitizer runners. Record green.
+
+### Session 2.3: Hardening and gate
+
+- [ ] 2.3.1 Run correctness, memory-safety, emission-integrity and semantics reviews in waves of two. Verify findings with the focused green suite, sanitizer controls and base/head comparisons (ST-21).
+- [ ] 2.3.2 Preview and run the phase selector; record ST-22.
+
+**Verify (gate)**: `make gate BASE=<phase 2 baseline tree>`
+
+## Phase 3: Amiga behavior and metadata
+
+> **Phase baseline tree**: Record after phase 2 is verified.
+> **Reasoning**: high — chipset state, documentation contract and profile evidence
+
+Reference: [Amiga corrections](03-02-amiga-corrections.md) · R6, R7 · AR-01, AR-07, AR-10
+
+### Session 3.1: Specification tests
+
+- [ ] 3.1.1 [spec-author] Author the DMA case in scratch — `examples/robustness/protocol/dma-control.clo`, `docker/scripts/a500-fault-cleanup-smoke.sh` and one `Amiga13` inventory row in `compiler/tests/amiga_protocol_spec_test.rs` (ST-17). Verify with `bash -n` and the protocol suite.
+- [ ] 3.1.2 [spec-author] Write the separate vocabulary and renderer checks in scratch — `tools/amiga-sdk/registry_test.sh` (ST-19). Verify `bash -n`; record the ST-18 clipping comparison.
+- [ ] 3.1.3 Run the A500 and registry checks in the red overlay against baseline implementations. Verify the named DMA mismatch, restoration and guest completion; verify each TSV and renderer failure separately. Record the red-overlay tree.
+
+### Session 3.2: Implementation
+
+- [ ] 3.2.1 In scratch, fix `stdlib/std.amiga.custom.clo` and verify ST-17's focused A500 green. Then refresh only the `CustomRegs` row of `compiler/tests/fixtures/deep_type_walks/base-sizes.txt` before any workspace gate. Correct the authorized examples in `spec/07-structs.md`, `spec/appendix-amiga.md`, `spec/appendix-stdlib.md`, the volatile-MMIO corpus README, and `site/language/mmio.md`; verify ST-20 and ST-21's DMA access check. Land the tests, inventory, wrapper, pin and affected docs in one checkpoint, excluding unfinished registry assets.
+- [ ] 3.2.2 Correct the screen-drawing contract — `stdlib/std.amiga.graphics.clo`, the authorized §9 paragraph in `spec/appendix-stdlib.md`, and the affected limitations and changelog. Verify ST-18 and `./spec/check.sh`.
+- [ ] 3.2.3 In scratch, update `tools/amiga-sdk/registry.sh`, the two SDK TSVs, `docs/amiga-sdk/README.md`, and the public minimums and derived counts listed in the [registry design](03-02-amiga-corrections.md#registry-minimums-r7-ar-01). Regenerate `docs/amiga-sdk/coverage.md` using `make sdk-registry`. Verify ST-19 before landing the test, renderer, TSVs, generated table and docs together.
+- [ ] 3.2.4 Verify all three checkpoints together. Run `./spec/check.sh`, the SDK registry and protocol tests, and `make corpus-amiga`; record ST-17–ST-20 evidence with the observed ROM and profile.
+
+### Session 3.3: Hardening and gate
+
+- [ ] 3.3.1 Run correctness and `amiga-platform-reviewer` reviews, including case isolation/restoration, the layout pin, registry evidence and C blast radius. Verify findings with the focused Amiga and metadata controls.
+- [ ] 3.3.2 Preview and run the phase selector with the comparison-mode snapshot controls; record ST-22.
+
+**Verify (gate)**: `make gate BASE=<phase 3 baseline tree>`
+
+## Phase 4: Close-out and release handoff
+
+> **Phase baseline tree**: Record after phase 3 is verified; close-out uses the plan baseline.
+> **Reasoning**: high — whole-change verification and disposition of open issues
+
+- [ ] 4.1.1 Run the whole-diff correctness, semantics, memory-safety, emission-integrity and Amiga-platform reviews in waves of two. Verify review fixes and account for all emission differences through ST-21.
+- [ ] 4.1.2 Reconcile `CHANGELOG.md`, `docs/known-limitations.md`, `site/guide/known-limitations.md`, the release index and the roadmap. Verify the documentation against the tested profiles, ROMs and approved #269 deferral; check modified links.
+- [ ] 4.1.3 Preview and run the close-out selector from the plan baseline with comparison-mode snapshot controls; run the site Markdown build if not selected (ST-22).
+- [ ] 4.1.4 Record issue evidence. Request the owner's closure and project-card rulings; #269 remains open for its three generic cases. Apply authorized tracker changes and search for duplicates before filing any new finding (AR-09).
+- [ ] 4.1.5 Record the release handoff after verified #281 and the other acceptance criteria. Leave installer acceptance and publication with `release-1.5.0`.
+
+**Verify (gate)**: `make gate BASE=<plan baseline tree>`
+
+## Dependencies and success
+
+Phase 1 sets the shared intrinsic rules before phase 2 uses them. Phase 3
+consolidates Amiga changes in one platform phase. Phase 4 requires all three
+verified phase outputs. Completion is the [requirements acceptance criteria](01-requirements.md#acceptance-criteria)
+with every checklist item verified and no unresolved critical or major finding.
