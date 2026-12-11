@@ -1,8 +1,8 @@
 # Execution Plan: v1.5.0 Candidate close-out
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 05:53
-> **Progress**: 7/28 tasks (25%)
+> **Last Updated**: 2026-12-11 05:59
+> **Progress**: 8/28 tasks (29%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `fec22d59` (`develop`)
 > **Execution baseline tree**: `835819557855251e69c89e9fa12c2adf0d300cdf` (`2b12430c` plus unchanged pre-existing local files)
@@ -90,14 +90,22 @@ scratch worktree for the candidate comparison.
 
 ## Phase 2: Ownership read repairs
 
-> **Phase baseline tree**: Record after phase 1 is verified.
+> **Phase baseline tree**: `711e4d0a9a7609c5fc4913a38e0a1cf2e67d7375` (`7236148d` plus unchanged pre-existing local files)
 > **Reasoning**: xhigh — moves, views, call reads and evaluation order
+> **Expected changes:** phase-2 plan evidence, `compiler/tests/candidate_read_checks_spec_test.rs`, `compiler/src/{sema/call,own/expr,own/call_check}.rs`, the known-limitations pages and `CHANGELOG.md`. Strict scope.
 
 Reference: [Ownership read repairs](03-01-compiler-checks.md#ownership-read-repairs-r2-r3-ar-04-ar-05) · R2, R3 · AR-04, AR-05
 
+The exact baseline passed the spec check and all 26 B1/G0 tests. The
+baseline compiler strict-built 14 free `cstring` panic controls: named
+and postfix forms with empty and nonempty text on host, nix20 and
+nix13, and both empty forms on freestanding. The emitted units are
+retained for the free and dot comparison.
+
 ### Session 2.1: Specification tests
 
-- [ ] 2.1.1 [spec-author] Write concrete `cstring` read controls in scratch — `compiler/tests/candidate_read_checks_spec_test.rs` (ST-10–ST-11). Verify with `--no-run`.
+- [x] 2.1.1 [spec-author] Write concrete `cstring` read controls in scratch — `compiler/tests/candidate_read_checks_spec_test.rs` (ST-10–ST-11). Verify with `--no-run`. ✅ (completed: 2026-12-11 05:59)
+  - Scratch tree `598bda0231a3abc163af7b82896478d25bb817ef` adds only draft blob `254d8080130449eae282a45b1a031742efea032a`. SDK `--no-run` built the draft, and B1/G0 stayed 26/26. The draft includes free/dot panic twins, ordinary call priority, and compile-only diagnostics for nullable and raw hops, arity, `len`, and the three generic deferrals. Known limitations: unchanged.
 - [ ] 2.1.2 [spec-author] Add raw-store rejection, content and evaluation controls to the scratch suite (ST-12–ST-16). Verify with `--no-run`.
 - [ ] 2.1.3 Run the scratch suite against baseline sources. Verify the exact expected red and the compatibility controls; record the red-overlay tree.
 
