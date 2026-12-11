@@ -54,23 +54,35 @@
   `strings` benchmark runs 18.5% fewer instructions (#87).
 
 These programs were accepted and are now rejected, because their emitted C
-did not build, computed a wrong value, or silently dropped code.
+did not build, computed a wrong value, or silently dropped code, or because a
+language rule was not applied. An entry marked **Breaking** names programs
+whose C built and ran before.
 
 - Free and resolved-dot `assert` and `panic` validate their argument counts
   and message types. `assert(cond)` and `cond.assert()` still work. Untyped
   `null`, unsupported message types and unnarrowed eligible nullable messages
   report `E10012`, `E10200` and `E10010` respectively, including at generic
   instances where the message type is only then known (#262, #270).
+  **Breaking:** an `assert` message that is not text (`assert(ok, 3)`), an
+  extra argument (`assert(ok, "a", "b")`), `null` (`assert(ok, null)`,
+  `panic(null)`), or an unnarrowed nullable message built before; the
+  message was evaluated but not printed. Pass a text message or leave it
+  out.
 - Recorded generic arithmetic used as a condition is checked at the concrete
-  instance, including in `assert`, `&&` and `||` (#280).
+  instance, including in `assert`, `&&` and `||` (#280). **Breaking:** a
+  numeric sum used as a condition (`if (c.v + c.w)` with `c: T`) built
+  before and tested the sum's C truthiness; compare explicitly
+  (`(c.v + c.w) != 0`).
 - The right-hand side of a store through a raw dereference is read with an
   ordinary store's checks. A moved, uninitialized, or unnarrowed nullable
-  value, a raw dereference outside `unsafe` (also after an `unsafe`-prefixed
-  target such as `unsafe (*p).f = *q;`), or a view whose owner was moved
-  reports `E10020`, `E10021`, `E10010`, `E10600`, or `E10022`. These stores
+  value, an unsafe operation outside `unsafe` (also after an
+  `unsafe`-prefixed target such as `unsafe (*p).f = *q;`), or a view whose
+  owner was moved reports `E10020`, `E10021`, `E10010`, `E10600`–`E10604`,
+  or `E10022`. The moved, uninitialized, nullable, and dangling-view stores
   read freed memory, a null pointer, or an uninitialized value (#271). A
   local read only by such a store no longer reports a false `W10000`.
-  **Breaking:** a dereference to the right of an `unsafe`-prefixed target
+  **Breaking:** a dereference, address-of, pointer arithmetic, pointer cast,
+  or volatile access to the right of an `unsafe`-prefixed target
   (`unsafe (*p).f = *q;`) built before; the prefix covers only the target,
   so write `unsafe (*p).f = unsafe *q;` or use an `unsafe { }` block.
 - Paths continued past an enum member report `E10212` at the first bad

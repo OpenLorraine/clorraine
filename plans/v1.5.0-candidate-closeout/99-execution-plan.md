@@ -1,7 +1,7 @@
 # Execution Plan: v1.5.0 Candidate close-out
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 15:10
+> **Last Updated**: 2026-12-11 16:40
 > **Progress**: 23/28 tasks (82%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `fec22d59` (`develop`)
@@ -175,7 +175,8 @@ Reference: [Amiga corrections](03-02-amiga-corrections.md) · R6, R7 · AR-01, A
 > **Phase baseline tree**: Record after phase 3 is verified; close-out uses the plan baseline.
 > **Reasoning**: high — whole-change verification and disposition of open issues
 
-- [ ] 4.1.1 Run the whole-diff correctness, semantics, memory-safety, emission-integrity and Amiga-platform reviews in waves of two. Verify review fixes and account for all emission differences through ST-21.
+- [~] 4.1.1 Run the whole-diff correctness, semantics, memory-safety, emission-integrity and Amiga-platform reviews in waves of two. Verify review fixes and account for all emission differences through ST-21. (implemented: 2026-12-11 16:40)
+  - Phase 4 baseline: the plan baseline `835819557855251e69c89e9fa12c2adf0d300cdf` for close-out; phase 3 ended at snapshot `e7cdb474aef9d7ca506a5f521ab7dd8be5890111` (`7e8a4733`). Wave 1 (correctness, semantics) is recorded in the [findings ledger](05-findings.md#close-out-reviews) with every finding repaired or tracked. Waves 2 (memory safety, emission integrity) and 3 (Amiga platform) are pending.
 - [ ] 4.1.2 Reconcile `CHANGELOG.md`, `docs/known-limitations.md`, `site/guide/known-limitations.md`, the release index and the roadmap. Verify the documentation against the tested profiles, ROMs and approved #269 deferral; check modified links.
 - [ ] 4.1.3 Preview and run the close-out selector from the plan baseline with comparison-mode snapshot controls; run the site Markdown build if not selected (ST-22).
 - [ ] 4.1.4 Record issue evidence. Request the owner's closure and project-card rulings; #269 remains open for its three generic cases. Apply authorized tracker changes and search for duplicates before filing any new finding (AR-09).

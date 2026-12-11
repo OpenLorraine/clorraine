@@ -185,6 +185,10 @@ Examples include:
   the free form (issue #269).
 - Inside `unsafe`, a store through the implied dereference of a `raw`
   parameter (`p.f = 4`) reports `E10024`; write `(*p).f = 4` (issue #284).
+- An `unsafe` prefix does not cover a bare dereference target:
+  `unsafe *p = 6;` reports `E10600`; use `unsafe { *p = 6; }` (issue #288).
+- On `host`, text printed before a `panic` or runtime fault is lost when
+  stdout is piped or redirected to a file (issue #287).
 - Inside `unsafe`, storing a view of a temporary through a raw dereference
   (`*pv = stringOf("temp")`) releases the temporary when the statement ends,
   so the stored view dangles; store a view of a named `String` instead

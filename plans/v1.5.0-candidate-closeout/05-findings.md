@@ -30,6 +30,15 @@
 | RV3-003 | 3 | MINOR | home-page-sdk-count | accepted |
 | RV3-004, AP-002 | 3 | MINOR | ergonomics-dmacon-sketch | accepted |
 | RV3-005 | 3 | MINOR | emulated-readback-wording | accepted |
+| CR4-001, SE4-001 | 4 | MAJOR | changelog-breaking-notes | accepted |
+| SE4-002, SE4-003 | 4 | MINOR | changelog-breaking-notes | accepted |
+| SE4-004 | 4 | MINOR (already rejected) | generic-raw-sum-condition | documented, #286 |
+| CR4-002 | 4 | MINOR | sema-field-docs | accepted |
+| CR4-003 | 4 | MINOR | e10200-registry-template | accepted |
+| CR4-004 | 4 | MINOR | ledger-accuracy | accepted |
+| PE4-001 | 4 | pre-existing | opaque-member-dot-panic | documented, #269 comment |
+| PE4-002 | 4 | pre-existing | bare-deref-unsafe-prefix | documented, #288 |
+| PE4-003 | 4 | pre-existing | host-stdout-before-panic | documented, #287 |
 
 ## Phase 1 review ruling
 
@@ -234,7 +243,7 @@ through the implied dereference of a `raw` parameter (`p.f = 4` in
 `unsafe`) reports `E10024`, while `(*p).f = 4` is accepted; filed as #284
 (project Inbox; proposed Candidate/G0, a false rejection). `null.panic()`
 reports `E10010` where `panic(null)` reports `E10012`; recorded on #269.
-Both limitations pages now list these gaps.
+Both limitations pages list #283 and #284; `null.panic()`'s code difference is on the authoritative page only.
 
 ## Phase 3 reviews
 
@@ -267,3 +276,45 @@ findings blocked the phase.
   to `setDma`/`setColor`.
 - RV3-005: the limitations note and the changelog now say the readback
   is from an emulated A500 (FS-UAE), not physical hardware.
+
+## Close-out reviews
+
+Wave 1 reviewed the whole plan diff `2b12430c..7e8a4733`. The
+correctness review confirmed that every landed test blob was red on the
+plan baseline. `candidate_diagnostics` (`08d19a31`) had 31 failing fixes
+and 39 passing controls, `candidate_read_checks` (`c94fa152`) 14/8, and
+`registry_test.sh` (`e64b8089`) 17 problems. The landed probe and inventory
+blobs match their red-tested versions. Neither review found a
+cross-phase interaction. The dot `cstring` receiver never registers a
+deferred message, and the raw-store right-hand side through the plain read
+gave base-identical audits and C. The semantics review traced every
+`spec/` edit to AR-02, AR-07 or AR-10. It compared 236 programs: 231 had
+identical C, four differed only in `#line` numbers, and `volatile-mmio`
+changed as intended. Neither review found a critical finding.
+
+- CR4-001 / SE4-001–003: the changelog now gives **Breaking** notes for
+  the message rejections (non-text, extra argument, `null`, unnarrowed
+  nullable), the #280 generic sum condition, and every unsafe operation
+  (`E10600`–`E10604`) to the right of an `unsafe`-prefixed raw target. The
+  section intro now covers language-rule rejections of programs whose C
+  built.
+- SE4-004: a generic raw-pointer sum used as a condition reports `E10602`
+  before `E10218` at the instance, while the concrete twin reports only
+  `E10218`. Both programs are rejected. Filed as #286 (Inbox, proposed
+  Later/G0) and documented.
+- CR4-002: the `opaque_intrinsic_messages` and `opaque_operation_wrappers`
+  checker fields are documented.
+- CR4-003: the message-type `E10200` now uses the registry template
+  (`cannot convert 'i32' to 'str' implicitly`), as spec 14 §1 requires; the
+  help line keeps the accepted text types. The spec check, 632 library
+  tests and the candidate, B1/G0, per-instance, compile-fail, stage,
+  checker-conformance and LSP suites passed.
+- CR4-004: the phase 2 ledger sentence about the limitations pages is
+  corrected.
+- Pre-existing, base and head identical: `c.m.panic()` on an opaque text
+  member is rejected at the instance (recorded on #269 and added to its
+  limitations row). `unsafe *p = v` reports `E10600` because the prefix
+  does not cover a bare dereference target (#288, Inbox, proposed
+  Candidate/G0). On `host`, output printed before a panic or fault is lost
+  when stdout is piped (#287, Inbox, proposed Candidate/B1). All three are
+  documented.

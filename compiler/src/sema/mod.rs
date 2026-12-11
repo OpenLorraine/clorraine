@@ -1170,12 +1170,14 @@ struct Checker<'a, 'd> {
     opaque_comparisons: Vec<OpaqueComparison>,
     /// Operations whose operator surface is judged per instance.
     opaque_arithmetic: Vec<OpaqueArithmetic>,
-    /// Negations of type-parameter values, as (whole, operand) spans.
+    /// Outer and inner spans for `unsafe`, `-`, and `~` around an operation
+    /// whose type needs an instance.
     opaque_operation_wrappers: Vec<(Span, Span)>,
     /// Unary `-` and `~` whose operand is judged per instance.
     opaque_unaries: Vec<OpaqueUnary>,
     /// Conditions whose operand is judged per instance.
     opaque_conditions: Vec<OpaqueCondition>,
+    /// `assert` and `panic` messages whose type is judged per instance.
     opaque_intrinsic_messages: BTreeMap<IntrinsicMessageSite, OpaqueIntrinsicMessage>,
     /// `switch` scrutinees judged per instance.
     opaque_switches: Vec<OpaqueSwitch>,

@@ -2610,7 +2610,7 @@ pub(crate) fn intrinsic_message_type_error(
     }
     Some(Diagnostic::error(
         "E10200",
-        format!("intrinsic message cannot have type '{}'", ty.display()),
+        format!("cannot convert '{}' to 'str' implicitly", ty.display()),
         span,
     ).with_help("pass a `str`, `static str`, `String`, or `cstring` message"))
 }
