@@ -79,8 +79,9 @@ The `host` profile exists for fast tests. It is not an Amiga artifact.
 Clorraine does not distribute Kickstart ROMs or Workbench media. No ROM or
 Workbench image is stored in the repository. FS-UAE's built-in AROS replacement
 ROM can be used for manual experiments, but it is not an acceptance path for the
-Linux CLI. Verified guest runs require a licensed Kickstart 3.1 A1200 ROM,
-supplied by the person running the gate.
+Linux CLI. Verified guest runs require a licensed Kickstart 3.1 A1200 ROM for
+`hosted-amiga`, or a licensed Kickstart 1.3 ROM for `hosted-amiga-13` (Amiga
+500), supplied by the person running the gate.
 
 Read the [licensing and provenance page](/project/licensing#media-and-the-ndk).
 

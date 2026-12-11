@@ -39,6 +39,8 @@
 | PE4-001 | 4 | pre-existing | opaque-member-dot-panic | documented, #269 comment |
 | PE4-002 | 4 | pre-existing | bare-deref-unsafe-prefix | documented, #288 |
 | PE4-003 | 4 | pre-existing | host-stdout-before-panic | documented, #287 |
+| AP4-001 | 4 | MINOR | corpus-readme-emulated | accepted |
+| AP4-002 | 4 | MINOR (pre-existing) | site-kickstart13-media | accepted |
 
 ## Phase 1 review ruling
 
@@ -318,3 +320,35 @@ changed as intended. Neither review found a critical finding.
   Candidate/G0). On `host`, output printed before a panic or fault is lost
   when stdout is piped (#287, Inbox, proposed Candidate/B1). All three are
   documented.
+
+Wave 2 reviewed the whole diff through `11f060fc`. The memory audit
+ran 27 cross-phase probes under ASan/UBSan with leak detection. They
+covered dot `cstring` panic from heap temporaries and narrowed globals,
+generic message arms, raw stores with owning, view and conditional values
+at generic instances, and loops with `break`/`continue`/`return`. All were
+clean, and every program both compilers accept emitted identical C. The
+suite passed 22/22 under ASan. The emission audit compared 236 committed
+programs, 256 generated fuzzer programs, 4,762 inline test programs and 279
+captured candidate programs on four profiles. Programs accepted by both
+compilers had identical C, except the intended `setDma` change (3 units
+per Amiga profile) and `#line` renumbering (units using
+`std.amiga.graphics`). Three programs lost a false `W10000`. No newly
+rejected program wrote C. All seven newly accepted forms, dot `cstring`
+panics, strict-built on host, nix20 and nix13 (and freestanding without
+std); a further 27 dot variants each matched their free twin's
+function body. Strict-build failures in accepted programs are identical
+in the base and already documented. Neither audit had a finding.
+
+Wave 3, the whole-change Amiga-platform review, found no critical or major
+issue. The dot `cstring` panic emits the free form's C on all Amiga
+profiles through `cl_panic`/`cl_cstring_len`. It builds with m68k GCC on
+nix20/nix13, with vbcc on both Amiga profiles, and for freestanding, and
+it runs under `vamos` (`panic: live`, exit 20; the empty message on
+nix13). It confirmed that #285 is host infrastructure; its display
+analysis is now on the issue. AP4-001: the volatile-mmio corpus README
+said a FS-UAE leg drove real hardware. It now says the program runs only
+under `vamos`, and that the `setDma` readback comes from the emulated
+A500/KS1.3 `dma-control` case. AP4-002: `site/amiga/index.md` now names the
+Kickstart 1.3 ROM that `hosted-amiga-13` runs need, alongside the A1200
+3.1 ROM. #285 stays off the limitations pages because it changes no
+proven behavior.

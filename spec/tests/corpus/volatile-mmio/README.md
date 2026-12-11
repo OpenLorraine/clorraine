@@ -51,9 +51,11 @@ raw address or `unsafe` block itself.
 1. **The wrapper writes real custom registers.** `setDma` and `setColor` write
    to the custom-chip registers at `0x00DFF096` (`DMACON`) and `0x00DFF180`. Under `vamos` the
    custom-chip region is plain memory, so the writes complete and the program
-   reports success; the FS-UAE leg would drive the same registers on real
-   hardware. The regression risk is deliberately limited to the register
-   write completing, not to any visible hardware effect.
+   reports success. This corpus program has no FS-UAE leg. `setDma`'s
+   off, on, off change is read back from `DMACONR` on an emulated A500 with
+   Kickstart 1.3 (FS-UAE) by the `dma-control` case of
+   `make sdk-a500-fault-cleanup`; there is no physical-hardware run, and
+   `setColor`'s visible effect is not checked.
 2. **The host rejection is the profile gate.** The only host-side contract is
    E11200 from the profile module gate; there is no host run, because
    `std.amiga.custom` has no host surface.
