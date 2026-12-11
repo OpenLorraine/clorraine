@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+No changes since v1.5.0.
+
+## [1.5.0] - 2026-12-11
+
 ### Added
 
 - The site has a Credits and thanks page: the projects and people Clorraine

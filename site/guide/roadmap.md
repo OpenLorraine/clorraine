@@ -22,6 +22,7 @@ Internal planning records are not published here.
 | Windows 11 x64 installer | Developer preview since v1.3.0: one PowerShell command, the same five steps |
 | VS Code extension with a Run in FS-UAE button | Developer preview since v1.3.0, on the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=openlorraine.clorraine) |
 | Language server over stdio | Developer preview since v1.2.0, installed by the Linux and Windows installers |
+| Emulated Amiga 500 runs (`hosted-amiga-13` with your Kickstart 1.3 ROM) from the CLI and VS Code | Developer preview since v1.5.0 |
 | Apache 2.0 licensing with an output exception | Done |
 
 ## Next
@@ -54,6 +55,6 @@ See [Verification](/project/verification) for the full picture.
 ## Releases
 
 Release notes and artifacts are published on
-[GitHub Releases](https://github.com/OpenLorraine/clorraine/releases). **v1.4.1**
+[GitHub Releases](https://github.com/OpenLorraine/clorraine/releases). **v1.5.0**
 is the current developer preview for Linux x86_64 and Windows 11 x64; **v1.1.2**
 remains the latest stable release.

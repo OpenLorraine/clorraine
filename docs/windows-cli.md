@@ -1,6 +1,6 @@
 # Windows CLI (developer preview)
 
-Clorraine v1.4.1 runs on **Windows 11 x64** as a developer preview. One
+Clorraine v1.5.0 runs on **Windows 11 x64** as a developer preview. One
 PowerShell script installs the CLI for your Windows account and, with your
 approval, the Amiga toolchain, FS-UAE, the VS Code extension, and a starter
 project. It needs no Docker or WSL; PC builds need GCC.
@@ -10,7 +10,7 @@ project. It needs no Docker or WSL; PC builds need GCC.
 Open **Windows PowerShell** (not as administrator) and run:
 
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://github.com/OpenLorraine/clorraine/releases/download/v1.4.1/install.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://github.com/OpenLorraine/clorraine/releases/download/v1.5.0/install.ps1 | iex"
 ```
 
 Keep the `powershell … -c` part: it runs the installer in its own process. The
@@ -41,12 +41,12 @@ The installer walks through the same five steps as on Linux:
 
 To check the installer before running it, or to pass options, download
 `install.ps1` and `SHA256SUMS` from the
-[v1.4.1 release](https://github.com/OpenLorraine/clorraine/releases/tag/v1.4.1)
+[v1.5.0 release](https://github.com/OpenLorraine/clorraine/releases/tag/v1.5.0)
 and compare the hash:
 
 ```powershell
-curl.exe -fsSLO https://github.com/OpenLorraine/clorraine/releases/download/v1.4.1/install.ps1
-curl.exe -fsSLO https://github.com/OpenLorraine/clorraine/releases/download/v1.4.1/SHA256SUMS
+curl.exe -fsSLO https://github.com/OpenLorraine/clorraine/releases/download/v1.5.0/install.ps1
+curl.exe -fsSLO https://github.com/OpenLorraine/clorraine/releases/download/v1.5.0/SHA256SUMS
 (Get-FileHash -Algorithm SHA256 .\install.ps1).Hash.ToLower()
 Select-String 'install.ps1' .\SHA256SUMS
 powershell -ExecutionPolicy Bypass -File .\install.ps1

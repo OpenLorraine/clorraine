@@ -5,7 +5,7 @@ description: "Install the Clorraine developer preview on Linux or Windows with o
 
 # Quick start
 
-> **Developer preview.** Clorraine v1.4.1 is a public developer preview for
+> **Developer preview.** Clorraine v1.5.0 is a public developer preview for
 > **Linux x86_64** and **Windows 11 x64**. Expect changes. macOS is on the way.
 
 ## Install on Linux
@@ -13,7 +13,7 @@ description: "Install the Clorraine developer preview on Linux or Windows with o
 One command downloads and runs the installer:
 
 ```sh
-curl -fsSL https://github.com/OpenLorraine/clorraine/releases/download/v1.4.1/install.sh -o clorraine-install.sh && sh clorraine-install.sh
+curl -fsSL https://github.com/OpenLorraine/clorraine/releases/download/v1.5.0/install.sh -o clorraine-install.sh && sh clorraine-install.sh
 ```
 
 The installer walks you through five steps:
@@ -41,17 +41,17 @@ Without a toolchain, the installer skips steps 3 and 4.
 | A C compiler (`cc`) | Yes | Used for the hello program on your PC |
 | FS-UAE 3.2.0 or newer | For the Amiga | Ubuntu 24.04's 3.1.66 package is too old |
 | A licensed Kickstart 3.1 A1200 ROM | For the Amiga | Clorraine never bundles or downloads it |
-| A licensed Kickstart 1.3 ROM (optional) | For Amiga 500 runs (`-p hosted-amiga-13`); add it with `clorraine setup --kickstart13 PATH` | Clorraine never bundles or downloads it |
+| A licensed Kickstart 1.3 ROM (optional) | For Amiga 500 runs (`-p hosted-amiga-13`); add it with `clorraine setup --toolchain PATH --kickstart13 PATH` | Clorraine never bundles or downloads it |
 | VS Code | Optional | The installer adds the Clorraine extension |
 
 ### Verify the download first
 
 To check the installer before running it, download it with the checksum file
-from the [v1.4.1 release](https://github.com/OpenLorraine/clorraine/releases/tag/v1.4.1):
+from the [v1.5.0 release](https://github.com/OpenLorraine/clorraine/releases/tag/v1.5.0):
 
 ```sh
-curl -fsSLO https://github.com/OpenLorraine/clorraine/releases/download/v1.4.1/install.sh
-curl -fsSLO https://github.com/OpenLorraine/clorraine/releases/download/v1.4.1/SHA256SUMS
+curl -fsSLO https://github.com/OpenLorraine/clorraine/releases/download/v1.5.0/install.sh
+curl -fsSLO https://github.com/OpenLorraine/clorraine/releases/download/v1.5.0/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
 sh install.sh
 ```
@@ -139,7 +139,7 @@ Use `clorraine emit hello.clo` to read the generated C.
 Windows 11 x64. In Windows PowerShell (not as administrator):
 
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://github.com/OpenLorraine/clorraine/releases/download/v1.4.1/install.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://github.com/OpenLorraine/clorraine/releases/download/v1.5.0/install.ps1 | iex"
 ```
 
 The installer runs the same five steps for your Windows account. The

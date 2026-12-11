@@ -15,7 +15,7 @@ edge cases and their workarounds, is
 | Limitation | Impact | Guidance |
 |---|---|---|
 | Developer preview | Interfaces, the installer, and platform support may change | Use it for experiments and feedback, not production work |
-| Linux x86_64 and Windows 11 x64 only | v1.4.1 installs on Linux x86_64 and Windows 11 x64; WSL2 and Remote-WSL are not claimed | macOS is on the way |
+| Linux x86_64 and Windows 11 x64 only | v1.5.0 installs on Linux x86_64 and Windows 11 x64; WSL2 and Remote-WSL are not claimed | macOS is on the way |
 | Host floor | glibc 2.38+; Ubuntu 24.04 is the minimum baseline | Ubuntu 22.04 cannot run the rc24 host tools |
 | Toolchain and emulator | rc24 only; FS-UAE 3.2.0+; a licensed Kickstart 3.1 A1200 ROM for `hosted-amiga` runs and a licensed Kickstart 1.3 ROM (`--kickstart13`) for `hosted-amiga-13` A500 runs | KS3.0 is untested; the emulated A500 has 512 KB of slow RAM besides its 512 KB of chip RAM; AROS is manual-only and not an acceptance path |
 | Emulator runs end after 90 seconds | `clorraine run --emulator` stops a program that has not finished, Amiga boot included | Programs that run forever, such as the showcase demos, play [in the browser](/examples/) |

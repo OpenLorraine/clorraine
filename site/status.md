@@ -7,7 +7,7 @@ description: "What works in Clorraine today, what is still in progress, and how 
 
 <StatusBadge state="preview" />
 
-Clorraine is a **developer preview**. The v1.4.1 developer preview installs on
+Clorraine is a **developer preview**. The v1.5.0 developer preview installs on
 **Linux x86_64** and **Windows 11 x64** with [one command](/guide/quick-start).
 The compiler core is usable for the supported language and the tracked Amiga SDK
 surface. macOS is on the way.
@@ -26,11 +26,11 @@ statement here disagrees with a release note, the release note wins.
 | `hosted-amiga` profile | <StatusBadge state="ready" label="Usable" /> | m68k GCC builds, `vamos` runs, FS-UAE gates |
 | `hosted-amiga-13` profile | <StatusBadge state="ready" label="Usable" /> | A500/Kickstart 1.3 builds and FS-UAE runs |
 | `freestanding` profile | <StatusBadge state="ready" label="Provisional" /> | Freestanding build and run legs |
-| Linux x86_64 installer | <StatusBadge state="preview" label="Developer preview" /> | [One-line install](/guide/quick-start): CLI, rc24 toolchain, FS-UAE run, and a starter project; `v1.4.1` prerelease |
+| Linux x86_64 installer | <StatusBadge state="preview" label="Developer preview" /> | [One-line install](/guide/quick-start): CLI, rc24 toolchain, FS-UAE run, and a starter project; `v1.5.0` prerelease |
 | Language server | <StatusBadge state="ready" label="Installed" /> | `clorraine-lsp`, installed by the Linux and Windows installers |
 | VS Code extension | <StatusBadge state="preview" label="Developer preview" /> | On the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=openlorraine.clorraine), installed by both installers; Run in FS-UAE button; not on Open VSX |
-| Windows 11 x64 installer | <StatusBadge state="preview" label="Developer preview" /> | [PowerShell install](/guide/quick-start#install-on-windows): CLI, rc24 toolchain, FS-UAE, and a starter project; `v1.4.1` prerelease |
-| macOS | <StatusBadge state="planned" label="On the way" /> | v1.4.1 supports Linux x86_64 and Windows 11 x64 |
+| Windows 11 x64 installer | <StatusBadge state="preview" label="Developer preview" /> | [PowerShell install](/guide/quick-start#install-on-windows): CLI, rc24 toolchain, FS-UAE, and a starter project; `v1.5.0` prerelease |
+| macOS | <StatusBadge state="planned" label="On the way" /> | v1.5.0 supports Linux x86_64 and Windows 11 x64 |
 | Documentation site | <StatusBadge state="ready" label="Published" /> | [openlorraine.github.io/clorraine](https://openlorraine.github.io/clorraine/) |
 | First Light demo | <StatusBadge state="ready" label="Live" /> | [Runs in Copperline](/examples/first-light) |
 | Prism demo | <StatusBadge state="ready" label="Live" /> | [Runs in Copperline](/examples/prism) |
@@ -67,7 +67,7 @@ The detailed list is on the [verification page](/project/verification).
 
 ## What is not ready
 
-- **Platform scope.** v1.4.1 supports Linux x86_64 and Windows 11 x64; macOS is
+- **Platform scope.** v1.5.0 supports Linux x86_64 and Windows 11 x64; macOS is
   on the way; WSL2 and Remote-WSL are not claimed.
 - **Other editors.** The VS Code extension is on the Visual Studio Marketplace
   only; VSCodium and other Open VSX editors cannot install it, and an Open VSX
@@ -93,7 +93,7 @@ NDK policy.
 
 ## Release and license state
 
-**v1.4.1** is published as a **developer preview** (a GitHub prerelease) for
+**v1.5.0** is published as a **developer preview** (a GitHub prerelease) for
 Linux x86_64 and Windows 11 x64, under the **Apache License 2.0** with the
 [Clorraine Output Exception](/project/licensing). The latest stable release
 remains **v1.1.2**, published under the MIT License; its artifacts are

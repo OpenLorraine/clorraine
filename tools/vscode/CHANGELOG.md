@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.0
+
+- The version follows Clorraine 1.5.0.
+- New setting `clorraine.kickstart13.path`: your licensed Kickstart 1.3 ROM.
+  Run in FS-UAE with the `hosted-amiga-13` profile passes it and boots an
+  Amiga 500; `clorraine.kickstart.path` stays the Kickstart 3.1 ROM for the
+  Amiga 1200 with `hosted-amiga`.
+
 ## 1.4.1
 
 - The version follows Clorraine 1.4.1; the extension itself is unchanged.

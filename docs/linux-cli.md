@@ -1,6 +1,6 @@
-# Linux CLI (v1.4.1 developer preview)
+# Linux CLI (v1.5.0 developer preview)
 
-Clorraine v1.4.1 is a public **developer preview** for **Linux x86_64**. One
+Clorraine v1.5.0 is a public **developer preview** for **Linux x86_64**. One
 command installs the CLI, the Amiga toolchain, the VS Code extension, and a
 starter project. Windows has its own [guide](windows-cli.md); macOS is on the
 way.
@@ -8,7 +8,7 @@ way.
 ## Install
 
 ```sh
-curl -fsSL https://github.com/OpenLorraine/clorraine/releases/download/v1.4.1/install.sh -o clorraine-install.sh && sh clorraine-install.sh
+curl -fsSL https://github.com/OpenLorraine/clorraine/releases/download/v1.5.0/install.sh -o clorraine-install.sh && sh clorraine-install.sh
 ```
 
 The installer walks through five steps:
@@ -32,7 +32,7 @@ Without a toolchain, the installer skips steps 3 and 4.
 
 To check the installer before running it, download `install.sh` and
 `SHA256SUMS` from the
-[v1.4.1 release](https://github.com/OpenLorraine/clorraine/releases/tag/v1.4.1)
+[v1.5.0 release](https://github.com/OpenLorraine/clorraine/releases/tag/v1.5.0)
 and run `sha256sum -c SHA256SUMS --ignore-missing` first. A literal
 `curl … | sh` is not supported, because the installer asks questions on the
 terminal.
@@ -169,4 +169,4 @@ and the CLI config.
 
 - [Quick start on the website](https://openlorraine.github.io/clorraine/guide/quick-start)
 - [Known limitations](known-limitations.md)
-- [v1.4.1 release](https://github.com/OpenLorraine/clorraine/releases/tag/v1.4.1)
+- [v1.5.0 release](https://github.com/OpenLorraine/clorraine/releases/tag/v1.5.0)

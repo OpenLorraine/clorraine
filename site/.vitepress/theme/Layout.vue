@@ -14,7 +14,7 @@ const { Layout } = DefaultTheme;
         <div class="cl-preview-bar__inner">
           <span class="cl-preview-bar__label">Developer preview</span>
           <span class="cl-preview-bar__text">
-            v1.4.1 for Linux x86_64 and Windows 11 x64 installs with one command;
+            v1.5.0 for Linux x86_64 and Windows 11 x64 installs with one command;
             macOS is on the way.
           </span>
           <a class="cl-preview-bar__link" :href="withBase('/guide/quick-start')">
