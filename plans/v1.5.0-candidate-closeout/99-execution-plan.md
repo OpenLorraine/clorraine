@@ -1,8 +1,8 @@
 # Execution Plan: v1.5.0 Candidate close-out
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 05:59
-> **Progress**: 8/28 tasks (29%)
+> **Last Updated**: 2026-12-11 08:21
+> **Progress**: 10/28 tasks (36%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `fec22d59` (`develop`)
 > **Execution baseline tree**: `835819557855251e69c89e9fa12c2adf0d300cdf` (`2b12430c` plus unchanged pre-existing local files)
@@ -106,8 +106,10 @@ retained for the free and dot comparison.
 
 - [x] 2.1.1 [spec-author] Write concrete `cstring` read controls in scratch — `compiler/tests/candidate_read_checks_spec_test.rs` (ST-10–ST-11). Verify with `--no-run`. ✅ (completed: 2026-12-11 05:59)
   - Scratch tree `598bda0231a3abc163af7b82896478d25bb817ef` adds only draft blob `254d8080130449eae282a45b1a031742efea032a`. SDK `--no-run` built the draft, and B1/G0 stayed 26/26. The draft includes free/dot panic twins, ordinary call priority, and compile-only diagnostics for nullable and raw hops, arity, `len`, and the three generic deferrals. Known limitations: unchanged.
-- [ ] 2.1.2 [spec-author] Add raw-store rejection, content and evaluation controls to the scratch suite (ST-12–ST-16). Verify with `--no-run`.
-- [ ] 2.1.3 Run the scratch suite against baseline sources. Verify the exact expected red and the compatibility controls; record the red-overlay tree.
+- [x] 2.1.2 [spec-author] Add raw-store rejection, content and evaluation controls to the scratch suite (ST-12–ST-16). Verify with `--no-run`. ✅ (completed: 2026-12-11 08:21)
+  - Added nine raw-store tests. ST-12 covers moved, uninitialized, unnarrowed-null and outside-`unsafe` values, plus a narrowed positive. ST-13 covers a view whose owner moves before the store or in the target index, plus a live-borrow positive. ST-14 covers locals read only by raw stores with no `W10000`. ST-15 covers copy, self-copy, owning and view replacement. ST-16 covers target-before-value order and an `E11211` target fault before an asserting value. Ordinary-store twins run before each raw form; their diagnostics and sites were first probed on the baseline compiler. The draft also fixes two harness defects: it drops `timeout`'s core note, because a piped core pattern overrides `ulimit -c 0`, and it pins the baseline `len(c)` site at the call. The SDK build succeeded. Known limitations: unchanged.
+- [x] 2.1.3 Run the scratch suite against baseline sources. Verify the exact expected red and the compatibility controls; record the red-overlay tree. ✅ (completed: 2026-12-11 08:21)
+  - Red overlay `ca1c1cc9004914509cebac8f6db38f4ed8c26909` adds only test blob `c94fa1526f7dc473c0f16d3ad344e17833aa18f0` (22 tests) to the phase baseline: 8 passed, 14 failed. The 11 `cstring` failures reach the dot form after their free twins pass, and fail on `E10212` (`E10219` when qualified). Three raw-store tests fail because the raw form is accepted after its ordinary twin is rejected. One test fails on the false `W10000` for `a` and `b`. Compatibility controls pass: `len`, dot-call priority, generic rejections, the narrowed and live-borrow positives, stack replacement, evaluation order and target fault. B1/G0 passed 26/26 on the overlay.
 
 ### Session 2.2: Implementation
 
