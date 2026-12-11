@@ -63,6 +63,13 @@ did not build, computed a wrong value, or silently dropped code.
   instances where the message type is only then known (#262, #270).
 - Recorded generic arithmetic used as a condition is checked at the concrete
   instance, including in `assert`, `&&` and `||` (#280).
+- The right-hand side of a store through a raw dereference is read with an
+  ordinary store's checks. A moved, uninitialized, or unnarrowed nullable
+  value, a raw dereference outside `unsafe` (also after an `unsafe`-prefixed
+  target such as `unsafe (*p).f = *q;`), or a view whose owner was moved
+  reports `E10020`, `E10021`, `E10010`, `E10600`, or `E10022`. These stores
+  read freed memory or a null pointer (#271). A local read only by such a
+  store no longer reports a false `W10000`.
 - Paths continued past an enum member report `E10212` at the first bad
   part, including in an array extent or enum initializer. Paths that use
   the built-in `Box` type as a value or receiver report `E10219`
@@ -178,8 +185,8 @@ did not build, computed a wrong value, or silently dropped code.
   a local its index moved (`row[eat(take s)] = i32(s.len())`, which read
   the moved string), or whose index calls a function that can clear a
   global's null narrowing the right-hand side relies on (`E10010`), built
-  before and is now rejected; through a raw
-  dereference the right-hand side is not checked yet (#271).
+  before and is now rejected; a store through a raw dereference applies
+  the same checks (#271).
 - At a float member, `c.v == - -0xFFFFFFFF` with `c: U` reports `E10202` at
   the inner negation, as its concrete twin does (#246). **Breaking:** it
   built before and compared the `i32`-wrapped value.
@@ -248,8 +255,11 @@ Programs that were already rejected now report each cause once.
 - `x.assert(m)` and `m.panic()` (with a string `m`), also on a module
   binding (`lib.ok.assert(m)`), are `assert(x, m)` and `panic(m)` when no
   field or function of that name applies, and emit the free forms' C; they
-  reported `E10212` or `E10219` (#126). A few generic and `cstring`
-  receivers are not resolved yet (#269). A callable struct field named
+  reported `E10212` or `E10219` (#126). `c.panic()` with `c: cstring`,
+  named, returned by a call, module-qualified, or read through a narrowed
+  raw pointer, is `panic(c)` too; an explicit `cstring?` needs narrowing,
+  as in the free form (#269). A few generic receivers are not resolved
+  yet. A callable struct field named
   `assert` or `panic`, called as a statement, now calls the field: an
   `assert` field was never called (the statement asserted its first
   argument), and a `panic` field's C did not build.

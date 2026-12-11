@@ -1174,11 +1174,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // Read the condition first, then judge the written message
                 // during its read so conditional-arm facts remain available.
                 let dot_intrinsic = self.sema.dot_intrinsic_calls.contains(&(expr as *const Expr as usize));
-                if dot_intrinsic && self.callee_name(callee).as_deref() == Some("assert") {
+                let dot_name = if dot_intrinsic { self.callee_name(callee) } else { None };
+                if dot_name.as_deref() == Some("assert") {
                     self.eval_dot_receiver(callee);
                     if let Some(message) = args.first() {
                         self.eval_intrinsic_message(&message.value);
                     }
+                } else if dot_name.as_deref() == Some("panic")
+                    && matches!(self.dot_receiver_type(callee).kind, TyKind::CString)
+                {
+                    self.eval_dot_message_receiver(callee);
                 } else {
                     self.check_call_expr(callee, type_args, args, expr.span);
                 }
@@ -1633,6 +1638,34 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// Reads an intrinsic message once. If its type needs an instance, save
     /// the flow facts observed at its result instead of reporting eagerly.
+    /// Reads the receiver of a resolved `c.panic()` on a `cstring` as the
+    /// free `panic(c)` reads its message.
+    ///
+    /// The empty state of a bare `cstring` is a valid message, so only an
+    /// explicitly nullable receiver needs narrowing; every hop before the
+    /// receiver keeps its own null and raw-dereference checks.
+    fn eval_dot_message_receiver(&mut self, callee: &'a Expr) {
+        match &callee.kind {
+            ExprKind::Member { base, .. } => self.eval_intrinsic_message(base),
+            ExprKind::Qualified(name) if name.segments.len() >= 2 => {
+                let receiver = crate::ast::QualifiedName {
+                    segments: name.segments[..name.segments.len() - 1].to_vec(),
+                    span: name.span,
+                };
+                self.eval_qualified(&receiver, name.span, false);
+                let receiver_ty = self.dot_receiver_type(callee);
+                if receiver_ty.nullable && !receiver_ty.is_unknown() {
+                    let kind = match receiver.segments.as_slice() {
+                        [single] => ExprKind::Name(single.clone()),
+                        _ => ExprKind::Qualified(receiver),
+                    };
+                    self.check_nonnull_expr(&Expr { kind, span: name.span }, name.span);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn eval_intrinsic_message(&mut self, expr: &'a Expr) {
         let span = expr.span;
         let site = (span.file, span.start, span.end);
@@ -2052,10 +2085,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         checks: vec![pointer.clone()],
                     });
                 }
-                // A raw-deref read on the right side names its pointer through
-                // a dereference, not a place walk; mark those bindings used
-                // before lowering the value.
-                self.eval_raw_deref_sources(value);
+                // The right side is read after the pointer and the target's
+                // indexes, with the move, initialization, loan, null and
+                // `unsafe` checks an ordinary store applies to its value.
+                self.eval(value);
                 let stored = match compound {
                     Some(binary) => {
                         // The compound store reads the selected storage through
@@ -5514,33 +5547,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// Walking the projections rather than the whole expression keeps the
     /// target from being read as a value, which would be wrong for a field of
     /// a partially initialized or partially moved struct.
-    /// Marks the pointer operands of raw-deref reads in a value as used.
-    fn eval_raw_deref_sources(&mut self, expr: &'a Expr) {
-        match &expr.kind {
-            ExprKind::Unary {
-                op: UnaryOp::Deref,
-                operand,
-            } => {
-                self.eval(operand);
-                self.eval_raw_deref_sources(operand);
-            }
-            ExprKind::Member { base, .. }
-            | ExprKind::Index { base, .. }
-            | ExprKind::Unsafe(base)
-            | ExprKind::Cast { value: base, .. }
-            | ExprKind::RawCast { value: base, .. } => self.eval_raw_deref_sources(base),
-            ExprKind::Conditional {
-                then_value,
-                else_value,
-                ..
-            } => {
-                self.eval_raw_deref_sources(then_value);
-                self.eval_raw_deref_sources(else_value);
-            }
-            _ => {}
-        }
-    }
-
     pub(super) fn check_place_raw(&mut self, target: &'a Expr) {
         let Some(base) = self.place_target(target) else {
             return;

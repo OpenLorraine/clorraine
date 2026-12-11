@@ -1,8 +1,8 @@
 # Execution Plan: v1.5.0 Candidate close-out
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 08:21
-> **Progress**: 10/28 tasks (36%)
+> **Last Updated**: 2026-12-11 08:30
+> **Progress**: 11/28 tasks (39%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `fec22d59` (`develop`)
 > **Execution baseline tree**: `835819557855251e69c89e9fa12c2adf0d300cdf` (`2b12430c` plus unchanged pre-existing local files)
@@ -113,7 +113,9 @@ retained for the free and dot comparison.
 
 ### Session 2.2: Implementation
 
-- [ ] 2.2.1 In scratch, fix concrete `cstring` panic via `compiler/src/sema/call.rs` and `compiler/src/own/{expr,call_check}.rs` and the raw-store RHS read via `compiler/src/own/expr.rs`. Verify ST-10–ST-16, then land the tests, fix, limitations and changelog together.
+- [x] 2.2.1 In scratch, fix concrete `cstring` panic via `compiler/src/sema/call.rs` and `compiler/src/own/{expr,call_check}.rs` and the raw-store RHS read via `compiler/src/own/expr.rs`. Verify ST-10–ST-16, then land the tests, fix, limitations and changelog together. ✅ (completed: 2026-12-11 08:30)
+  - Candidate tree `00a0877eead51fb154aecdcccaa885e3a43a3d6b` keeps red-tested blob `c94fa152…` unchanged. Sema now accepts a `cstring` receiver for dot `panic`. Ownership reads that receiver as free `panic` reads its message: the bare empty state stays valid, explicit `cstring?` needs narrowing, and intermediate hops keep null and raw checks. `str` and `String` receivers keep their route, so no `call_check.rs` change was needed. The non-self-copy raw-store branch now runs one ordinary `eval(value)` after the pointer and index reads. That replaces the partial pointer-only walk; its helper is removed and the self-copy branch is unchanged. All 22 new tests pass. The spec check and 15 more suites pass: 632 library tests, B1/G0 spec 26 and impl 51, candidate diagnostics 70, per-instance 71, conditional-projection spec 230 and impl 224, evaluation order 103, loans 14, checker conformance 212, stage 56, compile-fail 3, NLL 60, codegen-run 54 and run-fault 6.
+  - ST-21: all 119 base/candidate C pairs are byte-identical across host, nix20, nix13 and freestanding. These cover the 14 free `cstring` controls, the corpus, the phase-1 matrix cases, faults and the raw-store controls. The 27 rejections are unchanged and profile-expected, and no program was newly accepted. All 14 dot twins emit exactly the free form's C. Strict builds passed for the 14 dot units and 12 raw-store controls. Host runs printed `7`, `6 cd ef`, `ptr|outer|inner|value|9 0` and `5`. Known limitations: removed the concrete `cstring` case from #269 and the #271 entry on both pages; `CHANGELOG.md` records the newly rejected raw stores.
 - [ ] 2.2.2 Verify the phase checkpoint with the existing ownership/intrinsic oracles, ST-21's affected profile matrix, and the valid ownership controls under the sanitizer runners. Record green.
 
 ### Session 2.3: Hardening and gate

@@ -181,11 +181,8 @@ Examples include:
   (`Color.green.name()` with `func name(c: Color)`) is rejected in every
   spelling; call `name(Color.green)` (issues #244, #259).
 - A few `assert` and `panic` dot calls are still rejected where the free
-  form works: `x.panic()` with `x: T`, `c.panic()` on a `cstring`, and
-  `c.v.assert(m)` with `c: T`; call the free form (issue #269).
-- Inside `unsafe`, a store through a raw dereference (`(*p).f = v`) does
-  not check its right-hand side, so a moved local or a view of one there is
-  accepted and reads freed memory (issue #271).
+  form works: `x.panic()` with `x: T` and `c.v.assert(m)` with `c: T`; call
+  the free form (issue #269).
 - `readFile` and `writeBytes` with a view of 2 GiB or more transfer nothing:
   `readFile` returns `0`, as at end of file; read in smaller chunks
   (issue #272).

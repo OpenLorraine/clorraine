@@ -1436,8 +1436,8 @@ impl Checker<'_, '_> {
     /// `assert` takes any receiver whose type is known: the receiver is the
     /// condition, judged as the free form judges it (`E10218` for a
     /// non-`bool`, per instance for a type parameter), and the arguments are
-    /// the message. `panic` takes a string receiver (`str`, `static str`, or
-    /// `String`) and no argument. Both are `void`, so a dot form outside an
+    /// the message. `panic` takes a text receiver (`str`, `static str`,
+    /// `cstring`, or `String`) and no argument. Both are `void`, so a dot form outside an
     /// expression statement reports as the free form does there.
     fn check_dot_intrinsic(
         &mut self,
@@ -1487,7 +1487,7 @@ impl Checker<'_, '_> {
                 }
             }
             "panic" => {
-                let string = matches!(receiver.kind, TyKind::Str | TyKind::StaticStr)
+                let string = matches!(receiver.kind, TyKind::Str | TyKind::StaticStr | TyKind::CString)
                     || matches!(&receiver.kind, TyKind::Handle(handle) if handle == "String");
                 if !string || !type_args.is_empty() {
                     return None;
