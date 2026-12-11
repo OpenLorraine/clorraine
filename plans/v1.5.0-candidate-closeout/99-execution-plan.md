@@ -1,8 +1,8 @@
 # Execution Plan: v1.5.0 Candidate close-out
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 04:28
-> **Progress**: 4/28 tasks (14%)
+> **Last Updated**: 2026-12-11 04:30
+> **Progress**: 5/28 tasks (18%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `fec22d59` (`develop`)
 > **Execution baseline tree**: `835819557855251e69c89e9fa12c2adf0d300cdf` (`2b12430c` plus unchanged pre-existing local files)
@@ -75,7 +75,9 @@ scratch worktree for the candidate comparison.
 
 - [x] 1.2.1 In scratch, implement the intrinsic and arithmetic checks via `compiler/src/sema/{expr,call,ops}.rs` and the existing ownership narrowing and instance audit. Reject continued paths after lookup, including existing constant validation in `compiler/src/sema/items.rs`. Apply the approved `spec/grammar.ebnf.md` and `spec/04-expressions.md` edits. Verify ST-01–ST-09 and `./spec/check.sh` before landing the tests, fix, affected limitations and changelog together. ✅ (completed: 2026-12-11 04:28)
   - Scratch tree `2019dbde11d5c8b00236c162594ed0d5a3a83eb4` passed the 50-case suite with the exact red-tested file, the spec check, B1/G0 (26/26), per-instance checks (71/71), and the selected `check` leg (5,503 Rust tests passed). The overall 20-minute limit interrupted the first UBSan run. Rerunning the selected sanitizer legs on that same tree passed all 20 UBSan and 48 ASan suites. Transferred the exact checked files and updated both known-limitations pages and the changelog.
-- [ ] 1.2.2 Verify the phase checkpoint against the B1/G0, null and one-argument baseline oracles and ST-21's affected case/profile matrix. Record green and the unchanged opaque projected and aliased/qualified enum C limitations.
+- [x] 1.2.2 Verify the phase checkpoint against the B1/G0, null and one-argument baseline oracles and ST-21's affected case/profile matrix. Record green and the unchanged opaque projected and aliased/qualified enum C limitations. ✅ (completed: 2026-12-11 04:30)
+  - All verified source blobs match `bbc2fddd`. The SDK `cargo build --bin clc` matched the candidate comparison binary. The B1/G0 rerun passed 26/26, and the workspace check passed the frozen one-argument and null-arm tests.
+  - ST-21 baseline `835819557855251e69c89e9fa12c2adf0d300cdf` and candidate `2019dbde11d5c8b00236c162594ed0d5a3a83eb4`: 51 byte-identical C pairs (14 corpus/profile pairs, 31 focused controls and 6 host fault cases). 42 pairs strict-built across host, nix20, nix13 and freestanding; the three portable host corpus outputs matched the goldens on both compilers. Nine pairs compared emission only: opaque text, aliased enum and module-qualified enum, each on host, nix20 and nix13. Both compilers' host C still failed to build for those three existing limitations. No new C difference or limitation.
 
 ### Session 1.3: Hardening and gate
 
