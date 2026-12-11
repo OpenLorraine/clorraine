@@ -375,7 +375,9 @@ Every call takes the screen or window by `borrow`, so the caller keeps
 ownership. `setColor` indexes the 32-entry color map and ignores a pen at or
 above 32. For drawing, only pens `0..(1 << depth) - 1` are playfield colors; a
 higher pen is a caller contract because the sprite/pointer registers are not
-drawing colors. `graphics.library` clips coordinates outside the target.
+drawing colors. The window calls are clipped by the window's layer. A screen's
+RastPort has no layer, so callers keep screen `fill` and `draw` coordinates
+within the screen bitmap; nothing clips them.
 
 ## 10. `Span` - offset-based parsing
 

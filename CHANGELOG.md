@@ -227,6 +227,11 @@ Programs that were already rejected now report each cause once.
   an A500/KS1.3 gate reads the change back from `DMACONR`. The spec's
   overlay examples, the stdlib appendix's register-base declaration, and
   the MMIO guide's example now use the same layout (#281).
+- The screen `fill` and `draw` documentation, in `std.amiga.graphics` and
+  spec appendix-stdlib §9, no longer says `graphics.library` clips them.
+  A screen's RastPort has no layer, so the caller keeps the coordinates
+  inside the screen's bitmap; the window calls stay clipped by their
+  layer. The calls themselves are unchanged (#264).
 - `bufferNew` and `bufferFrom` return `null` for a size the heap cannot
   hold, on every hosted profile, instead of trapping; a size of 0 still
   gives an empty buffer (#105).

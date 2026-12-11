@@ -37,15 +37,18 @@ export func setColor(borrow screen: Screen, pen: u8, r: u8, g: u8, b: u8): void 
 /// Fills the rectangle from (`x1`,`y1`) to (`x2`,`y2`) with color `pen`.
 ///
 /// Coordinates are pixels and inclusive, and the corners may come in either
-/// order; `graphics.library` clips anything outside the screen.
+/// order. The caller keeps them inside the screen's bitmap: the screen's
+/// RastPort has no layer, so nothing clips the call, and a rectangle outside
+/// the bitmap writes outside it.
 export func fill(borrow screen: Screen, x1: i32, y1: i32, x2: i32, y2: i32, pen: u8): void {
     cl_fill(screen, x1, y1, x2, y2, pen);
 }
 
 /// Draws the line from (`x1`,`y1`) to (`x2`,`y2`) with color `pen`.
 ///
-/// The line may run at any angle; `graphics.library` clips coordinates outside
-/// the screen.
+/// The line may run at any angle. The caller keeps both points inside the
+/// screen's bitmap: the screen's RastPort has no layer, so nothing clips the
+/// call, and a line that leaves the bitmap writes outside it.
 export func draw(borrow screen: Screen, x1: i32, y1: i32, x2: i32, y2: i32, pen: u8): void {
     cl_draw(screen, x1, y1, x2, y2, pen);
 }

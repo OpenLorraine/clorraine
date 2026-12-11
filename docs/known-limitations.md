@@ -712,8 +712,10 @@ that reaches them.
 
 - **Unclipped fills and lines.** `fill` and `draw` draw on the screen's own
   RastPort, which has no layer to clip them, so coordinates outside the
-  screen's bitmap may write outside it (issue #264). Keep them inside the
-  screen. Not proven on a target.
+  screen's bitmap may write outside it (issue #264). Their contract, in the
+  standard library and spec appendix-stdlib §9, is that the caller keeps them
+  inside the screen; `windowFill` and `windowDraw` are clipped by the window's
+  layer. Not proven on a target.
 
 - **Blitter waits.** `layerFill`, `layerClear`, `layerText`, `layerMove`,
   `layerSize`, `newLayer`, and `freeLayer` return after the blitter has
