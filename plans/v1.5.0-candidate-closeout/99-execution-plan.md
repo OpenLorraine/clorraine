@@ -1,8 +1,8 @@
 # Execution Plan: v1.5.0 Candidate close-out
 
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 13:05
-> **Progress**: 21/28 tasks (75%)
+> **Last Updated**: 2026-12-11 15:10
+> **Progress**: 23/28 tasks (82%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `fec22d59` (`develop`)
 > **Execution baseline tree**: `835819557855251e69c89e9fa12c2adf0d300cdf` (`2b12430c` plus unchanged pre-existing local files)
@@ -163,9 +163,10 @@ Reference: [Amiga corrections](03-02-amiga-corrections.md) · R6, R7 · AR-01, A
 
 ### Session 3.3: Hardening and gate
 
-- [~] 3.3.1 Run correctness and `amiga-platform-reviewer` reviews, including case isolation/restoration, the layout pin, registry evidence and C blast radius. Verify findings with the focused Amiga and metadata controls. (implemented: 2026-12-11 13:05)
-  - Both reviews returned and their findings are repaired: see the [findings ledger](05-findings.md#phase-3-reviews). RV3-001 (`enableCopper` import → `setDma`) and RV3-002 (COPEN-only probe writes; new red `eb78f68d…`) were major; RV3-003–005 were minor. Completion waits on the A500 green for probe blob `a5028f41…` in the phase gate.
-- [ ] 3.3.2 Preview and run the phase selector with the comparison-mode snapshot controls; record ST-22.
+- [x] 3.3.1 Run correctness and `amiga-platform-reviewer` reviews, including case isolation/restoration, the layout pin, registry evidence and C blast radius. Verify findings with the focused Amiga and metadata controls. ✅ (completed: 2026-12-11 15:10)
+  - Both reviews returned and their findings are repaired: see the [findings ledger](05-findings.md#phase-3-reviews). RV3-001 (`enableCopper` import → `setDma`) and RV3-002 (COPEN-only probe writes; new red `eb78f68d…`) were major; RV3-003–005 were minor. The phase gate's A500 run printed `dma-control: ok` for probe blob `a5028f41…` with unchanged walker state, which is the green for the revised probe. Known limitations: the readback note now says the A500 is emulated (FS-UAE).
+- [x] 3.3.2 Preview and run the phase selector with the comparison-mode snapshot controls; record ST-22. ✅ (completed: 2026-12-11 15:10)
+  - The selector previewed on snapshot `9834c80b8f7220bdb46cf7640bc14d9213d655af` (`732f56da`) chose `verify` (Amiga-platform paths) and `site-check` (`HomePage.vue`). In `make verify`, `check` passed: the spec check plus 5,545 Rust test passes in 187 harness results. Then `bench-shape`, UBSan (21 suites), `drop-helpers` and every FS-UAE gate passed. The A500 gates: smoke, boing, sprites, paddle, text, assets, gui, exec, fault-cleanup with `dma-control: ok`, and diskfont. Then A600 services and add-ons, A600/KS3.1 add-ons, A1200 workbench, A1200/KS3.0 add-ons, A1200 add-ons, and the A1200 and A4000 RTG gates. The `differential` also passed. `corpus-fs-uae` then failed before any guest output: FS-UAE exited with an X `MIT-SHM` `BadValue` (`X_ShmPutImage`) on the private Xvfb display. That host-display failure is filed as #285. On the same unchanged snapshot, a rerun of `corpus-fs-uae` matched both programs, and the unreached `run-fault-amiga` matched all faults (16 on `hosted-amiga`, 15 on `hosted-amiga-13`) with no leaks. `site-check` built the site cleanly. The snapshot matched before and after. Known limitations: unchanged.
 
 **Verify (gate)**: `make gate BASE=<phase 3 baseline tree>`
 
