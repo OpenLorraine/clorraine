@@ -1,7 +1,7 @@
 # v1.5.0 Candidate close-out
 
 > **Feature**: Small B1 and G0 fixes before `release-1.5.0`
-> **Status**: Plan Preflighted — all 18 findings resolved (2026-12-11)
+> **Status**: Done — 28/28 tasks verified; close-out gate passed and release handoff recorded (2026-12-11)
 > **Created**: 2026-12-11
 > **Implements**: gh:262, gh:264, gh:265, gh:270, gh:271, gh:275, gh:280, gh:281, gh:282
 > **Partial issue**: #269 (concrete `cstring` only; remains open under AR-04)
