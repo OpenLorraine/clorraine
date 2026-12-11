@@ -1,7 +1,7 @@
 # v1.5.0 Candidate follow-ups
 
 > **Feature**: Fix #284 and #288, keep host stdout before a fault (#287), and stop the #283 use-after-free with a diagnostic
-> **Status**: Planning Complete
+> **Status**: Plan Preflighted — three iterations, all findings resolved (2026-12-11)
 > **Created**: 2026-12-11
 > **Implements**: gh:283, gh:284, gh:287, gh:288
 > **Partial issue**: #283 (diagnostic stopgap only; the lowering fix stays with G2)
@@ -37,6 +37,7 @@ The [candidate close-out](../v1.5.0-candidate-closeout/00-index.md) reviews file
 | # | Document | Description |
 |---|---|---|
 | AR | [Ambiguity Register](00-ambiguity-register.md) | Zero-Ambiguity Gate decisions and delegated records |
+| PF | [Preflight Report](00-preflight-report.md) | Independent audit and resolutions |
 | 01 | [Requirements](01-requirements.md) | R1–R4, scope, acceptance criteria |
 | 02 | [Current State](02-current-state.md) | Code facts, probes, file-size verdicts |
 | 03-01 | [Compiler checks](03-01-compiler-checks.md) | R1–R3 design |
@@ -50,9 +51,9 @@ The [candidate close-out](../v1.5.0-candidate-closeout/00-index.md) reviews file
 
 | Decision | Outcome |
 |---|---|
-| #283 rule | `E10030` when the lowered view's backing is a compiler-generated owner outside the body scope (AR-02) |
-| #284 rule | A first-hop raw binding write skips `E10024` only (AR-04); `E10023` and `h.ptr.f` → #290 (AR-05) |
-| #288 rule | The prefix covers a bare dereference target; the RHS stays outside (AR-06) |
+| #283 rule | `E10030` on every raw-crossing store path when the final lowered view is backed by a statement-scoped generated owner, or by any generated owner at a parameter root (AR-02); a kept owner through a local raw pointer naming caller storage stays with #283 (AR-13); block-local and body-level reads are rejected (AR-14) |
+| #284 rule | A first-hop raw binding write skips `E10024` only, for plain and `const`-mode parameters (AR-04); copy captures stay `E10402`; the `const` local `E10023` and `h.ptr.f` → #290 (AR-05) |
+| #288 rule | The prefix covers a bare dereference target for `=`, compound and parenthesized stores; the RHS stays outside (AR-06) |
 | #287 rule | Host `cl_trap`/`cl_panic` flush stdout first (AR-07) |
 
 ## Specialist Agents

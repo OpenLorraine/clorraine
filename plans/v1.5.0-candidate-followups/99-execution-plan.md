@@ -2,10 +2,11 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-11 14:19
-> **Progress**: 0/12 tasks (0%)
+> **Last Updated**: 2026-12-11 14:55
+> **Progress**: 0/13 tasks (0%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `1b981b46` (`develop`)
+> **Plan baseline tree**: _(recorded at execution start; AR-15)_
 
 ## Overview
 
@@ -17,13 +18,17 @@ Fix #284 and #288 and add the #283 stopgap in the ownership checks (phase 1). Ke
 
 | Phase | Title | Tasks |
 |---|---|---:|
-| 1 | Ownership checks (#283 stopgap, #284, #288) | 6 |
+| 1 | Ownership checks (#283 stopgap, #284, #288) | 7 |
 | 2 | Host runtime flush (#287) | 3 |
 | 3 | Close-out and handoff | 3 |
 
-**Total: 12 tasks across 3 phases**
+**Total: 13 tasks across 3 phases**
 
 > **⚠️ EXECUTION RULE:** these checkboxes are the single source of truth. Mark `[~]` with an `implemented:` time on implementation, `[x]` with a `completed:` time after verification, and `[!]` with `Blocked:` and a reason. Take every time from the clock. Resume the first `[~]`, otherwise the first `[ ]`. A spec-author or red task records scratch evidence only. The live tree gets the exact red-tested tests together with their fix.
+
+### Start conditions
+
+Record the plan baseline tree from a snapshot at execution start, after the preflight commit (AR-15). Use it as phase 1's baseline. Run every probe and gate with `timeout`, `nice` and `ulimit -f 1048576`, with scratch under `$CODEOPS_TMPDIR` or `build/tmp`, at most two reviewers at a time, and no worktree writes during a gate. Re-evaluate both limitations pages after every change (AGENTS.md prime directive).
 
 **Task verify**: `make -C docker exec CMD="cargo test --test candidate_read_checks_spec_test --test candidate_diagnostics_spec_test -- --test-threads=1"`
 
@@ -31,27 +36,28 @@ Fix #284 and #288 and add the #283 stopgap in the ownership checks (phase 1). Ke
 
 ## Phase 1: Ownership checks
 
-> **Phase baseline tree**: _(recorded at phase start)_
+> **Phase baseline tree**: the plan baseline tree
 > **Reasoning**: xhigh — ownership soundness and diagnostics that reject or accept user programs
 
-Reference: [Compiler checks](03-01-compiler-checks.md) · R1–R3 · AR-02–AR-06, AR-12
+Reference: [Compiler checks](03-01-compiler-checks.md) · R1–R3 · AR-02–AR-06, AR-12–AR-14
 
 ### Session 1.1: Specification tests
 
-- [ ] 1.1.1 [spec-author] Write ST-01–ST-05 in scratch — `compiler/tests/candidate_followups_spec_test.rs`. Verify with `--no-run` and the task verify.
-- [ ] 1.1.2 Run the scratch suite against the phase-baseline sources: every R1–R3 case fails for its stated reason and every control passes. Record the red tree and the test blob.
+- [ ] 1.1.1 [spec-author] Write ST-01–ST-05 (with ST-01b and ST-02a) in scratch — `compiler/tests/candidate_followups_spec_test.rs`. Verify with `--no-run` and the task verify.
+- [ ] 1.1.2 Run the scratch suite against the phase-baseline sources: every R1–R3 case fails for the reason its row states, and every unchanged control passes. Record the red tree and the test blob.
 
 ### Session 1.2: Implementation
 
-- [ ] 1.2.1 In scratch, implement R2 (`compiler/src/own/place.rs`), R3 and R1 (`compiler/src/own/expr.rs`). Verify ST-01–ST-05 green, then the task verify and the existing ownership oracles. Land the exact red-tested suite with the fix, `CHANGELOG.md` and both limitations pages.
-- [ ] 1.2.2 Run ST-07 for the compiler change (all four profiles) and the new suite under `RDC_ASAN` and `RDC_UBSAN`. Record the evidence.
+- [ ] 1.2.1 In scratch, implement R1 in `compiler/src/own/expr.rs` (every raw-crossing store path) and the kept-owner bookkeeping in `compiler/src/own/lower.rs`. Verify ST-01 and ST-02 green (ST-01b needs R2 and R3).
+- [ ] 1.2.2 In scratch, implement R2 (`compiler/src/own/place.rs`) and R3 (`compiler/src/own/expr.rs`). Verify the whole suite, the task verify, and the affected oracles listed in [07](07-testing-strategy.md#verification-commands). Land the exact red-tested suite with all three fixes. In the same change, add the `CHANGELOG.md` entries (with **Breaking** for the R1 shapes that built and ran, which excludes the body-level prefix form) and update both limitations pages: narrow #283 to its residual, replace #284 and #288 with #290, and add #289.
+- [ ] 1.2.3 Run ST-07 for the compiler change (all four profiles), and run the new suite under `RDC_ASAN` and `RDC_UBSAN`. Record the evidence.
 
 ### Session 1.3: Hardening and gate
 
 - [ ] 1.3.1 Run the correctness and memory-safety reviews, then the semantics and emission-integrity reviews (AGENTS.md dispatch; waves of two). Repair and re-verify findings.
-- [ ] 1.3.2 Preview and run `make gate BASE=<phase 1 baseline tree>`; record the gate evidence (legs, counts, snapshot unchanged).
+- [ ] 1.3.2 Preview and run `make gate BASE=<phase 1 baseline>`; record the legs, counts, and that the snapshot is unchanged.
 
-**Verify (gate)**: `make gate BASE=<phase 1 baseline tree>`
+**Verify (gate)**: `make gate BASE=<phase 1 baseline>`
 
 ## Phase 2: Host runtime flush
 
@@ -60,26 +66,26 @@ Reference: [Compiler checks](03-01-compiler-checks.md) · R1–R3 · AR-02–AR-
 
 Reference: [Host runtime](03-02-host-runtime.md) · R4 · AR-07
 
-- [ ] 2.1.1 [spec-author] Add ST-06 to the suite in scratch and run it red against the phase baseline: stdout is lost before each fault, and stderr's first line and the abnormal exit already hold.
-- [ ] 2.2.1 In scratch, flush stdout in the host `cl_trap` and `cl_panic`. Verify ST-06 green, the probe-flush oracles (`evaluation_order_and_temporaries_spec_test`, `front_end_limits_spec_test`), `run_fault_spec_test`, and the host leg of ST-07 (only the shim lines differ). Land the tests, the fix and the docs.
-- [ ] 2.3.1 Run the correctness and memory-safety reviews, then `make gate BASE=<phase 2 baseline tree>`; record the evidence.
+- [ ] 2.1.1 [spec-author] Add ST-06 to the suite in scratch, and run it red against the phase baseline: stdout is lost before each fault, while stderr's first line and the abnormal exit already hold.
+- [ ] 2.2.1 In scratch, flush stdout in the host `cl_trap` and `cl_panic`. Verify ST-06 green, the two `probe_flush` suites, `deep_type_walks_spec_test`, `run_fault_spec_test`, and the host leg of ST-07 (only the shim text differs). Land the tests, the fix, `CHANGELOG.md`, and the #287 limitation update.
+- [ ] 2.3.1 Run the correctness and memory-safety reviews, then `make gate BASE=<phase 2 baseline>`; record the evidence.
 
-**Verify (gate)**: `make gate BASE=<phase 2 baseline tree>`
+**Verify (gate)**: `make gate BASE=<phase 2 baseline>`
 
 ## Phase 3: Close-out and handoff
 
-> **Phase baseline tree**: the plan baseline for the close-out gate
+> **Phase baseline tree**: the plan baseline tree, for the close-out gate
 > **Reasoning**: high — whole-change review and owner rulings
 
-- [ ] 3.1.1 Run the whole-diff correctness, semantics, memory-safety and emission-integrity reviews in waves of two. Repair findings, then reconcile `CHANGELOG.md`, both limitations pages, the release index and the roadmap, and check changed links.
-- [ ] 3.1.2 Preview and run the close-out `make gate BASE=<plan baseline tree>` (plus `make site-check` if a changed public page is not selected); record the evidence.
-- [ ] 3.1.3 Request the owner's issue-close and project-card rulings (AR-10), apply them, and record the handoff to `release-1.5.0`.
+- [ ] 3.1.1 Run the whole-diff correctness, semantics, memory-safety and emission-integrity reviews in waves of two. Repair findings. Then reconcile `CHANGELOG.md`, both limitations pages (#283 residual, #289, #290), the release index and the roadmap, and check the changed links.
+- [ ] 3.1.2 Preview and run the close-out `make gate BASE=<plan baseline>` (plus `make site-check` if a changed public page is not selected); record the evidence.
+- [ ] 3.1.3 Request the owner's issue-close and project-card rulings (AR-10). Apply them, and record the handoff to `release-1.5.0`.
 
-**Verify (gate)**: `make gate BASE=<plan baseline tree>`
+**Verify (gate)**: `make gate BASE=<plan baseline>`
 
 ## Dependencies
 
-Phase 1 → Phase 2 → Phase 3. Phase 2 is independent in code, but its phase gate runs after phase 1's, so the evidence stays per phase.
+Phase 1 → Phase 2 → Phase 3. R1 lands no later than R2 (PF-002). Phase 2 is independent in code, but its gate runs after phase 1's, so the evidence stays per phase.
 
 ## Success criteria
 
