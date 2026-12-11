@@ -22,6 +22,9 @@
 | RV-016 | 1 | MAJOR | folded-call-only-declarations | accepted |
 | RV-017 | 2 | MINOR | doc-comment-placement | accepted |
 | MS-001 | 2 | MAJOR (pre-existing) | raw-store-temporary-view | documented, #283 |
+| SR2-001 | 2 | MINOR | changelog-rejection-reason | accepted |
+| SR2-002 | 2 | MINOR (pre-existing) | implied-raw-parameter-store | documented, #284 |
+| SR2-003 | 2 | MINOR (pre-existing) | null-dot-panic-code | documented, #269 comment |
 
 ## Phase 1 review ruling
 
@@ -209,3 +212,21 @@ Inbox; proposed Later/G2) and documented on both limitations pages as an
 exception to the temporary-lifetime row. Storing a view through a raw
 pointer and then moving its owner is the existing `unsafe` aliasing
 contract, so it was not filed.
+
+The semantics review of `575d0e11` passed with no critical or major
+finding. Base and head gave identical exit codes, diagnostics and C for
+all 235 `.clo` files under `spec/tests`, `examples`, `benchmarks` and
+`tools/fuzz`. The trace table confirmed dot `cstring` panic parity and
+the target-before-value read order. It also confirmed the
+prefix-only `unsafe` rule from spec 04 §7 and that the self-copy branch is
+unchanged. SR2-001 corrects the changelog: an `E10021` value is
+uninitialized rather than freed, and the `E10600` case after an
+`unsafe`-prefixed target built correct C before, so it is now marked
+**Breaking** with the `unsafe *q` and block workarounds.
+
+Two pre-existing gaps reproduce identically on base and head. A store
+through the implied dereference of a `raw` parameter (`p.f = 4` in
+`unsafe`) reports `E10024`, while `(*p).f = 4` is accepted; filed as #284
+(project Inbox; proposed Candidate/G0, a false rejection). `null.panic()`
+reports `E10010` where `panic(null)` reports `E10012`; recorded on #269.
+Both limitations pages now list these gaps.

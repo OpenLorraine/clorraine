@@ -183,6 +183,8 @@ Examples include:
 - A few `assert` and `panic` dot calls are still rejected where the free
   form works: `x.panic()` with `x: T` and `c.v.assert(m)` with `c: T`; call
   the free form (issue #269).
+- Inside `unsafe`, a store through the implied dereference of a `raw`
+  parameter (`p.f = 4`) reports `E10024`; write `(*p).f = 4` (issue #284).
 - Inside `unsafe`, storing a view of a temporary through a raw dereference
   (`*pv = stringOf("temp")`) releases the temporary when the statement ends,
   so the stored view dangles; store a view of a named `String` instead

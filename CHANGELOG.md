@@ -68,8 +68,11 @@ did not build, computed a wrong value, or silently dropped code.
   value, a raw dereference outside `unsafe` (also after an `unsafe`-prefixed
   target such as `unsafe (*p).f = *q;`), or a view whose owner was moved
   reports `E10020`, `E10021`, `E10010`, `E10600`, or `E10022`. These stores
-  read freed memory or a null pointer (#271). A local read only by such a
-  store no longer reports a false `W10000`.
+  read freed memory, a null pointer, or an uninitialized value (#271). A
+  local read only by such a store no longer reports a false `W10000`.
+  **Breaking:** a dereference to the right of an `unsafe`-prefixed target
+  (`unsafe (*p).f = *q;`) built before; the prefix covers only the target,
+  so write `unsafe (*p).f = unsafe *q;` or use an `unsafe { }` block.
 - Paths continued past an enum member report `E10212` at the first bad
   part, including in an array extent or enum initializer. Paths that use
   the built-in `Box` type as a value or receiver report `E10219`
