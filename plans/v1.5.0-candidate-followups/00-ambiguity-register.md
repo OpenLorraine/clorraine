@@ -1,7 +1,7 @@
 # Ambiguity Register: v1.5.0 Candidate follow-ups
 
 > **Status**: ✅ GATE PASSED — all 15 decisions resolved (AR-13–AR-15 and the revised AR-02, AR-03, AR-04, AR-06, AR-12, AR-13, AR-14 come from preflight iterations 1–2)
-> **Last Updated**: 2026-12-11 14:55
+> **Last Updated**: 2026-12-11 15:27
 > **Discovery baseline**: `1b981b46` (`develop`)
 > **Authority mode**: `--auto-design` (policy v1, root invocation `followups-2026-12-11-c13e9b7b`); reserved rows cite the owner
 
@@ -28,6 +28,7 @@
 | AR-13 | Scope boundary | What does the stopgap leave unchecked? | Two things. (1) A body-scope (kept) owner stored through a **frame-local** raw pointer that names storage outside the frame, such as a pointer copied from a parameter or global, then `q[0] = view(stringOf(..))`. Kept owners come from all four `move_binding_to_body_scope` callers (`lower.rs:5162`, `:5701`, `:7394`, `:7428`). (2) Named-owner stores (`*p = s`), which fall under the `unsafe` contract (spec 03 §8). The checker cannot see where a frame-local raw pointer points, and rejecting kept owners at frame-local roots would reject the `keep-owner-raw-store` oracle. This stays part of #283, which remains open for the G2 lowering fix, and is documented on both limitations pages with the named-`String` workaround. Delegated — see D-13. | ✅ Resolved; residual in #283 (revised by PF-001, PF-022, PF-026, PF-028) |
 | AR-14 | Behavior (compatibility) | The stopgap rejects `unsafe { *pv = stringOf("t"); println(v); }`, which runs clean today, and, after R3, the body-level `unsafe *pv = stringOf("t")` (`E10600` today) | Reject them. A raw pointer names storage whose lifetime the checker cannot see, as an out-slot does. The out-slot rule already rejects a statement temporary's view there (`E10030 … statement temporary`, `expr.rs:3998-4004`), and spec 03 §5 (D5) drops temporaries at the statement end. ST-01 and ST-01b pin them. `CHANGELOG.md` gives the block-local form a **Breaking** note; the body-level form never built. Delegated — see D-14. | ✅ Resolved (revised by PF-022, PF-024) |
 | AR-15 | Process | Plan baseline, shared-host controls, and evidence records | The plan baseline is the worktree snapshot taken at execution start (after the preflight commit); phase 1 uses it. Probes and gates run with `timeout`, `nice`, `ulimit -f 1048576`, with scratch under `$CODEOPS_TMPDIR` or `build/tmp`, at most two reviewers at a time, and no worktree writes during a gate. Delegated (process within the owner's standing rules). | ✅ Resolved (PF-014) |
+| AR-16 | Technical (runtime) | Phase 1 review RV-001: a kept owner made in a loop iteration or a `defer` block does not live until return; fix or document? | Fix: `move_binding_to_body_scope` sets `kept_owner` only outside every loop scope (`Scope::in_loop`), outside a `defer` body, and outside a `defer` exit-edge replay (`active_defer_checks`); no lowering change. Conservatively rejects a constant-pointer loop store that ran clean (changelog **Breaking**). Three ST-01 rows pin it. Delegated — see D-16. | ✅ Resolved (runtime) |
 
 ## Coverage Map
 
@@ -144,3 +145,15 @@ Strongest counterargument: the program runs clean today.
 Confidence: High.
 Policy version: 1 · Root invocation ID: followups-2026-12-11-c13e9b7b
 Reopen triggers: an owner ruling that the implementation's block-end lifetime is the language rule.
+
+**D-16 (AR-16)**
+Authority: AI — delegated by --auto-design
+Eligibility: technical correction of the approved stopgap; closes accepted use-after-free shapes inside the owner-approved scope; no lowering change.
+Objective: make `kept_owner` mean what the check assumes, an owner the function keeps until it returns.
+Decision: no kept mark inside a loop scope, a `defer` body, or a `defer` exit-edge replay.
+Evidence: on `5ce3a3e0`, `(*pa)[i] = view(stringOf("x"))` in a `while` and `defer { unsafe { *pv = view(stringOf("x")); } }` are accepted heap-use-after-frees (ASan); after the fix both report one `E10030`. The suite is 45/45.
+Rejected alternatives: widen the #283 residual — leaves accepted use-after-frees in the function's own storage, which the stopgap is meant to close.
+Strongest counterargument: a constant pointer stored on every pass (`while … { *pv = view(stringOf("x")); }`) ran clean and is now rejected.
+Confidence: High.
+Policy version: 1 · Root invocation ID: followups-2026-12-11-c13e9b7b
+Reopen triggers: an accepted loop or `defer` use-after-free, or an owner ruling that loop stores through a constant pointer must stay accepted.

@@ -91,12 +91,14 @@ whose C built and ran before.
   compiler-generated owner or temporary that is released before the target
   can be read backs it (#283). Through a pointer held by a local of the
   function, a backing the function keeps until it returns (a call argument,
-  as in `*pv = view(stringOf("x"))`) is still accepted; through a parameter,
-  a capture, a global, or a call result, no generated backing is. These
-  stores left a dangling view. **Breaking:** a read of the stored view inside
-  the same `unsafe` block (`unsafe { *pv = stringOf("t"); println(v); }`)
-  built and ran before; keep the value in a named `String` that outlives
-  every read of the stored view.
+  as in `*pv = view(stringOf("x"))`, outside any loop or `defer` block) is
+  still accepted; through a parameter, a capture, a global, or a call
+  result, no generated backing is. These stores left a dangling view.
+  **Breaking:** a read of the stored view inside the same `unsafe` block
+  (`unsafe { *pv = stringOf("t"); println(v); }`), and a call argument's
+  view stored on every pass of a loop through the same pointer, built and
+  ran before; keep the value in a named `String` that outlives every read
+  of the stored view.
 - Paths continued past an enum member report `E10212` at the first bad
   part, including in an array extent or enum initializer. Paths that use
   the built-in `Box` type as a value or receiver report `E10219`

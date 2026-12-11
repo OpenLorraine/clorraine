@@ -197,6 +197,8 @@ Examples include:
   `String` instead (issue #283).
 - A template stored as a view through a raw dereference
   (`*pv = $"t{n}"`) leaks its text (issue #289).
+- An owned `String` passed to a generic `take v: T` parameter instantiated
+  at `T = str` leaks (issue #291).
 - `readFile` and `writeBytes` with a view of 2 GiB or more transfer nothing:
   `readFile` returns `0`, as at end of file; read in smaller chunks
   (issue #272).

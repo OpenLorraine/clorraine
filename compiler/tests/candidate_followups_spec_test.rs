@@ -319,6 +319,36 @@ fn should_reject_a_kept_owner_stored_at_body_level_through_a_raw_parameter() {
 }
 
 #[test]
+fn should_reject_an_owner_made_in_a_loop_stored_through_a_raw_array_pointer() {
+    // Each iteration replaces the previous iteration's owner, so the element
+    // stored on the first pass dangles.
+    let source = program(
+        "",
+        &format!("{ARRAY}    let i: usize = 0;\n    while (i < 2) {{\n        unsafe {{ (*pa)[i] = view(stringOf(\"x\")); }}\n        i = i + 1;\n    }}\n    println(xs[0]);"),
+    );
+    assert_generated_owner_rejected(&source, "(*pa)[i] = view", "view(stringOf(\"x\"))");
+}
+
+#[test]
+fn should_reject_an_owner_made_in_a_loop_stored_through_a_raw_pointer() {
+    let source = program(
+        "",
+        &format!("{LOCALS}    let i: i32 = 0;\n    while (i < 2) {{\n        unsafe {{ *pv = view(stringOf(\"x\")); }}\n        i = i + 1;\n    }}\n    println(v);"),
+    );
+    assert_generated_owner_rejected(&source, "*pv = view", "view(stringOf(\"x\"))");
+}
+
+#[test]
+fn should_reject_an_owner_made_in_a_deferred_block_stored_through_a_raw_pointer() {
+    // The deferred block releases its owner when the block ends.
+    let source = program(
+        "",
+        &format!("{LOCALS}    {{\n        defer {{ unsafe {{ *pv = view(stringOf(\"x\")); }} }}\n        println(\"in\");\n    }}\n    println(v);"),
+    );
+    assert_generated_owner_rejected(&source, "*pv = view", "view(stringOf(\"x\"))");
+}
+
+#[test]
 fn should_keep_a_kept_owner_stored_through_a_local_raw_pointer() {
     let source = block_store("", LOCALS, "*pv = view(stringOf(\"hello\"))", "v");
     assert_runs(&source, true, "hello\n");

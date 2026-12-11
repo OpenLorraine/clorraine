@@ -7518,7 +7518,11 @@ fn pointer_capture_needed(&self, value: &Value) -> bool {
         if self.defer_body {
             return;
         }
-        self.bindings[id].kept_owner = true;
+        // A loop iteration replaces the owner on the next pass, and a
+        // deferred block's replay on an exit edge releases it with the block,
+        // so only an owner made outside both lives until the function returns.
+        let in_loop = self.scopes.iter().any(|scope| scope.in_loop);
+        self.bindings[id].kept_owner = !in_loop && self.active_defer_checks.is_empty();
         if self.scopes.len() <= 1 {
             return;
         }
