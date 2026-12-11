@@ -143,14 +143,15 @@ dist-check:
 # Run the full local acceptance from an exact candidate and pinned inputs.
 # PUBLISH_RUN and PUBLISH_SHA256 name the run that published the extension;
 # EDITOR_CONFIRMED=1 records the in-person VS Code check.
-ACCEPTANCE_USAGE = usage: make acceptance CANDIDATE=DIR TOOLCHAIN_ARCHIVE=PATH KICKSTART=PATH PUBLISH_RUN=ID PUBLISH_SHA256=HEX [EDITOR_CONFIRMED=1]
+ACCEPTANCE_USAGE = usage: make acceptance CANDIDATE=DIR TOOLCHAIN_ARCHIVE=PATH KICKSTART=PATH KICKSTART13=PATH PUBLISH_RUN=ID PUBLISH_SHA256=HEX [EDITOR_CONFIRMED=1]
 acceptance:
 	@test -n "$(CANDIDATE)" || { echo '$(ACCEPTANCE_USAGE)'; exit 2; }
 	@test -n "$(TOOLCHAIN_ARCHIVE)" || { echo '$(ACCEPTANCE_USAGE)'; exit 2; }
 	@test -n "$(KICKSTART)" || { echo '$(ACCEPTANCE_USAGE)'; exit 2; }
+	@test -n "$(KICKSTART13)" || { echo '$(ACCEPTANCE_USAGE)'; exit 2; }
 	@test -n "$(PUBLISH_RUN)" -a -n "$(PUBLISH_SHA256)" || { echo '$(ACCEPTANCE_USAGE)'; exit 2; }
 	PUBLISH_RUN="$(PUBLISH_RUN)" PUBLISH_SHA256="$(PUBLISH_SHA256)" EDITOR_CONFIRMED="$(EDITOR_CONFIRMED)" \
-		bash tools/setup/acceptance.sh "$(CANDIDATE)" "$(TOOLCHAIN_ARCHIVE)" "$(KICKSTART)"
+		bash tools/setup/acceptance.sh "$(CANDIDATE)" "$(TOOLCHAIN_ARCHIVE)" "$(KICKSTART)" "$(KICKSTART13)"
 
 # Validate one recorded acceptance record against the exact local candidate.
 acceptance-check:

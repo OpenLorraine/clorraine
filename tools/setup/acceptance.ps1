@@ -4,7 +4,7 @@
 # standard account under test:
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\setup\acceptance.ps1 `
-#       -Candidate DIR -Kickstart ROM -Output FILE -PublishRun ID -PublishSha256 HEX `
+#       -Candidate DIR -Kickstart ROM -Kickstart13 ROM -Output FILE -PublishRun ID -PublishSha256 HEX `
 #       [-UacConfirmed] [-EditorConfirmed]
 #
 # It copies the candidate's zip, install.ps1, and SHA256SUMS into a private
@@ -18,8 +18,10 @@
 # same candidate must reuse that registration without asking. The script runs
 # the PC hello with GCC, the Amiga hello, the four hosted-amiga corpus
 # programs, file-copier on hosted-amiga-13, and the return-1 negative in
-# FS-UAE, and writes FILE as JSON for `make acceptance-check`. The ROM is
-# recorded by name and SHA-256 only. -UacConfirmed and -EditorConfirmed record
+# FS-UAE, and writes FILE as JSON for `make acceptance-check`. -Kickstart is the
+# Kickstart 3.1 A1200 ROM; -Kickstart13 is the Kickstart 1.3 ROM the
+# hosted-amiga-13 run boots an A500 with. The 3.1 ROM is recorded by name and
+# SHA-256 only. -UacConfirmed and -EditorConfirmed record
 # what the person saw: the UAC prompt of this run and a Build/Run in FS-UAE from
 # VS Code; without them an interactive console asks at the end. A record whose
 # facts did not all hold is still written, and the script then exits 1.
@@ -32,6 +34,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Candidate,
     [Parameter(Mandatory = $true)][string]$Kickstart,
+    [Parameter(Mandatory = $true)][string]$Kickstart13,
     [Parameter(Mandatory = $true)][string]$Output,
     [Parameter(Mandatory = $true)][string]$PublishRun,
     [Parameter(Mandatory = $true)][string]$PublishSha256,
@@ -146,6 +149,7 @@ function Assert-NoEmulator([string]$Step) {
 $build = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber
 $Candidate = [IO.Path]::GetFullPath($Candidate)
 $Kickstart = [IO.Path]::GetFullPath($Kickstart)
+$Kickstart13 = [IO.Path]::GetFullPath($Kickstart13)
 $Output = [IO.Path]::GetFullPath($Output)
 if (-not (Test-Path -LiteralPath $Candidate -PathType Container)) { Stop-Acceptance 2 "missing candidate folder $Candidate" }
 $zips = @(Get-ChildItem -LiteralPath $Candidate -File -Filter 'clorraine-*-x86_64-windows.zip')
@@ -161,6 +165,7 @@ if ((Invoke-EditorThroughInstaller (Join-Path $Candidate 'install.ps1') @()).Cod
     Stop-Acceptance 2 'VS Code was not found the way the installer looks for it (code.cmd or code-insiders.cmd)'
 }
 if (-not (Test-Path -LiteralPath $Kickstart -PathType Leaf)) { Stop-Acceptance 2 "missing Kickstart ROM $Kickstart" }
+if (-not (Test-Path -LiteralPath $Kickstart13 -PathType Leaf)) { Stop-Acceptance 2 "missing Kickstart 1.3 ROM $Kickstart13" }
 foreach ($name in 'examples\hello\hello.clo') {
     if (-not (Test-Path -LiteralPath (Join-Path $Repo $name) -PathType Leaf)) { Stop-Acceptance 2 "missing $name under $Repo" }
 }
@@ -275,7 +280,11 @@ $hostResult = if ($hostRun.Code -eq 0 -and $hostRun.Out.Replace("`r", '').Trim()
 
 function Invoke-Guest([string]$Name, [string]$CompileProfile, [string]$Source, [string]$Expected) {
     Write-Note "run $Name on $CompileProfile in FS-UAE"
-    $result = Invoke-Child $cli @('run', '--profile', $CompileProfile, '--emulator', $Source) $run
+    # hosted-amiga-13 boots the A500 with the Kickstart 1.3 ROM; the remembered
+    # Kickstart 3.1 ROM is the A1200's.
+    $arguments = @('run', '--profile', $CompileProfile, '--emulator')
+    if ($CompileProfile -eq 'hosted-amiga-13') { $arguments += @('--kickstart13', $Kickstart13) }
+    $result = Invoke-Child $cli ($arguments + @($Source)) $run
     $text = Join-Path $out "$Name.txt"
     [IO.File]::WriteAllText($text, $result.Out)
     [IO.File]::AppendAllText((Join-Path $out 'fs-uae.log'), $result.Err)

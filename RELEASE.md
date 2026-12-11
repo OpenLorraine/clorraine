@@ -71,14 +71,14 @@ legs of `make verify` on a private Xvfb display.
    commit it: the tag and `main` keep the placeholder, and the published body
    has the table.
 8. **Linux acceptance.** Run
-   `make acceptance CANDIDATE=build/dist TOOLCHAIN_ARCHIVE=… KICKSTART=… PUBLISH_RUN=… PUBLISH_SHA256=…`.
+   `make acceptance CANDIDATE=build/dist TOOLCHAIN_ARCHIVE=… KICKSTART=… KICKSTART13=… PUBLISH_RUN=… PUBLISH_SHA256=…`.
    It writes the evidence and stops for the in-person check: install the
    candidate for yourself (`sh build/dist/install.sh --archive build/dist/clorraine-X.Y.Z-x86_64-linux.tar.gz --checksums build/dist/SHA256SUMS --vscode`),
    check the language server and Build/Run in VS Code, then rerun with
    `EDITOR_CONFIRMED=1` and run `make acceptance-check EVIDENCE=… CANDIDATE=build/dist`.
 9. **Windows acceptance.** On a Windows 11 x64 host with VS Code, as a standard
    account in the signed-in desktop session, with rc24 not yet registered:
-   `powershell -NoProfile -ExecutionPolicy Bypass -File tools\setup\acceptance.ps1 -Candidate DIR -Kickstart ROM -Output FILE -PublishRun ID -PublishSha256 HEX`;
+   `powershell -NoProfile -ExecutionPolicy Bypass -File tools\setup\acceptance.ps1 -Candidate DIR -Kickstart ROM -Kickstart13 ROM -Output FILE -PublishRun ID -PublishSha256 HEX`;
    confirm the UAC prompt and the editor check; then
    `make acceptance-check EVIDENCE=… CANDIDATE=…` on the Linux side. The
    standard account may be kept between releases; afterwards uninstall rc24

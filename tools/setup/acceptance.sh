@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Run the local acceptance path from the exact candidate archive.
 #
-# `make acceptance CANDIDATE=... TOOLCHAIN_ARCHIVE=... KICKSTART=...` installs
+# `make acceptance CANDIDATE=... TOOLCHAIN_ARCHIVE=... KICKSTART=... KICKSTART13=...`
+# installs
 # the candidate into an isolated HOME, verifies and extracts the pinned rc24
 # archive, runs setup and the verified FS-UAE matrix, and writes `evidence.json`
-# beside the raw output. It never tags, publishes, or uploads; the only download
+# beside the raw output. KICKSTART is the Kickstart 3.1 A1200 ROM; KICKSTART13 is
+# the Kickstart 1.3 ROM the hosted-amiga-13 case boots an A500 with. It never tags, publishes, or uploads; the only download
 # is the VS Code extension, which the candidate installer takes from the
 # Marketplace into the isolated HOME.
 #
@@ -20,21 +22,23 @@ set -euo pipefail
 candidate=${1:-}
 toolchain_archive=${2:-}
 kickstart=${3:-}
-if [ -z "$candidate" ] || [ -z "$toolchain_archive" ] || [ -z "$kickstart" ]; then
-    echo 'usage: tools/setup/acceptance.sh CANDIDATE TOOLCHAIN_ARCHIVE KICKSTART' >&2
+kickstart13=${4:-}
+if [ -z "$candidate" ] || [ -z "$toolchain_archive" ] || [ -z "$kickstart" ] || [ -z "$kickstart13" ]; then
+    echo 'usage: tools/setup/acceptance.sh CANDIDATE TOOLCHAIN_ARCHIVE KICKSTART KICKSTART13' >&2
     exit 2
 fi
 
 candidate=$(cd "$candidate" && pwd)
 toolchain_archive=$(cd "$(dirname "$toolchain_archive")" && pwd)/$(basename "$toolchain_archive")
 kickstart=$(cd "$(dirname "$kickstart")" && pwd)/$(basename "$kickstart")
+kickstart13=$(cd "$(dirname "$kickstart13")" && pwd)/$(basename "$kickstart13")
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$repo/compiler/Cargo.toml" | head -1)
 archive_name="clorraine-$version-x86_64-linux.tar.gz"
 archive="$candidate/$archive_name"
 installer="$candidate/install.sh"
 sums="$candidate/SHA256SUMS"
-for required in "$archive" "$installer" "$sums" "$toolchain_archive" "$kickstart"; do
+for required in "$archive" "$installer" "$sums" "$toolchain_archive" "$kickstart" "$kickstart13"; do
     [ -f "$required" ] || { echo "acceptance: missing $required" >&2; exit 2; }
 done
 publish_run=${PUBLISH_RUN:-}
@@ -148,10 +152,13 @@ echo "acceptance: build hello"
 (cd "$work/run" && "$prefix/bin/clorraine" build --profile hosted-amiga \
     "$repo/examples/hello/hello.clo") >"$out/build.log" 2>&1
 
+# hosted-amiga boots the A1200 with Kickstart 3.1; hosted-amiga-13 boots the
+# A500 with Kickstart 1.3.
 run_guest() {
-    local name=$1 profile=$2 source=$3 expected=$4
+    local name=$1 profile=$2 source=$3 expected=$4 rom_flag=--kickstart rom=$kickstart
+    if [ "$profile" = hosted-amiga-13 ]; then rom_flag=--kickstart13 rom=$kickstart13; fi
     (cd "$work/run" && "${prefix_commands[@]}" "$prefix/bin/clorraine" run \
-        --profile "$profile" --emulator --fs-uae "$fs_uae" --kickstart "$kickstart" "$source") \
+        --profile "$profile" --emulator --fs-uae "$fs_uae" "$rom_flag" "$rom" "$source") \
         >"$out/$name.txt" 2>"$out/$name.err"
     diff -u <(tr -d '\r' <"$expected") <(tr -d '\r' <"$out/$name.txt")
     echo "acceptance: $name output ok"
@@ -294,6 +301,7 @@ rm -rf "$work"
     printf 'extension: openlorraine.clorraine@%s (publish run %s, VSIX %s)\n' "$extension_version" "$publish_run" "$publish_sha"
     printf 'toolchain archive: %s\n' "$toolchain_archive"
     printf 'kickstart: %s\n' "$kickstart"
+    printf 'kickstart13: %s\n' "$kickstart13"
     printf 'fs-uae: %s\n' "$fs_uae"
     printf 'profile matrix: hello, file-copier, string-parser, buffer-container, volatile-mmio, file-copier-a500, rc-1 negative\n'
 } >"$out/commands.txt"
