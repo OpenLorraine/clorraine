@@ -5,6 +5,10 @@
 | RV-001 | 1 | MAJOR | loop and `defer` kept owners | accepted, fixed (AR-16); re-review: closed |
 | SR-001 | 1 | MINOR | Breaking note completeness | accepted, docs fixed |
 | MS-001 | 2 | MINOR | fault after a closed stdout reader | accepted, documented |
+| RV-001 / SR-001 (close-out) | 3 | MAJOR | struct stores carrying a view through a raw parameter | accepted, fixed (AR-17) |
+| SR-002 (close-out) | 3 | MINOR | field store reading an aliased old value | accepted, #129 row extended |
+| SR-003 (close-out) | 3 | MINOR | Breaking list completeness | accepted, reworded as examples |
+| RV-002 (close-out) | 3 | MINOR | register count and stamp | accepted, fixed |
 
 ## Phase 1
 
@@ -27,3 +31,9 @@
 **Memory-safety audit.** No defect: seven programs in six stdout modes and five sanitizer suites are clean. MS-001 (minor): when the stdout reader has already exited, the new flush raises `SIGPIPE` before the fault line reaches stderr (exit 141 instead of 134). Accepted and documented on the authoritative limitations page; ignoring `SIGPIPE` needs POSIX definitions the C99 shim does not use, and writing stderr first would reverse merged output.
 
 **Phase 2 gate** (`make gate BASE=23c82dad`, tree `32b0c86b` at `6878b62a`): `check`, `ubsan` (22 suites), `asan` (50 suites), `corpus-amiga`, `differential`; 8,663 Rust test passes; snapshot unchanged.
+
+## Close-out
+
+**Whole-diff correctness review (`de87c869..8b963988`).** The suite was red on the base (33 of 33 R1–R4 rows fail, 16 controls pass) and green on head, also under ASan and UBSan. RV-001 (major): R1 checked only view-like targets, so a struct holding a view array stored through a raw parameter (`p[0] = Holder { names: [view(stringOf("t")), "u"] }`, `unsafe *p = …`, `p.h = …`) was newly accepted by R2/R3 and was a use-after-free, or a leak with a bare `stringOf`. Fixed by AR-17. RV-002 (minor): the register's count and stamp were stale; fixed.
+
+**Whole-diff semantics review.** R3 and R4 match the spec; `spec/` is unchanged. SR-001 (major) is RV-001. SR-002 (minor): an implied `p.s = clone(r.s)` with `r` aliasing `p` reads the cleared old value, as the raw-local form already did on the base; the #129 row now names it. SR-003 (minor): the Breaking list is reworded as examples and adds stores whose view is never read. Pre-existing: the copy-capture `p.f` rejection (`E10402`) is added to the #290 row.

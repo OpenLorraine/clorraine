@@ -1,7 +1,7 @@
 # Ambiguity Register: v1.5.0 Candidate follow-ups
 
-> **Status**: ✅ GATE PASSED — all 15 decisions resolved (AR-13–AR-15 and the revised AR-02, AR-03, AR-04, AR-06, AR-12, AR-13, AR-14 come from preflight iterations 1–2)
-> **Last Updated**: 2026-12-11 15:27
+> **Status**: ✅ GATE PASSED — all 17 decisions resolved (AR-13–AR-15 and the revised AR-02, AR-03, AR-04, AR-06, AR-12, AR-13, AR-14 come from preflight iterations 1–2)
+> **Last Updated**: 2026-12-11 18:01
 > **Discovery baseline**: `1b981b46` (`develop`)
 > **Authority mode**: `--auto-design` (policy v1, root invocation `followups-2026-12-11-c13e9b7b`); reserved rows cite the owner
 
@@ -29,6 +29,7 @@
 | AR-14 | Behavior (compatibility) | The stopgap rejects `unsafe { *pv = stringOf("t"); println(v); }`, which runs clean today, and, after R3, the body-level `unsafe *pv = stringOf("t")` (`E10600` today) | Reject them. A raw pointer names storage whose lifetime the checker cannot see, as an out-slot does. The out-slot rule already rejects a statement temporary's view there (`E10030 … statement temporary`, `expr.rs:3998-4004`), and spec 03 §5 (D5) drops temporaries at the statement end. ST-01 and ST-01b pin them. `CHANGELOG.md` gives the block-local form a **Breaking** note; the body-level form never built. Delegated — see D-14. | ✅ Resolved (revised by PF-022, PF-024) |
 | AR-15 | Process | Plan baseline, shared-host controls, and evidence records | The plan baseline is the worktree snapshot taken at execution start (after the preflight commit); phase 1 uses it. Probes and gates run with `timeout`, `nice`, `ulimit -f 1048576`, with scratch under `$CODEOPS_TMPDIR` or `build/tmp`, at most two reviewers at a time, and no worktree writes during a gate. Delegated (process within the owner's standing rules). | ✅ Resolved (PF-014) |
 | AR-16 | Technical (runtime) | Phase 1 review RV-001: a kept owner made in a loop iteration or a `defer` block does not live until return; fix or document? | Fix: `move_binding_to_body_scope` sets `kept_owner` only outside every loop scope (`Scope::in_loop`), outside a `defer` body, and outside a `defer` exit-edge replay (`active_defer_checks`); no lowering change. Conservatively rejects a constant-pointer loop store that ran clean (changelog **Breaking**). Three ST-01 rows pin it. Delegated — see D-16. | ✅ Resolved (runtime) |
+| AR-17 | Technical (runtime) | Close-out RV-001 / SR-001: R2 and R3 newly accept struct stores that carry a generated owner's view (`p[0] = Holder { names: [view(stringOf(..)), "u"] }`) because R1 checked only view-like targets; fix or document? | Fix: both R1 call sites gate on `can_hold_view` and walk struct and array literals by declared field and element type; at a view position an owning call result with no owner counts as an unreleased backing. Owning fields and non-literal struct values are not judged. No lowering change. Delegated — see D-17. | ✅ Resolved (runtime) |
 
 ## Coverage Map
 
@@ -157,3 +158,15 @@ Strongest counterargument: a constant pointer stored on every pass (`while … {
 Confidence: High.
 Policy version: 1 · Root invocation ID: followups-2026-12-11-c13e9b7b
 Reopen triggers: an accepted loop or `defer` use-after-free, or an owner ruling that loop stores through a constant pointer must stay accepted.
+
+**D-17 (AR-17)**
+Authority: AI — delegated by --auto-design
+Eligibility: technical correction inside the approved stopgap; closes use-after-free and leak shapes the R2/R3 spellings newly accept; no lowering change.
+Objective: R1 judges every store that can carry a view, as D-04 assumes.
+Decision: gate on `can_hold_view`; walk struct and array literals by declared types; treat an owning call result at a view position as an unreleased backing.
+Evidence: on `8b963988`, `p[0] = Holder{…}`, `unsafe *p = Holder{…}`, `p.h = Holder{…}`, `p.hs[0] = Holder{…}` (use-after-free) and `p[0] = Holder { names: [stringOf("t"), "u"] }` (leak) are accepted through a raw parameter; after the fix each reports one `E10030`, while the same store through a frame-local pointer with a kept owner still runs (`t`). Suite 53/53.
+Rejected alternatives: narrowing the #283 claim leaves newly accepted unsafe programs; widening `lowered_owner_bindings` would also change `adopt_view_backings`, a lowering change.
+Strongest counterargument: the walk relies on declared field types, so a struct value that is not a literal (a call result holding views) is still not judged.
+Confidence: Med-High — the pre-existing non-literal case is unchanged from the base.
+Policy version: 1 · Root invocation ID: followups-2026-12-11-c13e9b7b
+Reopen triggers: an accepted struct or array store through a non-frame-local root whose view dangles.

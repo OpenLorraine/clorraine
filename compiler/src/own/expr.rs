@@ -2195,9 +2195,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         }
                     }
                 };
-                if compound.is_none() && is_view_like(&element_ty) {
+                // A struct or array that holds a view in a field or element
+                // stores that view too.
+                if compound.is_none() && self.sema.table.can_hold_view(&element_ty) {
                     let frame_root = self.frame_local_root(self.place_target(pointer_expr));
-                    self.check_raw_store_backing(&stored, frame_root, value.span);
+                    self.check_raw_store_backing(&stored, &element_ty, frame_root, value.span);
                 }
                 self.emit(Statement::StorePointer {
                     pointer,
@@ -2537,13 +2539,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     && !caller_slot
                     && !loop_escape_reported
                     && !matches!(alias_root, Some(PlaceTarget::Global(..)))
-                    && is_view_like(&target_ty)
+                    && self.sema.table.can_hold_view(&target_ty)
                     && self.target_crosses_raw(target)
                 {
                     if let Some(stored) = &lowered {
                         let frame_root = self
                             .frame_local_root(Some(PlaceTarget::Local(id, projections.clone())));
-                        self.check_raw_store_backing(stored, frame_root, value.span);
+                        self.check_raw_store_backing(stored, &target_ty, frame_root, value.span);
                     }
                 }
                 // The store was rejected as a loop escape before its fresh root
@@ -4029,13 +4031,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// generated owner backs the view long enough. A statement temporary dies
     /// with its statement wherever the pointer points. The store reports
     /// once, at the value.
-    fn check_raw_store_backing(&mut self, stored: &Value, frame_root: bool, span: Span) {
-        let owners: Vec<usize> = self
-            .lowered_owner_bindings(stored)
+    fn check_raw_store_backing(
+        &mut self,
+        stored: &Value,
+        target_ty: &Ty,
+        frame_root: bool,
+        span: Span,
+    ) {
+        let mut owners = BTreeSet::new();
+        let mut temporary = false;
+        self.collect_raw_store_backings(stored, target_ty, &mut owners, &mut temporary);
+        let owners: Vec<usize> = owners
             .into_iter()
             .filter(|owner| !(frame_root && self.bindings[*owner].kept_owner))
             .collect();
-        if owners.is_empty() && self.lowered_temp_owners(stored).is_empty() {
+        if owners.is_empty() && !temporary {
             return;
         }
         let subject = super::liveness::owner_subject("", true);
@@ -4047,6 +4057,53 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         );
         if self.report_diagnostics {
             self.reported_escape_owners.extend(owners);
+        }
+    }
+
+    /// Collects the generated owners and statement temporaries behind the
+    /// view positions of a raw store's lowered value.
+    ///
+    /// A struct or array literal is walked by the declared type of each
+    /// field and element, so only a position that holds a view contributes;
+    /// an owning field moves its value into the target and backs nothing.
+    fn collect_raw_store_backings(
+        &self,
+        value: &Value,
+        position_ty: &Ty,
+        owners: &mut BTreeSet<usize>,
+        temporary: &mut bool,
+    ) {
+        if !self.sema.table.can_hold_view(position_ty) {
+            return;
+        }
+        match &value.kind {
+            ValueKind::StructLit { fields, .. } => {
+                for (name, field) in fields {
+                    let field_ty = self.member_type(position_ty, name);
+                    self.collect_raw_store_backings(field, &field_ty, owners, temporary);
+                }
+            }
+            ValueKind::ArrayLit { elements, fill } => {
+                let element_ty = match &position_ty.kind {
+                    TyKind::Array { element, .. } => (**element).clone(),
+                    _ => Ty::unknown(),
+                };
+                for element in elements.iter().chain(fill.iter().map(|fill| &**fill)) {
+                    self.collect_raw_store_backings(element, &element_ty, owners, temporary);
+                }
+            }
+            // An owning call result in a view position has no owner at all:
+            // nothing releases it, and the view must not outlive it.
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. }
+                if is_view_like(position_ty) && self.owns_drop(&value.ty) =>
+            {
+                *temporary = true;
+            }
+            _ if is_view_like(position_ty) => {
+                owners.extend(self.lowered_owner_bindings(value));
+                *temporary |= !self.lowered_temp_owners(value).is_empty();
+            }
+            _ => {}
         }
     }
 

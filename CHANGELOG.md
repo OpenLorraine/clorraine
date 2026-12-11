@@ -86,7 +86,9 @@ whose C built and ran before.
   (`unsafe (*p).f = *q;`) built before; the prefix covers only the target,
   so write `unsafe (*p).f = unsafe *q;` or use an `unsafe { }` block.
 - A view stored through a raw pointer (`*pv = v`, `pv[i] = v`,
-  `q.names[0] = v`, `h.ptr[0] = v`) reports `E10030 borrow of a
+  `q.names[0] = v`, `h.ptr[0] = v`), also as a field or element of a stored
+  struct or array literal (`p[0] = Holder { names: [view(..), "u"] }`),
+  reports `E10030 borrow of a
   compiler-generated owner does not live long enough` when a
   compiler-generated owner or temporary that is released before the target
   can be read backs it (#283). Through a pointer held by a local of the
@@ -94,12 +96,13 @@ whose C built and ran before.
   as in `*pv = view(stringOf("x"))`, outside any loop or `defer` block) is
   still accepted; through a parameter, a capture, a global, or a call
   result, no generated backing is. Most of these stores left a dangling
-  view. **Breaking:** three kinds of rejected store built and ran before: a
-  read of the stored view inside the same `unsafe` block
-  (`unsafe { *pv = stringOf("t"); println(v); }`), a call argument's view
-  stored on every pass of a loop through the same pointer, and a call
-  argument's view stored through a parameter, capture, global, or call
-  result and read only before the function returns
+  view. **Breaking:** some rejected stores built and ran before, for
+  example a read of the stored view inside the same `unsafe` block
+  (`unsafe { *pv = stringOf("t"); println(v); }`), a store whose view is
+  never read or is replaced before any read, a call argument's view stored
+  on every pass of a loop through the same pointer, and a call argument's
+  view stored through a parameter, capture, global, or call result and read
+  only before the function returns
   (`unsafe { *p = view(stringOf("x")); println(*p); }`). Keep the value in
   a named `String` that outlives every read of the stored view.
 - Paths continued past an enum member report `E10212` at the first bad

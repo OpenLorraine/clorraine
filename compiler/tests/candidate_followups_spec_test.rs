@@ -350,6 +350,55 @@ fn should_reject_an_owner_made_in_a_deferred_block_stored_through_a_raw_pointer(
     assert_generated_owner_rejected(&source, "*pv = view", "view(stringOf(\"x\"))");
 }
 
+const HOLDER_CALLER: &str = "    let hold = Holder { names: [\"a\", \"b\"] };\n    put(unsafe &hold);\n    println(hold.names[0]);";
+
+fn holder_store(store: &str) -> String {
+    program(&format!("{HOLDER}func put(p: raw Holder): void {{\n    {store}\n}}\n"), HOLDER_CALLER)
+}
+
+#[test]
+fn should_reject_a_struct_literal_view_stored_through_a_raw_parameter() {
+    // A struct that holds a view array stores the view too.
+    for store in [
+        "unsafe { *p = Holder { names: [view(stringOf(\"t\")), \"u\"] }; }",
+        "unsafe { p[0] = Holder { names: [view(stringOf(\"t\")), \"u\"] }; }",
+        "unsafe *p = Holder { names: [view(stringOf(\"t\")), \"u\"] };",
+    ] {
+        assert_generated_owner_rejected(&holder_store(store), "Holder { names: [view", "Holder { names: [view");
+    }
+}
+
+#[test]
+fn should_reject_an_owner_converted_in_a_struct_literal_stored_through_a_raw_parameter() {
+    let source = holder_store("unsafe { p[0] = Holder { names: [stringOf(\"t\"), \"u\"] }; }");
+    assert_generated_owner_rejected(&source, "Holder { names: [stringOf", "Holder { names: [stringOf");
+}
+
+#[test]
+fn should_reject_a_struct_literal_view_stored_into_a_field_through_a_raw_parameter() {
+    for (store, at) in [
+        ("unsafe { p.h = Holder { names: [view(stringOf(\"t\")), \"u\"] }; }", "Holder { names: [view"),
+        ("unsafe { (*p).h = Holder { names: [view(stringOf(\"t\")), \"u\"] }; }", "Holder { names: [view"),
+        ("unsafe { p.h = Holder { names: [stringOf(\"t\"), \"u\"] }; }", "Holder { names: [stringOf"),
+        ("unsafe { p.hs[0] = Holder { names: [view(stringOf(\"t\")), \"u\"] }; }", "Holder { names: [view"),
+    ] {
+        let source = program(
+            &format!("{HOLDER}struct Outer {{ h: Holder; hs: Holder[1]; }}\nfunc put(p: raw Outer): void {{\n    {store}\n}}\n"),
+            "    let o = Outer { h: Holder { names: [\"a\", \"b\"] }, hs: [Holder { names: [\"c\", \"d\"] }] };\n    put(unsafe &o);\n    println(o.h.names[0]);\n    println(o.hs[0].names[0]);",
+        );
+        assert_generated_owner_rejected(&source, "func put", at);
+    }
+}
+
+#[test]
+fn should_keep_a_struct_literal_with_a_kept_owner_stored_through_a_local_raw_pointer() {
+    let source = program(
+        HOLDER,
+        "    let hold = Holder { names: [\"a\", \"b\"] };\n    let p: raw Holder = unsafe &hold;\n    unsafe { *p = Holder { names: [view(stringOf(\"t\")), \"u\"] }; }\n    println(hold.names[0]);",
+    );
+    assert_runs(&source, true, "t\n");
+}
+
 #[test]
 fn should_keep_a_kept_owner_stored_through_a_local_raw_pointer() {
     let source = block_store("", LOCALS, "*pv = view(stringOf(\"hello\"))", "v");
