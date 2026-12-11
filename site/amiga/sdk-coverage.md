@@ -1,6 +1,6 @@
 ---
 title: SDK coverage
-description: "The tracked Amiga SDK surface: 81 capabilities across 11 bundles, with acceptance gates."
+description: "The tracked Amiga SDK surface: 82 capabilities across 11 bundles, with acceptance gates."
 ---
 
 # SDK coverage
@@ -9,7 +9,7 @@ The Clorraine SDK registry tracks a specific surface, not "all of AmigaOS". Each
 capability has a stable ID, a tier, a minimum OS, an acceptance gate, and a
 status.
 
-**Current state: 81 of 81 tracked capabilities are done, with no must-have item
+**Current state: 82 of 82 tracked capabilities are done, with no must-have item
 open.**
 
 ## Bundles
@@ -24,10 +24,10 @@ open.**
 | 5 — DOS and assets | core | 1.3 | 5 | 5 |
 | 6 — Intuition | core | 1.3 | 6 | 6 |
 | 7 — Exec and devices | core | 1.3 | 8 | 8 |
-| 8 — Workbench | advanced | 2.0 | 4 | 4 |
+| 8 — Workbench | advanced | 2.04 | 5 | 5 |
 | 9 — optional services | optional | 1.3 | 20 | 20 |
 | 10 — RTG | optional | 3.0 | 2 | 2 |
-| **Total** | | | **81** | **81** |
+| **Total** | | | **82** | **82** |
 
 The authoritative, generated table is
 [docs/amiga-sdk/coverage.md](https://github.com/OpenLorraine/clorraine/blob/main/docs/amiga-sdk/coverage.md).

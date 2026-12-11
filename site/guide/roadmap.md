@@ -15,7 +15,7 @@ Internal planning records are not published here.
 | Frozen v1.0 specification and golden test corpus | Done |
 | Compiler, ownership checker, and C99 emitter | Done |
 | Four target profiles: `host`, `hosted-amiga`, `hosted-amiga-13`, `freestanding` | Done |
-| Amiga SDK: 81 tracked capabilities across 11 bundles | Done |
+| Amiga SDK: 82 tracked capabilities across 11 bundles | Done |
 | v1.1 surfaces: `Box<T>`, ordinary `freedBy` deleters, C-hook trampolines | Done |
 | A500/Kickstart 1.3 baseline with OCS and 512 KB chip RAM | Done |
 | Linux x86_64 installer | Developer preview since v1.2.0: one command installs the CLI, the toolchain, the VS Code extension, and a starter project |
@@ -31,7 +31,7 @@ Internal planning records are not published here.
 | macOS installer | Linux x86_64 and Windows 11 x64 are supported; macOS is on the way |
 | Clearer NDK setup and diagnostics | Make the Amiga boundary easier to understand |
 | Broader host-platform testing and CI | Catch platform-specific issues before release |
-| More AmigaOS API coverage | Grow the tracked surface beyond the current 81 capabilities |
+| More AmigaOS API coverage | Grow the tracked surface beyond the current 82 capabilities |
 
 ## Exploring
 

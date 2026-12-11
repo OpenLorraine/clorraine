@@ -232,6 +232,14 @@ Programs that were already rejected now report each cause once.
   A screen's RastPort has no layer, so the caller keeps the coordinates
   inside the screen's bitmap; the window calls stay clipped by their
   layer. The calls themselves are unchanged (#264).
+- The SDK registry records a Kickstart 2.04 (V37) minimum. `2.04` is a
+  valid `min_os`, the generated coverage lists each capability's minimum,
+  and Bundle 8 and the ten capabilities that call V37 libraries (the
+  Workbench, icon, and expansion rows, the sizable Workbench window,
+  regions, GadTools, ASL, hooks, and the commodity broker) now say 2.04
+  instead of 2.0. The public coverage page shows Bundle 8 as 2.04, 5 of 5,
+  and the total as 82 of 82; it listed 4 and 81. The `hosted-amiga`
+  profile still builds for 2.0 (#275).
 - `bufferNew` and `bufferFrom` return `null` for a size the heap cannot
   hold, on every hosted profile, instead of trapping; a size of 0 still
   gives an empty buffer (#105).

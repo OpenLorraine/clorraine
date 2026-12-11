@@ -65,7 +65,7 @@ Clorraine aims to support a growing subset of the AmigaOS 3.1 API. It is not an
 AmigaOS replacement. It is a language and compiler that produces programs for
 AmigaOS and for the future LorraineOS.
 
-The tracked SDK surface currently covers **81 capabilities across 11 bundles**,
+The tracked SDK surface currently covers **82 capabilities across 11 bundles**,
 including native video, sprites, audio and input, text and layers, DOS and
 assets, Intuition, Exec and devices, Workbench services, and optional services
 such as RTG. Each capability has an acceptance gate.

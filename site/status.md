@@ -21,7 +21,7 @@ statement here disagrees with a release note, the release note wins.
 |---|---|---|
 | Language and compiler core | <StatusBadge state="ready" label="Usable" /> | Frozen specification, compile-fail, run, staged, and corpus suites |
 | Ownership and drop checking | <StatusBadge state="ready" label="Implemented" /> | Non-lexical lifetimes and the v2 borrow model suites |
-| Amiga SDK | <StatusBadge state="ready" label="81 / 81 tracked" /> | SDK registry, coverage table, FS-UAE acceptance gates |
+| Amiga SDK | <StatusBadge state="ready" label="82 / 82 tracked" /> | SDK registry, coverage table, FS-UAE acceptance gates |
 | `host` profile | <StatusBadge state="ready" label="Usable" /> | Host corpus and Rust test suites |
 | `hosted-amiga` profile | <StatusBadge state="ready" label="Usable" /> | m68k GCC builds, `vamos` runs, FS-UAE gates |
 | `hosted-amiga-13` profile | <StatusBadge state="ready" label="Usable" /> | A500/Kickstart 1.3 builds and FS-UAE runs |
@@ -74,7 +74,7 @@ The detailed list is on the [verification page](/project/verification).
   listing is not planned.
 - **Broad platform testing.** The host CI runner is Linux. Amiga legs need the
   pinned SDK image, the emulators, and the licensed media described below.
-- **The full AmigaOS API.** The SDK covers 81 tracked capabilities. That is a
+- **The full AmigaOS API.** The SDK covers 82 tracked capabilities. That is a
   growing subset, not every library and every version.
 - **A stable `freestanding` ABI.** The profile is implemented with a provisional
   ABI for LorraineOS.

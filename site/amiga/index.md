@@ -14,7 +14,7 @@ libraries, and emulators the platform already has.
 | Baseline | What it means |
 |---|---|
 | **A500 / Kickstart 1.3** | 68000, OCS, 512 KB chip RAM, `-mcrt=nix13`. A first-class target, not an afterthought |
-| **AmigaOS 2.0+** | Bigger machines and the 2.0+ modules: Workbench, icon, expansion, and the optional services |
+| **AmigaOS 2.0+** | Bigger machines and the 2.0+ modules: Workbench, icon, expansion (these three need Kickstart 2.04, V37), and the optional services |
 
 The `hosted-amiga-13` profile provides the 1.3-safe subset. The `hosted-amiga`
 profile provides the 2.0+ surface. A construct the selected profile cannot lower
@@ -22,7 +22,7 @@ is rejected with `E11200`; it is not silently emulated.
 
 ## What is covered
 
-The SDK registry tracks **81 capabilities across 11 bundles**, all accepted:
+The SDK registry tracks **82 capabilities across 11 bundles**, all accepted:
 
 | Area | Examples |
 |---|---|

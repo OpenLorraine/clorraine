@@ -37,7 +37,7 @@ check_registry() {
             split("missing planned in-progress blocked done deferred out-of-scope", values, " "); for (i in values) allowed_status[values[i]] = 1
             split("must should could wont", values, " "); for (i in values) allowed_priority[values[i]] = 1
             split("core advanced optional", values, " "); for (i in values) allowed_tier[values[i]] = 1
-            split("1.3 2.0 2.1 3.0 3.1 any", values, " "); for (i in values) allowed_os[values[i]] = 1
+            split("1.3 2.0 2.04 2.1 3.0 3.1 any", values, " "); for (i in values) allowed_os[values[i]] = 1
             split("OCS/68000/512K ECS/68000/1M AGA/68020/2M any", values, " "); for (i in values) allowed_hw[values[i]] = 1
             errors = 0
         }
@@ -191,13 +191,13 @@ render_coverage() {
                 print ""
                 print "Tier: " b_tier[id] "; min OS: " b_os[id] "; min hardware: " b_hw[id] "."
                 print ""
-                print "| ID | Capability | Priority | Status | Acceptance |"
-                print "|---|---|---|---|---|"
+                print "| ID | Capability | Priority | Min OS | Status | Acceptance |"
+                print "|---|---|---|---|---|---|"
                 for (j = 1; j <= r_count; j++) {
                     split(row_line[row_order[j]], f, "\t")
                     if (f[2] != id) continue
                     cap = f[4]; gsub(/\|/, "\\|", cap)
-                    printf "| %s | %s | %s | %s | %s |\n", f[1], cap, f[5], f[9], f[11]
+                    printf "| %s | %s | %s | %s | %s | %s |\n", f[1], cap, f[5], f[7], f[9], f[11]
                 }
             }
         }

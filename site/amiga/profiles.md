@@ -21,7 +21,9 @@ surface. The source language does not name a chip or an address.
 
 This is the profile for Workbench 2.x/3.x and the optional services. It includes
 `std.amiga.workbench`, `std.amiga.icon`, `std.amiga.expansion`, and the 2.0+
-optional modules.
+optional modules. The profile builds for 2.0, but the Workbench, icon, and
+expansion modules call V37 libraries, so programs that use them need
+Kickstart 2.04 or later.
 
 ## `hosted-amiga-13`
 

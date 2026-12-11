@@ -13,7 +13,7 @@
 | 5-dos-assets | core | 1.3 | 5 | 5 | 0 | #6 |
 | 6-intuition | core | 1.3 | 6 | 6 | 0 | #7 |
 | 7-exec-devices | core | 1.3 | 8 | 8 | 0 | #8 |
-| 8-workbench | advanced | 2.0 | 5 | 5 | 0 | #9 |
+| 8-workbench | advanced | 2.04 | 5 | 5 | 0 | #9 |
 | 9-optional | optional | 1.3 | 20 | 20 | 0 | #10 |
 | 10-rtg | optional | 3.0 | 2 | 2 | 0 | #11 |
 
@@ -21,157 +21,157 @@
 
 Tier: core; min OS: 1.3; min hardware: OCS/68000/512K.
 
-| ID | Capability | Priority | Status | Acceptance |
-|---|---|---|---|---|
-| SDK-BASE-001 | hosted-amiga-13 profile (A500/OCS/68000/512K/KS1.3) | must | done | a500_profile |
-| SDK-BASE-002 | nix13 runtime and libc audit | must | done | a500_build |
-| SDK-BASE-003 | 1.3 module gate and E11200 for unsupported modules | must | done | a500_gate |
-| SDK-BASE-004 | A500/KS1.3 runtime smoke (FS-UAE real ROM; screenshot) | must | done | a500_smoke |
-| SDK-BASE-005 | TSV registry and schema validator | must | done | registry_test |
-| SDK-BASE-006 | Generated coverage view | must | done | registry_coverage |
-| SDK-BASE-007 | Per-bundle tracking issues | should | done | registry_issues |
-| SDK-BASE-008 | Programme map and bundle order | must | done | programme_map |
-| SDK-BASE-009 | Two-tier baseline documentation | should | done | docs |
+| ID | Capability | Priority | Min OS | Status | Acceptance |
+|---|---|---|---|---|---|
+| SDK-BASE-001 | hosted-amiga-13 profile (A500/OCS/68000/512K/KS1.3) | must | 1.3 | done | a500_profile |
+| SDK-BASE-002 | nix13 runtime and libc audit | must | 1.3 | done | a500_build |
+| SDK-BASE-003 | 1.3 module gate and E11200 for unsupported modules | must | 1.3 | done | a500_gate |
+| SDK-BASE-004 | A500/KS1.3 runtime smoke (FS-UAE real ROM; screenshot) | must | 1.3 | done | a500_smoke |
+| SDK-BASE-005 | TSV registry and schema validator | must | any | done | registry_test |
+| SDK-BASE-006 | Generated coverage view | must | any | done | registry_coverage |
+| SDK-BASE-007 | Per-bundle tracking issues | should | any | done | registry_issues |
+| SDK-BASE-008 | Programme map and bundle order | must | any | done | programme_map |
+| SDK-BASE-009 | Two-tier baseline documentation | should | any | done | docs |
 
 ## 1-native-video — Native Video
 
 Tier: core; min OS: 1.3; min hardware: OCS/68000/512K.
 
-| ID | Capability | Priority | Status | Acceptance |
-|---|---|---|---|---|
-| SDK-BASE-010 | A500 memory and frame budget baseline | should | done | boing |
-| SDK-VID-001 | Chip RAM allocator (MEMF_CHIP) | must | done | chip_mem |
-| SDK-VID-002 | Bitmap create/free and plane access | must | done | bitmap |
-| SDK-VID-003 | Bitmap fill/plot/line | must | done | bitmap_draw |
-| SDK-VID-004 | Blitter copy and masked copy | must | done | blitter |
-| SDK-VID-005 | Copper list builder/install/restore | must | done | copper |
-| SDK-VID-006 | VBlank, double buffer, screen flip | must | done | display |
-| SDK-VID-007 | 4-bit palette (AGA 24-bit optional) | should | done | palette |
-| SDK-VID-008 | sin/cos/sqrt helpers | should | done | math |
-| SDK-VID-009 | Frame checksum oracle | must | done | frame_checksum |
-| SDK-VID-010 | Boing acceptance | must | done | boing |
+| ID | Capability | Priority | Min OS | Status | Acceptance |
+|---|---|---|---|---|---|
+| SDK-BASE-010 | A500 memory and frame budget baseline | should | 1.3 | done | boing |
+| SDK-VID-001 | Chip RAM allocator (MEMF_CHIP) | must | 1.3 | done | chip_mem |
+| SDK-VID-002 | Bitmap create/free and plane access | must | 1.3 | done | bitmap |
+| SDK-VID-003 | Bitmap fill/plot/line | must | 1.3 | done | bitmap_draw |
+| SDK-VID-004 | Blitter copy and masked copy | must | 1.3 | done | blitter |
+| SDK-VID-005 | Copper list builder/install/restore | must | 1.3 | done | copper |
+| SDK-VID-006 | VBlank, double buffer, screen flip | must | 1.3 | done | display |
+| SDK-VID-007 | 4-bit palette (AGA 24-bit optional) | should | 1.3 | done | palette |
+| SDK-VID-008 | sin/cos/sqrt helpers | should | 1.3 | done | math |
+| SDK-VID-009 | Frame checksum oracle | must | 1.3 | done | frame_checksum |
+| SDK-VID-010 | Boing acceptance | must | 1.3 | done | boing |
 
 ## 2-sprites — Sprites and collision
 
 Tier: core; min OS: 1.3; min hardware: OCS/68000/512K.
 
-| ID | Capability | Priority | Status | Acceptance |
-|---|---|---|---|---|
-| SDK-SPR-001 | 8 hardware sprite channels | must | done | sprite_channels |
-| SDK-SPR-002 | Sprite pixels, move, show/hide | must | done | sprite_control |
-| SDK-SPR-003 | Attach pairs for 16 colors | should | done | sprite_attach |
-| SDK-SPR-004 | Hardware collision detection | should | done | sprite_collision |
-| SDK-SPR-005 | Animation objects | could | done | sprite_animation |
-| SDK-SPR-006 | Sprite demo | must | done | sprite_demo |
+| ID | Capability | Priority | Min OS | Status | Acceptance |
+|---|---|---|---|---|---|
+| SDK-SPR-001 | 8 hardware sprite channels | must | 1.3 | done | sprite_channels |
+| SDK-SPR-002 | Sprite pixels, move, show/hide | must | 1.3 | done | sprite_control |
+| SDK-SPR-003 | Attach pairs for 16 colors | should | 1.3 | done | sprite_attach |
+| SDK-SPR-004 | Hardware collision detection | should | 1.3 | done | sprite_collision |
+| SDK-SPR-005 | Animation objects | could | 1.3 | done | sprite_animation |
+| SDK-SPR-006 | Sprite demo | must | 1.3 | done | sprite_demo |
 
 ## 3-audio-input — Audio and input
 
 Tier: core; min OS: 1.3; min hardware: OCS/68000/512K.
 
-| ID | Capability | Priority | Status | Acceptance |
-|---|---|---|---|---|
-| SDK-AUD-001 | audio.device open/close | must | done | audio_device |
-| SDK-AUD-002 | 4-channel sample playback | must | done | audio_play |
-| SDK-AUD-003 | Period/volume/loop and stop | must | done | audio_control |
-| SDK-AUD-004 | gameport joystick | must | done | joystick |
-| SDK-AUD-005 | timer.device delays | should | done | timer |
-| SDK-AUD-007 | Paddle game with sound | must | done | game_demo |
+| ID | Capability | Priority | Min OS | Status | Acceptance |
+|---|---|---|---|---|---|
+| SDK-AUD-001 | audio.device open/close | must | 1.3 | done | audio_device |
+| SDK-AUD-002 | 4-channel sample playback | must | 1.3 | done | audio_play |
+| SDK-AUD-003 | Period/volume/loop and stop | must | 1.3 | done | audio_control |
+| SDK-AUD-004 | gameport joystick | must | 1.3 | done | joystick |
+| SDK-AUD-005 | timer.device delays | should | 1.3 | done | timer |
+| SDK-AUD-007 | Paddle game with sound | must | 1.3 | done | game_demo |
 
 ## 4-text-layers — Text, fonts, layers
 
 Tier: core; min OS: 1.3; min hardware: OCS/68000/512K.
 
-| ID | Capability | Priority | Status | Acceptance |
-|---|---|---|---|---|
-| SDK-TXT-001 | Font open/close | must | done | font |
-| SDK-TXT-002 | Text draw and measure | must | done | text_draw |
-| SDK-TXT-004 | Layers and clipping | must | done | layers |
-| SDK-TXT-006 | Scrolling text/layers demo | must | done | text_layers_demo |
+| ID | Capability | Priority | Min OS | Status | Acceptance |
+|---|---|---|---|---|---|
+| SDK-TXT-001 | Font open/close | must | 1.3 | done | font |
+| SDK-TXT-002 | Text draw and measure | must | 1.3 | done | text_draw |
+| SDK-TXT-004 | Layers and clipping | must | 1.3 | done | layers |
+| SDK-TXT-006 | Scrolling text/layers demo | must | 1.3 | done | text_layers_demo |
 
 ## 5-dos-assets — DOS and assets
 
 Tier: core; min OS: 1.3; min hardware: OCS/68000/512K.
 
-| ID | Capability | Priority | Status | Acceptance |
-|---|---|---|---|---|
-| SDK-DOS-001 | Seek/read/write | must | done | dos_seek |
-| SDK-DOS-002 | Locks, directories, delete/rename | must | done | dos_dirs |
-| SDK-DOS-003 | Path/assign/volume info | should | done | dos_info |
-| SDK-DOS-005 | IFF/ILBM parser | must | done | ilbm |
-| SDK-DOS-008 | Image viewer demo | must | done | image_viewer |
+| ID | Capability | Priority | Min OS | Status | Acceptance |
+|---|---|---|---|---|---|
+| SDK-DOS-001 | Seek/read/write | must | 1.3 | done | dos_seek |
+| SDK-DOS-002 | Locks, directories, delete/rename | must | 1.3 | done | dos_dirs |
+| SDK-DOS-003 | Path/assign/volume info | should | 1.3 | done | dos_info |
+| SDK-DOS-005 | IFF/ILBM parser | must | 1.3 | done | ilbm |
+| SDK-DOS-008 | Image viewer demo | must | 1.3 | done | image_viewer |
 
 ## 6-intuition — Intuition UI
 
 Tier: core; min OS: 1.3; min hardware: OCS/68000/512K.
 
-| ID | Capability | Priority | Status | Acceptance |
-|---|---|---|---|---|
-| SDK-INT-001 | Screens/windows open/close | must | done | int_screens |
-| SDK-INT-002 | Gadgets and menus | must | done | int_gadgets |
-| SDK-INT-003 | IDCMP event loop | must | done | int_events |
-| SDK-INT-004 | Requesters and alerts | should | done | int_requesters |
-| SDK-INT-005 | Pointer and palette | could | done | int_pointer |
-| SDK-INT-009 | GUI demo | must | done | gui_demo |
+| ID | Capability | Priority | Min OS | Status | Acceptance |
+|---|---|---|---|---|---|
+| SDK-INT-001 | Screens/windows open/close | must | 1.3 | done | int_screens |
+| SDK-INT-002 | Gadgets and menus | must | 1.3 | done | int_gadgets |
+| SDK-INT-003 | IDCMP event loop | must | 1.3 | done | int_events |
+| SDK-INT-004 | Requesters and alerts | should | 1.3 | done | int_requesters |
+| SDK-INT-005 | Pointer and palette | could | 1.3 | done | int_pointer |
+| SDK-INT-009 | GUI demo | must | 1.3 | done | gui_demo |
 
 ## 7-exec-devices — Exec and devices
 
 Tier: core; min OS: 1.3; min hardware: OCS/68000/512K.
 
-| ID | Capability | Priority | Status | Acceptance |
-|---|---|---|---|---|
-| SDK-EXE-001 | Worker task creation and join | should | done | task |
-| SDK-EXE-002 | Signals | must | done | signals |
-| SDK-EXE-003 | Message ports (extend exec module) | must | done | messages |
-| SDK-EXE-004 | Library open/close and version | must | done | library |
-| SDK-EXE-005 | Device IORequest/DoIO/SendIO | must | done | device_io |
-| SDK-EXE-006 | Interrupt servers (VBlank, ports) | should | done | interrupts |
-| SDK-EXE-008 | input/keyboard/console devices | should | done | input_devices |
-| SDK-EXE-009 | Worker task + async IO demo | must | done | task_io_demo |
+| ID | Capability | Priority | Min OS | Status | Acceptance |
+|---|---|---|---|---|---|
+| SDK-EXE-001 | Worker task creation and join | should | 1.3 | done | task |
+| SDK-EXE-002 | Signals | must | 1.3 | done | signals |
+| SDK-EXE-003 | Message ports (extend exec module) | must | 1.3 | done | messages |
+| SDK-EXE-004 | Library open/close and version | must | 1.3 | done | library |
+| SDK-EXE-005 | Device IORequest/DoIO/SendIO | must | 1.3 | done | device_io |
+| SDK-EXE-006 | Interrupt servers (VBlank, ports) | should | 1.3 | done | interrupts |
+| SDK-EXE-008 | input/keyboard/console devices | should | 1.3 | done | input_devices |
+| SDK-EXE-009 | Worker task + async IO demo | must | 1.3 | done | task_io_demo |
 
 ## 8-workbench — Workbench and services
 
-Tier: advanced; min OS: 2.0; min hardware: ECS/68000/1M.
+Tier: advanced; min OS: 2.04; min hardware: ECS/68000/1M.
 
-| ID | Capability | Priority | Status | Acceptance |
-|---|---|---|---|---|
-| SDK-INT-010 | Sizable Workbench window (2.0+) | could | done | int_sizable |
-| SDK-WBK-001 | AppIcon/AppWindow and messages | should | done | workbench_app |
-| SDK-WBK-002 | Icon library | should | done | icon_lib |
-| SDK-WBK-008 | Expansion/keymap/card | could | done | expansion |
-| SDK-WBK-009 | Workbench integration demo | should | done | workbench_demo |
+| ID | Capability | Priority | Min OS | Status | Acceptance |
+|---|---|---|---|---|---|
+| SDK-INT-010 | Sizable Workbench window (2.04+) | could | 2.04 | done | int_sizable |
+| SDK-WBK-001 | AppIcon/AppWindow and messages | should | 2.04 | done | workbench_app |
+| SDK-WBK-002 | Icon library | should | 2.04 | done | icon_lib |
+| SDK-WBK-008 | Expansion/keymap/card | could | 2.04 | done | expansion |
+| SDK-WBK-009 | Workbench integration demo | should | 2.04 | done | workbench_demo |
 
 ## 9-optional — Optional add-ons and advanced closeout
 
 Tier: optional; min OS: 1.3; min hardware: OCS/68000/512K.
 
-| ID | Capability | Priority | Status | Acceptance |
-|---|---|---|---|---|
-| SDK-AUD-008 | EClock (2.0+) | could | done | eclock |
-| SDK-AUD-006 | lowlevel ReadJoyPort (3.1+) | could | done | lowlevel |
-| SDK-TXT-003 | diskfont.library | should | done | diskfont |
-| SDK-TXT-005 | Regions and damage (2.0+) | should | done | regions |
-| SDK-DOS-004 | CLI args via ReadArgs (2.0+) | should | done | dos_args |
-| SDK-DOS-006 | datatypes.library (3.1+) | could | done | datatypes |
-| SDK-INT-006 | gadtools (2.0+) | should | done | gadtools |
-| SDK-INT-007 | asl requesters (2.0+) | should | done | asl |
-| SDK-INT-008 | BOOPSI string gadget (2.0+) | could | done | boopsi |
-| SDK-EXE-011 | Signal semaphores (2.0+) | should | done | semaphores |
-| SDK-EXE-010 | Hooks (2.0+) | should | done | hooks_20 |
-| SDK-EXE-007 | Tags/hooks/date/memory pools (3.0+) | should | done | utility_pool |
-| SDK-WBK-003 | Commodity broker | could | done | commodities |
-| SDK-WBK-004 | locale.library | could | done | locale |
-| SDK-WBK-005 | ARexx message port | could | done | arexx |
-| SDK-WBK-006 | Clipboard device | should | done | clipboard |
-| SDK-WBK-007 | Serial/parallel/printer | could | done | serial |
-| SDK-WBK-010 | nonvolatile.library | could | done | nonvolatile |
-| SDK-OPT-002 | bsdsocket.library | could | done | bsdsocket |
-| SDK-OPT-003 | AmigaGuide library (3.0+) | could | done | amigaguide |
+| ID | Capability | Priority | Min OS | Status | Acceptance |
+|---|---|---|---|---|---|
+| SDK-AUD-008 | EClock (2.0+) | could | 2.0 | done | eclock |
+| SDK-AUD-006 | lowlevel ReadJoyPort (3.1+) | could | 3.1 | done | lowlevel |
+| SDK-TXT-003 | diskfont.library | should | 1.3 | done | diskfont |
+| SDK-TXT-005 | Regions and damage (2.04+) | should | 2.04 | done | regions |
+| SDK-DOS-004 | CLI args via ReadArgs (2.0+) | should | 2.0 | done | dos_args |
+| SDK-DOS-006 | datatypes.library (3.1+) | could | 3.1 | done | datatypes |
+| SDK-INT-006 | gadtools (2.04+) | should | 2.04 | done | gadtools |
+| SDK-INT-007 | asl requesters (2.04+) | should | 2.04 | done | asl |
+| SDK-INT-008 | BOOPSI string gadget (2.0+) | could | 2.0 | done | boopsi |
+| SDK-EXE-011 | Signal semaphores (2.0+) | should | 2.0 | done | semaphores |
+| SDK-EXE-010 | Hooks (2.04+) | should | 2.04 | done | hooks_20 |
+| SDK-EXE-007 | Tags/hooks/date/memory pools (3.0+) | should | 3.0 | done | utility_pool |
+| SDK-WBK-003 | Commodity broker | could | 2.04 | done | commodities |
+| SDK-WBK-004 | locale.library | could | 2.1 | done | locale |
+| SDK-WBK-005 | ARexx message port | could | 2.0 | done | arexx |
+| SDK-WBK-006 | Clipboard device | should | 2.0 | done | clipboard |
+| SDK-WBK-007 | Serial/parallel/printer | could | 2.0 | done | serial |
+| SDK-WBK-010 | nonvolatile.library | could | 3.1 | done | nonvolatile |
+| SDK-OPT-002 | bsdsocket.library | could | 3.1 | done | bsdsocket |
+| SDK-OPT-003 | AmigaGuide library (3.0+) | could | 3.0 | done | amigaguide |
 
 ## 10-rtg — Picasso96 RTG
 
 Tier: optional; min OS: 3.0; min hardware: AGA/68020/2M.
 
-| ID | Capability | Priority | Status | Acceptance |
-|---|---|---|---|---|
-| SDK-RTG-001 | Picasso96 RTG (UAEGFX) | should | done | a1200-rtg |
-| SDK-RTG-002 | Picasso96 RTG (emulated Picasso IV) | should | done | a4000-rtg-piv |
+| ID | Capability | Priority | Min OS | Status | Acceptance |
+|---|---|---|---|---|---|
+| SDK-RTG-001 | Picasso96 RTG (UAEGFX) | should | 3.0 | done | a1200-rtg |
+| SDK-RTG-002 | Picasso96 RTG (emulated Picasso IV) | should | 3.0 | done | a4000-rtg-piv |

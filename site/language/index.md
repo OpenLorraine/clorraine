@@ -56,7 +56,7 @@ AmigaOS through the same source.
 - It does not use a tracing collector or an ownership runtime. The generated C
   contains a small platform shim, not a garbage collector.
 - It does not infer a target from the host machine. You select a profile.
-- It does not promise that every AmigaOS API is covered. The SDK tracks 81
+- It does not promise that every AmigaOS API is covered. The SDK tracks 82
   capabilities, each with an acceptance gate.
 
 The frozen specification is the authority for every rule. Start with

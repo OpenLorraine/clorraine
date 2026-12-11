@@ -100,4 +100,73 @@ for body in "${scratch}/issues"/*.md; do
         || fail "issue body ${body} has no capability checklist"
 done
 
+# The checks below collect every problem before failing, so one run names
+# each schema, renderer, and data mismatch on its own.
+problems=0
+problem() {
+    echo "registry_test: $*" >&2
+    problems=$((problems + 1))
+}
+
+# Kickstart 2.04 (V37) is a valid minimum in each TSV, with the other file
+# left as committed.
+awk -F '\t' -v OFS='\t' 'NR == 1 { print; next } NR == 2 { $7 = "2.04"; print; next } { print }' \
+    "${registry}" > "${scratch}/os-registry.tsv"
+REGISTRY_FILE="${scratch}/os-registry.tsv" BUNDLES_FILE="${bundles}" \
+    "${tool}" check >/dev/null 2>&1 \
+    || problem "a capability with min_os 2.04 was rejected"
+awk -F '\t' -v OFS='\t' 'NR == 1 { print; next } NR == 2 { $4 = "2.04"; print; next } { print }' \
+    "${bundles}" > "${scratch}/os-bundles.tsv"
+REGISTRY_FILE="${registry}" BUNDLES_FILE="${scratch}/os-bundles.tsv" \
+    "${tool}" check >/dev/null 2>&1 \
+    || problem "a bundle with min_os 2.04 was rejected"
+
+# The per-capability table shows every row's own minimum.
+grep -qxF '| ID | Capability | Priority | Min OS | Status | Acceptance |' "${scratch}/coverage.md" \
+    || problem "the per-capability table has no Min OS column"
+awk -F '\t' 'NR > 1 && NF > 0 && $1 !~ /^#/ {
+        cap = $4; gsub(/\|/, "\\|", cap)
+        printf "| %s | %s | %s | %s | %s | %s |\n", $1, cap, $5, $7, $9, $11
+    }' "${registry}" > "${scratch}/capability-rows.md"
+missing_rows=0
+while IFS= read -r row; do
+    grep -qxF -- "${row}" "${scratch}/coverage.md" || missing_rows=$((missing_rows + 1))
+done < "${scratch}/capability-rows.md"
+[ "${missing_rows}" -eq 0 ] \
+    || problem "${missing_rows} capability rows do not render with their min_os"
+
+# The API minimums: the V37 rows, Bundle 8, and the V36 and V39 controls.
+min_os_of() {
+    awk -F '\t' -v id="$1" '$1 == id { print $7 }' "${registry}"
+}
+for id in SDK-INT-010 SDK-WBK-001 SDK-WBK-002 SDK-WBK-008 SDK-WBK-009 \
+    SDK-TXT-005 SDK-INT-006 SDK-INT-007 SDK-EXE-010 SDK-WBK-003; do
+    [ "$(min_os_of "${id}")" = "2.04" ] || problem "${id} min_os is $(min_os_of "${id}"), not 2.04"
+done
+for control in SDK-DOS-004:2.0 SDK-EXE-011:2.0 SDK-EXE-007:3.0; do
+    id="${control%%:*}"
+    [ "$(min_os_of "${id}")" = "${control#*:}" ] \
+        || problem "${id} min_os is $(min_os_of "${id}"), not ${control#*:}"
+done
+bundle_os_of() {
+    awk -F '\t' -v id="$1" '$1 == id { print $4 }' "${bundles}"
+}
+[ "$(bundle_os_of 8-workbench)" = "2.04" ] || problem "Bundle 8 min_os is $(bundle_os_of 8-workbench), not 2.04"
+[ "$(bundle_os_of 9-optional)" = "1.3" ] || problem "Bundle 9 min_os is $(bundle_os_of 9-optional), not 1.3"
+
+# The public coverage page agrees with the registry for Bundle 8 and the total.
+site_page="${repo_root}/site/amiga/sdk-coverage.md"
+read -r wbk_done wbk_total all_done all_total < <(awk -F '\t' '
+    NR > 1 && NF > 0 && $1 !~ /^#/ {
+        all++; if ($9 == "done") done_all++
+        if ($2 == "8-workbench") { wbk++; if ($9 == "done") done_wbk++ }
+    }
+    END { print done_wbk + 0, wbk + 0, done_all + 0, all + 0 }' "${registry}")
+grep -qxF "| 8 — Workbench | advanced | $(bundle_os_of 8-workbench) | ${wbk_done} | ${wbk_total} |" "${site_page}" \
+    || problem "the public Bundle 8 row does not match the registry"
+grep -qxF "| **Total** | | | **${all_done}** | **${all_total}** |" "${site_page}" \
+    || problem "the public total does not match the registry"
+
+[ "${problems}" -eq 0 ] || fail "${problems} problem(s)"
+
 echo "registry_test: OK (${bundle_count} bundles)"

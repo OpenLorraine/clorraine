@@ -40,7 +40,7 @@ id  bundle  area  capability  priority  tier  min_os  min_hw  status  depends  a
 | `capability` | one user-visible capability, not one C function |
 | `priority` | `must`, `should`, `could`, `wont` |
 | `tier` | `core`, `advanced`, `optional` |
-| `min_os` | `1.3`, `2.0`, `2.1`, `3.0`, `3.1`, `any` |
+| `min_os` | `1.3`, `2.0`, `2.04`, `2.1`, `3.0`, `3.1`, `any`; the lowest Kickstart whose library versions the capability calls (`2.0` is V36, `2.04` is V37). A tested-ROM label or a hardware need belongs in `evidence` or `min_hw`, not here |
 | `min_hw` | `OCS/68000/512K`, `ECS/68000/1M`, `AGA/68020/2M`, `any` |
 | `status` | `missing`, `planned`, `in-progress`, `blocked`, `done`, `deferred`, `out-of-scope` |
 | `depends` | comma-separated IDs, or `-` |
