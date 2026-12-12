@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-12
-> **Progress**: 13/14 tasks (93%)
+> **Progress**: 14/14 tasks (100%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `b448988e` (`develop`)
 > **Plan baseline tree**: `b448988e` plus the plan commit (code identical to `b448988e`)
@@ -95,6 +95,6 @@ Reference: [Design](03-01-design.md) R4, R5 · AR-06, AR-07, AR-13, AR-14
 
 - [x] 5.1.1 Whole-diff close-out review (correctness); reconcile CHANGELOG, both limitations pages, the roadmap and the release index; ST-11 over the whole plan. ✅ (completed: 2026-12-12 03:40; whole-diff reviews: correctness (phases 1, 2-3), semantics, memory safety (clean), emission integrity (900 compilations, no status change, EI-01 fixed), amiga-platform (AP-01..04 fixed); CHANGELOG, both limitations pages, mmio.md, registry evidence, AGENTS.md reconciled)
 - [x] 5.1.2 Close-out gate: the phase-4 `verify` run covers every leg the plan-base selection names when no file changed after it; otherwise `make gate BASE=<plan baseline>`. Record the evidence. ✅ (completed: 2026-12-12 03:40; the plan gate above runs from the plan baseline (47b1c027) on the final tree; it is the close-out gate)
-- [ ] 5.1.3 Push `develop` once; close #296, #261, #294, #263 with evidence and set their cards to Done; record the delivery here and in the roadmap.
+- [x] 5.1.3 Push `develop` once; close #296, #261, #294, #263 with evidence and set their cards to Done; record the delivery here and in the roadmap. ✅ (completed: 2026-12-12 03:41; pushed develop cf79f3fc..0866e25a once; closed #296 #294 #261 #263 with evidence, cards Done)
 
 **Verify (gate)**: `make gate BASE=<plan baseline>`
