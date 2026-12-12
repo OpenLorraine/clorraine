@@ -1,7 +1,7 @@
 # Clorraine compiler — Requirements Documents
 
 > **Project**: Clorraine — the IR as the C backend's only contract (#147, gate batches G1–G4)
-> **Status**: Complete (RD-03 carries one named deferral, AR-04)
+> **Status**: Complete — preflight passed with notes after iteration 3 ([report](00-preflight-report.md)); named deferrals: AR-04 and the AR-23 spike (before RD-03's plan), AR-14 (RD-02's plan), AR-19 a/b (RD-04's plan)
 > **Created**: 2026-12-12
 > **Architecture**: std-only Rust workspace (today one crate, `compiler/`), emitting one C99 translation unit per program for four profiles
 > **CodeOps Artifact Schema**: 1
@@ -18,7 +18,7 @@ C stays the target. The backend becomes replaceable because the boundary removes
 
 **Original goal:** the C backend reads only the IR; no drop, order or lowering decision remains in it (#147).
 
-**Smallest viable design:** four phases on the existing IR: a rustc-enforced backend boundary behind one facade (RD-01), the IR as the single drop authority with a verifier (RD-02), A-normal-form lowering in the IR (RD-03), and a typed C printer that ends the facade's front-end part (RD-04).
+**Smallest viable design:** four phases on the existing IR: a rustc-enforced backend boundary behind one facade of view types (RD-01), the IR as the single authority for drops and releases with a verifier (RD-02), A-normal-form lowering and runtime checks in the IR (RD-03), and a typed C printer that ends the facade's front-end part (RD-04).
 
 **Excluded support machinery:** an IR interpreter (AR-03); a second backend; external crates or build scripts (AR-11); a full front-end crate split before the facade empties (AR-02).
 
@@ -30,7 +30,7 @@ C stays the target. The backend becomes replaceable because the boundary removes
 |---|---|
 | IR | The ownership stage's typed control-flow IR (`compiler/src/ir.rs`, spec/17-codegen.md §2) |
 | Backend | The C emitter (`compiler/src/codegen*`), its C name data and the C runtime shims |
-| Facade | The one module of `clc-front` through which `clc-cbackend` may reach the front end; the allowlist of that reach |
+| Facade | The one module of `clc-front` through which `clc-cbackend` may reach the front end: view types over the front-end outputs with named accessors; their names are the allowlist |
 | Drop authority | The single place that decides which owned places are released where |
 | Shadow compare | Running the old and new decision side by side and comparing them before switching |
 | IR verifier | A debug/test-build check of IR invariants after lowering |
@@ -58,21 +58,23 @@ RD-01 (G1 boundary) → RD-02 (G2 drops) → RD-03 (G3 ANF) → RD-04 (G4 printe
 
 | Phase | Documents | Description |
 |---|---|---|
-| **G1** | RD-01 | Boundary and allowlist; behavior-preserving (release cut 1.6.0 or later, with G2) |
-| **G2** | RD-02 | Drop authority; behavior-preserving |
-| **G3** | RD-03 | Sequencing; may change emitted C under guards (1.7.0 or later, with G4) |
+| **G1** | RD-01 | Boundary and allowlist; behavior-preserving (release cut 1.6.0 or later, with G2). Entry condition met (AR-20) |
+| **G2** | RD-02 | Drop authority; behavior-preserving except listed drop-defect fixes |
+| **G3** | RD-03 | Sequencing and runtime checks; may change emitted C under guards; fixes the listed order defects (1.7.0 or later, with G4) |
 | **G4** | RD-04 | Printer and `ir` crate; gate complete |
 
 ## Key Architecture Decisions
 
 | Decision | Choice | Rationale |
 |---|---|---|
-| Boundary enforcement | Leaf backend crate behind one facade (AR-02) | rustc catches field and method reach that a text ratchet misses; avoids a premature `types`/`ir` crate |
+| Boundary enforcement | Leaf backend crate behind one facade of view types (AR-02, AR-13, AR-22) | rustc plus the boundary test bound field, method and path reach; avoids a premature `types`/`ir` crate |
 | Crate names | `clc`, `clc-front`, `clc-cbackend` (AR-07) | Top crate keeps the `clc` library name, so tests and imports keep working |
 | Facade growth | Non-IR part only shrinks; IR items may be added (AR-09) | The IR legitimately grows as it takes over decisions |
-| Verifier | Debug and test builds; ICE on violation (AR-10) | No release cost; a broken invariant never becomes C |
+| Verifier | Debug assertions; internal error on violation; spec 17 "zero is empty" model (AR-10, AR-21) | No release cost; in debug and test builds a broken invariant never becomes C |
 | G3 emitted C | May change under the 1% guard and unchanged program output (AR-05) | Temporaries are the point of ANF |
-| §2 ruling | Deferred to RD-03's plan (AR-04) | Only G3 adds statements |
+| §2/§11 ruling | Deferred to RD-03's plan (AR-04) | Only G3 adds statements |
+| Spec-test C fragments | Preserved; per-case owner ruling (AR-16) | Spec tests are the oracle |
+| vbcc | Size metric in the 1% guard from G2 (AR-17) | AR-05 relies on it |
 
 ## How to Use These Documents
 
