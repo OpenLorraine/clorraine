@@ -1,7 +1,7 @@
 # Backend boundary (G1)
 
 > **Feature**: The C backend becomes a leaf crate that sees the front end only through facade views
-> **Status**: Plan preflight passed with notes after iterations 1–3 ([report](00-preflight-report.md)); ready to execute
+> **Status**: Executing; phase 4 verified, close-out pending
 > **Created**: 2026-12-12
 > **Implements**: RD-01
 > **Source**: [RD-01](../../requirements/RD-01-backend-boundary.md)
@@ -32,6 +32,7 @@ See [00-ambiguity-register.md §Coverage Map](00-ambiguity-register.md#coverage-
 | 01 | [Requirements](01-requirements.md) | RD-01 mapped to plan requirements |
 | 02 | [Current State](02-current-state.md) | Reach, layout, tests, tools, file sizes |
 | 03-01 | [Design](03-01-design.md) | Tool, facade, split, enforcement |
+| 05 | [Findings](05-findings.md) | Review findings and resolutions |
 | 07 | [Testing Strategy](07-testing-strategy.md) | ST-01..ST-13 |
 | 99 | [Execution Plan](99-execution-plan.md) | Phases and tasks |
 

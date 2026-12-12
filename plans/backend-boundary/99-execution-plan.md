@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-12 16:52
-> **Progress**: 12/18 tasks (67%)
+> **Last Updated**: 2026-12-12 18:10
+> **Progress**: 17/18 tasks (94%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `a965a141` (`develop`)
 > **Plan baseline commit**: `d6a71f09` (the preflight commit); every `BASE=` below is a commit
@@ -69,11 +69,11 @@ Record the plan baseline commit. Run probes and gates with `timeout`, `nice`, `u
 
 > **Reasoning**: medium — scanner, record checks, documentation
 
-- [ ] 4.1.1 [spec-author] Write ST-04 (probe fixtures) and move the allowlist test (ST-05) into `backend_boundary_spec_test.rs`; red against a scanner stub. (R8, R3)
-- [ ] 4.2.1 Implement the boundary scanner (D4); ST-04 and ST-05 green; remove the phase-2 in-crate facade-only check. (R8, R3)
-- [ ] 4.2.2 Docs and paths sweep (RD-01 list plus `tools/assessment/`, `RELEASE.md`, `AGENTS.md` "one member", the `Cargo.toml` workspace comment, the release index G1 row); ST-12; known limitations re-evaluated. (R11)
-- [ ] 4.3.1 Correctness review of the scanner, the record checks and the docs; repair findings.
-- [ ] 4.3.2 `make gate BASE=<phase 4 baseline>`; `make emission-diff BASE=<plan baseline>`; commit.
+- [x] 4.1.1 [spec-author] Write ST-04 (probe fixtures) and move the allowlist test (ST-05) into `backend_boundary_spec_test.rs`; red against a scanner stub. (R8, R3) ✅ (completed: 2026-12-12 17:11; Moved the 54 scanner checks to the acceptance suite. ST-04 red: crate alias on the old check, absolute include and target dependency alias on retry. Suite: 63 tests.)
+- [x] 4.2.1 Implement the boundary scanner (D4); ST-04 and ST-05 green; remove the phase-2 in-crate facade-only check. (R8, R3) ✅ (completed: 2026-12-12 17:12; 63 tests green, including 18 negative sources in both scopes, allowed sources, four manifest mutations and the checked allowlist. Known limitations: unchanged.)
+- [x] 4.2.2 Docs and paths sweep (RD-01 list plus `tools/assessment/`, `RELEASE.md`, `AGENTS.md` "one member", the `Cargo.toml` workspace comment, the release index G1 row); ST-12; known limitations re-evaluated. (R11) ✅ (completed: 2026-12-12 17:13; ST-12 clean across the listed surfaces. Updated three-version release procedure, project and reviewer guidance, assessment templates, release index and findings paths. Cargo workspace comment and notices already current. 63 tests green. Known limitations: unchanged.)
+- [x] 4.3.1 Correctness review of the scanner, the record checks and the docs; repair findings. ✅ (completed: 2026-12-12 17:17; RV-001 major and RV-002 minor fixed, both red before the fixes; 63 tests pass; independent re-review passed. Rebuilt and verified d6a71f09 distribution in a scratch worktree: same four assets and same 10 Linux and 8 Windows archive entries as head.)
+- [x] 4.3.2 `make gate BASE=<phase 4 baseline>`; `make emission-diff BASE=<plan baseline>`; commit. ✅ (completed: 2026-12-12 18:10; make gate BASE=80137da0: check, ubsan (24), asan (52), corpus-amiga, differential passed. make emission-diff BASE=d6a71f09: 2133 identical; zero differences, panics, signals or timeouts. Known limitations: unchanged.)
 
 **Verify (gate)**: `make gate BASE=<phase 4 baseline>`
 

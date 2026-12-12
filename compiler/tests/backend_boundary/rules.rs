@@ -1,4 +1,5 @@
-//! Checks that keep the backend's reach into the front end explicit.
+//! The facade's allowlist and the backend's reach, checked against the
+//! sources, and the scanner's rules checked on small fixtures.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -8,8 +9,14 @@ use super::audit::{
     type_paths, without_test_items, Index,
 };
 
+/// The front end's sources.
 fn source_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("front/src")
+}
+
+/// The backend's sources.
+fn backend_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("cbackend/src")
 }
 
 fn read(path: &Path) -> String {
@@ -26,16 +33,6 @@ fn module_path(relative: &Path) -> String {
         segments.pop();
     }
     segments.join("::")
-}
-
-/// Whether a file belongs to the front end (not the backend, the facade, the
-/// tools, or a binary root).
-fn front_end(module: &str) -> bool {
-    let root = module.split("::").next().unwrap_or(module);
-    !matches!(
-        root,
-        "codegen" | "abi" | "backend" | "driver" | "lsp" | "clorraine" | "lib" | "main" | "clorraine_main" | "lsp_main"
-    )
 }
 
 /// The modules declared as files under `#[cfg(test)]` (`#[cfg(test)] mod
@@ -73,7 +70,7 @@ fn front_index() -> Index {
         .collect();
     let test_only = test_only_modules(&files);
     let front: Vec<(String, String)> =
-        files.into_iter().filter(|(module, _)| front_end(module) && !excluded(module, &test_only)).collect();
+        files.into_iter().filter(|(module, _)| module.split("::").next() != Some("backend") && !excluded(module, &test_only)).collect();
     index(&front)
 }
 
@@ -81,20 +78,21 @@ fn facade_sources() -> Vec<String> {
     let src = source_dir();
     let mut sources = vec![read(&src.join("backend.rs"))];
     for path in rust_files(&src.join("backend")) {
-        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
-        if name != "audit.rs" && name != "tests.rs" {
-            sources.push(read(&path));
-        }
+        sources.push(read(&path));
     }
     sources
 }
 
-/// Front-end reach in one file of the backend, its tests included: a
-/// `clc_front::` path outside the facade, a `crate::` root other than the
-/// backend's own modules, a bare `crate` (an alias of the crate root), and
-/// included or redirected sources. (A `super::` path cannot leave the
-/// backend's crate.)
-fn reach_violations(shown: &str, source: &str) -> Vec<String> {
+/// Front-end reach in one backend file, its tests included, written in
+/// repository directory `dir`: a `clc_front::` path outside the facade; the
+/// front-end crate named bare (`use clc_front as f;`, `extern crate`); a
+/// `crate::` root other than the backend's own modules; `crate` named other
+/// than as a path root; `include!` or a `path` attribute; an
+/// `include_str!`/`include_bytes!` whose argument is not one literal path
+/// inside the backend's sources or `compiler/runtime`; and a `feature`
+/// condition anywhere but on the test-support module. (A `super::` path
+/// cannot leave the backend's crate.)
+pub(crate) fn boundary_violations(shown: &str, source: &str, dir: &str) -> Vec<String> {
     let code = strip(source);
     let (roots, _, bare) = crate_roots(&code);
     let mut violations = Vec::new();
@@ -108,24 +106,174 @@ fn reach_violations(shown: &str, source: &str) -> Vec<String> {
             violations.push(format!("{shown}: clc_front::{root}"));
         }
     }
+    let stripped: Vec<char> = code.chars().collect();
+    let original: Vec<char> = source.chars().collect();
+    for at in word_starts(&stripped, "clc_front") {
+        let next = skip_blank(&stripped, at + "clc_front".len());
+        if stripped[next..].starts_with(&[':', ':']) {
+            continue;
+        }
+        violations.push(format!("{shown}: the front-end crate is named other than as a path root"));
+    }
     if bare {
         violations.push(format!("{shown}: `crate` names the crate root other than in a path"));
     }
     for hidden in hidden_sources(&code) {
         violations.push(format!("{shown}: {hidden} pulls in text the check does not read"));
     }
+    violations.extend(include_violations(shown, &original, &stripped, dir));
+    violations.extend(feature_violations(shown, &original, &stripped));
+    violations
+}
+
+/// The `include_str!`/`include_bytes!` uses of a file whose argument is not
+/// one string literal naming a file inside `compiler/cbackend/src` or
+/// `compiler/runtime`. Stripping preserves character offsets, not byte offsets.
+fn include_violations(shown: &str, original: &[char], stripped: &[char], dir: &str) -> Vec<String> {
+    let mut violations = Vec::new();
+    for name in ["include_str", "include_bytes"] {
+        for start in word_starts(stripped, name) {
+            let mut k = skip_blank(stripped, start + name.len());
+            if stripped.get(k) != Some(&'!') {
+                continue;
+            }
+            k = skip_blank(stripped, k + 1);
+            let path = (stripped.get(k) == Some(&'(')).then(|| skip_blank(stripped, k + 1)).and_then(|quote| {
+                // A raw string's `r` and `#`s are blanks before its quote.
+                (stripped.get(quote) == Some(&'"')).then_some(())?;
+                let close = (quote + 1..stripped.len()).find(|&i| stripped[i] == '"')?;
+                let after = skip_blank(stripped, close + 1);
+                (stripped.get(after) == Some(&')')).then(|| original[quote + 1..close].iter().collect::<String>())
+            });
+            match path {
+                Some(path) if inside_allowed(dir, &path) => {}
+                Some(path) => violations.push(format!("{shown}: {name}!(\"{path}\") reads outside the backend and the runtime")),
+                None => violations.push(format!("{shown}: {name}! takes something other than one literal path")),
+            }
+        }
+    }
+    violations
+}
+
+/// The character positions where identifier `word` starts in `chars`.
+fn word_starts(chars: &[char], word: &str) -> Vec<usize> {
+    let word: Vec<char> = word.chars().collect();
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    (0..chars.len().saturating_sub(word.len() - 1))
+        .filter(|&at| {
+            chars[at..at + word.len()] == word[..]
+                && (at == 0 || !ident(chars[at - 1]))
+                && !chars.get(at + word.len()).is_some_and(|&c| ident(c))
+        })
+        .collect()
+}
+
+/// The first position at or after `at` that is not whitespace.
+fn skip_blank(chars: &[char], mut at: usize) -> usize {
+    while at < chars.len() && chars[at].is_whitespace() {
+        at += 1;
+    }
+    at
+}
+
+/// Whether `path`, read from repository directory `dir`, names a file inside
+/// the backend's sources or the runtime.
+fn inside_allowed(dir: &str, path: &str) -> bool {
+    // The source uses portable relative paths. Reject escapes rather than
+    // trying to interpret Rust string syntax or Windows drive prefixes.
+    if path.is_empty() || path.starts_with('/') || path.contains(['\\', ':']) {
+        return false;
+    }
+    let mut location = super::root().join(dir);
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if !location.pop() {
+                    return false;
+                }
+            }
+            part => {
+                location.push(part);
+                if location.is_symlink() {
+                    return false;
+                }
+            }
+        }
+    }
+    location.starts_with(super::root().join("compiler/cbackend/src")) || location.starts_with(super::root().join("compiler/runtime"))
+}
+
+/// Look back through surrounding delimiters for `cfg`, `cfg_attr` or
+/// `cfg!`. A nested predicate such as `any(test, feature = "...")` counts,
+/// but `feature` as a variable name outside a predicate does not.
+fn in_configuration(prefix: &str) -> bool {
+    let mut depth = 0;
+    for (at, ch) in prefix.char_indices().rev() {
+        match ch {
+            ')' | ']' | '}' => depth += 1,
+            '(' | '[' | '{' if depth > 0 => depth -= 1,
+            '(' | '[' | '{' => {
+                let before = &prefix[..at];
+                if before.ends_with("cfg!") || before.ends_with("[cfg") || before.ends_with("[cfg_attr") {
+                    return true;
+                }
+            }
+            ';' if depth == 0 => break,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The `feature` conditions of a file other than the one that compiles the
+/// test-support module: `#[cfg(feature = "test-support")]` directly before
+/// `#[doc(hidden)] pub mod test_support;`. Check both directions so removing
+/// the feature gate cannot quietly make the wrappers part of a release.
+fn feature_violations(shown: &str, original: &[char], stripped: &[char]) -> Vec<String> {
+    let squeezed = |from: usize, to: usize| -> String { stripped[from..to].iter().filter(|c| !c.is_whitespace()).collect() };
+    let mut violations = Vec::new();
+    let mut gated = 0;
+    for at in word_starts(stripped, "feature") {
+        let prefix = squeezed(0, at);
+        if !in_configuration(&prefix) {
+            continue;
+        }
+        let opened = prefix.ends_with("#[cfg(");
+        let equals = skip_blank(stripped, at + "feature".len());
+        let quote = skip_blank(stripped, equals + 1);
+        let close = (stripped.get(equals) == Some(&'=') && stripped.get(quote) == Some(&'"'))
+            .then(|| (quote + 1..stripped.len()).find(|&i| stripped[i] == '"'))
+            .flatten();
+        let named = close.is_some_and(|close| original[quote + 1..close].iter().collect::<String>() == "test-support");
+        let declares = close.is_some_and(|close| {
+            squeezed(close + 1, stripped.len()).starts_with(")]#[doc(hidden)]pubmodtest_support;")
+        });
+        if opened && named && declares && shown == "codegen.rs" {
+            gated += 1;
+        } else {
+            violations.push(format!("{shown}: a `feature` condition outside the test-support module declaration"));
+        }
+    }
+    let code = squeezed(0, stripped.len());
+    let declarations = code.matches("modtest_support;").count() + code.matches("modtest_support{").count();
+    if declarations != gated || gated != usize::from(shown == "codegen.rs") {
+        violations.push(format!("{shown}: expected only the gated test-support declaration in codegen.rs"));
+    }
     violations
 }
 
 #[test]
 fn the_backend_reaches_the_front_end_only_through_the_facade() {
-    let src = source_dir().join("../../cbackend/src");
+    let src = backend_dir();
     let files = rust_files(&src);
     assert!(files.len() > 10, "the backend sources are found ({})", files.len());
     let mut violations = Vec::new();
     for path in files {
         let shown = path.strip_prefix(&src).unwrap_or(&path).display().to_string();
-        violations.extend(reach_violations(&shown, &read(&path)));
+        let within = path.parent().and_then(|dir| dir.strip_prefix(&src).ok()).map(|dir| dir.display().to_string()).unwrap_or_default();
+        let dir = if within.is_empty() { "compiler/cbackend/src".to_owned() } else { format!("compiler/cbackend/src/{within}") };
+        violations.extend(boundary_violations(&shown, &read(&path), &dir));
     }
     assert!(violations.is_empty(), "front-end reach outside the facade:\n{}", violations.join("\n"));
 }
@@ -493,14 +641,14 @@ fn g() { super::super::x(); }";
 
 #[test]
 fn an_alias_of_the_crate_root_and_spaced_paths_are_reach() {
-    assert!(!reach_violations("x", "use crate as front;\nfn f() { front::types::g(); }").is_empty());
-    assert!(!reach_violations("x", "extern crate self as front;").is_empty());
-    let spaced = reach_violations("x", "fn f() { crate :: types :: g(); }");
+    assert!(!boundary_violations("x", "use crate as front;\nfn f() { front::types::g(); }", "compiler/cbackend/src").is_empty());
+    assert!(!boundary_violations("x", "extern crate self as front;", "compiler/cbackend/src").is_empty());
+    let spaced = boundary_violations("x", "fn f() { crate :: types :: g(); }", "compiler/cbackend/src");
     assert!(spaced.iter().any(|v| v.contains("crate::types")), "{spaced:?}");
-    assert!(reach_violations("x", "pub(crate) fn f() { clc_front::backend::types::g(); crate::shim::shim(p); }").is_empty());
-    let front = reach_violations("x", "use clc_front::{backend::X, sema::Y};\nfn f() { clc_front :: types::g(); }");
+    assert!(boundary_violations("x", "pub(crate) fn f() { clc_front::backend::types::g(); crate::shim::shim(p); }", "compiler/cbackend/src").is_empty());
+    let front = boundary_violations("x", "use clc_front::{backend::X, sema::Y};\nfn f() { clc_front :: types::g(); }", "compiler/cbackend/src");
     assert!(front.iter().any(|v| v.ends_with("clc_front::sema")) && front.iter().any(|v| v.ends_with("clc_front::types")), "{front:?}");
-    let nested = reach_violations("x", "use crate::{backend::X, sema::Y};");
+    let nested = boundary_violations("x", "use crate::{backend::X, sema::Y};", "compiler/cbackend/src");
     assert!(nested.iter().any(|v| v.contains("crate::sema")), "{nested:?}");
 }
 
@@ -591,7 +739,7 @@ fn a_method_may_not_outlive_its_view() {
 
 #[test]
 fn a_restricted_path_in_crate_is_not_an_alias() {
-    assert!(reach_violations("x", "pub(in crate) fn f() {}").is_empty());
+    assert!(boundary_violations("x", "pub(in crate) fn f() {}", "compiler/cbackend/src").is_empty());
 }
 
 // Each case below hands the backend a view-only type (or hides text from the
@@ -699,7 +847,7 @@ fn a_shift_in_an_item_header_does_not_swallow_the_items_after_it() {
     assert_eq!(errors(FRONT, &test_first, RECORD), Vec::<String>::new());
     let ast = format!("const SCRATCH: [u8; 1 << 4] = [0; 16];\n{}", FRONT[0].1.replace("fn private(&self) {}", "pub fn grown(&self) {}"));
     assert!(has(&errors(&with_module("ast", &ast), FACADE, RECORD), "not in the record: member backend::Expr::grown"));
-    let reach = reach_violations("x", "#[cfg(test)]\nconst BUF: [u8; 1 << 4] = [0; 16];\nfn f() { crate::sema::g(); }");
+    let reach = boundary_violations("x", "#[cfg(test)]\nconst BUF: [u8; 1 << 4] = [0; 16];\nfn f() { crate::sema::g(); }", "compiler/cbackend/src");
     assert!(reach.iter().any(|v| v.contains("crate::sema")), "{reach:?}");
 }
 
@@ -720,9 +868,9 @@ fn included_or_redirected_sources_fail() {
     }
     let found = errors(FRONT, &format!("{FACADE}\nfn pad() {{ mod inner {{ }} }}\n"), RECORD);
     assert!(has(&found, "modules in the facade but"), "{found:?}");
-    assert!(!reach_violations("x", "fn f() { #[path = \"y.rs\"] mod z; }").is_empty());
-    assert!(!reach_violations("x", "fn f() { include!(\"y.rs\"); }").is_empty());
-    assert!(reach_violations("x", "const C: &str = include_str!(\"c_names.txt\");").is_empty());
+    assert!(!boundary_violations("x", "fn f() { #[path = \"y.rs\"] mod z; }", "compiler/cbackend/src").is_empty());
+    assert!(!boundary_violations("x", "fn f() { include!(\"y.rs\"); }", "compiler/cbackend/src").is_empty());
+    assert!(boundary_violations("x", "const C: &str = include_str!(\"c_names.txt\");", "compiler/cbackend/src").is_empty());
 }
 
 #[test]

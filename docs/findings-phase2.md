@@ -189,7 +189,7 @@ checkpoint ruling together with PF-047.
 
 **Resolution (ruling D-2, 2026-09-18):** option B was accepted. Ch 17
 section 3 now maps a contract-table handle to its ABI type directly. The ABI
-table lives in `compiler/src/abi.rs` and is exercised by the `stage` and
+table lives in `compiler/cbackend/src/abi.rs` and is exercised by the `stage` and
 `codegen_run` spec suites and the hosted-amiga corpus legs.
 
 ---
@@ -338,7 +338,7 @@ captured output contains a cleanup marker for the five trapping cases.
    **Resolution (ruling D-3, 2026-09-18):** option B was accepted. The shims
    define `cl_isnan` as an IEEE bit test, and the emitter guards the conversion
    with `cl_isnan(f) || !(f >= lo && f <= hi)` (see `compiler/runtime/shim_*.c`
-   and `compiler/src/codegen/guards.rs`). The NaN case now passes on the
+   and `compiler/cbackend/src/codegen/guards.rs`). The NaN case now passes on the
    hosted-amiga leg under `vamos`, verified by `make run-fault-amiga`; the
    pre-fix observation above stands as the spike record.
 

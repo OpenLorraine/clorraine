@@ -36,10 +36,10 @@ those surfaces before the gate is likely to be rewritten in G2–G4. For 1.5.0:
 
 | Surface | 1.5.0 | Later |
 |---|---|---|
-| `compiler/src/codegen/` — C shapes, names, declaration order, comparison and template emission | no | G4 |
-| `compiler/src/own/` — move, drop, or lowering decisions | no | G2/G3 |
-| `compiler/src/ir/` — expression shapes | no | G3/G4 |
-| `compiler/src/sema/`, `parse/`, `types/`, `consts/` — diagnostics and front-end rules | yes | preserved |
+| `compiler/cbackend/src/codegen/` — C shapes, names, declaration order, comparison and template emission | no | G4 |
+| `compiler/front/src/own/` — move, drop, or lowering decisions | no | G2/G3 |
+| `compiler/front/src/ir/` — expression shapes | no | G3/G4 |
+| `compiler/front/src/sema/`, `parse/`, `types/`, `consts/` — diagnostics and front-end rules | yes | preserved |
 | `compiler/runtime/` shims, `stdlib/`, driver, installer, VS Code, docs, tests | yes | yes |
 
 G0 adds diagnostics and fixes path checking in the existing instance audit.
@@ -112,7 +112,7 @@ G2 ownership work.
 |---|---|---|---|---|---|
 | B1 | Safe pre-gate work above | No `own/`, `codegen/`, `ir/`, or emitted-C change | 1.5.0 | ✅ Shipped in 1.5.0. 13 open (4 Candidate: #261, #263, #264, #296; 9 Later) | **L** remaining (Candidates **M**) |
 | G0 | Per-instance correctness above | Diagnostics and path checking; no direct emission or lowering changes | 1.5.0 | ✅ Shipped in 1.5.0; leftovers done on `develop` ([g0-leftovers](../g0-leftovers/00-index.md)). 2 open: #269 residual (post-G4), #294 | **S** remaining (#294); the #269 residual moves with G4 |
-| G1 | #147 phase 1: crate split into front end + ownership, `ir`, `cbackend` | rustc-enforced boundary; emitted C byte-identical; allowlist recorded | 1.6.0 or later | ⬜ Next; needs the #147 owner decisions first | **L** |
+| G1 | #147 phase 1: `clc`, `clc-front` (including ownership and IR), `clc-cbackend`; `clc-ir` waits for G4 | Private views and checked allowlist; emitted C byte-identical | 1.6.0 or later | 🔄 [Backend boundary](../backend-boundary/00-index.md) | **L** |
 | G2 | #147 phase 2: single-drop authority (R7) | shadow compare against `needs_drop`; IR verifier; delete codegen drop sites | 1.6.0 or later | ⬜ After G1; 28 open | **XL** |
 | G3 | #147 phase 3: A-normal-form lowering | effects in source order; `spec/17-codegen.md` §2 ruling | 1.7.0 or later | ⬜ After G2; 3 open; needs the §2 ruling | **X** |
 | G4 | #147 phase 4: typed C printer (R6) | byte-identical until the switch; allowlist empty; #50 unblocks | 1.7.0 or later | ⬜ After G3; 27 open (incl. #293, #295) | **XL** |

@@ -48,8 +48,9 @@ follow `.opencode/commands/advise.md`.
 <!-- CODEOPS-PROJECT:START -->
 ## Project
 
-The Clorraine compiler: a std-only Rust workspace (one member, `compiler/`; no
-external crates, no build scripts) with three binaries. `clc` compiles `.clo`
+The Clorraine compiler: a std-only Rust workspace with three members (`clc`,
+`clc-front`, `clc-cbackend`), no external crates or build scripts, and three
+binaries. `clc` compiles `.clo`
 sources to one C99 translation unit; `clorraine` is the build/run driver;
 `clorraine-lsp` is the stdio language server. The binaries are built for Linux
 x86_64 and, from the same SDK image, for Windows 11 x64
@@ -165,7 +166,9 @@ path needs a different leg.
 |------|----------|
 | `spec/` | Frozen specification: chapters, grammar, diagnostics registry, and golden data (`spec/tests/{compile-fail,run,staged,corpus}`) |
 | `stdlib/` | Embedded standard library (`std.*.clo`), including `std.iff`, `std.math`, `std.amiga.video`, `std.amiga.ilbm`, `std.amiga.sprite`, `std.amiga.audio`, `std.amiga.input`, `std.amiga.timer`, `std.amiga.text`, `std.amiga.layers`, `std.amiga.exec`, `std.amiga.icon`, `std.amiga.workbench`, `std.amiga.expansion`, `std.amiga.picasso96`, and the other Amiga modules (`std.amiga.*`) |
-| `compiler/src/` | Compiler stages (`lex`, `parse`, `ast`, `load`, `resolve`, `sema`, `own`, `ir`, `codegen`, `types` with the type-facts engine under `types/facts/`, `consts`) plus `driver`, `analysis`, `diag`, `abi`, `profile`, `stdlib`, `borrow`, `ffi`, `span`, `token`, `init_graph`, `stack` (the large-stack compiler thread), the `clorraine` driver, `docgen`, and `lsp/` |
+| `compiler/src/` | `clc`: three binaries, compiler driver, `clorraine` driver, docgen, LSP and re-exports for `clc::…` callers |
+| `compiler/front/src/` | `clc-front`: `analysis`, `lex`, `token`, `parse`, `ast`, `load`, `resolve`, `sema`, `types` (including `types/facts/`), `consts`, `own`, `ir`, `diag`, `profile`, `stdlib`, `borrow`, `ffi`, `span`, `init_graph`, `stack`, and the `backend` facade |
+| `compiler/cbackend/src/` | `clc-cbackend`: `codegen`, C name data, `abi` and runtime shim embedding. Access the front end only through `clc_front::backend`, including in tests. |
 | `compiler/runtime/` | C runtime shims: `shim_host.c`, `shim_hosted_amiga.c` plus the 2.0+ `shim_hosted_amiga_20.c` and optional suffixes, `shim_freestanding.c`, and the vendored `picasso96.h` definitions |
 | `compiler/tests/` | Rust integration test drivers |
 | `benchmarks/` | Generated-C benchmark fixtures (not spec goldens) |
@@ -196,7 +199,11 @@ path needs a different leg.
   emitted shapes. Feature suites follow the `<feature>_spec_test.rs` /
   `<feature>_impl_test.rs` naming; list `compiler/tests/` for the current set.
   Some pin emitted C text; update a pin only for the intended emission change.
-- `#[cfg(test)] mod tests` inside `compiler/src/` holds focused unit tests.
+- `#[cfg(test)] mod tests` in each member holds focused unit tests.
+- `compiler/tests/backend_boundary_spec_test.rs` checks the backend's imports,
+  manifests and the exact public surface in `compiler/front/src/backend/ALLOWLIST`.
+  The non-IR part may only shrink. Tests that need the full pipeline live in
+  `compiler/tests/` and use `clc_cbackend::codegen::test_support` via a dev-dependency.
 - `tools/demo/test/*.spec.test.ts` and `*.impl.test.ts` follow the same split;
   `render.smoke.test.ts` is opt-in (`DEMO_E2E=1`, Chrome + ffmpeg).
 - The Windows installer suites `tools/setup/tests/install.{spec,impl}.test.ps1`
@@ -310,7 +317,8 @@ path needs a different leg.
 - Phase-review dispatch follows the change surface:
   - ownership, drop, or emission changes: correctness reviewer + read-only
     memory-safety auditor (host AddressSanitizer probes);
-  - IR, codegen, or symbol-name changes: those two + read-only
+  - IR or facade changes in `compiler/front/src/`, codegen changes in
+    `compiler/cbackend/src/`, or symbol-name changes: those two + read-only
     emission-integrity auditor (base/head corpus emission diff, strict C build
     hunt);
   - language-rule changes (lends, captures, evaluation order): those two +

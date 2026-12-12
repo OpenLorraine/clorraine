@@ -589,14 +589,13 @@ pub(crate) fn path_roots(code: &str, root: &str) -> BTreeSet<String> {
 /// Every `.rs` file under `dir`, sorted.
 pub(crate) fn rust_files(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                found.extend(rust_files(&path));
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
-                found.push(path);
-            }
+    for entry in std::fs::read_dir(dir).unwrap_or_else(|error| panic!("list {}: {error}", dir.display())) {
+        let path = entry.expect("read source entry").path();
+        assert!(!path.is_symlink(), "linked source: {}", path.display());
+        if path.is_dir() {
+            found.extend(rust_files(&path));
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            found.push(path);
         }
     }
     found.sort();
@@ -1359,9 +1358,9 @@ fn keyword_census(code: &str) -> (usize, usize, usize, Vec<String>) {
 pub(crate) fn hidden_sources(code: &str) -> Vec<String> {
     let squeezed: String = code.chars().filter(|c| !c.is_whitespace()).collect();
     let mut found = Vec::new();
-    let bytes = squeezed.as_bytes();
-    for (at, _) in squeezed.match_indices("include!") {
-        if at == 0 || !ident_char(bytes[at - 1] as char) {
+    // Keep word boundaries: `return include!(...)` has two tokens.
+    for (at, _) in code.match_indices("include") {
+        if !code[..at].ends_with(ident_char) && code[at + "include".len()..].trim_start().starts_with('!') {
             found.push("include!".to_owned());
         }
     }

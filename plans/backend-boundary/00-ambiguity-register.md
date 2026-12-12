@@ -103,6 +103,7 @@ Every note: **Authority**: AI — delegated by --auto-design · **Policy version
 - **Evidence**: requirements preflight PB-12, plan preflight PG-12/PG-13.
 - **Rejected**: relying on rustc privacy alone (top crate needs `pub` front-end modules).
 - **Confidence**: High. **Reopen trigger**: a bypass found in review.
+- **Execution refinement (4.3.1, runtime)**: the std-only manifest reader accepts only the existing section forms, with no assignments before the first section. Cargo accepts inline dependency maps at the root, so checking section names alone misses them. Recognize `feature` predicates inside configuration attributes and `cfg!`, not ordinary identifiers. Keep the existing text scanner rather than adding TOML or Rust parser dependencies. Verify both with fixture mutations.
 
 ### AR-08 — Visibility in the split
 - **Decision**: front-end items stay as visible as today inside `clc-front`; an item becomes `pub` only when the top crate (driver, `clorraine`, LSP, docgen) or a spec test names it; the facade wraps `pub(crate)` items (it lives in `clc-front`); `codegen` and `abi` items the top crate names (`emit`, `escape_c_name`, the shim accessors, the test-support module) are `pub` in `clc-cbackend`.

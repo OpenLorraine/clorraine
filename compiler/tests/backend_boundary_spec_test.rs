@@ -10,6 +10,11 @@
 
 use std::path::{Path, PathBuf};
 
+#[path = "backend_boundary/audit.rs"]
+mod audit;
+#[path = "backend_boundary/rules.rs"]
+mod rules;
+
 /// The repository root.
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -83,16 +88,53 @@ fn should_give_the_three_members_one_version() {
 #[test]
 fn should_let_the_backend_depend_on_the_front_end_only() {
     let backend = read("compiler/cbackend/Cargo.toml");
-    assert_eq!(section(&backend, "dependencies"), vec![r#"clc-front = { path = "../front" }"#.to_owned()]);
-    assert!(section(&backend, "dev-dependencies").is_empty(), "clc-cbackend: no dev-dependencies");
+    assert!(backend_manifest_allowed(&backend));
     let front = read("compiler/front/Cargo.toml");
+    assert!(only_sections(&front, &["[package]", "[lib]"]));
     assert!(section(&front, "dependencies").is_empty(), "clc-front depends on no member and no crate");
     assert!(section(&front, "dev-dependencies").is_empty(), "clc-front: no dev-dependencies");
+}
+
+/// Cargo also accepts target-specific and dotted dependency tables. Keep
+/// member manifests in the small set of forms the section reader checks.
+fn only_sections(manifest: &str, allowed: &[&str]) -> bool {
+    let mut in_section = false;
+    manifest.lines().all(|line| {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.starts_with('[') {
+            in_section = allowed.contains(&line);
+            return in_section;
+        }
+        in_section || line.is_empty()
+    })
+}
+
+/// Check the same manifest rules on the real crate and on one change at a time.
+fn backend_manifest_allowed(manifest: &str) -> bool {
+    only_sections(manifest, &["[package]", "[lib]", "[dependencies]", "[features]"])
+        && section(manifest, "dependencies") == [r#"clc-front = { path = "../front" }"#]
+        && section(manifest, "lib").contains(&"path = \"src/lib.rs\"".to_owned())
+        && section(manifest, "lib").contains(&"doctest = false".to_owned())
+}
+
+#[test]
+fn should_reject_dependency_aliases_and_backend_doctests() {
+    let backend = read("compiler/cbackend/Cargo.toml");
+    for changed in [
+        format!("dev-dependencies = {{ serde = \"1\" }}\n{backend}"),
+        backend.replace("clc-front = {", "front = { package = \"clc-front\","),
+        backend.replace("doctest = false", "doctest = true"),
+        format!("{backend}\n[target.'cfg(test)'.dependencies]\nfront = {{ package = \"clc-front\", path = \"../front\" }}"),
+        format!("{backend}\n[dependencies.front]\npackage = \"clc-front\"\npath = \"../front\""),
+    ] {
+        assert!(!backend_manifest_allowed(&changed), "accepted {changed}");
+    }
 }
 
 #[test]
 fn should_compile_the_backend_test_support_only_for_the_top_crate_tests() {
     let top = read("compiler/Cargo.toml");
+    assert!(only_sections(&top, &["[package]", "[lib]", "[[bin]]", "[dependencies]", "[dev-dependencies]"]));
     let dependencies = section(&top, "dependencies");
     assert_eq!(
         dependencies,
@@ -154,4 +196,30 @@ fn should_let_source_scans_reach_every_member() {
     for dir in ["\"front\"", "\"cbackend\""] {
         assert!(limits.contains(dir), "front_end_limits_impl_test scans {dir}");
     }
+}
+
+/// The text a backend file could use to reach the front end other than
+/// through the facade. Each probe is scanned as `compiler/cbackend/src/probe.rs`,
+/// at top level and inside a test module, and must be rejected.
+#[test]
+fn should_reject_every_way_around_the_facade() {
+    let dir = root().join("compiler/tests/fixtures/backend_boundary");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .expect("the probe fixtures")
+        .map(|entry| entry.expect("a probe").file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".rs") && name != "allowed_include.rs")
+        .collect();
+    names.sort();
+    assert!(names.len() >= 18, "the probe fixtures are found ({})", names.len());
+    for name in &names {
+        let text = read(&format!("compiler/tests/fixtures/backend_boundary/{name}"));
+        for (label, source) in [("top level", text.clone()), ("test module", format!("#[cfg(test)]\nmod probe_tests {{\n{text}}}\n"))] {
+            assert!(
+                !rules::boundary_violations("probe.rs", &source, "compiler/cbackend/src").is_empty(),
+                "{name} ({label}) must be rejected"
+            );
+        }
+    }
+    let allowed = read("compiler/tests/fixtures/backend_boundary/allowed_include.rs");
+    assert_eq!(rules::boundary_violations("probe.rs", &allowed, "compiler/cbackend/src"), Vec::<String>::new());
 }

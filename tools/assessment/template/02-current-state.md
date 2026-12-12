@@ -10,7 +10,9 @@ pinned baseline; where the two differ, Phase 0 wins (task 0.2.6).
 
 ### What Exists
 
-`compiler/src/` holds 96,229 lines of Rust in one std-only crate. The pipeline is
+The historical counts below cover 96,229 lines of Rust. For a fresh count include
+all three std-only members: `compiler/src/` (drivers and tools), `compiler/front/src/`
+(front end, IR and facade), and `compiler/cbackend/src/` (C backend). The pipeline is
 `lex → parse → load → resolve → sema → own → ir → codegen`, orchestrated by `analysis.rs`
 (the shared front-end order used by `clc`, the LSP, and docgen) and `driver.rs`, emitting one
 C99 translation unit per program. Per-stage size (the `.rs` root file plus its directory):
@@ -47,7 +49,7 @@ a 68020 binary has never been run in this repository (`docs/findings-phase0.md`)
 ### Runtime shims (`compiler/runtime/`, 11,611 lines)
 
 `hosted-amiga-13` embeds only `shim_hosted_amiga.c`; `hosted-amiga` appends `_20`, the
-optional shims, and `picasso96.h` (`compiler/src/profile.rs:131-146`).
+optional shims, and `picasso96.h` (see `compiler/cbackend/src/shim.rs`).
 
 | File | Lines | Role | Workstream |
 |------|------:|------|-----------|

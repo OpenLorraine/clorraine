@@ -538,8 +538,3 @@ pub mod init_graph {
         crate::init_graph::resolve_name_global(modules.0, module, name)
     }
 }
-
-#[cfg(test)]
-mod audit;
-#[cfg(test)]
-mod tests;

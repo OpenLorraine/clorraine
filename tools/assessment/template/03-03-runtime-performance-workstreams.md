@@ -46,7 +46,7 @@ ROM differences) (AR #6); host-shim probes under the 03-01 sanitizer builds.
 ## WS6 — Standard library
 
 **Components:** the 43 modules in `stdlib/` (6 core, 37 `std.amiga.*`), their shim entry
-points, `compiler/src/stdlib.rs`; coverage table with one row per module.
+points, `compiler/front/src/stdlib.rs`; coverage table with one row per module.
 **Spec:** `appendix-stdlib.md`, `appendix-amiga.md`.
 
 | ID | Check |

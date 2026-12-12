@@ -27,16 +27,16 @@ matches the frozen specification and stays consistent across every compiler stag
 
 Take each changed language rule or lower-level shape and trace it across the stages that carry it:
 
-- `compiler/src/lex`, `token`, `span` — tokens and source spans;
-- `compiler/src/parse` — the grammar under `spec/`;
-- `compiler/src/load`, `stdlib/` — modules and the embedded standard library;
-- `compiler/src/resolve` — names, scopes, and lambda capture visibility;
-- `compiler/src/sema`, `types`, `consts`, `diag` — typing, rule checks, and diagnostics;
-- `compiler/src/own`, `borrow` — ownership, lend/borrow decisions, drop insertion, and lowering
+- `compiler/front/src/lex`, `token`, `span` — tokens and source spans;
+- `compiler/front/src/parse` — the grammar under `spec/`;
+- `compiler/front/src/load`, `stdlib/` — modules and the embedded standard library;
+- `compiler/front/src/resolve` — names, scopes, and lambda capture visibility;
+- `compiler/front/src/sema`, `types`, `consts`, `diag` — typing, rule checks, and diagnostics;
+- `compiler/front/src/own`, `borrow` — ownership, lend/borrow decisions, drop insertion, and lowering
   (`own/lower.rs`, `own/statements.rs`, `own/loops.rs`, `own/call_check.rs`);
-- `compiler/src/ir` — typed IR, cleanup ladders, terminators, and releases;
-- `compiler/src/codegen` — declarations, calls, expressions, drops, and type keys;
-- `compiler/src/abi`, `profile`, and `compiler/runtime/shim_*.c` — the per-profile ABI and runtime.
+- `compiler/front/src/ir` — typed IR, cleanup ladders, terminators, and releases;
+- `compiler/cbackend/src/codegen` — declarations, calls, expressions, drops, and type keys;
+- `compiler/cbackend/src/abi.rs`, `compiler/front/src/profile.rs`, and `compiler/runtime/shim_*.c` — the per-profile ABI and runtime.
 
 ## What you hunt
 
