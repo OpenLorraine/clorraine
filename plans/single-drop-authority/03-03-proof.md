@@ -1,0 +1,133 @@
+# Proof before switching
+
+## Ordered comparison (AR-02, AR-05)
+
+In a debug build with `CLORRAINE_SHADOW_CLEANUP=1`, prepare the candidate
+without changing legacy output. Enumerate the expected concrete bodies,
+initializer stores and helper definitions from front-end data. Collect the
+actual manifest from the old emission loops, including zero-action bodies.
+Capture defer activation and continuation even for a print-only or empty
+body. Record the actual ladder links, inline invocations and continuations,
+then expand those links per incoming edge, independently of the planned
+scope chain. An absent link cannot silently stand for an empty trace.
+Capture releases and clears where the old backend commits statements or
+expression fragments, not when it probes a type, constructs unused text or
+does the suppressed label walk. Never source legacy decisions or expected
+events from the other trace. Preserve legacy predicate implementations
+through this check.
+
+Compare ordered manifests, then ordered sequences per effective edge or
+operation. Map a shared rung to each incoming exit, a copied defer to its
+activation, and a helper to its call and separate body. Keys include concrete
+identity, operation, scope/exit, guard path and execution position, projected
+place or synthetic slot, action and target. Preserve multiplicity; do not
+sort events or compare only counts. Include explicit missing/extra records
+on either side, with a reproducible position. Compare before the driver
+writes. Successful runs are silent; a mismatch fails the job and reports
+all differences. Negative controls: ST-06, ST-07.
+
+Compare recipe contents as well as root invocations: field and element
+paths, extent order, guards, buffer/count effects, helper dependencies
+and qualified deleters. Keep array walks symbolic; a helper call does
+not prove its body is complete. Compare form-specific effects even for
+an inline expression with no helper.
+
+Use `tools/emission/emission_diff.py` enumeration, modes and CLI flags with
+the debug candidate and **explicitly enable** shadow in its child environment.
+Add ephemeral sources from `tools/fuzz/fuzz.py` `generated_matrix` and
+`generate_program` including every smoke family; replay all four profiles
+and forced helpers, plus ST-02/04/05/12. Record attempts, rejections,
+successful comparisons and all discrepancies. Distinguish expected source
+diagnostics from zero comparison coverage. Resolve front-end mistakes there.
+For AR-02 demonstrate the original discrepancy, then correct the legacy
+path with a regression and repeat against the same candidate decisions.
+Keep the original baseline for the final C diff. Any other defect blocks
+the switch until separately ruled on. Retire only migration-only code
+and instrumentation at the switch; retain permanent contract tests.
+Prove activation by omitting a real event through each replay route
+(registered, generated, embedded) and applicable mode including forced
+helpers. Pass the debug switch into the child **after** environment
+filtering (`emission_diff.py:140–165`). Count successful comparisons
+independently of compiler exit status, then remove the mutation and replay.
+
+### Post-switch comparison
+
+Freeze the last clean phase-5 commit, binary hashes, exact replay commands,
+ordered input paths, source hashes and generator seeds in `05-findings.md`.
+Disable shadow atomically with the first replaced decision. Keep ST-06/07
+reproducible at the frozen commit; never compare a new site against itself.
+Compare the shipping compiler to that corrected reference (zero changes)
+and to the original baseline (AR-02 only). Repeat the complete matrix,
+including generated and embedded fixtures omitted by `make emission-diff`.
+Use identical relative paths on both sides. For every differing job replay
+`plan_jobs`/`run_job` with the same binaries, working directory, arguments
+and `clean_environment` in separate scratch outputs. Diff the full returned
+C bytes, statuses and streams before cleanup: `emission_diff.py:194–195`
+prints only a first difference. Record every delta, not just a count.
+
+## Verifier
+
+AR-06 governs the following checks.
+
+Run after all-build completeness and before emission under
+`cfg(debug_assertions)`. Iterate concrete bodies and initializer plans in
+manifest order. Use a deterministic work list over block and continuation,
+starting at the real entry. A continuation identifies the reached
+registration prefix, active deferred ranges, pending return and loop exit
+destination. Branch on feasible guarded alternatives, including zero-trip
+loops and selected conditional arms. Track obligations independently of
+the action list using the origin records, signature modes, fills and
+transfer operands. Never use a `Drop` as evidence that its place was born.
+Derive the required owned children from concrete field declarations,
+element types and deleter bindings independently of the recipe builder.
+Check exact coverage, order and targets through helper boundaries with
+cycle cuts for all revisited concrete helper dependencies, including boxes
+and recursion through growable arrays. Validate the back-edge target and
+continue with the remaining siblings. A root release cannot discharge an
+omitted sibling. Check each recorded drain and call against its independent
+position, modes and source operands, not against the surviving clear list.
+
+For each tracked place keep a finite set of possible states: zero, live,
+transferred awaiting clear, moved-empty or released-empty. Track accessed
+fields separately and use a residual parent for untouched siblings; do not
+expand array extents into slots. Track identity through transfers, not just
+type. Join compatible continuations by union and enqueue only changes;
+distinguish correlated guards until the guarded obligations settle. No
+unbounded allocation counter or path history in a loop. Before a fill can
+replace a live occupant, require its release or explicit transfer, including
+to a saved-old slot. Track that slot until discharge. Adoption transfers
+the obligation; self-alias preserves the original and clears any duplicate.
+Replacing a live occupant without discharge is `live overwrite`, including
+a superseding store to a pending result. Check it at the store before any
+later exit-boundary `missing drop` check.
+
+* Check source reads before transfer, then require physical emptying before
+  subsequent cleanup where the transferred storage survives. A moved-empty
+  place may be dropped but not read. A null-safe drop of zero or already
+  emptied storage is valid. Two consumers releasing the **same live value**
+  are not. A field move must not invalidate an unrelated field.
+* Propagate through the [effective cleanup](03-02-actions.md#cleanup-edges)
+  rather than raw marker order. Independently reconstruct the reached
+  prefix and continuation from registration origins, scope ancestry and
+  source exit. Match every defer activation, reverse interleaving with
+  drops and continuation, even with no ownership effects. A normal
+  deferred-body `Unreachable` tail resumes the older prefix; it is not
+  a terminating trap. Reject omissions, reordering, duplicates, sibling
+  entries and wrong resumptions as `invalid cleanup continuation`.
+  Check every normal scope exit, statement
+  boundary and superseded result. A borrowed slot or deleter input is not a
+  local owner; an adopted carrier transfers to its consumer. Only terminal
+  abort edges are exempt, not the success side of a possible trap.
+* At the first deterministic violation use RD-02's fixed panic with a
+  stable invariant name, qualified function including specialization, and
+  block/instruction or terminator position. For initializer work use
+  `<module>::<global>` and `initializer <occurrence> slot <slot>` instead.
+  `CLORRAINE_FORCE_IR_VERIFIER=1`
+  injects a test fault only in debug-assertion builds. The existing compiler
+  stack rethrows the payload. No source diagnostic, `-o` creation or overwrite.
+  Test malformed obligations separately in release tests with direct
+  construction, never a production environment switch.
+
+Validate against ST-08–10 and review this section against spec 17 §§4–6
+before execution. This verifies ownership of concrete IR places; it does not
+establish validity of arbitrary raw aliases or repair front-end loan analysis.

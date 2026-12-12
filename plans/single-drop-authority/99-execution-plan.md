@@ -1,0 +1,152 @@
+# Execution Plan: Single drop authority (G2)
+
+> **Document**: 99-execution-plan.md
+> **Parent**: [Index](00-index.md)
+> **Last Updated**: 2026-12-12 21:33
+> **Progress**: 0/49 tasks (0%)
+> **CodeOps Artifact Schema**: 1
+> **Discovery baseline**: `7ea452d6` on `develop`
+> **Plan baseline commit**: record the reviewed plan commit before phase 1.
+
+## Overview
+
+Follow [AR-01–09](00-ambiguity-register.md). Require independent preflight,
+architecture and semantics sign-off on [03-03](03-03-proof.md#verifier)
+before starting. Each phase depends on its predecessor. Run tasks in order:
+session 1 establishes the [specification checks](07-testing-strategy.md),
+session 2 implements and turns them green, session 3 hardens and verifies.
+
+## Implementation Phases
+
+| Phase | Subject | Tasks |
+|---|---|---:|
+| 1 | Target and compiler baselines | 5 |
+| 2 | Shared concrete instances | 7 |
+| 3 | Operation planning | 9 |
+| 4 | Independent shadow comparison and corrections | 10 |
+| 5 | Verifier | 6 |
+| 6 | Authority switch | 8 |
+| 7 | Acceptance and triage | 4 |
+
+**Total: 49 tasks across 7 phases**
+
+> **Execution rule:** these checkboxes are the sole progress record. After
+> each transition use `python3 "${CODEOPS_PLUGIN_ROOT}/scripts/codeops_plan.py" mark --plan plans/single-drop-authority --task <id> --state <state>`.
+> Mark `implemented` `[~]`, then `done` `[x]` after verification, or
+> `blocked` `[!]` with `--note`. This updates the time and progress header.
+> Resume the first `[~]`, then the first `[ ]`. Never batch marks.
+
+### Checkpoint rules (AR-08/09)
+
+Record a phase-start tree for `BASE` in each phase. Use AGENTS.md bounds,
+SDK, scratch and review routing. Inspect both limitations pages after every
+task. Each checkpoint includes size assessment, independent review of the
+whole phase, caller and negative-control checks, and resolution of critical
+or major findings. Add memory safety and emission integrity auditors for
+compiler changes. Use `make emission-diff BASE=<plan baseline commit>` for
+each compiler phase and [AR-02](00-ambiguity-register.md) for all differences.
+Record results in `05-findings.md`. Use the git-commit skill locally after
+a green gate. Keep #147 open.
+
+## Phase 1: Target and compiler baselines
+
+> **Reasoning**: high — reject incomparable measurements before migration
+
+- [ ] 1.1.1 [spec-author] Write ST-01 in `tools/perf/tests/test_vbcc.py`; run `make bench-test` red on the missing guard.
+- [ ] 1.2.1 Measure the linked artifact and record tool and flags in `tools/perf/bench.py` (03-04, AR-07); extend synthetic documents in `test_bench.py`.
+- [ ] 1.2.2 Enforce and display the guard in `bench.py`; run ST-01 green and document regeneration in the benchmark guidance.
+- [ ] 1.3.1 Check build and missing-metric failure paths; capture matched target, release and warm debug baselines in `05-findings.md` (03-04, ST-13).
+- [ ] 1.3.2 Review the baseline and run the checkpoint rules.
+
+**Verify (gate)**: `make gate BASE=<phase 1 baseline>`
+
+## Phase 2: Shared concrete instances
+
+> **Reasoning**: xhigh — preserve identity and failure behavior for every emission
+
+- [ ] 2.1.1 [spec-author] Write ST-02 identity, ST-03 and ST-10 unresolved type controls in `compiler/tests/concrete_instances_spec_test.rs`; demonstrate missing preparation in debug and release.
+- [ ] 2.2.1 Index ordinary, generic and lifted bodies from the collector in `ir/concrete.rs` (03-01, AR-03).
+- [ ] 2.2.2 Number shared nested operands and specialize slots, signatures and closure sites in `ir/concrete/` (ST-02).
+- [ ] 2.2.3 Resolve projections and producer-dependent fills in `ir/concrete/`; check contextual null and opaque controls (ST-03).
+- [ ] 2.2.4 Preserve registration, drain positions, promotion and pre-move-out call modes in `own.rs`, `own/{flow,statement_owners,call,statements,lower,loops}.rs`; test origins and normal exit positions (AR-06).
+- [ ] 2.2.5 Carry lifted origins through `own/lower.rs`; prepare after success in `driver.rs` and the internals test path. Keep legacy output; ST-02/03 green.
+- [ ] 2.3.1 Check graph sharing, origin rollback, bounds and deterministic order in front-end tests; run ST-10 type controls also with `--release` and apply checkpoint rules.
+
+**Verify (gate)**: `make gate BASE=<phase 2 baseline>`
+
+## Phase 3: Operation planning
+
+> **Reasoning**: xhigh — resolve concrete ownership independently of emission
+
+- [ ] 3.1.1 [spec-author] Extend ST-02 and write ST-04/05 and ST-10 missing decision controls in `concrete_actions_spec_test.rs`; show absent operations fail in debug and release.
+- [ ] 3.2.1 Encode ordered operations and concrete parameter forms in `ir/actions.rs` (03-02, AR-04).
+- [ ] 3.2.2 Build field, element and deleter recipes in `ir/actions/recipes.rs`; check ST-05 targets.
+- [ ] 3.2.3 Compute roots, costs and normal/forced helper inventories in `ir/actions/helpers.rs`; verify expression legality separately.
+- [ ] 3.2.4 Plan replacement, transfer and address alternatives in `ir/actions/stores.rs`; check ST-04.
+- [ ] 3.2.5 Bind discards, refills and guarded materializations in `ir/actions/temps.rs`; check ST-02/04.
+- [ ] 3.2.6 Derive effective cleanup and result continuations in `ir/actions/exits.rs` (AR-02/06); test both reached prefixes.
+- [ ] 3.2.7 Plan initializer modes, independent pin origins and residuals in `ir/actions/initializers.rs`; require complete decisions before emission; ST-02/04/05 green.
+- [ ] 3.3.1 Compare the 02 inventory with the planned operations, run ST-10 missing decision controls also with `--release` and apply checkpoint rules.
+
+**Verify (gate)**: `make gate BASE=<phase 3 baseline>`
+
+## Phase 4: Independent shadow comparison and corrections
+
+> **Reasoning**: xhigh — prevent a shared mistake from validating itself
+
+- [ ] 4.1.1 [spec-author] Write ST-06/07 mutation controls for `codegen/shadow.rs` and ST-12 runtime suites. Record red behavior before any fixes.
+- [ ] 4.2.1 Pass the expected manifest through `backend.rs` and `backend/ALLOWLIST`; compare independently collected actual events in `codegen/shadow.rs` (03-03, AR-05).
+- [ ] 4.2.2 Instrument actual body, store, clear and exit paths in `function.rs`, `guards.rs`, `cleanup.rs`; test suppressed walks.
+- [ ] 4.2.3 Capture committed expression, helper and initializer events in `expr.rs`, `drop.rs`, `program.rs`; run ST-06 and the first ST-07 replay.
+- [ ] 4.2.4 Record every disagreement in `05-findings.md`; correct candidate errors at their source and apply AR-02 before any legacy change.
+- [ ] 4.2.5 Correct #183 in `function.rs` and the relevant release logic; run aggregate replacement and alias controls under ASan.
+- [ ] 4.2.6 Correct #303 in `cleanup.rs`; run early, sibling and nested exits under strict C.
+- [ ] 4.2.7 Correct #304 at normal switch clause exits in `own/statements.rs` and cleanup rendering; check fallthrough, last label, explicit exit and warning controls.
+- [ ] 4.2.8 Correct #305 at false exits and shared flat break exits in `own/loops.rs` and cleanup rendering; check structured break and continue under ASan. Confirm ST-12 green.
+- [ ] 4.3.1 Replay ST-07 with the real negative control and clean build. Require zero unresolved differences and full C review before checkpoint.
+
+**Verify (gate)**: `make gate BASE=<phase 4 baseline>`
+
+## Phase 5: Verifier
+
+> **Reasoning**: xhigh — detect missing ownership work on branches and loops
+
+- [ ] 5.1.1 [spec-author] Write ST-08/09 hand-built graph tests and ST-10 driver forcing in `ir_verifier_spec_test.rs`; run red.
+- [ ] 5.2.1 Derive independent obligations and place states in `ir/verify.rs` (03-03, AR-06); check sibling recipe coverage, initializer pin deletion, transfer and read failures.
+- [ ] 5.2.2 Propagate guarded alternatives, joins and loop exits in `ir/verify/flow.rs`; check ST-08/09.
+- [ ] 5.2.3 Interpret cleanup continuations, statement owners and pending results in `ir/verify/cleanup.rs`; check ST-09.
+- [ ] 5.2.4 Wire debug verification and forcing in `driver.rs`; exercise all-build completeness separately; ST-08–10 green.
+- [ ] 5.3.1 Add determinism and bounded-loop controls; rerun shadow with verification active and apply checkpoint rules.
+
+**Verify (gate)**: `make gate BASE=<phase 5 baseline>`
+
+## Phase 6: Authority switch
+
+> **Reasoning**: xhigh — remove every legacy decision without changing the printer contract
+
+- [ ] 6.1.1 [spec-author] Write ST-11 in `drop_boundary_spec_test.rs`; show red on real legacy access. Freeze clean comparison evidence first.
+- [ ] 6.2.1 Disable shadow with the first replacement. Consume concrete bodies and types in `codegen.rs`, `program.rs`, `function.rs` (03-01/02, AR-03/04); compare emitted symbols.
+- [ ] 6.2.2 Use planned ABI in `types.rs`, `calls.rs` and `function.rs`; verify prototype and call agreement.
+- [ ] 6.2.3 Render stores, temp releases and clears in `function.rs`, `guards.rs` and `expr.rs`; run ST-04/12.
+- [ ] 6.2.4 Consume initializer and effective exit plans in `program.rs` and `cleanup.rs`; run ST-05/12.
+- [ ] 6.2.5 Spell recipes and planned helper bodies in `drop.rs`, `program.rs` and test support; verify both modes.
+- [ ] 6.2.6 Retire comparison instrumentation with its legacy sites. Remove residual shadow module, facade decisions and exact allowlist entries; ST-11 green.
+- [ ] 6.3.1 Audit all inventory consumers and exact non-IR set. Run both complete post-switch comparisons (03-03), checkpoint rules and ST-12.
+
+**Verify (gate)**: `make gate BASE=<phase 6 baseline>`
+
+## Phase 7: Acceptance and triage
+
+> **Reasoning**: high — reconcile tracked evidence with the actual shipping compiler
+
+- [ ] 7.1.1 Recheck ST-13 prerequisites and both proof baselines in `05-findings.md`; no new behavior in this phase.
+- [ ] 7.2.1 Reproduce and disposition every snapshot row, #291, #303, #304, #305 and #306; file the remaining move issue and link from #46 with evidence. Respect issue-close authority (AR-01).
+- [ ] 7.2.2 Update both limitations pages and affected guides; record paired target and compiler results, package layout and final emission evidence (03-04).
+- [ ] 7.3.1 Complete whole-change review, `make asan`, `make dist`, `make dist-verify` and final acceptance. Reconcile `05-findings.md`, roadmap and release index.
+
+**Verify (gate)**: `make gate BASE=<phase 7 baseline>` then `make verify`
+
+## Success criteria
+
+Close only with evidence for [all eleven criteria](01-requirements.md),
+including the review of approved differences and the recorded issue outcomes.

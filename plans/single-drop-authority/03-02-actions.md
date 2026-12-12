@@ -1,0 +1,160 @@
+# Concrete action contract
+
+## Operations (AR-04)
+
+For each [inventory row](02-current-state.md#decision-inventory), the front
+end selects the operations to execute at the concrete occurrence. A site has
+an ordered sequence of steps: evaluate/save, release old place by recipe ID,
+store/transfer, empty source, release temporary, or no work. Include the
+guard/arm, occurrence and any source/destination address-equality condition.
+Give compiler-created save slots stable IDs within the site, independent of
+local C spelling. A recipe describes **how** to release, never **whether**
+to insert a release. The backend may not query a table by arbitrary type for
+that answer. Retain the current statement/expression and byte-fill forms,
+layout-only no-op markers, source lines, label order, result locals and
+name allocation. Do not introduce ANF or change which operands execute.
+
+* Ordinary `Assign` (`function.rs:2021–2072`): release first for a stable independent
+  RHS, stage a possible indirect read before release, or save the old target
+  through the store for a direct read and release that save. Keep volatile
+  handling and guarded refill placement.
+* For dependent `StorePointer` save the old target even for indirect
+  reads, store, clear the source and release the save. Respect the
+  separate literal, conditional and independent paths and guard index
+  reads before address comparison (`function.rs:1026–1116`).
+* `Statement::Call` writes a fresh result directly or through an array
+  out-slot. A discarded array result uses a separate destination with
+  an immediate release when required (`function.rs:1378–1417`).
+  For materializations distinguish an adopted value from
+  a destination whose old contents must be freed. A prefilled loop value is
+  not filled twice. A discard may need a temporary but must not consume
+  borrowed storage. Guarded expression text that is probed and discarded
+  is not an executed action.
+* `Move`, `MoveOut`, `MoveOutValue`, return and aggregate stores: record
+  projected source clears, saved alias, and runtime identity alternatives.
+  Equal owner addresses preserve the source. For a conditional save, restore
+  the target when necessary and clear the duplicate save, not the target.
+  For partial overlap, carry the consumed byte range and apply it to every
+  active containing save, including nested and repeated takes. Preserve
+  both statement and comma-expression paths. Statements record ranges for
+  later clearing (`function.rs:3514–3541,3947–3978`); expressions also
+  clear each intersection immediately (`guards.rs:1692–1739,1772–1815`).
+  A null arm has no source.
+  Distinct addresses take the planned release and clear. Copy/view
+  instances retain the source. Keep move
+  selection beyond emptying under requirements AR-15.
+  Record exact storage form and normalized object keys using the resolved
+  base, projection operands, aliases and address/dereference wrappers,
+  before printing. Preserve the distinctions in `function.rs:898,983,
+  1080,2366,2858–2896,3577`: an exact conditional array arm restores
+  without new guards, an address-normalized match runs its guards first,
+  a plain exact array assignment still runs its guards. For other storage
+  arms preserve the runtime address comparison. Do not equate expressions
+  by algebraic simplification. Keep unconditional fixed-array call scratch
+  zeroing as representation work, distinct from an owning source clear.
+* Parameters: attach pointer/value form to every concrete formal including
+  nullable out-slots, function pointers and lifted signatures. Use the same
+  form for declaration, callee storage and call adaptation. Preserve array
+  decay and hidden result conventions. Preserve the FFI and hook by-value
+  exceptions in `calls.rs:239–254` and `expr.rs:1213–1247`.
+
+## Recipes (AR-04)
+
+Move the bounded iterative graph and cost calculation in `drop.rs:403–665`
+into front-end preparation. Keep the candidate root set (including the
+pre-substitution fixed-array test), suffix rows, cycle cuts, sorting,
+thresholds and `CLORRAINE_FORCE_DROP_HELPERS=1`. Separate expression
+availability from helper eligibility. The IR identifies the helper family
+and key; include its spelling in the existing symbol collision check.
+
+Describe handle targets as builtin, native module/name or FFI name. Emit
+`FreeString` and FFI names directly; mangle a native target once. Box recipes
+call the recursive helper and release the block once. Struct recipes carry
+only fields with work in declaration order. Fixed arrays use ordered extent
+loops, growable arrays visit owned elements before the buffer. A zeroed field
+is harmless. Record form-specific effects as well as common release order:
+for an element with no work, the inline statement walks buffer fields
+without a count reset; the inline expression resets count inside the
+non-null data guard. For owned elements, the statement loops and resets
+count under that guard and there is no expression form. A legal helper
+call uses its statement body even from an expression (`drop.rs:149–160,
+214–246,277–287`). Never infer expression legality from helper availability.
+For #183, a reachable owned leaf through a fixed array requires an old-target
+release on replacement; preserve the copy path for arrays with no work.
+
+## Initializers (AR-04)
+
+There is no IR function for a module initializer. Use existing module and
+global dependency order, preserving AST expression identity for semantic
+lookups. Move the ownership-relevant parts of `program.rs:1221–5167` into a
+front-end initializer plan. Give each binding, projection residual and
+synthetic pin a stable `(module, global, occurrence, slot)` identity.
+Include field/index/fill selection and the stored-read reuse and pinning
+dependencies listed in 02. Use the same ordered operand positions as the
+renderer, never a generated C name to infer that a pin owns storage.
+Capture the destination, guards, field transfers and clearing of each pin.
+Before preparing arguments record independent formal modes for named,
+indirect and closure calls, including the receiver offset. Preserve the
+existing registration suppression throughout a consumed argument subtree
+and restore it before the next sibling (`program.rs:3052–3135`). A nested
+borrow without an owner binding (#110) remains a lowering limitation;
+do not invent a transfer of the borrowed value or change its lifetime.
+Keep an impure template source's release separate from adoption of its
+retained text copy (`program.rs:4089–4134`).
+Distinguish a retained backing store, a moved/adopted slot and an owned
+temporary. Release immediate owners in reverse creation order after their
+store; release surviving module owners in reverse order at module end.
+Keep existing retention for view/pointer escape and for laundering. Consume
+these lists in the emitter instead of registering owners during C rendering.
+Do not treat every lifetime defect on the board as permission to shorten
+retention.
+
+## Cleanup edges
+
+AR-02 limits output changes; AR-06 governs the checks.
+
+Record effective exits independently of drops. Include normal exits without
+a marker at parameter fallthrough, switch clause completion and C-style
+loop termination (`own.rs:1326`, `own/statements.rs:1905`, `own/loops.rs:460`).
+Capture the actual builder location before popping the scope; do not duplicate
+an existing exit or create one after a terminator. On every exit, including
+`ScopeEnd` and `ScopeExit`,
+bind the reached registrations in descending shared order and the actual
+outer continuation. Preserve loop-inline cleanup, `break`/`continue` floors
+and the active deferred copy's remaining prefix. Evaluate and save a return
+before its temp and scope cleanup. Replacing a pending owned result must
+release it; a deferred non-return edge can supersede a return. Resume only
+the older registrations. Route #303 exits around unreached defers using
+the reached registration entry or the existing inline path. Never link to
+a sibling's defer just because its label sorts next. Only modify affected
+paths; keep empty null-safe drops and unaffected cleanup shapes.
+
+Plan pending-result release **sites** in the existing region and copy
+traversal order (`control.rs:88–118`, `cleanup.rs:693–705`). For an owning
+result with a result variable, a deferred store releases first and arms
+subsequent ordinary stores. Any defer with an out-edge arms all ordinary
+stores from the start. Reset the prior-store flag per body and per walk.
+This determines emitted null-safe calls, not whether a value is live on a
+specific path. Check liveness separately at execution time in the verifier.
+For ordinary returns emit the operand guards before the superseded-result
+release and then store (`cleanup.rs:452–459`). For fixed arrays, literals
+and per-arm conditionals release before the destination fill
+(`cleanup.rs:385–390,583–585,624–626,661–663`).
+For #304 use the normal clause edge, never direct dispatch to the next
+label. For #305 distinguish the condition-false edge from a break reaching
+the same block. A flat loop's break is a plain jump to the same exit as
+the false condition (`control.rs:296–339`). Both paths need the shared
+initializer release if neither has run it inline. A structured break
+already runs it inline; never repeat that cleanup. Preserve the initializer
+on continue and keep #134 separate.
+
+## Switch (AR-04, AR-05)
+
+After the comparison gate, render the checked steps in both printer walks.
+Remove `needs_drop`, `emits_drop`, `duplicable`, `deleter_identities`,
+`DeleterRef` and its members from backend reach. Remove redundant graph,
+specialization and lifetime access where unused. Update `backend/ALLOWLIST`
+by exact name and kind, with additions tagged `ir` only. Test support
+receives prepared recipes including the forced variant, not a back door to
+classification. ST-06/07 are pre-switch evidence. Verify ST-04/05, ST-11/12
+and the post-switch comparisons in 03-03.

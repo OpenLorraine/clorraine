@@ -5,4 +5,6 @@
 
 | Path | Verdict | Reason | Lines | Date |
 |------|---------|--------|-------|------|
+| compiler/front/src/backend/ALLOWLIST | keep-whole | One exact facade inventory. The boundary audit compares totals and public names together; splitting would add a loader and fragment the non-IR budget. | 892 | 2026-12-12 |
+| compiler/front/src/ir.rs | keep-whole | Core graph schema and builder enforce one block/terminator contract. New specialization records belong in focused child modules; extracting builder internals would expose the unfinished graph. | 939 | 2026-12-12 |
 | compiler/runtime/shim_host.c | keep-whole | One host runtime unit embedded whole into emitted C; static inline helpers the emitter includes as a single file | 740 | 2026-12-11 |
