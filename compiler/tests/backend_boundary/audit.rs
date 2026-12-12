@@ -707,8 +707,7 @@ pub(crate) struct Impl {
     pub(crate) body: String,
 }
 
-/// The front end's items: types, free functions, `impl` blocks, module paths,
-/// and each module's code (for its `use` statements).
+/// The front end's types, free functions, `impl` blocks and module scopes.
 pub(crate) struct Index {
     pub(crate) items: BTreeMap<String, Vec<Def>>,
     /// module → local name → (module path, original name) of its `use`s.
@@ -717,7 +716,6 @@ pub(crate) struct Index {
     pub(crate) functions: BTreeMap<String, Vec<(String, String)>>,
     pub(crate) impls: Vec<Impl>,
     pub(crate) modules: BTreeSet<String>,
-    pub(crate) by_module: BTreeMap<String, String>,
 }
 
 /// Indexes `files`: each `(module path, source)` pair.
@@ -728,7 +726,6 @@ pub(crate) fn index(files: &[(String, String)]) -> Index {
         functions: BTreeMap::new(),
         impls: Vec::new(),
         modules: BTreeSet::new(),
-        by_module: BTreeMap::new(),
     };
     for (module, source) in files {
         let mut prefix = String::new();
@@ -741,10 +738,6 @@ pub(crate) fn index(files: &[(String, String)]) -> Index {
         }
         let code = without_test_items(&strip(source));
         index_module(&mut index, module, &code);
-        let mut uses = BTreeMap::new();
-        collect_uses(module, &code, &mut uses);
-        index.uses.insert(module.clone(), uses);
-        index.by_module.insert(module.clone(), code);
     }
     let mut impls = std::mem::take(&mut index.impls);
     for found in &mut impls {
@@ -758,7 +751,7 @@ pub(crate) fn index(files: &[(String, String)]) -> Index {
 fn collect_uses(module: &str, code: &str, uses: &mut BTreeMap<String, (String, String)>) {
     for item in top_items(code) {
         let (_, rest) = visibility(strip_attributes(item));
-        let Some(tree) = rest.strip_prefix("use ") else { continue };
+        let Some(tree) = rest.strip_prefix("use").filter(|tail| tail.starts_with(char::is_whitespace)) else { continue };
         for (segments, local) in flatten_use(tree) {
             if local == "*" {
                 continue;
@@ -775,7 +768,23 @@ fn collect_uses(module: &str, code: &str, uses: &mut BTreeMap<String, (String, S
 /// Resolves a type path in `module`, following `type` aliases to what they
 /// name.
 fn resolve_through_aliases(index: &Index, module: &str, qualifier: &str, name: &str) -> Vec<(String, String)> {
-    let mut found = resolve_front(index, module, qualifier, name);
+    // The facade is scanned separately. Keep its names even when they have
+    // no front-end definition, so an impl through an alias cannot add an
+    // accessor outside the facade. View names are unique across the crate.
+    let target = |module: &str, qualifier: &str, name: &str| {
+        if let Some(import) = expanded_path(index, module, qualifier, name) {
+            if import.0.split("::").next() == Some("backend") {
+                return vec![import];
+            }
+        }
+        let resolved = resolve_front(index, module, qualifier, name);
+        if resolved.is_empty() {
+            vec![(qualifier.to_owned(), name.to_owned())]
+        } else {
+            resolved
+        }
+    };
+    let mut found = target(module, qualifier, name);
     for _ in 0..4 {
         let mut next = Vec::new();
         let mut followed = false;
@@ -785,7 +794,7 @@ fn resolve_through_aliases(index: &Index, module: &str, qualifier: &str, name: &
                 Some((def, aliased)) => {
                     followed = true;
                     for (q, n) in type_paths(aliased).into_iter().take(1) {
-                        next.extend(resolve_front(index, &def.module, &q, &n));
+                        next.extend(target(&def.module, &q, &n));
                     }
                 }
                 None => next.push((defined.clone(), original.clone())),
@@ -800,6 +809,8 @@ fn resolve_through_aliases(index: &Index, module: &str, qualifier: &str, name: &
 }
 
 fn index_module(index: &mut Index, module: &str, body: &str) {
+    // Each inline module has its own import scope, just like a file module.
+    collect_uses(module, body, index.uses.entry(module.to_owned()).or_default());
     for item in top_items(body) {
         let (_, rest) = visibility(strip_attributes(item));
         let word = first_word(rest);
@@ -1050,7 +1061,9 @@ fn header_end(text: &str) -> usize {
 /// same-named type elsewhere does not lend its methods.
 fn impl_surface(path: &str, name: &str, def: &Def, index: &Index, out: &mut Vec<Entry>, exposed: &mut Vec<Exposure>) {
     let key = (def.module.clone(), name.to_owned());
-    for found in index.impls.iter().filter(|found| found.resolved.contains(&key)) {
+    // Rust also permits an impl to name the same type via its re-export.
+    let exported = (path.rsplit_once("::").expect("facade path").0.to_owned(), name.to_owned());
+    for found in index.impls.iter().filter(|found| found.resolved.contains(&key) || found.resolved.contains(&exported)) {
         let home = Home::Front(found.module.clone());
         match &found.trait_name {
             Some(trait_name) => {
@@ -1451,6 +1464,13 @@ pub(crate) fn derive(facade: &[String], index: &Index) -> Derived {
             }
         }
     }
+    for found in &index.impls {
+        for (_, name) in &found.resolved {
+            if views.contains_key(name) {
+                errors.push(format!("impl for view {name} outside the facade in {}", found.module));
+            }
+        }
+    }
     for (path, text) in &scan.impls {
         let Some(found) = parse_impl(path, text) else { continue };
         let Some(view) = views.get(&found.target) else {
@@ -1685,15 +1705,33 @@ fn resolve(
     }
 }
 
+/// Expand an explicit root or an imported item or module before looking up
+/// definitions. A facade path must retain its spelling even though its
+/// definitions are not part of the front-end index.
+fn expanded_path(index: &Index, module: &str, qualifier: &str, name: &str) -> Option<(String, String)> {
+    let imported = |local: &str| index.uses.get(module).and_then(|uses| uses.get(local));
+    if qualifier.is_empty() {
+        return imported(name).cloned();
+    }
+    let segments: Vec<String> = qualifier.split("::").filter(|s| !s.is_empty()).map(str::to_owned).collect();
+    let path = rooted(&segments, module).or_else(|| {
+        let (path, original) = imported(segments.first()?)?;
+        let mut full: Vec<String> = path.split("::").filter(|s| !s.is_empty()).map(str::to_owned).collect();
+        full.push(original.clone());
+        full.extend(segments[1..].iter().cloned());
+        Some(full)
+    })?;
+    Some((path.join("::"), name.to_owned()))
+}
+
 /// The front-end definitions (module, name) a type path written in front
 /// module `module` names: through its `use` trees, then the module itself,
 /// then its top-level module; a qualified path through its root, an
 /// imported module, or the module. A std type names none.
 fn resolve_front(index: &Index, module: &str, qualifier: &str, name: &str) -> Vec<(String, String)> {
-    let segments: Vec<String> = qualifier.split("::").filter(|s| !s.is_empty()).map(str::to_owned).collect();
-    let imported = |local: &str| index.uses.get(module).and_then(|uses| uses.get(local)).cloned();
-    if segments.is_empty() {
-        if let Some((path, original)) = imported(name) {
+    let expanded = expanded_path(index, module, qualifier, name);
+    if qualifier.is_empty() {
+        if let Some((path, original)) = expanded {
             let found = front_named(index, &original, Some(&path));
             if !found.is_empty() {
                 return found;
@@ -1718,17 +1756,7 @@ fn resolve_front(index: &Index, module: &str, qualifier: &str, name: &str) -> Ve
     }
     // A qualified path: rooted, through an imported module, or
     // relative to the module.
-    let path = rooted(&segments, module)
-        .or_else(|| {
-            imported(&segments[0]).map(|(path, original)| {
-                let mut full: Vec<String> = path.split("::").filter(|s| !s.is_empty()).map(str::to_owned).collect();
-                full.push(original);
-                full.extend(segments[1..].iter().cloned());
-                full
-            })
-        })
-        .map(|full| full.join("::"))
-        .unwrap_or_else(|| format!("{module}::{qualifier}"));
+    let path = expanded.map(|(path, _)| path).unwrap_or_else(|| format!("{module}::{qualifier}"));
     let found = front_named(index, name, Some(&path));
     if found.is_empty() {
         front_named(index, name, Some(qualifier))

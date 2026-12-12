@@ -110,10 +110,10 @@ G2 ownership work.
 
 | Batch | Content | Exit rule | Cut | Status (2026-12-12) | Size |
 |---|---|---|---|---|---|
-| B1 | Safe pre-gate work above | No `own/`, `codegen/`, `ir/`, or emitted-C change | 1.5.0 | ✅ Shipped in 1.5.0. 13 open (4 Candidate: #261, #263, #264, #296; 9 Later) | **L** remaining (Candidates **M**) |
-| G0 | Per-instance correctness above | Diagnostics and path checking; no direct emission or lowering changes | 1.5.0 | ✅ Shipped in 1.5.0; leftovers done on `develop` ([g0-leftovers](../g0-leftovers/00-index.md)). 2 open: #269 residual (post-G4), #294 | **S** remaining (#294); the #269 residual moves with G4 |
-| G1 | #147 phase 1: `clc`, `clc-front` (including ownership and IR), `clc-cbackend`; `clc-ir` waits for G4 | Private views and checked allowlist; emitted C byte-identical | 1.6.0 or later | 🔄 [Backend boundary](../backend-boundary/00-index.md) | **L** |
-| G2 | #147 phase 2: single-drop authority (R7) | shadow compare against `needs_drop`; IR verifier; delete codegen drop sites | 1.6.0 or later | ⬜ After G1; 28 open | **XL** |
+| B1 | Safe pre-gate work above | No `own/`, `codegen/`, `ir/`, or emitted-C change | 1.5.0 | ✅ Shipped in 1.5.0. After [candidate cleanup](../candidate-cleanup/00-index.md): #264 Candidate, 8 Later | **L** remaining (#264 **M**) |
+| G0 | Per-instance correctness above | Diagnostics and path checking; no direct emission or lowering changes | 1.5.0 | ✅ Shipped in 1.5.0; [leftovers](../g0-leftovers/00-index.md) and #294 done on `develop`. Breaking changes await a future minor. | #269 residual moves with G4; #297–#301 follow-ups |
+| G1 | #147 phase 1: `clc`, `clc-front` (including ownership and IR), `clc-cbackend`; `clc-ir` waits for G4 | Opaque views and checked allowlist; emitted C byte-identical | 1.6.0 or later | ✅ [Backend boundary](../backend-boundary/00-index.md) done on `develop`; 2,133 identical comparisons; full verify passed | — (was L) |
+| G2 | #147 phase 2: single-drop authority (R7) | shadow compare against `needs_drop`; IR verifier; delete codegen drop sites | 1.6.0 or later | ⬜ Next; resolve generic drops (AR-14) before planning, then triage the issue batch | **XL** |
 | G3 | #147 phase 3: A-normal-form lowering | effects in source order; `spec/17-codegen.md` §2 ruling | 1.7.0 or later | ⬜ After G2; 3 open; needs the §2 ruling | **X** |
 | G4 | #147 phase 4: typed C printer (R6) | byte-identical until the switch; allowlist empty; #50 unblocks | 1.7.0 or later | ⬜ After G3; 27 open (incl. #293, #295) | **XL** |
 | B2 | R12, R13, R14, R11; emission fixes; #75, #158, #15 | benchmark floors; full gate | next minor after G4 | ⬜ After G4; 25 open | **XL** |

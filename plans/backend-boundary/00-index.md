@@ -1,7 +1,7 @@
 # Backend boundary (G1)
 
 > **Feature**: The C backend becomes a leaf crate that sees the front end only through facade views
-> **Status**: Executing; phase 4 verified, close-out pending
+> **Status**: Done on `develop` (18/18, 2026-12-12); [verification](05-findings.md#verification)
 > **Created**: 2026-12-12
 > **Implements**: RD-01
 > **Source**: [RD-01](../../requirements/RD-01-backend-boundary.md)

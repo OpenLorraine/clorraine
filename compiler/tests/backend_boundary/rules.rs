@@ -806,6 +806,47 @@ fn text_under_cfg_test_the_scanner_cannot_delimit_stays_visible() {
 }
 
 #[test]
+fn view_implementations_must_live_in_the_facade() {
+    for source in [
+        "impl crate::backend::Types<'_> { pub fn extra(&self) {} }",
+        "use crate::backend::Types as View; impl View<'_> { pub fn extra(&self) {} }",
+        "type View<'a> = crate::backend::Types<'a>; impl View<'_> { pub fn extra(&self) {} }",
+    ] {
+        let front = with_module("load", source);
+        assert!(has(&errors(&front, FACADE, RECORD), "impl for view Types outside the facade"), "{source}");
+    }
+}
+
+#[test]
+fn inline_modules_resolve_their_own_imports_for_raw_methods() {
+    let front = with_module("load", "mod inner {
+        use crate::ast::Expr as Value;
+        impl Value { pub fn extra(&self) {} }
+    }");
+    assert!(has(&errors(&front, FACADE, RECORD), "backend::Expr::extra"));
+}
+
+#[test]
+fn raw_methods_are_visible_through_the_facade_reexport_too() {
+    for source in [
+        "impl crate::backend::Expr { pub fn extra(&self) {} }",
+        "use crate::backend::Expr as Value; impl Value { pub fn extra(&self) {} }",
+    ] {
+        assert!(has(&errors(&with_module("load", source), FACADE, RECORD), "backend::Expr::extra"), "{source}");
+    }
+}
+
+#[test]
+fn raw_methods_follow_a_facade_module_alias() {
+    let front = [
+        ("ast", "pub struct Expr;"),
+        ("load", "use crate::backend::ast as nodes; impl nodes::Expr { pub fn extra(&self) {} }"),
+    ];
+    let facade = "pub mod ast { pub use crate::ast::Expr; }";
+    assert!(derived_names(&front, facade).contains("backend::ast::Expr::extra"));
+}
+
+#[test]
 fn an_impl_through_an_alias_or_a_type_alias_names_its_target() {
     let front = [
         ("load", "pub struct Module { }"),

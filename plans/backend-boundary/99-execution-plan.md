@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-12 18:10
-> **Progress**: 17/18 tasks (94%)
+> **Last Updated**: 2026-12-12 19:20
+> **Progress**: 18/18 tasks (100%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `a965a141` (`develop`)
 > **Plan baseline commit**: `d6a71f09` (the preflight commit); every `BASE=` below is a commit
@@ -81,6 +81,6 @@ Record the plan baseline commit. Run probes and gates with `timeout`, `nice`, `u
 
 > **Reasoning**: medium — review and delivery
 
-- [ ] 5.1.1 Whole-diff close-out review; `make emission-diff BASE=<plan baseline>` (0 differences, 0 panics); ST-13 again; `make verify`; release `make bench-compile` and the deep-input fixtures with release `clc`, compared with the baseline (recorded, no threshold); roadmap and release index; delivery per the commit mode chosen at execution start.
+- [x] 5.1.1 Whole-diff close-out review; `make emission-diff BASE=<plan baseline>` (0 differences, 0 panics); ST-13 again; `make verify`; release `make bench-compile` and the deep-input fixtures with release `clc`, compared with the baseline (recorded, no threshold); roadmap and release index; delivery per the commit mode chosen at execution start. ✅ (completed: 2026-12-12 19:20; Whole-diff review findings RV-003..005 fixed and regression-tested, 67 tests green. ST-13 clean. Emission vs d6a71f09: 2133 identical, zero differences or failures. make verify: all legs passed. Release throughput and deep inputs recorded in 05-findings.md. Known limitations: unchanged.)
 
 **Verify (gate)**: `make verify`
