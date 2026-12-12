@@ -9,6 +9,7 @@
 pub mod abi;
 pub mod analysis;
 pub mod ast;
+pub mod backend;
 pub mod borrow;
 pub mod clorraine;
 pub mod codegen;

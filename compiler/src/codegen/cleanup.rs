@@ -11,8 +11,8 @@
 
 use std::collections::BTreeSet;
 
-use crate::ir::{self, BlockId, Place, Statement, Terminator, ValueKind};
-use crate::types::{Ty, TyKind};
+use crate::backend::ir::{self, BlockId, Place, Statement, Terminator, ValueKind};
+use crate::backend::types::{Ty, TyKind};
 
 use super::control::FlowContext;
 use super::function::value_moves_pointee;
@@ -320,7 +320,7 @@ impl<'a> Emitter<'a> {
     ///
     /// A scope's close span covers its closing brace, so the closing line is
     /// the line of the span's last covered byte.
-    pub(super) fn emit_close_line(&mut self, span: crate::span::Span) {
+    pub(super) fn emit_close_line(&mut self, span: crate::backend::span::Span) {
         let last = span.end.saturating_sub(1);
         if span.is_empty() && last == 0 {
             return;
@@ -373,7 +373,7 @@ impl<'a> Emitter<'a> {
     /// release.
     pub(super) fn emit_return(
         &mut self,
-        span: crate::span::Span,
+        span: crate::backend::span::Span,
         value: Option<&ir::Value>,
         releases: &[ir::Release],
         jump: Option<usize>,
@@ -486,7 +486,7 @@ impl<'a> Emitter<'a> {
                             // form even without releases, so the caller's slot
                             // is emptied before control leaves.
                             let local = self.unique_local("__cl_return");
-                            let decl = super::types::declarator(&ret_ty, &local, &self.sema.table);
+                            let decl = super::types::declarator(&ret_ty, &local, self.types);
                             self.push("    {");
                             self.push(&format!("        {decl} = {lowered};"));
                             if self.needs_drop(&ret_ty) {
@@ -592,7 +592,7 @@ impl<'a> Emitter<'a> {
             return false;
         }
         let local = self.unique_local("__cl_return");
-        let decl = super::types::declarator(ret_ty, &local, &self.sema.table);
+        let decl = super::types::declarator(ret_ty, &local, self.types);
         self.push("    {");
         self.push(&format!(
             "        {decl} = {};",
@@ -627,7 +627,7 @@ impl<'a> Emitter<'a> {
             return false;
         }
         let local = self.unique_local("__cl_return");
-        let decl = super::types::declarator(ret_ty, &local, &self.sema.table);
+        let decl = super::types::declarator(ret_ty, &local, self.types);
         self.push("    {");
         self.push(&format!(
             "        {decl} = {};",
@@ -664,7 +664,7 @@ impl<'a> Emitter<'a> {
             return false;
         }
         let local = self.unique_local("__cl_return");
-        let decl = super::types::declarator(ret_ty, &local, &self.sema.table);
+        let decl = super::types::declarator(ret_ty, &local, self.types);
         self.push("    {");
         self.push(&format!(
             "        {decl} = {};",
@@ -940,7 +940,7 @@ impl<'a> Emitter<'a> {
             // compound literal.
             TyKind::Struct(..) => format!(
                 "cl_zero_{}()",
-                super::types::c_type(&ret, &self.sema.table)
+                super::types::c_type(&ret, self.types)
             ),
             _ => "0".to_owned(),
         }

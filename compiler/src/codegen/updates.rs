@@ -23,9 +23,9 @@
 //! b = __cl_tmp1;
 //! ```
 
-use crate::ast::{ScalarType, UnaryOp};
-use crate::ir::{Value, ValueKind};
-use crate::types::{is_signed_scalar, scalar_bits, Ty};
+use crate::backend::ast::{ScalarType, UnaryOp};
+use crate::backend::ir::{Value, ValueKind};
+use crate::backend::types::{is_signed_scalar, scalar_bits, Ty};
 
 use super::render::{unsigned_c, unsigned_scalar};
 use super::types::{c_type, scalar_of};
@@ -66,7 +66,7 @@ impl<'a> Emitter<'a> {
         } else {
             ty
         };
-        let scalar = scalar_of(&ty).filter(|scalar| crate::types::is_integer_scalar(*scalar))?;
+        let scalar = scalar_of(&ty).filter(|scalar| crate::backend::types::is_integer_scalar(*scalar))?;
         Some(IntegerUpdate {
             op: *op,
             place: operand,
@@ -84,7 +84,7 @@ impl<'a> Emitter<'a> {
     /// promote back to `int` — and in the same-width unsigned type otherwise,
     /// then cast back to the place's type.
     fn update_assignments(&self, temp: &str, update: &IntegerUpdate<'_>, place_c: &str) -> [String; 2] {
-        let ty_c = c_type(&update.ty, &self.sema.table);
+        let ty_c = c_type(&update.ty, self.types);
         let unsigned = if scalar_bits(update.scalar) < 32 {
             "unsigned int"
         } else if is_signed_scalar(update.scalar) {

@@ -8,11 +8,11 @@
 //! from the typed IR, every type is read from the value rather than inferred
 //! again from the source tree.
 
-use crate::ast::{BinaryOp, ScalarType, UnaryOp};
-use crate::ir::{
+use crate::backend::ast::{BinaryOp, ScalarType, UnaryOp};
+use crate::backend::ir::{
     Place, PlaceBase, Projection, Value, ValueKind, ValuePiece,
 };
-use crate::types::{
+use crate::backend::types::{
     is_signed_scalar, scalar_bits, CaptureMode, FuncParam, FuncTy, Ty, TyKind,
 };
 
@@ -103,11 +103,11 @@ impl<'a> Emitter<'a> {
                         // the sanctioned explicit cast stays host-clean.
                         format!(
                             "({})(uintptr_t)({})",
-                            c_type(&target, &self.sema.table),
+                            c_type(&target, self.types),
                             self.value(inner)
                         )
                     }
-                    _ => format!("({})({})", c_type(&target, &self.sema.table), self.value(inner)),
+                    _ => format!("({})({})", c_type(&target, self.types), self.value(inner)),
                 }
             }
             ValueKind::Conditional {
@@ -327,15 +327,14 @@ impl<'a> Emitter<'a> {
     pub(super) fn field_type(&self, base: &Ty, field: &str) -> Ty {
         match &base.kind {
             TyKind::Struct(..) => self
-                .sema
-                .table
+                .types
                 .instance_field(base, field)
                 .map(|declared| self.substitute(&declared))
                 .unwrap_or_else(Ty::unknown),
             TyKind::Raw(inner) => self.field_type(inner, field),
             // A view's ABI members resolve through the shared rule, so a
             // substituted member read types for the store's conversion.
-            _ => crate::types::view_member_ty(base, field).unwrap_or_else(Ty::unknown),
+            _ => crate::backend::types::view_member_ty(base, field).unwrap_or_else(Ty::unknown),
         }
     }
 
@@ -556,7 +555,7 @@ impl<'a> Emitter<'a> {
     /// as the parameter's empty value just because the generic spelling was
     /// opaque and nullable.
     pub(super) fn is_null_shaped(&self, value: &Value) -> bool {
-        crate::types::is_null_shaped(&self.resolved_value_ty(value))
+        crate::backend::types::is_null_shaped(&self.resolved_value_ty(value))
     }
 
     /// Renders an integer literal with a suffix when it does not fit `int`.
@@ -664,7 +663,7 @@ impl<'a> Emitter<'a> {
     pub(super) fn func_global_binding(
         &self,
         callee: &str,
-    ) -> Option<(crate::ir::GlobalId, Ty)> {
+    ) -> Option<(crate::backend::ir::GlobalId, Ty)> {
         // A function the caller's module declares or one of its imports binds
         // is the callee: the call reaches the function's own symbol, and a
         // module-level value that merely shares the name never shadows it. A
@@ -717,7 +716,7 @@ impl<'a> Emitter<'a> {
     fn global_binding_path(
         &self,
         segments: &[String],
-    ) -> Option<(crate::ir::GlobalId, String)> {
+    ) -> Option<(crate::backend::ir::GlobalId, String)> {
         let (first, rest) = segments.split_first()?;
         // The leading segments may spell the declaring module with the binding
         // after them, so a qualified name resolves the exact binding and the
@@ -737,7 +736,7 @@ impl<'a> Emitter<'a> {
                 ));
             }
         }
-        let head = |id: &crate::ir::GlobalId| &id.name == first;
+        let head = |id: &crate::backend::ir::GlobalId| &id.name == first;
         if let Some((id, _)) = self
             .globals
             .iter()
@@ -775,7 +774,7 @@ impl<'a> Emitter<'a> {
                     {
                         format!(
                             "({})(~({})({operand_c}))",
-                            c_type(&ty, &self.sema.table),
+                            c_type(&ty, self.types),
                             unsigned_c(scalar)
                         )
                     }
@@ -792,11 +791,11 @@ impl<'a> Emitter<'a> {
                 match scalar_of(&ty) {
                     Some(scalar) if is_signed_scalar(scalar) => {
                         let unsigned = unsigned_scalar(scalar);
-                        format!("({})(-({}){operand_c})", c_type(&ty, &self.sema.table), unsigned_c(unsigned))
+                        format!("({})(-({}){operand_c})", c_type(&ty, self.types), unsigned_c(unsigned))
                     }
                     Some(scalar) => format!(
                         "({})(-({})({operand_c}))",
-                        c_type(&ty, &self.sema.table),
+                        c_type(&ty, self.types),
                         unsigned_c(scalar)
                     ),
                     _ => format!("-({operand_c})"),
@@ -860,7 +859,7 @@ impl<'a> Emitter<'a> {
         } else if self.null_literal() == "0"
             && matches!(ty.kind, TyKind::CString | TyKind::Raw(_))
         {
-            format!("({})0", c_type(&ty, &self.sema.table))
+            format!("({})0", c_type(&ty, self.types))
         } else {
             self.null_literal().to_owned()
         }
@@ -1036,7 +1035,7 @@ impl<'a> Emitter<'a> {
                 // masking the count already keeps the shift well-defined.
                 if matches!(op, BinaryOp::Shl) && is_signed_scalar(scalar) {
                     let unsigned = unsigned_c(unsigned_scalar(scalar));
-                    return format!("({})(({}){left_c} << {count})", c_type(&ty, &self.sema.table), unsigned);
+                    return format!("({})(({}){left_c} << {count})", c_type(&ty, self.types), unsigned);
                 }
                 let operator = if matches!(op, BinaryOp::Shl) { "<<" } else { ">>" };
                 // A narrow shift keeps the left operand's type, so the result
@@ -1045,11 +1044,11 @@ impl<'a> Emitter<'a> {
                 // A 32-bit shift already runs at its declared width.
                 if matches!(op, BinaryOp::Shl)
                     && scalar_bits(scalar) < 32
-                    && !matches!(scalar, crate::ast::ScalarType::Bool)
+                    && !matches!(scalar, crate::backend::ast::ScalarType::Bool)
                 {
                     return format!(
                         "({})({left_c} {operator} {count})",
-                        c_type(&ty, &self.sema.table)
+                        c_type(&ty, self.types)
                     );
                 }
                 return format!("({left_c} {operator} {count})");
@@ -1074,13 +1073,13 @@ impl<'a> Emitter<'a> {
                     if scalar_bits(scalar) < 32 {
                         return format!(
                             "({})((unsigned int){left_c} {operator} (unsigned int){right_c})",
-                            c_type(&ty, &self.sema.table)
+                            c_type(&ty, self.types)
                         );
                     }
                     let unsigned = unsigned_c(unsigned_scalar(scalar));
                     return format!(
                         "({})(({}){left_c} {operator} ({}){right_c})",
-                        c_type(&ty, &self.sema.table),
+                        c_type(&ty, self.types),
                         unsigned,
                         unsigned
                     );
@@ -1091,11 +1090,11 @@ impl<'a> Emitter<'a> {
                 // product) and cast back to the result type. A 32-bit result
                 // already runs in `unsigned int` and keeps its spelling.
                 if scalar_bits(scalar) < 32
-                    && !matches!(scalar, crate::ast::ScalarType::Bool)
+                    && !matches!(scalar, crate::backend::ast::ScalarType::Bool)
                 {
                     return format!(
                         "({})((unsigned int){left_c} {operator} (unsigned int){right_c})",
-                        c_type(&ty, &self.sema.table)
+                        c_type(&ty, self.types)
                     );
                 }
             }
@@ -1213,7 +1212,7 @@ impl<'a> Emitter<'a> {
         // environment value reads the closure temporary's `env` member.
         if let Some(wrapper) = self
             .ownership
-            .hook_wrappers
+            .hook_wrappers()
             .iter()
             .find(|wrapper| wrapper.name == callee)
         {
@@ -1346,7 +1345,7 @@ impl<'a> Emitter<'a> {
             .map(|param| self.resolve_in_module(&info.module, &param.ty, &declared))
             .collect();
         let arg_types: Vec<Ty> = args.iter().map(|arg| self.resolved_value_ty(arg)).collect();
-        crate::sema::call::infer_type_args(&declared, &param_types, &arg_types).unwrap_or(resolved)
+        crate::backend::sema::infer_type_args(&declared, &param_types, &arg_types).unwrap_or(resolved)
     }
 
     /// The closure type of a callable parameter of the open function.
@@ -1395,7 +1394,7 @@ impl<'a> Emitter<'a> {
             }
         }
         if let Some(site) = function.lambda_site {
-            if let Some(closure) = self.sema.closures.get(&site) {
+            if let Some(closure) = self.sema.closures().get(&site) {
                 if let Some(capture) = closure.captures.iter().find(|cap| cap.name == callee) {
                     if matches!(self.substitute(&capture.ty).kind, TyKind::Func(_)) {
                         // A copied capture is the field itself; a borrow
@@ -1487,7 +1486,7 @@ impl<'a> Emitter<'a> {
         };
         let params: Option<Vec<Ty>> = if let ValueKind::Closure { site, .. } = &callable.kind {
             self.sema
-                .closures
+                .closures()
                 .get(site)
                 .map(|closure| closure.params.clone())
                 .or_else(params_from_ty)
@@ -1738,8 +1737,7 @@ impl<'a> Emitter<'a> {
     /// the active generic context's substitution is applied on top.
     fn struct_literal(&self, ty: &Ty, name: &str, fields: &[(String, Value)]) -> String {
         let declared = self
-            .sema
-            .table
+            .types
             .struct_fields(name)
             .map(<[(String, Ty)]>::to_vec)
             .unwrap_or_default();
@@ -1769,7 +1767,7 @@ impl<'a> Emitter<'a> {
             }
         }
         let cast = match &ty.kind {
-            TyKind::Struct(..) => c_type(ty, &self.sema.table),
+            TyKind::Struct(..) => c_type(ty, self.types),
             _ => format!("Cl{name}"),
         };
         format!("({cast}){{ {} }}", values.join(", "))
@@ -1812,9 +1810,9 @@ fn guard_constant_shape(value: &Value) -> bool {
         ValueKind::Unary { op, operand } => {
             matches!(
                 op,
-                crate::ast::UnaryOp::Neg
-                    | crate::ast::UnaryOp::BitNot
-                    | crate::ast::UnaryOp::Not
+                crate::backend::ast::UnaryOp::Neg
+                    | crate::backend::ast::UnaryOp::BitNot
+                    | crate::backend::ast::UnaryOp::Not
             ) && guard_constant_shape(operand)
         }
         ValueKind::Binary { left, right, .. } => {
@@ -1854,7 +1852,7 @@ pub(super) fn constant_fill_integer(value: &Value) -> Option<i128> {
             ValueKind::Int(_) | ValueKind::Char(_) | ValueKind::Bool(_) => true,
             ValueKind::Cast { value, .. } => fill_constant_shape(value),
             ValueKind::Unary { op, operand } => {
-                matches!(op, crate::ast::UnaryOp::Neg | crate::ast::UnaryOp::BitNot)
+                matches!(op, crate::backend::ast::UnaryOp::Neg | crate::backend::ast::UnaryOp::BitNot)
                     && fill_constant_shape(operand)
             }
             ValueKind::Materialize { value, .. } => fill_constant_shape(value),
@@ -1883,7 +1881,7 @@ pub(super) fn constant_zero_value(value: &Value) -> bool {
         ValueKind::Cast { value: inner, .. } => {
             if matches!(
                 inner.ty.kind,
-                TyKind::Scalar(crate::ast::ScalarType::F32 | crate::ast::ScalarType::F64)
+                TyKind::Scalar(crate::backend::ast::ScalarType::F32 | crate::backend::ast::ScalarType::F64)
             ) {
                 if let Some(zero) = float_cast_zero(value, inner) {
                     return zero;
@@ -1906,7 +1904,7 @@ fn contains_dead_float_cast(value: &Value) -> bool {
         ValueKind::Cast { value: inner, .. } => {
             if matches!(
                 inner.ty.kind,
-                TyKind::Scalar(crate::ast::ScalarType::F32 | crate::ast::ScalarType::F64)
+                TyKind::Scalar(crate::backend::ast::ScalarType::F32 | crate::backend::ast::ScalarType::F64)
             ) {
                 if let Some(number) = float_constant(inner) {
                     if float_cast_is_out_of_range(&value.ty, number) {
@@ -1968,14 +1966,14 @@ fn float_cast_is_out_of_range(ty: &Ty, number: f64) -> bool {
     let TyKind::Scalar(scalar) = ty.kind else {
         return false;
     };
-    if !crate::types::is_integer_scalar(scalar) {
+    if !crate::backend::types::is_integer_scalar(scalar) {
         return false;
     }
     if !number.is_finite() {
         return true;
     }
-    let bits = crate::types::scalar_bits(scalar);
-    let (low, high) = if crate::types::is_signed_scalar(scalar) {
+    let bits = crate::backend::types::scalar_bits(scalar);
+    let (low, high) = if crate::backend::types::is_signed_scalar(scalar) {
         (
             -(1i128 << (bits - 1)) as f64,
             ((1i128 << (bits - 1)) - 1) as f64,
@@ -1992,18 +1990,18 @@ fn float_cast_is_out_of_range(ty: &Ty, number: f64) -> bool {
 /// float guard runs first, so the E11210 placeholder is dead and the reported
 /// fault stays E11212.
 fn float_cast_zero(value: &Value, inner: &Value) -> Option<bool> {
-    let crate::types::TyKind::Scalar(scalar) = value.ty.kind else {
+    let crate::backend::types::TyKind::Scalar(scalar) = value.ty.kind else {
         return None;
     };
-    if !crate::types::is_integer_scalar(scalar) {
+    if !crate::backend::types::is_integer_scalar(scalar) {
         return None;
     }
     let number = float_constant(inner)?;
     if !number.is_finite() {
         return Some(true);
     }
-    let bits = crate::types::scalar_bits(scalar);
-    let (low, high) = if crate::types::is_signed_scalar(scalar) {
+    let bits = crate::backend::types::scalar_bits(scalar);
+    let (low, high) = if crate::backend::types::is_signed_scalar(scalar) {
         (
             -(1i128 << (bits - 1)) as f64,
             ((1i128 << (bits - 1)) - 1) as f64,
@@ -2044,7 +2042,7 @@ fn float_constant(value: &Value) -> Option<f64> {
         }
     }
     if let TyKind::Scalar(scalar) = value.ty.kind {
-        if !crate::types::is_float_scalar(scalar) {
+        if !crate::backend::types::is_float_scalar(scalar) {
             return Some(constant_integer(value)? as f64);
         }
     }
@@ -2052,19 +2050,19 @@ fn float_constant(value: &Value) -> Option<f64> {
         ValueKind::Float(number) => Some(*number),
         ValueKind::Int(number) => Some(*number as f64),
         ValueKind::Unary {
-            op: crate::ast::UnaryOp::Neg,
+            op: crate::backend::ast::UnaryOp::Neg,
             operand,
         } => Some(-float_constant(operand)?),
         ValueKind::Cast { value: inner, .. } => {
             if let TyKind::Scalar(scalar) = &value.ty.kind {
-                if crate::types::is_integer_scalar(*scalar) {
+                if crate::backend::types::is_integer_scalar(*scalar) {
                     return Some(constant_integer(value)? as f64);
                 }
             }
             let number = float_constant(inner)?;
             match &value.ty.kind {
-                TyKind::Scalar(crate::ast::ScalarType::F32) => Some(number as f32 as f64),
-                TyKind::Scalar(crate::ast::ScalarType::F64) => Some(number),
+                TyKind::Scalar(crate::backend::ast::ScalarType::F32) => Some(number as f32 as f64),
+                TyKind::Scalar(crate::backend::ast::ScalarType::F64) => Some(number),
                 _ => None,
             }
         }
@@ -2079,8 +2077,8 @@ fn float_constant(value: &Value) -> Option<f64> {
                 _ => return None,
             };
             match &value.ty.kind {
-                TyKind::Scalar(crate::ast::ScalarType::F32) => Some(result as f32 as f64),
-                TyKind::Scalar(crate::ast::ScalarType::F64) => Some(result),
+                TyKind::Scalar(crate::backend::ast::ScalarType::F32) => Some(result as f32 as f64),
+                TyKind::Scalar(crate::backend::ast::ScalarType::F64) => Some(result),
                 _ => Some(result),
             }
         }
@@ -2099,7 +2097,7 @@ fn float_constant(value: &Value) -> Option<f64> {
 pub(super) fn constant_integer(value: &Value) -> Option<i128> {
     if matches!(
         value.ty.kind,
-        TyKind::Scalar(crate::ast::ScalarType::F32 | crate::ast::ScalarType::F64)
+        TyKind::Scalar(crate::backend::ast::ScalarType::F32 | crate::backend::ast::ScalarType::F64)
     ) {
         return None;
     }
@@ -2117,9 +2115,9 @@ pub(super) fn constant_integer(value: &Value) -> Option<i128> {
         ValueKind::Unary { op, operand } => {
             let number = constant_integer(operand)?;
             let result = match op {
-                crate::ast::UnaryOp::Neg => number.checked_neg()?,
-                crate::ast::UnaryOp::BitNot => !number,
-                crate::ast::UnaryOp::Not => i128::from(number == 0),
+                crate::backend::ast::UnaryOp::Neg => number.checked_neg()?,
+                crate::backend::ast::UnaryOp::BitNot => !number,
+                crate::backend::ast::UnaryOp::Not => i128::from(number == 0),
                 _ => return None,
             };
             // The unary result is evaluated at its own C type: `-u8(1)` is
@@ -2135,32 +2133,32 @@ pub(super) fn constant_integer(value: &Value) -> Option<i128> {
         }
         ValueKind::Cast { value: inner, .. } => {
             let target = &value.ty;
-            let crate::types::TyKind::Scalar(scalar) = target.kind else {
+            let crate::backend::types::TyKind::Scalar(scalar) = target.kind else {
                 return None;
             };
-            if matches!(scalar, crate::ast::ScalarType::Bool) {
+            if matches!(scalar, crate::backend::ast::ScalarType::Bool) {
                 if matches!(
                     inner.ty.kind,
-                    TyKind::Scalar(crate::ast::ScalarType::F32 | crate::ast::ScalarType::F64)
+                    TyKind::Scalar(crate::backend::ast::ScalarType::F32 | crate::backend::ast::ScalarType::F64)
                 ) {
                     return Some(i128::from(float_constant(inner)? != 0.0));
                 }
                 return Some(i128::from(constant_integer(inner)? != 0));
             }
-            if !crate::types::is_integer_scalar(scalar) {
+            if !crate::backend::types::is_integer_scalar(scalar) {
                 return None;
             }
             if matches!(
                 inner.ty.kind,
-                TyKind::Scalar(crate::ast::ScalarType::F32 | crate::ast::ScalarType::F64)
+                TyKind::Scalar(crate::backend::ast::ScalarType::F32 | crate::backend::ast::ScalarType::F64)
             ) {
                 // A float-to-integer cast truncates at the destination type.
                 let number = float_constant(inner)?;
                 if !number.is_finite() {
                     return None;
                 }
-                let bits = crate::types::scalar_bits(scalar);
-                let (low, high) = if crate::types::is_signed_scalar(scalar) {
+                let bits = crate::backend::types::scalar_bits(scalar);
+                let (low, high) = if crate::backend::types::is_signed_scalar(scalar) {
                     (
                         -(1i128 << (bits - 1)) as f64,
                         ((1i128 << (bits - 1)) - 1) as f64,
@@ -2213,11 +2211,11 @@ pub(super) fn constant_integer(value: &Value) -> Option<i128> {
         ValueKind::Binary { op, left, right } => {
             let left_float = matches!(
                 left.ty.kind,
-                TyKind::Scalar(crate::ast::ScalarType::F32 | crate::ast::ScalarType::F64)
+                TyKind::Scalar(crate::backend::ast::ScalarType::F32 | crate::backend::ast::ScalarType::F64)
             );
             let right_float = matches!(
                 right.ty.kind,
-                TyKind::Scalar(crate::ast::ScalarType::F32 | crate::ast::ScalarType::F64)
+                TyKind::Scalar(crate::backend::ast::ScalarType::F32 | crate::backend::ast::ScalarType::F64)
             );
             if (left_float || right_float)
                 && matches!(
@@ -2266,14 +2264,14 @@ pub(super) fn constant_integer(value: &Value) -> Option<i128> {
                 BinaryOp::BitXor => left_value ^ right_value,
                 BinaryOp::Shl => {
                     let bits = scalar_of(&left.ty)
-                        .map(crate::types::scalar_bits)
+                        .map(crate::backend::types::scalar_bits)
                         .unwrap_or(32);
                     let shift = (right_value as u32) & (bits - 1);
                     left_value.wrapping_shl(shift)
                 }
                 BinaryOp::Shr => {
                     let bits = scalar_of(&left.ty)
-                        .map(crate::types::scalar_bits)
+                        .map(crate::backend::types::scalar_bits)
                         .unwrap_or(32);
                     let shift = (right_value as u32) & (bits - 1);
                     left_value.wrapping_shr(shift)
@@ -2298,13 +2296,13 @@ fn cast_integer(number: i128, ty: &Ty) -> i128 {
     let TyKind::Scalar(scalar) = &ty.kind else {
         return number;
     };
-    let bits = crate::types::scalar_bits(*scalar);
+    let bits = crate::backend::types::scalar_bits(*scalar);
     if bits == 0 || bits >= 128 {
         return number;
     }
     let mask = (1i128 << bits) - 1;
     let mut wrapped = number & mask;
-    if crate::types::is_signed_scalar(*scalar) && (wrapped & (1i128 << (bits - 1))) != 0 {
+    if crate::backend::types::is_signed_scalar(*scalar) && (wrapped & (1i128 << (bits - 1))) != 0 {
         wrapped -= 1i128 << bits;
     }
     wrapped

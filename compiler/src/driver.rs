@@ -241,12 +241,9 @@ pub fn run(args: Vec<String>) -> i32 {
     // warning, so the diagnostics render only after it runs.
     let emitted = match (&analyzed.loaded, &analyzed.typed) {
         (Some(loaded), Some((sema, ownership))) => codegen::emit(
-            loaded,
-            sema,
-            ownership,
+            crate::backend::Lowered::new(loaded, sema, ownership, &analyzed.sources),
             kind,
-            &analyzed.sources,
-            &mut analyzed.diagnostics,
+            crate::backend::Reports::new(&mut analyzed.diagnostics),
         ),
         _ => String::new(),
     };

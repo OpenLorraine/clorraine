@@ -52,7 +52,8 @@ mod lower;
 mod loops;
 mod place;
 mod sequencing;
-pub(crate) use sequencing::{pin_positions, OperandClass};
+pub use sequencing::OperandClass;
+pub(crate) use sequencing::pin_positions;
 mod statement_owners;
 mod statements;
 

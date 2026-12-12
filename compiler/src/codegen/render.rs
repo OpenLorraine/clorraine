@@ -6,8 +6,8 @@
 //! split from the expression emitter so each file stays focused and within the
 //! project size limit.
 
-use crate::ast::{BinaryOp, ScalarType};
-use crate::types::{Ty, TyKind};
+use crate::backend::ast::{BinaryOp, ScalarType};
+use crate::backend::types::{Ty, TyKind};
 
 use super::types::scalar_c_type;
 
@@ -43,11 +43,11 @@ pub(super) fn index_text(ty: &Ty, base: &str, index: &str) -> String {
 
 /// The element one indexing step binds.
 ///
-/// The shared rule lives in [`crate::types::index_element`], so the emitter's
+/// The shared rule lives in [`crate::backend::types::index_element`], so the emitter's
 /// place and value resolvers, the walk's key derivation, and the audits all
 /// name the same element for a given base.
 pub(super) fn element_type(ty: &Ty) -> Ty {
-    crate::types::index_element(ty)
+    crate::backend::types::index_element(ty)
 }
 
 /// The unsigned scalar of the same width as a signed scalar.

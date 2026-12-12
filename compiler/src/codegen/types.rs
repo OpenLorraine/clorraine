@@ -9,10 +9,11 @@
 use std::collections::BTreeMap;
 
 use crate::abi;
-use crate::ast::{Mode, ScalarType};
-use crate::types::{contains_param, ClosureTy, Ty, TyKind, TypeTable};
+use crate::backend::ast::{Mode, ScalarType};
+use crate::backend::Types;
+use crate::backend::types::{contains_param, ClosureTy, Ty, TyKind};
 
-pub(super) use crate::types::{type_key, view_element};
+pub(super) use crate::backend::types::{type_key, view_element};
 
 /// Replaces the dots of a dotted module path with underscores.
 pub(super) fn mangle_module(module: &str) -> String {
@@ -97,7 +98,7 @@ pub(super) fn runtime_symbols(text: &str) -> std::collections::BTreeSet<String> 
 /// `raw`, `cstring`, and views. The named-function ABI and a function-pointer
 /// type both spell their parameters this way, so a func value's C type matches
 /// every function it can hold.
-pub(super) fn is_pointer_param(ty: &Ty, mode: Mode, table: &TypeTable) -> bool {
+pub(super) fn is_pointer_param(ty: &Ty, mode: Mode, table: Types<'_>) -> bool {
     mode == Mode::Borrow
         && (ty.nullable || (matches!(ty.kind, TyKind::Struct(..)) && !table.duplicable(ty)))
 }
@@ -144,7 +145,7 @@ pub(super) fn innermost_is_struct(ty: &Ty) -> bool {
 }
 
 /// The C spelling of a type in a value position.
-pub(super) fn c_type(ty: &Ty, table: &TypeTable) -> String {
+pub(super) fn c_type(ty: &Ty, table: Types<'_>) -> String {
     match &ty.kind {
         TyKind::Void => "void".to_owned(),
         TyKind::Scalar(scalar) => scalar_c_type(*scalar).to_owned(),
@@ -155,10 +156,10 @@ pub(super) fn c_type(ty: &Ty, table: &TypeTable) -> String {
         TyKind::Raw(inner) => raw_pointer_type(inner, table),
         TyKind::Box(_) => "void *".to_owned(),
         TyKind::Handle(name) => handle_type(name),
-        TyKind::Enum(name) => format!("Cl{}", crate::types::type_component(name)),
+        TyKind::Enum(name) => format!("Cl{}", crate::backend::types::type_component(name)),
         TyKind::Struct(name, args) => {
             if args.is_empty() {
-                format!("Cl{}", crate::types::type_component(name))
+                format!("Cl{}", crate::backend::types::type_component(name))
             } else {
                 format!("Cl{}", type_key(ty))
             }
@@ -186,7 +187,7 @@ pub(super) fn c_type(ty: &Ty, table: &TypeTable) -> String {
 /// A `func` value is a C function pointer, so it can be stored in a field and
 /// called through the field. An unnamed `ret (*)(params)` is a complete type
 /// usable in casts and `sizeof`.
-fn func_pointer_type(signature: &crate::types::FuncTy, table: &TypeTable) -> String {
+fn func_pointer_type(signature: &crate::backend::types::FuncTy, table: Types<'_>) -> String {
     function_declarator(
         &signature.returns,
         func_pointer_params(signature, table),
@@ -197,7 +198,7 @@ fn func_pointer_type(signature: &crate::types::FuncTy, table: &TypeTable) -> Str
 }
 
 /// The spelling of a function-pointer declarator that names the pointer.
-fn func_pointer_declarator(signature: &crate::types::FuncTy, name: &str, table: &TypeTable) -> String {
+fn func_pointer_declarator(signature: &crate::backend::types::FuncTy, name: &str, table: Types<'_>) -> String {
     function_declarator(
         &signature.returns,
         func_pointer_params(signature, table),
@@ -214,7 +215,7 @@ fn func_pointer_declarator(signature: &crate::types::FuncTy, name: &str, table: 
 /// follows [`is_pointer_param`]: a non-duplicable struct lend is the pointer
 /// to the value, exactly as the named-function ABI spells it, and every other
 /// parameter stays by value.
-fn func_pointer_params(signature: &crate::types::FuncTy, table: &TypeTable) -> Vec<String> {
+fn func_pointer_params(signature: &crate::backend::types::FuncTy, table: Types<'_>) -> Vec<String> {
     signature
         .params
         .iter()
@@ -245,7 +246,7 @@ pub(super) fn function_declarator(
     params: Vec<String>,
     name: &str,
     env: Option<String>,
-    table: &TypeTable,
+    table: Types<'_>,
 ) -> String {
     let mut params = params;
     if let Some(env) = env {
@@ -304,7 +305,7 @@ pub(super) fn handle_type(name: &str) -> String {
     }
     abi::contract_handle(name)
         .map(str::to_owned)
-        .unwrap_or_else(|| format!("Cl{}", crate::types::type_component(name)))
+        .unwrap_or_else(|| format!("Cl{}", crate::backend::types::type_component(name)))
 }
 
 /// The C extent suffix of a fixed array: `[M]`, `[M][K]`, or so on.
@@ -330,7 +331,7 @@ fn fixed_extent_suffix(row: &Ty) -> Option<String> {
 /// not to the element type; `T (*)[M]` is a pointer to a whole row, while
 /// `T *` is a pointer to one element. `None` for a non-array type or a slice,
 /// which keeps the ordinary pointer spelling.
-pub(super) fn pointer_to_array_type(row: &Ty, table: &TypeTable) -> Option<String> {
+pub(super) fn pointer_to_array_type(row: &Ty, table: Types<'_>) -> Option<String> {
     let TyKind::Array { element, .. } = &row.kind else {
         return None;
     };
@@ -347,7 +348,7 @@ pub(super) fn pointer_to_array_type(row: &Ty, table: &TypeTable) -> Option<Strin
 pub(super) fn pointer_to_array_declarator(
     row: &Ty,
     name: &str,
-    table: &TypeTable,
+    table: Types<'_>,
 ) -> Option<String> {
     let TyKind::Array { element, .. } = &row.kind else {
         return None;
@@ -365,7 +366,7 @@ pub(super) fn pointer_to_array_declarator(
 /// function pointer needs the two indirections inside the declarator
 /// (`T (**)(params)`), not an appended ` *`, which C rejects. Every other
 /// pointee appends the ordinary pointer star.
-fn raw_pointer_type(inner: &Ty, table: &TypeTable) -> String {
+fn raw_pointer_type(inner: &Ty, table: Types<'_>) -> String {
     if let Some(array) = pointer_to_array_type(inner, table) {
         return array;
     }
@@ -399,7 +400,7 @@ pub(super) fn scalar_c_type(scalar: ScalarType) -> &'static str {
 }
 
 /// A declaration of `name` with type `ty`, handling array suffixes.
-pub(super) fn declarator(ty: &Ty, name: &str, table: &TypeTable) -> String {
+pub(super) fn declarator(ty: &Ty, name: &str, table: Types<'_>) -> String {
     match &ty.kind {
         TyKind::Array { element, extents } if extents.iter().all(Option::is_some) => {
             let mut suffix = String::new();
@@ -515,62 +516,66 @@ mod tests {
 
     #[test]
     fn view_and_handle_types_use_their_emitted_names() {
-        let table = TypeTable::default();
+        let table = crate::types::TypeTable::default();
+        let table = Types::new(&table);
         assert_eq!(
             c_type(
                 &Ty {
                     kind: TyKind::Str,
                     nullable: false,
                 },
-                &table
+                table
             ),
             "ClStr"
         );
-        assert_eq!(c_type(&Ty::handle("String"), &table), "ClString");
-        assert_eq!(c_type(&Ty::handle("File"), &table), "BPTR");
-        assert_eq!(c_type(&Ty::handle("Buffer"), &table), "ClBuffer");
-        assert_eq!(c_type(&Ty::struct_("Point"), &table), "ClPoint");
+        assert_eq!(c_type(&Ty::handle("String"), table), "ClString");
+        assert_eq!(c_type(&Ty::handle("File"), table), "BPTR");
+        assert_eq!(c_type(&Ty::handle("Buffer"), table), "ClBuffer");
+        assert_eq!(c_type(&Ty::struct_("Point"), table), "ClPoint");
     }
 
     #[test]
     fn a_type_parameter_uses_the_p_prefixed_spelling() {
-        let table = TypeTable::default();
+        let table = crate::types::TypeTable::default();
+        let table = Types::new(&table);
         let param = Ty {
             kind: TyKind::Param("T".to_owned()),
             nullable: false,
         };
         assert_eq!(type_key(&param), "p1_T");
-        assert_eq!(c_type(&param, &table), "Clp1_T");
+        assert_eq!(c_type(&param, table), "Clp1_T");
     }
 
     #[test]
     fn arrays_and_pointers_get_a_declarator_suffix() {
-        let table = TypeTable::default();
+        let table = crate::types::TypeTable::default();
+        let table = Types::new(&table);
         let array = Ty::array(Ty::scalar(ScalarType::U32), vec![Some(2)]);
-        assert_eq!(declarator(&array, "xs", &table), "u32 xs[2]");
+        assert_eq!(declarator(&array, "xs", table), "u32 xs[2]");
         let slice = Ty::array(Ty::scalar(ScalarType::U8), vec![None]);
-        assert_eq!(c_type(&slice, &table), "ClSlice_u8");
-        assert_eq!(declarator(&slice, "bytes", &table), "ClSlice_u8 bytes");
+        assert_eq!(c_type(&slice, table), "ClSlice_u8");
+        assert_eq!(declarator(&slice, "bytes", table), "ClSlice_u8 bytes");
         let raw = Ty {
             kind: TyKind::Raw(Box::new(Ty::scalar(ScalarType::U32))),
             nullable: false,
         };
-        assert_eq!(declarator(&raw, "p", &table), "u32 *p");
+        assert_eq!(declarator(&raw, "p", table), "u32 *p");
     }
 
     #[test]
     fn instantiated_struct_keys_compose_over_nested_arguments() {
-        let table = TypeTable::default();
+        let table = crate::types::TypeTable::default();
+        let table = Types::new(&table);
         let pair_i32 = Ty::struct_with("Pair", vec![Ty::i32_ty()]);
         assert_eq!(type_key(&pair_i32), "Pair__i32");
-        assert_eq!(c_type(&pair_i32, &table), "ClPair__i32");
+        assert_eq!(c_type(&pair_i32, table), "ClPair__i32");
 
         let nested = Ty::struct_with("Pair", vec![pair_i32]);
         assert_eq!(type_key(&nested), "Pair__Pair__i32");
-        assert_eq!(c_type(&nested, &table), "ClPair__Pair__i32");
+        assert_eq!(c_type(&nested, table), "ClPair__Pair__i32");
 
         assert_eq!(type_key(&Ty::struct_("Point")), "Point");
-        assert_eq!(c_type(&Ty::struct_("Point"), &table), "ClPoint");
+        assert_eq!(c_type(&Ty::struct_("Point"), table), "ClPoint");
     }
 
     #[test]
@@ -634,12 +639,13 @@ mod tests {
 
     #[test]
     fn slice_keys_share_the_row_element() {
-        let table = TypeTable::default();
+        let table = crate::types::TypeTable::default();
+        let table = Types::new(&table);
         let flat = Ty::array(Ty::i32_ty(), vec![None, Some(3)]);
         let nested = Ty::array(Ty::array(Ty::i32_ty(), vec![Some(3)]), vec![None]);
         assert_eq!(type_key(&flat), "slice_arr3_i32");
         assert_eq!(type_key(&nested), "slice_arr3_i32");
-        assert_eq!(c_type(&flat, &table), "ClSlice_arr3_i32");
-        assert_eq!(c_type(&nested, &table), "ClSlice_arr3_i32");
+        assert_eq!(c_type(&flat, table), "ClSlice_arr3_i32");
+        assert_eq!(c_type(&nested, table), "ClSlice_arr3_i32");
     }
 }

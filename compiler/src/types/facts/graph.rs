@@ -11,13 +11,13 @@
 /// graph visits them in the order the caller added them: source order for
 /// every graph the type table builds.
 #[derive(Debug, Default)]
-pub(crate) struct Graph {
+pub struct Graph {
     successors: Vec<Vec<usize>>,
 }
 
 impl Graph {
     /// An empty graph with `len` nodes.
-    pub(crate) fn new(len: usize) -> Self {
+    pub fn new(len: usize) -> Self {
         Self {
             successors: vec![Vec::new(); len],
         }
@@ -29,7 +29,7 @@ impl Graph {
     }
 
     /// Adds the edge `from -> to`. A repeated edge is kept once.
-    pub(crate) fn add_edge(&mut self, from: usize, to: usize) {
+    pub fn add_edge(&mut self, from: usize, to: usize) {
         let successors = &mut self.successors[from];
         if !successors.contains(&to) {
             successors.push(to);
@@ -37,7 +37,7 @@ impl Graph {
     }
 
     /// The nodes `node` has an edge to, in insertion order.
-    pub(crate) fn successors(&self, node: usize) -> &[usize] {
+    pub fn successors(&self, node: usize) -> &[usize] {
         &self.successors[node]
     }
 
@@ -60,7 +60,7 @@ impl Graph {
     /// ```text
     /// 0 -> 1, 1 -> 0, 1 -> 2   gives   [[2], [0, 1]]
     /// ```
-    pub(crate) fn components(&self) -> Vec<Vec<usize>> {
+    pub fn components(&self) -> Vec<Vec<usize>> {
         const UNVISITED: usize = usize::MAX;
         let len = self.len();
         let mut index = vec![UNVISITED; len];
@@ -119,7 +119,7 @@ impl Graph {
 
     /// True when the component, as returned by [`Graph::components`], holds a
     /// cycle: more than one node, or one node with an edge to itself.
-    pub(crate) fn is_cyclic(&self, component: &[usize]) -> bool {
+    pub fn is_cyclic(&self, component: &[usize]) -> bool {
         component.len() > 1 || component.first().is_some_and(|&node| self.has_self_edge(node))
     }
 }

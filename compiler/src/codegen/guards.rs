@@ -6,9 +6,9 @@
 //! sometimes, so their guards embed inside the expression instead. This module
 //! owns both spellings and the conditions they share.
 
-use crate::ast::{BinaryOp, ScalarType};
-use crate::ir::{Value, ValueKind, ValuePiece};
-use crate::types::{is_signed_scalar, Ty, TyKind};
+use crate::backend::ast::{BinaryOp, ScalarType};
+use crate::backend::ir::{Value, ValueKind, ValuePiece};
+use crate::backend::types::{is_signed_scalar, Ty, TyKind};
 
 use super::function::{arm_has_storage_root, ArrayTarget};
 use super::render::{bounds_condition, signed_min};
@@ -470,13 +470,13 @@ impl<'a> Emitter<'a> {
     /// A guarded operand inside a loop reuses one temporary, so the previous
     /// iteration's value must be released before the new one is stored; the
     /// drop is null-safe, so the first evaluation releases nothing.
-    fn emit_reassigned_temp_drop(&mut self, temp: crate::ir::TempId, ty: &Ty) {
+    fn emit_reassigned_temp_drop(&mut self, temp: crate::backend::ir::TempId, ty: &Ty) {
         let ty = self.substitute(ty);
         if !self.needs_drop(&ty) {
             return;
         }
-        let place = crate::ir::Place {
-            base: crate::ir::PlaceBase::Temp(temp),
+        let place = crate::backend::ir::Place {
+            base: crate::backend::ir::PlaceBase::Temp(temp),
             projections: Vec::new(),
             ty,
         };
@@ -490,8 +490,8 @@ impl<'a> Emitter<'a> {
     /// is null-safe, so the first fill releases nothing.
     fn emit_reassigned_materialize_drop(
         &mut self,
-        temp: Option<crate::ir::TempId>,
-        destination: Option<&crate::ir::Place>,
+        temp: Option<crate::backend::ir::TempId>,
+        destination: Option<&crate::backend::ir::Place>,
         ty: &Ty,
     ) {
         let ty = self.substitute(ty);
@@ -516,8 +516,8 @@ impl<'a> Emitter<'a> {
     /// the value; every other materialization fills its compiler temporary.
     fn materialize_destination(
         &self,
-        temp: Option<crate::ir::TempId>,
-        destination: &Option<crate::ir::Place>,
+        temp: Option<crate::backend::ir::TempId>,
+        destination: &Option<crate::backend::ir::Place>,
     ) -> String {
         match (temp, destination) {
             (_, Some(place)) => self.place(place),
@@ -581,8 +581,8 @@ impl<'a> Emitter<'a> {
                     ValueKind::Bool(_) | ValueKind::Temp(_) => self.value(condition),
                     _ => return,
                 };
-                if !crate::ir::value_has_materialize(then_value)
-                    && !crate::ir::value_has_materialize(else_value)
+                if !crate::backend::ir::value_has_materialize(then_value)
+                    && !crate::backend::ir::value_has_materialize(else_value)
                 {
                     return;
                 }
@@ -1428,7 +1428,7 @@ impl<'a> Emitter<'a> {
         name: &str,
         fields: &[(String, Value)],
     ) -> bool {
-        let Some(declared) = self.sema.table.struct_fields(name) else {
+        let Some(declared) = self.types.struct_fields(name) else {
             return false;
         };
         let written: Vec<&str> = fields.iter().map(|(field, _)| field.as_str()).collect();
@@ -1560,8 +1560,7 @@ impl<'a> Emitter<'a> {
             return None;
         }
         let declared = self
-            .sema
-            .table
+            .types
             .struct_fields(name)
             .map(<[(String, Ty)]>::to_vec)
             .unwrap_or_default();
@@ -1747,7 +1746,7 @@ impl<'a> Emitter<'a> {
     /// path. Its capture flag and taken range are recorded in the same comma
     /// sequence as the move-out, so a skipped short-circuit right leaves the
     /// store's save owned.
-    fn place_move_zero_expr(&self, place: &crate::ir::Place) -> String {
+    fn place_move_zero_expr(&self, place: &crate::backend::ir::Place) -> String {
         let zero = self.move_zero_expr(place);
         if self.take_capture.is_empty() {
             return zero;
@@ -2181,13 +2180,13 @@ impl<'a> Emitter<'a> {
         // and would trip `-Werror=bool-compare`.
         let boolean_divisor = matches!(
             self.resolved_value_ty(right).kind,
-            TyKind::Scalar(crate::ast::ScalarType::Bool)
+            TyKind::Scalar(crate::backend::ast::ScalarType::Bool)
         ) || matches!(
             &right.kind,
             ValueKind::Cast { value, .. }
                 if matches!(
                     self.resolved_value_ty(value).kind,
-                    TyKind::Scalar(crate::ast::ScalarType::Bool)
+                    TyKind::Scalar(crate::backend::ast::ScalarType::Bool)
                 )
         );
         if boolean_divisor {

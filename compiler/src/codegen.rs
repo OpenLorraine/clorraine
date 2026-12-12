@@ -13,14 +13,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ast::{EnumDecl, Expr, FuncDecl, Item, StructDecl, Type};
-use crate::ir;
-use crate::load::{Loaded, Module};
-use crate::own::OwnershipOutput;
-use crate::profile::Profile;
-use crate::sema::SemaOutput;
-use crate::span::{SourceMap, Span};
-use crate::types::{resolve_ty, resolve_ty_folded, Ty, TyKind};
+use crate::backend::ast::{EnumDecl, Expr, FuncDecl, Item, StructDecl, Type};
+use crate::backend::ir;
+use crate::backend::load::Module;
+use crate::backend::profile::Profile;
+use crate::backend::span::Span;
+use crate::backend::{Lowered, Modules, Ownership, Reports, Sema, Sources, Types};
+use crate::backend::types::{resolve_ty, resolve_ty_folded, Ty, TyKind};
 
 mod calls;
 mod cleanup;
@@ -85,14 +84,18 @@ pub(super) struct CleanupFrame {
 
 /// The translation-unit emitter.
 pub(super) struct Emitter<'a> {
-    /// The loaded program.
-    loaded: &'a Loaded,
-    /// The types the type stage computed.
-    sema: &'a SemaOutput,
+    /// The checked and lowered program.
+    program: Lowered<'a>,
+    /// The loaded modules.
+    modules: Modules<'a>,
+    /// The type facts the type stage computed.
+    types: Types<'a>,
+    /// The checker's per-expression records.
+    sema: Sema<'a>,
     /// The generic instantiations and lowered bodies the ownership stage built.
-    ownership: &'a OwnershipOutput,
+    ownership: Ownership<'a>,
     /// The source map, for `#line` paths and line numbers.
-    sources: &'a SourceMap,
+    sources: Sources<'a>,
     /// The selected profile.
     profile: Profile,
     /// The output buffer.
@@ -144,7 +147,7 @@ pub(super) struct Emitter<'a> {
     /// The module is part of the key so a module-qualified call reaches that
     /// module's declaration; a simple name still resolves through the caller's
     /// module, its imports, or a unique declaration elsewhere.
-    ffi_functions: BTreeMap<(String, String), &'a crate::ast::FuncSignature>,
+    ffi_functions: BTreeMap<(String, String), &'a crate::backend::ast::FuncSignature>,
     /// The module of the body currently being emitted, for call resolution.
     pub(super) current_module: String,
     /// Module-level bindings keyed by their module and simple name.
@@ -278,7 +281,7 @@ pub(super) struct Emitter<'a> {
     /// The temporary a flat loop's branch tests, while its header block is
     /// emitted: the condition stored into it splits like a structured loop
     /// header's (see `emit_split_condition_store`).
-    pub(super) split_condition_temp: Option<crate::ir::TempId>,
+    pub(super) split_condition_temp: Option<crate::backend::ir::TempId>,
     /// Parameters rendered as a pointer because they are a writable lend of a
     /// non-duplicable struct; a member access on one dereferences first.
     pub(super) pointer_params: BTreeSet<String>,
@@ -382,7 +385,7 @@ pub(super) struct Emitter<'a> {
     /// restores the stack it found when it finishes.
     pub(super) take_capture: Vec<TakeCapture>,
     /// The diagnostic sink, for the large-stack-frame warning.
-    diagnostics: &'a mut crate::diag::Diagnostics,
+    reports: Reports<'a>,
     /// The struct definitions this unit emits, in definition order, built
     /// once on first use.
     struct_unit_cache: std::cell::OnceCell<Vec<program::StructUnit>>,
@@ -415,32 +418,20 @@ pub(super) struct TakeCapture {
 ///
 /// The emitter reports the large-stack-frame warning as it emits each function
 /// body, so the driver renders it together with the front-end diagnostics.
-pub fn emit(
-    loaded: &Loaded,
-    sema: &SemaOutput,
-    ownership: &OwnershipOutput,
-    profile: Profile,
-    sources: &SourceMap,
-    diagnostics: &mut crate::diag::Diagnostics,
-) -> String {
-    Emitter::new(loaded, sema, ownership, profile, sources, diagnostics).run()
+pub fn emit(program: Lowered<'_>, profile: Profile, reports: Reports<'_>) -> String {
+    Emitter::new(program, profile, reports).run()
 }
 
 impl<'a> Emitter<'a> {
     /// Collects the program facts the emitter reads repeatedly.
-    fn new(
-        loaded: &'a Loaded,
-        sema: &'a SemaOutput,
-        ownership: &'a OwnershipOutput,
-        profile: Profile,
-        sources: &'a SourceMap,
-        diagnostics: &'a mut crate::diag::Diagnostics,
-    ) -> Self {
+    fn new(program: Lowered<'a>, profile: Profile, reports: Reports<'a>) -> Self {
         let mut emitter = Self {
-            loaded,
-            sema,
-            ownership,
-            sources,
+            program,
+            modules: program.modules(),
+            types: program.types(),
+            sema: program.sema(),
+            ownership: program.ownership(),
+            sources: program.sources(),
             profile,
             out: String::new(),
             functions: BTreeMap::new(),
@@ -498,7 +489,7 @@ impl<'a> Emitter<'a> {
             loop_entry: BTreeMap::new(),
             suppress_output: false,
             take_capture: Vec::new(),
-            diagnostics,
+            reports,
             struct_unit_cache: std::cell::OnceCell::new(),
             drop_plan_cache: std::cell::OnceCell::new(),
         };
@@ -508,13 +499,13 @@ impl<'a> Emitter<'a> {
 
     /// Reports one warning through the shared diagnostic sink.
     pub(super) fn warn(&mut self, code: &'static str, message: impl Into<String>, span: Span) {
-        self.diagnostics
-            .push(crate::diag::Diagnostic::warning(code, message, span));
+        self.reports
+            .push(crate::backend::diag::Diagnostic::warning(code, message, span));
     }
 
     /// Builds the per-program lookup tables.
     fn collect(&mut self) {
-        let modules: Vec<&'a Module> = self.loaded.modules.values().collect();
+        let modules: Vec<&'a Module> = self.modules.modules().values().collect();
         for module in modules {
             for item in &module.items {
                 match item {
@@ -566,7 +557,7 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        self.bodies = body_index(&self.ownership.functions);
+        self.bodies = body_index(self.ownership.functions());
         self.collect_reserved_symbols();
         self.collect_generated_symbols();
         self.assign_instance_symbols();
@@ -590,8 +581,8 @@ impl<'a> Emitter<'a> {
         let mut embedded: BTreeMap<String, String> = BTreeMap::new();
         for ((module, _), signature) in &self.ffi_functions {
             if self
-                .loaded
                 .modules
+                .modules()
                 .get(module)
                 .is_some_and(|found| found.embedded)
             {
@@ -601,8 +592,8 @@ impl<'a> Emitter<'a> {
         let mut conflicts = Vec::new();
         for ((module, _), signature) in &self.ffi_functions {
             if self
-                .loaded
                 .modules
+                .modules()
                 .get(module)
                 .is_none_or(|found| found.embedded)
             {
@@ -638,8 +629,8 @@ impl<'a> Emitter<'a> {
             }
         }
         for (module, name, span, help) in conflicts {
-            self.diagnostics.push(
-                crate::diag::Diagnostic::error(
+            self.reports.push(
+                crate::backend::diag::Diagnostic::error(
                     "E11101",
                     format!("duplicate declaration of '{name}' in module '{module}'"),
                     span,
@@ -651,12 +642,12 @@ impl<'a> Emitter<'a> {
 
     /// True when a GCC compile leg of the profile has a built-in function of
     /// the binding's name whose type differs from the binding's prototype.
-    fn mismatches_builtin(&self, signature: &crate::ast::FuncSignature) -> bool {
-        let returns = self.ffi_c_type(&resolve_ty(&signature.returns, &[], &self.sema.table));
+    fn mismatches_builtin(&self, signature: &crate::backend::ast::FuncSignature) -> bool {
+        let returns = self.ffi_c_type(&resolve_ty(&signature.returns, &[], self.types));
         let params: Vec<String> = signature
             .params
             .iter()
-            .map(|param| self.ffi_c_type(&resolve_ty(&param.ty, &[], &self.sema.table)))
+            .map(|param| self.ffi_c_type(&resolve_ty(&param.ty, &[], self.types)))
             .collect();
         mismatches_builtin(&signature.name, &returns, &params, self.profile)
     }
@@ -664,8 +655,8 @@ impl<'a> Emitter<'a> {
     /// True when `symbol` is the generated initializer `cl_init_<module>` of
     /// one of the program's modules.
     fn is_module_initializer(&self, symbol: &str) -> bool {
-        self.loaded
-            .modules
+        self.modules
+            .modules()
             .values()
             .any(|module| symbol == format!("cl_init_{}", mangle_module(&module.name)))
     }
@@ -682,14 +673,14 @@ impl<'a> Emitter<'a> {
             self.profile.shim(),
             self.profile.shim_suffix()
         ));
-        for module in self.loaded.modules.values() {
+        for module in self.modules.modules().values() {
             self.reserved_symbols
                 .insert(format!("cl_init_{}", mangle_module(&module.name)));
         }
         for ((module, _), signature) in &self.ffi_functions {
             if self
-                .loaded
                 .modules
+                .modules()
                 .get(module)
                 .is_some_and(|found| found.embedded)
             {
@@ -725,7 +716,7 @@ impl<'a> Emitter<'a> {
     fn assign_instance_symbols(&mut self) {
         let mut assigned: BTreeMap<(String, String), String> = BTreeMap::new();
         let mut taken: BTreeSet<String> = BTreeSet::new();
-        for instance in self.ownership.monomorphization.instances() {
+        for instance in self.ownership.instances() {
             let key = self.instance_typekey(&instance.args);
             let id = (instance.function.clone(), key);
             if assigned.contains_key(&id) {
@@ -826,8 +817,7 @@ impl<'a> Emitter<'a> {
     /// fallback keeps emission total if it is reached through a diagnostic
     /// path.
     fn enum_member_values(&self, module: &Module, decl: &EnumDecl) -> Vec<(String, i128)> {
-        let mut folder = crate::consts::ConstFolder::new(&self.sema.table, module, self.loaded)
-            .sharing(std::rc::Rc::clone(&self.sema.const_results));
+        let mut folder = self.program.consts(module);
         if let Some(values) = folder.enum_member_values(&decl.name) {
             return values;
         }
@@ -838,7 +828,7 @@ impl<'a> Emitter<'a> {
                 let value = member
                     .value
                     .as_ref()
-                    .and_then(crate::types::int_literal_value)
+                    .and_then(crate::backend::types::int_literal_value)
                     .unwrap_or(next);
                 next = value + 1;
                 (member.name.clone(), value)
@@ -860,7 +850,7 @@ impl<'a> Emitter<'a> {
             name
         ));
         let ty = declared
-            .map(|ty| resolve_ty_folded(ty, &[], &self.sema.table, module, self.loaded))
+            .map(|ty| resolve_ty_folded(ty, &[], self.types, module, self.modules))
             .or_else(|| self.expr_type(init))
             .unwrap_or_else(Ty::unknown);
         self.globals
@@ -942,7 +932,7 @@ impl<'a> Emitter<'a> {
     /// substitution applied.
     pub(super) fn expr_type(&self, expr: &Expr) -> Option<Ty> {
         self.sema
-            .expr_types
+            .expr_types()
             .get(&(expr as *const Expr as usize))
             .cloned()
             .map(|ty| self.substitute(&ty))
@@ -1003,7 +993,6 @@ impl<'a> Emitter<'a> {
     /// True when the lifted site is emitted for the instance named `key`.
     pub(super) fn has_lifted_specialization(&self, site: usize, key: &str) -> bool {
         self.ownership
-            .monomorphization
             .lifted_specializations()
             .iter()
             .any(|specialization| {
@@ -1066,7 +1055,7 @@ impl<'a> Emitter<'a> {
     /// `site` is the semantic lambda site a hook callback's closure carries;
     /// every such site records its span.
     pub(super) fn emit_lambda_line_directive(&mut self, site: usize) {
-        if let Some(span) = self.sema.lambda_spans.get(&site).copied() {
+        if let Some(span) = self.sema.lambda_spans().get(&site).copied() {
             self.emit_line_directive(span);
         }
     }
@@ -1162,15 +1151,15 @@ impl<'a> Emitter<'a> {
             let ty = self.resolve_in_module(module, &param.ty, &type_param_names(decl));
             let ty = substitute_in(&ty, subst);
             let c_name = &c_names[index];
-            if is_pointer_param(&ty, param.mode, &self.sema.table) {
-                params.push(declarator(&Ty::raw(ty), c_name, &self.sema.table));
+            if is_pointer_param(&ty, param.mode, self.types) {
+                params.push(declarator(&Ty::raw(ty), c_name, self.types));
             } else {
-                params.push(declarator(&ty, c_name, &self.sema.table));
+                params.push(declarator(&ty, c_name, self.types));
             }
         }
         // The shared declarator adds the hidden destination for a by-value
         // fixed-array return and nests a func-typed return in place.
-        let signature = function_declarator(&ret, params, symbol, None, &self.sema.table);
+        let signature = function_declarator(&ret, params, symbol, None, self.types);
         format!("{storage}{signature}")
     }
 
@@ -1260,7 +1249,7 @@ impl<'a> Emitter<'a> {
         // The caller's import table disambiguates a name declared in more than
         // one module. The binding's local name may be an alias, so the lookup
         // uses the original imported name in the target module.
-        if let Some(module) = self.loaded.module(&self.current_module) {
+        if let Some(module) = self.modules.module(&self.current_module) {
             if let Some(binding) = module.import(name) {
                 if let Some(info) = self
                     .functions
@@ -1289,7 +1278,7 @@ impl<'a> Emitter<'a> {
     /// resolves the way a call does: the caller's module first, then an import
     /// binding, and only then a unique declaration elsewhere; an ambiguous
     /// name resolves to `None` rather than guessing another module's function.
-    pub(super) fn ffi_callee_signature(&self, name: &str) -> Option<&'a crate::ast::FuncSignature> {
+    pub(super) fn ffi_callee_signature(&self, name: &str) -> Option<&'a crate::backend::ast::FuncSignature> {
         if let Some((module, simple)) = name.rsplit_once('.') {
             return self
                 .ffi_functions
@@ -1302,7 +1291,7 @@ impl<'a> Emitter<'a> {
         {
             return Some(*signature);
         }
-        if let Some(module) = self.loaded.module(&self.current_module) {
+        if let Some(module) = self.modules.module(&self.current_module) {
             if let Some(binding) = module.import(name) {
                 if let Some(signature) = self
                     .ffi_functions
@@ -1312,7 +1301,7 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        let mut found: Option<&'a crate::ast::FuncSignature> = None;
+        let mut found: Option<&'a crate::backend::ast::FuncSignature> = None;
         for ((_, simple), signature) in &self.ffi_functions {
             if simple != name {
                 continue;
@@ -1344,7 +1333,7 @@ impl<'a> Emitter<'a> {
         if self.ffi_callee_signature(name).is_some() {
             return true;
         }
-        self.loaded
+        self.modules
             .module(&self.current_module)
             .and_then(|module| module.import(name))
             .is_some_and(|binding| {
@@ -1371,7 +1360,7 @@ impl<'a> Emitter<'a> {
     /// function-typed argument keeps its exact signature.
     fn instance_subst(&self, decl: &FuncDecl, args: &[Ty]) -> BTreeMap<String, Ty> {
         let params: Vec<String> = decl.type_params.iter().map(|p| p.name.clone()).collect();
-        crate::types::instance_bindings(&params, args)
+        crate::backend::types::instance_bindings(&params, args)
     }
 
     /// The symbol key of a function instance: its type arguments under the
@@ -1405,11 +1394,11 @@ impl<'a> Emitter<'a> {
         ty: &Type,
         type_params: &[String],
     ) -> Ty {
-        match self.loaded.module(module_name) {
+        match self.modules.module(module_name) {
             Some(module) => {
-                resolve_ty_folded(ty, type_params, &self.sema.table, module, self.loaded)
+                resolve_ty_folded(ty, type_params, self.types, module, self.modules)
             }
-            None => resolve_ty(ty, type_params, &self.sema.table),
+            None => resolve_ty(ty, type_params, self.types),
         }
     }
 }
@@ -1472,7 +1461,7 @@ fn body_index(functions: &[ir::Function]) -> BTreeMap<String, BTreeMap<String, &
 
 /// Applies a substitution to a type.
 fn substitute_in(ty: &Ty, subst: &BTreeMap<String, Ty>) -> Ty {
-    crate::types::substitute(ty, subst)
+    crate::backend::types::substitute(ty, subst)
 }
 
 /// The type-parameter names of a declaration.
@@ -1990,11 +1979,11 @@ mod tests {
     fn the_body_index_keys_by_module_and_keeps_the_first_record() {
         // A speculative loop pass can lower one body twice; the index must
         // keep the first record, exactly like the linear scan it replaced.
-        let mut first = ir::Builder::new("same", Vec::new(), Ty::void()).finish();
+        let mut first = crate::ir::Builder::new("same", Vec::new(), Ty::void()).finish();
         first.module = "a".to_owned();
-        let mut duplicate = ir::Builder::new("same", Vec::new(), Ty::void()).finish();
+        let mut duplicate = crate::ir::Builder::new("same", Vec::new(), Ty::void()).finish();
         duplicate.module = "a".to_owned();
-        let mut other_module = ir::Builder::new("same", Vec::new(), Ty::void()).finish();
+        let mut other_module = crate::ir::Builder::new("same", Vec::new(), Ty::void()).finish();
         other_module.module = "b".to_owned();
         let functions = vec![first, duplicate, other_module];
 
@@ -2009,10 +1998,10 @@ mod tests {
     fn a_lifted_lambda_body_never_shadows_a_declared_body() {
         // Lifted lambdas carry the IR name `cl_lambda_<site>` and are emitted
         // through their own path, so they must not claim a declaration slot.
-        let mut lifted = ir::Builder::new("cl_lambda_0", Vec::new(), Ty::void()).finish();
+        let mut lifted = crate::ir::Builder::new("cl_lambda_0", Vec::new(), Ty::void()).finish();
         lifted.module = "a".to_owned();
         lifted.lambda_site = Some(0);
-        let mut declared = ir::Builder::new("cl_lambda_0", Vec::new(), Ty::void()).finish();
+        let mut declared = crate::ir::Builder::new("cl_lambda_0", Vec::new(), Ty::void()).finish();
         declared.module = "a".to_owned();
         let functions = vec![lifted, declared];
 

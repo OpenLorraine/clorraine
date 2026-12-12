@@ -7,15 +7,16 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::ast::{
+use crate::backend::ast::{
     Arg, BinaryOp, EnumDecl, Expr, ExprKind, IntrinsicArg, Item, ScalarType, StructDecl,
     TemplatePiece, Type, UnaryOp,
 };
-use crate::ir::{GlobalId, Place, PlaceBase, Projection, Statement, Terminator, Value, ValueKind, ValuePiece};
-use crate::load::Module;
-use crate::own::{pin_positions, HookCallback, HookWrapper, OperandClass};
-use crate::profile::Profile;
-use crate::types::{resolve_ty, resolve_ty_folded, substitute_instance, view_type, CaptureMode, Ty, TyKind, TypeTable};
+use crate::backend::ir::{GlobalId, Place, PlaceBase, Projection, Statement, Terminator, Value, ValueKind, ValuePiece};
+use crate::backend::load::Module;
+use crate::backend::own::{pin_positions, HookCallback, HookWrapper, OperandClass};
+use crate::backend::profile::Profile;
+use crate::backend::Types;
+use crate::backend::types::{resolve_ty, resolve_ty_folded, substitute_instance, view_type, CaptureMode, Ty, TyKind};
 
 use super::function::ArrayTarget;
 use super::types::{
@@ -126,7 +127,7 @@ impl<'a> Emitter<'a> {
     /// build before any C is written. A name declared once is unaffected.
     pub(super) fn report_generic_collisions(&mut self) {
         let mut names: BTreeSet<String> = BTreeSet::new();
-        for instance in self.ownership.monomorphization.instances() {
+        for instance in self.ownership.instances() {
             names.insert(instance.function.clone());
         }
         for name in names {
@@ -141,8 +142,8 @@ impl<'a> Emitter<'a> {
             // The function table is ordered by module name, so the second entry
             // is the later module; reporting on it is deterministic.
             let colliding = matches.remove(1);
-            self.diagnostics.push(
-                crate::diag::Diagnostic::error(
+            self.reports.push(
+                crate::backend::diag::Diagnostic::error(
                     "E11101",
                     format!(
                         "duplicate declaration of '{name}' in module '{}'",
@@ -274,7 +275,7 @@ impl<'a> Emitter<'a> {
             return;
         }
         for (key, element) in keys {
-            let pointer = declarator(&Ty::raw(element.clone()), "ptr", &self.sema.table);
+            let pointer = declarator(&Ty::raw(element.clone()), "ptr", self.types);
             self.push(&format!(
                 "typedef struct {{ {pointer}; usize len; }} ClSlice_{key};"
             ));
@@ -297,14 +298,14 @@ impl<'a> Emitter<'a> {
     /// the element must be complete; a plain pointer element is fine with the
     /// forward declaration.
     fn slice_row_needs_definition(&self, element: &Ty) -> bool {
-        pointer_to_array_declarator(element, "ptr", &self.sema.table).is_some()
+        pointer_to_array_declarator(element, "ptr", self.types).is_some()
             && innermost_is_struct(element)
     }
 
     /// The distinct slice element types the program uses, ordered by key.
     pub(super) fn slice_element_types(&self) -> Vec<(String, Ty)> {
         let mut found: BTreeMap<String, Ty> = BTreeMap::new();
-        for module in self.loaded.modules.values() {
+        for module in self.modules.modules().values() {
             for item in &module.items {
                 match item {
                     Item::Func(decl) => {
@@ -314,18 +315,18 @@ impl<'a> Emitter<'a> {
                             let ty = resolve_ty_folded(
                                 &param.ty,
                                 &params,
-                                &self.sema.table,
+                                self.types,
                                 module,
-                                self.loaded,
+                                self.modules,
                             );
                             collect_slice_types(&ty, &mut found);
                         }
                         let ty = resolve_ty_folded(
                             &decl.returns,
                             &params,
-                            &self.sema.table,
+                            self.types,
                             module,
-                            self.loaded,
+                            self.modules,
                         );
                         collect_slice_types(&ty, &mut found);
                     }
@@ -333,9 +334,9 @@ impl<'a> Emitter<'a> {
                         let ty = resolve_ty_folded(
                             &decl.ty,
                             &[],
-                            &self.sema.table,
+                            self.types,
                             module,
-                            self.loaded,
+                            self.modules,
                         );
                         collect_slice_types(&ty, &mut found);
                         self.collect_init_slice_types(&decl.value, &mut found);
@@ -344,9 +345,9 @@ impl<'a> Emitter<'a> {
                         let ty = resolve_ty_folded(
                             &decl.ty,
                             &[],
-                            &self.sema.table,
+                            self.types,
                             module,
-                            self.loaded,
+                            self.modules,
                         );
                         collect_slice_types(&ty, &mut found);
                         self.collect_init_slice_types(&decl.value, &mut found);
@@ -367,7 +368,7 @@ impl<'a> Emitter<'a> {
         // signature, so collect from every lowered body too. A generic body's
         // element type is still a parameter here and is skipped; it becomes
         // concrete only where the body is instantiated, below.
-        for function in &self.ownership.functions {
+        for function in self.ownership.functions() {
             for local in &function.locals {
                 collect_slice_types(&local.ty, &mut found);
             }
@@ -385,7 +386,7 @@ impl<'a> Emitter<'a> {
         // instantiated, so collect the substituted parameter and return types
         // of every emitted instance, plus the substituted locals and
         // temporaries of its lowered body.
-        for instance in self.ownership.monomorphization.instances() {
+        for instance in self.ownership.instances() {
             let Some(info) = self.first_function_by_name(&instance.function) else {
                 continue;
             };
@@ -407,7 +408,7 @@ impl<'a> Emitter<'a> {
             // types are collected through the lifted path, not as this body.
             let Some(body) = self
                 .ownership
-                .functions
+                .functions()
                 .iter()
                 .find(|function| {
                     function.lambda_site.is_none()
@@ -428,7 +429,7 @@ impl<'a> Emitter<'a> {
         // A lifted lambda whose types mention an enclosing parameter is
         // emitted once per recorded specialization, so the specialization's
         // substitution decides the slice types its body spells.
-        for function in &self.ownership.functions {
+        for function in self.ownership.functions() {
             let Some(site) = function.lambda_site else {
                 continue;
             };
@@ -439,10 +440,10 @@ impl<'a> Emitter<'a> {
             else {
                 continue;
             };
-            if !crate::own::lifted_needs_specialization(function, info.decl, &self.sema.closures) {
+            if !crate::backend::own::lifted_needs_specialization(function, info.decl, self.sema.closures()) {
                 continue;
             }
-            for specialization in self.ownership.monomorphization.lifted_specializations() {
+            for specialization in self.ownership.lifted_specializations() {
                 if specialization.site != site {
                     continue;
                 }
@@ -468,7 +469,7 @@ impl<'a> Emitter<'a> {
     /// and is empty for a plain one.
     fn collect_body_slice_types(
         &self,
-        function: &crate::ir::Function,
+        function: &crate::backend::ir::Function,
         subst: &BTreeMap<String, Ty>,
         found: &mut BTreeMap<String, Ty>,
     ) {
@@ -735,7 +736,7 @@ impl<'a> Emitter<'a> {
             units.push((emission.site, emission.key.map(|key| (emission.subst, key))));
         }
         for (site, instance) in units {
-            let Some(info) = self.sema.closures.get(&site) else {
+            let Some(info) = self.sema.closures().get(&site) else {
                 continue;
             };
             let subst = instance
@@ -759,7 +760,7 @@ impl<'a> Emitter<'a> {
                     CaptureMode::ReadOnlyBorrow | CaptureMode::WriteBorrow => Ty::raw(captured),
                 };
                 let member = super::member_c_name(field);
-                self.push(&format!("    {};", declarator(&ty, &member, &self.sema.table)));
+                self.push(&format!("    {};", declarator(&ty, &member, self.types)));
             }
             self.push("};");
             // The field's declarator shares the lifted function's signature
@@ -770,7 +771,7 @@ impl<'a> Emitter<'a> {
                 .params
                 .iter()
                 .map(|ty| {
-                    declarator(&super::substitute_in(ty, &subst), "", &self.sema.table)
+                    declarator(&super::substitute_in(ty, &subst), "", self.types)
                         .trim()
                         .to_owned()
                 })
@@ -781,7 +782,7 @@ impl<'a> Emitter<'a> {
                 params,
                 "(*fn)",
                 Some(format!("struct {env_name} *__env")),
-                &self.sema.table,
+                self.types,
             );
             self.push(&format!("typedef struct {closure_name} {{"));
             self.push(&format!("    {field};"));
@@ -801,7 +802,7 @@ impl<'a> Emitter<'a> {
     /// function named `box` (a handle's deleter) stays callable in its body.
     pub(super) fn emit_box_helpers(&mut self) {
         let mut elements: BTreeMap<String, Ty> = BTreeMap::new();
-        for element in self.ownership.monomorphization.boxes() {
+        for element in self.ownership.boxes() {
             elements
                 .entry(type_key(element))
                 .or_insert_with(|| element.clone());
@@ -818,16 +819,16 @@ impl<'a> Emitter<'a> {
             self.push(&format!("static inline void cl_box_drop__{key}(void *__cl_box);"));
         }
         for (key, ty) in &struct_helpers {
-            self.push(&format!("static inline int cl_drop__{key}({} *__cl_p);", c_type(ty, &self.sema.table)));
+            self.push(&format!("static inline int cl_drop__{key}({} *__cl_p);", c_type(ty, self.types)));
         }
         for (key, ty) in &array_helpers {
-            let parameter = decayed_array_parameter(ty, "__cl_p", &self.sema.table);
+            let parameter = decayed_array_parameter(ty, "__cl_p", self.types);
             self.push(&format!("static inline int cl_drop_arr__{key}({parameter});"));
         }
         self.push("");
         for (key, element) in &elements {
-            let pointer = c_type(&Ty::raw(element.clone()), &self.sema.table);
-            let element_c = declarator(element, "", &self.sema.table).trim().to_owned();
+            let pointer = c_type(&Ty::raw(element.clone()), self.types);
+            let element_c = declarator(element, "", self.types).trim().to_owned();
             self.push(&format!("static inline void *cl_box_alloc__{key}(void)"));
             self.push("{");
             self.push(&format!("    return cl_box_alloc(sizeof({element_c}));"));
@@ -845,7 +846,7 @@ impl<'a> Emitter<'a> {
             let TyKind::Struct(name, args) = &ty.kind else {
                 continue;
             };
-            self.push(&format!("static inline int cl_drop__{key}({} *__cl_p)", c_type(ty, &self.sema.table)));
+            self.push(&format!("static inline int cl_drop__{key}({} *__cl_p)", c_type(ty, self.types)));
             self.push("{");
             let outer = std::mem::replace(&mut self.used_names, BTreeSet::from(["__cl_p".to_owned()]));
             self.emit_struct_drop("(*__cl_p)", name, args);
@@ -858,7 +859,7 @@ impl<'a> Emitter<'a> {
             let TyKind::Array { element, extents } = &ty.kind else {
                 continue;
             };
-            let parameter = decayed_array_parameter(ty, "__cl_p", &self.sema.table);
+            let parameter = decayed_array_parameter(ty, "__cl_p", self.types);
             self.push(&format!("static inline int cl_drop_arr__{key}({parameter})"));
             self.push("{");
             let outer = std::mem::replace(&mut self.used_names, BTreeSet::from(["__cl_p".to_owned()]));
@@ -885,7 +886,7 @@ impl<'a> Emitter<'a> {
     /// Writes an opaque typedef for each user handle with no contract type.
     pub(super) fn emit_handle_typedefs(&mut self) {
         let mut names: BTreeSet<String> = BTreeSet::new();
-        for module in self.loaded.modules.values() {
+        for module in self.modules.modules().values() {
             for item in &module.items {
                 if let Item::Handle(decl) = item {
                     if crate::abi::contract_handle(&decl.name).is_none() {
@@ -898,7 +899,7 @@ impl<'a> Emitter<'a> {
             return;
         }
         for name in names {
-            self.push(&format!("typedef void *Cl{};", crate::types::type_component(&name)));
+            self.push(&format!("typedef void *Cl{};", crate::backend::types::type_component(&name)));
         }
         self.push("");
     }
@@ -948,7 +949,7 @@ impl<'a> Emitter<'a> {
             for (name, ty, volatile) in &unit.fields {
                 let qualifier = if *volatile { "volatile " } else { "" };
                 let member = super::member_c_name(name);
-                lines.push(format!("    {qualifier}{};", declarator(ty, &member, &self.sema.table)));
+                lines.push(format!("    {qualifier}{};", declarator(ty, &member, self.types)));
             }
             lines.push("};".to_owned());
             // The empty value of a struct is a zeroed temporary returned
@@ -994,7 +995,6 @@ impl<'a> Emitter<'a> {
             }
             for instance in self
                 .ownership
-                .monomorphization
                 .struct_instances()
                 .iter()
                 .filter(|instance| instance.name == decl.name)
@@ -1011,7 +1011,7 @@ impl<'a> Emitter<'a> {
         let params: Vec<String> = decl.type_params.iter().map(|p| p.name.clone()).collect();
         let mut fields = Vec::with_capacity(decl.fields.len());
         let symbol = if decl.type_params.is_empty() {
-            format!("Cl{}", crate::types::type_component(&decl.name))
+            format!("Cl{}", crate::backend::types::type_component(&decl.name))
         } else {
             format!(
                 "Cl{}",
@@ -1019,16 +1019,16 @@ impl<'a> Emitter<'a> {
             )
         };
         let mut deps: Vec<String> = Vec::new();
-        let declared_fields = self.sema.table.struct_fields(&decl.name);
+        let declared_fields = self.types.struct_fields(&decl.name);
         for (index, field) in decl.fields.iter().enumerate() {
             // The type table resolves imported type aliases in the declaring
             // module; the AST alone cannot recover the alias binding here.
             let ty = declared_fields
                 .and_then(|fields| fields.get(index))
                 .map(|(_, ty)| ty.clone())
-                .unwrap_or_else(|| resolve_ty(&field.ty, &params, &self.sema.table));
+                .unwrap_or_else(|| resolve_ty(&field.ty, &params, self.types));
             let ty = substitute_instance(&ty, &params, args);
-            collect_value_deps(&ty, &mut deps, &self.sema.table);
+            collect_value_deps(&ty, &mut deps, self.types);
             fields.push((field.name.clone(), ty, field.volatile));
         }
         StructUnit {
@@ -1043,11 +1043,11 @@ impl<'a> Emitter<'a> {
     /// No member is written as a macro: each use is emitted as its folded
     /// value.
     pub(super) fn emit_enum(&mut self, decl: &EnumDecl) {
-        let backing = resolve_ty(&decl.backing, &[], &self.sema.table);
+        let backing = resolve_ty(&decl.backing, &[], self.types);
         self.push(&format!(
             "typedef {} Cl{};",
-            c_type(&backing, &self.sema.table),
-            crate::types::type_component(&decl.name)
+            c_type(&backing, self.types),
+            crate::backend::types::type_component(&decl.name)
         ));
         self.push("");
     }
@@ -1061,7 +1061,7 @@ impl<'a> Emitter<'a> {
             }
             lines.push(format!("{};", self.function_signature(&info.module, info.decl)));
         }
-        for instance in self.ownership.monomorphization.instances() {
+        for instance in self.ownership.instances() {
             let Some(info) = self.first_function_by_name(&instance.function) else {
                 continue;
             };
@@ -1098,7 +1098,7 @@ impl<'a> Emitter<'a> {
         // A synchronous hook's trampoline and wrapper are used from the body
         // that writes the call, so both need a prototype before the bodies.
         let mut hook_trampolines = BTreeSet::new();
-        for wrapper in &self.ownership.hook_wrappers {
+        for wrapper in self.ownership.hook_wrappers() {
             for callback in &wrapper.callbacks {
                 if hook_trampolines.insert(callback.hook_id) {
                     lines.push(format!(
@@ -1108,7 +1108,7 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        for wrapper in &self.ownership.hook_wrappers {
+        for wrapper in self.ownership.hook_wrappers() {
             let signature = self.ffi_function_declarator(
                 &wrapper.returns,
                 self.hook_wrapper_params(wrapper),
@@ -1116,7 +1116,7 @@ impl<'a> Emitter<'a> {
             );
             lines.push(format!("static {signature};"));
         }
-        for module in self.loaded.modules.values() {
+        for module in self.modules.modules().values() {
             for item in &module.items {
                 if let Item::Ffi(block) = item {
                     for signature in &block.decls {
@@ -1139,12 +1139,12 @@ impl<'a> Emitter<'a> {
     /// An `ffi` signature lowers through the ABI mapping, so a parameter mode
     /// never shapes it: the declared type alone fixes the C type. The
     /// parameters are unnamed because the prototype only declares the ABI.
-    pub(super) fn ffi_signature(&self, signature: &crate::ast::FuncSignature) -> String {
-        let ret = resolve_ty(&signature.returns, &[], &self.sema.table);
+    pub(super) fn ffi_signature(&self, signature: &crate::backend::ast::FuncSignature) -> String {
+        let ret = resolve_ty(&signature.returns, &[], self.types);
         let ret_c = self.ffi_c_type(&ret);
         let mut params: Vec<String> = Vec::new();
         for param in &signature.params {
-            let ty = resolve_ty(&param.ty, &[], &self.sema.table);
+            let ty = resolve_ty(&param.ty, &[], self.types);
             params.push(self.ffi_c_type(&ty));
         }
         if params.is_empty() {
@@ -1163,14 +1163,14 @@ impl<'a> Emitter<'a> {
             return self.ffi_function_pointer_type(signature);
         }
         let backing = match &ty.kind {
-            TyKind::Enum(name) => self.sema.table.enum_backing(name).and_then(scalar_of),
+            TyKind::Enum(name) => self.types.enum_backing(name).and_then(scalar_of),
             _ => None,
         };
         crate::abi::ffi_type_with(&ty, backing)
     }
 
     /// The unnamed C function-pointer type of an `ffi` callback signature.
-    fn ffi_function_pointer_type(&self, signature: &crate::types::FuncTy) -> String {
+    fn ffi_function_pointer_type(&self, signature: &crate::backend::types::FuncTy) -> String {
         let returns = self.ffi_c_type(&signature.returns);
         let params: Vec<String> = signature
             .params
@@ -1210,7 +1210,7 @@ impl<'a> Emitter<'a> {
             let qualifier = if volatile { "volatile " } else { "" };
             self.push(&format!(
                 "static {qualifier}{} = {};",
-                declarator(&ty, &symbol, &self.sema.table),
+                declarator(&ty, &symbol, self.types),
                 empty
             ));
         }
@@ -1225,7 +1225,7 @@ impl<'a> Emitter<'a> {
         for module_name in self.init_order() {
             // The initializer belongs to the module's declaration line, so its
             // header and any statement before the first mapped one point there.
-            if let Some(span) = self.loaded.module(&module_name).map(|module| module.decl_span) {
+            if let Some(span) = self.modules.module(&module_name).map(|module| module.decl_span) {
                 self.emit_line_directive(span);
             }
             self.push(&format!(
@@ -1276,7 +1276,7 @@ impl<'a> Emitter<'a> {
     /// storage for the program, and the few owners such an initializer still
     /// registers free residual fields at the function's end. A global whose
     /// type can hold a view, a pointer, or a handle
-    /// ([`crate::types::TypeTable::is_lend_capable`]) may keep a lend of what the
+    /// ([`crate::backend::Types::is_lend_capable`]) may keep a lend of what the
     /// owners hold even when nothing is retained, so a later initializer that
     /// reads it still sees live storage. Every other global holds only
     /// copied bytes. An unknown global keeps its owners, and so does every
@@ -1284,13 +1284,13 @@ impl<'a> Emitter<'a> {
     /// pointer storage: unsafe code can keep a lent view through a pointer
     /// no initializer stores, exactly as a call in a function body can.
     fn init_keeps_owners(&self, module_name: &str, name: &str) -> bool {
-        if self.init_retain_owners || self.ownership.launders_view_pointers {
+        if self.init_retain_owners || self.ownership.launders_view_pointers() {
             return true;
         }
         let Some(global) = self.globals.get(&GlobalId::new(module_name, name)) else {
             return true;
         };
-        self.sema.table.is_lend_capable(&self.substitute(&global.ty))
+        self.types.is_lend_capable(&self.substitute(&global.ty))
     }
 
     /// The constant projection steps from a literal root to a stored value.
@@ -1360,7 +1360,7 @@ impl<'a> Emitter<'a> {
         self.init_global_literals.clear();
         self.init_call_locals.clear();
         self.init_select = ViewSelect::Whole;
-        let mut lowered = match self.loaded.module(module_name) {
+        let mut lowered = match self.modules.module(module_name) {
             Some(module) => self.lower_global(module, value),
             None => Value {
                 ty: self.expr_type(value).unwrap_or_else(Ty::unknown),
@@ -1902,8 +1902,7 @@ impl<'a> Emitter<'a> {
                     let ty = if last {
                         final_ty.clone()
                     } else {
-                        self.sema
-                            .table
+                        self.types
                             .instance_field(&read.ty, field)
                             .unwrap_or_else(Ty::unknown)
                     };
@@ -2011,7 +2010,7 @@ impl<'a> Emitter<'a> {
         ) {
             return None;
         }
-        let element_size = self.sema.table.size_of(element_ty)?;
+        let element_size = self.types.size_of(element_ty)?;
         let bytes = extent.checked_mul(element_size)?;
         if bytes < 64 {
             return None;
@@ -2041,7 +2040,7 @@ impl<'a> Emitter<'a> {
         }
         self.init_templates += 1;
         let array_ty = Ty::array(element.as_ref().clone(), vec![Some(extent)]);
-        let declaration = declarator(&array_ty, &name, &self.sema.table);
+        let declaration = declarator(&array_ty, &name, self.types);
         let values: Vec<String> = elements
             .iter()
             .map(|element| self.store_text(element, element_ty))
@@ -2441,7 +2440,7 @@ impl<'a> Emitter<'a> {
             let empty = self.empty_state(&value.ty);
             self.push(&format!(
                 "    {} = {empty};",
-                declarator(&value.ty, &name, &self.sema.table)
+                declarator(&value.ty, &name, self.types)
             ));
             let call = self.destination_call(value, &name);
             match guard {
@@ -2465,7 +2464,7 @@ impl<'a> Emitter<'a> {
             let empty = self.empty_state(&value.ty);
             self.push(&format!(
                 "    {} = {empty};",
-                declarator(&value.ty, &name, &self.sema.table)
+                declarator(&value.ty, &name, self.types)
             ));
             let target = ArrayTarget::object(&name);
             match guard {
@@ -2483,7 +2482,7 @@ impl<'a> Emitter<'a> {
                 Some(enclosing) => {
                     self.push(&format!(
                         "    {} = {zero};",
-                        declarator(&value.ty, &name, &self.sema.table)
+                        declarator(&value.ty, &name, self.types)
                     ));
                     // The operand's own guards ride the guarded assignment, so a
                     // bounds or division check runs only on the path that reaches
@@ -2497,7 +2496,7 @@ impl<'a> Emitter<'a> {
                     let rendered = self.value(value);
                     self.push(&format!(
                         "    {} = {rendered};",
-                        declarator(&value.ty, &name, &self.sema.table)
+                        declarator(&value.ty, &name, self.types)
                     ));
                 }
             }
@@ -2547,7 +2546,7 @@ impl<'a> Emitter<'a> {
         let empty = self.empty_state(&ty);
         self.push(&format!(
             "    {} = {empty};",
-            declarator(&ty, &name, &self.sema.table)
+            declarator(&ty, &name, self.types)
         ));
         let target = Place {
             base: PlaceBase::Local(name.clone()),
@@ -2701,7 +2700,7 @@ impl<'a> Emitter<'a> {
         };
         let nested_ty = (extents.len() > 1)
             .then(|| Ty::array((**element).clone(), extents[1..].to_vec()));
-        if nested_ty.is_none() && !crate::borrow::is_view_like(element) {
+        if nested_ty.is_none() && !crate::backend::borrow::is_view_like(element) {
             return (field.clone(), Vec::new());
         }
         let ValueKind::ArrayLit { elements, fill } = &field.kind else {
@@ -2967,7 +2966,7 @@ impl<'a> Emitter<'a> {
         &self,
         callee: &str,
         receiver: Option<&Value>,
-    ) -> Option<Vec<crate::ast::Mode>> {
+    ) -> Option<Vec<crate::backend::ast::Mode>> {
         if let Some(ty) = self.callee_func_type(callee, receiver) {
             if let TyKind::Func(signature) = &ty.kind {
                 return Some(signature.params.iter().map(|param| param.mode).collect());
@@ -2985,7 +2984,7 @@ impl<'a> Emitter<'a> {
     /// because the retention question is only ever asked of a concrete
     /// destination type.
     fn stores_view_storage(&self, ty: &Ty) -> bool {
-        self.sema.table.stores_view_storage(ty)
+        self.types.stores_view_storage(ty)
     }
 
     /// Renders a call whose result lands in `destination`.
@@ -3071,7 +3070,7 @@ impl<'a> Emitter<'a> {
                 let mut written: Vec<Value> = Vec::new();
                 for (index, arg) in args.iter().enumerate() {
                     let consumed = modes.as_ref().and_then(|modes| modes.get(index))
-                        == Some(&crate::ast::Mode::Take);
+                        == Some(&crate::backend::ast::Mode::Take);
                     let restore = self.init_skip_owner_binding;
                     if consumed {
                         self.init_skip_owner_binding = true;
@@ -3125,7 +3124,7 @@ impl<'a> Emitter<'a> {
                 let mut written: Vec<Value> = Vec::new();
                 for (index, arg) in args.iter().enumerate() {
                     let consumed = modes.as_ref().and_then(|modes| modes.get(index))
-                        == Some(&crate::ast::Mode::Take);
+                        == Some(&crate::backend::ast::Mode::Take);
                     let restore = self.init_skip_owner_binding;
                     if consumed {
                         self.init_skip_owner_binding = true;
@@ -3278,7 +3277,7 @@ impl<'a> Emitter<'a> {
                     let name = self.next_init_local();
                     self.push(&format!(
                         "    {} = {zero};",
-                        declarator(&value.ty, &name, &self.sema.table)
+                        declarator(&value.ty, &name, self.types)
                     ));
                     // The decision stores once, unless it reads only stable
                     // parts, so the right side's statements cannot change it.
@@ -3293,7 +3292,7 @@ impl<'a> Emitter<'a> {
                         let decided = self.next_init_local();
                         self.push(&format!(
                             "    {} = {decision};",
-                            declarator(&Ty::boolean(), &decided, &self.sema.table)
+                            declarator(&Ty::boolean(), &decided, self.types)
                         ));
                         decided
                     };
@@ -3863,7 +3862,7 @@ impl<'a> Emitter<'a> {
         let fills = self.update_fill_statements(&name, &update);
         self.push(&format!(
             "    {} = {zero};",
-            declarator(&ty, &name, &self.sema.table)
+            declarator(&ty, &name, self.types)
         ));
         match guard {
             Some(enclosing) => {
@@ -4339,9 +4338,9 @@ impl<'a> Emitter<'a> {
                 if module.decl(name).is_some_and(|decl| {
                     matches!(
                         decl.kind,
-                        crate::load::DeclKind::Global
-                            | crate::load::DeclKind::Const
-                            | crate::load::DeclKind::Func
+                        crate::backend::load::DeclKind::Global
+                            | crate::backend::load::DeclKind::Const
+                            | crate::backend::load::DeclKind::Func
                     )
                 }) {
                     return None;
@@ -4360,7 +4359,7 @@ impl<'a> Emitter<'a> {
                         && binding.module == "std.fmt"
                         && binding.original == "text"
                     {
-                        let target = self.loaded.module("std.fmt")?;
+                        let target = self.modules.module("std.fmt")?;
                         if Self::declares_text(target) {
                             return None;
                         }
@@ -4380,7 +4379,7 @@ impl<'a> Emitter<'a> {
         if path.len() != 3 || path[0] != "std" || path[1] != "fmt" || path[2] != "text" {
             return None;
         }
-        let target = self.loaded.module("std.fmt")?;
+        let target = self.modules.module("std.fmt")?;
         if Self::declares_text(target) {
             return None;
         }
@@ -4408,10 +4407,10 @@ impl<'a> Emitter<'a> {
         &mut self,
         site: usize,
         module: &Module,
-        args: &[crate::ast::Arg],
+        args: &[crate::backend::ast::Arg],
         ty: &Ty,
     ) -> Option<ValueKind> {
-        if !self.sema.type_casts.contains(&site) || ty.is_unknown() {
+        if !self.sema.type_casts().contains(&site) || ty.is_unknown() {
             return None;
         }
         if args.len() != 1 {
@@ -4442,7 +4441,7 @@ impl<'a> Emitter<'a> {
             ExprKind::Null => ValueKind::Null,
             ExprKind::Str(bytes) => ValueKind::Str(String::from_utf8_lossy(bytes).into_owned()),
             ExprKind::Name(name) => {
-                match crate::init_graph::resolve_name_global(self.loaded, module, name) {
+                match crate::backend::init_graph::resolve_name_global(self.modules, module, name) {
                     Some(global) => ValueKind::Place(
                         Place::global(GlobalId::new(global.module, global.name))
                             .with_type(ty.clone()),
@@ -4460,7 +4459,7 @@ impl<'a> Emitter<'a> {
                         return Value::new(ty, ValueKind::Path(name.segments.clone()));
                     }
                 }
-                match crate::init_graph::resolve_global(self.loaded, module, name) {
+                match crate::backend::init_graph::resolve_global(self.modules, module, name) {
                     Some(global) => {
                         let identity = GlobalId::new(global.module, global.name);
                         let projections =
@@ -4599,7 +4598,7 @@ impl<'a> Emitter<'a> {
                 if let ExprKind::Lambda { .. } = &callee.kind {
                     if let Some(&site) = self
                         .ownership
-                        .init_lambdas
+                        .init_lambdas()
                         .get(&(callee.as_ref() as *const Expr as usize))
                     {
                         let lambda_ty = self.expr_type(callee).unwrap_or_else(Ty::unknown);
@@ -4752,7 +4751,7 @@ impl<'a> Emitter<'a> {
                 // exactly as a body lambda's capture-less value does.
                 match self
                     .ownership
-                    .init_lambdas
+                    .init_lambdas()
                     .get(&(expr as *const Expr as usize))
                 {
                     Some(site) => ValueKind::Closure {
@@ -4815,7 +4814,7 @@ impl<'a> Emitter<'a> {
             };
             arg_types.push(ty);
         }
-        crate::sema::call::infer_type_args(&declared, &param_types, &arg_types).unwrap_or_default()
+        crate::backend::sema::infer_type_args(&declared, &param_types, &arg_types).unwrap_or_default()
     }
 
     /// The `std.fmt.text` ffi signature a module-initializer callee names.
@@ -4860,10 +4859,10 @@ impl<'a> Emitter<'a> {
     fn init_callable_value(&mut self, module: &Module, callee: &Expr) -> Option<Value> {
         let global = match &callee.kind {
             ExprKind::Name(name) => {
-                crate::init_graph::resolve_name_global(self.loaded, module, name)
+                crate::backend::init_graph::resolve_name_global(self.modules, module, name)
             }
             ExprKind::Qualified(name) => {
-                crate::init_graph::resolve_global(self.loaded, module, name)
+                crate::backend::init_graph::resolve_global(self.modules, module, name)
             }
             _ => None,
         };
@@ -4927,14 +4926,14 @@ impl<'a> Emitter<'a> {
         // A receiver path that names a loaded module is a module qualifier,
         // not a binding: a parent module's same-spelled export must not
         // become the receiver of the qualified call.
-        if segments.len() >= 2 && self.loaded.has_module(&segments.join(".")) {
+        if segments.len() >= 2 && self.modules.has_module(&segments.join(".")) {
             return None;
         }
-        let path = crate::ast::QualifiedName {
+        let path = crate::backend::ast::QualifiedName {
             segments: segments.to_vec(),
-            span: crate::span::Span::default(),
+            span: crate::backend::span::Span::default(),
         };
-        let global = crate::init_graph::resolve_global(self.loaded, module, &path)?;
+        let global = crate::backend::init_graph::resolve_global(self.modules, module, &path)?;
         let identity = GlobalId::new(global.module, global.name);
         let mut ty = self
             .globals
@@ -4983,8 +4982,8 @@ impl<'a> Emitter<'a> {
         &mut self,
         module: &Module,
         callee: &Expr,
-        type_args: &[crate::ast::Type],
-        args: &[crate::ast::Arg],
+        type_args: &[crate::backend::ast::Type],
+        args: &[crate::backend::ast::Arg],
     ) -> Option<Value> {
         let name = self.global_intrinsic_call(module, callee)?;
         if name == "len" {
@@ -5041,8 +5040,8 @@ impl<'a> Emitter<'a> {
             {
                 if !source_element.is_unknown() && explicit_ty != source_element {
                     if let Some(source) = lowered.first() {
-                        self.diagnostics.push(
-                            crate::diag::Diagnostic::error(
+                        self.reports.push(
+                            crate::backend::diag::Diagnostic::error(
                                 "E10200",
                                 format!(
                                     "cannot convert '{}' to '{}' implicitly",
@@ -5107,10 +5106,10 @@ impl<'a> Emitter<'a> {
         };
         if let Some(module_path) = module_path {
             let intrinsic = self
-                .loaded
+                .modules
                 .module(&module_path)
                 .and_then(|target| target.decl(name))
-                .is_some_and(|decl| matches!(decl.kind, crate::load::DeclKind::Intrinsic));
+                .is_some_and(|decl| matches!(decl.kind, crate::backend::load::DeclKind::Intrinsic));
             if !intrinsic {
                 return None;
             }
@@ -5135,7 +5134,7 @@ impl<'a> Emitter<'a> {
     fn global_module_prefix(&self, segments: &[String]) -> Option<usize> {
         (1..segments.len())
             .rev()
-            .find(|split| self.loaded.has_module(&segments[..*split].join(".")))
+            .find(|split| self.modules.has_module(&segments[..*split].join(".")))
     }
 
     /// True when a module-initializer callee is a dot call.
@@ -5154,11 +5153,11 @@ impl<'a> Emitter<'a> {
                 }
                 // No module path: a module-level binding head followed by its
                 // members is a dot call on that binding.
-                let receiver = crate::ast::QualifiedName {
+                let receiver = crate::backend::ast::QualifiedName {
                     segments: name.segments[..name.segments.len() - 1].to_vec(),
                     span: name.span,
                 };
-                crate::init_graph::resolve_global(self.loaded, module, &receiver).is_some()
+                crate::backend::init_graph::resolve_global(self.modules, module, &receiver).is_some()
             }
             _ => false,
         }
@@ -5168,7 +5167,7 @@ impl<'a> Emitter<'a> {
     /// one body per generic instantiation.
     pub(super) fn emit_bodies(&mut self) {
         let mut tasks: Vec<(FuncInfo<'a>, Option<(BTreeMap<String, Ty>, String)>)> = Vec::new();
-        for module in self.loaded.modules.values() {
+        for module in self.modules.modules().values() {
             for item in &module.items {
                 if let Item::Func(decl) = item {
                     if !decl.type_params.is_empty() {
@@ -5184,7 +5183,7 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        for instance in self.ownership.monomorphization.instances() {
+        for instance in self.ownership.instances() {
             let Some(info) = self.first_function_by_name(&instance.function) else {
                 continue;
             };
@@ -5222,7 +5221,7 @@ impl<'a> Emitter<'a> {
     /// wrapper per hook call site. Both are `static`: they are reached only
     /// through the generated call, never by name from another unit.
     pub(super) fn emit_hook_support(&mut self) {
-        let wrappers = self.ownership.hook_wrappers.clone();
+        let wrappers = self.ownership.hook_wrappers();
         if wrappers.is_empty() {
             return;
         }
@@ -5272,7 +5271,7 @@ impl<'a> Emitter<'a> {
         self.push("}");
         self.push("");
         let mut emitted_trampolines = BTreeSet::new();
-        for wrapper in &wrappers {
+        for wrapper in wrappers {
             for callback in &wrapper.callbacks {
                 if !emitted_trampolines.insert(callback.hook_id) {
                     continue;
@@ -5280,7 +5279,7 @@ impl<'a> Emitter<'a> {
                 self.emit_hook_trampoline(callback);
             }
         }
-        for wrapper in &wrappers {
+        for wrapper in wrappers {
             self.emit_hook_wrapper(wrapper);
         }
     }
@@ -5335,7 +5334,7 @@ impl<'a> Emitter<'a> {
             .enumerate()
             .map(|(index, ty)| {
                 let name = format!("a{index}");
-                let language = c_type(&self.substitute(ty), &self.sema.table);
+                let language = c_type(&self.substitute(ty), self.types);
                 let abi = self.ffi_c_type(ty);
                 if language == abi {
                     name
@@ -5359,7 +5358,7 @@ impl<'a> Emitter<'a> {
         } else {
             let language = c_type(
                 &self.substitute(&callback.closure.returns),
-                &self.sema.table,
+                self.types,
             );
             let abi = self.ffi_c_type(&callback.closure.returns);
             let cast = if language == abi {
@@ -5529,7 +5528,7 @@ impl<'a> Emitter<'a> {
             }
             symbols.push(self.function_symbol(&info.module, &info.decl.name));
         }
-        for instance in self.ownership.monomorphization.instances() {
+        for instance in self.ownership.instances() {
             symbols.push(
                 self.instance_symbol(&instance.function, &self.instance_typekey(&instance.args)),
             );
@@ -5548,7 +5547,7 @@ impl<'a> Emitter<'a> {
     /// trampoline, and each wrapper.
     pub(super) fn generated_helper_symbols(&self) -> BTreeSet<String> {
         let mut symbols: BTreeSet<String> = BTreeSet::new();
-        for element in self.ownership.monomorphization.boxes() {
+        for element in self.ownership.boxes() {
             let key = type_key(element);
             symbols.insert(format!("cl_box_alloc__{key}"));
             symbols.insert(format!("cl_box_drop__{key}"));
@@ -5569,7 +5568,7 @@ impl<'a> Emitter<'a> {
         for emission in self.lifted_emissions() {
             symbols.insert(emission.symbol());
         }
-        let wrappers = &self.ownership.hook_wrappers;
+        let wrappers = self.ownership.hook_wrappers();
         if !wrappers.is_empty() {
             for name in ["cl_hook_env_top", "cl_hook_env_push", "cl_hook_env_pop", "cl_hook_env_find"] {
                 symbols.insert(name.to_owned());
@@ -5598,13 +5597,13 @@ impl<'a> Emitter<'a> {
     pub(super) fn lifted_emissions(&self) -> Vec<LiftedEmission<'a>> {
         let mut emissions = Vec::new();
         let mut seen: BTreeSet<(usize, Option<String>)> = BTreeSet::new();
-        for function in &self.ownership.functions {
+        for function in self.ownership.functions() {
             let Some(site) = function.lambda_site else {
                 continue;
             };
             let capturing = self
                 .sema
-                .closures
+                .closures()
                 .get(&site)
                 .is_some_and(|closure| !closure.captures.is_empty());
             let enclosing = function
@@ -5613,7 +5612,7 @@ impl<'a> Emitter<'a> {
                 .and_then(|name| self.first_function_by_name(name))
                 .map(|info| info.decl);
             let specialized = enclosing.is_some_and(|decl| {
-                crate::own::lifted_needs_specialization(function, decl, &self.sema.closures)
+                crate::backend::own::lifted_needs_specialization(function, decl, self.sema.closures())
             });
             if !specialized {
                 if !seen.insert((site, None)) {
@@ -5631,7 +5630,7 @@ impl<'a> Emitter<'a> {
             let Some(decl) = enclosing else {
                 continue;
             };
-            for specialization in self.ownership.monomorphization.lifted_specializations() {
+            for specialization in self.ownership.lifted_specializations() {
                 if specialization.site != site {
                     continue;
                 }
@@ -5657,7 +5656,7 @@ impl<'a> Emitter<'a> {
 /// specialization, the enclosing instance's substitution and key.
 pub(super) struct LiftedEmission<'a> {
     /// The lifted function to write.
-    pub(super) function: &'a crate::ir::Function,
+    pub(super) function: &'a crate::backend::ir::Function,
     /// The lambda site the lifted function came from.
     site: usize,
     /// True when the lambda captures at least one binding.
@@ -5681,7 +5680,7 @@ impl LiftedEmission<'_> {
 /// The parameter of an array drop helper: a pointer to the array's first
 /// element (`E *name`), or to its first row (`E (*name)[M]...`) for an array
 /// of more than one extent, the type an array argument converts to.
-fn decayed_array_parameter(ty: &Ty, name: &str, table: &TypeTable) -> String {
+fn decayed_array_parameter(ty: &Ty, name: &str, table: Types<'_>) -> String {
     let TyKind::Array { element, extents } = &ty.kind else {
         return String::new();
     };
@@ -5712,7 +5711,7 @@ pub(super) struct StructUnit {
 ///
 /// A pointer, handle, function pointer, or slice does not embed its referent,
 /// so only a struct and a fixed array contribute.
-fn collect_value_deps(ty: &Ty, deps: &mut Vec<String>, table: &TypeTable) {
+fn collect_value_deps(ty: &Ty, deps: &mut Vec<String>, table: Types<'_>) {
     match &ty.kind {
         TyKind::Struct(..) => deps.push(c_type(ty, table)),
         TyKind::Array { element, extents } if extents.iter().all(Option::is_some) => {
@@ -5738,7 +5737,7 @@ fn collect_value_deps(ty: &Ty, deps: &mut Vec<String>, table: &TypeTable) {
 /// end, as the repeated scan left them.
 fn order_struct_units(units: Vec<StructUnit>) -> Vec<StructUnit> {
     let index: HashMap<&str, usize> = units.iter().enumerate().map(|(at, unit)| (unit.symbol.as_str(), at)).collect();
-    let mut graph = crate::types::facts::graph::Graph::new(units.len());
+    let mut graph = crate::backend::types::Graph::new(units.len());
     for (at, unit) in units.iter().enumerate() {
         for dep in &unit.deps {
             if let Some(&target) = index.get(dep.as_str()) {
@@ -5913,7 +5912,7 @@ impl<'a> Emitter<'a> {
     /// The class of an initializer operand, from its lowered value.
     ///
     /// The walk orders an initializer's operands with the same rule as a
-    /// function body ([`crate::own::pin_positions`]), but it reads lowered
+    /// function body ([`crate::backend::own::pin_positions`]), but it reads lowered
     /// values instead of source expressions:
     ///
     /// - an **effect** is a call, a closure call, a template, an update, an
@@ -6033,10 +6032,10 @@ impl<'a> Emitter<'a> {
                     return OperandClass::Effect;
                 }
                 let constant = self
-                    .loaded
+                    .modules
                     .module(&id.module)
                     .and_then(|module| module.decl(&id.name))
-                    .is_some_and(|decl| decl.kind == crate::load::DeclKind::Const);
+                    .is_some_and(|decl| decl.kind == crate::backend::load::DeclKind::Const);
                 if constant && place.projections.is_empty() {
                     OperandClass::Stable
                 } else {
@@ -6147,7 +6146,7 @@ impl<'a> Emitter<'a> {
                 _ => ty.clone(),
             };
             ty = match projection {
-                Projection::Field(field) => match self.sema.table.instance_field(&base, field) {
+                Projection::Field(field) => match self.types.instance_field(&base, field) {
                     Some(next) => self.substitute(&next),
                     None => return false,
                 },
@@ -6161,7 +6160,7 @@ impl<'a> Emitter<'a> {
     /// one.
     fn init_reaches_overlay(&self, base: &Ty) -> bool {
         match &base.kind {
-            TyKind::Struct(name, _) => self.sema.table.is_overlay(name),
+            TyKind::Struct(name, _) => self.types.is_overlay(name),
             TyKind::Raw(inner) => self.init_reaches_overlay(inner),
             _ => false,
         }
@@ -6520,7 +6519,7 @@ mod struct_order_tests {
                 let (sema, ownership) = analysis.typed.as_ref().unwrap_or_else(|| panic!("{path} must type-check"));
                 let loaded = analysis.loaded.as_ref().expect("a loaded program");
                 let mut diagnostics = crate::diag::Diagnostics::new(false, None);
-                let emitter = Emitter::new(loaded, sema, ownership, profile, &analysis.sources, &mut diagnostics);
+                let emitter = Emitter::new(crate::backend::Lowered::new(loaded, sema, ownership, &analysis.sources), profile, crate::backend::Reports::new(&mut diagnostics));
                 let units = emitter.unordered_struct_units();
                 let count = units.len();
                 assert_dependencies_first(&path, units);

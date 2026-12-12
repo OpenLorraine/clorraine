@@ -13,8 +13,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ir::{self, Place, PlaceBase, Statement, Terminator, Value, ValueKind, ValuePiece};
-use crate::ast::UnaryOp;
+use crate::backend::ir::{self, Place, PlaceBase, Statement, Terminator, Value, ValueKind, ValuePiece};
+use crate::backend::ast::UnaryOp;
 
 /// A byte fill covering at least this many slots is emitted as one memset.
 const FILL_COMPACT_THRESHOLD: usize = 16;
@@ -22,7 +22,7 @@ const FILL_COMPACT_THRESHOLD: usize = 16;
 /// The loop saves code size but is slower than unrolled stores, so the
 /// threshold is higher than the memset threshold.
 const FILL_LOOP_THRESHOLD: usize = 64;
-use crate::types::{resolve_ty, substitute_instance, Ty, TyKind};
+use crate::backend::types::{resolve_ty, substitute_instance, Ty, TyKind};
 
 use super::render::{element_type, escape_c_string};
 use super::types::{declarator, function_declarator, is_struct_view};
@@ -70,15 +70,15 @@ fn zero_fill_element(element: &Ty) -> bool {
     matches!(
         element.kind,
         TyKind::Scalar(
-            crate::ast::ScalarType::I8
-                | crate::ast::ScalarType::I16
-                | crate::ast::ScalarType::I32
-                | crate::ast::ScalarType::U8
-                | crate::ast::ScalarType::U16
-                | crate::ast::ScalarType::U32
-                | crate::ast::ScalarType::Usize
-                | crate::ast::ScalarType::Isize
-                | crate::ast::ScalarType::Bool
+            crate::backend::ast::ScalarType::I8
+                | crate::backend::ast::ScalarType::I16
+                | crate::backend::ast::ScalarType::I32
+                | crate::backend::ast::ScalarType::U8
+                | crate::backend::ast::ScalarType::U16
+                | crate::backend::ast::ScalarType::U32
+                | crate::backend::ast::ScalarType::Usize
+                | crate::backend::ast::ScalarType::Isize
+                | crate::backend::ast::ScalarType::Bool
         )
     )
 }
@@ -189,7 +189,7 @@ impl<'a> Emitter<'a> {
             self.used_names.insert(c_name.clone());
             self.local_names.insert(param.name.clone(), c_name);
             let ty = self.substitute(&param.ty);
-            if is_pointer_param(&ty, param.mode, &self.sema.table) {
+            if is_pointer_param(&ty, param.mode, self.types) {
                 self.pointer_params.insert(param.name.clone());
             }
         }
@@ -240,7 +240,7 @@ impl<'a> Emitter<'a> {
         };
         let capturing = self
             .sema
-            .closures
+            .closures()
             .get(&site)
             .is_some_and(|closure| !closure.captures.is_empty());
 
@@ -375,12 +375,12 @@ impl<'a> Emitter<'a> {
             .iter()
             .zip(param_names)
             .map(|(param, c_name)| {
-                declarator(&self.substitute(&param.ty), &c_name, &self.sema.table)
+                declarator(&self.substitute(&param.ty), &c_name, self.types)
             })
             .collect();
         let env = capturing.then(|| format!("{} *__env", self.env_struct_name(site)));
         let ret = self.substitute(&function.ret);
-        let signature = function_declarator(&ret, params, symbol, env, &self.sema.table);
+        let signature = function_declarator(&ret, params, symbol, env, self.types);
         format!("static {signature}")
     }
 
@@ -610,7 +610,7 @@ impl<'a> Emitter<'a> {
         let unread = unread_locals(
             function,
             |ty| self.needs_drop(&self.substitute(ty)),
-            |ty| crate::types::is_null_shaped(&self.substitute(ty)),
+            |ty| crate::backend::types::is_null_shaped(&self.substitute(ty)),
             |ty| self.carries_null_value(ty),
             |place| self.resolved_place_ty(place),
         );
@@ -626,7 +626,7 @@ impl<'a> Emitter<'a> {
                 .unwrap_or_else(|| sanitize_identifier(&local.name));
             let ty = self.substitute(&local.ty);
             let empty = self.empty_state(&ty);
-            self.push(&format!("    {} = {};", declarator(&ty, &c_name, &self.sema.table), empty));
+            self.push(&format!("    {} = {};", declarator(&ty, &c_name, self.types), empty));
             // A local the emitted code never reads would otherwise fail
             // `-Wunused-but-set-variable` under `-Werror`, because the hoisted
             // declaration initializes it. A `sizeof` test marks the value as
@@ -643,7 +643,7 @@ impl<'a> Emitter<'a> {
             let empty = self.empty_state(&ty);
             self.push(&format!(
                 "    {} = {};",
-                declarator(&ty, &format!("__cl_tmp{index}"), &self.sema.table),
+                declarator(&ty, &format!("__cl_tmp{index}"), self.types),
                 empty
             ));
             // A compiler temporary may only be written on a path that never
@@ -664,7 +664,7 @@ impl<'a> Emitter<'a> {
             } else {
                 let ret = self.return_ty.clone();
                 let empty = self.empty_state(&ret);
-                self.push(&format!("    {} = {};", declarator(&ret, &result, &self.sema.table), empty));
+                self.push(&format!("    {} = {};", declarator(&ret, &result, self.types), empty));
             }
         }
         // Reference every parameter so an unused one does not fail the
@@ -688,7 +688,7 @@ impl<'a> Emitter<'a> {
     /// Every local, parameter, and temporary contributes its exact size; one
     /// whose size the type table does not model is left out rather than
     /// guessed, so it cannot hide the rest of the frame.
-    fn check_stack_frame(&mut self, function: &'a ir::Function, span: crate::span::Span) {
+    fn check_stack_frame(&mut self, function: &'a ir::Function, span: crate::backend::span::Span) {
         let limit = self.profile.stack_frame_limit();
         let total = frame_bytes(
             function
@@ -697,7 +697,7 @@ impl<'a> Emitter<'a> {
                 .map(|param| &param.ty)
                 .chain(function.locals.iter().map(|local| &local.ty))
                 .chain(function.temps.iter())
-                .map(|ty| self.sema.table.size_of(&self.substitute(ty))),
+                .map(|ty| self.types.size_of(&self.substitute(ty))),
         );
         if total > limit {
             self.warn(
@@ -711,7 +711,7 @@ impl<'a> Emitter<'a> {
     // -- statements -----------------------------------------------------------
 
     /// Emits one IR statement that has a run-time effect.
-    pub(super) fn emit_statement(&mut self, span: crate::span::Span, statement: &Statement) {
+    pub(super) fn emit_statement(&mut self, span: crate::backend::span::Span, statement: &Statement) {
         match statement {
             Statement::Adopt { target, value } => {
                 self.emit_line_directive(span);
@@ -860,9 +860,9 @@ impl<'a> Emitter<'a> {
                 let recorded_target = &target.ty;
                 let resolved_target = self.resolved_place_ty(target);
                 let recorded_known = !recorded_target.is_unknown()
-                    && !crate::types::contains_param(recorded_target);
+                    && !crate::backend::types::contains_param(recorded_target);
                 if !recorded_known
-                    && crate::borrow::is_view_like(&resolved_target)
+                    && crate::backend::borrow::is_view_like(&resolved_target)
                     && !resolved_target.is_fixed_array()
                 {
                     let target_c = self.place(target);
@@ -1022,7 +1022,7 @@ impl<'a> Emitter<'a> {
                     self.push("    {");
                     self.push(&format!(
                         "        {} = {};",
-                        declarator(&ty, &dest, &self.sema.table),
+                        declarator(&ty, &dest, self.types),
                         self.empty_state(&ty)
                     ));
                     self.emit_struct_literal_fields(&dest, &ty, fields);
@@ -1093,7 +1093,7 @@ impl<'a> Emitter<'a> {
                             self.push("    {");
                             self.push(&format!(
                                 "        {} = {target_c};",
-                                declarator(&pointer_ty, &save, &self.sema.table)
+                                declarator(&pointer_ty, &save, self.types)
                             ));
                             if !aliasable {
                                 self.emit_guards(value);
@@ -1155,7 +1155,7 @@ impl<'a> Emitter<'a> {
                         self.push("    {");
                         self.push(&format!(
                             "        {} = {};",
-                            declarator(&ty, &dest, &self.sema.table),
+                            declarator(&ty, &dest, self.types),
                             self.empty_state(&ty)
                         ));
                         self.emit_struct_literal_fields(&dest, &ty, fields);
@@ -1191,7 +1191,7 @@ impl<'a> Emitter<'a> {
                         self.push("    {");
                         self.push(&format!(
                             "        {} = {};",
-                            declarator(&ty, &dest, &self.sema.table),
+                            declarator(&ty, &dest, self.types),
                             self.empty_state(&ty)
                         ));
                         let call = self.call_with_destination(
@@ -1216,7 +1216,7 @@ impl<'a> Emitter<'a> {
                         self.push("    {");
                         self.push(&format!(
                             "        {} = {};",
-                            declarator(&ty, &dest, &self.sema.table),
+                            declarator(&ty, &dest, self.types),
                             self.empty_state(&ty)
                         ));
                         let call =
@@ -1263,7 +1263,7 @@ impl<'a> Emitter<'a> {
                             self.push("    {");
                             self.push(&format!(
                                 "        {} = {};",
-                                declarator(&ty, &dest, &self.sema.table),
+                                declarator(&ty, &dest, self.types),
                                 self.empty_state(&ty)
                             ));
                             self.emit_struct_conditional_assign(
@@ -1330,7 +1330,7 @@ impl<'a> Emitter<'a> {
     /// Emits a call, a discarded expression statement, or a trap intrinsic.
     fn emit_call(
         &mut self,
-        span: crate::span::Span,
+        span: crate::backend::span::Span,
         callee: &str,
         type_args: &[Ty],
         args: &[ir::Value],
@@ -1391,7 +1391,7 @@ impl<'a> Emitter<'a> {
                         self.push("    {");
                         self.push(&format!(
                             "        {} = {};",
-                            declarator(&ty, &dest, &self.sema.table),
+                            declarator(&ty, &dest, self.types),
                             self.empty_state(&ty)
                         ));
                         let call = self.call_with_destination(
@@ -1448,7 +1448,7 @@ impl<'a> Emitter<'a> {
         }
         let ty = self.substitute(&arg.ty);
         let local = self.unique_local("__cl_panic_msg");
-        let decl = declarator(&ty, &local, &self.sema.table);
+        let decl = declarator(&ty, &local, self.types);
         let lowered = self.store_text(arg, &ty);
         self.push("    {");
         self.push(&format!("        {decl} = {lowered};"));
@@ -1479,7 +1479,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// The declared parameter modes of a known user or `ffi` function.
-    pub(super) fn callee_modes(&self, callee: &str) -> Option<Vec<crate::ast::Mode>> {
+    pub(super) fn callee_modes(&self, callee: &str) -> Option<Vec<crate::backend::ast::Mode>> {
         if let Some(info) = self.resolve_function(callee) {
             return Some(info.decl.params.iter().map(|param| param.mode).collect());
         }
@@ -1511,7 +1511,7 @@ impl<'a> Emitter<'a> {
             signature
                 .params
                 .iter()
-                .map(|param| resolve_ty(&param.ty, &[], &self.sema.table))
+                .map(|param| resolve_ty(&param.ty, &[], self.types))
                 .collect()
         })
     }
@@ -1650,7 +1650,7 @@ impl<'a> Emitter<'a> {
             }
         }
         let site = self.function?.lambda_site?;
-        let closure = self.sema.closures.get(&site)?;
+        let closure = self.sema.closures().get(&site)?;
         let capture = closure
             .captures
             .iter()
@@ -1833,7 +1833,7 @@ impl<'a> Emitter<'a> {
     /// may be the very handle another binding owns. A type parameter or an
     /// unknown type is assumed to hold one.
     fn type_holds_handle(&self, ty: &Ty) -> bool {
-        self.sema.table.holds_handle(&self.substitute(ty))
+        self.types.holds_handle(&self.substitute(ty))
     }
 
     /// True when an owning store through `pointer` must evaluate `value`
@@ -1875,7 +1875,7 @@ impl<'a> Emitter<'a> {
     /// Any other owned handle (a file, a window, a user handle) is opaque:
     /// safe code cannot derive a string or array view from it.
     fn type_viewable(&self, ty: &Ty) -> bool {
-        self.sema.table.viewable(&self.substitute(ty))
+        self.types.viewable(&self.substitute(ty))
     }
 
     /// True when a value of `ty` can hold a view or a pointer, and so can
@@ -1888,10 +1888,10 @@ impl<'a> Emitter<'a> {
     /// its type arguments as well as its fields (a growable array of views
     /// stores them behind a handle).
     fn type_reaches_storage(&self, ty: &Ty, views: bool) -> bool {
-        self.sema.table.reaches_storage(&self.substitute(ty), views)
+        self.types.reaches_storage(&self.substitute(ty), views)
     }
 
-    fn emit_assign(&mut self, span: crate::span::Span, target: &Place, value: &Value) {
+    fn emit_assign(&mut self, span: crate::backend::span::Span, target: &Place, value: &Value) {
         let ty = self.resolved_place_ty(target);
         self.emit_line_directive(span);
         if ty.is_fixed_array() {
@@ -2037,7 +2037,7 @@ impl<'a> Emitter<'a> {
             let lowered = self.store_text(value, &ty);
             self.push(&format!(
                 "        {} = {lowered};",
-                declarator(&ty, &fresh, &self.sema.table)
+                declarator(&ty, &fresh, self.types)
             ));
             self.emit_drop(target);
             self.push(&format!("        {target_c} = {fresh};"));
@@ -2051,7 +2051,7 @@ impl<'a> Emitter<'a> {
             self.push("    {");
             self.push(&format!(
                 "        {} = {};",
-                declarator(&ty, &save, &self.sema.table),
+                declarator(&ty, &save, self.types),
                 target_c
             ));
             self.emit_guards(value);
@@ -2124,8 +2124,8 @@ impl<'a> Emitter<'a> {
             self.push(&format!(
                 "    memcpy({target_value}, {source_value}, {bytes});"
             ));
-        } else if crate::types::is_null_shaped(&self.resolved_place_ty(source))
-            && !crate::types::is_null_shaped(&self.resolved_place_ty(target))
+        } else if crate::backend::types::is_null_shaped(&self.resolved_place_ty(source))
+            && !crate::backend::types::is_null_shaped(&self.resolved_place_ty(target))
             && self.carries_null_value(&self.resolved_place_ty(target))
         {
             // A null-shaped source lowers to the target's own empty
@@ -2235,7 +2235,7 @@ impl<'a> Emitter<'a> {
                     self.push("    {");
                     self.push(&format!(
                         "        {} = {};",
-                        declarator(ty, &rhs, &self.sema.table),
+                        declarator(ty, &rhs, self.types),
                         self.empty_state(ty)
                     ));
                     let rhs_target = ArrayTarget::object(&rhs);
@@ -2243,7 +2243,7 @@ impl<'a> Emitter<'a> {
                     let save = self.unique_local("__cl_save");
                     self.push(&format!(
                         "        {} = {};",
-                        declarator(ty, &save, &self.sema.table),
+                        declarator(ty, &save, self.types),
                         self.empty_state(ty)
                     ));
                     self.push(&format!(
@@ -2280,7 +2280,7 @@ impl<'a> Emitter<'a> {
                     self.push("    {");
                     self.push(&format!(
                         "        {} = {};",
-                        declarator(ty, &rhs, &self.sema.table),
+                        declarator(ty, &rhs, self.types),
                         self.empty_state(ty)
                     ));
                     let rhs_target = ArrayTarget::object(&rhs);
@@ -2317,7 +2317,7 @@ impl<'a> Emitter<'a> {
             self.push("    {");
             self.push(&format!(
                 "        {} = {};",
-                declarator(ty, &temp, &self.sema.table),
+                declarator(ty, &temp, self.types),
                 self.empty_state(ty)
             ));
             let call =
@@ -2346,7 +2346,7 @@ impl<'a> Emitter<'a> {
             self.push("    {");
             self.push(&format!(
                 "        {} = {};",
-                declarator(ty, &temp, &self.sema.table),
+                declarator(ty, &temp, self.types),
                 self.empty_state(ty)
             ));
             let call = self.closure_call_with_destination(callable, args, Some(&temp));
@@ -2398,7 +2398,7 @@ impl<'a> Emitter<'a> {
         self.push("    {");
         self.push(&format!(
             "        {} = {};",
-            declarator(ty, &save, &self.sema.table),
+            declarator(ty, &save, self.types),
             self.empty_state(ty)
         ));
         self.push(&format!(
@@ -2495,7 +2495,7 @@ impl<'a> Emitter<'a> {
         self.push("    {");
         self.push(&format!(
             "        {} = {};",
-            declarator(ty, &save, &self.sema.table),
+            declarator(ty, &save, self.types),
             self.empty_state(ty)
         ));
         self.push(&format!(
@@ -2624,7 +2624,7 @@ impl<'a> Emitter<'a> {
             self.push("    {");
             self.push(&format!(
                 "        {} = {};",
-                declarator(ty, &dest, &self.sema.table),
+                declarator(ty, &dest, self.types),
                 self.empty_state(ty)
             ));
             target = Some(ArrayTarget::object(&dest));
@@ -2927,7 +2927,7 @@ impl<'a> Emitter<'a> {
                     let rhs = self.unique_local("__cl_rhs");
                     self.push(&format!(
                         "                {} = {};",
-                        declarator(ty, &rhs, &self.sema.table),
+                        declarator(ty, &rhs, self.types),
                         self.empty_state(ty)
                     ));
                     let rhs_target = ArrayTarget::object(&rhs);
@@ -2953,7 +2953,7 @@ impl<'a> Emitter<'a> {
                 let temp = self.unique_local("__cl_arm");
                 self.push(&format!(
                     "                {} = {};",
-                    declarator(ty, &temp, &self.sema.table),
+                    declarator(ty, &temp, self.types),
                     self.empty_state(ty)
                 ));
                 if let Some(receiver) = receiver.as_deref() {
@@ -2980,7 +2980,7 @@ impl<'a> Emitter<'a> {
                 let temp = self.unique_local("__cl_arm");
                 self.push(&format!(
                     "                {} = {};",
-                    declarator(ty, &temp, &self.sema.table),
+                    declarator(ty, &temp, self.types),
                     self.empty_state(ty)
                 ));
                 self.emit_guards(callable);
@@ -3120,7 +3120,7 @@ impl<'a> Emitter<'a> {
                 self.push("        {");
                 self.push(&format!(
                     "            {} = {};",
-                    declarator(ty, &local, &self.sema.table),
+                    declarator(ty, &local, self.types),
                     self.empty_state(ty)
                 ));
                 self.emit_struct_literal_fields(&local, ty, fields);
@@ -3295,7 +3295,7 @@ impl<'a> Emitter<'a> {
         self.push("    {");
         self.push(&format!(
             "        {} = {};",
-            declarator(ty, &local, &self.sema.table),
+            declarator(ty, &local, self.types),
             self.empty_state(ty)
         ));
         self.emit_struct_literal_fields(&local, ty, fields);
@@ -3426,7 +3426,7 @@ impl<'a> Emitter<'a> {
         self.push("    {");
         self.push(&format!(
             "        {} = {};",
-            declarator(ty, &save, &self.sema.table),
+            declarator(ty, &save, self.types),
             target_c
         ));
         self.emit_conditional_move_store(
@@ -3607,7 +3607,7 @@ impl<'a> Emitter<'a> {
             self.push("            {");
             self.push(&format!(
                 "                {} = {};",
-                declarator(ty, &local, &self.sema.table),
+                declarator(ty, &local, self.types),
                 self.empty_state(ty)
             ));
             self.emit_struct_literal_fields(&local, ty, fields);
@@ -4083,7 +4083,7 @@ impl<'a> Emitter<'a> {
     /// zeroed afterwards so its handles are not released a second time.
     fn emit_fixed_array_call_assign(
         &mut self,
-        span: crate::span::Span,
+        span: crate::backend::span::Span,
         target: &Place,
         ty: &Ty,
         callee: &str,
@@ -4107,7 +4107,7 @@ impl<'a> Emitter<'a> {
         self.push("    {");
         self.push(&format!(
             "        {} = {};",
-            declarator(ty, &temp, &self.sema.table),
+            declarator(ty, &temp, self.types),
             self.empty_state(ty)
         ));
         let call = self.call_with_destination(callee, type_args, args, receiver, &temp);
@@ -4257,7 +4257,7 @@ impl<'a> Emitter<'a> {
         // the shape keeps the value's own rendering.
         if self.is_null_shaped(value)
             && !matches!(value.kind, ValueKind::Conditional { .. })
-            && !crate::types::is_null_shaped(&self.substitute(ty))
+            && !crate::backend::types::is_null_shaped(&self.substitute(ty))
             && self.carries_null_value(ty)
         {
             let empty = self.null_value(ty);
@@ -4388,7 +4388,7 @@ impl<'a> Emitter<'a> {
             let row = self.unique_local("__cl_fillrow");
             self.push(&format!(
                 "    {} = {};",
-                declarator(ty, &row, &self.sema.table),
+                declarator(ty, &row, self.types),
                 self.empty_state(ty)
             ));
             let row_target = ArrayTarget::object(&row);
@@ -4526,7 +4526,7 @@ impl<'a> Emitter<'a> {
         let threshold = if constant.is_some()
             && matches!(
                 element.kind,
-                TyKind::Scalar(crate::ast::ScalarType::U8 | crate::ast::ScalarType::I8)
+                TyKind::Scalar(crate::backend::ast::ScalarType::U8 | crate::backend::ast::ScalarType::I8)
             )
         {
             FILL_COMPACT_THRESHOLD
@@ -4670,7 +4670,7 @@ impl<'a> Emitter<'a> {
             let row = self.unique_local("__cl_fillrow");
             self.push(&format!(
                 "    {} = {};",
-                declarator(element_ty, &row, &self.sema.table),
+                declarator(element_ty, &row, self.types),
                 self.empty_state(element_ty)
             ));
             let row_target = ArrayTarget::object(&row);
@@ -4713,13 +4713,13 @@ impl<'a> Emitter<'a> {
             else_value,
         } = &fill.kind
         {
-            if self.sema.table.duplicable(element)
+            if self.types.duplicable(element)
                 && self.conditional_struct_needs_stores(element, then_value, else_value)
             {
                 let local = self.unique_local("__cl_fill");
                 self.push(&format!(
                     "    {} = {};",
-                    declarator(element, &local, &self.sema.table),
+                    declarator(element, &local, self.types),
                     self.empty_state(element)
                 ));
                 self.emit_struct_conditional_assign(
@@ -4743,13 +4743,13 @@ impl<'a> Emitter<'a> {
         // direct expression form would render the compound literal once per
         // element and evaluate its fields out of source order.
         if let ValueKind::StructLit { name, fields } = &fill.kind {
-            if self.sema.table.duplicable(element)
+            if self.types.duplicable(element)
                 && self.struct_literal_needs_stores(name, fields)
             {
                 let local = self.unique_local("__cl_fill");
                 self.push(&format!(
                     "    {} = {};",
-                    declarator(element, &local, &self.sema.table),
+                    declarator(element, &local, self.types),
                     self.empty_state(element)
                 ));
                 self.emit_struct_literal_fields(&local, element, fields);
@@ -4795,7 +4795,7 @@ impl<'a> Emitter<'a> {
         let local = self.unique_local("__cl_fill");
         self.push(&format!(
             "    {} = {};",
-            declarator(element, &local, &self.sema.table),
+            declarator(element, &local, self.types),
             self.empty_state(element)
         ));
         let lowered = self.store_text(fill, element);
@@ -4832,7 +4832,7 @@ impl<'a> Emitter<'a> {
         if let Some(constant) = constant {
             if matches!(
                 element.kind,
-                TyKind::Scalar(crate::ast::ScalarType::U8 | crate::ast::ScalarType::I8)
+                TyKind::Scalar(crate::backend::ast::ScalarType::U8 | crate::backend::ast::ScalarType::I8)
             ) {
                 self.push(&format!(
                     "    memset(&({}[{prefix}]), {constant}, {covered});",

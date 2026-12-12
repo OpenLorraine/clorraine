@@ -5,9 +5,9 @@
 //! built-ins and the compiler-known view builders `rawSlice`, `rawStr`, and
 //! `slice` here so the view struct and its bounds guard live in one place.
 
-use crate::ast::Mode;
-use crate::ir::{PlaceBase, Value, ValueKind};
-use crate::types::{contains_param, Ty, TyKind};
+use crate::backend::ast::Mode;
+use crate::backend::ir::{PlaceBase, Value, ValueKind};
+use crate::backend::types::{contains_param, Ty, TyKind};
 
 use super::render::escape_c_string;
 use super::types::{c_type, declarator, is_pointer_param, is_struct_view, type_key};
@@ -191,7 +191,7 @@ impl Emitter<'_> {
                 let text = if ffi_abi || (func_ty.is_none() && !user_call) {
                     match expected {
                         Some(expected) if matches!(expected.kind, TyKind::Func(_)) => {
-                            let language = c_type(expected, &self.sema.table);
+                            let language = c_type(expected, self.types);
                             let abi = self.ffi_c_type(expected);
                             if language == abi {
                                 text
@@ -241,14 +241,14 @@ impl Emitter<'_> {
                 } else {
                     match expected.filter(|expected| !contains_param(expected)) {
                         Some(expected) => {
-                            is_pointer_param(expected, mode.unwrap_or(Mode::None), &self.sema.table)
+                            is_pointer_param(expected, mode.unwrap_or(Mode::None), self.types)
                         }
                         None => {
                             user_call
                                 && is_pointer_param(
                                     &self.substitute(&arg.ty),
                                     mode.unwrap_or(Mode::None),
-                                    &self.sema.table,
+                                    self.types,
                                 )
                         }
                     }
@@ -495,7 +495,7 @@ impl Emitter<'_> {
                         .unwrap_or_default();
                     format!(
                         "offsetof({}, {})",
-                        c_type(&ty, &self.sema.table),
+                        c_type(&ty, self.types),
                         super::member_c_name(&field)
                     )
                 }
@@ -518,16 +518,16 @@ impl Emitter<'_> {
                             // fixed array spells its element's C type with the
                             // extents appended.
                             if matches!(element.kind, TyKind::Func(_)) {
-                                format!("sizeof({})", declarator(&ty, "", &self.sema.table))
+                                format!("sizeof({})", declarator(&ty, "", self.types))
                             } else {
-                                let mut text = c_type(element, &self.sema.table);
+                                let mut text = c_type(element, self.types);
                                 for extent in extents.iter().flatten() {
                                     text.push_str(&format!("[{extent}]"));
                                 }
                                 format!("sizeof({text})")
                             }
                         }
-                        _ => format!("sizeof({})", c_type(&ty, &self.sema.table)),
+                        _ => format!("sizeof({})", c_type(&ty, self.types)),
                     }
                 }
                 None => "0".to_owned(),

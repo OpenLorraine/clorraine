@@ -20,10 +20,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::borrow::is_view;
-use crate::ir::Place;
-use crate::types::facts::graph::Graph;
-use crate::types::{contains_param, substitute_instance, type_key, Ty, TyKind};
+use crate::backend::borrow::is_view;
+use crate::backend::ir::Place;
+use crate::backend::types::Graph;
+use crate::backend::types::{contains_param, substitute_instance, type_key, Ty, TyKind};
 
 use super::Emitter;
 
@@ -169,14 +169,12 @@ impl<'a> Emitter<'a> {
     /// this, so a field is never released twice.
     pub(super) fn emit_struct_drop(&mut self, c_name: &str, name: &str, args: &[Ty]) {
         let fields = self
-            .sema
-            .table
+            .types
             .struct_fields(name)
             .map(<[(String, Ty)]>::to_vec)
             .unwrap_or_default();
         let params = self
-            .sema
-            .table
+            .types
             .struct_type_params(name)
             .unwrap_or(&[])
             .to_vec();
@@ -215,7 +213,7 @@ impl<'a> Emitter<'a> {
     /// loop locals are unique, so a user local of the same name is not shadowed.
     fn emit_growable_array_drop(&mut self, c_name: &str, element: &Ty) {
         let data = format!("{c_name}.data");
-        let element_c = super::types::c_type(element, &self.sema.table);
+        let element_c = super::types::c_type(element, self.types);
         let elems = self.unique_local("__cl_elems");
         let index = self.unique_local("__cl_i");
         self.push(&format!("    if ({data}) {{"));
@@ -315,14 +313,12 @@ impl<'a> Emitter<'a> {
     /// Renders the owned fields of a struct as one comma expression.
     fn struct_drop_expr(&self, c_name: &str, name: &str, args: &[Ty]) -> Option<String> {
         let fields = self
-            .sema
-            .table
+            .types
             .struct_fields(name)
             .map(<[(String, Ty)]>::to_vec)
             .unwrap_or_default();
         let params = self
-            .sema
-            .table
+            .types
             .struct_type_params(name)
             .unwrap_or(&[])
             .to_vec();
@@ -352,12 +348,12 @@ impl<'a> Emitter<'a> {
     /// old value with a byte copy of its own, so the no-scratch answer here
     /// stays correct.
     pub(super) fn emits_drop(&self, ty: &Ty) -> bool {
-        self.needs_drop(ty) && self.sema.table.emits_drop(ty)
+        self.needs_drop(ty) && self.types.emits_drop(ty)
     }
 
     /// True when a value of this type needs a drop.
     pub(super) fn needs_drop(&self, ty: &Ty) -> bool {
-        !self.sema.table.duplicable(ty)
+        !self.types.duplicable(ty)
             && !is_view(ty)
             && !ty.is_unknown()
             && !ty.is_param()
@@ -509,15 +505,15 @@ impl<'a> Emitter<'a> {
                 roots.push(Ty::struct_(decl.name.clone()));
             }
         }
-        for instance in self.ownership.monomorphization.struct_instances() {
+        for instance in self.ownership.struct_instances() {
             roots.push(Ty::struct_with(instance.name.clone(), instance.args.clone()));
         }
-        roots.extend(self.ownership.monomorphization.boxes().iter().cloned());
-        let mut bodies: Vec<(&crate::ir::Function, BTreeMap<String, Ty>)> = Vec::new();
-        for function in &self.ownership.functions {
+        roots.extend(self.ownership.boxes().iter().cloned());
+        let mut bodies: Vec<(&crate::backend::ir::Function, BTreeMap<String, Ty>)> = Vec::new();
+        for function in self.ownership.functions() {
             bodies.push((function, BTreeMap::new()));
         }
-        for instance in self.ownership.monomorphization.instances() {
+        for instance in self.ownership.instances() {
             let Some(info) = self.first_function_by_name(&instance.function) else {
                 continue;
             };
@@ -598,9 +594,8 @@ impl<'a> Emitter<'a> {
     /// The field types of a struct instance, in declaration order, as its
     /// drop substitutes them.
     fn drop_fields(&self, name: &str, args: &[Ty]) -> Vec<Ty> {
-        let params = self.sema.table.struct_type_params(name).unwrap_or(&[]);
-        self.sema
-            .table
+        let params = self.types.struct_type_params(name).unwrap_or(&[]);
+        self.types
             .struct_fields(name)
             .unwrap_or(&[])
             .iter()
@@ -619,7 +614,7 @@ impl<'a> Emitter<'a> {
         }
         let identity = self
             .ownership
-            .deleter_identities
+            .deleter_identities()
             .get(handle)
             .unwrap_or_else(|| panic!("handle '{handle}' has no resolved deleter"));
         if identity.ffi {
@@ -710,7 +705,7 @@ mod plan_tests {
             let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
             let loaded = analysis.loaded.as_ref().expect("a loaded program");
             let mut diagnostics = Diagnostics::new(false, None);
-            let mut emitter = Emitter::new(loaded, sema, ownership, Profile::Host, &analysis.sources, &mut diagnostics);
+            let mut emitter = Emitter::new(crate::backend::Lowered::new(loaded, sema, ownership, &analysis.sources), Profile::Host, crate::backend::Reports::new(&mut diagnostics));
             let plan = emitter.compute_drop_plan_with(forced);
             emitter.drop_plan_cache = std::cell::OnceCell::from(plan);
             check(&emitter);

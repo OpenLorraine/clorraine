@@ -14,8 +14,8 @@
 
 ## D2 — Facade (AR-04, AR-06, AR-13, AR-14)
 
-- `crate::backend` (phase 2) / `clc_front::backend` (phase 3): views `Program`, `Types`, `Modules`, `Ownership`, `Sema`, `Consts`, `Sources` (source locations and paths), plus re-exported raw items and wrapped front-end functions.
-- `codegen` and `abi` non-test code names only `crate::backend::…`; free helpers take `Types<'_>` (12 `&TypeTable` parameters today, 108 `&self.sema.table` arguments). `Types::new(&TypeTable)` is a recorded `constructor` (AR-13); unconverted modules call converted helpers through it during conversion, and afterwards only `Program` and the moved tests use it.
+- `crate::backend` (phase 2) / `clc_front::backend` (phase 3): views `Lowered`, `Types`, `Modules`, `Ownership`, `Sema`, `Consts`, `Sources` (source locations and paths), plus re-exported raw items and wrapped front-end functions.
+- `codegen` and `abi` non-test code names only `crate::backend::…`; free helpers take `Types<'_>` (12 `&TypeTable` parameters today, 108 `&self.sema.table` arguments). `Types::new(&TypeTable)` is a recorded `constructor` (AR-13); unconverted modules call converted helpers through it during conversion, and afterwards only `Lowered` and the moved tests use it.
 - `Diagnostics` and `Profile` are passed to `emit` directly as `raw` items (reports and profile facts the backend needs).
 - `pub(crate)` types that become raw items (`own::OperandClass`, `types::facts::graph::Graph`, …) are made `pub` items in place (their modules stay as they are); `pub(crate)` functions are wrapped by facade functions (AR-14).
 - `ALLOWLIST`: see AR-06.
@@ -24,7 +24,7 @@
 
 - `compiler/front/` (`clc-front`), `compiler/cbackend/` (`clc-cbackend`), `compiler/` (`clc`) per RD-01's table; each `Cargo.toml` has a literal `version = "1.5.0"` line (no workspace inheritance; `Makefile:35`, `stage.mjs`, `acceptance.sh`, `publish-vscode.yml` read `compiler/Cargo.toml` and keep working); `clc-cbackend` has `[lib] doctest = false`, and the doctest at `codegen.rs:1571` becomes a unit test; the doctests at `stack.rs:38` and `types/mod.rs:862` get `clc_front::` paths.
 - `include_str!` paths updated (stdlib, spec registry, shims, C name data); `#line` text unchanged.
-- `test_support` module in `clc-cbackend`, `#[doc(hidden)]`, behind feature `test-support`, enabled only by `clc`'s `[dev-dependencies]`; it provides `pub` wrapper functions over the `pub(crate)` internals the moved tests call (`with_emitter`, `drop_expr_text`, `planned_drop_helpers`, `unordered_struct_units`, `order_struct_units`, a `StructUnit` builder, …) that take `Program`/`Profile`/`Diagnostics` and return data, since methods and fields cannot be re-exported (AR-13).
+- `test_support` module in `clc-cbackend`, `#[doc(hidden)]`, behind feature `test-support`, enabled only by `clc`'s `[dev-dependencies]`; it provides `pub` wrapper functions over the `pub(crate)` internals the moved tests call (`with_emitter`, `drop_expr_text`, `planned_drop_helpers`, `unordered_struct_units`, `order_struct_units`, a `StructUnit` builder, …) that take `Lowered`/`Profile`/`Diagnostics` and return data, since methods and fields cannot be re-exported (AR-13).
 - Re-exports in `clc` keep every `clc::…` path tests use.
 
 ## D4 — Enforcement (AR-07)

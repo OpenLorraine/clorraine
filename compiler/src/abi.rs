@@ -5,7 +5,7 @@
 //! parameter mode is semantic and never shapes the prototype. The mapping is
 //! the table in the codegen contract, implemented literally.
 
-use crate::types::{Ty, TyKind};
+use crate::backend::types::{Ty, TyKind};
 
 /// The C ABI type a handle name maps to, when a contract names one.
 ///
@@ -38,7 +38,7 @@ pub fn ffi_type(ty: &Ty) -> String {
 /// `enum_backing` is the declared scalar of a named enum, when the caller can
 /// resolve it. An enum always lowers to its backing type; the fallback is the
 /// fixed-width `i32` the emitter uses when the backing is unknown.
-pub fn ffi_type_with(ty: &Ty, enum_backing: Option<crate::ast::ScalarType>) -> String {
+pub fn ffi_type_with(ty: &Ty, enum_backing: Option<crate::backend::ast::ScalarType>) -> String {
     match &ty.kind {
         TyKind::Void => "void".to_owned(),
         TyKind::Str | TyKind::StaticStr | TyKind::CString => {
@@ -76,7 +76,7 @@ pub fn ffi_type_with(ty: &Ty, enum_backing: Option<crate::ast::ScalarType>) -> S
 /// type like `void (*)(void)` is a valid parameter type in a prototype, which
 /// is all the caller needs; a declarator with a name uses
 /// [`crate::codegen`]'s own spelling.
-fn ffi_function_pointer(signature: &crate::types::FuncTy) -> String {
+fn ffi_function_pointer(signature: &crate::backend::types::FuncTy) -> String {
     let returns = ffi_type(&signature.returns);
     let params: Vec<String> = signature
         .params
@@ -91,8 +91,8 @@ fn ffi_function_pointer(signature: &crate::types::FuncTy) -> String {
 }
 
 /// The fixed-width C typedef of a scalar, as the ABI table spells it.
-pub fn scalar_c_type(scalar: crate::ast::ScalarType) -> &'static str {
-    use crate::ast::ScalarType::*;
+pub fn scalar_c_type(scalar: crate::backend::ast::ScalarType) -> &'static str {
+    use crate::backend::ast::ScalarType::*;
     match scalar {
         I8 => "BYTE",
         I16 => "WORD",
@@ -113,7 +113,7 @@ pub fn scalar_c_type(scalar: crate::ast::ScalarType) -> &'static str {
 /// The type emitter only reaches here for a well-formed program, where the
 /// enum's explicit backing scalar is recorded and passed in. The fallback
 /// keeps the emitter total for an unknown backing.
-fn enum_backing_c_type(backing: Option<crate::ast::ScalarType>) -> &'static str {
+fn enum_backing_c_type(backing: Option<crate::backend::ast::ScalarType>) -> &'static str {
     backing.map(scalar_c_type).unwrap_or("i32")
 }
 

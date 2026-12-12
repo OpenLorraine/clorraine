@@ -46,7 +46,7 @@ use crate::ast::{Block, ElseBranch, ForInit, IntrinsicArg, LambdaBody, Stmt, Swi
 
 /// How an operand constrains the order of its siblings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum OperandClass {
+pub enum OperandClass {
     /// Changes program state or runs code.
     Effect,
     /// Can stop the program with a runtime fault.
@@ -62,7 +62,7 @@ impl OperandClass {
     ///
     /// An effect anywhere wins, then a trap; the result is stable only when
     /// both parts are.
-    pub(crate) fn join(self, other: OperandClass) -> OperandClass {
+    pub fn join(self, other: OperandClass) -> OperandClass {
         use OperandClass::*;
         match (self, other) {
             (Effect, _) | (_, Effect) => Effect,

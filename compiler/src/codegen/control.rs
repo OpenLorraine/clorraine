@@ -24,7 +24,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::ir::{
+use crate::backend::ir::{
     self, BlockId, BranchShape, LoopKind, Statement, Terminator, Value, ValueKind,
 };
 
@@ -148,7 +148,7 @@ impl<'a> Emitter<'a> {
         self.value_aliases.clear();
         self.prefill_branch_depth = 0;
         if let ValueKind::Binary {
-            op: crate::ast::BinaryOp::LogicalAnd,
+            op: crate::backend::ast::BinaryOp::LogicalAnd,
             left,
             right,
         } = &condition.kind
@@ -189,7 +189,7 @@ impl<'a> Emitter<'a> {
     /// violation). Returns false when the value does not have that shape.
     pub(super) fn emit_split_condition_store(&mut self, target: &str, value: &Value) -> bool {
         let ValueKind::Binary {
-            op: crate::ast::BinaryOp::LogicalAnd,
+            op: crate::backend::ast::BinaryOp::LogicalAnd,
             left,
             right,
         } = &value.kind
@@ -449,7 +449,7 @@ impl<'a> Emitter<'a> {
     /// Prints a branch with no structured form as a label-and-`goto` pair.
     fn emit_plain_branch(
         &mut self,
-        span: crate::span::Span,
+        span: crate::backend::span::Span,
         condition: &Value,
         on_true: BlockId,
         on_false: BlockId,
@@ -473,7 +473,7 @@ impl<'a> Emitter<'a> {
     fn emit_conditional(
         &mut self,
         function: &'a ir::Function,
-        span: crate::span::Span,
+        span: crate::backend::span::Span,
         condition: &Value,
         on_true: BlockId,
         on_false: BlockId,
@@ -619,7 +619,7 @@ impl<'a> Emitter<'a> {
     fn emit_switch(
         &mut self,
         function: &'a ir::Function,
-        span: crate::span::Span,
+        span: crate::backend::span::Span,
         value: &Value,
         arms: &[(Value, BlockId)],
         default: BlockId,

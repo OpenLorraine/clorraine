@@ -5,13 +5,13 @@
 //! names in a global initializer, transitively; independent modules break ties
 //! on the dotted module name compared byte-wise, so the order is deterministic.
 //! Inside one module the globals follow the same read relation read from
-//! [`crate::init_graph`], with declaration order as the tie break. A dependency
+//! [`crate::backend::init_graph`], with declaration order as the tie break. A dependency
 //! cycle is rejected before codegen, but the walks stay total and fall back to
 //! source order rather than looping.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ast::{Expr, Item};
+use crate::backend::ast::{Expr, Item};
 
 use super::Emitter;
 
@@ -22,8 +22,8 @@ impl<'a> Emitter<'a> {
     /// global initializer, transitively; independent modules break ties on the
     /// dotted name compared byte-wise, so the order is deterministic.
     pub(super) fn init_order(&self) -> Vec<String> {
-        let modules: Vec<String> = self.loaded.modules.keys().cloned().collect();
-        let prereqs = crate::init_graph::module_dependencies(self.loaded);
+        let modules: Vec<String> = self.modules.modules().keys().cloned().collect();
+        let prereqs = crate::backend::init_graph::module_dependencies(self.modules);
 
         let mut order: Vec<String> = Vec::new();
         let mut done: BTreeSet<String> = BTreeSet::new();
@@ -67,7 +67,7 @@ impl<'a> Emitter<'a> {
     /// `const`-only cycle is legal, so a blocked walk falls back to the
     /// remaining declaration order instead of looping.
     pub(super) fn global_init_order(&self, module_name: &str) -> Vec<(String, &'a Expr)> {
-        let Some(module) = self.loaded.module(module_name) else {
+        let Some(module) = self.modules.module(module_name) else {
             return Vec::new();
         };
         let entries: Vec<(String, &'a Expr)> = module
@@ -92,7 +92,7 @@ impl<'a> Emitter<'a> {
         let mut reads: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); entries.len()];
         for (position, (_, value)) in entries.iter().enumerate() {
             for (read_module, name) in
-                crate::init_graph::global_reads(self.loaded, module, value)
+                crate::backend::init_graph::global_reads(self.modules, module, value)
             {
                 if read_module != module_name {
                     continue;
