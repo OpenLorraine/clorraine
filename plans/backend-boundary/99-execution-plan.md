@@ -3,14 +3,14 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-12
-> **Progress**: 0/16 tasks (0%)
+> **Progress**: 0/18 tasks (0%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `a965a141` (`develop`)
-> **Plan baseline tree**: recorded at execution start (the plan commit)
+> **Plan baseline commit**: recorded at execution start (the preflight commit); every `BASE=` below is a commit
 
 ## Overview
 
-Build the emission-diff proof first, convert the emitter to facade views inside the one crate, split the crates, then enforce and document the boundary. Every phase is byte-identical (requirements AR-08).
+Build the emission-diff proof first, convert the emitter to facade views inside the one crate, split the crates with their gate rules, then enforce and document the boundary. Every phase is byte-identical (requirements AR-08).
 
 **🚨 Update this document after EACH completed task!**
 
@@ -20,57 +20,67 @@ Build the emission-diff proof first, convert the emitter to facade views inside 
 |---|---|---:|
 | 1 | Emission-diff tool | 3 |
 | 2 | Facade views in one crate | 4 |
-| 3 | Crate split | 4 |
-| 4 | Enforcement, gate rules, docs | 4 |
+| 3 | Crate split and gate rules | 5 |
+| 4 | Boundary enforcement and docs | 5 |
 | 5 | Close-out | 1 |
 
-**Total: 16 tasks across 5 phases**
+**Total: 18 tasks across 5 phases**
 
 > **⚠️ EXECUTION RULE:** these checkboxes are the single source of truth. Mark `[~]` with an `implemented:` time, `[x]` with a `completed:` time after verification, `[!]` with `Blocked:` and a reason. Take every time from the clock.
 
 ### Start conditions
 
-Record the plan baseline tree. Run probes and gates with `timeout`, `nice`, `ulimit -f 1048576`, scratch under `build/tmp/g1`, at most two reviewers at a time, no worktree writes during a gate. Re-evaluate the known limitations after every task. Every phase ends with `make emission-diff BASE=<plan baseline>` reporting 0 differences.
+Record the plan baseline commit. Run probes and gates with `timeout`, `nice`, `ulimit -f 1048576`, scratch under `build/tmp/g1`, at most two reviewers at a time, no worktree writes during a gate. Re-evaluate the known limitations after every task. Every phase ends with `make emission-diff BASE=<plan baseline>` reporting 0 differences and 0 panics.
 
 ## Phase 1: Emission-diff tool
 
 > **Reasoning**: medium — new std-only tool with fake-compiler tests
 
-- [ ] 1.1.1 [spec-author] Write ST-01 (`tools/emission/tests/`) with fake compilers; red against the missing tool. (R1)
-- [ ] 1.2.1 Implement `tools/emission/emission_diff.py` (D1), `make emission-diff`, `make emission-diff-test` (in `make check`), and its `gate.py` rule; ST-01 green; run it base = head (`a965a141`) for a full-input 0-difference baseline and record the job count. (R1)
+- [ ] 1.1.1 [spec-author] Write ST-01 (`tools/emission/tests/`); red against the missing tool; record the task-verify count. (R1)
+- [ ] 1.2.1 Implement D1 (tool, `emission-diff`, `emission-diff-test` in `make check`, gate rule with `LEG_ORDER`/`SUBSUMED_BY`); ST-01 green; run `make emission-diff BASE=<plan baseline>` on the unchanged tree and record jobs per mode and run time. (R1)
 - [ ] 1.3.1 Correctness review; `make gate BASE=<phase 1 baseline>`; commit.
+
+**Verify (gate)**: `make gate BASE=<phase 1 baseline>`
 
 ## Phase 2: Facade views in one crate
 
 > **Reasoning**: xhigh — touches every emitter module; byte identity is the contract
 
-- [ ] 2.1.1 [spec-author] Write the in-crate allowlist unit test (ST-05 cases against `crate::backend`) and the facade-only check for `codegen`/`abi` (`crate::` paths outside `crate::backend`, `crate::codegen`, `crate::abi`); red against today's tree. (R2, R3)
-- [ ] 2.2.1 Implement `crate::backend` (D2): `Program`, `Types`, `Modules`, `Ownership`, `Sema`, `Consts`, the wrapped front-end functions, and `ALLOWLIST`; `emit` takes `Program`; the driver builds it. (R2, R3)
-- [ ] 2.2.2 Convert `codegen` and `abi` module by module to the facade (free helpers take `Types<'_>`), each step byte-identical by `make emission-diff`; ST-05 and the facade-only check green. (R2)
-- [ ] 2.3.1 Correctness review + emission-integrity audit; `make gate BASE=<phase 2 baseline>` and `make emission-diff BASE=<plan baseline>`; commit.
+- [ ] 2.1.1 [spec-author] Write the in-crate allowlist unit test (ST-05 cases against `crate::backend`, with fixture facades) and the facade-only check for `codegen`/`abi` non-test code (`crate::` paths outside `crate::backend`, `crate::codegen`, `crate::abi`, and `super::` paths leaving them; `cfg(test)` modules exempt from the scan until 3.2.2, AR-13); red against today's tree; record the task-verify count. (R2, R3)
+- [ ] 2.2.1 Implement `crate::backend` (D2): views, raw items (making `pub(crate)` types `pub` in place, AR-14), wrapped functions, the `Types::new` constructor, `ALLOWLIST` (AR-06 kinds incl. `function`, `variant`, `member`), counts; `emit` takes `Program`, `Profile`, `Diagnostics`; the driver builds `Program`; the backend test modules' call sites follow the changed signatures (AR-13). (R2, R3)
+- [ ] 2.2.2 Convert `codegen` and `abi` non-test code module by module to the facade (test modules' call sites and imports follow), running `make emission-diff BASE=<plan baseline>` after each module; ST-05 and the facade-only check green; `cargo test -p clc --lib` green. (R2)
+- [ ] 2.3.1 Correctness review + emission-integrity audit, then memory-safety audit (AGENTS.md dispatch for codegen changes); `make gate BASE=<phase 2 baseline>`, `make emission-diff BASE=<plan baseline>`; commit.
 
-## Phase 3: Crate split
+**Verify (gate)**: `make gate BASE=<phase 2 baseline>`
 
-> **Reasoning**: high — workspace restructuring; paths, visibility, embedded files
+## Phase 3: Crate split and gate rules
 
-- [ ] 3.1.1 [spec-author] Write ST-03, ST-06, ST-07, ST-08 in `backend_boundary_spec_test.rs`; red against the one-crate tree. (R4, R6, R7, R9)
-- [ ] 3.2.1 Create `clc-front` and `clc-cbackend` (D3): move the modules per RD-01's table, the C name data, the shim accessors (`clc_cbackend::shim`), `include_str!` paths, `forbid(unsafe_code)` per root, re-exports in `clc`; visibility per AR-08. (R4, R5, R9)
-- [ ] 3.2.2 Move the pipeline-driven backend tests to the top crate through the `test-support` feature; apply the allowed path-only test edits; make source scans walk all members; ST-03..ST-08 green; `cargo check --target x86_64-pc-windows-gnu`. (R6, R7)
-- [ ] 3.3.1 Correctness review + emission-integrity audit + memory-safety spot check; `make gate BASE=<phase 3 baseline>`, `make emission-diff BASE=<plan baseline>`, `make dist-verify`; commit.
+> **Reasoning**: high — workspace restructuring; paths, visibility, embedded files, gate legs
 
-## Phase 4: Enforcement, gate rules, docs
+- [ ] 3.1.1 [spec-author] Write ST-03, ST-06, ST-07, ST-08 in `backend_boundary_spec_test.rs` and ST-09 in `test_gate.py`; red against the one-crate tree and today's `gate.py`; record the task-verify count. (R4, R6, R7, R9, R10)
+- [ ] 3.2.1 Create `clc-front` and `clc-cbackend` (D3): move the modules per RD-01's table and the C name data; the shim accessors (`clc_cbackend::shim`); `include_str!` paths; literal versions; `doctest = false` for `clc-cbackend` with the `codegen.rs:1571` doctest as a unit test; doctest paths in `stack.rs`/`types/mod.rs`; `forbid(unsafe_code)` per root; re-exports in `clc`; retarget the facade-only check to `compiler/cbackend/src`. (R4, R5, R9)
+- [ ] 3.2.2 Move every `codegen`/`abi` `cfg(test)` module (02 §Test modules) to the top crate through `test-support` (D3), and the stdlib/shim cross-check test (copying `parse_module`, which the staying stdlib tests also use, and moving `ffi_symbols`); apply the allowed test edits (02 §Allowed test edits); make source scans walk all members; confirm the `asan`/`ubsan`/`drop-helpers` runners select the same suites; ST-03, ST-06–ST-08, ST-10 green; `cargo check --target x86_64-pc-windows-gnu`. (R6, R7)
+- [ ] 3.2.3 Update `gate.py` for every moved path, the root files, the facade and `compiler/runtime/*` (D4), moving the old-path cases in `test_gate.py`; ST-09 green; `make gate-test`. (R10)
+- [ ] 3.3.1 Correctness review + emission-integrity audit, then memory-safety spot check (the packet notes that `shim_suffix_pieces` decides which hosted-amiga shims each profile embeds); `make gate BASE=<phase 3 baseline>`; `make emission-diff BASE=<plan baseline>`; `make dist` at head and at the plan baseline (in a scratch worktree with its own `build/dist`, the `bench-base.sh` recipe) with the same four asset names, `make dist-verify`; ST-13; commit.
 
-> **Reasoning**: medium — tests, rules, documentation
+**Verify (gate)**: `make gate BASE=<phase 3 baseline>`
 
-- [ ] 4.1.1 [spec-author] Write ST-04 (boundary probes, fixtures) and move the allowlist test into the spec suite; ST-09 cases in `test_gate.py`; red. (R8, R3, R10)
-- [ ] 4.2.1 Implement the boundary test scanner (D4); ST-04 green. (R8)
-- [ ] 4.2.2 Update `gate.py` for every moved path and the root files; ST-09 green; `make gate-test`. (R10)
-- [ ] 4.2.3 Docs and paths sweep (RD-01 list, incl. `tools/assessment/`, the release index G1 row); ST-12; known limitations re-evaluated; `make gate BASE=<phase 4 baseline>`; commit. (R11)
+## Phase 4: Boundary enforcement and docs
+
+> **Reasoning**: medium — scanner, record checks, documentation
+
+- [ ] 4.1.1 [spec-author] Write ST-04 (probe fixtures) and move the allowlist test (ST-05) into `backend_boundary_spec_test.rs`; red against a scanner stub. (R8, R3)
+- [ ] 4.2.1 Implement the boundary scanner (D4); ST-04 and ST-05 green; remove the phase-2 in-crate facade-only check. (R8, R3)
+- [ ] 4.2.2 Docs and paths sweep (RD-01 list plus `tools/assessment/`, `RELEASE.md`, `AGENTS.md` "one member", the `Cargo.toml` workspace comment, the release index G1 row); ST-12; known limitations re-evaluated. (R11)
+- [ ] 4.3.1 Correctness review of the scanner, the record checks and the docs; repair findings.
+- [ ] 4.3.2 `make gate BASE=<phase 4 baseline>`; `make emission-diff BASE=<plan baseline>`; commit.
+
+**Verify (gate)**: `make gate BASE=<phase 4 baseline>`
 
 ## Phase 5: Close-out
 
 > **Reasoning**: medium — review and delivery
 
-- [ ] 5.1.1 Whole-diff close-out review; `make emission-diff BASE=<plan baseline>` (0 differences); `make verify`; record the allowlist baseline counts in RD-01's record; roadmap and release index; delivery per the commit mode chosen at execution start.
+- [ ] 5.1.1 Whole-diff close-out review; `make emission-diff BASE=<plan baseline>` (0 differences, 0 panics); ST-13 again; `make verify`; release `make bench-compile` and the deep-input fixtures with release `clc`, compared with the baseline (recorded, no threshold); roadmap and release index; delivery per the commit mode chosen at execution start.
 
-**Verify (gate)**: `make gate BASE=<plan baseline>`; close-out `make verify`
+**Verify (gate)**: `make verify`
