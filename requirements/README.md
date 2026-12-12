@@ -1,9 +1,9 @@
 # Clorraine compiler — Requirements Documents
 
 > **Project**: Clorraine — the IR as the C backend's only contract (#147, gate batches G1–G4)
-> **Status**: Complete — preflight passed with notes after iteration 3 ([report](00-preflight-report.md)); named deferrals: AR-04 and the AR-23 spike (before RD-03's plan), AR-14 (RD-02's plan), AR-19 a/b (RD-04's plan)
+> **Status**: Complete — [preflight passed with notes](00-preflight-report.md); owner subsequently resolved AR-14 for RD-02. Remaining decisions: AR-04 after the AR-23 spike (before RD-03's plan), AR-19 a/b (before RD-04's plan).
 > **Created**: 2026-12-12
-> **Architecture**: std-only Rust workspace (today one crate, `compiler/`), emitting one C99 translation unit per program for four profiles
+> **Architecture**: std-only Rust workspace (`clc`, `clc-front`, `clc-cbackend`), emitting one C99 translation unit per program for four profiles
 > **CodeOps Artifact Schema**: 1
 
 ---
@@ -22,14 +22,15 @@ C stays the target. The backend becomes replaceable because the boundary removes
 
 **Excluded support machinery:** an IR interpreter (AR-03); a second backend; external crates or build scripts (AR-11); a full front-end crate split before the facade empties (AR-02).
 
-**Approved complexity:** None beyond #147's own phases (the crate structure is AR-02/AR-07).
+**Approved complexity:** Three crates (AR-02/AR-07) and late specialization of recorded generic instances in the IR (AR-14).
 
 ## Domain Glossary
 
 | Term | Definition |
 |---|---|
-| IR | The ownership stage's typed control-flow IR (`compiler/src/ir.rs`, spec/17-codegen.md §2) |
-| Backend | The C emitter (`compiler/src/codegen*`), its C name data and the C runtime shims |
+| IR | The ownership stage's typed control-flow representation (`compiler/front/src/ir.rs`, spec/17-codegen.md §2) |
+| Backend | The C emitter (`compiler/cbackend/src/codegen*`), its C name data and the C runtime shims |
+| Monomorphization | Specializing a generic body for each distinct set of concrete type arguments the program uses |
 | Facade | The one module of `clc-front` through which `clc-cbackend` may reach the front end: view types over the front-end outputs with named accessors; their names are the allowlist |
 | Drop authority | The single place that decides which owned places are released where |
 | Shadow compare | Running the old and new decision side by side and comparing them before switching |
@@ -44,7 +45,7 @@ C stays the target. The backend becomes replaceable because the boundary removes
 |---|---|---|---|
 | **AR** | [Ambiguity Register](00-ambiguity-register.md) | Zero-Ambiguity Gate decisions | — |
 | **RD-01** | [Backend boundary](RD-01-backend-boundary.md) | G1: `clc-front` / `clc-cbackend` / `clc` crates, facade allowlist | — |
-| **RD-02** | [Single drop authority](RD-02-single-drop-authority.md) | G2: IR drops only, shadow compare, IR verifier (#46) | RD-01 |
+| **RD-02** | [Single drop authority](RD-02-single-drop-authority.md) | G2: concrete IR instances, explicit releases, shadow compare, IR verifier (#46) | RD-01 |
 | **RD-03** | [A-normal-form lowering](RD-03-anf-lowering.md) | G3: effects sequenced in the IR; templates, closures, intrinsics lowered | RD-02 |
 | **RD-04** | [Typed C printer](RD-04-typed-c-printer.md) | G4: backend reads only the IR; typed C tree (#45); `ir` crate | RD-03 |
 
@@ -59,7 +60,7 @@ RD-01 (G1 boundary) → RD-02 (G2 drops) → RD-03 (G3 ANF) → RD-04 (G4 printe
 | Phase | Documents | Description |
 |---|---|---|
 | **G1** | RD-01 | Boundary and allowlist; behavior-preserving (release cut 1.6.0 or later, with G2). Entry condition met (AR-20) |
-| **G2** | RD-02 | Drop authority; behavior-preserving except listed drop-defect fixes |
+| **G2** | RD-02 | Specialize in the IR and resolve cleanup before emission; preserve behavior except for explicitly approved drop-defect fixes |
 | **G3** | RD-03 | Sequencing and runtime checks; may change emitted C under guards; fixes the listed order defects (1.7.0 or later, with G4) |
 | **G4** | RD-04 | Printer and `ir` crate; gate complete |
 
@@ -70,6 +71,7 @@ RD-01 (G1 boundary) → RD-02 (G2 drops) → RD-03 (G3 ANF) → RD-04 (G4 printe
 | Boundary enforcement | Leaf backend crate behind one facade of view types (AR-02, AR-13, AR-22) | rustc plus the boundary test bound field, method and path reach; avoids a premature `types`/`ir` crate |
 | Crate names | `clc`, `clc-front`, `clc-cbackend` (AR-07) | Top crate keeps the `clc` library name, so tests and imports keep working |
 | Facade growth | Non-IR part only shrinks; IR items may be added (AR-09) | The IR legitimately grows as it takes over decisions |
+| Generic instances | Lower once, specialize in the IR and share immutable structure where practical (AR-14) | The verifier and emitter consume the same concrete cleanup actions |
 | Verifier | Debug assertions; internal error on violation; spec 17 "zero is empty" model (AR-10, AR-21) | No release cost; in debug and test builds a broken invariant never becomes C |
 | G3 emitted C | May change under the 1% guard and unchanged program output (AR-05) | Temporaries are the point of ANF |
 | §2/§11 ruling | Deferred to RD-03's plan (AR-04) | Only G3 adds statements |
@@ -78,4 +80,4 @@ RD-01 (G1 boundary) → RD-02 (G2 drops) → RD-03 (G3 ANF) → RD-04 (G4 printe
 
 ## How to Use These Documents
 
-Each RD feeds one `make-plan` run; start with RD-01. Later RDs may be revised (through `add_requirement`/review) before their own plans.
+Each RD feeds one `make-plan` run. [G1 is complete](../plans/backend-boundary/00-index.md); RD-02 is next. Later RDs may be revised before their own plans.

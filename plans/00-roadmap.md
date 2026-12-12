@@ -700,7 +700,7 @@
 | T-13 | G0 leftovers (gh:247, gh:258, gh:260, gh:266, gh:269, gh:286, gh:290, gh:292) | — | [g0-leftovers](g0-leftovers/00-index.md) | Done | ✅ | 2026-12-12 | 19/19; pushed 14f16473; #247 #258 #260 #266 #286 #290 #292 closed; owner: check-only, all reachable, before G1; seven issues fixed, #269 narrowed to post-G4 residuals; follow-ups #293 #294 #295 #296 filed; close-out gate passed |
 | T-14 | Candidate cleanup (gh:296, gh:294, gh:261, gh:263) | — | [candidate-cleanup](candidate-cleanup/00-index.md) | Done | ✅ | 2026-12-12 | 14/14; pushed 0866e25a; #296 #294 #261 #263 closed; owner: option 2 without #264, before G1; flaky test fixed (17/20 → 0/200); #294 Breaking (incl. raw element stores); #261 dot form = free form in function bodies; #263 proven on A500 (topaz, diamond); follow-ups #297 #298 #299 #300 #301 filed; close-out gate passed |
 | RD-01 | Backend boundary (G1, #147): `clc` / `clc-front` / `clc-cbackend`, facade allowlist | [RD-01](../requirements/RD-01-backend-boundary.md) | [backend-boundary](backend-boundary/00-index.md) | Done | ✅ | 2026-12-12 | 18/18; 838 entries, 67 tests, 2,133 identical comparisons vs `d6a71f09`; full verify passed |
-| RD-02 | Single drop authority and IR verifier (G2, #46) | [RD-02](../requirements/RD-02-single-drop-authority.md) | — | RD Preflighted | 🔎 | 2026-12-12 | RD-01 done; owner ruling on generic drops (AR-14) before planning |
+| RD-02 | Single drop authority and IR verifier (G2, #46) | [RD-02](../requirements/RD-02-single-drop-authority.md) | — | RD Preflighted | 🔎 | 2026-12-12 | Ready to plan: G1 done; AR-14 resolved — specialize recorded instances in the IR before emission |
 | RD-03 | A-normal-form lowering (G3) | [RD-03](../requirements/RD-03-anf-lowering.md) | — | RD Preflighted | 🔎 | 2026-12-12 | depends on RD-02; plan blocked on the spec/17 §2 ruling (AR-04) |
 | RD-04 | Typed C printer and the `ir` crate (G4, #45) | [RD-04](../requirements/RD-04-typed-c-printer.md) | — | RD Preflighted | 🔎 | 2026-12-12 | depends on RD-03 |
 | T-10 | IR boundary gate (#147): crate split, single-drop authority, A-normal form, typed C printer | — | — | Executing | 🔄 | 2026-12-12 | G1 done; G2–G4 = RD-02..RD-04; interpreter split to #302; R7 absorbed by G2 and R6 by G4; exit when `clc-cbackend` depends only on `clc-ir` and the front-end allowlist is empty |
@@ -720,7 +720,7 @@ and the cross-version record.
 | 1.5.0 | B1 + G0 | Platform, correctness, runtime speed, and the first gate batch | ✅ Released 2026-12-11 (`85b2a246`) | — (was XL) |
 | next cut (unreleased, on `develop`) | G0 leftovers | The eight G0 residual issues, check-only (T-13) | ✅ Done 2026-12-12 (`09856dae`, `14f16473`); 7 closed, #269 narrowed; carries **Breaking** entries, so it ships in a minor, not a patch | — (was L) |
 | next minor (unreleased) | Candidate cleanup | T-14 includes the **Breaking** store-prefix correction (#294) | ✅ Done on `develop` (`0866e25a`) | — (was M) |
-| 1.6.0 or later | G1 + G2 | Crate split and single-drop authority; behavior-preserving | G1 ✅ done on `develop` (#147); G2 next after AR-14 | G2 **XL** |
+| 1.6.0 or later | G1 + G2 | Crate split and single-drop authority | G1 ✅ done on `develop` (#147); G2 ready to plan (AR-14 resolved) | G2 **XL** |
 | 1.7.0 or later | G3 + G4 | A-normal form and typed C printer; gate complete | ⬜ Later. Open: G3 3, G4 27 (incl. #293, #295 and the #269 residual) | G3 **X**, G4 **XL** |
 | next minor after G4 | B2 | Speed and conformance; templates, `Array`, module fills, compile time, vbcc | ⬜ Later. Open: 25 | **XL** |
 

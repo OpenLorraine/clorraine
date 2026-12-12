@@ -53,6 +53,6 @@
 
 ## Notes
 
-- Named deferrals that block later plans: AR-04 (+ AR-23 spike) → RD-03; AR-14 → RD-02; AR-19 a/b → RD-04.
+- At preflight: AR-04 (+ AR-23 spike) → RD-03; AR-14 → RD-02; AR-19 a/b → RD-04. **Subsequent owner ruling (2026-12-12):** [AR-14](00-ambiguity-register.md) resolved in favor of late IR-level monomorphization. [RD-02](RD-02-single-drop-authority.md) now reflects that decision.
 - Verified facts: module reach counts (text counts), 93 `needs_drop` tokens (91 calls), 764 `format!`, `driver.rs:243` the only `codegen::emit` caller, exit 101 on a compiler-thread panic (`stack.rs:51`).
 - Issue capture: repo integration is not configured; no candidates.

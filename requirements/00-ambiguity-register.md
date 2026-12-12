@@ -1,6 +1,6 @@
 # Ambiguity Register: IR as the backend contract (#147)
 
-> **Gate**: ✅ GATE PASSED (2026-12-12; re-passed after preflight iteration 1) — 23 rows: 20 resolved, 3 named deferrals (AR-04 → RD-03's plan; AR-14 → RD-02's plan; AR-19 (a, b) → RD-04's plan); re-passed after preflight iteration 2; owner confirmed every row
+> **Gate**: ✅ GATE PASSED (2026-12-12; re-passed after preflight iterations 1 and 2; owner confirmed every row and subsequently resolved AR-14) — 23 rows: 21 resolved, 2 named deferrals (AR-04 → RD-03's plan; AR-19 (a, b) → RD-04's plan)
 > **Mode**: normal (every material decision is the owner's)
 > **Lenses**: compiler and language (primary); data and migration (emitted-C goldens and pins as the version boundary between phases)
 > **CodeOps Artifact Schema**: 1
@@ -20,7 +20,7 @@
 | AR-11 | Constraint | Pre-existing project rules that bind every RD | No `spec/` change without an owner ruling; no plan identifiers in source or doc comments; emitted-C pins change only in the phase that intends the change; each phase's plan closes with `make verify`; the bench 1% no-regression guard; the Windows cross build and `make dist` keep working | AGENTS.md, #147 | ✅ Resolved |
 | AR-12 | Scope | Release cuts | Unchanged ladder: G1 + G2 → 1.6.0 or later, G3 + G4 → 1.7.0 or later; the owner is not releasing now | `plans/v1.5.0-release/00-index.md`; owner, 2026-12-12 | ✅ Resolved |
 | AR-13 | Architecture | How the facade bounds field and method reach (PB-01/PA-02) | Opaque view types: the facade defines its own wrapper types around the front-end outputs (private field, e.g. `Sema<'a>(&'a SemaOutput)`) and exposes only the accessor methods codegen uses; codegen receives only these views; facade items are re-exported one by one (no module or glob re-export); the allowlist is the exact set of facade item and accessor names, which rustc enforces | Owner, 2026-12-12 | ✅ Resolved |
-| AR-14 | Architecture | Per-instance drop decisions for generic code (PB-03): generic bodies are lowered once and monomorphized in the backend | ⏸ Named deferral: before RD-02's `make-plan` the owner chooses (a) monomorphization in the IR before the backend, or (b) an IR instance-conditional drop resolved by a pure type fact supplied by the IR crate. RD-02's criteria that depend on it say so. G1 is unaffected | Owner, 2026-12-12 | ⏸ Deferred |
+| AR-14 | Architecture | Where generic code becomes concrete (PB-03) | **Option A: late IR-level monomorphization** ([RD-02](RD-02-single-drop-authority.md)). Analyze and lower each body once. Specialize only recorded instances, including lifted lambdas, before the backend; share immutable structure where practical. The IR resolves drops, assignment and temporary releases, and source emptying. The verifier checks concrete instances. No backend ownership classification or runtime type machinery. Preserve emitted C except for explicitly approved drop-defect fixes. AR-15 still bounds moves. | Owner, 2026-12-12 | ✅ Resolved |
 | AR-15 | Scope | #46 asks for one place deciding moves and drops (PB-04) | RD-02 covers drops, assignment release, temporary release and the emptying sites; the backend's remaining move decisions go to a new issue; #46 closes only when both are done (RD-02 links and comments instead of closing) | Owner, 2026-12-12 | ✅ Resolved |
 | AR-16 | Constraint | Spec tests that assert emitted C fragments (PB-09) | RD-03 and RD-04 preserve spec-test C fragments by construction; any spec-test change needs the owner's explicit ruling per case, listed in the phase plan before execution | Owner, 2026-12-12 | ✅ Resolved |
 | AR-17 | Testing | vbcc code size (PA-12/PB-08): the bench guard measures vamos instructions and m68k GCC `.text` only | RD-02 adds a vbcc text-section size metric for the benchmark fixtures to `bench.py`/`bench-compare` under the 1% guard; G3 and G4 use it | Owner, 2026-12-12 | ✅ Resolved |
@@ -44,3 +44,25 @@
 | Risk and stakeholders | Build, cross target, dist, gate cost | Windows cross build, `make dist`, `make verify` per phase | Physical hardware | CV-08 (cross build), CV-09 (vbcc size) | AR-11 | High |
 
 **Source note:** CV-01 → AR-12; CV-02 → AR-06; CV-03 → AR-08; CV-04 → AR-05; CV-05 → AR-02; CV-06 → AR-09; CV-07 → AR-10; CV-08, CV-09 → AR-11.
+
+## AR-14: cost of retaining function bodies
+
+At `7ea452d6`, a temporary host probe linked the SDK's release `clc-front`
+and ran full analysis on `sink<T>(take x0: T)` with 64 successive
+`let xN: T = xPrevious;` bindings and `return 0;`. Each call used a distinct
+single-field struct, alternating `i32` and `String`. For every recorded
+instance, the probe substituted slot types and recorded active scope drops
+and source emptying by instruction. It checked 65 drop sites (including
+emptied places) and 64 clears per owning instance, and neither for copies.
+
+| Instances | Analysis only | Shared body | Same records plus one retained graph clone per instance |
+|---:|---:|---:|---:|
+| 128 | 8.32 MiB | 9.39 MiB / 4.04 ms | 23.77 MiB / 15.12 ms |
+| 512 | 13.75 MiB | 17.76 MiB / 15.67 ms | 75.63 MiB / 53.01 ms |
+| 1,024 | 21.03 MiB | 28.98 MiB / 34.22 ms | 144.73 MiB / 108.67 ms |
+
+Medians of five fresh processes per case, rotating order. Memory is process
+peak RSS (`/usr/bin/time -f %M` converted to MiB); time covers only building
+and checking the instance records, including cloning where applicable.
+This isolates the cost of retaining graphs. It does not measure a complete
+specializer, verifier or C emission. RD-02 criterion 7 measures the compiler.
