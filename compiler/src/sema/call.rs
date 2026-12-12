@@ -163,6 +163,12 @@ impl Checker<'_, '_> {
         if let ExprKind::Member { base, name } = &callee.kind {
             let mut base_ty = self.check_value(base, None);
             if let Some(receiver) = self.opaque_receiver_read(base, &base_ty) {
+                // `(c.p).readVolatile8()` on a member read of a type
+                // parameter value is the free form `readVolatile8(c.p)`.
+                if super::expr::volatile_scalar(name).is_some() && type_args.is_empty() {
+                    let root = super::expr::plain_binding_root(base);
+                    return self.check_opaque_volatile_dot(receiver, base.span, root, name, args, callee.span, call_site);
+                }
                 self.record_opaque_dot_call(receiver, name, callee.span);
             } else if base_ty.is_unknown() && !base_ty.nullable {
                 // An imported enum member receiver (`(Color.red).assert(m)`)
@@ -408,6 +414,13 @@ impl Checker<'_, '_> {
                     if opaque_receiver && member == "assert" && type_args.is_empty() {
                         self.record_opaque_dot_call_as(receiver_read.clone(), &member, name.span, true);
                         return self.check_opaque_dot_assert(receiver_read, args, name.span, call_site);
+                    }
+                    // `c.p.readVolatile8()` is the free form
+                    // `readVolatile8(c.p)`: each instance judges the address.
+                    if opaque_receiver && super::expr::volatile_scalar(&member).is_some() && type_args.is_empty() {
+                        let read_span = receiver_read.1;
+                        let root = Some(name.segments[0].clone());
+                        return self.check_opaque_volatile_dot(receiver_read, read_span, root, &member, args, name.span, call_site);
                     }
                     self.record_opaque_dot_call(receiver_read, &member, name.span);
                 }
@@ -1575,6 +1588,12 @@ impl Checker<'_, '_> {
             return None;
         }
         let condition_span = receiver_expr.map_or(span, |expr| expr.span);
+        // A module-level initializer is emitted from its written form, which
+        // knows only the free spelling, so there the dot form stays
+        // unresolved.
+        if super::expr::volatile_scalar(name).is_some() && self.function_name.is_some() {
+            return Some(self.check_volatile_dot(receiver_expr, receiver, name, type_args, args, span, call_site));
+        }
         match name {
             "assert" => {
                 self.check_non_generic_type_args(name, type_args, span);
@@ -1618,6 +1637,94 @@ impl Checker<'_, '_> {
         }
         self.dot_intrinsic_calls.insert(call_site);
         Some(Ty::void())
+    }
+
+    /// Checks `p.readVolatileN()` and `p.writeVolatileN(v)` as the free forms
+    /// `readVolatileN(p)` and `writeVolatileN(p, v)`: the receiver is the
+    /// address and converts to `raw uN` (a type-parameter receiver at each
+    /// instance), a written value converts to `uN`, and the written argument
+    /// count is the grammar's.
+    #[allow(clippy::too_many_arguments)]
+    fn check_volatile_dot(
+        &mut self,
+        receiver_expr: Option<&Expr>,
+        receiver: &Ty,
+        name: &str,
+        type_args: &[Type],
+        args: &[Arg],
+        span: Span,
+        call_site: usize,
+    ) -> Ty {
+        let scalar = super::expr::volatile_scalar(name).expect("a volatile intrinsic");
+        let write = name.starts_with("write");
+        self.check_non_generic_type_args(name, type_args, span);
+        let count = usize::from(write);
+        if self.check_message_arity(name, args.len(), count, count, span) {
+            let address = Ty::raw(Ty::scalar(scalar));
+            let receiver_span = receiver_expr.map_or(span, |expr| expr.span);
+            self.record_deferred_conversion(receiver, &address, receiver_span);
+            self.check_conversion(receiver, &address, receiver_span);
+            if let Some(value) = args.first() {
+                self.check_into(&value.value, &Ty::scalar(scalar));
+            }
+        } else {
+            for arg in args {
+                self.check_value(&arg.value, None);
+            }
+        }
+        self.volatile_dot_calls.insert(call_site);
+        if write {
+            Ty::void()
+        } else {
+            Ty::scalar(scalar)
+        }
+    }
+
+    /// Checks a volatile dot call whose receiver is a member read on an
+    /// opaque base (`c.p.readVolatile8()` with `c: U`) as the free form: the
+    /// read's conversion to `raw uN` is recorded for each instance, exactly
+    /// as the free form's operand is.
+    #[allow(clippy::too_many_arguments)]
+    fn check_opaque_volatile_dot(
+        &mut self,
+        receiver: (String, Span),
+        value_span: Span,
+        root: Option<String>,
+        name: &str,
+        args: &[Arg],
+        span: Span,
+        call_site: usize,
+    ) -> Ty {
+        let scalar = super::expr::volatile_scalar(name).expect("a volatile intrinsic");
+        let write = name.starts_with("write");
+        self.record_opaque_dot_call_as(receiver.clone(), name, span, true);
+        let count = usize::from(write);
+        if self.check_message_arity(name, args.len(), count, count, span) {
+            if let Some(function) = self.function_name.clone() {
+                self.opaque_member_uses.push(super::OpaqueMemberUse {
+                    function,
+                    name: receiver.0,
+                    span: value_span,
+                    read: receiver.1,
+                    expected: Ty::raw(Ty::scalar(scalar)),
+                    sanctioned: false,
+                    base: root,
+                });
+            }
+            if let Some(value) = args.first() {
+                self.check_into(&value.value, &Ty::scalar(scalar));
+            }
+        } else {
+            for arg in args {
+                self.check_value(&arg.value, None);
+            }
+        }
+        self.volatile_dot_calls.insert(call_site);
+        if write {
+            Ty::void()
+        } else {
+            Ty::scalar(scalar)
+        }
     }
 
     /// Records the per-instance message duty of `x.panic()` whose receiver

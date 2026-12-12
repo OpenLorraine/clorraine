@@ -92,8 +92,7 @@ edge cases and their workarounds, is
   does text whose visible part is far wider than the screen or that cannot get
   its small chip-memory raster. Clipping is proven on Kickstart 1.3 with the ROM
   topaz font; kerned and right-to-left disk fonts follow the same rule but have
-  no target run. `textWidth` wraps negative for a string wider than 32,767
-  pixels (#263), and `fill` and `draw` are not clipped to the screen (#264).
+  no target run. `fill` and `draw` are not clipped to the screen (#264).
 - **The NDK is not redistributed.** The SDK image builds from public upstream
   sources and verifies downloaded inputs.
 
@@ -192,9 +191,6 @@ Examples include:
 - In a generic body, a write through a raw value known only at the instance
   (`h.ptr.f = 4` with `h: T`) reports `E10024`; write `(*h.ptr).f = 4`
   (issue #293).
-- An `unsafe` prefix on an inner base of a store target (`(unsafe p).f = 4`)
-  is accepted, while the same read reports `E10600`; wrap the whole target
-  (issue #294).
 - A view of a compiler-generated owner or temporary stored through a raw
   pointer (`*pv = stringOf("t")`), also inside a stored struct or array
   literal, reports `E10030`, even when every read
@@ -215,8 +211,10 @@ Examples include:
   (issue #272).
 - A `freestanding` m68k debug build with float arithmetic does not link;
   build with `--release` (issue #273).
-- Volatile intrinsics called as dot calls (`p.readVolatile8()`) report
-  `E10212`; call `readVolatile8(p)` (issue #261).
+- A volatile intrinsic dot call in a module-level initializer
+  (`let V: u8 = unsafe R8.readVolatile8();`) reports `E10212`; write
+  `readVolatile8(R8)`. On a generic receiver whose instance has a callable
+  field of that name, the field is not called (`E10200`).
 - A module-qualified enum member as a `case` label (`case lib.Color.blue:`)
   reports `E10224`; import the enum and write `case Color.blue:`
   (issue #150).

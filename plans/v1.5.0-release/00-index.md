@@ -227,6 +227,10 @@ end-of-file read), #280 (generic condition over member arithmetic), #281
 
 The [G0 leftovers](../g0-leftovers/00-index.md) plan closed #247, #258, #260, #266, #286, #290 and #292 with check-only changes and narrowed #269 to its post-G4 residuals (shape 3, `c.m.panic()`, indexed receivers). It filed #293 (generic-body twin of #290, G4), #294 (prefix on an inner store base), #295 (`q.id()` on a judged local, G4) and #296 (a flaky driver test), and recorded more #203 and #199 shapes. Accepted programs keep byte-identical C.
 
+### Closed by candidate-cleanup (2026-12-12)
+
+The [candidate cleanup](../candidate-cleanup/00-index.md) plan closed #296 (flaky driver test), #294 (store `unsafe` prefix judged as the read; Breaking, also raw element stores), #261 (volatile intrinsics as dot calls) and #263 (exact `textWidth`, proven on A500/KS1.3). It filed #297, #298, #299, #300 and #301, and commented #150 and #199-family limits. #264 stays a B1 Candidate.
+
 ### Standing rules
 
 - Do not start G1–G4 until B1+G0 is green.

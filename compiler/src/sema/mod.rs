@@ -79,6 +79,12 @@ pub struct SemaOutput {
     /// The checker judged each as its free form; the ownership stage lowers
     /// each as the free form too, with the receiver as the first argument.
     pub dot_intrinsic_calls: BTreeSet<usize>,
+    /// Dot calls to the volatile intrinsics (`p.readVolatile8()`), keyed by
+    /// the call expression's address.
+    ///
+    /// Each is the free form with the receiver as the address operand; the
+    /// ownership stage gates and lowers it exactly as that free form.
+    pub volatile_dot_calls: BTreeSet<usize>,
     /// The capture list of each capturing lambda accepted at a synchronous C
     /// hook, keyed by the call expression's address.
     ///
@@ -982,6 +988,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
     let mut expr_types: HashMap<usize, Ty> = HashMap::new();
     let mut type_casts: BTreeSet<usize> = BTreeSet::new();
     let mut dot_intrinsic_calls: BTreeSet<usize> = BTreeSet::new();
+    let mut volatile_dot_calls: BTreeSet<usize> = BTreeSet::new();
     let mut closures: BTreeMap<usize, ClosureSite> = BTreeMap::new();
     let mut lambda_spans: BTreeMap<usize, Span> = BTreeMap::new();
     let mut capture_moves: Vec<CaptureMoveRequirement> = Vec::new();
@@ -1045,6 +1052,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
         expr_types.extend(checker.recorded.drain(..));
         type_casts.extend(std::mem::take(&mut checker.type_casts));
         dot_intrinsic_calls.extend(std::mem::take(&mut checker.dot_intrinsic_calls));
+        volatile_dot_calls.extend(std::mem::take(&mut checker.volatile_dot_calls));
     }
     SemaOutput {
         table,
@@ -1052,6 +1060,7 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
         expr_types,
         type_casts,
         dot_intrinsic_calls,
+        volatile_dot_calls,
         hook_calls,
         closures,
         lambda_spans,
@@ -1219,6 +1228,8 @@ struct Checker<'a, 'd> {
     type_casts: BTreeSet<usize>,
     /// Dot-call `assert` and `panic` calls lowered as their free forms.
     dot_intrinsic_calls: BTreeSet<usize>,
+    /// Dot calls to the volatile intrinsics, judged as their free forms.
+    volatile_dot_calls: BTreeSet<usize>,
     /// The next free lambda-site id, shared across the program's modules.
     next_closure_id: usize,
     /// The captured bindings of each capturing lambda, in site order.
@@ -1359,6 +1370,7 @@ impl<'a, 'd> Checker<'a, 'd> {
             recorded: Vec::new(),
             type_casts: BTreeSet::new(),
             dot_intrinsic_calls: BTreeSet::new(),
+            volatile_dot_calls: BTreeSet::new(),
             next_closure_id,
             closures: Vec::new(),
             lambda_spans: Vec::new(),

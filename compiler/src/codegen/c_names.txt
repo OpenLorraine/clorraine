@@ -7512,6 +7512,7 @@ cl_flight_head
 cl_flight_remove
 cl_font
 cl_font_attr
+cl_font_chunk
 cl_font_default
 cl_font_free
 cl_font_open

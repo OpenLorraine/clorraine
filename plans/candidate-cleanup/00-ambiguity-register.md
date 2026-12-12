@@ -19,6 +19,8 @@
 | AR-10 | Scope | `unsafe f();` on a `void` call reports `E10217` (found in planning) | Out of scope under AR-01; filed as #297 (G0/Later, Inbox). Tests write `unsafe { p.writeVolatile8(v); }` | Strict scope (AR-01) | ✅ Resolved |
 | AR-19 | Behavior | Dot-form argument count (PF-03) | The dot form accepts only the grammar's operand count (spec grammar `volatile_intrinsic`: one for a read, two for a write), else `E10308`; the free forms' missing arity check is filed as #299 and stays out of scope (AR-01) | Governing artifact: grammar.ebnf §7, spec 04 §11 | ✅ Resolved |
 | AR-20 | Technical | #261 generic receivers (PF-01) | See resolution note AR-20 | AI — delegated by --auto-design | ✅ Resolved |
+| AR-21 | Technical | A volatile dot call in a module-level initializer (SR-001/CR-01) | See resolution note AR-21 | AI — delegated by --auto-design | ✅ Resolved |
+| AR-22 | Behavior | Raw-element store bypass (CR-P1) and a literal `null` receiver (CR-04) | CR-P1 folded into #294 under the owner's AR-05 ruling (a store judges each raw step as its read; Breaking): `check_place_raw` keeps the element type. CR-04: `null.readVolatile8()` stays rejected (`E10010`) while `readVolatile8(null)` is accepted; recorded on #299 (free-form operand checks) | User ruling AR-05 / AI — delegated by --auto-design | ✅ Resolved |
 | AR-18 | Scope | `p.f++` outside `unsafe` reports `E10600` twice (found in phase 2) | Out of scope under AR-01; filed as #298 (G0/Later, Inbox). ST-05b pins update parity with the unprefixed twin, not a count | Strict scope (AR-01) | ✅ Resolved |
 | AR-11 | Technical | #294 mechanism | See resolution note AR-11 | AI — delegated by --auto-design | ✅ Resolved |
 | AR-12 | Technical | #261 mechanism | See resolution note AR-12 | AI — delegated by --auto-design | ✅ Resolved |
@@ -84,7 +86,7 @@ Every note below: **Authority**: AI — delegated by --auto-design · **Policy v
 
 ### AR-14 — #263 probe mechanics
 
-- **Decision**: `examples/robustness/crash-safety/text-width.clo`, inserted in the fault-cleanup `CASES` after `text-clip` (`chip-io` stays last, PF-05), memory column `-` (diskfont.library stays resident). Texts are built on the heap by repeating a 50-byte pattern that holds every printable ASCII glyph class plus byte 0x7F and 0xFF (outside topaz's and diamond's `LoChar..HiChar`, so the default glyph is measured). Topaz 8 (`defaultFont`, fixed 8 px): the 5,000- and 40,000-byte widths must be exactly 40,000 and 320,000. Diamond 12 (`openDiskFont`, `FONTS:` assigned by the gate): each of the two widths must equal the sum of `textWidth` over its 50-byte slices and be greater than 32,767. Output: `textwidth: ok topaz 40000 320000 diamond true true` (the two `true`s: 5,000 and 40,000 bytes, each equal to its slice sum and above 32,767).
+- **Decision**: `examples/robustness/crash-safety/text-width.clo`, inserted in the fault-cleanup `CASES` after `text-clip` (`chip-io` stays last, PF-05), memory column `-` (diskfont.library stays resident). Texts are built on the heap by repeating a 50-byte pattern that holds printable ASCII glyphs of every width class plus byte 1 (below both fonts' `LoChar`, so the default glyph is measured). Topaz 8 (`defaultFont`, fixed 8 px): the 5,000- and 40,000-byte widths must be exactly 40,000 and 320,000. Diamond 12 (`openDiskFont`, `FONTS:` assigned by the gate): each of the two widths must equal the sum of `textWidth` over its 50-byte slices and be greater than 32,767. Output: `textwidth: ok topaz 40000 320000 diamond true true` (the two `true`s: 5,000 and 40,000 bytes, each equal to its slice sum and above 32,767; AP-03).
 - **Rejected alternatives**: extending `text-clip` (its chip-memory check forbids loading diskfont.library); changing `examples/amiga/diskfont.clo` (a user-facing acceptance example).
 - **Confidence**: Med — the probe's run time on a 68000 is not yet measured; 4.1.1 measures it against the gate's single 300 s done-marker window; reopen if the whole run no longer fits.
 
@@ -95,6 +97,12 @@ Every note below: **Authority**: AI — delegated by --auto-design · **Policy v
 - **Rejected alternatives**: leaving all generic receivers as residuals (the free form works there, so parity is reachable without new emission).
 - **Confidence**: Med — depends on how the generic body is lowered; ST-08b decides.
 - **Reopen triggers**: an ST-08b row needs a codegen change.
+
+### AR-21 — module-level initializer
+
+- **Decision**: in a module-level initializer the dot form stays unresolved (`E10212`, the baseline behavior), documented with the free form as the workaround. Module initializers are emitted by codegen from the written form (`lower_global_intrinsic`), which does not see the checker's record; routing it there would add a `codegen/` path beyond AR-04's grant. The `E10604` hook in `check_initializer_reads` is dropped with it (SR-003/CR-03 moot).
+- **Rejected alternatives**: routing in `lower_global_intrinsic` (a codegen change under the pre-gate rule; would need an owner ruling).
+- **Reopen triggers**: the owner rules codegen routing allowed, or G4 makes the IR the only emitter input.
 
 ### AR-15 — #296 test mechanics
 

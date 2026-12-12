@@ -2672,7 +2672,7 @@ pub(crate) fn intrinsic_message_type_error(
 /// The six names share one shape: `readVolatileN` reads a `uN` and
 /// `writeVolatileN` writes a `uN` through a `raw uN`. The suffix number maps to
 /// `u8`, `u16`, or `u32`.
-fn volatile_scalar(name: &str) -> Option<ScalarType> {
+pub(super) fn volatile_scalar(name: &str) -> Option<ScalarType> {
     match name {
         "readVolatile8" | "writeVolatile8" => Some(ScalarType::U8),
         "readVolatile16" | "writeVolatile16" => Some(ScalarType::U16),

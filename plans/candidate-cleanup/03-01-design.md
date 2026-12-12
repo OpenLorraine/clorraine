@@ -25,7 +25,7 @@
 ## R4 — #263 (AR-06, AR-13)
 
 `shim_hosted_amiga.c`:
-- `cl_font` gains `UWORD chunk;` set in `cl_font_wrap` from the per-glyph bound.
+- `cl_font` gains `ULONG chunk;` set in `cl_font_wrap` from the per-glyph bound.
 - `cl_text_width` loops: `n = min(remaining, chunk)`, `part = TextLength(..., n)`; before adding, `if (part > 0 && sum > 0x7FFFFFFF - part) return 0x7FFFFFFF;`, and a negative running sum (possible only with negative kerning) is kept as is (no lower saturation; a chunk's magnitude is at most 32,767 and the count at most 2^32, so it cannot wrap below `LONG_MIN` for any text an Amiga can hold); no count clamp.
 - `std.amiga.text.clo`: doc comment of `textWidth` states the result is exact and saturates at `i32` max.
 

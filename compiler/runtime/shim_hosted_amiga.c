@@ -7464,6 +7464,7 @@ void cl_timer_free(void *handle)
 typedef struct cl_font {
     struct TextFont *font;
     int owns;
+    ULONG chunk;  /* characters TextLength measures without wrapping a WORD */
     cl_res res;   /* recorded only for a font this handle owns */
 } cl_font;
 
@@ -7503,6 +7504,38 @@ static void cl_font_attr(struct TextAttr *attr, char *name, UWORD size,
 void cl_font_free(void *handle);
 
 /* Wrap an owned TextFont, or NULL. */
+/* The most characters one TextLength call can measure without its WORD
+ * result wrapping: 32767 over the widest per-character advance the font can
+ * give. A character moves the pen by its kern and its space (the XSize cell
+ * without a space table); the bound takes the larger of the space and the
+ * cell plus the kern's size, for every glyph and the default glyph after
+ * HiChar. A fresh RastPort adds no extra spacing. */
+static ULONG cl_font_chunk(const struct TextFont *font)
+{
+    const WORD *kerns = (const WORD *)font->tf_CharKern;
+    const WORD *spaces = (const WORD *)font->tf_CharSpace;
+    ULONG glyphs = (ULONG)(font->tf_HiChar - font->tf_LoChar) + 2UL;
+    ULONG widest = (ULONG)font->tf_XSize;
+    ULONG i;
+
+    for (i = 0; i < glyphs; i++) {
+        LONG space = spaces != NULL ? (LONG)spaces[i] : 0;
+        LONG kern = kerns != NULL ? (LONG)kerns[i] : 0;
+        ULONG step = (ULONG)(space < 0 ? -space : space);
+        if (step < (ULONG)font->tf_XSize) {
+            step = (ULONG)font->tf_XSize;
+        }
+        step += (ULONG)(kern < 0 ? -kern : kern);
+        if (step > widest) {
+            widest = step;
+        }
+    }
+    if (widest == 0) {
+        widest = 1;
+    }
+    return 32767UL / widest > 0 ? 32767UL / widest : 1UL;
+}
+
 static void *cl_font_wrap(struct TextFont *font, int owns)
 {
     cl_font *handle;
@@ -7520,6 +7553,7 @@ static void *cl_font_wrap(struct TextFont *font, int owns)
     }
     handle->font = font;
     handle->owns = owns;
+    handle->chunk = cl_font_chunk(font);
     if (owns && !cl_res_add(&handle->res, cl_font_free, handle)) {
         cl_font_free(handle);
         return NULL;
@@ -7588,22 +7622,32 @@ void cl_font_free(void *handle)
     FreeMem(font, (ULONG)sizeof *font);
 }
 
-/* Measure text with the font on a temporary RastPort. */
+/* Measure text with the font on a temporary RastPort. TextLength returns a
+ * WORD, so the text is measured in chunks that cannot wrap it and the parts
+ * are summed; a sum beyond the LONG range saturates at its maximum. */
 LONG cl_text_width(void *handle, APTR text, ULONG count)
 {
     cl_font *font = (cl_font *)handle;
     struct RastPort rast_port;
+    const UBYTE *at = (const UBYTE *)text;
+    LONG sum = 0;
 
     if (font == NULL || font->font == NULL || text == NULL) {
         return 0;
     }
-    /* TextLength takes a WORD count. */
-    if (count > 32767) {
-        count = 32767;
-    }
     InitRastPort(&rast_port);
     (void)SetFont(&rast_port, font->font);
-    return (LONG)TextLength(&rast_port, (STRPTR)text, count);
+    while (count > 0) {
+        ULONG n = count < font->chunk ? count : font->chunk;
+        LONG part = (LONG)TextLength(&rast_port, (STRPTR)at, n);
+        if (part > 0 && sum > 0x7FFFFFFFL - part) {
+            return 0x7FFFFFFFL;
+        }
+        sum += part;
+        at += n;
+        count -= n;
+    }
+    return sum;
 }
 
 /* Return the font's Y size. */

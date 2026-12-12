@@ -268,7 +268,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // value position uses, so the statement folds the length or
                 // calls its defined helper instead of emitting a bare call the
                 // C build cannot resolve.
-                if let Some((ty, kind)) = self.lower_intrinsic_call(callee, type_args, args) {
+                if let Some((ty, kind)) = self
+                    .lower_volatile_dot_call(expr, callee, args)
+                    .or_else(|| self.lower_intrinsic_call(callee, type_args, args))
+                {
                     let value = Value::new(ty, kind);
                     if !super::lower::is_pure_value(&value) {
                         self.emit(Statement::Discard { value });

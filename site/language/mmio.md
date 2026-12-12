@@ -54,6 +54,11 @@ export func setColor(index: u32, value: u16): void {
 }
 ```
 
+The volatile intrinsics can also be called as dot calls on the address, like
+any free function: `register.writeVolatile16(value)` is
+`writeVolatile16(register, value)`, and `unsafe register.readVolatile16()` is
+`unsafe readVolatile16(register)`.
+
 ## What you get
 
 | Guarantee | Meaning |

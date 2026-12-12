@@ -352,6 +352,27 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
+    /// Reads the receiver of a volatile intrinsic dot call as the free form
+    /// reads its address operand: no non-null requirement, which the free
+    /// form does not have either. A bare name is read as a name, without the
+    /// final-slot check a longer path gets.
+    pub(super) fn eval_volatile_receiver(&mut self, callee: &'a Expr) {
+        match &callee.kind {
+            ExprKind::Member { base, .. } => {
+                self.eval(base);
+            }
+            ExprKind::Qualified(name) if name.segments.len() >= 2 => {
+                let last = name.segments.len() - 1;
+                let path = crate::ast::QualifiedName {
+                    segments: name.segments[..last].to_vec(),
+                    span: name.span,
+                };
+                self.eval_qualified(&path, name.span, last > 1);
+            }
+            _ => {}
+        }
+    }
+
     /// Walks a dot-call receiver for its reads and raw dereferences.
     ///
     /// The receiver expression is not a written argument, so this only records

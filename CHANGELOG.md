@@ -4,6 +4,35 @@
 
 ### Fixed
 
+- `textWidth` is exact for text wider than 32,767 pixels: the runtime
+  measures in chunks that graphics' 16-bit `TextLength` cannot wrap and
+  sums them (saturating at the `i32` maximum), and no longer stops at
+  32,767 characters. Proven on Kickstart 1.3 with topaz 8 and diamond 12
+  (#263).
+- The volatile intrinsics can be called as dot calls, as spec 04 §11
+  states: `unsafe p.readVolatile8()` is `unsafe readVolatile8(p)` and
+  `p.writeVolatile16(v)` is `writeVolatile16(p, v)`, with the same checks
+  (`E10604` outside `unsafe`, the address converts to `raw uN`, the value
+  to `uN`) and the same emitted C inside function bodies, for locals,
+  fields, call results, module constants (`Hw.REG.readVolatile16()`), and
+  type-parameter receivers at each instance. A callable field of the same
+  name on a concrete receiver is still called. The dot form accepts only the
+  written argument count the grammar gives (`E10308`). In a module-level
+  initializer the dot form is still rejected (`E10212`); write the free
+  form there (#261).
+- A store judges an `unsafe` prefix on part of its target as the read of
+  the same spelling does: the prefix covers only its operand (spec 04 §7),
+  so `(unsafe p).f = 4` reports the member step through `p` (`E10600`) and
+  `(unsafe h.ptr)[0] = 5` the raw index (`E10602`), while
+  `(unsafe *p).f = 4` and `unsafe p.f = 4` stay accepted. An index
+  expression above the prefix is outside it too. An update such as
+  `(unsafe p.q).f++`, whose raw step is inside the prefix, is now accepted
+  as its read is. A store through a raw element (`ps[0].f = 7` with
+  `ps: raw S[2]`) now needs `unsafe`, as its read does; it was accepted
+  outside `unsafe`. **Breaking:** stores and compound stores whose raw step
+  sits outside an inner prefix, or that step through a raw element outside
+  `unsafe`, are now rejected; wrap the whole target or use an `unsafe`
+  block (#294).
 - A write whose path crosses a raw pointer writes the pointee, so the
   checker no longer reports it as a write to the binding: `h.ptr.f = 4`
   through a raw field of a read-only parameter, `q.f = 4` through a `const`

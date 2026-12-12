@@ -1505,8 +1505,15 @@ fn should_pin_the_amiga_shim_minor_fixes() {
         let body = shim_function(main, signature);
         assert_before(signature, &body, "cl_order_rect(&x1, &y1, &x2, &y2);", "RectFill(");
     }
+    // Text measurement is chunked instead of clamped: each TextLength call
+    // measures at most the font's chunk, and the sum saturates.
+    let width = shim_function(main, "LONG cl_text_width(void *handle");
+    assert!(!width.contains("count = 32767;"), "the measured count is not clamped: {width}");
+    assert_before("width", &width, "ULONG n = count < font->chunk ? count : font->chunk;", "TextLength(");
+    assert!(width.contains("if (part > 0 && sum > 0x7FFFFFFFL - part) {"), "the sum saturates: {width}");
+    let wrap = shim_function(main, "static void *cl_font_wrap(struct TextFont *font, int owns)");
+    assert!(wrap.contains("handle->chunk = cl_font_chunk(font);"), "every font handle has a chunk: {wrap}");
     for (signature, call) in [
-        ("LONG cl_text_width(void *handle", "TextLength("),
         ("void cl_window_text_draw(void *window_handle", "Text("),
         ("void cl_layer_text(void *handle", "Text("),
     ] {

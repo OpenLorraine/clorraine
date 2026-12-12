@@ -325,12 +325,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// True when one call's own operands hand a lend onward.
     ///
-    /// A type conversion and the compiler-known `text` conversion only read
-    /// their operand. Every other call is judged by the callee's declared
-    /// parameter modes, the dot receiver taking the first mode.
+    /// A type conversion, the compiler-known `text` conversion, and a volatile
+    /// intrinsic called as a dot call (`p.readVolatile8()`, which is the free
+    /// form `readVolatile8(p)`) only read their operands. Every other call is
+    /// judged by the callee's declared parameter modes, the dot receiver
+    /// taking the first mode.
     fn call_carries_view(&self, call: &Expr, callee: &Expr, args: &[Arg]) -> bool {
         let site = call as *const Expr as usize;
-        if self.sema.type_casts.contains(&site) || self.is_builtin_text_call(callee) {
+        if self.sema.type_casts.contains(&site)
+            || self.sema.volatile_dot_calls.contains(&site)
+            || self.is_builtin_text_call(callee)
+        {
             return false;
         }
         let modes = self.call_parameter_modes(callee);

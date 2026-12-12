@@ -1,0 +1,75 @@
+// Width probe for Kickstart 1.3: `textWidth` of a text wider than 32,767
+// pixels is exact. Graphics measures text as a 16-bit value, so the runtime
+// measures in chunks and sums them. Topaz 8 is fixed at 8 pixels, so its
+// widths are known exactly; the proportional diamond 12 from the Workbench
+// disk must measure each long text as the sum of its 50-byte slices. The
+// pattern holds printable glyphs of every width class and byte 1, below
+// both fonts' first glyph, which measures as the font's default glyph.
+module robustness.crash_safety.text_width;
+
+import { Font, defaultFont, openDiskFont, freeFont, textWidth } from std.amiga.text;
+import { Buffer, bufferNew, bufferBytes, slice } from std.mem;
+import { toCString } from std.text;
+import { println } from std.io;
+
+const LONG: usize = 40000;
+const SHORT: usize = 5000;
+const SLICE: usize = 50;
+
+// The sum of the widths of the text's 50-byte slices.
+func sliceSum(borrow font: Font, const text: u8[]): i32 {
+    let total: i32 = 0;
+    let at: usize = 0;
+    while (at < len(text)) {
+        total = total + textWidth(font, slice(text, at, at + SLICE));
+        at = at + SLICE;
+    }
+    return total;
+}
+
+func main(): i32 {
+    let storage: Buffer? = bufferNew(LONG);
+    if (storage == null) {
+        println("textwidth: err memory");
+        return 1;
+    }
+    let text: u8[] = bufferBytes(storage);
+    let i: usize = 0;
+    while (i < LONG) {
+        let k: usize = i % SLICE;
+        if (k == SLICE - 1) {
+            text[i] = 1;
+        } else {
+            text[i] = u8(33 + (k * 7) % 94);
+        }
+        i = i + 1;
+    }
+    let short: u8[] = slice(text, 0, SHORT);
+
+    let found: Font? = defaultFont();
+    if (found == null) {
+        println("textwidth: err topaz");
+        return 1;
+    }
+    let topaz: Font = found;
+    let topazShort: i32 = textWidth(topaz, short);
+    let topazLong: i32 = textWidth(topaz, text);
+    if (textWidth(topaz, slice(text, 0, 0)) != 0) {
+        println("textwidth: err empty");
+        return 1;
+    }
+
+    let opened: Font? = openDiskFont(toCString("diamond.font"), 12, 0);
+    if (opened == null) {
+        println("textwidth: err diamond");
+        return 1;
+    }
+    let diamond: Font = opened;
+    let diamondShortWidth: i32 = textWidth(diamond, short);
+    let diamondShort: bool = diamondShortWidth == sliceSum(diamond, short) && diamondShortWidth > 32767;
+    let diamondLong: i32 = textWidth(diamond, text);
+    let diamondExact: bool = diamondLong == sliceSum(diamond, text) && diamondLong > 32767;
+    freeFont(diamond);
+    println($"textwidth: ok topaz {topazShort} {topazLong} diamond {diamondShort} {diamondExact}");
+    return 0;
+}

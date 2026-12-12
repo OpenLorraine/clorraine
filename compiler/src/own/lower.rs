@@ -270,8 +270,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         callable: Box::new(callable),
                         args: values,
                     }
-                } else if let Some((intrinsic_ty, intrinsic_kind)) =
-                    self.lower_intrinsic_call(callee, type_args, args)
+                } else if let Some((intrinsic_ty, intrinsic_kind)) = self
+                    .lower_volatile_dot_call(expr, callee, args)
+                    .or_else(|| self.lower_intrinsic_call(callee, type_args, args))
                 {
                     ty = intrinsic_ty;
                     intrinsic_kind

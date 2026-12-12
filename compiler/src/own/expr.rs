@@ -1175,7 +1175,19 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // during its read so conditional-arm facts remain available.
                 let dot_intrinsic = self.sema.dot_intrinsic_calls.contains(&(expr as *const Expr as usize));
                 let dot_name = if dot_intrinsic { self.callee_name(callee) } else { None };
-                if dot_name.as_deref() == Some("assert") {
+                // `p.readVolatile8()` is the free form `readVolatile8(p)`: the
+                // hardware access needs `unsafe`, and the receiver and the
+                // written value are its operands.
+                let volatile_dot = self.sema.volatile_dot_calls.contains(&(expr as *const Expr as usize));
+                if volatile_dot {
+                    if self.unsafe_depth == 0 {
+                        self.report_unsafe(UnsafeOp::Volatile, expr.span);
+                    }
+                    self.eval_volatile_receiver(callee);
+                    for arg in args {
+                        self.eval(&arg.value);
+                    }
+                } else if dot_name.as_deref() == Some("assert") {
                     self.eval_dot_receiver(callee);
                     if let Some(message) = args.first() {
                         self.eval_intrinsic_message(&message.value);
@@ -1195,7 +1207,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // A recorded `x.assert(m)` or `m.panic()` is the intrinsic,
                 // which writes nothing, as its free form does not; any call in
                 // its receiver or message clears the narrowing on its own.
-                if !dot_intrinsic && self.call_may_write_globals(callee) {
+                if !dot_intrinsic && !volatile_dot && self.call_may_write_globals(callee) {
                     self.state.global_narrowed.clear();
                 }
                 self.discarded_conditional = saved_discarded;
@@ -1890,16 +1902,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if compound.is_some() && matches!(target_ty.kind, TyKind::Raw(_)) && self.unsafe_depth == 0 {
             self.report_unsafe(UnsafeOp::PointerArithmetic, target.span);
         }
-        // An `unsafe` prefix on a field store is the enclosing context for the
-        // raw member read; the block spelling already lowers with the depth.
-        let prefixed_raw = has_unsafe_prefix(target);
-        if prefixed_raw {
-            self.unsafe_depth += 1;
-        }
         self.check_place_raw(target);
-        if prefixed_raw {
-            self.unsafe_depth -= 1;
-        }
         self.check_store_index_nonnull(target, target.span);
         // A raw read of the target place (`x = *(&x)`,
         // `a[i].inner = *(&a[i].inner)`) copies the place onto itself: the
@@ -1967,28 +1970,49 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     } => operand,
                     _ => unreachable!("a raw store target roots at a dereference"),
                 };
-                // A prefix `unsafe` on the target covers the whole target
-                // exactly as the enclosing block does: the dereference, any
-                // dereference inside the pointer expression itself
-                // (`unsafe *hp.ptr = v`), and the indexes on the path. The
-                // right-hand side keeps its own `unsafe` judgment.
-                let prefixed = has_unsafe_prefix(target);
-                if prefixed {
+                // An `unsafe` prefix covers exactly its operand, as it does in
+                // the read of the same spelling: a prefix above the
+                // dereference covers it and any dereference inside the pointer
+                // expression (`unsafe *hp.ptr = v`), and covers each step of
+                // the path it encloses. A step outside it, and the right-hand
+                // side, keep their own `unsafe` judgment.
+                let above = unsafe_steps_above(target);
+                if above.is_some() {
                     self.unsafe_depth += 1;
                 }
                 self.check_deref_raw(pointer_expr, target.span);
                 // The store reads the pointer's value, so the binding that names
                 // it counts as used and its own state checks run exactly once.
                 self.eval(pointer_expr);
-                // Each index on the path is a read too, before the right-hand
-                // side, as on a local or global target.
-                for projection in &projections {
-                    if let RawStoreProjection::Index { index, .. } = projection {
-                        self.eval(index);
-                    }
-                }
-                if prefixed {
+                if above.is_some() {
                     self.unsafe_depth -= 1;
+                }
+                // Each step on the path that goes through a raw value is a
+                // dereference of its own, and each index is a read too, before
+                // the right-hand side, as on a local or global target.
+                let count = projections.len();
+                let mut base_ty = self.ty(deref);
+                for (position, projection) in projections.iter().enumerate() {
+                    let inside = above.is_some_and(|above| position + above < count);
+                    if inside {
+                        self.unsafe_depth += 1;
+                    }
+                    match projection {
+                        RawStoreProjection::Field { whole, .. } => {
+                            self.check_member_raw(&base_ty, target.span);
+                            base_ty = self.ty(whole);
+                        }
+                        RawStoreProjection::Index { index, whole } => {
+                            if matches!(base_ty.kind, TyKind::Raw(_)) && self.unsafe_depth == 0 {
+                                self.report_unsafe(UnsafeOp::PointerArithmetic, target.span);
+                            }
+                            self.eval(index);
+                            base_ty = self.ty(whole);
+                        }
+                    }
+                    if inside {
+                        self.unsafe_depth -= 1;
+                    }
                 }
                 let pin = super::lower::contains_update(value);
                 let element_ty = target_ty.clone();
@@ -5858,7 +5882,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
             }
         }
-        for projection in &projections {
+        // An `unsafe` prefix covers the steps of its operand only, so each
+        // step is judged as the read of the same spelling judges it.
+        let above = unsafe_steps_above(target);
+        let count = projections.len();
+        for (position, projection) in projections.iter().enumerate() {
+            let inside = above.is_some_and(|above| position + above < count);
+            if inside {
+                self.unsafe_depth += 1;
+            }
             match projection {
                 ir::Projection::Field(field) => {
                     self.check_member_raw(&current, target.span);
@@ -5868,8 +5900,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     if matches!(current.kind, TyKind::Raw(_)) && self.unsafe_depth == 0 {
                         self.report_unsafe(UnsafeOp::PointerArithmetic, target.span);
                     }
-                    current = Ty::unknown();
+                    // The element keeps its type, so a later step through a
+                    // raw element (`ps[0].f` with `ps: raw S[2]`) is judged
+                    // as the read of the same spelling judges it.
+                    current = match &current.kind {
+                        TyKind::Raw(inner) => (**inner).clone(),
+                        _ => current.iterated_element(),
+                    };
                 }
+            }
+            if inside {
+                self.unsafe_depth -= 1;
             }
         }
     }
@@ -6001,12 +6042,26 @@ fn same_place_expr(left: &Expr, right: &Expr) -> bool {
     }
 }
 
-/// True when the store target carries an `unsafe` wrapper on any base link.
-fn has_unsafe_prefix(expr: &Expr) -> bool {
-    match &expr.kind {
-        ExprKind::Unsafe(_) => true,
-        ExprKind::Member { base, .. } | ExprKind::Index { base, .. } => has_unsafe_prefix(base),
-        _ => false,
+/// The number of member and element steps of a store target that sit above
+/// its outermost `unsafe` prefix, or `None` without a prefix on the target's
+/// base chain.
+///
+/// The prefix wraps exactly one unary expression, so it covers the steps
+/// below it and not the steps written after it: `(unsafe p).f` leaves the
+/// member step through `p` outside, and `unsafe p.f` (zero steps above)
+/// covers the whole target. A dereference's operand is not on the chain.
+fn unsafe_steps_above(expr: &Expr) -> Option<usize> {
+    let mut steps = 0;
+    let mut current = expr;
+    loop {
+        match &current.kind {
+            ExprKind::Unsafe(_) => return Some(steps),
+            ExprKind::Member { base, .. } | ExprKind::Index { base, .. } => {
+                steps += 1;
+                current = base;
+            }
+            _ => return None,
+        }
     }
 }
 

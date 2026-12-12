@@ -60,6 +60,78 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
+    /// Lowers a volatile intrinsic called as a dot call (`p.readVolatile8()`,
+    /// `p.writeVolatile8(v)`) exactly as its free form: the receiver is the
+    /// address operand, the written value follows, and the operands are
+    /// pinned and bound as the free form's are. Returns `None` for every call
+    /// the checker did not resolve to a volatile intrinsic.
+    pub(super) fn lower_volatile_dot_call(
+        &mut self,
+        call: &Expr,
+        callee: &'a Expr,
+        args: &'a [Arg],
+    ) -> Option<(Ty, ValueKind)> {
+        if !self.sema.volatile_dot_calls.contains(&(call as *const Expr as usize)) {
+            return None;
+        }
+        let name = match &callee.kind {
+            ExprKind::Member { name, .. } => name.clone(),
+            ExprKind::Qualified(path) => path.segments.last()?.clone(),
+            _ => return None,
+        };
+        // The free form classifies its address as an operand of its own, so
+        // the receiver is classified the same way: a dotted path is spelled
+        // here as the path the free form would write.
+        let spelled;
+        let receiver_expr: &Expr = match &callee.kind {
+            ExprKind::Member { base, .. } => base,
+            ExprKind::Qualified(path) => {
+                let prefix = &path.segments[..path.segments.len() - 1];
+                spelled = Expr {
+                    kind: match prefix {
+                        [single] => ExprKind::Name(single.clone()),
+                        _ => ExprKind::Qualified(crate::ast::QualifiedName {
+                            segments: prefix.to_vec(),
+                            span: path.span,
+                        }),
+                    },
+                    span: path.span,
+                };
+                &spelled
+            }
+            _ => return None,
+        };
+        let mut operands: Vec<(&Expr, Option<Mode>)> = vec![(receiver_expr, None)];
+        operands.extend(args.iter().map(|arg| (&arg.value, None)));
+        let pins = self.operand_pins(&operands);
+        let receiver = self.lower_dot_receiver(callee)?;
+        let mut values = Vec::new();
+        for (position, pin) in pins.into_iter().enumerate() {
+            let value = match position {
+                0 => receiver.clone(),
+                _ => self.lower_value(&args[position - 1].value),
+            };
+            let value = self.bind_member_receiver(value);
+            let value = self.bind_intrinsic_argument(value);
+            let value = if pin {
+                let value = self.pin_operand_location(value);
+                self.pin_update_value(value)
+            } else {
+                value
+            };
+            values.push(value);
+        }
+        let ty = self.ty(call);
+        Some((
+            ty,
+            ValueKind::Intrinsic {
+                name,
+                args: values,
+                type_arg: None,
+            },
+        ))
+    }
+
     /// Lowers the receiver of a dot-call to a place value, when it has one.
     pub(super) fn lower_dot_receiver(&mut self, callee: &'a Expr) -> Option<Value> {
         match &callee.kind {

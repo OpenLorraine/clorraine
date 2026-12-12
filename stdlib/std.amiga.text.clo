@@ -57,6 +57,9 @@ export func freeFont(take font: Font): void {
 }
 
 /// Measures `text` with `font` and returns its pixel width.
+///
+/// The width is exact for text of any length, also wider than graphics'
+/// 16-bit measure; a width beyond the `i32` range saturates at its maximum.
 export func textWidth(borrow font: Font, const text: u8[]): i32 {
     unsafe {
         return cl_text_width(font, raw u8(text.ptr), u32(len(text)));

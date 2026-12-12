@@ -1,7 +1,7 @@
 # Candidate cleanup
 
 > **Feature**: Fix the four B1/G0 Candidates before G1: the flaky driver test, the store `unsafe` prefix, volatile dot calls, and wide-text widths
-> **Status**: Preflight passed after iteration 1 (11 findings resolved, [report](00-preflight-report.md)); executing
+> **Status**: Done — close-out gate passed (2026-12-12); #296, #294, #261, #263 fixed
 > **Created**: 2026-12-12
 > **Implements**: gh:296, gh:294, gh:261, gh:263
 > **Issue map**: 1.1.1, 1.2.1 → gh:296 · 2.1.1, 2.2.1, 2.3.1 → gh:294 · 3.1.1, 3.2.1, 3.3.1 → gh:261 · 4.1.1, 4.2.1, 4.3.1 → gh:263

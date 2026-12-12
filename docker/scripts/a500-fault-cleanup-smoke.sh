@@ -93,19 +93,20 @@ CASES=(
     "cd-fault|error E11210: integer division by zero|fail|-"
     "cd-break|waiting\n***Break|fail|-|break"
     "text-clip|textclip: ok w 32 h 8|ok|chip"
+    "text-width|textwidth: ok topaz 40000 320000 diamond true true|ok|-"
     "dma-control|dmacontrol: ok|ok|-"
     "chip-io|chipio: ok dos 1 buf 1|ok|-"
 )
 
 # The source of a probe: the protocol probes, the fault-cleanup probes, and
-# the one crash-safety probe this gate runs.
+# the two crash-safety probes this gate runs.
 probe_source() {
     if [ -f "examples/robustness/protocol/$1.clo" ]; then
         printf 'examples/robustness/protocol/%s.clo' "$1"
         return
     fi
     case "$1" in
-        text-clip) printf 'examples/robustness/crash-safety/%s.clo' "$1" ;;
+        text-clip | text-width) printf 'examples/robustness/crash-safety/%s.clo' "$1" ;;
         *) printf 'examples/robustness/fault-cleanup/%s.clo' "$1" ;;
     esac
 }
