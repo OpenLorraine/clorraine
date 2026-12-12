@@ -1,0 +1,191 @@
+//! Target profiles: the compiled-in facts the checker and codegen need.
+//!
+//! A profile bundles the machine facts the language must not know: which
+//! standard-library modules it provides and the stack-frame threshold a
+//! warning compares against. The runtime shim each profile embeds belongs to
+//! the C backend (`clc_cbackend::shim`). The command-line driver already
+//! validates the profile name; this module is the single place that maps a
+//! validated name to its facts.
+
+/// A target profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Profile {
+    /// The test profile: host libc, faults on stderr, `abort`.
+    Host,
+    /// The v1 target profile. It shares the host emitter surface for now; the
+    /// exec/dos shim is added with the hosted-amiga runtime.
+    HostedAmiga,
+    /// The A500/Kickstart 1.3 target: 68000, OCS, 512 KB chip, `nix13`.
+    HostedAmiga13,
+    /// A platform with no operating system: no libc, its own start-up.
+    Freestanding,
+}
+
+impl Profile {
+    /// Resolves a validated profile name.
+    ///
+    /// Returns `None` for an unknown name; the driver reports that with
+    /// `E11201` before code generation runs.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "host" => Some(Profile::Host),
+            "hosted-amiga" => Some(Profile::HostedAmiga),
+            "hosted-amiga-13" => Some(Profile::HostedAmiga13),
+            "freestanding" => Some(Profile::Freestanding),
+            _ => None,
+        }
+    }
+
+    /// The profile's canonical name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Profile::Host => "host",
+            Profile::HostedAmiga => "hosted-amiga",
+            Profile::HostedAmiga13 => "hosted-amiga-13",
+            Profile::Freestanding => "freestanding",
+        }
+    }
+
+    /// True when the profile is implemented and may be selected.
+    ///
+    /// A profile can be named by the specification but not yet implemented;
+    /// selecting it is a codegen error (`E11200`), not an unknown name. This is
+    /// the single place that answers the question, so the driver never repeats
+    /// the name list. Every profile is implemented today, so the driver's
+    /// not-implemented branch is dormant but preserved for a future profile.
+    pub fn implemented(self) -> bool {
+        match self {
+            Profile::Host
+            | Profile::HostedAmiga
+            | Profile::HostedAmiga13
+            | Profile::Freestanding => true,
+        }
+    }
+
+    /// True when the profile provides a standard-library module.
+    ///
+    /// A profile names its own API surface, so a module outside it cannot be
+    /// lowered on that profile. The AmigaOS scheduler and interrupt dispatcher
+    /// belong to the hosted-amiga runtime, so `std.amiga.*` is available there
+    /// and rejected on the host test profile. The freestanding profile has no
+    /// filesystem, heap, or formatter, so it provides only the console module.
+    pub fn supports_module(self, module: &str) -> bool {
+        match self {
+            Profile::Host => !module.starts_with("std.amiga."),
+            Profile::HostedAmiga => true,
+            // Kickstart 1.3 provides the classic Exec surface used here:
+            // private ports (`CreatePort`), tasks, libraries, and devices.
+            // The 1.3 list is the smallest set whose wrappers work on the
+            // stock A500; later library APIs stay on `hosted-amiga` only.
+            Profile::HostedAmiga13 => matches!(
+                module,
+                "std.io"
+                    | "std.mem"
+                    | "std.text"
+                    | "std.fmt"
+                    | "std.math"
+                    | "std.iff"
+                    | "std.amiga.video"
+                    | "std.amiga.ilbm"
+                    | "std.amiga.sprite"
+                    | "std.amiga.audio"
+                    | "std.amiga.input"
+                    | "std.amiga.timer"
+                    | "std.amiga.text"
+                    | "std.amiga.layers"
+                    | "std.amiga.custom"
+                    | "std.amiga.dos"
+                    | "std.amiga.graphics"
+                    | "std.amiga.intuition"
+                    | "std.amiga.interrupt"
+                    | "std.amiga.exec"
+            ),
+            Profile::Freestanding => module == "std.io",
+        }
+    }
+
+    /// The stack-frame byte threshold for the large-frame warning.
+    pub fn stack_frame_limit(self) -> usize {
+        match self {
+            Profile::Host => 16_384,
+            Profile::HostedAmiga | Profile::HostedAmiga13 => 1_024,
+            Profile::Freestanding => 1_024,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_names_round_trip_and_reject_unknown() {
+        assert_eq!(Profile::parse("host"), Some(Profile::Host));
+        assert_eq!(Profile::parse("hosted-amiga"), Some(Profile::HostedAmiga));
+        assert_eq!(
+            Profile::parse("hosted-amiga-13"),
+            Some(Profile::HostedAmiga13)
+        );
+        assert_eq!(
+            Profile::parse("freestanding"),
+            Some(Profile::Freestanding)
+        );
+        assert_eq!(Profile::parse("nope"), None);
+        assert_eq!(Profile::Host.name(), "host");
+        assert_eq!(Profile::HostedAmiga.name(), "hosted-amiga");
+        assert_eq!(Profile::HostedAmiga13.name(), "hosted-amiga-13");
+        assert_eq!(Profile::Freestanding.name(), "freestanding");
+    }
+
+    #[test]
+    fn every_named_profile_is_implemented() {
+        for name in ["host", "hosted-amiga", "hosted-amiga-13", "freestanding"] {
+            let profile = Profile::parse(name).expect("a known name parses");
+            assert!(profile.implemented(), "{name} must be implemented");
+        }
+    }
+
+    #[test]
+    fn stack_frame_thresholds_match_the_profiles() {
+        assert_eq!(Profile::Host.stack_frame_limit(), 16_384);
+        assert_eq!(Profile::HostedAmiga.stack_frame_limit(), 1_024);
+        assert_eq!(Profile::HostedAmiga13.stack_frame_limit(), 1_024);
+        assert_eq!(Profile::Freestanding.stack_frame_limit(), 1_024);
+    }
+
+    #[test]
+    fn only_the_hosted_amiga_profile_provides_the_amiga_modules() {
+        assert!(Profile::Host.supports_module("std.mem"));
+        assert!(Profile::Host.supports_module("std.amiga.dos") == false);
+        assert!(Profile::HostedAmiga.supports_module("std.amiga.dos"));
+        assert!(Profile::HostedAmiga.supports_module("std.amiga.interrupt"));
+        assert!(Profile::HostedAmiga.supports_module("std.mem"));
+        assert!(Profile::HostedAmiga13.supports_module("std.io"));
+        assert!(Profile::HostedAmiga13.supports_module("std.mem"));
+        assert!(Profile::HostedAmiga13.supports_module("std.iff"));
+        assert!(Profile::HostedAmiga13.supports_module("std.amiga.ilbm"));
+        assert!(!Profile::Host.supports_module("std.amiga.ilbm"));
+        assert!(Profile::HostedAmiga13.supports_module("std.amiga.graphics"));
+        assert!(Profile::HostedAmiga13.supports_module("std.amiga.intuition"));
+        assert!(Profile::HostedAmiga13.supports_module("std.amiga.exec"));
+        assert!(Profile::HostedAmiga.supports_module("std.amiga.exec"));
+        assert!(Profile::HostedAmiga.supports_module("std.amiga.icon"));
+        assert!(!Profile::HostedAmiga13.supports_module("std.amiga.icon"));
+        assert!(!Profile::Host.supports_module("std.amiga.icon"));
+        assert!(Profile::HostedAmiga.supports_module("std.amiga.workbench"));
+        assert!(!Profile::HostedAmiga13.supports_module("std.amiga.workbench"));
+        assert!(!Profile::Host.supports_module("std.amiga.workbench"));
+        assert!(Profile::HostedAmiga.supports_module("std.amiga.expansion"));
+        assert!(!Profile::HostedAmiga13.supports_module("std.amiga.expansion"));
+        assert!(!Profile::Host.supports_module("std.amiga.expansion"));
+    }
+
+    #[test]
+    fn the_freestanding_profile_provides_only_the_console_module() {
+        assert!(Profile::Freestanding.supports_module("std.io"));
+        assert!(!Profile::Freestanding.supports_module("std.mem"));
+        assert!(!Profile::Freestanding.supports_module("std.text"));
+        assert!(!Profile::Freestanding.supports_module("std.fmt"));
+        assert!(!Profile::Freestanding.supports_module("std.amiga.dos"));
+    }
+}

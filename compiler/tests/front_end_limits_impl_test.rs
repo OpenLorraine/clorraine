@@ -265,9 +265,14 @@ fn deep_type_shapes() -> Vec<(&'static str, String, usize)> {
     ]
 }
 
-/// The text of a compiler source file.
+/// The text of a compiler source file, in whichever workspace member holds it.
 fn source_text(relative: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(relative);
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let path = ["src", "front/src", "cbackend/src"]
+        .iter()
+        .map(|member| manifest.join(member).join(relative))
+        .find(|path| path.exists())
+        .unwrap_or_else(|| manifest.join("src").join(relative));
     std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("cannot read {}: {err}", path.display()))
 }
 
@@ -305,11 +310,19 @@ fn should_build_every_parser_through_the_bounded_constructor() {
     // loads, and the language server) parses through `Parser::new`, and the
     // template-placeholder parser through the same shared constructor; both
     // carry the nesting bound. No code builds a parser by struct literal.
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    rust_files(&src, &mut files);
+    for member in [manifest.join("src"), manifest.join("front").join("src"), manifest.join("cbackend").join("src")] {
+        let mut found = Vec::new();
+        rust_files(&member, &mut found);
+        files.extend(found.into_iter().map(|file| (member.clone(), file)));
+    }
+    assert!(
+        files.iter().any(|(src, file)| file.strip_prefix(src).is_ok_and(|relative| relative == Path::new("parse/mod.rs"))),
+        "the scan reaches the parser"
+    );
     let mut literals = Vec::new();
-    for file in files {
+    for (src, file) in files {
         let text = std::fs::read_to_string(&file).expect("read a source file");
         let relative = file.strip_prefix(&src).unwrap().display().to_string();
         if relative != "parse/mod.rs" && text.contains("struct Parser") {

@@ -1,34 +1,19 @@
 //! Compiler library behind the `clc` command.
 //!
-//! The binary in `main.rs` is a thin wrapper; the compiler stages live here so
-//! they can be exercised directly by unit tests. Front-end stages are added as
-//! the compiler grows.
+//! The binaries in `main.rs`, `clorraine_main.rs` and `lsp_main.rs` are thin
+//! wrappers. The front end (`clc-front`) and the C backend (`clc-cbackend`)
+//! are their own crates; this crate joins them in the driver, holds the
+//! `clorraine` developer driver and the language server, and re-exports both
+//! crates' modules under their usual `clc::` paths.
 
 #![forbid(unsafe_code)]
 
-pub mod abi;
-pub mod analysis;
-pub mod ast;
-pub mod backend;
-pub mod borrow;
+pub use clc_cbackend::{abi, codegen, shim};
+pub use clc_front::{
+    analysis, ast, backend, borrow, consts, diag, ffi, init_graph, ir, lex, load, own, parse, profile, resolve, sema, span,
+    stack, stdlib, token, types,
+};
+
 pub mod clorraine;
-pub mod codegen;
-pub mod consts;
-pub mod diag;
 pub mod driver;
-pub mod ffi;
-pub mod init_graph;
-pub mod ir;
-pub mod lex;
-pub mod load;
 pub mod lsp;
-pub mod own;
-pub mod parse;
-pub mod profile;
-pub mod resolve;
-pub mod sema;
-pub mod span;
-pub mod stack;
-pub mod stdlib;
-pub mod token;
-pub mod types;

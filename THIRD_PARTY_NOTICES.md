@@ -83,7 +83,7 @@ P96 stubs for the build-only corpus leg.
 
 ## C identifier list
 
-`compiler/src/codegen/c_names.txt` is a sorted list of the identifiers that the
+`compiler/cbackend/src/codegen/c_names.txt` is a sorted list of the identifiers that the
 C headers the emitted code includes define or declare. It was read from the
 headers of host glibc, MinGW-w64, the AmigaOS NDK 3.2 and 1.3 includes, libnix,
 the newlib C library headers installed with the SDK's m68k toolchain, the vbcc

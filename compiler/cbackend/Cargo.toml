@@ -1,0 +1,24 @@
+# The Clorraine C backend: emits one C99 translation unit from the front
+# end's output, which it reads only through the front end's facade.
+[package]
+name = "clc-cbackend"
+version = "1.5.0"
+edition = "2021"
+publish = false
+# The output exception is an additional permission; see LICENSE-EXCEPTION.md.
+license = "Apache-2.0"
+description = "The Clorraine C backend"
+repository = "https://github.com/OpenLorraine/clorraine"
+
+[lib]
+name = "clc_cbackend"
+path = "src/lib.rs"
+# Code in doc comments is not read by the boundary checks, so it is not run.
+doctest = false
+
+[dependencies]
+clc-front = { path = "../front" }
+
+[features]
+# Wrappers over backend internals for the `clc` crate's tests.
+test-support = []

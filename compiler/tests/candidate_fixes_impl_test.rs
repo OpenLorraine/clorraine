@@ -535,7 +535,7 @@ fn a_compound_pointer_step_by_null_reports_as_its_plain_twin() {
 }
 
 /// The committed list of header macros of both kinds.
-const C_MACROS: &str = include_str!("../src/codegen/c_macros.txt");
+const C_MACROS: &str = include_str!("../cbackend/src/codegen/c_macros.txt");
 
 /// The profiles a macro list line may name, in their canonical order.
 const PROFILES: [&str; 4] = ["host", "hosted-amiga", "hosted-amiga-13", "freestanding"];

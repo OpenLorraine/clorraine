@@ -77,7 +77,7 @@ fn shim() -> String {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/shim_hosted_amiga.c")
         )
         .expect("the shared shim is readable"),
-        clc::profile::Profile::HostedAmiga.shim_suffix()
+        clc::shim::shim_suffix(clc::profile::Profile::HostedAmiga)
     )
 }
 
@@ -164,11 +164,11 @@ fn the_rtg_header_is_embedded_before_the_shim() {
 
 #[test]
 fn the_rtg_suffix_is_hosted_amiga_only() {
-    let suffix = clc::profile::Profile::HostedAmiga.shim_suffix();
+    let suffix = clc::shim::shim_suffix(clc::profile::Profile::HostedAmiga);
     assert!(suffix.contains("cl_rtg_boards"));
-    assert!(clc::profile::Profile::HostedAmiga13.shim_suffix().is_empty());
-    assert!(clc::profile::Profile::Host.shim_suffix().is_empty());
-    assert!(clc::profile::Profile::Freestanding.shim_suffix().is_empty());
+    assert!(clc::shim::shim_suffix(clc::profile::Profile::HostedAmiga13).is_empty());
+    assert!(clc::shim::shim_suffix(clc::profile::Profile::Host).is_empty());
+    assert!(clc::shim::shim_suffix(clc::profile::Profile::Freestanding).is_empty());
 }
 
 #[test]

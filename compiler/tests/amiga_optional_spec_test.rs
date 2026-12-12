@@ -299,17 +299,17 @@ fn repo_text(path: &str) -> String {
 
 #[test]
 fn the_optional_suffix_is_hosted_amiga_only() {
-    let modern = clc::profile::Profile::HostedAmiga.shim_suffix();
+    let modern = clc::shim::shim_suffix(clc::profile::Profile::HostedAmiga);
     assert!(modern.contains("Bundle 9 optional shim"));
     assert!(modern.contains("cl_add_app_icon"));
-    assert!(clc::profile::Profile::HostedAmiga13.shim_suffix().is_empty());
-    assert!(clc::profile::Profile::Host.shim_suffix().is_empty());
-    assert!(clc::profile::Profile::Freestanding.shim_suffix().is_empty());
+    assert!(clc::shim::shim_suffix(clc::profile::Profile::HostedAmiga13).is_empty());
+    assert!(clc::shim::shim_suffix(clc::profile::Profile::Host).is_empty());
+    assert!(clc::shim::shim_suffix(clc::profile::Profile::Freestanding).is_empty());
 }
 
 #[test]
 fn the_optional_suffix_follows_the_2_0_suffix() {
-    let suffix = clc::profile::Profile::HostedAmiga.shim_suffix();
+    let suffix = clc::shim::shim_suffix(clc::profile::Profile::HostedAmiga);
     let workbench = suffix.find("cl_add_app_icon").expect("the 2.0 suffix");
     let optional = suffix.find("Bundle 9 optional shim").expect("the optional suffix");
     assert!(workbench < optional, "the optional suffix must follow the 2.0 suffix");

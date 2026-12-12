@@ -257,22 +257,23 @@ RULES = [
     Rule(
         "emission, ownership, IR, or runtime",
         (
-            "compiler/src/codegen/*",
-            "compiler/src/ir/*",
-            "compiler/src/own/*",
+            "compiler/cbackend/src/*",
+            "compiler/front/src/backend*",
+            "compiler/front/src/ir*",
+            "compiler/front/src/own*",
             "compiler/runtime/*",
         ),
         ("check", "ubsan", "asan"),
         # The per-instance audit only reports diagnostics; it changes no
         # ownership, drop, or emitted shape.
-        except_patterns=("compiler/src/own/instance_check.rs",),
+        except_patterns=("compiler/front/src/own/instance_check.rs",),
     ),
     Rule(
         "target code path",
         (
-            "compiler/src/codegen/*",
-            "compiler/src/abi*",
-            "compiler/src/profile*",
+            "compiler/cbackend/src/*",
+            "compiler/front/src/backend*",
+            "compiler/front/src/profile*",
             "compiler/runtime/*",
             "docker/scripts/corpus-amiga.sh",
             "docker/scripts/differential-seed.sh",
@@ -347,7 +348,7 @@ def select(paths: list[str]) -> Selection:
     rule names selects `check`. A leg that a selected broader leg already
     runs is dropped.
 
-    >>> select(["compiler/src/sema/ops.rs"]).legs
+    >>> select(["compiler/front/src/sema/ops.rs"]).legs
     ['check', 'ubsan']
     >>> select(["plans/x/99-execution-plan.md"]).legs
     []

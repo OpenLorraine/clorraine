@@ -193,7 +193,7 @@ beside `enum A { B_C }`) no longer collides. The emitted C keeps each enum's
 `typedef` but no longer names its constants.
 
 The header and runtime names are a committed list,
-`compiler/src/codegen/c_names.txt`, built into `clc` so emission does not
+`compiler/cbackend/src/codegen/c_names.txt`, built into `clc` so emission does not
 depend on the build machine. It holds every macro, typedef, function, object,
 and enumerator that the whole emitted unit sees on each leg the project builds:
 host glibc, MinGW-w64, the SDK's m68k GCC with libnix 2.0 and 1.3 and the NDK,
@@ -215,7 +215,7 @@ host, `EOF`, `NULL`, and `INT_MAX` are. dos.library calls (`Open`, `Write`,
 `Delay`) are not. The checker rejects that binding at its declaration with
 `E11101 duplicate declaration of '{name}' in module '{module}'` and a help
 that names the macro. The macros of both kinds are a second committed list,
-`compiler/src/codegen/c_macros.txt`, read from each leg's `-dM` report of the
+`compiler/cbackend/src/codegen/c_macros.txt`, read from each leg's `-dM` report of the
 emitted unit and tagged with the profiles whose legs define each name; a
 binding is rejected only for those profiles, so a host program may still bind
 `Wait`. An object-like macro that only renames a function the same leg
@@ -236,8 +236,8 @@ prototype of a GCC built-in function the headers do not declare (`sqrt`,
 `E11101` and a help that names the cause; a binding with GCC's own type
 (`func sqrt(x: f64): f64;` on host) builds and is accepted. Both are
 committed lists derived from the GCC legs' own compilers:
-`compiler/src/codegen/c_decls.txt` (each name with its profiles) and
-`compiler/src/codegen/c_builtins.txt` (each built-in with GCC's type per leg,
+`compiler/cbackend/src/codegen/c_decls.txt` (each name with its profiles) and
+`compiler/cbackend/src/codegen/c_builtins.txt` (each built-in with GCC's type per leg,
 and each leg's spelling of the `ffi` ABI types, so `LONG` is `int` on host
 and `long int` on the Amiga profiles). A test re-derives both from the SDK
 image's GCC legs, and the rc24 case checks the rc24 legs' entries. vbcc is not

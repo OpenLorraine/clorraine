@@ -3,7 +3,7 @@
 //! The emitter renames a source name that would break or change the emitted
 //! C: a C keyword, a reserved identifier, or a name the translation unit's
 //! headers and runtime define or declare. The last class is data, the sorted
-//! list in `compiler/src/codegen/c_names.txt`, because emission must not depend
+//! list in `compiler/cbackend/src/codegen/c_names.txt`, because emission must not depend
 //! on the machine that builds it.
 //!
 //! The completeness cases re-derive that list. Each compile-matrix leg emits a
@@ -26,11 +26,11 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The committed list of header and runtime names, one per line, sorted.
-const C_NAMES: &str = include_str!("../src/codegen/c_names.txt");
+const C_NAMES: &str = include_str!("../cbackend/src/codegen/c_names.txt");
 
 /// The committed list of header macros of both kinds: one name per line,
 /// sorted, each followed by a tab and the profiles whose units define it.
-const C_MACROS: &str = include_str!("../src/codegen/c_macros.txt");
+const C_MACROS: &str = include_str!("../cbackend/src/codegen/c_macros.txt");
 
 /// The fixed program every leg emits.
 ///
@@ -843,7 +843,7 @@ fn assert_legs_covered(legs: &[Leg]) {
         .map(|(name, legs)| format!("missing: {name} ({})", legs.join(", ")))
         .collect();
     panic!(
-        "{} header or runtime names are not in compiler/src/codegen/c_names.txt:\n{}",
+        "{} header or runtime names are not in compiler/cbackend/src/codegen/c_names.txt:\n{}",
         missing.len(),
         lines.join("\n")
     );
@@ -2145,7 +2145,7 @@ fn should_list_every_rc24_header_name_when_the_rc24_root_is_given() {
 // profiles whose units define it. An object-like macro that only renames a
 // function the same leg declares is the exception: a binding of its name
 // still reaches that function. Those names are data too: the sorted list in
-// `compiler/src/codegen/c_macros.txt`, re-derived here from each leg's `-dM`
+// `compiler/cbackend/src/codegen/c_macros.txt`, re-derived here from each leg's `-dM`
 // report of the emitted unit (never from a whole header directory, whose
 // macros the unit does not include).
 // ---------------------------------------------------------------------------
@@ -2314,7 +2314,7 @@ fn assert_rc24_macros_exact(legs: &[Leg]) {
     lines.extend(stale_macro_lines(&derived, true, &unchecked));
     assert!(
         lines.is_empty(),
-        "{} rc24 entries of compiler/src/codegen/c_macros.txt differ from the rc24 legs' macros:\n{}",
+        "{} rc24 entries of compiler/cbackend/src/codegen/c_macros.txt differ from the rc24 legs' macros:\n{}",
         lines.len(),
         lines.join("\n")
     );
@@ -2380,7 +2380,7 @@ fn should_list_every_header_macro_exactly_when_the_sdk_legs_preprocess_the_unit(
     lines.extend(stale_macro_lines(&derived, false, &incomplete));
     assert!(
         lines.is_empty(),
-        "{} entries of compiler/src/codegen/c_macros.txt differ from the SDK legs' macros:\n{}",
+        "{} entries of compiler/cbackend/src/codegen/c_macros.txt differ from the SDK legs' macros:\n{}",
         lines.len(),
         lines.join("\n")
     );
@@ -2393,16 +2393,16 @@ fn should_list_every_header_macro_exactly_when_the_sdk_legs_preprocess_the_unit(
 // unit's headers declare redeclares it as a different kind of symbol, and a
 // prototype of a GCC built-in function with another type fails
 // `-Werror=builtin-declaration-mismatch`. Both lists are data:
-// `compiler/src/codegen/c_decls.txt` and `compiler/src/codegen/c_builtins.txt`,
+// `compiler/cbackend/src/codegen/c_decls.txt` and `compiler/cbackend/src/codegen/c_builtins.txt`,
 // re-derived here by asking each GCC leg's own compiler about the emitted
 // unit. vbcc is not GCC and is not judged.
 // ---------------------------------------------------------------------------
 
 /// The committed declaration list.
-const C_DECLS: &str = include_str!("../src/codegen/c_decls.txt");
+const C_DECLS: &str = include_str!("../cbackend/src/codegen/c_decls.txt");
 
 /// The committed built-in list.
-const C_BUILTINS: &str = include_str!("../src/codegen/c_builtins.txt");
+const C_BUILTINS: &str = include_str!("../cbackend/src/codegen/c_builtins.txt");
 
 /// The C types an `ffi` prototype spells, whose GCC spelling each leg's
 /// `@leg` line records.
@@ -2736,7 +2736,7 @@ fn assert_list_exact(file: &str, committed: &str, derived: &str) {
     let mut lines: Vec<String> = new.difference(&old).map(|line| format!("missing: {line}")).collect();
     lines.extend(old.difference(&new).map(|line| format!("stale: {line}")));
     panic!(
-        "compiler/src/codegen/{file} differs from the derived list in {} lines:\n{}",
+        "compiler/cbackend/src/codegen/{file} differs from the derived list in {} lines:\n{}",
         lines.len(),
         lines.into_iter().take(200).collect::<Vec<_>>().join("\n")
     );

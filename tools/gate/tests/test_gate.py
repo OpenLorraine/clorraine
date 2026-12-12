@@ -13,17 +13,17 @@ class SelectTest(unittest.TestCase):
     """The selection is the smallest ordered set of legs that covers a change."""
 
     def test_front_end_change_runs_check_and_ubsan(self):
-        self.assertEqual(select(["compiler/src/sema/ops.rs"]).legs, ["check", "ubsan"])
+        self.assertEqual(select(["compiler/front/src/sema/ops.rs"]).legs, ["check", "ubsan"])
 
     def test_per_instance_audit_is_a_front_end_change(self):
-        self.assertEqual(select(["compiler/src/own/instance_check.rs"]).legs, ["check", "ubsan"])
+        self.assertEqual(select(["compiler/front/src/own/instance_check.rs"]).legs, ["check", "ubsan"])
 
     def test_ownership_change_adds_asan(self):
-        self.assertEqual(select(["compiler/src/own/lower.rs"]).legs, ["check", "ubsan", "asan"])
+        self.assertEqual(select(["compiler/front/src/own/lower.rs"]).legs, ["check", "ubsan", "asan"])
 
     def test_codegen_change_adds_the_target_legs(self):
         self.assertEqual(
-            select(["compiler/src/codegen/expr.rs"]).legs,
+            select(["compiler/cbackend/src/codegen/expr.rs"]).legs,
             ["check", "ubsan", "asan", "corpus-amiga", "differential"],
         )
 
@@ -66,6 +66,53 @@ class SelectTest(unittest.TestCase):
 
     def test_empty_change_needs_no_leg(self):
         self.assertEqual(select([]).legs, [])
+
+    def test_front_end_ownership_and_ir_add_asan(self):
+        for path in [
+            "compiler/front/src/ir/mono.rs",
+            "compiler/front/src/own.rs",
+            "compiler/front/src/ir.rs",
+        ]:
+            self.assertEqual(select([path]).legs, ["check", "ubsan", "asan"], path)
+
+    def test_backend_member_and_facade_add_the_target_legs(self):
+        for path in [
+            "compiler/cbackend/src/codegen.rs",
+            "compiler/cbackend/src/shim.rs",
+            "compiler/cbackend/src/abi.rs",
+            "compiler/cbackend/src/lib.rs",
+            "compiler/cbackend/src/codegen/c_names.txt",
+            "compiler/front/src/backend.rs",
+            "compiler/front/src/backend/ALLOWLIST",
+        ]:
+            self.assertEqual(
+                select([path]).legs,
+                ["check", "ubsan", "asan", "corpus-amiga", "differential"],
+                path,
+            )
+
+    def test_moved_profile_adds_the_target_legs(self):
+        self.assertEqual(
+            select(["compiler/front/src/profile.rs"]).legs,
+            ["check", "ubsan", "corpus-amiga", "differential"],
+        )
+
+    def test_other_member_files_run_check_and_ubsan(self):
+        for path in [
+            "compiler/front/src/ast/expr.rs",
+            "compiler/front/src/consts/mod.rs",
+            "compiler/front/src/diag/registry.rs",
+            "compiler/front/src/lex/literals.rs",
+            "compiler/front/src/load/mod.rs",
+            "compiler/front/src/parse/mod.rs",
+            "compiler/front/src/resolve/mod.rs",
+            "compiler/front/src/types/table.rs",
+            "compiler/front/src/stdlib.rs",
+            "compiler/front/Cargo.toml",
+            "compiler/cbackend/Cargo.toml",
+            "compiler/src/driver.rs",
+        ]:
+            self.assertEqual(select([path]).legs, ["check", "ubsan"], path)
 
     def test_every_rule_leg_is_ordered(self):
         legs = {leg for rule in RULES for leg in rule.legs}

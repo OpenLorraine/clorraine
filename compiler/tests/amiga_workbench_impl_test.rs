@@ -100,7 +100,7 @@ fn shim() -> String {
     format!(
         "{}{}",
         shared_shim(),
-        clc::profile::Profile::HostedAmiga.shim_suffix()
+        clc::shim::shim_suffix(clc::profile::Profile::HostedAmiga)
     )
 }
 
@@ -193,15 +193,13 @@ fn the_2_0_shim_suffix_is_separate_from_the_shared_shim() {
         !shared.contains("cl_save_public_screen"),
         "the shared shim must not contain the 2.0 Workbench code"
     );
-    let suffix = clc::profile::Profile::HostedAmiga.shim_suffix();
+    let suffix = clc::shim::shim_suffix(clc::profile::Profile::HostedAmiga);
     assert_contains("shim-suffix", suffix, "cl_add_app_icon");
     assert_contains("shim-suffix", suffix, "cl_expansion_board_count");
     assert_contains("shim-suffix", suffix, "cl_add_app_window");
     assert_contains("shim-suffix", suffix, "cl_save_public_screen");
     assert!(
-        clc::profile::Profile::HostedAmiga13
-            .shim_suffix()
-            .is_empty(),
+        clc::shim::shim_suffix(clc::profile::Profile::HostedAmiga13).is_empty(),
         "the 1.3 profile has no 2.0 suffix"
     );
 }

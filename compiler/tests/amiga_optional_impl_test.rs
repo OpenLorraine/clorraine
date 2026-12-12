@@ -89,7 +89,7 @@ fn shim() -> String {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/shim_hosted_amiga.c")
         )
         .expect("the shared shim is readable"),
-        clc::profile::Profile::HostedAmiga.shim_suffix()
+        clc::shim::shim_suffix(clc::profile::Profile::HostedAmiga)
     )
 }
 

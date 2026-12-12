@@ -1,7 +1,10 @@
 # The Clorraine compiler workspace.
 #
-# `compiler/` is the only member. The workspace is std-only: do not add
+# Three members: `compiler/front` (`clc-front`, the front end and the facade
+# the backend reads through), `compiler/cbackend` (`clc-cbackend`, the C
+# emitter), and `compiler` (`clc`, the driver, the language server, and the
+# three binaries). The workspace is std-only: do not add external
 # dependencies or build scripts here or in member crates.
 [workspace]
 resolver = "2"
-members = ["compiler"]
+members = ["compiler", "compiler/front", "compiler/cbackend"]
