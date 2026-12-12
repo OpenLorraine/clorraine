@@ -3,8 +3,8 @@
 > **Feature-Set**: Clorraine
 > **Status**: Active
 > **Created**: 2026-09-17
-> **Last Updated**: 2026-12-11
-> **Progress**: 616/646 rows done; 2 active; 2 planned; 23 backlog; 0 blocked; 1 deferred; 2 Parked
+> **Last Updated**: 2026-12-12
+> **Progress**: 616/650 rows done; 2 active; 2 planned; 4 RD drafted; 23 backlog; 0 blocked; 1 deferred; 2 Parked
 > **CodeOps Artifact Schema**: 1
 
 ## Legend
@@ -699,7 +699,11 @@
 | T-12 | `make gate`: run the smallest verification gate that covers a change | — | — | Done | ✅ | 2026-12-06 | trivial task; `tools/gate/gate.py` maps changed paths to legs (`check`, `ubsan`, `asan`, Amiga legs, tool suites, docs, or `verify` for Amiga-platform paths); `make gate-test` in `make check`; AGENTS.md: plan gates are `make gate BASE=…`, `make verify` only at release/final close-out |
 | T-13 | G0 leftovers (gh:247, gh:258, gh:260, gh:266, gh:269, gh:286, gh:290, gh:292) | — | [g0-leftovers](g0-leftovers/00-index.md) | Done | ✅ | 2026-12-12 | 19/19; pushed 14f16473; #247 #258 #260 #266 #286 #290 #292 closed; owner: check-only, all reachable, before G1; seven issues fixed, #269 narrowed to post-G4 residuals; follow-ups #293 #294 #295 #296 filed; close-out gate passed |
 | T-14 | Candidate cleanup (gh:296, gh:294, gh:261, gh:263) | — | [candidate-cleanup](candidate-cleanup/00-index.md) | Done | ✅ | 2026-12-12 | 14/14; pushed 0866e25a; #296 #294 #261 #263 closed; owner: option 2 without #264, before G1; flaky test fixed (17/20 → 0/200); #294 Breaking (incl. raw element stores); #261 dot form = free form in function bodies; #263 proven on A500 (topaz, diamond); follow-ups #297 #298 #299 #300 #301 filed; close-out gate passed |
-| T-10 | IR boundary gate (#147): crate split, single-drop authority, A-normal form, typed C printer | — | — | Backlog | ⬜ | 2026-12-04 | G1–G4; starts after T-09; R7 absorbed by G2 and R6 by G4; exit when `cbackend` depends only on `ir` and the allowlist is empty |
+| RD-01 | Backend boundary (G1, #147): `clc` / `clc-front` / `clc-cbackend`, facade allowlist | [RD-01](../requirements/RD-01-backend-boundary.md) | — | RD Drafted | ✏️ | 2026-12-12 | next: make-plan; behavior-preserving (AR-08) |
+| RD-02 | Single drop authority and IR verifier (G2, #46) | [RD-02](../requirements/RD-02-single-drop-authority.md) | — | RD Drafted | ✏️ | 2026-12-12 | depends on RD-01 |
+| RD-03 | A-normal-form lowering (G3) | [RD-03](../requirements/RD-03-anf-lowering.md) | — | RD Drafted | ✏️ | 2026-12-12 | depends on RD-02; plan blocked on the spec/17 §2 ruling (AR-04) |
+| RD-04 | Typed C printer and the `ir` crate (G4, #45) | [RD-04](../requirements/RD-04-typed-c-printer.md) | — | RD Drafted | ✏️ | 2026-12-12 | depends on RD-03 |
+| T-10 | IR boundary gate (#147): crate split, single-drop authority, A-normal form, typed C printer | — | — | Backlog | ⬜ | 2026-12-12 | G1–G4 = RD-01..RD-04 (requirements/, owner decisions 2026-12-12; IR interpreter split to #302); starts after T-09; R7 absorbed by G2 and R6 by G4; exit when `cbackend` depends only on `ir` and the allowlist is empty |
 | T-11 | Post-gate speed and conformance (B2): R12–R14, R11, emission fixes, language surfaces | — | — | Backlog | ⬜ | 2026-12-04 | starts after T-10; templates/`Array`, module fills, compile time, vbcc, `str` slice, `embed`; benchmark floors |
 | T-04 | Discord invitation on the website and in the README | — | — | Done | ✅ | 2026-11-27 | trivial task; permanent invite to #clorraine on the AmigaDev Discord (hosted by AmigaPorts): navbar icon, contributing "Questions", about "Links", README "Learn more"; `make site-check` and the README spec tests pass |
 | T-03 | Windows CLI and installer (Windows 11 x64) | — | [windows-cli](windows-cli/99-execution-plan.md) | Done | ✅ | 2026-11-27 | 75/75; PR #96 rebase-merged; `install.ps1`, Windows driver/LSP/extension, five-asset candidate, Windows acceptance record passed `make acceptance-check`; ships with the next release (`vX.Y.Z` in the docs); post-merge image rebuild pending (08-merge-notes) |
