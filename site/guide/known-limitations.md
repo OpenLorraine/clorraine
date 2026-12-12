@@ -127,6 +127,15 @@ Examples include:
   output size faster than the source (issue #159).
 - Reassigning a struct whose only owned field is a fixed array from a call
   result leaks the old value (issue #183).
+- An early return can run a `defer` that appears later or belongs to a
+  different branch. Do the work explicitly before returning (issue #303).
+- A `defer` directly under a `case` or `default` can be skipped on
+  fallthrough or at the end of the switch. Put braces around the clause
+  body (issue #304).
+- A `for` loop with a `break` and a branch after the loop can leak its
+  initializer when the condition is false. With a call in the step clause,
+  even a taken `break` can leak it. Declare the owner in an enclosing block
+  before the loop (issue #305).
 - A dot call on the result of a generic call with a `borrow` argument
   (`one<i32>(kids).len()`) leaks the result; bind it to a local first
   (issue #202).
@@ -204,8 +213,10 @@ Examples include:
   instead (issue #283).
 - A template stored as a view through a raw dereference
   (`*pv = $"t{n}"`) leaks its text (issue #289).
-- An owned `String` passed to a generic `take v: T` parameter instantiated
-  at `T = str` leaks (issue #291).
+- In a generic body, a lent argument of type `T` followed by a fresh owned
+  call result or an update (`both<T>(first, stringOf("t"))`,
+  `two(first, k++)`) is released twice at `T = String`. Bind the later
+  argument to a local first (issue #306).
 - `readFile` and `writeBytes` with a view of 2 GiB or more transfer nothing:
   `readFile` returns `0`, as at end of file; read in smaller chunks
   (issue #272).

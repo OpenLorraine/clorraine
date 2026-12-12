@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- An owned `String` passed to a `take` parameter of type `str` is no longer
+  leaked. The callee receives only a view, so the caller now keeps the
+  `String` and releases it at the end of its scope instead of clearing it
+  after the call. This covers direct, dot, and indirect calls, guarded
+  operands, module initializers, and generic `take v: T` parameters at
+  `T = str`; at `T = String` the value still moves into the callee (#291).
 - `textWidth` is exact for text wider than 32,767 pixels: the runtime
   measures in chunks that graphics' 16-bit `TextLength` cannot wrap and
   sums them (saturating at the `i32` maximum), and no longer stops at

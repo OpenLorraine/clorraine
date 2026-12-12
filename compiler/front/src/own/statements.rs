@@ -282,9 +282,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let hook = sema.hook_calls.get(&(expr as *const Expr as usize));
                 let lowered = self.lower_call(callee, type_args, args, hook);
                 let call = self.wrap_hook_call(lowered);
-                let move_outs = self.take_move_out_places(call.modes.as_deref(), &call.args);
+                let move_outs = self.take_move_out_places(
+                    call.modes.as_deref(),
+                    &call.instance_moves,
+                    &call.args,
+                );
                 let value_move_outs =
-                    self.take_pointee_move_outs(call.modes.as_deref(), &call.args);
+                    self.take_pointee_move_outs(
+                        call.modes.as_deref(),
+                        &call.instance_moves,
+                        &call.args,
+                    );
                 // The result of a discarded call is bound to a statement
                 // temporary when it owns storage, so the statement's release
                 // frees it; a duplicable or empty result is a plain call. A

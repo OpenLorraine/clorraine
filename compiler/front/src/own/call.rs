@@ -558,25 +558,38 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // local, parameter, or capture, a module-level func-typed global, or
         // the declared function the name resolves to. A same-named module
         // function's modes are never applied to a value callee.
-        let modes: Option<Vec<Mode>> = if self.is_builtin_text_call(callee) {
+        let callable_params = if let Some(callable) = &receiver {
+            self.callable_signature(&callable.ty)
+        } else if let Some(id) = local_callee_id {
+            self.callable_signature(&self.bindings[id].ty)
+        } else {
+            self.value_callee_global_type(callee)
+                .and_then(|ty| self.callable_signature(&ty))
+        };
+        let mut modes: Option<Vec<Mode>> = if self.is_builtin_text_call(callee) {
             // The compiler-known text conversion reads its argument; the
             // synthetic borrow lets an owned temporary be materialized and
             // released while a named place stays a copy.
             Some(vec![Mode::Borrow; args.len()])
-        } else if let Some(callable) = &receiver {
-            self.callable_modes(&callable.ty)
+        } else if let Some(params) = &callable_params {
+            Some(params.iter().map(|(mode, _)| *mode).collect())
+        } else if receiver.is_none() && !local_callee {
+            self.callee_modes(&name)
         } else {
-            match local_callee_id {
-                Some(id) => self.callable_modes(&self.bindings[id].ty),
-                // A module-level func-typed global is the callee the call
-                // actually reaches; a same-named function in another loaded
-                // module must not supply its modes.
-                None => self
-                    .value_callee_global_type(callee)
-                    .and_then(|ty| self.callable_modes(&ty))
-                    .or_else(|| self.callee_modes(&name)),
-            }
+            None
         };
+        let explicit: Vec<Ty> = type_args.iter().map(|arg| self.resolve(arg)).collect();
+        let declared_modes = modes.clone();
+        let mut instance_moves = Vec::new();
+        if let Some(modes) = modes.as_deref_mut().filter(|modes| modes.contains(&Mode::Take)) {
+            let mut actuals = Vec::new();
+            if receiver.is_none() && self.is_dot_call(callee) {
+                actuals.push(self.dot_receiver_type(callee));
+            }
+            actuals.extend(args.iter().map(|arg| self.ty(&arg.value)));
+            instance_moves =
+                self.keep_widened_argument_owners(modes, callable_params, &name, &explicit, &actuals);
+        }
         // Strict left-to-right order: the callable value, the dot receiver,
         // and each argument is pinned where a later operand could observe or
         // change it (see `operand_pins`). The positions line up with the
@@ -584,6 +597,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // arguments.
         let (receiver_pin, argument_pins) =
             self.call_operand_pins(callee, args, receiver.is_some(), modes.as_deref());
+        // A widened argument whose type is a type parameter keeps the place a
+        // declared `take` keeps under an order pin. The lend pin would copy
+        // it into a generated owner, which at an owning instance would release
+        // the caller's value.
+        let keeps_place = |position: usize, ty: &Ty| {
+            let declared_take = declared_modes
+                .as_ref()
+                .and_then(|modes| modes.get(position))
+                .is_some_and(|mode| *mode == Mode::Take);
+            let lent = modes
+                .as_ref()
+                .and_then(|modes| modes.get(position))
+                .is_some_and(|mode| *mode != Mode::Take);
+            declared_take && lent && (ty.is_param() || ty.is_unknown())
+        };
         // The callee expression of a func-field call is that call's position
         // zero: its element locations settle before the written arguments, so
         // a receiver index that updates a later argument's place runs first.
@@ -624,7 +652,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     && (!self.in_loop_condition || self.loop_condition_statements);
                 // A `take` of a duplicable value copies, so it pins like any
                 // value; only a moving `take` keeps its place.
-                let moving_take = take && self.lends_in_place(&value.ty);
+                let moving_take =
+                    (take || keeps_place(0, &value.ty)) && self.lends_in_place(&value.ty);
                 let value = if pin_receiver {
                     if moving_take {
                         if eager_binding && modes.is_some() {
@@ -762,7 +791,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 && (!self.in_loop_condition || self.loop_condition_statements);
             // A `take` of a duplicable value copies, so it pins like any
             // value; only a moving `take` keeps its place.
-            let moving_take = take && self.lends_in_place(&value.ty);
+            let moving_take =
+                (take || keeps_place(position, &value.ty)) && self.lends_in_place(&value.ty);
             let value = if pin_argument {
                 if moving_take {
                     // A `take` argument moves to the callee, so the plain pin
@@ -802,7 +832,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             arg_types.push(value.ty.clone());
             values.push(value);
         }
-        let explicit: Vec<Ty> = type_args.iter().map(|arg| self.resolve(arg)).collect();
         let resolved = if explicit.is_empty() {
             // A func-typed binding has no declared generic parameters, so no
             // type inference runs for its call even when a same-named module
@@ -849,6 +878,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             type_args: resolved,
             args: values,
             modes,
+            instance_moves,
             hook: if hook_callbacks.is_empty() {
                 None
             } else {
@@ -1030,6 +1060,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if decl.type_params.is_empty() {
             return None;
         }
+        let (declared, param_types) = self.declared_call_types(decl)?;
+        crate::sema::call::infer_type_args(&declared, &param_types, arg_types)
+    }
+
+    /// Resolves formal types in the callee's module, before instantiation.
+    fn declared_call_types(&self, decl: &FuncDecl) -> Option<(Vec<String>, Vec<Ty>)> {
         let declared: Vec<String> = decl.type_params.iter().map(|p| p.name.clone()).collect();
         // Resolve the declaration's own parameter types in its declaring
         // module, so the embedded library's `Box<T>` keeps the built-in meaning
@@ -1039,7 +1075,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             .params
             .iter()
             .map(|param| {
-                crate::types::resolve_ty_folded(
+                resolve_ty_folded(
                     &param.ty,
                     &declared,
                     &self.sema.table,
@@ -1048,7 +1084,90 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 )
             })
             .collect();
-        crate::sema::call::infer_type_args(&declared, &param_types, arg_types)
+        Some((declared, param_types))
+    }
+
+    /// Uses the lend path for a String widened to a text view, including
+    /// opaque member reads whose type is filled in by the enclosing instance.
+    /// The caller still owns the backing, so argument binding must arrange
+    /// its cleanup and the call must not clear its slot afterward.
+    ///
+    /// A formal that still names a type parameter is decided per instance:
+    /// `take value: T` widens at `T = str` but transfers at `T = String`.
+    /// Such an argument also takes the lend path, so a temporary gets an
+    /// owner. The returned formal type, indexed like `modes`, lets the
+    /// move-out clear that owner only at an instance whose formal type owns.
+    fn keep_widened_argument_owners(
+        &self,
+        modes: &mut [Mode],
+        callable_params: Option<Vec<(Mode, Ty)>>,
+        name: &str,
+        explicit: &[Ty],
+        actuals: &[Ty],
+    ) -> Vec<Option<Ty>> {
+        let mut instance_moves = vec![None; modes.len()];
+        let backing = |ty: &Ty| {
+            matches!(&ty.kind, TyKind::Handle(name) if name == "String")
+                || ty.is_unknown()
+                || ty.is_param()
+        };
+        if !actuals.iter().zip(modes.iter()).any(|(ty, mode)| {
+            *mode == Mode::Take && backing(ty)
+        }) {
+            return instance_moves;
+        }
+        let formals = match callable_params {
+            Some(params) => params.into_iter().map(|(_, ty)| ty).collect(),
+            None => self.take_call_parameter_types(name, explicit, actuals),
+        };
+        for (((mode, actual), formal), instance_move) in modes
+            .iter_mut()
+            .zip(actuals)
+            .zip(formals)
+            .zip(instance_moves.iter_mut())
+        {
+            if *mode != Mode::Take || !backing(actual) {
+                continue;
+            }
+            if matches!(formal.kind, TyKind::Str | TyKind::StaticStr) {
+                *mode = Mode::None;
+            } else if matches!(&actual.kind, TyKind::Handle(name) if name == "String")
+                && formal.is_param()
+            {
+                *mode = Mode::None;
+                *instance_move = Some(formal);
+            }
+        }
+        instance_moves
+    }
+
+    /// Resolves formal types for a named call that might widen an owned take
+    /// argument. Inference uses the arguments before any ownership binding.
+    fn take_call_parameter_types(&self, name: &str, explicit: &[Ty], actuals: &[Ty]) -> Vec<Ty> {
+        match self.resolved_callee(name) {
+            Some(Callee::User(decl)) => {
+                let Some((params, formals)) = self.declared_call_types(decl) else {
+                    return Vec::new();
+                };
+                let inferred;
+                let bindings = if explicit.is_empty() && !params.is_empty() {
+                    inferred = crate::sema::call::infer_type_args(&params, &formals, actuals);
+                    inferred.as_deref().unwrap_or_default()
+                } else {
+                    explicit
+                };
+                formals
+                    .iter()
+                    .map(|ty| substitute_instance(ty, &params, bindings))
+                    .collect()
+            }
+            Some(Callee::Ffi(signature)) => signature
+                .params
+                .iter()
+                .map(|param| self.resolve(&param.ty))
+                .collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// The module that declares the function `decl`.
@@ -1459,17 +1578,29 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// member value, not the whole pointee, so the emitter empties only the
     /// selected member and the pointee's sibling fields stay owned. A
     /// duplicable pointee copies and the emitted emptying is a no-op.
+    ///
+    /// An argument listed in `instance_moves` carries the callee's formal
+    /// type instead, so the emptying happens only at an instance where that
+    /// type owns storage, exactly as for a place argument.
     pub(super) fn take_pointee_move_outs(
         &self,
         modes: Option<&[Mode]>,
+        instance_moves: &[Option<Ty>],
         args: &[Value],
     ) -> Vec<Value> {
         let Some(modes) = modes else {
             return Vec::new();
         };
         let mut values = Vec::new();
-        for (arg, mode) in args.iter().zip(modes) {
-            if *mode == Mode::Take && deref_rooted(arg) {
+        for (index, (arg, mode)) in args.iter().zip(modes).enumerate() {
+            if !deref_rooted(arg) {
+                continue;
+            }
+            if let Some(formal) = instance_moves.get(index).cloned().flatten() {
+                let mut value = arg.clone();
+                value.ty = formal;
+                values.push(value);
+            } else if *mode == Mode::Take {
                 values.push(arg.clone());
             }
         }
@@ -1489,16 +1620,32 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// caller's copy of the value in that temporary is emptied the same way
     /// once the callee owns it. A fresh call result already transfers
     /// ownership and has no caller storage to clear.
+    ///
+    /// An argument listed in `instance_moves` was lowered on the lend path
+    /// because its transfer depends on the enclosing generic instance. Its
+    /// move-out place carries the callee's formal type, so the emitter
+    /// clears the caller's owner only where that type owns storage.
     pub(super) fn take_move_out_places(
         &self,
         modes: Option<&[Mode]>,
+        instance_moves: &[Option<Ty>],
         args: &[Value],
     ) -> Vec<Place> {
         let Some(modes) = modes else {
             return Vec::new();
         };
         let mut places = Vec::new();
-        for (arg, mode) in args.iter().zip(modes) {
+        for (index, (arg, mode)) in args.iter().zip(modes).enumerate() {
+            if let Some(formal) = instance_moves.get(index).cloned().flatten() {
+                // A pointee read is emptied by `take_pointee_move_outs`.
+                if !deref_rooted(arg) {
+                    if let Some(mut place) = self.argument_place(arg) {
+                        place.ty = formal;
+                        places.push(place);
+                    }
+                }
+                continue;
+            }
             // A maybe-owning argument travels as a move for an owning instance
             // and as a copy for a duplicable one; the emitted move-out chooses
             // by the substituted type. An argument recorded with an unknown
@@ -1511,34 +1658,37 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             {
                 continue;
             }
-            match &arg.kind {
-                ValueKind::Place(place) => places.push(place.clone()),
-                ValueKind::Materialize {
-                    destination: Some(place),
-                    ..
-                } => places.push(place.clone()),
-                ValueKind::Temp(temp)
-                | ValueKind::Materialize {
-                    temp: Some(temp),
-                    ..
-                } => {
-                    places.push(Place {
-                        base: ir::PlaceBase::Temp(*temp),
-                        projections: Vec::new(),
-                        ty: arg.ty.clone(),
-                    });
-                }
-                // A projected place rooted in caller storage (`p.v`, `xs[0]`)
-                // is emptied the same way; a projection over a fresh call
-                // result has no caller storage and is skipped.
-                _ => {
-                    if let Some(place) = self.value_place(arg) {
-                        places.push(place);
-                    }
-                }
+            if let Some(place) = self.argument_place(arg) {
+                places.push(place);
             }
         }
         places
+    }
+
+    /// The caller storage an argument value occupies, if it has any.
+    ///
+    /// A plain place is the caller's binding; a materialized operand lives in
+    /// its named destination or compiler temporary. A projected place rooted
+    /// in caller storage (`p.v`, `xs[0]`) counts too, while a projection over
+    /// a fresh call result has no caller storage.
+    fn argument_place(&self, arg: &Value) -> Option<Place> {
+        match &arg.kind {
+            ValueKind::Place(place)
+            | ValueKind::Materialize {
+                destination: Some(place),
+                ..
+            } => Some(place.clone()),
+            ValueKind::Temp(temp)
+            | ValueKind::Materialize {
+                temp: Some(temp),
+                ..
+            } => Some(Place {
+                base: ir::PlaceBase::Temp(*temp),
+                projections: Vec::new(),
+                ty: arg.ty.clone(),
+            }),
+            _ => self.value_place(arg),
+        }
     }
 
 }
@@ -1554,15 +1704,24 @@ pub(super) struct LoweredCall {
     pub type_args: Vec<Ty>,
     /// Lowered arguments in source order.
     pub args: Vec<Value>,
-    /// The callee's declared parameter modes, when this call has any.
+    /// The argument modes used for lowering, when this call has any.
     ///
     /// A module or `ffi` callee's modes come from its declaration; a value
     /// callee's — a `func`-typed binding, field, call result, or module
     /// global — from its own signature. The modes drive the argument
     /// materialization and the post-call move-outs, so a value call treats
     /// its owned temporary arguments and `take` arguments exactly like a
-    /// module call's.
+    /// module call's. Widening a String to a view uses the lend path even
+    /// when the declared mode is `take`.
     pub modes: Option<Vec<Mode>>,
+    /// The callee's formal type for each argument whose transfer is decided
+    /// at the enclosing generic instance, indexed like `args`; empty when
+    /// the call has none.
+    ///
+    /// Such an argument is lowered on the lend path. Its move-out place
+    /// carries this type, so an instance that widens the String to a view
+    /// keeps the caller's owner, while an owning instance clears it.
+    pub instance_moves: Vec<Option<Ty>>,
     /// The materialized callbacks of a synchronous C hook call, when the call
     /// has any. The caller renames the call to the generated wrapper and
     /// appends one environment value per callback.

@@ -291,14 +291,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     // A call consumes the places its callee's own signature
                     // marks `take`, whether the callee is a declared function,
                     // a func-typed binding, field, or global, or a call result.
-                    let move_outs =
-                        self.take_move_out_places(call.modes.as_deref(), &call.args);
+                    let move_outs = self.take_move_out_places(
+                        call.modes.as_deref(),
+                        &call.instance_moves,
+                        &call.args,
+                    );
                     // A pointee move-out is a statement after the call. An
                     // eagerly evaluated operand empties it at once; a guarded
                     // operand carries it on the deferred record so the
                     // emitter empties it only on the evaluated path.
                     let value_move_outs =
-                        self.take_pointee_move_outs(call.modes.as_deref(), &call.args);
+                        self.take_pointee_move_outs(
+                            call.modes.as_deref(),
+                            &call.instance_moves,
+                            &call.args,
+                        );
                     let kind = ValueKind::Call {
                         callee: call.name,
                         type_args: call.type_args,

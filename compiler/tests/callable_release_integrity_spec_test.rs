@@ -405,6 +405,132 @@ fn assert_no_asan(tag: &str, output: &Output) {
     );
 }
 
+/// Widening a String to a parameter view leaves its storage with the caller,
+/// even when the signature spells `take`. A true owning take still transfers.
+#[test]
+fn should_release_text_in_the_caller_when_a_take_argument_widens_to_a_view() {
+    let tag = "take-string-view";
+    let output = run_memory(tag, r#"
+module spec.takeview;
+import { String, stringOf } from std.text;
+
+func pick<T>(first: T, take value: T): void {}
+func observe(take value: str, marker: i32): bool {
+    return len(value) == 1 && marker == 0;
+}
+func consume(take value: String): void {}
+
+struct Pocket { name: String; }
+
+func observeMember<T>(take value: T): bool {
+    return observe(value.name, 0);
+}
+
+func main(): i32 {
+    let view: str = "v";
+    let inferred = stringOf("i");
+    let explicit = stringOf("e");
+    let direct = stringOf("d");
+    let f: func(take str, i32): bool = observe;
+    let i: i32 = 0;
+    pick(view, inferred);
+    pick<str>(view, explicit);
+    if (!observe(direct, i++)) { return 1; }
+    if (!(i == 1 && f(stringOf("t"), 0))) { return 2; }
+    let receiver = stringOf("r");
+    if (!receiver.observe(0)) { return 3; }
+    if (!observeMember(Pocket { name: stringOf("p") })) { return 4; }
+    consume(stringOf("o"));
+    pick<String>(stringOf("a"), stringOf("b"));
+    return 0;
+}
+"#);
+    assert_no_asan(tag, &output);
+    assert_exit(tag, &output, 0);
+}
+
+/// A generic body decides the same widening per instance: at `T = str` the
+/// String stays with the caller, while at `T = String` it transfers once.
+/// A module initializer keeps a widened temporary on its lend path too.
+#[test]
+fn should_release_text_in_the_caller_when_a_generic_instance_widens_a_take() {
+    let tag = "take-string-view-instance";
+    let output = run_memory(tag, r#"
+module spec.takeviewinstance;
+import { String, stringOf } from std.text;
+
+func pick<T>(first: T, take value: T): void {}
+func count<T>(first: T, take value: T): i32 { return i32(len(value)); }
+
+func relay<T>(first: T, take value: String): void {
+    pick<T>(first, value);
+}
+func infer<T>(first: T, take value: String): void {
+    pick(first, value);
+}
+func guarded<T>(first: T, run: bool): bool {
+    return run && count<T>(first, stringOf("g")) == 1;
+}
+
+func two(take a: str, b: i32): i32 { return i32(len(a)) * 10 + b; }
+
+// A `T` argument widened at `T = String` stays the caller's, even when a
+// later argument must be evaluated first into its own statement.
+func pinned<T>(value: T, i: i32): i32 {
+    let k: i32 = i;
+    return two(value, k++);
+}
+func pinnedCall<T>(value: T): i32 {
+    return two(value, i32(len(stringOf("zz"))));
+}
+func pinnedTake<T>(take value: T, i: i32): i32 {
+    let k: i32 = i;
+    return two(value, k++);
+}
+func pinnedDot<T>(take value: T, i: i32): i32 {
+    let k: i32 = i;
+    return value.two(k++);
+}
+
+struct Slot { s: String; }
+
+func pointee<T>(first: T, run: bool): i32 {
+    let a: Slot = Slot { s: stringOf("p") };
+    let b: Slot = Slot { s: stringOf("q") };
+    unsafe {
+        let p: raw Slot = &a;
+        let q: raw Slot = &b;
+        let eager: i32 = count<T>(first, take (*p).s);
+        if (run && count<T>(first, take (*q).s) == 1) { return eager; }
+        return 0;
+    }
+}
+
+let explicitInit: i32 = count<str>("z", stringOf("m"));
+
+func main(): i32 {
+    relay<str>("v", stringOf("a"));
+    relay<String>(stringOf("b"), stringOf("c"));
+    infer<str>("v", stringOf("d"));
+    infer<String>(stringOf("e"), stringOf("f"));
+    if (!guarded<str>("v", true)) { return 1; }
+    if (guarded<str>("v", false)) { return 2; }
+    if (pointee<str>("v", true) != 1) { return 3; }
+    if (pointee<String>(stringOf("w"), true) != 1) { return 4; }
+    if (pointee<String>(stringOf("x"), false) != 0) { return 5; }
+    let held = stringOf("abcd");
+    if (pinned<String>(held, 5) != 45) { return 6; }
+    if (pinnedCall<String>(held) != 42) { return 7; }
+    if (pinnedTake<String>(stringOf("abcd"), 5) != 45) { return 8; }
+    if (pinnedDot<String>(stringOf("abcd"), 5) != 45) { return 9; }
+    if (pinned<str>("abcd", 5) != 45) { return 10; }
+    return explicitInit - 1;
+}
+"#);
+    assert_no_asan(tag, &output);
+    assert_exit(tag, &output, 0);
+}
+
 /// A source local spelled like a generated owner stays an ordinary local.
 ///
 /// The ownership layer binds the borrowed argument's owned temporary in a

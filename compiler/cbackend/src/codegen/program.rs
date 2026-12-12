@@ -2338,6 +2338,15 @@ impl<'a> Emitter<'a> {
         Some(signature.params.iter().map(|param| param.ty.clone()).collect())
     }
 
+    /// True when an owned `String` argument widens to a text view formal.
+    ///
+    /// The callee then receives a view, not the String, so the caller still
+    /// owns the storage even when the parameter is marked `take`.
+    fn widens_owned_text(&self, arg: &Value, formal: &Ty) -> bool {
+        matches!(&self.resolved_value_ty(arg).kind, TyKind::Handle(name) if name == "String")
+            && matches!(self.substitute(formal).kind, TyKind::Str | TyKind::StaticStr)
+    }
+
     /// True when an argument's widening at `expected` needs a bound source.
     ///
     /// The widening tests its source and selects the parameter's empty view
@@ -3057,6 +3066,13 @@ impl<'a> Emitter<'a> {
                 // the value, so the guard has to read a place.
                 let modes = self.call_param_modes(callee, receiver.as_deref());
                 let expected = self.call_expected_types(callee, receiver.as_deref());
+                // A declared callee's formals under the call's own type
+                // arguments decide whether a `take` argument widens to a view.
+                let formals = if self.callee_func_type(callee, receiver.as_deref()).is_some() {
+                    expected.clone()
+                } else {
+                    self.instance_param_types(callee, type_args, args)
+                };
                 // Strict left-to-right order: the callable value, when the
                 // call goes through one, and then each argument is pinned
                 // where a later operand could observe or change it.
@@ -3069,8 +3085,16 @@ impl<'a> Emitter<'a> {
                 let first_arg = usize::from(receiver.is_some());
                 let mut written: Vec<Value> = Vec::new();
                 for (index, arg) in args.iter().enumerate() {
-                    let consumed = modes.as_ref().and_then(|modes| modes.get(index))
-                        == Some(&clc_front::backend::ast::Mode::Take);
+                    // A String passed to a `take` view parameter is only lent:
+                    // the callee receives a view, so the initializer keeps and
+                    // releases the String like any other lent temporary.
+                    let widened = formals
+                        .as_ref()
+                        .and_then(|types| types.get(index))
+                        .is_some_and(|formal| self.widens_owned_text(arg, formal));
+                    let consumed = !widened
+                        && modes.as_ref().and_then(|modes| modes.get(index))
+                            == Some(&clc_front::backend::ast::Mode::Take);
                     let restore = self.init_skip_owner_binding;
                     if consumed {
                         self.init_skip_owner_binding = true;
