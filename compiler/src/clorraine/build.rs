@@ -232,7 +232,8 @@ mod tests {
 
     /// Writes an executable stand-in compiler that records its arguments next
     /// to its `-o` output and then, when `gnu` is false, rejects
-    /// `--gc-sections` as a non-GNU linker does.
+    /// `--gc-sections` as a non-GNU linker does. It returns once the script
+    /// can be run.
     #[cfg(unix)]
     fn stand_in_compiler(dir: &Path, gnu: bool) -> std::path::PathBuf {
         use std::os::unix::fs::PermissionsExt;
@@ -257,25 +258,35 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        wait_until_runnable(&path, dir);
         path
     }
 
-    /// `compile`, retried while the stand-in script is still busy: another
-    /// test thread that forks while the script is being written holds it open
-    /// for writing until its own exec, and running it then fails with "Text
-    /// file busy".
+    /// Runs a freshly written script once, retrying while it is busy, so the
+    /// driver never meets a busy script. Another test thread that forks while
+    /// the script is open for writing holds a copy of that descriptor until
+    /// its own exec, and running the script then fails with "Text file busy";
+    /// the driver's linker probe would read that as a non-GNU linker. A
+    /// successful run proves every copy of the write descriptor, including the
+    /// copies in forked children, is closed, and nothing reopens the script
+    /// for writing.
     #[cfg(unix)]
-    fn compile_stand_in(tool: &Tool, mode: BuildMode, bin: &Path, cc: &Path) -> Result<(), IceError> {
-        let mut attempts = 0;
-        loop {
-            match compile(tool, mode, Path::new("emitted.c"), bin, Some(cc)) {
-                Err(error) if error.first_error.contains("Text file busy") && attempts < 50 => {
-                    attempts += 1;
+    fn wait_until_runnable(script: &Path, dir: &Path) {
+        let ready = dir.join("ready");
+        for _ in 0..50 {
+            match std::process::Command::new(script).arg("-o").arg(&ready).output() {
+                Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
                     std::thread::sleep(std::time::Duration::from_millis(20));
                 }
-                result => return result,
+                result => {
+                    result.unwrap_or_else(|error| panic!("run {}: {error}", script.display()));
+                    let _ = std::fs::remove_file(&ready);
+                    let _ = std::fs::remove_file(dir.join("ready.args"));
+                    return;
+                }
             }
         }
+        panic!("{} is still busy after 50 tries", script.display());
     }
 
     /// The release and size lines of the Linux host tool.
@@ -306,10 +317,69 @@ mod tests {
         let bin = dir.join("prog");
         let tool = gnu_host_tool();
         for (mode, expected) in [(BuildMode::Release, "-O2"), (BuildMode::Size, "-Os")] {
-            compile_stand_in(&tool, mode, &bin, &cc)
+            compile(&tool, mode, Path::new("emitted.c"), &bin, Some(&cc))
                 .unwrap_or_else(|error| panic!("{mode:?}: the fallback line must build: {error}"));
             let args = std::fs::read_to_string(dir.join("prog.args")).unwrap();
             assert_eq!(args.trim(), format!("-std=c99 {expected} -o {} emitted.c", bin.display()));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A stand-in written while other threads keep starting processes is
+    /// still probed as the GNU linker it is: a forked child that briefly holds
+    /// the fresh script open must not make the driver pick the fallback line.
+    #[cfg(unix)]
+    #[test]
+    fn a_stand_in_written_while_other_threads_fork_keeps_the_gnu_line() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        /// Stops the forking threads when the test leaves, also by a panic.
+        struct Stop(Arc<AtomicBool>);
+        impl Drop for Stop {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let forkers: Vec<_> = (0..4)
+            .map(|_| {
+                let stop = Arc::clone(&stop);
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        let _ = std::process::Command::new("true").status();
+                    }
+                })
+            })
+            .collect();
+        let stopper = Stop(Arc::clone(&stop));
+        let dir = scratch("gnu-forking");
+        let tool = gnu_host_tool();
+        let mut results = Vec::new();
+        for round in 0..40 {
+            let round_dir = dir.join(round.to_string());
+            std::fs::create_dir_all(&round_dir).unwrap();
+            let cc = stand_in_compiler(&round_dir, true);
+            let bin = round_dir.join("prog");
+            let built = compile(&tool, BuildMode::Release, Path::new("emitted.c"), &bin, Some(&cc));
+            let args = std::fs::read_to_string(round_dir.join("prog.args")).unwrap_or_default();
+            results.push((round, bin, built, args));
+        }
+        drop(stopper);
+        for forker in forkers {
+            forker.join().unwrap();
+        }
+        for (round, bin, built, args) in results {
+            if let Err(error) = built {
+                panic!("round {round}: the GNU line must build: {error}");
+            }
+            assert_eq!(
+                args.trim(),
+                format!(
+                    "-std=c99 -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -s -o {} emitted.c",
+                    bin.display()
+                ),
+                "round {round}"
+            );
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -321,7 +391,7 @@ mod tests {
         let cc = stand_in_compiler(&dir, true);
         let bin = dir.join("prog");
         let tool = gnu_host_tool();
-        compile_stand_in(&tool, BuildMode::Release, &bin, &cc)
+        compile(&tool, BuildMode::Release, Path::new("emitted.c"), &bin, Some(&cc))
             .unwrap_or_else(|error| panic!("the GNU line must build: {error}"));
         let args = std::fs::read_to_string(dir.join("prog.args")).unwrap();
         assert_eq!(
@@ -343,7 +413,7 @@ mod tests {
         let cc = stand_in_compiler(&dir, false);
         let bin = dir.join("prog");
         let tool = gnu_host_tool();
-        compile_stand_in(&tool, BuildMode::Debug, &bin, &cc)
+        compile(&tool, BuildMode::Debug, Path::new("emitted.c"), &bin, Some(&cc))
             .unwrap_or_else(|error| panic!("the debug line must build: {error}"));
         assert!(!dir.join("prog.probe.args").exists(), "a debug build runs no probe");
         let _ = std::fs::remove_dir_all(&dir);
