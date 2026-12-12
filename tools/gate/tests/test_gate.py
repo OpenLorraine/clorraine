@@ -49,6 +49,8 @@ class SelectTest(unittest.TestCase):
         self.assertEqual(select(["tools/fuzz/fuzz.py"]).legs, ["fuzz-test", "fuzz-smoke"])
         self.assertEqual(select(["tools/setup/install.sh"]).legs, ["setup-check", "dist-check"])
         self.assertEqual(select(["tools/gate/gate.py"]).legs, ["gate-test"])
+        self.assertEqual(select(["tools/emission/emission_diff.py"]).legs, ["emission-diff-test"])
+        self.assertEqual(select(["tools/emission/emission_diff.py", "compiler/src/lib.rs"]).legs, ["check", "ubsan"])
 
     def test_check_subsumes_the_suites_it_runs(self):
         selection = select(["compiler/src/lib.rs", "tools/perf/bench.py", "docs/x.md"])

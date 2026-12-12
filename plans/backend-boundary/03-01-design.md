@@ -8,7 +8,7 @@
   - every input × `host`, `hosted-amiga`, `hosted-amiga-13`, `freestanding`, with `CLORRAINE_FORCE_DROP_HELPERS` unset and with it set to `1`;
   - every input × `host` with `--diagnostics=json`.
 - Compared byte for byte: emitted C, exit status, stderr. Exit status 101 (a compiler panic) is reported as its own category. The summary prints jobs per mode, identical, differing, panics, both binaries' sha256 and git revision, and whether head is dirty; the first differing line of each differing job; exit 1 on any difference or panic.
-- Base outputs are cached under `build/tmp/emission/<base-sha>/`.
+- The base `clc` is cached under `build/tmp/emission/<base-sha>/base-clc` and reused on the next run against the same commit (runtime refinement: the build, not the outputs, is the expensive part).
 - Unit tests (`tools/emission/tests/`, fake compilers): enumeration, `// cli:` handling, modes, comparison, panic category, commit validation, reporting. `make emission-diff-test` runs them and is part of `make check`.
 - Gate: `tools/emission/*` → `emission-diff-test`; the leg is added to `LEG_ORDER` and to `SUBSUMED_BY` for `check` and `verify`.
 

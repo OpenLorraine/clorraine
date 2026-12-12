@@ -63,7 +63,7 @@ export ASAN_SUITE_TIMEOUT
 export UBSAN_SUITE_TIMEOUT
 export DROP_HELPERS_SUITE_TIMEOUT
 
-.PHONY: gate gate-test check bench bench-fast bench-base bench-compare bench-flags bench-test bench-compile bench-shape asan ubsan drop-helpers fuzz fuzz-test fuzz-smoke fuzz-smoke-host differential corpus-amiga corpus-fs-uae run-fault-amiga verify run build toolchain-check fs-uae-check dist dist-verify dist-check acceptance acceptance-check setup setup-check vscode-check vscode-package site-dev site-check sdk-registry sdk-issues sdk-a500-smoke sdk-a500-boing sdk-a500-sprites sdk-a500-paddle sdk-a500-text sdk-a500-assets sdk-a500-gui sdk-a500-exec sdk-a500-fault-cleanup sdk-advanced-build sdk-a600-services sdk-a1200-workbench sdk-bundle9-build sdk-a500-diskfont sdk-a600-addons sdk-a600-ks31-addons sdk-a1200-ks30-addons sdk-a1200-addons sdk-rtg-build sdk-a1200-rtg sdk-a4000-rtg-piv demo demo-check channel-assets demo-youtube
+.PHONY: gate gate-test check emission-diff emission-diff-test bench bench-fast bench-base bench-compare bench-flags bench-test bench-compile bench-shape asan ubsan drop-helpers fuzz fuzz-test fuzz-smoke fuzz-smoke-host differential corpus-amiga corpus-fs-uae run-fault-amiga verify run build toolchain-check fs-uae-check dist dist-verify dist-check acceptance acceptance-check setup setup-check vscode-check vscode-package site-dev site-check sdk-registry sdk-issues sdk-a500-smoke sdk-a500-boing sdk-a500-sprites sdk-a500-paddle sdk-a500-text sdk-a500-assets sdk-a500-gui sdk-a500-exec sdk-a500-fault-cleanup sdk-advanced-build sdk-a600-services sdk-a1200-workbench sdk-bundle9-build sdk-a500-diskfont sdk-a600-addons sdk-a600-ks31-addons sdk-a1200-ks30-addons sdk-a1200-addons sdk-rtg-build sdk-a1200-rtg sdk-a4000-rtg-piv demo demo-check channel-assets demo-youtube
 
 check:
 	./spec/check.sh
@@ -76,6 +76,7 @@ check:
 	$(MAKE) fuzz-test
 	$(MAKE) fuzz-smoke
 	$(MAKE) gate-test
+	$(MAKE) emission-diff-test
 
 # The smallest gate that covers a change: `tools/gate/gate.py` maps the paths
 # changed since BASE (default HEAD, the uncommitted work) to the legs that
@@ -86,6 +87,17 @@ gate:
 
 gate-test:
 	python3 -m unittest discover -s tools/gate/tests -t tools/gate -v
+
+# Base/head emission diff: build clc at BASE (a commit) in a scratch worktree
+# and the head clc, then compare the emitted C, exit status and stderr of both
+# for every spec, example, benchmark and fuzzer-seed program on every profile.
+emission-diff:
+	@test -n "$(BASE)" || { echo 'usage: make emission-diff BASE=<commit>'; exit 2; }
+	@mkdir -p "$(CURDIR)/build/tmp"
+	TMPDIR="$(CURDIR)/build/tmp" $(DOCKER_MAKE) exec CMD="cargo build --bin clc --quiet && python3 tools/emission/emission_diff.py run --base $(BASE)"
+
+emission-diff-test:
+	$(DOCKER_MAKE) exec CMD="python3 -m unittest discover -s tools/emission/tests -t tools/emission -v"
 
 # Build the portable programs with a user-supplied upstream Amiga toolchain.
 # This is a local product check; it does not install, configure, or run an

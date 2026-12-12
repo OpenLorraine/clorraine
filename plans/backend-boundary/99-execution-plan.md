@@ -2,11 +2,11 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-12
-> **Progress**: 0/18 tasks (0%)
+> **Last Updated**: 2026-12-12 12:54
+> **Progress**: 3/18 tasks (17%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `a965a141` (`develop`)
-> **Plan baseline commit**: recorded at execution start (the preflight commit); every `BASE=` below is a commit
+> **Plan baseline commit**: `d6a71f09` (the preflight commit); every `BASE=` below is a commit
 
 ## Overview
 
@@ -36,9 +36,9 @@ Record the plan baseline commit. Run probes and gates with `timeout`, `nice`, `u
 
 > **Reasoning**: medium — new std-only tool with fake-compiler tests
 
-- [ ] 1.1.1 [spec-author] Write ST-01 (`tools/emission/tests/`); red against the missing tool; record the task-verify count. (R1)
-- [ ] 1.2.1 Implement D1 (tool, `emission-diff`, `emission-diff-test` in `make check`, gate rule with `LEG_ORDER`/`SUBSUMED_BY`); ST-01 green; run `make emission-diff BASE=<plan baseline>` on the unchanged tree and record jobs per mode and run time. (R1)
-- [ ] 1.3.1 Correctness review; `make gate BASE=<phase 1 baseline>`; commit.
+- [x] 1.1.1 [spec-author] Write ST-01 (`tools/emission/tests/`); red against the missing tool; record the task-verify count. (R1) ✅ (completed: 2026-12-12 12:31; ST-01 written (13 tests in tools/emission/tests/test_emission_diff.py); red: ModuleNotFoundError emission_diff)
+- [x] 1.2.1 Implement D1 (tool, `emission-diff`, `emission-diff-test` in `make check`, gate rule with `LEG_ORDER`/`SUBSUMED_BY`); ST-01 green; run `make emission-diff BASE=<plan baseline>` on the unchanged tree and record jobs per mode and run time. (R1) ✅ (completed: 2026-12-12 12:35; tool + make emission-diff/emission-diff-test (in check) + gate rule (LEG_ORDER, SUBSUMED_BY, test_gate case); ST-01 13/13; baseline run BASE=d6a71f09: 2133 jobs (default 948, drop-helpers 948, json 237), 0 differences, 0 panics, 116 s)
+- [x] 1.3.1 Correctness review; `make gate BASE=<phase 1 baseline>`; commit. ✅ (completed: 2026-12-12 12:54; correctness review: pass, 8 minor (CR-01..CR-08) all fixed (signal/timeout category, stdout compared, stale-file and cli tests pin mutations, atomic cache, per-run outputs, differing-job summary, AGENTS layout row); make gate BASE=d6a71f09 (check: 190 ok) passed; after fixes emission-diff-test 17/17 and emission-diff BASE=d6a71f09: 2133 identical, 0 differing, 0 panics, 0 failures)
 
 **Verify (gate)**: `make gate BASE=<phase 1 baseline>`
 

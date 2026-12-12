@@ -96,7 +96,9 @@ path needs a different leg.
 |---------|---------|
 | `make gate [BASE=…] [DRY=1]` | Smallest covering gate: maps the paths changed since `BASE` (default `HEAD`) to legs (`check`, `ubsan`, `asan`, `corpus-amiga`, `differential`, tool suites, docs links, `site-check`, one FS-UAE gate's `sdk-*` target for its own script or fixture, or `verify` for Amiga-platform paths, the shared FS-UAE helpers, and the verify-only runner scripts), prints the reason for each, and runs them; `DRY=1` prints only |
 | `make gate-test` | Unit tests of the gate selector; part of `make check` |
-| `make check` | Fast gate: `./spec/check.sh`, `tools/amiga-sdk/registry_test.sh`, `make setup-check`, `make dist-check`, `cargo test --workspace` and `cargo check --workspace --target x86_64-pc-windows-gnu` in the container, then `bench-test`, `fuzz-test`, `fuzz-smoke`, and `gate-test` |
+| `make emission-diff BASE=<commit>` | Build `clc` at the commit in a scratch worktree and compare its emitted C, exit status and stderr with the working tree's `clc` for every spec, example, benchmark and fuzzer-seed program on all four profiles, also with `CLORRAINE_FORCE_DROP_HELPERS=1` and (host) `--diagnostics=json`; fails on any difference or compiler panic. The proof for behavior-preserving compiler changes |
+| `make emission-diff-test` | Unit tests of the emission diff (fake compilers); part of `make check` |
+| `make check` | Fast gate: `./spec/check.sh`, `tools/amiga-sdk/registry_test.sh`, `make setup-check`, `make dist-check`, `cargo test --workspace` and `cargo check --workspace --target x86_64-pc-windows-gnu` in the container, then `bench-test`, `fuzz-test`, `fuzz-smoke`, `gate-test`, and `emission-diff-test` |
 | `make asan` | Run every suite that references `RDC_ASAN` under AddressSanitizer, one suite per process; the runner links ASan children with `-no-pie` |
 | `make ubsan` | Run every suite that references `RDC_UBSAN` under UndefinedBehaviorSanitizer; a known-overflow probe proves the leg is active, and the runner links children with `-no-pie`; part of `make verify` |
 | `make drop-helpers` | Run `codegen_run_spec_test`, `corpus_spec_test`, `array_value_integrity_spec_test`, `deep_type_walks_spec_test`, and `run_fault_spec_test` under AddressSanitizer (a `cc` wrapper; an activation probe must fire), then `fuzz-smoke`, `corpus-amiga`, and `run-fault-amiga`, all with `CLORRAINE_FORCE_DROP_HELPERS=1` so every droppable struct and fixed array is released through a generated drop helper; part of `make verify` |
@@ -170,6 +172,7 @@ path needs a different leg.
 | `tools/perf/` | Benchmark harness and its unit tests |
 | `tools/fuzz/` | Deterministic differential fuzzer, committed seeds and goldens, and its unit tests |
 | `tools/gate/` | `make gate` selector (changed paths → gate legs) and its unit tests |
+| `tools/emission/` | Base/head emission diff (`make emission-diff`) and its unit tests |
 | `docker/` | Pinned Amiga SDK: toolchain config, scripts, and emulator wrappers |
 | `.github/workflows/` | Host-only GitHub Actions checks (`check.yml`), the Pages site build/deploy (`docs.yml`), and the manually dispatched Marketplace publish of the VS Code extension (`publish-vscode.yml`, Trusted Publishing, `marketplace` environment, `v*` tags only) |
 | `demo/` | Demo story (`story.ts`), per-file scaffold, Vim syntax file, recorder shim, and committed poster; rendered media is ignored |
