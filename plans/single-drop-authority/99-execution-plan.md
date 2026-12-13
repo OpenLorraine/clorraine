@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-13 19:06
-> **Progress**: 21/52 tasks (40%)
+> **Last Updated**: 2026-12-13 20:52
+> **Progress**: 23/52 tasks (44%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: `e274d5bc` (reviewed plan `23274626` plus the #291 and #306 corrections); original emission baseline `f6893613`
@@ -99,8 +99,8 @@ a green gate. Keep #147 open.
 > **Reasoning**: xhigh — prevent a shared mistake from validating itself
 > **Phase baseline tree**: e47de26af4b45dc40dadc78f0e1b16112105f7d0
 
-- [ ] 4.1.1 [spec-author] Write ST-06/07 mutation controls for `codegen/shadow.rs` and ST-12 runtime suites. Record red behavior before any fixes.
-- [ ] 4.2.1 Pass the expected manifest through `backend.rs` and `backend/ALLOWLIST`; compare independently collected actual events in `codegen/shadow.rs` (03-03, AR-05).
+- [x] 4.1.1 [spec-author] Write ST-06/07 mutation controls for `codegen/shadow.rs` and ST-12 runtime suites. Record red behavior before any fixes. ✅ (completed: 2026-12-13 20:46; shadow_comparison (16, E0432 red debug+release), shadow_replay (8: 6 red in debug, release green as required), approved_corrections (22: 17 red with the issue symptoms, 5 controls green))
+- [x] 4.2.1 Pass the expected manifest through `backend.rs` and `backend/ALLOWLIST`; compare independently collected actual events in `codegen/shadow.rs` (03-03, AR-05). ✅ (completed: 2026-12-13 20:52; ir::shadow manifest + SiteIndex, codegen::shadow::compare (LCS-aligned, per statement and per exit), facade + ALLOWLIST (45 ir entries); ST-06 16/16; boundary 67)
 - [ ] 4.2.2 Instrument actual body, store, clear and exit paths in `function.rs`, `guards.rs`, `cleanup.rs`; test suppressed walks.
 - [ ] 4.2.3 Capture committed expression, helper and initializer events in `expr.rs`, `drop.rs`, `program.rs`; run ST-06 and the first ST-07 replay. Initializer events are compared from 4.2.10 on, once the initializer plan exists.
 - [ ] 4.2.4 Record every disagreement in `05-findings.md`; correct candidate errors at their source and apply AR-02 before any legacy change.
