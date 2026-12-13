@@ -397,6 +397,7 @@ pub fn plan(
             drops: std::collections::BTreeSet::new(),
             registrations: BTreeMap::new(),
             address_taken: address_taken_roots(graph),
+            clear_temps: false,
         };
         bodies.push(planner.plan()?);
     }
@@ -514,6 +515,9 @@ struct Planner<'p, 'a, 'b> {
     registrations: BTreeMap<OperandSite, OperandSite>,
     /// The roots whose address the body takes.
     address_taken: Vec<crate::ir::PlaceBase>,
+    /// True while every temporary source of a move is emptied, whether or
+    /// not the body releases it later.
+    clear_temps: bool,
 }
 
 impl Planner<'_, '_, '_> {

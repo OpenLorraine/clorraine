@@ -105,7 +105,7 @@ impl Planner<'_, '_, '_> {
         }
         if let ValueKind::StructLit { name, fields } = &value.kind {
             if self.literal_needs_stores(name, fields) {
-                return Ok(Some(self.plan_literal_store(&value_site, target, fields, recipe)));
+                return Ok(Some(self.plan_literal_store(&value_site, target, fields, recipe)?));
             }
         }
         // An owned replacement always releases the old value, including a

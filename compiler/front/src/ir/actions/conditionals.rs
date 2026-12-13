@@ -284,7 +284,7 @@ impl Planner<'_, '_, '_> {
         target: &Place,
         fields: &[(String, Value)],
         recipe: super::RecipeId,
-    ) -> Vec<Operation> {
+    ) -> Result<Vec<Operation>, super::PlanningError> {
         let place = Target::Place(target.clone());
         let reads_target = fields
             .iter()
@@ -301,48 +301,88 @@ impl Planner<'_, '_, '_> {
             target: place,
             transfer: true,
         });
-        self.plan_literal_fields(site, target, fields, &mut ops);
-        ops
+        self.plan_literal_fields(site, target, fields, &mut ops)?;
+        Ok(ops)
     }
 
     /// The per-field work of a literal stored field by field into `target`.
+    ///
+    /// Fields are stored in source order. A fixed-array field's store releases
+    /// the field's old value (empty when the whole target was released first,
+    /// so the release frees nothing); an owned conditional field keeps the
+    /// field's old value in a save while its chosen arm moves in, then
+    /// releases the save; a nested literal stores its own fields; every other
+    /// owned field empties the source it moved from.
     pub(super) fn plan_literal_fields(
         &mut self,
         site: &OperandSite,
         target: &Place,
         fields: &[(String, Value)],
         ops: &mut Vec<Operation>,
-    ) {
+    ) -> Result<(), super::PlanningError> {
         for (index, (name, field)) in fields.iter().enumerate() {
             let mut path = site.path.clone();
             path.push(index as u32);
             let field_site = Planner::operand(site, &path);
-            if !self.owns(&self.value_type(field)) {
+            let field_ty = self.value_type(field);
+            if !self.owns(&field_ty) {
                 continue;
             }
+            let mut field_place = target.clone();
+            field_place.projections.push(crate::ir::Projection::Field(name.clone()));
+            field_place.ty = field_ty.clone();
+            let destination = Target::Place(field_place.clone());
             if matches!(field.kind, ValueKind::Conditional { .. }) {
-                let mut field_place = target.clone();
-                field_place.projections.push(crate::ir::Projection::Field(name.clone()));
-                field_place.ty = self.value_type(field);
-                let destination = Target::Place(field_place);
+                let Some(recipe) = self.release(&field_site, &field_ty)? else {
+                    continue;
+                };
+                let slot = next_slot(ops);
+                ops.push(Operation::SaveOld { slot, target: destination.clone() });
                 self.plan_arms(
                     &field_site,
                     field,
                     ArmDestination {
                         target: Some(&destination),
-                        saved: false,
-                        place: None,
+                        saved: true,
+                        place: Some(&field_place),
                         element: false,
-                        fixed_array: false,
+                        fixed_array: field_ty.is_fixed_array(),
                     },
                 );
-            } else if value_moves_pointee(field) {
-                ops.push(Operation::Clear {
-                    target: Target::Pointee(field_site),
-                });
+                ops.push(Operation::Store { target: destination, transfer: true });
+                ops.push(Operation::ReleaseSaved { slot, recipe });
+            } else if field_ty.is_fixed_array() {
+                if let Some(recipe) = self.release(&field_site, &field_ty)? {
+                    ops.push(Operation::Release { target: destination.clone(), recipe });
+                }
+                ops.push(Operation::Store { target: destination, transfer: true });
+                self.source_clears(&field_site, field, ops);
+            } else if let ValueKind::StructLit { name: inner_name, fields: inner_fields } = &field.kind {
+                if self.literal_needs_stores(inner_name, inner_fields) {
+                    self.plan_literal_fields(&field_site, &field_place, inner_fields, ops)?;
+                }
+            } else {
+                // A field stored through a statement moves its source, a
+                // temporary included.
+                let saved = self.clear_temps;
+                self.clear_temps = true;
+                self.source_clears(&field_site, field, ops);
+                self.clear_temps = saved;
             }
         }
+        Ok(())
     }
+}
+
+/// The next unused save or stage slot of a site's operations.
+fn next_slot(ops: &[Operation]) -> u32 {
+    ops.iter()
+        .filter_map(|op| match op {
+            Operation::SaveOld { slot, .. } | Operation::Stage { slot } => Some(*slot + 1),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 /// The storage a projected arm addresses, for a runtime comparison.

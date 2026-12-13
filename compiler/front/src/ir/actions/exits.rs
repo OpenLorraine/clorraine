@@ -160,7 +160,13 @@ impl Planner<'_, '_, '_> {
             if self.owns(&ret) {
                 let source = self.value_type(value);
                 if self.owns(&source) {
+                    // A return through a result variable (a body with cleanup,
+                    // or a fixed-array result) moves every source it read,
+                    // temporaries included.
+                    let saved = self.clear_temps;
+                    self.clear_temps = saved || self.has_result_variable(&ret);
                     self.source_clears(&Planner::operand(site, &[0]), value, &mut ops);
+                    self.clear_temps = saved;
                 }
             }
         }
@@ -186,12 +192,15 @@ impl Planner<'_, '_, '_> {
             ValueKind::Place(place) => ops.push(Operation::Clear {
                 target: Target::Place(place.clone()),
             }),
-            ValueKind::Temp(temp) => ops.push(Operation::Clear {
-                target: Target::Temp(*temp),
-            }),
-            ValueKind::Materialize { temp: Some(temp), .. } => ops.push(Operation::Clear {
-                target: Target::Temp(*temp),
-            }),
+            // A temporary needs emptying only when the body releases it later;
+            // one nothing releases simply hands its value over.
+            ValueKind::Temp(temp) | ValueKind::Materialize { temp: Some(temp), .. } => {
+                if self.clear_temps || self.temp_is_released(*temp) {
+                    ops.push(Operation::Clear {
+                        target: Target::Temp(*temp),
+                    });
+                }
+            }
             ValueKind::Member { .. } | ValueKind::Index { .. } if arm_has_storage_root(value) => {
                 match projected_place(value) {
                     Some(place) => ops.push(Operation::Clear {
@@ -288,6 +297,27 @@ impl Planner<'_, '_, '_> {
         Ok(self
             .decide(site, &recorded, &ret, false)?
             .map(|recipe| super::ResultContinuation { recipe, gate }))
+    }
+}
+
+impl Planner<'_, '_, '_> {
+    /// True when the body's value returns go through a result variable: it
+    /// has cleanup, or it returns a fixed array.
+    pub(super) fn has_result_variable(&self, ret: &crate::types::Ty) -> bool {
+        ret.is_fixed_array()
+            || self.graph.blocks.iter().any(|block| {
+                block.statements.iter().any(|instr| matches!(instr.statement, Statement::Drop { .. } | Statement::Defer { .. }))
+            })
+    }
+
+    /// True when the body releases temporary `temp` at a statement or a
+    /// return.
+    pub(super) fn temp_is_released(&self, temp: crate::ir::TempId) -> bool {
+        let releases = |release: &Release| matches!(release.target, ReleaseTarget::Temp(released) if released == temp);
+        self.graph.blocks.iter().any(|block| {
+            block.statements.iter().any(|instr| matches!(&instr.statement, Statement::ReleaseTemp(release) if releases(release)))
+                || matches!(&block.terminator, crate::ir::Terminator::Return { releases: list, .. } if list.iter().any(releases))
+        })
     }
 }
 
