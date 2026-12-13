@@ -50,6 +50,61 @@ helpers. Pass the debug switch into the child **after** environment
 filtering (`emission_diff.py:140–165`). Count successful comparisons
 independently of compiler exit status, then remove the mutation and replay.
 
+### Phase 4 interface (runtime, AR-05)
+
+Recorded at phase 4 start so the specification tests and the implementation
+share one contract (AI, delegated by --auto-design: internal architecture and
+testing strategy).
+
+- **Front end** `clc_front::ir::shadow` (`clc::ir::shadow`): `manifest(program:
+  &ConcreteProgram, plan: &ActionPlan) -> Manifest`. A `Manifest` lists one
+  `BodyEvents { body: BodyKey, events: Vec<Event> }` per prepared body in
+  emission order, zero-event bodies included. `BodyKey { module, name, key:
+  Option<String>, lifted_site: Option<usize> }`; a lifted lambda has an empty
+  `module` and `name`, its site in `lifted_site`, and the enclosing
+  instance's key (or `None` for the shared emission) in `key`.
+- `Event { site: EventSite, kind: EventKind, target: EventTarget, ty: String }`
+  where `EventSite { block, position: Position, path: Vec<u32>, guard:
+  Vec<u32>, exit: Option<OperandSite> }`: `path` is the operand path of the
+  deciding site, `guard` the arm path inside a conditional plan (empty when
+  unguarded), `exit` the marker site of the exit whose cleanup ran the event
+  (`None` outside exit cleanup). `EventKind::{Release, Clear, ReleaseSave,
+  ClearSave, DeferRun}`. `EventTarget::{Place(String), Temp(u32), Saved,
+  Pointee}`; a place is spelled by its IR base and projections, never by C
+  text. `ty` is the released recipe's concrete type key (`types::type_key`) for
+  `Release` and `ReleaseSave`, and empty for the other kinds.
+- Expected events: each planned operation maps to at most one event
+  (`Release` → `Release`, `ReleaseSaved` → `ReleaseSave`, `Clear{Saved}` →
+  `ClearSave`, other `Clear` → `Clear`; stores, stages, saves and comparisons
+  have no event); arm operations carry their arm path as `guard`; each
+  `ExitCleanup` contributes its steps in order with `exit` set (a drop step's
+  release at its drop site, a defer run as `DeferRun`).
+- **Backend** `codegen::shadow`: `compare(expected: &Manifest, actual:
+  &Manifest) -> Vec<Difference>` is pure. It compares body lists in order
+  (missing, extra, reordered bodies), then each body's events as ordered
+  sequences: the events an exit's cleanup runs form one sequence keyed by
+  that exit (so two swapped cleanup steps are reported), and every other
+  event belongs to the sequence of its site without the guard: a missing, extra or
+  out-of-order event, or the same event under another guard, is a
+  `Difference { body, site, expected: Option<Event>, actual: Option<Event>,
+  reason }` naming the body and position. Multiplicity counts; nothing is
+  sorted or reduced to counts. `Difference` implements `Display`.
+- The printer records actual events where it commits a release or an
+  emptying into the output (statement or expression fragment), never during
+  a suppressed walk (`suppress_output`), a type probe or unused text, and
+  attributes each to its operand site through the address of the IR value or
+  statement it is emitting (the graph is shared by every instance, so the
+  body key comes from the instance being emitted).
+- **Activation**: debug builds only. `CLORRAINE_SHADOW_CLEANUP=1` runs the
+  comparison after emission and before any output is written; differences
+  are printed to stderr, one per line, and the driver exits 101 without
+  writing `-o`. A clean comparison is silent. `CLORRAINE_SHADOW_OMIT=N`
+  (debug, with the comparison on) drops the N-th actual event (zero-based,
+  emission order) to prove the comparison is live. Release builds ignore both.
+- The emission-diff tool passes `CLORRAINE_SHADOW_CLEANUP=1` to the head
+  compiler's child environment after its environment filtering when run with
+  `--shadow` (03-03 ordered comparison).
+
 ### Post-switch comparison
 
 Freeze the last clean phase-5 commit, binary hashes, exact replay commands,

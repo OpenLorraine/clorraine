@@ -1,0 +1,881 @@
+//! Specification tests for the debug cleanup comparison in real compilations.
+//!
+//! A debug `clc` run with `CLORRAINE_SHADOW_CLEANUP=1` compares the cleanup
+//! the front end planned for every emitted body with the releases, emptyings
+//! and deferred runs the C printer actually committed, after emission and
+//! before any output is written. A clean comparison is silent and leaves the
+//! compiler's output unchanged; a difference is printed to standard error, the
+//! compiler exits 101 and writes no translation unit. With the comparison on,
+//! `CLORRAINE_SHADOW_OMIT=N` drops the N-th recorded event, which proves the
+//! comparison is live: a program with at least one release then fails.
+//! Release builds ignore both switches.
+//!
+//! The replay group compiles every registered input (the spec trees, the
+//! examples, the benchmarks and the fuzzer seeds) and the generated fuzzer
+//! programs, with and without forced drop helpers: the generated programs
+//! on all four profiles, the registered inputs on `host` by default and on
+//! all four profiles in an ignored test the phase gate runs explicitly. Every
+//! accepted program must compile with the comparison on, byte for byte as it
+//! does without it. A rejected source must be rejected the same way, and is
+//! counted as a rejection, never as a comparison failure. The number of live
+//! comparisons is counted separately from the exit status, by dropping one
+//! event and seeing the comparison fail, and must be substantial.
+//!
+//! The activation group drops one event through each route (a registered
+//! file, a generated program, an embedded program), in the ordinary and the
+//! forced-helper mode, and requires the failure contract.
+//!
+//! The embedded group replays small programs for the cleanup shapes the
+//! comparison must agree on: reached and unreached `defer` registrations,
+//! switch clause cleanup, loop initializers, aggregate replacement and
+//! stores through raw aliases. They compare clean only once the printer
+//! commits exactly the planned cleanup.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+/// How long one compiler run may take before it counts as a hang.
+const COMPILE_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The four profiles every input is replayed on.
+const PROFILES: [&str; 4] = ["host", "hosted-amiga", "hosted-amiga-13", "freestanding"];
+
+/// The registered input trees, as the emission diff enumerates them.
+const INPUT_DIRS: [&str; 7] = [
+    "spec/tests/corpus",
+    "spec/tests/run",
+    "spec/tests/staged",
+    "spec/tests/compile-fail",
+    "examples",
+    "benchmarks",
+    "tools/fuzz/seeds",
+];
+
+/// The generated range the fuzzer smoke run covers, before the first seed of
+/// every generator family is added.
+const GENERATED_COUNT: u64 = 16;
+
+/// The exit status of a failed comparison (and of a panic).
+const FAILURE_STATUS: i32 = 101;
+
+/// True when the `clc` under test is a debug build: integration tests are
+/// built with the same profile as the binaries they run.
+const DEBUG_COMPILER: bool = cfg!(debug_assertions);
+
+// ---------------------------------------------------------------------------
+// Scratch space and compiler runs.
+// ---------------------------------------------------------------------------
+
+/// The repository root.
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the compiler crate sits under the repository root").to_path_buf()
+}
+
+/// A scratch directory under the repository's build tree that removes
+/// itself when the test finishes.
+struct ScratchDir {
+    path: PathBuf,
+}
+
+impl ScratchDir {
+    /// Creates a unique directory for one test process and tag.
+    fn new(tag: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = root().join("build").join("tmp").join(format!("clc-shadow-{}-{tag}-{sequence}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap_or_else(|err| panic!("cannot create {}: {err}", path.display()));
+        Self { path }
+    }
+
+    /// Path of the scratch directory.
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Whether the comparison runs, and which recorded event it drops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shadow {
+    /// Neither switch is set.
+    Off,
+    /// The comparison runs.
+    On,
+    /// The comparison runs and drops the event with this index.
+    Omit(u32),
+    /// Only the omission switch is set, without the comparison.
+    OmitOnly(u32),
+}
+
+/// One compilation: an input on a profile, in one helper mode, with the
+/// arguments its `// cli:` lines add.
+#[derive(Clone, Debug)]
+struct Job {
+    /// The input path, relative to `cwd`.
+    input: String,
+    /// The directory the compiler runs in.
+    cwd: PathBuf,
+    profile: &'static str,
+    forced: bool,
+    /// Adds `--diagnostics=json`.
+    json: bool,
+    extra: Vec<String>,
+}
+
+impl Job {
+    /// A short label for failure messages.
+    fn label(&self) -> String {
+        format!(
+            "{} [{}{}{}]",
+            self.input,
+            self.profile,
+            if self.forced { ", forced helpers" } else { "" },
+            if self.json { ", json" } else { "" }
+        )
+    }
+}
+
+/// What one compiler run produced.
+#[derive(Clone, Debug)]
+struct Outcome {
+    /// The exit status, or `None` when the process died by a signal or ran
+    /// out of time.
+    status: Option<i32>,
+    stderr: String,
+    stdout: String,
+    /// The bytes of the `-o` file after the run, if it exists.
+    c: Option<Vec<u8>>,
+    timed_out: bool,
+}
+
+/// Runs the built `clc` on `job` with the given comparison switches, writing
+/// `-o` to `out`. When `sentinel` is set, `out` is created with that content
+/// before the run.
+fn run_clc(job: &Job, shadow: Shadow, out: &Path, sentinel: Option<&[u8]>) -> Outcome {
+    let _ = std::fs::remove_file(out);
+    if let Some(bytes) = sentinel {
+        std::fs::write(out, bytes).expect("write the sentinel output");
+    }
+    let mut command = Command::new(env!("CARGO_BIN_EXE_clc"));
+    command
+        .current_dir(&job.cwd)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into()))
+        .env("LC_ALL", "C")
+        .arg("--profile")
+        .arg(job.profile)
+        .args(&job.extra)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if job.json {
+        command.arg("--diagnostics=json");
+    }
+    command.arg("-o").arg(out).arg(&job.input);
+    if job.forced {
+        command.env("CLORRAINE_FORCE_DROP_HELPERS", "1");
+    }
+    match shadow {
+        Shadow::Off => {}
+        Shadow::On => {
+            command.env("CLORRAINE_SHADOW_CLEANUP", "1");
+        }
+        Shadow::Omit(index) => {
+            command.env("CLORRAINE_SHADOW_CLEANUP", "1").env("CLORRAINE_SHADOW_OMIT", index.to_string());
+        }
+        Shadow::OmitOnly(index) => {
+            command.env("CLORRAINE_SHADOW_OMIT", index.to_string());
+        }
+    }
+    let mut child = command.spawn().unwrap_or_else(|err| panic!("{}: cannot run clc: {err}", job.label()));
+    let deadline = Instant::now() + COMPILE_TIMEOUT;
+    let mut timed_out = false;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            Ok(None) => {
+                let _ = child.kill();
+                timed_out = true;
+                break;
+            }
+            Err(err) => panic!("{}: cannot wait for clc: {err}", job.label()),
+        }
+    }
+    let output: Output = child.wait_with_output().unwrap_or_else(|err| panic!("{}: cannot collect clc output: {err}", job.label()));
+    Outcome {
+        status: if timed_out { None } else { output.status.code() },
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        c: std::fs::read(out).ok(),
+        timed_out,
+    }
+}
+
+/// How a compiler run ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verdict {
+    /// Exit 0 with a translation unit.
+    Accepted,
+    /// A source diagnostic: a non-zero exit other than a failure, with a
+    /// report (an error, or a warning the source denies) and no output.
+    Rejected,
+    /// The comparison found a difference: exit 101, no panic, a report.
+    ShadowDifference,
+    /// A compiler panic.
+    Panic,
+    /// A signal, a timeout, or an exit that fits none of the above.
+    Broken,
+}
+
+/// Classifies one run.
+fn verdict(outcome: &Outcome) -> Verdict {
+    if outcome.timed_out {
+        return Verdict::Broken;
+    }
+    match outcome.status {
+        Some(0) if outcome.c.is_some() => Verdict::Accepted,
+        Some(FAILURE_STATUS) if outcome.stderr.contains("panicked at") => Verdict::Panic,
+        Some(FAILURE_STATUS) if shadow_lines(&outcome.stderr).next().is_some() => Verdict::ShadowDifference,
+        Some(FAILURE_STATUS) => Verdict::Panic,
+        Some(status)
+            if status > 0
+                && outcome.c.is_none()
+                && (!outcome.stderr.trim().is_empty() || !outcome.stdout.trim().is_empty()) =>
+        {
+            Verdict::Rejected
+        }
+        _ => Verdict::Broken,
+    }
+}
+
+/// The standard-error lines that report a comparison difference.
+fn shadow_lines(stderr: &str) -> impl Iterator<Item = &str> {
+    stderr.lines().filter(|line| line.contains("shadow"))
+}
+
+// ---------------------------------------------------------------------------
+// Inputs.
+// ---------------------------------------------------------------------------
+
+/// The arguments of every whole-line `// cli:` comment, in order.
+fn cli_flags(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("// cli:"))
+        .flat_map(|rest| rest.split_whitespace().map(str::to_owned))
+        .collect()
+}
+
+/// Every `.clo` file under `dir`, recursively.
+fn collect_clo(dir: &Path, found: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_clo(&path, found);
+        } else if path.extension().is_some_and(|ext| ext == "clo") {
+            found.push(path);
+        }
+    }
+}
+
+/// Every registered input, as sorted paths relative to the repository root.
+fn registered_inputs() -> Vec<String> {
+    let root = root();
+    let mut found = Vec::new();
+    for dir in INPUT_DIRS {
+        collect_clo(&root.join(dir), &mut found);
+    }
+    let mut relative: Vec<String> = found
+        .iter()
+        .map(|path| path.strip_prefix(&root).expect("under the root").to_string_lossy().replace('\\', "/"))
+        .collect();
+    relative.sort();
+    relative.dedup();
+    relative
+}
+
+/// The jobs of one input: both helper modes on each profile, and on `host`
+/// also the JSON diagnostics mode when `json` is set.
+fn jobs_for(input: &str, cwd: &Path, profiles: &[&'static str], json: bool) -> Vec<Job> {
+    let text = std::fs::read_to_string(cwd.join(input)).unwrap_or_default();
+    let extra = cli_flags(&text);
+    let mut jobs = Vec::new();
+    for profile in profiles {
+        for forced in [false, true] {
+            jobs.push(Job { input: input.to_owned(), cwd: cwd.to_path_buf(), profile, forced, json: false, extra: extra.clone() });
+        }
+        if json && *profile == "host" {
+            jobs.push(Job { input: input.to_owned(), cwd: cwd.to_path_buf(), profile, forced: false, json: true, extra: extra.clone() });
+        }
+    }
+    jobs
+}
+
+/// Writes the generated fuzzer programs for `seeds` into `dir` as
+/// `generated-<seed>.clo` and returns their file names.
+fn write_generated(dir: &Path, seeds: &[u64]) -> Vec<String> {
+    let script = r#"import sys
+sys.path.insert(0, sys.argv[1])
+from fuzz import fuzz
+out = sys.argv[2]
+for seed in [int(s) for s in sys.argv[3:]]:
+    with open(f"{out}/generated-{seed}.clo", "w", encoding="utf-8") as handle:
+        handle.write(fuzz.generate_program(seed))
+"#;
+    let output = Command::new("python3")
+        .arg("-I")
+        .arg("-c")
+        .arg(script)
+        .arg(root().join("tools"))
+        .arg(dir)
+        .args(seeds.iter().map(u64::to_string))
+        .output()
+        .expect("python3 runs the fuzzer's generator");
+    assert!(output.status.success(), "the generator failed: {}", String::from_utf8_lossy(&output.stderr));
+    seeds.iter().map(|seed| format!("generated-{seed}.clo")).collect()
+}
+
+/// The first seed of every generator family at or after zero.
+fn family_representatives() -> Vec<u64> {
+    let output = Command::new("python3")
+        .arg("-I")
+        .arg("-c")
+        .arg("import sys\nsys.path.insert(0, sys.argv[1])\nfrom fuzz import fuzz\nprint(' '.join(str(s) for s in fuzz.family_representatives(0)))\n")
+        .arg(root().join("tools"))
+        .output()
+        .expect("python3 runs the fuzzer's generator");
+    assert!(output.status.success(), "the generator failed: {}", String::from_utf8_lossy(&output.stderr));
+    let seeds: Vec<u64> = String::from_utf8_lossy(&output.stdout).split_whitespace().map(|seed| seed.parse().expect("a seed")).collect();
+    assert!(seeds.len() >= 6, "every generator family has a representative: {seeds:?}");
+    seeds
+}
+
+/// The generated smoke seeds: the bounded range plus each family's first
+/// seed.
+fn generated_seeds() -> Vec<u64> {
+    let mut seeds: Vec<u64> = (0..GENERATED_COUNT).collect();
+    seeds.extend(family_representatives());
+    seeds.sort_unstable();
+    seeds.dedup();
+    seeds
+}
+
+/// The generated seed of the family that drops owned strings and runs
+/// `defer` blocks.
+fn drops_seed() -> u64 {
+    let output = Command::new("python3")
+        .arg("-I")
+        .arg("-c")
+        .arg("import sys\nsys.path.insert(0, sys.argv[1])\nfrom fuzz import fuzz\nprint(next(s for s in fuzz.family_representatives(0) if fuzz.GENERATORS[fuzz.family_of(s)].__name__ == '_drops'))\n")
+        .arg(root().join("tools"))
+        .output()
+        .expect("python3 runs the fuzzer's generator");
+    assert!(output.status.success(), "the generator failed: {}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8_lossy(&output.stdout).trim().parse().expect("a seed")
+}
+
+// ---------------------------------------------------------------------------
+// The replay.
+// ---------------------------------------------------------------------------
+
+/// The tally of a replay.
+#[derive(Debug, Default)]
+struct Tally {
+    attempts: usize,
+    accepted: usize,
+    rejected: usize,
+    /// The labels of the rejected jobs.
+    rejected_jobs: Vec<String>,
+    /// Accepted jobs whose comparison was shown to be live: dropping the
+    /// first recorded event made the comparison fail.
+    live: usize,
+    /// Accepted jobs with nothing recorded to drop.
+    eventless: usize,
+    failures: Vec<String>,
+    per_verdict: BTreeMap<String, usize>,
+}
+
+impl Tally {
+    /// A one-line summary.
+    fn summary(&self) -> String {
+        format!(
+            "{} attempts, {} accepted, {} rejected, {} live comparisons, {} with no recorded event, {} failures",
+            self.attempts,
+            self.accepted,
+            self.rejected,
+            self.live,
+            self.eventless,
+            self.failures.len()
+        )
+    }
+}
+
+/// Replays `job` without the comparison, with it, and with one event
+/// dropped, and records the result.
+fn replay(job: &Job, scratch: &Path, tally: &mut Tally) {
+    let out = scratch.join("out.c");
+    tally.attempts += 1;
+    let plain = run_clc(job, Shadow::Off, &out, None);
+    let checked = run_clc(job, Shadow::On, &out, None);
+    let plain_verdict = verdict(&plain);
+    *tally.per_verdict.entry(format!("{plain_verdict:?}")).or_default() += 1;
+    let label = job.label();
+    match plain_verdict {
+        Verdict::Accepted => tally.accepted += 1,
+        Verdict::Rejected => {
+            tally.rejected += 1;
+            tally.rejected_jobs.push(label.clone());
+            // A rejected source is not compared; the comparison must not
+            // turn it into a comparison failure or change its report.
+            if (checked.status, &checked.stderr, &checked.c) != (plain.status, &plain.stderr, &plain.c) {
+                tally.failures.push(format!(
+                    "{label}: a rejected source changed with the comparison on: status {:?} -> {:?}\n{}",
+                    plain.status, checked.status, checked.stderr
+                ));
+            }
+            return;
+        }
+        other => {
+            tally.failures.push(format!("{label}: the compiler itself failed ({other:?}) without the comparison:\n{}", plain.stderr));
+            return;
+        }
+    }
+    let checked_verdict = verdict(&checked);
+    if checked_verdict != Verdict::Accepted {
+        tally.failures.push(format!("{label}: {checked_verdict:?} with the comparison on:\n{}", checked.stderr));
+        return;
+    }
+    if checked.c != plain.c || checked.stderr != plain.stderr || checked.stdout != plain.stdout {
+        tally.failures.push(format!("{label}: a clean comparison changed the compiler's output or was not silent:\n{}", checked.stderr));
+        return;
+    }
+    let omitted = run_clc(job, Shadow::Omit(0), &out, None);
+    match verdict(&omitted) {
+        Verdict::ShadowDifference if omitted.c.is_none() => tally.live += 1,
+        Verdict::Accepted if !DEBUG_COMPILER || omitted.c == plain.c => tally.eventless += 1,
+        other => tally.failures.push(format!(
+            "{label}: dropping the first recorded event gave {other:?} (output written: {}):\n{}",
+            omitted.c.is_some(),
+            omitted.stderr
+        )),
+    }
+}
+
+/// Replays every job and returns the tally.
+fn replay_all(tag: &str, jobs: &[Job]) -> Tally {
+    let scratch = ScratchDir::new(tag);
+    let mut tally = Tally::default();
+    for job in jobs {
+        replay(job, scratch.path(), &mut tally);
+    }
+    tally
+}
+
+/// Requires a clean replay: no failure, some accepted programs, and in a
+/// debug build at least `min_live` live comparisons.
+fn assert_clean_replay(tag: &str, tally: &Tally, min_live: usize) {
+    assert!(
+        tally.failures.is_empty(),
+        "{tag}: {}\n{}",
+        tally.summary(),
+        tally.failures.iter().take(40).cloned().collect::<Vec<_>>().join("\n")
+    );
+    assert!(tally.accepted > 0, "{tag}: no program was accepted: {}", tally.summary());
+    if DEBUG_COMPILER {
+        assert!(
+            tally.live >= min_live,
+            "{tag}: the comparison was shown live on only {} jobs (at least {min_live} required): {}",
+            tally.live,
+            tally.summary()
+        );
+    } else {
+        assert_eq!(tally.live, 0, "{tag}: a release build ignores the comparison switches: {}", tally.summary());
+    }
+    eprintln!("{tag}: {}", tally.summary());
+}
+
+/// Replays every registered input on `profiles` and requires a clean
+/// replay with rejections present and a live comparison on at least a
+/// quarter of the accepted jobs (and never fewer than `floor`).
+fn replay_registered(tag: &str, profiles: &[&'static str], json: bool, floor: usize) {
+    let root = root();
+    let inputs = registered_inputs();
+    assert!(inputs.len() > 100, "{tag}: the registered inputs are enumerated: {}", inputs.len());
+    let jobs: Vec<Job> = inputs.iter().flat_map(|input| jobs_for(input, &root, profiles, json)).collect();
+    let tally = replay_all(tag, &jobs);
+    assert!(tally.rejected > 0, "{tag}: the compile-fail tree is replayed as rejections: {}", tally.summary());
+    assert_clean_replay(tag, &tally, (tally.accepted / 4).max(floor));
+}
+
+/// Every registered input compiles on `host` in both helper modes with the
+/// comparison on exactly as it does without it: an accepted program has no
+/// difference and the same output, a rejected source is rejected the same
+/// way and counted as a rejection. Dropping one recorded event makes the
+/// comparison fail on at least a quarter of the accepted jobs, counted apart
+/// from the exit status of the clean run.
+#[test]
+fn registered_inputs_replay_on_host_with_no_difference() {
+    replay_registered("registered-host", &["host"], false, 20);
+}
+
+/// The full registered matrix: every input on all four profiles, in both
+/// helper modes and with JSON diagnostics on `host`, under the same
+/// requirements. It takes minutes with a debug compiler, so it is ignored
+/// by default and run explicitly (`--ignored`) as part of the phase gate.
+#[test]
+#[ignore = "full four-profile matrix; run with --ignored at the phase gate"]
+fn registered_inputs_replay_on_every_profile_with_no_difference() {
+    replay_registered("registered-all", &PROFILES, true, 40);
+}
+
+/// The generated fuzzer programs of the smoke range and of every generator
+/// family's first seed compile on every profile and in both helper modes with
+/// the comparison on, with no difference, and the comparison is live on the
+/// families that own values. The generator targets the hosted profiles, so a
+/// program may be rejected only on `freestanding` (which has no heap), and
+/// there only as an ordinary rejection.
+#[test]
+fn generated_programs_replay_with_no_difference() {
+    let scratch = ScratchDir::new("generated-src");
+    let seeds = generated_seeds();
+    let files = write_generated(scratch.path(), &seeds);
+    let jobs: Vec<Job> = files.iter().flat_map(|file| jobs_for(file, scratch.path(), &PROFILES, false)).collect();
+    let tally = replay_all("generated", &jobs);
+    let hosted: Vec<&String> = tally.rejected_jobs.iter().filter(|label| !label.contains("[freestanding")).collect();
+    assert!(hosted.is_empty(), "generated: every generated program is accepted on the hosted profiles: {hosted:?}");
+    assert_clean_replay("generated", &tally, 8);
+}
+
+// ---------------------------------------------------------------------------
+// Activation.
+// ---------------------------------------------------------------------------
+
+/// The sentinel an existing `-o` file holds before a failing run.
+const SENTINEL: &[u8] = b"/* sentinel: a failed comparison must not overwrite this */\n";
+
+/// Requires the failure contract of a dropped event: exit 101 without a
+/// panic, a difference line naming `body` (when given), and no translation
+/// unit written or overwritten. A release build instead ignores the switch
+/// and compiles exactly as without it.
+fn assert_activation(tag: &str, job: &Job, body: Option<&str>) {
+    let scratch = ScratchDir::new(tag);
+    let out = scratch.path().join("out.c");
+    let plain = run_clc(job, Shadow::Off, &out, None);
+    assert_eq!(verdict(&plain), Verdict::Accepted, "{tag}: {} must compile:\n{}", job.label(), plain.stderr);
+    let omitted = run_clc(job, Shadow::Omit(0), &out, None);
+    let overwritten = run_clc(job, Shadow::Omit(0), &out, Some(SENTINEL));
+    // The omission switch alone does nothing: the comparison is off.
+    let alone = run_clc(job, Shadow::OmitOnly(0), &out, None);
+    assert_eq!(
+        (alone.status, &alone.c, &alone.stderr),
+        (plain.status, &plain.c, &plain.stderr),
+        "{tag}: the omission switch without the comparison changes nothing"
+    );
+    if !DEBUG_COMPILER {
+        for run in [&omitted] {
+            assert_eq!(
+                (run.status, &run.c, &run.stderr),
+                (plain.status, &plain.c, &plain.stderr),
+                "{tag}: a release build ignores the comparison switches"
+            );
+        }
+        assert_eq!(overwritten.c, plain.c, "{tag}: a release build writes its output as usual");
+        return;
+    }
+    assert_eq!(omitted.status, Some(FAILURE_STATUS), "{tag}: {} must fail with a dropped event:\n{}", job.label(), omitted.stderr);
+    assert_eq!(verdict(&omitted), Verdict::ShadowDifference, "{tag}: the failure is a reported difference, not a panic:\n{}", omitted.stderr);
+    assert!(omitted.c.is_none(), "{tag}: a failed comparison writes no translation unit");
+    assert_eq!(overwritten.status, Some(FAILURE_STATUS), "{tag}: the failure repeats:\n{}", overwritten.stderr);
+    assert_eq!(overwritten.c.as_deref(), Some(SENTINEL), "{tag}: a failed comparison leaves an existing output alone");
+    if let Some(body) = body {
+        assert!(
+            shadow_lines(&omitted.stderr).any(|line| line.contains(body)),
+            "{tag}: a difference line names {body}:\n{}",
+            omitted.stderr
+        );
+    }
+    assert!(omitted.stdout.is_empty(), "{tag}: differences go to standard error only: {}", omitted.stdout);
+}
+
+/// A registered corpus program that owns strings fails the comparison when
+/// one recorded event is dropped, in both helper modes, on host.
+#[test]
+fn dropping_an_event_fails_a_registered_program() {
+    for forced in [false, true] {
+        let job = Job {
+            input: "spec/tests/corpus/string-parser/program.clo".to_owned(),
+            cwd: root(),
+            profile: "host",
+            forced,
+            json: false,
+            extra: Vec::new(),
+        };
+        assert_activation(if forced { "registered-forced" } else { "registered" }, &job, None);
+    }
+}
+
+/// A generated program of the family that drops owned strings fails the
+/// comparison when one recorded event is dropped, in both helper modes.
+#[test]
+fn dropping_an_event_fails_a_generated_program() {
+    let scratch = ScratchDir::new("activation-generated");
+    let files = write_generated(scratch.path(), &[drops_seed()]);
+    for forced in [false, true] {
+        let job = Job { input: files[0].clone(), cwd: scratch.path().to_path_buf(), profile: "host", forced, json: false, extra: Vec::new() };
+        assert_activation(if forced { "generated-forced" } else { "generated" }, &job, None);
+    }
+}
+
+/// An embedded program whose only owning function is `hold`: dropping the
+/// first recorded event fails the comparison with a difference that names
+/// `probe.omit::hold`, in both helper modes and on every profile.
+#[test]
+fn dropping_an_event_fails_an_embedded_program() {
+    let scratch = ScratchDir::new("activation-embedded");
+    std::fs::write(scratch.path().join("omit.clo"), OMIT_PROGRAM).expect("write the program");
+    for profile in PROFILES {
+        for forced in [false, true] {
+            let job = Job {
+                input: "omit.clo".to_owned(),
+                cwd: scratch.path().to_path_buf(),
+                profile,
+                forced,
+                json: false,
+                extra: Vec::new(),
+            };
+            assert_activation(&format!("embedded-{profile}-{forced}"), &job, Some("probe.omit::hold"));
+        }
+    }
+}
+
+/// A program whose only owned value is the handle `hold` creates, built
+/// without the standard library so it compiles on every profile. `hold` is
+/// the first body emitted with a recorded event.
+const OMIT_PROGRAM: &str = r#"module probe.omit;
+
+handle Tok freedBy freeTok;
+
+ffi probeomit {
+    func probe_tok_new(id: i32): Tok;
+    func probe_tok_free(take t: Tok): void;
+}
+
+func hold(n: i32): i32 {
+    let t: Tok = probe_tok_new(n);
+    return n;
+}
+
+func freeTok(take t: Tok): void {
+    probe_tok_free(take t);
+}
+
+func sum(a: i32, b: i32): i32 {
+    return a + b;
+}
+
+func main(): i32 {
+    return sum(1, 2) + hold(1) - 4;
+}
+"#;
+
+/// A program with no owned value: with an event dropped it still compiles,
+/// because there is nothing recorded to drop.
+#[test]
+fn a_program_with_no_events_is_unaffected_by_a_dropped_event() {
+    let scratch = ScratchDir::new("activation-empty");
+    std::fs::write(scratch.path().join("empty.clo"), "module probe.empty;\nfunc main(): i32 {\n    let x: i32 = 2;\n    return x - 2;\n}\n")
+        .expect("write the program");
+    let job = Job { input: "empty.clo".to_owned(), cwd: scratch.path().to_path_buf(), profile: "host", forced: false, json: false, extra: Vec::new() };
+    let out = scratch.path().join("out.c");
+    let plain = run_clc(&job, Shadow::Off, &out, None);
+    let omitted = run_clc(&job, Shadow::Omit(0), &out, None);
+    assert_eq!(verdict(&plain), Verdict::Accepted, "{}", plain.stderr);
+    assert_eq!((omitted.status, &omitted.c, &omitted.stderr), (plain.status, &plain.c, &plain.stderr));
+}
+
+// ---------------------------------------------------------------------------
+// Embedded cleanup shapes.
+// ---------------------------------------------------------------------------
+
+/// Small host programs for the cleanup shapes the comparison must agree on.
+const EMBEDDED: &[(&str, &str)] = &[
+    (
+        "reached",
+        r#"module probe.reached;
+import { println } from std.io;
+func run(early: bool): i32 {
+    if (early) { return 1; }
+    defer { println("registered"); }
+    return 3;
+}
+func main(): i32 {
+    println("early"); run(true);
+    println("late"); run(false);
+    return 0;
+}
+"#,
+    ),
+    (
+        "siblings",
+        r#"module probe.siblings;
+import { println } from std.io;
+func run(early: bool): i32 {
+    if (early) { defer { println("first"); } return 1; } else { defer { println("second"); } return 2; }
+}
+func main(): i32 {
+    run(true); run(false);
+    return 0;
+}
+"#,
+    ),
+    (
+        "clause",
+        r#"module probe.clause;
+import { println } from std.io;
+func pick(k: i32): i32 {
+    switch (k) {
+        case 1:
+            defer { println("one"); }
+        case 2:
+            println("two");
+            break;
+        default:
+            defer { println("other"); }
+    }
+    return 0;
+}
+func main(): i32 {
+    switch (1) { case 1: defer { return 7 - pick(1) - pick(3); } }
+    return 0;
+}
+"#,
+    ),
+    (
+        "loop_init",
+        r#"module probe.loopinit;
+import { println } from std.io;
+func step(): i32 { return 1; }
+func main(): i32 {
+    for (let s: String = $"text {1}"; false; ) {
+        println(s);
+        break;
+    }
+    if (true) { println("after"); }
+    let n: i32 = 0;
+    for (let t: String = $"flat {2}"; n < 3; n = n + step()) {
+        println(t);
+        if (n == 1) { break; }
+    }
+    return 0;
+}
+"#,
+    ),
+    (
+        "replacement",
+        r#"module probe.replace;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct H { xs: String[1]; }
+func mk(): H { return H { xs: [stringOf("a")] }; }
+func main(): i32 { let v: H = mk(); v = mk(); println("end"); return 0; }
+"#,
+    ),
+    (
+        "raw_alias",
+        r#"module probe.alias;
+import { String, stringOf, clone } from std.text;
+struct Wrap { xs: String[2]; s: String; }
+func mk(): String[2] { return [stringOf("a"), stringOf("bb")]; }
+func wrap(): Wrap { return Wrap { xs: mk(), s: stringOf("ccc") }; }
+func arrayField(): i32 {
+    let w: Wrap = wrap();
+    unsafe {
+        let p: raw Wrap = &w;
+        w.xs = p.xs;
+    }
+    return i32(len(w.xs[1]));
+}
+func stringField(): i32 {
+    let w: Wrap = wrap();
+    unsafe {
+        let p: raw Wrap = &w;
+        w.s = p.s;
+    }
+    return i32(len(w.s));
+}
+func derefField(): i32 {
+    let w: Wrap = wrap();
+    unsafe {
+        let p: raw Wrap = &w;
+        w.s = (*p).s;
+    }
+    return i32(len(w.s));
+}
+func derefArray(): i32 {
+    let w: Wrap = wrap();
+    unsafe {
+        let p: raw Wrap = &w;
+        w.xs = (*p).xs;
+    }
+    return i32(len(w.xs[0]));
+}
+func unrelated(): i32 {
+    let w: Wrap = wrap();
+    let s: String = stringOf("x");
+    unsafe {
+        let p: raw Wrap = &w;
+        s = clone(p.s);
+    }
+    return i32(len(s)) + i32(len(w.s));
+}
+func main(): i32 {
+    return arrayField() + stringField() + derefField() + derefArray() + unrelated() - 13;
+}
+"#,
+    ),
+    (
+        "generic",
+        r#"module probe.generic;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+func unused<T>(take x: T): T {
+    let y: T = x;
+    return y;
+}
+func keep<T>(take x: T, take y: T, pick: bool): T {
+    let r: T = pick ? x : y;
+    return r;
+}
+func main(): i32 {
+    let s: String = keep<String>(stringOf("a"), stringOf("b"), true);
+    println(s);
+    return keep<i32>(1, 2, false) - 2;
+}
+"#,
+    ),
+];
+
+/// Each embedded cleanup shape compiles clean with the comparison on in both
+/// helper modes: no difference, the same output as without the comparison,
+/// and a live comparison where the program owns a value.
+#[test]
+fn embedded_cleanup_shapes_replay_with_no_difference() {
+    let scratch = ScratchDir::new("embedded-src");
+    let mut jobs = Vec::new();
+    for (name, text) in EMBEDDED {
+        let file = format!("{name}.clo");
+        std::fs::write(scratch.path().join(&file), text).expect("write the program");
+        jobs.extend(jobs_for(&file, scratch.path(), &["host"], false));
+    }
+    let tally = replay_all("embedded", &jobs);
+    assert_eq!(tally.rejected, 0, "embedded: every embedded program is accepted: {}", tally.summary());
+    assert_clean_replay("embedded", &tally, jobs.len() - 2);
+}

@@ -97,6 +97,7 @@ a green gate. Keep #147 open.
 ## Phase 4: Independent shadow comparison and corrections
 
 > **Reasoning**: xhigh — prevent a shared mistake from validating itself
+> **Phase baseline tree**: e47de26af4b45dc40dadc78f0e1b16112105f7d0
 
 - [ ] 4.1.1 [spec-author] Write ST-06/07 mutation controls for `codegen/shadow.rs` and ST-12 runtime suites. Record red behavior before any fixes.
 - [ ] 4.2.1 Pass the expected manifest through `backend.rs` and `backend/ALLOWLIST`; compare independently collected actual events in `codegen/shadow.rs` (03-03, AR-05).

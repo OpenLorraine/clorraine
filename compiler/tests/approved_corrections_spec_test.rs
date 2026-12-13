@@ -1,0 +1,835 @@
+//! Runnable specification tests for the approved cleanup corrections.
+//!
+//! Each case compiles a small host program with the built `clc`, builds the
+//! emitted C as strict C99 with AddressSanitizer and leak detection (and
+//! UndefinedBehaviorSanitizer when `RDC_UBSAN` is set), runs it, and checks
+//! its standard output and exit status. Every case runs twice, once with
+//! `CLORRAINE_FORCE_DROP_HELPERS` absent and once with it set to `1`, and
+//! both runs must give the same result with no sanitizer report.
+//!
+//! Reached cleanup (#303): an exit runs only the `defer` blocks its path
+//! registered, newest first, then the enclosing scopes' reached cleanup once;
+//! a sibling branch's registration never runs.
+//!
+//! Switch clauses (#304): a `defer` registered directly in a `case` or
+//! `default` clause runs once when the clause completes normally, whether it
+//! falls through to the next label or leaves the switch, and the
+//! fall-through warning is kept. Braced clauses and explicit `break` keep
+//! their behavior.
+//!
+//! Loop initializers (#305): an owned value declared in a three-clause `for`
+//! initializer is released exactly once when the loop ends, on the false
+//! condition (including zero trips), on a taken `break`, and on the shared
+//! exit of a loop whose step clause calls a function.
+//!
+//! Aggregate replacement (#183): storing a new struct over one whose owned
+//! contents sit in a fixed-array field releases the old contents once,
+//! before the store completes; nested aggregates, aggregates that own
+//! nothing, and right sides that read the old value keep their meaning.
+//!
+//! Raw-alias stores (#129, the projection shapes): storing a projection read
+//! through a raw pointer to the destination's own aggregate keeps the value,
+//! for fields and fixed-array fields and for the explicit `(*p).f` spelling;
+//! an unrelated destination copied from such a projection is unchanged.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+/// How long a compiler, C compiler or program run may take.
+const TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The strict build flags every case is compiled with.
+const STRICT: [&str; 9] = ["-std=c99", "-Wall", "-Wextra", "-Werror", "-O0", "-g", "-fsanitize=address", "-fno-omit-frame-pointer", "-no-pie"];
+
+/// The repository root.
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the compiler crate sits under the repository root").to_path_buf()
+}
+
+/// A scratch directory under the repository's build tree that removes
+/// itself when the test finishes.
+struct ScratchDir {
+    path: PathBuf,
+}
+
+impl ScratchDir {
+    /// Creates a unique directory for one test process and tag.
+    fn new(tag: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = root().join("build").join("tmp").join(format!("clc-corrections-{}-{tag}-{sequence}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap_or_else(|err| panic!("cannot create {}: {err}", path.display()));
+        Self { path }
+    }
+
+    /// Path of the scratch directory.
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Runs `command` to completion within the time limit.
+fn bounded(tag: &str, mut command: Command) -> Output {
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn().unwrap_or_else(|err| panic!("{tag}: cannot start {command:?}: {err}"));
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{tag}: {command:?} did not finish within {TIMEOUT:?}");
+            }
+            Err(err) => panic!("{tag}: cannot wait for {command:?}: {err}"),
+        }
+    }
+    child.wait_with_output().unwrap_or_else(|err| panic!("{tag}: cannot collect output: {err}"))
+}
+
+/// The C fixture behind the counted handle: every non-null release is
+/// counted, so a test can require exactly one release per value.
+const FIXTURE: &str = r#"#include <stdint.h>
+#include <stdlib.h>
+static int32_t probe_released;
+void *probe_tok_new(int32_t id) {
+    int32_t *cell = malloc(sizeof *cell);
+    if (cell == NULL) { abort(); }
+    *cell = id;
+    return cell;
+}
+void probe_tok_free(void *t) {
+    if (t != NULL) {
+        probe_released++;
+        free(t);
+    }
+}
+int32_t probe_freed(void) { return probe_released; }
+"#;
+
+/// The Clorraine side of the counted handle, shared by the programs that
+/// count releases.
+const COUNTED: &str = r#"handle Tok freedBy freeTok;
+
+ffi probecount {
+    func probe_tok_new(id: i32): Tok;
+    func probe_tok_free(take t: Tok): void;
+    func probe_freed(): i32;
+}
+
+func freeTok(take t: Tok): void {
+    probe_tok_free(take t);
+}
+"#;
+
+/// What one compiled and executed case produced.
+struct Run {
+    /// The compiler's diagnostics.
+    compile_stderr: String,
+    status: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+/// The sanitizer flags beyond the strict set.
+fn extra_sanitizers() -> Vec<&'static str> {
+    if std::env::var_os("RDC_UBSAN").is_some() {
+        vec!["-fsanitize=undefined", "-fno-sanitize-recover=all"]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Compiles `source` for the host profile in the given helper mode, builds it
+/// with the strict flags and the sanitizers (linking the counted fixture
+/// when `counted` is set), and runs it with leak detection.
+fn run_case(tag: &str, source: &str, forced: bool, counted: bool) -> Run {
+    let scratch = ScratchDir::new(tag);
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let mut clc = Command::new(env!("CARGO_BIN_EXE_clc"));
+    clc.args(["--profile", "host", "-o"]).arg(&c_path).arg(&source_path);
+    if forced {
+        clc.env("CLORRAINE_FORCE_DROP_HELPERS", "1");
+    } else {
+        clc.env_remove("CLORRAINE_FORCE_DROP_HELPERS");
+    }
+    clc.env_remove("CLORRAINE_SHADOW_CLEANUP").env_remove("CLORRAINE_SHADOW_OMIT");
+    let compiled = bounded(tag, clc);
+    let compile_stderr = String::from_utf8_lossy(&compiled.stderr).into_owned();
+    assert_eq!(compiled.status.code(), Some(0), "{tag}: the program must compile:\n{compile_stderr}");
+    let program = scratch.path().join("prog");
+    let mut cc = Command::new("cc");
+    cc.args(STRICT).args(extra_sanitizers()).arg("-o").arg(&program).arg(&c_path);
+    if counted {
+        let fixture = scratch.path().join("fixture.c");
+        std::fs::write(&fixture, FIXTURE).expect("write the fixture");
+        cc.arg(&fixture);
+    }
+    let built = bounded(tag, cc);
+    assert!(built.status.success(), "{tag}: the strict C build failed:\n{}", String::from_utf8_lossy(&built.stderr));
+    let mut run = Command::new(&program);
+    run.env("ASAN_OPTIONS", "detect_leaks=1:abort_on_error=0").env("UBSAN_OPTIONS", "print_stacktrace=1");
+    let ran = bounded(tag, run);
+    Run {
+        compile_stderr,
+        status: ran.status.code(),
+        stdout: String::from_utf8_lossy(&ran.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&ran.stderr).into_owned(),
+    }
+}
+
+/// Runs `source` in both helper modes and requires, in each, exit status
+/// `exit`, exactly `stdout`, and no sanitizer report.
+fn assert_case(tag: &str, source: &str, counted: bool, stdout: &str, exit: i32) -> Vec<Run> {
+    let mut runs = Vec::new();
+    for forced in [false, true] {
+        let mode = if forced { "forced helpers" } else { "ordinary" };
+        let run = run_case(&format!("{tag}-{}", if forced { "forced" } else { "plain" }), source, forced, counted);
+        let report = run.stderr.contains("Sanitizer") || run.stderr.contains("runtime error");
+        assert!(!report, "{tag} ({mode}): a sanitizer reported an error:\n{}", run.stderr);
+        assert_eq!(run.stdout, stdout, "{tag} ({mode}): standard output\nstderr:\n{}", run.stderr);
+        assert_eq!(run.status, Some(exit), "{tag} ({mode}): exit status\nstderr:\n{}", run.stderr);
+        runs.push(run);
+    }
+    runs
+}
+
+// ---------------------------------------------------------------------------
+// The harness is live.
+// ---------------------------------------------------------------------------
+
+/// The sanitizer build reports a deliberate leak, so a clean run of a case
+/// means no leak, not an inactive detector.
+#[test]
+fn the_sanitizer_build_reports_a_leak() {
+    let scratch = ScratchDir::new("leak-probe");
+    let c_path = scratch.path().join("leak.c");
+    std::fs::write(
+        &c_path,
+        "#include <stdlib.h>\nvoid *volatile kept;\nint main(void) {\n    kept = malloc(17);\n    kept = NULL;\n    return 0;\n}\n",
+    )
+    .expect("write the probe");
+    let program = scratch.path().join("leak");
+    let mut cc = Command::new("cc");
+    cc.args(STRICT).args(extra_sanitizers()).arg("-o").arg(&program).arg(&c_path);
+    let built = bounded("leak-probe", cc);
+    assert!(built.status.success(), "the probe builds: {}", String::from_utf8_lossy(&built.stderr));
+    let mut run = Command::new(&program);
+    run.env("ASAN_OPTIONS", "detect_leaks=1");
+    let ran = bounded("leak-probe", run);
+    let stderr = String::from_utf8_lossy(&ran.stderr);
+    assert!(stderr.contains("LeakSanitizer") && stderr.contains("17 byte"), "the leak is reported:\n{stderr}");
+    assert_ne!(ran.status.code(), Some(0), "a leak fails the run");
+}
+
+/// Forcing the drop helpers changes how a small owning aggregate is
+/// released, so the two modes each case runs in are really different.
+#[test]
+fn forcing_the_drop_helpers_changes_the_emitted_release() {
+    let source = "module probe.mode;\nimport { println } from std.io;\nimport { String, stringOf } from std.text;\nstruct H { s: String; n: i32; }\nfunc main(): i32 {\n    let h: H = H { s: stringOf(\"x\"), n: 1 };\n    println(h.s);\n    return h.n - 1;\n}\n";
+    let scratch = ScratchDir::new("mode");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let mut emitted = Vec::new();
+    for forced in [false, true] {
+        let c_path = scratch.path().join(format!("out-{forced}.c"));
+        let mut clc = Command::new(env!("CARGO_BIN_EXE_clc"));
+        clc.args(["--profile", "host", "-o"]).arg(&c_path).arg(&source_path);
+        if forced {
+            clc.env("CLORRAINE_FORCE_DROP_HELPERS", "1");
+        } else {
+            clc.env_remove("CLORRAINE_FORCE_DROP_HELPERS");
+        }
+        let compiled = bounded("mode", clc);
+        assert_eq!(compiled.status.code(), Some(0), "{}", String::from_utf8_lossy(&compiled.stderr));
+        emitted.push(std::fs::read_to_string(&c_path).expect("the emitted C"));
+    }
+    assert_ne!(emitted[0], emitted[1], "the forced mode releases the aggregate differently");
+    assert_case("mode", source, false, "x\n", 0);
+}
+
+// ---------------------------------------------------------------------------
+// Reached cleanup.
+// ---------------------------------------------------------------------------
+
+/// An early return before a `defer` registration does not run it; the later
+/// call that reaches the registration runs it once.
+#[test]
+fn an_early_return_skips_an_unreached_defer() {
+    let source = r#"module reached;
+import { println } from std.io;
+func run(early: bool): i32 {
+    if (early) { return 1; }
+    defer { println("registered"); }
+    return 3;
+}
+func main(): i32 {
+    println("early"); run(true);
+    println("late"); run(false);
+    return 0;
+}
+"#;
+    assert_case("reached", source, false, "early\nlate\nregistered\n", 0);
+}
+
+/// Two returning sibling branches each run only their own registration.
+#[test]
+fn sibling_branches_run_only_their_own_defer() {
+    let source = r#"module siblings;
+import { println } from std.io;
+func run(early: bool): i32 {
+    if (early) { defer { println("first"); } return 1; } else { defer { println("second"); } return 2; }
+}
+func main(): i32 {
+    run(true); run(false);
+    return 0;
+}
+"#;
+    assert_case("siblings", source, false, "first\nsecond\n", 0);
+}
+
+/// A return from an inner scope runs the inner scope's reached cleanup, then
+/// the outer scope's reached cleanup exactly once; an inner registration
+/// after the return is not run on that path. The deferred reads of owned
+/// strings also prove each string is still alive when its `defer` runs and
+/// released exactly once afterwards.
+#[test]
+fn a_reached_outer_cleanup_runs_once_after_the_inner_cleanup() {
+    let source = r#"module nested;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+func run(early: bool): i32 {
+    let s: String = stringOf("outer");
+    defer { println(s); }
+    {
+        let t: String = stringOf("inner");
+        defer { println(t); }
+        if (early) { return 1; }
+        defer { println("late inner"); }
+        println("body");
+    }
+    println("tail");
+    return 2;
+}
+func main(): i32 {
+    run(true);
+    println("--");
+    run(false);
+    return 0;
+}
+"#;
+    assert_case("nested", source, false, "inner\nouter\n--\nbody\nlate inner\ninner\ntail\nouter\n", 0);
+}
+
+/// A loop `break` and `continue` run only the registrations their iteration
+/// reached, and the function's own reached cleanup runs once at its return.
+#[test]
+fn loop_exits_run_only_the_reached_defers() {
+    let source = r#"module loops;
+import { println } from std.io;
+func run(): i32 {
+    defer { println("function"); }
+    for (let i: i32 = 0; i < 3; i++) {
+        defer { println($"first {i}"); }
+        if (i == 0) { continue; }
+        defer { println($"second {i}"); }
+        if (i == 1) { break; }
+    }
+    return 0;
+}
+func main(): i32 {
+    return run();
+}
+"#;
+    assert_case("loop-defers", source, false, "first 0\nsecond 1\nfirst 1\nfunction\n", 0);
+}
+
+// ---------------------------------------------------------------------------
+// Switch clauses.
+// ---------------------------------------------------------------------------
+
+/// A `defer` directly in a selected clause runs when the clause completes
+/// normally: its deferred `return` decides the result.
+#[test]
+fn a_clause_defer_runs_on_normal_completion() {
+    let source = r#"module sw;
+func main(): i32 {
+    switch (1) { case 1: defer { return 7; } }
+    return 0;
+}
+"#;
+    assert_case("clause-return", source, false, "", 7);
+}
+
+/// A print-only clause defer runs once at the end of the last case, at the
+/// end of `default`, and before falling through to the next label; an
+/// unselected clause and a value that matches no label run nothing. The
+/// fall-through warning is still reported.
+#[test]
+fn a_print_only_clause_defer_runs_once_on_every_normal_exit() {
+    let source = r#"module clauses;
+import { println } from std.io;
+func last(k: i32): void {
+    switch (k) {
+        case 1:
+            println("one");
+            break;
+        case 2:
+            defer { println("two deferred"); }
+            println("two");
+    }
+    println("after last");
+}
+func dflt(k: i32): void {
+    switch (k) {
+        case 1:
+            println("one");
+            break;
+        default:
+            defer { println("default deferred"); }
+            println("default");
+    }
+    println("after default");
+}
+func fall(k: i32): void {
+    switch (k) {
+        case 1:
+            defer { println("one deferred"); }
+            println("one");
+        case 2:
+            println("two");
+            break;
+    }
+    println("after fall");
+}
+func main(): i32 {
+    last(2);
+    last(1);
+    dflt(5);
+    fall(1);
+    fall(2);
+    fall(9);
+    return 0;
+}
+"#;
+    let expected = "two\ntwo deferred\nafter last\n\
+one\nafter last\n\
+default\ndefault deferred\nafter default\n\
+one\none deferred\ntwo\nafter fall\n\
+two\nafter fall\n\
+after fall\n";
+    let runs = assert_case("clause-print", source, false, expected, 0);
+    for run in &runs {
+        assert!(run.compile_stderr.contains("W10002"), "the fall-through warning is kept:\n{}", run.compile_stderr);
+    }
+}
+
+/// A braced clause body and a clause that ends in `break` already run their
+/// registration once; they keep doing so.
+#[test]
+fn braced_and_breaking_clauses_keep_running_their_defer() {
+    let source = r#"module clausecontrols;
+import { println } from std.io;
+func braced(k: i32): void {
+    switch (k) {
+        case 1: {
+            defer { println("braced deferred"); }
+            println("braced");
+        }
+        break;
+    }
+    println("after braced");
+}
+func broken(k: i32): void {
+    switch (k) {
+        case 1:
+            defer { println("break deferred"); }
+            println("break");
+            break;
+    }
+    println("after break");
+}
+func main(): i32 {
+    braced(1);
+    broken(1);
+    broken(2);
+    switch (1) { case 1: { defer { return 7; } } }
+    return 0;
+}
+"#;
+    assert_case(
+        "clause-controls",
+        source,
+        false,
+        "braced\nbraced deferred\nafter braced\nbreak\nbreak deferred\nafter break\nafter break\n",
+        7,
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Loop initializers.
+// ---------------------------------------------------------------------------
+
+/// The reported program: a string initializer, a false condition, a `break`
+/// in the body and a branch after the loop prints `after` with no leak.
+#[test]
+fn a_loop_initializer_is_released_on_the_false_condition() {
+    let source = r#"module lp;
+import { println } from std.io;
+func main(): i32 {
+    for (let s: String = $"text {1}"; false; ) {
+        println(s);
+        break;
+    }
+    if (true) { println("after"); }
+    return 0;
+}
+"#;
+    assert_case("loop-false", source, false, "after\n", 0);
+}
+
+/// Every way out of a three-clause loop releases its owned initializer
+/// exactly once: zero trips, a later false test with a possible `break` and
+/// a following branch, a taken `break`, `continue`, no `break`, no
+/// following branch, and the same false and `break` exits of a loop whose
+/// step clause calls a function.
+#[test]
+fn a_loop_initializer_is_released_once_on_every_exit() {
+    let source = format!(
+        r#"module loopcount;
+import {{ println }} from std.io;
+{COUNTED}
+func step(n: i32): i32 {{
+    return n + 1;
+}}
+func zeroTrips(): void {{
+    for (let t: Tok = probe_tok_new(1); false; ) {{
+        println("body");
+        break;
+    }}
+    if (true) {{ println("after zero"); }}
+}}
+func laterFalse(): void {{
+    let n: i32 = 0;
+    for (let t: Tok = probe_tok_new(2); n < 2; n++) {{
+        if (n == 5) {{ break; }}
+    }}
+    if (n == 2) {{ println("after later"); }}
+}}
+func takenBreak(): void {{
+    for (let t: Tok = probe_tok_new(3); true; ) {{
+        break;
+    }}
+    if (true) {{ println("after taken"); }}
+}}
+func withContinue(): void {{
+    let n: i32 = 0;
+    for (let t: Tok = probe_tok_new(4); n < 3; n++) {{
+        if (n == 1) {{ continue; }}
+        if (n == 7) {{ break; }}
+    }}
+    if (true) {{ println("after continue"); }}
+}}
+func noBreak(): void {{
+    let n: i32 = 0;
+    for (let t: Tok = probe_tok_new(5); n < 2; n++) {{
+        println("spin");
+    }}
+    if (true) {{ println("after no break"); }}
+}}
+func noFollowing(): void {{
+    let n: i32 = 0;
+    for (let t: Tok = probe_tok_new(6); n < 2; n++) {{
+        if (n == 5) {{ break; }}
+    }}
+}}
+func flatBreak(): void {{
+    let n: i32 = 0;
+    for (let t: Tok = probe_tok_new(7); n < 3; n = step(n)) {{
+        if (n == 1) {{ break; }}
+    }}
+    if (true) {{ println("after flat break"); }}
+}}
+func flatFalse(): void {{
+    let n: i32 = 0;
+    for (let t: Tok = probe_tok_new(8); n < 0; n = step(n)) {{
+        break;
+    }}
+    if (true) {{ println("after flat false"); }}
+}}
+func flatExhausted(): void {{
+    let n: i32 = 0;
+    for (let t: Tok = probe_tok_new(9); n < 3; n = step(n)) {{
+        if (n == 7) {{ break; }}
+    }}
+    if (true) {{ println("after flat exhausted"); }}
+}}
+func report(name: str, before: i32): void {{
+    println($"{{name}} {{probe_freed() - before}}");
+}}
+func main(): i32 {{
+    let before: i32 = probe_freed();
+    zeroTrips(); report("zero", before);
+    before = probe_freed();
+    laterFalse(); report("later", before);
+    before = probe_freed();
+    takenBreak(); report("taken", before);
+    before = probe_freed();
+    withContinue(); report("continue", before);
+    before = probe_freed();
+    noBreak(); report("no break", before);
+    before = probe_freed();
+    noFollowing(); report("no following", before);
+    before = probe_freed();
+    flatBreak(); report("flat break", before);
+    before = probe_freed();
+    flatFalse(); report("flat false", before);
+    before = probe_freed();
+    flatExhausted(); report("flat exhausted", before);
+    return 0;
+}}
+"#
+    );
+    let expected = "after zero\nzero 1\n\
+after later\nlater 1\n\
+after taken\ntaken 1\n\
+after continue\ncontinue 1\n\
+spin\nspin\nafter no break\nno break 1\n\
+no following 1\n\
+after flat break\nflat break 1\n\
+after flat false\nflat false 1\n\
+after flat exhausted\nflat exhausted 1\n";
+    assert_case("loop-count", &source, true, expected, 0);
+}
+
+/// A string initializer of a loop whose step clause calls a function is
+/// released once on a taken `break`, and once on the false test of a loop
+/// that could break and is followed by a branch.
+#[test]
+fn a_flat_loop_string_initializer_is_released_once() {
+    let source = r#"module flat;
+import { println } from std.io;
+func step(n: i32): i32 {
+    return n + 1;
+}
+func main(): i32 {
+    let n: i32 = 0;
+    for (let s: String = $"flat {1}"; n < 3; n = step(n)) {
+        println(s);
+        if (n == 1) { break; }
+    }
+    if (true) { println("after break"); }
+    let m: i32 = 0;
+    for (let s: String = $"spent {2}"; m < 2; m = step(m)) {
+        println(s);
+        if (m == 9) { break; }
+    }
+    if (true) { println("after false"); }
+    return 0;
+}
+"#;
+    assert_case("flat-string", source, false, "flat 1\nflat 1\nafter break\nspent 2\nspent 2\nafter false\n", 0);
+}
+
+// ---------------------------------------------------------------------------
+// Aggregate replacement.
+// ---------------------------------------------------------------------------
+
+/// The reported program: replacing a struct whose only owned field is a
+/// fixed array of strings prints `end` with no leak.
+#[test]
+fn replacing_a_struct_with_an_owned_array_field_releases_the_old_value() {
+    let source = r#"module m;
+import { println } from std.io;
+import { stringOf } from std.text;
+struct H { xs: String[1]; }
+func mk(): H { return H { xs: [stringOf("a")] }; }
+func main(): i32 { let v: H = mk(); v = mk(); println("end"); return 0; }
+"#;
+    assert_case("replace", source, false, "end\n", 0);
+}
+
+/// The old element is released exactly once before the replacing store
+/// completes, and the new element is released once at the end of its scope.
+#[test]
+fn the_old_element_is_released_before_the_replacement_is_stored() {
+    let source = format!(
+        r#"module order;
+import {{ println }} from std.io;
+{COUNTED}
+struct H {{ xs: Tok[1]; id: i32; }}
+func mk(id: i32): H {{
+    return H {{ xs: [probe_tok_new(id)], id: id }};
+}}
+func run(): void {{
+    let v: H = mk(1);
+    v = mk(2);
+    println($"stored {{probe_freed()}}");
+    println($"holds {{v.id}}");
+}}
+func main(): i32 {{
+    run();
+    println($"end {{probe_freed()}}");
+    return 0;
+}}
+"#
+    );
+    assert_case("replace-order", &source, true, "stored 1\nholds 2\nend 2\n", 0);
+}
+
+/// Replacing aggregates nested through struct and fixed-array fields
+/// releases every old owned value once and keeps the new ones.
+#[test]
+fn replacing_a_nested_aggregate_releases_every_old_value_once() {
+    let source = r#"module nestedagg;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct Inner { xs: String[2]; }
+struct Outer { inner: Inner; tag: String; }
+struct H { xs: String[1]; }
+struct Grid { cells: H[2]; }
+func mkOuter(a: str): Outer {
+    return Outer { inner: Inner { xs: [stringOf(a), stringOf("y")] }, tag: stringOf("t") };
+}
+func mkGrid(a: str): Grid {
+    return Grid { cells: [H { xs: [stringOf(a)] }, H { xs: [stringOf("z")] }] };
+}
+func main(): i32 {
+    let o: Outer = mkOuter("a");
+    o = mkOuter("b");
+    println(o.inner.xs[0]);
+    let g: Grid = mkGrid("c");
+    g = mkGrid("d");
+    println(g.cells[0].xs[0]);
+    return 0;
+}
+"#;
+    assert_case("replace-nested", source, false, "b\nd\n", 0);
+}
+
+/// Replacing an aggregate that owns nothing stores the new values.
+#[test]
+fn replacing_an_aggregate_that_owns_nothing_stores_the_new_value() {
+    let source = r#"module noowner;
+import { println } from std.io;
+struct P { xs: i32[2]; }
+func mkP(k: i32): P {
+    return P { xs: [k, k + 1] };
+}
+func main(): i32 {
+    let p: P = mkP(1);
+    p = mkP(5);
+    println($"{p.xs[0]} {p.xs[1]}");
+    return 0;
+}
+"#;
+    assert_case("replace-copy", source, false, "5 6\n", 0);
+}
+
+/// A replacement whose right side reads the old value, through a lent
+/// parameter or directly, sees the old value before it is released.
+#[test]
+fn a_replacement_that_reads_the_old_value_sees_it() {
+    let source = r#"module rhs;
+import { println } from std.io;
+import { String, stringOf, clone } from std.text;
+struct H { xs: String[1]; }
+func mk(): H { return H { xs: [stringOf("a")] }; }
+func doubled(h: H): H {
+    return H { xs: [$"{h.xs[0]}{h.xs[0]}"] };
+}
+func main(): i32 {
+    let v: H = mk();
+    v = doubled(v);
+    println(v.xs[0]);
+    v = H { xs: [clone(v.xs[0])] };
+    println(v.xs[0]);
+    return 0;
+}
+"#;
+    assert_case("replace-rhs", source, false, "aa\naa\n", 0);
+}
+
+// ---------------------------------------------------------------------------
+// Raw-alias stores.
+// ---------------------------------------------------------------------------
+
+/// The aggregate the raw-alias cases store into: a fixed array of strings
+/// and a string.
+const WRAP: &str = r#"import { println } from std.io;
+import { String, stringOf, clone } from std.text;
+struct Wrap { xs: String[2]; s: String; }
+func mk(): String[2] { return [stringOf("a"), stringOf("bb")]; }
+func wrap(): Wrap { return Wrap { xs: mk(), s: stringOf("ccc") }; }
+"#;
+
+/// Builds a raw-alias program whose `main` prints the result of `body`.
+fn alias_program(module: &str, body: &str) -> String {
+    format!("module {module};\n{WRAP}func probe(): void {{\n{body}\n}}\nfunc main(): i32 {{\n    probe();\n    return 0;\n}}\n")
+}
+
+/// A fixed-array field stored from the same field read through a raw
+/// pointer to its own struct keeps its value.
+#[test]
+fn an_array_field_stored_from_its_raw_alias_keeps_the_value() {
+    let source = alias_program(
+        "aliasxs",
+        "    let w: Wrap = wrap();\n    unsafe {\n        let p: raw Wrap = &w;\n        w.xs = p.xs;\n    }\n    println($\"{w.xs[0]} {w.xs[1]}\");",
+    );
+    assert_case("alias-array", &source, false, "a bb\n", 0);
+}
+
+/// A string field stored from the same field read through a raw pointer to
+/// its own struct keeps its value.
+#[test]
+fn a_string_field_stored_from_its_raw_alias_keeps_the_value() {
+    let source = alias_program(
+        "aliass",
+        "    let w: Wrap = wrap();\n    unsafe {\n        let p: raw Wrap = &w;\n        w.s = p.s;\n    }\n    println(w.s);",
+    );
+    assert_case("alias-string", &source, false, "ccc\n", 0);
+}
+
+/// The explicit `(*p).f` spelling is the same projection: a string field and
+/// a fixed-array field stored from it keep their values.
+#[test]
+fn the_explicit_dereference_spelling_keeps_the_value() {
+    let source = alias_program(
+        "aliasderef",
+        "    let w: Wrap = wrap();\n    unsafe {\n        let p: raw Wrap = &w;\n        w.s = (*p).s;\n    }\n    println(w.s);\n    let v: Wrap = wrap();\n    unsafe {\n        let q: raw Wrap = &v;\n        v.xs = (*q).xs;\n    }\n    println($\"{v.xs[0]} {v.xs[1]}\");",
+    );
+    assert_case("alias-deref", &source, false, "ccc\na bb\n", 0);
+}
+
+/// A store through one raw pointer whose right side copies the same field
+/// through a second raw pointer to the same struct reads the old value.
+#[test]
+fn a_store_through_one_alias_from_another_reads_the_old_value() {
+    let source = alias_program(
+        "aliastwo",
+        "    let w: Wrap = wrap();\n    unsafe {\n        let p: raw Wrap = &w;\n        let r: raw Wrap = &w;\n        p.s = clone(r.s);\n    }\n    println(w.s);",
+    );
+    assert_case("alias-two", &source, false, "ccc\n", 0);
+}
+
+/// An unrelated destination copied from a projection read through a raw
+/// pointer keeps working: the copy holds the value and the source is kept.
+#[test]
+fn an_unrelated_copy_from_a_raw_projection_still_works() {
+    let source = alias_program(
+        "aliasunrelated",
+        "    let w: Wrap = wrap();\n    let s: String = stringOf(\"x\");\n    unsafe {\n        let p: raw Wrap = &w;\n        s = clone(p.s);\n    }\n    println($\"{s} {w.s}\");",
+    );
+    assert_case("alias-unrelated", &source, false, "ccc ccc\n", 0);
+}
