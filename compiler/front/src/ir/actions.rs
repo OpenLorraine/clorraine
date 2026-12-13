@@ -438,18 +438,29 @@ fn helper_roots(loaded: &Loaded, ownership: &OwnershipOutput, program: &Concrete
     recipes::roots(&names, &instances, mono.boxes(), &bodies)
 }
 
-/// The roots of every place whose address a body takes (`&place`).
+/// The roots of every place whose address a body takes (`&place`), except
+/// the address an element or pointer store writes through, which does not
+/// outlive its own statement.
 fn address_taken_roots(graph: &Function) -> Vec<crate::ir::PlaceBase> {
     let mut roots = Vec::new();
-    concrete::for_each_operand(graph, |_, value| {
+    concrete::for_each_operand(graph, |site, value| {
+        let store_pointer = site.path == [0]
+            && matches!(
+                (site.position, graph.blocks.get(site.block)),
+                (Position::Statement(index), Some(block))
+                    if matches!(block.statements.get(index).map(|instr| &instr.statement), Some(Statement::StorePointer { .. }))
+            );
+        if store_pointer {
+            return;
+        }
         if let ValueKind::Unary {
             op: crate::ast::UnaryOp::AddressOf,
             operand,
         } = &value.kind
         {
-            if let Some(place) = exits::projected_place(operand) {
-                if !roots.contains(&place.base) {
-                    roots.push(place.base);
+            if let Some(base) = analysis::root_base(operand) {
+                if !roots.contains(&base) {
+                    roots.push(base);
                 }
             }
         }
@@ -650,11 +661,31 @@ impl Planner<'_, '_, '_> {
     /// itself reached through a raw binding, or it is a global, whose address
     /// any function may hold.
     fn raw_read_may_reach(&self, target: &Place, value: &crate::ir::Value) -> bool {
-        let reachable = matches!(target.base, crate::ir::PlaceBase::Global(_))
-            || self.address_taken.contains(&target.base)
+        self.raw_reachable(&target.base) && self.value_reads_through_raw(value)
+    }
+
+    /// True when storage rooted at `base` may be reached through a raw
+    /// pointer: a global, a root whose address the body takes, or a root that
+    /// is itself a raw pointer.
+    fn raw_reachable(&self, base: &crate::ir::PlaceBase) -> bool {
+        let root = Place {
+            base: base.clone(),
+            projections: Vec::new(),
+            ty: Ty::unknown(),
+        };
+        matches!(base, crate::ir::PlaceBase::Global(_))
+            || self.address_taken.contains(base)
             || self
-                .place_root_type(target)
-                .is_some_and(|ty| matches!(self.slots.substitute(ty).kind, types::TyKind::Raw(_)));
+                .place_root_type(&root)
+                .is_some_and(|ty| matches!(self.slots.substitute(ty).kind, types::TyKind::Raw(_)))
+    }
+
+    /// True when a store through `pointer` may read the pointee's old value
+    /// through a raw pointer: the pointer names storage outside this frame,
+    /// or frame storage a raw pointer can reach.
+    fn pointee_raw_read(&self, pointer: &crate::ir::Value, value: &crate::ir::Value) -> bool {
+        let reachable = !analysis::pointer_targets_local_storage(pointer)
+            || analysis::root_base(pointer).is_none_or(|base| self.raw_reachable(&base));
         reachable && self.value_reads_through_raw(value)
     }
 

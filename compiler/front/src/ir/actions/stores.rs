@@ -318,7 +318,7 @@ impl Planner<'_, '_, '_> {
         if value_reads_named_binding(value)
             || value_reads_alias(value)
             || value_moves_pointee(value)
-            || self.value_reads_through_raw(value)
+            || self.pointee_raw_read(pointer, value)
             || self.element_store_reads_old_value(pointer, value)
         {
             // The right side may read the element through another base, so

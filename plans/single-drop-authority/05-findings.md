@@ -355,3 +355,18 @@ row added; emitter correction is task 4.2.11. Phase 4 note: for a raw-deref
 arm at equal addresses the plan records restore-and-empty-save while the
 printer stores the arm (the same value) and empties the save; the shadow
 comparison treats the two event sequences as equivalent.
+
+### #129 narrowing confirmation (b0381543)
+
+(a) and (b) confirmed; the reviewer found two more cases. (c) 🟠: the
+pointer-store exception planned a save for a captured raw pointer writing
+into lambda-local storage, which the printer correctly releases first, an
+unapproved C change. Fixed: a pointer store applies the raw-read rule only
+when the pointer names storage outside the frame or frame storage a raw
+pointer can reach. (a) 🟡: an address taken through a run-time index
+(`&ws[i]`) was not recorded. Fixed: roots are found by walking the base chain;
+the direct pointer operand of an element or pointer store does not count as
+an escaping address. Both pinned by
+`should_follow_raw_reachability_through_indexes_and_lambda_locals` (the index
+half fails on b0381543; the lambda half failed before the store-pointer
+exclusion).

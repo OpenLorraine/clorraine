@@ -1006,3 +1006,62 @@ fn should_save_for_a_raw_read_only_when_the_destination_is_reachable() {
         "a destination whose address is taken keeps its old value through the store: {ops:?}"
     );
 }
+
+const RAW_REACH: &str = r#"
+module impl.rawreach;
+import { String, stringOf } from std.text;
+struct Wrap { xs: String[2]; }
+func clone(s: String): String { return stringOf("c"); }
+func mk(): String[2] { return [stringOf("a"), stringOf("b")]; }
+func indexed(i: usize): i32 {
+    let ws: Wrap[2] = [Wrap { xs: mk() }, Wrap { xs: mk() }];
+    unsafe {
+        let p: raw Wrap = &ws[i];
+        ws[0].xs = p.xs;
+    }
+    return 0;
+}
+func captured(i: usize): i32 {
+    let w = Wrap { xs: mk() };
+    let total: i32 = 0;
+    unsafe {
+        let p: raw Wrap = &w;
+        total = ([p] (k: usize) => {
+            let xs: String[2] = [stringOf("x"), stringOf("y")];
+            xs[k] = clone(p.xs[0]);
+            return 1;
+        })(i);
+    }
+    return total;
+}
+func main(): i32 { return indexed(1) + captured(0) - 1; }
+"#;
+
+/// An address taken through a run-time index makes the indexed root
+/// reachable, so a raw read into it keeps the old value through the store; a
+/// captured raw pointer cannot reach a lambda's own local array, so a store
+/// into that local keeps the release-first form.
+#[test]
+fn should_follow_raw_reachability_through_indexes_and_lambda_locals() {
+    let bodies = plan_mutated(vec![("rawreach.clo", RAW_REACH)], |_| {}).expect("plans");
+    let indexed = &bodies.iter().find(|(name, _)| name == "indexed").expect("indexed").1;
+    let site = statement_site(indexed, |statement| {
+        matches!(statement, Statement::Move { target, .. } | Statement::Assign { target, .. }
+            if matches!(&target.base, PlaceBase::Local(name) if name == "ws") && !target.projections.is_empty())
+    });
+    let ops = indexed.plan.operations(&site).expect("decides");
+    assert!(matches!(ops.first(), Some(actions::Operation::SaveOld { .. })), "the indexed root keeps its old value: {ops:?}");
+    let lambda = bodies
+        .iter()
+        .find(|(name, planned)| name.starts_with("lambda") && planned.graph.blocks.iter().flat_map(|block| &block.statements).any(|instr| matches!(instr.statement, Statement::StorePointer { .. } | Statement::Assign { .. })))
+        .map(|(_, planned)| planned)
+        .expect("the lambda body");
+    let saves: Vec<_> = lambda
+        .plan
+        .sites()
+        .into_iter()
+        .filter_map(|site| lambda.plan.operations(site))
+        .filter(|ops| ops.iter().any(|op| matches!(op, actions::Operation::SaveOld { .. })))
+        .collect();
+    assert!(saves.is_empty(), "the lambda's own array is not reachable through the capture: {saves:?}");
+}

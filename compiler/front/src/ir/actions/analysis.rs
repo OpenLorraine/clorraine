@@ -184,6 +184,20 @@ pub(super) fn pointer_targets_local_storage(pointer: &Value) -> bool {
     }
 }
 
+/// The binding or temporary a pointer or a projection chain roots at:
+/// `&ws[i].xs` roots at `ws`, whatever its index.
+pub(super) fn root_base(value: &Value) -> Option<PlaceBase> {
+    match &value.kind {
+        ValueKind::Place(place) => Some(place.base.clone()),
+        ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => root_base(base),
+        ValueKind::Unary {
+            op: UnaryOp::AddressOf,
+            operand,
+        } => root_base(operand),
+        _ => None,
+    }
+}
+
 /// True when some place in `value` satisfies `matches`, or some compiler
 /// temporary it reads satisfies `temps`.
 pub(super) fn value_reads_with(
