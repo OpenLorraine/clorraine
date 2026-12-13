@@ -305,7 +305,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     pub(super) fn check_for_c(&mut self, decl: &'a ForCStmt) {
         let flat_before = self.flat_loops;
         let floor = self.scopes.len();
-        self.push_scope(decl.span);
+        let init_scope = self.push_scope(decl.span);
         // A `let` or `const` init is a full expression of its own: unless it
         // stores a lend-capable value, what it made is released before the
         // first test. A view-carrying one keeps its owners on the cleanup
@@ -457,6 +457,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             .map_or(true, condition_is_true);
         self.state = loop_exit_state(condition_state, post, body_terminated, always_true, &frame);
         self.switch_to(exit);
+        // The initializer's scope ends where the loop exits, on the false
+        // condition and after a `break` alike: when it registered cleanup,
+        // the scope-end marker runs it there, as a block's does.
+        if self.scope_registers_cleanup() {
+            self.emit(Statement::ScopeEnd { scope: init_scope });
+        }
         self.pop_scope();
     }
 

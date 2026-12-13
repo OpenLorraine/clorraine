@@ -631,3 +631,14 @@ exit, so no other program gains even a line directive. ST-12 #304 tests: 2/2;
 braced and breaking clauses unchanged. Emitted C beyond #183/#303: exactly the
 three #304 programs (approved_corrections 6–7, shadow_replay 4); the diff runs
 the clause defer (`__cl_ret = 7; return __cl_ret;`).
+
+## Correction #305 (4.2.8)
+
+A three-clause `for` loop's initializer scope now ends with a scope-end
+marker at the loop exit when it registered cleanup (`own/loops.rs`), so the
+initializer is released once on the false condition, after a `break` and in a
+flat loop. The clause check from #304 and this one share
+`scope_registers_cleanup`. ST-12 #305 tests: 3/3 (including the counted
+deleter). Emitted C beyond #183/#303/#304: exactly the three #305 programs
+(approved_corrections 9 and 11, shadow_replay 5); the diff adds the
+initializer's release at the exit.

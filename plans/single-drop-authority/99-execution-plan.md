@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-13 22:51
-> **Progress**: 29/52 tasks (56%)
+> **Last Updated**: 2026-12-13 22:54
+> **Progress**: 30/52 tasks (58%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: `e274d5bc` (reviewed plan `23274626` plus the #291 and #306 corrections); original emission baseline `f6893613`
@@ -107,7 +107,7 @@ a green gate. Keep #147 open.
 - [x] 4.2.5 Correct #183 in `function.rs` and the relevant release logic; run aggregate replacement and alias controls under ASan. ✅ (completed: 2026-12-13 22:35; emitter: a struct that needs a drop emits it on replacement (drop.rs emits_drop); ST-12 #183 tests green (4); C differs in exactly the 11 #183 programs (10,448-job host diff vs c4ad5d6d), each diff the old-element release)
 - [x] 4.2.6 Correct #303 in `cleanup.rs`; run early, sibling and nested exits under strict C. ✅ (completed: 2026-12-13 22:46; reached-defer exits inline, rungs link to the enclosing scope; ST-12 #303 4/4; C differs in exactly the 9 #303 programs beyond #183; defer/cleanup/exit/return suites green)
 - [x] 4.2.7 Correct #304 at normal switch clause exits in `own/statements.rs` and cleanup rendering; check fallthrough, last label, explicit exit and warning controls. ✅ (completed: 2026-12-13 22:51; clause scope-end marker when the clause registered cleanup; ST-12 #304 2/2; C differs in exactly the 3 #304 programs; switch/defer/compile-fail/stage suites green)
-- [ ] 4.2.8 Correct #305 at false exits and shared flat break exits in `own/loops.rs` and cleanup rendering; check structured break and continue under ASan. Confirm ST-12 green.
+- [x] 4.2.8 Correct #305 at false exits and shared flat break exits in `own/loops.rs` and cleanup rendering; check structured break and continue under ASan. Confirm ST-12 green. ✅ (completed: 2026-12-13 22:54; loop initializer scope-end marker at the exit; ST-12 #305 3/3; C differs in exactly the 3 #305 programs; loop suites green; ST-12 now red only on #129 (4.2.11))
 - [ ] 4.2.9 Correct the remaining #306 shapes (pinned lend of a conditional of `T` reads, a fresh-call arm, an `&&` loop condition) through the per-instance actions: a non-owning selection where the consumer lends, the arm move where it owns; keep evaluation order (AR-02 #306 note).
 - [ ] 4.2.11 Correct #129 (narrowed, AR-02) in `function.rs` store and move paths: a raw-projection right side (`p.f` or `(*p).f`) into a raw-reachable destination saves, stores, compares addresses, then empties the source and releases the save; run the raw-alias probes under ASan and confirm `s = clone(p.xs)` with an unrelated `s` keeps its C.
 - [ ] 4.2.10 Build the full module initializer plan in `ir/actions/initializers.rs` (pins, residuals, field transfers, release order, indirect and closure call modes; 03-02 Initializers) following the 03-02 initializer rules; [spec-author] write the ST-05 initializer rows first (07 ST-05 and its additional controls). The instrumented initializer events are used only to compare, never to derive the plan.

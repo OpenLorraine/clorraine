@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- An owned initializer of a three-clause `for` loop is released once when
+  the loop exits, on a false condition with zero trips, after a `break`,
+  and in a flat loop, instead of leaking on some of those paths (#305).
 - A `defer` written directly in a `switch` clause runs when the clause
   completes normally, before it falls through or leaves the switch, and its
   deferred `return` decides the result (#304).

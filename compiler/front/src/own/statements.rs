@@ -91,6 +91,16 @@ enum BindingEffect {
 impl<'a, 'd> FunctionChecker<'a, 'd> {
     // -- statement checking --------------------------------------------------
 
+    /// True when the innermost scope registered cleanup: a `defer`, an owner
+    /// that needs a drop, or a release its cleanup runs.
+    pub(super) fn scope_registers_cleanup(&self) -> bool {
+        let depth = self.scopes.len();
+        self.defer_entries.iter().any(|entry| entry.depth == depth)
+            || self.scopes.last().is_some_and(|scope| {
+                !scope.releases.is_empty() || scope.order.iter().any(|binding| self.bindings[*binding].needs_drop)
+            })
+    }
+
     /// Checks a block in a fresh scope.
     ///
     /// Statements after a terminator are unreachable, so the walk stops; the
@@ -1915,13 +1925,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // block does: the scope-end marker runs that cleanup before the
                 // fallthrough or the exit. A clause with nothing to clean up
                 // keeps its unmarked exit.
-                let depth = self.scopes.len();
-                let registers_cleanup = self.defer_entries.iter().any(|entry| entry.depth == depth)
-                    || self.scopes.last().is_some_and(|scope| {
-                        !scope.releases.is_empty()
-                            || scope.order.iter().any(|binding| self.bindings[*binding].needs_drop)
-                    });
-                if registers_cleanup {
+                if self.scope_registers_cleanup() {
                     self.emit(Statement::ScopeEnd { scope: clause_scope });
                 }
                 self.pop_scope();
