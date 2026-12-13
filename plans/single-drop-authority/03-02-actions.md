@@ -109,6 +109,25 @@ these lists in the emitter instead of registering owners during C rendering.
 Do not treat every lifetime defect on the board as permission to shorten
 retention.
 
+**Initializer interface (task 4.2.10; AI — delegated by --auto-design,
+adopting the ST-05 author's proposal).** `SlotId { module, global,
+occurrence, slot }` (occurrence in source pre-order, slots numbered from zero
+per occurrence); `SlotKind::{Retained, Adopted, Owned}`;
+`SlotOrigin::{Binding, Residual, Pin}`; `InitSlot { id, origin, kind, span,
+ty, recipe }`; `InitCall { span, kind: CallKind::{Named, Indirect, Closure},
+receiver_offset, modes }`; `InitializerPlan::{slots(), releases(), calls()}`
+and `ActionPlan::module_releases(module)`. Invariants: slot ids unique, every
+`Owned` slot released exactly once by a recipe of its own type, `Retained`
+and `Adopted` never released. Positions taken: a taken argument with no C
+binding still has an `Adopted` slot; a projection of a fresh call result
+(`mkPair(5, 6).n`) is a `Residual`; the #110 inner temporary is neither
+`Owned` nor `Adopted`; a closure call is a lambda called in place (a stored
+lambda is `Indirect`); a template source has an `Owned` source slot and an
+`Adopted` text slot on one occurrence, the text `Retained` at a view
+destination and `Owned` (released before its source) otherwise. Pin
+destinations, guards, field transfers and clearing are compared through the
+shadow events, not this interface.
+
 ## Cleanup edges
 
 AR-02 limits output changes; AR-06 governs the checks.
