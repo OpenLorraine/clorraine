@@ -844,6 +844,26 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         } else {
             explicit
         };
+        // The argument modes and the places the arguments read are recorded
+        // before any move-out is generated, so a check of the emitted call can
+        // rebuild what each argument owed without trusting the move-outs.
+        if let (Some(declared), Some(lowered)) = (&declared_modes, &modes) {
+            let operands = values
+                .iter()
+                .map(|value| match &value.kind {
+                    ValueKind::Place(place) => Some(place.clone()),
+                    _ => None,
+                })
+                .collect();
+            let call = ir::origins::CallOrigin {
+                callee: name.clone(),
+                modes: declared.clone(),
+                lowered: lowered.clone(),
+                operands,
+                at: self.builder.point(),
+            };
+            self.builder.origins_mut().calls.push(call);
+        }
         if let Some(modes) = &modes {
             for (value, mode) in values.iter_mut().zip(modes) {
                 let pending =

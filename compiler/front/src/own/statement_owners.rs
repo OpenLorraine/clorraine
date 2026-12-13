@@ -132,6 +132,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             let position = owner
                 .mark
                 .clamp(floor.releases, self.pending_releases.len());
+            let origin = ir::origins::Owner::Binding(self.bindings[owner.binding].ir_name.clone());
+            self.record_lifetime(origin, ir::origins::Lifetime::Statement);
             self.pending_releases.insert(position, release);
         }
     }
@@ -230,6 +232,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let moved: Vec<PendingRelease> = self.pending_releases.drain(start..).collect();
         for release in moved {
             let registration = self.register_cleanup();
+            if let (Some(owner), Some(scope)) =
+                (self.release_owner(&release.release), self.scopes.get(scope_index))
+            {
+                self.record_lifetime(owner, ir::origins::Lifetime::Scope(scope.id));
+            }
             if let Some(scope) = self.scopes.get_mut(scope_index) {
                 scope.releases.push((registration, release));
             }

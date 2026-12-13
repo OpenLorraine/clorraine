@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-13 13:53
-> **Progress**: 5/50 tasks (10%)
+> **Last Updated**: 2026-12-13 14:19
+> **Progress**: 11/50 tasks (22%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: `e274d5bc` (reviewed plan `23274626` plus the #291 and #306 corrections); original emission baseline `f6893613`
@@ -66,12 +66,12 @@ a green gate. Keep #147 open.
 
 > **Reasoning**: xhigh — preserve identity and failure behavior for every emission
 
-- [ ] 2.1.1 [spec-author] Write ST-02 identity, ST-03 and ST-10 unresolved type controls in `compiler/tests/concrete_instances_spec_test.rs`; demonstrate missing preparation in debug and release.
-- [ ] 2.2.1 Index ordinary, generic and lifted bodies from the collector in `ir/concrete.rs` (03-01, AR-03).
-- [ ] 2.2.2 Number shared nested operands and specialize slots, signatures and closure sites in `ir/concrete/` (ST-02).
-- [ ] 2.2.3 Resolve projections and producer-dependent fills in `ir/concrete/`; check contextual null and opaque controls (ST-03).
-- [ ] 2.2.4 Preserve registration, drain positions, promotion and pre-move-out call modes in `own.rs`, `own/{flow,statement_owners,call,statements,lower,loops}.rs`; test origins and normal exit positions (AR-06).
-- [ ] 2.2.5 Carry lifted origins through `own/lower.rs`; prepare after success in `driver.rs` and the internals test path. Keep legacy output; ST-02/03 green.
+- [x] 2.1.1 [spec-author] Write ST-02 identity, ST-03 and ST-10 unresolved type controls in `compiler/tests/concrete_instances_spec_test.rs`; demonstrate missing preparation in debug and release. ✅ (completed: 2026-12-13 14:07; 16 tests; red in debug and release with only E0432 (clc::ir::concrete missing); two E10305 guards green by design)
+- [x] 2.2.1 Index ordinary, generic and lifted bodies from the collector in `ir/concrete.rs` (03-01, AR-03). ✅ (completed: 2026-12-13 14:19; concrete/origins suites green debug+release; front unit 483 OK; boundary OK; emission-diff e274d5bc 2133 identical, 0 panics)
+- [x] 2.2.2 Number shared nested operands and specialize slots, signatures and closure sites in `ir/concrete/` (ST-02). ✅ (completed: 2026-12-13 14:19; concrete/origins suites green debug+release; front unit 483 OK; boundary OK; emission-diff e274d5bc 2133 identical, 0 panics)
+- [x] 2.2.3 Resolve projections and producer-dependent fills in `ir/concrete/`; check contextual null and opaque controls (ST-03). ✅ (completed: 2026-12-13 14:19; concrete/origins suites green debug+release; front unit 483 OK; boundary OK; emission-diff e274d5bc 2133 identical, 0 panics)
+- [x] 2.2.4 Preserve registration, drain positions, promotion and pre-move-out call modes in `own.rs`, `own/{flow,statement_owners,call,statements,lower,loops}.rs`; test origins and normal exit positions (AR-06). ✅ (completed: 2026-12-13 14:19; concrete/origins suites green debug+release; front unit 483 OK; boundary OK; emission-diff e274d5bc 2133 identical, 0 panics)
+- [x] 2.2.5 Carry lifted origins through `own/lower.rs`; prepare after success in `driver.rs` and the internals test path. Keep legacy output; ST-02/03 green. ✅ (completed: 2026-12-13 14:19; concrete/origins suites green debug+release; front unit 483 OK; boundary OK; emission-diff e274d5bc 2133 identical, 0 panics)
 - [ ] 2.3.1 Check graph sharing, origin rollback, bounds and deterministic order in front-end tests; run ST-10 type controls also with `--release` and apply checkpoint rules.
 
 **Verify (gate)**: `make gate BASE=<phase 2 baseline>`

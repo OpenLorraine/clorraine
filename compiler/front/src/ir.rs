@@ -32,7 +32,9 @@ use crate::ast::{BinaryOp, Mode, UnaryOp};
 use crate::span::Span;
 use crate::types::Ty;
 
+pub mod concrete;
 mod control;
+pub mod origins;
 mod global;
 mod guards;
 mod mono;
@@ -723,6 +725,11 @@ pub struct Function {
     /// enclosing instance, so the emitter needs the declaration's name to find
     /// the instance's bindings.
     pub enclosing: Option<String>,
+    /// The independent ownership records the lowering made for this body.
+    ///
+    /// They stay inside the front end: the emitter reads the graph, and a
+    /// check of the graph reads these records through [`origins::of`].
+    pub(crate) origins: origins::Origins,
 }
 
 /// Builds a [`Function`] block by block.
@@ -764,10 +771,24 @@ impl Builder {
                 lambda_site: None,
                 lambda_span: None,
                 enclosing: None,
+                origins: origins::Origins::default(),
             },
             current: 0,
             span: Span::default(),
         }
+    }
+
+    /// The point where the next statement of the current block goes.
+    pub(crate) fn point(&self) -> origins::ProgramPoint {
+        origins::ProgramPoint {
+            block: self.current,
+            index: self.function.blocks[self.current].statements.len(),
+        }
+    }
+
+    /// The body's origin records, for the lowering to append to.
+    pub(crate) fn origins_mut(&mut self) -> &mut origins::Origins {
+        &mut self.function.origins
     }
 
     /// Sets the span attached to the next statement or terminator.
@@ -894,6 +915,15 @@ impl Builder {
     /// or owner place) is skipped, so one value is never released twice on the
     /// same path.
     pub fn append_return_releases(&mut self, blocks: &[BlockId], releases: &[Release]) {
+        if !blocks.is_empty() && !releases.is_empty() {
+            self.function
+                .origins
+                .retroactive
+                .push(origins::RetroactiveReleases {
+                    returns: blocks.to_vec(),
+                    releases: releases.to_vec(),
+                });
+        }
         for block in blocks {
             let Some(entry) = self.function.blocks.get_mut(*block as usize) else {
                 continue;

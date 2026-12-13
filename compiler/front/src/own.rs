@@ -1484,6 +1484,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if depth == 0 {
             return;
         }
+        if !self.is_terminated() {
+            let (scope, at) = (self.scopes[depth - 1].id, self.builder.point());
+            self.builder
+                .origins_mut()
+                .scope_exits
+                .push(ir::origins::ScopeExit { scope, at });
+        }
         self.run_scope_cleanup(depth - 1);
         // The scope's deferred entries end with the scope: a cleanup for an
         // enclosing scope must not see them again. Entries kept across earlier
@@ -1837,6 +1844,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             false,
         );
         self.bindings[id].generated = true;
+        if let Some(registration) = self.builder.origins_mut().registrations.last_mut() {
+            registration.role = ir::origins::Role::Generated;
+        }
         self.note_created_owner(id);
         id
     }
@@ -1926,6 +1936,22 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             Provenance::None
         };
         let ir_name = self.unique_ir_name(name);
+        let role = match kind {
+            BindingKind::Param => ir::origins::Role::Parameter,
+            BindingKind::OutSlot => ir::origins::Role::OutSlot,
+            BindingKind::Local => ir::origins::Role::Local,
+        };
+        let scope_id = self.current_scope();
+        let at = self.builder.point();
+        self.builder.origins_mut().registrations.push(ir::origins::Registration {
+            owner: ir::origins::Owner::Binding(ir_name.clone()),
+            ty: ty.clone(),
+            scope: scope_id,
+            order: registration,
+            role,
+            owns: needs_drop,
+            at,
+        });
         self.bindings.push(Binding {
             name: name.to_owned(),
             ir_name,
@@ -2377,8 +2403,54 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// release, so the storage dies with the statement that created it.
     fn register_pending_release(&mut self, temp: ir::TempId, ty: &Ty) {
         if self.owns_drop(ty) || self.maybe_owns(ty) {
+            let (scope, at) = (self.current_scope(), self.builder.point());
+            self.builder.origins_mut().registrations.push(ir::origins::Registration {
+                owner: ir::origins::Owner::Temp(temp),
+                ty: ty.clone(),
+                scope,
+                order: 0,
+                role: ir::origins::Role::StatementTemp,
+                owns: true,
+                at,
+            });
             self.pending_releases.push(PendingRelease::temp(temp, ty.clone()));
         }
+    }
+
+    /// Records that an owner's release moved to a new lifetime.
+    fn record_lifetime(&mut self, owner: ir::origins::Owner, lifetime: ir::origins::Lifetime) {
+        let at = self.builder.point();
+        self.builder
+            .origins_mut()
+            .lifetimes
+            .push(ir::origins::LifetimeChange { owner, lifetime, at });
+    }
+
+    /// The origin identity of a pending release's owner.
+    fn release_owner(&self, release: &Release) -> Option<ir::origins::Owner> {
+        match &release.target {
+            ir::ReleaseTarget::Temp(temp) => Some(ir::origins::Owner::Temp(*temp)),
+            ir::ReleaseTarget::Owner(place) => match &place.base {
+                ir::PlaceBase::Local(name) if place.projections.is_empty() => {
+                    Some(ir::origins::Owner::Binding(name.clone()))
+                }
+                _ => None,
+            },
+        }
+    }
+
+    /// Records one emission of pending releases.
+    fn record_drain(&mut self, kind: ir::origins::DrainKind, floor: usize, releases: Vec<Release>) {
+        if releases.is_empty() {
+            return;
+        }
+        let at = self.builder.point();
+        self.builder.origins_mut().drains.push(ir::origins::Drain {
+            kind,
+            floor,
+            releases,
+            at,
+        });
     }
 
     /// Drains destination temporaries created since `floor`, newest first.
@@ -2392,6 +2464,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if self.is_terminated() {
             return;
         }
+        let drained: Vec<Release> = self
+            .pending_releases
+            .iter()
+            .skip(floor)
+            .rev()
+            .map(|pending| pending.release.clone())
+            .collect();
+        self.record_drain(ir::origins::DrainKind::StatementEnd, floor, drained);
         while self.pending_releases.len() > floor {
             let release = self.pending_releases.pop().expect("pending release");
             self.release_temp(release);
@@ -2414,7 +2494,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// Emits the pending releases on an edge that leaves early.
     fn emit_pending_release_copies(&mut self) {
-        for release in self.pending_release_copies() {
+        let copies = self.pending_release_copies();
+        self.record_drain(
+            ir::origins::DrainKind::Edge,
+            0,
+            copies.iter().map(|pending| pending.release.clone()).collect(),
+        );
+        for release in copies {
             self.release_temp(release);
         }
     }
@@ -2469,6 +2555,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// Ends the current block with a terminator, carrying the current span.
     fn terminate(&mut self, terminator: Terminator) {
+        if let Terminator::Return { releases, .. } = &terminator {
+            self.record_drain(ir::origins::DrainKind::Edge, 0, releases.clone());
+        }
         self.builder.set_span(self.current_span);
         self.builder.terminate(terminator);
     }

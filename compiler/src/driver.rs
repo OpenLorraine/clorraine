@@ -240,11 +240,19 @@ pub fn run(args: Vec<String>) -> i32 {
     // program always produced it. Code generation may add the large-frame
     // warning, so the diagnostics render only after it runs.
     let emitted = match (&analyzed.loaded, &analyzed.typed) {
-        (Some(loaded), Some((sema, ownership))) => codegen::emit(
-            crate::backend::Lowered::new(loaded, sema, ownership, &analyzed.sources),
-            kind,
-            crate::backend::Reports::new(&mut analyzed.diagnostics),
-        ),
+        (Some(loaded), Some((sema, ownership))) => {
+            // Every emitted body is given its concrete types before the C is
+            // written. A body that cannot be typed definitely is a compiler
+            // defect, reported before any output exists.
+            if let Err(error) = crate::ir::concrete::prepare(loaded, sema, ownership) {
+                panic!("internal compiler error: concrete preparation failed: {error}");
+            }
+            codegen::emit(
+                crate::backend::Lowered::new(loaded, sema, ownership, &analyzed.sources),
+                kind,
+                crate::backend::Reports::new(&mut analyzed.diagnostics),
+            )
+        }
         _ => String::new(),
     };
     emit_diagnostics(&analyzed.diagnostics, &analyzed.sources, format);

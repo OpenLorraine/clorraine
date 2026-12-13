@@ -7594,6 +7594,11 @@ fn pointer_capture_needed(&self, value: &Value) -> bool {
         if let Some(scope) = self.scopes.get_mut(0) {
             scope.order.push(id);
         }
+        let (owner, body) = (
+            ir::origins::Owner::Binding(self.bindings[id].ir_name.clone()),
+            self.scopes.first().map(|scope| scope.id).unwrap_or(0),
+        );
+        self.record_lifetime(owner, ir::origins::Lifetime::Scope(body));
     }
 }
 

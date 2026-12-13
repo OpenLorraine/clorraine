@@ -28,6 +28,8 @@ fn with_program<R: Send + 'static>(
         let analysis = analyze(profile, vec![SourceFile { path: path.clone(), text }], Mode::Full, true);
         let (sema, ownership) = analysis.typed.as_ref().unwrap_or_else(|| panic!("{path} must type-check"));
         let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        clc::ir::concrete::prepare(loaded, sema, ownership)
+            .unwrap_or_else(|error| panic!("{path}: concrete preparation failed: {error}"));
         let mut diagnostics = Diagnostics::new(false, None);
         check(Lowered::new(loaded, sema, ownership, &analysis.sources), Reports::new(&mut diagnostics))
     })
