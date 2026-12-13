@@ -142,6 +142,9 @@ impl<'a> Emitter<'a> {
         self.local_names.clear();
         self.pointer_params.clear();
         self.scope_actions.clear();
+        self.defer_sites.clear();
+        self.deferred_at.clear();
+        self.cleanup_at = None;
         self.rungs.clear();
         self.labels.clear();
         self.used_rung_labels.clear();
@@ -270,6 +273,9 @@ impl<'a> Emitter<'a> {
         self.local_names.clear();
         self.pointer_params.clear();
         self.scope_actions.clear();
+        self.defer_sites.clear();
+        self.deferred_at.clear();
+        self.cleanup_at = None;
         self.rungs.clear();
         self.labels.clear();
         self.used_rung_labels.clear();

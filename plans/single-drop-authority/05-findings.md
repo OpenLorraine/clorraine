@@ -601,3 +601,22 @@ replacement. ST-12 #183 tests: 4/4. Emitted C versus c4ad5d6d over the
 programs the shadow comparison listed as #183; each diff adds the release of
 the old elements before the store (reviewed: `v1_production_readiness_spec_test-5`
 adds `FreeString(__cl_owned0.xs[i])` for both elements).
+
+## Correction #303 (4.2.6)
+
+The emitter decides, per exit, which `defer` blocks the path registered (the
+registration precedes the exit in its block, or its block dominates the
+exit's), and an exit whose scope has an unreached `defer` runs its cleanup
+inline with only the reached ones instead of entering the shared ladder
+rung; a `Drop` statement of a scope this edge already cleaned up inline is
+skipped. Each ladder rung continues at its nearest enclosing scope's rung,
+never at a sibling's, and only the rungs reachable from a used label are
+written. Recording fixes found on the way: a deferred body no longer clobbers
+the pending ladder edge of the value return that runs it; a staged literal's
+fields address the staging slot, and a release of a save or staging slot is
+a `ReleaseSave` in the manifest. ST-12 #303 tests: 4/4. Emitted C versus
+c4ad5d6d: 20 programs differ, the 11 #183 programs and 9 #303 programs
+(approved_corrections 2–5, concrete_actions_impl 0–1, shadow_replay 2–3,
+v11_language_surfaces_memory 0), each diff a skipped unreached or sibling
+defer or a rung that now returns instead of falling into a sibling's rung.
+Remaining shadow differences: #304, #305 and #129 shapes only.

@@ -50,18 +50,20 @@ impl<'a> Emitter<'a> {
                         self.push_action(*scope, *order, Action::Drop(place.clone()));
                     }
                     Statement::Defer {
-                        block,
+                        block: root,
                         scope,
                         order,
                         end,
                     } => {
-                        self.push_action(*scope, *order, Action::Defer(*block, *end));
+                        self.defer_sites.entry((*scope, *order)).or_insert((block.id, index));
+                        self.push_action(*scope, *order, Action::Defer(*root, *end));
                     }
                     _ => {}
                 }
             }
         }
 
+        self.idoms = immediate_dominators(function);
         let reachable = reachable_blocks(function);
         let mut edge_scopes: BTreeSet<usize> = BTreeSet::new();
         for block in &function.blocks {
@@ -164,7 +166,10 @@ impl<'a> Emitter<'a> {
                     // fall-through path, so it happens for every scope and not
                     // only for an edge that jumps into the ladder.
                     self.shadow_exit(Some((id, index)));
+                    // The normal end of a scope has run every registration in it.
+                    let outer_at = self.cleanup_at.take();
                     self.emit_scope_inline(*scope, ctx);
+                    self.cleanup_at = outer_at;
                     self.shadow_exit(None);
                 }
                 Statement::ScopeExit { scope } => {
@@ -175,7 +180,11 @@ impl<'a> Emitter<'a> {
                     // running right now — runs its actions inline here.
                     pending_scope = None;
                     let running = self.active_frame_position(*scope).is_some();
-                    if !jump_out && !running && self.labels.contains_key(scope) {
+                    // A shared ladder rung runs every `defer` of its scope, so an
+                    // exit that did not register them all runs its cleanup
+                    // inline, with only the ones it reached.
+                    let all_reached = self.all_defers_reached(*scope, (id, index));
+                    if !jump_out && !running && all_reached && self.labels.contains_key(scope) {
                         if !edge_scopes.contains(scope) {
                             edge_scopes.push(*scope);
                             edge_markers.push((*scope, index));
@@ -203,6 +212,10 @@ impl<'a> Emitter<'a> {
                                     .map_or(index, |(_, at)| *at);
                                 self.shadow_exit(Some((id, marker)));
                                 self.shadow_defer_marker(edge_scope, value_return, (id, marker));
+                                self.cleanup_at = Some((id, marker));
+                                if value_return {
+                                    self.deferred_at.insert(edge_scope, (id, marker));
+                                }
                                 self.emit_or_defer_cleanup(
                                     edge_scope,
                                     value_return,
@@ -212,12 +225,17 @@ impl<'a> Emitter<'a> {
                             }
                             self.shadow_exit(Some((id, index)));
                             self.shadow_defer_marker(*scope, value_return, (id, index));
+                            self.cleanup_at = Some((id, index));
+                            if value_return {
+                                self.deferred_at.insert(*scope, (id, index));
+                            }
                             self.emit_or_defer_cleanup(
                                 *scope,
                                 value_return,
                                 &mut deferred_inline,
                                 ctx,
                             );
+                            self.cleanup_at = None;
                             self.shadow_exit(None);
                         }
                     }
@@ -229,18 +247,28 @@ impl<'a> Emitter<'a> {
                         // no-op here.
                         continue;
                     }
+                    // A scope this edge already cleaned up inline is done.
+                    if inlined_edge.contains(scope) {
+                        continue;
+                    }
                     let running = self.active_frame_position(*scope).is_some();
-                    if jump_out || running || self.scope_is_inline(function, *scope) {
+                    let all_reached = self.all_defers_reached(*scope, (id, index));
+                    if jump_out || running || !all_reached || self.scope_is_inline(function, *scope) {
                         if inlined_edge.insert(*scope) {
                             // A cleanup a drop statement triggers has no exit
                             // marker of its own.
                             self.shadow_exit(None);
+                            self.cleanup_at = Some((id, index));
+                            if value_return {
+                                self.deferred_at.insert(*scope, (id, index));
+                            }
                             self.emit_or_defer_cleanup(
                                 *scope,
                                 value_return,
                                 &mut deferred_inline,
                                 ctx,
                             );
+                            self.cleanup_at = None;
                             self.shadow_exit(None);
                         }
                     } else if !edge_scopes.contains(scope) {
@@ -381,6 +409,14 @@ impl<'a> Emitter<'a> {
             self.cleanup_frames.push(CleanupFrame { scope, position });
             match action {
                 Action::Defer(root, end) => {
+                    // An exit runs only the `defer` blocks its path registered.
+                    let order = actions[position].0;
+                    if let Some(at) = self.cleanup_at {
+                        if !self.defer_reached(scope, order, at) {
+                            self.cleanup_frames.pop();
+                            continue;
+                        }
+                    }
                     self.shadow_defer_run(*root);
                     // The deferred body's own statements are written at their
                     // own sites, outside the exit that runs them.
@@ -388,7 +424,17 @@ impl<'a> Emitter<'a> {
                         recorder.deferred_bodies += 1;
                         (recorder.site, recorder.exit.take(), std::mem::take(&mut recorder.path), std::mem::take(&mut recorder.guard))
                     });
+                    // The deferred body's own exits are decided by its own
+                    // statements, not by the exit that runs it.
+                    let outer_at = self.cleanup_at.take();
+                    // The body's own blocks must not replace the ladder edge of
+                    // the exit that runs it.
+                    let outer_edge = self.shadow.as_mut().map(|recorder| std::mem::take(&mut recorder.pending_edge));
                     self.emit_defer(*root, *end, ctx);
+                    if let (Some(recorder), Some(edge)) = (self.shadow.as_mut(), outer_edge) {
+                        recorder.pending_edge = edge;
+                    }
+                    self.cleanup_at = outer_at;
                     if let (Some(recorder), Some((site, exit, path, guard))) = (self.shadow.as_mut(), saved) {
                         recorder.deferred_bodies -= 1;
                         recorder.site = site;
@@ -406,6 +452,32 @@ impl<'a> Emitter<'a> {
             }
             self.cleanup_frames.pop();
         }
+    }
+
+    /// True when the path to `at` registered every `defer` of `scope`.
+    fn all_defers_reached(&self, scope: usize, at: (BlockId, usize)) -> bool {
+        self.scope_actions.get(&scope).is_none_or(|actions| {
+            actions.iter().all(|(order, action)| {
+                !matches!(action, Action::Defer(..)) || self.defer_reached(scope, *order, at)
+            })
+        })
+    }
+
+    /// True when the path to `at` registered the `defer` of `scope` with
+    /// registration order `order`: the registration precedes `at` in its
+    /// block, or its block dominates `at`'s. A point the entry cannot reach
+    /// (inside a deferred body) keeps every registration.
+    fn defer_reached(&self, scope: usize, order: u32, at: (BlockId, usize)) -> bool {
+        let Some(&(block, index)) = self.defer_sites.get(&(scope, order)) else {
+            return true;
+        };
+        if block == at.0 {
+            return index < at.1;
+        }
+        if self.idoms.get(at.0).copied().flatten().is_none() && at.0 != 0 {
+            return true;
+        }
+        dominates(&self.idoms, block, at.0)
     }
 
     /// The position of the innermost running action of `scope`, when its
@@ -789,7 +861,9 @@ impl<'a> Emitter<'a> {
             if let Some(recorder) = self.shadow.as_mut() {
                 recorder.exit = marker;
             }
+            self.cleanup_at = self.deferred_at.get(scope).copied();
             self.emit_scope_inline(*scope, ctx);
+            self.cleanup_at = None;
             if let Some(recorder) = self.shadow.as_mut() {
                 recorder.exit = None;
             }
@@ -931,20 +1005,43 @@ impl<'a> Emitter<'a> {
     /// ends at the function tail.
     pub(super) fn emit_ladder(&mut self) {
         let rungs = self.rungs.clone();
-        // A directly reached rung keeps every outer rung alive through the
-        // chain, so the emitted set starts at the innermost reached label.
-        let start = self.used_rung_labels.iter().min().copied();
+        let Some(function) = self.function else {
+            return;
+        };
+        // Each rung continues at the rung of its nearest enclosing scope that
+        // has one, never at a sibling's rung that merely sorts next. A rung is
+        // written when an edge enters it or an inner written rung continues
+        // at it.
+        let parent_rung = |scope: usize| -> Option<usize> {
+            let mut current = function.scopes[scope].parent;
+            while let Some(candidate) = current {
+                if rungs.contains(&candidate) {
+                    return Some(candidate);
+                }
+                current = function.scopes[candidate].parent;
+            }
+            None
+        };
         let emitted: Vec<usize> = if self.suppress_output {
             rungs.clone()
         } else {
-            let Some(start) = start else {
-                return;
-            };
-            rungs
+            let mut live: BTreeSet<usize> = rungs
                 .iter()
                 .copied()
-                .filter(|scope| self.labels[scope] >= start)
-                .collect()
+                .filter(|scope| self.used_rung_labels.contains(&self.labels[scope]))
+                .collect();
+            if live.is_empty() {
+                return;
+            }
+            let mut work: Vec<usize> = live.iter().copied().collect();
+            while let Some(scope) = work.pop() {
+                if let Some(parent) = parent_rung(scope) {
+                    if live.insert(parent) {
+                        work.push(parent);
+                    }
+                }
+            }
+            rungs.iter().copied().filter(|scope| live.contains(scope)).collect()
         };
         for (index, scope) in emitted.iter().enumerate() {
             let label = self.labels[scope];
@@ -962,8 +1059,9 @@ impl<'a> Emitter<'a> {
             if let Some(recorder) = self.shadow.as_mut() {
                 recorder.rung = None;
             }
-            if index + 1 < emitted.len() {
-                let next = self.labels[&emitted[index + 1]];
+            let _ = index;
+            if let Some(next) = parent_rung(*scope).filter(|parent| emitted.contains(parent)) {
+                let next = self.labels[&next];
                 self.push(&format!("    goto __cl_c{next};"));
             } else if self.return_ty.is_fixed_array() {
                 // The result already sits in the caller's out-parameter and
@@ -1098,4 +1196,94 @@ fn scope_depth(function: &ir::Function, scope: usize) -> usize {
         current = parent;
     }
     depth
+}
+
+/// The immediate dominator of every block the entry reaches (the entry is its
+/// own), by the iterative algorithm of Cooper, Harvey and Kennedy over the
+/// reverse postorder.
+fn immediate_dominators(function: &ir::Function) -> Vec<Option<BlockId>> {
+    let count = function.blocks.len();
+    let mut order: Vec<BlockId> = Vec::new();
+    let mut seen = vec![false; count];
+    let mut stack: Vec<(BlockId, usize)> = vec![(function.entry, 0)];
+    if function.entry < count {
+        seen[function.entry] = true;
+    }
+    while let Some((block, next)) = stack.pop() {
+        let targets = successors(&function.blocks[block].terminator);
+        if next < targets.len() {
+            stack.push((block, next + 1));
+            let target = targets[next];
+            if target < count && !seen[target] {
+                seen[target] = true;
+                stack.push((target, 0));
+            }
+        } else {
+            order.push(block);
+        }
+    }
+    order.reverse();
+    let mut rank = vec![usize::MAX; count];
+    for (position, block) in order.iter().enumerate() {
+        rank[*block] = position;
+    }
+    let mut predecessors: Vec<Vec<BlockId>> = vec![Vec::new(); count];
+    for block in &order {
+        for target in successors(&function.blocks[*block].terminator) {
+            if target < count {
+                predecessors[target].push(*block);
+            }
+        }
+    }
+    let mut idoms: Vec<Option<BlockId>> = vec![None; count];
+    if function.entry >= count {
+        return idoms;
+    }
+    idoms[function.entry] = Some(function.entry);
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for block in order.iter().skip(1) {
+            let mut chosen: Option<BlockId> = None;
+            for pred in &predecessors[*block] {
+                if idoms[*pred].is_none() {
+                    continue;
+                }
+                chosen = Some(match chosen {
+                    None => *pred,
+                    Some(other) => {
+                        let (mut left, mut right) = (*pred, other);
+                        while left != right {
+                            while rank[left] > rank[right] {
+                                left = idoms[left].unwrap_or(function.entry);
+                            }
+                            while rank[right] > rank[left] {
+                                right = idoms[right].unwrap_or(function.entry);
+                            }
+                        }
+                        left
+                    }
+                });
+            }
+            if chosen.is_some() && idoms[*block] != chosen {
+                idoms[*block] = chosen;
+                changed = true;
+            }
+        }
+    }
+    idoms
+}
+
+/// True when block `dominator` dominates block `block`.
+fn dominates(idoms: &[Option<BlockId>], dominator: BlockId, block: BlockId) -> bool {
+    let mut current = block;
+    loop {
+        if current == dominator {
+            return true;
+        }
+        match idoms.get(current).copied().flatten() {
+            Some(parent) if parent != current => current = parent,
+            _ => return false,
+        }
+    }
 }

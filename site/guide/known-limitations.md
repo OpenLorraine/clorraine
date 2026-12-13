@@ -125,8 +125,6 @@ Examples include:
   the compiler and the language server (issue #156). A long run of statements
   that each wrap the previous binding's inferred type grows compile time and
   output size faster than the source (issue #159).
-- An early return can run a `defer` that appears later or belongs to a
-  different branch. Do the work explicitly before returning (issue #303).
 - A `defer` directly under a `case` or `default` can be skipped on
   fallthrough or at the end of the switch. Put braces around the clause
   body (issue #304).

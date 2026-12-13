@@ -311,10 +311,11 @@ impl Planner<'_, '_, '_> {
             .any(|(_, field)| value_reads_base(field, target) || !self.store_value_is_stable(target, field));
         let mut ops = Vec::new();
         if reads_target {
-            // The staged literal stores its fields, moving their sources,
-            // before the old value is released and the staged value moves in.
+            // The staged literal stores its fields into the staging slot,
+            // moving their sources, before the old value is released and the
+            // staged value moves in.
             ops.push(Operation::Stage { slot: 0 });
-            self.plan_literal_fields(site, target, fields, &mut ops)?;
+            self.plan_literal_fields_at(site, None, &Target::Saved(0), fields, &mut ops)?;
         }
         ops.push(Operation::Release {
             target: place.clone(),

@@ -667,6 +667,11 @@ fn event(
     recipe_ty: &dyn Fn(crate::ir::actions::RecipeId) -> String,
 ) -> Option<Event> {
     let (kind, target, ty) = match op {
+        // A release of a save or staging slot is the release of a saved value.
+        Operation::Release {
+            target: Target::Saved(_),
+            recipe,
+        } => (EventKind::ReleaseSave, EventTarget::Saved, recipe_ty(*recipe)),
         Operation::Release { target, recipe } => (EventKind::Release, event_target(target), recipe_ty(*recipe)),
         Operation::ReleaseSaved { recipe, .. } => (EventKind::ReleaseSave, EventTarget::Saved, recipe_ty(*recipe)),
         Operation::Clear {

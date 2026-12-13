@@ -295,6 +295,16 @@ pub(super) struct Emitter<'a> {
     /// Each entry pairs an action with its registration order so a scope's
     /// drops and `defer` entries can be run in one reverse registration order.
     pub(super) scope_actions: BTreeMap<usize, Vec<(u32, Action)>>,
+    /// Where each `defer` is registered, by scope and registration order.
+    pub(super) defer_sites: BTreeMap<(usize, u32), (usize, usize)>,
+    /// The immediate dominator of each block reachable from the entry.
+    pub(super) idoms: Vec<Option<usize>>,
+    /// The exit point whose cleanup is being written: its `defer` blocks run
+    /// only when the path to that point registered them.
+    pub(super) cleanup_at: Option<(usize, usize)>,
+    /// The exit point of each scope whose cleanup a value return writes
+    /// after storing its value.
+    pub(super) deferred_at: BTreeMap<usize, (usize, usize)>,
     /// The owning scopes that take a function-end ladder rung, innermost first.
     pub(super) rungs: Vec<usize>,
     /// The cleanup label number assigned to each rung scope.
@@ -511,6 +521,10 @@ impl<'a> Emitter<'a> {
             split_condition_temp: None,
             pointer_params: BTreeSet::new(),
             scope_actions: BTreeMap::new(),
+            defer_sites: BTreeMap::new(),
+            idoms: Vec::new(),
+            cleanup_at: None,
+            deferred_at: BTreeMap::new(),
             rungs: Vec::new(),
             labels: BTreeMap::new(),
             used_rung_labels: BTreeSet::new(),

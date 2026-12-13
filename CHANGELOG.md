@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- An early `return`, `break` or `continue` runs only the `defer` blocks its
+  path registered: a `defer` written after the exit, or in a sibling
+  branch, no longer runs, and the enclosing scope's cleanup still runs once
+  after the inner one (#303).
 - Reassigning a struct whose only owned storage is a fixed-array field
   (`struct H { xs: String[1]; }`, `v = mk();`) releases the old elements
   before the store instead of leaking them, also for nested aggregates and
