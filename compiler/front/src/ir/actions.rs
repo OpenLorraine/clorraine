@@ -667,7 +667,7 @@ impl Planner<'_, '_, '_> {
     /// True when storage rooted at `base` may be reached through a raw
     /// pointer: a global, a root whose address the body takes, or a root that
     /// is itself a raw pointer.
-    fn raw_reachable(&self, base: &crate::ir::PlaceBase) -> bool {
+    pub(super) fn raw_reachable(&self, base: &crate::ir::PlaceBase) -> bool {
         let root = Place {
             base: base.clone(),
             projections: Vec::new(),

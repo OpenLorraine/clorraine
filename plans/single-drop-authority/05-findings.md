@@ -370,3 +370,33 @@ an escaping address. Both pinned by
 `should_follow_raw_reachability_through_indexes_and_lambda_locals` (the index
 half fails on b0381543; the lambda half failed before the store-pointer
 exclusion).
+
+### Reachability confirmation (68e4d898)
+
+The reviewer confirms both fixes with no remaining findings: a lambda-local
+store keeps the printer's release-first form, the same store after
+`&xs[k]` escapes into a raw local keeps its old value (approved scope), a
+borrowed capture `h.xs[k] = clone(p.xs)` matches the printer, and the
+store-pointer exclusion cannot hide an escaping address. Out of scope by
+design: a borrowed or captured destination whose address was taken in
+another function keeps release-first (AR-02 "every other store keeps its
+form"; still covered by the #129 known-limitations row). Phase 3 may close
+on the gate and the remaining audits.
+
+Emission audit (interim): `b0381543` corpus diff 2,133 jobs byte-identical,
+no panics. Wrapper workload at `7c60e5aa` vs base: CPU +5.9 %, peak RSS
++36.9 % (296.8 MB → 406.2 MB), identical C; no threshold applies (03-04),
+the final cost comparison is in phase 7.
+
+## Phase 3 memory-safety audit (68e4d898)
+
+Part 1: 38 emitted probe files byte-identical to base, ASan behavior equal in
+both helper modes; pre-existing #110 and #305 leaks reproduced on base, and a
+fixed-array raw-deref self-store (`w.xs = (*p).xs`, `p = &w`) leaks today on
+base and head. Part 2 (plan executed literally):
+
+| ID | Finding | Disposition |
+|---|---|---|
+| MS-1 🟠 | Save-and-compare paths emptied the source before comparing, so a self-move emptied the destination and then the save (leak + lost value); the order came from my contract and AR-02 wording | Fixed: save, store, compare, empty sources, release the save; contract, AR-02 row and 4.2.11 reworded (auto-design: the ordering is the mechanism of the approved #129 correction); spec test re-pinned by its author |
+| MS-2 🟠 | `xs[1] = *p` had no address comparison (the emitter has one) | Fixed: a raw-pointee or raw-projection source in the save form is compared before it is emptied |
+| — | `w.s = (*p).s` lost the value like `p.s` | Within the approved scope (the explicit spelling of the same projection): now saves and compares when the destination is raw-reachable. Bare pointee moves (`s = *q`) stay with #129 after G2 |

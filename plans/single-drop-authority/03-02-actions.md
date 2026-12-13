@@ -228,9 +228,10 @@ share one contract. Module `clc_front::ir::actions` (`clc::ir::actions`).
   literal is staged first (`Stage{0}`, `SaveOld{1}`, `Store`,
   `Clear{Saved(0)}`, `ReleaseSaved{1}`), with no address comparison, because
   its elements are evaluated before the old bytes are saved. Any other
-  self-reading value (a raw read, an alias) saves, stores, empties its
-  sources, then compares the source and destination addresses before
-  `ReleaseSaved`, so a self-copy empties the duplicate save. With a save,
+  self-reading value (a raw read, an alias) saves, stores, compares the
+  source and destination addresses, then empties its sources and releases
+  the save: equal addresses skip the emptying and empty the duplicate save
+  instead (memory audit: emptying first would destroy a self-move). With a save,
   every arm of an owned conditional that may be the destination through
   another spelling (a projected arm into an element, any storage arm into a
   fixed array, a raw-pointer read) is `RestoreWhenSameAddress`.

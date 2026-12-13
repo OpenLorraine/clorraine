@@ -85,13 +85,16 @@ impl Planner<'_, '_, '_> {
                 ops.push(Operation::Clear { target: Target::Saved(0) });
                 ops.push(Operation::ReleaseSaved { slot: 1, recipe });
             } else if reads_target {
+                // The comparison comes before the source is emptied: a
+                // source that is the destination keeps its value and the
+                // duplicate save is emptied instead of released.
                 ops.push(Operation::SaveOld { slot: 0, target: place.clone() });
                 ops.push(Operation::Store { target: place.clone(), transfer: true });
-                self.source_clears(&value_site, value, &mut ops);
                 ops.push(Operation::CompareAddresses {
                     target: place,
                     source: value_storage(&value_site, value),
                 });
+                self.source_clears(&value_site, value, &mut ops);
                 ops.push(Operation::ReleaseSaved { slot: 0, recipe });
             } else {
                 ops.push(Operation::Release { target: place.clone(), recipe });
@@ -109,8 +112,15 @@ impl Planner<'_, '_, '_> {
         // type whose release has no expression of its own (a struct whose
         // owned storage is a fixed-array field).
         let moves_pointee = value_moves_pointee(value);
+        // A projection read through an explicit dereference (`(*p).s`) is the
+        // same read as `p.s` when the destination is reachable through a raw
+        // pointer.
+        let raw_projection = moves_pointee
+            && matches!(value.kind, ValueKind::Member { .. } | ValueKind::Index { .. })
+            && self.raw_reachable(&target.base);
         let reads_target = value_reads_base(value, target)
             || self.raw_read_may_reach(target, value)
+            || raw_projection
             || (element_target && moves_pointee)
             || (element_target && (value_reads_named_binding(value) || value_reads_alias(value)))
             || (matches!(target.base, PlaceBase::DerefTemp { .. })
@@ -129,9 +139,21 @@ impl Planner<'_, '_, '_> {
                 self.source_clears(&value_site, value, &mut ops);
             }
         } else {
+            // A source that names storage the destination may be (a raw
+            // pointee, a projection through a raw pointer) is compared before
+            // it is emptied: equal addresses keep the value and empty the
+            // duplicate save.
+            let names_raw_storage = moves_pointee
+                || (value_names_storage(value) && self.raw_read_may_reach(target, value));
             ops.push(Operation::SaveOld { slot: 0, target: place.clone() });
-            ops.push(Operation::Store { target: place, transfer: true });
-            if moves_pointee {
+            ops.push(Operation::Store { target: place.clone(), transfer: true });
+            if names_raw_storage {
+                ops.push(Operation::CompareAddresses {
+                    target: place,
+                    source: value_storage(&value_site, value),
+                });
+            }
+            if moves_pointee || names_raw_storage {
                 self.source_clears(&value_site, value, &mut ops);
             }
             ops.push(Operation::ReleaseSaved { slot: 0, recipe });
@@ -192,8 +214,8 @@ impl Planner<'_, '_, '_> {
             return Ok(vec![
                 Operation::SaveOld { slot: 0, target: destination.clone() },
                 Operation::Store { target: destination.clone(), transfer: true },
-                Operation::Clear { target: Target::Place(source.clone()) },
                 Operation::CompareAddresses { target: destination, source: Target::Place(source.clone()) },
+                Operation::Clear { target: Target::Place(source.clone()) },
                 Operation::ReleaseSaved { slot: 0, recipe },
             ]);
         }
