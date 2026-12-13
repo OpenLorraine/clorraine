@@ -420,3 +420,16 @@ each recipe after its children, so ids, cycle handling and expression flags
 are unchanged; a pure pre-check (`has_recipe`, bounded by written array
 nesting) replaces the old retraction of half-built entries. The limits test
 passes (9/9) and is the regression test.
+
+## Phase 3 emission-integrity audit (final, a0e52d82)
+
+No emission difference and no ICE: corpus diff 2,133 identical (7c60e5aa,
+b0381543, a0e52d82); 7,138 unique programs captured from the test suites
+(multi-file included) replayed on b0381543 on 4 profiles × 2 modes with
+none flagged; compile-time workloads identical; 100,000- and 200,000-level
+chains and the 20,000 ring identical (the recipe recursion found here is the
+gate failure fixed in a0e52d82). Cost, debug, 512-wrapper workload:
+CPU 1.060×, peak RSS 1.369× (296,756 → 406,380 KB), identical C; deep shapes
+no longer pay extra RSS. Pre-existing on base: an imported enum's array
+literal passed with an explicit type argument emits invalid C (commented on
+#295; known-limitations row extended).

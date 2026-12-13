@@ -194,9 +194,10 @@ Examples include:
   instance with a `panic` field or a raw pointer reports `E10200`; call the
   field in a concrete helper or use the free form (issue #269).
 - A dot call to a generic function on a local inferred from an imported
-  enum member (`q.id()`), or such an array local passed whole to a generic
-  parameter, emits C that does not build; call `id(q)` or declare the
-  local's type (issue #295).
+  enum member (`q.id()`), such an array local passed whole to a generic
+  parameter, or an array literal of members passed with an explicit type
+  argument emits C that does not build; call `id(q)` or declare the local's
+  type and pass the local (issue #295).
 - In a generic body, a write through a raw value known only at the instance
   (`h.ptr.f = 4` with `h: T`) reports `E10024`; write `(*h.ptr).f = 4`
   (issue #293).

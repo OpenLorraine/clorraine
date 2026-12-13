@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-13 16:49
-> **Progress**: 20/52 tasks (38%)
+> **Last Updated**: 2026-12-13 19:06
+> **Progress**: 21/52 tasks (40%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: `e274d5bc` (reviewed plan `23274626` plus the #291 and #306 corrections); original emission baseline `f6893613`
@@ -90,7 +90,7 @@ a green gate. Keep #147 open.
 - [x] 3.2.5 Bind discards, refills and guarded materializations in `ir/actions/temps.rs`; check ST-02/04. ✅ (completed: 2026-12-13 16:03; verified 2026-12-13: ST-02/04/05/10 24/24 debug+release, impl 8/8, front 483, boundary 67; 11,728-job ICE sweep clean; emission-diff 2133 identical; discards in `ir/actions/discards.rs`)
 - [x] 3.2.6 Derive effective cleanup and result continuations in `ir/actions/exits.rs` (AR-02/06); test both reached prefixes. ✅ (completed: 2026-12-13 16:03; verified 2026-12-13: ST-02/04/05/10 24/24 debug+release, impl 8/8, front 483, boundary 67; 11,728-job ICE sweep clean; emission-diff 2133 identical)
 - [x] 3.2.7 Plan initializer modes, independent pin origins and residuals in `ir/actions/initializers.rs`; require complete decisions before emission; ST-02/04/05 green. ✅ (completed: 2026-12-13 16:03; verified 2026-12-13: ST-02/04/05/10 24/24 debug+release, impl 8/8, front 483, boundary 67; 11,728-job ICE sweep clean; emission-diff 2133 identical. Scope narrowed at the checkpoint (review RV-005): occurrence types, recipes, named-call modes and retention landed; pins, residuals, field transfers, release order and the ST-05 initializer rows move to 4.2.10)
-- [ ] 3.3.1 Compare the 02 inventory with the planned operations, run ST-10 missing decision controls also with `--release` and apply checkpoint rules.
+- [x] 3.3.1 Compare the 02 inventory with the planned operations, run ST-10 missing decision controls also with `--release` and apply checkpoint rules. ✅ (completed: 2026-12-13 19:06; inventory mapped (03-02 Inventory coverage); ST-10 controls green with --release; correctness review (3 rounds) and #129 owner ruling closed; memory-safety audit (MS-1/MS-2 fixed and confirmed); emission audit clean (2,133 identical, 7,138 test programs, deep chains; cost CPU 1.06x, RSS 1.37x); file-size verdicts recorded; make gate BASE=bd2f6470 passed on a0e52d82 (check, ubsan, asan))
 
 **Verify (gate)**: `make gate BASE=<phase 3 baseline>`
 
