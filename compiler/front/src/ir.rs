@@ -36,6 +36,7 @@ pub mod actions;
 pub mod concrete;
 mod control;
 pub mod origins;
+pub mod shadow;
 mod global;
 mod guards;
 mod mono;

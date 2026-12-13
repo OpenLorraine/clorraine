@@ -84,7 +84,12 @@ testing strategy).
   (missing, extra, reordered bodies), then each body's events as ordered
   sequences: the events an exit's cleanup runs form one sequence keyed by
   that exit (so two swapped cleanup steps are reported), and every other
-  event belongs to the sequence of its site without the guard: a missing, extra or
+  event belongs to the sequence of its statement or terminator, in
+  execution order: nested materializations first (a child before its parent,
+  siblings left to right), then the statement's own operations, with a
+  conditional's arm events where its owning site stores the chosen value
+  (first, when that site stores nothing). Sequences are aligned by their
+  longest common subsequence, so an omission is reported once: a missing, extra or
   out-of-order event, or the same event under another guard, is a
   `Difference { body, site, expected: Option<Event>, actual: Option<Event>,
   reason }` naming the body and position. Multiplicity counts; nothing is

@@ -24,21 +24,21 @@
 # count method drops 3
 # count method order 5
 # count method printer 21
-# count method ir 10
+# count method ir 12
 # count function order 3
 # count function printer 24
-# count function ir 2
+# count function ir 3
 # count raw drops 1
 # count raw order 5
 # count raw printer 52
-# count raw ir 41
+# count raw ir 51
 # count variant order 4
 # count variant printer 96
-# count variant ir 130
+# count variant ir 141
 # count member drops 3
 # count member order 17
 # count member printer 203
-# count member ir 207
+# count member ir 228
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -75,6 +75,8 @@ method order backend::Sema::closures
 method printer backend::Sema::expr_types
 method order backend::Sema::lambda_spans
 method printer backend::Sema::type_casts
+method ir backend::Lowered::shadow
+method ir backend::Lowered::with_shadow
 method ir backend::Sources::location
 method ir backend::Sources::path
 method drops backend::Types::duplicable
@@ -469,6 +471,7 @@ member printer backend::init_graph::GlobalRef::fields
 member printer backend::init_graph::GlobalRef::module
 member printer backend::init_graph::GlobalRef::name
 
+function ir backend::ir::place_spelling
 function ir backend::ir::value_has_materialize
 function ir backend::ir::value_needs_guards
 raw ir backend::ir::BasicBlock
@@ -822,11 +825,32 @@ raw ir backend::types::ClosureTy
 raw ir backend::types::FuncParam
 raw ir backend::types::FuncTy
 raw printer backend::types::Graph
+raw ir backend::ir::BodyEvents
+raw ir backend::ir::BodyKey
+raw ir backend::ir::Event
+raw ir backend::ir::EventKind
+raw ir backend::ir::EventSite
+raw ir backend::ir::EventTarget
+raw ir backend::ir::Manifest
+raw ir backend::ir::OperandSite
+raw ir backend::ir::Position
+raw ir backend::ir::SiteIndex
 raw ir backend::types::Ty
 raw ir backend::types::TyKind
 variant printer backend::types::CaptureMode::Copy
 variant printer backend::types::CaptureMode::ReadOnlyBorrow
 variant printer backend::types::CaptureMode::WriteBorrow
+variant ir backend::ir::EventKind::Clear
+variant ir backend::ir::EventKind::ClearSave
+variant ir backend::ir::EventKind::DeferRun
+variant ir backend::ir::EventKind::Release
+variant ir backend::ir::EventKind::ReleaseSave
+variant ir backend::ir::EventTarget::Place
+variant ir backend::ir::EventTarget::Pointee
+variant ir backend::ir::EventTarget::Saved
+variant ir backend::ir::EventTarget::Temp
+variant ir backend::ir::Position::Statement
+variant ir backend::ir::Position::Terminator
 variant ir backend::types::TyKind::Array
 variant ir backend::types::TyKind::Box
 variant ir backend::types::TyKind::CString
@@ -859,6 +883,27 @@ member printer backend::types::Graph::components
 member printer backend::types::Graph::is_cyclic
 member printer backend::types::Graph::new
 member printer backend::types::Graph::successors
+member ir backend::ir::BodyEvents::body
+member ir backend::ir::BodyEvents::events
+member ir backend::ir::BodyKey::key
+member ir backend::ir::BodyKey::lifted_site
+member ir backend::ir::BodyKey::module
+member ir backend::ir::BodyKey::name
+member ir backend::ir::Event::kind
+member ir backend::ir::Event::site
+member ir backend::ir::Event::target
+member ir backend::ir::Event::ty
+member ir backend::ir::EventSite::block
+member ir backend::ir::EventSite::exit
+member ir backend::ir::EventSite::guard
+member ir backend::ir::EventSite::path
+member ir backend::ir::EventSite::position
+member ir backend::ir::Manifest::bodies
+member ir backend::ir::OperandSite::block
+member ir backend::ir::OperandSite::path
+member ir backend::ir::OperandSite::position
+member ir backend::ir::SiteIndex::of
+member ir backend::ir::SiteIndex::site
 member ir backend::types::Ty::array
 member ir backend::types::Ty::boolean
 member ir backend::types::Ty::boxed

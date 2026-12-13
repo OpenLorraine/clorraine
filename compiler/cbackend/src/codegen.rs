@@ -31,6 +31,7 @@ mod guards;
 mod init;
 mod program;
 mod render;
+pub mod shadow;
 mod types;
 mod updates;
 

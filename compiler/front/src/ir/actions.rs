@@ -224,6 +224,7 @@ pub struct BodyPlan {
     sites: BTreeMap<OperandSite, Vec<Operation>>,
     results: BTreeMap<OperandSite, ResultContinuation>,
     conditionals: BTreeMap<OperandSite, ConditionalPlan>,
+    drops: std::collections::BTreeSet<OperandSite>,
     cleanups: Vec<ExitCleanup>,
     parameters: Vec<ParameterForm>,
     hidden_result: bool,
@@ -258,6 +259,18 @@ impl BodyPlan {
     /// what runs on each path.
     pub fn conditional(&self, site: &OperandSite) -> Option<&ConditionalPlan> {
         self.conditionals.get(site)
+    }
+
+    /// True when `site` is a scope drop's registration, whose release runs
+    /// only in the cleanup of the exits that reach it.
+    pub fn is_drop(&self, site: &OperandSite) -> bool {
+        self.drops.contains(site)
+    }
+
+    /// Every operand site with an owned conditional's per-arm plan, in site
+    /// order.
+    pub fn conditional_sites(&self) -> Vec<&OperandSite> {
+        self.conditionals.keys().collect()
     }
 
     /// Every planned site, in site order.
@@ -373,6 +386,7 @@ pub fn plan(
             sites: BTreeMap::new(),
             results: BTreeMap::new(),
             conditionals: BTreeMap::new(),
+            drops: std::collections::BTreeSet::new(),
             address_taken: address_taken_roots(graph),
         };
         bodies.push(planner.plan()?);
@@ -487,6 +501,7 @@ struct Planner<'p, 'a, 'b> {
     sites: BTreeMap<OperandSite, Vec<Operation>>,
     results: BTreeMap<OperandSite, ResultContinuation>,
     conditionals: BTreeMap<OperandSite, ConditionalPlan>,
+    drops: std::collections::BTreeSet<OperandSite>,
     /// The roots whose address the body takes.
     address_taken: Vec<crate::ir::PlaceBase>,
 }
@@ -504,7 +519,10 @@ impl Planner<'_, '_, '_> {
                     path: Vec::new(),
                 };
                 let ops = match &instr.statement {
-                    Statement::Drop { place, .. } => Some(self.plan_drop(&site, place)?),
+                    Statement::Drop { place, .. } => {
+                        self.drops.insert(site.clone());
+                        Some(self.plan_drop(&site, place)?)
+                    }
                     Statement::ReleaseTemp(release) => Some(self.plan_release(&site, release)?),
                     Statement::Assign { target, value } => self.plan_assign(&site, target, value)?,
                     Statement::Adopt { target, .. } => Some(self.plan_adopt(target)),
@@ -563,6 +581,7 @@ impl Planner<'_, '_, '_> {
             sites: self.sites,
             results: self.results,
             conditionals: self.conditionals,
+            drops: self.drops,
             cleanups,
             parameters,
             hidden_result,

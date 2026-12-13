@@ -23,6 +23,7 @@ pub struct Lowered<'a> {
     sema: &'a SemaOutput,
     ownership: &'a OwnershipOutput,
     sources: &'a SourceMap,
+    shadow: Option<&'a crate::ir::shadow::Manifest>,
 }
 
 impl<'a> Lowered<'a> {
@@ -33,7 +34,18 @@ impl<'a> Lowered<'a> {
         ownership: &'a OwnershipOutput,
         sources: &'a SourceMap,
     ) -> Self {
-        Self { loaded, sema, ownership, sources }
+        Self { loaded, sema, ownership, sources, shadow: None }
+    }
+
+    /// The same outputs with the expected release manifest the emitter's
+    /// own events are compared with (debug comparison only).
+    pub fn with_shadow(self, manifest: &'a crate::ir::shadow::Manifest) -> Self {
+        Self { shadow: Some(manifest), ..self }
+    }
+
+    /// The expected release manifest, when the comparison is on.
+    pub fn shadow(&self) -> Option<&'a crate::ir::shadow::Manifest> {
+        self.shadow
     }
 
     /// The type facts.
@@ -366,6 +378,17 @@ pub mod ir {
     pub use crate::ir::ValuePiece;
     pub use crate::ir::value_has_materialize;
     pub use crate::ir::value_needs_guards;
+    pub use crate::ir::concrete::OperandSite;
+    pub use crate::ir::concrete::Position;
+    pub use crate::ir::shadow::BodyEvents;
+    pub use crate::ir::shadow::BodyKey;
+    pub use crate::ir::shadow::Event;
+    pub use crate::ir::shadow::EventKind;
+    pub use crate::ir::shadow::EventSite;
+    pub use crate::ir::shadow::EventTarget;
+    pub use crate::ir::shadow::Manifest;
+    pub use crate::ir::shadow::SiteIndex;
+    pub use crate::ir::shadow::place_spelling;
 }
 
 /// Types and type operations.
