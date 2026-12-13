@@ -112,7 +112,7 @@ pub fn manifest(program: &ConcreteProgram, plan: &ActionPlan) -> Manifest {
         .iter()
         .zip(plan.bodies())
         .map(|(body, body_plan)| {
-            let mut events = Vec::new();
+            let mut all_events = Vec::new();
             let recipe_ty = |id: crate::ir::actions::RecipeId| {
                 plan.recipes()
                     .get(id.0 as usize)
@@ -129,7 +129,22 @@ pub fn manifest(program: &ConcreteProgram, plan: &ActionPlan) -> Manifest {
                     statements.entry((site.block, site.position)).or_default().push(site);
                 }
             }
+            // A deferred body's statements run with every run of the body,
+            // so their events are listed with each run, not once in place.
+            let defer_ranges: Vec<(usize, usize)> = body_plan
+                .cleanups()
+                .iter()
+                .flat_map(|cleanup| &cleanup.steps)
+                .filter_map(|step| match step {
+                    CleanupStep::Defer { block, end, .. } => Some((*block, *end)),
+                    CleanupStep::Drop(_) => None,
+                })
+                .collect();
+            let in_defer = |block: usize| defer_ranges.iter().any(|&(root, end)| block >= root && block < end);
+            let mut deferred_events: std::collections::BTreeMap<usize, Vec<Event>> = std::collections::BTreeMap::new();
             for ((block, position), mut sites) in statements {
+                let mut statement_events = Vec::new();
+                let events = &mut statement_events;
                 // Nested materializations run before the operation that uses
                 // them, children before parents.
                 sites.sort_by(|left, right| execution_order(&left.path, &right.path));
@@ -156,27 +171,34 @@ pub fn manifest(program: &ConcreteProgram, plan: &ActionPlan) -> Manifest {
                     let store_at = ops.iter().position(|op| matches!(op, Operation::Store { .. }));
                     let mut arms_done = owned.is_empty();
                     if store_at.is_none() {
-                        push_arms(&mut events, body_plan, &owned, &recipe_ty);
+                        push_arms(events, body_plan, &owned, &recipe_ty);
                         arms_done = true;
                     }
                     for (index, op) in ops.iter().enumerate() {
                         events.extend(event(owner, &[], None, op, &recipe_ty));
                         if !arms_done && Some(index) == store_at {
-                            push_arms(&mut events, body_plan, &owned, &recipe_ty);
+                            push_arms(events, body_plan, &owned, &recipe_ty);
                             arms_done = true;
                         }
                     }
+                }
+                match defer_ranges.iter().find(|&&(root, end)| block >= root && block < end) {
+                    Some(&(root, _)) if in_defer(block) => {
+                        deferred_events.entry(root).or_default().extend(statement_events)
+                    }
+                    _ => all_events.extend(statement_events),
                 }
             }
             for cleanup in body_plan.cleanups() {
                 for step in &cleanup.steps {
                     match step {
                         CleanupStep::Drop(site) => {
+                            let registration = body_plan.drop_registration(site);
                             for op in drops.get(site).map(Vec::as_slice).unwrap_or_default() {
-                                events.extend(event(site, &[], cleanup.marker.clone(), op, &recipe_ty));
+                                all_events.extend(event(registration, &[], cleanup.marker.clone(), op, &recipe_ty));
                             }
                         }
-                        CleanupStep::Defer { block, .. } => events.push(Event {
+                        CleanupStep::Defer { block, .. } => all_events.push(Event {
                             site: EventSite {
                                 block: *block,
                                 position: Position::Statement(0),
@@ -185,15 +207,18 @@ pub fn manifest(program: &ConcreteProgram, plan: &ActionPlan) -> Manifest {
                                 exit: cleanup.marker.clone(),
                             },
                             kind: EventKind::DeferRun,
-                            target: EventTarget::Saved,
+                            target: EventTarget::Pointee,
                             ty: String::new(),
                         }),
+                    }
+                    if let CleanupStep::Defer { block, .. } = step {
+                        all_events.extend(deferred_events.get(block).cloned().unwrap_or_default());
                     }
                 }
             }
             BodyEvents {
                 body: body_key(body),
-                events,
+                events: all_events,
             }
         })
         .collect();

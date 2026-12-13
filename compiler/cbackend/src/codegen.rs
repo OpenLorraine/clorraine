@@ -380,6 +380,9 @@ pub(super) struct Emitter<'a> {
     /// True while a planning pass runs; it suppresses output but records the
     /// labels the real pass needs.
     pub(super) suppress_output: bool,
+    /// The releases and emptyings written so far, when the debug comparison
+    /// with the planned manifest is on.
+    pub(super) shadow: Option<shadow::Recorder>,
     /// The live conditional stores whose saved destination may be consumed
     /// through a raw pointer.
     ///
@@ -425,6 +428,28 @@ pub(super) struct TakeCapture {
 /// body, so the driver renders it together with the front-end diagnostics.
 pub fn emit(program: Lowered<'_>, profile: Profile, reports: Reports<'_>) -> String {
     Emitter::new(program, profile, reports).run()
+}
+
+/// Writes a program and compares the releases and emptyings it writes with
+/// the expected manifest `program` carries.
+///
+/// Returns the C text and every difference; without an expected manifest the
+/// list is empty. `omit` drops the given zero-based written event before the
+/// comparison, to prove the comparison is live.
+pub fn emit_shadowed(
+    program: Lowered<'_>,
+    profile: Profile,
+    reports: Reports<'_>,
+    omit: Option<usize>,
+) -> (String, Vec<shadow::Difference>) {
+    let Some(expected) = program.shadow() else {
+        return (emit(program, profile, reports), Vec::new());
+    };
+    let mut emitter = Emitter::new(program, profile, reports);
+    emitter.shadow = Some(shadow::Recorder::new(omit));
+    let (text, recorder) = emitter.run_recorded();
+    let actual = recorder.map(shadow::Recorder::finish).unwrap_or_default();
+    (text, shadow::compare(expected, &actual))
 }
 
 impl<'a> Emitter<'a> {
@@ -493,6 +518,7 @@ impl<'a> Emitter<'a> {
             copy_region: None,
             loop_entry: BTreeMap::new(),
             suppress_output: false,
+            shadow: None,
             take_capture: Vec::new(),
             reports,
             struct_unit_cache: std::cell::OnceCell::new(),
@@ -875,7 +901,12 @@ impl<'a> Emitter<'a> {
     /// follow, the slice typedefs name element typedefs declared above, and
     /// the struct definitions, closure environments, prototypes, and bodies
     /// come after every type they name.
-    fn run(mut self) -> String {
+    fn run(self) -> String {
+        self.run_recorded().0
+    }
+
+    /// Writes the program, returning the text and the recorder.
+    fn run_recorded(mut self) -> (String, Option<shadow::Recorder>) {
         self.report_generic_collisions();
         self.emit_header();
         self.out.push_str(crate::shim::shim(self.profile));
@@ -896,7 +927,7 @@ impl<'a> Emitter<'a> {
         // The 2.0+ Workbench/icon/expansion shim follows the user program so
         // its headers' macros cannot rewrite user identifiers.
         self.emit_shim_suffix();
-        self.out
+        (self.out, self.shadow)
     }
 
     /// Appends the profile's runtime suffix, each runtime file starting with

@@ -315,6 +315,7 @@ impl<'a> Emitter<'a> {
                 _ => None,
             };
             let (jump, deferred_inline) = self.emit_block_body(function, current, jump_out, ctx);
+            self.shadow_at(current, clc_front::backend::ir::Position::Terminator);
             self.split_condition_temp = enclosing_split;
             let (terminator, span) = {
                 let block = &function.blocks[current];

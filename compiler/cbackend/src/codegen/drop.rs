@@ -120,6 +120,23 @@ impl<'a> Emitter<'a> {
     /// struct recurses into each field that owns a value. A dropped place thus
     /// always ends in its empty state, so a later drop is a no-op.
     pub(super) fn emit_drop_expr(&mut self, c_name: &str, ty: &Ty) {
+        // Only the outermost release of a value is one event; the field and
+        // element releases it expands into belong to it.
+        let outermost = self.shadow.as_ref().is_some_and(|recorder| recorder.depth == 0);
+        if outermost && self.needs_drop(ty) {
+            self.shadow_release(c_name, ty);
+        }
+        if let Some(recorder) = self.shadow.as_mut() {
+            recorder.depth += 1;
+        }
+        self.emit_drop_expr_inner(c_name, ty);
+        if let Some(recorder) = self.shadow.as_mut() {
+            recorder.depth -= 1;
+        }
+    }
+
+    /// The release that [`Self::emit_drop_expr`] writes.
+    fn emit_drop_expr_inner(&mut self, c_name: &str, ty: &Ty) {
         if let Some(call) = self.drop_helper_call(c_name, ty) {
             self.push(&format!("    {call};"));
             return;

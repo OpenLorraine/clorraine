@@ -213,8 +213,22 @@ impl<'a> Emitter<'a> {
         self.push(&signature);
         self.push("{");
         self.emit_local_declarations(function);
+        if let Some(recorder) = self.shadow.as_mut() {
+            recorder.begin(
+                clc_front::backend::ir::BodyKey {
+                    module: info.module.clone(),
+                    name: info.decl.name.clone(),
+                    key: self.instance_key.clone(),
+                    lifted_site: None,
+                },
+                function,
+            );
+        }
         self.emit_structured_body(function, has_cleanup);
         self.emit_closing_return();
+        if let Some(recorder) = self.shadow.as_mut() {
+            recorder.end();
+        }
         self.push("}");
         self.push("");
 
@@ -318,8 +332,22 @@ impl<'a> Emitter<'a> {
             // capture, so name it to keep `-Wunused-parameter` quiet.
             self.push("    if (sizeof(&__env)) { }");
         }
+        if let Some(recorder) = self.shadow.as_mut() {
+            recorder.begin(
+                clc_front::backend::ir::BodyKey {
+                    module: String::new(),
+                    name: String::new(),
+                    key: self.instance_key.clone(),
+                    lifted_site: Some(site),
+                },
+                function,
+            );
+        }
         self.emit_structured_body(function, has_cleanup);
         self.emit_closing_return();
+        if let Some(recorder) = self.shadow.as_mut() {
+            recorder.end();
+        }
         self.push("}");
         self.push("");
 
@@ -4867,6 +4895,7 @@ impl<'a> Emitter<'a> {
     /// Zeroes a moved-out source: the null literal for a handle, `cl_zero`
     /// otherwise.
     pub(super) fn emit_move_zero(&mut self, source: &str, ty: &Ty) {
+        self.shadow_clear(source);
         match &ty.kind {
             TyKind::Handle(_) | TyKind::Raw(_) | TyKind::CString => {
                 let null = self.null_literal();
@@ -4959,6 +4988,7 @@ impl<'a> Emitter<'a> {
     /// element instead, which empties every handle the move transferred.
     pub(super) fn emit_move_zero_place(&mut self, place: &Place, source: &str, ty: &Ty) {
         if self.is_array_param_place(place) {
+            self.shadow_clear(source);
             let TyKind::Array { element, extents } = &ty.kind else {
                 return;
             };

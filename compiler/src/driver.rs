@@ -250,14 +250,30 @@ pub fn run(args: Vec<String>) -> i32 {
             // that cannot be made is a compiler defect, reported before any
             // output exists.
             let forced = std::env::var_os("CLORRAINE_FORCE_DROP_HELPERS").is_some_and(|value| value == "1");
-            if let Err(error) = crate::ir::actions::plan(loaded, sema, ownership, &program, forced) {
-                panic!("internal compiler error: ownership planning failed: {error}");
+            let plan = crate::ir::actions::plan(loaded, sema, ownership, &program, forced)
+                .unwrap_or_else(|error| panic!("internal compiler error: ownership planning failed: {error}"));
+            let lowered = crate::backend::Lowered::new(loaded, sema, ownership, &analyzed.sources);
+            // A debug build can compare the releases the emitter writes with
+            // the planned ones; any difference stops the compile before output.
+            if let Some(omit) = shadow_requested() {
+                let manifest = crate::ir::shadow::manifest(&program, &plan);
+                let (text, differences) = codegen::emit_shadowed(
+                    lowered.with_shadow(&manifest),
+                    kind,
+                    crate::backend::Reports::new(&mut analyzed.diagnostics),
+                    omit,
+                );
+                if !differences.is_empty() {
+                    for difference in &differences {
+                        eprintln!("{difference}");
+                    }
+                    eprintln!("shadow: {} difference(s) between the planned and the written releases", differences.len());
+                    return 101;
+                }
+                text
+            } else {
+                codegen::emit(lowered, kind, crate::backend::Reports::new(&mut analyzed.diagnostics))
             }
-            codegen::emit(
-                crate::backend::Lowered::new(loaded, sema, ownership, &analyzed.sources),
-                kind,
-                crate::backend::Reports::new(&mut analyzed.diagnostics),
-            )
         }
         _ => String::new(),
     };
@@ -306,6 +322,23 @@ fn profile_available(name: &str, diagnostics: &mut Diagnostics) -> bool {
         }
         Some(_) => true,
     }
+}
+
+/// Whether the debug comparison of planned and written releases is on, and
+/// which written event to drop to prove it is live.
+///
+/// `CLORRAINE_SHADOW_CLEANUP=1` turns the comparison on in a debug build;
+/// `CLORRAINE_SHADOW_OMIT=N` drops the N-th written event. A release build
+/// ignores both.
+fn shadow_requested() -> Option<Option<usize>> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    if std::env::var_os("CLORRAINE_SHADOW_CLEANUP").is_none_or(|value| value != "1") {
+        return None;
+    }
+    let omit = std::env::var("CLORRAINE_SHADOW_OMIT").ok().and_then(|value| value.parse().ok());
+    Some(omit)
 }
 
 #[cfg(test)]

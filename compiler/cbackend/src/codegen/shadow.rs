@@ -246,3 +246,358 @@ fn event_name(event: &Event) -> String {
         format!("{:?} {:?} of {}", event.kind, event.target, event.ty)
     }
 }
+
+/// The releases and emptyings the emitter commits, recorded as it writes
+/// them.
+///
+/// Only the writing pass records: a suppressed planning walk writes nothing
+/// and records nothing. A ladder rung's cleanup is written once but runs for
+/// every early exit that enters the ladder, so its events are kept per rung
+/// and expanded per incoming exit when the body ends.
+#[derive(Debug, Default)]
+pub(crate) struct Recorder {
+    /// The finished bodies, in emission order.
+    bodies: Vec<clc_front::backend::ir::BodyEvents>,
+    /// The body being written and its events.
+    current: Option<(BodyKey, Vec<Event>)>,
+    /// The operand sites of the body's graph.
+    pub(super) index: clc_front::backend::ir::SiteIndex,
+    /// The statement or terminator being written.
+    pub(super) site: Option<(usize, Position)>,
+    /// The operand path being written below that site.
+    pub(super) path: Vec<u32>,
+    /// The conditional arm being written.
+    pub(super) guard: Vec<u32>,
+    /// The exit whose cleanup is being written.
+    pub(super) exit: Option<OperandSite>,
+    /// How deep the current release recursion is; only the outermost records.
+    pub(super) depth: usize,
+    /// The ladder rung being written, whose events are kept per rung.
+    pub(super) rung: Option<usize>,
+    /// Each rung's events.
+    rung_events: BTreeMap<usize, Vec<Event>>,
+    /// Each early exit that enters the ladder: the scopes it leaves through
+    /// the ladder, with the marker of each.
+    edges: Vec<Vec<(usize, OperandSite)>>,
+    /// The zero-based index of the one event to drop, to prove the
+    /// comparison is live.
+    omit: Option<usize>,
+    /// How many events have been recorded.
+    seen: usize,
+    /// The registration site of each scope drop, by scope and order.
+    pub(super) drop_sites: BTreeMap<(usize, u32), (usize, usize)>,
+    /// The scopes a statement's early exit leaves through the ladder, with
+    /// the marker of each, until its `return` jumps there.
+    pub(super) pending_edge: Vec<(usize, OperandSite)>,
+    /// The marker of each scope whose inline cleanup a value return runs
+    /// after storing its value.
+    pub(super) deferred_markers: BTreeMap<usize, OperandSite>,
+}
+
+impl Recorder {
+    /// A recorder that drops the `omit`-th event when one is given.
+    pub(super) fn new(omit: Option<usize>) -> Self {
+        Self {
+            omit,
+            ..Self::default()
+        }
+    }
+
+    /// Starts a body.
+    pub(super) fn begin(&mut self, body: BodyKey, function: &clc_front::backend::ir::Function) {
+        self.current = Some((body, Vec::new()));
+        self.index = clc_front::backend::ir::SiteIndex::of(function);
+        self.site = None;
+        self.path.clear();
+        self.guard.clear();
+        self.exit = None;
+        self.depth = 0;
+        self.rung = None;
+        self.rung_events.clear();
+        self.edges.clear();
+        self.pending_edge.clear();
+        self.deferred_markers.clear();
+    }
+
+    /// Ends the body, expanding each ladder rung once per exit that enters it.
+    pub(super) fn end(&mut self) {
+        let Some((body, mut events)) = self.current.take() else {
+            return;
+        };
+        for edge in std::mem::take(&mut self.edges) {
+            for (scope, marker) in edge {
+                for event in self.rung_events.get(&scope).map(Vec::as_slice).unwrap_or_default() {
+                    let mut event = event.clone();
+                    event.site.exit = Some(marker.clone());
+                    events.push(event);
+                }
+            }
+        }
+        self.bodies.push(clc_front::backend::ir::BodyEvents { body, events });
+        // The next body's cleanup is collected before it starts.
+        self.drop_sites.clear();
+    }
+
+    /// Records an early exit that enters the ladder.
+    pub(super) fn edge(&mut self, scopes: Vec<(usize, OperandSite)>) {
+        if self.current.is_some() && !scopes.is_empty() {
+            self.edges.push(scopes);
+        }
+    }
+
+    /// Records one committed event at the current position.
+    pub(super) fn record(
+        &mut self,
+        kind: clc_front::backend::ir::EventKind,
+        target: clc_front::backend::ir::EventTarget,
+        ty: String,
+    ) {
+        if self.current.is_none() {
+            return;
+        }
+        let index = self.seen;
+        self.seen += 1;
+        if self.omit == Some(index) {
+            return;
+        }
+        let (block, position) = self.site.unwrap_or((0, Position::Terminator));
+        let event = Event {
+            site: EventSite {
+                block,
+                position,
+                path: self.path.clone(),
+                guard: self.guard.clone(),
+                exit: self.exit.clone(),
+            },
+            kind,
+            target,
+            ty,
+        };
+        match self.rung {
+            Some(scope) => self.rung_events.entry(scope).or_default().push(event),
+            None => {
+                if let Some((_, events)) = self.current.as_mut() {
+                    events.push(event);
+                }
+            }
+        }
+    }
+
+    /// The recorded manifest.
+    pub(super) fn finish(self) -> Manifest {
+        Manifest { bodies: self.bodies }
+    }
+}
+
+impl super::Emitter<'_> {
+    /// True while a recorder is attached and the emitter is writing output.
+    pub(super) fn shadow_live(&self) -> bool {
+        self.shadow.is_some() && !self.suppress_output
+    }
+
+    /// Records a release of `c_name`, whose type is `ty`, at the outermost
+    /// release only.
+    pub(super) fn shadow_release(&mut self, c_name: &str, ty: &clc_front::backend::types::Ty) {
+        if !self.shadow_live() {
+            return;
+        }
+        let target = self.shadow_target(c_name);
+        let kind = if target == clc_front::backend::ir::EventTarget::Saved {
+            clc_front::backend::ir::EventKind::ReleaseSave
+        } else {
+            clc_front::backend::ir::EventKind::Release
+        };
+        let ty = clc_front::backend::types::type_key(&self.substitute(ty));
+        if let Some(recorder) = self.shadow.as_mut() {
+            recorder.record(kind, target, ty);
+        }
+    }
+
+    /// Records the emptying of `c_name`.
+    pub(super) fn shadow_clear(&mut self, c_name: &str) {
+        if !self.shadow_live() {
+            return;
+        }
+        let target = self.shadow_target(c_name);
+        let kind = if target == clc_front::backend::ir::EventTarget::Saved {
+            clc_front::backend::ir::EventKind::ClearSave
+        } else {
+            clc_front::backend::ir::EventKind::Clear
+        };
+        if let Some(recorder) = self.shadow.as_mut() {
+            recorder.record(kind, target, String::new());
+        }
+    }
+
+    /// The event spelling of a C lvalue the emitter releases or empties.
+    ///
+    /// A compiler temporary, a save or staging local, a dereference and a
+    /// named binding with its field and element suffixes each map back to the
+    /// IR spelling the plan uses.
+    pub(super) fn shadow_target(&self, c_name: &str) -> clc_front::backend::ir::EventTarget {
+        use clc_front::backend::ir::EventTarget;
+        let mut text = c_name.trim();
+        while text.starts_with('(') && text.ends_with(')') && balanced(&text[1..text.len() - 1]) {
+            text = text[1..text.len() - 1].trim();
+        }
+        if text.starts_with('*') || text.contains("->") {
+            return EventTarget::Pointee;
+        }
+        let root_end = text.find(['.', '[']).unwrap_or(text.len());
+        let (root, suffix) = text.split_at(root_end);
+        for prefix in ["__cl_save", "__cl_lit", "__cl_store", "__cl_rhs"] {
+            if root.starts_with(prefix) {
+                return EventTarget::Saved;
+            }
+        }
+        if let Some(number) = root.strip_prefix("__cl_tmp") {
+            if let Ok(temp) = number.parse::<u32>() {
+                if suffix.is_empty() {
+                    return EventTarget::Temp(temp);
+                }
+                return EventTarget::Place(format!("temp:{temp}{}", spell_suffix(suffix)));
+            }
+        }
+        if root.starts_with("__cl_discard") || root.starts_with("__cl_call") || root.starts_with("__cl_arm") {
+            return EventTarget::Pointee;
+        }
+        let binding = self
+            .local_names
+            .iter()
+            .find(|(_, c)| c.as_str() == root)
+            .map(|(name, _)| name.clone());
+        match binding {
+            Some(name) => {
+                let is_param = self
+                    .function
+                    .is_some_and(|function| function.params.iter().any(|param| param.name == name));
+                let base = if is_param { format!("param:{name}") } else { format!("local:{name}") };
+                EventTarget::Place(format!("{base}{}", spell_suffix(suffix)))
+            }
+            None => EventTarget::Place(text.to_owned()),
+        }
+    }
+}
+
+/// True when every parenthesis in `text` is matched.
+fn balanced(text: &str) -> bool {
+    let mut depth = 0i32;
+    for byte in text.bytes() {
+        match byte {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth < 0 {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    depth == 0
+}
+
+/// A C field and element suffix in the IR spelling: `.f[0][__cl_tmp3]`
+/// becomes `.f[0][temp:3]`.
+fn spell_suffix(suffix: &str) -> String {
+    let mut out = String::new();
+    let mut rest = suffix;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix('.') {
+            let end = after.find(['.', '[']).unwrap_or(after.len());
+            out.push('.');
+            out.push_str(&after[..end]);
+            rest = &after[end..];
+        } else if let Some(after) = rest.strip_prefix('[') {
+            let end = after.find(']').unwrap_or(after.len());
+            let index = after[..end].trim();
+            match index.strip_prefix("__cl_tmp") {
+                Some(temp) => out.push_str(&format!("[temp:{temp}]")),
+                None => out.push_str(&format!("[{index}]")),
+            }
+            rest = after.get(end + 1..).unwrap_or("");
+        } else {
+            out.push_str(rest);
+            break;
+        }
+    }
+    out
+}
+
+/// The recorder position saved around a nested write.
+pub(super) type SavedPosition = Option<(Option<(usize, Position)>, Vec<u32>, Vec<u32>)>;
+
+impl super::Emitter<'_> {
+    /// Sets the statement or terminator being written.
+    pub(super) fn shadow_at(&mut self, block: usize, position: Position) {
+        if let Some(recorder) = self.shadow.as_mut() {
+            recorder.site = Some((block, position));
+            recorder.path.clear();
+            recorder.guard.clear();
+        }
+    }
+
+    /// Sets the exit whose cleanup is being written, by its marker statement.
+    pub(super) fn shadow_exit(&mut self, marker: Option<(usize, usize)>) {
+        if let Some(recorder) = self.shadow.as_mut() {
+            recorder.exit = marker.map(|(block, index)| OperandSite {
+                block,
+                position: Position::Statement(index),
+                path: Vec::new(),
+            });
+        }
+    }
+
+    /// Remembers the marker of a scope whose cleanup a value return runs
+    /// after its store.
+    pub(super) fn shadow_defer_marker(&mut self, scope: usize, deferred: bool, marker: (usize, usize)) {
+        if !deferred {
+            return;
+        }
+        if let Some(recorder) = self.shadow.as_mut() {
+            recorder.deferred_markers.insert(
+                scope,
+                OperandSite {
+                    block: marker.0,
+                    position: Position::Statement(marker.1),
+                    path: Vec::new(),
+                },
+            );
+        }
+    }
+
+    /// Records the run of the deferred body rooted at `root`.
+    pub(super) fn shadow_defer_run(&mut self, root: usize) {
+        if !self.shadow_live() {
+            return;
+        }
+        if let Some(recorder) = self.shadow.as_mut() {
+            let saved = (recorder.site, std::mem::take(&mut recorder.path), std::mem::take(&mut recorder.guard));
+            recorder.site = Some((root, Position::Statement(0)));
+            recorder.record(clc_front::backend::ir::EventKind::DeferRun, clc_front::backend::ir::EventTarget::Pointee, String::new());
+            recorder.site = saved.0;
+            recorder.path = saved.1;
+            recorder.guard = saved.2;
+        }
+    }
+
+    /// Moves the recorder to a scope drop's registration site, returning the
+    /// position to restore.
+    pub(super) fn shadow_drop_site(&mut self, scope: usize, order: u32) -> SavedPosition {
+        let recorder = self.shadow.as_mut()?;
+        let saved = (recorder.site, std::mem::take(&mut recorder.path), std::mem::take(&mut recorder.guard));
+        if let Some((block, index)) = recorder.drop_sites.get(&(scope, order)).copied() {
+            recorder.site = Some((block, Position::Statement(index)));
+        }
+        Some(saved)
+    }
+
+    /// Restores a position saved by [`Self::shadow_drop_site`].
+    pub(super) fn shadow_restore(&mut self, saved: SavedPosition) {
+        if let (Some(recorder), Some((site, path, guard))) = (self.shadow.as_mut(), saved) {
+            recorder.site = site;
+            recorder.path = path;
+            recorder.guard = guard;
+        }
+    }
+}

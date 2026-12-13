@@ -41,9 +41,12 @@ impl<'a> Emitter<'a> {
     /// no unused label.
     pub(super) fn collect_cleanup(&mut self, function: &'a ir::Function) {
         for block in &function.blocks {
-            for instr in &block.statements {
+            for (index, instr) in block.statements.iter().enumerate() {
                 match &instr.statement {
                     Statement::Drop { place, scope, order } => {
+                        if let Some(recorder) = self.shadow.as_mut() {
+                            recorder.drop_sites.entry((*scope, *order)).or_insert((block.id, index));
+                        }
                         self.push_action(*scope, *order, Action::Drop(place.clone()));
                     }
                     Statement::Defer {
@@ -151,14 +154,18 @@ impl<'a> Emitter<'a> {
         let mut inlined_edge: BTreeSet<usize> = BTreeSet::new();
         let mut edge_scopes: Vec<usize> = Vec::new();
         let mut deferred_inline: Vec<usize> = Vec::new();
-        for instr in &block.statements {
+        let mut edge_markers: Vec<(usize, usize)> = Vec::new();
+        for (index, instr) in block.statements.iter().enumerate() {
+            self.shadow_at(id, clc_front::backend::ir::Position::Statement(index));
             match &instr.statement {
                 Statement::ScopeEnd { scope } => {
                     pending_scope = Some(*scope);
                     // Cleanup runs at the closing brace on the normal
                     // fall-through path, so it happens for every scope and not
                     // only for an edge that jumps into the ladder.
+                    self.shadow_exit(Some((id, index)));
                     self.emit_scope_inline(*scope, ctx);
+                    self.shadow_exit(None);
                 }
                 Statement::ScopeExit { scope } => {
                     // An early edge carries the scopes it leaves. A scope with
@@ -171,6 +178,7 @@ impl<'a> Emitter<'a> {
                     if !jump_out && !running && self.labels.contains_key(scope) {
                         if !edge_scopes.contains(scope) {
                             edge_scopes.push(*scope);
+                            edge_markers.push((*scope, index));
                         }
                     } else if inlined_edge.insert(*scope) {
                         // An inline scope that owns cleanup runs the whole
@@ -187,7 +195,14 @@ impl<'a> Emitter<'a> {
                             .is_some_and(|actions| !actions.is_empty());
                         if owns_cleanup {
                             let inline_scopes = std::mem::take(&mut edge_scopes);
+                            let markers = std::mem::take(&mut edge_markers);
                             for edge_scope in inline_scopes {
+                                let marker = markers
+                                    .iter()
+                                    .find(|(known, _)| *known == edge_scope)
+                                    .map_or(index, |(_, at)| *at);
+                                self.shadow_exit(Some((id, marker)));
+                                self.shadow_defer_marker(edge_scope, value_return, (id, marker));
                                 self.emit_or_defer_cleanup(
                                     edge_scope,
                                     value_return,
@@ -195,12 +210,15 @@ impl<'a> Emitter<'a> {
                                     ctx,
                                 );
                             }
+                            self.shadow_exit(Some((id, index)));
+                            self.shadow_defer_marker(*scope, value_return, (id, index));
                             self.emit_or_defer_cleanup(
                                 *scope,
                                 value_return,
                                 &mut deferred_inline,
                                 ctx,
                             );
+                            self.shadow_exit(None);
                         }
                     }
                 }
@@ -214,12 +232,15 @@ impl<'a> Emitter<'a> {
                     let running = self.active_frame_position(*scope).is_some();
                     if jump_out || running || self.scope_is_inline(function, *scope) {
                         if inlined_edge.insert(*scope) {
+                            self.shadow_exit(Some((id, index)));
+                            self.shadow_defer_marker(*scope, value_return, (id, index));
                             self.emit_or_defer_cleanup(
                                 *scope,
                                 value_return,
                                 &mut deferred_inline,
                                 ctx,
                             );
+                            self.shadow_exit(None);
                         }
                     } else if !edge_scopes.contains(scope) {
                         edge_scopes.push(*scope);
@@ -239,6 +260,22 @@ impl<'a> Emitter<'a> {
         let jump = edge_scopes
             .first()
             .and_then(|scope| self.labels.get(scope).copied());
+        if let Some(recorder) = self.shadow.as_mut() {
+            recorder.pending_edge = edge_markers
+                .into_iter()
+                .filter(|(scope, _)| edge_scopes.contains(scope))
+                .map(|(scope, at)| {
+                    (
+                        scope,
+                        clc_front::backend::ir::OperandSite {
+                            block: id,
+                            position: clc_front::backend::ir::Position::Statement(at),
+                            path: Vec::new(),
+                        },
+                    )
+                })
+                .collect();
+        }
         (jump, deferred_inline)
     }
 
@@ -342,8 +379,27 @@ impl<'a> Emitter<'a> {
         for (position, (_, action)) in actions.iter().enumerate().rev() {
             self.cleanup_frames.push(CleanupFrame { scope, position });
             match action {
-                Action::Defer(root, end) => self.emit_defer(*root, *end, ctx),
-                Action::Drop(place) => self.emit_drop(place),
+                Action::Defer(root, end) => {
+                    self.shadow_defer_run(*root);
+                    // The deferred body's own statements are written at their
+                    // own sites, outside the exit that runs them.
+                    let saved = self.shadow.as_mut().map(|recorder| {
+                        (recorder.site, recorder.exit.take(), std::mem::take(&mut recorder.path), std::mem::take(&mut recorder.guard))
+                    });
+                    self.emit_defer(*root, *end, ctx);
+                    if let (Some(recorder), Some((site, exit, path, guard))) = (self.shadow.as_mut(), saved) {
+                        recorder.site = site;
+                        recorder.exit = exit;
+                        recorder.path = path;
+                        recorder.guard = guard;
+                    }
+                }
+                Action::Drop(place) => {
+                    let order = actions[position].0;
+                    let saved = self.shadow_drop_site(scope, order);
+                    self.emit_drop(place);
+                    self.shadow_restore(saved);
+                }
             }
             self.cleanup_frames.pop();
         }
@@ -515,6 +571,10 @@ impl<'a> Emitter<'a> {
         if let Some(label) = jump {
             if !self.suppress_output {
                 self.used_rung_labels.insert(label);
+                if let Some(recorder) = self.shadow.as_mut() {
+                    let edge = std::mem::take(&mut recorder.pending_edge);
+                    recorder.edge(edge);
+                }
             }
             self.push(&format!("    goto __cl_c{label};"));
         } else if self.return_ty.is_fixed_array() {
@@ -722,7 +782,14 @@ impl<'a> Emitter<'a> {
             if remaining == 0 {
                 continue;
             }
+            let marker = self.shadow.as_ref().and_then(|recorder| recorder.deferred_markers.get(scope).cloned());
+            if let Some(recorder) = self.shadow.as_mut() {
+                recorder.exit = marker;
+            }
             self.emit_scope_inline(*scope, ctx);
+            if let Some(recorder) = self.shadow.as_mut() {
+                recorder.exit = None;
+            }
         }
     }
 
@@ -879,7 +946,13 @@ impl<'a> Emitter<'a> {
             // switch, so its copies have no ambient edge context. A scope whose
             // deferred bodies carry an out-edge never takes a rung (the rung
             // filter keeps it inline).
+            if let Some(recorder) = self.shadow.as_mut() {
+                recorder.rung = Some(*scope);
+            }
             self.emit_actions(&actions, *scope, FlowContext::default());
+            if let Some(recorder) = self.shadow.as_mut() {
+                recorder.rung = None;
+            }
             if index + 1 < emitted.len() {
                 let next = self.labels[&emitted[index + 1]];
                 self.push(&format!("    goto __cl_c{next};"));
