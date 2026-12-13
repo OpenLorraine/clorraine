@@ -129,6 +129,14 @@ the reached registration entry or the existing inline path. Never link to
 a sibling's defer just because its label sorts next. Only modify affected
 paths; keep empty null-safe drops and unaffected cleanup shapes.
 
+Phase 4 reading (auto-design, AR-02 "only necessary changes"): an exit's
+planned cleanup runs the reached `defer` blocks only, and releases every
+drop its scope registers, in reverse registration order. A drop registered
+past the exit holds an empty slot on that path, so its null-safe release
+frees nothing; planning only the reached drops would change the shared
+ladder C of nearly every early exit (2,034 shadow differences across the
+corpus) without changing behavior.
+
 Plan pending-result release **sites** in the existing region and copy
 traversal order (`control.rs:88–118`, `cleanup.rs:693–705`). For an owning
 result with a result variable, a deferred store releases first and arms

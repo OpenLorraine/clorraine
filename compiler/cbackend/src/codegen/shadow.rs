@@ -401,6 +401,11 @@ impl super::Emitter<'_> {
         if !self.shadow_live() {
             return;
         }
+        // A struct-literal return builds into a fresh local, whose release
+        // before the field stores frees nothing and has no planned slot.
+        if c_name.trim_start_matches('(').starts_with("__cl_return") {
+            return;
+        }
         let target = self.shadow_target(c_name);
         let kind = if target == clc_front::backend::ir::EventTarget::Saved {
             clc_front::backend::ir::EventKind::ReleaseSave
@@ -416,6 +421,12 @@ impl super::Emitter<'_> {
     /// Records the emptying of `c_name`.
     pub(super) fn shadow_clear(&mut self, c_name: &str) {
         if !self.shadow_live() {
+            return;
+        }
+        // A fixed-array call's hidden destination is the emitter's own
+        // staging slot; emptying it after the copy moves nothing the plan
+        // owns.
+        if c_name.trim_start_matches(['(', '&']).starts_with("__cl_call") {
             return;
         }
         let target = self.shadow_target(c_name);
@@ -440,7 +451,7 @@ impl super::Emitter<'_> {
         while text.starts_with('(') && text.ends_with(')') && balanced(&text[1..text.len() - 1]) {
             text = text[1..text.len() - 1].trim();
         }
-        if text.starts_with('*') || text.contains("->") {
+        if text.starts_with('*') || text.contains("->") || text.contains("(*") {
             return EventTarget::Pointee;
         }
         let root_end = text.find(['.', '[']).unwrap_or(text.len());
@@ -595,6 +606,78 @@ impl super::Emitter<'_> {
     /// Restores a position saved by [`Self::shadow_drop_site`].
     pub(super) fn shadow_restore(&mut self, saved: SavedPosition) {
         if let (Some(recorder), Some((site, path, guard))) = (self.shadow.as_mut(), saved) {
+            recorder.site = site;
+            recorder.path = path;
+            recorder.guard = guard;
+        }
+    }
+}
+
+impl super::Emitter<'_> {
+    /// Moves the recorder to the operand site of `value` within the current
+    /// statement, returning the path to restore.
+    pub(super) fn shadow_enter(&mut self, value: &clc_front::backend::ir::Value) -> Option<Vec<u32>> {
+        let recorder = self.shadow.as_mut()?;
+        let site = recorder.index.site(value)?.clone();
+        if recorder.site != Some((site.block, site.position)) {
+            return None;
+        }
+        Some(std::mem::replace(&mut recorder.path, site.path))
+    }
+
+    /// Moves the recorder to the operand site of the conditional whose first
+    /// arm is `then_value`, returning the position to restore.
+    pub(super) fn shadow_enter_arms(&mut self, then_value: &clc_front::backend::ir::Value) -> SavedPosition {
+        let recorder = self.shadow.as_mut()?;
+        let saved = (recorder.site, recorder.path.clone(), std::mem::take(&mut recorder.guard));
+        if let Some(site) = recorder.index.site(then_value).cloned() {
+            if recorder.site == Some((site.block, site.position)) && !site.path.is_empty() {
+                recorder.path = site.path[..site.path.len() - 1].to_vec();
+            }
+        }
+        Some(saved)
+    }
+
+    /// Restores a path saved by [`Self::shadow_enter`] or a position saved by
+    /// [`Self::shadow_enter_arms`].
+    pub(super) fn shadow_leave<T: IntoShadowSaved>(&mut self, saved: T) {
+        if let Some(recorder) = self.shadow.as_mut() {
+            saved.restore(recorder);
+        }
+    }
+
+    /// Enters arm `step` of the conditional being written.
+    pub(super) fn shadow_push_arm(&mut self, step: u32) {
+        if let Some(recorder) = self.shadow.as_mut() {
+            recorder.guard.push(step);
+        }
+    }
+
+    /// Leaves the arm entered last.
+    pub(super) fn shadow_pop_arm(&mut self) {
+        if let Some(recorder) = self.shadow.as_mut() {
+            recorder.guard.pop();
+        }
+    }
+}
+
+/// A recorder position saved around a nested write.
+pub(super) trait IntoShadowSaved {
+    /// Puts the saved position back.
+    fn restore(self, recorder: &mut Recorder);
+}
+
+impl IntoShadowSaved for Option<Vec<u32>> {
+    fn restore(self, recorder: &mut Recorder) {
+        if let Some(path) = self {
+            recorder.path = path;
+        }
+    }
+}
+
+impl IntoShadowSaved for SavedPosition {
+    fn restore(self, recorder: &mut Recorder) {
+        if let Some((site, path, guard)) = self {
             recorder.site = site;
             recorder.path = path;
             recorder.guard = guard;

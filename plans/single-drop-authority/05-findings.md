@@ -433,3 +433,30 @@ CPU 1.060×, peak RSS 1.369× (296,756 → 406,380 KB), identical C; deep shapes
 no longer pay extra RSS. Pre-existing on base: an imported enum's array
 literal passed with an explicit type argument emits invalid C (commented on
 #295; known-limitations row extended).
+
+## Phase 4 shadow comparison: first replays (task 4.2.4 ledger)
+
+Debug `clc` with `CLORRAINE_SHADOW_CLEANUP=1`.
+
+- Instrumentation keys fixed while bringing the replay up (not candidate
+  errors): drop event site = first registration; drop-triggered cleanup has
+  no exit; `(*p).f` spelled as the pointee; emitter staging slots skipped.
+- Candidate (plan) rule corrected: exits released only the reached drops,
+  while the printer releases every registered drop of the scope (null-safe
+  on empty slots). 2,034 differences on the four-profile matrix, all this
+  class. Under AR-02 "only necessary changes" the plan now releases every
+  registered drop and runs only the reached defers (03-02 Cleanup edges).
+- After that: registered corpus on all four profiles × ordinary/forced
+  (587 accepted) — **zero differences**; generated smoke programs and host
+  corpus — zero. Activation controls (`CLORRAINE_SHADOW_OMIT=0`) fail as
+  required on registered, generated and embedded routes.
+- Remaining differences, all in the embedded cleanup shapes and all
+  AR-02-approved corrections awaiting their legacy fix:
+
+| Shape | Difference | Correction |
+|---|---|---|
+| `probe.clause` | clause defer runs planned, not written | #304 (4.2.7) |
+| `probe.loopinit` | loop-initializer releases planned, not written | #305 (4.2.8) |
+| `probe.replace` | replacement release of a struct with a fixed-array field planned, not written | #183 (4.2.5) |
+| `probe.reached` | unreached defer written on an early exit | #303 (4.2.6) |
+| `probe.alias` | save-and-compare form planned; emitter releases first | #129 narrowed (4.2.11) |

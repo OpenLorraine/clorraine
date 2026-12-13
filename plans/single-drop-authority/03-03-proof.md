@@ -100,6 +100,14 @@ testing strategy).
   attributes each to its operand site through the address of the IR value or
   statement it is emitting (the graph is shared by every instance, so the
   body key comes from the instance being emitted).
+- Recording details settled by the first replays: a scope drop's event
+  carries the drop's first registration site (the lowering repeats a drop's
+  statement at each exit); a cleanup a `Drop` statement triggers has no
+  exit marker, like the plan's markerless exits; the emitter's own staging
+  slots (`__cl_call*` hidden fixed-array destinations, the fresh
+  `__cl_return*` local of a struct-literal return) are not events; a
+  `defer` body's statements record at their own sites with no exit, once per
+  run, and the manifest lists them after each `DeferRun`.
 - **Activation**: debug builds only. `CLORRAINE_SHADOW_CLEANUP=1` runs the
   comparison after emission and before any output is written; differences
   are printed to stderr, one per line, and the driver exits 101 without

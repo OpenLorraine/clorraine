@@ -232,8 +232,9 @@ impl<'a> Emitter<'a> {
                     let running = self.active_frame_position(*scope).is_some();
                     if jump_out || running || self.scope_is_inline(function, *scope) {
                         if inlined_edge.insert(*scope) {
-                            self.shadow_exit(Some((id, index)));
-                            self.shadow_defer_marker(*scope, value_return, (id, index));
+                            // A cleanup a drop statement triggers has no exit
+                            // marker of its own.
+                            self.shadow_exit(None);
                             self.emit_or_defer_cleanup(
                                 *scope,
                                 value_return,

@@ -3563,9 +3563,17 @@ impl<'a> Emitter<'a> {
         } else {
             self.push(&format!("        if ({condition_c}) {{"));
         }
+        // Each arm's work is recorded under its arm, at the conditional's own
+        // operand site.
+        let saved = self.shadow_enter_arms(then_value);
+        self.shadow_push_arm(1);
         self.emit_conditional_move_arm(target_c, ty, then_value, save, element_target);
+        self.shadow_pop_arm();
         self.push("        } else {");
+        self.shadow_push_arm(2);
         self.emit_conditional_move_arm(target_c, ty, else_value, save, element_target);
+        self.shadow_pop_arm();
+        self.shadow_leave(saved);
         self.push("        }");
         // An arm that consumes the destination through a raw pointer records
         // its alias only while the arm runs, so the saved subrange is checked
@@ -3608,9 +3616,13 @@ impl<'a> Emitter<'a> {
             self.emit_guards(condition);
             let condition_c = self.value(condition);
             self.push(&format!("            if ({condition_c}) {{"));
+            self.shadow_push_arm(1);
             self.emit_conditional_move_arm(target_c, ty, then_value, save, element_target);
+            self.shadow_pop_arm();
             self.push("            } else {");
+            self.shadow_push_arm(2);
             self.emit_conditional_move_arm(target_c, ty, else_value, save, element_target);
+            self.shadow_pop_arm();
             self.push("            }");
             return;
         }

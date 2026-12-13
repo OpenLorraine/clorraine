@@ -19,10 +19,14 @@ impl Planner<'_, '_, '_> {
     ///
     /// An early exit is announced by a `ScopeExit` marker per scope it leaves;
     /// a normal exit is recorded where the lowering left the scope, after its
-    /// `ScopeEnd` marker when it has one. Each exit's cleanup is the scope's
-    /// drops the lowering emitted there and the `defer` runs it recorded there,
-    /// up to the next scope's exit, merged in program order: a run recorded at
-    /// a position comes before the drop emitted at that position.
+    /// `ScopeEnd` marker when it has one. Each exit's cleanup runs the `defer`
+    /// blocks the path reached (the runs the lowering recorded there, up to
+    /// the next scope's exit) and releases every drop the scope registers,
+    /// all in reverse registration order. A drop registered past the exit's
+    /// point holds an empty slot on that path, so its null-safe release frees
+    /// nothing; releasing it keeps one cleanup per scope that every exit
+    /// shares, while an unreached `defer` would run code the path never
+    /// reached.
     pub(super) fn plan_cleanups(&self) -> Vec<ExitCleanup> {
         let graph = self.graph;
         let origins = crate::ir::origins::of(graph);
@@ -48,6 +52,16 @@ impl Planner<'_, '_, '_> {
             });
             exits.push((exit.at, exit.scope, marker));
         }
+        // Each scope drop's first registration, by scope and order.
+        let mut registrations: std::collections::BTreeMap<(crate::ir::ScopeId, u32), OperandSite> =
+            std::collections::BTreeMap::new();
+        for (block_id, block) in graph.blocks.iter().enumerate() {
+            for (index, instr) in block.statements.iter().enumerate() {
+                if let Statement::Drop { scope, order, .. } = &instr.statement {
+                    registrations.entry((*scope, *order)).or_insert_with(|| site(block_id, index));
+                }
+            }
+        }
         exits.sort_by_key(|(at, scope, _)| (*at, *scope));
         exits.dedup_by_key(|(at, scope, _)| (*at, *scope));
         let mut cleanups = Vec::with_capacity(exits.len());
@@ -66,28 +80,26 @@ impl Planner<'_, '_, '_> {
                     end = end.min(next.index);
                 }
             }
-            let mut steps: Vec<(usize, u8, CleanupStep)> = Vec::new();
-            for (index, instr) in statements.iter().enumerate().take(end).skip(at.index) {
-                if let Statement::Drop { scope: dropped, .. } = &instr.statement {
-                    if dropped == scope {
-                        steps.push((index, 1, CleanupStep::Drop(site(at.block, index))));
-                    }
-                }
-            }
+            let mut steps: Vec<(u32, CleanupStep)> = registrations
+                .iter()
+                .filter(|((dropped, _), _)| dropped == scope)
+                .map(|((_, order), registered)| (*order, CleanupStep::Drop(registered.clone())))
+                .collect();
             for run in &origins.defer_runs {
                 if run.scope != *scope || run.at.block != at.block || run.at.index < at.index || run.at.index > end {
                     continue;
                 }
                 if let Some((block, end)) = defer_body(graph, *scope, run.order) {
-                    steps.push((run.at.index, 0, CleanupStep::Defer { order: run.order, block, end }));
+                    steps.push((run.order, CleanupStep::Defer { order: run.order, block, end }));
                 }
             }
-            steps.sort_by_key(|(index, kind, _)| (*index, *kind));
+            steps.sort_by_key(|(order, _)| std::cmp::Reverse(*order));
+            steps.dedup_by(|later, earlier| later.1 == earlier.1);
             cleanups.push(ExitCleanup {
                 scope: *scope,
                 at: *at,
                 marker: marker.clone(),
-                steps: steps.into_iter().map(|(_, _, step)| step).collect(),
+                steps: steps.into_iter().map(|(_, step)| step).collect(),
             });
         }
         cleanups

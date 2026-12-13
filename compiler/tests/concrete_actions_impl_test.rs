@@ -108,8 +108,11 @@ impl Planned {
     }
 }
 
+/// An exit runs only the `defer` blocks its path reached, but releases every
+/// drop its scope registers: a drop registered past the exit holds an empty
+/// slot there, so its release frees nothing and the scope keeps one cleanup.
 #[test]
-fn should_run_only_the_reached_prefix_on_an_early_return_before_a_defer() {
+fn should_run_only_the_reached_defers_on_an_early_return_before_a_defer() {
     let program = plan(
         "early",
         r#"
@@ -129,7 +132,10 @@ func main(): i32 { return f(true) + f(false) - 4; }
     let f = program.body("f");
     let scope = f.scope_of("a");
     let exits = f.exits_of(scope);
-    assert!(exits.contains(&vec!["a".to_owned()]), "the early return releases a only: {exits:?}");
+    assert!(
+        exits.contains(&vec!["b".to_owned(), "a".to_owned()]),
+        "the early return skips the unreached defer and releases b (empty there) and a: {exits:?}"
+    );
     assert!(
         exits.contains(&vec!["b".to_owned(), "defer".to_owned(), "a".to_owned()]),
         "the late return releases b, runs the defer, then releases a: {exits:?}"

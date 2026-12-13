@@ -24,6 +24,18 @@ impl<'a> Emitter<'a> {
     /// hoisted here; hoisting would check an operand the program never
     /// evaluates and trap a correct program.
     pub(super) fn emit_guards(&mut self, value: &Value) {
+        // A materialization's fill is written at its own operand site.
+        if matches!(value.kind, ValueKind::Materialize { .. }) && self.shadow.is_some() {
+            let saved = self.shadow_enter(value);
+            self.emit_guards_at(value);
+            self.shadow_leave(saved);
+            return;
+        }
+        self.emit_guards_at(value);
+    }
+
+    /// The statements [`Self::emit_guards`] writes for `value`.
+    fn emit_guards_at(&mut self, value: &Value) {
         match &value.kind {
             ValueKind::Binary {
                 op: BinaryOp::LogicalAnd | BinaryOp::LogicalOr,
