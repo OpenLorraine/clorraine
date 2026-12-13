@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-12 21:33
-> **Progress**: 0/49 tasks (0%)
+> **Progress**: 0/50 tasks (0%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: record the reviewed plan commit before phase 1.
@@ -23,12 +23,12 @@ session 2 implements and turns them green, session 3 hardens and verifies.
 | 1 | Target and compiler baselines | 5 |
 | 2 | Shared concrete instances | 7 |
 | 3 | Operation planning | 9 |
-| 4 | Independent shadow comparison and corrections | 10 |
+| 4 | Independent shadow comparison and corrections | 11 |
 | 5 | Verifier | 6 |
 | 6 | Authority switch | 8 |
 | 7 | Acceptance and triage | 4 |
 
-**Total: 49 tasks across 7 phases**
+**Total: 50 tasks across 7 phases**
 
 > **Execution rule:** these checkboxes are the sole progress record. After
 > each transition use `python3 "${CODEOPS_PLUGIN_ROOT}/scripts/codeops_plan.py" mark --plan plans/single-drop-authority --task <id> --state <state>`.
@@ -103,6 +103,7 @@ a green gate. Keep #147 open.
 - [ ] 4.2.6 Correct #303 in `cleanup.rs`; run early, sibling and nested exits under strict C.
 - [ ] 4.2.7 Correct #304 at normal switch clause exits in `own/statements.rs` and cleanup rendering; check fallthrough, last label, explicit exit and warning controls.
 - [ ] 4.2.8 Correct #305 at false exits and shared flat break exits in `own/loops.rs` and cleanup rendering; check structured break and continue under ASan. Confirm ST-12 green.
+- [ ] 4.2.9 Correct the remaining #306 shapes (pinned lend of a conditional of `T` reads, a fresh-call arm, an `&&` loop condition) through the per-instance actions: a non-owning selection where the consumer lends, the arm move where it owns; keep evaluation order (AR-02 #306 note).
 - [ ] 4.3.1 Replay ST-07 with the real negative control and clean build. Require zero unresolved differences and full C review before checkpoint.
 
 **Verify (gate)**: `make gate BASE=<phase 4 baseline>`

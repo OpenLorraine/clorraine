@@ -1827,6 +1827,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let saved_state = std::mem::replace(&mut self.state, FlowState::default());
         let saved_temps = std::mem::take(&mut self.temps);
         let saved_destinations = std::mem::take(&mut self.destination_temps);
+        let saved_snapshots = std::mem::take(&mut self.lent_snapshot_temps);
         let saved_releases = std::mem::take(&mut self.pending_releases);
         let saved_created_owners = std::mem::take(&mut self.created_owners);
         let saved_exits = std::mem::take(&mut self.exits);
@@ -2014,6 +2015,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.state = saved_state;
         self.temps = saved_temps;
         self.destination_temps = saved_destinations;
+        self.lent_snapshot_temps = saved_snapshots;
         self.pending_releases = saved_releases;
         self.created_owners = saved_created_owners;
         self.exits = saved_exits;
@@ -3066,6 +3068,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         {
             return value;
         }
+        // A read of storage whose type may own at an instance (a value of
+        // type `T`, or a member, element or pointee of one) stays owned by
+        // its place. The snapshot only fixes where the value is read, so it
+        // is marked as owning nothing: at an owning instance it is a second
+        // name for the caller's value, never a value to release.
+        let lent_read = self.is_lent_read(&value);
         let value = if value.ty.is_fixed_array() {
             self.bind_fixed_array_root(value)
         } else {
@@ -3078,7 +3086,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             projections: Vec::new(),
             ty: ty.clone(),
         };
-        self.emit(Statement::Assign { target, value });
+        if lent_read {
+            self.mark_lent_snapshot_temp(temp);
+            self.emit(Statement::Adopt { target, value });
+        } else {
+            self.emit(Statement::Assign { target, value });
+        }
         Value::new(ty, ValueKind::Temp(temp))
     }
 
@@ -3247,6 +3260,25 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         Value::new(ty, ValueKind::Temp(temp))
     }
 
+    /// True when `value` reads storage whose type may own at an instance: a
+    /// value of type `T`, or a member, element or pointee of one.
+    ///
+    /// The storage keeps owning the value, so an order-pin snapshot of such a
+    /// read is a second name for it and must never be released.
+    fn is_lent_read(&self, value: &Value) -> bool {
+        self.maybe_owns(&value.ty)
+            && matches!(
+                value.kind,
+                ValueKind::Place(_)
+                    | ValueKind::Member { .. }
+                    | ValueKind::Index { .. }
+                    | ValueKind::Unary {
+                        op: UnaryOp::Deref,
+                        ..
+                    }
+            )
+    }
+
     /// Defers a loop-condition operand to a per-iteration fill.
     ///
     /// A loop condition is re-evaluated every time the loop tests, so its pin
@@ -3277,8 +3309,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         let ty = self.materialized_ty(&value);
         let temp = self.new_temp(ty.clone());
-        self.mark_destination_temp(temp);
-        self.register_pending_release(temp, &ty);
+        // A lent read of a value that may own at an instance stays owned by
+        // its place, exactly as an eager pin's snapshot does: the per-iteration
+        // fill neither releases the previous snapshot nor the last one.
+        let lent_read = self.is_lent_read(&value);
+        if lent_read {
+            self.mark_lent_snapshot_temp(temp);
+        } else {
+            self.mark_destination_temp(temp);
+            self.register_pending_release(temp, &ty);
+        }
         Value::new(
             ty,
             ValueKind::Materialize {
@@ -3287,7 +3327,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 value: Box::new(value),
                 move_outs: Vec::new(),
                 value_move_outs: Vec::new(),
-                adopting: false,
+                adopting: lent_read,
             },
         )
     }
@@ -7281,6 +7321,18 @@ fn pointer_capture_needed(&self, value: &Value) -> bool {
         // a projection chain rooted at the dereference (`(*alt(p, q)).s`):
         // binding the projection would release storage the callee only read.
         if deref_rooted(&value) {
+            return value;
+        }
+        // An order-pin snapshot of a lent read names a value its place still
+        // owns, so a non-owning position passes it as it stands.
+        if matches!(
+            value.kind,
+            ValueKind::Temp(temp)
+                | ValueKind::Materialize {
+                    temp: Some(temp),
+                    ..
+                } if self.is_lent_snapshot_temp(temp)
+        ) {
             return value;
         }
         // A conditional lend argument may mix a place-rooted arm with an

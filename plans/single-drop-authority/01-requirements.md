@@ -6,8 +6,9 @@
 ## Scope of this plan
 
 All eleven source criteria apply. [AR-01 and AR-02](00-ambiguity-register.md)
-bound the work to the G2 ownership migration and its five approved corrections
-(#291 was made first, before phase 1).
+bound the work to the G2 ownership migration and its six approved corrections
+(#291 and the place-read part of #306 were made first, before phase 1;
+the conditional part of #306 is task 4.2.9).
 The [board snapshot](02-current-state.md#issue-snapshot) owns membership. The
 issue dispositions and comparison evidence belong in `05-findings.md` during
 execution. Keep sequencing changes for G3 and the standalone IR crate for G4.

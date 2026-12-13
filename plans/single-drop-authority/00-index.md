@@ -1,7 +1,7 @@
 # Single drop authority and IR verifier (G2)
 
 > **Feature**: Resolve ownership operations before C emission
-> **Status**: [Preflight passed](00-preflight-report.md); #291 corrected before phase 1; [execution progress](99-execution-plan.md)
+> **Status**: [Preflight passed](00-preflight-report.md); #291 and the #306 place reads corrected before phase 1; [execution progress](99-execution-plan.md)
 > **Created**: 2026-12-12
 > **Implements**: RD-02
 > **Source**: [RD-02](../../requirements/RD-02-single-drop-authority.md)
@@ -28,7 +28,8 @@ and compare before removing the old decisions (AR-03–06).
 second compiler. Keep structural work outside the migration (AR-01/09).
 
 **Approved complexity:** late specialization (requirements AR-14); only
-[AR-02](00-ambiguity-register.md#ar-02--approved-corrections) permits C changes.
+[AR-02](00-ambiguity-register.md#ar-02--approved-corrections) permits C changes
+(#183, #291, #303, #304, #305 and #306).
 
 ## Planning Coverage
 

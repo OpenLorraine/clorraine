@@ -12,7 +12,9 @@ repository `OpenLorraine/clorraine`, `batch=G2`, all statuses. **28 issues**:
 25 Backlog, 3 Inbox (#283, #289, #291). The release index's shorter list
 is historical. #303, #304 and #305 were filed after discovery and are additional to the 28.
 #291 was corrected before phase 1 (AR-02). #306, a separate double free of
-a lent generic argument found during that fix, is additional and unplanned.
+a lent generic argument found during that fix, was included on 2026-12-13;
+its place-read shapes were corrected before phase 1 and its conditional
+shapes are task 4.2.9 (AR-02).
 Grouping below is a hypothesis for reproductions, not a close decision (AR-01).
 
 | IDs | What to distinguish at close-out |

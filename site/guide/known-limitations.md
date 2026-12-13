@@ -213,10 +213,14 @@ Examples include:
   instead (issue #283).
 - A template stored as a view through a raw dereference
   (`*pv = $"t{n}"`) leaks its text (issue #289).
-- In a generic body, a lent argument of type `T` followed by a fresh owned
-  call result or an update (`both<T>(first, stringOf("t"))`,
-  `two(first, k++)`) is released twice at `T = String`. Bind the later
-  argument to a local first (issue #306).
+- In a generic body, a lent `T` argument written as a conditional
+  (`pair<T>(run ? a : b, k++)`) and followed by an update or a fresh owned
+  call result is released twice at `T = String`. Bind the conditional or
+  the later argument to a local first (issue #306).
+- A call that lends a place and moves the same place into a `take`
+  parameter in a later argument (`lenS(x, sinkS(x, k++))`) is accepted;
+  the lend reads an empty value, or freed memory in a generic body. Make
+  the `take` call a statement of its own (issue #307).
 - `readFile` and `writeBytes` with a view of 2 GiB or more transfer nothing:
   `readFile` returns `0`, as at end of file; read in smaller chunks
   (issue #272).

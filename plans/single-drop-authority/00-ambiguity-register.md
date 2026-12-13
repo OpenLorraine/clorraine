@@ -13,7 +13,7 @@ Author this plan and sync its tracking documents; no upstream RD or spec edits.
 | # | Category | Question | Resolution | Authority | Status |
 |---|---|---|---|---|---|
 | AR-01 | Scope | What ships? | RD-02 only. Keep #147 and #46 open. Local phase commits. | Owner, requirements AR-01/06/12/14/15, session | ✅ Resolved |
-| AR-02 | Behavior | What changes in C? | Only necessary changes for #183, #291, #303, #304 and #305. Preserve other behavior and all specification expectations. | Owner, 2026-12-12: four fixes approved on resumption; #291 approved separately ("do the #291 correction") | ✅ Resolved |
+| AR-02 | Behavior | What changes in C? | Only necessary changes for #183, #291, #303, #304, #305 and #306. Preserve other behavior and all specification expectations. | Owner, 2026-12-12: four fixes approved on resumption; #291 approved separately ("do the #291 correction"); 2026-12-13: #306 included ("include #306 into G2") | ✅ Resolved |
 | AR-03 | Architecture | Concrete instance identity and sharing | See resolution notes. | AI — delegated by --auto-design | ✅ Resolved |
 | AR-04 | Data | Releases, helpers, ABI and initializers | See resolution notes. | AI — delegated by --auto-design | ✅ Resolved |
 | AR-05 | Integration | Shadow evidence and retirement | See resolution notes. | AI — delegated by --auto-design | ✅ Resolved |
@@ -51,6 +51,7 @@ using `clc --profile host`, C99 with `-Wall -Wextra -Werror -O0 -g
 | [#291](https://github.com/OpenLorraine/clorraine/issues/291) | An owned `String` passed to `take str` (directly or at a generic `T = str`) is cleared after the call without release; 10 bytes leaked per value. | The caller keeps and releases the `String`. Generic move-outs follow the instance's formal type. Fixed before phase 1; no change to the existing corpus. |
 | [#303](https://github.com/OpenLorraine/clorraine/issues/303) | Early and late calls both print `registered`; two sibling calls print `first, second, second`. | Skip unreached defers and sibling registrations. Route affected edges to the reached prefix and lexical continuation; only necessary jumps, labels, actions and associated source mappings may differ. |
 | [#304](https://github.com/OpenLorraine/clorraine/issues/304) | A reached clause defer is skipped on normal continuation. | Run reached clause cleanup once before fallthrough or switch exit. Preserve explicit exits and warnings. |
+| [#306](https://github.com/OpenLorraine/clorraine/issues/306) | In a generic body a lent `T` argument followed by an argument that needs its own statement (`k++`, a fresh `String`) is copied into a generated owner and released; at `T = String` the caller's value is released twice. In a loop the snapshot is also released before each re-fill. | An order-pin snapshot of a lent read whose type may own is a non-owning temporary at every instance. Fixed before phase 1; no change to the existing corpus. |
 | [#305](https://github.com/OpenLorraine/clorraine/issues/305) | An owned loop initializer leaks on the false condition edge and on a flat loop's taken break. | Release it once on exit, including zero trips and the shared flat exit. Preserve structured break cleanup and `continue`. |
 
 Use the unfiltered emission diff. For **each** differing job capture and review
@@ -93,6 +94,47 @@ corpus. The approved C differences appear only in the new #291 specification
 tests. `f6893613` stays the original baseline. The phase 4 shadow comparison
 uses the corrected emitter and records the #291 mismatch as baseline evidence.
 See [PF-017](00-preflight-report.md#pf-017--owner-decision).
+
+### AR-02 — #306 correction
+
+[#306](https://github.com/OpenLorraine/clorraine/issues/306): the owner
+included it in G2 on 2026-12-13. It is a front-end lowering defect: the
+order pin of a lent read of type `T` (or a member, element or pointee of
+one) stored a snapshot that the call-argument binding then adopted as a
+generated owner. Both legacy emission and the planned actions read the same
+lowered graph, so the shadow comparison could not show it; it is therefore
+corrected before phase 1 as its own commit, like #291 (AI, delegated by
+--auto-design: same sequencing rationale). The snapshot is a non-owning
+temporary: the eager pin stores it without releasing an earlier value, a
+loop-condition fill neither releases the previous snapshot nor the last one,
+and a lent argument position passes it unchanged. At copy and view instances
+the snapshot still fixes the evaluation order. The emitter's non-releasing
+store copies a fixed-array instance with `memcpy` (review RV-001: the plain
+assignment was invalid C at `T = i32[2]`). Reviews: correctness (RV-001
+major, fixed and pinned; RV-002 minor, emission diff re-run), memory safety
+(same finding, no memory defect) and emission integrity.
+
+**Remaining #306 shapes (runtime, AI — delegated by --auto-design).** The
+emission audit found the same defect when the pinned lend is a conditional
+(`pair<T>(run ? a : b, k++)`), when an arm is a fresh call, and in an `&&`
+loop condition; all fail identically on the original compiler. A pre-phase
+attempt to treat a conditional of lent reads as lent regressed two shapes
+(recheck R1: a loop-condition conditional read after a later update; R2: a
+struct-literal field that owns the conditional lost its move), because the
+pin cannot see whether its consumer owns the value and the legacy emitter
+decides the arm move itself. Rejected: an extra IR flag on the pre-switch
+emitter (a new facade surface outside this correction). Chosen: keep the
+verified place, member, index and deref fix, and correct the conditional
+shapes with the concrete per-instance actions in phase 4 (task 4.2.9),
+where the consumer's ownership is known. Reopen if phase 4 cannot express
+the non-owning selection without a new IR construct.
+
+A separate pre-existing front-end gap found by the same audit, a lend and a
+move of one place in one call, is filed as #307 and is outside G2. `make emission-diff
+BASE=f6893613` must show no difference for the existing corpus; the approved
+differences appear only in the #291 and #306 specification tests. The
+verifier (phase 5) treats a lent snapshot temporary as a second name for the
+place's value, never as an owner.
 
 ### Delegated decisions
 

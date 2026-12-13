@@ -7,7 +7,7 @@
 > **Date**: 2026-12-12 · **CodeOps Artifact Schema**: 1
 > **Status**: ✅ PREFLIGHT PASSED — all 17 findings resolved.
 > **Rescan**: 13 dimensions; 14 major and 3 minor resolved, no critical findings.
-> **Reviewed content**: `8f45c39352fd20eb35142e6d50b73b5a8aeae5d34f1ef930dfb90d0da2efa334`
+> **Reviewed content**: `ba0f15bccc3f9b9db16910ae26a4894d5091db6ddfd5001b7bb670a1fbd42af6`
 > (SHA-256 of the ten documents concatenated in filename order).
 > **Independence**: fresh session, independent read-only reviewers using
 > the project briefs on inherited models. Effort: high → unknown (recorded

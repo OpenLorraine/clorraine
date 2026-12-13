@@ -984,6 +984,13 @@ struct FunctionChecker<'a, 'd> {
     /// so no second owner may be bound for it. A transfer temporary is not a
     /// destination: its value travels to a binding that owns it.
     destination_temps: Vec<bool>,
+    /// Which temporaries are order-pin snapshots of a lent read, parallel to
+    /// `temps`.
+    ///
+    /// In a generic body such a snapshot copies a place whose type may own at
+    /// an instance. The place keeps its value, so the snapshot only reads it:
+    /// binding it to an owner of its own would release the caller's value.
+    lent_snapshot_temps: Vec<bool>,
     /// False while lowering a deferred block, whose bindings are not kept in
     /// the function's local list, so an owned temporary must not be bound
     /// there.
@@ -1253,6 +1260,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             in_loop_condition_check: false,
             eager_conditional_arm: false,
             destination_temps: Vec::new(),
+            lent_snapshot_temps: Vec::new(),
             materialize_owned_temporaries: true,
             speculative_lowering: false,
             report_diagnostics: true,
@@ -1685,6 +1693,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.defer_entries.truncate(saved_defers);
         self.temps.truncate(saved_temps);
         self.destination_temps.truncate(saved_temps);
+        self.lent_snapshot_temps.truncate(saved_temps);
         self.pending_releases.truncate(saved_releases);
         self.created_owners.truncate(saved_owners);
         // A temporary the deferred block materialized is no longer a binding,
@@ -1778,6 +1787,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.exits.truncate(saved_exits);
         self.temps.truncate(saved_temps);
         self.destination_temps.truncate(saved_temps);
+        self.lent_snapshot_temps.truncate(saved_temps);
         self.pending_releases = saved_releases;
         self.created_owners = saved_created_owners;
         // A speculative body may bind view owners; the real pass declares them
@@ -2313,6 +2323,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let id = self.temps.len() as ir::TempId;
         self.temps.push(ty);
         self.destination_temps.push(false);
+        self.lent_snapshot_temps.push(false);
         id
     }
 
@@ -2326,6 +2337,22 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// True when a temporary is a destination the statement end releases.
     fn is_destination_temp(&self, temp: ir::TempId) -> bool {
         self.destination_temps
+            .get(temp as usize)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Marks a temporary as an order-pin snapshot of a lent read.
+    fn mark_lent_snapshot_temp(&mut self, temp: ir::TempId) {
+        if let Some(entry) = self.lent_snapshot_temps.get_mut(temp as usize) {
+            *entry = true;
+        }
+    }
+
+    /// True when a temporary is an order-pin snapshot of a lent read, which
+    /// owns nothing of its own.
+    fn is_lent_snapshot_temp(&self, temp: ir::TempId) -> bool {
+        self.lent_snapshot_temps
             .get(temp as usize)
             .copied()
             .unwrap_or(false)

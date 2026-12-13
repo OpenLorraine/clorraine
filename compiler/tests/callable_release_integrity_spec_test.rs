@@ -531,6 +531,98 @@ func main(): i32 {
     assert_exit(tag, &output, 0);
 }
 
+/// A lent argument of type `T` that an order pin snapshots stays owned by its
+/// caller at every instance. At `T = String` the snapshot names the caller's
+/// value, so nothing releases it: not after the call, not before a loop's next
+/// fill, and not when the loop ends. Copy and view instances keep their values,
+/// and a fixed-array instance copies its snapshot's bytes.
+#[test]
+fn should_keep_a_pinned_generic_lend_owned_by_its_caller() {
+    let tag = "pinned-generic-lend";
+    let output = run_memory(tag, r#"
+module spec.pinnedlend;
+import { String, stringOf } from std.text;
+
+func view(a: str, b: i32): i32 { return i32(len(a)) * 10 + b; }
+func pair<T>(a: T, b: i32): i32 { return b; }
+func keep<T>(a: T, take b: String): i32 { return i32(len(b)); }
+
+struct Box<T> { v: T; }
+
+func updated<T>(value: T, i: i32): i32 {
+    let k: i32 = i;
+    return view(value, k++);
+}
+func fresh<T>(first: T): i32 {
+    return keep<T>(first, stringOf("ab"));
+}
+func inferred<T>(first: T): i32 {
+    return keep(first, stringOf("abc"));
+}
+func nested<T>(first: T): i32 {
+    return fresh<T>(first) + inferred<T>(first);
+}
+func dotted<T>(value: T, i: i32): i32 {
+    let k: i32 = i;
+    return value.view(k++);
+}
+func member<T>(box: Box<T>, i: i32): i32 {
+    let k: i32 = i;
+    return pair<T>(box.v, k++);
+}
+func twice<T>(value: T, i: i32): i32 {
+    let k: i32 = i;
+    let first: i32 = pair<T>(value, k++);
+    return first + pair<T>(value, k++);
+}
+func looped<T>(value: T): i32 {
+    let total: i32 = 0;
+    for (let i: i32 = 0; i < 3; i++) {
+        total = total + keep<T>(value, stringOf("r"));
+    }
+    return total;
+}
+func tested<T>(value: T): i32 {
+    let k: i32 = 0;
+    let n: i32 = 0;
+    while (view(value, k++) < 43) { n++; }
+    return n;
+}
+func guarded<T>(value: T, run: bool): i32 {
+    let k: i32 = 5;
+    if (run && view(value, k++) == 45) { return 1; }
+    return run ? view(value, k++) : view(value, i32(len(stringOf("x"))));
+}
+
+func main(): i32 {
+    let s = stringOf("abcd");
+    if (updated<String>(s, 5) != 45) { return 1; }
+    if (fresh<String>(s) != 2) { return 2; }
+    if (inferred<String>(s) != 3) { return 3; }
+    if (nested<String>(s) != 5) { return 4; }
+    if (dotted<String>(s, 5) != 45) { return 5; }
+    let box = Box<String> { v: stringOf("x") };
+    if (member<String>(box, 5) != 5) { return 6; }
+    if (twice<String>(s, 5) != 11) { return 7; }
+    if (looped<String>(s) != 3) { return 8; }
+    if (tested<String>(s) != 3) { return 9; }
+    if (guarded<String>(s, true) != 1) { return 10; }
+    if (guarded<String>(s, false) != 41) { return 11; }
+    if (fresh<i32>(4) + looped<i32>(4) + twice<i32>(4, 5) != 16) { return 12; }
+    if (updated<str>("abcd", 5) + tested<str>("abcd") != 48) { return 13; }
+    if (len(s) != 4 || len(box.v) != 1) { return 14; }
+    let numbers: i32[2] = [1, 2];
+    let texts: String[2] = [stringOf("a"), stringOf("b")];
+    if (twice<i32[2]>(numbers, 5) + twice<String[2]>(texts, 5) != 22) { return 15; }
+    if (looped<String[2]>(texts) != 3 || numbers[1] != 2) { return 16; }
+    if (len(texts[0]) + len(texts[1]) != 2) { return 17; }
+    return 0;
+}
+"#);
+    assert_no_asan(tag, &output);
+    assert_exit(tag, &output, 0);
+}
+
 /// A source local spelled like a generated owner stays an ordinary local.
 ///
 /// The ownership layer binds the borrowed argument's owned temporary in a

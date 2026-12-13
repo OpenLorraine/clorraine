@@ -22,7 +22,7 @@ Each negative control changes one fact while retaining the other obligations.
 | ST-10 | Force the debug driver verifier twice → same invariant, function and position in the required panic, 101, no new output or change to a sentinel. Release driver ignores that switch. Independently construct a missing or unresolved required decision and run preparation in debug and release → internal failure before rendering, never silently a copy. | AC5/11, AR-06 |
 | ST-11 | Real backend and exact facade inventory → zero drop entries, no replacement predicates or new non-IR names. Inject a renamed forwarder to an ownership predicate through a view or raw member, updating `ir` records and counts → structural inventory passes but authority check rejects. Compare every inventory row with its consumer. | AC1/3, AR-04 |
 | ST-12 | Run both #303 examples → `early, late, registered` and `first, second`; reached outer cleanup runs once after inner cleanup. #183 replacement → `end`, no leak, old element released before replacement. Include nested aggregate, no-owner and RHS-dependency controls. Strict host C99, ASan and forced helpers. Compare all four profiles and modes with the baseline → only reviewed AR-02 deltas. | AC2/4/6, §§4–6 |
-| ST-13 | Paired target measurements → all guards pass. Paired compiler runs → complete outcomes, time and memory recorded. Unchanged dependencies, Windows build, package layout, workspace, sanitizers, forced helpers, smoke and full acceptance → pass. Reconcile all 28 cards plus #303, #304 and #305 and link the move remainder from #46. | AC7–10, AR-01/07/08 |
+| ST-13 | Paired target measurements → all guards pass. Paired compiler runs → complete outcomes, time and memory recorded. Unchanged dependencies, Windows build, package layout, workspace, sanitizers, forced helpers, smoke and full acceptance → pass. Reconcile all 28 cards plus #303, #304, #305 and #306 and link the move remainder from #46. | AC7–10, AR-01/07/08 |
 
 ### Additional controls
 
@@ -78,6 +78,17 @@ Each negative control changes one fact while retaining the other obligations.
 - ST-12: keep the two #291 cases in `callable_release_integrity_spec_test.rs`
   green: direct, dot, indirect, guarded, initializer and both generic
   instances, plus the owning-transfer controls.
+- ST-12: keep the #306 case in `callable_release_integrity_spec_test.rs`
+  green: a lent `T` before an update or a fresh owned argument, inferred,
+  nested, dot, member, repeated, loop body, loop condition and guarded
+  forms at `T = String`, with `i32`, `str` and fixed-array controls.
+- ST-12 (#306, task 4.2.9): `pair<T>(run ? a : b, k++)` eagerly, in a loop
+  condition and under `&&`, with a fresh-call arm, at `String`, `String[2]`
+  and `i32` → no double free and the conditional read before the update;
+  `Pair<T> { v: run ? a : b, n: k++ }` still moves the chosen arm once.
+- ST-09: a lent snapshot temporary of a `T` read is not an owner; a
+  verifier that requires its release must not report `missing drop`, and
+  an injected release of it must fail as `double release`.
 - ST-12: the #304 program must exit 7. Test a
   reached print-only registration in the last case and default, fallthrough
   to another label, and controls for explicit braces, break and no match.

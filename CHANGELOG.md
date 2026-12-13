@@ -10,6 +10,12 @@
   after the call. This covers direct, dot, and indirect calls, guarded
   operands, module initializers, and generic `take v: T` parameters at
   `T = str`; at `T = String` the value still moves into the callee (#291).
+- In a generic body, a lent argument of type `T` is no longer released
+  twice at `T = String` when a later argument must run first, such as a
+  fresh `String` result or `k++` (`both<T>(first, stringOf("t"))`). The
+  value the compiler keeps to preserve evaluation order now only reads the
+  caller's value, including in a loop body and a loop condition. A lent
+  conditional (`run ? a : b`) in that position is still affected (#306).
 - `textWidth` is exact for text wider than 32,767 pixels: the runtime
   measures in chunks that graphics' 16-bit `TextLength` cannot wrap and
   sums them (saturating at the `i32` maximum), and no longer stops at

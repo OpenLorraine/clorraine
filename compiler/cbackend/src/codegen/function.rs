@@ -735,6 +735,18 @@ impl<'a> Emitter<'a> {
                 self.emit_guards(value);
                 let target_c = self.place(target);
                 let value_c = self.value(value);
+                // A fixed-array instance has no C assignment form, so the
+                // adopted bytes are copied; the previous contents are still
+                // never released.
+                if ty.is_fixed_array() {
+                    let array = ArrayTarget::object(&target_c);
+                    let source = self.array_source_address(value, &value_c);
+                    self.push(&format!(
+                        "    memcpy({}, {source}, {});",
+                        array.address, array.bytes
+                    ));
+                    return;
+                }
                 self.push(&format!("    {target_c} = {value_c};"));
             }
             Statement::Assign { target, value } => {
