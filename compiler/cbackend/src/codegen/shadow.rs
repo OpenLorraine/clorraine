@@ -7,7 +7,10 @@
 //! out of order or under another conditional arm. Events run by one exit's
 //! cleanup form one ordered sequence keyed by that exit, so two swapped
 //! cleanup steps are reported; every other event belongs to the sequence of
-//! its statement or terminator. Each pair of sequences is aligned by its
+//! its statement or terminator. Two events are the same when they agree on
+//! everything but the operand path, which only locates the planned event in a
+//! report: the emitter renders some values from copies, so it cannot always
+//! name the operand it is writing. Each pair of sequences is aligned by its
 //! longest common subsequence, so an omission or an addition is reported once
 //! and not as a shift of every later event. Multiplicity counts: nothing is
 //! sorted or reduced to a count.
@@ -134,7 +137,7 @@ fn compare_events(body: &BodyKey, expected: &[Event], actual: &[Event], differen
         for expected in &missing {
             // The same event elsewhere in the sequence is out of order; the
             // same event under another arm moved between arms.
-            let reordered = extra_left.iter().position(|actual| actual == expected);
+            let reordered = extra_left.iter().position(|actual| same(actual, expected));
             let moved = extra_left.iter().position(|actual| same_but_guard(actual, expected));
             let (reason, actual) = match (reordered, moved) {
                 (Some(at), _) => ("the events are written out of order", Some(extra_left.remove(at))),
@@ -168,7 +171,7 @@ fn unmatched<'e>(planned: &'e [Event], written: &'e [Event]) -> (Vec<&'e Event>,
     let mut table = vec![vec![0u32; m + 1]; n + 1];
     for i in (0..n).rev() {
         for j in (0..m).rev() {
-            table[i][j] = if planned[i] == written[j] {
+            table[i][j] = if same(&planned[i], &written[j]) {
                 table[i + 1][j + 1] + 1
             } else {
                 table[i + 1][j].max(table[i][j + 1])
@@ -178,7 +181,7 @@ fn unmatched<'e>(planned: &'e [Event], written: &'e [Event]) -> (Vec<&'e Event>,
     let (mut i, mut j) = (0, 0);
     let (mut missing, mut extra) = (Vec::new(), Vec::new());
     while i < n && j < m {
-        if planned[i] == written[j] {
+        if same(&planned[i], &written[j]) {
             i += 1;
             j += 1;
         } else if table[i + 1][j] >= table[i][j + 1] {
@@ -194,6 +197,17 @@ fn unmatched<'e>(planned: &'e [Event], written: &'e [Event]) -> (Vec<&'e Event>,
     (missing, extra)
 }
 
+/// True when two events agree on everything but the operand path.
+fn same(left: &Event, right: &Event) -> bool {
+    left.kind == right.kind
+        && left.target == right.target
+        && left.ty == right.ty
+        && left.site.block == right.site.block
+        && left.site.position == right.site.position
+        && left.site.guard == right.site.guard
+        && left.site.exit == right.site.exit
+}
+
 /// True when two events differ only in their conditional arm.
 fn same_but_guard(left: &Event, right: &Event) -> bool {
     left.site.guard != right.site.guard
@@ -202,7 +216,6 @@ fn same_but_guard(left: &Event, right: &Event) -> bool {
         && left.ty == right.ty
         && left.site.block == right.site.block
         && left.site.position == right.site.position
-        && left.site.path == right.site.path
         && left.site.exit == right.site.exit
 }
 
@@ -541,6 +554,8 @@ pub(super) type SavedPosition = Option<(Option<(usize, Position)>, Vec<u32>, Vec
 impl super::Emitter<'_> {
     /// Sets the statement or terminator being written.
     pub(super) fn shadow_at(&mut self, block: usize, position: Position) {
+        // Rendered text that no line wrote belongs to a probe, not an event.
+        self.shadow_pending.borrow_mut().clear();
         if let Some(recorder) = self.shadow.as_mut() {
             recorder.site = Some((block, position));
             recorder.path.clear();
@@ -682,5 +697,113 @@ impl IntoShadowSaved for SavedPosition {
             recorder.path = path;
             recorder.guard = guard;
         }
+    }
+}
+
+/// A release or emptying rendered as expression text, counted only once a
+/// written line contains the text.
+#[derive(Clone, Debug)]
+pub(crate) struct Pending {
+    fragment: String,
+    kind: clc_front::backend::ir::EventKind,
+    target: clc_front::backend::ir::EventTarget,
+    ty: String,
+    path: Option<Vec<u32>>,
+}
+
+impl super::Emitter<'_> {
+    /// Queues an expression-form release of `c_name`, whose text is
+    /// `fragment`.
+    pub(super) fn shadow_pend_release(&self, fragment: &str, c_name: &str, ty: &clc_front::backend::types::Ty) {
+        if !self.shadow_live() || c_name.trim_start_matches('(').starts_with("__cl_return") {
+            return;
+        }
+        let target = self.shadow_target(c_name);
+        let kind = if target == clc_front::backend::ir::EventTarget::Saved {
+            clc_front::backend::ir::EventKind::ReleaseSave
+        } else {
+            clc_front::backend::ir::EventKind::Release
+        };
+        let ty = clc_front::backend::types::type_key(&self.substitute(ty));
+        self.shadow_pend(fragment, kind, target, ty);
+    }
+
+    /// Queues an expression-form emptying of `c_name`, whose text is
+    /// `fragment`.
+    pub(super) fn shadow_pend_clear(&self, fragment: &str, c_name: &str) {
+        if !self.shadow_live() || c_name.trim_start_matches(['(', '&']).starts_with("__cl_call") {
+            return;
+        }
+        let target = self.shadow_target(c_name);
+        let kind = if target == clc_front::backend::ir::EventTarget::Saved {
+            clc_front::backend::ir::EventKind::ClearSave
+        } else {
+            clc_front::backend::ir::EventKind::Clear
+        };
+        self.shadow_pend(fragment, kind, target, String::new());
+    }
+
+    /// Queues one rendered event at the current expression path.
+    fn shadow_pend(
+        &self,
+        fragment: &str,
+        kind: clc_front::backend::ir::EventKind,
+        target: clc_front::backend::ir::EventTarget,
+        ty: String,
+    ) {
+        let path = self.shadow_expr_path.borrow().last().cloned();
+        self.shadow_pending.borrow_mut().push(Pending {
+            fragment: fragment.to_owned(),
+            kind,
+            target,
+            ty,
+            path,
+        });
+    }
+
+    /// Enters the operand path of a guarded materialization being rendered;
+    /// true when the caller must leave it.
+    pub(super) fn shadow_enter_expr(&self, value: &clc_front::backend::ir::Value) -> bool {
+        let Some(recorder) = self.shadow.as_ref() else {
+            return false;
+        };
+        let Some(site) = recorder.index.site(value) else {
+            return false;
+        };
+        if recorder.site != Some((site.block, site.position)) {
+            return false;
+        }
+        self.shadow_expr_path.borrow_mut().push(site.path.clone());
+        true
+    }
+
+    /// Records the queued events whose text `line` contains, each once; the
+    /// rest stay queued until their statement ends.
+    pub(super) fn shadow_commit(&mut self, line: &str) {
+        if self.shadow.is_none() {
+            return;
+        }
+        let pending = std::mem::take(&mut *self.shadow_pending.borrow_mut());
+        let mut kept = Vec::new();
+        let mut used: Vec<(usize, usize)> = Vec::new();
+        for item in pending {
+            let found = line.match_indices(item.fragment.as_str()).map(|(at, _)| at).find(|at| {
+                !used.iter().any(|(start, end)| *at < *end && *at + item.fragment.len() > *start)
+            });
+            match found {
+                Some(at) => {
+                    used.push((at, at + item.fragment.len()));
+                    if let Some(recorder) = self.shadow.as_mut() {
+                        let saved = item.path.as_ref().map(|path| std::mem::replace(&mut recorder.path, path.clone()));
+                        recorder.record(item.kind, item.target, item.ty);
+                        if let Some(path) = saved {
+                            recorder.path = path;
+                        }
+                    }
+                }
+                None => kept.push(item),
+            }
+        }
+        *self.shadow_pending.borrow_mut() = kept;
     }
 }

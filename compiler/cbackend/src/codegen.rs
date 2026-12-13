@@ -383,6 +383,13 @@ pub(super) struct Emitter<'a> {
     /// The releases and emptyings written so far, when the debug comparison
     /// with the planned manifest is on.
     pub(super) shadow: Option<shadow::Recorder>,
+    /// Releases and emptyings rendered as expression text, kept until a
+    /// written line contains their text.
+    pub(super) shadow_pending: std::cell::RefCell<Vec<shadow::Pending>>,
+    /// How deep the current expression-form release recursion is.
+    pub(super) shadow_text_depth: std::cell::Cell<usize>,
+    /// The operand paths of the guarded materializations being rendered.
+    pub(super) shadow_expr_path: std::cell::RefCell<Vec<Vec<u32>>>,
     /// The live conditional stores whose saved destination may be consumed
     /// through a raw pointer.
     ///
@@ -519,6 +526,9 @@ impl<'a> Emitter<'a> {
             loop_entry: BTreeMap::new(),
             suppress_output: false,
             shadow: None,
+            shadow_pending: std::cell::RefCell::new(Vec::new()),
+            shadow_text_depth: std::cell::Cell::new(0),
+            shadow_expr_path: std::cell::RefCell::new(Vec::new()),
             take_capture: Vec::new(),
             reports,
             struct_unit_cache: std::cell::OnceCell::new(),
@@ -962,6 +972,7 @@ impl<'a> Emitter<'a> {
         }
         self.out.push_str(line);
         self.out.push('\n');
+        self.shadow_commit(line);
     }
 
     /// The resolved type of an expression, with any active generic

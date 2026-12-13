@@ -1686,6 +1686,16 @@ impl<'a> Emitter<'a> {
         if let ValueKind::Place(place) = &value.kind {
             return Some(self.place_move_zero_expr(place));
         }
+        let text = self.storage_move_zero_expr_at(value, ty);
+        if let Some(text) = &text {
+            self.shadow_pend_clear(text, &self.value(value));
+        }
+        text
+    }
+
+    /// The text [`Self::storage_move_zero_expr`] renders for a value that is
+    /// not a named place.
+    fn storage_move_zero_expr_at(&self, value: &Value, ty: &Ty) -> Option<String> {
         let address = self.take_alias_address(value)?;
         let rendered = self.value(value);
         let move_out = self.move_zero_text_expr(&rendered, ty);
@@ -1759,6 +1769,13 @@ impl<'a> Emitter<'a> {
     /// sequence as the move-out, so a skipped short-circuit right leaves the
     /// store's save owned.
     fn place_move_zero_expr(&self, place: &clc_front::backend::ir::Place) -> String {
+        let text = self.place_move_zero_expr_at(place);
+        self.shadow_pend_clear(&text, &self.place(place));
+        text
+    }
+
+    /// The text [`Self::place_move_zero_expr`] renders.
+    fn place_move_zero_expr_at(&self, place: &clc_front::backend::ir::Place) -> String {
         let zero = self.move_zero_expr(place);
         if self.take_capture.is_empty() {
             return zero;
@@ -1846,6 +1863,17 @@ impl<'a> Emitter<'a> {
     /// out because [`Self::guarded_value`] embeds their guards where the
     /// operand is actually evaluated.
     fn guard_expressions(&self, value: &Value, out: &mut Vec<String>) {
+        // A guarded materialization's fill is rendered at its own operand
+        // site.
+        let entered = matches!(value.kind, ValueKind::Materialize { .. }) && self.shadow_enter_expr(value);
+        self.guard_expressions_at(value, out);
+        if entered {
+            self.shadow_expr_path.borrow_mut().pop();
+        }
+    }
+
+    /// The guard expressions [`Self::guard_expressions`] renders.
+    fn guard_expressions_at(&self, value: &Value, out: &mut Vec<String>) {
         match &value.kind {
             ValueKind::Binary {
                 op: BinaryOp::LogicalAnd | BinaryOp::LogicalOr,

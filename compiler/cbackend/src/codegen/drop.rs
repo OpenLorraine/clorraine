@@ -256,6 +256,24 @@ impl<'a> Emitter<'a> {
     /// `None` when the shape has no expression form (a growable array's
     /// element loop), so the caller leaves the value as it is.
     pub(super) fn drop_expr_text(&self, c_name: &str, ty: &Ty) -> Option<String> {
+        // Only the outermost rendered release is one event; it counts once
+        // its text is written.
+        let depth = self.shadow_text_depth.get();
+        self.shadow_text_depth.set(depth + 1);
+        let text = self.drop_expr_text_at(c_name, ty);
+        self.shadow_text_depth.set(depth);
+        if depth == 0 {
+            if let Some(text) = &text {
+                if text != "0" && self.needs_drop(ty) {
+                    self.shadow_pend_release(text, c_name, ty);
+                }
+            }
+        }
+        text
+    }
+
+    /// The text [`Self::drop_expr_text`] renders.
+    fn drop_expr_text_at(&self, c_name: &str, ty: &Ty) -> Option<String> {
         if let Some(entry) = self.drop_plan().entries.get(ty).filter(|entry| entry.helper) {
             if entry.no_expression {
                 return None;
