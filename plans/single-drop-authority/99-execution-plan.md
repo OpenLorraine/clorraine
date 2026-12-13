@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-13 16:03
-> **Progress**: 20/50 tasks (40%)
+> **Progress**: 20/51 tasks (39%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: `e274d5bc` (reviewed plan `23274626` plus the #291 and #306 corrections); original emission baseline `f6893613`
@@ -89,7 +89,7 @@ a green gate. Keep #147 open.
 - [x] 3.2.4 Plan replacement, transfer and address alternatives in `ir/actions/stores.rs`; check ST-04. ✅ (completed: 2026-12-13 16:03; verified 2026-12-13: ST-02/04/05/10 24/24 debug+release, impl 8/8, front 483, boundary 67; 11,728-job ICE sweep clean; emission-diff 2133 identical)
 - [x] 3.2.5 Bind discards, refills and guarded materializations in `ir/actions/temps.rs`; check ST-02/04. ✅ (completed: 2026-12-13 16:03; verified 2026-12-13: ST-02/04/05/10 24/24 debug+release, impl 8/8, front 483, boundary 67; 11,728-job ICE sweep clean; emission-diff 2133 identical; discards in `ir/actions/discards.rs`)
 - [x] 3.2.6 Derive effective cleanup and result continuations in `ir/actions/exits.rs` (AR-02/06); test both reached prefixes. ✅ (completed: 2026-12-13 16:03; verified 2026-12-13: ST-02/04/05/10 24/24 debug+release, impl 8/8, front 483, boundary 67; 11,728-job ICE sweep clean; emission-diff 2133 identical)
-- [x] 3.2.7 Plan initializer modes, independent pin origins and residuals in `ir/actions/initializers.rs`; require complete decisions before emission; ST-02/04/05 green. ✅ (completed: 2026-12-13 16:03; verified 2026-12-13: ST-02/04/05/10 24/24 debug+release, impl 8/8, front 483, boundary 67; 11,728-job ICE sweep clean; emission-diff 2133 identical)
+- [x] 3.2.7 Plan initializer modes, independent pin origins and residuals in `ir/actions/initializers.rs`; require complete decisions before emission; ST-02/04/05 green. ✅ (completed: 2026-12-13 16:03; verified 2026-12-13: ST-02/04/05/10 24/24 debug+release, impl 8/8, front 483, boundary 67; 11,728-job ICE sweep clean; emission-diff 2133 identical. Scope narrowed at the checkpoint (review RV-005): occurrence types, recipes, named-call modes and retention landed; pins, residuals, field transfers, release order and the ST-05 initializer rows move to 4.2.10)
 - [ ] 3.3.1 Compare the 02 inventory with the planned operations, run ST-10 missing decision controls also with `--release` and apply checkpoint rules.
 
 **Verify (gate)**: `make gate BASE=<phase 3 baseline>`
@@ -108,6 +108,7 @@ a green gate. Keep #147 open.
 - [ ] 4.2.7 Correct #304 at normal switch clause exits in `own/statements.rs` and cleanup rendering; check fallthrough, last label, explicit exit and warning controls.
 - [ ] 4.2.8 Correct #305 at false exits and shared flat break exits in `own/loops.rs` and cleanup rendering; check structured break and continue under ASan. Confirm ST-12 green.
 - [ ] 4.2.9 Correct the remaining #306 shapes (pinned lend of a conditional of `T` reads, a fresh-call arm, an `&&` loop condition) through the per-instance actions: a non-owning selection where the consumer lends, the arm move where it owns; keep evaluation order (AR-02 #306 note).
+- [ ] 4.2.10 Build the full module initializer plan in `ir/actions/initializers.rs` (pins, residuals, field transfers, release order, indirect and closure call modes; 03-02 Initializers) against the instrumented initializer events; [spec-author] write the ST-05 initializer rows first (07 ST-05 and its additional controls).
 - [ ] 4.3.1 Replay ST-07 with the real negative control and clean build. Require zero unresolved differences and full C review before checkpoint.
 
 **Verify (gate)**: `make gate BASE=<phase 4 baseline>`

@@ -115,6 +115,7 @@ stable; new IR modules contain the migrated decisions. No split tasks.
 | guards.rs | 2303 / 73 | emit_guards 26; 10@298 | Runtime trap checks 2133–2303 → sibling impl; both expression and statement paths call them |
 | cleanup.rs | 1019 / 45 | emit_return 374; 9@495 | Reachability 975–1009 shared with control.rs:110,255; separate graph helpers if still needed after migration |
 | expr.rs | 2309 / 98 | constant_integer 2097; 8@1696 | Constant evaluator 1806–2309 → private constants module with sibling re-exports; independent divisor fixes |
+| own/sequencing.rs | 923 / 6 | classify_operand 648; 6@297 | AST walker 174–368 (`for_each_child`, `visit_block_exprs`, `visit_expr_tree`) → `ast/walk.rs`; already used by `statement_owners.rs`, `own/program.rs` and `ir/actions/initializers.rs`. **Deferred** (AR-09) to #311; phase-3 judge recommended the split |
 | tools/perf/bench.py | 819 / 8 | command_compare 653; 5@506 | Comparison policy 538–756 → separate comparison module; preserve imports for flag_audit and benchmark tests. **Deferred** (AR-09); phase-1 judge agreed (split preview in 05-findings) |
 | tools/perf/tests/test_bench.py | 575 / 9 | measurement test 482; 5@515 | Comparison cases 198–441 could use a separate suite sharing synthetic documents. **Deferred** (AR-09); phase-1 judge agreed (split preview in 05-findings) |
 

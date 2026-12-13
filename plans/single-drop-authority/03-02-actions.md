@@ -198,8 +198,32 @@ share one contract. Module `clc_front::ir::actions` (`clc::ir::actions`).
   `parameter_form(types, ty, mode)` answers the same for an indirect
   signature or a call site.
 - A decision that cannot be made (a release or emptying whose concrete type
-  is unresolved, a recipe for an unknown type) is a `PlanningError` naming
-  the function or initializer and the site, in debug and release.
+  is unresolved, a recipe for an unknown type, a handle with no nameable
+  deleter) is a `PlanningError` naming the function or initializer and the
+  site, in debug and release.
+- Amended at the phase 3 checkpoint (review RV-001): a store, move,
+  emptying, discard, materialization or result-continuation decision on a
+  slot whose **recorded** type is already unknown, with no type parameter in
+  either type and no type-parameter origin (the slot is not reached through
+  a binding, temporary or value the declaration typed with a type
+  parameter), is a typing gap and plans `NoWork`, as the printer's
+  `needs_drop(unknown) == false` does (an imported enum member is typed
+  unknown by sema). Explicit releases (`Drop`, `ReleaseTemp`, return
+  releases) of an unknown type stay errors.
+- Amended at the phase 3 checkpoint (review RV-002): an owned conditional's
+  per-arm work is `BodyPlan::conditional(site) -> Option<&ConditionalPlan>`,
+  keyed by the conditional's own operand site. `ConditionalPlan { arms,
+  consumed_range }` lists every leaf arm (nested conditionals flattened, arm
+  paths extended by 1 then / 2 else) as `ArmPlan { arm, entry, operations }`
+  with `ArmEntry::{Transfer, Restore, RestoreWhenSameAddress}`; an arm's
+  operations (its store and the emptying of its own sources) run only on the
+  path that chose it, and may name the enclosing site's save slot.
+  `consumed_range` says a `take` inside the conditional may consume part of
+  the saved destination, whose consumed range is emptied before the save is
+  released. The enclosing site lists the store as a whole: `SaveOld{0}`,
+  `Store`, `ReleaseSaved{0}` for an owned conditional store.
+- `CompareAddresses` on an equal pair runs nothing that follows, except that
+  a save slot the following operations would release is emptied instead.
 
 ## Inventory coverage (phase 3 checkpoint)
 
@@ -227,6 +251,9 @@ the printer actually commits.
 | types.rs/calls.rs `duplicable` (parallel) | `ParameterForm`, `hidden_result` | `actions.rs` |
 
 Open items carried to later phases, not gaps in the plan's vocabulary:
+the full initializer plan (pins, residuals, field transfers and release
+order, `program.rs:1221–5167`) and its ST-05 rows move to task 4.2.10, which
+builds it against the printer's instrumented initializer events;
 indirect and closure argument modes in initializers (phase 4 comparison);
 capture registrations, borrow-element aliases and defer ranges as origin
 records (phase 5, from the phase 2 review); the `AfterDeferredStore` gate

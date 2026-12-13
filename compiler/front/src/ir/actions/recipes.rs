@@ -140,6 +140,9 @@ pub(super) struct RecipeTable {
     plan: HashMap<Ty, (bool, bool)>,
     /// The helpers, structs first, each family in key order.
     pub(super) helpers: Vec<HelperKey>,
+    /// A handle whose release was asked for but whose deleter is unknown,
+    /// reported by the planner as an unresolved decision.
+    pub(super) missing_deleter: Option<String>,
 }
 
 /// True when a value of this concrete type needs a release.
@@ -240,7 +243,10 @@ impl Builder<'_> {
         });
         let kind = match &ty.kind {
             TyKind::Handle(name) => RecipeKind::Handle {
-                deleter: self.deleter(name),
+                deleter: self.deleter(name).unwrap_or_else(|| {
+                    table.missing_deleter.get_or_insert_with(|| name.clone());
+                    Deleter::Builtin(name.clone())
+                }),
             },
             TyKind::Box(inner) => RecipeKind::Box {
                 element: self.recipe(table, inner),
@@ -300,21 +306,24 @@ impl Builder<'_> {
             .collect()
     }
 
-    /// The deleter of a handle.
-    fn deleter(&self, handle: &str) -> Deleter {
+    /// The deleter of a handle, or `None` when the handle declares none the
+    /// program can name.
+    fn deleter(&self, handle: &str) -> Option<Deleter> {
         if handle == "String" {
-            return Deleter::Builtin("FreeString".to_owned());
+            return Some(Deleter::Builtin("FreeString".to_owned()));
         }
-        match self.deleters.get(handle) {
-            Some(identity) if identity.ffi => Deleter::Ffi {
-                name: identity.name.clone(),
-            },
-            Some(identity) => Deleter::Native {
-                module: identity.module.clone(),
-                name: identity.name.clone(),
-            },
-            None => Deleter::Builtin(handle.to_owned()),
-        }
+        self.deleters.get(handle).map(|identity| {
+            if identity.ffi {
+                Deleter::Ffi {
+                    name: identity.name.clone(),
+                }
+            } else {
+                Deleter::Native {
+                    module: identity.module.clone(),
+                    name: identity.name.clone(),
+                }
+            }
+        })
     }
 
     /// Decides which struct and fixed-array types are released through a

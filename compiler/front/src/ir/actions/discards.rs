@@ -25,7 +25,7 @@ impl Planner<'_, '_, '_> {
         if !self.discard_has_destination(value, &ty) {
             return Ok(Vec::new());
         }
-        Ok(match self.release(site, &ty)? {
+        Ok(match self.decide(site, &value.ty, &ty, self.value_param_origin(value))? {
             Some(recipe) => vec![Operation::Release {
                 target: Target::Pointee(Planner::operand(site, &[0])),
                 recipe,

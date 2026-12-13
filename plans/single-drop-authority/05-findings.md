@@ -269,3 +269,51 @@ if __name__ == "__main__":
 - Pre-existing #308 (filed): a nested element loop in a generic body at a
   non-iterable instance; base emitted invalid C, head stops with an internal
   error in the preparation step. Documented in both limitation pages.
+
+## Phase 3 file-size check
+
+| File | Lines | Verdict |
+|---|---|---|
+| `compiler/front/src/own.rs` | 2,645 | Deferred at planning (02 row, AR-09) |
+| `compiler/front/src/own/sequencing.rs` | 923 | Judge: split the AST walker into `ast/walk.rs`. Outside phase 3's strict scope; deferred under AR-09 to #311 |
+| `compiler/tests/concrete_actions_spec_test.rs` | 1,850 | Keep whole (recorded): one oracle, the only seam would export the copied plan model |
+| `compiler/tests/concrete_actions_impl_test.rs` | 446 | Keep whole (recorded): one planner concern, small shared harness |
+
+## Phase 3 gate: untyped declaration slots
+
+The first phase 3 gate (`make check`) failed in
+`b1_g0_completion_spec_test` (two tests): `let q = Color.green;` with an
+imported enum is typed unknown by sema, and the planner rejected the store as
+an unresolved obligation (driver ICE). The pre-gate sweep compiled single-module
+programs only, so it missed the shape.
+
+Rule (auto-design): a store, move, emptying, discard, materialization or
+result-continuation decision on a slot whose **recorded** type is already
+unknown, with no type parameter on either side, is a typing gap and plans
+`NoWork`, as the printer's `needs_drop(unknown) == false` does. Explicit
+releases (`Drop`, `ReleaseTemp`, return releases) of an unknown type, and any
+unknown produced by substitution, stay planning errors (ST-10 unchanged).
+Pinned by `should_plan_no_work_for_a_store_the_declaration_left_untyped`
+(red without the rule). A `cargo test --workspace --no-fail-fast` run in the
+container checks for any other valid-program planning error.
+
+## Phase 3 correctness review (d571c906)
+
+Verdict: blocked (1 critical, 4 major, 3 minor). Dispositions:
+
+| ID | Finding | Disposition |
+|---|---|---|
+| RV-001 🔴 | Imported enum member (typed unknown by sema) made the planner ICE | Fixed: `Planner::decide` exempts recorded-unknown slots with no type-parameter origin; explicit releases stay strict. Contract amended in 03-02. Tests: untyped store plans; a member of `T` with an unknown type still fails |
+| RV-002 🟠 | Owned conditionals planned release-first with both arms cleared | Fixed: `ConditionalPlan`/`ArmPlan`/`ArmEntry` per arm (restore, address-matched restore, transfer), `consumed_range`; save form at the site; carriers and returns clear per arm |
+| RV-003 🟠 | Fixed-array conditional not saved; self-read store lacked the address comparison | Fixed: save form for owned conditionals; `CompareAddresses` before `ReleaseSaved` |
+| RV-004 🟠 | #183 replacement planned without release; store-form literals not staged; pointer store of such a literal | Fixed: owned replacement always releases (03-02 #183 rule; the printer's `emits_drop` gap is corrected in 4.2.5); `literal_needs_stores` port with staging; pointer form Stage/Release/Store/Clear(save) |
+| RV-005 🟠 | ST-04 rows and the ST-05 initializer row missing | ST-04 rows: independent spec author writes `concrete_actions_stores_spec_test.rs`. ST-05 initializer rows and the full initializer plan move to new task 4.2.10 (auto-design: built against the instrumented printer events); 3.2.7 narrowed |
+| RV-006 🟡 | Helper inventory parity tested on one program | Added a corpus-wide parity test (35 programs × 2 modes, identical) |
+| RV-007 🟡 | Missing deleter silently became a built-in | Fixed: planning error; test clears the deleter identities |
+| RV-008 🟡 | Materialization treated an unresolved inner type as owning nothing | Fixed: routed through `decide` |
+
+Test integrity: the four review tests that use only the pre-fix interface
+fail on the d571c906 planner and pass after the fixes; the per-arm tests use
+the new interface. A full `cargo test --workspace --no-fail-fast` in the
+container had no planning error; its four failures were the host-built
+`target/debug/clorraine` (GLIBC_2.39), not test failures.

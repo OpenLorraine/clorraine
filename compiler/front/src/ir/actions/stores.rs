@@ -12,6 +12,7 @@ use super::analysis::{
     value_moves_pointee, value_names_storage, value_reads_alias, value_reads_base,
     value_reads_named_binding, value_reads_raw_deref, value_reads_with,
 };
+use super::conditionals::ArmDestination;
 use super::{Operation, Planner, PlanningError, Target};
 use crate::ir::concrete::OperandSite;
 use crate::ir::{Place, PlaceBase, Projection, Value, ValueKind};
@@ -28,16 +29,41 @@ impl Planner<'_, '_, '_> {
         let ty = self.place_type(target);
         let value_site = Planner::operand(site, &[0]);
         let place = Target::Place(target.clone());
-        let Some(recipe) = self.release(site, &ty)? else {
+        let Some(recipe) = self.decide(site, &target.ty, &ty, self.place_param_origin(target))? else {
             return Ok(Some(vec![Operation::Store {
                 target: place,
                 transfer: false,
             }]));
         };
+        let element_target = target
+            .projections
+            .iter()
+            .any(|projection| matches!(projection, Projection::Element(_) | Projection::ElementTemp(_)));
+        if matches!(value.kind, ValueKind::Conditional { .. }) {
+            // An owned conditional keeps the old value in a save while the
+            // chosen arm is stored; an arm that names the destination stores
+            // the save back. The save is released once afterwards.
+            self.plan_arms(
+                &value_site,
+                value,
+                ArmDestination {
+                    target: Some(&place),
+                    saved: Some(target),
+                    element: element_target,
+                },
+            );
+            return Ok(Some(vec![
+                Operation::SaveOld { slot: 0, target: place.clone() },
+                Operation::Store { target: place, transfer: true },
+                Operation::ReleaseSaved { slot: 0, recipe },
+            ]));
+        }
         let mut ops = Vec::new();
         if ty.is_fixed_array() {
             // A fixed array is copied by bytes; a right side that may read the
-            // destination keeps the old elements until the copy has run.
+            // destination keeps the old elements until the copy has run, and
+            // a source that is the destination itself leaves the save a
+            // duplicate, which the address comparison empties instead.
             let reads_target = value_reads_base(value, target)
                 || value_reads_named_binding(value)
                 || value_reads_alias(value)
@@ -48,8 +74,12 @@ impl Planner<'_, '_, '_> {
                 ops.push(Operation::Store { target: place, transfer: true });
             } else if reads_target {
                 ops.push(Operation::SaveOld { slot: 0, target: place.clone() });
-                ops.push(Operation::Store { target: place, transfer: true });
+                ops.push(Operation::Store { target: place.clone(), transfer: true });
                 self.source_clears(&value_site, value, &mut ops);
+                ops.push(Operation::CompareAddresses {
+                    target: place,
+                    source: value_storage(&value_site, value),
+                });
                 ops.push(Operation::ReleaseSaved { slot: 0, recipe });
             } else {
                 ops.push(Operation::Release { target: place.clone(), recipe });
@@ -58,22 +88,14 @@ impl Planner<'_, '_, '_> {
             }
             return Ok(Some(ops));
         }
-        if let ValueKind::Conditional { .. } = &value.kind {
-            // An owned conditional moves the chosen arm into the destination
-            // on its own path, after releasing the old value.
-            ops.push(Operation::Release { target: place.clone(), recipe });
-            ops.push(Operation::Store { target: place, transfer: true });
-            self.source_clears(&value_site, value, &mut ops);
-            return Ok(Some(ops));
+        if let ValueKind::StructLit { name, fields } = &value.kind {
+            if self.literal_needs_stores(name, fields) {
+                return Ok(Some(self.plan_literal_store(&value_site, target, fields, recipe)));
+            }
         }
-        if !self.types.emits_drop(&ty) {
-            ops.push(Operation::Store { target: place, transfer: true });
-            return Ok(Some(ops));
-        }
-        let element_target = target
-            .projections
-            .iter()
-            .any(|projection| matches!(projection, Projection::Element(_) | Projection::ElementTemp(_)));
+        // An owned replacement always releases the old value, including a
+        // type whose release has no expression of its own (a struct whose
+        // owned storage is a fixed-array field).
         let moves_pointee = value_moves_pointee(value);
         let reads_target = value_reads_base(value, target)
             || (element_target && moves_pointee)
@@ -144,8 +166,8 @@ impl Planner<'_, '_, '_> {
                 transfer: false,
             }]);
         }
-        let release = self.release(site, &target_ty)?;
-        let owned = self.release(site, &source_ty)?.is_some();
+        let release = self.decide(site, &target.ty, &target_ty, self.place_param_origin(target))?;
+        let owned = self.decide(site, &source.ty, &source_ty, self.place_param_origin(source))?.is_some();
         // The same place on both sides is already where the value belongs.
         if owned && target == source {
             return Ok(Vec::new());
@@ -180,7 +202,7 @@ impl Planner<'_, '_, '_> {
     /// The emptying of a place whose value a callee took.
     pub(super) fn plan_move_out(&mut self, site: &OperandSite, place: &Place) -> Result<Vec<Operation>, PlanningError> {
         let ty = self.place_type(place);
-        Ok(if self.release(site, &ty)?.is_some() {
+        Ok(if self.decide(site, &place.ty, &ty, self.place_param_origin(place))?.is_some() {
             vec![Operation::Clear {
                 target: Target::Place(place.clone()),
             }]
@@ -197,7 +219,7 @@ impl Planner<'_, '_, '_> {
     ) -> Result<Vec<Operation>, PlanningError> {
         let ty = self.value_type(value);
         let mut ops = Vec::new();
-        if self.release(site, &ty)?.is_some() {
+        if self.decide(site, &value.ty, &ty, self.value_param_origin(value))?.is_some() {
             self.source_clears(&Planner::operand(site, &[0]), value, &mut ops);
         }
         Ok(ops)
@@ -213,12 +235,43 @@ impl Planner<'_, '_, '_> {
         let ty = self.value_type(pointer);
         let pointee = Target::Pointee(Planner::operand(site, &[0]));
         let value_site = Planner::operand(site, &[1]);
-        let Some(recipe) = self.release(site, &ty)? else {
+        let Some(recipe) = self.decide(site, &pointer.ty, &ty, self.value_param_origin(pointer))? else {
             return Ok(vec![Operation::Store {
                 target: pointee,
                 transfer: false,
             }]);
         };
+        if matches!(value.kind, ValueKind::Conditional { .. }) {
+            // The element keeps its old value in a save while the chosen arm
+            // is stored; a projected arm may be the element itself.
+            let saved = pointee_place(pointer);
+            self.plan_arms(
+                &value_site,
+                value,
+                ArmDestination {
+                    target: Some(&pointee),
+                    saved: saved.as_ref(),
+                    element: true,
+                },
+            );
+            return Ok(vec![
+                Operation::SaveOld { slot: 0, target: pointee.clone() },
+                Operation::Store { target: pointee, transfer: true },
+                Operation::ReleaseSaved { slot: 0, recipe },
+            ]);
+        }
+        if let ValueKind::StructLit { name, fields } = &value.kind {
+            if !ty.is_fixed_array() && self.literal_needs_stores(name, fields) {
+                // The literal is built in a staged destination, the element's
+                // old value is released, and the staged value moves in.
+                return Ok(vec![
+                    Operation::Stage { slot: 0 },
+                    Operation::Release { target: pointee.clone(), recipe },
+                    Operation::Store { target: pointee, transfer: true },
+                    Operation::Clear { target: Target::Saved(0) },
+                ]);
+            }
+        }
         let mut ops = Vec::new();
         if ty.is_fixed_array() {
             // The pointer may alias the value, so the old elements are always
@@ -233,12 +286,6 @@ impl Planner<'_, '_, '_> {
             ops.push(Operation::Store { target: pointee, transfer: true });
             self.source_clears(&value_site, value, &mut ops);
             ops.push(Operation::ReleaseSaved { slot: 0, recipe });
-            return Ok(ops);
-        }
-        if let ValueKind::Conditional { .. } = &value.kind {
-            ops.push(Operation::Release { target: pointee.clone(), recipe });
-            ops.push(Operation::Store { target: pointee, transfer: true });
-            self.source_clears(&value_site, value, &mut ops);
             return Ok(ops);
         }
         if value_reads_named_binding(value)
@@ -281,7 +328,7 @@ impl Planner<'_, '_, '_> {
             return Ok(None);
         };
         let ty = self.place_type(place);
-        let transfer = self.release(site, &ty)?.is_some();
+        let transfer = self.decide(site, &place.ty, &ty, self.place_param_origin(place))?.is_some();
         Ok(Some(vec![Operation::Store {
             target: Target::Place(place.clone()),
             transfer,
@@ -291,19 +338,23 @@ impl Planner<'_, '_, '_> {
     /// The emptying of a stored value's sources: a place, a projection of
     /// storage, a raw read's pointee, each arm of a conditional, and the owned
     /// fields of a literal.
-    pub(super) fn source_clears(&self, site: &OperandSite, value: &Value, ops: &mut Vec<Operation>) {
-        if let ValueKind::Conditional {
-            then_value,
-            else_value,
-            ..
-        } = &value.kind
-        {
-            let mut then_path = site.path.clone();
-            then_path.push(1);
-            let mut else_path = site.path.clone();
-            else_path.push(2);
-            self.source_clears(&Planner::operand(site, &then_path), then_value, ops);
-            self.source_clears(&Planner::operand(site, &else_path), else_value, ops);
+    ///
+    /// A conditional's sources are emptied per arm, on the path that chose the
+    /// arm, through its [`super::ConditionalPlan`]; a site that already planned
+    /// the conditional's arms with a destination keeps that plan.
+    pub(super) fn source_clears(&mut self, site: &OperandSite, value: &Value, ops: &mut Vec<Operation>) {
+        if let ValueKind::Conditional { .. } = &value.kind {
+            if !self.conditionals.contains_key(site) && self.owns(&self.value_type(value)) {
+                self.plan_arms(
+                    site,
+                    value,
+                    ArmDestination {
+                        target: None,
+                        saved: None,
+                        element: false,
+                    },
+                );
+            }
             return;
         }
         if matches!(value.kind, ValueKind::Null) || !self.owns(&self.value_type(value)) {
@@ -314,7 +365,7 @@ impl Planner<'_, '_, '_> {
 
     /// True when an owning store's value cannot observe the destination's old
     /// value, so the old value may be released before the value is evaluated.
-    fn store_value_is_stable(&self, target: &Place, value: &Value) -> bool {
+    pub(super) fn store_value_is_stable(&self, target: &Place, value: &Value) -> bool {
         if store_value_is_constant(value) {
             return true;
         }
@@ -359,5 +410,24 @@ impl Planner<'_, '_, '_> {
             &|place| self.types.reaches_storage(&self.place_type(place), views),
             &|temp| self.types.reaches_storage(&self.value_type(temp), views),
         )
+    }
+}
+
+/// The storage a stored value names, for a runtime address comparison.
+fn value_storage(site: &OperandSite, value: &Value) -> Target {
+    match super::exits::projected_place(value) {
+        Some(place) => Target::Place(place),
+        None => Target::Pointee(site.clone()),
+    }
+}
+
+/// The place a pointer of the form `&place` addresses, when it has one.
+fn pointee_place(pointer: &Value) -> Option<Place> {
+    match &pointer.kind {
+        ValueKind::Unary {
+            op: crate::ast::UnaryOp::AddressOf,
+            operand,
+        } => super::exits::projected_place(operand),
+        _ => None,
     }
 }

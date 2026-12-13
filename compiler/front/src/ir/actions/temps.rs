@@ -7,9 +7,10 @@
 //! releases nothing. The `take` arguments the fill consumed are emptied after
 //! it, on the path that evaluated it.
 
+use super::conditionals::ArmDestination;
 use super::{Operation, Planner, PlanningError, Target};
 use crate::ir::concrete::OperandSite;
-use crate::ir::{Value, ValueKind};
+use crate::ir::{Place, Value, ValueKind};
 
 impl Planner<'_, '_, '_> {
     /// One materialization's operations.
@@ -36,26 +37,41 @@ impl Planner<'_, '_, '_> {
         };
         let inner_ty = self.value_type(inner);
         let mut ops = Vec::new();
-        let owned = if inner_ty.is_unknown() || crate::types::contains_param(&inner_ty) {
-            false
-        } else {
-            self.owns(&inner_ty)
-        };
-        if owned && !adopting {
-            if let Some(recipe) = self.release(site, &inner_ty)? {
-                ops.push(Operation::Release {
-                    target: target.clone(),
-                    recipe,
-                });
-            }
+        let recipe = self.decide(site, &inner.ty, &inner_ty, self.value_param_origin(inner))?;
+        let owned = recipe.is_some();
+        if let (Some(recipe), false) = (recipe, *adopting) {
+            ops.push(Operation::Release {
+                target: target.clone(),
+                recipe,
+            });
         }
         ops.push(Operation::Store {
-            target,
+            target: target.clone(),
             transfer: owned,
         });
+        // An owned conditional carrier takes only its chosen arm, so the arm
+        // sources it consumes are emptied on that arm's path.
+        let mut arm_sources = Vec::new();
+        if owned && matches!(inner.kind, ValueKind::Conditional { .. }) {
+            let mut path = site.path.clone();
+            path.push(0);
+            self.plan_arms(
+                &Planner::operand(site, &path),
+                inner,
+                ArmDestination {
+                    target: Some(&target),
+                    saved: None,
+                    element: false,
+                },
+            );
+            leaf_places(inner, &mut arm_sources);
+        }
         for place in move_outs {
+            if arm_sources.iter().any(|arm| arm.base == place.base && arm.projections == place.projections) {
+                continue;
+            }
             let ty = self.place_type(place);
-            if self.release(site, &ty)?.is_some() {
+            if self.decide(site, &place.ty, &ty, self.place_param_origin(place))?.is_some() {
                 ops.push(Operation::Clear {
                     target: Target::Place(place.clone()),
                 });
@@ -63,12 +79,28 @@ impl Planner<'_, '_, '_> {
         }
         for (index, moved) in value_move_outs.iter().enumerate() {
             let ty = self.value_type(moved);
-            if self.release(site, &ty)?.is_some() {
+            if self.decide(site, &moved.ty, &ty, self.value_param_origin(moved))?.is_some() {
                 let mut path = site.path.clone();
                 path.push(1 + index as u32);
                 self.source_clears(&Planner::operand(site, &path), moved, &mut ops);
             }
         }
         Ok(ops)
+    }
+}
+
+/// The places the leaf arms of a conditional name through constant
+/// projections.
+fn leaf_places(value: &Value, out: &mut Vec<Place>) {
+    match &value.kind {
+        ValueKind::Conditional {
+            then_value,
+            else_value,
+            ..
+        } => {
+            leaf_places(then_value, out);
+            leaf_places(else_value, out);
+        }
+        _ => out.extend(super::exits::projected_place(value)),
     }
 }

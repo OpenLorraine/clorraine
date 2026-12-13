@@ -444,3 +444,418 @@ func main(): i32 {
         "a result that owns nothing has nothing to release"
     );
 }
+
+/// A value the type stage leaves unknown in the declaration itself (a member
+/// of an imported enum) owns nothing: its store plans no work instead of
+/// failing as an unresolved obligation, and the program still plans.
+#[test]
+fn should_plan_no_work_for_a_store_the_declaration_left_untyped() {
+    let planned = clc::stack::run_on_compiler_stack(|| {
+        let files = vec![
+            SourceFile {
+                path: "main.clo".to_owned(),
+                text: "module impl.untyped;\nimport { Color } from impl.colors;\nfunc main(): i32 {\n    let q = Color.green;\n    switch (q) {\n        case Color.green: return 0;\n        default: return 1;\n    }\n    return 2;\n}\n".to_owned(),
+            },
+            SourceFile {
+                path: "colors.clo".to_owned(),
+                text: "module impl.colors;\nexport enum Color: u8 { red, green, blue }\n".to_owned(),
+            },
+        ];
+        let analysis = analyze(Profile::Host, files, Mode::Full, true);
+        let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let plan = actions::plan(loaded, sema, ownership, &program, false).map_err(|error| error.to_string())?;
+        let index = program
+            .bodies()
+            .iter()
+            .position(|body| matches!(body.origin(), Origin::Declared { name, .. } if name == "main"))
+            .expect("main is prepared");
+        let graph = ownership.functions[program.bodies()[index].function()].clone();
+        Ok::<_, String>((graph, plan.bodies()[index].clone()))
+    });
+    let (graph, plan) = planned.expect("an untyped store plans");
+    let store = graph.blocks[0]
+        .statements
+        .iter()
+        .position(|instr| matches!(&instr.statement, Statement::Assign { target, .. } if target.ty.is_unknown()))
+        .expect("the untyped local is stored");
+    let site = clc::ir::concrete::OperandSite {
+        block: 0,
+        position: clc::ir::concrete::Position::Statement(store),
+        path: Vec::new(),
+    };
+    assert!(
+        matches!(plan.operations(&site), Some([actions::Operation::Store { transfer: false, .. }])),
+        "the untyped store copies and releases nothing: {:?}",
+        plan.operations(&site)
+    );
+}
+
+/// Analyzes, prepares and plans a program after `mutate` edits the lowered
+/// output, returning each body's graph and plan or the planning error.
+fn plan_mutated(
+    files: Vec<(&'static str, &'static str)>,
+    mutate: impl FnOnce(&mut clc::own::OwnershipOutput) + Send + 'static,
+) -> Result<Vec<(String, Planned)>, String> {
+    clc::stack::run_on_compiler_stack(move || {
+        let sources = files
+            .into_iter()
+            .map(|(path, text)| SourceFile { path: path.to_owned(), text: text.to_owned() })
+            .collect();
+        let mut analysis = analyze(Profile::Host, sources, Mode::Full, true);
+        let loaded = analysis.loaded.take().expect("a loaded program");
+        let (sema, mut ownership) = analysis.typed.take().expect("the program type-checks");
+        mutate(&mut ownership);
+        let program = concrete::prepare(&loaded, &sema, &ownership).map_err(|error| error.to_string())?;
+        let plan = actions::plan(&loaded, &sema, &ownership, &program, false).map_err(|error| error.to_string())?;
+        Ok(program
+            .bodies()
+            .iter()
+            .zip(plan.bodies())
+            .map(|(body, plan)| {
+                let name = match body.origin() {
+                    Origin::Declared { name, .. } | Origin::Instance { name, .. } => name.clone(),
+                    Origin::Lifted { site, .. } => format!("lambda {site}"),
+                };
+                (name, Planned { graph: ownership.functions[body.function()].clone(), plan: plan.clone() })
+            })
+            .collect())
+    })
+}
+
+/// The site of the first statement of `body` that `pick` accepts.
+fn statement_site(body: &Planned, pick: impl Fn(&Statement) -> bool) -> clc::ir::concrete::OperandSite {
+    for (block, statements) in body.graph.blocks.iter().map(|block| &block.statements).enumerate() {
+        if let Some(index) = statements.iter().position(|instr| pick(&instr.statement)) {
+            return clc::ir::concrete::OperandSite {
+                block,
+                position: clc::ir::concrete::Position::Statement(index),
+                path: Vec::new(),
+            };
+        }
+    }
+    panic!("no such statement")
+}
+
+/// The site `path` below `site`.
+fn below(site: &clc::ir::concrete::OperandSite, path: &[u32]) -> clc::ir::concrete::OperandSite {
+    clc::ir::concrete::OperandSite { block: site.block, position: site.position, path: path.to_vec() }
+}
+
+/// True for an assignment to the local `name`.
+fn assigns(statement: &Statement, name: &str) -> bool {
+    matches!(statement, Statement::Assign { target, .. } if matches!(&target.base, PlaceBase::Local(local) if local == name) && target.projections.is_empty())
+}
+
+const CONDITIONALS: &str = r#"
+module impl.conditionals;
+import { String, stringOf } from std.text;
+func consume(take s: String): i32 { return 1; }
+func mk(): String[2] { return [stringOf("a"), stringOf("b")]; }
+func mk2(): String[2] { return [stringOf("c"), stringOf("d")]; }
+func yes(): bool { return true; }
+func pick(flag: bool): i32 {
+    let s = stringOf("s");
+    let t = stringOf("t");
+    s = flag ? s : t;
+    return 0;
+}
+func carried(flag: bool): i32 {
+    let s = stringOf("s");
+    let t = stringOf("t");
+    return consume(flag ? s : t);
+}
+func arrays(): i32 {
+    let a: String[2] = mk();
+    a = yes() ? mk() : mk2();
+    return 0;
+}
+func swapped(): i32 {
+    let a: String[2] = mk();
+    a = [a[1], a[0]];
+    return 0;
+}
+func main(): i32 { return pick(true) + carried(false) + arrays() + swapped() - 1; }
+"#;
+
+/// An owned conditional store saves the old value, stores the chosen arm,
+/// and releases the save; the arm that names the destination stores the save
+/// back and empties it, and only the other arm empties its own source.
+#[test]
+fn should_move_only_the_chosen_arm_of_an_owned_conditional_store() {
+    let bodies = plan_mutated(vec![("conditionals.clo", CONDITIONALS)], |_| {}).expect("plans");
+    let pick = &bodies.iter().find(|(name, _)| name == "pick").expect("pick").1;
+    let site = statement_site(pick, |statement| {
+        assigns(statement, "s") && matches!(statement, Statement::Assign { value, .. } if matches!(value.kind, clc::ir::ValueKind::Conditional { .. }))
+    });
+    let ops = pick.plan.operations(&site).expect("the store decides");
+    assert!(
+        matches!(
+            ops,
+            [actions::Operation::SaveOld { slot: 0, .. }, actions::Operation::Store { transfer: true, .. }, actions::Operation::ReleaseSaved { slot: 0, .. }]
+        ),
+        "save, store, release the save: {ops:?}"
+    );
+    let arms = &pick.plan.conditional(&below(&site, &[0])).expect("the conditional's arms").arms;
+    assert_eq!(arms.len(), 2, "two leaf arms: {arms:?}");
+    assert_eq!(arms[0].entry, actions::ArmEntry::Restore, "the arm naming the destination restores: {arms:?}");
+    assert!(
+        matches!(arms[0].operations.as_slice(), [actions::Operation::Store { .. }, actions::Operation::Clear { target: actions::Target::Saved(0) }]),
+        "the restoring arm empties the save: {:?}",
+        arms[0].operations
+    );
+    assert_eq!(arms[1].entry, actions::ArmEntry::Transfer);
+    assert!(
+        matches!(arms[1].operations.as_slice(), [actions::Operation::Store { .. }, actions::Operation::Clear { target: actions::Target::Place(place) }] if matches!(&place.base, PlaceBase::Local(name) if name == "t")),
+        "the other arm empties only its own source: {:?}",
+        arms[1].operations
+    );
+}
+
+/// A conditional taken by a callee empties only the chosen arm's source, on
+/// that arm's path, never both arms at the carrier.
+#[test]
+fn should_empty_only_the_chosen_arm_of_a_taken_conditional() {
+    let bodies = plan_mutated(vec![("conditionals.clo", CONDITIONALS)], |_| {}).expect("plans");
+    let carried = &bodies.iter().find(|(name, _)| name == "carried").expect("carried").1;
+    let named = |target: &actions::Target, local: &str| {
+        matches!(target, actions::Target::Place(place) if matches!(&place.base, PlaceBase::Local(name) if name == local))
+    };
+    for site in carried.plan.sites() {
+        for op in carried.plan.operations(site).unwrap_or_default() {
+            if let actions::Operation::Clear { target } = op {
+                assert!(!named(target, "s") && !named(target, "t"), "no unconditional arm clear at {site:?}: {op:?}");
+            }
+        }
+    }
+    let arm_clears: Vec<_> = carried
+        .plan
+        .sites()
+        .into_iter()
+        .flat_map(|site| {
+            (0..4u32).filter_map(move |depth| {
+                let mut path = site.path.clone();
+                path.extend(std::iter::repeat(0).take(depth as usize));
+                Some(below(site, &path))
+            })
+        })
+        .filter_map(|site| carried.plan.conditional(&site).cloned())
+        .collect();
+    assert!(!arm_clears.is_empty(), "the taken conditional has a per-arm plan");
+    let plan = &arm_clears[0];
+    assert_eq!(plan.arms.len(), 2);
+    assert!(named(match &plan.arms[0].operations.last() { Some(actions::Operation::Clear { target }) => target, other => panic!("{other:?}") }, "s"));
+    assert!(named(match &plan.arms[1].operations.last() { Some(actions::Operation::Clear { target }) => target, other => panic!("{other:?}") }, "t"));
+}
+
+/// An owned fixed-array conditional always saves; a fixed-array store whose
+/// right side reads the destination compares the addresses before releasing
+/// the save, so a self-copy empties the duplicate save instead.
+#[test]
+fn should_save_owned_fixed_array_conditionals_and_compare_self_reads() {
+    let bodies = plan_mutated(vec![("conditionals.clo", CONDITIONALS)], |_| {}).expect("plans");
+    let body = |name: &str| &bodies.iter().find(|(found, _)| found == name).expect("body").1;
+    let arrays = body("arrays");
+    let site = statement_site(arrays, |statement| {
+        assigns(statement, "a") && matches!(statement, Statement::Assign { value, .. } if matches!(value.kind, clc::ir::ValueKind::Conditional { .. }))
+    });
+    assert!(
+        matches!(arrays.plan.operations(&site), Some([actions::Operation::SaveOld { .. }, actions::Operation::Store { .. }, actions::Operation::ReleaseSaved { .. }])),
+        "{:?}",
+        arrays.plan.operations(&site)
+    );
+    let swapped = body("swapped");
+    let site = statement_site(swapped, |statement| {
+        assigns(statement, "a") && matches!(statement, Statement::Assign { value, .. } if matches!(value.kind, clc::ir::ValueKind::ArrayLit { .. }))
+    });
+    let ops = swapped.plan.operations(&site).expect("the store decides");
+    let compare = ops.iter().position(|op| matches!(op, actions::Operation::CompareAddresses { .. }));
+    let release = ops.iter().position(|op| matches!(op, actions::Operation::ReleaseSaved { .. }));
+    assert!(compare.is_some() && compare < release, "the addresses are compared before the save is released: {ops:?}");
+}
+
+const LITERALS: &str = r#"
+module impl.literals;
+import { String, stringOf } from std.text;
+struct Box1 { items: String[2]; }
+struct S { name: String; tag: i32[2]; }
+func nm(n: i32): String { return stringOf("n"); }
+func replaced(): i32 {
+    let b = Box1 { items: [stringOf("a"), stringOf("b")] };
+    let c = Box1 { items: [stringOf("e"), stringOf("f")] };
+    b = Box1 { items: [stringOf("c"), stringOf("d")] };
+    b = c;
+    return 0;
+}
+func reread(): i32 {
+    let s = S { name: stringOf("x"), tag: [1, 2] };
+    s = S { name: nm(s.tag[0]), tag: [3, 4] };
+    return 0;
+}
+func main(): i32 { return replaced() + reread(); }
+"#;
+
+/// Replacing a struct whose only owned storage is a fixed-array field
+/// releases the old value, whether the new value is a literal stored field
+/// by field or another place; a literal that reads the destination is staged
+/// before the old value is released.
+#[test]
+fn should_release_aggregate_replacements_and_stage_self_reading_literals() {
+    let bodies = plan_mutated(vec![("literals.clo", LITERALS)], |_| {}).expect("plans");
+    let body = |name: &str| &bodies.iter().find(|(found, _)| found == name).expect("body").1;
+    let replaced = body("replaced");
+    let mut releasing = 0;
+    for site in replaced.plan.sites() {
+        let ops = replaced.plan.operations(site).unwrap_or_default();
+        let position = site.position;
+        if let clc::ir::concrete::Position::Statement(index) = position {
+            if site.path.is_empty() && assigns(&replaced.graph.blocks[site.block].statements[index].statement, "b") {
+                assert!(ops.iter().any(|op| matches!(op, actions::Operation::Release { .. })), "a replacement of b releases: {ops:?}");
+                releasing += 1;
+            }
+        }
+    }
+    assert!(releasing >= 2, "both replacements of b are planned");
+    let reread = body("reread");
+    let site = statement_site(reread, |statement| {
+        assigns(statement, "s") && matches!(statement, Statement::Assign { value, .. } if matches!(&value.kind, clc::ir::ValueKind::StructLit { fields, .. } if matches!(&fields[0].1.kind, clc::ir::ValueKind::Call { callee, .. } if callee == "nm")))
+    });
+    let ops = reread.plan.operations(&site).expect("decides");
+    assert!(matches!(ops.first(), Some(actions::Operation::Stage { slot: 0 })), "the literal is staged first: {ops:?}");
+}
+
+/// A move whose source is reached through a value of a type parameter is an
+/// obligation of the instance: an unknown type there stops planning instead
+/// of planning no work.
+#[test]
+fn should_reject_an_untyped_source_reached_through_a_type_parameter() {
+    let program = "module impl.opaque;\nimport { String, stringOf } from std.text;\nfunc g<T>(x: T): i32 { return 0; }\nfunc main(): i32 { let s = stringOf(\"s\"); return g<String>(s); }\n";
+    let graph = |source_param: bool| {
+        move |ownership: &mut clc::own::OwnershipOutput| {
+            let at = ownership.functions.iter().position(|function| function.name == "g").expect("g");
+            let module = ownership.functions[at].module.clone();
+            let param_ty = Ty { kind: TyKind::Param("T".to_owned()), nullable: false };
+            let mut builder = clc::ir::Builder::new(
+                "g",
+                vec![clc::ir::Param { name: "x".to_owned(), ty: param_ty.clone(), mode: ParamMode::Borrow }],
+                Ty::i32_ty(),
+            );
+            builder.add_scope(None, false, clc::span::Span::default());
+            builder.add_local("y", Ty::unknown());
+            let root = if source_param { clc::ir::PlaceBase::Param("x".to_owned()) } else { clc::ir::PlaceBase::Local("y".to_owned()) };
+            let root_ty = if source_param { param_ty } else { Ty::unknown() };
+            let mut source = clc::ir::Place { base: root, projections: vec![clc::ir::Projection::Field("v".to_owned())], ty: Ty::unknown() };
+            if !source_param {
+                source.projections.clear();
+                source.ty = root_ty;
+            }
+            let target = clc::ir::Place { base: clc::ir::PlaceBase::Local("y".to_owned()), projections: Vec::new(), ty: Ty::unknown() };
+            builder.emit(Statement::Move { target, source });
+            builder.terminate(clc::ir::Terminator::Return { value: Some(clc::ir::Value::new(Ty::i32_ty(), clc::ir::ValueKind::Int(0))), releases: Vec::new() });
+            let mut function = builder.finish();
+            function.module = module;
+            ownership.functions[at] = function;
+        }
+    };
+    let error = plan_mutated(vec![("opaque.clo", program)], graph(true)).err().expect("a member of T with an unknown type is an obligation");
+    assert!(error.contains("g<String>"), "the error names the instance: {error}");
+    plan_mutated(vec![("opaque.clo", program)], graph(false)).expect("the same untyped move with no type-parameter origin plans");
+}
+
+/// A handle release whose deleter cannot be named stops planning.
+#[test]
+fn should_reject_a_handle_release_without_a_deleter() {
+    let files = vec![
+        ("tok.clo", "module impl.tok;\nexport handle Tok freedBy releaseTok;\nffi impltok {\n    func impl_tok_alloc(id: u32): Tok;\n    func impl_tok_free(take t: Tok): void;\n}\nexport func tok(id: u32): Tok { return impl_tok_alloc(id); }\nexport func releaseTok(take t: Tok): void { impl_tok_free(take t); }\n"),
+        ("main.clo", "module impl.usetok;\nimport { Tok, tok } from impl.tok;\nfunc main(): i32 { let t: Tok = tok(1); return 0; }\n"),
+    ];
+    plan_mutated(files.clone(), |_| {}).expect("a named deleter plans");
+    let error = plan_mutated(files, |ownership| ownership.deleter_identities.clear()).err().expect("no deleter stops planning");
+    assert!(error.contains("Tok"), "the error names the handle: {error}");
+}
+
+/// The `.clo` programs of the repository's corpus: each directory that holds
+/// sources is one program, and a directory whose sources do not analyze
+/// together contributes each file alone.
+fn corpus_programs() -> Vec<Vec<std::path::PathBuf>> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<Vec<std::path::PathBuf>>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let mut entries: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+        entries.sort();
+        let files: Vec<_> = entries.iter().filter(|path| path.extension().is_some_and(|ext| ext == "clo")).cloned().collect();
+        if !files.is_empty() {
+            out.push(files);
+        }
+        for path in entries.iter().filter(|path| path.is_dir()) {
+            walk(path, out);
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut out = Vec::new();
+    for dir in ["spec/tests/run", "spec/tests/corpus", "examples", "benchmarks", "tools/fuzz"] {
+        walk(&root.join(dir), &mut out);
+    }
+    out
+}
+
+/// The plan's helper inventory, and the printer's, for one program in one
+/// helper mode, or `None` when the program does not analyze on the host.
+fn inventories(files: Vec<std::path::PathBuf>, forced: bool) -> Option<(Vec<(String, String)>, Vec<(String, String)>)> {
+    clc::stack::run_on_compiler_stack(move || {
+        let sources = files
+            .iter()
+            .map(|path| SourceFile { path: path.display().to_string(), text: std::fs::read_to_string(path).expect("readable") })
+            .collect();
+        let analysis = analyze(Profile::Host, sources, Mode::Full, true);
+        if analysis.diagnostics.exit_code() != 0 {
+            return None;
+        }
+        let (sema, ownership) = analysis.typed.as_ref()?;
+        let loaded = analysis.loaded.as_ref()?;
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let plan = actions::plan(loaded, sema, ownership, &program, forced).expect("planned");
+        let planned = plan
+            .helpers()
+            .iter()
+            .map(|helper| (format!("{:?}", helper.family), helper.key.clone()))
+            .collect();
+        let mut diagnostics = clc::diag::Diagnostics::new(false, None);
+        let lowered = clc::backend::Lowered::new(loaded, sema, ownership, &analysis.sources);
+        let (structs, arrays) = clc::codegen::test_support::planned_drop_helpers(
+            lowered,
+            Profile::Host,
+            clc::backend::Reports::new(&mut diagnostics),
+            forced,
+        );
+        let printer = structs
+            .into_iter()
+            .map(|key| ("Struct".to_owned(), key))
+            .chain(arrays.into_iter().map(|key| ("Array".to_owned(), key)))
+            .collect();
+        Some((planned, printer))
+    })
+}
+
+/// Across the corpus, in ordinary and forced helper modes, the plan names
+/// exactly the release helpers the printer generates, in the same order.
+#[test]
+fn should_match_the_printer_helper_inventory_across_the_corpus() {
+    let mut compared = 0;
+    for program in corpus_programs() {
+        for forced in [false, true] {
+            let groups = match inventories(program.clone(), forced) {
+                Some(found) => vec![(program.clone(), found)],
+                None => program
+                    .iter()
+                    .filter_map(|file| inventories(vec![file.clone()], forced).map(|found| (vec![file.clone()], found)))
+                    .collect(),
+            };
+            for (files, (planned, printer)) in groups {
+                assert_eq!(planned, printer, "{files:?} (forced: {forced}): the plan's helper inventory is the printer's");
+                compared += 1;
+            }
+        }
+    }
+    assert!(compared >= 60, "the corpus is compared: {compared} program and mode pairs");
+}

@@ -17,6 +17,7 @@
 //! is still unresolved — is a [`PlanningError`] in every build mode.
 
 mod analysis;
+mod conditionals;
 mod discards;
 mod exits;
 mod initializers;
@@ -96,8 +97,11 @@ pub enum Operation {
         /// True when the store takes ownership of the value it stores.
         transfer: bool,
     },
-    /// Run the operations that follow only when the two addresses differ; an
-    /// equal pair is a store of a value into its own storage.
+    /// Run the operations that follow only when the two addresses differ.
+    /// An equal pair is a store of a value into its own storage: nothing that
+    /// follows runs, except that a save slot the following operations would
+    /// release is emptied instead, because it repeats the value the
+    /// destination still owns.
     CompareAddresses {
         /// The destination.
         target: Target,
@@ -161,6 +165,45 @@ pub enum SupersedeGate {
     AfterDeferredStore,
 }
 
+/// How the chosen leaf arm of an owned conditional reaches the destination.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArmEntry {
+    /// The arm's value is stored and the arm's own sources are emptied.
+    Transfer,
+    /// The arm names the destination itself: the old value held in save
+    /// slot 0 is stored back and the save is emptied, so its release does
+    /// nothing.
+    Restore,
+    /// The arm is a projection that may name the destination through another
+    /// spelling: when the two addresses are equal the arm restores, and
+    /// otherwise it transfers.
+    RestoreWhenSameAddress,
+}
+
+/// The work of one leaf arm of an owned conditional, which runs only on the
+/// path that chose that arm.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArmPlan {
+    /// The arm's operand site.
+    pub arm: OperandSite,
+    /// How the arm reaches the destination.
+    pub entry: ArmEntry,
+    /// The arm's store and the emptying of its sources, in order. A save
+    /// slot named here is the one the enclosing site introduced.
+    pub operations: Vec<Operation>,
+}
+
+/// The per-arm plan of an owned conditional at its operand site.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConditionalPlan {
+    /// Every leaf arm, nested conditionals flattened, in source order.
+    pub arms: Vec<ArmPlan>,
+    /// True when a `take` evaluated inside the conditional may consume part
+    /// of the saved destination; the consumed range of the save is emptied
+    /// before the save is released.
+    pub consumed_range: bool,
+}
+
 /// The release of an abandoned pending result at one value return.
 ///
 /// A `defer` that returns can run after a return has stored its value but
@@ -180,6 +223,7 @@ pub struct ResultContinuation {
 pub struct BodyPlan {
     sites: BTreeMap<OperandSite, Vec<Operation>>,
     results: BTreeMap<OperandSite, ResultContinuation>,
+    conditionals: BTreeMap<OperandSite, ConditionalPlan>,
     cleanups: Vec<ExitCleanup>,
     parameters: Vec<ParameterForm>,
     hidden_result: bool,
@@ -207,6 +251,13 @@ impl BodyPlan {
     /// or `None` when that return never supersedes an owner.
     pub fn result_continuation(&self, site: &OperandSite) -> Option<&ResultContinuation> {
         self.results.get(site)
+    }
+
+    /// The per-arm plan of the owned conditional at an operand site. The
+    /// enclosing site's operations list the store as a whole; the arms say
+    /// what runs on each path.
+    pub fn conditional(&self, site: &OperandSite) -> Option<&ConditionalPlan> {
+        self.conditionals.get(site)
     }
 
     /// Every planned site, in site order.
@@ -321,6 +372,7 @@ pub fn plan(
             label: body_label(body, graph),
             sites: BTreeMap::new(),
             results: BTreeMap::new(),
+            conditionals: BTreeMap::new(),
         };
         bodies.push(planner.plan()?);
     }
@@ -403,6 +455,7 @@ struct Planner<'p, 'a, 'b> {
     label: String,
     sites: BTreeMap<OperandSite, Vec<Operation>>,
     results: BTreeMap<OperandSite, ResultContinuation>,
+    conditionals: BTreeMap<OperandSite, ConditionalPlan>,
 }
 
 impl Planner<'_, '_, '_> {
@@ -476,6 +529,7 @@ impl Planner<'_, '_, '_> {
         Ok(BodyPlan {
             sites: self.sites,
             results: self.results,
+            conditionals: self.conditionals,
             cleanups,
             parameters,
             hidden_result,
@@ -523,7 +577,76 @@ impl Planner<'_, '_, '_> {
         if !self.owns(ty) {
             return Ok(None);
         }
-        Ok(self.builder.recipe(self.table, ty))
+        let recipe = self.builder.recipe(self.table, ty);
+        if let Some(handle) = self.table.missing_deleter.take() {
+            return Err(PlanningError {
+                function: self.label.clone(),
+                site: Some(site.clone()),
+                message: format!("the handle {handle} has no deleter to release it with"),
+            });
+        }
+        Ok(recipe)
+    }
+
+    /// The recipe for a store, move, emptying or discard decision on a slot
+    /// whose recorded type is `recorded`.
+    ///
+    /// Unlike an explicit release, such a decision accepts a type the
+    /// declaration itself left unknown (a value sema could not type, such as
+    /// a member of an imported enum): the lowering registered no release for
+    /// it, so nothing is owned. A slot reached through a value of a type
+    /// parameter (`param_origin`) is still an obligation of the instance, and
+    /// an unknown type that substitution produced is still unresolved.
+    ///
+    /// # Errors
+    ///
+    /// A type that still names a type parameter, or an unknown type the
+    /// declaration had typed or reached through a type parameter, is a
+    /// planning error at `site`.
+    fn decide(
+        &mut self,
+        site: &OperandSite,
+        recorded: &Ty,
+        ty: &Ty,
+        param_origin: bool,
+    ) -> Result<Option<RecipeId>, PlanningError> {
+        if ty.is_unknown()
+            && !types::contains_param(ty)
+            && recorded.is_unknown()
+            && !types::contains_param(recorded)
+            && !param_origin
+        {
+            return Ok(None);
+        }
+        self.release(site, ty)
+    }
+
+    /// True when a place is reached through storage the declaration typed
+    /// with a type parameter: its root binding or temporary, or a projection
+    /// over it.
+    fn place_param_origin(&self, place: &Place) -> bool {
+        let root = match &place.base {
+            crate::ir::PlaceBase::Local(name) => self.graph.locals.iter().find(|local| &local.name == name).map(|local| &local.ty),
+            crate::ir::PlaceBase::Param(name) => self.graph.params.iter().find(|param| &param.name == name).map(|param| &param.ty),
+            crate::ir::PlaceBase::Temp(temp) => self.graph.temps.get(*temp as usize),
+            _ => None,
+        };
+        root.is_some_and(types::contains_param)
+    }
+
+    /// True when a value is read through storage, or a value, the
+    /// declaration typed with a type parameter.
+    fn value_param_origin(&self, value: &crate::ir::Value) -> bool {
+        match &value.kind {
+            ValueKind::Place(place) => self.place_param_origin(place),
+            ValueKind::Temp(temp) => self.graph.temps.get(*temp as usize).is_some_and(types::contains_param),
+            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
+                types::contains_param(&base.ty) || self.value_param_origin(base)
+            }
+            ValueKind::Unary { operand, .. } => types::contains_param(&operand.ty) || self.value_param_origin(operand),
+            ValueKind::Materialize { value: inner, .. } => self.value_param_origin(inner),
+            _ => false,
+        }
     }
 
     /// The error for a decision whose concrete type is unresolved.

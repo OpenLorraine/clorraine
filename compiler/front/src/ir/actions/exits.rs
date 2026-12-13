@@ -148,7 +148,7 @@ impl Planner<'_, '_, '_> {
             if self.owns(&ret) {
                 let source = self.value_type(value);
                 if self.owns(&source) {
-                    self.return_source_clears(&Planner::operand(site, &[0]), value, &mut ops);
+                    self.source_clears(&Planner::operand(site, &[0]), value, &mut ops);
                 }
             }
         }
@@ -163,7 +163,7 @@ impl Planner<'_, '_, '_> {
 
     /// The emptying of a returned or stored source: a place, a projection of
     /// storage, a raw read's pointee, or the owned fields of a literal.
-    pub(super) fn return_source_clears(&self, site: &OperandSite, value: &Value, ops: &mut Vec<Operation>) {
+    pub(super) fn return_source_clears(&mut self, site: &OperandSite, value: &Value, ops: &mut Vec<Operation>) {
         if value_moves_pointee(value) {
             ops.push(Operation::Clear {
                 target: Target::Pointee(site.clone()),
@@ -197,7 +197,7 @@ impl Planner<'_, '_, '_> {
                         let mut path = site.path.clone();
                         path.push(index as u32);
                         let field_site = Planner::operand(site, &path);
-                        self.return_source_clears(&field_site, field, ops);
+                        self.source_clears(&field_site, field, ops);
                     }
                 }
             }
@@ -272,8 +272,9 @@ impl Planner<'_, '_, '_> {
             return Ok(None);
         };
         let ret = self.slots.substitute(&self.graph.ret);
+        let recorded = self.graph.ret.clone();
         Ok(self
-            .release(site, &ret)?
+            .decide(site, &recorded, &ret, false)?
             .map(|recipe| super::ResultContinuation { recipe, gate }))
     }
 }
