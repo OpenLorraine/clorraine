@@ -104,3 +104,36 @@ Save and restore the outer builder across `own/lower.rs:1964–2025`; the
 lifted builder owns its own records. Keep real defer lowering, including
 its region, distinct from checking that body at each exit. Reused numeric
 IDs must never inherit an obligation from an abandoned graph.
+
+## Phase 2 interface (runtime, AR-03)
+
+Recorded at phase 2 start so the specification tests and the implementation
+share one contract. Module `clc_front::ir::concrete` (`clc::ir::concrete`).
+
+- `prepare(loaded, sema, ownership) -> Result<ConcreteProgram, PreparationError>`
+  runs only on a diagnostics-clean full analysis. The driver calls it after
+  analysis and before `codegen::emit` in every build mode; an `Err` is an
+  internal compiler error (panic, exit 101, no `-o` file). Legacy emission is
+  unchanged and does not read the result until phase 4.
+- `ConcreteProgram::bodies()` lists every emitted body once, in emission
+  order: non-generic declared functions in module and item order, then generic
+  instances in recorded order, then lifted lambdas in ownership order (one
+  shared body, or one per recorded enclosing specialization). An unused
+  generic has no body.
+- `ConcreteBody`: `origin()` (`Declared { module, name }`,
+  `Instance { module, name, ordinal }`, `Lifted { site, enclosing }` where
+  `enclosing` is the enclosing instance's symbol key when specialized);
+  `function()` is the index of the shared graph in `ownership.functions`
+  (instances of one declaration share it); `key()` is the existing symbol key
+  (`None` for declared and shared lifted bodies); `bindings()`; the concrete
+  `param_types()`, `return_type()`, `local_types()` and `temp_types()`
+  (substituted, closure types tagged with the instance, opaque temps resolved
+  from their producers where the existing printer resolves them); and
+  `operand_type(OperandSite)` for an operand whose concrete type differs
+  from its recorded one.
+- `prepare_body(types, function, bindings, key)` prepares one hand-built
+  graph. A parameter, return, local or temp whose substituted type still
+  names a type parameter is a `PreparationError` naming the function and the
+  slot, in debug and release. An `Unknown` temp with no resolving producer
+  stays `Unknown` here; phase 3 requires an answer only where an operation
+  needs one.
