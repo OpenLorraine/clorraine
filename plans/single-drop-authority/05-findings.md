@@ -317,3 +317,28 @@ fail on the d571c906 planner and pass after the fixes; the per-arm tests use
 the new interface. A full `cargo test --workspace --no-fail-fast` in the
 container had no planning error; its four failures were the host-built
 `target/debug/clorraine` (GLIBC_2.39), not test failures.
+
+### Re-review of 915e6069
+
+RV-001, RV-004, RV-006, RV-007 and RV-008 closed; RV-002 and RV-003 had
+remaining arm forms and RV-005 its ST-04 part. Dispositions:
+
+| ID | Finding | Disposition |
+|---|---|---|
+| N-1 🟠 | Raw-deref arm had no self-alias alternative; `consumed_range` missed owned derefs and intrinsic/template/closure children | Fixed: raw-pointer arms are `RestoreWhenSameAddress`; `consumes_saved` counts owned derefs and walks those children |
+| N-2 🟠 | Fixed-array destination: storage arms lacked the run-time comparison | Fixed: every storage arm into a fixed array compares addresses |
+| N-3 🟠 | Struct-literal arm emptied only raw-pointee fields | Fixed: every owned field empties its source; conditional fields plan their own arms |
+| N-4 🟠 | Address alternative required a nameable saved place | Fixed: gated on the store having a save; an unnameable destination counts any materialized place as a possible consumption |
+| N-5 🟠 | Impl test planned a rejected program and pinned a comparison the printer lacks | Fixed: `plan_mutated` asserts no errors; array-literal self-read is `Stage{0}`, `SaveOld{1}`, `Store`, `Clear{Saved(0)}`, `ReleaseSaved{1}` (03-02 amended) |
+| N-6 🟡 | Type-parameter origin ignored `EnvField`/`DerefTemp` and several value kinds | Fixed |
+| N-7 🟡 | Initializers ignored a missing deleter | Fixed: planning error |
+| RV-005 (ST-04) | Store rows missing | `compiler/tests/concrete_actions_stores_spec_test.rs`, 16 tests by an independent author; 3.1.1 reopened until it lands |
+| 4.2.3/4.2.10 | Initializer comparison scope and independence | 4.2.3 defers initializer comparison to 4.2.10; 4.2.10 follows the 03-02 rules, events only compare |
+
+The stores suite found one more planner gap and a printer defect: a move
+from a projection through a raw local pointer to the destination's own
+aggregate (`w.xs = p.xs`, `p: raw Wrap = &w`). The printer releases first and
+the moved value is lost (exit 254 instead of 0). The plan now saves, stores,
+empties the source, compares addresses and releases the save; the printer
+shape is recorded on #129 (comment) and in `docs/known-limitations.md`.
+The new impl tests for N-2, N-3 and N-4 fail on the 915e6069 planner.

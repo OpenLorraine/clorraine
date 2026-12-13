@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-13 16:03
-> **Progress**: 20/51 tasks (39%)
+> **Last Updated**: 2026-12-13 16:43
+> **Progress**: 19/51 tasks (37%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: `e274d5bc` (reviewed plan `23274626` plus the #291 and #306 corrections); original emission baseline `f6893613`
@@ -82,7 +82,7 @@ a green gate. Keep #147 open.
 > **Phase baseline tree**: bd2f647066ce68c4427cecabe594097f0426cfa2
 > **Expected modifications**: `compiler/front/src/ir/actions*`, `compiler/front/src/ir/concrete*`, `compiler/front/src/{ir,own}*.rs` (planning inputs), `compiler/src/driver.rs`, `compiler/tests/concrete_actions_{spec,impl}_test.rs`, `compiler/cbackend/src/codegen/test_support.rs` (read-only helper access), plan documents, `codeops/file-size-decisions.md` · scope mode: strict
 
-- [x] 3.1.1 [spec-author] Extend ST-02 and write ST-04/05 and ST-10 missing decision controls in `concrete_actions_spec_test.rs`; show absent operations fail in debug and release. ✅ (completed: 2026-12-13 15:34; 24 tests; red with only E0432 (clc::ir::actions missing) in debug and release)
+- [~] 3.1.1 [spec-author] Extend ST-02 and write ST-04/05 and ST-10 missing decision controls in `concrete_actions_spec_test.rs`; show absent operations fail in debug and release. ⏳ (implemented: 2026-12-13 16:43; 24 tests (E0432-red in debug and release); reopened at the checkpoint review: the missing ST-04 store rows land in concrete_actions_stores_spec_test.rs (independent author); the ST-05 initializer rows move to 4.2.10)
 - [x] 3.2.1 Encode ordered operations and concrete parameter forms in `ir/actions.rs` (03-02, AR-04). ✅ (completed: 2026-12-13 16:03; verified 2026-12-13: ST-02/04/05/10 24/24 debug+release, impl 8/8, front 483, boundary 67; 11,728-job ICE sweep clean; emission-diff 2133 identical)
 - [x] 3.2.2 Build field, element and deleter recipes in `ir/actions/recipes.rs`; check ST-05 targets. ✅ (completed: 2026-12-13 16:03; verified 2026-12-13: ST-02/04/05/10 24/24 debug+release, impl 8/8, front 483, boundary 67; 11,728-job ICE sweep clean; emission-diff 2133 identical)
 - [x] 3.2.3 Compute roots, costs and normal/forced helper inventories in `ir/actions/helpers.rs`; verify expression legality separately. ✅ (completed: 2026-12-13 16:03; verified 2026-12-13: ST-02/04/05/10 24/24 debug+release, impl 8/8, front 483, boundary 67; 11,728-job ICE sweep clean; emission-diff 2133 identical; the helper plan lives with the recipes in `ir/actions/recipes.rs`)
@@ -101,14 +101,14 @@ a green gate. Keep #147 open.
 - [ ] 4.1.1 [spec-author] Write ST-06/07 mutation controls for `codegen/shadow.rs` and ST-12 runtime suites. Record red behavior before any fixes.
 - [ ] 4.2.1 Pass the expected manifest through `backend.rs` and `backend/ALLOWLIST`; compare independently collected actual events in `codegen/shadow.rs` (03-03, AR-05).
 - [ ] 4.2.2 Instrument actual body, store, clear and exit paths in `function.rs`, `guards.rs`, `cleanup.rs`; test suppressed walks.
-- [ ] 4.2.3 Capture committed expression, helper and initializer events in `expr.rs`, `drop.rs`, `program.rs`; run ST-06 and the first ST-07 replay.
+- [ ] 4.2.3 Capture committed expression, helper and initializer events in `expr.rs`, `drop.rs`, `program.rs`; run ST-06 and the first ST-07 replay. Initializer events are compared from 4.2.10 on, once the initializer plan exists.
 - [ ] 4.2.4 Record every disagreement in `05-findings.md`; correct candidate errors at their source and apply AR-02 before any legacy change.
 - [ ] 4.2.5 Correct #183 in `function.rs` and the relevant release logic; run aggregate replacement and alias controls under ASan.
 - [ ] 4.2.6 Correct #303 in `cleanup.rs`; run early, sibling and nested exits under strict C.
 - [ ] 4.2.7 Correct #304 at normal switch clause exits in `own/statements.rs` and cleanup rendering; check fallthrough, last label, explicit exit and warning controls.
 - [ ] 4.2.8 Correct #305 at false exits and shared flat break exits in `own/loops.rs` and cleanup rendering; check structured break and continue under ASan. Confirm ST-12 green.
 - [ ] 4.2.9 Correct the remaining #306 shapes (pinned lend of a conditional of `T` reads, a fresh-call arm, an `&&` loop condition) through the per-instance actions: a non-owning selection where the consumer lends, the arm move where it owns; keep evaluation order (AR-02 #306 note).
-- [ ] 4.2.10 Build the full module initializer plan in `ir/actions/initializers.rs` (pins, residuals, field transfers, release order, indirect and closure call modes; 03-02 Initializers) against the instrumented initializer events; [spec-author] write the ST-05 initializer rows first (07 ST-05 and its additional controls).
+- [ ] 4.2.10 Build the full module initializer plan in `ir/actions/initializers.rs` (pins, residuals, field transfers, release order, indirect and closure call modes; 03-02 Initializers) following the 03-02 initializer rules; [spec-author] write the ST-05 initializer rows first (07 ST-05 and its additional controls). The instrumented initializer events are used only to compare, never to derive the plan.
 - [ ] 4.3.1 Replay ST-07 with the real negative control and clean build. Require zero unresolved differences and full C review before checkpoint.
 
 **Verify (gate)**: `make gate BASE=<phase 4 baseline>`

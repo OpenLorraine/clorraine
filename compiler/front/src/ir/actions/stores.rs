@@ -48,8 +48,10 @@ impl Planner<'_, '_, '_> {
                 value,
                 ArmDestination {
                     target: Some(&place),
-                    saved: Some(target),
+                    saved: true,
+                    place: Some(target),
                     element: element_target,
+                    fixed_array: ty.is_fixed_array(),
                 },
             );
             return Ok(Some(vec![
@@ -67,11 +69,21 @@ impl Planner<'_, '_, '_> {
             let reads_target = value_reads_base(value, target)
                 || value_reads_named_binding(value)
                 || value_reads_alias(value)
-                || value_reads_raw_deref(value);
+                || value_reads_raw_deref(value)
+                || self.value_reads_through_raw(value);
             if matches!(value.kind, ValueKind::Call { .. }) {
                 ops.push(Operation::Stage { slot: 0 });
                 ops.push(Operation::Release { target: place.clone(), recipe });
                 ops.push(Operation::Store { target: place, transfer: true });
+            } else if reads_target && matches!(value.kind, ValueKind::ArrayLit { .. }) {
+                // A literal that reads the destination is evaluated into a
+                // staged array first; the old bytes are then saved, the staged
+                // elements move in, and the save is released.
+                ops.push(Operation::Stage { slot: 0 });
+                ops.push(Operation::SaveOld { slot: 1, target: place.clone() });
+                ops.push(Operation::Store { target: place, transfer: true });
+                ops.push(Operation::Clear { target: Target::Saved(0) });
+                ops.push(Operation::ReleaseSaved { slot: 1, recipe });
             } else if reads_target {
                 ops.push(Operation::SaveOld { slot: 0, target: place.clone() });
                 ops.push(Operation::Store { target: place.clone(), transfer: true });
@@ -98,6 +110,7 @@ impl Planner<'_, '_, '_> {
         // owned storage is a fixed-array field).
         let moves_pointee = value_moves_pointee(value);
         let reads_target = value_reads_base(value, target)
+            || self.value_reads_through_raw(value)
             || (element_target && moves_pointee)
             || (element_target && (value_reads_named_binding(value) || value_reads_alias(value)))
             || (matches!(target.base, PlaceBase::DerefTemp { .. })
@@ -171,6 +184,18 @@ impl Planner<'_, '_, '_> {
         // The same place on both sides is already where the value belongs.
         if owned && target == source {
             return Ok(Vec::new());
+        }
+        // A source reached through a raw pointer may be the destination
+        // itself: the old value is saved, the source moves in and is emptied,
+        // and the addresses decide whether the save is released or emptied.
+        if let (Some(recipe), true) = (release, owned && self.value_reads_through_raw(&Value::new(source_ty.clone(), ValueKind::Place(source.clone())))) {
+            return Ok(vec![
+                Operation::SaveOld { slot: 0, target: destination.clone() },
+                Operation::Store { target: destination.clone(), transfer: true },
+                Operation::Clear { target: Target::Place(source.clone()) },
+                Operation::CompareAddresses { target: destination, source: Target::Place(source.clone()) },
+                Operation::ReleaseSaved { slot: 0, recipe },
+            ]);
         }
         let mut ops = Vec::new();
         let runtime_source =
@@ -250,8 +275,10 @@ impl Planner<'_, '_, '_> {
                 value,
                 ArmDestination {
                     target: Some(&pointee),
-                    saved: saved.as_ref(),
+                    saved: true,
+                    place: saved.as_ref(),
                     element: true,
+                    fixed_array: ty.is_fixed_array(),
                 },
             );
             return Ok(vec![
@@ -291,6 +318,7 @@ impl Planner<'_, '_, '_> {
         if value_reads_named_binding(value)
             || value_reads_alias(value)
             || value_moves_pointee(value)
+            || self.value_reads_through_raw(value)
             || self.element_store_reads_old_value(pointer, value)
         {
             // The right side may read the element through another base, so
@@ -350,8 +378,10 @@ impl Planner<'_, '_, '_> {
                     value,
                     ArmDestination {
                         target: None,
-                        saved: None,
+                        saved: false,
+                        place: None,
                         element: false,
+                        fixed_array: false,
                     },
                 );
             }

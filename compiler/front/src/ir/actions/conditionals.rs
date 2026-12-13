@@ -13,7 +13,7 @@
 //! field by field; such a literal is staged before the old value is released
 //! when one of its fields may read that value.
 
-use super::analysis::{value_moves_pointee, value_reads_base};
+use super::analysis::{arm_has_storage_root, value_moves_pointee, value_reads_base};
 use super::{ArmEntry, ArmPlan, ConditionalPlan, Operation, Planner, Target};
 use crate::ir::concrete::OperandSite;
 use crate::ir::{Place, PlaceBase, Value, ValueKind};
@@ -25,12 +25,17 @@ pub(super) struct ArmDestination<'d> {
     /// The storage the arm is stored into, or `None` when a consumer (a
     /// callee, a return) takes the arm without a planned store.
     pub(super) target: Option<&'d Target>,
-    /// The destination place whose old value is held in save slot 0, when
-    /// the store saved it.
-    pub(super) saved: Option<&'d Place>,
+    /// True when the store keeps the destination's old value in save slot 0.
+    pub(super) saved: bool,
+    /// The destination place, when the store can name it; an arm spelled
+    /// exactly as this place restores the save.
+    pub(super) place: Option<&'d Place>,
     /// True when the destination is reached through an element or a pointer,
     /// so a projected arm may name it through another spelling.
     pub(super) element: bool,
+    /// True when the destination is a fixed array, whose every storage arm
+    /// may name it through another spelling.
+    pub(super) fixed_array: bool,
 }
 
 impl Planner<'_, '_, '_> {
@@ -50,11 +55,10 @@ impl Planner<'_, '_, '_> {
             path.push(step);
             self.leaf_arms(&Planner::operand(site, &path), arm, destination, &mut arms);
         }
-        let consumed_range = destination.saved.is_some_and(|saved| {
-            self.consumes_saved(condition, saved, false)
-                || self.consumes_saved(then_value, saved, false)
-                || self.consumes_saved(else_value, saved, false)
-        });
+        let consumed_range = destination.saved
+            && [condition.as_ref(), then_value.as_ref(), else_value.as_ref()]
+                .into_iter()
+                .any(|part| self.consumes_saved(part, destination.place, false));
         self.conditionals.insert(site.clone(), ConditionalPlan { arms, consumed_range });
     }
 
@@ -83,9 +87,10 @@ impl Planner<'_, '_, '_> {
             }
         };
         let mut operations = Vec::new();
-        let names_destination = destination
-            .saved
-            .is_some_and(|saved| matches!(&arm.kind, ValueKind::Place(place) if place == saved));
+        let names_destination = destination.saved
+            && destination
+                .place
+                .is_some_and(|saved| matches!(&arm.kind, ValueKind::Place(place) if place == saved));
         if names_destination {
             store(&mut operations);
             operations.push(Operation::Clear {
@@ -98,7 +103,15 @@ impl Planner<'_, '_, '_> {
             });
             return;
         }
-        let entry = if destination.saved.is_some() && destination.element && arm_is_projected_place(arm) {
+        // With a save, an arm that may be the destination through another
+        // spelling compares the two addresses: an element destination and a
+        // projected arm, a fixed-array destination and any storage arm, or a
+        // raw-pointer read, which may point at the destination.
+        let may_alias = destination.saved
+            && ((destination.element && arm_is_projected_place(arm))
+                || (destination.fixed_array && arm_has_storage_root(arm))
+                || value_moves_pointee(arm));
+        let entry = if may_alias {
             if let Some(target) = destination.target {
                 operations.push(Operation::CompareAddresses {
                     target: target.clone(),
@@ -113,14 +126,15 @@ impl Planner<'_, '_, '_> {
         match &arm.kind {
             // A fresh call result has no source to empty.
             ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {}
+            // A literal arm is built field by field, so every owned field
+            // empties its own source, and an owned conditional field moves
+            // only its chosen arm.
             ValueKind::StructLit { fields, .. } => {
                 for (index, (_, field)) in fields.iter().enumerate() {
-                    if value_moves_pointee(field) && self.owns(&self.value_type(field)) {
+                    if self.owns(&self.value_type(field)) {
                         let mut path = site.path.clone();
                         path.push(index as u32);
-                        operations.push(Operation::Clear {
-                            target: Target::Pointee(Planner::operand(site, &path)),
-                        });
+                        self.source_clears(&Planner::operand(site, &path), field, &mut operations);
                     }
                 }
             }
@@ -133,10 +147,12 @@ impl Planner<'_, '_, '_> {
         });
     }
 
-    /// True when evaluating `value` may consume part of the storage `saved`
-    /// names before the chosen arm is stored: an owning `take` inside a
-    /// materialization, or a materialized place over the same base.
-    fn consumes_saved(&self, value: &Value, saved: &Place, materialized: bool) -> bool {
+    /// True when evaluating `value` may consume part of the saved destination
+    /// before the chosen arm is stored: an owning `take` inside a
+    /// materialization, a materialized place over the same base (any
+    /// materialized place when the destination has no nameable place), or a
+    /// read through a raw pointer of an owned value.
+    fn consumes_saved(&self, value: &Value, saved: Option<&Place>, materialized: bool) -> bool {
         match &value.kind {
             ValueKind::Materialize {
                 value: inner,
@@ -158,12 +174,23 @@ impl Planner<'_, '_, '_> {
                     || self.consumes_saved(then_value, saved, materialized)
                     || self.consumes_saved(else_value, saved, materialized)
             }
-            ValueKind::Place(place) => materialized && place.base == saved.base,
+            ValueKind::Place(place) => materialized && saved.is_none_or(|saved| place.base == saved.base),
             ValueKind::Member { base, .. } => self.consumes_saved(base, saved, materialized),
             ValueKind::Index { base, index } => {
                 self.consumes_saved(base, saved, materialized) || self.consumes_saved(index, saved, materialized)
             }
-            ValueKind::Unary { operand, .. } => self.consumes_saved(operand, saved, materialized),
+            ValueKind::Unary { op, operand } => {
+                (matches!(op, crate::ast::UnaryOp::Deref) && self.owns(&self.value_type(value)))
+                    || self.consumes_saved(operand, saved, materialized)
+            }
+            ValueKind::Intrinsic { args, .. } => args.iter().any(|arg| self.consumes_saved(arg, saved, materialized)),
+            ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
+                crate::ir::ValuePiece::Literal(_) => false,
+                crate::ir::ValuePiece::Placeholder { value: inner, .. } => self.consumes_saved(inner, saved, materialized),
+            }),
+            ValueKind::Closure { captures, .. } => {
+                captures.iter().any(|capture| self.consumes_saved(capture, saved, materialized))
+            }
             ValueKind::Binary { left, right, .. } => {
                 self.consumes_saved(left, saved, materialized) || self.consumes_saved(right, saved, materialized)
             }
@@ -303,8 +330,10 @@ impl Planner<'_, '_, '_> {
                     field,
                     ArmDestination {
                         target: Some(&destination),
-                        saved: None,
+                        saved: false,
+                        place: None,
                         element: false,
+                        fixed_array: false,
                     },
                 );
             } else if value_moves_pointee(field) {

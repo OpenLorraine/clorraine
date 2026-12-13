@@ -60,8 +60,10 @@ impl Planner<'_, '_, '_> {
                 inner,
                 ArmDestination {
                     target: Some(&target),
-                    saved: None,
+                    saved: false,
+                    place: None,
                     element: false,
+                    fixed_array: false,
                 },
             );
             leaf_places(inner, &mut arm_sources);

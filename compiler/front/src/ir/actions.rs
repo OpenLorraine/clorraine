@@ -376,7 +376,7 @@ pub fn plan(
         };
         bodies.push(planner.plan()?);
     }
-    let initializers = initializers::plan(loaded, sema, ownership, &builder, &mut table);
+    let initializers = initializers::plan(loaded, sema, ownership, &builder, &mut table)?;
     Ok(ActionPlan {
         bodies,
         initializers,
@@ -621,17 +621,37 @@ impl Planner<'_, '_, '_> {
         self.release(site, ty)
     }
 
+    /// True when `value` reads a projection through a binding of raw pointer
+    /// type (`p.xs` with `p: raw Wrap`): such a read may reach any storage,
+    /// the destination of the store included.
+    fn value_reads_through_raw(&self, value: &crate::ir::Value) -> bool {
+        analysis::value_reads_with(
+            value,
+            &|place| {
+                !place.projections.is_empty()
+                    && self.place_root_type(place).is_some_and(|ty| matches!(self.slots.substitute(ty).kind, types::TyKind::Raw(_)))
+            },
+            &|_| false,
+        )
+    }
+
+    /// The type the declaration gave the binding or temporary a place roots
+    /// at.
+    fn place_root_type<'p>(&'p self, place: &'p Place) -> Option<&'p Ty> {
+        match &place.base {
+            crate::ir::PlaceBase::Local(name) => self.graph.locals.iter().find(|local| &local.name == name).map(|local| &local.ty),
+            crate::ir::PlaceBase::Param(name) => self.graph.params.iter().find(|param| &param.name == name).map(|param| &param.ty),
+            crate::ir::PlaceBase::Temp(temp) => self.graph.temps.get(*temp as usize),
+            crate::ir::PlaceBase::EnvField { ty, .. } | crate::ir::PlaceBase::DerefTemp { ty, .. } => Some(ty),
+            crate::ir::PlaceBase::Global(_) => None,
+        }
+    }
+
     /// True when a place is reached through storage the declaration typed
     /// with a type parameter: its root binding or temporary, or a projection
     /// over it.
     fn place_param_origin(&self, place: &Place) -> bool {
-        let root = match &place.base {
-            crate::ir::PlaceBase::Local(name) => self.graph.locals.iter().find(|local| &local.name == name).map(|local| &local.ty),
-            crate::ir::PlaceBase::Param(name) => self.graph.params.iter().find(|param| &param.name == name).map(|param| &param.ty),
-            crate::ir::PlaceBase::Temp(temp) => self.graph.temps.get(*temp as usize),
-            _ => None,
-        };
-        root.is_some_and(types::contains_param)
+        self.place_root_type(place).is_some_and(types::contains_param)
     }
 
     /// True when a value is read through storage, or a value, the
@@ -644,7 +664,17 @@ impl Planner<'_, '_, '_> {
                 types::contains_param(&base.ty) || self.value_param_origin(base)
             }
             ValueKind::Unary { operand, .. } => types::contains_param(&operand.ty) || self.value_param_origin(operand),
-            ValueKind::Materialize { value: inner, .. } => self.value_param_origin(inner),
+            ValueKind::Materialize { value: inner, .. }
+            | ValueKind::Cast { value: inner, .. }
+            | ValueKind::DiscardThen { value: inner, .. } => self.value_param_origin(inner),
+            ValueKind::Conditional {
+                then_value,
+                else_value,
+                ..
+            } => self.value_param_origin(then_value) || self.value_param_origin(else_value),
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Intrinsic { .. } => {
+                types::contains_param(&value.ty)
+            }
             _ => false,
         }
     }

@@ -504,6 +504,14 @@ fn plan_mutated(
             .map(|(path, text)| SourceFile { path: path.to_owned(), text: text.to_owned() })
             .collect();
         let mut analysis = analyze(Profile::Host, sources, Mode::Full, true);
+        let errors: Vec<String> = analysis
+            .diagnostics
+            .items()
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == clc::diag::Severity::Error)
+            .map(|diagnostic| format!("{} {}", diagnostic.code, diagnostic.message))
+            .collect();
+        assert!(errors.is_empty(), "the program compiles: {errors:?}");
         let loaded = analysis.loaded.take().expect("a loaded program");
         let (sema, mut ownership) = analysis.typed.take().expect("the program type-checks");
         mutate(&mut ownership);
@@ -571,12 +579,20 @@ func arrays(): i32 {
     a = yes() ? mk() : mk2();
     return 0;
 }
+func dupOf(s: String): String { return stringOf("d"); }
 func swapped(): i32 {
     let a: String[2] = mk();
-    a = [a[1], a[0]];
+    a = [stringOf("c"), dupOf(a[0])];
     return 0;
 }
-func main(): i32 { return pick(true) + carried(false) + arrays() + swapped() - 1; }
+func storages(flag: bool): i32 {
+    let a: String[2] = mk();
+    let b: String[2] = mk2();
+    let c: String[2] = mk();
+    a = flag ? b : c;
+    return 0;
+}
+func main(): i32 { return pick(true) + carried(false) + arrays() + swapped() + storages(true) - 1; }
 "#;
 
 /// An owned conditional store saves the old value, stores the chosen arm,
@@ -649,9 +665,9 @@ fn should_empty_only_the_chosen_arm_of_a_taken_conditional() {
     assert!(named(match &plan.arms[1].operations.last() { Some(actions::Operation::Clear { target }) => target, other => panic!("{other:?}") }, "t"));
 }
 
-/// An owned fixed-array conditional always saves; a fixed-array store whose
-/// right side reads the destination compares the addresses before releasing
-/// the save, so a self-copy empties the duplicate save instead.
+/// An owned fixed-array conditional always saves, and each of its storage
+/// arms compares addresses with the destination; an array literal that reads
+/// the destination is staged before the old array is saved.
 #[test]
 fn should_save_owned_fixed_array_conditionals_and_compare_self_reads() {
     let bodies = plan_mutated(vec![("conditionals.clo", CONDITIONALS)], |_| {}).expect("plans");
@@ -670,9 +686,29 @@ fn should_save_owned_fixed_array_conditionals_and_compare_self_reads() {
         assigns(statement, "a") && matches!(statement, Statement::Assign { value, .. } if matches!(value.kind, clc::ir::ValueKind::ArrayLit { .. }))
     });
     let ops = swapped.plan.operations(&site).expect("the store decides");
-    let compare = ops.iter().position(|op| matches!(op, actions::Operation::CompareAddresses { .. }));
-    let release = ops.iter().position(|op| matches!(op, actions::Operation::ReleaseSaved { .. }));
-    assert!(compare.is_some() && compare < release, "the addresses are compared before the save is released: {ops:?}");
+    assert!(
+        matches!(
+            ops,
+            [
+                actions::Operation::Stage { slot: 0 },
+                actions::Operation::SaveOld { slot: 1, .. },
+                actions::Operation::Store { .. },
+                actions::Operation::Clear { target: actions::Target::Saved(0) },
+                actions::Operation::ReleaseSaved { slot: 1, .. }
+            ]
+        ),
+        "a literal reading the destination is staged, then the old array saved: {ops:?}"
+    );
+    let storages = body("storages");
+    let site = statement_site(storages, |statement| {
+        assigns(statement, "a") && matches!(statement, Statement::Assign { value, .. } if matches!(value.kind, clc::ir::ValueKind::Conditional { .. }))
+    });
+    let arms = &storages.plan.conditional(&below(&site, &[0])).expect("arms").arms;
+    assert!(
+        arms.iter().all(|arm| arm.entry == actions::ArmEntry::RestoreWhenSameAddress
+            && matches!(arm.operations.first(), Some(actions::Operation::CompareAddresses { .. }))),
+        "every storage arm into a fixed array compares addresses: {arms:?}"
+    );
 }
 
 const LITERALS: &str = r#"
@@ -858,4 +894,65 @@ fn should_match_the_printer_helper_inventory_across_the_corpus() {
         }
     }
     assert!(compared >= 60, "the corpus is compared: {compared} program and mode pairs");
+}
+
+const ARMS: &str = r#"
+module impl.arms;
+import { String, stringOf } from std.text;
+struct S { name: String; n: i32; }
+struct H { name: String; }
+func literals(flag: bool): i32 {
+    let a = stringOf("a");
+    let b = stringOf("b");
+    let s = S { name: stringOf("s"), n: 0 };
+    s = flag ? S { name: a, n: 1 } : S { name: b, n: 2 };
+    return s.n;
+}
+func through(flag: bool): i32 {
+    let h = H { name: stringOf("h") };
+    let t = stringOf("t");
+    unsafe {
+        let p: raw H = &h;
+        (*p).name = flag ? h.name : t;
+    }
+    return 0;
+}
+func main(): i32 { return literals(true) + through(false) - 1; }
+"#;
+
+/// A struct-literal arm empties the source of every owned field it moves,
+/// on its own path only.
+#[test]
+fn should_empty_the_owned_field_sources_of_a_literal_arm() {
+    let bodies = plan_mutated(vec![("arms.clo", ARMS)], |_| {}).expect("plans");
+    let literals = &bodies.iter().find(|(name, _)| name == "literals").expect("literals").1;
+    let site = statement_site(literals, |statement| {
+        assigns(statement, "s") && matches!(statement, Statement::Assign { value, .. } if matches!(value.kind, clc::ir::ValueKind::Conditional { .. }))
+    });
+    let arms = &literals.plan.conditional(&below(&site, &[0])).expect("arms").arms;
+    let cleared = |arm: &actions::ArmPlan, local: &str| {
+        arm.operations.iter().any(|op| matches!(op, actions::Operation::Clear { target: actions::Target::Place(place) } if matches!(&place.base, PlaceBase::Local(name) if name == local)))
+    };
+    assert_eq!(arms.len(), 2);
+    assert!(cleared(&arms[0], "a") && !cleared(&arms[0], "b"), "the first arm empties only a: {arms:?}");
+    assert!(cleared(&arms[1], "b") && !cleared(&arms[1], "a"), "the second arm empties only b: {arms:?}");
+}
+
+/// A store through a pointer whose place cannot be named still saves, and a
+/// projected arm compares addresses with the destination.
+#[test]
+fn should_compare_a_projected_arm_with_an_unnamed_pointer_destination() {
+    let bodies = plan_mutated(vec![("arms.clo", ARMS)], |_| {}).expect("plans");
+    let through = &bodies.iter().find(|(name, _)| name == "through").expect("through").1;
+    let site = statement_site(through, |statement| {
+        matches!(statement, Statement::StorePointer { value, .. } if matches!(value.kind, clc::ir::ValueKind::Conditional { .. }))
+            || matches!(statement, Statement::Assign { value, .. } if matches!(value.kind, clc::ir::ValueKind::Conditional { .. }))
+    });
+    let path: &[u32] = match &through.graph.blocks[site.block].statements[match site.position { clc::ir::concrete::Position::Statement(i) => i, _ => unreachable!() }].statement {
+        Statement::StorePointer { .. } => &[1],
+        _ => &[0],
+    };
+    let plan = through.plan.conditional(&below(&site, path)).expect("arms");
+    let projected = plan.arms.iter().find(|arm| arm.entry == actions::ArmEntry::RestoreWhenSameAddress);
+    assert!(projected.is_some(), "the projected arm compares addresses: {:?}", plan.arms);
 }

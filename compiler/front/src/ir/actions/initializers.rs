@@ -60,13 +60,18 @@ impl InitializerPlan {
 }
 
 /// Plans every module-level initializer, in module and item order.
+///
+/// # Errors
+///
+/// A handle released in an initializer whose deleter cannot be named is a
+/// planning error naming the module and the binding.
 pub(super) fn plan(
     loaded: &Loaded,
     sema: &SemaOutput,
     ownership: &OwnershipOutput,
     builder: &recipes::Builder<'_>,
     table: &mut RecipeTable,
-) -> Vec<InitializerPlan> {
+) -> Result<Vec<InitializerPlan>, super::PlanningError> {
     let mut plans = Vec::new();
     for module in loaded.modules.values() {
         for item in &module.items {
@@ -88,7 +93,15 @@ pub(super) fn plan(
                 let release = if ty.is_unknown() || crate::types::contains_param(&ty) {
                     None
                 } else if recipes::needs_release(&sema.table, &ty) {
-                    builder.recipe(table, &ty)
+                    let recipe = builder.recipe(table, &ty);
+                    if let Some(handle) = table.missing_deleter.take() {
+                        return Err(super::PlanningError {
+                            function: format!("{}::{name} (initializer)", module.name),
+                            site: None,
+                            message: format!("the handle {handle} has no deleter to release it with"),
+                        });
+                    }
+                    recipe
                 } else {
                     None
                 };
@@ -108,7 +121,7 @@ pub(super) fn plan(
             });
         }
     }
-    plans
+    Ok(plans)
 }
 
 /// The declared parameter modes of a named callee: a function of the module

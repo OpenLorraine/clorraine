@@ -224,6 +224,16 @@ share one contract. Module `clc_front::ir::actions` (`clc::ir::actions`).
   `Store`, `ReleaseSaved{0}` for an owned conditional store.
 - `CompareAddresses` on an equal pair runs nothing that follows, except that
   a save slot the following operations would release is emptied instead.
+- Fixed-array replacement that may read the destination: an array
+  literal is staged first (`Stage{0}`, `SaveOld{1}`, `Store`,
+  `Clear{Saved(0)}`, `ReleaseSaved{1}`), with no address comparison, because
+  its elements are evaluated before the old bytes are saved. Any other
+  self-reading value (a raw read, an alias) saves, stores, empties its
+  sources, then compares the source and destination addresses before
+  `ReleaseSaved`, so a self-copy empties the duplicate save. With a save,
+  every arm of an owned conditional that may be the destination through
+  another spelling (a projected arm into an element, any storage arm into a
+  fixed array, a raw-pointer read) is `RestoreWhenSameAddress`.
 
 ## Inventory coverage (phase 3 checkpoint)
 
