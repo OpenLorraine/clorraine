@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-13 15:33
-> **Progress**: 12/50 tasks (24%)
+> **Last Updated**: 2026-12-13 15:34
+> **Progress**: 13/50 tasks (26%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: `e274d5bc` (reviewed plan `23274626` plus the #291 and #306 corrections); original emission baseline `f6893613`
@@ -79,8 +79,10 @@ a green gate. Keep #147 open.
 ## Phase 3: Operation planning
 
 > **Reasoning**: xhigh — resolve concrete ownership independently of emission
+> **Phase baseline tree**: bd2f647066ce68c4427cecabe594097f0426cfa2
+> **Expected modifications**: `compiler/front/src/ir/actions*`, `compiler/front/src/ir/concrete*`, `compiler/front/src/{ir,own}*.rs` (planning inputs), `compiler/src/driver.rs`, `compiler/tests/concrete_actions_{spec,impl}_test.rs`, `compiler/cbackend/src/codegen/test_support.rs` (read-only helper access), plan documents, `codeops/file-size-decisions.md` · scope mode: strict
 
-- [ ] 3.1.1 [spec-author] Extend ST-02 and write ST-04/05 and ST-10 missing decision controls in `concrete_actions_spec_test.rs`; show absent operations fail in debug and release.
+- [x] 3.1.1 [spec-author] Extend ST-02 and write ST-04/05 and ST-10 missing decision controls in `concrete_actions_spec_test.rs`; show absent operations fail in debug and release. ✅ (completed: 2026-12-13 15:34; 24 tests; red with only E0432 (clc::ir::actions missing) in debug and release)
 - [ ] 3.2.1 Encode ordered operations and concrete parameter forms in `ir/actions.rs` (03-02, AR-04).
 - [ ] 3.2.2 Build field, element and deleter recipes in `ir/actions/recipes.rs`; check ST-05 targets.
 - [ ] 3.2.3 Compute roots, costs and normal/forced helper inventories in `ir/actions/helpers.rs`; verify expression legality separately.
