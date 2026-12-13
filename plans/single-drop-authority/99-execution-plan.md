@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-13 20:59
-> **Progress**: 23/52 tasks (44%)
+> **Last Updated**: 2026-12-13 22:30
+> **Progress**: 26/52 tasks (50%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: `e274d5bc` (reviewed plan `23274626` plus the #291 and #306 corrections); original emission baseline `f6893613`
@@ -101,9 +101,9 @@ a green gate. Keep #147 open.
 
 - [x] 4.1.1 [spec-author] Write ST-06/07 mutation controls for `codegen/shadow.rs` and ST-12 runtime suites. Record red behavior before any fixes. ✅ (completed: 2026-12-13 20:46; shadow_comparison (16, E0432 red debug+release), shadow_replay (8: 6 red in debug, release green as required), approved_corrections (22: 17 red with the issue symptoms, 5 controls green))
 - [x] 4.2.1 Pass the expected manifest through `backend.rs` and `backend/ALLOWLIST`; compare independently collected actual events in `codegen/shadow.rs` (03-03, AR-05). ✅ (completed: 2026-12-13 20:52; ir::shadow manifest + SiteIndex, codegen::shadow::compare (LCS-aligned, per statement and per exit), facade + ALLOWLIST (45 ir entries); ST-06 16/16; boundary 67)
-- [~] 4.2.2 Instrument actual body, store, clear and exit paths in `function.rs`, `guards.rs`, `cleanup.rs`; test suppressed walks. ⏳ (implemented: 2026-12-13 20:59; recorder, exits, ladder expansion, drop registration, defer runs, driver switches landed; arm guards and nested operand paths in guards.rs and store paths still to attribute; activation controls green)
-- [ ] 4.2.3 Capture committed expression, helper and initializer events in `expr.rs`, `drop.rs`, `program.rs`; run ST-06 and the first ST-07 replay. Initializer events are compared from 4.2.10 on, once the initializer plan exists.
-- [ ] 4.2.4 Record every disagreement in `05-findings.md`; correct candidate errors at their source and apply AR-02 before any legacy change.
+- [x] 4.2.2 Instrument actual body, store, clear and exit paths in `function.rs`, `guards.rs`, `cleanup.rs`; test suppressed walks. ✅ (completed: 2026-12-13 22:30; instrumented body, store, clear, exit, ladder, defer and arm paths; suppressed walks record nothing (pending fragments commit only when written); ST-07 activation controls green)
+- [x] 4.2.3 Capture committed expression, helper and initializer events in `expr.rs`, `drop.rs`, `program.rs`; run ST-06 and the first ST-07 replay. Initializer events are compared from 4.2.10 on, once the initializer plan exists. ✅ (completed: 2026-12-13 22:30; expression-form releases and emptyings committed through pending fragments; helper calls recorded at the outermost drop; initializer events compared in 4.2.10)
+- [x] 4.2.4 Record every disagreement in `05-findings.md`; correct candidate errors at their source and apply AR-02 before any legacy change. ✅ (completed: 2026-12-13 22:30; every disagreement recorded in 05-findings; candidate rules corrected (exit drops, literal fields, temporaries, arms, fixed-array conditionals); non-AR-02 differences zero over the corpus (4 profiles x 2 modes) and 10,448 embedded-program jobs; #312 filed; emitted C identical)
 - [ ] 4.2.5 Correct #183 in `function.rs` and the relevant release logic; run aggregate replacement and alias controls under ASan.
 - [ ] 4.2.6 Correct #303 in `cleanup.rs`; run early, sibling and nested exits under strict C.
 - [ ] 4.2.7 Correct #304 at normal switch clause exits in `own/statements.rs` and cleanup rendering; check fallthrough, last label, explicit exit and warning controls.
