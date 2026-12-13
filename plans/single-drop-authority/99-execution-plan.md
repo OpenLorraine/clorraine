@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-13 22:30
-> **Progress**: 26/52 tasks (50%)
+> **Last Updated**: 2026-12-13 22:35
+> **Progress**: 27/52 tasks (52%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: `e274d5bc` (reviewed plan `23274626` plus the #291 and #306 corrections); original emission baseline `f6893613`
@@ -104,7 +104,7 @@ a green gate. Keep #147 open.
 - [x] 4.2.2 Instrument actual body, store, clear and exit paths in `function.rs`, `guards.rs`, `cleanup.rs`; test suppressed walks. ✅ (completed: 2026-12-13 22:30; instrumented body, store, clear, exit, ladder, defer and arm paths; suppressed walks record nothing (pending fragments commit only when written); ST-07 activation controls green)
 - [x] 4.2.3 Capture committed expression, helper and initializer events in `expr.rs`, `drop.rs`, `program.rs`; run ST-06 and the first ST-07 replay. Initializer events are compared from 4.2.10 on, once the initializer plan exists. ✅ (completed: 2026-12-13 22:30; expression-form releases and emptyings committed through pending fragments; helper calls recorded at the outermost drop; initializer events compared in 4.2.10)
 - [x] 4.2.4 Record every disagreement in `05-findings.md`; correct candidate errors at their source and apply AR-02 before any legacy change. ✅ (completed: 2026-12-13 22:30; every disagreement recorded in 05-findings; candidate rules corrected (exit drops, literal fields, temporaries, arms, fixed-array conditionals); non-AR-02 differences zero over the corpus (4 profiles x 2 modes) and 10,448 embedded-program jobs; #312 filed; emitted C identical)
-- [ ] 4.2.5 Correct #183 in `function.rs` and the relevant release logic; run aggregate replacement and alias controls under ASan.
+- [x] 4.2.5 Correct #183 in `function.rs` and the relevant release logic; run aggregate replacement and alias controls under ASan. ✅ (completed: 2026-12-13 22:35; emitter: a struct that needs a drop emits it on replacement (drop.rs emits_drop); ST-12 #183 tests green (4); C differs in exactly the 11 #183 programs (10,448-job host diff vs c4ad5d6d), each diff the old-element release)
 - [ ] 4.2.6 Correct #303 in `cleanup.rs`; run early, sibling and nested exits under strict C.
 - [ ] 4.2.7 Correct #304 at normal switch clause exits in `own/statements.rs` and cleanup rendering; check fallthrough, last label, explicit exit and warning controls.
 - [ ] 4.2.8 Correct #305 at false exits and shared flat break exits in `own/loops.rs` and cleanup rendering; check structured break and continue under ASan. Confirm ST-12 green.

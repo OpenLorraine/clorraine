@@ -384,9 +384,11 @@ impl<'a> Emitter<'a> {
     /// which cannot be assigned, so a fixed-array assignment is routed to its
     /// own byte-copy path before this decision is reached. That path keeps the
     /// old value with a byte copy of its own, so the no-scratch answer here
-    /// stays correct.
+    /// stays correct. A struct is assignable whatever its fields are, so a
+    /// struct that needs a drop — including one whose only owners sit in a
+    /// fixed-array field — releases its old value on replacement.
     pub(super) fn emits_drop(&self, ty: &Ty) -> bool {
-        self.needs_drop(ty) && self.types.emits_drop(ty)
+        self.needs_drop(ty) && (self.types.emits_drop(ty) || matches!(ty.kind, TyKind::Struct(..)))
     }
 
     /// True when a value of this type needs a drop.

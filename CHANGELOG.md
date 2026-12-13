@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- Reassigning a struct whose only owned storage is a fixed-array field
+  (`struct H { xs: String[1]; }`, `v = mk();`) releases the old elements
+  before the store instead of leaking them, also for nested aggregates and
+  when the right side reads the old value (#183).
 - An owned `String` passed to a `take` parameter of type `str` is no longer
   leaked. The callee receives only a view, so the caller now keeps the
   `String` and releases it at the end of its scope instead of clearing it

@@ -591,3 +591,13 @@ narrowed — concrete_actions_impl 11/12, concrete_actions_stores 3/4,
 probe.alias.
 
 Filed as [#312](https://github.com/OpenLorraine/clorraine/issues/312); known-limitations row added (docs and site). The plan mirrors the current behavior; a fix needs an AR-02 ruling or waits until after G2.
+
+## Correction #183 (4.2.5)
+
+`Emitter::emits_drop` now holds for every struct that needs a drop, so a
+struct whose only owners sit in a fixed-array field releases its old value on
+replacement. ST-12 #183 tests: 4/4. Emitted C versus c4ad5d6d over the
+10,448-job host sweep (both helper modes): 22 jobs differ, exactly the 11
+programs the shadow comparison listed as #183; each diff adds the release of
+the old elements before the store (reviewed: `v1_production_readiness_spec_test-5`
+adds `FreeString(__cl_owned0.xs[i])` for both elements).
