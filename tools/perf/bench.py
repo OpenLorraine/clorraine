@@ -18,6 +18,7 @@ import importlib.metadata
 import json
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -52,6 +53,23 @@ M68K_RELEASE = M68K_BASE + [
     "-Wl,--gc-sections",
     "-s",
 ]
+
+# The vbcc leg links the same hosted-amiga C with the SDK's `vc`, as the
+# generated-C shape check does. The target configuration is named by its
+# path: vc's own lookup of the bare `+aos68k` name is unreliable in the SDK.
+VBCC_CONFIG = Path("/opt/amiga/bin/aos68k")
+VBCC_TARGET = f"+{VBCC_CONFIG}" if VBCC_CONFIG.is_file() else "+aos68k"
+VBCC_RELEASE = [
+    VBCC_TARGET,
+    "-c99",
+    "-O2",
+    "-cpu=68000",
+    "-I/opt/amiga/m68k-amigaos/ndk-include",
+]
+VBCC_LIBS = ["-lamiga", "-lmieee"]
+# The driver, compiler, assembler, and linker whose bytes identify the vbcc
+# toolchain; `vc -h` prints only a banner that does not change between builds.
+VBCC_TOOLS = ("vc", "vbccm68k", "vasmm68k_mot", "vlink")
 
 # Timeouts in seconds. A trace is much slower than a normal run.
 EMIT_TIMEOUT = 120
@@ -133,6 +151,36 @@ def toolchain() -> dict[str, str]:
         "vamos": vamos_version(),
         "python": platform.python_version(),
     }
+
+
+def file_sha256(path: Path) -> str:
+    """Return the SHA-256 of one file's bytes."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def vbcc_toolchain() -> str:
+    """Fingerprint the vbcc toolchain the size guard links with.
+
+    The identity names the SHA-256 of the driver, the compiler, the assembler,
+    the linker, and the target configuration, so a rebuilt tool or a changed
+    configuration makes two result documents incomparable. Any missing part
+    yields ``unknown``, which the comparison rejects.
+
+    This identity stays out of :func:`toolchain`: the compile-time and flag
+    audits share that function but never build with vbcc.
+
+    Example: ``vc=1f…e2 vbccm68k=07…8c vasmm68k_mot=1d…02 vlink=88…01 aos68k=c7…32``.
+    """
+    parts = []
+    for tool in VBCC_TOOLS:
+        located = shutil.which(tool)
+        if located is None:
+            return "unknown"
+        parts.append(f"{tool}={file_sha256(Path(located))}")
+    if not VBCC_CONFIG.is_file():
+        return "unknown"
+    parts.append(f"{VBCC_CONFIG.name}={file_sha256(VBCC_CONFIG)}")
+    return " ".join(parts)
 
 
 def compiler_identity(clc: Path, compiler_git: str | None) -> dict[str, str]:
@@ -393,6 +441,7 @@ def measure(
     host_release_bin = run_dir / "host-release"
     amiga_debug_bin = run_dir / "amiga-debug"
     amiga_release_bin = run_dir / "amiga-release"
+    amiga_vbcc_bin = run_dir / "amiga-vbcc"
     build_step(["cc", *HOST_DEBUG, "-o", str(host_debug_bin), str(host_c)], HOST_BUILD_TIMEOUT)
     build_step(["cc", *HOST_RELEASE, "-o", str(host_release_bin), str(host_c)], HOST_BUILD_TIMEOUT)
     build_step(
@@ -401,6 +450,12 @@ def measure(
     )
     build_step(
         ["m68k-amigaos-gcc", *M68K_RELEASE, "-o", str(amiga_release_bin), str(amiga_c), "-lamiga", "-lm"],
+        M68K_BUILD_TIMEOUT,
+    )
+    # The size guard counts the linked vbcc text of the same translation unit;
+    # the binary is measured, not run.
+    build_step(
+        ["vc", *VBCC_RELEASE, "-o", str(amiga_vbcc_bin), str(amiga_c), *VBCC_LIBS],
         M68K_BUILD_TIMEOUT,
     )
 
@@ -444,6 +499,7 @@ def measure(
         "m68k_debug": size_sections(amiga_debug_bin),
         "m68k_release": size_sections(amiga_release_bin),
         "m68k_release_bytes": binary_bytes(amiga_release_bin),
+        "vbcc_release": size_sections(amiga_vbcc_bin),
         "instructions_raw": instructions,
         "duration_ms": amiga_duration_ns // 1_000_000,
         "trace_duration_ms": (
@@ -518,7 +574,7 @@ def command_run(args: argparse.Namespace) -> int:
         "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "compiler": compiler_identity(clc, args.compiler_git),
         "harness_git": harness_git(),
-        "toolchain": toolchain(),
+        "toolchain": {**toolchain(), "vbcc": vbcc_toolchain()},
         "runs": runs,
         "profiles": {"host": "host", "m68k": "hosted-amiga"},
         "flags": {
@@ -526,6 +582,7 @@ def command_run(args: argparse.Namespace) -> int:
             "host_release": " ".join(HOST_RELEASE),
             "m68k_debug": " ".join(M68K_DEBUG),
             "m68k_release": " ".join(M68K_RELEASE),
+            "vbcc_release": " ".join(VBCC_RELEASE + VBCC_LIBS),
         },
         "calibration": calibration,
         "benchmarks": results,
@@ -558,6 +615,41 @@ def require_same(base: dict[str, object], head: dict[str, object], field: str) -
         raise HarnessError(
             f"cannot compare: {field} differs ({base.get(field)!r} vs {head.get(field)!r})"
         )
+
+
+# The two result-document fields that identify the vbcc leg. Both must be
+# known on both sides before any vbcc size is compared.
+VBCC_IDENTITY_FIELDS = (("toolchain", "vbcc"), ("flags", "vbcc_release"))
+
+
+def require_vbcc_identity(document: dict[str, object], file: str) -> None:
+    """Reject a document whose vbcc toolchain or flags are not recorded.
+
+    A document written before the vbcc guard existed, or on a host without
+    the SDK, has no usable identity; comparing it would hide a toolchain
+    change. Two such documents are rejected even when their values match.
+    """
+    for section_name, key in VBCC_IDENTITY_FIELDS:
+        nested = document.get(section_name)
+        value = nested.get(key) if isinstance(nested, dict) else None
+        if not isinstance(value, str) or not value.strip() or value.strip() == "unknown":
+            raise HarnessError(
+                f"{file}: {section_name}.{key} is missing or unknown; regenerate "
+                "both documents with the current harness in the SDK container "
+                "(make bench-base COMMIT=<base>, then make bench)"
+            )
+
+
+def vbcc_text(document: dict[str, object], name: str) -> int | None:
+    """Read a benchmark's linked vbcc text bytes, or None when not a positive integer."""
+    benchmarks = document["benchmarks"]
+    assert isinstance(benchmarks, dict)
+    entry = benchmarks.get(name)
+    nested = entry.get("vbcc_release") if isinstance(entry, dict) else None
+    value = nested.get("text") if isinstance(nested, dict) else None
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None
+    return value
 
 
 def metric(document: dict[str, object], name: str, field: str) -> int | None:
@@ -654,6 +746,8 @@ def command_compare(args: argparse.Namespace) -> int:
     """Compare two result documents under the invariants and --require entries."""
     base = load_document(path(args.base))
     head = load_document(path(args.head))
+    require_vbcc_identity(base, args.base)
+    require_vbcc_identity(head, args.head)
     for field in ("toolchain", "runs", "flags", "profiles"):
         require_same(base, head, field)
     base_benchmarks = base["benchmarks"]
@@ -686,6 +780,18 @@ def command_compare(args: argparse.Namespace) -> int:
             failures.append(f"{name}: missing m68k .text")
         elif head_t > base_t * 1.01:
             failures.append(f"{name}: .text {head_t} > {base_t} * 1.01")
+        # The vbcc text guard compares integer products, so the 1% bound is
+        # exact: 10,000 may grow to 10,100 bytes but not to 10,101.
+        base_v = vbcc_text(base, name)
+        head_v = vbcc_text(head, name)
+        if base_v is None or head_v is None:
+            failures.append(
+                f"{name}: missing or invalid vbcc .text "
+                f"(base {base_v if base_v is not None else 'n/a'}, "
+                f"head {head_v if head_v is not None else 'n/a'})"
+            )
+        elif 100 * head_v > 101 * base_v:
+            failures.append(f"{name}: vbcc .text {head_v} > {base_v} * 1.01")
         rows.append(
             (
                 name,
@@ -693,6 +799,8 @@ def command_compare(args: argparse.Namespace) -> int:
                 head_i,
                 base_t,
                 head_t,
+                base_v,
+                head_v,
                 base_benchmarks[name].get("host_release_median_ns"),
                 head_benchmarks[name].get("host_release_median_ns"),
             )
@@ -721,16 +829,19 @@ def command_compare(args: argparse.Namespace) -> int:
             )
 
     print(f"{'benchmark':<14}{'base ins':>12}{'head ins':>12}{'delta':>9}"
-          f"{'base .text':>12}{'head .text':>12}{'delta':>9}")
-    for name, b_i, h_i, b_t, h_t, _, _ in rows:
+          f"{'base .text':>12}{'head .text':>12}{'delta':>9}"
+          f"{'base vbcc':>12}{'head vbcc':>12}{'delta':>9}")
+    for name, b_i, h_i, b_t, h_t, b_v, h_v, _, _ in rows:
         print(
             f"{name:<14}{b_i if b_i is not None else 'n/a':>12}"
             f"{h_i if h_i is not None else 'n/a':>12}{format_delta(b_i, h_i):>9}"
             f"{b_t if b_t is not None else 'n/a':>12}"
             f"{h_t if h_t is not None else 'n/a':>12}{format_delta(b_t, h_t):>9}"
+            f"{b_v if b_v is not None else 'n/a':>12}"
+            f"{h_v if h_v is not None else 'n/a':>12}{format_delta(b_v, h_v):>9}"
         )
     print("\n        host base ms  host head ms   C base   C head   C delta  (host advisory)")
-    for name, _, _, _, _, base_host, head_host in rows:
+    for name, _, _, _, _, _, _, base_host, head_host in rows:
         base_c = metric(base, name, "c_bytes")
         head_c = metric(head, name, "c_bytes")
         print(

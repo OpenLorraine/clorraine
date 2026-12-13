@@ -41,10 +41,22 @@ def make_document(
         "label": label,
         "compiler": {"git": "test", "sha256": "test", "path": "test", "version": "test"},
         "harness_git": "test",
-        "toolchain": {"host_cc": toolchain, "m68k_gcc": toolchain, "vamos": toolchain, "python": "3"},
+        "toolchain": {
+            "host_cc": toolchain,
+            "m68k_gcc": toolchain,
+            "vamos": toolchain,
+            "python": "3",
+            "vbcc": toolchain,
+        },
         "runs": runs,
         "profiles": {"host": "host", "m68k": "hosted-amiga"},
-        "flags": {"host_debug": "x", "host_release": "x", "m68k_debug": "x", "m68k_release": "x"},
+        "flags": {
+            "host_debug": "x",
+            "host_release": "x",
+            "m68k_debug": "x",
+            "m68k_release": "x",
+            "vbcc_release": "x",
+        },
         "calibration": {"instructions": 10, "host_release_ns": 1},
         "benchmarks": {
             "sieve": {
@@ -60,6 +72,7 @@ def make_document(
                 "host_release_net_ns": 1,
                 "m68k_debug": {"text": text, "data": 1, "bss": 1},
                 "m68k_release": {"text": text, "data": 1, "bss": 1},
+                "vbcc_release": {"text": text, "data": 1, "bss": 1},
                 "instructions_raw": instructions,
                 "instructions_net": instructions,
                 "output_sha256": output,
@@ -77,6 +90,7 @@ def make_document(
                 "host_release_net_ns": 1,
                 "m68k_debug": {"text": text, "data": 1, "bss": 1},
                 "m68k_release": {"text": text, "data": 1, "bss": 1},
+                "vbcc_release": {"text": text, "data": 1, "bss": 1},
                 "instructions_raw": instructions,
                 "instructions_net": instructions,
                 "output_sha256": output,
@@ -516,6 +530,82 @@ class MeasureTests(unittest.TestCase):
                 }
             ),
             {"instructions": 3, "host_release_ns": 4},
+        )
+
+
+class VbccIdentityTests(unittest.TestCase):
+    """The vbcc identity fingerprints the toolchain and stays benchmark-local."""
+
+    def fake_tools(self, directory: Path, missing: str | None = None) -> Path:
+        """Write one fake file per vbcc tool and return the configuration path."""
+        for tool in bench.VBCC_TOOLS:
+            if tool != missing:
+                (directory / tool).write_bytes(tool.encode())
+        config = directory / "aos68k"
+        config.write_bytes(b"config")
+        return config
+
+    def identity(self, directory: Path, config: Path) -> str:
+        """Compute the identity with the tools resolved inside ``directory``."""
+
+        def which(tool: str) -> str | None:
+            candidate = directory / tool
+            return str(candidate) if candidate.is_file() else None
+
+        with mock.patch.object(bench.shutil, "which", side_effect=which), \
+             mock.patch.object(bench, "VBCC_CONFIG", config):
+            return bench.vbcc_toolchain()
+
+    def test_identity_names_every_part_by_content(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            config = self.fake_tools(directory)
+            identity = self.identity(directory, config)
+            for tool in bench.VBCC_TOOLS:
+                self.assertIn(f"{tool}={bench.file_sha256(directory / tool)}", identity)
+            self.assertIn(f"aos68k={bench.file_sha256(config)}", identity)
+            (directory / "vlink").write_bytes(b"rebuilt")
+            self.assertNotEqual(self.identity(directory, config), identity)
+
+    def test_a_missing_tool_or_configuration_is_unknown(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            config = self.fake_tools(directory, missing="vasmm68k_mot")
+            self.assertEqual(self.identity(directory, config), "unknown")
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            self.fake_tools(directory)
+            self.assertEqual(self.identity(directory, directory / "absent"), "unknown")
+
+    def test_shared_toolchain_leaves_vbcc_out(self) -> None:
+        with mock.patch.object(bench, "tool_version", return_value="t"):
+            self.assertNotIn("vbcc", bench.toolchain())
+
+    def test_run_records_the_vbcc_identity_and_flags(self) -> None:
+        measured = {"instructions_raw": None, "host_release_ns": 1}
+        with tempfile.TemporaryDirectory(dir=bench.BUILD.parent) as temporary:
+            output = Path(temporary) / "perf" / "doc.json"
+            args = argparse.Namespace(
+                label="t",
+                out=str(output),
+                clc="clc",
+                runs=1,
+                bench=["sieve"],
+                no_trace=True,
+                compiler_git="0" * 40,
+            )
+            with mock.patch.object(bench, "BUILD", output.parent), \
+                 mock.patch.object(bench, "measure", return_value=dict(measured)), \
+                 mock.patch.object(bench, "compiler_identity", return_value={}), \
+                 mock.patch.object(bench, "toolchain", return_value={"host_cc": "t"}), \
+                 mock.patch.object(bench, "vbcc_toolchain", return_value="vc=1"), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(bench.command_run(args), 0)
+            document = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual(document["toolchain"], {"host_cc": "t", "vbcc": "vc=1"})
+        self.assertEqual(
+            document["flags"]["vbcc_release"],
+            " ".join(bench.VBCC_RELEASE + bench.VBCC_LIBS),
         )
 
 

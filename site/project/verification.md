@@ -28,7 +28,7 @@ or complete AmigaOS coverage.
 | `make run-fault-amiga` | Runs the runtime-fault programs under `vamos` on both hosted Amiga profiles and asserts the fault line, a nonzero exit, and that no memory or library open is left behind |
 | `make sdk-a500-fault-cleanup` | Boots an A500 with Kickstart 1.3, runs programs that fault (in the main program or a worker task), return without releasing, or are stopped with Ctrl-C while they hold OS resources, and checks that each leaves the system state as it found it |
 | `make bench-shape` | Builds the generated-C shape fixture with m68k GCC, vbcc, and the freestanding profile |
-| `make bench-compare` | Enforces the benchmark invariants and the 1% no-regression guard |
+| `make bench-compare` | Enforces the benchmark invariants and the 1% no-regression guard, including linked vbcc text |
 | `make verify` | The full acceptance run: the fast gate plus UBSan, benchmark shape, the Amiga SDK gates, differential, FS-UAE corpus, and runtime faults |
 | `make vscode-check` | Type-checks, tests, packages, audits, and smoke-tests the VS Code extension |
 
@@ -91,8 +91,11 @@ not a substitute for it.
 ## Performance
 
 `make bench` records generated-C size, m68k section sizes, host time, and a
-streamed `vamos` instruction count. `make bench-compare` checks the invariants
-and a 1% no-regression guard.
+streamed `vamos` instruction count, and links each program with vbcc to
+record its text size. `make bench-compare` checks the invariants and a 1%
+no-regression guard on instructions, GCC `.text`, and vbcc `.text`; both
+documents must come from the same harness and vbcc toolchain, so regenerate
+the base with `make bench-base COMMIT=<base>` after a harness or SDK change.
 
 Instruction counts are guest CPU instructions, not bus cycles. They are useful
 for deterministic comparisons, not for claiming hardware performance.

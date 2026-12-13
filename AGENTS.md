@@ -144,10 +144,10 @@ path needs a different leg.
 | `make sdk-a1200-rtg` | Boot A1200/KS3.1 with Picasso96 and FS-UAE UAEGFX, assert the 32-bit RTG report and PPM capture, and write `docs/amiga-sdk/a1200-rtg.png` |
 | `make sdk-a4000-rtg-piv` | Boot A4000/KS3.1 with Picasso96, the emulated Picasso IV Zorro III card, and the 7.4 flash ROM, assert the 24-bit RTG report and PPM capture, and write `docs/amiga-sdk/a4000-rtg-piv.png` |
 | `cargo test --workspace` | Rust tests; run inside the container via `make check` |
-| `make bench` | Trace the benchmark suite in the pinned container and write `build/perf/head.json` |
+| `make bench` | Trace the benchmark suite in the pinned container and write `build/perf/head.json`, including each program's linked vbcc text size |
 | `make bench-fast` | Same suite without the m68k trace; writes `build/perf/head-fast.json` |
 | `make bench-base COMMIT=…` | Build the base `clc` from a commit and write `build/perf/base.json`; retains `build/perf/base-clc` |
-| `make bench-compare` | Enforce the comparison invariants and any declared `REQUIRE` expectations between `base.json` and `head.json`; empty `REQUIRE` checks the 1% no-regression guard only |
+| `make bench-compare` | Enforce the comparison invariants and any declared `REQUIRE` expectations between `base.json` and `head.json`; empty `REQUIRE` checks the 1% no-regression guard only (instructions, GCC `.text`, and linked vbcc `.text`); both documents must record the same known vbcc toolchain and flags, so regenerate an older base with `make bench-base` |
 | `make bench-flags` | Run the same-compiler old-vs-GC-vs-shipped flag audit, assert the size/runtime floors, and write `build/perf/flags.json` |
 | `make bench-compile` | Measure release `clc` wall time and peak RSS on the spec corpus, benchmarks, large examples, and generated inputs; write `build/perf/compile-head.json` |
 | `make bench-test` | Harness unit tests; also part of `make check` |
