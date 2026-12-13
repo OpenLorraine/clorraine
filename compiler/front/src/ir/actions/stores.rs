@@ -71,23 +71,34 @@ impl Planner<'_, '_, '_> {
                 || value_reads_alias(value)
                 || value_reads_raw_deref(value)
                 || self.raw_read_may_reach(target, value);
-            if matches!(value.kind, ValueKind::Call { .. }) {
+            if matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. }) {
                 ops.push(Operation::Stage { slot: 0 });
                 ops.push(Operation::Release { target: place.clone(), recipe });
                 ops.push(Operation::Store { target: place, transfer: true });
-            } else if reads_target && matches!(value.kind, ValueKind::ArrayLit { .. }) {
+            } else if let (true, ValueKind::ArrayLit { elements, .. }) = (reads_target, &value.kind) {
                 // A literal that reads the destination is evaluated into a
-                // staged array first; the old bytes are then saved, the staged
+                // staged array first, each element moving its source as it is
+                // stored there; the old bytes are then saved, the staged
                 // elements move in, and the save is released.
                 ops.push(Operation::Stage { slot: 0 });
-                ops.push(Operation::SaveOld { slot: 1, target: place.clone() });
+                self.plan_array_elements(&value_site, None, &Target::Saved(0), &ty, elements, &mut ops)?;
+                let slot = super::conditionals::next_slot(&ops);
+                ops.push(Operation::SaveOld { slot, target: place.clone() });
                 ops.push(Operation::Store { target: place, transfer: true });
                 ops.push(Operation::Clear { target: Target::Saved(0) });
-                ops.push(Operation::ReleaseSaved { slot: 1, recipe });
-            } else if reads_target {
-                // The comparison comes before the source is emptied: a
-                // source that is the destination keeps its value and the
-                // duplicate save is emptied instead of released.
+                ops.push(Operation::ReleaseSaved { slot, recipe });
+            } else if let ValueKind::ArrayLit { elements, .. } = &value.kind {
+                // The old elements are released, then every element is stored
+                // in place and moves its source.
+                ops.push(Operation::Release { target: place.clone(), recipe });
+                ops.push(Operation::Store { target: place.clone(), transfer: true });
+                self.plan_array_elements(&value_site, Some(target), &place, &ty, elements, &mut ops)?;
+            } else if reads_target && self.raw_read_may_reach(target, value) {
+                // A projection read through a raw pointer may be the
+                // destination itself: the comparison comes before the source
+                // is emptied, so a source that is the destination keeps its
+                // value and the duplicate save is emptied instead of
+                // released.
                 ops.push(Operation::SaveOld { slot: 0, target: place.clone() });
                 ops.push(Operation::Store { target: place.clone(), transfer: true });
                 ops.push(Operation::CompareAddresses {
@@ -95,6 +106,19 @@ impl Planner<'_, '_, '_> {
                     source: value_storage(&value_site, value),
                 });
                 self.source_clears(&value_site, value, &mut ops);
+                ops.push(Operation::ReleaseSaved { slot: 0, recipe });
+            } else if reads_target {
+                // Any other right side that may read the destination is
+                // copied in and its sources emptied before the addresses are
+                // compared; equal addresses empty the duplicate save instead
+                // of releasing it.
+                ops.push(Operation::SaveOld { slot: 0, target: place.clone() });
+                ops.push(Operation::Store { target: place.clone(), transfer: true });
+                self.source_clears(&value_site, value, &mut ops);
+                ops.push(Operation::CompareAddresses {
+                    target: place,
+                    source: value_storage(&value_site, value),
+                });
                 ops.push(Operation::ReleaseSaved { slot: 0, recipe });
             } else {
                 ops.push(Operation::Release { target: place.clone(), recipe });
@@ -172,13 +196,25 @@ impl Planner<'_, '_, '_> {
     }
 
     /// An adopted temporary: the consumer owns the value, so the previous
-    /// value is never released.
-    pub(super) fn plan_adopt(&mut self, target: &Place) -> Vec<Operation> {
+    /// value is never released. A literal only statements can fill is zeroed
+    /// and stored field by field, each field moving its source.
+    pub(super) fn plan_adopt(
+        &mut self,
+        site: &OperandSite,
+        target: &Place,
+        value: &Value,
+    ) -> Result<Vec<Operation>, PlanningError> {
         let ty = self.place_type(target);
-        vec![Operation::Store {
+        let mut ops = vec![Operation::Store {
             target: Target::Place(target.clone()),
             transfer: self.owns(&ty),
-        }]
+        }];
+        if let ValueKind::StructLit { name, fields } = &value.kind {
+            if self.literal_needs_stores(name, fields) {
+                self.plan_literal_fields(&Planner::operand(site, &[0]), target, fields, &mut ops)?;
+            }
+        }
+        Ok(ops)
     }
 
     /// A transfer from one place to another.
@@ -331,10 +367,41 @@ impl Planner<'_, '_, '_> {
                     source: Target::Pointee(value_site.clone()),
                 });
             }
-            ops.push(Operation::SaveOld { slot: 0, target: pointee.clone() });
-            ops.push(Operation::Store { target: pointee, transfer: true });
-            self.source_clears(&value_site, value, &mut ops);
-            ops.push(Operation::ReleaseSaved { slot: 0, recipe });
+            match &value.kind {
+                // A call fills a staged array before the old elements are
+                // released.
+                ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {
+                    ops.push(Operation::Stage { slot: 0 });
+                    ops.push(Operation::Release { target: pointee.clone(), recipe });
+                    ops.push(Operation::Store { target: pointee, transfer: true });
+                }
+                // A literal is staged element by element, then the old
+                // elements are saved, the staged ones move in, and the save
+                // is released.
+                ValueKind::ArrayLit { elements, .. } => {
+                    let stage = super::conditionals::next_slot(&ops);
+                    ops.push(Operation::Stage { slot: stage });
+                    self.plan_array_elements(&value_site, None, &Target::Saved(stage), &ty, elements, &mut ops)?;
+                    let slot = super::conditionals::next_slot(&ops);
+                    ops.push(Operation::SaveOld { slot, target: pointee.clone() });
+                    ops.push(Operation::Store { target: pointee, transfer: true });
+                    ops.push(Operation::Clear { target: Target::Saved(stage) });
+                    ops.push(Operation::ReleaseSaved { slot, recipe });
+                }
+                // Any other value is copied in and its sources emptied; the
+                // addresses then decide whether the save is a duplicate of
+                // the value, emptied, or the old value, released.
+                _ => {
+                    ops.push(Operation::SaveOld { slot: 0, target: pointee.clone() });
+                    ops.push(Operation::Store { target: pointee.clone(), transfer: true });
+                    self.source_clears(&value_site, value, &mut ops);
+                    ops.push(Operation::CompareAddresses {
+                        target: pointee,
+                        source: value_storage(&value_site, value),
+                    });
+                    ops.push(Operation::ReleaseSaved { slot: 0, recipe });
+                }
+            }
             return Ok(ops);
         }
         if value_reads_named_binding(value)
@@ -415,6 +482,123 @@ impl Planner<'_, '_, '_> {
         self.return_source_clears(site, value, ops);
     }
 
+    /// The work of storing an array literal's elements one by one into
+    /// `target`, or into the unnamed storage `whole` (a staged array, the
+    /// caller's result) when there is no place, in element order.
+    ///
+    /// A row of a multi-extent array is itself an array store: a literal row
+    /// stores its elements, a call row is staged and released over the old
+    /// row, a conditional row keeps the old row in a save while its chosen
+    /// arm moves in, and any other owned row releases the old row and moves
+    /// its source. An element literal with fields only statements can fill
+    /// stores its fields; an owned conditional element keeps the old element
+    /// in a save while its chosen arm moves in; every other owned element
+    /// moves its source as it is stored, a temporary included. Save slots
+    /// continue the site's numbering.
+    pub(super) fn plan_array_elements(
+        &mut self,
+        site: &OperandSite,
+        target: Option<&Place>,
+        whole: &Target,
+        ty: &Ty,
+        elements: &[Value],
+        ops: &mut Vec<Operation>,
+    ) -> Result<(), PlanningError> {
+        let crate::types::TyKind::Array { element, extents } = &ty.kind else {
+            return Ok(());
+        };
+        let row_ty = (extents.len() > 1).then(|| Ty::array((**element).clone(), extents[1..].to_vec()));
+        let element_ty = row_ty.clone().unwrap_or_else(|| (**element).clone());
+        for (index, value) in elements.iter().enumerate() {
+            let mut path = site.path.clone();
+            path.push(index as u32);
+            let element_site = Planner::operand(site, &path);
+            let place = target.map(|target| {
+                let mut place = target.clone();
+                place.projections.push(Projection::Element(Some(index)));
+                place.ty = element_ty.clone();
+                place
+            });
+            let destination = place.clone().map_or_else(|| whole.clone(), Target::Place);
+            let slot = super::conditionals::next_slot(ops);
+            if row_ty.is_some() {
+                if let ValueKind::ArrayLit { elements: row, .. } = &value.kind {
+                    self.plan_array_elements(&element_site, place.as_ref(), whole, &element_ty, row, ops)?;
+                    continue;
+                }
+                let Some(recipe) = self.release(&element_site, &element_ty)? else {
+                    ops.push(Operation::Store { target: destination, transfer: false });
+                    continue;
+                };
+                match &value.kind {
+                    ValueKind::Conditional { .. } => {
+                        ops.push(Operation::SaveOld { slot, target: destination.clone() });
+                        self.plan_arms(
+                            &element_site,
+                            value,
+                            ArmDestination {
+                                target: Some(&destination),
+                                saved: true,
+                                place: place.as_ref(),
+                                element: false,
+                                fixed_array: true,
+                            },
+                        );
+                        ops.push(Operation::Store { target: destination, transfer: true });
+                        ops.push(Operation::ReleaseSaved { slot, recipe });
+                    }
+                    ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {
+                        ops.push(Operation::Stage { slot });
+                        ops.push(row_release(&destination, recipe));
+                        ops.push(Operation::Store { target: destination, transfer: true });
+                    }
+                    _ => {
+                        ops.push(row_release(&destination, recipe));
+                        ops.push(Operation::Store { target: destination, transfer: true });
+                        self.source_clears(&element_site, value, ops);
+                    }
+                }
+                continue;
+            }
+            if let (ValueKind::StructLit { name, fields }, Some(place)) = (&value.kind, place.as_ref()) {
+                if self.literal_needs_stores(name, fields) {
+                    self.plan_literal_fields(&element_site, place, fields, ops)?;
+                    continue;
+                }
+            }
+            if !self.owns(&element_ty) {
+                ops.push(Operation::Store { target: destination, transfer: false });
+                continue;
+            }
+            if matches!(value.kind, ValueKind::Conditional { .. }) {
+                let Some(recipe) = self.release(&element_site, &element_ty)? else {
+                    continue;
+                };
+                ops.push(Operation::SaveOld { slot, target: destination.clone() });
+                self.plan_arms(
+                    &element_site,
+                    value,
+                    ArmDestination {
+                        target: Some(&destination),
+                        saved: true,
+                        place: place.as_ref(),
+                        element: false,
+                        fixed_array: false,
+                    },
+                );
+                ops.push(Operation::Store { target: destination, transfer: true });
+                ops.push(Operation::ReleaseSaved { slot, recipe });
+                continue;
+            }
+            ops.push(Operation::Store { target: destination, transfer: true });
+            let saved = self.clear_temps;
+            self.clear_temps = true;
+            self.source_clears(&element_site, value, ops);
+            self.clear_temps = saved;
+        }
+        Ok(())
+    }
+
     /// True when an owning store's value cannot observe the destination's old
     /// value, so the old value may be released before the value is evaluated.
     pub(super) fn store_value_is_stable(&self, target: &Place, value: &Value) -> bool {
@@ -462,6 +646,15 @@ impl Planner<'_, '_, '_> {
             &|place| self.types.reaches_storage(&self.place_type(place), views),
             &|temp| self.types.reaches_storage(&self.value_type(temp), views),
         )
+    }
+}
+
+/// The release of an array row's old value: the row itself, or the staged
+/// array the row belongs to.
+fn row_release(destination: &Target, recipe: super::RecipeId) -> Operation {
+    match destination {
+        Target::Saved(slot) => Operation::ReleaseSaved { slot: *slot, recipe },
+        target => Operation::Release { target: target.clone(), recipe },
     }
 }
 

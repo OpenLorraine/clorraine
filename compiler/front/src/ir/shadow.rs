@@ -141,80 +141,57 @@ pub fn manifest(program: &ConcreteProgram, plan: &ActionPlan) -> Manifest {
                 })
                 .collect();
             let in_defer = |block: usize| defer_ranges.iter().any(|&(root, end)| block >= root && block < end);
+            // The innermost deferred body a block belongs to.
+            let defer_root = |block: usize| {
+                defer_ranges
+                    .iter()
+                    .filter(|&&(root, end)| block >= root && block < end)
+                    .map(|&(root, _)| root)
+                    .max()
+            };
             let mut deferred_events: std::collections::BTreeMap<usize, Vec<Event>> = std::collections::BTreeMap::new();
-            for ((block, position), mut sites) in statements {
+            let deferred_returns = deferred_value_returns(body_plan);
+            for ((block, position), sites) in statements {
+                // A block no path reaches is never written.
+                if body_plan.unreached(block) {
+                    continue;
+                }
                 let mut statement_events = Vec::new();
-                let events = &mut statement_events;
-                // Nested materializations run before the operation that uses
-                // them, children before parents.
-                sites.sort_by(|left, right| execution_order(&left.path, &right.path));
                 let conditionals: Vec<&OperandSite> = body_plan
                     .conditional_sites()
                     .into_iter()
                     .filter(|site| site.block == block && site.position == position)
                     .collect();
-                for owner in &sites {
-                    let owned: Vec<&OperandSite> = conditionals
-                        .iter()
-                        .copied()
-                        .filter(|conditional| {
-                            sites
-                                .iter()
-                                .filter(|candidate| conditional.path.starts_with(&candidate.path))
-                                .max_by_key(|candidate| candidate.path.len())
-                                .is_some_and(|nearest| nearest.path == owner.path)
-                        })
-                        .collect();
-                    let ops = body_plan.operations(owner).unwrap_or_default();
-                    // A conditional's arms run where its owner stores the
-                    // chosen value, or first when the owner stores nothing.
-                    let store_at = ops.iter().position(|op| matches!(op, Operation::Store { .. }));
-                    let mut arms_done = owned.is_empty();
-                    if store_at.is_none() {
-                        push_arms(events, body_plan, &owned, &recipe_ty);
-                        arms_done = true;
-                    }
-                    for (index, op) in ops.iter().enumerate() {
-                        events.extend(event(owner, &[], None, op, &recipe_ty));
-                        if !arms_done && Some(index) == store_at {
-                            push_arms(events, body_plan, &owned, &recipe_ty);
-                            arms_done = true;
-                        }
-                    }
+                let statement = StatementWalk {
+                    plan: body_plan,
+                    sites: &sites,
+                    conditionals: &conditionals,
+                    recipe_ty: &recipe_ty,
+                    superseded: superseded_result(body_plan, block, position, &deferred_returns, in_defer(block))
+                        .map(&recipe_ty),
+                };
+                for root in sites.iter().filter(|site| statement.owner(site).is_none()) {
+                    statement.push(&mut statement_events, root, &[]);
                 }
-                match defer_ranges.iter().find(|&&(root, end)| block >= root && block < end) {
-                    Some(&(root, _)) if in_defer(block) => {
-                        deferred_events.entry(root).or_default().extend(statement_events)
-                    }
-                    _ => all_events.extend(statement_events),
+                match defer_root(block) {
+                    Some(root) => deferred_events.entry(root).or_default().extend(statement_events),
+                    None => all_events.extend(statement_events),
                 }
             }
-            for cleanup in body_plan.cleanups() {
-                for step in &cleanup.steps {
-                    match step {
-                        CleanupStep::Drop(site) => {
-                            let registration = body_plan.drop_registration(site);
-                            for op in drops.get(site).map(Vec::as_slice).unwrap_or_default() {
-                                all_events.extend(event(registration, &[], cleanup.marker.clone(), op, &recipe_ty));
-                            }
-                        }
-                        CleanupStep::Defer { block, .. } => all_events.push(Event {
-                            site: EventSite {
-                                block: *block,
-                                position: Position::Statement(0),
-                                path: Vec::new(),
-                                guard: Vec::new(),
-                                exit: cleanup.marker.clone(),
-                            },
-                            kind: EventKind::DeferRun,
-                            target: EventTarget::Pointee,
-                            ty: String::new(),
-                        }),
-                    }
-                    if let CleanupStep::Defer { block, .. } = step {
-                        all_events.extend(deferred_events.get(block).cloned().unwrap_or_default());
-                    }
-                }
+            // An exit inside a deferred body runs with every run of the body,
+            // like the body's statements.
+            let cleanups: Vec<&crate::ir::actions::ExitCleanup> =
+                body_plan.cleanups().iter().filter(|cleanup| !body_plan.unreached(cleanup.at.block)).collect();
+            let context = CleanupEvents {
+                cleanups: &cleanups,
+                drops: &drops,
+                deferred: &deferred_events,
+                plan: body_plan,
+                recipe_ty: &recipe_ty,
+                defer_root: &defer_root,
+            };
+            for cleanup in cleanups.iter().filter(|cleanup| defer_root(cleanup.at.block).is_none()) {
+                context.push(&mut all_events, cleanup, 0);
             }
             BodyEvents {
                 body: body_key(body),
@@ -225,39 +202,331 @@ pub fn manifest(program: &ConcreteProgram, plan: &ActionPlan) -> Manifest {
     Manifest { bodies }
 }
 
-/// Orders two operand paths of one statement as they run: a path before any
-/// path it extends (a child before its parent), siblings left to right.
-fn execution_order(left: &[u32], right: &[u32]) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    if left == right {
-        Ordering::Equal
-    } else if right.starts_with(left) {
-        Ordering::Greater
-    } else if left.starts_with(right) {
-        Ordering::Less
-    } else {
-        left.cmp(right)
-    }
+/// The events of exit cleanups, with each deferred body's statements and
+/// exits listed at every run of the body.
+struct CleanupEvents<'c> {
+    cleanups: &'c [&'c crate::ir::actions::ExitCleanup],
+    drops: &'c std::collections::BTreeMap<OperandSite, Vec<Operation>>,
+    deferred: &'c std::collections::BTreeMap<usize, Vec<Event>>,
+    plan: &'c crate::ir::actions::BodyPlan,
+    recipe_ty: &'c dyn Fn(crate::ir::actions::RecipeId) -> String,
+    defer_root: &'c dyn Fn(usize) -> Option<usize>,
 }
 
-/// Appends the arm events of the conditionals at `sites`, each guarded by its
-/// arm path below the conditional.
-fn push_arms(
-    events: &mut Vec<Event>,
-    body_plan: &crate::ir::actions::BodyPlan,
-    sites: &[&OperandSite],
-    recipe_ty: &dyn Fn(crate::ir::actions::RecipeId) -> String,
-) {
-    for site in sites {
-        if let Some(conditional) = body_plan.conditional(site) {
-            for arm in &conditional.arms {
-                let guard = arm.arm.path[site.path.len()..].to_vec();
-                for op in &arm.operations {
-                    events.extend(event(site, &guard, None, op, recipe_ty));
+impl CleanupEvents<'_> {
+    /// Appends the events of one exit's cleanup.
+    fn push(&self, events: &mut Vec<Event>, cleanup: &crate::ir::actions::ExitCleanup, depth: usize) {
+        for step in &cleanup.steps {
+            match step {
+                CleanupStep::Drop(site) => {
+                    let registration = self.plan.drop_registration(site);
+                    for op in self.drops.get(site).map(Vec::as_slice).unwrap_or_default() {
+                        events.extend(event(registration, &[], cleanup.marker.clone(), op, self.recipe_ty));
+                    }
+                }
+                CleanupStep::Defer { block, .. } => {
+                    events.push(Event {
+                        site: EventSite {
+                            block: *block,
+                            position: Position::Statement(0),
+                            path: Vec::new(),
+                            guard: Vec::new(),
+                            exit: cleanup.marker.clone(),
+                        },
+                        kind: EventKind::DeferRun,
+                        target: EventTarget::Pointee,
+                        ty: String::new(),
+                    });
+                    events.extend(self.deferred.get(block).cloned().unwrap_or_default());
+                    // A body that re-enters its own registration does not
+                    // run again: the depth bounds the expansion.
+                    if depth < 8 {
+                        for nested in self.cleanups.iter().filter(|nested| (self.defer_root)(nested.at.block) == Some(*block)) {
+                            self.push(events, nested, depth + 1);
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+/// The planned sites of one statement or terminator, walked in the order
+/// their events run.
+///
+/// A site's nested work runs where the site evaluates the operand that holds
+/// it: a store or fill evaluates its value where it stages or stores it,
+/// after a release that precedes the store, and every other site evaluates
+/// its operands first. A nested value whose temporary the site empties runs
+/// just before that emptying, because a literal moves each element or field
+/// as it stores it. An owned conditional's arms run where the site stores the
+/// chosen value (first when it stores nothing), and the nested work inside an
+/// arm runs on that arm's path, before the arm's own work.
+struct StatementWalk<'s> {
+    plan: &'s crate::ir::actions::BodyPlan,
+    sites: &'s [&'s OperandSite],
+    conditionals: &'s [&'s OperandSite],
+    recipe_ty: &'s dyn Fn(crate::ir::actions::RecipeId) -> String,
+    /// The superseded-result release of a value return, by its type key.
+    superseded: Option<String>,
+}
+
+impl StatementWalk<'_> {
+    /// The nearest planned site whose operand path strictly contains `path`.
+    fn owner_of(&self, path: &[u32]) -> Option<&OperandSite> {
+        self.sites
+            .iter()
+            .copied()
+            .filter(|candidate| candidate.path.len() < path.len() && path.starts_with(&candidate.path))
+            .max_by_key(|candidate| candidate.path.len())
+    }
+
+    /// The nearest planned site that owns `site`.
+    fn owner(&self, site: &OperandSite) -> Option<&OperandSite> {
+        self.owner_of(&site.path)
+    }
+
+    /// Appends the events of `owner` and of the work nested in it, each guarded
+    /// by `guard` and the arm path it runs on.
+    fn push(&self, events: &mut Vec<Event>, owner: &OperandSite, guard: &[u32]) {
+        let ops = self.plan.operations(owner).unwrap_or_default();
+        // A conditional belongs to the nearest site at or above its own path.
+        let conditional_sites: Vec<&OperandSite> = self
+            .conditionals
+            .iter()
+            .copied()
+            .filter(|site| {
+                site.path == owner.path
+                    || (!self.sites.iter().any(|other| other.path == site.path)
+                        && self.owner_of(&site.path).is_some_and(|found| found.path == owner.path))
+            })
+            .collect();
+        let children: Vec<&OperandSite> = self
+            .sites
+            .iter()
+            .copied()
+            .filter(|site| self.owner(site).is_some_and(|found| found.path == owner.path))
+            .collect();
+        // Nested work inside a leaf arm runs on that arm's path.
+        let in_arm = |child: &OperandSite| {
+            conditional_sites.iter().any(|site| {
+                self.plan.conditional(site).is_some_and(|plan| {
+                    plan.arms.iter().any(|arm| child.path.starts_with(&arm.arm.path))
+                })
+            })
+        };
+        let superseded = matches!(owner.position, Position::Terminator) && owner.path.is_empty();
+        let result = if superseded { self.superseded.clone() } else { None };
+        let value = self.plan.value_operand(owner);
+        let evaluated = |child: &OperandSite| value.is_some_and(|path| child.path.starts_with(path));
+        // Where the evaluated operand runs: at the first stage or store, or
+        // after the superseded-result release when the site has neither.
+        let eval_at = ops
+            .iter()
+            .position(|op| matches!(op, Operation::Stage { .. } | Operation::Store { .. }))
+            .unwrap_or(0);
+        let mut first = Vec::new();
+        let mut at_eval = Vec::new();
+        let mut before: Vec<(usize, &OperandSite)> = Vec::new();
+        for child in children.iter().copied().filter(|child| !in_arm(child)) {
+            let emptied = child_temp(self.plan, child).and_then(|temp| {
+                ops.iter().position(|op| matches!(op, Operation::Clear { target: Target::Temp(t) } if *t == temp))
+            });
+            match emptied {
+                Some(index) if index >= eval_at || !evaluated(child) => before.push((index, child)),
+                _ if evaluated(child) => at_eval.push(child),
+                _ => first.push(child),
+            }
+        }
+        for child in first {
+            self.push(events, child, guard);
+        }
+        if let Some(ty) = &result {
+            if value.is_none() {
+                events.push(result_event(owner, guard, ty));
+            }
+        }
+        // The arms of each conditional run at the store into its destination.
+        let arm_position = |site: &OperandSite| {
+            let plan = self.plan.conditional(site);
+            let target = plan.and_then(|plan| {
+                plan.arms.iter().flat_map(|arm| &arm.operations).find_map(|op| match op {
+                    Operation::Store { target, .. } => Some(target.clone()),
+                    _ => None,
+                })
+            });
+            target
+                .and_then(|target| ops.iter().position(|op| matches!(op, Operation::Store { target: stored, .. } if *stored == target)))
+                .or_else(|| ops.iter().position(|op| matches!(op, Operation::Store { .. })))
+        };
+        let mut pending_arms: Vec<(Option<usize>, &OperandSite)> =
+            conditional_sites.iter().map(|site| (arm_position(site), *site)).collect();
+        let mut eval_done = false;
+        let run_eval = |events: &mut Vec<Event>, eval_done: &mut bool| {
+            if *eval_done {
+                return;
+            }
+            *eval_done = true;
+            if let Some(ty) = &result {
+                if value.is_some() {
+                    events.push(result_event(owner, guard, ty));
+                }
+            }
+            for child in &at_eval {
+                self.push(events, child, guard);
+            }
+        };
+        if ops.is_empty() || !ops.iter().any(|op| matches!(op, Operation::Stage { .. } | Operation::Store { .. })) {
+            run_eval(events, &mut eval_done);
+        }
+        // Conditionals with no store run first.
+        for (_, site) in pending_arms.iter().filter(|(position, _)| position.is_none()) {
+            self.push_arms(events, site, guard);
+        }
+        pending_arms.retain(|(position, _)| position.is_some());
+        for (index, op) in ops.iter().enumerate() {
+            if index == eval_at {
+                run_eval(events, &mut eval_done);
+            }
+            for (_, child) in before.iter().filter(|(at, _)| *at == index) {
+                self.push(events, child, guard);
+            }
+            // An address comparison after a save empties the save on the
+            // equal path, where the value already is in place.
+            if matches!(op, Operation::CompareAddresses { .. })
+                && ops[..index].iter().any(|earlier| matches!(earlier, Operation::SaveOld { .. }))
+            {
+                events.push(clear_save(owner, guard));
+            }
+            events.extend(event(owner, guard, None, op, self.recipe_ty));
+            for (_, site) in pending_arms.iter().filter(|(position, _)| *position == Some(index)) {
+                self.push_arms(events, site, guard);
+            }
+        }
+        run_eval(events, &mut eval_done);
+    }
+
+    /// Appends the arm events of the conditional at `site`: per leaf arm, the
+    /// nested work inside the arm, then the arm's own work, each guarded by
+    /// the arm path below the conditional.
+    fn push_arms(&self, events: &mut Vec<Event>, site: &OperandSite, guard: &[u32]) {
+        let Some(conditional) = self.plan.conditional(site) else {
+            return;
+        };
+        for arm in &conditional.arms {
+            let mut arm_guard = guard.to_vec();
+            arm_guard.extend_from_slice(&arm.arm.path[site.path.len()..]);
+            // The planned sites inside the arm whose nearest enclosing site
+            // lies outside it run first, on the arm's path.
+            for child in self.sites.iter().copied().filter(|child| {
+                child.path.starts_with(&arm.arm.path)
+                    && self.owner(child).is_none_or(|owner| !owner.path.starts_with(&arm.arm.path))
+            }) {
+                self.push(events, child, &arm_guard);
+            }
+            for op in &arm.operations {
+                // An arm that may be the destination restores the save and
+                // empties it on the equal path.
+                if matches!(op, Operation::CompareAddresses { .. })
+                    && arm.entry == crate::ir::actions::ArmEntry::RestoreWhenSameAddress
+                {
+                    events.push(clear_save(site, &arm_guard));
+                }
+                events.extend(event(site, &arm_guard, None, op, self.recipe_ty));
+            }
+        }
+    }
+}
+
+/// The temporary a nested materialization fills, when it fills one.
+fn child_temp(plan: &crate::ir::actions::BodyPlan, child: &OperandSite) -> Option<u32> {
+    plan.operations(child)?.iter().find_map(|op| match op {
+        Operation::Store { target: Target::Temp(temp), .. } => Some(*temp),
+        _ => None,
+    })
+}
+
+/// The emptying of a save slot on a comparison's equal path.
+fn clear_save(site: &OperandSite, guard: &[u32]) -> Event {
+    Event {
+        site: EventSite {
+            block: site.block,
+            position: site.position,
+            path: site.path.clone(),
+            guard: guard.to_vec(),
+            exit: None,
+        },
+        kind: EventKind::ClearSave,
+        target: EventTarget::Saved,
+        ty: String::new(),
+    }
+}
+
+/// The release of a value return's superseded pending result.
+fn result_event(site: &OperandSite, guard: &[u32], ty: &str) -> Event {
+    Event {
+        site: EventSite {
+            block: site.block,
+            position: site.position,
+            path: site.path.clone(),
+            guard: guard.to_vec(),
+            exit: None,
+        },
+        kind: EventKind::Release,
+        target: EventTarget::Place("result".to_owned()),
+        ty: ty.to_owned(),
+    }
+}
+
+/// Every point where an exit's cleanup runs a `defer` body that stores a
+/// value result.
+fn deferred_value_returns(plan: &crate::ir::actions::BodyPlan) -> Vec<crate::ir::origins::ProgramPoint> {
+    let stores = |block: usize, end: usize| {
+        plan.sites().into_iter().any(|site| {
+            site.block >= block
+                && site.block < end
+                && site.position == Position::Terminator
+                && site.path.is_empty()
+                && plan.result_continuation(site).is_some()
+        })
+    };
+    plan.cleanups()
+        .iter()
+        .filter(|cleanup| {
+            cleanup.steps.iter().any(|step| matches!(step, CleanupStep::Defer { block, end, .. } if stores(*block, *end)))
+        })
+        .map(|cleanup| cleanup.at)
+        .collect()
+}
+
+/// The type key of the superseded result a value return at `block` releases
+/// before it stores, or `None` when it releases none.
+///
+/// A return whose release is gated on an earlier deferred store releases
+/// when an exit in an earlier block runs a `defer` body that stores a value
+/// result: the emitter writes the blocks in that order, and every copy of
+/// such a body arms the release for the returns written after it. An exit in
+/// the return's own block runs its cleanup after the return's store.
+fn superseded_result(
+    plan: &crate::ir::actions::BodyPlan,
+    block: usize,
+    position: Position,
+    deferred: &[crate::ir::origins::ProgramPoint],
+    in_defer: bool,
+) -> Option<crate::ir::actions::RecipeId> {
+    let site = OperandSite {
+        block,
+        position,
+        path: Vec::new(),
+    };
+    let continuation = plan.result_continuation(&site)?;
+    let armed = match continuation.gate {
+        crate::ir::actions::SupersedeGate::Always => true,
+        crate::ir::actions::SupersedeGate::AfterDeferredStore => {
+            in_defer || deferred.iter().any(|at| at.block < block)
+        }
+    };
+    armed.then_some(continuation.recipe)
 }
 
 /// The key of one prepared body.
@@ -324,6 +593,10 @@ pub fn event_target(target: &Target) -> EventTarget {
         },
         Target::Temp(temp) => EventTarget::Temp(*temp),
         Target::Saved(_) => EventTarget::Saved,
+        // The pointee of a value return's own site is the caller's result.
+        Target::Pointee(site) if site.position == Position::Terminator && site.path.is_empty() => {
+            EventTarget::Place("result".to_owned())
+        }
         Target::Pointee(_) => EventTarget::Pointee,
     }
 }

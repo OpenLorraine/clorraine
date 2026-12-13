@@ -123,15 +123,18 @@ impl<'a> Emitter<'a> {
         // Only the outermost release of a value is one event; the field and
         // element releases it expands into belong to it.
         let outermost = self.shadow.as_ref().is_some_and(|recorder| recorder.depth == 0);
-        if outermost && self.needs_drop(ty) {
-            self.shadow_release(c_name, ty);
-        }
+        let written = self.out.len();
         if let Some(recorder) = self.shadow.as_mut() {
             recorder.depth += 1;
         }
         self.emit_drop_expr_inner(c_name, ty);
         if let Some(recorder) = self.shadow.as_mut() {
             recorder.depth -= 1;
+        }
+        // A release that writes no text (a closure whose environment lives
+        // in the frame) is no event.
+        if outermost && self.needs_drop(ty) && self.out.len() > written {
+            self.shadow_release(c_name, ty);
         }
     }
 

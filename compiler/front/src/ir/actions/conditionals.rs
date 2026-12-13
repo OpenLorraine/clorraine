@@ -87,10 +87,13 @@ impl Planner<'_, '_, '_> {
             }
         };
         let mut operations = Vec::new();
+        // An arm spelled as the destination itself, directly or through
+        // constant projections, restores the save.
         let names_destination = destination.saved
-            && destination
-                .place
-                .is_some_and(|saved| matches!(&arm.kind, ValueKind::Place(place) if place == saved));
+            && destination.place.is_some_and(|saved| {
+                super::exits::projected_place(arm)
+                    .is_some_and(|place| place.base == saved.base && place.projections == saved.projections)
+            });
         if names_destination {
             store(&mut operations);
             operations.push(Operation::Clear {
@@ -110,7 +113,8 @@ impl Planner<'_, '_, '_> {
         let may_alias = destination.saved
             && ((destination.element && arm_is_projected_place(arm))
                 || (destination.fixed_array && arm_has_storage_root(arm))
-                || value_moves_pointee(arm));
+                || value_moves_pointee(arm)
+                || (!destination.fixed_array && arm_is_addressable_projection(arm)));
         let entry = if may_alias {
             if let Some(target) = destination.target {
                 operations.push(Operation::CompareAddresses {
@@ -123,6 +127,9 @@ impl Planner<'_, '_, '_> {
             ArmEntry::Transfer
         };
         store(&mut operations);
+        // The chosen arm moves its sources into the destination, a temporary
+        // included.
+        let saved = std::mem::replace(&mut self.clear_temps, true);
         match &arm.kind {
             // A fresh call result has no source to empty.
             ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {}
@@ -140,6 +147,7 @@ impl Planner<'_, '_, '_> {
             }
             _ => self.source_clears(site, arm, &mut operations),
         }
+        self.clear_temps = saved;
         out.push(ArmPlan {
             arm: site.clone(),
             entry,
@@ -258,7 +266,7 @@ impl Planner<'_, '_, '_> {
 
     /// True when a struct conditional of a duplicable type stores per arm
     /// because an arm is a literal that needs stores.
-    fn struct_conditional_needs_stores(&self, ty: &crate::types::Ty, then_value: &Value, else_value: &Value) -> bool {
+    pub(super) fn struct_conditional_needs_stores(&self, ty: &crate::types::Ty, then_value: &Value, else_value: &Value) -> bool {
         if !matches!(ty.kind, TyKind::Struct(..)) {
             return false;
         }
@@ -291,7 +299,10 @@ impl Planner<'_, '_, '_> {
             .any(|(_, field)| value_reads_base(field, target) || !self.store_value_is_stable(target, field));
         let mut ops = Vec::new();
         if reads_target {
+            // The staged literal stores its fields, moving their sources,
+            // before the old value is released and the staged value moves in.
             ops.push(Operation::Stage { slot: 0 });
+            self.plan_literal_fields(site, target, fields, &mut ops)?;
         }
         ops.push(Operation::Release {
             target: place.clone(),
@@ -301,7 +312,9 @@ impl Planner<'_, '_, '_> {
             target: place,
             transfer: true,
         });
-        self.plan_literal_fields(site, target, fields, &mut ops)?;
+        if !reads_target {
+            self.plan_literal_fields(site, target, fields, &mut ops)?;
+        }
         Ok(ops)
     }
 
@@ -355,15 +368,20 @@ impl Planner<'_, '_, '_> {
                 if let Some(recipe) = self.release(&field_site, &field_ty)? {
                     ops.push(Operation::Release { target: destination.clone(), recipe });
                 }
-                ops.push(Operation::Store { target: destination, transfer: true });
-                self.source_clears(&field_site, field, ops);
+                ops.push(Operation::Store { target: destination.clone(), transfer: true });
+                match &field.kind {
+                    ValueKind::ArrayLit { elements, .. } => {
+                        self.plan_array_elements(&field_site, Some(&field_place), &destination, &field_ty, elements, ops)?
+                    }
+                    _ => self.source_clears(&field_site, field, ops),
+                }
             } else if let ValueKind::StructLit { name: inner_name, fields: inner_fields } = &field.kind {
                 if self.literal_needs_stores(inner_name, inner_fields) {
                     self.plan_literal_fields(&field_site, &field_place, inner_fields, ops)?;
                 }
             } else {
                 // A field stored through a statement moves its source, a
-                // temporary included.
+                // temporary included, even inside a returned literal.
                 let saved = self.clear_temps;
                 self.clear_temps = true;
                 self.source_clears(&field_site, field, ops);
@@ -375,7 +393,7 @@ impl Planner<'_, '_, '_> {
 }
 
 /// The next unused save or stage slot of a site's operations.
-fn next_slot(ops: &[Operation]) -> u32 {
+pub(super) fn next_slot(ops: &[Operation]) -> u32 {
     ops.iter()
         .filter_map(|op| match op {
             Operation::SaveOld { slot, .. } | Operation::Stage { slot } => Some(*slot + 1),
@@ -399,6 +417,31 @@ fn arm_is_projected_place(value: &Value) -> bool {
     match &value.kind {
         ValueKind::Member { .. } | ValueKind::Index { .. } => true,
         ValueKind::Place(place) => !place.projections.is_empty() || matches!(place.base, PlaceBase::DerefTemp { .. }),
+        _ => false,
+    }
+}
+
+/// True when an arm is a member or element read of storage whose address can
+/// be taken: such an arm may name the destination through another spelling,
+/// so a saved store compares the two addresses after storing it.
+fn arm_is_addressable_projection(value: &Value) -> bool {
+    matches!(value.kind, ValueKind::Member { .. } | ValueKind::Index { .. }) && is_addressable(value)
+}
+
+/// True when a value has storage whose address is a legal C lvalue: a place,
+/// a temporary, a dereference, or a projection or conditional of them. A
+/// call result is an rvalue.
+fn is_addressable(value: &Value) -> bool {
+    match &value.kind {
+        ValueKind::Place(_) | ValueKind::Temp(_) | ValueKind::Materialize { .. } | ValueKind::Aggregate => true,
+        ValueKind::Unary {
+            op: crate::ast::UnaryOp::Deref,
+            ..
+        } => true,
+        ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => is_addressable(base),
+        ValueKind::Conditional {
+            then_value, else_value, ..
+        } => is_addressable(then_value) && is_addressable(else_value),
         _ => false,
     }
 }

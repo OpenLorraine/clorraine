@@ -108,6 +108,23 @@ testing strategy).
   `__cl_return*` local of a struct-literal return) are not events; a
   `defer` body's statements record at their own sites with no exit, once per
   run, and the manifest lists them after each `DeferRun`.
+- Recording details settled by the embedded replays (task 4.2.4): the
+  nested-materialization order above is refined to where the printer
+  evaluates them: a store, adopt or statement fill evaluates its value at
+  its first `Stage` or `Store` (after a release that precedes it); a fill
+  inside an expression evaluates its nested work first unless it stores the
+  value in parts; any other site evaluates its operands first; a nested
+  value whose temporary the site empties runs just before that emptying;
+  work nested inside a leaf arm runs on the arm's path, guarded by the arm
+  path (prefixed by any enclosing arm). A `CompareAddresses` after a
+  `SaveOld` (or in a `RestoreWhenSameAddress` arm) contributes the equal
+  path's `ClearSave` at its position. A value return's superseded-result
+  release is `Release` of `Place("result")` (the pointee of a return's own
+  site spells the same result); `AfterDeferredStore` arms a return when an
+  exit in an earlier block runs a `defer` body that stores a value. Blocks
+  no path reaches are not written and contribute nothing; a deferred body's
+  exits are listed with each run of the body. Emitter scratch `__cl_arm*`
+  is not an event, and a release that writes no text is no event.
 - **Activation**: debug builds only. `CLORRAINE_SHADOW_CLEANUP=1` runs the
   comparison after emission and before any output is written; differences
   are printed to stderr, one per line, and the driver exits 101 without

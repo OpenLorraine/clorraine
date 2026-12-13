@@ -159,12 +159,58 @@ impl Planner<'_, '_, '_> {
             let ret = self.slots.substitute(&self.graph.ret);
             if self.owns(&ret) {
                 let source = self.value_type(value);
-                if self.owns(&source) {
+                if let (true, true, ValueKind::Place(_) | ValueKind::Member { .. } | ValueKind::Index { .. } | ValueKind::Temp(_) | ValueKind::Materialize { .. }) =
+                    (ret.is_fixed_array(), self.owns(&source), &value.kind)
+                {
+                    // A fixed-array value with storage is copied into the
+                    // caller's result by the byte-copy store, which releases
+                    // the result's old elements first (none, unless a `defer`
+                    // stored one), then moves the source.
+                    if let Some(recipe) = self.decide(site, &self.graph.ret.clone(), &ret, false)? {
+                        let result = Target::Pointee(site.clone());
+                        ops.push(Operation::Release { target: result.clone(), recipe });
+                        ops.push(Operation::Store { target: result, transfer: true });
+                    }
+                    self.source_clears(&Planner::operand(site, &[0]), value, &mut ops);
+                } else if let (true, ValueKind::ArrayLit { elements, .. }) = (ret.is_fixed_array(), &value.kind) {
+                    // A returned array literal is stored element by element
+                    // into the caller's destination, each element moving its
+                    // source.
+                    let result = Target::Pointee(site.clone());
+                    self.plan_array_elements(&Planner::operand(site, &[0]), None, &result, &ret, elements, &mut ops)?;
+                } else if let (true, false, ValueKind::Conditional { .. }) =
+                    (self.owns(&source), ret.is_fixed_array(), &value.kind)
+                {
+                    // An owned conditional is stored into the result like an
+                    // owned conditional assignment: the result's old value is
+                    // saved, the chosen arm moves in, and the save is
+                    // released.
+                    if let Some(recipe) = self.decide(site, &self.graph.ret.clone(), &ret, false)? {
+                        let result = Target::Pointee(site.clone());
+                        ops.push(Operation::SaveOld { slot: 0, target: result.clone() });
+                        self.plan_arms(
+                            &Planner::operand(site, &[0]),
+                            value,
+                            super::conditionals::ArmDestination {
+                                target: Some(&result),
+                                saved: true,
+                                place: None,
+                                element: false,
+                                fixed_array: false,
+                            },
+                        );
+                        ops.push(Operation::Store { target: result, transfer: true });
+                        ops.push(Operation::ReleaseSaved { slot: 0, recipe });
+                    }
+                } else if self.owns(&source) {
                     // A return through a result variable (a body with cleanup,
-                    // or a fixed-array result) moves every source it read,
-                    // temporaries included.
+                    // or a fixed-array result), one that stores the value in a
+                    // local so the statement releases can run after it is
+                    // read, or a literal stored field by field moves every
+                    // source it read, temporaries included.
                     let saved = self.clear_temps;
-                    self.clear_temps = saved || self.has_result_variable(&ret);
+                    let stored_by_field = matches!(&value.kind, ValueKind::StructLit { name, fields } if self.literal_needs_stores(name, fields));
+                    self.clear_temps = self.has_result_variable(&ret) || !releases.is_empty() || stored_by_field;
                     self.source_clears(&Planner::operand(site, &[0]), value, &mut ops);
                     self.clear_temps = saved;
                 }
@@ -301,6 +347,23 @@ impl Planner<'_, '_, '_> {
 }
 
 impl Planner<'_, '_, '_> {
+    /// True when a value return stores into the result by statements before
+    /// it evaluates the value: a fixed-array result, a literal stored field
+    /// by field, an owned conditional or a struct conditional stored per arm.
+    /// The superseded result is then released before the value's operands
+    /// run, and after them otherwise.
+    pub(super) fn return_stores_first(&self, value: &Value) -> bool {
+        let ret = self.slots.substitute(&self.graph.ret);
+        ret.is_fixed_array()
+            || match &value.kind {
+                ValueKind::StructLit { name, fields } => self.literal_needs_stores(name, fields),
+                ValueKind::Conditional {
+                    then_value, else_value, ..
+                } => self.owns(&ret) || self.struct_conditional_needs_stores(&ret, then_value, else_value),
+                _ => false,
+            }
+    }
+
     /// True when the body's value returns go through a result variable: it
     /// has cleanup, or it returns a fixed array.
     pub(super) fn has_result_variable(&self, ret: &crate::types::Ty) -> bool {
@@ -326,18 +389,36 @@ impl Planner<'_, '_, '_> {
 pub(super) fn projected_place(value: &Value) -> Option<Place> {
     match &value.kind {
         ValueKind::Place(place) => Some(place.clone()),
+        ValueKind::Temp(temp)
+        | ValueKind::Materialize {
+            temp: Some(temp),
+            destination: None,
+            ..
+        } => Some(Place {
+            base: crate::ir::PlaceBase::Temp(*temp),
+            projections: Vec::new(),
+            ty: value.ty.clone(),
+        }),
+        ValueKind::Materialize {
+            destination: Some(place),
+            ..
+        } => Some(place.clone()),
         ValueKind::Member { base, name } => {
             let mut place = projected_place(base)?;
             place.projections.push(crate::ir::Projection::Field(name.clone()));
             place.ty = value.ty.clone();
             Some(place)
         }
+        // A run-time index held in a temporary names its element through the
+        // temporary.
         ValueKind::Index { base, index } => {
-            let ValueKind::Int(constant) = index.kind else {
-                return None;
+            let projection = match index.kind {
+                ValueKind::Int(constant) => crate::ir::Projection::Element(usize::try_from(constant).ok()),
+                ValueKind::Temp(temp) => crate::ir::Projection::ElementTemp(temp),
+                _ => return None,
             };
             let mut place = projected_place(base)?;
-            place.projections.push(crate::ir::Projection::Element(usize::try_from(constant).ok()));
+            place.projections.push(projection);
             place.ty = value.ty.clone();
             Some(place)
         }

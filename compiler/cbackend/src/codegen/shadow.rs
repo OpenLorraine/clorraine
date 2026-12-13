@@ -287,11 +287,16 @@ pub(crate) struct Recorder {
     pub(super) depth: usize,
     /// The ladder rung being written, whose events are kept per rung.
     pub(super) rung: Option<usize>,
-    /// Each rung's events.
-    rung_events: BTreeMap<usize, Vec<Event>>,
-    /// Each early exit that enters the ladder: the scopes it leaves through
-    /// the ladder, with the marker of each.
-    edges: Vec<Vec<(usize, OperandSite)>>,
+    /// Each rung's events, each with whether it keeps its own exit when the
+    /// rung is expanded per incoming exit.
+    rung_events: BTreeMap<usize, Vec<(Event, bool)>>,
+    /// How many deferred bodies are being written; their statements and
+    /// exits belong to no exit of the ladder that runs them.
+    pub(super) deferred_bodies: usize,
+    /// Each exit that enters the ladder: the scopes it leaves through the
+    /// ladder, with the marker of each (none for a scope a drop statement
+    /// leaves).
+    edges: Vec<Vec<(usize, Option<OperandSite>)>>,
     /// The zero-based index of the one event to drop, to prove the
     /// comparison is live.
     omit: Option<usize>,
@@ -299,9 +304,9 @@ pub(crate) struct Recorder {
     seen: usize,
     /// The registration site of each scope drop, by scope and order.
     pub(super) drop_sites: BTreeMap<(usize, u32), (usize, usize)>,
-    /// The scopes a statement's early exit leaves through the ladder, with
-    /// the marker of each, until its `return` jumps there.
-    pub(super) pending_edge: Vec<(usize, OperandSite)>,
+    /// The scopes a statement's exit leaves through the ladder, with the
+    /// marker of each, until its `return` jumps there.
+    pub(super) pending_edge: Vec<(usize, Option<OperandSite>)>,
     /// The marker of each scope whose inline cleanup a value return runs
     /// after storing its value.
     pub(super) deferred_markers: BTreeMap<usize, OperandSite>,
@@ -327,6 +332,7 @@ impl Recorder {
         self.depth = 0;
         self.rung = None;
         self.rung_events.clear();
+        self.deferred_bodies = 0;
         self.edges.clear();
         self.pending_edge.clear();
         self.deferred_markers.clear();
@@ -339,9 +345,13 @@ impl Recorder {
         };
         for edge in std::mem::take(&mut self.edges) {
             for (scope, marker) in edge {
-                for event in self.rung_events.get(&scope).map(Vec::as_slice).unwrap_or_default() {
+                for (event, own) in self.rung_events.get(&scope).map(Vec::as_slice).unwrap_or_default() {
                     let mut event = event.clone();
-                    event.site.exit = Some(marker.clone());
+                    // A deferred body the rung runs keeps its own sites and
+                    // exits.
+                    if !own {
+                        event.site.exit = marker.clone();
+                    }
                     events.push(event);
                 }
             }
@@ -352,7 +362,7 @@ impl Recorder {
     }
 
     /// Records an early exit that enters the ladder.
-    pub(super) fn edge(&mut self, scopes: Vec<(usize, OperandSite)>) {
+    pub(super) fn edge(&mut self, scopes: Vec<(usize, Option<OperandSite>)>) {
         if self.current.is_some() && !scopes.is_empty() {
             self.edges.push(scopes);
         }
@@ -386,8 +396,9 @@ impl Recorder {
             target,
             ty,
         };
+        let own = event.site.exit.is_some() || self.deferred_bodies > 0;
         match self.rung {
-            Some(scope) => self.rung_events.entry(scope).or_default().push(event),
+            Some(scope) => self.rung_events.entry(scope).or_default().push((event, own)),
             None => {
                 if let Some((_, events)) = self.current.as_mut() {
                     events.push(event);
@@ -439,7 +450,7 @@ impl super::Emitter<'_> {
         // A fixed-array call's hidden destination is the emitter's own
         // staging slot; emptying it after the copy moves nothing the plan
         // owns.
-        if c_name.trim_start_matches(['(', '&']).starts_with("__cl_call") {
+        if is_call_scratch(c_name) {
             return;
         }
         let target = self.shadow_target(c_name);
@@ -464,6 +475,14 @@ impl super::Emitter<'_> {
         while text.starts_with('(') && text.ends_with(')') && balanced(&text[1..text.len() - 1]) {
             text = text[1..text.len() - 1].trim();
         }
+        // The function's result variable holds a pending owned result.
+        if self.result_var.as_deref() == Some(text) {
+            return EventTarget::Place("result".to_owned());
+        }
+        // A writable lend passed by address is spelled `(*name)`, and an
+        // element of a slice `(base).ptr[i]`; both name the IR place.
+        let unwrapped = self.shadow_unwrap(text);
+        let text = unwrapped.as_deref().unwrap_or(text);
         if text.starts_with('*') || text.contains("->") || text.contains("(*") {
             return EventTarget::Pointee;
         }
@@ -473,6 +492,12 @@ impl super::Emitter<'_> {
             if root.starts_with(prefix) {
                 return EventTarget::Saved;
             }
+        }
+        if let Some(field) = root.strip_prefix("__cl_env ") {
+            return EventTarget::Place(format!("env:{field}{}", spell_suffix(suffix)));
+        }
+        if let Some(number) = root.strip_prefix("__cl_deref") {
+            return EventTarget::Place(format!("deref:{number}{}", spell_suffix(suffix)));
         }
         if let Some(number) = root.strip_prefix("__cl_tmp") {
             if let Ok(temp) = number.parse::<u32>() {
@@ -501,6 +526,84 @@ impl super::Emitter<'_> {
             None => EventTarget::Place(text.to_owned()),
         }
     }
+}
+
+impl super::Emitter<'_> {
+    /// The plain spelling of a C lvalue that starts with a parenthesized
+    /// base: a parameter passed by address `(*name)` becomes `name`, and a
+    /// slice element `(base).ptr[i]` becomes `base[i]`. `None` when the base
+    /// is neither.
+    fn shadow_unwrap(&self, text: &str) -> Option<String> {
+        if let Some(name) = text.strip_prefix('*') {
+            let name = name.trim();
+            if let Some(temp) = alias_temp(name) {
+                return Some(format!("__cl_deref{temp}"));
+            }
+            return self.lent_param(name).then(|| name.to_owned());
+        }
+        if !text.starts_with('(') {
+            return None;
+        }
+        let mut depth = 0usize;
+        let close = text.char_indices().find_map(|(at, ch)| {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(at);
+                    }
+                }
+                _ => {}
+            }
+            None
+        })?;
+        let inner = text[1..close].trim();
+        let rest = &text[close + 1..];
+        // A capture is a field of the lifted function's environment, by value
+        // or through a pointer.
+        let capture = inner.strip_prefix('*').unwrap_or(inner).trim().strip_prefix("__env->");
+        if let Some(member) = capture.filter(|member| member.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')) {
+            return Some(format!("__cl_env {member}{rest}"));
+        }
+        let base = match inner.strip_prefix('*') {
+            // The element alias of a loop or a run-time index is the pointee
+            // of its temporary.
+            Some(name) if alias_temp(name).is_some() => format!("__cl_deref{}", alias_temp(name).unwrap_or_default()),
+            Some(name) => {
+                let name = name.trim();
+                if !self.lent_param(name) {
+                    return None;
+                }
+                name.to_owned()
+            }
+            None if rest.starts_with(".ptr[") => self.shadow_unwrap(inner).unwrap_or_else(|| inner.to_owned()),
+            None => return None,
+        };
+        Some(match rest.strip_prefix(".ptr[") {
+            Some(after) => format!("{base}[{after}"),
+            None => format!("{base}{rest}"),
+        })
+    }
+
+    /// True when `name` is the C name of a parameter passed by address.
+    fn lent_param(&self, name: &str) -> bool {
+        self.pointer_params
+            .iter()
+            .any(|param| self.local_names.get(param).map_or(param.as_str(), String::as_str) == name)
+    }
+}
+
+/// The number of a compiler temporary named exactly `__cl_tmpN`.
+fn alias_temp(name: &str) -> Option<&str> {
+    name.strip_prefix("__cl_tmp").filter(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// True when `c_name` is a fixed-array call's hidden destination, a staging
+/// slot the emitter zeroes after copying it out.
+fn is_call_scratch(c_name: &str) -> bool {
+    let root = c_name.trim_start_matches(['(', '&']);
+    root.starts_with("__cl_call") || root.starts_with("__cl_arm")
 }
 
 /// True when every parenthesis in `text` is matched.
@@ -709,6 +812,8 @@ pub(crate) struct Pending {
     target: clc_front::backend::ir::EventTarget,
     ty: String,
     path: Option<Vec<u32>>,
+    /// The expression-form arm path below the recorder's arm.
+    guard: Vec<u32>,
 }
 
 impl super::Emitter<'_> {
@@ -731,7 +836,7 @@ impl super::Emitter<'_> {
     /// Queues an expression-form emptying of `c_name`, whose text is
     /// `fragment`.
     pub(super) fn shadow_pend_clear(&self, fragment: &str, c_name: &str) {
-        if !self.shadow_live() || c_name.trim_start_matches(['(', '&']).starts_with("__cl_call") {
+        if !self.shadow_live() || is_call_scratch(c_name) {
             return;
         }
         let target = self.shadow_target(c_name);
@@ -752,13 +857,30 @@ impl super::Emitter<'_> {
         ty: String,
     ) {
         let path = self.shadow_expr_path.borrow().last().cloned();
+        let guard = self.shadow_expr_guard.borrow().clone();
         self.shadow_pending.borrow_mut().push(Pending {
             fragment: fragment.to_owned(),
             kind,
             target,
             ty,
             path,
+            guard,
         });
+    }
+
+    /// Queues the emptying `text` of `c_name` and returns the text.
+    pub(super) fn shadow_moved_text(&self, text: String, c_name: &str) -> String {
+        self.shadow_pend_clear(&text, c_name);
+        text
+    }
+
+    /// Renders `render` as arm `step` of an expression-form owned
+    /// conditional.
+    pub(super) fn shadow_expr_arm<T>(&self, step: u32, render: impl FnOnce() -> T) -> T {
+        self.shadow_expr_guard.borrow_mut().push(step);
+        let text = render();
+        self.shadow_expr_guard.borrow_mut().pop();
+        text
     }
 
     /// Enters the operand path of a guarded materialization being rendered;
@@ -786,22 +908,41 @@ impl super::Emitter<'_> {
         let pending = std::mem::take(&mut *self.shadow_pending.borrow_mut());
         let mut kept = Vec::new();
         let mut used: Vec<(usize, usize)> = Vec::new();
-        for item in pending {
-            let found = line.match_indices(item.fragment.as_str()).map(|(at, _)| at).find(|at| {
+        // A probe may render the same text before the render that is written,
+        // so the latest rendering of a text claims its last unclaimed
+        // occurrence; the claimed events are recorded in line order.
+        let mut found_items = Vec::new();
+        for item in pending.into_iter().rev() {
+            let found = line.rmatch_indices(item.fragment.as_str()).map(|(at, _)| at).find(|at| {
                 !used.iter().any(|(start, end)| *at < *end && *at + item.fragment.len() > *start)
             });
             match found {
                 Some(at) => {
                     used.push((at, at + item.fragment.len()));
-                    if let Some(recorder) = self.shadow.as_mut() {
-                        let saved = item.path.as_ref().map(|path| std::mem::replace(&mut recorder.path, path.clone()));
-                        recorder.record(item.kind, item.target, item.ty);
-                        if let Some(path) = saved {
-                            recorder.path = path;
-                        }
-                    }
+                    found_items.push((at, item));
                 }
                 None => kept.push(item),
+            }
+        }
+        kept.reverse();
+        // An earlier rendering of a claimed text was a probe; it must not
+        // claim the same text on a later line.
+        kept.retain(|item| {
+            !found_items.iter().any(|(_, claimed)| {
+                claimed.fragment == item.fragment && claimed.kind == item.kind && claimed.target == item.target
+            })
+        });
+        found_items.sort_by_key(|(at, _)| *at);
+        for (_, item) in found_items {
+            if let Some(recorder) = self.shadow.as_mut() {
+                let saved = item.path.as_ref().map(|path| std::mem::replace(&mut recorder.path, path.clone()));
+                let outer = recorder.guard.len();
+                recorder.guard.extend(item.guard);
+                recorder.record(item.kind, item.target, item.ty);
+                recorder.guard.truncate(outer);
+                if let Some(path) = saved {
+                    recorder.path = path;
+                }
             }
         }
         *self.shadow_pending.borrow_mut() = kept;

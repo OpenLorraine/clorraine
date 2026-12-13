@@ -49,9 +49,10 @@ pub enum Target {
     /// A save slot of the same site.
     Saved(u32),
     /// The storage the operand at this site addresses: the pointee of a
-    /// pointer store's address or of a raw read, or the statement-local
+    /// pointer store's address or of a raw read, the statement-local
     /// destination a discarded value without a C expression result is
-    /// evaluated into.
+    /// evaluated into, or, at a value return's own site, the result the
+    /// return stores into.
     Pointee(OperandSite),
 }
 
@@ -226,6 +227,8 @@ pub struct BodyPlan {
     conditionals: BTreeMap<OperandSite, ConditionalPlan>,
     drops: std::collections::BTreeSet<OperandSite>,
     registrations: BTreeMap<OperandSite, OperandSite>,
+    values: BTreeMap<OperandSite, Vec<u32>>,
+    unreached: std::collections::BTreeSet<crate::ir::BlockId>,
     cleanups: Vec<ExitCleanup>,
     parameters: Vec<ParameterForm>,
     hidden_result: bool,
@@ -279,6 +282,19 @@ impl BodyPlan {
     /// scope and registration order.
     pub fn drop_registration<'s>(&'s self, site: &'s OperandSite) -> &'s OperandSite {
         self.registrations.get(site).unwrap_or(site)
+    }
+
+    /// The operand path of the value a store or fill at `site` evaluates
+    /// where it stages or stores it, after any release that precedes the
+    /// store; `None` when the site evaluates its operands first.
+    pub(crate) fn value_operand(&self, site: &OperandSite) -> Option<&[u32]> {
+        self.values.get(site).map(Vec::as_slice)
+    }
+
+    /// True when no path from the entry reaches `block`, nor the entry of the
+    /// `defer` body it belongs to: such a block is never written.
+    pub(crate) fn unreached(&self, block: crate::ir::BlockId) -> bool {
+        self.unreached.contains(&block)
     }
 
     /// Every planned site, in site order.
@@ -397,7 +413,8 @@ pub fn plan(
             drops: std::collections::BTreeSet::new(),
             registrations: BTreeMap::new(),
             address_taken: address_taken_roots(graph),
-            clear_temps: false,
+            clear_temps: true,
+            expression_fills: std::collections::BTreeSet::new(),
         };
         bodies.push(planner.plan()?);
     }
@@ -492,6 +509,41 @@ fn address_taken_roots(graph: &Function) -> Vec<crate::ir::PlaceBase> {
     roots
 }
 
+/// The blocks no path reaches: neither from the entry nor, inside a `defer`
+/// body, from the body's own entry.
+fn unreached_blocks(graph: &Function) -> std::collections::BTreeSet<crate::ir::BlockId> {
+    let mut roots = vec![(graph.entry, None)];
+    for block in &graph.blocks {
+        for instr in &block.statements {
+            if let Statement::Defer { block, end, .. } = &instr.statement {
+                roots.push((*block, Some((*block, *end))));
+            }
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for (root, range) in roots {
+        let mut stack = vec![root];
+        while let Some(id) = stack.pop() {
+            if range.is_some_and(|(start, end)| id < start || id >= end) || !seen.insert(id) {
+                continue;
+            }
+            let Some(block) = graph.blocks.get(id) else {
+                continue;
+            };
+            match &block.terminator {
+                Terminator::Goto(target) => stack.push(*target),
+                Terminator::Branch { on_true, on_false, .. } => stack.extend([*on_true, *on_false]),
+                Terminator::Switch { arms, default, .. } => {
+                    stack.extend(arms.iter().map(|(_, target)| *target));
+                    stack.push(*default);
+                }
+                Terminator::Return { .. } | Terminator::Unreachable => {}
+            }
+        }
+    }
+    (0..graph.blocks.len()).filter(|id| !seen.contains(id)).collect()
+}
+
 /// The name a planning error gives a body.
 fn body_label(body: &ConcreteBody, graph: &Function) -> String {
     match body.key() {
@@ -516,16 +568,23 @@ struct Planner<'p, 'a, 'b> {
     /// The roots whose address the body takes.
     address_taken: Vec<crate::ir::PlaceBase>,
     /// True while every temporary source of a move is emptied, whether or
-    /// not the body releases it later.
+    /// not the body releases it later: everywhere but a value return without
+    /// a result variable, which hands a temporary nothing releases straight
+    /// to the caller.
     clear_temps: bool,
+    /// The materializations the emitter fills inside an expression, whose
+    /// nested work runs before their own release and which save nothing.
+    expression_fills: std::collections::BTreeSet<OperandSite>,
 }
 
 impl Planner<'_, '_, '_> {
     /// Plans every site of the body.
     fn plan(mut self) -> Result<BodyPlan, PlanningError> {
         let graph = self.graph;
+        self.expression_fills = self.expression_fills();
         let defers = exits::DeferRanges::of(graph);
         let mut first_drops: BTreeMap<(usize, u32), OperandSite> = BTreeMap::new();
+        let mut values: BTreeMap<OperandSite, Vec<u32>> = BTreeMap::new();
         for (block_id, block) in graph.blocks.iter().enumerate() {
             for (index, instr) in block.statements.iter().enumerate() {
                 let site = OperandSite {
@@ -541,12 +600,19 @@ impl Planner<'_, '_, '_> {
                         Some(self.plan_drop(&site, place)?)
                     }
                     Statement::ReleaseTemp(release) => Some(self.plan_release(&site, release)?),
-                    Statement::Assign { target, value } => self.plan_assign(&site, target, value)?,
-                    Statement::Adopt { target, .. } => Some(self.plan_adopt(target)),
+                    Statement::Assign { target, value } => {
+                        values.insert(site.clone(), vec![0]);
+                        self.plan_assign(&site, target, value)?
+                    }
+                    Statement::Adopt { target, value } => {
+                        values.insert(site.clone(), vec![0]);
+                        Some(self.plan_adopt(&site, target, value)?)
+                    }
                     Statement::Move { target, source } => Some(self.plan_move(&site, target, source)?),
                     Statement::MoveOut { place } => Some(self.plan_move_out(&site, place)?),
                     Statement::MoveOutValue { value } => Some(self.plan_move_out_value(&site, value)?),
                     Statement::StorePointer { pointer, value } => {
+                        values.insert(site.clone(), vec![1]);
                         Some(self.plan_store_pointer(&site, pointer, value)?)
                     }
                     Statement::Call { result, .. } => self.plan_call(&site, result.as_ref())?,
@@ -568,6 +634,11 @@ impl Planner<'_, '_, '_> {
                     position: Position::Terminator,
                     path: Vec::new(),
                 };
+                if let Some(value) = value {
+                    if self.return_stores_first(value) {
+                        values.insert(site.clone(), vec![0]);
+                    }
+                }
                 let ops = self.plan_return(&site, value.as_ref(), releases)?;
                 if value.is_some() {
                     if let Some(continuation) = self.plan_result_continuation(&site, block_id, &defers)? {
@@ -584,6 +655,18 @@ impl Planner<'_, '_, '_> {
             }
         });
         for (site, value) in materializations {
+            // A fill written as statements releases the old value before it
+            // evaluates the new one; a fill inside an expression evaluates
+            // its nested work first unless it stores the value in parts.
+            let releases_first = match &value.kind {
+                ValueKind::Materialize { value: inner, .. } => self.expression_fill_releases_first(inner),
+                _ => false,
+            };
+            if !self.expression_fills.contains(&site) || releases_first {
+                let mut inner = site.path.clone();
+                inner.push(0);
+                values.insert(site.clone(), inner);
+            }
             let ops = self.plan_materialize(&site, value)?;
             self.entry(site, ops);
         }
@@ -600,6 +683,8 @@ impl Planner<'_, '_, '_> {
             conditionals: self.conditionals,
             drops: self.drops,
             registrations: self.registrations,
+            values,
+            unreached: unreached_blocks(graph),
             cleanups,
             parameters,
             hidden_result,

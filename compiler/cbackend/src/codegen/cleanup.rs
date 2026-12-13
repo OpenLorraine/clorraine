@@ -262,18 +262,18 @@ impl<'a> Emitter<'a> {
             .first()
             .and_then(|scope| self.labels.get(scope).copied());
         if let Some(recorder) = self.shadow.as_mut() {
-            recorder.pending_edge = edge_markers
-                .into_iter()
-                .filter(|(scope, _)| edge_scopes.contains(scope))
-                .map(|(scope, at)| {
-                    (
-                        scope,
+            // A scope left through a drop statement has no exit marker.
+            recorder.pending_edge = edge_scopes
+                .iter()
+                .map(|scope| {
+                    let marker = edge_markers.iter().find(|(known, _)| known == scope).map(|(_, at)| {
                         clc_front::backend::ir::OperandSite {
                             block: id,
-                            position: clc_front::backend::ir::Position::Statement(at),
+                            position: clc_front::backend::ir::Position::Statement(*at),
                             path: Vec::new(),
-                        },
-                    )
+                        }
+                    });
+                    (*scope, marker)
                 })
                 .collect();
         }
@@ -385,10 +385,12 @@ impl<'a> Emitter<'a> {
                     // The deferred body's own statements are written at their
                     // own sites, outside the exit that runs them.
                     let saved = self.shadow.as_mut().map(|recorder| {
+                        recorder.deferred_bodies += 1;
                         (recorder.site, recorder.exit.take(), std::mem::take(&mut recorder.path), std::mem::take(&mut recorder.guard))
                     });
                     self.emit_defer(*root, *end, ctx);
                     if let (Some(recorder), Some((site, exit, path, guard))) = (self.shadow.as_mut(), saved) {
+                        recorder.deferred_bodies -= 1;
                         recorder.site = site;
                         recorder.exit = exit;
                         recorder.path = path;

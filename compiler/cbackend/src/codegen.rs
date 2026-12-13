@@ -390,6 +390,9 @@ pub(super) struct Emitter<'a> {
     pub(super) shadow_text_depth: std::cell::Cell<usize>,
     /// The operand paths of the guarded materializations being rendered.
     pub(super) shadow_expr_path: std::cell::RefCell<Vec<Vec<u32>>>,
+    /// The arm path of the expression-form owned conditionals being rendered,
+    /// below the recorder's own arm (debug comparison only).
+    pub(super) shadow_expr_guard: std::cell::RefCell<Vec<u32>>,
     /// The live conditional stores whose saved destination may be consumed
     /// through a raw pointer.
     ///
@@ -529,6 +532,7 @@ impl<'a> Emitter<'a> {
             shadow_pending: std::cell::RefCell::new(Vec::new()),
             shadow_text_depth: std::cell::Cell::new(0),
             shadow_expr_path: std::cell::RefCell::new(Vec::new()),
+            shadow_expr_guard: std::cell::RefCell::new(Vec::new()),
             take_capture: Vec::new(),
             reports,
             struct_unit_cache: std::cell::OnceCell::new(),

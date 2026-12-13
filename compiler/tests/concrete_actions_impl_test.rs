@@ -692,11 +692,12 @@ fn should_save_owned_fixed_array_conditionals_and_compare_self_reads() {
         assigns(statement, "a") && matches!(statement, Statement::Assign { value, .. } if matches!(value.kind, clc::ir::ValueKind::ArrayLit { .. }))
     });
     let ops = swapped.plan.operations(&site).expect("the store decides");
+    // The staged elements store and move their sources right after the stage.
+    assert!(matches!(ops.first(), Some(actions::Operation::Stage { slot: 0 })), "{ops:?}");
     assert!(
         matches!(
-            ops,
+            &ops[ops.len().saturating_sub(4)..],
             [
-                actions::Operation::Stage { slot: 0 },
                 actions::Operation::SaveOld { slot: 1, .. },
                 actions::Operation::Store { .. },
                 actions::Operation::Clear { target: actions::Target::Saved(0) },

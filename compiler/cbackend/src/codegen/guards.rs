@@ -1019,12 +1019,10 @@ impl<'a> Emitter<'a> {
         // sequence, and a `?:`'s third operand cannot carry a top-level comma
         // — unparenthesized, the sequence's tail would run after the whole
         // conditional on every path.
-        format!(
-            "({} ? ({}) : ({}))",
-            self.guarded_value(condition),
-            self.conditional_move_arm_expr(target_c, ty, then_value),
-            self.conditional_move_arm_expr(target_c, ty, else_value)
-        )
+        let condition = self.guarded_value(condition);
+        let then_text = self.shadow_expr_arm(1, || self.conditional_move_arm_expr(target_c, ty, then_value));
+        let else_text = self.shadow_expr_arm(2, || self.conditional_move_arm_expr(target_c, ty, else_value));
+        format!("({condition} ? ({then_text}) : ({else_text}))")
     }
 
     /// Renders one arm of an expression-form owned conditional store.
@@ -1075,7 +1073,7 @@ impl<'a> Emitter<'a> {
             // same comma sequence.
             let move_out = self
                 .storage_move_zero_expr(arm, ty)
-                .unwrap_or_else(|| self.move_zero_text_expr(&source, ty));
+                .unwrap_or_else(|| self.shadow_moved_text(self.move_zero_text_expr(&source, ty), &source));
             format!("({target_c} = {value_text}, {move_out})")
         } else {
             format!("({target_c} = {value_text})")
@@ -1101,8 +1099,8 @@ impl<'a> Emitter<'a> {
                 then_value,
                 else_value,
             } => {
-                let then_row = self.array_row_expr(target_c, row_ty, then_value)?;
-                let else_row = self.array_row_expr(target_c, row_ty, else_value)?;
+                let then_row = self.shadow_expr_arm(1, || self.array_row_expr(target_c, row_ty, then_value))?;
+                let else_row = self.shadow_expr_arm(2, || self.array_row_expr(target_c, row_ty, else_value))?;
                 // Both arms end in the same value, so the ternary has one
                 // operand type; the row's own value is discarded later.
                 Some(format!(
@@ -1179,7 +1177,9 @@ impl<'a> Emitter<'a> {
         if storage && self.needs_drop(row_ty) {
             let zero = self
                 .storage_move_zero_expr(value, row_ty)
-                .unwrap_or_else(|| self.move_zero_text_expr(&source, &self.substitute(&value.ty)));
+                .unwrap_or_else(|| {
+                    self.shadow_moved_text(self.move_zero_text_expr(&source, &self.substitute(&value.ty)), &source)
+                });
             parts.push(zero);
         }
         Some(format!("({})", parts.join(", ")))
@@ -1318,7 +1318,7 @@ impl<'a> Emitter<'a> {
             let source = self.value(value);
             store = format!(
                 "({store}, {})",
-                self.move_zero_text_expr(&source, element)
+                self.shadow_moved_text(self.move_zero_text_expr(&source, element), &source)
             );
         }
         Some(if guards.is_empty() {
@@ -1646,7 +1646,7 @@ impl<'a> Emitter<'a> {
                 let source = self.value(value);
                 store = format!(
                     "({store}, {})",
-                    self.move_zero_text_expr(&source, &field_ty)
+                    self.shadow_moved_text(self.move_zero_text_expr(&source, &field_ty), &source)
                 );
             }
             parts.push(if guards.is_empty() {

@@ -460,3 +460,67 @@ Debug `clc` with `CLORRAINE_SHADOW_CLEANUP=1`.
 | `probe.replace` | replacement release of a struct with a fixed-array field planned, not written | #183 (4.2.5) |
 | `probe.reached` | unreached defer written on an early exit | #303 (4.2.6) |
 | `probe.alias` | save-and-compare form planned; emitter releases first | #129 narrowed (4.2.11) |
+
+### Embedded test programs (task 4.2.4, continued)
+
+Sweep: every `module … func main` raw string in `compiler/tests/*.rs` plus the
+spec, example and benchmark sources, host profile, ordinary and forced
+helpers (10,448 jobs). Jobs with differences: 882 at `3be025b9` → 102 after
+thirteen rounds; emitted C byte-identical to `3be025b9` on every job (C,
+exit status and stderr compared).
+
+Recording gaps fixed (printer instrumentation only, no C change):
+fixed-array call scratch `__cl_arm*` skipped like `__cl_call*`; the staged
+literal's `memset` and the fixed-array alias store's `cl_zero(save)`
+recorded; fixed-array conditional assign and expression-form owned
+conditional (`?:` comma form) and conditional rows record their arm path;
+expression-form move-outs of literal fields, elements and rows recorded;
+the latest rendering of a pended expression text claims it (earlier probe
+renders are dropped); a release that writes no text is no event; spelling
+of `(*param)` for a lent parameter, `(base).ptr[i]` slice elements,
+`(*__cl_tmpN)` element aliases (`deref:N`), `__env->m` captures (`env:m`)
+and the result variable (`result`); a deferred body's statements and exits
+in a ladder rung keep their own exit; a scope a drop statement leaves
+through the ladder is an edge without marker.
+
+Manifest rules settled (03-03 "Recording details"): nested work runs where
+its site evaluates the value operand (at the first stage or store, after a
+release that precedes it; first for other sites); a nested value whose
+temporary the site empties runs just before that emptying; work inside a
+leaf arm runs on the arm's path with the arm guard; an address comparison
+after a save empties the save on the equal path (`ClearSave`); a value
+return's superseded result is `Release result`; blocks no path reaches are
+not written; a deferred body's exits run with each run of the body.
+
+Candidate (plan) rules corrected to what the printer writes: array-literal
+elements and rows (staged, in place, in a returned or filled array, and in
+expression fills); staged literal fields before the old value's release;
+fixed-array alias stores empty sources before the address comparison
+(except the #129 raw shapes, which keep the corrected order); fixed-array
+pointer stores of calls and literals; temporaries emptied by every store
+except a value return without result variable or releases; arm self-alias
+comparison for addressable projections; an arm spelled as the destination
+restores; owned conditional returns save the result; fixed-array returns
+release the result before the copy; projections through temporaries and
+run-time index temporaries spelled as places; literal and array fills of
+carriers (statement and expression forms, with the printer's choice of
+form); adopted literals stored field by field; split loop conditions.
+
+Remaining after round 13 (102 jobs, 47 programs):
+
+| Programs | Difference | Class |
+|---|---|---|
+| approved_corrections 12, 14, 16; probe.replace; v1_production_readiness impl 2/3, spec 5/6, regression 9; slice_temporary_integrity impl 9 | replacement release of a struct with a fixed-array field planned, not written | #183 |
+| approved_corrections 2, 4, 5; probe.reached; concrete_actions_impl 0; v11_language_surfaces_memory 0 | unreached defer (and its body's work) written on an early exit | #303 |
+| approved_corrections 6, 7; probe.clause | clause defer runs planned, not written | #304 |
+| approved_corrections 9, 11; probe.loopinit | loop-initializer releases planned, not written | #305 |
+| concrete_actions_impl 11, 12; concrete_actions_stores 3, 4; probe.alias | save-and-compare form planned; emitter releases first | #129 narrowed |
+| array_value_integrity 52, 53, 58, 59 | discarded or measured fixed-array conditional: the fresh arm's source emptying not planned per arm | plan gap |
+| conditional_projection_residue impl 109, spec 272 | fixed-array conditional return: arms not recorded under their guard, per-arm result release not planned | recording + plan gap |
+| conditional_projection_residue impl 233, spec 530, 531, 533, 676 | fixed-array literal field or owned arm sources inside expression fills | plan gap |
+| conditional_projection_residue impl 8, spec 24, 25, 39, 137, 140, 286, 287, 613, impl 64; call_value_integrity impl 13, 14; concrete_actions_stores 1 | expression-form ordering, loop-condition prefill of conditionals, nested arm attribution | plan/recording gap |
+
+No disagreement found so far is a printer defect outside AR-02: the
+fixed-array alias store that empties its source before comparing addresses
+is reachable only through raw pointers (#129); the checker rejects a move
+out of a non-raw element alias (E10040, E10026).
