@@ -1,0 +1,204 @@
+# Findings: single drop authority (G2)
+
+> **Parent**: [Index](00-index.md)
+> **CodeOps Artifact Schema**: 1
+
+Review rulings, comparison evidence, baselines and issue dispositions recorded
+during execution.
+
+## Review findings
+
+| Finding | Phase | Severity | Area | Ruling |
+|---|---|---|---|---|
+| RV-001 | pre-1 (#306) | MAJOR | codegen/function.rs Adopt | fixed |
+| RV-002 | pre-1 (#306) | MINOR | verification | fixed |
+| SA-001 | pre-1 (#306) | MAJOR | own/lower.rs conditional lend | deferred |
+
+SA-001 is the conditional part of #306 (emission audit P1 and recheck R1/R2),
+deferred to task 4.2.9 under AR-02. The audit's P2 is pre-existing and outside
+G2 (#307).
+
+## Phase 1 — target and compiler baselines
+
+### Target guard (ST-01, 03-04)
+
+- Harness: `014ab8a1` (vbcc guard). Compiler: plan baseline `e274d5bc`
+  (debug `clc` sha256 `1813171409661f9f…`, built by `make bench-base`).
+- `toolchain.vbcc`: `vc=f44dd4fa…f074 vbccm68k=07b3ee8c…de37
+  vasmm68k_mot=1d0ef0c2…c67a vlink=880f3301…da05 aos68k=c7232326…c5cf`.
+- `flags.vbcc_release`: `+/opt/amiga/bin/aos68k -c99 -O2 -cpu=68000
+  -I/opt/amiga/m68k-amigaos/ndk-include -lamiga -lmieee`.
+- Commands: `make bench-base COMMIT=e274d5bc`, `make bench`,
+  `make bench-compare` → `compare: passed` (same compiler both sides, all
+  deltas +0.0%). Documents kept as `build/perf/g2/target-{base,head}.json`;
+  the earlier `build/perf/{base,head}.json`, `base-clc` and
+  `compile-head.json` are preserved under `build/perf/pre-g2/`.
+- Failure paths: comparing the pre-guard documents
+  (`build/perf/pre-g2/{base,head}.json`) exits 2 with
+  `toolchain.vbcc is missing or unknown; regenerate both documents …`.
+  A failing `vc` build raises through `run_command` (covered by the existing
+  harness tests); every invalid or absent per-fixture value is covered by
+  ST-01.
+
+| Program | Net instructions | GCC release `.text` | vbcc linked `.text` |
+|---|---:|---:|---:|
+| container | 64,825 | 7,188 | 85,048 |
+| local-table | 2,828 | 7,700 | 85,712 |
+| lookup | 8,684 | 23,016 | 99,980 |
+| matrix | 9,278 | 6,724 | 87,960 |
+| moves | 44,543 | 6,812 | 84,192 |
+| sieve | 1,040,000 | 6,944 | 92,044 |
+| strings | 995,912 | 7,104 | 84,076 |
+| text-scan | 375,406 | 7,284 | 84,776 |
+
+### Compiler cost (03-04, ST-13)
+
+- Release `clc` built in the SDK at `014ab8a1` (compiler sources identical to
+  `e274d5bc`): sha256 `70aac29fc3e990cf1d8496fc1bd796c1396eae1c9f8adb09850b10f8f33f38fd`.
+- `python3 tools/perf/compile_time.py run --clc target/release/clc --label
+  g2-compile-base --out build/perf/g2/compile-base.json` (the same workloads
+  as `make bench-compile`, saved separately so `compile-head.json` is not
+  overwritten). Corpus: 19 compile, 118 compile-fail fixtures exit nonzero as
+  expected. No threshold; compare at close-out with `compile_time.py compare`.
+
+| Workload | Median ms | Peak RSS KB | ok/failed |
+|---|---:|---:|---|
+| benchmark/calibration | 5.2 | 17,360 |  |
+| benchmark/container | 10.1 | 17,412 |  |
+| benchmark/local-table | 5.7 | 17,360 |  |
+| benchmark/lookup | 11.5 | 17,360 |  |
+| benchmark/matrix | 7.7 | 17,360 |  |
+| benchmark/moves | 7.3 | 17,360 |  |
+| benchmark/sieve | 11.9 | 17,360 |  |
+| benchmark/strings | 6.5 | 17,360 |  |
+| benchmark/text-scan | 7.5 | 17,360 |  |
+| corpus | 490.3 | 17,420 | 19/118 |
+| generated/calls-4000 | 181.7 | 29,916 |  |
+| generated/deep-chain-5000 | 217.3 | 37,020 |  |
+| generated/deep-chain-reversed-5000 | 214.0 | 37,208 |  |
+| generated/deep-diamond-20 | 7.2 | 18,156 |  |
+| generated/deep-ring-5000 | 252.5 | 51,392 |  |
+| generated/deep-tree-2 | 4.7 | 18,156 |  |
+| generated/deep-wrapped-64 | 638.7 | 18,156 |  |
+| generated/functions-1000 | 56.7 | 18,156 |  |
+| generated/functions-2000 | 110.3 | 28,036 |  |
+| generated/functions-4000 | 213.3 | 47,612 |  |
+| generated/functions-8000 | 428.9 | 87,296 |  |
+| generated/locals-4000 | 340.6 | 31,572 |  |
+| generated/mixed-4000 | 654.9 | 68,692 |  |
+| generated/statements-4000 | 69.7 | 20,388 |  |
+| real/boing | 26.2 | 17,360 |  |
+| real/exec-demo | 32.4 | 17,364 |  |
+| real/gui | 30.3 | 17,368 |  |
+| real/imageviewer | 67.1 | 17,368 |  |
+| real/services | 13.1 | 17,368 |  |
+| real/workbench | 30.0 | 17,368 |  |
+
+- Wrapper workload (generator below; 512 wrappers alternating a `String` and an
+  `i32` field, each passed 64 times through `pass<T>(take v: T)`): source
+  sha256 `ef9a76667a1aba5d2e77afe205e641ce8abee7195bda793552790e59d5d55e9f`,
+  host profile, output `build/perf/g2/wrappers.c` (sha256 `ce97621b…a6c`),
+  program exit 0. Five runs with `compile_time.compile_record`: median
+  2,695.9 ms (min 2,659.5, max 2,774.1), CPU median 2,693.5 ms, peak RSS
+  258,052 KB, exit codes `[0]`. Document: `build/perf/g2/wrappers-base.json`.
+  Command (SDK, repository root): `python3 g2cost.py target/release/clc
+  build/perf/g2/wrappers-base.json`.
+
+- Warm `cargo test --workspace` in the SDK (`cargo test --workspace --no-run`
+  first, then timed with `date +%s.%N` around `cargo test --workspace
+  --quiet`, no other intensive job running): 712.5 s wall, 196 test
+  binaries, 5,758 passed, 0 failed, 4 ignored.
+
+<details><summary>Wrapper workload generator (g2cost.py)</summary>
+
+```python
+"""Compiler-cost workload for the G2 baseline and close-out.
+
+Generates 512 distinct wrapper structs, alternating one `String` field and one
+`i32` field. Each wrapper passes through the same `take` generic 64 times in a
+row and its runner returns an integer. The program compiles to C on the host
+profile; five timed runs per compiler use `compile_time.compile_record`.
+
+Usage (inside the SDK container, from the repository root):
+    python3 g2cost.py <clc> <out.json>
+"""
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path.cwd()
+sys.path.insert(0, str(ROOT / "tools" / "perf"))
+import compile_time  # noqa: E402
+
+WRAPPERS = 512
+TRANSFERS = 64
+RUNS = 5
+
+
+def generate() -> str:
+    """Return the deterministic workload source."""
+    lines = [
+        "module bench.g2wrappers;",
+        "import { String, stringOf } from std.text;",
+        "func pass<T>(take v: T): T { return v; }",
+    ]
+    for index in range(WRAPPERS):
+        if index % 2 == 0:
+            lines.append(f"struct W{index} {{ s: String; }}")
+        else:
+            lines.append(f"struct W{index} {{ n: i32; }}")
+    for index in range(WRAPPERS):
+        lines.append(f"func run{index}(): i32 {{")
+        if index % 2 == 0:
+            lines.append(f'    let w = W{index} {{ s: stringOf("x") }};')
+        else:
+            lines.append(f"    let w = W{index} {{ n: 1 }};")
+        for _ in range(TRANSFERS):
+            lines.append(f"    w = pass<W{index}>(w);")
+        lines.append("    return i32(len(w.s));" if index % 2 == 0 else "    return w.n;")
+        lines.append("}")
+    lines.append("func main(): i32 {")
+    lines.append("    let total: i32 = 0;")
+    for index in range(WRAPPERS):
+        lines.append(f"    total = total + run{index}();")
+    lines.append(f"    return total - {WRAPPERS};")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def main() -> int:
+    clc = Path(sys.argv[1]).resolve()
+    out = Path(sys.argv[2])
+    work = ROOT / "build" / "perf" / "g2"
+    work.mkdir(parents=True, exist_ok=True)
+    source = work / "wrappers.clo"
+    text = generate()
+    source.write_text(text, encoding="utf-8")
+    emitted = work / "wrappers.c"
+    record = compile_time.compile_record(clc, "host", source, emitted, RUNS)
+    compile_time.require_success("wrappers", record)
+    binary = work / "wrappers"
+    subprocess.run(["cc", "-std=c99", "-O0", "-o", str(binary), str(emitted)], check=True, timeout=600)
+    run = subprocess.run([str(binary)], timeout=60)
+    document = {
+        "generator": "g2cost.py (wrappers 512, transfers 64, runs 5)",
+        "source_sha256": hashlib.sha256(text.encode()).hexdigest(),
+        "clc_sha256": hashlib.sha256(clc.read_bytes()).hexdigest(),
+        "profile": "host",
+        "emitted_c_sha256": hashlib.sha256(emitted.read_bytes()).hexdigest(),
+        "program_exit": run.returncode,
+        "record": record,
+    }
+    out.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(json.dumps({k: v for k, v in document.items() if k != "record"}, sort_keys=True))
+    print({k: record[k] for k in record if k not in ("path",)})
+    return 0 if run.returncode == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+```
+
+</details>
