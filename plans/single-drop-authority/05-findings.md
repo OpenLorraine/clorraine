@@ -400,3 +400,23 @@ base and head. Part 2 (plan executed literally):
 | MS-1 🟠 | Save-and-compare paths emptied the source before comparing, so a self-move emptied the destination and then the save (leak + lost value); the order came from my contract and AR-02 wording | Fixed: save, store, compare, empty sources, release the save; contract, AR-02 row and 4.2.11 reworded (auto-design: the ordering is the mechanism of the approved #129 correction); spec test re-pinned by its author |
 | MS-2 🟠 | `xs[1] = *p` had no address comparison (the emitter has one) | Fixed: a raw-pointee or raw-projection source in the save form is compared before it is emptied |
 | — | `w.s = (*p).s` lost the value like `p.s` | Within the approved scope (the explicit spelling of the same projection): now saves and compares when the destination is raw-reachable. Bare pointee moves (`s = *q`) stay with #129 after G2 |
+
+Confirmation (739f7eec): MS-1 and MS-2 fixed. Plan diff against 68e4d898
+changes only the affected save-and-compare sites (59 bodies otherwise
+identical, forced-helper operation lists equal to ordinary). Literal C
+renderings of the new sequences keep the value and are ASan-clean, for
+equal and distinct addresses. Emitted programs unchanged; the remaining
+wrong values and the `(*p).xs` leak are the current emitter (#129), which
+the plan corrects when the emitter adopts it. No new findings.
+
+## Phase 3 gate: recipe recursion
+
+The gate on 739f7eec failed in `front_end_limits_impl_test`: compiling the
+100,000-struct declaration chain on 1/64 of the compiler stack overflowed,
+because `recipes::Builder::recipe` recursed once per nested struct (the
+emission audit was probing the same shape). The builder now walks with an
+explicit stack, assigning ids in the same depth-first order and completing
+each recipe after its children, so ids, cycle handling and expression flags
+are unchanged; a pure pre-check (`has_recipe`, bounded by written array
+nesting) replaces the old retraction of half-built entries. The limits test
+passes (9/9) and is the regression test.

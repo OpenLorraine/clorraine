@@ -223,11 +223,45 @@ impl Builder<'_> {
     /// limit; a struct that reaches itself does so through a growable array,
     /// whose element recipe is reserved before it is filled.
     pub(super) fn recipe(&self, table: &mut RecipeTable, ty: &Ty) -> Option<RecipeId> {
-        if !needs_release(self.types, ty) {
-            return None;
+        // The walk is iterative: a declaration chain can nest structs far
+        // deeper than the compiler stack allows a recursion to follow. Ids are
+        // assigned when a type is first reached, in depth-first order, and a
+        // recipe is completed once all its children are, so a type that
+        // reaches itself through a box sees its own unfinished entry.
+        let first = match self.enter(table, ty) {
+            Entered::Done(result) => return result,
+            Entered::Open(frame) => frame,
+        };
+        let mut stack = vec![first];
+        loop {
+            let top = stack.last_mut().expect("an open recipe");
+            if top.next < top.children.len() {
+                let child = top.children[top.next].1.clone();
+                top.next += 1;
+                match self.enter(table, &child) {
+                    Entered::Done(result) => stack.last_mut().expect("an open recipe").results.push(result),
+                    Entered::Open(frame) => stack.push(frame),
+                }
+                continue;
+            }
+            let frame = stack.pop().expect("an open recipe");
+            let id = frame.id;
+            self.complete(table, frame);
+            match stack.last_mut() {
+                Some(parent) => parent.results.push(Some(id)),
+                None => return Some(id),
+            }
+        }
+    }
+
+    /// Reaches `ty`: an answer when it needs no new recipe, or a new entry
+    /// whose children are still to be walked.
+    fn enter(&self, table: &mut RecipeTable, ty: &Ty) -> Entered {
+        if !self.has_recipe(ty) {
+            return Entered::Done(None);
         }
         if let Some(id) = table.index.get(ty) {
-            return Some(*id);
+            return Entered::Done(Some(*id));
         }
         let id = RecipeId(table.recipes.len() as u32);
         let (helper, no_expression) = table.plan.get(ty).copied().unwrap_or((false, false));
@@ -241,6 +275,44 @@ impl Builder<'_> {
             }),
             expression: !no_expression,
         });
+        let children = match &ty.kind {
+            TyKind::Box(inner) => vec![(String::new(), (**inner).clone())],
+            TyKind::Array { element, .. } => vec![(String::new(), (**element).clone())],
+            TyKind::Struct(name, args) if name == "Array" && args.len() == 1 => vec![(String::new(), args[0].clone())],
+            TyKind::Struct(name, args) => {
+                let params = self.types.struct_type_params(name).unwrap_or(&[]).to_vec();
+                self.types
+                    .struct_fields(name)
+                    .map(<[(String, Ty)]>::to_vec)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(field, declared)| (field, types::substitute_instance(&declared, &params, args)))
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        Entered::Open(Frame {
+            id,
+            ty: ty.clone(),
+            helper,
+            no_expression,
+            results: Vec::with_capacity(children.len()),
+            children,
+            next: 0,
+        })
+    }
+
+    /// Completes a recipe whose children are all walked.
+    fn complete(&self, table: &mut RecipeTable, frame: Frame) {
+        let Frame {
+            id,
+            ty,
+            helper,
+            no_expression,
+            children,
+            results,
+            ..
+        } = frame;
         let kind = match &ty.kind {
             TyKind::Handle(name) => RecipeKind::Handle {
                 deleter: self.deleter(name).unwrap_or_else(|| {
@@ -248,34 +320,26 @@ impl Builder<'_> {
                     Deleter::Builtin(name.clone())
                 }),
             },
-            TyKind::Box(inner) => RecipeKind::Box {
-                element: self.recipe(table, inner),
+            TyKind::Box(_) => RecipeKind::Box { element: results[0] },
+            TyKind::Array { extents, .. } => RecipeKind::FixedArray {
+                ty: ty.clone(),
+                extents: extents.iter().filter_map(|extent| *extent).collect(),
+                element: results[0].expect("a fixed array with a recipe has an element recipe"),
             },
-            TyKind::Array { element, extents } if extents.iter().all(Option::is_some) => {
-                let Some(element_recipe) = self.recipe(table, element) else {
-                    table.index.remove(ty);
-                    table.recipes.pop();
-                    return None;
-                };
-                RecipeKind::FixedArray {
+            TyKind::Struct(name, _) if name == "Array" && children.len() == 1 && results.len() == 1 => {
+                RecipeKind::Growable {
                     ty: ty.clone(),
-                    extents: extents.iter().filter_map(|extent| *extent).collect(),
-                    element: element_recipe,
+                    element: results[0],
                 }
             }
-            TyKind::Struct(name, args) if name == "Array" && args.len() == 1 => RecipeKind::Growable {
+            _ => RecipeKind::Struct {
                 ty: ty.clone(),
-                element: self.recipe(table, &args[0]),
+                fields: children
+                    .into_iter()
+                    .zip(results)
+                    .filter_map(|((field, _), result)| result.map(|id| (field, id)))
+                    .collect(),
             },
-            TyKind::Struct(name, args) => RecipeKind::Struct {
-                ty: ty.clone(),
-                fields: self.field_recipes(table, name, args),
-            },
-            _ => {
-                table.index.remove(ty);
-                table.recipes.pop();
-                return None;
-            }
         };
         let expression = match &kind {
             RecipeKind::Growable { element: Some(_), .. } => false,
@@ -290,20 +354,21 @@ impl Builder<'_> {
         if !helper {
             entry.expression = expression && !no_expression;
         }
-        Some(id)
     }
 
-    /// The recipes of a struct's fields with work, in declaration order.
-    fn field_recipes(&self, table: &mut RecipeTable, name: &str, args: &[Ty]) -> Vec<(String, RecipeId)> {
-        let params = self.types.struct_type_params(name).unwrap_or(&[]).to_vec();
-        let fields = self.types.struct_fields(name).map(<[(String, Ty)]>::to_vec).unwrap_or_default();
-        fields
-            .into_iter()
-            .filter_map(|(field, declared)| {
-                let field_ty = types::substitute_instance(&declared, &params, args);
-                self.recipe(table, &field_ty).map(|id| (field, id))
-            })
-            .collect()
+    /// True when a value of `ty` has a release recipe: it needs a release
+    /// and is a handle, a box, a struct, a growable array, or a fixed array
+    /// of known extents whose element has a recipe. The element walk follows
+    /// written array nesting only, which the type depth limit bounds.
+    fn has_recipe(&self, ty: &Ty) -> bool {
+        if !needs_release(self.types, ty) {
+            return false;
+        }
+        match &ty.kind {
+            TyKind::Handle(_) | TyKind::Box(_) | TyKind::Struct(..) => true,
+            TyKind::Array { element, extents } => extents.iter().all(Option::is_some) && self.has_recipe(element),
+            _ => false,
+        }
     }
 
     /// The deleter of a handle, or `None` when the handle declares none the
@@ -543,4 +608,25 @@ fn node_cost(
         NodeKind::Growable => (leaves.saturating_add(1), 1 + depth, false),
     };
     Cost { leaves, depth, helper, no_expression }
+}
+
+/// The outcome of reaching a type in the recipe walk.
+enum Entered {
+    /// The type needs no new recipe: none, or an existing one.
+    Done(Option<RecipeId>),
+    /// A new recipe whose children are still to be walked.
+    Open(Frame),
+}
+
+/// One recipe under construction in the walk.
+struct Frame {
+    id: RecipeId,
+    ty: Ty,
+    helper: bool,
+    no_expression: bool,
+    /// The children in walk order, with the field name of a struct's.
+    children: Vec<(String, Ty)>,
+    /// The recipe of each child walked so far.
+    results: Vec<Option<RecipeId>>,
+    next: usize,
 }
