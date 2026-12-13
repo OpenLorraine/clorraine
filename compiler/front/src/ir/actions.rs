@@ -1,0 +1,546 @@
+//! Concrete ownership operations: what every emitted body does with owners.
+//!
+//! The lowered graph says where values are stored, moved, dropped and
+//! released; whether each of those steps releases storage, empties a source,
+//! or does nothing depends on the concrete type at the instance being
+//! emitted. This module decides that once, before any C is written: for each
+//! concrete body it lists, at every statement, terminator and nested
+//! materialization with an ownership decision, the ordered operations that
+//! run there, and it records how each released type is released.
+//!
+//! A site with an ownership decision always has an entry. `NoWork` is an
+//! explicit answer, distinct from a missing entry: a copy instance of a
+//! generic body keeps an entry wherever the owning instance releases or
+//! empties, so a missing decision can never pass for a copy.
+//!
+//! A decision that cannot be made — a release or emptying whose concrete type
+//! is still unresolved — is a [`PlanningError`] in every build mode.
+
+mod analysis;
+mod discards;
+mod exits;
+mod initializers;
+mod recipes;
+mod stores;
+mod temps;
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+pub use initializers::{InitializerPlan, Occurrence};
+pub use recipes::{Deleter, HelperFamily, HelperKey, Recipe, RecipeId, RecipeKind};
+
+use crate::ast::Item;
+use crate::ir::concrete::{self, ConcreteBody, ConcreteProgram, OperandSite, Position, Slots};
+use crate::ir::{Function, Place, Statement, TempId, Terminator, ValueKind};
+use crate::load::Loaded;
+use crate::own::OwnershipOutput;
+use crate::sema::SemaOutput;
+use crate::types::{self, Ty, TypeTable};
+
+/// The storage one operation addresses.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    /// A place of the graph.
+    Place(Place),
+    /// A compiler temporary.
+    Temp(TempId),
+    /// A save slot of the same site.
+    Saved(u32),
+    /// The storage the operand at this site addresses: the pointee of a
+    /// pointer store's address or of a raw read, or the statement-local
+    /// destination a discarded value without a C expression result is
+    /// evaluated into.
+    Pointee(OperandSite),
+}
+
+/// One ownership operation, in the order it runs at its site.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Operation {
+    /// Release the target's value and leave it empty; a release of empty
+    /// storage does nothing.
+    Release {
+        /// The storage released.
+        target: Target,
+        /// How its value is released.
+        recipe: RecipeId,
+    },
+    /// Empty a source whose value was transferred, without releasing it.
+    Clear {
+        /// The storage emptied.
+        target: Target,
+    },
+    /// Copy the target's old value into a save slot before the store.
+    SaveOld {
+        /// The slot, numbered from zero within the site.
+        slot: u32,
+        /// The storage whose old value is saved.
+        target: Target,
+    },
+    /// Release the old value kept in a save slot.
+    ReleaseSaved {
+        /// The slot.
+        slot: u32,
+        /// How its value is released.
+        recipe: RecipeId,
+    },
+    /// Evaluate the new value into a slot before the old value is released.
+    Stage {
+        /// The slot, numbered from zero within the site.
+        slot: u32,
+    },
+    /// Store the new value into the target.
+    Store {
+        /// The storage written.
+        target: Target,
+        /// True when the store takes ownership of the value it stores.
+        transfer: bool,
+    },
+    /// Run the operations that follow only when the two addresses differ; an
+    /// equal pair is a store of a value into its own storage.
+    CompareAddresses {
+        /// The destination.
+        target: Target,
+        /// The source.
+        source: Target,
+    },
+    /// The site decides ownership, and at this instance nothing is owned.
+    NoWork,
+}
+
+/// How one concrete formal crosses a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParameterForm {
+    /// The value itself is passed.
+    ByValue,
+    /// The address of the caller's storage is passed: a `borrow` of a
+    /// nullable slot or of a struct that cannot be copied.
+    ByPointer,
+}
+
+/// One step of a scope's cleanup on one exit.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CleanupStep {
+    /// The scope drop planned at this site runs here.
+    Drop(OperandSite),
+    /// A registered `defer` block runs here.
+    Defer {
+        /// The registration order the block shares with the scope's drops.
+        order: u32,
+        /// The deferred body's entry block.
+        block: crate::ir::BlockId,
+        /// One past the deferred body's last block.
+        end: crate::ir::BlockId,
+    },
+}
+
+/// The cleanup one scope runs when control leaves it on one path: exactly
+/// the registrations that path reached, newest first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExitCleanup {
+    /// The scope left.
+    pub scope: crate::ir::ScopeId,
+    /// Where the cleanup begins.
+    pub at: crate::ir::origins::ProgramPoint,
+    /// The `ScopeExit` or `ScopeEnd` marker that announces it, when one does;
+    /// a parameter scope, a switch clause or a C-style loop is left without
+    /// one.
+    pub marker: Option<OperandSite>,
+    /// The reached drops and `defer` runs, in the order they run.
+    pub steps: Vec<CleanupStep>,
+}
+
+/// When a value return releases the pending result before storing its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SupersedeGate {
+    /// Always: the return runs inside a `defer` body, or some `defer` body
+    /// can leave its block range and so preempt a return anywhere.
+    Always,
+    /// Only once a return inside a `defer` body has been stored earlier in
+    /// the body, in emission order.
+    AfterDeferredStore,
+}
+
+/// The release of an abandoned pending result at one value return.
+///
+/// A `defer` that returns can run after a return has stored its value but
+/// before the function exits; the later store supersedes the earlier one,
+/// whose owner would otherwise be lost. The release is null-safe, so a
+/// result that was never stored releases nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResultContinuation {
+    /// How the returned type is released.
+    pub recipe: RecipeId,
+    /// When the release runs.
+    pub gate: SupersedeGate,
+}
+
+/// The planned operations of one concrete body.
+#[derive(Clone, Debug, Default)]
+pub struct BodyPlan {
+    sites: BTreeMap<OperandSite, Vec<Operation>>,
+    results: BTreeMap<OperandSite, ResultContinuation>,
+    cleanups: Vec<ExitCleanup>,
+    parameters: Vec<ParameterForm>,
+    hidden_result: bool,
+}
+
+impl BodyPlan {
+    /// The effective cleanup of every scope exit, in block and position
+    /// order.
+    pub fn cleanups(&self) -> &[ExitCleanup] {
+        &self.cleanups
+    }
+
+    /// How each formal of the body is passed, in declaration order.
+    pub fn parameter_forms(&self) -> &[ParameterForm] {
+        &self.parameters
+    }
+
+    /// True when the body returns a fixed array through a hidden destination
+    /// the caller supplies.
+    pub fn hidden_result(&self) -> bool {
+        self.hidden_result
+    }
+
+    /// The release of a superseded pending result at a value return's site,
+    /// or `None` when that return never supersedes an owner.
+    pub fn result_continuation(&self, site: &OperandSite) -> Option<&ResultContinuation> {
+        self.results.get(site)
+    }
+
+    /// Every planned site, in site order.
+    pub fn sites(&self) -> Vec<&OperandSite> {
+        self.sites.keys().collect()
+    }
+
+    /// The operations at one site, or `None` when the site decides nothing.
+    pub fn operations(&self, site: &OperandSite) -> Option<&[Operation]> {
+        self.sites.get(site).map(Vec::as_slice)
+    }
+}
+
+/// The planned operations of every emitted body, with the recipes they name.
+#[derive(Clone, Debug, Default)]
+pub struct ActionPlan {
+    bodies: Vec<BodyPlan>,
+    initializers: Vec<InitializerPlan>,
+    recipes: Vec<Recipe>,
+    helpers: Vec<HelperKey>,
+}
+
+impl ActionPlan {
+    /// One body plan per prepared body, in the same order.
+    pub fn bodies(&self) -> &[BodyPlan] {
+        &self.bodies
+    }
+
+    /// The decisions of every module-level initializer, in module and item
+    /// order.
+    pub fn initializers(&self) -> &[InitializerPlan] {
+        &self.initializers
+    }
+
+    /// Every recipe, indexed by [`RecipeId`].
+    pub fn recipes(&self) -> &[Recipe] {
+        &self.recipes
+    }
+
+    /// The generated release helpers: structs first, then fixed arrays, each
+    /// family in type-key order.
+    pub fn helpers(&self) -> &[HelperKey] {
+        &self.helpers
+    }
+}
+
+/// An ownership decision that cannot be made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanningError {
+    /// The function, with its instance key when it has one.
+    pub function: String,
+    /// The site, when the decision belongs to one.
+    pub site: Option<OperandSite>,
+    /// What is unresolved.
+    pub message: String,
+}
+
+impl fmt::Display for PlanningError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.site {
+            Some(site) => write!(formatter, "{} at {:?}: {}", self.function, site, self.message),
+            None => write!(formatter, "{}: {}", self.function, self.message),
+        }
+    }
+}
+
+impl std::error::Error for PlanningError {}
+
+/// Plans the ownership operations of every prepared body.
+///
+/// `forced` releases every droppable struct and fixed array through a
+/// generated helper, as `CLORRAINE_FORCE_DROP_HELPERS=1` asks.
+///
+/// # Errors
+///
+/// Returns the first decision whose concrete type is unresolved.
+///
+/// # Example
+///
+/// ```ignore
+/// let program = concrete::prepare(loaded, sema, ownership)?;
+/// let plan = actions::plan(loaded, sema, ownership, &program, false)?;
+/// assert_eq!(plan.bodies().len(), program.bodies().len());
+/// ```
+pub fn plan(
+    loaded: &Loaded,
+    sema: &SemaOutput,
+    ownership: &OwnershipOutput,
+    program: &ConcreteProgram,
+    forced: bool,
+) -> Result<ActionPlan, PlanningError> {
+    let types = &sema.table;
+    let mono = &ownership.monomorphization;
+    let context = concrete::Context {
+        types,
+        lifted: mono.lifted_specializations(),
+    };
+    let builder = recipes::Builder {
+        types,
+        deleters: &ownership.deleter_identities,
+    };
+    let mut table = builder.table(helper_roots(loaded, ownership, program), forced);
+    let mut bodies = Vec::with_capacity(program.bodies().len());
+    for body in program.bodies() {
+        let graph = &ownership.functions[body.function()];
+        let planner = Planner {
+            types,
+            builder: &builder,
+            table: &mut table,
+            graph,
+            slots: body.slots(&context, graph),
+            label: body_label(body, graph),
+            sites: BTreeMap::new(),
+            results: BTreeMap::new(),
+        };
+        bodies.push(planner.plan()?);
+    }
+    let initializers = initializers::plan(loaded, sema, ownership, &builder, &mut table);
+    Ok(ActionPlan {
+        bodies,
+        initializers,
+        recipes: table.recipes,
+        helpers: table.helpers,
+    })
+}
+
+/// How a formal of concrete type `ty` and mode `mode` is passed.
+///
+/// A `borrow` of a nullable slot is an out-slot the callee writes through,
+/// and a `borrow` of a struct that cannot be copied is lent in place; both
+/// pass the caller's address. Every other formal is passed by value, and a
+/// fixed array decays to its address in C either way.
+pub fn parameter_form(types: &TypeTable, ty: &Ty, mode: crate::ast::Mode) -> ParameterForm {
+    let pointer = mode == crate::ast::Mode::Borrow
+        && (ty.nullable || (matches!(ty.kind, crate::types::TyKind::Struct(..)) && !types.duplicable(ty)));
+    if pointer {
+        ParameterForm::ByPointer
+    } else {
+        ParameterForm::ByValue
+    }
+}
+
+/// The roots the helper plan sizes: every non-generic struct, every struct
+/// instance, every boxed element, and the fixed-array slots of every lowered
+/// graph (unsubstituted) and every concrete body (substituted).
+fn helper_roots(loaded: &Loaded, ownership: &OwnershipOutput, program: &ConcreteProgram) -> Vec<Ty> {
+    let mut structs: BTreeMap<String, bool> = BTreeMap::new();
+    for module in loaded.modules.values() {
+        for item in &module.items {
+            if let Item::Struct(decl) = item {
+                structs.entry(decl.name.clone()).or_insert(decl.type_params.is_empty());
+            }
+        }
+    }
+    let names: Vec<String> = structs
+        .into_iter()
+        .filter(|(_, plain)| *plain)
+        .map(|(name, _)| name)
+        .collect();
+    let mono = &ownership.monomorphization;
+    let instances: Vec<Ty> = mono
+        .struct_instances()
+        .iter()
+        .map(|instance| Ty::struct_with(instance.name.clone(), instance.args.clone()))
+        .collect();
+    let mut bodies: Vec<(&Function, BTreeMap<String, Ty>)> = ownership
+        .functions
+        .iter()
+        .map(|function| (function, BTreeMap::new()))
+        .collect();
+    for body in program.bodies() {
+        if body.key().is_some() {
+            bodies.push((&ownership.functions[body.function()], body.substitution().clone()));
+        }
+    }
+    recipes::roots(&names, &instances, mono.boxes(), &bodies)
+}
+
+/// The name a planning error gives a body.
+fn body_label(body: &ConcreteBody, graph: &Function) -> String {
+    match body.key() {
+        Some(key) => format!("{}::{}<{key}>", graph.module, graph.name),
+        None => format!("{}::{}", graph.module, graph.name),
+    }
+}
+
+/// Plans one concrete body.
+struct Planner<'p, 'a, 'b> {
+    types: &'a TypeTable,
+    builder: &'p recipes::Builder<'a>,
+    table: &'p mut recipes::RecipeTable,
+    graph: &'b Function,
+    slots: Slots<'a, 'b>,
+    label: String,
+    sites: BTreeMap<OperandSite, Vec<Operation>>,
+    results: BTreeMap<OperandSite, ResultContinuation>,
+}
+
+impl Planner<'_, '_, '_> {
+    /// Plans every site of the body.
+    fn plan(mut self) -> Result<BodyPlan, PlanningError> {
+        let graph = self.graph;
+        let defers = exits::DeferRanges::of(graph);
+        for (block_id, block) in graph.blocks.iter().enumerate() {
+            for (index, instr) in block.statements.iter().enumerate() {
+                let site = OperandSite {
+                    block: block_id,
+                    position: Position::Statement(index),
+                    path: Vec::new(),
+                };
+                let ops = match &instr.statement {
+                    Statement::Drop { place, .. } => Some(self.plan_drop(&site, place)?),
+                    Statement::ReleaseTemp(release) => Some(self.plan_release(&site, release)?),
+                    Statement::Assign { target, value } => self.plan_assign(&site, target, value)?,
+                    Statement::Adopt { target, .. } => Some(self.plan_adopt(target)),
+                    Statement::Move { target, source } => Some(self.plan_move(&site, target, source)?),
+                    Statement::MoveOut { place } => Some(self.plan_move_out(&site, place)?),
+                    Statement::MoveOutValue { value } => Some(self.plan_move_out_value(&site, value)?),
+                    Statement::StorePointer { pointer, value } => {
+                        Some(self.plan_store_pointer(&site, pointer, value)?)
+                    }
+                    Statement::Call { result, .. } => self.plan_call(&site, result.as_ref())?,
+                    Statement::Discard { value } => Some(self.plan_discard(&site, value)?),
+                    Statement::Guards { .. }
+                    | Statement::Borrow { .. }
+                    | Statement::Defer { .. }
+                    | Statement::ScopeEnd { .. }
+                    | Statement::ScopeExit { .. }
+                    | Statement::Nop => None,
+                };
+                if let Some(ops) = ops {
+                    self.entry(site, ops);
+                }
+            }
+            if let Terminator::Return { value, releases } = &block.terminator {
+                let site = OperandSite {
+                    block: block_id,
+                    position: Position::Terminator,
+                    path: Vec::new(),
+                };
+                let ops = self.plan_return(&site, value.as_ref(), releases)?;
+                if value.is_some() {
+                    if let Some(continuation) = self.plan_result_continuation(&site, block_id, &defers)? {
+                        self.results.insert(site.clone(), continuation);
+                    }
+                }
+                self.entry(site, ops);
+            }
+        }
+        let mut materializations = Vec::new();
+        concrete::for_each_operand(graph, |site, value| {
+            if matches!(value.kind, ValueKind::Materialize { .. }) {
+                materializations.push((site.clone(), value));
+            }
+        });
+        for (site, value) in materializations {
+            let ops = self.plan_materialize(&site, value)?;
+            self.entry(site, ops);
+        }
+        let parameters = graph
+            .params
+            .iter()
+            .map(|param| parameter_form(self.types, &self.slots.substitute(&param.ty), param.mode))
+            .collect();
+        let hidden_result = self.slots.substitute(&graph.ret).is_fixed_array();
+        let cleanups = self.plan_cleanups();
+        Ok(BodyPlan {
+            sites: self.sites,
+            results: self.results,
+            cleanups,
+            parameters,
+            hidden_result,
+        })
+    }
+
+    /// Records one site's operations; an empty list is an explicit `NoWork`.
+    fn entry(&mut self, site: OperandSite, mut ops: Vec<Operation>) {
+        if ops.is_empty() {
+            ops.push(Operation::NoWork);
+        }
+        self.sites.insert(site, ops);
+    }
+
+    /// The concrete type of a place.
+    fn place_type(&self, place: &Place) -> Ty {
+        self.slots.place_type(place)
+    }
+
+    /// The concrete type of a value.
+    fn value_type(&self, value: &crate::ir::Value) -> Ty {
+        self.slots.value_type(value)
+    }
+
+    /// True when a value of the concrete type must be released.
+    fn owns(&self, ty: &Ty) -> bool {
+        recipes::needs_release(self.types, ty)
+    }
+
+    /// The recipe that releases a value of `ty`, or `None` when it owns
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// An unresolved type has no answer: it is a planning error at `site`.
+    fn release(&mut self, site: &OperandSite, ty: &Ty) -> Result<Option<RecipeId>, PlanningError> {
+        // The `null` literal's own shape owns nothing: it is a legitimate
+        // value, not an unresolved obligation.
+        if types::is_null_shaped(ty) {
+            return Ok(None);
+        }
+        if ty.is_unknown() || types::contains_param(ty) {
+            return Err(self.unresolved(site, ty));
+        }
+        if !self.owns(ty) {
+            return Ok(None);
+        }
+        Ok(self.builder.recipe(self.table, ty))
+    }
+
+    /// The error for a decision whose concrete type is unresolved.
+    fn unresolved(&self, site: &OperandSite, ty: &Ty) -> PlanningError {
+        PlanningError {
+            function: self.label.clone(),
+            site: Some(site.clone()),
+            message: format!("the ownership decision has the unresolved type {}", ty.display()),
+        }
+    }
+
+    /// The site of the `index`th root operand of the statement at `site`.
+    fn operand(site: &OperandSite, path: &[u32]) -> OperandSite {
+        OperandSite {
+            block: site.block,
+            position: site.position,
+            path: path.to_vec(),
+        }
+    }
+}

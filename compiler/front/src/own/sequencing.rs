@@ -173,7 +173,7 @@ fn collect_writes(expr: &Expr, names: &mut BTreeSet<String>) {
 
 /// Calls `visit` on every direct child expression of `expr`, except a
 /// lambda's body.
-pub(super) fn for_each_child<'e>(expr: &'e Expr, mut visit: impl FnMut(&'e Expr)) {
+pub(crate) fn for_each_child<'e>(expr: &'e Expr, mut visit: impl FnMut(&'e Expr)) {
     match &expr.kind {
         ExprKind::Call { callee, args, .. } => {
             visit(callee);

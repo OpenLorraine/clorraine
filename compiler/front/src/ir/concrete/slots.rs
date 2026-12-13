@@ -15,18 +15,18 @@ use crate::types::{self, Ty, TyKind};
 /// The rules follow the printer's: a recorded type is substituted first, and
 /// only a type that stays opaque is resolved through its base, its
 /// projections, or the value that fills it.
-pub(super) struct Slots<'a, 'b> {
-    pub(super) context: &'b Context<'a>,
-    pub(super) function: &'b Function,
-    pub(super) bindings: &'b BTreeMap<String, Ty>,
-    pub(super) key: Option<&'b str>,
+pub(crate) struct Slots<'a, 'b> {
+    pub(crate) context: &'b Context<'a>,
+    pub(crate) function: &'b Function,
+    pub(crate) bindings: &'b BTreeMap<String, Ty>,
+    pub(crate) key: Option<&'b str>,
     /// Opaque temporaries resolved from their first resolving fill.
-    pub(super) temps: BTreeMap<crate::ir::TempId, Ty>,
+    pub(crate) temps: BTreeMap<crate::ir::TempId, Ty>,
 }
 
 impl Slots<'_, '_> {
     /// Applies the bindings and tags closure types with the instance.
-    pub(super) fn substitute(&self, ty: &Ty) -> Ty {
+    pub(crate) fn substitute(&self, ty: &Ty) -> Ty {
         let substituted = types::substitute(ty, self.bindings);
         match self.key {
             Some(key) => self.tag_closures(substituted, key),
@@ -72,7 +72,7 @@ impl Slots<'_, '_> {
     }
 
     /// The concrete type of one temporary.
-    pub(super) fn temp_type(&self, id: crate::ir::TempId) -> Ty {
+    pub(crate) fn temp_type(&self, id: crate::ir::TempId) -> Ty {
         let recorded = self
             .function
             .temps
@@ -304,7 +304,7 @@ impl Slots<'_, '_> {
 
     /// The concrete type of a place, resolved through its root and
     /// projections when the recorded type is opaque.
-    fn place_type(&self, place: &Place) -> Ty {
+    pub(crate) fn place_type(&self, place: &Place) -> Ty {
         let ty = self.substitute(&place.ty);
         if !ty.is_unknown() {
             return ty;
@@ -325,7 +325,7 @@ impl Slots<'_, '_> {
 
     /// The concrete type of a value, resolved through its projections when
     /// the recorded type is opaque.
-    pub(super) fn value_type(&self, value: &Value) -> Ty {
+    pub(crate) fn value_type(&self, value: &Value) -> Ty {
         let ty = self.substitute(&value.ty);
         if !ty.is_unknown() {
             return ty;

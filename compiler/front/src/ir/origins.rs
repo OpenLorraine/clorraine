@@ -141,6 +141,22 @@ pub struct ScopeExit {
     pub at: ProgramPoint,
 }
 
+/// One run of a registered `defer` block on a scope's exit.
+///
+/// The graph registers a deferred block once and emits no statement where it
+/// runs; this record names the exit point where the lowering ran it, among
+/// the drops that exit emits. A registration the path never reached has no
+/// run on that exit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeferRun {
+    /// The scope whose cleanup runs the block.
+    pub scope: ScopeId,
+    /// The registration order of the `defer`, shared with the scope's drops.
+    pub order: u32,
+    /// Where the block runs.
+    pub at: ProgramPoint,
+}
+
 /// The owners a `do ... while` condition makes, owed by returns lowered
 /// before it.
 ///
@@ -172,6 +188,8 @@ pub struct Origins {
     pub scope_exits: Vec<ScopeExit>,
     /// `do ... while` condition owners added to earlier returns.
     pub retroactive: Vec<RetroactiveReleases>,
+    /// Runs of registered `defer` blocks on scope exits, in lowering order.
+    pub defer_runs: Vec<DeferRun>,
 }
 
 /// The origin records of a lowered body.

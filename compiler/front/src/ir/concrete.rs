@@ -30,7 +30,7 @@ pub use sites::{
 };
 
 use crate::ir::{Function, Statement, ValueKind};
-use slots::Slots;
+pub(crate) use slots::Slots;
 use crate::load::Loaded;
 use crate::own::OwnershipOutput;
 use crate::sema::SemaOutput;
@@ -150,6 +150,24 @@ impl ConcreteBody {
     /// operand's type.
     pub fn operand_type(&self, site: &OperandSite) -> Option<&Ty> {
         self.operands.get(site)
+    }
+
+    /// A resolver for this body's places and values, for the front end's
+    /// later ownership stages. The resolved temporaries are the body's own.
+    pub(crate) fn slots<'a, 'b>(&'b self, context: &'b Context<'a>, graph: &'b Function) -> Slots<'a, 'b> {
+        let temps = graph
+            .temps
+            .iter()
+            .enumerate()
+            .map(|(id, _)| (id as crate::ir::TempId, self.temps[id].clone()))
+            .collect();
+        Slots {
+            context,
+            function: graph,
+            bindings: &self.substitution,
+            key: self.key.as_deref(),
+            temps,
+        }
     }
 
     /// The substituted type arguments of a call, keyed by the call's site (the
@@ -422,9 +440,9 @@ impl<'a> Index<'a> {
 }
 
 /// The program facts every body's preparation reads.
-pub(super) struct Context<'a> {
-    pub(super) types: &'a TypeTable,
-    pub(super) lifted: &'a [crate::ir::LiftedSpecialization],
+pub(crate) struct Context<'a> {
+    pub(crate) types: &'a TypeTable,
+    pub(crate) lifted: &'a [crate::ir::LiftedSpecialization],
 }
 
 impl Context<'_> {

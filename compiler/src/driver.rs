@@ -244,8 +244,14 @@ pub fn run(args: Vec<String>) -> i32 {
             // Every emitted body is given its concrete types before the C is
             // written. A body that cannot be typed definitely is a compiler
             // defect, reported before any output exists.
-            if let Err(error) = crate::ir::concrete::prepare(loaded, sema, ownership) {
-                panic!("internal compiler error: concrete preparation failed: {error}");
+            let program = crate::ir::concrete::prepare(loaded, sema, ownership)
+                .unwrap_or_else(|error| panic!("internal compiler error: concrete preparation failed: {error}"));
+            // Every ownership decision is made before the C is written; one
+            // that cannot be made is a compiler defect, reported before any
+            // output exists.
+            let forced = std::env::var_os("CLORRAINE_FORCE_DROP_HELPERS").is_some_and(|value| value == "1");
+            if let Err(error) = crate::ir::actions::plan(loaded, sema, ownership, &program, forced) {
+                panic!("internal compiler error: ownership planning failed: {error}");
             }
             codegen::emit(
                 crate::backend::Lowered::new(loaded, sema, ownership, &analyzed.sources),

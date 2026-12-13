@@ -32,6 +32,7 @@ use crate::ast::{BinaryOp, Mode, UnaryOp};
 use crate::span::Span;
 use crate::types::Ty;
 
+pub mod actions;
 pub mod concrete;
 mod control;
 pub mod origins;

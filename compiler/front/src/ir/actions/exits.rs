@@ -1,0 +1,322 @@
+//! Scope drops, statement releases and returns.
+//!
+//! A scope drop releases its place by the place's concrete recipe; at a copy
+//! instance it is an explicit no-op. A statement release frees a temporary or
+//! a generated owner when its full expression ends. A return transfers an
+//! owned value to the caller, so its source is emptied before the cleanup
+//! runs, and the statement temporaries it carries are released after the
+//! value is read.
+
+use super::analysis::{arm_has_storage_root, value_moves_pointee};
+use super::{CleanupStep, ExitCleanup, Operation, Planner, PlanningError, Target};
+use crate::ir::concrete::{OperandSite, Position};
+use crate::ir::origins::ProgramPoint;
+use crate::ir::Statement;
+use crate::ir::{Place, Release, ReleaseTarget, Value, ValueKind};
+
+impl Planner<'_, '_, '_> {
+    /// The effective cleanup of every scope exit of the body.
+    ///
+    /// An early exit is announced by a `ScopeExit` marker per scope it leaves;
+    /// a normal exit is recorded where the lowering left the scope, after its
+    /// `ScopeEnd` marker when it has one. Each exit's cleanup is the scope's
+    /// drops the lowering emitted there and the `defer` runs it recorded there,
+    /// up to the next scope's exit, merged in program order: a run recorded at
+    /// a position comes before the drop emitted at that position.
+    pub(super) fn plan_cleanups(&self) -> Vec<ExitCleanup> {
+        let graph = self.graph;
+        let origins = crate::ir::origins::of(graph);
+        let mut exits: Vec<(ProgramPoint, crate::ir::ScopeId, Option<OperandSite>)> = Vec::new();
+        let site = |block: usize, index: usize| OperandSite {
+            block,
+            position: Position::Statement(index),
+            path: Vec::new(),
+        };
+        for (block_id, block) in graph.blocks.iter().enumerate() {
+            for (index, instr) in block.statements.iter().enumerate() {
+                if let Statement::ScopeExit { scope } = &instr.statement {
+                    exits.push((ProgramPoint { block: block_id, index: index + 1 }, *scope, Some(site(block_id, index))));
+                }
+            }
+        }
+        for exit in &origins.scope_exits {
+            let marker = exit.at.index.checked_sub(1).and_then(|before| {
+                match graph.blocks.get(exit.at.block)?.statements.get(before)?.statement {
+                    Statement::ScopeEnd { scope } if scope == exit.scope => Some(site(exit.at.block, before)),
+                    _ => None,
+                }
+            });
+            exits.push((exit.at, exit.scope, marker));
+        }
+        exits.sort_by_key(|(at, scope, _)| (*at, *scope));
+        exits.dedup_by_key(|(at, scope, _)| (*at, *scope));
+        let mut cleanups = Vec::with_capacity(exits.len());
+        for (position, (at, scope, marker)) in exits.iter().enumerate() {
+            let statements = &graph.blocks[at.block].statements;
+            // The cleanup ends at the next marker or the next exit's start.
+            let mut end = statements.len();
+            for (index, instr) in statements.iter().enumerate().skip(at.index) {
+                if matches!(instr.statement, Statement::ScopeExit { .. } | Statement::ScopeEnd { .. }) {
+                    end = index;
+                    break;
+                }
+            }
+            if let Some((next, _, _)) = exits.get(position + 1) {
+                if next.block == at.block && next.index > at.index {
+                    end = end.min(next.index);
+                }
+            }
+            let mut steps: Vec<(usize, u8, CleanupStep)> = Vec::new();
+            for (index, instr) in statements.iter().enumerate().take(end).skip(at.index) {
+                if let Statement::Drop { scope: dropped, .. } = &instr.statement {
+                    if dropped == scope {
+                        steps.push((index, 1, CleanupStep::Drop(site(at.block, index))));
+                    }
+                }
+            }
+            for run in &origins.defer_runs {
+                if run.scope != *scope || run.at.block != at.block || run.at.index < at.index || run.at.index > end {
+                    continue;
+                }
+                if let Some((block, end)) = defer_body(graph, *scope, run.order) {
+                    steps.push((run.at.index, 0, CleanupStep::Defer { order: run.order, block, end }));
+                }
+            }
+            steps.sort_by_key(|(index, kind, _)| (*index, *kind));
+            cleanups.push(ExitCleanup {
+                scope: *scope,
+                at: *at,
+                marker: marker.clone(),
+                steps: steps.into_iter().map(|(_, _, step)| step).collect(),
+            });
+        }
+        cleanups
+    }
+
+    /// A scope drop: release the place by its recipe, or no work.
+    pub(super) fn plan_drop(&mut self, site: &OperandSite, place: &Place) -> Result<Vec<Operation>, PlanningError> {
+        let ty = self.place_type(place);
+        Ok(match self.release(site, &ty)? {
+            Some(recipe) => vec![Operation::Release {
+                target: Target::Place(place.clone()),
+                recipe,
+            }],
+            None => Vec::new(),
+        })
+    }
+
+    /// A statement release of a temporary or a generated owner.
+    pub(super) fn plan_release(
+        &mut self,
+        site: &OperandSite,
+        release: &Release,
+    ) -> Result<Vec<Operation>, PlanningError> {
+        let (target, ty) = self.release_target(release);
+        Ok(match self.release(site, &ty)? {
+            Some(recipe) => vec![Operation::Release { target, recipe }],
+            None => Vec::new(),
+        })
+    }
+
+    /// The storage a release names and its concrete type.
+    fn release_target(&self, release: &Release) -> (Target, crate::types::Ty) {
+        match &release.target {
+            ReleaseTarget::Temp(temp) => {
+                let recorded = self.slots.substitute(&release.ty);
+                let ty = if recorded.is_unknown() {
+                    self.slots.temp_type(*temp)
+                } else {
+                    recorded
+                };
+                (Target::Temp(*temp), ty)
+            }
+            ReleaseTarget::Owner(place) => (Target::Place(place.clone()), self.place_type(place)),
+        }
+    }
+
+    /// A return: empty the owned source the caller now owns, then release the
+    /// statement temporaries the return carries, newest first.
+    pub(super) fn plan_return(
+        &mut self,
+        site: &OperandSite,
+        value: Option<&Value>,
+        releases: &[Release],
+    ) -> Result<Vec<Operation>, PlanningError> {
+        let mut ops = Vec::new();
+        if let Some(value) = value {
+            let ret = self.slots.substitute(&self.graph.ret);
+            if self.owns(&ret) {
+                let source = self.value_type(value);
+                if self.owns(&source) {
+                    self.return_source_clears(&Planner::operand(site, &[0]), value, &mut ops);
+                }
+            }
+        }
+        for release in releases {
+            let (target, ty) = self.release_target(release);
+            if let Some(recipe) = self.release(site, &ty)? {
+                ops.push(Operation::Release { target, recipe });
+            }
+        }
+        Ok(ops)
+    }
+
+    /// The emptying of a returned or stored source: a place, a projection of
+    /// storage, a raw read's pointee, or the owned fields of a literal.
+    pub(super) fn return_source_clears(&self, site: &OperandSite, value: &Value, ops: &mut Vec<Operation>) {
+        if value_moves_pointee(value) {
+            ops.push(Operation::Clear {
+                target: Target::Pointee(site.clone()),
+            });
+            return;
+        }
+        match &value.kind {
+            ValueKind::Place(place) => ops.push(Operation::Clear {
+                target: Target::Place(place.clone()),
+            }),
+            ValueKind::Temp(temp) => ops.push(Operation::Clear {
+                target: Target::Temp(*temp),
+            }),
+            ValueKind::Materialize { temp: Some(temp), .. } => ops.push(Operation::Clear {
+                target: Target::Temp(*temp),
+            }),
+            ValueKind::Member { .. } | ValueKind::Index { .. } if arm_has_storage_root(value) => {
+                match projected_place(value) {
+                    Some(place) => ops.push(Operation::Clear {
+                        target: Target::Place(place),
+                    }),
+                    None => ops.push(Operation::Clear {
+                        target: Target::Pointee(site.clone()),
+                    }),
+                }
+            }
+            ValueKind::StructLit { fields, .. } => {
+                for (index, (_, field)) in fields.iter().enumerate() {
+                    let field_ty = self.value_type(field);
+                    if self.owns(&field_ty) {
+                        let mut path = site.path.clone();
+                        path.push(index as u32);
+                        let field_site = Planner::operand(site, &path);
+                        self.return_source_clears(&field_site, field, ops);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The block ranges of a body's `defer` bodies.
+pub(super) struct DeferRanges {
+    ranges: Vec<(crate::ir::BlockId, crate::ir::BlockId)>,
+    /// True when some deferred body jumps out of its own range.
+    out_edge: bool,
+    /// True when some deferred body returns a value.
+    stores_result: bool,
+}
+
+impl DeferRanges {
+    /// The ranges every `Defer` registration of `graph` names.
+    pub(super) fn of(graph: &crate::ir::Function) -> Self {
+        let mut ranges = Vec::new();
+        for block in &graph.blocks {
+            for instr in &block.statements {
+                if let Statement::Defer { block, end, .. } = &instr.statement {
+                    if !ranges.contains(&(*block, *end)) {
+                        ranges.push((*block, *end));
+                    }
+                }
+            }
+        }
+        let inside = |root: crate::ir::BlockId, end: crate::ir::BlockId| {
+            graph.blocks.iter().filter(move |block| block.id >= root && block.id < end)
+        };
+        let out_edge = ranges.iter().any(|&(root, end)| {
+            inside(root, end).any(|block| {
+                matches!(block.terminator, crate::ir::Terminator::Goto(target) if target < root || target >= end)
+            })
+        });
+        let stores_result = ranges.iter().any(|&(root, end)| {
+            inside(root, end)
+                .any(|block| matches!(&block.terminator, crate::ir::Terminator::Return { value: Some(_), .. }))
+        });
+        Self {
+            ranges,
+            out_edge,
+            stores_result,
+        }
+    }
+
+    /// True when `block` belongs to a deferred body.
+    fn contains(&self, block: crate::ir::BlockId) -> bool {
+        self.ranges.iter().any(|&(root, end)| block >= root && block < end)
+    }
+}
+
+impl Planner<'_, '_, '_> {
+    /// The superseded-result release of the value return in `block`.
+    ///
+    /// A body with no `defer` that can preempt a stored result supersedes
+    /// nothing, and a result type that owns nothing has nothing to release.
+    pub(super) fn plan_result_continuation(
+        &mut self,
+        site: &OperandSite,
+        block: crate::ir::BlockId,
+        defers: &DeferRanges,
+    ) -> Result<Option<super::ResultContinuation>, PlanningError> {
+        let gate = if defers.contains(block) || defers.out_edge {
+            super::SupersedeGate::Always
+        } else if defers.stores_result {
+            super::SupersedeGate::AfterDeferredStore
+        } else {
+            return Ok(None);
+        };
+        let ret = self.slots.substitute(&self.graph.ret);
+        Ok(self
+            .release(site, &ret)?
+            .map(|recipe| super::ResultContinuation { recipe, gate }))
+    }
+}
+
+/// The place a member and element chain over a place names, when the chain
+/// uses constant elements and fields only.
+pub(super) fn projected_place(value: &Value) -> Option<Place> {
+    match &value.kind {
+        ValueKind::Place(place) => Some(place.clone()),
+        ValueKind::Member { base, name } => {
+            let mut place = projected_place(base)?;
+            place.projections.push(crate::ir::Projection::Field(name.clone()));
+            place.ty = value.ty.clone();
+            Some(place)
+        }
+        ValueKind::Index { base, index } => {
+            let ValueKind::Int(constant) = index.kind else {
+                return None;
+            };
+            let mut place = projected_place(base)?;
+            place.projections.push(crate::ir::Projection::Element(usize::try_from(constant).ok()));
+            place.ty = value.ty.clone();
+            Some(place)
+        }
+        _ => None,
+    }
+}
+
+/// The deferred body a scope registered with `order`.
+fn defer_body(
+    graph: &crate::ir::Function,
+    scope: crate::ir::ScopeId,
+    order: u32,
+) -> Option<(crate::ir::BlockId, crate::ir::BlockId)> {
+    graph.blocks.iter().find_map(|block| {
+        block.statements.iter().find_map(|instr| match &instr.statement {
+            Statement::Defer {
+                block,
+                scope: registered,
+                order: registered_order,
+                end,
+            } if *registered == scope && *registered_order == order => Some((*block, *end)),
+            _ => None,
+        })
+    })
+}

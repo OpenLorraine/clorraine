@@ -192,9 +192,42 @@ share one contract. Module `clc_front::ir::actions` (`clc::ir::actions`).
   `expression` (whether an inline expression form exists). The helper
   inventory (`ActionPlan::helpers()`) lists struct and array helpers by key,
   identical to the printer's plan in both helper modes.
-- `parameter_form(body, index)` gives `ByValue`, `ByPointer` or
-  `HiddenResult` for every concrete formal, matching the printer's prototype,
-  body and call spelling.
+- `BodyPlan::parameter_forms()` gives `ByValue` or `ByPointer` for every
+  concrete formal and `BodyPlan::hidden_result()` the hidden fixed-array
+  result, matching the printer's prototype, body and call spelling; the free
+  `parameter_form(types, ty, mode)` answers the same for an indirect
+  signature or a call site.
 - A decision that cannot be made (a release or emptying whose concrete type
   is unresolved, a recipe for an unknown type) is a `PlanningError` naming
   the function or initializer and the site, in debug and release.
+
+## Inventory coverage (phase 3 checkpoint)
+
+Every ownership row of the [02 decision inventory](02-current-state.md#decision-inventory)
+maps to a planned decision. Rendering-only rows stay in the printer; the
+shadow comparison in phase 4 checks each planned decision against the event
+the printer actually commits.
+
+| 02 rows | Planned decision | Module |
+|---|---|---|
+| function.rs 612 | none: unread-local marker is rendering | — |
+| function.rs 888–930 | `CompareAddresses`, identical-place `NoWork`, `Clear` | `stores.rs` `plan_move` |
+| function.rs 1029–1037 | pointee `SaveOld`/`ReleaseSaved` or `Release`, `CompareAddresses` | `stores.rs` `plan_store_pointer` |
+| function.rs 1162–1276, 2640, 2657 | discard destination `Release` (literal with a store-only field, fixed-array call or closure call, fresh fixed-array arm, fresh struct conditional); owning place arm stays a read | `discards.rs` |
+| function.rs 1405 | none: the lowering binds every owning statement-call result to a temporary, so a result-less call owns nothing | `stores.rs` `plan_call` |
+| function.rs 1669, 1919, 2226–2523, 3236–3358 | old-value `Release`, `Stage`, `SaveOld`/`ReleaseSaved`, fixed-array and conditional replacement, literal-field pointee `Clear` | `stores.rs` `plan_assign` |
+| function.rs 2014–2146, 3021–3025, 3378–4063, 4378–4632 | place, field, pointee and arm `Clear` lists; consumed `take` sources | `stores.rs` `source_clears`, `plan_move_out`, `plan_move_out_value` |
+| guards.rs 189–498, 1058–1633, 1962–2106 | refill `Release` of the previous occupant, adopting `Store` without release, guarded move-out `Clear` | `temps.rs` `plan_materialize` |
+| program.rs 1621–4309 (initializers) | retention, occurrence types and recipes, named-call modes | `initializers.rs` |
+| cleanup.rs 407–563 | returned-source `Clear`, return temporaries `Release` | `exits.rs` `plan_return` |
+| cleanup.rs 694 | `ResultContinuation` (`Always` / `AfterDeferredStore`) | `exits.rs` `plan_result_continuation` |
+| cleanup.rs 42–112 (parallel) | reached-prefix `ExitCleanup` per exit (#303 shapes) | `exits.rs` `plan_cleanups` |
+| drop.rs 143–328, 551–573, 611–624 | recipes, deleter identity, helper inventory, expression flag | `recipes.rs` |
+| drop.rs 344–355 | predicate retirement — phase 6 | — |
+| types.rs/calls.rs `duplicable` (parallel) | `ParameterForm`, `hidden_result` | `actions.rs` |
+
+Open items carried to later phases, not gaps in the plan's vocabulary:
+indirect and closure argument modes in initializers (phase 4 comparison);
+capture registrations, borrow-element aliases and defer ranges as origin
+records (phase 5, from the phase 2 review); the `AfterDeferredStore` gate
+depends on the printer's emission order, which the phase 4 comparison pins.

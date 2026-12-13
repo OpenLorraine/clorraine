@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-13 15:34
-> **Progress**: 13/50 tasks (26%)
+> **Last Updated**: 2026-12-13 16:03
+> **Progress**: 20/50 tasks (40%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: `e274d5bc` (reviewed plan `23274626` plus the #291 and #306 corrections); original emission baseline `f6893613`
@@ -83,13 +83,13 @@ a green gate. Keep #147 open.
 > **Expected modifications**: `compiler/front/src/ir/actions*`, `compiler/front/src/ir/concrete*`, `compiler/front/src/{ir,own}*.rs` (planning inputs), `compiler/src/driver.rs`, `compiler/tests/concrete_actions_{spec,impl}_test.rs`, `compiler/cbackend/src/codegen/test_support.rs` (read-only helper access), plan documents, `codeops/file-size-decisions.md` · scope mode: strict
 
 - [x] 3.1.1 [spec-author] Extend ST-02 and write ST-04/05 and ST-10 missing decision controls in `concrete_actions_spec_test.rs`; show absent operations fail in debug and release. ✅ (completed: 2026-12-13 15:34; 24 tests; red with only E0432 (clc::ir::actions missing) in debug and release)
-- [ ] 3.2.1 Encode ordered operations and concrete parameter forms in `ir/actions.rs` (03-02, AR-04).
-- [ ] 3.2.2 Build field, element and deleter recipes in `ir/actions/recipes.rs`; check ST-05 targets.
-- [ ] 3.2.3 Compute roots, costs and normal/forced helper inventories in `ir/actions/helpers.rs`; verify expression legality separately.
-- [ ] 3.2.4 Plan replacement, transfer and address alternatives in `ir/actions/stores.rs`; check ST-04.
-- [ ] 3.2.5 Bind discards, refills and guarded materializations in `ir/actions/temps.rs`; check ST-02/04.
-- [ ] 3.2.6 Derive effective cleanup and result continuations in `ir/actions/exits.rs` (AR-02/06); test both reached prefixes.
-- [ ] 3.2.7 Plan initializer modes, independent pin origins and residuals in `ir/actions/initializers.rs`; require complete decisions before emission; ST-02/04/05 green.
+- [x] 3.2.1 Encode ordered operations and concrete parameter forms in `ir/actions.rs` (03-02, AR-04). ✅ (completed: 2026-12-13 16:03; verified 2026-12-13: ST-02/04/05/10 24/24 debug+release, impl 8/8, front 483, boundary 67; 11,728-job ICE sweep clean; emission-diff 2133 identical)
+- [x] 3.2.2 Build field, element and deleter recipes in `ir/actions/recipes.rs`; check ST-05 targets. ✅ (completed: 2026-12-13 16:03; verified 2026-12-13: ST-02/04/05/10 24/24 debug+release, impl 8/8, front 483, boundary 67; 11,728-job ICE sweep clean; emission-diff 2133 identical)
+- [x] 3.2.3 Compute roots, costs and normal/forced helper inventories in `ir/actions/helpers.rs`; verify expression legality separately. ✅ (completed: 2026-12-13 16:03; verified 2026-12-13: ST-02/04/05/10 24/24 debug+release, impl 8/8, front 483, boundary 67; 11,728-job ICE sweep clean; emission-diff 2133 identical; the helper plan lives with the recipes in `ir/actions/recipes.rs`)
+- [x] 3.2.4 Plan replacement, transfer and address alternatives in `ir/actions/stores.rs`; check ST-04. ✅ (completed: 2026-12-13 16:03; verified 2026-12-13: ST-02/04/05/10 24/24 debug+release, impl 8/8, front 483, boundary 67; 11,728-job ICE sweep clean; emission-diff 2133 identical)
+- [x] 3.2.5 Bind discards, refills and guarded materializations in `ir/actions/temps.rs`; check ST-02/04. ✅ (completed: 2026-12-13 16:03; verified 2026-12-13: ST-02/04/05/10 24/24 debug+release, impl 8/8, front 483, boundary 67; 11,728-job ICE sweep clean; emission-diff 2133 identical; discards in `ir/actions/discards.rs`)
+- [x] 3.2.6 Derive effective cleanup and result continuations in `ir/actions/exits.rs` (AR-02/06); test both reached prefixes. ✅ (completed: 2026-12-13 16:03; verified 2026-12-13: ST-02/04/05/10 24/24 debug+release, impl 8/8, front 483, boundary 67; 11,728-job ICE sweep clean; emission-diff 2133 identical)
+- [x] 3.2.7 Plan initializer modes, independent pin origins and residuals in `ir/actions/initializers.rs`; require complete decisions before emission; ST-02/04/05 green. ✅ (completed: 2026-12-13 16:03; verified 2026-12-13: ST-02/04/05/10 24/24 debug+release, impl 8/8, front 483, boundary 67; 11,728-job ICE sweep clean; emission-diff 2133 identical)
 - [ ] 3.3.1 Compare the 02 inventory with the planned operations, run ST-10 missing decision controls also with `--release` and apply checkpoint rules.
 
 **Verify (gate)**: `make gate BASE=<phase 3 baseline>`

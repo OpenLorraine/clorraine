@@ -52,6 +52,7 @@ mod lower;
 mod loops;
 mod place;
 mod sequencing;
+pub(crate) use sequencing::for_each_child;
 pub use sequencing::OperandClass;
 pub(crate) use sequencing::pin_positions;
 mod statement_owners;
@@ -1595,6 +1596,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     if !self.active_defer_checks.insert(registration) {
                         continue;
                     }
+                    // The deferred block runs on this exit, after the cleanup
+                    // already emitted here and before the cleanup that follows;
+                    // the graph has no statement for the run itself.
+                    let at = self.builder.point();
+                    self.builder.origins_mut().defer_runs.push(ir::origins::DeferRun {
+                        scope: scope_id,
+                        order: registration,
+                        at,
+                    });
                     let anchor = self.builder.current();
                     let saved = self.state.clone();
                     // Every edge checks the block for its flow effects, so a
