@@ -667,3 +667,19 @@ shadow_replay 7); `s = clone(p.name)` into an unrelated local keeps its C.
 Probes: raw-local and `const` raw-local aliases now keep the value; the
 raw-parameter and parameter-field probes were already correct on the base,
 and the remaining #129 shapes stay in the known-limitations row.
+
+## Correction #306, conditional shapes (4.2.9)
+
+The call lowering tells the order pin when its consumer only lends the
+argument (mode none or `const`): a conditional that selects lent reads of a
+type that may own, or temporaries the statement releases, is then a
+non-owning snapshot (`Adopt`, no arm move, no release), in the eager, guarded
+and loop-condition forms. A fresh-call arm is filled on its own branch first
+(`hoist_ownerless_conditional_arms`) or is already a guarded fill with a
+registered release, so it is released once. Owning consumers (bindings,
+struct-literal fields, `take`) never take this path, which is what the
+pre-phase attempt got wrong (R1/R2). ST-12 now 30/30: six #306 tests (plain,
+widened to `str`, owned `take` arms read again, fresh arm, counted fresh arm,
+loop condition) are red at 895eb870 and green now; two owning-consumer
+controls stay green. Emitted C is unchanged on all 10,448 sweep jobs (no
+existing test has the shape) and the shadow comparison stays at zero.

@@ -3006,6 +3006,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             {
                 return value;
             }
+            // A lent selection (`run ? a : b` of reads whose type may own,
+            // passed to a lend) reads the selected place on the evaluated
+            // path, exactly as a single lent read does.
+            if self.pin_lends && self.is_lent_selection(&value) {
+                return value;
+            }
             // A pure scalar read keeps its position too: a later operand on
             // the same path may change what it reads (`c && i + i++ == 2`),
             // so it is copied by a forced deferred fill. A constant and a
@@ -3073,7 +3079,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // its place. The snapshot only fixes where the value is read, so it
         // is marked as owning nothing: at an owning instance it is a second
         // name for the caller's value, never a value to release.
-        let lent_read = self.is_lent_read(&value);
+        let lent_read = self.is_lent_read(&value) || (self.pin_lends && self.is_lent_selection(&value));
         let value = if value.ty.is_fixed_array() {
             self.bind_fixed_array_root(value)
         } else {
@@ -3279,6 +3285,64 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             )
     }
 
+    /// True when `value` is a conditional that selects only lent reads of a
+    /// type that may own at an instance, or statement temporaries the
+    /// statement's own cleanup releases (a fresh arm already filled on its
+    /// branch, or filled on its path by a guarded materialization). Passed to a lend, its snapshot names the selected value and
+    /// owns nothing.
+    fn is_lent_selection(&self, value: &Value) -> bool {
+        fn arms_lent(checker: &FunctionChecker<'_, '_>, value: &Value) -> bool {
+            match &value.kind {
+                ValueKind::Conditional {
+                    then_value,
+                    else_value,
+                    ..
+                } => arms_lent(checker, then_value) && arms_lent(checker, else_value),
+                ValueKind::Temp(_) => true,
+                // A fresh arm filled on its own path into a temporary that the
+                // statement's cleanup releases.
+                ValueKind::Materialize {
+                    temp: Some(temp),
+                    adopting: false,
+                    ..
+                } => checker.has_pending_release(*temp, &value.ty),
+                _ => checker.is_lent_read(value),
+            }
+        }
+        matches!(value.kind, ValueKind::Conditional { .. })
+            && self.maybe_owns(&value.ty)
+            && !value.ty.is_unknown()
+            && arms_lent(self, value)
+    }
+
+    /// Takes the order pin of a call argument whose parameter only lends it.
+    ///
+    /// A conditional of lent reads is selected without moving either arm: the
+    /// pin's snapshot names the chosen place's value, which the place keeps
+    /// owning. A fresh arm of such a conditional is first filled on its own
+    /// branch at this position, where the statement's cleanup releases it, so
+    /// only lent reads and released temporaries remain to select from.
+    pub(super) fn pin_lent_argument(&mut self, value: Value) -> Value {
+        let eager = self.defer_move_outs == 0 && (!self.in_loop_condition || self.loop_condition_statements);
+        let value = if eager
+            && matches!(value.kind, ValueKind::Conditional { .. })
+            && self.maybe_owns(&value.ty)
+            && !value.ty.is_unknown()
+            && !value.ty.is_fixed_array()
+            && self.conditional_borrows_place(&value)
+            && self.conditional_needs_arm_fill(&value)
+            && self.materialize_owned_temporaries
+        {
+            self.hoist_ownerless_conditional_arms(value)
+        } else {
+            value
+        };
+        let saved = std::mem::replace(&mut self.pin_lends, true);
+        let value = self.pin_update_value(value);
+        self.pin_lends = saved;
+        value
+    }
+
     /// Defers a loop-condition operand to a per-iteration fill.
     ///
     /// A loop condition is re-evaluated every time the loop tests, so its pin
@@ -3312,7 +3376,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // A lent read of a value that may own at an instance stays owned by
         // its place, exactly as an eager pin's snapshot does: the per-iteration
         // fill neither releases the previous snapshot nor the last one.
-        let lent_read = self.is_lent_read(&value);
+        let lent_read = self.is_lent_read(&value) || (self.pin_lends && self.is_lent_selection(&value));
         if lent_read {
             self.mark_lent_snapshot_temp(temp);
         } else {

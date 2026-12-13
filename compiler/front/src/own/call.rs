@@ -815,8 +815,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .and_then(|modes| modes.get(position))
                         .is_some_and(|mode| *mode == Mode::Borrow)
                         && self.lends_in_place(&value.ty);
+                    // A read-only lend (no `take`, no `borrow`) keeps a selected
+                    // value owned by its place.
+                    let read_lend = modes
+                        .as_ref()
+                        .and_then(|modes| modes.get(position))
+                        .is_some_and(|mode| matches!(mode, Mode::None | Mode::Const));
                     let value = if lend && !pin_updates && !pin_store {
                         value
+                    } else if read_lend {
+                        self.pin_lent_argument(value)
                     } else {
                         self.pin_update_value(value)
                     };

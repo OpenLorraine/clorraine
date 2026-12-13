@@ -33,8 +33,9 @@
   twice at `T = String` when a later argument must run first, such as a
   fresh `String` result or `k++` (`both<T>(first, stringOf("t"))`). The
   value the compiler keeps to preserve evaluation order now only reads the
-  caller's value, including in a loop body and a loop condition. A lent
-  conditional (`run ? a : b`) in that position is still affected (#306).
+  caller's value, including in a loop body and a loop condition. The same
+  holds for a lent conditional (`run ? a : b`), also with a fresh call as one
+  arm, which is released once on its own path (#306).
 - `textWidth` is exact for text wider than 32,767 pixels: the runtime
   measures in chunks that graphics' 16-bit `TextLength` cannot wrap and
   sums them (saturating at the `i32` maximum), and no longer stops at

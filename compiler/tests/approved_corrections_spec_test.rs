@@ -31,6 +31,13 @@
 //! through a raw pointer to the destination's own aggregate keeps the value,
 //! for fields and fixed-array fields and for the explicit `(*p).f` spelling;
 //! an unrelated destination copied from such a projection is unchanged.
+//!
+//! Pinned lent conditionals (#306, the conditional shapes): in a generic
+//! body, a lent argument whose value is a conditional of lent reads of type
+//! `T`, followed by an argument that must be evaluated first, is passed
+//! without moving or releasing either arm at every instance; a fresh-call arm
+//! is released exactly once. A conditional that an owned binding, a struct
+//! field or a `take` parameter receives still moves its chosen arm.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -832,4 +839,386 @@ fn an_unrelated_copy_from_a_raw_projection_still_works() {
         "    let w: Wrap = wrap();\n    let s: String = stringOf(\"x\");\n    unsafe {\n        let p: raw Wrap = &w;\n        s = clone(p.s);\n    }\n    println($\"{s} {w.s}\");",
     );
     assert_case("alias-unrelated", &source, false, "ccc ccc\n", 0);
+}
+
+// ---------------------------------------------------------------------------
+// Pinned lent conditionals.
+// ---------------------------------------------------------------------------
+
+/// The generic lent callees the conditional cases pass their arms to: an
+/// unmarked parameter and a `const` parameter, each printing what it saw.
+const VIEWS: &str = r#"func view<T>(a: T, b: i32): i32 {
+    println($"view {a} {b}");
+    return b;
+}
+func viewc<T>(const a: T, b: i32): i32 {
+    println($"const {a} {b}");
+    return b;
+}
+"#;
+
+/// A conditional of two lent parameters, passed to an unmarked and to a
+/// `const` lent parameter ahead of a `k++` argument, reads the chosen arm
+/// after the earlier argument's value is fixed and leaves both arms with the
+/// caller: at `T = String` the caller prints both strings afterwards and they
+/// are released once, at `T = i32` the results are the plain values.
+#[test]
+fn a_pinned_lent_conditional_leaves_both_arms_with_the_caller() {
+    let source = format!(
+        r#"module lendcond;
+import {{ println }} from std.io;
+import {{ String, stringOf }} from std.text;
+{VIEWS}func plain<T>(run: bool, a: T, b: T, i: i32): i32 {{
+    let k: i32 = i;
+    let r: i32 = view<T>(run ? a : b, k++);
+    return r + viewc<T>(run ? a : b, k++) + k;
+}}
+func main(): i32 {{
+    let a: String = stringOf("left");
+    let b: String = stringOf("right");
+    let n: i32 = plain<String>(true, a, b, 5);
+    println($"sum {{n}}");
+    n = plain<String>(false, a, b, 1);
+    println($"sum {{n}}");
+    n = plain<i32>(true, 3, 4, 5);
+    println($"sum {{n}}");
+    n = plain<i32>(false, 3, 4, 1);
+    println($"sum {{n}}");
+    println($"{{a}} {{b}}");
+    return 0;
+}}
+"#
+    );
+    let expected = "view left 5\nconst left 6\nsum 18\n\
+view right 1\nconst right 2\nsum 6\n\
+view 3 5\nconst 3 6\nsum 18\n\
+view 4 1\nconst 4 2\nsum 6\n\
+left right\n";
+    assert_case("lend-cond", &source, false, expected, 0);
+}
+
+/// The same pinned conditional passed to a non-generic `str` parameter: at
+/// `T = String` each arm widens to a view of the caller's string, and at
+/// `T = str` the view passes unchanged; both strings stay alive.
+#[test]
+fn a_pinned_lent_conditional_widened_to_a_view_leaves_both_arms_with_the_caller() {
+    let source = r#"module lendwide;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+func measure(a: str, b: i32): i32 {
+    return i32(len(a)) * 10 + b;
+}
+func widened<T>(run: bool, a: T, b: T, i: i32): i32 {
+    let k: i32 = i;
+    return measure(run ? a : b, k++) + k;
+}
+func main(): i32 {
+    let a: String = stringOf("left");
+    let b: String = stringOf("right");
+    let n: i32 = widened<String>(true, a, b, 5);
+    println($"wide {n}");
+    n = widened<String>(false, a, b, 5);
+    println($"wide {n}");
+    n = widened<str>(true, "ab", "cde", 1);
+    println($"wide {n}");
+    n = widened<str>(false, "ab", "cde", 1);
+    println($"wide {n}");
+    println($"{a} {b}");
+    return 0;
+}
+"#;
+    assert_case("lend-wide", source, false, "wide 51\nwide 61\nwide 23\nwide 33\nleft right\n", 0);
+}
+
+/// Owned `take` parameters read through a pinned lent conditional are only
+/// lent: both stay readable after the call and are released once when the
+/// function ends.
+#[test]
+fn owned_arms_read_through_a_pinned_lent_conditional_stay_owned() {
+    let source = format!(
+        r#"module lendowned;
+import {{ println }} from std.io;
+import {{ String, stringOf }} from std.text;
+{VIEWS}func owned<T>(run: bool, take a: T, take b: T, i: i32): i32 {{
+    let k: i32 = i;
+    let r: i32 = view<T>(run ? a : b, k++);
+    r = r + viewc<T>(a, k++);
+    return r + view<T>(b, k++);
+}}
+func main(): i32 {{
+    let n: i32 = owned<String>(true, stringOf("left"), stringOf("right"), 5);
+    println($"sum {{n}}");
+    n = owned<String>(false, stringOf("left"), stringOf("right"), 5);
+    println($"sum {{n}}");
+    n = owned<i32>(false, 3, 4, 5);
+    println($"sum {{n}}");
+    return 0;
+}}
+"#
+    );
+    let expected = "view left 5\nconst left 6\nview right 7\nsum 18\n\
+view right 5\nconst left 6\nview right 7\nsum 18\n\
+view 4 5\nconst 3 6\nview 4 7\nsum 18\n";
+    assert_case("lend-owned", &source, false, expected, 0);
+}
+
+/// A pinned lent conditional whose second arm is a fresh call: the chosen
+/// fresh value is lent to the callee and released once after the call, an
+/// unevaluated arm's `take` source is released once when the function ends,
+/// and the lent arm stays with the caller.
+#[test]
+fn a_pinned_lent_conditional_with_a_fresh_arm_releases_the_fresh_value_once() {
+    let source = format!(
+        r#"module lendfresh;
+import {{ println }} from std.io;
+import {{ String, stringOf }} from std.text;
+{VIEWS}func pick<T>(take x: T): T {{
+    return x;
+}}
+func fresh<T>(run: bool, a: T, take c: T, i: i32): i32 {{
+    let k: i32 = i;
+    let r: i32 = view<T>(run ? a : pick<T>(take c), k++);
+    return r + k;
+}}
+func freshc<T>(run: bool, a: T, take c: T, i: i32): i32 {{
+    let k: i32 = i;
+    let r: i32 = viewc<T>(run ? a : pick<T>(take c), k++);
+    return r + k;
+}}
+func main(): i32 {{
+    let a: String = stringOf("left");
+    let n: i32 = fresh<String>(true, a, stringOf("spare"), 5);
+    println($"sum {{n}}");
+    n = fresh<String>(false, a, stringOf("made"), 5);
+    println($"sum {{n}}");
+    n = freshc<String>(false, a, stringOf("made"), 1);
+    println($"sum {{n}}");
+    n = fresh<i32>(true, 3, 9, 5);
+    println($"sum {{n}}");
+    n = freshc<i32>(false, 3, 9, 1);
+    println($"sum {{n}}");
+    println(a);
+    return 0;
+}}
+"#
+    );
+    let expected = "view left 5\nsum 11\n\
+view made 5\nsum 11\n\
+const made 1\nsum 3\n\
+view 3 5\nsum 11\n\
+const 9 1\nsum 3\n\
+left\n";
+    assert_case("lend-fresh", &source, false, expected, 0);
+}
+
+/// The fresh-arm shape at a counted handle instance: a chosen fresh handle
+/// is released exactly once by the call, an unevaluated arm's source exactly
+/// once by the function, and the caller's lent handle not at all until its
+/// own scope ends.
+#[test]
+fn a_counted_fresh_arm_is_released_exactly_once() {
+    let source = format!(
+        r#"module lendfreshcount;
+import {{ println }} from std.io;
+{COUNTED}
+func pair<T>(a: T, b: i32): i32 {{
+    return b;
+}}
+func pick<T>(take x: T): T {{
+    return x;
+}}
+func fresh<T>(run: bool, a: T, take c: T, i: i32): i32 {{
+    let k: i32 = i;
+    let r: i32 = pair<T>(run ? a : pick<T>(take c), k++);
+    return r + k;
+}}
+func probe(): void {{
+    let t: Tok = probe_tok_new(1);
+    let before: i32 = probe_freed();
+    let r: i32 = fresh<Tok>(false, t, probe_tok_new(2), 5);
+    println($"fresh {{probe_freed() - before}} {{r}}");
+    before = probe_freed();
+    r = fresh<Tok>(true, t, probe_tok_new(3), 5);
+    println($"spare {{probe_freed() - before}} {{r}}");
+    before = probe_freed();
+    r = pair<Tok>(t, 7);
+    println($"kept {{probe_freed() - before}} {{r}}");
+}}
+func main(): i32 {{
+    let before: i32 = probe_freed();
+    probe();
+    println($"end {{probe_freed() - before}}");
+    return 0;
+}}
+"#
+    );
+    assert_case("lend-fresh-count", &source, true, "fresh 1 11\nspare 1 11\nkept 0 7\nend 3\n", 0);
+}
+
+/// A pinned lent conditional in the right operand of a `&&` loop condition
+/// is re-evaluated on every test without moving or releasing either arm: the
+/// loop sees the chosen arm on each pass and the caller's strings stay alive.
+#[test]
+fn a_pinned_lent_conditional_in_a_loop_condition_leaves_both_arms_with_the_caller() {
+    let source = format!(
+        r#"module lendloop;
+import {{ println }} from std.io;
+import {{ String, stringOf }} from std.text;
+{VIEWS}func looped<T>(run: bool, a: T, b: T): i32 {{
+    let k: i32 = 0;
+    while (k < 3 && view<T>(run ? a : b, k++) >= 0) {{ }}
+    return k;
+}}
+func loopedc<T>(run: bool, a: T, b: T): i32 {{
+    let k: i32 = 0;
+    while (k < 2 && viewc<T>(run ? a : b, k++) >= 0) {{ }}
+    return k;
+}}
+func main(): i32 {{
+    let a: String = stringOf("left");
+    let b: String = stringOf("right");
+    let n: i32 = looped<String>(true, a, b);
+    println($"passes {{n}}");
+    n = looped<String>(false, a, b);
+    println($"passes {{n}}");
+    n = loopedc<String>(true, a, b);
+    println($"passes {{n}}");
+    n = looped<i32>(false, 3, 4);
+    println($"passes {{n}}");
+    println($"{{a}} {{b}}");
+    return 0;
+}}
+"#
+    );
+    let expected = "view left 0\nview left 1\nview left 2\npasses 3\n\
+view right 0\nview right 1\nview right 2\npasses 3\n\
+const left 0\nconst left 1\npasses 2\n\
+view 4 0\nview 4 1\nview 4 2\npasses 3\n\
+left right\n";
+    assert_case("lend-loop", &source, false, expected, 0);
+}
+
+/// Controls that keep moving: a conditional of owned locals stored into an
+/// owned binding, into a struct-literal field ahead of a `k++` field, and
+/// passed to a `take` parameter ahead of a `k++` argument moves the chosen
+/// arm; the other arm is released once when the function ends.
+#[test]
+fn an_owning_consumer_of_a_conditional_still_moves_the_chosen_arm() {
+    let source = r#"module movecond;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct S<T> { f: T; g: i32; }
+func sink<T>(take x: T, b: i32): i32 {
+    println($"sink {x} {b}");
+    return b;
+}
+func bind<T>(run: bool, take first: T, take second: T): T {
+    let a2: T = first;
+    let b2: T = second;
+    let x: T = run ? a2 : b2;
+    return x;
+}
+func build<T>(run: bool, take first: T, take second: T, i: i32): S<T> {
+    let k: i32 = i;
+    let a2: T = first;
+    let b2: T = second;
+    let s: S<T> = S<T> { f: run ? a2 : b2, g: k++ };
+    return s;
+}
+func give<T>(run: bool, take first: T, take second: T, i: i32): i32 {
+    let k: i32 = i;
+    let a2: T = first;
+    let b2: T = second;
+    let r: i32 = sink<T>(run ? a2 : b2, k++);
+    return r + k;
+}
+func main(): i32 {
+    let x: String = bind<String>(true, stringOf("p"), stringOf("q"));
+    let y: String = bind<String>(false, stringOf("p"), stringOf("q"));
+    println($"{x} {y}");
+    let s: S<String> = build<String>(false, stringOf("m"), stringOf("n"), 4);
+    let t: S<String> = build<String>(true, stringOf("m"), stringOf("n"), 4);
+    println($"{s.f} {s.g} {t.f} {t.g}");
+    let n: i32 = give<String>(true, stringOf("u"), stringOf("v"), 7);
+    println($"sum {n}");
+    n = give<String>(false, stringOf("u"), stringOf("v"), 7);
+    println($"sum {n}");
+    let c: S<i32> = build<i32>(true, 1, 2, 4);
+    let d: i32 = bind<i32>(false, 1, 2);
+    println($"{d} {c.f} {c.g}");
+    n = give<i32>(false, 1, 2, 7);
+    println($"sum {n}");
+    return 0;
+}
+"#;
+    let expected = "p q\nn 4 m 4\n\
+sink u 7\nsum 15\n\
+sink v 7\nsum 15\n\
+2 1 4\n\
+sink 2 7\nsum 15\n";
+    assert_case("move-cond", source, false, expected, 0);
+}
+
+/// The owning controls at a counted handle instance: the binding and the
+/// struct field each hold the chosen handle until their own scope ends while
+/// the other arm is released when the function returns, and the `take`
+/// callee releases the chosen handle itself before the call returns.
+#[test]
+fn a_counted_owning_consumer_of_a_conditional_takes_the_chosen_arm() {
+    let source = format!(
+        r#"module movecondcount;
+import {{ println }} from std.io;
+{COUNTED}
+struct S<T> {{ f: T; g: i32; }}
+func sink<T>(take x: T, b: i32): i32 {{
+    return b;
+}}
+func bind<T>(run: bool, take first: T, take second: T): T {{
+    let a2: T = first;
+    let b2: T = second;
+    let x: T = run ? a2 : b2;
+    return x;
+}}
+func build<T>(run: bool, take first: T, take second: T, i: i32): S<T> {{
+    let k: i32 = i;
+    let a2: T = first;
+    let b2: T = second;
+    let s: S<T> = S<T> {{ f: run ? a2 : b2, g: k++ }};
+    return s;
+}}
+func give<T>(run: bool, take first: T, take second: T, i: i32): i32 {{
+    let k: i32 = i;
+    let a2: T = first;
+    let b2: T = second;
+    let before: i32 = probe_freed();
+    let r: i32 = sink<T>(run ? a2 : b2, k++);
+    println($"transfer {{probe_freed() - before}}");
+    return r + k;
+}}
+func bound(run: bool): void {{
+    let before: i32 = probe_freed();
+    let x: Tok = bind<Tok>(run, probe_tok_new(1), probe_tok_new(2));
+    println($"bind {{probe_freed() - before}}");
+}}
+func built(run: bool): void {{
+    let before: i32 = probe_freed();
+    let s: S<Tok> = build<Tok>(run, probe_tok_new(3), probe_tok_new(4), 6);
+    println($"build {{probe_freed() - before}} {{s.g}}");
+}}
+func main(): i32 {{
+    let before: i32 = probe_freed();
+    bound(true);
+    println($"bound {{probe_freed() - before}}");
+    before = probe_freed();
+    built(false);
+    println($"built {{probe_freed() - before}}");
+    before = probe_freed();
+    let n: i32 = give<Tok>(true, probe_tok_new(5), probe_tok_new(6), 7);
+    println($"given {{probe_freed() - before}} {{n}}");
+    return 0;
+}}
+"#
+    );
+    let expected = "bind 1\nbound 2\nbuild 1 6\nbuilt 2\ntransfer 1\ngiven 2 15\n";
+    assert_case("move-cond-count", &source, true, expected, 0);
 }

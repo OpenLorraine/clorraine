@@ -992,6 +992,10 @@ struct FunctionChecker<'a, 'd> {
     /// an instance. The place keeps its value, so the snapshot only reads it:
     /// binding it to an owner of its own would release the caller's value.
     lent_snapshot_temps: Vec<bool>,
+    /// True while an order pin is taken for a value whose consumer only lends
+    /// it (a call argument that is neither `take` nor `borrow`): a conditional
+    /// that selects lent reads is then a snapshot owned by the selected place.
+    pin_lends: bool,
     /// False while lowering a deferred block, whose bindings are not kept in
     /// the function's local list, so an owned temporary must not be bound
     /// there.
@@ -1262,6 +1266,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             eager_conditional_arm: false,
             destination_temps: Vec::new(),
             lent_snapshot_temps: Vec::new(),
+            pin_lends: false,
             materialize_owned_temporaries: true,
             speculative_lowering: false,
             report_diagnostics: true,
@@ -2399,7 +2404,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// Such a temporary's storage is released by the statement cleanup or the
     /// enclosing construct, so a second owning binding for the same value would
     /// free it twice.
-    fn has_pending_release(&self, temp: ir::TempId, ty: &Ty) -> bool {
+    pub(super) fn has_pending_release(&self, temp: ir::TempId, ty: &Ty) -> bool {
         self.pending_releases.iter().any(|pending| {
             pending.release.target == ir::ReleaseTarget::Temp(temp) && &pending.release.ty == ty
         })

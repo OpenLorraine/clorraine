@@ -205,10 +205,6 @@ Examples include:
   instead (issue #283).
 - A template stored as a view through a raw dereference
   (`*pv = $"t{n}"`) leaks its text (issue #289).
-- In a generic body, a lent `T` argument written as a conditional
-  (`pair<T>(run ? a : b, k++)`) and followed by an update or a fresh owned
-  call result is released twice at `T = String`. Bind the conditional or
-  the later argument to a local first (issue #306).
 - A generic nested element loop instantiated at a type whose element is not
   an array (`T = String[2]`) stops with an internal compiler error instead of
   `E10043` (issue #308).
