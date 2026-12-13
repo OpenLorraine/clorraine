@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-13 14:19
-> **Progress**: 11/50 tasks (22%)
+> **Last Updated**: 2026-12-13 15:33
+> **Progress**: 12/50 tasks (24%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: `e274d5bc` (reviewed plan `23274626` plus the #291 and #306 corrections); original emission baseline `f6893613`
@@ -72,7 +72,7 @@ a green gate. Keep #147 open.
 - [x] 2.2.3 Resolve projections and producer-dependent fills in `ir/concrete/`; check contextual null and opaque controls (ST-03). ✅ (completed: 2026-12-13 14:19; concrete/origins suites green debug+release; front unit 483 OK; boundary OK; emission-diff e274d5bc 2133 identical, 0 panics)
 - [x] 2.2.4 Preserve registration, drain positions, promotion and pre-move-out call modes in `own.rs`, `own/{flow,statement_owners,call,statements,lower,loops}.rs`; test origins and normal exit positions (AR-06). ✅ (completed: 2026-12-13 14:19; concrete/origins suites green debug+release; front unit 483 OK; boundary OK; emission-diff e274d5bc 2133 identical, 0 panics)
 - [x] 2.2.5 Carry lifted origins through `own/lower.rs`; prepare after success in `driver.rs` and the internals test path. Keep legacy output; ST-02/03 green. ✅ (completed: 2026-12-13 14:19; concrete/origins suites green debug+release; front unit 483 OK; boundary OK; emission-diff e274d5bc 2133 identical, 0 panics)
-- [ ] 2.3.1 Check graph sharing, origin rollback, bounds and deterministic order in front-end tests; run ST-10 type controls also with `--release` and apply checkpoint rules.
+- [x] 2.3.1 Check graph sharing, origin rollback, bounds and deterministic order in front-end tests; run ST-10 type controls also with `--release` and apply checkpoint rules. ✅ (completed: 2026-12-13 15:33; sharing, rollback, order and bounds tests; ST-10 release green; reviews: RV minor fixed, no major; audits clean; gate check+ubsan+asan passed)
 
 **Verify (gate)**: `make gate BASE=<phase 2 baseline>`
 

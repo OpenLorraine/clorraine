@@ -13,6 +13,11 @@ during execution.
 | RV-001 | pre-1 (#306) | MAJOR | codegen/function.rs Adopt | fixed |
 | RV-002 | pre-1 (#306) | MINOR | verification | fixed |
 | SA-001 | pre-1 (#306) | MAJOR | own/lower.rs conditional lend | deferred |
+| RV-003 | 2 | MINOR | ir/origins.rs operand capture comment | fixed |
+| RV-004 | 2 | MINOR | ir/origins.rs field docs | fixed |
+| RV-005 | 2 | MINOR | concrete_instances_impl_test.rs | fixed |
+| RV-006 | 2 | MINOR | known-limitations #308 | fixed |
+| RV-007 | 2 | MINOR | ir/origins.rs captures, borrow aliases, defer ranges | deferred |
 
 SA-001 is the conditional part of #306 (emission audit P1 and recheck R1/R2),
 deferred to task 4.2.9 under AR-02. The audit's P2 is pre-existing and outside
@@ -226,3 +231,41 @@ if __name__ == "__main__":
 ```
 
 </details>
+
+## Phase 2 — shared concrete instances
+
+- Spec: `concrete_instances_spec_test.rs` (16), red with only E0432 in debug
+  and release; green after `e5862de3`. Impl: `concrete_instances_impl_test.rs`
+  (13). Front-end unit tests 483 OK; boundary audit 10 OK.
+- `make emission-diff BASE=e274d5bc` with preparation in the driver: 2133
+  jobs identical, 0 panics.
+- File size: `ir/concrete.rs` restructured into the planned `ir/concrete/`
+  modules (542 + 159 + 400 lines, `f3df08d4`); `own.rs`, `own/call.rs`,
+  `own/lower.rs` keep their deferred rows (02, AR-09);
+  `concrete_instances_spec_test.rs` is a spec suite (no task).
+- Correctness review: no blocking findings. RV-003..006 fixed (call-origin
+  comment, origin field docs, three strengthened impl assertions, known
+  limitation for #308). RV-007 deferred to phase 5: capture bindings,
+  `borrow` element aliases and defer ranges have no origin record yet.
+- Memory-safety audit: no ownership behavior change; 712 base/head jobs
+  byte-identical with helpers off and on; ASan clean except the tracked #115
+  short-circuit leak (pre-existing).
+- Emission-integrity audit: 22,120 base/head jobs (4,910 extracted test
+  programs on all four profiles, 600 fuzz seeds on all four, probes)
+  byte-identical, 0 preparation panics. Debug compile CPU unchanged
+  (ratio 0.98–1.05); peak RSS +13% (512-wrapper workload, 264 → 297 MB)
+  to +42% (2,047 instances with 1,024 lambda specializations), from the
+  concrete slot types kept per instance. Recorded for the phase 7 cost
+  comparison (no threshold).
+- Pre-existing, filed: #309 (a by-value element loop in a generic body
+  double-frees at an owning instance; E10040 not checked per instance) and
+  #310 (a same-named function in an earlier module hides a generic
+  instance; no E11101, undefined C symbol). Both reproduced on `e274d5bc`.
+- `make gate BASE=10598ac8…` (phase 2 tree): `check`, `ubsan`, `asan`
+  passed (after rebuilding `clc` inside the SDK container; a host build in
+  the shared `target/` had linked `clorraine` against the host glibc). The
+  later comment, test and limitation edits: `concrete_instances_{spec,impl}`
+  and `docs_guide_spec_test` re-run in the container, green.
+- Pre-existing #308 (filed): a nested element loop in a generic body at a
+  non-iterable instance; base emitted invalid C, head stops with an internal
+  error in the preparation step. Documented in both limitation pages.

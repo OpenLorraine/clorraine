@@ -217,6 +217,15 @@ Examples include:
   (`pair<T>(run ? a : b, k++)`) and followed by an update or a fresh owned
   call result is released twice at `T = String`. Bind the conditional or
   the later argument to a local first (issue #306).
+- A generic nested element loop instantiated at a type whose element is not
+  an array (`T = String[2]`) stops with an internal compiler error instead of
+  `E10043` (issue #308).
+- A by-value element loop over owned elements in a generic function
+  (`for (x in xs)` with `xs: T[3]` at `T = String`) releases each element
+  twice; write `for (borrow x in xs)` (issue #309).
+- A generic function whose simple name another, earlier module also
+  declares can emit a call to an undefined instance; use a unique name
+  (issue #310).
 - A call that lends a place and moves the same place into a `take`
   parameter in a later argument (`lenS(x, sinkS(x, k++))`) is accepted;
   the lend reads an empty value, or freed memory in a generic body. Make

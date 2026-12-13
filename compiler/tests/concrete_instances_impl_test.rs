@@ -111,10 +111,17 @@ fn should_record_call_modes_and_operands_before_the_move_out() {
     let origins = origins::of(prepared.graph("main"));
     let eats: Vec<_> = origins.calls.iter().filter(|call| call.callee == "eat").collect();
     assert_eq!(eats.len(), 2, "two calls of eat: {:#?}", origins.calls);
+    let names: Vec<String> = eats
+        .iter()
+        .map(|call| match call.operands[0].as_ref().map(|place| &place.base) {
+            Some(clc::ir::PlaceBase::Local(name)) => name.clone(),
+            other => panic!("a take of a local reads the local's place, not {other:?}"),
+        })
+        .collect();
+    assert!(names[0].starts_with('b') && names[1].starts_with('a'), "the caller's places: {names:?}");
     for call in &eats {
         assert_eq!(call.modes, vec![ParamMode::Take]);
         assert_eq!(call.lowered, vec![ParamMode::Take]);
-        assert!(call.operands[0].is_some(), "a take of a local reads its place");
     }
     let views: Vec<_> = origins.calls.iter().filter(|call| call.callee == "view").collect();
     assert_eq!(views.len(), 1);
@@ -184,7 +191,11 @@ func main(): i32 {
     let i: i32 = 0;
     while (i < 3) {
         let s = stringOf("x");
-        defer { println("d"); }
+        defer {
+            let d = stringOf("d");
+            println(d);
+        }
+        if (i > 5) { return 1; }
         i = i + 1;
     }
     return 0;
@@ -194,6 +205,10 @@ func main(): i32 {
     let origins = origins::of(prepared.graph("main"));
     let s = origins.registrations.iter().filter(|entry| binding_named(&entry.owner, "s")).count();
     assert_eq!(s, 1, "the speculative loop pass keeps no registration: {:#?}", origins.registrations);
+    // The deferred block is lowered once for real; the checks of it at the
+    // loop's normal exit and at the early return run on discarded copies.
+    let d = origins.registrations.iter().filter(|entry| binding_named(&entry.owner, "d")).count();
+    assert_eq!(d, 1, "the defer probes keep no registration: {:#?}", origins.registrations);
 }
 
 #[test]
@@ -307,7 +322,21 @@ fn should_number_operands_once_for_every_instance_of_a_graph() {
     sorted.sort();
     sorted.dedup();
     assert_eq!(sorted.len(), first.len(), "every operand has its own site");
-    assert!(first.iter().all(|site| !site.path.is_empty()), "an operand path is never empty");
+    // The returned struct literal is the return's root operand, and its one
+    // field is the literal's first child.
+    let returns: Vec<&OperandSite> = first
+        .iter()
+        .filter(|site| site.position == Position::Terminator && site.path.len() == 1)
+        .collect();
+    assert!(!returns.is_empty(), "a returned value is numbered at its terminator");
+    for root in returns {
+        let mut child = root.path.clone();
+        child.push(0);
+        assert!(
+            first.iter().any(|site| site.block == root.block && site.position == root.position && site.path == child),
+            "a nested operand follows its root"
+        );
+    }
 }
 
 #[test]

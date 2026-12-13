@@ -158,3 +158,43 @@ by exact name and kind, with additions tagged `ir` only. Test support
 receives prepared recipes including the forced variant, not a back door to
 classification. ST-06/07 are pre-switch evidence. Verify ST-04/05, ST-11/12
 and the post-switch comparisons in 03-03.
+
+## Phase 3 interface (runtime, AR-04)
+
+Recorded at phase 3 start so the specification tests and the implementation
+share one contract. Module `clc_front::ir::actions` (`clc::ir::actions`).
+
+- `plan(loaded, sema, ownership, program, forced) -> Result<ActionPlan,
+  PlanningError>` runs after `concrete::prepare`, in every build mode, with
+  `forced` the `CLORRAINE_FORCE_DROP_HELPERS=1` choice. The driver calls it
+  before emission; an `Err` is an internal compiler error (panic, exit 101, no
+  `-o` file). The printer does not read the plan until phase 6; phase 4
+  compares it with the printer's own decisions.
+- `ActionPlan::bodies()` is parallel to `ConcreteProgram::bodies()`.
+  `BodyPlan::operations(site)` returns the ordered operations at one
+  `OperandSite`: a statement or terminator (empty path) or a nested
+  materialization (its operand path). `BodyPlan::sites()` lists every planned
+  site in site order. A site with an ownership decision always has an entry;
+  an explicit `NoWork` is distinct from a missing entry.
+- `Operation` (ordered): `Release { target, recipe }` (null-safe release that
+  empties), `Clear { target }` (empty a transferred source), `SaveOld { slot,
+  target }` / `ReleaseSaved { slot, recipe }`, `Stage { slot }` (evaluate the
+  new value before the release), `Store { target, transfer }`,
+  `CompareAddresses { target, source }` (a runtime self-store guard),
+  `NoWork`. A `target` is a place, a temporary, a saved slot, or the pointee
+  a value addresses. Save slots are numbered from zero within the site.
+- `Recipe` (by `RecipeId` in `ActionPlan::recipes()`): `Handle { deleter }`
+  (`Builtin`, `Native { module, name }`, `Ffi { name }`), `Box { element }`,
+  `Struct { ty, fields }` (only fields with work, declaration order),
+  `FixedArray { ty, extents, element }`, `Growable { ty, element }` (`None`
+  when the elements need no release). Each recipe also records `helper`
+  (the helper key when the type is released through a generated helper) and
+  `expression` (whether an inline expression form exists). The helper
+  inventory (`ActionPlan::helpers()`) lists struct and array helpers by key,
+  identical to the printer's plan in both helper modes.
+- `parameter_form(body, index)` gives `ByValue`, `ByPointer` or
+  `HiddenResult` for every concrete formal, matching the printer's prototype,
+  body and call spelling.
+- A decision that cannot be made (a release or emptying whose concrete type
+  is unresolved, a recipe for an unknown type) is a `PlanningError` naming
+  the function or initializer and the site, in debug and release.

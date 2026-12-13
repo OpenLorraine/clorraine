@@ -845,8 +845,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             explicit
         };
         // The argument modes and the places the arguments read are recorded
-        // before any move-out is generated, so a check of the emitted call can
-        // rebuild what each argument owed without trusting the move-outs.
+        // before the call's post-call move-outs are generated, so a check of
+        // the emitted call can rebuild what each argument owed without
+        // trusting them. An eagerly pinned moving `take` was already bound to
+        // its carrier at its own position, so its operand names the carrier
+        // (or nothing), not the caller's place.
         if let (Some(declared), Some(lowered)) = (&declared_modes, &modes) {
             let operands = values
                 .iter()

@@ -58,7 +58,9 @@ pub struct Registration {
     pub ty: Ty,
     /// The scope the owner was registered in, by id.
     pub scope: ScopeId,
-    /// The cleanup registration order, shared with `defer` blocks.
+    /// The cleanup registration order, shared with `defer` blocks; `0` for a
+    /// statement temporary, which is released by its statement's drain and
+    /// takes no cleanup registration.
     pub order: u32,
     /// The kind of owner.
     pub role: Role,
@@ -106,7 +108,8 @@ pub struct Drain {
     /// The pending-list length below which an enclosing statement's entries
     /// stay; an edge copy releases everything, so its floor is zero.
     pub floor: usize,
-    /// The releases, in the order they are emitted.
+    /// The releases, newest first. An entry whose owner's type needs no drop
+    /// is listed although the lowering emits nothing for it.
     pub releases: Vec<Release>,
     /// Where the drain was emitted.
     pub at: ProgramPoint,
