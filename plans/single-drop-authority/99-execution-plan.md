@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-13 13:26
-> **Progress**: 4/50 tasks (8%)
+> **Last Updated**: 2026-12-13 13:53
+> **Progress**: 5/50 tasks (10%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: `e274d5bc` (reviewed plan `23274626` plus the #291 and #306 corrections); original emission baseline `f6893613`
@@ -58,7 +58,7 @@ a green gate. Keep #147 open.
 - [x] 1.2.1 Measure the linked artifact and record tool and flags in `tools/perf/bench.py` (03-04, AR-07); extend synthetic documents in `test_bench.py`. ✅ (completed: 2026-12-13 13:06; vbcc_release measured with vc; identity and flags recorded; synthetic documents extended; bench-test 130 OK)
 - [x] 1.2.2 Enforce and display the guard in `bench.py`; run ST-01 green and document regeneration in the benchmark guidance. ✅ (completed: 2026-12-13 13:06; guard enforced and shown; ST-01 green (130 OK); regeneration documented in benchmarks/README, site verification, AGENTS.md)
 - [x] 1.3.1 Check build and missing-metric failure paths; capture matched target, release and warm debug baselines in `05-findings.md` (03-04, ST-13). ✅ (completed: 2026-12-13 13:26; matched target compare passed; old documents refused with regeneration; compile, wrapper (2.70 s, 258 MB) and warm test (712.5 s, 5758/0/4) baselines in 05-findings)
-- [ ] 1.3.2 Review the baseline and run the checkpoint rules.
+- [x] 1.3.2 Review the baseline and run the checkpoint rules. ✅ (completed: 2026-12-13 13:53; review clean; file-size: test_vbcc keep-whole, bench/test_bench deferred (AR-09); make gate check+ubsan passed)
 
 **Verify (gate)**: `make gate BASE=<phase 1 baseline>`
 

@@ -20,6 +20,30 @@ G2 (#307).
 
 ## Phase 1 — target and compiler baselines
 
+### File-size check
+
+`codeops_file_size.py changed --baseline 8ae2bc0c`: three source/test files
+assessed. `tools/perf/tests/test_vbcc.py` (410) keep-whole, recorded.
+`tools/perf/bench.py` (930) and `tools/perf/tests/test_bench.py` (665): the
+judge proposed the splits already listed in 02 (bench.py → `harness_base.py`
++ `compare.py` with re-exports; test_bench.py → `perf_documents.py` +
+`test_compare.py`); both stay **deferred** under AR-09, outside this migration.
+
+### Review
+
+Correctness review of the phase diff (`git diff e274d5bc..HEAD`): no
+findings. Confirmed the integer bound, the invalid-value and identity paths,
+unchanged GCC/instruction gates and `toolchain()`, the `compile_time.py` /
+`flag_audit.py` / Makefile / `bench-base.sh` consumers, the vc flags against
+`bench-shape.sh`, ST-01 red at `e274d5bc` and unchanged since `0d1abe87`, and
+the evidence against `build/perf/g2/*.json`. Tools-only diff: no memory-safety
+or emission auditor (no compiler change).
+
+### Gate
+
+`make gate BASE=8ae2bc0c…` (phase baseline tree): `check`, `ubsan` — all
+selected legs passed. Known limitations: unchanged (tooling only).
+
 ### Target guard (ST-01, 03-04)
 
 - Harness: `014ab8a1` (vbcc guard). Compiler: plan baseline `e274d5bc`
