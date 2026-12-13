@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-13 16:49
-> **Progress**: 20/51 tasks (39%)
+> **Progress**: 20/52 tasks (38%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: `e274d5bc` (reviewed plan `23274626` plus the #291 and #306 corrections); original emission baseline `f6893613`
@@ -108,6 +108,7 @@ a green gate. Keep #147 open.
 - [ ] 4.2.7 Correct #304 at normal switch clause exits in `own/statements.rs` and cleanup rendering; check fallthrough, last label, explicit exit and warning controls.
 - [ ] 4.2.8 Correct #305 at false exits and shared flat break exits in `own/loops.rs` and cleanup rendering; check structured break and continue under ASan. Confirm ST-12 green.
 - [ ] 4.2.9 Correct the remaining #306 shapes (pinned lend of a conditional of `T` reads, a fresh-call arm, an `&&` loop condition) through the per-instance actions: a non-owning selection where the consumer lends, the arm move where it owns; keep evaluation order (AR-02 #306 note).
+- [ ] 4.2.11 Correct #129 (narrowed, AR-02) in `function.rs` store and move paths: a raw-projection right side into a raw-reachable destination saves, stores, empties the source, compares addresses and releases the save; run the raw-alias probes under ASan and confirm `s = clone(p.xs)` with an unrelated `s` keeps its C.
 - [ ] 4.2.10 Build the full module initializer plan in `ir/actions/initializers.rs` (pins, residuals, field transfers, release order, indirect and closure call modes; 03-02 Initializers) following the 03-02 initializer rules; [spec-author] write the ST-05 initializer rows first (07 ST-05 and its additional controls). The instrumented initializer events are used only to compare, never to derive the plan.
 - [ ] 4.3.1 Replay ST-07 with the real negative control and clean build. Require zero unresolved differences and full C review before checkpoint.
 

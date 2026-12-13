@@ -373,6 +373,7 @@ pub fn plan(
             sites: BTreeMap::new(),
             results: BTreeMap::new(),
             conditionals: BTreeMap::new(),
+            address_taken: address_taken_roots(graph),
         };
         bodies.push(planner.plan()?);
     }
@@ -437,6 +438,25 @@ fn helper_roots(loaded: &Loaded, ownership: &OwnershipOutput, program: &Concrete
     recipes::roots(&names, &instances, mono.boxes(), &bodies)
 }
 
+/// The roots of every place whose address a body takes (`&place`).
+fn address_taken_roots(graph: &Function) -> Vec<crate::ir::PlaceBase> {
+    let mut roots = Vec::new();
+    concrete::for_each_operand(graph, |_, value| {
+        if let ValueKind::Unary {
+            op: crate::ast::UnaryOp::AddressOf,
+            operand,
+        } = &value.kind
+        {
+            if let Some(place) = exits::projected_place(operand) {
+                if !roots.contains(&place.base) {
+                    roots.push(place.base);
+                }
+            }
+        }
+    });
+    roots
+}
+
 /// The name a planning error gives a body.
 fn body_label(body: &ConcreteBody, graph: &Function) -> String {
     match body.key() {
@@ -456,6 +476,8 @@ struct Planner<'p, 'a, 'b> {
     sites: BTreeMap<OperandSite, Vec<Operation>>,
     results: BTreeMap<OperandSite, ResultContinuation>,
     conditionals: BTreeMap<OperandSite, ConditionalPlan>,
+    /// The roots whose address the body takes.
+    address_taken: Vec<crate::ir::PlaceBase>,
 }
 
 impl Planner<'_, '_, '_> {
@@ -621,9 +643,23 @@ impl Planner<'_, '_, '_> {
         self.release(site, ty)
     }
 
+    /// True when a store into `target` may read the destination's old value
+    /// through a raw pointer: `value` reads a projection through a binding of
+    /// raw pointer type (`p.xs` with `p: raw Wrap`), and the destination is
+    /// reachable through one — its root's address is taken in the body, it is
+    /// itself reached through a raw binding, or it is a global, whose address
+    /// any function may hold.
+    fn raw_read_may_reach(&self, target: &Place, value: &crate::ir::Value) -> bool {
+        let reachable = matches!(target.base, crate::ir::PlaceBase::Global(_))
+            || self.address_taken.contains(&target.base)
+            || self
+                .place_root_type(target)
+                .is_some_and(|ty| matches!(self.slots.substitute(ty).kind, types::TyKind::Raw(_)));
+        reachable && self.value_reads_through_raw(value)
+    }
+
     /// True when `value` reads a projection through a binding of raw pointer
-    /// type (`p.xs` with `p: raw Wrap`): such a read may reach any storage,
-    /// the destination of the store included.
+    /// type.
     fn value_reads_through_raw(&self, value: &crate::ir::Value) -> bool {
         analysis::value_reads_with(
             value,

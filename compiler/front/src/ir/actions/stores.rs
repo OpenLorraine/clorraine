@@ -70,7 +70,7 @@ impl Planner<'_, '_, '_> {
                 || value_reads_named_binding(value)
                 || value_reads_alias(value)
                 || value_reads_raw_deref(value)
-                || self.value_reads_through_raw(value);
+                || self.raw_read_may_reach(target, value);
             if matches!(value.kind, ValueKind::Call { .. }) {
                 ops.push(Operation::Stage { slot: 0 });
                 ops.push(Operation::Release { target: place.clone(), recipe });
@@ -110,7 +110,7 @@ impl Planner<'_, '_, '_> {
         // owned storage is a fixed-array field).
         let moves_pointee = value_moves_pointee(value);
         let reads_target = value_reads_base(value, target)
-            || self.value_reads_through_raw(value)
+            || self.raw_read_may_reach(target, value)
             || (element_target && moves_pointee)
             || (element_target && (value_reads_named_binding(value) || value_reads_alias(value)))
             || (matches!(target.base, PlaceBase::DerefTemp { .. })
@@ -188,7 +188,7 @@ impl Planner<'_, '_, '_> {
         // A source reached through a raw pointer may be the destination
         // itself: the old value is saved, the source moves in and is emptied,
         // and the addresses decide whether the save is released or emptied.
-        if let (Some(recipe), true) = (release, owned && self.value_reads_through_raw(&Value::new(source_ty.clone(), ValueKind::Place(source.clone())))) {
+        if let (Some(recipe), true) = (release, owned && self.raw_read_may_reach(target, &Value::new(source_ty.clone(), ValueKind::Place(source.clone())))) {
             return Ok(vec![
                 Operation::SaveOld { slot: 0, target: destination.clone() },
                 Operation::Store { target: destination.clone(), transfer: true },

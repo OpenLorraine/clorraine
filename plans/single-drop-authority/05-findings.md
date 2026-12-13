@@ -342,3 +342,16 @@ the moved value is lost (exit 254 instead of 0). The plan now saves, stores,
 empties the source, compares addresses and releases the save; the printer
 shape is recorded on #129 (comment) and in `docs/known-limitations.md`.
 The new impl tests for N-2, N-3 and N-4 fail on the 915e6069 planner.
+
+### Round 2 re-review (7c60e5aa)
+
+All N-findings and the ST-04 residue closed. R3-001: the raw-projection rule
+corrected a #129 printer defect that AR-02 did not list. Owner ruling
+2026-12-13: approve #129, narrowed. The rule now fires only when the
+destination is reachable through a raw binding (address taken in the body,
+reached through a raw binding, or a global); `s = clone(p.xs)` with an
+unrelated `s` keeps the printer's form (test red on the broad rule). AR-02
+row added; emitter correction is task 4.2.11. Phase 4 note: for a raw-deref
+arm at equal addresses the plan records restore-and-empty-save while the
+printer stores the arm (the same value) and empties the save; the shadow
+comparison treats the two event sequences as equivalent.

@@ -956,3 +956,53 @@ fn should_compare_a_projected_arm_with_an_unnamed_pointer_destination() {
     let projected = plan.arms.iter().find(|arm| arm.entry == actions::ArmEntry::RestoreWhenSameAddress);
     assert!(projected.is_some(), "the projected arm compares addresses: {:?}", plan.arms);
 }
+
+const RAW_READS: &str = r#"
+module impl.rawreads;
+import { String, stringOf } from std.text;
+struct Wrap { name: String; }
+func clone(s: String): String { return stringOf("c"); }
+func unrelated(): i32 {
+    let w = Wrap { name: stringOf("w") };
+    let s = stringOf("s");
+    unsafe {
+        let p: raw Wrap = &w;
+        s = clone(p.name);
+    }
+    return 0;
+}
+func same(): i32 {
+    let w = Wrap { name: stringOf("w") };
+    unsafe {
+        let p: raw Wrap = &w;
+        w.name = clone(p.name);
+    }
+    return 0;
+}
+func main(): i32 { return unrelated() + same(); }
+"#;
+
+/// A right side that reads through a raw pointer keeps the old value alive
+/// only when the destination is reachable through one: its address is taken
+/// in the body. An unrelated local keeps the ordinary release-first form.
+#[test]
+fn should_save_for_a_raw_read_only_when_the_destination_is_reachable() {
+    let bodies = plan_mutated(vec![("rawreads.clo", RAW_READS)], |_| {}).expect("plans");
+    let body = |name: &str| &bodies.iter().find(|(found, _)| found == name).expect("body").1;
+    let unrelated = body("unrelated");
+    let site = statement_site(unrelated, |statement| {
+        assigns(statement, "s") && matches!(statement, Statement::Assign { value, .. } if matches!(&value.kind, clc::ir::ValueKind::Call { callee, .. } if callee == "clone"))
+    });
+    let ops = unrelated.plan.operations(&site).expect("decides");
+    assert!(!ops.iter().any(|op| matches!(op, actions::Operation::SaveOld { .. })), "an unrelated local is not saved: {ops:?}");
+    let same = body("same");
+    let site = statement_site(same, |statement| {
+        matches!(statement, Statement::Assign { target, value } if matches!(&target.base, PlaceBase::Local(name) if name == "w")
+            && matches!(&value.kind, clc::ir::ValueKind::Call { callee, .. } if callee == "clone"))
+    });
+    let ops = same.plan.operations(&site).expect("decides");
+    assert!(
+        matches!(ops.first(), Some(actions::Operation::SaveOld { .. })) && matches!(ops.last(), Some(actions::Operation::ReleaseSaved { .. })),
+        "a destination whose address is taken keeps its old value through the store: {ops:?}"
+    );
+}
