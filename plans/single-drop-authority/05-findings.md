@@ -620,3 +620,14 @@ c4ad5d6d: 20 programs differ, the 11 #183 programs and 9 #303 programs
 v11_language_surfaces_memory 0), each diff a skipped unreached or sibling
 defer or a rung that now returns instead of falling into a sibling's rung.
 Remaining shadow differences: #304, #305 and #129 shapes only.
+
+## Correction #304 (4.2.7)
+
+A switch clause that completes normally and registered cleanup (a `defer`,
+an owner, or a scope release) now ends with a scope-end marker, as a block
+does, so its cleanup runs before the fallthrough or the switch exit
+(`own/statements.rs`). A clause with nothing to clean up keeps its unmarked
+exit, so no other program gains even a line directive. ST-12 #304 tests: 2/2;
+braced and breaking clauses unchanged. Emitted C beyond #183/#303: exactly the
+three #304 programs (approved_corrections 6–7, shadow_replay 4); the diff runs
+the clause defer (`__cl_ret = 7; return __cl_ret;`).

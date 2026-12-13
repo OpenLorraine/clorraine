@@ -1890,7 +1890,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             self.state = entry;
             self.switch_to(clause_blocks[index]);
             self.exits.push(ExitFrame::new(exit, None, floor, floor));
-            self.push_scope(decl.span);
+            let clause_scope = self.push_scope(decl.span);
             if let SwitchLabel::Case(value) = &clause.label {
                 self.eval(value);
             }
@@ -1910,6 +1910,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // blocks again.
                 self.close_scope_after_edge();
             } else {
+                // A clause that completes normally and registered cleanup (a
+                // `defer`, an owner, a scope release) leaves its scope like a
+                // block does: the scope-end marker runs that cleanup before the
+                // fallthrough or the exit. A clause with nothing to clean up
+                // keeps its unmarked exit.
+                let depth = self.scopes.len();
+                let registers_cleanup = self.defer_entries.iter().any(|entry| entry.depth == depth)
+                    || self.scopes.last().is_some_and(|scope| {
+                        !scope.releases.is_empty()
+                            || scope.order.iter().any(|binding| self.bindings[*binding].needs_drop)
+                    });
+                if registers_cleanup {
+                    self.emit(Statement::ScopeEnd { scope: clause_scope });
+                }
                 self.pop_scope();
             }
             let terminated = self.is_terminated();

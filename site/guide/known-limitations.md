@@ -125,9 +125,6 @@ Examples include:
   the compiler and the language server (issue #156). A long run of statements
   that each wrap the previous binding's inferred type grows compile time and
   output size faster than the source (issue #159).
-- A `defer` directly under a `case` or `default` can be skipped on
-  fallthrough or at the end of the switch. Put braces around the clause
-  body (issue #304).
 - A `for` loop with a `break` and a branch after the loop can leak its
   initializer when the condition is false. With a call in the step clause,
   even a taken `break` can leak it. Declare the owner in an enclosing block

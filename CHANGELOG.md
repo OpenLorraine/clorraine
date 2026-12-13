@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- A `defer` written directly in a `switch` clause runs when the clause
+  completes normally, before it falls through or leaves the switch, and its
+  deferred `return` decides the result (#304).
 - An early `return`, `break` or `continue` runs only the `defer` blocks its
   path registered: a `defer` written after the exit, or in a sibling
   branch, no longer runs, and the enclosing scope's cleanup still runs once
