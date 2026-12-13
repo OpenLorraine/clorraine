@@ -483,6 +483,13 @@ impl super::Emitter<'_> {
         // element of a slice `(base).ptr[i]`; both name the IR place.
         let unwrapped = self.shadow_unwrap(text);
         let text = unwrapped.as_deref().unwrap_or(text);
+        // A projection through a binding of raw pointer type (`p->xs`) is the
+        // IR place `p.xs`, rooted at the pointer binding.
+        if let Some((root, rest)) = text.split_once("->") {
+            if let Some(place) = self.shadow_raw_projection(root.trim(), rest) {
+                return EventTarget::Place(place);
+            }
+        }
         if text.starts_with('*') || text.contains("->") || text.contains("(*") {
             return EventTarget::Pointee;
         }
@@ -604,6 +611,25 @@ fn alias_temp(name: &str) -> Option<&str> {
 fn is_call_scratch(c_name: &str) -> bool {
     let root = c_name.trim_start_matches(['(', '&']);
     root.starts_with("__cl_call") || root.starts_with("__cl_arm")
+}
+
+impl super::Emitter<'_> {
+    /// The IR spelling of `root->rest` when `root` is a local or parameter of
+    /// raw pointer type and `rest` is a plain field and element suffix.
+    fn shadow_raw_projection(&self, root: &str, rest: &str) -> Option<String> {
+        use clc_front::backend::ir::PlaceBase;
+        if rest.contains("->") || rest.contains('(') || rest.contains('*') {
+            return None;
+        }
+        let name = self.local_names.iter().find(|(_, c)| c.as_str() == root).map(|(name, _)| name.clone())?;
+        let is_param = self.function.is_some_and(|function| function.params.iter().any(|param| param.name == name));
+        let base = if is_param { PlaceBase::Param(name.clone()) } else { PlaceBase::Local(name.clone()) };
+        if !matches!(self.substitute(&self.place_base_type(&base)).kind, clc_front::backend::types::TyKind::Raw(_)) {
+            return None;
+        }
+        let prefix = if is_param { "param" } else { "local" };
+        Some(format!("{prefix}:{name}{}", spell_suffix(&format!(".{rest}"))))
+    }
 }
 
 /// True when every parenthesis in `text` is matched.

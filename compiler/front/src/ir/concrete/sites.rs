@@ -157,3 +157,40 @@ pub fn for_each_operand<'g>(function: &'g Function, mut visit: impl FnMut(&Opera
         }
     }
 }
+
+/// The roots of every place whose address a body takes (`&place`), through
+/// any field and element, except the address an element or pointer store
+/// writes through, which does not outlive its own statement.
+pub fn address_taken_roots(function: &Function) -> Vec<crate::ir::PlaceBase> {
+    fn root(value: &Value) -> Option<crate::ir::PlaceBase> {
+        match &value.kind {
+            ValueKind::Place(place) => Some(place.base.clone()),
+            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => root(base),
+            _ => None,
+        }
+    }
+    let mut roots = Vec::new();
+    for_each_operand(function, |site, value| {
+        let store_pointer = site.path == [0]
+            && matches!(
+                (site.position, function.blocks.get(site.block)),
+                (Position::Statement(index), Some(block))
+                    if matches!(block.statements.get(index).map(|instr| &instr.statement), Some(Statement::StorePointer { .. }))
+            );
+        if store_pointer {
+            return;
+        }
+        if let ValueKind::Unary {
+            op: crate::ast::UnaryOp::AddressOf,
+            operand,
+        } = &value.kind
+        {
+            if let Some(base) = root(operand) {
+                if !roots.contains(&base) {
+                    roots.push(base);
+                }
+            }
+        }
+    });
+    roots
+}

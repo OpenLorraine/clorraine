@@ -642,3 +642,28 @@ flat loop. The clause check from #304 and this one share
 deleter). Emitted C beyond #183/#303/#304: exactly the three #305 programs
 (approved_corrections 9 and 11, shadow_replay 5); the diff adds the
 initializer's release at the exit.
+
+## Correction #129, narrowed (4.2.11)
+
+The emitter now uses the plan's reachability rule (`raw_alias_store`): a
+store or move whose right side reads a projection through a raw binding
+(`p.f`, or `(*p).f`) into a destination reachable through one (address taken
+in the body via the shared `address_taken_roots`, reached through a raw
+binding, or a global) saves the old value, stores, compares addresses, then
+empties the source and releases the save. The place-move path
+(`emit_raw_alias_move`) and the direct whole-array assignment
+(`raw_alias_order`) use the compare-first order; the pointer-store path,
+already inside an outer address guard, keeps its form (an earlier draft that
+reordered it changed four `conditional_projection_residue` programs for no
+behavioral reason; reverted). The planner's fixed-array branch now also
+recognizes the explicit `(*p).xs` spelling, and the recorder spells
+`p->xs` through a raw binding as the IR place `local:p.xs`.
+
+ST-12: 22/22 (all approved corrections green). Shadow sweep: 0 differences
+on all 10,448 host jobs; ST-07 8/8 including the embedded cleanup shapes and
+the four-profile matrix. Emitted C beyond #183/#303/#304/#305: exactly five
+#129 programs (concrete_actions_impl 11–12, concrete_actions_stores 3–4,
+shadow_replay 7); `s = clone(p.name)` into an unrelated local keeps its C.
+Probes: raw-local and `const` raw-local aliases now keep the value; the
+raw-parameter and parameter-field probes were already correct on the base,
+and the remaining #129 shapes stay in the known-limitations row.

@@ -299,6 +299,12 @@ pub(super) struct Emitter<'a> {
     pub(super) defer_sites: BTreeMap<(usize, u32), (usize, usize)>,
     /// The immediate dominator of each block reachable from the entry.
     pub(super) idoms: Vec<Option<usize>>,
+    /// The roots whose address the body takes; a raw pointer may reach them.
+    pub(super) address_taken: Vec<clc_front::backend::ir::PlaceBase>,
+    /// True while a direct whole-array store whose source, read through a raw
+    /// pointer, may be its destination is written: the save form compares the
+    /// addresses before it empties the source.
+    pub(super) raw_alias_order: bool,
     /// The exit point whose cleanup is being written: its `defer` blocks run
     /// only when the path to that point registered them.
     pub(super) cleanup_at: Option<(usize, usize)>,
@@ -523,6 +529,8 @@ impl<'a> Emitter<'a> {
             scope_actions: BTreeMap::new(),
             defer_sites: BTreeMap::new(),
             idoms: Vec::new(),
+            address_taken: Vec::new(),
+            raw_alias_order: false,
             cleanup_at: None,
             deferred_at: BTreeMap::new(),
             rungs: Vec::new(),

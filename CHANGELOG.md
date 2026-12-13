@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- A store whose right side reads a projection through a raw pointer
+  (`p.s = clone(r.s)`, `w.xs = p.xs`, `w.xs = (*p).xs`) into storage whose
+  address the function takes keeps the old value until the store and
+  compares the addresses before emptying the source, so a self-move no
+  longer loses or leaks the value (part of #129).
 - An owned initializer of a three-clause `for` loop is released once when
   the loop exits, on a false condition with zero trips, after a `break`,
   and in a flat loop, instead of leaking on some of those paths (#305).

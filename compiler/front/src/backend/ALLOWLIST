@@ -27,7 +27,7 @@
 # count method ir 12
 # count function order 3
 # count function printer 24
-# count function ir 3
+# count function ir 4
 # count raw drops 1
 # count raw order 5
 # count raw printer 52
@@ -471,6 +471,7 @@ member printer backend::init_graph::GlobalRef::fields
 member printer backend::init_graph::GlobalRef::module
 member printer backend::init_graph::GlobalRef::name
 
+function ir backend::ir::address_taken_roots
 function ir backend::ir::place_spelling
 function ir backend::ir::value_has_materialize
 function ir backend::ir::value_needs_guards

@@ -93,9 +93,14 @@ impl Planner<'_, '_, '_> {
                 ops.push(Operation::Release { target: place.clone(), recipe });
                 ops.push(Operation::Store { target: place.clone(), transfer: true });
                 self.plan_array_elements(&value_site, Some(target), &place, &ty, elements, &mut ops)?;
-            } else if reads_target && self.raw_read_may_reach(target, value) {
-                // A projection read through a raw pointer may be the
-                // destination itself: the comparison comes before the source
+            } else if reads_target
+                && (self.raw_read_may_reach(target, value)
+                    || (value_moves_pointee(value)
+                        && matches!(value.kind, ValueKind::Member { .. } | ValueKind::Index { .. })
+                        && self.raw_reachable(&target.base)))
+            {
+                // A projection read through a raw pointer (`p.xs`, or the
+                // explicit `(*p).xs`) may be the destination itself: the comparison comes before the source
                 // is emptied, so a source that is the destination keeps its
                 // value and the duplicate save is emptied instead of
                 // released.

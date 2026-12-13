@@ -26,6 +26,7 @@ mod sites;
 mod slots;
 
 pub use sites::{
+    address_taken_roots,
     for_each_operand, statement_operands, terminator_operands, value_children, OperandSite, Position,
 };
 

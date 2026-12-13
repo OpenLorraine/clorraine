@@ -420,7 +420,7 @@ pub fn plan(
             conditionals: BTreeMap::new(),
             drops: std::collections::BTreeSet::new(),
             registrations: BTreeMap::new(),
-            address_taken: address_taken_roots(graph),
+            address_taken: concrete::address_taken_roots(graph),
             clear_temps: true,
             expression_fills: std::collections::BTreeSet::new(),
             deferred_error: None,
@@ -490,35 +490,6 @@ fn helper_roots(loaded: &Loaded, ownership: &OwnershipOutput, program: &Concrete
     recipes::roots(&names, &instances, mono.boxes(), &bodies)
 }
 
-/// The roots of every place whose address a body takes (`&place`), except
-/// the address an element or pointer store writes through, which does not
-/// outlive its own statement.
-fn address_taken_roots(graph: &Function) -> Vec<crate::ir::PlaceBase> {
-    let mut roots = Vec::new();
-    concrete::for_each_operand(graph, |site, value| {
-        let store_pointer = site.path == [0]
-            && matches!(
-                (site.position, graph.blocks.get(site.block)),
-                (Position::Statement(index), Some(block))
-                    if matches!(block.statements.get(index).map(|instr| &instr.statement), Some(Statement::StorePointer { .. }))
-            );
-        if store_pointer {
-            return;
-        }
-        if let ValueKind::Unary {
-            op: crate::ast::UnaryOp::AddressOf,
-            operand,
-        } = &value.kind
-        {
-            if let Some(base) = analysis::root_base(operand) {
-                if !roots.contains(&base) {
-                    roots.push(base);
-                }
-            }
-        }
-    });
-    roots
-}
 
 /// The blocks no path reaches: neither from the entry nor, inside a `defer`
 /// body, from the body's own entry.

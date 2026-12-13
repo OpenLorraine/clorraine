@@ -2059,6 +2059,7 @@ impl<'a> Emitter<'a> {
         // pointee. A duplicable value copies and stays intact.
         let moves_pointee = self.needs_drop(&ty) && value_moves_pointee(value);
         let reads_target = value_reads_base(value, target)
+            || self.raw_alias_store(target, value)
             || (element_target && moves_pointee)
             || (element_target
                 && (value_reads_named_binding(value) || value_reads_alias(value)))
@@ -2140,6 +2141,11 @@ impl<'a> Emitter<'a> {
     /// The caller has already rendered the two places and decided whether the
     /// move needs the runtime self-slot guard.
     fn emit_move_place(&mut self, target: &Place, source: &Place, target_c: &str, source_c: &str) {
+        let source_value = Value::new(source.ty.clone(), ValueKind::Place(source.clone()));
+        if self.needs_drop(&self.resolved_place_ty(target)) && self.raw_alias_store(target, &source_value) {
+            self.emit_raw_alias_move(target, source, target_c, source_c);
+            return;
+        }
         self.emit_reassigned_target_drop(target);
         // C cannot assign an array, so a fixed-array move copies the
         // bytes instead; the zeroed source below empties the original.
@@ -2205,10 +2211,12 @@ impl<'a> Emitter<'a> {
         // An array target is storage a view binding or a loop alias can read
         // through another base, so the release waits for any named or aliased
         // read the right-hand side carries.
+        let raw_alias = self.needs_drop(ty) && self.raw_alias_store(target, value);
         let reads_target = value_reads_base(value, target)
             || value_reads_named_binding(value)
             || value_reads_alias(value)
-            || value_reads_raw_deref(value);
+            || value_reads_raw_deref(value)
+            || raw_alias;
         // The duplicable path only needs an eager temporary when the literal
         // actually reads the destination storage; a named source that names
         // another object does not. An element reached through a loop alias can
@@ -2217,6 +2225,7 @@ impl<'a> Emitter<'a> {
             || value_reads_alias(value)
             || value_reads_raw_deref(value);
         let target = self.array_target(target, &target_c);
+        self.raw_alias_order = raw_alias;
         self.emit_fixed_array_assign_to(
             &target,
             ty,
@@ -2224,6 +2233,7 @@ impl<'a> Emitter<'a> {
             reads_target,
             literal_self_read,
         );
+        self.raw_alias_order = false;
     }
 
     /// Emits a whole-array store into a rendered C lvalue.
@@ -2250,6 +2260,9 @@ impl<'a> Emitter<'a> {
         reads_target: bool,
         literal_self_read: bool,
     ) {
+        // Only the direct store that asked for it uses the compare-first
+        // order; a nested store keeps its own form.
+        let raw_alias = std::mem::take(&mut self.raw_alias_order);
         if let ValueKind::Conditional {
             condition,
             then_value,
@@ -2466,7 +2479,13 @@ impl<'a> Emitter<'a> {
             "        memcpy({}, {source}, {});",
             target.address, target.bytes
         ));
-        self.emit_arm_source_moves(value, ty);
+        // A source read through a raw pointer may be the target itself: it is
+        // compared before it is emptied, so a self-move keeps its value and
+        // empties only the duplicate save.
+        let raw_source = raw_alias;
+        if !raw_source {
+            self.emit_arm_source_moves(value, ty);
+        }
         // The source may be the target's own storage. The saved bytes then
         // repeat the value the target still owns, so releasing the save would
         // free the same elements a second time. Compare the original source
@@ -2481,6 +2500,9 @@ impl<'a> Emitter<'a> {
         self.shadow_clear(&save);
         self.push(&format!("            cl_zero(&({save}));"));
         self.push("        } else {");
+        if raw_source {
+            self.emit_arm_source_moves(value, ty);
+        }
         self.emit_drop_expr(&save, ty);
         self.push("        }");
         self.push("    }");
@@ -6001,5 +6023,58 @@ mod tests {
             &[Some(2), Some(2)],
             usize::MAX
         ));
+    }
+}
+
+impl Emitter<'_> {
+    /// True when a store into `target` may read its old value through a raw
+    /// pointer: `value` reads a projection through a raw binding (`p.s`, or
+    /// `(*p).s`), and the destination is reachable through one — its root's
+    /// address is taken in the body, it is itself reached through a raw
+    /// binding, or it is a global.
+    pub(super) fn raw_alias_store(&self, target: &Place, value: &Value) -> bool {
+        let reachable = matches!(target.base, PlaceBase::Global(_))
+            || self.address_taken.contains(&target.base)
+            || matches!(self.substitute(&self.place_base_type(&target.base)).kind, TyKind::Raw(_));
+        let raw_projection =
+            value_moves_pointee(value) && matches!(value.kind, ValueKind::Member { .. } | ValueKind::Index { .. });
+        reachable && (self.value_reads_raw_root(value) || raw_projection)
+    }
+
+    /// True when `value` reads a projection through a binding of raw pointer
+    /// type.
+    pub(super) fn value_reads_raw_root(&self, value: &Value) -> bool {
+        value_reads_place(value, &|place| {
+            !place.projections.is_empty()
+                && matches!(self.substitute(&self.place_base_type(&place.base)).kind, TyKind::Raw(_))
+        })
+    }
+
+    /// Moves `source` into `target` when the source, read through a raw
+    /// pointer, may be the target itself: the old value is saved, the source
+    /// is copied in, and the addresses decide whether the source is emptied
+    /// and the save released, or the duplicate save emptied.
+    fn emit_raw_alias_move(&mut self, target: &Place, source: &Place, target_c: &str, source_c: &str) {
+        let ty = self.resolved_place_ty(target);
+        let save = self.unique_local("__cl_save");
+        self.push("    {");
+        if ty.is_fixed_array() {
+            self.push(&format!("        {} = {};", declarator(&ty, &save, self.types), self.empty_state(&ty)));
+            self.push(&format!("        memcpy(&({save}), &({target_c}), sizeof({save}));"));
+            self.push(&format!("        memcpy(&({target_c}), &({source_c}), sizeof({save}));"));
+        } else {
+            self.push(&format!("        {} = {target_c};", declarator(&ty, &save, self.types)));
+            self.push(&format!("        {target_c} = {source_c};"));
+        }
+        self.push(&format!(
+            "        if (((void *)(&({source_c}))) == ((void *)(&({target_c})))) {{"
+        ));
+        self.emit_move_zero(&save, &ty);
+        self.push("        } else {");
+        let source_ty = self.resolved_place_ty(source);
+        self.emit_move_zero_place(source, source_c, &source_ty);
+        self.emit_drop_expr(&save, &ty);
+        self.push("        }");
+        self.push("    }");
     }
 }
