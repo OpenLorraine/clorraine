@@ -747,7 +747,9 @@ impl super::Emitter<'_> {
     /// arm is `then_value`, returning the position to restore.
     pub(super) fn shadow_enter_arms(&mut self, then_value: &clc_front::backend::ir::Value) -> SavedPosition {
         let recorder = self.shadow.as_mut()?;
-        let saved = (recorder.site, recorder.path.clone(), std::mem::take(&mut recorder.guard));
+        // A conditional nested in another's arm keeps that arm as the prefix
+        // of its own arm paths.
+        let saved = (recorder.site, recorder.path.clone(), recorder.guard.clone());
         if let Some(site) = recorder.index.site(then_value).cloned() {
             if recorder.site == Some((site.block, site.position)) && !site.path.is_empty() {
                 recorder.path = site.path[..site.path.len() - 1].to_vec();

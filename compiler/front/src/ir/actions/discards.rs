@@ -17,21 +17,112 @@ use crate::ir::concrete::OperandSite;
 use crate::ir::{Value, ValueKind};
 use crate::types::TyKind;
 
+/// The leaf arms of a conditional with their operand sites, nested
+/// conditionals flattened.
+pub(super) fn conditional_leaves<'v>(site: &OperandSite, value: &'v Value, out: &mut Vec<(OperandSite, &'v Value)>) {
+    if let ValueKind::Conditional {
+        then_value, else_value, ..
+    } = &value.kind
+    {
+        for (step, arm) in [(1u32, then_value.as_ref()), (2, else_value.as_ref())] {
+            let mut path = site.path.clone();
+            path.push(step);
+            conditional_leaves(&Planner::operand(site, &path), arm, out);
+        }
+    } else {
+        out.push((site.clone(), value));
+    }
+}
+
 impl Planner<'_, '_, '_> {
     /// One discard's operations: the release of its statement-local
     /// destination, or no work.
     pub(super) fn plan_discard(&mut self, site: &OperandSite, value: &Value) -> Result<Vec<Operation>, PlanningError> {
         let ty = self.value_type(value);
+        // A discarded struct conditional with an arm that reads an owning
+        // place runs only each arm's guards; a fill the arm would make inside
+        // an expression is never written.
+        if let ValueKind::Conditional {
+            then_value, else_value, ..
+        } = &value.kind
+        {
+            if matches!(ty.kind, TyKind::Struct(..))
+                && !(self.struct_arm_discard_safe(then_value) && self.struct_arm_discard_safe(else_value))
+            {
+                let value_site = Planner::operand(site, &[0]);
+                let skipped: Vec<OperandSite> = self
+                    .expression_fills
+                    .iter()
+                    .filter(|fill| {
+                        fill.block == site.block && fill.position == site.position && fill.path.starts_with(&value_site.path)
+                    })
+                    .cloned()
+                    .collect();
+                self.unwritten_fills.extend(skipped);
+            }
+        }
         if !self.discard_has_destination(value, &ty) {
             return Ok(Vec::new());
         }
-        Ok(match self.decide(site, &value.ty, &ty, self.value_param_origin(value))? {
-            Some(recipe) => vec![Operation::Release {
-                target: Target::Pointee(Planner::operand(site, &[0])),
-                recipe,
-            }],
-            None => Vec::new(),
-        })
+        let recipe = self.decide(site, &value.ty, &ty, self.value_param_origin(value))?;
+        let value_site = Planner::operand(site, &[0]);
+        let destination = Target::Pointee(value_site.clone());
+        if let (Some(_), true, ValueKind::Conditional { .. }) = (recipe, ty.is_fixed_array(), &value.kind) {
+            self.plan_discard_arms(&value_site, value, &ty)?;
+        }
+        let mut ops = Vec::new();
+        // A literal is built in the destination field by field, each field
+        // moving its source, before the destination is released.
+        if let (Some(_), ValueKind::StructLit { fields, .. }) = (recipe, &value.kind) {
+            ops.push(Operation::Store { target: destination.clone(), transfer: true });
+            self.plan_literal_fields_at(&value_site, None, &destination, fields, &mut ops)?;
+        }
+        if let Some(recipe) = recipe {
+            ops.push(Operation::Release { target: destination, recipe });
+        }
+        Ok(ops)
+    }
+
+    /// The per-arm work of a discarded fixed-array conditional evaluated
+    /// into its statement-local destination: an arm that reads an owning
+    /// place stays a read; a call arm fills the destination itself; a literal
+    /// arm stores its elements; any other arm is copied in and its source
+    /// emptied, a temporary included.
+    fn plan_discard_arms(&mut self, site: &OperandSite, value: &Value, ty: &crate::types::Ty) -> Result<(), PlanningError> {
+        let destination = Target::Pointee(site.clone());
+        let mut arms = Vec::new();
+        let mut leaves = Vec::new();
+        conditional_leaves(site, value, &mut leaves);
+        for (arm_site, arm) in leaves {
+            let mut operations = Vec::new();
+            if !self.roots_at_owning_place(arm) {
+                operations.push(Operation::Store { target: destination.clone(), transfer: true });
+                match &arm.kind {
+                    ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {}
+                    ValueKind::ArrayLit { elements, .. } => {
+                        self.plan_array_elements(&arm_site, None, &destination, ty, elements, &mut operations)?
+                    }
+                    _ => {
+                        let saved = std::mem::replace(&mut self.clear_temps, true);
+                        self.source_clears(&arm_site, arm, &mut operations);
+                        self.clear_temps = saved;
+                    }
+                }
+            }
+            arms.push(super::ArmPlan {
+                arm: arm_site,
+                entry: super::ArmEntry::Transfer,
+                operations,
+            });
+        }
+        self.conditionals.insert(
+            site.clone(),
+            super::ConditionalPlan {
+                arms,
+                consumed_range: false,
+            },
+        );
+        Ok(())
     }
 
     /// True when the discarded value is evaluated into a statement-local

@@ -124,7 +124,13 @@ testing strategy).
   exit in an earlier block runs a `defer` body that stores a value. Blocks
   no path reaches are not written and contribute nothing; a deferred body's
   exits are listed with each run of the body. Emitter scratch `__cl_arm*`
-  is not an event, and a release that writes no text is no event.
+  is not an event, and a release that writes no text is no event. A
+  conditional nested in another conditional's arm (with no planned site
+  between them) runs with that arm, at the arm's store, guarded by the arm
+  path followed by its own; the condition of a flattened nested
+  conditional runs on the arms leading to it. A fill inside an expression
+  whose release has no expression form (`hoisted`) releases before the
+  expression, outermost first.
 - **Activation**: debug builds only. `CLORRAINE_SHADOW_CLEANUP=1` runs the
   comparison after emission and before any output is written; differences
   are printed to stderr, one per line, and the driver exits 101 without

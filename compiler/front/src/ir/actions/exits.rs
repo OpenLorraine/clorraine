@@ -159,25 +159,29 @@ impl Planner<'_, '_, '_> {
             let ret = self.slots.substitute(&self.graph.ret);
             if self.owns(&ret) {
                 let source = self.value_type(value);
-                if let (true, true, ValueKind::Place(_) | ValueKind::Member { .. } | ValueKind::Index { .. } | ValueKind::Temp(_) | ValueKind::Materialize { .. }) =
-                    (ret.is_fixed_array(), self.owns(&source), &value.kind)
-                {
-                    // A fixed-array value with storage is copied into the
-                    // caller's result by the byte-copy store, which releases
-                    // the result's old elements first (none, unless a `defer`
-                    // stored one), then moves the source.
-                    if let Some(recipe) = self.decide(site, &self.graph.ret.clone(), &ret, false)? {
-                        let result = Target::Pointee(site.clone());
-                        ops.push(Operation::Release { target: result.clone(), recipe });
-                        ops.push(Operation::Store { target: result, transfer: true });
-                    }
-                    self.source_clears(&Planner::operand(site, &[0]), value, &mut ops);
-                } else if let (true, ValueKind::ArrayLit { elements, .. }) = (ret.is_fixed_array(), &value.kind) {
-                    // A returned array literal is stored element by element
-                    // into the caller's destination, each element moving its
-                    // source.
+                if ret.is_fixed_array() && self.owns(&source) {
+                    // A fixed-array value is written into the caller's result
+                    // directly; a conditional does so on each arm's path.
+                    let value_site = Planner::operand(site, &[0]);
                     let result = Target::Pointee(site.clone());
-                    self.plan_array_elements(&Planner::operand(site, &[0]), None, &result, &ret, elements, &mut ops)?;
+                    let recipe = self.decide(site, &self.graph.ret.clone(), &ret, false)?;
+                    if matches!(value.kind, ValueKind::Conditional { .. }) {
+                        let mut leaves = Vec::new();
+                        super::discards::conditional_leaves(&value_site, value, &mut leaves);
+                        let mut arms = Vec::new();
+                        for (arm_site, arm) in leaves {
+                            let mut operations = Vec::new();
+                            self.fixed_return_value(&arm_site, arm, &ret, recipe, &result, &mut operations)?;
+                            arms.push(super::ArmPlan {
+                                arm: arm_site,
+                                entry: super::ArmEntry::Transfer,
+                                operations,
+                            });
+                        }
+                        self.conditionals.insert(value_site, super::ConditionalPlan { arms, consumed_range: false });
+                    } else {
+                        self.fixed_return_value(&value_site, value, &ret, recipe, &result, &mut ops)?;
+                    }
                 } else if let (true, false, ValueKind::Conditional { .. }) =
                     (self.owns(&source), ret.is_fixed_array(), &value.kind)
                 {
@@ -256,6 +260,19 @@ impl Planner<'_, '_, '_> {
                         target: Target::Pointee(site.clone()),
                     }),
                 }
+            }
+            // An array literal moves each owned element's source as it
+            // stores it, a temporary included.
+            ValueKind::ArrayLit { elements, fill } => {
+                let saved = std::mem::replace(&mut self.clear_temps, true);
+                for (index, element) in elements.iter().chain(fill.as_deref()).enumerate() {
+                    if self.owns(&self.value_type(element)) {
+                        let mut path = site.path.clone();
+                        path.push(index as u32);
+                        self.source_clears(&Planner::operand(site, &path), element, ops);
+                    }
+                }
+                self.clear_temps = saved;
             }
             ValueKind::StructLit { fields, .. } => {
                 for (index, (_, field)) in fields.iter().enumerate() {
@@ -347,6 +364,42 @@ impl Planner<'_, '_, '_> {
 }
 
 impl Planner<'_, '_, '_> {
+    /// The work of writing one fixed-array value into the caller's result: a
+    /// value with storage is copied by the byte-copy store, which releases
+    /// the result's old elements first (none, unless a `defer` stored one),
+    /// then moves the source; a literal stores its elements, each moving its
+    /// source; a call writes the result itself.
+    fn fixed_return_value(
+        &mut self,
+        site: &OperandSite,
+        value: &Value,
+        ret: &crate::types::Ty,
+        recipe: Option<super::RecipeId>,
+        result: &Target,
+        ops: &mut Vec<Operation>,
+    ) -> Result<(), PlanningError> {
+        match &value.kind {
+            ValueKind::Place(_)
+            | ValueKind::Member { .. }
+            | ValueKind::Index { .. }
+            | ValueKind::Temp(_)
+            | ValueKind::Materialize { .. } => {
+                if let Some(recipe) = recipe {
+                    ops.push(Operation::Release { target: result.clone(), recipe });
+                }
+                ops.push(Operation::Store { target: result.clone(), transfer: true });
+                let saved = std::mem::replace(&mut self.clear_temps, true);
+                self.source_clears(site, value, ops);
+                self.clear_temps = saved;
+            }
+            ValueKind::ArrayLit { elements, .. } => {
+                self.plan_array_elements(site, None, result, ret, elements, ops)?;
+            }
+            _ => ops.push(Operation::Store { target: result.clone(), transfer: true }),
+        }
+        Ok(())
+    }
+
     /// True when a value return stores into the result by statements before
     /// it evaluates the value: a fixed-array result, a literal stored field
     /// by field, an owned conditional or a struct conditional stored per arm.

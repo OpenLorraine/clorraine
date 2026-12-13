@@ -169,6 +169,7 @@ pub fn manifest(program: &ConcreteProgram, plan: &ActionPlan) -> Manifest {
                     recipe_ty: &recipe_ty,
                     superseded: superseded_result(body_plan, block, position, &deferred_returns, in_defer(block))
                         .map(&recipe_ty),
+                    hoisted_done: std::cell::RefCell::new(Vec::new()),
                 };
                 for root in sites.iter().filter(|site| statement.owner(site).is_none()) {
                     statement.push(&mut statement_events, root, &[]);
@@ -269,6 +270,8 @@ struct StatementWalk<'s> {
     recipe_ty: &'s dyn Fn(crate::ir::actions::RecipeId) -> String,
     /// The superseded-result release of a value return, by its type key.
     superseded: Option<String>,
+    /// The hoisted fills whose release is already listed.
+    hoisted_done: std::cell::RefCell<Vec<OperandSite>>,
 }
 
 impl StatementWalk<'_> {
@@ -289,7 +292,31 @@ impl StatementWalk<'_> {
     /// Appends the events of `owner` and of the work nested in it, each guarded
     /// by `guard` and the arm path it runs on.
     fn push(&self, events: &mut Vec<Event>, owner: &OperandSite, guard: &[u32]) {
-        let ops = self.plan.operations(owner).unwrap_or_default();
+        // A hoisted release runs before the expression holding the fill:
+        // the outermost hoisted fill writes its own and every nested one,
+        // outer first.
+        let hoisted = self.plan.hoisted_release(owner);
+        if hoisted && !self.hoisted_done.borrow().contains(owner) {
+            for site in self.sites.iter().copied().filter(|site| {
+                site.path.starts_with(&owner.path) && self.plan.hoisted_release(site)
+            }) {
+                self.hoisted_done.borrow_mut().push(site.clone());
+                if let Some(release) = self.plan.operations(site).unwrap_or_default().iter().find(|op| matches!(op, Operation::Release { .. })) {
+                    events.extend(event(site, guard, None, release, self.recipe_ty));
+                }
+            }
+        }
+        let skip_release = hoisted;
+        let ops: Vec<Operation> = {
+            let all = self.plan.operations(owner).unwrap_or_default();
+            let first_release = all.iter().position(|op| matches!(op, Operation::Release { .. }));
+            all.iter()
+                .enumerate()
+                .filter(|(index, _)| !(skip_release && Some(*index) == first_release))
+                .map(|(_, op)| op.clone())
+                .collect()
+        };
+        let ops = ops.as_slice();
         // A conditional belongs to the nearest site at or above its own path.
         let conditional_sites: Vec<&OperandSite> = self
             .conditionals
@@ -300,6 +327,8 @@ impl StatementWalk<'_> {
                     || (!self.sites.iter().any(|other| other.path == site.path)
                         && self.owner_of(&site.path).is_some_and(|found| found.path == owner.path))
             })
+            // A conditional nested in another's arm runs with that arm.
+            .filter(|site| self.parent_conditional(site).is_none())
             .collect();
         let children: Vec<&OperandSite> = self
             .sites
@@ -307,12 +336,13 @@ impl StatementWalk<'_> {
             .copied()
             .filter(|site| self.owner(site).is_some_and(|found| found.path == owner.path))
             .collect();
-        // Nested work inside a leaf arm runs on that arm's path.
+        // Nested work inside an arm runs on that arm's path.
         let in_arm = |child: &OperandSite| {
             conditional_sites.iter().any(|site| {
-                self.plan.conditional(site).is_some_and(|plan| {
-                    plan.arms.iter().any(|arm| child.path.starts_with(&arm.arm.path))
-                })
+                child.path.len() > site.path.len()
+                    && child.path.starts_with(&site.path)
+                    && matches!(child.path[site.path.len()], 1 | 2)
+                    && self.plan.conditional(site).is_some()
             })
         };
         let superseded = matches!(owner.position, Position::Terminator) && owner.path.is_empty();
@@ -413,7 +443,28 @@ impl StatementWalk<'_> {
         let Some(conditional) = self.plan.conditional(site) else {
             return;
         };
+        let mut conditions_done: Vec<Vec<u32>> = Vec::new();
         for arm in &conditional.arms {
+            // The condition of a nested conditional runs on the path of the
+            // arms that lead to it, before its first leaf arm.
+            let steps = &arm.arm.path[site.path.len()..];
+            for depth in 1..steps.len() {
+                let mut condition = site.path.clone();
+                condition.extend_from_slice(&steps[..depth]);
+                condition.push(0);
+                if conditions_done.contains(&condition) {
+                    continue;
+                }
+                let mut condition_guard = guard.to_vec();
+                condition_guard.extend_from_slice(&steps[..depth]);
+                for child in self.sites.iter().copied().filter(|child| {
+                    child.path.starts_with(&condition)
+                        && self.owner(child).is_none_or(|owner| !owner.path.starts_with(&condition))
+                }) {
+                    self.push(events, child, &condition_guard);
+                }
+                conditions_done.push(condition);
+            }
             let mut arm_guard = guard.to_vec();
             arm_guard.extend_from_slice(&arm.arm.path[site.path.len()..]);
             // The planned sites inside the arm whose nearest enclosing site
@@ -424,7 +475,19 @@ impl StatementWalk<'_> {
             }) {
                 self.push(events, child, &arm_guard);
             }
-            for op in &arm.operations {
+            // A conditional nested in the arm runs on the arm's path, where
+            // the arm stores into its destination, or first.
+            let nested: Vec<(Option<usize>, &OperandSite)> = self
+                .conditionals
+                .iter()
+                .copied()
+                .filter(|nested| self.parent_conditional(nested).is_some_and(|(parent, path)| parent == site && path == arm.arm.path))
+                .map(|nested| (store_position(self.plan, nested, &arm.operations), nested))
+                .collect();
+            for (_, nested) in nested.iter().filter(|(position, _)| position.is_none()) {
+                self.push_arms(events, nested, &arm_guard);
+            }
+            for (index, op) in arm.operations.iter().enumerate() {
                 // An arm that may be the destination restores the save and
                 // empties it on the equal path.
                 if matches!(op, Operation::CompareAddresses { .. })
@@ -433,9 +496,51 @@ impl StatementWalk<'_> {
                     events.push(clear_save(site, &arm_guard));
                 }
                 events.extend(event(site, &arm_guard, None, op, self.recipe_ty));
+                for (_, nested) in nested.iter().filter(|(position, _)| *position == Some(index)) {
+                    self.push_arms(events, nested, &arm_guard);
+                }
             }
         }
     }
+
+    /// The conditional and leaf arm a conditional is nested in, when no
+    /// planned site inside that arm owns it.
+    fn parent_conditional(&self, nested: &OperandSite) -> Option<(&OperandSite, Vec<u32>)> {
+        let mut best: Option<(&OperandSite, Vec<u32>)> = None;
+        for candidate in self.conditionals.iter().copied() {
+            if candidate.path == nested.path {
+                continue;
+            }
+            let Some(plan) = self.plan.conditional(candidate) else {
+                continue;
+            };
+            for arm in &plan.arms {
+                if nested.path.len() > arm.arm.path.len() && nested.path.starts_with(&arm.arm.path) {
+                    if best.as_ref().is_none_or(|(found, _)| found.path.len() < candidate.path.len()) {
+                        best = Some((candidate, arm.arm.path.clone()));
+                    }
+                }
+            }
+        }
+        let (parent, arm) = best?;
+        // A planned site inside the arm owns the conditional instead.
+        let owned_inside = self.owner_of(&nested.path).is_some_and(|owner| owner.path.starts_with(&arm));
+        (!owned_inside).then_some((parent, arm))
+    }
+}
+
+/// Where a conditional's arms run among `ops`: at the store into the
+/// destination its arms store into, or at the first store.
+fn store_position(plan: &crate::ir::actions::BodyPlan, site: &OperandSite, ops: &[Operation]) -> Option<usize> {
+    let target = plan.conditional(site).and_then(|conditional| {
+        conditional.arms.iter().flat_map(|arm| &arm.operations).find_map(|op| match op {
+            Operation::Store { target, .. } => Some(target.clone()),
+            _ => None,
+        })
+    });
+    target
+        .and_then(|target| ops.iter().position(|op| matches!(op, Operation::Store { target: stored, .. } if *stored == target)))
+        .or_else(|| ops.iter().position(|op| matches!(op, Operation::Store { .. })))
 }
 
 /// The temporary a nested materialization fills, when it fills one.

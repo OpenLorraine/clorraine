@@ -229,6 +229,7 @@ pub struct BodyPlan {
     registrations: BTreeMap<OperandSite, OperandSite>,
     values: BTreeMap<OperandSite, Vec<u32>>,
     unreached: std::collections::BTreeSet<crate::ir::BlockId>,
+    hoisted: std::collections::BTreeSet<OperandSite>,
     cleanups: Vec<ExitCleanup>,
     parameters: Vec<ParameterForm>,
     hidden_result: bool,
@@ -295,6 +296,13 @@ impl BodyPlan {
     /// `defer` body it belongs to: such a block is never written.
     pub(crate) fn unreached(&self, block: crate::ir::BlockId) -> bool {
         self.unreached.contains(&block)
+    }
+
+    /// True when the fill at `site` sits inside an expression and releases
+    /// the old value by a statement written before the whole expression,
+    /// outer fills first.
+    pub(crate) fn hoisted_release(&self, site: &OperandSite) -> bool {
+        self.hoisted.contains(site)
     }
 
     /// Every planned site, in site order.
@@ -415,6 +423,9 @@ pub fn plan(
             address_taken: address_taken_roots(graph),
             clear_temps: true,
             expression_fills: std::collections::BTreeSet::new(),
+            deferred_error: None,
+            hoisted: std::collections::BTreeSet::new(),
+            unwritten_fills: std::collections::BTreeSet::new(),
         };
         bodies.push(planner.plan()?);
     }
@@ -575,6 +586,16 @@ struct Planner<'p, 'a, 'b> {
     /// The materializations the emitter fills inside an expression, whose
     /// nested work runs before their own release and which save nothing.
     expression_fills: std::collections::BTreeSet<OperandSite>,
+    /// The first decision that could not be made where no error can be
+    /// returned (a conditional arm's literal fields); reported when the body
+    /// is planned.
+    deferred_error: Option<PlanningError>,
+    /// The expression fills whose release of the old value is written as a
+    /// statement before the expression.
+    hoisted: std::collections::BTreeSet<OperandSite>,
+    /// The fills the emitter never writes: inside an expression of an arm
+    /// of a discarded conditional that only runs its arms' guards.
+    unwritten_fills: std::collections::BTreeSet<OperandSite>,
 }
 
 impl Planner<'_, '_, '_> {
@@ -655,6 +676,10 @@ impl Planner<'_, '_, '_> {
             }
         });
         for (site, value) in materializations {
+            if self.unwritten_fills.contains(&site) {
+                self.entry(site, Vec::new());
+                continue;
+            }
             // A fill written as statements releases the old value before it
             // evaluates the new one; a fill inside an expression evaluates
             // its nested work first unless it stores the value in parts.
@@ -676,6 +701,9 @@ impl Planner<'_, '_, '_> {
             .map(|param| parameter_form(self.types, &self.slots.substitute(&param.ty), param.mode))
             .collect();
         let hidden_result = self.slots.substitute(&graph.ret).is_fixed_array();
+        if let Some(error) = self.deferred_error.take() {
+            return Err(error);
+        }
         let cleanups = self.plan_cleanups();
         Ok(BodyPlan {
             sites: self.sites,
@@ -685,6 +713,7 @@ impl Planner<'_, '_, '_> {
             registrations: self.registrations,
             values,
             unreached: unreached_blocks(graph),
+            hoisted: self.hoisted,
             cleanups,
             parameters,
             hidden_result,

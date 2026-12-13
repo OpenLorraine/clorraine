@@ -527,6 +527,8 @@ impl<'a> Emitter<'a> {
         match kind {
             LoopKind::While => {
                 self.emit_line_directive(span);
+                // The printed header is the branch block's terminator.
+                self.shadow_at(branch, clc_front::backend::ir::Position::Terminator);
                 self.emit_while_header(condition);
                 let inner = ctx.in_loop(branch, exit);
                 self.emit_flow(function, body, &body_stop, inner);
@@ -552,6 +554,7 @@ impl<'a> Emitter<'a> {
                     self.push(&format!("        i32 {first} = 0;"));
                     self.push("        for (;;) {");
                     self.push(&format!("            if ({first}) {{"));
+                    self.shadow_at(branch, clc_front::backend::ir::Position::Terminator);
                     self.emit_guards(condition);
                     let condition_c = self.value(condition);
                     self.push(&format!("                if (!({condition_c})) break;"));
@@ -563,6 +566,7 @@ impl<'a> Emitter<'a> {
                 } else {
                     self.push("    do {");
                     self.emit_flow(function, body, &inner_stop, inner);
+                    self.shadow_at(branch, clc_front::backend::ir::Position::Terminator);
                     self.emit_guards(condition);
                     let condition_c = self.value(condition);
                     self.push(&format!("    }} while ({condition_c});"));
@@ -578,10 +582,12 @@ impl<'a> Emitter<'a> {
                     // As with `while`, a guarded test moves into the body; the
                     // step still runs before each test in the C `for` header.
                     self.push(&format!("    for (; ; {step_c}) {{"));
+                    self.shadow_at(branch, clc_front::backend::ir::Position::Terminator);
                     self.emit_guards(condition);
                     let condition_c = self.value(condition);
                     self.push(&format!("    if (!({condition_c})) break;"));
                 } else {
+                    self.shadow_at(branch, clc_front::backend::ir::Position::Terminator);
                     self.emit_guards(condition);
                     let condition_c = self.value(condition);
                     self.push(&format!("    for (; {condition_c}; {step_c}) {{"));

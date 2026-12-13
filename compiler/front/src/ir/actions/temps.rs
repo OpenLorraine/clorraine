@@ -52,6 +52,12 @@ impl Planner<'_, '_, '_> {
         let recipe = self.decide(site, &inner.ty, &inner_ty, self.value_param_origin(inner))?;
         let owned = recipe.is_some();
         if let (Some(recipe), false) = (recipe, *adopting) {
+            // A fill inside an expression whose release has no expression
+            // form releases the old value by a statement before the whole
+            // expression.
+            if expression && !self.table.recipes.get(recipe.0 as usize).is_some_and(|found| found.expression) {
+                self.hoisted.insert(site.clone());
+            }
             ops.push(Operation::Release {
                 target: target.clone(),
                 recipe,
@@ -302,6 +308,32 @@ impl Planner<'_, '_, '_> {
                         path: vec![root as u32],
                     };
                     self.mark_fills(&site, value, false, roots.get(root).copied().unwrap_or(false), &mut out);
+                }
+            }
+            // A `while` test whose right `&&` operand fills a carrier is
+            // written as two break tests, the right operand's fills as
+            // statements between them.
+            if let Terminator::Branch {
+                condition,
+                shape: crate::ir::BranchShape::Loop {
+                    kind: crate::ir::LoopKind::While,
+                    ..
+                },
+                ..
+            } = &block.terminator
+            {
+                if let ValueKind::Binary { op: crate::ast::BinaryOp::LogicalAnd, left, right } = &condition.kind {
+                    if crate::ir::value_has_materialize(right) {
+                        for (step, operand) in [(0u32, left.as_ref()), (1, right.as_ref())] {
+                            let site = OperandSite {
+                                block: block_id,
+                                position: Position::Terminator,
+                                path: vec![0, step],
+                            };
+                            self.mark_fills(&site, operand, false, false, &mut out);
+                        }
+                        continue;
+                    }
                 }
             }
             let store_root = matches!(block.terminator, Terminator::Return { .. });

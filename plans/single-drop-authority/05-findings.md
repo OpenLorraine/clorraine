@@ -524,3 +524,70 @@ No disagreement found so far is a printer defect outside AR-02: the
 fixed-array alias store that empties its source before comparing addresses
 is reachable only through raw pointers (#129); the checker rejects a move
 out of a non-raw element alias (E10040, E10026).
+
+### Embedded test programs: remaining gaps closed (task 4.2.4, continued)
+
+Three more rounds against `ff459b9b` (same sweep): 102 jobs → 56 jobs
+(28 programs), every one an AR-02 shape; emitted C byte-identical to
+`ff459b9b` on all 10,448 jobs.
+
+Recording gaps fixed: arm paths of the discarded fixed-array conditional
+and of the fixed-array conditional return; a conditional nested in another
+conditional's arm keeps that arm as its guard prefix; the structured loop
+header and the `do`/`for` tests record at the branch block's terminator.
+
+Manifest rules: a conditional nested in an arm runs with that arm, at the
+arm's store; the condition of a flattened nested conditional runs on the
+path of the arms leading to it; a hoisted release (below) runs before the
+expression that holds its fill, outermost first.
+
+Candidate (plan) rules corrected: per-arm work of a discarded fixed-array
+conditional and of a fixed-array conditional return (each arm a copy with
+the result's release, a literal, or a call); an array literal source moves
+each element source; a literal arm of a saved conditional store is built
+field by field (an owned conditional field saves); a discarded literal
+stored field by field moves its field sources; an expression fill whose
+release has no expression form releases by a statement before the whole
+expression; a `while` test split at `&&` writes the right operand's fills
+as statements.
+
+**Finding (printer defect outside AR-02):** a discarded owned struct
+conditional with an arm that reads an owning place runs only the arms'
+guards, so a fill inside an arm's expression is never evaluated and its
+call's side effects are lost. The plan mirrors the printer (those fills plan
+no work). Reproduction (host, identical C at `3be025b9` and `ff459b9b`;
+prints only `end`, expected `mkB ran` then `end`; no ASan report):
+
+```clorraine
+module probe.d3;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct Box { v: String; w: String; }
+struct Pair { a: String; b: String; }
+func mkB(): Box { println("mkB ran"); return Box { v: stringOf("cc"), w: stringOf("dd") }; }
+func main(): i32 {
+    let ok: bool = true;
+    let d: bool = false;
+    let p: Box = Box { v: stringOf("pp"), w: stringOf("ww") };
+    ok ? Pair { a: (d ? p : mkB()).v, b: stringOf("y") } : Pair { a: stringOf("x"), b: stringOf("z") };
+    println("end");
+    return 0;
+}
+```
+
+Affected: `compiler/cbackend/src/codegen/function.rs` (`Statement::Discard`,
+the struct-conditional branch that is not `struct_conditional_discard_safe`:
+`emit_guards(arm)` plus `emit_place_use_marker`). A plain `String`
+conditional (`ok ? (d ? p : mkB()).v : p.w;`) and a field that is a direct
+call run the call.
+
+Remaining (all AR-02): #183 — approved_corrections 12/14/16, probe.replace,
+v1_production_readiness impl 2/3 and spec 5/6, regression 9,
+slice_temporary_integrity impl 9, conditional_projection_residue spec 287;
+#303 — approved_corrections 2/4/5, probe.reached, concrete_actions_impl 0,
+v11_language_surfaces_memory 0; #304 — approved_corrections 6/7,
+probe.clause; #305 — approved_corrections 9/11, probe.loopinit; #129
+narrowed — concrete_actions_impl 11/12, concrete_actions_stores 3/4,
+probe.alias.
+
+Filed as [#312](https://github.com/OpenLorraine/clorraine/issues/312); known-limitations row added (docs and site). The plan mirrors the current behavior; a fix needs an AR-02 ruling or waits until after G2.

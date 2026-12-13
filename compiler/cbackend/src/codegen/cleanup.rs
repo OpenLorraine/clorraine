@@ -833,9 +833,15 @@ impl<'a> Emitter<'a> {
                 self.emit_guards(condition);
                 let condition_c = self.value(condition);
                 self.push(&format!("    if ({condition_c}) {{"));
+                let saved = self.shadow_enter_arms(then_value);
+                self.shadow_push_arm(1);
                 self.emit_fixed_array_return_arm(then_value);
+                self.shadow_pop_arm();
                 self.push("    } else {");
+                self.shadow_push_arm(2);
                 self.emit_fixed_array_return_arm(else_value);
+                self.shadow_pop_arm();
+                self.shadow_leave(saved);
                 self.push("    }");
             }
             ValueKind::ArrayLit { elements, fill } => {

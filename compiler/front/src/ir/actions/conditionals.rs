@@ -136,6 +136,18 @@ impl Planner<'_, '_, '_> {
             // A literal arm is built field by field, so every owned field
             // empties its own source, and an owned conditional field moves
             // only its chosen arm.
+            // A literal arm of a saved store is built field by field by
+            // statements, so an owned conditional field keeps the field's old
+            // value in a save as every owned conditional store does.
+            ValueKind::StructLit { fields, .. } if destination.saved && destination.place.is_some() => {
+                if let Some(place) = destination.place {
+                    // The field stores name the destination; the literal is
+                    // built in a statement local that then moves in whole.
+                    if let Err(error) = self.plan_literal_fields(site, place, fields, &mut operations) {
+                        self.deferred_error.get_or_insert(error);
+                    }
+                }
+            }
             ValueKind::StructLit { fields, .. } => {
                 for (index, (_, field)) in fields.iter().enumerate() {
                     if self.owns(&self.value_type(field)) {
@@ -333,6 +345,20 @@ impl Planner<'_, '_, '_> {
         fields: &[(String, Value)],
         ops: &mut Vec<Operation>,
     ) -> Result<(), super::PlanningError> {
+        self.plan_literal_fields_at(site, Some(target), &Target::Place(target.clone()), fields, ops)
+    }
+
+    /// The per-field work of a literal stored field by field into `target`,
+    /// or into the unnamed storage `whole` (a statement-local destination)
+    /// when there is no place: each field's work then addresses the whole.
+    pub(super) fn plan_literal_fields_at(
+        &mut self,
+        site: &OperandSite,
+        target: Option<&Place>,
+        whole: &Target,
+        fields: &[(String, Value)],
+        ops: &mut Vec<Operation>,
+    ) -> Result<(), super::PlanningError> {
         for (index, (name, field)) in fields.iter().enumerate() {
             let mut path = site.path.clone();
             path.push(index as u32);
@@ -341,10 +367,13 @@ impl Planner<'_, '_, '_> {
             if !self.owns(&field_ty) {
                 continue;
             }
-            let mut field_place = target.clone();
-            field_place.projections.push(crate::ir::Projection::Field(name.clone()));
-            field_place.ty = field_ty.clone();
-            let destination = Target::Place(field_place.clone());
+            let field_place = target.map(|target| {
+                let mut field_place = target.clone();
+                field_place.projections.push(crate::ir::Projection::Field(name.clone()));
+                field_place.ty = field_ty.clone();
+                field_place
+            });
+            let destination = field_place.clone().map_or_else(|| whole.clone(), Target::Place);
             if matches!(field.kind, ValueKind::Conditional { .. }) {
                 let Some(recipe) = self.release(&field_site, &field_ty)? else {
                     continue;
@@ -357,7 +386,7 @@ impl Planner<'_, '_, '_> {
                     ArmDestination {
                         target: Some(&destination),
                         saved: true,
-                        place: Some(&field_place),
+                        place: field_place.as_ref(),
                         element: false,
                         fixed_array: field_ty.is_fixed_array(),
                     },
@@ -371,13 +400,13 @@ impl Planner<'_, '_, '_> {
                 ops.push(Operation::Store { target: destination.clone(), transfer: true });
                 match &field.kind {
                     ValueKind::ArrayLit { elements, .. } => {
-                        self.plan_array_elements(&field_site, Some(&field_place), &destination, &field_ty, elements, ops)?
+                        self.plan_array_elements(&field_site, field_place.as_ref(), &destination, &field_ty, elements, ops)?
                     }
                     _ => self.source_clears(&field_site, field, ops),
                 }
             } else if let ValueKind::StructLit { name: inner_name, fields: inner_fields } = &field.kind {
                 if self.literal_needs_stores(inner_name, inner_fields) {
-                    self.plan_literal_fields(&field_site, &field_place, inner_fields, ops)?;
+                    self.plan_literal_fields_at(&field_site, field_place.as_ref(), &destination, inner_fields, ops)?;
                 }
             } else {
                 // A field stored through a statement moves its source, a

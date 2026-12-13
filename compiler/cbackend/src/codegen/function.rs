@@ -2688,9 +2688,15 @@ impl<'a> Emitter<'a> {
         self.emit_guards(condition);
         let condition_c = self.value(condition);
         self.push(&format!("    if ({condition_c}) {{"));
+        let saved = self.shadow_enter_arms(then_value);
+        self.shadow_push_arm(1);
         self.emit_fixed_array_discard_arm(ty, then_value, target.as_ref());
+        self.shadow_pop_arm();
         self.push("    } else {");
+        self.shadow_push_arm(2);
         self.emit_fixed_array_discard_arm(ty, else_value, target.as_ref());
+        self.shadow_pop_arm();
+        self.shadow_leave(saved);
         self.push("    }");
         if let Some(target) = &target {
             if self.needs_drop(ty) {
@@ -2804,9 +2810,13 @@ impl<'a> Emitter<'a> {
             self.emit_guards(condition);
             let condition_c = self.value(condition);
             self.push(&format!("        if ({condition_c}) {{"));
+            self.shadow_push_arm(1);
             self.emit_fixed_array_discard_arm(ty, then_value, target);
+            self.shadow_pop_arm();
             self.push("        } else {");
+            self.shadow_push_arm(2);
             self.emit_fixed_array_discard_arm(ty, else_value, target);
+            self.shadow_pop_arm();
             self.push("        }");
             return;
         }
