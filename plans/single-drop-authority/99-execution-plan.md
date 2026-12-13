@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-13 16:43
-> **Progress**: 19/51 tasks (37%)
+> **Last Updated**: 2026-12-13 16:49
+> **Progress**: 20/51 tasks (39%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: `e274d5bc` (reviewed plan `23274626` plus the #291 and #306 corrections); original emission baseline `f6893613`
@@ -82,7 +82,7 @@ a green gate. Keep #147 open.
 > **Phase baseline tree**: bd2f647066ce68c4427cecabe594097f0426cfa2
 > **Expected modifications**: `compiler/front/src/ir/actions*`, `compiler/front/src/ir/concrete*`, `compiler/front/src/{ir,own}*.rs` (planning inputs), `compiler/src/driver.rs`, `compiler/tests/concrete_actions_{spec,impl}_test.rs`, `compiler/cbackend/src/codegen/test_support.rs` (read-only helper access), plan documents, `codeops/file-size-decisions.md` · scope mode: strict
 
-- [~] 3.1.1 [spec-author] Extend ST-02 and write ST-04/05 and ST-10 missing decision controls in `concrete_actions_spec_test.rs`; show absent operations fail in debug and release. ⏳ (implemented: 2026-12-13 16:43; 24 tests (E0432-red in debug and release); reopened at the checkpoint review: the missing ST-04 store rows land in concrete_actions_stores_spec_test.rs (independent author); the ST-05 initializer rows move to 4.2.10)
+- [x] 3.1.1 [spec-author] Extend ST-02 and write ST-04/05 and ST-10 missing decision controls in `concrete_actions_spec_test.rs`; show absent operations fail in debug and release. ✅ (completed: 2026-12-13 16:49; 24 tests in concrete_actions_spec_test.rs (E0432-red in debug and release) plus 16 ST-04 store tests in concrete_actions_stores_spec_test.rs by an independent author (two were red on 915e6069 and one exposed the raw-projection move); ST-05 initializer rows move to 4.2.10)
 - [x] 3.2.1 Encode ordered operations and concrete parameter forms in `ir/actions.rs` (03-02, AR-04). ✅ (completed: 2026-12-13 16:03; verified 2026-12-13: ST-02/04/05/10 24/24 debug+release, impl 8/8, front 483, boundary 67; 11,728-job ICE sweep clean; emission-diff 2133 identical)
 - [x] 3.2.2 Build field, element and deleter recipes in `ir/actions/recipes.rs`; check ST-05 targets. ✅ (completed: 2026-12-13 16:03; verified 2026-12-13: ST-02/04/05/10 24/24 debug+release, impl 8/8, front 483, boundary 67; 11,728-job ICE sweep clean; emission-diff 2133 identical)
 - [x] 3.2.3 Compute roots, costs and normal/forced helper inventories in `ir/actions/helpers.rs`; verify expression legality separately. ✅ (completed: 2026-12-13 16:03; verified 2026-12-13: ST-02/04/05/10 24/24 debug+release, impl 8/8, front 483, boundary 67; 11,728-job ICE sweep clean; emission-diff 2133 identical; the helper plan lives with the recipes in `ir/actions/recipes.rs`)
