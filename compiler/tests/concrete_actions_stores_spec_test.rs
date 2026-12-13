@@ -1204,6 +1204,171 @@ fn should_release_at_most_one_previous_occupant_per_refill_and_none_for_an_adopt
 }
 
 // ---------------------------------------------------------------------------
+// Reads of the destination through a raw binding.
+// ---------------------------------------------------------------------------
+
+/// Element and field stores whose right side reads the destination through a
+/// raw pointer, with an integer control and an unrelated destination.
+const SELF_READS: &str = r#"module spec.stores.selfreads;
+
+import { String, stringOf } from std.text;
+
+struct Wrap { s: String; }
+
+func mk(): String[2] {
+    return [stringOf("a"), stringOf("b")];
+}
+
+func elementSelf(): i32 {
+    let xs: String[2] = mk();
+    unsafe {
+        let p: raw String = &xs[1];
+        xs[1] = *p;
+    }
+    return i32(len(xs[1]));
+}
+
+func elementSelfCopy(): i32 {
+    let ys: i32[2] = [1, 2];
+    unsafe {
+        let r: raw i32 = &ys[1];
+        ys[1] = *r;
+    }
+    return ys[1];
+}
+
+func fieldSelf(): i32 {
+    let w: Wrap = Wrap { s: stringOf("w") };
+    unsafe {
+        let p: raw Wrap = &w;
+        w.s = (*p).s;
+    }
+    return i32(len(w.s));
+}
+
+func fieldUnrelated(): i32 {
+    let w: Wrap = Wrap { s: stringOf("w") };
+    let t: String = stringOf("t");
+    unsafe {
+        let p: raw Wrap = &w;
+        t = (*p).s;
+    }
+    return i32(len(t));
+}
+
+func main(): i32 {
+    return elementSelf() + elementSelfCopy() + fieldSelf() + fieldUnrelated();
+}
+"#;
+
+/// An element replaced by a raw read of a pointee that may be that element
+/// saves the old element and stores, then compares the addresses before it
+/// empties the pointee or releases the save, so a self-move keeps its value.
+/// The same store of an integer element plans no release, emptying or save.
+#[test]
+fn should_compare_addresses_before_emptying_a_pointee_that_may_be_the_stored_element() {
+    let tag = "selfreads-element";
+    let planned = plan_program(tag, SELF_READS);
+    let body = planned.declared(tag, "elementSelf");
+    let site = body.statement(tag, "store into xs[1]", |statement| match statement {
+        Statement::StorePointer { .. } => true,
+        _ => writes(statement).is_some_and(|place| {
+            matches!(&place.base, PlaceBase::Local(name) if name == "xs") && !place.projections.is_empty()
+        }),
+    });
+    // A pointer store's first root operand addresses the destination; any
+    // other store's first root operand is the value read.
+    let through_pointer = !body.statements(|statement| matches!(statement, Statement::StorePointer { .. })).is_empty();
+    let is_target = |shape: &Shape| match shape {
+        Shape::Place(place) => {
+            matches!(&place.base, PlaceBase::Local(name) if name == "xs") && place.projections == [Projection::Element(Some(1))]
+        }
+        _ => through_pointer && shape_is_pointee_of(shape, &site, 0),
+    };
+    assert_save_compare_then_clear(tag, "xs[1] = *p", body.at(tag, &site), is_target, Rec::BuiltinHandle);
+
+    assert_no_owner_work(tag, "the integer element read through a pointer", planned.declared(tag, "elementSelfCopy"));
+}
+
+/// A field replaced by a raw read of the same field through a pointer to its
+/// struct, spelled `(*p).s`, saves the old field and stores, then compares
+/// the addresses before it empties the source or releases the save. The same
+/// read into an unrelated local whose address is never taken keeps a form
+/// with no save: the old local is released once before the store.
+#[test]
+fn should_compare_addresses_for_a_field_read_through_a_pointer_to_its_struct() {
+    let tag = "selfreads-field";
+    let planned = plan_program(tag, SELF_READS);
+    let body = planned.declared(tag, "fieldSelf");
+    let site = body.statement(tag, "store into w.s", |statement| {
+        matches!(writes(statement), Some(place)
+            if matches!(&place.base, PlaceBase::Local(name) if name == "w")
+                && place.projections == [Projection::Field("s".to_owned())])
+    });
+    let is_target = |shape: &Shape| shape_is_field(shape, "w", "s");
+    assert_save_compare_then_clear(tag, "w.s = (*p).s", body.at(tag, &site), is_target, Rec::BuiltinHandle);
+
+    let body = planned.declared(tag, "fieldUnrelated");
+    let site = body.nth_write(tag, "t", 1, |place| is_named(place, "t"));
+    let ops = body.at(tag, &site);
+    assert!(
+        !ops.iter().any(|op| matches!(op, Op::SaveOld { .. } | Op::ReleaseSaved { .. })),
+        "{tag}: t = (*p).s into an unrelated local saves nothing: {ops:?}"
+    );
+    let store = position(ops, |op| matches!(op, Op::Store { target, .. } if shape_is_named(&target.shape, "t")))
+        .unwrap_or_else(|| panic!("{tag}: t = (*p).s stores into t: {ops:?}"));
+    let releases: Vec<usize> = ops.iter().enumerate().filter(|(_, op)| op.releases()).map(|(at, _)| at).collect();
+    assert_eq!(releases.len(), 1, "{tag}: t = (*p).s releases the old t once: {ops:?}");
+    assert!(
+        matches!(&ops[releases[0]], Op::Release { target, .. } if shape_is_named(&target.shape, "t")),
+        "{tag}: the one release is of the old t: {ops:?}"
+    );
+    assert!(releases[0] < store, "{tag}: the old t is released before the store: {ops:?}");
+}
+
+/// Asserts the save form of a store whose source may be the destination
+/// through another spelling: the old value is saved and the new one stored,
+/// then the addresses are compared before any emptying and before the one
+/// release, which releases the save by `recipe`; the source is emptied
+/// behind the comparison, and the destination is never released directly.
+fn assert_save_compare_then_clear(tag: &str, what: &str, ops: &[Op], is_target: impl Fn(&Shape) -> bool, recipe: Rec) {
+    let save = position(ops, |op| matches!(op, Op::SaveOld { target, .. } if is_target(&target.shape)));
+    let store = position(ops, |op| matches!(op, Op::Store { target, .. } if is_target(&target.shape)));
+    let guard = position(ops, |op| matches!(op, Op::Compare { .. }));
+    let (Some(save), Some(store), Some(guard)) = (save, store, guard) else {
+        panic!("{tag}: {what} saves the old value, stores into the destination and compares addresses: {ops:?}")
+    };
+    assert!(save < store && store < guard, "{tag}: {what} saves, stores, then compares addresses: {ops:?}");
+    let releases: Vec<usize> = ops.iter().enumerate().filter(|(_, op)| op.releases()).map(|(at, _)| at).collect();
+    assert_eq!(releases.len(), 1, "{tag}: {what} releases the old value once: {ops:?}");
+    assert!(
+        matches!(&ops[releases[0]], Op::ReleaseSaved { recipe: released, .. } if *released == recipe),
+        "{tag}: {what}'s one release is of the save, by a {recipe:?} recipe: {ops:?}"
+    );
+    assert!(guard < releases[0], "{tag}: {what} compares addresses before releasing the save: {ops:?}");
+    let source_clears: Vec<usize> = ops
+        .iter()
+        .enumerate()
+        .filter(|(_, op)| matches!(op, Op::Clear { target } if !is_target(&target.shape) && !matches!(target.shape, Shape::Saved(_))))
+        .map(|(at, _)| at)
+        .collect();
+    assert!(!source_clears.is_empty(), "{tag}: {what} empties its read source: {ops:?}");
+    for (at, op) in ops.iter().enumerate() {
+        if matches!(op, Op::Clear { .. }) {
+            assert!(at > guard, "{tag}: {what} empties nothing before the address comparison, {op:?}: {ops:?}");
+        }
+    }
+    assert!(
+        !ops.iter().any(|op| matches!(op, Op::Clear { target } if is_target(&target.shape))),
+        "{tag}: {what} never empties its destination: {ops:?}"
+    );
+    assert!(
+        !ops.iter().any(|op| matches!(op, Op::Release { target, .. } if is_target(&target.shape))),
+        "{tag}: {what} never releases its destination directly: {ops:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Fixed arrays.
 // ---------------------------------------------------------------------------
 
@@ -1350,11 +1515,10 @@ fn should_stage_an_array_literal_that_may_read_the_destination_before_saving_it(
 }
 
 /// A fixed array replaced by a raw read of itself through an alias saves the
-/// old array, stores, empties the read source, and compares the source and
-/// destination addresses before it releases the save, once, so a self-copy
-/// keeps its owner; the
-/// array is never released directly. The same store of an integer array
-/// plans no release, emptying or save.
+/// old array, stores, and compares the source and destination addresses
+/// before it empties the read source or releases the save, once: equal
+/// addresses keep the moved value, and the array is never released directly.
+/// The same store of an integer array plans no release, emptying or save.
 #[test]
 fn should_compare_addresses_before_releasing_the_save_for_an_aliased_fixed_array_read() {
     let tag = "arrays-aliased";
@@ -1367,30 +1531,7 @@ fn should_compare_addresses_before_releasing_the_save_for_an_aliased_fixed_array
                 && place.projections == [Projection::Field("xs".to_owned())])
     });
     let ops = body.at(tag, &site);
-    let save = position(ops, |op| matches!(op, Op::SaveOld { target, .. } if is_target(&target.shape)));
-    let store = position(ops, |op| matches!(op, Op::Store { target, .. } if is_target(&target.shape)));
-    let guard = position(ops, |op| matches!(op, Op::Compare { .. }));
-    let releases: Vec<usize> = ops.iter().enumerate().filter(|(_, op)| op.releases()).map(|(at, _)| at).collect();
-    let (Some(save), Some(store), Some(guard)) = (save, store, guard) else {
-        panic!("{tag}: w.xs = p.xs saves the old array, stores into it and compares addresses: {ops:?}")
-    };
-    assert_eq!(releases.len(), 1, "{tag}: the old array is released once: {ops:?}");
-    assert!(
-        matches!(ops[releases[0]], Op::ReleaseSaved { recipe: Rec::Fixed, .. }),
-        "{tag}: the one release is of the saved array: {ops:?}"
-    );
-    assert!(save < store, "{tag}: the old array is saved before the store: {ops:?}");
-    assert!(store < guard && guard < releases[0], "{tag}: the comparison follows the store and precedes the release: {ops:?}");
-    assert!(
-        ops[store..guard]
-            .iter()
-            .any(|op| matches!(op, Op::Clear { target } if !is_target(&target.shape) && !matches!(target.shape, Shape::Saved(_)))),
-        "{tag}: the read source is emptied after the store and before the comparison: {ops:?}"
-    );
-    assert!(
-        !ops.iter().any(|op| matches!(op, Op::Release { target, .. } if is_target(&target.shape))),
-        "{tag}: the aliased array is never released directly: {ops:?}"
-    );
+    assert_save_compare_then_clear(tag, "w.xs = p.xs", ops, is_target, Rec::Fixed);
 
     assert_no_owner_work(tag, "the integer array read through an alias", planned.declared(tag, "aliasedCopy"));
 }
