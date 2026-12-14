@@ -182,8 +182,9 @@ Examples include:
   text member or `c.v[1].assert(m)` reports `E10212`, and `x.panic()` at an
   instance with a `panic` field or a raw pointer reports `E10200`; call the
   field in a concrete helper or use the free form (issue #269).
-- A discarded struct conditional statement whose arm reads an owning place
-  skips a call inside that arm; bind the conditional to a local (issue #312).
+- A discarded struct conditional statement whose arm reads an owning place,
+  or whose arm has a conditional field, skips a call inside that arm; bind
+  the conditional to a local (issue #312).
 - A dot call to a generic function on a local inferred from an imported
   enum member (`q.id()`), such an array local passed whole to a generic
   parameter, or an array literal of members passed with an explicit type
