@@ -145,6 +145,9 @@ impl<'a> Emitter<'a> {
         self.defer_sites.clear();
         self.deferred_at.clear();
         self.cleanup_at = None;
+        self.scope_end_at = None;
+        self.defer_context = None;
+        self.body_idoms.clear();
         self.rungs.clear();
         self.labels.clear();
         self.used_rung_labels.clear();
@@ -276,6 +279,9 @@ impl<'a> Emitter<'a> {
         self.defer_sites.clear();
         self.deferred_at.clear();
         self.cleanup_at = None;
+        self.scope_end_at = None;
+        self.defer_context = None;
+        self.body_idoms.clear();
         self.rungs.clear();
         self.labels.clear();
         self.used_rung_labels.clear();
@@ -774,7 +780,13 @@ impl<'a> Emitter<'a> {
                 // never released.
                 if ty.is_fixed_array() {
                     let array = ArrayTarget::object(&target_c);
-                    let source = self.array_source_address(value, &value_c);
+                    // A selection between arrays is not an lvalue; it already
+                    // decays to the chosen array's first element.
+                    let source = if matches!(value.kind, ValueKind::Conditional { .. }) {
+                        value_c.clone()
+                    } else {
+                        self.array_source_address(value, &value_c)
+                    };
                     self.push(&format!(
                         "    memcpy({}, {source}, {});",
                         array.address, array.bytes

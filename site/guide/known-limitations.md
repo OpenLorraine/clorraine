@@ -203,6 +203,12 @@ Examples include:
   result, or a conditional of owning struct literals holding such a view is
   not traced. Store a view of a named `String`
   instead (issue #283).
+- A local view bound to a template (`let v: str = $"t {n}";`) leaks the
+  template's text; bind it to a `String` local first (issue #313).
+- In a generic body, a lent `T` conditional whose arm reads a run-time index
+  or a dereference, passed in a loop condition before an update
+  (`view<T>(run ? xs[i] : b, i++)`), moves the chosen arm at `T = String`;
+  bind the conditional to a local first (issue #306).
 - A template stored as a view through a raw dereference
   (`*pv = $"t{n}"`) leaks its text (issue #289).
 - A generic nested element loop instantiated at a type whose element is not

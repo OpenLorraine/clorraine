@@ -3354,6 +3354,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// constant, an already-filled temporary, and an ownership-carrying value
     /// keep their existing spelling.
     pub(super) fn materialize_loop_condition_operand(&mut self, value: Value) -> Value {
+        // A lent selection of plain place or member reads is read where the
+        // condition stands on every test, as a single lent read is: no later
+        // operand can redirect such a read, and a per-iteration carrier would
+        // move the chosen arm into storage its consumer only lends.
+        if self.pin_lends && self.is_lent_selection(&value) && selects_plain_places(&value) {
+            return value;
+        }
         if !(self.sema.table.duplicable(&value.ty)
             || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update()))
             || matches!(
@@ -8116,4 +8123,24 @@ fn const_entry_is_stable(
 fn wide_integer_operand(checker: &FunctionChecker<'_, '_>, expr: &Expr) -> bool {
     crate::types::integer_scalar(&checker.ty(expr))
         .is_some_and(|scalar| crate::types::scalar_bits(scalar) >= 32)
+}
+
+/// True when every arm of a (nested) conditional is a place, or a member
+/// chain over a place, with no run-time index or dereference to settle.
+fn selects_plain_places(value: &Value) -> bool {
+    fn plain(value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Place(place) => place.projections.iter().all(|projection| matches!(projection, ir::Projection::Field(_))),
+            ValueKind::Member { base, .. } => plain(base),
+            _ => false,
+        }
+    }
+    match &value.kind {
+        ValueKind::Conditional {
+            then_value,
+            else_value,
+            ..
+        } => selects_plain_places(then_value) && selects_plain_places(else_value),
+        _ => plain(value),
+    }
 }

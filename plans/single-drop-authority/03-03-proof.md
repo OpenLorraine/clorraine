@@ -155,6 +155,14 @@ testing strategy).
   an event: neither its release nor its emptying can be observed by any
   release (written as `init:?`, never recorded). Pin destinations, guards and
   arm paths inside an initializer are not compared.
+- Known blind spots of the comparison (phase 4 review), covered by the
+  phase 5 verifier rather than by event identity: every save, staging and
+  literal slot records as one `Saved` target and every dereference or call
+  scratch as one `Pointee` target; the operand path is not part of an
+  event's identity; when one rendered release text is written, other pending
+  renderings of the same text are dropped, so the same text written twice on
+  one path from a single rendering records once; initializer events compare
+  order, not guard or arm paths.
 - **Activation**: debug builds only. `CLORRAINE_SHADOW_CLEANUP=1` runs the
   comparison after emission and before any output is written; differences
   are printed to stderr, one per line, and the driver exits 101 without

@@ -299,6 +299,10 @@ pub(super) struct Emitter<'a> {
     pub(super) defer_sites: BTreeMap<(usize, u32), (usize, usize)>,
     /// The immediate dominator of each block reachable from the entry.
     pub(super) idoms: Vec<Option<usize>>,
+    /// The immediate dominators over the entry and every `defer` body root
+    /// together, so dominance inside a deferred body is decided from the
+    /// body's own root.
+    pub(super) body_idoms: Vec<Option<usize>>,
     /// The roots whose address the body takes; a raw pointer may reach them.
     pub(super) address_taken: Vec<clc_front::backend::ir::PlaceBase>,
     /// True while a direct whole-array store whose source, read through a raw
@@ -308,6 +312,13 @@ pub(super) struct Emitter<'a> {
     /// The exit point whose cleanup is being written: its `defer` blocks run
     /// only when the path to that point registered them.
     pub(super) cleanup_at: Option<(usize, usize)>,
+    /// The scope end whose cleanup is being written: every registration of
+    /// that scope was reached there.
+    pub(super) scope_end_at: Option<(usize, usize)>,
+    /// The reachable exit point running the `defer` body being written. An
+    /// exit inside the body has reached exactly the registrations that point
+    /// had reached.
+    pub(super) defer_context: Option<(usize, usize)>,
     /// The exit point of each scope whose cleanup a value return writes
     /// after storing its value.
     pub(super) deferred_at: BTreeMap<usize, (usize, usize)>,
@@ -529,9 +540,12 @@ impl<'a> Emitter<'a> {
             scope_actions: BTreeMap::new(),
             defer_sites: BTreeMap::new(),
             idoms: Vec::new(),
+            body_idoms: Vec::new(),
             address_taken: Vec::new(),
             raw_alias_order: false,
             cleanup_at: None,
+            scope_end_at: None,
+            defer_context: None,
             deferred_at: BTreeMap::new(),
             rungs: Vec::new(),
             labels: BTreeMap::new(),

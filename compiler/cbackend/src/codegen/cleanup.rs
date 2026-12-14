@@ -64,6 +64,17 @@ impl<'a> Emitter<'a> {
         }
 
         self.idoms = immediate_dominators(function);
+        let mut roots = vec![function.entry];
+        for block in &function.blocks {
+            for instr in &block.statements {
+                if let Statement::Defer { block: root, .. } = &instr.statement {
+                    if !roots.contains(root) {
+                        roots.push(*root);
+                    }
+                }
+            }
+        }
+        self.body_idoms = dominators_from(function, &roots);
         self.address_taken = clc_front::backend::ir::address_taken_roots(function);
         let reachable = reachable_blocks(function);
         let mut edge_scopes: BTreeSet<usize> = BTreeSet::new();
@@ -169,7 +180,9 @@ impl<'a> Emitter<'a> {
                     self.shadow_exit(Some((id, index)));
                     // The normal end of a scope has run every registration in it.
                     let outer_at = self.cleanup_at.take();
+                    let outer_end = self.scope_end_at.replace((id, index));
                     self.emit_scope_inline(*scope, ctx);
+                    self.scope_end_at = outer_end;
                     self.cleanup_at = outer_at;
                     self.shadow_exit(None);
                 }
@@ -428,6 +441,15 @@ impl<'a> Emitter<'a> {
                     // The deferred body's own exits are decided by its own
                     // statements, not by the exit that runs it.
                     let outer_at = self.cleanup_at.take();
+                    // An exit inside the body reaches what the exit running it
+                    // reached; a point inside an enclosing body keeps that
+                    // body's context.
+                    let running_at = outer_at.or(self.scope_end_at);
+                    let outer_context = self.defer_context;
+                    if let Some(at) = running_at.filter(|at| self.block_reachable(at.0)) {
+                        self.defer_context = Some(at);
+                    }
+                    let outer_end = self.scope_end_at.take();
                     // The body's own blocks must not replace the ladder edge of
                     // the exit that runs it.
                     let outer_edge = self.shadow.as_mut().map(|recorder| std::mem::take(&mut recorder.pending_edge));
@@ -435,6 +457,8 @@ impl<'a> Emitter<'a> {
                     if let (Some(recorder), Some(edge)) = (self.shadow.as_mut(), outer_edge) {
                         recorder.pending_edge = edge;
                     }
+                    self.scope_end_at = outer_end;
+                    self.defer_context = outer_context;
                     self.cleanup_at = outer_at;
                     if let (Some(recorder), Some((site, exit, path, guard))) = (self.shadow.as_mut(), saved) {
                         recorder.deferred_bodies -= 1;
@@ -475,10 +499,31 @@ impl<'a> Emitter<'a> {
         if block == at.0 {
             return index < at.1;
         }
-        if self.idoms.get(at.0).copied().flatten().is_none() && at.0 != 0 {
-            return true;
+        // A registration inside a deferred body is reached by a point of the
+        // same body that its block dominates from the body's root; a point
+        // outside the body never runs that body's cleanup.
+        if !self.block_reachable(block) {
+            if self.block_reachable(at.0) {
+                return true;
+            }
+            return dominates(&self.body_idoms, block, at.0);
+        }
+        // A point inside a deferred body (a `return` or `continue` it takes)
+        // has reached what the exit running the body reached.
+        if !self.block_reachable(at.0) {
+            return match self.defer_context {
+                Some(context) if self.block_reachable(context.0) => self.defer_reached(scope, order, context),
+                _ => true,
+            };
         }
         dominates(&self.idoms, block, at.0)
+    }
+
+    /// True when the function's entry reaches `block` (a deferred body's
+    /// blocks are entered only by the cleanup that runs them).
+    fn block_reachable(&self, block: BlockId) -> bool {
+        let entry = self.function.map_or(0, |function| function.entry);
+        block == entry || self.idoms.get(block).copied().flatten().is_some()
     }
 
     /// The position of the innermost running action of `scope`, when its
@@ -1287,4 +1332,81 @@ fn dominates(idoms: &[Option<BlockId>], dominator: BlockId, block: BlockId) -> b
             _ => return false,
         }
     }
+}
+
+/// The immediate dominators of every block reachable from any of `roots`,
+/// over a virtual root that precedes them all (the virtual root has index
+/// `function.blocks.len()`; a root's immediate dominator is that index).
+fn dominators_from(function: &ir::Function, roots: &[BlockId]) -> Vec<Option<BlockId>> {
+    let count = function.blocks.len();
+    let virtual_root = count;
+    let successors_of = |block: BlockId| -> Vec<BlockId> {
+        if block == virtual_root {
+            roots.iter().copied().filter(|root| *root < count).collect()
+        } else {
+            successors(&function.blocks[block].terminator).into_iter().filter(|target| *target < count).collect()
+        }
+    };
+    let mut order: Vec<BlockId> = Vec::new();
+    let mut seen = vec![false; count + 1];
+    seen[virtual_root] = true;
+    let mut stack: Vec<(BlockId, usize)> = vec![(virtual_root, 0)];
+    while let Some((block, next)) = stack.pop() {
+        let targets = successors_of(block);
+        if next < targets.len() {
+            stack.push((block, next + 1));
+            let target = targets[next];
+            if !seen[target] {
+                seen[target] = true;
+                stack.push((target, 0));
+            }
+        } else {
+            order.push(block);
+        }
+    }
+    order.reverse();
+    let mut rank = vec![usize::MAX; count + 1];
+    for (position, block) in order.iter().enumerate() {
+        rank[*block] = position;
+    }
+    let mut predecessors: Vec<Vec<BlockId>> = vec![Vec::new(); count + 1];
+    for block in &order {
+        for target in successors_of(*block) {
+            predecessors[target].push(*block);
+        }
+    }
+    let mut idoms: Vec<Option<BlockId>> = vec![None; count + 1];
+    idoms[virtual_root] = Some(virtual_root);
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for block in order.iter().skip(1) {
+            let mut chosen: Option<BlockId> = None;
+            for pred in &predecessors[*block] {
+                if idoms[*pred].is_none() {
+                    continue;
+                }
+                chosen = Some(match chosen {
+                    None => *pred,
+                    Some(other) => {
+                        let (mut left, mut right) = (*pred, other);
+                        while left != right {
+                            while rank[left] > rank[right] {
+                                left = idoms[left].unwrap_or(virtual_root);
+                            }
+                            while rank[right] > rank[left] {
+                                right = idoms[right].unwrap_or(virtual_root);
+                            }
+                        }
+                        left
+                    }
+                });
+            }
+            if chosen.is_some() && idoms[*block] != chosen {
+                idoms[*block] = chosen;
+                changed = true;
+            }
+        }
+    }
+    idoms
 }

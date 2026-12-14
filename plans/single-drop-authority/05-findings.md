@@ -782,3 +782,44 @@ template branch: `store_init_template_source` stores the read member, the
 unbound root is never registered). Known limitations: unchanged (#108, #109
 and #110 rows already describe the retained and unbound leaks; no
 user-visible behavior changed).
+
+## Phase 4 checkpoint evidence (4.3.1)
+
+Clean container build (`cargo clean -p clc`, workspace build), then:
+
+- `make emission-diff BASE=6e4373bc` (phase 4 start) at f8701fd4: 2,133 jobs,
+  2,129 identical, 4 differing, 0 panics. All four are
+  `examples/amiga/message-drop.clo` (hosted-amiga and hosted-amiga-13, both
+  helper modes), one line: the rung of the `pending` scope now continues at
+  the function scope's rung (`goto __cl_c3`) instead of falling into the
+  sibling `freed` scope's rung (`goto __cl_c2`). `pending` and `freed` are
+  bindings of two sibling `if` blocks, so this is the #303 rung rule (never
+  chain to a sibling's rung); behavior is unchanged there because the sibling
+  slot is still null on that path. Reviewed: approved.
+- The embedded test programs' C changes were reviewed per correction (lists
+  under each correction above): only the approved #183, #303, #304, #305 and
+  #129 programs differ; #306 and the initializer plan change no C.
+- ST-07 with `--include-ignored` in the container (real negative controls,
+  four profiles, ordinary and forced helpers): 8/8.
+- Host shadow sweep: 0 differences on 10,466 jobs.
+
+## Phase 4 reviews (correctness, semantics) and fixes
+
+| ID | Finding | Disposition |
+|---|---|---|
+| SR-001 / RV-001 🟠 | #306 snapshot at a fixed-array instance emitted `memcpy(&tmp, &((run ? a : b)), …)` (invalid C; regression from 344c74b0) | Fixed: a conditional source copies from the decayed selection itself |
+| SR-002 🟠 | #306 dot-call receiver `(run ? a : b).viewc(k++)` still released the caller's value | Fixed: a read-only lend receiver takes the same lent pin as an argument |
+| RV-002 🟠 | #306 directly in a `while` condition moved the arms (the per-iteration carrier is `adopting`, which the emitter moves) | Fixed for plain place/member arms: the selection is read inline in the condition. A run-time-index or dereference arm in a loop condition remains (base also wrong): narrowed #306 row (docs and site), #306 stays open |
+| SR-003 🟠 | An exit inside a running defer body treated every registration as reached (`late 0`, `late 2`, `after switch`) | Fixed: such a point uses the reached set of the reachable exit point running the body (`defer_context`, scope-end points included) |
+| RV-003 🟠 | A nested defer registered inside a defer body after a `return` in that body still ran | Fixed: dominance inside deferred bodies from a second tree rooted at the entry and every body root (`body_idoms`); the shadow comparison now agrees with the plan |
+| RV-004 🟡 | Comparison blind spots undocumented | Documented in 03-03 |
+| PE-1 | `w.s = c ? p.s : t;`, `w = Wrap { xs: mk(), s: p.s };` (raw read in an arm or literal field) | Pre-existing; not part of the narrowed #129 correction as implemented; added to the #129 known-limitations row |
+| PE-2 | `let v: str = $"…";` leaks the template text | Pre-existing; filed #313; rows added (docs and site) |
+| PE-3 | W10001 names an internal binding on a generic borrow of a pinned conditional | Pre-existing; filed #314; row added (docs) |
+
+Evidence after the fixes: all guard suites green (approved corrections 30,
+initializer 15, concrete actions 24/18/21, shadow comparison 16, boundary
+67, defer 16/17, callable release 72/37, conditional projection 230/224,
+eval emission 68, codegen run 54); host shadow sweep 0 differences; C across
+the sweep unchanged versus the previous build (the fixed shapes are new
+ST-12 cases, written by the spec author).
