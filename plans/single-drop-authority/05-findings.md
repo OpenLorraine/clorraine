@@ -1043,3 +1043,14 @@ only a `panic` call statement ends a path.
 Known limitations: unchanged (the verifier runs only in debug builds of the
 compiler and changed no emitted C; the debug compile times the limitation
 rows quote move by at most the measured overhead above).
+
+## Shared-exit attribution (5.2.5)
+
+Recorder only, no C change. An edge recorded while a ladder rung is written
+is kept with that rung and expanded once per entry to the rung (RV-009,
+`rung(k)`); an ordinary jump whose pending edge leaves a scope to a scope end
+in the jump's target shares that scope end's events with the edge's own exit
+(`flat(n)`). Both shapes added to ST-07 by the spec author (red at ed710db3,
+green now; activation control live on each). Shadow sweep 0 on all embedded
+jobs; ST-07 with `--include-ignored` 8/8 before the additions; C list
+unchanged apart from test-file index shifts.

@@ -307,6 +307,13 @@ pub(crate) struct Recorder {
     /// The scopes a statement's exit leaves through the ladder, with the
     /// marker of each, until its `return` jumps there.
     pub(super) pending_edge: Vec<(usize, Option<OperandSite>)>,
+    /// The early exits recorded while a ladder rung was written, by rung: a
+    /// rung runs once per exit that enters it, so they are expanded with it.
+    rung_edges: BTreeMap<usize, Vec<Vec<(usize, Option<OperandSite>)>>>,
+    /// Exits whose cleanup an ordinary jump leaves to the target's scope end:
+    /// `(the exit's marker, the scope end's marker)`. The scope end's events
+    /// are that exit's cleanup as well.
+    shared_exits: Vec<(OperandSite, OperandSite)>,
     /// The marker of each scope whose inline cleanup a value return runs
     /// after storing its value.
     pub(super) deferred_markers: BTreeMap<usize, OperandSite>,
@@ -338,6 +345,8 @@ impl Recorder {
         self.depth = 0;
         self.rung = None;
         self.rung_events.clear();
+        self.rung_edges.clear();
+        self.shared_exits.clear();
         self.deferred_bodies = 0;
         self.edges.clear();
         self.pending_edge.clear();
@@ -356,6 +365,8 @@ impl Recorder {
         self.depth = 0;
         self.rung = None;
         self.rung_events.clear();
+        self.rung_edges.clear();
+        self.shared_exits.clear();
         self.deferred_bodies = 0;
         self.edges.clear();
         self.pending_edge.clear();
@@ -369,7 +380,29 @@ impl Recorder {
         let Some((body, mut events)) = self.current.take() else {
             return;
         };
-        for edge in std::mem::take(&mut self.edges) {
+        for (marker, scope_end) in std::mem::take(&mut self.shared_exits) {
+            let shared: Vec<Event> = events
+                .iter()
+                .filter(|event| event.site.exit.as_ref() == Some(&scope_end))
+                .cloned()
+                .map(|mut event| {
+                    event.site.exit = Some(marker.clone());
+                    event
+                })
+                .collect();
+            events.extend(shared);
+        }
+        // Each edge expands the rungs it enters, and every edge taken inside
+        // one of those rungs once more per entry. The work is bounded: an edge
+        // only enters rungs of enclosing scopes.
+        let mut work: Vec<Vec<(usize, Option<OperandSite>)>> = std::mem::take(&mut self.edges);
+        work.reverse();
+        let mut budget = 1_000_000usize;
+        while let Some(edge) = work.pop() {
+            budget = budget.saturating_sub(1);
+            if budget == 0 {
+                break;
+            }
             for (scope, marker) in edge {
                 for (event, own) in self.rung_events.get(&scope).map(Vec::as_slice).unwrap_or_default() {
                     let mut event = event.clone();
@@ -379,6 +412,9 @@ impl Recorder {
                         event.site.exit = marker.clone();
                     }
                     events.push(event);
+                }
+                for nested in self.rung_edges.get(&scope).map(Vec::as_slice).unwrap_or_default().iter().rev() {
+                    work.push(nested.clone());
                 }
             }
         }
@@ -390,7 +426,10 @@ impl Recorder {
     /// Records an early exit that enters the ladder.
     pub(super) fn edge(&mut self, scopes: Vec<(usize, Option<OperandSite>)>) {
         if self.current.is_some() && !scopes.is_empty() {
-            self.edges.push(scopes);
+            match self.rung {
+                Some(rung) => self.rung_edges.entry(rung).or_default().push(scopes),
+                None => self.edges.push(scopes),
+            }
         }
     }
 
@@ -1100,5 +1139,41 @@ impl super::Emitter<'_> {
             }
         }
         *self.shadow_pending.borrow_mut() = kept;
+    }
+}
+
+impl super::Emitter<'_> {
+    /// Records that an ordinary jump to `target` leaves the cleanup of the
+    /// scopes its pending edge exits to the scope ends in `target`, so those
+    /// scope ends' events count for this exit as well.
+    pub(super) fn shadow_share_scope_end(&mut self, function: &clc_front::backend::ir::Function, target: usize) {
+        if !self.shadow_live() {
+            return;
+        }
+        let Some(recorder) = self.shadow.as_mut() else {
+            return;
+        };
+        let pending = std::mem::take(&mut recorder.pending_edge);
+        let Some(block) = function.blocks.get(target) else {
+            return;
+        };
+        for (scope, marker) in pending {
+            let Some(marker) = marker else {
+                continue;
+            };
+            let end = block.statements.iter().position(|instr| {
+                matches!(&instr.statement, clc_front::backend::ir::Statement::ScopeEnd { scope: ended } if *ended == scope)
+            });
+            if let Some(index) = end {
+                recorder.shared_exits.push((
+                    marker,
+                    OperandSite {
+                        block: target,
+                        position: Position::Statement(index),
+                        path: Vec::new(),
+                    },
+                ));
+            }
+        }
     }
 }

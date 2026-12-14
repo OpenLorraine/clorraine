@@ -28,8 +28,11 @@
 //! The embedded group replays small programs for the cleanup shapes the
 //! comparison must agree on: reached and unreached `defer` registrations,
 //! switch clause cleanup, loop initializers, aggregate replacement and
-//! stores through raw aliases. They compare clean only once the printer
-//! commits exactly the planned cleanup.
+//! stores through raw aliases, a flat loop's taken `break` directly followed
+//! by the function's `return`, and a deferred body run from a cleanup rung
+//! that two exits enter. They compare clean only once the printer commits
+//! exactly the planned cleanup, and a dropped event fails each of the last
+//! two.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -861,7 +864,52 @@ func main(): i32 {
 }
 "#,
     ),
+    ("flat_break", FLAT_BREAK_PROGRAM),
+    ("shared_rung", SHARED_RUNG_PROGRAM),
 ];
+
+/// A loop whose step clause calls a function, with an owned `String`
+/// initializer and a taken `break`, directly followed by the function's
+/// `return`: the initializer's release on the `break` edge is planned and
+/// written once.
+const FLAT_BREAK_PROGRAM: &str = r#"module probe.flatbreak;
+import { String, stringOf } from std.text;
+let calls: i32 = 0;
+func step(): void {
+    calls = calls + 1;
+}
+func flat(n: i32): i32 {
+    for (let s: String = stringOf("flat"); calls < n; step()) {
+        if (calls == 2) { break; }
+    }
+    return calls;
+}
+func main(): i32 {
+    return flat(5) - 2;
+}
+"#;
+
+/// A `defer` body run from a cleanup rung that two returns enter, which
+/// itself returns through the function's own rung on one of them: the
+/// body's runs and its exit's releases are planned and written per exit.
+const SHARED_RUNG_PROGRAM: &str = r#"module probe.rung;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+func rung(k: i32): i32 {
+    defer { println("r-fn"); }
+    {
+        let s: String = stringOf("rs");
+        defer { if (k == 3) { return 33; } println(s); }
+        defer { println("r-in"); }
+        if (k == 1) { return 1; }
+        if (k == 3) { return 3; }
+    }
+    return 0;
+}
+func main(): i32 {
+    return rung(0) + rung(1) + rung(2) + rung(3) - 34;
+}
+"#;
 
 /// Each embedded cleanup shape compiles clean with the comparison on in both
 /// helper modes: no difference, the same output as without the comparison,
@@ -878,4 +926,21 @@ fn embedded_cleanup_shapes_replay_with_no_difference() {
     let tally = replay_all("embedded", &jobs);
     assert_eq!(tally.rejected, 0, "embedded: every embedded program is accepted: {}", tally.summary());
     assert_clean_replay("embedded", &tally, jobs.len() - 2);
+}
+
+/// The flat-loop `break` and the shared-rung programs each fail the
+/// comparison when one recorded event is dropped, with a difference that
+/// names their only owning function, in both helper modes.
+#[test]
+fn dropping_an_event_fails_the_flat_break_and_shared_rung_programs() {
+    let scratch = ScratchDir::new("activation-shapes");
+    for (file, text, body) in
+        [("flat_break.clo", FLAT_BREAK_PROGRAM, "probe.flatbreak::flat"), ("shared_rung.clo", SHARED_RUNG_PROGRAM, "probe.rung::rung")]
+    {
+        std::fs::write(scratch.path().join(file), text).expect("write the program");
+        for forced in [false, true] {
+            let job = Job { input: file.to_owned(), cwd: scratch.path().to_path_buf(), profile: "host", forced, json: false, extra: Vec::new() };
+            assert_activation(&format!("{file}-{forced}"), &job, Some(body));
+        }
+    }
 }

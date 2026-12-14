@@ -321,6 +321,9 @@ impl<'a> Emitter<'a> {
                 let block = &function.blocks[current];
                 (&block.terminator, block.terminator_span)
             };
+            if let Terminator::Goto(target) = terminator {
+                self.shadow_share_scope_end(function, *target);
+            }
             match terminator {
                 Terminator::Goto(target) => match self.classify_jump(*target, stop, ctx) {
                     Jump::Continue => {

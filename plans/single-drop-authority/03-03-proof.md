@@ -163,14 +163,11 @@ testing strategy).
   renderings of the same text are dropped, so the same text written twice on
   one path from a single rendering records once; initializer events compare
   order, not guard or arm paths; an element indexed by a source variable
-  (`xs[k]`) records as the `Pointee` target, as the plan spells it; an edge
-  written inside a ladder rung that several exits enter (a deferred body's
-  own `goto` from a rung) records once, so the planned per-exit runs of
-  that body's exit can report a false difference (recording gap, to be
-  expanded per incoming exit; the C is correct); likewise a flat `for`
-  loop's `break` whose initializer release is written once at the loop
-  exit's scope end, directly followed by the function's `return`, reports
-  the planned break-edge release as not written (task 5.2.5).
+  (`xs[k]`) records as the `Pointee` target, as the plan spells it. Shared
+  exits are expanded per incoming exit (phase 5): an edge recorded while a
+  ladder rung is written belongs to that rung and is repeated each time the
+  rung is entered, and an ordinary jump whose edge leaves a scope to the
+  target's scope end counts that scope end's events for its own exit too.
 - **Activation**: debug builds only. `CLORRAINE_SHADOW_CLEANUP=1` runs the
   comparison after emission and before any output is written; differences
   are printed to stderr, one per line, and the driver exits 101 without
