@@ -845,3 +845,15 @@ and SR2-002 closed; three-level nested bodies, clause-defer `continue`,
 element conditions and ladder-run bodies all correct. SR3-001 🟡: the #306
 row understated the remaining shape (a nested conditional of parameters
 frees the caller's value; same on c4ad5d6d). Row corrected (docs and site).
+
+Round 3 correctness re-review (0c7eec1c): **phase 4 may close.** RV-005,
+RV-006, RV-007 closed; RV-003 still closed; RV-008 filed #315. Ladder-run
+bodies, bodies nested in loop bodies with `break`/`continue`, and a guarded
+condition pin (fill only on the evaluated path) are correct. RV-009 🟡
+(already on 6bf6eb48): a deferred body run from a ladder rung that two exits
+enter, returning through another rung (`rung(k)`), reports a false
+`planned DeferRun … not written`: the body's own edge inside the rung is
+recorded once. The C and output are correct; recorded as a comparison
+blind spot in 03-03 and carried to phase 5 (expand an edge recorded inside a
+rung once per incoming exit before the authority switch relies on the
+comparison).

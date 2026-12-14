@@ -162,7 +162,12 @@ testing strategy).
   event's identity; when one rendered release text is written, other pending
   renderings of the same text are dropped, so the same text written twice on
   one path from a single rendering records once; initializer events compare
-  order, not guard or arm paths.
+  order, not guard or arm paths; an element indexed by a source variable
+  (`xs[k]`) records as the `Pointee` target, as the plan spells it; an edge
+  written inside a ladder rung that several exits enter (a deferred body's
+  own `goto` from a rung) records once, so the planned per-exit runs of
+  that body's exit can report a false difference (recording gap, to be
+  expanded per incoming exit; the C is correct).
 - **Activation**: debug builds only. `CLORRAINE_SHADOW_CLEANUP=1` runs the
   comparison after emission and before any output is written; differences
   are printed to stderr, one per line, and the driver exits 101 without
