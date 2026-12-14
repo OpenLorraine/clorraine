@@ -310,6 +310,12 @@ pub(crate) struct Recorder {
     /// The marker of each scope whose inline cleanup a value return runs
     /// after storing its value.
     pub(super) deferred_markers: BTreeMap<usize, OperandSite>,
+    /// The position of each owner a module initializer registers, by its C
+    /// local, in registration order across the module.
+    init_owners: BTreeMap<String, usize>,
+    /// The local and the IR spelling of the read position each initializer
+    /// move-out statement empties, by the statement's text.
+    init_move_outs: BTreeMap<String, (String, String)>,
 }
 
 impl Recorder {
@@ -336,6 +342,26 @@ impl Recorder {
         self.edges.clear();
         self.pending_edge.clear();
         self.deferred_markers.clear();
+    }
+
+    /// Starts a module's initializer, which has no lowered graph: its events
+    /// are keyed by the binding they belong to, not by operand sites.
+    pub(super) fn begin_init(&mut self, module: &str) {
+        self.current = Some((BodyKey::initializer(module), Vec::new()));
+        self.index = clc_front::backend::ir::SiteIndex::default();
+        self.site = None;
+        self.path.clear();
+        self.guard.clear();
+        self.exit = None;
+        self.depth = 0;
+        self.rung = None;
+        self.rung_events.clear();
+        self.deferred_bodies = 0;
+        self.edges.clear();
+        self.pending_edge.clear();
+        self.deferred_markers.clear();
+        self.init_owners.clear();
+        self.init_move_outs.clear();
     }
 
     /// Ends the body, expanding each ladder rung once per exit that enters it.
@@ -376,6 +402,11 @@ impl Recorder {
         ty: String,
     ) {
         if self.current.is_none() {
+            return;
+        }
+        // Storage of a module initializer that nothing releases needs no
+        // emptying: neither its release nor its emptying is an event.
+        if matches!(&target, clc_front::backend::ir::EventTarget::Place(place) if place.starts_with("init:?")) {
             return;
         }
         let index = self.seen;
@@ -495,6 +526,15 @@ impl super::Emitter<'_> {
         }
         let root_end = text.find(['.', '[']).unwrap_or(text.len());
         let (root, suffix) = text.split_at(root_end);
+        // A module initializer's local is named by the position of the owner
+        // it holds among the module's registered owners.
+        if root.starts_with("__cl_itmp") {
+            let owner = self.shadow.as_ref().and_then(|recorder| recorder.init_owners.get(root).copied());
+            return EventTarget::Place(match owner {
+                Some(position) => format!("init:{position}{}", init_suffix(suffix)),
+                None => "init:?".to_owned(),
+            });
+        }
         for prefix in ["__cl_save", "__cl_lit", "__cl_store", "__cl_rhs"] {
             if root.starts_with(prefix) {
                 return EventTarget::Saved;
@@ -677,10 +717,74 @@ fn spell_suffix(suffix: &str) -> String {
     out
 }
 
+/// A module initializer local's C suffix in the IR spelling: a run-time
+/// index, whatever local or binding holds it, is `[?]`.
+fn init_suffix(suffix: &str) -> String {
+    let mut out = String::new();
+    let mut rest = suffix;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix('[') {
+            let end = after.find(']').unwrap_or(after.len());
+            let index = after[..end].trim().trim_end_matches('u');
+            if !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()) {
+                out.push_str(&format!("[{index}]"));
+            } else {
+                out.push_str("[?]");
+            }
+            rest = after.get(end + 1..).unwrap_or("");
+        } else if let Some(after) = rest.strip_prefix('.') {
+            let end = after.find(['.', '[']).unwrap_or(after.len());
+            out.push('.');
+            out.push_str(&after[..end]);
+            rest = &after[end..];
+        } else {
+            out.push_str(rest);
+            break;
+        }
+    }
+    out
+}
+
 /// The recorder position saved around a nested write.
 pub(super) type SavedPosition = Option<(Option<(usize, Position)>, Vec<u32>, Vec<u32>)>;
 
 impl super::Emitter<'_> {
+    /// Notes an owner a module initializer registers for release, numbered
+    /// in registration order across the module.
+    pub(super) fn shadow_init_owner(&mut self, c_name: &str) {
+        if let Some(recorder) = self.shadow.as_mut() {
+            let next = recorder.init_owners.len();
+            recorder.init_owners.entry(c_name.to_owned()).or_insert(next);
+        }
+    }
+
+    /// Notes the local and the read position a module initializer's
+    /// move-out statement empties, spelled `.field` and `[index]` (`[?]` for
+    /// a run-time index).
+    pub(super) fn shadow_note_init_move_out(&mut self, statement: &str, local: &str, path: String) {
+        if let Some(recorder) = self.shadow.as_mut() {
+            recorder.init_move_outs.insert(statement.to_owned(), (local.to_owned(), path));
+        }
+    }
+
+    /// Records the emptying a module initializer's move-out statement writes.
+    pub(super) fn shadow_init_move_out(&mut self, statement: &str) {
+        if !self.shadow_live() {
+            return;
+        }
+        let Some(recorder) = self.shadow.as_mut() else {
+            return;
+        };
+        let Some((local, path)) = recorder.init_move_outs.get(statement).cloned() else {
+            return;
+        };
+        let target = match recorder.init_owners.get(&local) {
+            Some(position) => format!("init:{position}{path}"),
+            None => "init:?".to_owned(),
+        };
+        recorder.record(clc_front::backend::ir::EventKind::Clear, clc_front::backend::ir::EventTarget::Place(target), String::new());
+    }
+
     /// Sets the statement or terminator being written.
     pub(super) fn shadow_at(&mut self, block: usize, position: Position) {
         // Rendered text that no line wrote belongs to a probe, not an event.

@@ -256,7 +256,9 @@ pub fn run(args: Vec<String>) -> i32 {
             // A debug build can compare the releases the emitter writes with
             // the planned ones; any difference stops the compile before output.
             if let Some(omit) = shadow_requested() {
-                let manifest = crate::ir::shadow::manifest(&program, &plan);
+                // The initializer functions are written before every body.
+                let mut manifest = crate::ir::shadow::initializer_manifest(&plan);
+                manifest.bodies.extend(crate::ir::shadow::manifest(&program, &plan).bodies);
                 let (text, differences) = codegen::emit_shadowed(
                     lowered.with_shadow(&manifest),
                     kind,

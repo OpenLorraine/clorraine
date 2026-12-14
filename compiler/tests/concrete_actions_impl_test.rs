@@ -332,6 +332,54 @@ func main(): i32 { return width - 4 + i32(len(shown)) - 4; }
     assert!(shown.retains && shown.keeps_owners, "a view destination keeps what it points into: {shown:?}");
 }
 
+/// The kind of every slot of each initializer of module `impl.inits`, by
+/// binding.
+fn initializer_slot_kinds(tag: &str, text: &str) -> Vec<(String, Vec<actions::SlotKind>)> {
+    let tag = tag.to_owned();
+    let text = text.to_owned();
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(Profile::Host, vec![SourceFile { path: format!("{tag}.clo"), text }], Mode::Full, true);
+        let (sema, ownership) = analysis.typed.as_ref().unwrap_or_else(|| panic!("{tag}: must type-check"));
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let planned = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
+        planned
+            .initializers()
+            .iter()
+            .filter(|init| init.module == "impl.inits")
+            .map(|init| (init.global.clone(), init.slots().iter().map(|slot| slot.kind).collect()))
+            .collect()
+    })
+}
+
+/// A dot call on a binding path passes the binding as the first argument, so
+/// the next argument meets the second formal: a `String` there is taken by
+/// the callee, and one lent there is the initializer's. A `String` at a
+/// generic `take T` formal with an explicit `T = str` widens to a view and
+/// stays the initializer's.
+#[test]
+fn should_align_path_receivers_and_explicit_type_arguments_with_their_formals() {
+    let kinds = initializer_slot_kinds(
+        "init-formals",
+        r#"
+module impl.inits;
+import { String, stringOf } from std.text;
+const k: i32 = 2;
+func eat(c: i32, take s: String): i32 { return c + i32(len(s)); }
+func look(c: i32, s: String): i32 { return c + i32(len(s)); }
+func count<T>(first: T, take value: T): i32 { return 1; }
+let a: i32 = k.eat(stringOf("xyz"));
+let b: i32 = k.look(stringOf("pq"));
+let c: i32 = count<str>("z", stringOf("m"));
+func main(): i32 { return a + b + c - 13; }
+"#,
+    );
+    let of = |global: &str| kinds.iter().find(|(name, _)| name == global).map(|(_, kinds)| kinds.clone()).expect("the binding");
+    assert_eq!(of("a"), vec![actions::SlotKind::Adopted], "a String at a taken formal after a path receiver");
+    assert_eq!(of("b"), vec![actions::SlotKind::Owned], "a String lent after a path receiver");
+    assert_eq!(of("c"), vec![actions::SlotKind::Owned], "a String widened at `take T` with `T = str`");
+}
+
 impl Planned {
     /// The operations planned at each `Discard` statement, in block order.
     fn discards(&self) -> Vec<Vec<actions::Operation>> {

@@ -131,6 +131,30 @@ testing strategy).
   conditional runs on the arms leading to it. A fill inside an expression
   whose release has no expression form (`hoisted`) releases before the
   expression, outermost first.
+- **Initializer entries (task 4.2.10; AI — delegated by --auto-design).**
+  Each module's init function is one body with `BodyKey::initializer(module)`
+  = `{ module, name: "<init>", key: None, lifted_site: None }`; `<init>` is
+  no identifier, so it never names a function. `shadow::manifest` keeps
+  listing only the prepared bodies (ST-06); `shadow::initializer_manifest(plan)`
+  lists one entry per loaded module in initialization order (zero-event
+  entries included), and the driver prepends it, because the emitter writes
+  every init function before any body. A binding's events sit at block `i`
+  (its position in the module's initialization order), statement 0, with an
+  empty path and guard; the releases at the function's end sit at the
+  terminator of block `n` (one past the last binding). An owned slot is
+  spelled `Place("init:N")`, `N` its position in the order the module's
+  initializers take owners over (`InitializerPlan::registered()`), and an
+  emptied position `init:N.field[k]` (`[?]` for a run-time index); `ty` is
+  the slot recipe's type key. Planned events per binding: its `clears()` in
+  order, then its `releases()`; then `module_releases(module)` at the end.
+  The printer records through the same `Recorder` (`begin_init`): each init
+  local it registers for release gets the next number, its move-out
+  statements carry their local and IR path, and the existing drop and
+  source-move paths record releases and emptyings of `__cl_itmp` locals.
+  Storage the initializer never releases (a retained or taken value) is not
+  an event: neither its release nor its emptying can be observed by any
+  release (written as `init:?`, never recorded). Pin destinations, guards and
+  arm paths inside an initializer are not compared.
 - **Activation**: debug builds only. `CLORRAINE_SHADOW_CLEANUP=1` runs the
   comparison after emission and before any output is written; differences
   are printed to stderr, one per line, and the driver exits 101 without

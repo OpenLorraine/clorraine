@@ -28,7 +28,7 @@ mod temps;
 use std::collections::BTreeMap;
 use std::fmt;
 
-pub use initializers::{InitializerPlan, Occurrence};
+pub use initializers::{CallKind, InitCall, InitClear, InitSlot, InitializerPlan, Occurrence, SlotId, SlotKind, SlotOrigin};
 pub use recipes::{Deleter, HelperFamily, HelperKey, Recipe, RecipeId, RecipeKind};
 
 use crate::ast::Item;
@@ -321,6 +321,7 @@ impl BodyPlan {
 pub struct ActionPlan {
     bodies: Vec<BodyPlan>,
     initializers: Vec<InitializerPlan>,
+    module_releases: Vec<(String, Vec<SlotId>)>,
     recipes: Vec<Recipe>,
     helpers: Vec<HelperKey>,
 }
@@ -331,10 +332,28 @@ impl ActionPlan {
         &self.bodies
     }
 
-    /// The decisions of every module-level initializer, in module and item
-    /// order.
+    /// The decisions of every module-level initializer, in initialization
+    /// order: modules in dependency order, each module's bindings in the order
+    /// its initializer runs them.
     pub fn initializers(&self) -> &[InitializerPlan] {
         &self.initializers
+    }
+
+    /// The `Owned` slots of the module's initializers that survive their own
+    /// store, released when the module's initialization ends, in release
+    /// order (newest first across the whole module).
+    pub fn module_releases(&self, module: &str) -> &[SlotId] {
+        self.module_releases
+            .iter()
+            .find(|(name, _)| name == module)
+            .map(|(_, releases)| releases.as_slice())
+            .unwrap_or_default()
+    }
+
+    /// Every module in initialization order, with the owners its
+    /// initialization releases when it ends.
+    pub(crate) fn modules(&self) -> &[(String, Vec<SlotId>)] {
+        &self.module_releases
     }
 
     /// Every recipe, indexed by [`RecipeId`].
@@ -429,10 +448,11 @@ pub fn plan(
         };
         bodies.push(planner.plan()?);
     }
-    let initializers = initializers::plan(loaded, sema, ownership, &builder, &mut table)?;
+    let planned = initializers::plan(loaded, sema, ownership, &builder, &mut table)?;
     Ok(ActionPlan {
         bodies,
-        initializers,
+        initializers: planned.initializers,
+        module_releases: planned.modules,
         recipes: table.recipes,
         helpers: table.helpers,
     })

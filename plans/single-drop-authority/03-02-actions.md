@@ -126,7 +126,15 @@ lambda is `Indirect`); a template source has an `Owned` source slot and an
 `Adopted` text slot on one occurrence, the text `Retained` at a view
 destination and `Owned` (released before its source) otherwise. Pin
 destinations, guards, field transfers and clearing are compared through the
-shadow events, not this interface.
+shadow events, not this interface. Added at implementation:
+`ActionPlan::initializers()` is in initialization order (modules by
+dependency, bindings in the order the init function runs them);
+`InitializerPlan::registered()` lists the `Owned` slots in the order the
+initializer takes them over (the module-wide numbering of the shadow
+events), and `clears()` the positions of owned slots it empties (a source
+moved into another owned slot, a read position a view binding keeps). The
+walk lowers each initializer to a value tree and evaluates it as the init
+function does (`initializers/walk.rs` and its submodules).
 
 ## Cleanup edges
 

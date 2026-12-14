@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-13 23:19
-> **Progress**: 32/52 tasks (62%)
+> **Last Updated**: 2026-12-14 04:43
+> **Progress**: 33/52 tasks (63%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: `e274d5bc` (reviewed plan `23274626` plus the #291 and #306 corrections); original emission baseline `f6893613`
@@ -110,7 +110,7 @@ a green gate. Keep #147 open.
 - [x] 4.2.8 Correct #305 at false exits and shared flat break exits in `own/loops.rs` and cleanup rendering; check structured break and continue under ASan. Confirm ST-12 green. ✅ (completed: 2026-12-13 22:54; loop initializer scope-end marker at the exit; ST-12 #305 3/3; C differs in exactly the 3 #305 programs; loop suites green; ST-12 now red only on #129 (4.2.11))
 - [x] 4.2.9 Correct the remaining #306 shapes (pinned lend of a conditional of `T` reads, a fresh-call arm, an `&&` loop condition) through the per-instance actions: a non-owning selection where the consumer lends, the arm move where it owns; keep evaluation order (AR-02 #306 note). ✅ (completed: 2026-12-13 23:19; lend-position pin snapshots a conditional of lent reads without owning; ST-12 30/30 (6 new #306 tests red at 895eb870); C unchanged on the sweep; shadow 0)
 - [x] 4.2.11 Correct #129 (narrowed, AR-02) in `function.rs` store and move paths: a raw-projection right side (`p.f` or `(*p).f`) into a raw-reachable destination saves, stores, compares addresses, then empties the source and releases the save; run the raw-alias probes under ASan and confirm `s = clone(p.xs)` with an unrelated `s` keeps its C. ✅ (completed: 2026-12-13 23:08; emitter raw_alias_store + compare-first save form on assign/move/direct array store; ST-12 22/22; shadow 0 differences on 10,448 jobs; ST-07 8/8; C differs in exactly the 5 #129 programs)
-- [ ] 4.2.10 Build the full module initializer plan in `ir/actions/initializers.rs` (pins, residuals, field transfers, release order, indirect and closure call modes; 03-02 Initializers) following the 03-02 initializer rules; [spec-author] write the ST-05 initializer rows first (07 ST-05 and its additional controls). The instrumented initializer events are used only to compare, never to derive the plan.
+- [x] 4.2.10 Build the full module initializer plan in `ir/actions/initializers.rs` (pins, residuals, field transfers, release order, indirect and closure call modes; 03-02 Initializers) following the 03-02 initializer rules; [spec-author] write the ST-05 initializer rows first (07 ST-05 and its additional controls). The instrumented initializer events are used only to compare, never to derive the plan. ✅ (completed: 2026-12-14 04:43; initializer slots/releases/calls/module releases derived from the AST and 03-02 rules; ST-05 15/15; initializer shadow entries: 0 differences on 10,466 jobs, OMIT controls live; C identical on 10,468 host + 1,350 m68k/freestanding corpus jobs)
 - [ ] 4.3.1 Replay ST-07 with the real negative control and clean build. Require zero unresolved differences and full C review before checkpoint.
 
 **Verify (gate)**: `make gate BASE=<phase 4 baseline>`

@@ -11,7 +11,7 @@ use clc_front::backend::ast::{
     Arg, BinaryOp, EnumDecl, Expr, ExprKind, IntrinsicArg, Item, ScalarType, StructDecl,
     TemplatePiece, Type, UnaryOp,
 };
-use clc_front::backend::ir::{GlobalId, Place, PlaceBase, Projection, Statement, Terminator, Value, ValueKind, ValuePiece};
+use clc_front::backend::ir::{GlobalId, Place, PlaceBase, Position, Projection, Statement, Terminator, Value, ValueKind, ValuePiece};
 use clc_front::backend::load::Module;
 use clc_front::backend::own::{pin_positions, HookCallback, HookWrapper, OperandClass};
 use clc_front::backend::profile::Profile;
@@ -1241,7 +1241,15 @@ impl<'a> Emitter<'a> {
             // same-named function elsewhere must not supply the callee's
             // symbol, signature, or parameter modes.
             self.current_module = module_name.clone();
-            for (name, value) in self.global_init_order(&module_name) {
+            if let Some(recorder) = self.shadow.as_mut() {
+                recorder.begin_init(&module_name);
+            }
+            let globals = self.global_init_order(&module_name);
+            let count = globals.len();
+            for (position, (name, value)) in globals.into_iter().enumerate() {
+                // The events of one binding's initializer, its releases
+                // included, belong to that binding.
+                self.shadow_at(position, Position::Statement(0));
                 let floor = self.init_owners.len();
                 self.emit_global_init(&module_name, &name, value);
                 // An initializer's temporaries live to the end of that
@@ -1260,9 +1268,13 @@ impl<'a> Emitter<'a> {
             // Release the kept owning init temporaries in reverse creation
             // order. A local an untaken conditional path left zero drops
             // nothing.
+            self.shadow_at(count, Position::Terminator);
             let owners = std::mem::take(&mut self.init_owners);
             for (name, ty) in owners.into_iter().rev() {
                 self.emit_drop_expr(&name, &ty);
+            }
+            if let Some(recorder) = self.shadow.as_mut() {
+                recorder.end();
             }
             self.push("}");
             self.push("");
@@ -1291,6 +1303,19 @@ impl<'a> Emitter<'a> {
             return true;
         };
         self.types.is_lend_capable(&self.substitute(&global.ty))
+    }
+
+    /// Registers an init local whose owned value the release pass frees.
+    fn register_init_owner(&mut self, name: String, ty: Ty) {
+        self.shadow_init_owner(&name);
+        self.init_owners.push((name, ty));
+    }
+
+    /// Writes a move-out statement that empties a read position after the
+    /// initializer's store.
+    fn push_init_move_out(&mut self, move_out: &str) {
+        self.push(&format!("    {move_out};"));
+        self.shadow_init_move_out(move_out);
     }
 
     /// The constant projection steps from a literal root to a stored value.
@@ -1465,7 +1490,7 @@ impl<'a> Emitter<'a> {
         };
         self.push(&format!("    {target} = {rendered};"));
         for move_out in &member_move_out {
-            self.push(&format!("    {move_out};"));
+            self.push_init_move_out(move_out);
         }
     }
 
@@ -1677,7 +1702,7 @@ impl<'a> Emitter<'a> {
             // sibling literal whose member widened into a view stored elsewhere
             // must stay retained or the view backing is freed.
             if !self.init_owners.iter().any(|(owner, _)| owner == &name) {
-                self.init_owners.push((name.clone(), root.ty.clone()));
+                self.register_init_owner(name.clone(), root.ty.clone());
             }
             (name, root.clone())
         } else {
@@ -1697,10 +1722,26 @@ impl<'a> Emitter<'a> {
             Some(helper) => format!("{helper}()"),
             None => self.empty_state(&value.ty),
         };
-        (
-            read,
-            move_out.then(|| format!("{local}{} = {empty}", self.accessors_text(&accessors))),
-        )
+        let move_out = move_out.then(|| format!("{local}{} = {empty}", self.accessors_text(&accessors)));
+        if let Some(statement) = &move_out {
+            self.shadow_note_init_move_out(statement, &local, Self::accessors_spelling(&accessors));
+        }
+        (read, move_out)
+    }
+
+    /// The IR spelling of a projection chain: `.field` per member, `[n]` per
+    /// constant index and `[?]` per run-time one.
+    fn accessors_spelling(accessors: &[ProjectionAccessor]) -> String {
+        accessors
+            .iter()
+            .map(|accessor| match accessor {
+                ProjectionAccessor::Member(name) => format!(".{name}"),
+                ProjectionAccessor::Index(index) => match index.kind {
+                    ValueKind::Int(position) => format!("[{position}]"),
+                    _ => "[?]".to_owned(),
+                },
+            })
+            .collect()
     }
 
     /// Binds each fresh projection root a conditional's arms read.
@@ -1816,10 +1857,12 @@ impl<'a> Emitter<'a> {
             // zero state, and indexing that zero array with the source's
             // run-time index would write out of bounds. An unselected element
             // keeps every root whole so the release pass frees it.
-            move_outs.push(format!(
+            let statement = format!(
                 "if ({guard}) {{ {local}{} = {empty}; }}",
                 self.accessors_text(&accessors)
-            ));
+            );
+            self.shadow_note_init_move_out(&statement, &local, Self::accessors_spelling(&accessors));
+            move_outs.push(statement);
         }
         read
     }
@@ -2082,7 +2125,7 @@ impl<'a> Emitter<'a> {
         self.emit_filled_array(target, ty, &prepared);
         self.init_fill_guards_emitted = saved_fill_guards;
         for move_out in move_outs {
-            self.push(&format!("    {move_out};"));
+            self.push_init_move_out(&move_out);
         }
     }
 
@@ -2134,7 +2177,7 @@ impl<'a> Emitter<'a> {
         }
         if let Some(name) = prepared_root {
             if !self.init_owners.iter().any(|(owner, _)| owner == &name) {
-                self.init_owners.push((name, cursor.ty.clone()));
+                self.register_init_owner(name, cursor.ty.clone());
             }
             return value.clone();
         }
@@ -2514,7 +2557,7 @@ impl<'a> Emitter<'a> {
             // The local holds an owned value, so the release pass frees it at
             // the init function's end; a view destination retains it, and a
             // consumed argument's subtree records nothing.
-            self.init_owners.push((name.clone(), value.ty.clone()));
+            self.register_init_owner(name.clone(), value.ty.clone());
         }
         let read = Value::new(
             value.ty.clone(),
@@ -2599,7 +2642,7 @@ impl<'a> Emitter<'a> {
                     guard.is_some(),
                 );
                 for move_out in guarded_move_outs {
-                    self.push(&format!("    {move_out};"));
+                    self.push_init_move_out(&move_out);
                 }
                 self.push("    }");
             }
@@ -2613,7 +2656,7 @@ impl<'a> Emitter<'a> {
             // The literal owns fields, so the release pass frees them at the
             // init function's end; a view destination registers the local
             // only when it moves the read member out.
-            self.init_owners.push((name, ty.clone()));
+            self.register_init_owner(name, ty.clone());
         }
         Value::new(ty, ValueKind::Place(target))
     }
@@ -2916,7 +2959,7 @@ impl<'a> Emitter<'a> {
                     false,
                 );
                 for move_out in move_outs {
-                    self.push(&format!("    {move_out};"));
+                    self.push_init_move_out(&move_out);
                 }
                 continue;
             }
@@ -3558,7 +3601,7 @@ impl<'a> Emitter<'a> {
                         let zero = self.empty_state(&walked.ty);
                         let (_, local) = self.materialize_init_local(&walked, guard, &zero);
                         for move_out in move_outs {
-                            self.push(&format!("    {move_out};"));
+                            self.push_init_move_out(&move_out);
                         }
                         local
                     } else {

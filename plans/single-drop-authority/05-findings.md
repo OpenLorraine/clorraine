@@ -683,3 +683,102 @@ widened to `str`, owned `take` arms read again, fresh arm, counted fresh arm,
 loop condition) are red at 895eb870 and green now; two owning-consumer
 controls stay green. Emitted C is unchanged on all 10,448 sweep jobs (no
 existing test has the shape) and the shadow comparison stays at zero.
+
+## Initializer plan (4.2.10)
+
+The initializer plan now names every owner-bearing temporary of a module
+initializer by a stable slot and decides its fate, and the shadow comparison
+covers the init functions. Decisions (AI, delegated by --auto-design; the
+contract is in [03-02 Initializer interface](03-02-actions.md#initializers-ar-04)
+and [03-03 Phase 4 interface](03-03-proof.md#phase-4-interface-runtime-ar-05)):
+
+- **Derivation.** The plan lowers each initializer's AST (with sema types,
+  sema's type-cast set, declared and `ffi` signatures, func-typed bindings and
+  fields, and the lambda's own type) to a value tree and evaluates it as the
+  init function does: owned call and template results bind, a struct literal
+  whose fields need statements is built in its own slot and empties the
+  owned sources it moved in, an operand a later operand could observe or
+  change is pinned (an owned literal or conditional copy takes over its
+  sources), a `take` argument and everything nested in it is the callee's
+  (`skip`), a view binding retains its values except the fresh roots of a read
+  projection (released, read position emptied) and the unselected positions
+  of a literal (field/index/fill selection), a template's text source is
+  released apart from the copy the template adopts, and a fixed-array binding
+  is filled element by element (fill rows, fill roots). The C printer's
+  output and events are not read.
+- **Order.** `ActionPlan::initializers()` follows initialization order
+  (modules by dependency, bindings by reads), duplicated from the emitter's
+  order functions; `registered()` gives the take-over order, which numbers
+  the shadow events.
+- **Shadow body key.** `BodyKey::initializer(module)` (`name: "<init>"`, one
+  new `member ir` facade line). `shadow::manifest` is unchanged (ST-06 pins it
+  to the prepared bodies); the driver prepends `shadow::initializer_manifest`.
+- **Not events.** Storage the initializer never releases (retained, taken)
+  writes `init:?` and is not recorded; guard and arm paths of init events are
+  not compared (the printer's init guards are C text), only their order.
+- **#110.** The temporary lent inside a taken argument has no slot (neither
+  `Owned` nor `Adopted`), and no transfer is invented.
+- **File size.** The walk is split by concern: `initializers.rs` (606 lines:
+  interface, order, call resolution), `initializers/walk.rs` (core walk),
+  `walk/lower.rs`, `walk/order.rs`, `walk/literals.rs`, `walk/retention.rs`,
+  `walk/value.rs`, each under 560 lines.
+
+Disagreements found by the comparison and their resolution (debug `clc`,
+`CLORRAINE_SHADOW_CLEANUP=1`, the 4.2.4 sweep of every embedded test program
+plus spec, example and benchmark sources, host, both helper modes):
+
+| Round | Jobs with differences | Class | Side | Resolution |
+|---|---|---|---|---|
+| 1 (first plan: calls, templates, top-level retention only) | 92 (46 programs) | view-binding field, index and fill selection, fill roots, literal field moves, nested literal roots (`def_zero_*`, `v1_production_readiness_*`, `conditional_projection_residue` 101/224/233, `c_name_integrity` 3) | plan incomplete | ported the selection, fill and literal-store rules into the walk |
+| 1 | (same) | pinned owned conditional and literal copies emptying their sources (`evaluation_order_and_temporaries_impl` 14, 18) | plan incomplete | ported the pin take-over rule |
+| 1 | 2 jobs | `count<str>("z", stringOf("m"))`: a `String` at a `take T` formal with `T = str` is a lend (#291) | plan error | the generic formal now takes the call's explicit type arguments before the widening check |
+| 1 | (same) | `int` field read spelled `.int_0`, run-time index spelled by its C local or global symbol | recording | the printer notes each move-out's local and IR path when it builds it; a run-time index is `[?]` on both sides |
+| 2 | 2 jobs | event numbering followed creation order, the printer numbers by registration | manifest error | numbered by `registered()` |
+| review probe | none in the sweep | a dot call on a binding path (`const k: i32 = 2;` … `let a: i32 = k.eat(stringOf("xyz"));` with `take s`) aligned the arguments without the receiver's formal, so the taken `String` was planned `Owned` (2 differences on the probe) | plan error | the path receiver is argument 0, as the printer lowers it; the probe is clean |
+
+Both plan errors have a regression in `concrete_actions_impl_test`
+(`should_align_path_receivers_and_explicit_type_arguments_with_their_formals`;
+it fails with either fix removed).
+
+After the last fix: **0 differences on all 10,466 jobs** (the 4.2.4 sweep plus
+the new initializer suite's programs); ST-07 8/8 including the four-profile
+registered replay (`shadow_replay_spec_test -- --include-ignored`).
+Activation: on an initializer-only probe, `CLORRAINE_SHADOW_OMIT=0..3` each
+fails with the missing init event (a move-out `Clear init:0.v`, two
+per-binding releases, the module-end release); mutating the plan to release
+a binding's owners oldest first is caught (4 of the 92 round-1 jobs, the
+ones with two or more per-binding releases, and the probe). About 214
+programs of the sweep write initializer releases and 189 write initializer
+emptyings, so the comparison has coverage.
+
+Emitted C versus `ba2d7fbd` (scratch worktree build): byte-identical C, exit
+status and stderr on all 10,468 host jobs (both helper modes) and on the
+1,350 spec/example/benchmark jobs on `hosted-amiga`, `hosted-amiga-13` and
+`freestanding` (both helper modes). No printer behavior changed; the
+printer gained recording only.
+
+No disagreement was a printer defect covered by AR-02, and none was a new
+defect outside it. One shape the port exposed belongs to the known retained
+view family (**#108**/#109), for the owner to add to #108: a view binding
+whose template placeholder reads one field of a fresh struct never releases
+the struct's other fields. The plan mirrors it (the struct is `Retained`, the
+stored placeholder `Owned`). Reproduction (host, ASan, identical C at
+`ba2d7fbd`; `SUMMARY: AddressSanitizer: 11 byte(s) leaked in 1
+allocation(s)`, from `cl_init_probe_tv`; expected no leak, like the same
+statement in a function body):
+
+```clorraine
+module probe.tv;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct Box { v: String; w: String; }
+func mk(): Box { return Box { v: stringOf("xy"), w: stringOf("zz") }; }
+let a: str = $"t {mk().v}";
+func main(): i32 { let n: i32 = i32(len(a)); println($"{n}"); return 0; }
+```
+
+Affected: `compiler/cbackend/src/codegen/program.rs` (`materialize_init_value`
+template branch: `store_init_template_source` stores the read member, the
+unbound root is never registered). Known limitations: unchanged (#108, #109
+and #110 rows already describe the retained and unbound leaks; no
+user-visible behavior changed).

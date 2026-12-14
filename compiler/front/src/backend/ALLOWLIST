@@ -38,7 +38,7 @@
 # count member drops 3
 # count member order 17
 # count member printer 203
-# count member ir 228
+# count member ir 229
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -886,6 +886,7 @@ member printer backend::types::Graph::new
 member printer backend::types::Graph::successors
 member ir backend::ir::BodyEvents::body
 member ir backend::ir::BodyEvents::events
+member ir backend::ir::BodyKey::initializer
 member ir backend::ir::BodyKey::key
 member ir backend::ir::BodyKey::lifted_site
 member ir backend::ir::BodyKey::module
