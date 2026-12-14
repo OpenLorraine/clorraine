@@ -897,3 +897,11 @@ nested conditional with a fresh arm on a guarded path or loop condition
 empties the caller's value; `let n = null;` used as an element or field
 initializer emits invalid C; the vbcc `-O1/-O2` segfault on one probe is a
 toolchain crash (not filed).
+
+## Phase 4 gate and file-size check
+
+`make gate BASE=e47de26a` at 2537b0e8 (after a container rebuild): check,
+ubsan, asan, corpus-amiga and differential all passed. File size: keep-whole
+recorded for both shadow modules (retired at the switch), `ir/actions.rs`
+and the four phase 4 spec suites; the legacy printer and lowering files
+phase 4 touched are deferred under AR-09 until after the switch (02 row).
