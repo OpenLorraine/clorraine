@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-14 08:26
-> **Progress**: 39/53 tasks (74%)
+> **Last Updated**: 2026-12-14 08:35
+> **Progress**: 40/53 tasks (75%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: `e274d5bc` (reviewed plan `23274626` plus the #291 and #306 corrections); original emission baseline `f6893613`
@@ -125,7 +125,7 @@ a green gate. Keep #147 open.
 - [x] 5.2.2 Propagate guarded alternatives, joins and loop exits in `ir/verify/flow.rs`; check ST-08/09. ✅ (completed: 2026-12-14 08:26; ir_verifier_spec 26/26 debug+release; workspace debug run with the verifier on: no report; 10,514 sweep jobs, 2,133 corpus, 2,048 fuzz jobs: 0 reports; C byte-identical vs 37e03bc7)
 - [x] 5.2.3 Interpret cleanup continuations, statement owners and pending results in `ir/verify/cleanup.rs`; check ST-09. ✅ (completed: 2026-12-14 08:26; ir_verifier_spec 26/26 debug+release; workspace debug run with the verifier on: no report; 10,514 sweep jobs, 2,133 corpus, 2,048 fuzz jobs: 0 reports; C byte-identical vs 37e03bc7)
 - [x] 5.2.4 Wire debug verification and forcing in `driver.rs`; exercise all-build completeness separately; ST-08–10 green. ✅ (completed: 2026-12-14 08:26; ir_verifier_spec 26/26 debug+release; workspace debug run with the verifier on: no report; 10,514 sweep jobs, 2,133 corpus, 2,048 fuzz jobs: 0 reports; C byte-identical vs 37e03bc7)
-- [ ] 5.2.5 Close the shared-exit attribution gaps of the shadow comparison: an edge written inside a ladder rung that several exits enter (phase 4 RV-009, `rung(k)`) and a flat `for` loop's `break` whose initializer release is written once at the loop exit's scope end (emission audit, `flat(n)` in 05-findings); expand such shared releases per incoming exit in `codegen/shadow.rs`, add both shapes to ST-07, and keep emitted C unchanged.
+- [x] 5.2.5 Close the shared-exit attribution gaps of the shadow comparison: an edge written inside a ladder rung that several exits enter (phase 4 RV-009, `rung(k)`) and a flat `for` loop's `break` whose initializer release is written once at the loop exit's scope end (emission audit, `flat(n)` in 05-findings); expand such shared releases per incoming exit in `codegen/shadow.rs`, add both shapes to ST-07, and keep emitted C unchanged. ✅ (completed: 2026-12-14 08:35; rung edges expanded per entry, scope-end sharing for ordinary jumps; both shapes in ST-07 (red at ed710db3); shadow sweep 0; C unchanged)
 - [ ] 5.3.1 Add determinism and bounded-loop controls; rerun shadow with verification active and apply checkpoint rules.
 
 **Verify (gate)**: `make gate BASE=<phase 5 baseline>`
