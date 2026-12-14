@@ -23,6 +23,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+mod kept;
 mod walk;
 
 use super::recipes::{self, RecipeId, RecipeTable};
@@ -292,7 +293,7 @@ pub(super) fn plan(
             } else {
                 registered.iter().rev().cloned().collect()
             };
-            let kept = kept_positions(sema, &module.name, &name, &global, value);
+            let kept = kept::positions(sema, &module.name, &name, &global, value);
             initializers.push(InitializerPlan {
                 module: module.name.clone(),
                 global: name,
@@ -349,51 +350,6 @@ fn deleter_error(module: &str, global: &str, handle: &str) -> super::PlanningErr
         site: None,
         message: format!("the handle {handle} has no deleter to release it with"),
     }
-}
-
-/// The owned positions a view binding keeps of the fresh value its
-/// expression projects: the member and constant-element chain from the
-/// binding's expression down to its root, spelled as an emptied position of
-/// the root's first slot, when the projected position itself owns storage.
-fn kept_positions(sema: &SemaOutput, module: &str, global: &str, declared: &Ty, value: &Expr) -> Vec<InitClear> {
-    if !crate::borrow::is_view_like(declared) || !owns(sema, &expr_type(sema, value)) {
-        return Vec::new();
-    }
-    let numbers = preorder(value);
-    let mut expr = strip_unsafe(value);
-    let mut steps = Vec::new();
-    loop {
-        match &expr.kind {
-            ExprKind::Member { base, name } => {
-                steps.push(format!(".{name}"));
-                expr = strip_unsafe(base);
-            }
-            ExprKind::Index { base, index } => {
-                steps.push(match strip_unsafe(index).kind {
-                    ExprKind::Int(position, _) => format!("[{position}]"),
-                    _ => "[?]".to_owned(),
-                });
-                expr = strip_unsafe(base);
-            }
-            _ => break,
-        }
-    }
-    let Some(occurrence) = numbers.get(&(expr as *const Expr as usize)) else {
-        return Vec::new();
-    };
-    if steps.is_empty() {
-        return Vec::new();
-    }
-    steps.reverse();
-    vec![InitClear {
-        slot: SlotId {
-            module: module.to_owned(),
-            global: global.to_owned(),
-            occurrence: *occurrence,
-            slot: 0,
-        },
-        path: steps.concat(),
-    }]
 }
 
 /// The source pre-order number of every expression of an initializer.

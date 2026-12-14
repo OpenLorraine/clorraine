@@ -1126,3 +1126,119 @@ Verifier limits now (03-03): storage reached through pointers other than
 `&place` and the result, globals, closure environments and `for borrow`
 aliases, and individual array elements. Known limitations: unchanged (the
 verifier runs only in debug builds and changed no emitted C).
+
+## Verifier review fixes, round 2
+
+The semantics re-review of `d899d3f9` found all twelve original seeds caught
+but four new seeds in the same families still passing, and two minor gaps.
+Owner ruling (auto-design): every finding is fixed; none is accepted as a
+limit. Each seed is a unit test in `ir/verify/seeds_more.rs`; all eight were
+red against `d899d3f9` (the unchanged program verified clean and the seeded
+plan verified clean too) and are green after the fixes.
+
+| Finding | Fix | Seed tests |
+|---|---|---|
+| SR-011 | Only a transfer justifies an emptying of a live place: the place was handed over (transferred state), the graph transfers it at the site (move source, move-out place, a fill's `move_outs`), or the stored value, the returned value or the arm's own value moves it (`fill.moved`, literal fields and elements at any depth, a filled temporary included). A read never does; the read-based `consumed` set is removed | P08b: `Clear s` pushed onto `let n: i32 = i32(len(s));` (`missing drop`) |
+| SR-012 | Branch facts are learned only for a local, parameter or temporary whose address the body never takes (computed once per body); every call forgets the facts of each place it receives as an argument, whatever the formal's mode (named, closure and receiver calls, at any depth), and a loan statement forgets the facts of its place. Global, environment and pointee facts are never learned, so no call can leave one stale | N6a: global flag written by `toggle()`; N6b: flag passed to a `borrow Flags` callee (`read after move`) |
+| SR-013 | The no-work carve-out applies only to the emitter's own fallback shape: a fill inside an arm of a discarded struct conditional whose arms cannot be stored in the discard destination (an arm is a filled temporary or reads an owning place: `struct_arm_discard_safe` / `arm_roots_at_place`, recomputed from the graph). Only that site's own work is skipped; the sites nested in it are still walked and checked | N7: the three arm fills of `ok ? Pair { a: mkP().a, b: stringOf("y") } : Pair { … };` set to no work (`missing drop`) |
+| SR-014 | `InitializerPlan::kept` is derived for every value the binding's expression can select: both arms of a conditional (recursively) and each element (and the fill) of an array literal, each as its member/constant-element chain down to its fresh root, where the selected position owns. Moved into `ir/actions/initializers/kept.rs` | N5: `let v1: str = flag ? mk().name : mk().tag;` and `let vs: str[2] = [mk().name, mk().tag];` with their clears removed (`missing source emptying`) |
+| SR-015 | A `borrow T?` out-slot's value is the caller's: a release of it that the same site does not follow with a store into it is `double release`; `slot = null` (release plus store) stays legal | N3a: out-slot released at the return |
+| SR-016 | A block the walk reaches that the plan marks unreached is `invalid cleanup continuation` (the emitter would not write it) | the entry block of `t::one` marked unreached |
+
+Design note (SR-012): the ruling names local and parameter roots; compiler
+temporaries keep facts too, under the same address-taken and passed-to-call
+exclusions, because a temporary is frame storage only the body's own
+statements write (the `(c ? b : makeBox()).v` loop shapes branch on a
+temporary holding `c`).
+
+### Correctness re-review of d899d3f9 (folded into this round)
+
+| Finding | Fix | Seed tests |
+|---|---|---|
+| RV2-001 | Branch facts left the work-list key: the paths that reach one cursor and continuation are joined and keep only the facts they all agree on (intersection), so the walk is bounded by program points. Where joining paths disagree on a fact, each place may keep its whole states under up to eight conjunctions of facts (each disagreeing fact alone and with the facts both paths share; a path contributes its states when its facts include the conjunction, none when they contradict it, or its own recorded state) (`Places::join_paths`); a write to the place, or to a fact's place (the SR-012 rules), drops them, and a read guarded by facts (a `?:` side, a `&&`/`||` right side, plus the path's own facts) intersects the states of every conjunction it implies. Without the split the 14 correlated-guard shapes of the first round (`(c ? b : makeBox()).v`) would report again | `ir_verifier_impl_test::should_keep_the_branch_facts_of_a_state_machine_bounded`: a `while` loop around a 16-clause `switch` with a different `bool` parameter tested per clause verifies within 60 s and at most 8x the 8-clause cost; the 16-clause program compiles in 0.03 s / 18,672 KB with the debug `clc`. The blow-up sizes were not run on the old code |
+| RV2-002 | Every nested fill is found in the graph's operand tree (`for_each_operand`): a `Materialize` of an owned value, or one whose `move_outs` include an owned place, needs a planned entry (`missing source emptying` when it moves sources, else `missing drop`) | `eat(Pair { a: s, b: t })` with both field fills' entries removed |
+| RV2-003 | **Not implemented; owner ruling requested.** Initializer checks remain a consistency check over the planner's records; 03-03 now says so | none |
+| RV2-004 | One body plan per prepared body; a mismatch is `invalid cleanup continuation` naming the first unmatched body | the last plan body popped |
+| RV2-005 | Covered by the SR-012 rules: a `bool` passed to a `borrow` formal is an argument (its facts are forgotten at the call; the lowering passes it by address, so it never keeps a fact), and a place whose address is taken (`unsafe &flag`) never keeps a fact | the flag lent to `clear(borrow b: bool)`; the flag written through `*p` |
+| RV2-006 | Reachability for the expected exits and the planned cleanups is computed from the graph (entry, and each deferred body from its own entry); a graph-reachable block the plan marks unreached is `invalid cleanup continuation` | the SR-016 seed |
+| RV2-007 | Coverage seeds: C2 (the lowering lost the loop initializer scope's markers and exit records, so nothing is planned or expected and the owner is still live at the path end: `missing drop`), and A1 (`hold<String>` keeps the emptying of `x` but loses the store into `y` and `y`'s drop) | both were already caught by d899d3f9; added as regression coverage, not as red seeds |
+
+RV2-003 estimate: the planner's initializer walk is about 2,050 lines
+(`walk.rs` plus `walk/`). An independent derivation needs its own
+classification of every fresh owned value by context (argument mode,
+literal component, projection base, conditional arm, the binding's own
+value, view retention), its own callee and mode resolution from sema
+(`TypeTable::function`, qualified and imported names, methods, function
+pointers, generic formals), and occurrence matching against the slots.
+That is at least 450–600 lines plus tests, and it would largely
+re-implement the walk's classification. Proposal: a bounded independent
+check of about 150–200 lines. Every fresh owned call result, template or
+owned literal in the initializer (numbered in source pre-order) that is
+not the binding's own value, not a component moved into an enclosing
+literal, and not an argument to a `take` formal known to own (from
+`TypeTable::function`, not from `InitCall`) must have an `Owned` slot at
+that occurrence that is released exactly once, unless the binding retains
+views. This catches the review's seed
+(`let n: i32 = size(stringOf("abc"));` with the slot and its release
+removed). Its limits would be recorded in 03-03.
+
+Seeds red against d899d3f9 (checked on a scratch export of d899d3f9 with only
+the test hooks and the seed module added): the nested-fill, body-count,
+borrow-formal and pointer-store seeds; C2 and A1 pass there (see above).
+
+### Verifier reports and classification
+
+Every report was a verifier false positive from the narrowed SR-011 rule
+(the old rule accepted any read, so these transfers were never modelled),
+fixed in the verifier; no plan defect, no change to emitted C.
+
+| Sweep | Jobs | Class | Fix |
+|---|---:|---|---|
+| q1 | 484 (all `missing drop`) | an owned conditional's arm empties its own source (`let x: T = run ? a2 : b2;`, `keep<String>`): arm operations ran with no fill, so the arm's source was not a transfer | each arm runs with the fill of its own value (`SiteRun::arm_fill`) |
+| q1 | (same jobs) | `return H { xs: [$"…"] }` empties the temporary the returned literal moves | a return hands over every place its owned value moves (`returned_moves`) |
+| q1 | (same jobs) | an arm or literal field that is a filled temporary (`ok ? sink(s) : t`, `Box { name: sink(s), … }`, `guardnest`) | a filled temporary moves like the place it fills (`moving_places` covers `Materialize`) |
+| q1 | (same jobs) | a discarded struct literal stored into the statement's destination empties its field temporaries (`mixedliteral`, `fixedfield`) | a `Discard` of a non-place value is a store of that value; a discarded place stays a read |
+
+The 484 jobs re-run after each step: 484 → 60 → 4 → 0.
+
+| Sweep | Jobs | Class | Fix |
+|---|---:|---|---|
+| qg (final chain 1) | 2 (+1 workspace test) | `read after move` in `spec.cpr.condcarrierloop::run`: an owner filled only under `g && c` and read under both; the first form of the RV2-001 split kept one fact per place, and the outer join with the `!g` path lost `c` | splits became fact conjunctions (above) |
+
+### Evidence
+
+Host, debug build in `build/tmp/host-target`; base = scratch export of
+d899d3f9 built separately.
+
+- Unit tests: `cargo test -p clc-front --lib` 523/523; the verifier modules
+  40/40 (26 earlier, 8 round-2 seeds in `seeds_more.rs`, 6 re-review seeds
+  in `seeds_review.rs`).
+- `ir_verifier_spec_test` 26/26 in debug and in `--release`;
+  `ir_verifier_impl_test` 3/3 (with the 16-clause state machine);
+  `approved_corrections_spec_test` 43, `initializer_actions_spec_test` 15,
+  `backend_boundary_spec_test` 67, `shadow_replay_spec_test` 8 (1 ignored),
+  `conditional_projection_residue_spec_test` 230.
+- `cargo test --workspace --no-fail-fast` with the verifier on: 5,998
+  passed, 3 failed, 9 ignored, 489 s; the 3 failures are the
+  `editor_sources_spec_test` host-environment failures (`vamos` not on
+  PATH), unchanged; no `IR verifier` text in the log.
+- Embedded-program sweep (shadow switch on, host, both helper modes): 10,520
+  jobs, 0 reports. Corpus matrix (237 inputs, 4 profiles x both modes +
+  JSON): 2,133 jobs, 0 internal errors. Generated fuzzer programs 0–255 x 4
+  profiles x both modes: 2,048 jobs, 0 internal errors.
+- Emitted C: `cdiff.py` d899d3f9 vs head over the 10,520 sweep jobs: 0
+  differ (C bytes, status, stderr). Base = scratch export of d899d3f9 whose
+  only edits are test-only hooks and the seed module (`cfg(test)`), built
+  separately. The planner change only widens `InitializerPlan::kept`, which
+  the backend does not read.
+- Cost, debug `clc`, median of 3 (wall s / peak RSS KB), d899d3f9 -> head:
+  `build/perf/g2/wrappers.clo` 22.28 / 413,764 -> 22.61 / 413,888 (+1.5 %);
+  nested `defer` D=6 2.59 / 24,500 -> 2.61 / 25,256 (+0.8 %). The 16-clause
+  state machine: 0.03 s / 18,884 KB at head.
+
+Verifier limits now (03-03): storage reached through pointers other than
+`&place` and the result, globals, closure environments and `for borrow`
+aliases, and individual array elements; initializer obligations are checked
+for consistency over the planner's records, not derived independently
+(RV2-003, owner ruling pending). Known limitations: unchanged (the verifier
+runs only in debug builds and changed no emitted C).

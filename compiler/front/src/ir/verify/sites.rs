@@ -13,13 +13,13 @@ use std::collections::BTreeMap;
 
 use super::flow::Checker;
 use super::ops::{saved, Fill, Step};
-use super::recipes::Coverage;
+use super::recipes::{owns, Coverage};
 use super::state::{Key, Places, LIVE, MOVED};
 use super::{Invariant, Violation};
 use crate::ast::BinaryOp;
 use crate::ir::actions::{ArmEntry, ArmPlan, Operation, Target};
 use crate::ir::concrete::{OperandSite, Position};
-use crate::ir::ValueKind;
+use crate::ir::{Value, ValueKind};
 use crate::types::Ty;
 
 /// The planned work of one statement or terminator.
@@ -30,8 +30,6 @@ pub(super) struct SiteRun<'r, 'c> {
     sites: Vec<&'c OperandSite>,
     /// The owned conditionals of the statement.
     conditionals: Vec<&'c OperandSite>,
-    /// The tracked places the statement reads or consumes.
-    pub(super) consumed: Vec<Key>,
     /// The concrete type of each save slot's old value.
     pub(super) saved_types: RefCell<BTreeMap<Key, Ty>>,
 }
@@ -44,7 +42,6 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             root,
             sites: checker.sites.get(&key).cloned().unwrap_or_default(),
             conditionals: checker.conditionals.get(&key).cloned().unwrap_or_default(),
-            consumed: checker.consumed(root),
             saved_types: RefCell::default(),
         }
     }
@@ -57,7 +54,6 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             root,
             sites: Vec::new(),
             conditionals: Vec::new(),
-            consumed: Vec::new(),
             saved_types: RefCell::default(),
         }
     }
@@ -150,9 +146,7 @@ impl<'r, 'c> SiteRun<'r, 'c> {
     pub(super) fn site(&self, path: &[u32], places: Places, recipes: &mut Coverage<'_>) -> Result<Places, Violation> {
         let site = OperandSite { block: self.root.block, position: self.root.position, path: path.to_vec() };
         let ops = self.checker.plan.operations(&site).unwrap_or_default();
-        if self.unwritten(path, ops) {
-            return Ok(places);
-        }
+        let unwritten = self.unwritten(path, ops);
         let conditionals = self.conditionals_of(path);
         let arm_paths: Vec<Vec<u32>> = conditionals
             .iter()
@@ -169,6 +163,11 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             .collect();
         for child in children {
             places = self.maybe(path, &child.path, places, recipes)?;
+        }
+        // The emitter writes nothing for this fill; the work nested in it is
+        // still checked on its own.
+        if unwritten {
+            return Ok(places);
         }
         self.mark_transfers(path, &mut places);
         // Each conditional's arms run where the site stores the value they
@@ -228,8 +227,10 @@ impl<'r, 'c> SiteRun<'r, 'c> {
     }
 
     /// True when the fill at `path` is never written: a fill inside an arm of
-    /// a discarded struct conditional, which the emitter evaluates for its
-    /// guards only when it plans no work there.
+    /// a discarded struct conditional that cannot store its arms in the
+    /// discard's destination (an arm is an already filled temporary or reads
+    /// an owning place), where the emitter evaluates each arm's guards only.
+    /// The plan must say so with no work; every other fill is written.
     fn unwritten(&self, path: &[u32], ops: &[Operation]) -> bool {
         let Position::Statement(index) = self.root.position else {
             return false;
@@ -237,12 +238,48 @@ impl<'r, 'c> SiteRun<'r, 'c> {
         let crate::ir::Statement::Discard { value } = &self.checker.graph.blocks[self.root.block].statements[index].statement else {
             return false;
         };
+        let ValueKind::Conditional { then_value, else_value, .. } = &value.kind else {
+            return false;
+        };
         let in_arm = path.len() > 2 && path[0] == 0 && (path[1] == 1 || path[1] == 2);
         in_arm
-            && matches!(value.kind, ValueKind::Conditional { .. })
             && matches!(self.checker.slots.value_type(value).kind, crate::types::TyKind::Struct(..))
+            && !(self.discard_arm_safe(then_value) && self.discard_arm_safe(else_value))
             && matches!(self.checker.value_at(self.root.block, self.root.position, path).map(|value| &value.kind), Some(ValueKind::Materialize { .. }))
             && ops == [Operation::NoWork]
+    }
+
+    /// True when a discarded struct conditional's arm can be stored in the
+    /// discard's destination: it is fresh, not a filled temporary, and reads
+    /// no owning place.
+    fn discard_arm_safe(&self, arm: &Value) -> bool {
+        match &arm.kind {
+            ValueKind::Conditional { then_value, else_value, .. } => {
+                self.discard_arm_safe(then_value) && self.discard_arm_safe(else_value)
+            }
+            ValueKind::Materialize { .. } | ValueKind::Temp(_) => false,
+            _ => !self.roots_at_owning_place(arm),
+        }
+    }
+
+    /// True when a value reads an owning place, directly, through a
+    /// projection or a dereference, or as a literal leaf.
+    fn roots_at_owning_place(&self, value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Place(_) => owns(self.checker.types, &self.checker.slots.value_type(value)),
+            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => self.roots_at_owning_place(base),
+            ValueKind::Unary { op: crate::ast::UnaryOp::Deref, operand } => self.roots_at_owning_place(operand),
+            ValueKind::Conditional { then_value, else_value, .. } => {
+                self.roots_at_owning_place(then_value) || self.roots_at_owning_place(else_value)
+            }
+            ValueKind::ArrayLit { elements, fill } => {
+                elements.iter().any(|element| self.roots_at_owning_place(element))
+                    || fill.as_deref().is_some_and(|fill| self.roots_at_owning_place(fill))
+            }
+            ValueKind::StructLit { fields, .. } => fields.iter().any(|(_, field)| self.roots_at_owning_place(field)),
+            ValueKind::Cast { value, .. } => self.roots_at_owning_place(value),
+            _ => false,
+        }
     }
 
     /// Where each conditional's arms run among `ops`: at the store of what
@@ -392,6 +429,7 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             }
             places.set(&saved(&owner, 0), MOVED);
         };
+        let fill = self.arm_fill(&arm.arm);
         let mut out = Vec::new();
         let mut stored = Vec::new();
         for (index, op) in arm.operations.iter().enumerate() {
@@ -417,7 +455,7 @@ impl<'r, 'c> SiteRun<'r, 'c> {
                 (_, op) => self.op(
                     saves,
                     Step { op, later: &arm.operations[index + 1..] },
-                    &Fill::default(),
+                    &fill,
                     &mut places,
                     recipes,
                     &mut stored,

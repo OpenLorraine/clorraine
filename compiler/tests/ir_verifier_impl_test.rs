@@ -144,3 +144,42 @@ fn should_reach_the_loop_fixed_point_in_bounded_work() {
         "100 loops ({long:?}) cost at most eight times 50 loops ({short:?})"
     );
 }
+
+/// A loop around a `switch` on a state variable whose every clause tests a
+/// different `bool` parameter: each clause's branch learns a fact about its
+/// own parameter, so a walk that kept every combination of facts apart would
+/// visit exponentially many paths.
+fn switch_machine(cases: usize) -> String {
+    let params: Vec<String> = (0..cases).map(|index| format!("b{index}: bool")).collect();
+    let mut clauses = String::new();
+    for index in 0..cases {
+        let next = if index + 1 == cases { -1 } else { index as i64 + 1 };
+        clauses.push_str(&format!(
+            "case {index}:\nif (b{index}) {{ total = total + i32(len(s)); }}\nstate = {next};\nbreak;\n"
+        ));
+    }
+    let args: Vec<&str> = (0..cases).map(|index| if index % 2 == 0 { "true" } else { "false" }).collect();
+    format!(
+        "module impl.verifyswitch;\nimport {{ String, stringOf }} from std.text;\nfunc machine({}): i32 {{\nlet state: i32 = 0;\nlet total: i32 = 0;\nwhile (state >= 0) {{\nlet s: String = stringOf(\"m\");\nswitch (state) {{\n{clauses}default:\nstate = -1;\nbreak;\n}}\n}}\nreturn total;\n}}\nfunc main(): i32 {{ return machine({}) - {}; }}\n",
+        params.join(", "),
+        args.join(", "),
+        cases.div_ceil(2)
+    )
+}
+
+/// Branch facts never multiply the paths: a sixteen-clause state machine
+/// verifies within the budget, and doubling the clauses costs at most eight
+/// times the work, as the loop shapes above.
+#[test]
+fn should_keep_the_branch_facts_of_a_state_machine_bounded() {
+    let budget = Duration::from_secs(60);
+    let short = timed_verify(switch_machine(8));
+    let long = timed_verify(switch_machine(16));
+    assert!(long < budget, "a sixteen-clause machine verifies in {long:?}");
+    let floor = Duration::from_millis(50);
+    assert!(
+        long <= (short.max(floor)) * 8,
+        "sixteen clauses ({long:?}) cost at most eight times eight clauses ({short:?})"
+    );
+}
+

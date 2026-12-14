@@ -180,15 +180,52 @@ impl<'c> Checker<'c> {
         Ok(())
     }
 
+    /// The blocks some path reaches, from the graph: from the entry, and
+    /// inside each deferred body from the body's own entry.
+    fn reachable(&self) -> std::collections::BTreeSet<BlockId> {
+        let mut roots = vec![(self.graph.entry, None)];
+        for defer in &self.defers {
+            roots.push((defer.entry, Some((defer.entry, defer.end))));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for (root, range) in roots {
+            let mut stack = vec![root];
+            while let Some(id) = stack.pop() {
+                if range.is_some_and(|(start, end)| id < start || id >= end) || !seen.insert(id) {
+                    continue;
+                }
+                let Some(block) = self.graph.blocks.get(id) else {
+                    continue;
+                };
+                match &block.terminator {
+                    Terminator::Goto(target) => stack.push(*target),
+                    Terminator::Branch { on_true, on_false, .. } => stack.extend([*on_true, *on_false]),
+                    Terminator::Switch { arms, default, .. } => {
+                        stack.extend(arms.iter().map(|(_, target)| *target));
+                        stack.push(*default);
+                    }
+                    Terminator::Return { .. } | Terminator::Unreachable => {}
+                }
+            }
+        }
+        seen
+    }
+
     /// Requires every exit the graph marks or the lowering recorded, in a
     /// block some path reaches, to have exactly one planned cleanup, and no
     /// planned cleanup to stand for an exit the graph does not have. A scope
     /// left without its cleanup keeps its owners (`missing drop`) or skips
     /// its `defer` blocks (`invalid cleanup continuation`).
     pub(super) fn check_exits(&self) -> Result<(), Violation> {
+        let reached = self.reachable();
+        // The emitter writes no block the plan calls unreached: a block the
+        // graph reaches must not be one of them.
+        if let Some(block) = reached.iter().find(|block| self.plan.unreached(**block)) {
+            return Err(self.violation(Invariant::InvalidCleanupContinuation, self.point(*block, 0)));
+        }
         let mut expected = std::collections::BTreeSet::new();
         for (block, data) in self.graph.blocks.iter().enumerate() {
-            if self.plan.unreached(block) {
+            if !reached.contains(&block) {
                 continue;
             }
             for (index, instr) in data.statements.iter().enumerate() {
@@ -198,7 +235,7 @@ impl<'c> Checker<'c> {
             }
         }
         for exit in &origins::of(self.graph).scope_exits {
-            if !self.plan.unreached(exit.at.block) {
+            if reached.contains(&exit.at.block) {
                 expected.insert((exit.at.block, exit.at.index, exit.scope));
             }
         }
@@ -206,7 +243,7 @@ impl<'c> Checker<'c> {
             .plan
             .cleanups()
             .iter()
-            .filter(|exit| !self.plan.unreached(exit.at.block))
+            .filter(|exit| reached.contains(&exit.at.block))
             .map(|exit| (exit.at.block, exit.at.index, exit.scope))
             .collect();
         if let Some((block, index, scope)) = expected.difference(&planned).next() {

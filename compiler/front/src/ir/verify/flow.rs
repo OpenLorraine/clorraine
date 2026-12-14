@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::ops::saved;
-use super::reads::{condition_fact, learn};
+use super::reads::learn;
 use super::recipes::{owns, Coverage};
 use super::sites::SiteRun;
 use super::state::{Key, Places, Root, LENT, LIVE};
@@ -80,21 +80,33 @@ pub(super) struct Continuation {
 }
 
 /// The pending paths of one body.
+///
+/// A path's branch facts are not part of its key: the paths that reach the
+/// same cursor and continuation are joined, and keep only the facts all of
+/// them agree on, so the states are bounded by the program's points.
 #[derive(Default)]
 pub(super) struct Work {
-    states: BTreeMap<(Cursor, Continuation), Places>,
+    states: BTreeMap<(Cursor, Continuation), (Vec<(String, bool)>, Places)>,
     queue: VecDeque<(Cursor, Continuation)>,
     queued: BTreeSet<(Cursor, Continuation)>,
 }
 
 impl Work {
-    /// Adds a path; it is walked again only when its states grew.
-    pub(super) fn add(&mut self, cursor: Cursor, continuation: Continuation, places: Places) {
+    /// Adds a path; it is walked again only when its states grew or its
+    /// facts shrank.
+    pub(super) fn add(&mut self, cursor: Cursor, mut continuation: Continuation, places: Places) {
+        let facts = std::mem::take(&mut continuation.facts);
         let key = (cursor, continuation);
         let grew = match self.states.get_mut(&key) {
-            Some(known) => known.join(&places),
+            Some((known, states)) => {
+                let shared: Vec<(String, bool)> = known.iter().filter(|fact| facts.contains(fact)).cloned().collect();
+                let joined = states.join_paths(known, &places, &facts);
+                let shrank = shared.len() != known.len();
+                *known = shared;
+                joined || shrank
+            }
             None => {
-                self.states.insert(key.clone(), places);
+                self.states.insert(key.clone(), (facts, places));
                 true
             }
         };
@@ -106,8 +118,10 @@ impl Work {
     fn next(&mut self) -> Option<(Cursor, Continuation, Places)> {
         let key = self.queue.pop_front()?;
         self.queued.remove(&key);
-        let places = self.states.get(&key).cloned().unwrap_or_default();
-        Some((key.0, key.1, places))
+        let (facts, places) = self.states.get(&key).cloned().unwrap_or_default();
+        let (cursor, mut continuation) = key;
+        continuation.facts = facts;
+        Some((cursor, continuation, places))
     }
 }
 
@@ -147,6 +161,15 @@ pub(super) struct Checker<'c> {
     drained: BTreeMap<(BlockId, usize), Vec<(usize, Key)>>,
     /// The temporaries that hold a lent snapshot, from the lowering's record.
     pub(super) snapshots: Vec<TempId>,
+    /// The `borrow` out-slots (`T?` parameters): the caller receives what
+    /// they hold, so the body may replace their value but never release it.
+    pub(super) out_slots: Vec<Key>,
+    /// The fills nested in each statement's operands, from the graph: a
+    /// materialization of an owned value or one that moves owned sources.
+    pub(super) fills: BTreeMap<(BlockId, Position), Vec<(OperandSite, bool)>>,
+    /// The roots of the places whose address the body takes: no branch fact
+    /// is kept about them.
+    pub(super) escaping: BTreeSet<String>,
     /// The places at the entry.
     initial: Places,
     /// The step bound of the walk.
@@ -241,12 +264,45 @@ impl<'c> Checker<'c> {
             drop_orders,
             drained: BTreeMap::new(),
             snapshots: origins::of(graph).lent_snapshots.clone(),
+            out_slots: Vec::new(),
+            escaping: Self::address_taken(graph),
+            fills: BTreeMap::new(),
             initial: Places::default(),
             limit: STEP_LIMIT,
         };
         checker.derive_owners();
         checker.derive_drains();
+        checker.derive_fills();
         checker
+    }
+
+    /// Records every nested fill of an owned value and every fill that
+    /// moves owned sources, with whether it moves any.
+    fn derive_fills(&mut self) {
+        let mut fills: BTreeMap<(BlockId, Position), Vec<(OperandSite, bool)>> = BTreeMap::new();
+        crate::ir::concrete::for_each_operand(self.graph, |site, value| {
+            if let ValueKind::Materialize { move_outs, .. } = &value.kind {
+                let moves = move_outs.iter().any(|place| owns(self.types, &self.slots.place_type(place)));
+                if moves || owns(self.types, &self.slots.value_type(value)) {
+                    fills.entry((site.block, site.position)).or_default().push((site.clone(), moves));
+                }
+            }
+        });
+        self.fills = fills;
+    }
+
+    /// Requires the plan to decide every owned fill nested in a statement:
+    /// a fill with no planned work is never written, so its value is lost
+    /// (`missing drop`) or the sources it moves stay full (`missing source
+    /// emptying`).
+    fn check_fills(&self, root: &OperandSite) -> Result<(), Violation> {
+        for (site, moves) in self.fills.get(&(root.block, root.position)).map(Vec::as_slice).unwrap_or_default() {
+            if self.plan.operations(site).is_none() {
+                let invariant = if *moves { Invariant::MissingSourceEmptying } else { Invariant::MissingDrop };
+                return Err(self.violation(invariant, Self::position(root)));
+            }
+        }
+        Ok(())
     }
 
     /// The owners each normal statement end releases, from the lowering's
@@ -290,8 +346,13 @@ impl<'c> Checker<'c> {
             // (`T?`), which this body may fill but does not owe; any other lend
             // holds the caller's value, which this body never releases except
             // to replace it.
-            let states = if owner || (param.mode == Mode::Borrow && ty.nullable) { LIVE } else { LENT };
-            self.initial.set(&Key::root(Root::Param(param.name.clone())), states);
+            let out_slot = param.mode == Mode::Borrow && ty.nullable;
+            let states = if owner || out_slot { LIVE } else { LENT };
+            let key = Key::root(Root::Param(param.name.clone()));
+            if out_slot {
+                self.out_slots.push(key.clone());
+            }
+            self.initial.set(&key, states);
         }
         for registration in &records.registrations {
             if !registration.owns {
@@ -401,6 +462,10 @@ impl<'c> Checker<'c> {
     ) -> Result<(), Violation> {
         loop {
             let block = &self.graph.blocks[cursor.block];
+            // The emitter writes no block the plan calls unreached.
+            if cursor.index == 0 && cursor.exits_done == 0 && self.plan.unreached(cursor.block) {
+                return Err(self.violation(Invariant::InvalidCleanupContinuation, self.point(cursor.block, 0)));
+            }
             if cursor.exits_done == 0 {
                 for (at, key) in self.drained.get(&(cursor.block, cursor.index)).map(Vec::as_slice).unwrap_or_default() {
                     if places.whole(key) & LIVE != 0 {
@@ -441,7 +506,7 @@ impl<'c> Checker<'c> {
                     _ => {
                         let position = Position::Statement(cursor.index);
                         self.run_statement(cursor.block, position, &mut places, &continuation.facts, recipes)?;
-                        self.forget_written(cursor.block, position, &mut continuation.facts);
+                        self.forget_written(cursor.block, position, &mut continuation.facts, &mut places);
                     }
                 }
                 cursor.index += 1;
@@ -455,10 +520,10 @@ impl<'c> Checker<'c> {
                 Terminator::Goto(target) => self.jump(cursor.block, *target, places, continuation, work)?,
                 Terminator::Branch { condition, on_true, on_false, .. } => {
                     self.run_statement(cursor.block, Position::Terminator, &mut places, &continuation.facts, recipes)?;
-                    self.forget_written(cursor.block, Position::Terminator, &mut continuation.facts);
+                    self.forget_written(cursor.block, Position::Terminator, &mut continuation.facts, &mut places);
                     let mut taken = continuation.clone();
                     let mut skipped = continuation;
-                    if let Some((key, polarity)) = condition_fact(condition) {
+                    if let Some((key, polarity)) = self.branch_fact(condition) {
                         learn(&mut taken.facts, key.clone(), polarity);
                         learn(&mut skipped.facts, key, !polarity);
                     }
@@ -491,6 +556,7 @@ impl<'c> Checker<'c> {
     ) -> Result<(), Violation> {
         let root = OperandSite { block, position, path: Vec::new() };
         self.check_reads(&root, places, facts)?;
+        self.check_fills(&root)?;
         let run = SiteRun::new(self, &root);
         *places = run.site(&[], std::mem::take(places), recipes)?;
         places.forget_saves();

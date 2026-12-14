@@ -326,18 +326,51 @@ testing strategy).
   non-temporary place on any path state that moved, was handed over or was
   released, read as a whole place; a branch on a boolean place records its
   value for the path (the four newest facts, dropped when the place is
-  written), so a `?:` or `&&`/`||` on it reads only the side it selects; a
+  written), so a `?:` or `&&`/`||` on it reads only the side it selects;
+  only a local, parameter or temporary whose address the body never takes
+  keeps a fact, and a call that receives the place as an argument (any
+  mode) or a loan of it forgets it; facts are not part of the work-list
+  key: paths that reach the same point and continuation are joined and
+  keep only the facts they agree on, and where they disagree on facts
+  each place may keep its states under a few conjunctions of facts
+  (dropped when the place or a fact's place changes), which a read those
+  facts guard uses,
+  so the walk stays bounded by the program's points; every nested fill of
+  an owned value, or that moves owned sources, is found in the graph's
+  operand tree and needs a planned entry; one body plan per prepared body;
+  the reached blocks (for the expected exits and the plan's unreached
+  set) are computed from the graph; a
   non-null `borrow` parameter holds the caller's value (released only by a
-  site that replaces it), a `borrow T?` slot is live with no obligation; a
+  site that replaces it), a `borrow T?` slot is live with no obligation and
+  is released only by a site whose later store replaces its value; a
   lent snapshot is the lowering's record (`Origins::lent_snapshots`), and an
   adopted temporary belongs to its consumer once the consumer stores it;
   handle recipes call the declared deleter and a saved value is released by
-  a recipe of its own type; initializer adoption follows each call's `take`
+  a recipe of its own type; initializers are checked for consistency
+  over the planner's own records (slots, registrations, calls, kept
+  positions), not derived independently: a slot the planner never records
+  is not detected (ruled: a bounded independent check follows — every
+  fresh owned call result, template or literal in an initializer needs an
+  `Owned` slot at its position released exactly once, except the binding's
+  own value, a part moved into an enclosing literal, an argument to an
+  owning `take` formal resolved from the type table, and a value the
+  binding retains as a view; a full re-derivation would re-implement the
+  planner's walk); branch facts are also kept on temporaries, which only
+  the body writes; within those records,
+  initializer adoption follows each call's `take`
   modes and known formal types (`InitCall::arguments`, `formals`), and the
   owned positions a view binding keeps (`InitializerPlan::kept`, read from
-  the binding's expression) must be emptied before their slot is released;
-  a fill inside an arm of a discarded struct conditional with no planned work
-  is not written (the emitter evaluates only those arms' guards); a
+  the binding's expression for every value it can select: both arms of a
+  conditional, each element of an array literal) must be emptied before
+  their slot is released; a fill inside an arm of a discarded struct
+  conditional that cannot store its arms in the discard's destination (an
+  arm is a filled temporary or reads an owning place) is not written when
+  it has no planned work (the emitter evaluates only those arms' guards),
+  and the work nested in it is still checked; an emptying of a live place
+  is justified only by a transfer (a source handed over, a graph transfer
+  at the site, a place the stored, returned or arm value moves), never by a
+  read; a walked block the plan marks unreached is `invalid cleanup
+  continuation`; a
   `transfer: false` store fills its target; the forced fault removes the
   first scope-drop release the verifier detects; `clc` prints its panic
   header without the thread id. Verifier limits (accepted): storage reached
@@ -351,3 +384,9 @@ testing strategy).
   writes none (a discarded struct conditional's skipped arm, #312); each
   path carries at most four boolean branch facts so a `?:` or `&&`/`||` on a
   known place reads only the side it selects, keeping the walk bounded.
+- Round 2 rulings (phase 5, owner, auto-design): an emptying needs a
+  transfer, never a read; branch facts leave the work-list key and are
+  intersected at joins (with per-place splits on a disagreeing fact, the
+  verifier's own choice to keep the correlated-guard shapes clean);
+  initializer obligations from an independent derivation are pending the
+  owner's decision on the estimate.

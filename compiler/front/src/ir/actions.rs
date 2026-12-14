@@ -321,6 +321,18 @@ impl BodyPlan {
         &mut self.results
     }
 
+    /// The planned sites, for a test that removes one.
+    #[cfg(test)]
+    pub(crate) fn sites_mut(&mut self) -> &mut BTreeMap<OperandSite, Vec<Operation>> {
+        &mut self.sites
+    }
+
+    /// The blocks no path reaches, for a test that marks a reached one.
+    #[cfg(test)]
+    pub(crate) fn unreached_mut(&mut self) -> &mut std::collections::BTreeSet<crate::ir::BlockId> {
+        &mut self.unreached
+    }
+
     /// The exit cleanups, for a test that drops or reorders one.
     #[cfg(test)]
     pub(crate) fn cleanups_mut(&mut self) -> &mut Vec<ExitCleanup> {
@@ -360,6 +372,12 @@ impl ActionPlan {
     #[cfg(test)]
     pub(crate) fn initializers_mut(&mut self) -> &mut Vec<InitializerPlan> {
         &mut self.initializers
+    }
+
+    /// The body plan list, for a test that drops a body's plan.
+    #[cfg(test)]
+    pub(crate) fn body_list_mut(&mut self) -> &mut Vec<BodyPlan> {
+        &mut self.bodies
     }
 
     /// The body plans, for a test that changes one body's decisions.

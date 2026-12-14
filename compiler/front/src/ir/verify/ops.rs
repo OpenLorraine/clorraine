@@ -13,7 +13,7 @@ use super::sites::SiteRun;
 use super::state::{Key, Places, Root, ADOPTED, LENT, LIVE, MOVED, RELEASED, TRANSFERRED, ZERO};
 use super::{Invariant, Violation};
 use crate::ir::actions::{Operation, RecipeId, Target};
-use crate::ir::concrete::{statement_operands, terminator_operands, value_children, OperandSite, Position};
+use crate::ir::concrete::{value_children, OperandSite, Position};
 use crate::ir::{Place, PlaceBase, Statement, Terminator, Value, ValueKind};
 use crate::types::Ty;
 
@@ -48,30 +48,6 @@ impl Checker<'_> {
             },
             Target::Saved(_) => None,
         }
-    }
-
-    /// Every tracked place a statement or terminator reads or consumes: the
-    /// operands' places and temporaries, a move's source, a move-out's place
-    /// and the arguments a fill consumes. Emptying any other place throws
-    /// its value away.
-    pub(super) fn consumed(&self, root: &OperandSite) -> Vec<Key> {
-        let data = &self.graph.blocks[root.block];
-        let mut places = Vec::new();
-        let roots: Vec<&Value> = match root.position {
-            Position::Statement(index) => {
-                match &data.statements[index].statement {
-                    Statement::Move { source, .. } => places.push(source.clone()),
-                    Statement::MoveOut { place } => places.push(place.clone()),
-                    _ => {}
-                }
-                statement_operands(&data.statements[index].statement)
-            }
-            Position::Terminator => terminator_operands(&data.terminator),
-        };
-        for value in roots {
-            read_places(value, &mut places);
-        }
-        places.iter().filter_map(|place| self.place_key(place)).map(|(key, _)| key).collect()
     }
 }
 
@@ -146,6 +122,9 @@ impl SiteRun<'_, '_> {
                     Statement::Adopt { target, value } => (true, Some(target.clone()), Some(value)),
                     Statement::Assign { target, value } => (false, Some(target.clone()), Some(value)),
                     Statement::StorePointer { value, .. } => (false, None, Some(value)),
+                    // A discarded value is stored into the statement's own
+                    // destination; a discarded place is only read.
+                    Statement::Discard { value } if projected_place(value).is_none() => (false, None, Some(value)),
                     _ => (false, None, None),
                 },
                 Position::Terminator => (false, None, None),
@@ -230,7 +209,10 @@ impl SiteRun<'_, '_> {
                     self.moving_places(element, owning, out);
                 }
             }
-            ValueKind::Place(_) | ValueKind::Member { .. } | ValueKind::Temp(_) => out.extend(projected_place(value)),
+            // A filled temporary moves like the place it fills.
+            ValueKind::Place(_) | ValueKind::Member { .. } | ValueKind::Temp(_) | ValueKind::Materialize { .. } => {
+                out.extend(projected_place(value))
+            }
             _ => {}
         }
     }
@@ -328,6 +310,48 @@ impl SiteRun<'_, '_> {
         }
     }
 
+    /// True when the site hands the value at `key` over: it was marked
+    /// transferred, the graph transfers it at `path`, or the stored value
+    /// moves it.
+    fn hands_over(&self, path: &[u32], key: &Key, fill: &Fill, states: u8) -> bool {
+        let mut sources = self.transferred(path);
+        self.returned_moves(&mut sources);
+        states & TRANSFERRED != 0
+            || fill.moved.iter().any(|moved| overlaps(moved, key))
+            || sources
+                .iter()
+                .filter_map(|source| self.checker.place_key(source))
+                .any(|(source, _)| overlaps(&source, key))
+    }
+
+    /// The places an owned return value moves to the caller: the value
+    /// itself and the fields and elements of a literal at any depth.
+    fn returned_moves(&self, out: &mut Vec<Place>) {
+        if self.root.position != Position::Terminator {
+            return;
+        }
+        if let Terminator::Return { value: Some(value), .. } = &self.checker.graph.blocks[self.root.block].terminator {
+            self.moving_places(value, owns(self.checker.types, self.checker.body.return_type()), out);
+        }
+    }
+
+    /// How an owned conditional's arm treats the value it stores: the arm's
+    /// own value moves into the destination.
+    pub(super) fn arm_fill(&self, arm: &OperandSite) -> Fill {
+        let Some(value) = self.checker.value_at(arm.block, arm.position, &arm.path) else {
+            return Fill::default();
+        };
+        let mut moved = Vec::new();
+        self.moving_places(value, owns(self.checker.types, &self.checker.slots.value_type(value)), &mut moved);
+        let moved = moved
+            .iter()
+            .filter_map(|place| self.checker.place_key(place))
+            .filter(|(_, element)| !element)
+            .map(|(key, _)| key)
+            .collect();
+        Fill { moved, ..Fill::default() }
+    }
+
     /// The owned sources the graph says the site transfers.
     fn transferred(&self, path: &[u32]) -> Vec<Place> {
         let checker = self.checker;
@@ -397,6 +421,11 @@ impl SiteRun<'_, '_> {
                 self.check_recipe(*recipe, self.checker.target_type(path, target), recipes)?;
                 if let Some((key, false)) = self.checker.target_key(path, target) {
                     let states = places.whole(&key);
+                    // An out-slot's value is the caller's: only a release
+                    // the site follows with a store replaces it.
+                    if self.checker.out_slots.contains(&key) && !self.replaced_later(path, &key, step.later) {
+                        return Err(self.violation(Invariant::DoubleRelease));
+                    }
                     if under_construction(stored, &key)
                         || (states & LENT != 0 && states & TRANSFERRED == 0 && self.replaced_later(path, &key, step.later))
                     {
@@ -415,10 +444,9 @@ impl SiteRun<'_, '_> {
             Operation::Clear { target } => {
                 if let Some((key, false)) = self.checker.target_key(path, target) {
                     let states = places.whole(&key);
-                    let consumed = self.consumed.iter().any(|read| overlaps(read, &key));
-                    if !matches!(key.root, Root::Saved(..)) && states & LIVE != 0 && !consumed {
-                        // Nothing the statement does takes the value: emptying
-                        // the place loses it.
+                    if !matches!(key.root, Root::Saved(..)) && states & LIVE != 0 && !self.hands_over(path, &key, fill, states) {
+                        // Only a transfer takes the value; emptying a place
+                        // the statement merely reads loses it.
                         return Err(self.violation(Invariant::MissingDrop));
                     }
                     places.set(&key, MOVED);

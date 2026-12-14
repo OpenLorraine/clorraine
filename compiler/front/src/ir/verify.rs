@@ -41,6 +41,10 @@ mod state;
 #[cfg(test)]
 mod seeds;
 #[cfg(test)]
+mod seeds_more;
+#[cfg(test)]
+mod seeds_review;
+#[cfg(test)]
 mod seeds_values;
 #[cfg(test)]
 mod tests;
@@ -132,10 +136,23 @@ pub fn verify(
         types,
         lifted: ownership.monomorphization.lifted_specializations(),
     };
+    check_counts(program, plan)?;
     for (body, body_plan) in program.bodies().iter().zip(plan.bodies()) {
         verify_body(ownership, body_plan, &context, &mut recipes, body)?;
     }
     Ok(())
+}
+
+/// Requires one body plan per prepared body: a body with no plan would be
+/// emitted with no ownership work, and a plan with no body is never run.
+fn check_counts(program: &ConcreteProgram, plan: &ActionPlan) -> Result<(), Violation> {
+    let (bodies, plans) = (program.bodies().len(), plan.bodies().len());
+    if bodies == plans {
+        return Ok(());
+    }
+    let first = bodies.min(plans);
+    let function = program.bodies().get(first).map(label).unwrap_or_else(|| "<program>".to_owned());
+    Err(Violation { invariant: Invariant::InvalidCleanupContinuation, function, position: format!("body {first}") })
 }
 
 /// Verifies the plan with one deterministic fault injected: the first scope
