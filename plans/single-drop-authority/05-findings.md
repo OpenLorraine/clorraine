@@ -823,3 +823,18 @@ initializer 15, concrete actions 24/18/21, shadow comparison 16, boundary
 eval emission 68, codegen run 54); host shadow sweep 0 differences; C across
 the sweep unchanged versus the previous build (the fixed shapes are new
 ST-12 cases, written by the spec author).
+
+### Re-reviews of 6bf6eb48
+
+| ID | Finding | Disposition |
+|---|---|---|
+| SR2-001 / RV-007 🟠 | An inline value-return cleanup inside a defer body overwrote the scope's `deferred_at` entry (and the recorder's `deferred_markers`), so the outer value return ran unreached defers (`two(0)` printed `late`) | Fixed: both maps are saved and restored around a deferred body |
+| SR2-002 🟠 | The guarded lent-selection inline read skipped settling an arm's run-time index (`xs[k]` read after `k++`, wrong value at every instance) | Fixed: the inline read applies only to a single conditional of plain place/member arms; other arms keep the base path (narrowed #306 row, values and order correct) |
+| RV-005 🟠 | A `return` inside a nested defer body skipped older registrations of the enclosing body | Fixed: `defer_contexts` stack of the points running each body; `defer_reached` walks outward until point and registration share a body, then decides by dominance (`body_idoms` for a body, `idoms` for the function) |
+| RV-006 🟠 | The inline read evaluated the selection's condition after a later update (`k == 0 ? a : b, k++`) | Fixed: the condition gets its own order pin at its position; the arms stay place reads |
+| RV-008 🟡 | The same condition-order defect at a concrete type (`vs(k == 0 ? a : b, k++)` with `vs(a: String, …)`), pre-existing | Filed #315; rows added (docs and site) |
+
+Recording: an element indexed by a source variable (`xs[k]`) is the pointee,
+as the plan spells it. Probes `f`, `lad`, `looped`, `guarded`, `two`, `e3`,
+`idx`, `nd`, `d3` behave per spec and compare clean; guard suites green
+(approved corrections 40/40); shadow sweep 0; sweep C unchanged.

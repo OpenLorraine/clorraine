@@ -12,7 +12,9 @@
 //! a sibling branch's registration never runs. An exit taken inside a running
 //! `defer` body is such an exit too: registrations after the point it leaves
 //! from, in the function, the loop iteration or the defer body itself, were
-//! not reached and do not run.
+//! not reached and do not run. A `return` in a running defer body that the
+//! body does not take changes nothing: the exit in progress keeps its value
+//! and skips the registrations it never reached.
 //!
 //! Switch clauses (#304): a `defer` registered directly in a `case` or
 //! `default` clause runs once when the clause completes normally, whether it
@@ -41,7 +43,8 @@
 //! without moving or releasing either arm at every instance, fixed arrays
 //! included, whether the conditional is an ordinary argument, a dot-call
 //! receiver or an argument inside a loop condition; a fresh-call arm is
-//! released exactly once. A conditional that an owned binding, a struct
+//! released exactly once. An indexed arm reads its index where it is written,
+//! before a later argument changes it. A conditional that an owned binding, a struct
 //! field or a `take` parameter receives still moves its chosen arm.
 
 use std::path::{Path, PathBuf};
@@ -487,6 +490,80 @@ func main(): i32 {
 }
 "#;
     assert_case("defer-nested", source, false, "nd 3\ninner\nnd 1\n", 0);
+}
+
+/// A value `return` whose cleanup runs a `defer` body holding a `return` the
+/// body does not take keeps the returned value and skips the later `defer`
+/// it never reached; the body's taken `return` on the block's normal exit
+/// decides the result, and the path that reaches the later `defer` runs it.
+/// The same holds when the function returns a `String` or a `String[2]`,
+/// whose returned and unreturned values are each released once, and when
+/// the defer body registers a nested `defer` ahead of its `return`.
+#[test]
+fn an_untaken_return_in_a_running_defer_body_keeps_the_exit_in_progress() {
+    let source = r#"module deferuntaken;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+func two(k: i32): i32 {
+    {
+        defer { if (k == 1) { return 11; } println("body"); }
+        if (k == 0) { return 0; }
+    }
+    defer { println("late"); }
+    return 5;
+}
+func twos(k: i32): String {
+    {
+        defer { if (k == 1) { return stringOf("eleven"); } println("body"); }
+        if (k == 0) { return stringOf("zero"); }
+    }
+    defer { println("late"); }
+    return stringOf("five");
+}
+func twoa(k: i32): String[2] {
+    {
+        defer { if (k == 1) { return [stringOf("ele"), stringOf("ven")]; } println("body"); }
+        if (k == 0) { return [stringOf("ze"), stringOf("ro")]; }
+    }
+    defer { println("late"); }
+    return [stringOf("fi"), stringOf("ve")];
+}
+func four(k: i32): i32 {
+    {
+        defer { defer { println("in"); } if (k == 1) { return 11; } }
+        if (k == 0) { return 0; }
+    }
+    defer { println("late4"); }
+    return 5;
+}
+func fours(k: i32): String {
+    {
+        defer { defer { println("in"); } if (k == 1) { return stringOf("eleven"); } }
+        if (k == 0) { return stringOf("zero"); }
+    }
+    defer { println("late4"); }
+    return stringOf("five");
+}
+func main(): i32 {
+    for (let k: i32 = 0; k < 3; k++) {
+        let n: i32 = two(k);
+        println($"two {n}");
+        let s: String = twos(k);
+        println($"twos {s}");
+        let a: String[2] = twoa(k);
+        println($"twoa {a[0]}{a[1]}");
+        n = four(k);
+        println($"four {n}");
+        let t: String = fours(k);
+        println($"fours {t}");
+    }
+    return 0;
+}
+"#;
+    let expected = "body\ntwo 0\nbody\ntwos zero\nbody\ntwoa zero\nin\nfour 0\nin\nfours zero\n\
+two 11\ntwos eleven\ntwoa eleven\nin\nfour 11\nin\nfours eleven\n\
+body\nlate\ntwo 5\nbody\nlate\ntwos five\nbody\nlate\ntwoa five\nin\nlate4\nfour 5\nin\nlate4\nfours five\n";
+    assert_case("defer-untaken", source, false, expected, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -1269,6 +1346,42 @@ view 4 0\nview 4 1\nview 4 2\nview 4 3\npasses 4\n\
 const 3 1\nconst 3 2\npasses 3\n\
 left right\n";
     assert_case("lend-while", &source, false, expected, 0);
+}
+
+/// An indexed arm of a pinned lent conditional in a loop condition reads its
+/// base and then its index where the index is written, before the later
+/// `k++` argument changes it: at `T = i32` each test sees `xs[k]` for the
+/// `k` the test started with, behind `&&` and as the whole condition.
+#[test]
+fn an_indexed_arm_of_a_pinned_lent_conditional_reads_its_index_first() {
+    let source = format!(
+        r#"module lendindex;
+import {{ println }} from std.io;
+{VIEWS}func idx<T>(run: bool, xs: T[3], b: T): i32 {{
+    let k: i32 = 0;
+    while (k < 2 && view<T>(run ? xs[k] : b, k++) >= 0) {{ }}
+    return k;
+}}
+func idxw<T>(run: bool, xs: T[3], b: T): i32 {{
+    let k: i32 = 0;
+    while (view<T>(run ? xs[k] : b, k++) < 1) {{ }}
+    return k;
+}}
+func main(): i32 {{
+    let xs: i32[3] = [10, 20, 30];
+    println($"idx {{idx<i32>(true, xs, 99)}}");
+    println($"idx {{idx<i32>(false, xs, 99)}}");
+    println($"idxw {{idxw<i32>(true, xs, 99)}}");
+    println($"idxw {{idxw<i32>(false, xs, 99)}}");
+    return 0;
+}}
+"#
+    );
+    let expected = "view 10 0\nview 20 1\nidx 2\n\
+view 99 0\nview 99 1\nidx 2\n\
+view 10 0\nview 20 1\nidxw 2\n\
+view 99 0\nview 99 1\nidxw 2\n";
+    assert_case("lend-index", &source, false, expected, 0);
 }
 
 /// A pinned lent conditional used as a dot-call receiver is the first

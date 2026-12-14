@@ -3008,9 +3008,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             // A lent selection (`run ? a : b` of reads whose type may own,
             // passed to a lend) reads the selected place on the evaluated
-            // path, exactly as a single lent read does.
-            if self.pin_lends && self.is_lent_selection(&value) {
-                return value;
+            // path, exactly as a single lent read does, when no arm has a
+            // run-time index or dereference a later operand could change.
+            if self.pin_lends && self.is_lent_selection(&value) && selects_plain_places(&value) {
+                return self.pin_selection_condition(value);
             }
             // A pure scalar read keeps its position too: a later operand on
             // the same path may change what it reads (`c && i + i++ == 2`),
@@ -3315,6 +3316,30 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             && arms_lent(self, value)
     }
 
+    /// Pins the condition of a lent selection read in place: the condition is
+    /// a scalar a later operand may change, so it is fixed at its own
+    /// position, while the arms stay reads of their places.
+    fn pin_selection_condition(&mut self, value: Value) -> Value {
+        match value.kind {
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                let condition = self.pin_update_value(*condition);
+                Value::new(
+                    value.ty,
+                    ValueKind::Conditional {
+                        condition: Box::new(condition),
+                        then_value,
+                        else_value,
+                    },
+                )
+            }
+            other => Value::new(value.ty, other),
+        }
+    }
+
     /// Takes the order pin of a call argument whose parameter only lends it.
     ///
     /// A conditional of lent reads is selected without moving either arm: the
@@ -3359,7 +3384,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // operand can redirect such a read, and a per-iteration carrier would
         // move the chosen arm into storage its consumer only lends.
         if self.pin_lends && self.is_lent_selection(&value) && selects_plain_places(&value) {
-            return value;
+            return self.pin_selection_condition(value);
         }
         if !(self.sema.table.duplicable(&value.ty)
             || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update()))
@@ -8125,8 +8150,9 @@ fn wide_integer_operand(checker: &FunctionChecker<'_, '_>, expr: &Expr) -> bool 
         .is_some_and(|scalar| crate::types::scalar_bits(scalar) >= 32)
 }
 
-/// True when every arm of a (nested) conditional is a place, or a member
-/// chain over a place, with no run-time index or dereference to settle.
+/// True when a conditional's two arms are each a place, or a member chain
+/// over a place, with no run-time index, dereference or nested conditional
+/// to settle.
 fn selects_plain_places(value: &Value) -> bool {
     fn plain(value: &Value) -> bool {
         match &value.kind {
@@ -8140,7 +8166,7 @@ fn selects_plain_places(value: &Value) -> bool {
             then_value,
             else_value,
             ..
-        } => selects_plain_places(then_value) && selects_plain_places(else_value),
-        _ => plain(value),
+        } => plain(then_value) && plain(else_value),
+        _ => false,
     }
 }

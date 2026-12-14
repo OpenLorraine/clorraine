@@ -445,11 +445,12 @@ impl<'a> Emitter<'a> {
                     // reached; a point inside an enclosing body keeps that
                     // body's context.
                     let running_at = outer_at.or(self.scope_end_at);
-                    let outer_context = self.defer_context;
-                    if let Some(at) = running_at.filter(|at| self.block_reachable(at.0)) {
-                        self.defer_context = Some(at);
-                    }
+                    self.defer_contexts.push(running_at);
                     let outer_end = self.scope_end_at.take();
+                    // The body's own value returns record their own exit
+                    // points; the enclosing value return keeps its entries.
+                    let outer_deferred = self.deferred_at.clone();
+                    let outer_markers = self.shadow.as_ref().map(|recorder| recorder.deferred_markers.clone());
                     // The body's own blocks must not replace the ladder edge of
                     // the exit that runs it.
                     let outer_edge = self.shadow.as_mut().map(|recorder| std::mem::take(&mut recorder.pending_edge));
@@ -458,7 +459,11 @@ impl<'a> Emitter<'a> {
                         recorder.pending_edge = edge;
                     }
                     self.scope_end_at = outer_end;
-                    self.defer_context = outer_context;
+                    self.defer_contexts.pop();
+                    self.deferred_at = outer_deferred;
+                    if let (Some(recorder), Some(markers)) = (self.shadow.as_mut(), outer_markers) {
+                        recorder.deferred_markers = markers;
+                    }
                     self.cleanup_at = outer_at;
                     if let (Some(recorder), Some((site, exit, path, guard))) = (self.shadow.as_mut(), saved) {
                         recorder.deferred_bodies -= 1;
@@ -489,34 +494,61 @@ impl<'a> Emitter<'a> {
     }
 
     /// True when the path to `at` registered the `defer` of `scope` with
-    /// registration order `order`: the registration precedes `at` in its
-    /// block, or its block dominates `at`'s. A point the entry cannot reach
-    /// (inside a deferred body) keeps every registration.
+    /// registration order `order`.
+    ///
+    /// Within one body (the function's own, or one deferred body) the
+    /// registration is reached when it precedes `at` in its block or its block
+    /// dominates `at`'s. A point inside a deferred body whose registration
+    /// lies outside that body has reached what the point running the body had
+    /// reached, so the check moves outward through the running points until
+    /// both lie in one body. With no known running point (a shared ladder
+    /// rung), every registration counts as reached.
     fn defer_reached(&self, scope: usize, order: u32, at: (BlockId, usize)) -> bool {
         let Some(&(block, index)) = self.defer_sites.get(&(scope, order)) else {
             return true;
         };
-        if block == at.0 {
-            return index < at.1;
-        }
-        // A registration inside a deferred body is reached by a point of the
-        // same body that its block dominates from the body's root; a point
-        // outside the body never runs that body's cleanup.
-        if !self.block_reachable(block) {
-            if self.block_reachable(at.0) {
+        let registration_body = self.body_root(block);
+        let mut at = at;
+        let mut level = self.defer_contexts.len();
+        loop {
+            if block == at.0 {
+                return index < at.1;
+            }
+            let point_body = self.body_root(at.0);
+            if point_body == registration_body {
+                return match point_body {
+                    None => dominates(&self.idoms, block, at.0),
+                    Some(_) => dominates(&self.body_idoms, block, at.0),
+                };
+            }
+            // A registration inside a deferred body is never part of the
+            // cleanup of a point outside that body.
+            if point_body.is_none() || level == 0 {
                 return true;
             }
-            return dominates(&self.body_idoms, block, at.0);
+            level -= 1;
+            match self.defer_contexts[level] {
+                Some(context) => at = context,
+                None => return true,
+            }
         }
-        // A point inside a deferred body (a `return` or `continue` it takes)
-        // has reached what the exit running the body reached.
-        if !self.block_reachable(at.0) {
-            return match self.defer_context {
-                Some(context) if self.block_reachable(context.0) => self.defer_reached(scope, order, context),
-                _ => true,
-            };
+    }
+
+    /// The root of the deferred body `block` belongs to, or `None` for a block
+    /// the function's entry reaches.
+    fn body_root(&self, block: BlockId) -> Option<BlockId> {
+        if self.block_reachable(block) {
+            return None;
         }
-        dominates(&self.idoms, block, at.0)
+        let virtual_root = self.body_idoms.len().checked_sub(1)?;
+        let mut current = block;
+        loop {
+            match self.body_idoms.get(current).copied().flatten() {
+                Some(parent) if parent == virtual_root => return Some(current),
+                Some(parent) if parent != current => current = parent,
+                _ => return Some(current),
+            }
+        }
     }
 
     /// True when the function's entry reaches `block` (a deferred body's

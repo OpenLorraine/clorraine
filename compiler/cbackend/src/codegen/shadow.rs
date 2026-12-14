@@ -526,6 +526,12 @@ impl super::Emitter<'_> {
         }
         let root_end = text.find(['.', '[']).unwrap_or(text.len());
         let (root, suffix) = text.split_at(root_end);
+        // An element selected by a source variable has no place spelling in
+        // the plan (only literal and temporary indexes do); it is the storage
+        // the operand addresses.
+        if indexes_by_variable(suffix) {
+            return EventTarget::Pointee;
+        }
         // A module initializer's local is named by the position of the owner
         // it holds among the module's registered owners.
         if root.starts_with("__cl_itmp") {
@@ -715,6 +721,22 @@ fn spell_suffix(suffix: &str) -> String {
         }
     }
     out
+}
+
+/// True when a C field and element suffix indexes by anything other than a
+/// literal or a compiler temporary.
+fn indexes_by_variable(suffix: &str) -> bool {
+    let mut rest = suffix;
+    while let Some(open) = rest.find('[') {
+        let after = &rest[open + 1..];
+        let end = after.find(']').unwrap_or(after.len());
+        let index = after[..end].trim();
+        if !(index.chars().all(|c| c.is_ascii_digit()) || index.starts_with("__cl_tmp")) {
+            return true;
+        }
+        rest = after.get(end + 1..).unwrap_or("");
+    }
+    false
 }
 
 /// A module initializer local's C suffix in the IR spelling: a run-time

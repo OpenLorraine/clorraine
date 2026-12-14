@@ -146,7 +146,7 @@ impl<'a> Emitter<'a> {
         self.deferred_at.clear();
         self.cleanup_at = None;
         self.scope_end_at = None;
-        self.defer_context = None;
+        self.defer_contexts.clear();
         self.body_idoms.clear();
         self.rungs.clear();
         self.labels.clear();
@@ -280,7 +280,7 @@ impl<'a> Emitter<'a> {
         self.deferred_at.clear();
         self.cleanup_at = None;
         self.scope_end_at = None;
-        self.defer_context = None;
+        self.defer_contexts.clear();
         self.body_idoms.clear();
         self.rungs.clear();
         self.labels.clear();

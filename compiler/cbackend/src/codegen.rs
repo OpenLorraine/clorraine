@@ -315,10 +315,10 @@ pub(super) struct Emitter<'a> {
     /// The scope end whose cleanup is being written: every registration of
     /// that scope was reached there.
     pub(super) scope_end_at: Option<(usize, usize)>,
-    /// The reachable exit point running the `defer` body being written. An
-    /// exit inside the body has reached exactly the registrations that point
-    /// had reached.
-    pub(super) defer_context: Option<(usize, usize)>,
+    /// The exit point running each `defer` body being written, outermost
+    /// first (`None` where a shared ladder rung runs it). An exit inside a
+    /// body has reached what the point running the body had reached.
+    pub(super) defer_contexts: Vec<Option<(usize, usize)>>,
     /// The exit point of each scope whose cleanup a value return writes
     /// after storing its value.
     pub(super) deferred_at: BTreeMap<usize, (usize, usize)>,
@@ -545,7 +545,7 @@ impl<'a> Emitter<'a> {
             raw_alias_order: false,
             cleanup_at: None,
             scope_end_at: None,
-            defer_context: None,
+            defer_contexts: Vec::new(),
             deferred_at: BTreeMap::new(),
             rungs: Vec::new(),
             labels: BTreeMap::new(),
