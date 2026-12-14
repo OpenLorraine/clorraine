@@ -134,6 +134,13 @@ a green gate. Keep #147 open.
 
 > **Reasoning**: xhigh — remove every legacy decision without changing the printer contract
 
+> **Entry condition**: every known plan/printer disagreement is resolved before
+> 6.1.1 freezes the comparison evidence: the #323 shapes (a returned literal's
+> owned fixed-array field, a generic discard at a fixed-array `T`) and the
+> returned struct conditional with an owned `?:` field are mirrored by the plan
+> and listed in the shadow replay inputs; #312 and #110 stay mirrored. A new
+> disagreement found later reopens this condition.
+
 - [ ] 6.1.1 [spec-author] Write ST-11 in `drop_boundary_spec_test.rs`; show red on real legacy access. Freeze clean comparison evidence first.
 - [ ] 6.2.1 Disable shadow with the first replacement. Consume concrete bodies and types in `codegen.rs`, `program.rs`, `function.rs` (03-01/02, AR-03/04); compare emitted symbols.
 - [ ] 6.2.2 Use planned ABI in `types.rs`, `calls.rs` and `function.rs`; verify prototype and call agreement.
