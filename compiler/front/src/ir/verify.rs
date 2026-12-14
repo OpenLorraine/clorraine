@@ -55,6 +55,8 @@ mod seeds_fourth;
 #[cfg(test)]
 mod seeds_values;
 #[cfg(test)]
+mod seeds_built;
+#[cfg(test)]
 mod tests;
 
 use std::fmt;

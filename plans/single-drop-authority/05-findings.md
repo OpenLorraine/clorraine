@@ -1669,3 +1669,128 @@ Known limitations: a row and a site entry for #324, a use-after-free this
 work exposed. SR-025 had no row and needs none now that it is fixed. The
 remaining plan/emitter disagreements are internal to the debug-build
 comparison and do not change what a program does.
+
+## Remaining disagreements
+
+The two plan/printer disagreements left at `b51571a4` are resolved without a
+C change. They are (A), an assigned or argument conditional whose literal
+arm has an owned fixed-array field, and (B), a fixed-array return of
+literal elements that need stores. The plan now states what the emitter
+does, and the verifier checks it soundly. The #324 family keeps today's plan,
+and the verifier is strict on it.
+
+### Model
+
+The emitter builds a literal with no place of its own in statement-local
+storage: an arm local (`__cl_arm`), a return local (`__cl_return`), the
+result variable, a discard destination, or the element of a fixed-array
+result it writes in place. That storage is now its own tracked owner.
+
+| Part | Change |
+|---|---|
+| Plan, fields | `plan_literal_fields_at` addresses a place-less literal field by field at each field's operand site (`Pointee(field site)`); a staging slot is still addressed whole. `plan_array_elements` addresses each element of such storage at its own site, and a literal element of it, the caller's result included, is stored and then built field by field |
+| Plan, arms | A literal arm of a saved store whose fields do not read the destination, and a literal arm the per-arm struct store or a returned conditional builds, is built field by field in its arm local and then moved into the destination whole: the destination store comes last. `ArmPlan::destination_store` names that store for the planner's manifest and the verifier |
+| Plan, returns | A returned literal stored field by field stores its own storage first, so its operand's fills run where the literal starts. This also fixes a generic returned literal with a pinned `T` field (`return W<T> { v: x, xs: one("g"), … }`), which disagreed in order at `b51571a4` |
+| Recorder | A field of an element of the result variable (`__cl_ret[0].xs`) is that element's storage (instrumentation only) |
+| Verifier, storage | New root `Built(path)` for a `Pointee` at a struct literal or one of its fields (not at a raw dereference or projection, which keeps its untracked pointee meaning). It has the literal's or field's type, so recipes are checked, and it is forgotten at statement end like a save |
+| Verifier, hand-over | When a built arm is stored into its destination, the destination's fields take the built fields' states and the built storage is left moved |
+| Verifier, saves | An arm's emptying of a lent copy whose old value a live save of the statement holds is a `double release`. A `take` that consumes part of the saved value is a fill's work and is not affected |
+
+### The #324 family (stopped)
+
+A faithful mirror of (A)'s arm-local model includes #324 wherever a field
+of a literal arm reads the destination. The plan therefore keeps today's
+destination-place model for those arms (`value_reads_base`), and adds no
+exemption. These programs are already wrong at run time; release-build C
+under ASan shows a heap use-after-free for each:
+
+| Program | Shape | At `b51571a4` and at head | A plan mirroring the emitter |
+|---|---|---|---|
+| `u1` | `p = ok ? Pair { a: p.b, b: note("y") } : …` | debug compile: `IR verifier: read after move` | `double release` |
+| `u3` | `f = ok ? FA { xs: f.xs, s: note("y") } : …` | debug compile: `read after move` | `double release` |
+| `u2`, `wr1` | `p = ok ? Pair { a: c ? p.a : note("x"), b: … } : …` | 2 shadow differences (plan restores the save, emitter moves `p.a`) | `double release` |
+| `wrestore` | the same, with `o.p` and `q = !ok ? q : Pair { b: c ? clone(q.a) : … }` | 2 shadow differences | `double release` |
+
+The mirrored column was measured with the carve-out switched off in a
+scratch build. Before the new save check, that verifier accepted all five,
+which is why the check was added. With the carve-out on (the shipped plan)
+the five keep their `b51571a4` behavior.
+
+The emitter's C is unchanged everywhere: `make emission-diff BASE=b51571a4`
+reports 2,133 identical jobs, the embedded C diff 0 of 10,556, and every
+probe's C is byte-identical to `b51571a4`'s.
+
+### Seeds (`seeds_built.rs`)
+
+Five seeded defects, all red at `b51571a4`; the four tracking seeds also go
+red with only the built-storage tracking switched off, and the save seed
+with only the save check switched off:
+
+- a built field released after its store reaches the destination as
+  released: `read after move`;
+- a second store into a live built field: `live overwrite`;
+- a built fixed-array field released with the `String` recipe: `missing
+  drop`;
+- a literal element of a fixed-array result whose field is released with
+  the `String` recipe: `missing drop`;
+- a built arm that moves a field out of the saved destination: `double
+  release`.
+
+### Replay inputs
+
+Added to `shadow_replay_spec_test` `EMBEDDED`, inputs only. Each differs at
+`b51571a4` (shadow differences per helper mode) and agrees at head:
+
+- `stored_literal_arm_fixed_array_field`: 18;
+- `fixed_array_return_literal_elements`: 3;
+- `generic_return_literal_pinned_field`: 2;
+- `built_literal_nested_arrays`: 12.
+
+The #324 family does not agree and is not added.
+
+### Probes
+
+Shadow comparison on, both helper modes, strict ASan/UBSan builds:
+
+- (A): `let`, assignment, nested literals, nested arms, field and element
+  stores, conditional arguments, a loop, and a generic `W<T>` at `String`,
+  `i32`, `String[2]` and `i32[2]`;
+- (B): `H[2]`, `FA[2]` with cleanup, `Nest[1]`, and a generic `W<T>[1]`;
+- returned literals with pinned generic fields;
+- built literals with multi-extent arrays of call, conditional and literal
+  rows (discard, arm local, return local and result variable);
+- every probe from the two previous rounds.
+
+All agree, build, run clean and match `b51571a4`'s C, except the five #324
+programs above.
+
+One regression found during this work was fixed before the checks: the
+multi-extent `grid` field of `initializer_actions_spec_test`'s `mkNest`. Its
+row releases named the whole field, which the typed built storage rejected,
+so rows are now addressed at their own sites. The embedded sweep does not
+extract that `format!`-built program; the workspace run caught it.
+
+### Evidence
+
+Host, debug build in `build/tmp/host-target`. The base is a `git archive`
+of `b51571a4`, built separately.
+
+- `cargo test --workspace --no-fail-fast`: 6,026 passed, 3 failed, 10
+  ignored. The 3 failures are the host-environment `editor_sources_spec_test`
+  failures (`vamos` not on PATH). The log has no `IR verifier` text and no
+  shadow difference.
+- `approved_corrections_spec_test` 46/46, `ir_verifier_spec_test` 26/26
+  (also 26/26 with `--release`), `ir_verifier_impl_test` 6/6,
+  `backend_boundary_spec_test` 67/67, `initializer_actions_spec_test`
+  15/15, `clc-front` lib 545/545 (verifier modules 62/62), and
+  `shadow_replay_spec_test` 8/8 (1 ignored), 9/9 with `--include-ignored`.
+- Embedded sweep (shadow on, both helper modes): 10,556 jobs, 0 reports, 0
+  shadow differences. Corpus (4 profiles x both modes + JSON), shadow on:
+  2,133 jobs, 0 internal errors. Fuzz 0–255 x 4 profiles x both modes,
+  shadow on: 2,048 jobs, 0 internal errors.
+- `make emission-diff BASE=b51571a4`: 2,133 identical, 0 panics. Embedded C
+  diff vs `b51571a4`: 0 of 10,556 differ.
+
+Known limitations: the #324 row widens to a plain field that moves out of
+the destination (`a: p.b`, `xs: f.xs`), which is the same use-after-free.
+Nothing else changes.

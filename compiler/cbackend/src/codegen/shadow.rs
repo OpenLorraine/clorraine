@@ -545,8 +545,14 @@ impl super::Emitter<'_> {
             return EventTarget::Place("result".to_owned());
         }
         // A struct-literal return builds its fields in the result variable
-        // or in a fresh return local: the storage of the literal itself.
-        if self.result_var.as_deref().is_some_and(|result| text.strip_prefix(result).is_some_and(|rest| rest.starts_with('.'))) {
+        // or in a fresh return local, and a fixed-array return builds a
+        // literal element's fields in that element: the storage of the
+        // literal itself.
+        if self
+            .result_var
+            .as_deref()
+            .is_some_and(|result| text.strip_prefix(result).is_some_and(|rest| rest.starts_with(['.', '['])))
+        {
             return EventTarget::Pointee;
         }
         // A writable lend passed by address is spelled `(*name)`, and an

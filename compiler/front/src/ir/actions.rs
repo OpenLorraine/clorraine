@@ -51,8 +51,10 @@ pub enum Target {
     /// The storage the operand at this site addresses: the pointee of a
     /// pointer store's address or of a raw read, the statement-local
     /// destination a discarded value without a C expression result is
-    /// evaluated into, or, at a value return's own site, the result the
-    /// return stores into.
+    /// evaluated into, the storage a struct literal with no place is built
+    /// in (at the literal's site) and each of its fields (at the field's
+    /// site), or, at a value return's own site, the result the return stores
+    /// into.
     Pointee(OperandSite),
 }
 
@@ -192,6 +194,22 @@ pub struct ArmPlan {
     /// The arm's store and the emptying of its sources, in order. A save
     /// slot named here is the one the enclosing site introduced.
     pub operations: Vec<Operation>,
+}
+
+impl ArmPlan {
+    /// The storage the arm stores its value into: the first store that does
+    /// not fill a field of a literal arm built in its own storage.
+    pub fn destination_store(&self) -> Option<&Target> {
+        self.operations.iter().find_map(|op| match op {
+            Operation::Store { target: Target::Pointee(site), .. }
+                if site.path.len() > self.arm.path.len() && site.path.starts_with(&self.arm.path) =>
+            {
+                None
+            }
+            Operation::Store { target, .. } => Some(target),
+            _ => None,
+        })
+    }
 }
 
 /// The per-arm plan of an owned conditional at its operand site.

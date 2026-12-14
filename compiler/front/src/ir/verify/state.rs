@@ -42,6 +42,11 @@ pub(super) enum Root {
     /// A save or staging slot: the operand path of its site within the
     /// statement, and its number there.
     Saved(Vec<u32>, u32),
+    /// The storage a struct literal is built in field by field when it has
+    /// no place of its own (a discard destination, an arm or return local,
+    /// an element of the caller's result): the literal's operand path
+    /// within the statement.
+    Built(Vec<u32>),
 }
 
 /// A tracked place: a root and the field names selected below it.
@@ -104,6 +109,12 @@ impl Places {
             .map(|(found, states)| (found, *states))
     }
 
+    /// The tracked fields strictly below `key`, each with the fields that
+    /// lead to it from `key` and its states.
+    pub(super) fn below(&self, key: &Key) -> Vec<(Vec<String>, u8)> {
+        self.descendants(key).map(|(found, states)| (found.fields[key.fields.len()..].to_vec(), states)).collect()
+    }
+
     /// Gives `key` and everything below it the single state set `states`.
     pub(super) fn set(&mut self, key: &Key, states: u8) {
         let below: Vec<Key> = self.descendants(key).map(|(found, _)| found.clone()).collect();
@@ -123,9 +134,10 @@ impl Places {
         }
     }
 
-    /// Forgets every place rooted in a save or staging slot.
+    /// Forgets every place rooted in a save or staging slot, or in the
+    /// storage a literal is built in: both live for one statement.
     pub(super) fn forget_saves(&mut self) {
-        self.entries.retain(|key, _| !matches!(key.root, Root::Saved(..)));
+        self.entries.retain(|key, _| !matches!(key.root, Root::Saved(..) | Root::Built(..)));
     }
 
     /// Joins the states of another path into these, by union. Returns true

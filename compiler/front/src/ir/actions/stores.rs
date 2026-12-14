@@ -492,7 +492,9 @@ impl Planner<'_, '_, '_> {
 
     /// The work of storing an array literal's elements one by one into
     /// `target`, or into the unnamed storage `whole` (a staged array, the
-    /// caller's result) when there is no place, in element order.
+    /// caller's result) when there is no place, in element order. In storage
+    /// a literal is built in (a discard destination, an arm or return local)
+    /// each element is addressed at its own operand site.
     ///
     /// A row of a multi-extent array is itself an array store: a literal row
     /// stores its elements, a call row is staged and released over the old
@@ -527,7 +529,13 @@ impl Planner<'_, '_, '_> {
                 place.ty = element_ty.clone();
                 place
             });
-            let destination = place.clone().map_or_else(|| whole.clone(), Target::Place);
+            let destination = match (&place, whole) {
+                (Some(place), _) => Target::Place(place.clone()),
+                (None, Target::Pointee(whole)) if !(whole.position == Position::Terminator && whole.path.is_empty()) => {
+                    Target::Pointee(element_site.clone())
+                }
+                (None, whole) => whole.clone(),
+            };
             let slot = super::conditionals::next_slot(ops);
             if row_ty.is_some() {
                 if let ValueKind::ArrayLit { elements: row, .. } = &value.kind {
@@ -569,13 +577,17 @@ impl Planner<'_, '_, '_> {
                 }
                 continue;
             }
-            // An element literal stores its fields into its place, or into
-            // statement-local storage (a discard destination, a return local)
-            // when the whole has no place; the caller's result is not
-            // addressed field by field.
-            let local = matches!(whole, Target::Pointee(site) if !site.path.is_empty() || site.position != Position::Terminator);
-            if let (ValueKind::StructLit { name, fields }, true) = (&value.kind, place.is_some() || local) {
+            // An element literal stores its fields into its place, or, when
+            // the whole has no place (a discard destination, a return local,
+            // the caller's result), fills its part of the whole and builds
+            // its fields in the element's own storage there.
+            if let (ValueKind::StructLit { name, fields }, true) =
+                (&value.kind, place.is_some() || matches!(whole, Target::Pointee(_)))
+            {
                 if self.literal_needs_stores(name, fields) {
+                    if place.is_none() {
+                        ops.push(Operation::Store { target: destination.clone(), transfer: true });
+                    }
                     self.plan_literal_fields_at(&element_site, place.as_ref(), &destination, fields, ops)?;
                     continue;
                 }

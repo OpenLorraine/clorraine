@@ -229,6 +229,20 @@ Replacing a live occupant without discharge is `live overwrite`, including
 a superseding store to a pending result. Check it at the store before any
 later exit-boundary `missing drop` check.
 
+A struct literal that has no place of its own is built in statement-local
+storage and tracked there, field by field, for one statement: a discard
+destination, an arm local, a return local, or an element of the caller's
+result. The plan addresses that storage at the literal's operand site and
+each field at the field's site. A raw dereference or projection site keeps
+its meaning as the storage it reads, untracked. An arm that builds such a
+literal moves it into the destination whole, and the destination's fields
+take the built fields' states, so a field released or moved during
+construction is still seen there. While a save holds a live old value, the
+destination holds only a copy of it. An arm that moves part of that copy out
+(the emitter's behavior in #324) leaves the save releasing the moved value,
+and is reported as a `double release`, never accepted. A `take` that
+consumes part of the saved value is its fill's work and is not affected.
+
 * Check source reads before transfer, then require physical emptying before
   subsequent cleanup where the transferred storage survives. A moved-empty
   place may be dropped but not read. A null-safe drop of zero or already

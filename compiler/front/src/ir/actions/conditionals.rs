@@ -130,37 +130,47 @@ impl Planner<'_, '_, '_> {
         } else {
             ArmEntry::Transfer
         };
-        store(&mut operations);
+        // A literal arm is built field by field in an arm local, which then
+        // moves into the destination whole: in a saved store whose fields do
+        // not read the destination, and where the per-arm struct store or a
+        // returned conditional builds a literal that needs stores.
+        let built = match &arm.kind {
+            ValueKind::StructLit { name, fields } if entry == ArmEntry::Transfer && destination.target.is_some() => {
+                (destination.saved
+                    && destination
+                        .place
+                        .is_some_and(|place| !fields.iter().any(|(_, field)| value_reads_base(field, place))))
+                    || (destination.literal_local && self.literal_needs_stores(name, fields))
+            }
+            _ => false,
+        };
+        if !built {
+            store(&mut operations);
+        }
         // The chosen arm moves its sources into the destination, a temporary
         // included.
         let saved = std::mem::replace(&mut self.clear_temps, true);
         match &arm.kind {
             // A fresh call result has no source to empty.
             ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {}
-            // A literal arm is built field by field, so every owned field
-            // empties its own source, and an owned conditional field moves
-            // only its chosen arm.
-            // A literal arm of a saved store is built field by field by
-            // statements, so an owned conditional field keeps the field's old
+            // Each field is stored into the arm local as a literal statement
+            // stores it; an owned conditional field keeps the field's old
             // value in a save as every owned conditional store does.
-            ValueKind::StructLit { fields, .. } if destination.saved && destination.place.is_some() => {
-                if let Some(place) = destination.place {
-                    // The field stores name the destination; the literal is
-                    // built in a statement local that then moves in whole.
-                    if let Err(error) = self.plan_literal_fields(site, place, fields, &mut operations) {
-                        self.deferred_error.get_or_insert(error);
-                    }
-                }
-            }
-            // A literal arm built field by field in an arm local stores each
-            // field as a literal statement does; the field work addresses
-            // that local, which then moves in whole.
-            ValueKind::StructLit { name, fields }
-                if destination.literal_local && destination.target.is_some() && self.literal_needs_stores(name, fields) =>
-            {
+            ValueKind::StructLit { fields, .. } if built => {
                 let local = Target::Pointee(site.clone());
                 if let Err(error) = self.plan_literal_fields_at(site, None, &local, fields, &mut operations) {
                     self.deferred_error.get_or_insert(error);
+                }
+            }
+            // A literal arm of a saved store whose fields read the destination
+            // is planned with its field stores naming the destination: the
+            // arm local's moves out of the destination's own storage are
+            // issue #324, which the plan does not reproduce.
+            ValueKind::StructLit { fields, .. } if destination.saved && destination.place.is_some() => {
+                if let Some(place) = destination.place {
+                    if let Err(error) = self.plan_literal_fields(site, place, fields, &mut operations) {
+                        self.deferred_error.get_or_insert(error);
+                    }
                 }
             }
             ValueKind::StructLit { fields, .. } => {
@@ -175,6 +185,9 @@ impl Planner<'_, '_, '_> {
             _ => self.source_clears(site, arm, &mut operations),
         }
         self.clear_temps = saved;
+        if built {
+            store(&mut operations);
+        }
         out.push(ArmPlan {
             arm: site.clone(),
             entry,
@@ -365,8 +378,10 @@ impl Planner<'_, '_, '_> {
     }
 
     /// The per-field work of a literal stored field by field into `target`,
-    /// or into the unnamed storage `whole` (a statement-local destination)
-    /// when there is no place: each field's work then addresses the whole.
+    /// or into the unnamed storage `whole` when there is no place. Storage a
+    /// literal is built in (a discard destination, an arm or return local,
+    /// an element of the caller's result) is addressed field by field, at
+    /// each field's own operand site; a staging slot is addressed whole.
     pub(super) fn plan_literal_fields_at(
         &mut self,
         site: &OperandSite,
@@ -389,7 +404,11 @@ impl Planner<'_, '_, '_> {
                 field_place.ty = field_ty.clone();
                 field_place
             });
-            let destination = field_place.clone().map_or_else(|| whole.clone(), Target::Place);
+            let destination = match (&field_place, whole) {
+                (Some(place), _) => Target::Place(place.clone()),
+                (None, Target::Pointee(_)) => Target::Pointee(field_site.clone()),
+                (None, whole) => whole.clone(),
+            };
             if matches!(field.kind, ValueKind::Conditional { .. }) {
                 let Some(recipe) = self.release(&field_site, &field_ty)? else {
                     continue;

@@ -27,7 +27,10 @@ impl Checker<'_> {
             Target::Pointee(site) if site.position == Position::Terminator && site.path.is_empty() => {
                 self.body.return_type().clone()
             }
-            Target::Pointee(_) => return false,
+            Target::Pointee(site) => match self.built_key(site) {
+                Some(_) => self.target_type(&[], target).unwrap_or_else(Ty::unknown),
+                None => return false,
+            },
         };
         ty.is_fixed_array()
     }
@@ -40,12 +43,18 @@ impl Checker<'_> {
             Target::Pointee(site) if site.position == Position::Terminator && site.path.is_empty() && path.is_empty() => {
                 Some(self.body.return_type().clone())
             }
-            Target::Pointee(site) => match self.value_at(site.block, site.position, &site.path).map(|value| &value.kind) {
-                Some(ValueKind::Unary { op: crate::ast::UnaryOp::AddressOf, operand }) => {
-                    projected_place(operand).map(|place| self.slots.place_type(&place))
+            Target::Pointee(site) => {
+                let value = self.value_at(site.block, site.position, &site.path)?;
+                match &value.kind {
+                    ValueKind::Unary { op: crate::ast::UnaryOp::AddressOf, operand } => {
+                        projected_place(operand).map(|place| self.slots.place_type(&place))
+                    }
+                    // Built storage has the type of the literal or field
+                    // stored there.
+                    _ if self.built_key(site).is_some() => Some(self.slots.value_type(value)),
+                    _ => None,
                 }
-                _ => None,
-            },
+            }
             Target::Saved(_) => None,
         }
     }
@@ -487,6 +496,9 @@ impl SiteRun<'_, '_> {
                 if let Some(ty) = self.checker.target_type(path, target) {
                     self.saved_types.borrow_mut().insert(key.clone(), ty);
                 }
+                if let Some((target, false)) = self.checker.target_key(path, target) {
+                    self.saved_targets.borrow_mut().push((key.clone(), target));
+                }
                 places.set(&key, old);
             }
             Operation::Stage { .. } | Operation::NoWork | Operation::CompareAddresses { .. } => {}
@@ -542,6 +554,27 @@ impl SiteRun<'_, '_> {
             }
         }
         places.set(&key, if lent { LENT } else { LIVE });
+        Ok(())
+    }
+
+    /// Requires an arm's emptying not to move part of storage whose old
+    /// value a live save of the statement holds: the storage keeps only a
+    /// copy of that value, so the moved part would be released again with
+    /// the save (a `take` that consumes part of the saved value is the
+    /// nested fill's work, not the arm's).
+    pub(super) fn check_arm_emptying(&self, path: &[u32], target: &Target, places: &Places) -> Result<(), Violation> {
+        let Some((key, false)) = self.checker.target_key(path, target) else {
+            return Ok(());
+        };
+        let states = places.whole(&key);
+        let saved = self
+            .saved_targets
+            .borrow()
+            .iter()
+            .any(|(slot, target)| overlaps(&key, target) && places.get(slot) & LIVE != 0);
+        if states & LENT != 0 && states & (LIVE | TRANSFERRED) == 0 && saved {
+            return Err(self.violation(Invariant::DoubleRelease));
+        }
         Ok(())
     }
 

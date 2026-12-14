@@ -227,6 +227,7 @@ impl Planner<'_, '_, '_> {
                         ValueKind::StructLit { name, fields } if self.literal_needs_stores(name, fields) => {
                             self.clear_temps = true;
                             let local = Target::Pointee(value_site.clone());
+                            ops.push(Operation::Store { target: local.clone(), transfer: true });
                             self.plan_literal_fields_at(&value_site, None, &local, fields, &mut ops)?;
                         }
                         _ => {

@@ -32,6 +32,9 @@ pub(super) struct SiteRun<'r, 'c> {
     conditionals: Vec<&'c OperandSite>,
     /// The concrete type of each save slot's old value.
     pub(super) saved_types: RefCell<BTreeMap<Key, Ty>>,
+    /// Each save slot of the statement with the storage whose old value it
+    /// holds.
+    pub(super) saved_targets: RefCell<Vec<(Key, Key)>>,
 }
 
 impl<'r, 'c> SiteRun<'r, 'c> {
@@ -43,6 +46,7 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             sites: checker.sites.get(&key).cloned().unwrap_or_default(),
             conditionals: checker.conditionals.get(&key).cloned().unwrap_or_default(),
             saved_types: RefCell::default(),
+            saved_targets: RefCell::default(),
         }
     }
 
@@ -55,6 +59,7 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             sites: Vec::new(),
             conditionals: Vec::new(),
             saved_types: RefCell::default(),
+            saved_targets: RefCell::default(),
         }
     }
 
@@ -294,12 +299,11 @@ impl<'r, 'c> SiteRun<'r, 'c> {
     fn place_arms(&self, conditionals: &[&'c OperandSite], ops: &[Operation]) -> Vec<(Option<usize>, &'c OperandSite, bool)> {
         let mut placed = Vec::new();
         for conditional in conditionals {
-            let arm_store = self.checker.plan.conditional(conditional).and_then(|plan| {
-                plan.arms.iter().flat_map(|arm| &arm.operations).find_map(|op| match op {
-                    Operation::Store { target, .. } => Some(target.clone()),
-                    _ => None,
-                })
-            });
+            let arm_store = self
+                .checker
+                .plan
+                .conditional(conditional)
+                .and_then(|plan| plan.arms.iter().find_map(|arm| arm.destination_store().cloned()));
             let exact = arm_store
                 .as_ref()
                 .and_then(|target| ops.iter().position(|op| matches!(op, Operation::Store { target: stored, .. } if stored == target)));
@@ -436,6 +440,15 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             places.set(&saved(&owner, 0), MOVED);
         };
         let fill = self.arm_fill(&arm.arm);
+        // A literal arm built in its own storage moves into the destination
+        // whole: the destination's fields take the built fields' states.
+        let built = self.checker.built_key(&arm.arm).filter(|_| {
+            arm.operations.iter().any(|op| {
+                matches!(op, Operation::Store { target: Target::Pointee(site), .. }
+                    if site.path.len() > arm.arm.path.len() && site.path.starts_with(&arm.arm.path))
+            })
+        });
+        let destination = arm.destination_store();
         let mut out = Vec::new();
         let mut stored = Vec::new();
         for (index, op) in arm.operations.iter().enumerate() {
@@ -458,14 +471,17 @@ impl<'r, 'c> SiteRun<'r, 'c> {
                     }
                 }
                 (_, Operation::Clear { target: Target::Saved(slot) }) => places.set(&saved(saves, *slot), MOVED),
-                (_, op) => self.op(
-                    saves,
-                    Step { op, later: &arm.operations[index + 1..] },
-                    &fill,
-                    &mut places,
-                    recipes,
-                    &mut stored,
-                )?,
+                (_, op) => {
+                    if let Operation::Clear { target } = op {
+                        self.check_arm_emptying(saves, target, &places)?;
+                    }
+                    self.op(saves, Step { op, later: &arm.operations[index + 1..] }, &fill, &mut places, recipes, &mut stored)?;
+                    if let (Some(built), Operation::Store { target, .. }) = (&built, op) {
+                        if destination == Some(target) {
+                            self.hand_over_built(saves, built, target, &mut places);
+                        }
+                    }
+                }
             }
             for (_, inner, _) in here {
                 places = self.arms(inner, places, recipes)?;
@@ -484,6 +500,20 @@ impl<'r, 'c> SiteRun<'r, 'c> {
         }
         out.push(places);
         Ok(out)
+    }
+
+    /// Moves a literal built in its own storage into the destination it was
+    /// stored into: each built field's states become the destination
+    /// field's, and the built storage is left moved.
+    fn hand_over_built(&self, path: &[u32], built: &Key, target: &Target, places: &mut Places) {
+        if let Some((destination, false)) = self.checker.target_key(path, target) {
+            for (fields, states) in places.below(built) {
+                let mut key = destination.clone();
+                key.fields.extend(fields);
+                places.set(&key, states);
+            }
+        }
+        places.set(built, MOVED);
     }
 
     /// The path of the site whose save slots a conditional's arms name.

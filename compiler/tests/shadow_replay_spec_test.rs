@@ -975,6 +975,106 @@ func main(): i32 {
     return 0;
 }
 "#,
+    ),    (
+        "stored_literal_arm_fixed_array_field",
+        r#"module probe.storedlitarm;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct FA { xs: String[2]; s: String; }
+struct Wrap { f: FA; n: i32; }
+func note(t: str): String { println($"note {t}"); return stringOf(t); }
+func arr(t: str): String[2] { return [stringOf(t), stringOf(t)]; }
+func eat(take f: FA): i32 { println($"eat {f.xs[0]}{f.s}"); return 1; }
+func run(ok: bool, c: bool): i32 {
+    let f: FA = ok ? FA { xs: arr("a"), s: c ? note("p") : note("q") } : FA { s: note("t"), xs: c ? arr("b") : arr("c") };
+    f = !ok ? FA { xs: arr("d"), s: note("d") } : FA { xs: arr("e"), s: c ? note("p") : note("q") };
+    let w: Wrap = Wrap { f: FA { xs: arr("i"), s: note("i") }, n: 0 };
+    w.f = ok ? FA { xs: arr("g"), s: note("g") } : FA { xs: arr("h"), s: note("h") };
+    let fs: FA[2] = [FA { xs: arr("0"), s: note("0") }, FA { xs: arr("1"), s: note("1") }];
+    let i: i32 = 1;
+    fs[i] = ok ? FA { xs: arr("j"), s: note("j") } : FA { xs: arr("k"), s: note("k") };
+    println($"{f.xs[0]}{f.s} {w.f.xs[1]}{w.f.s} {fs[1].xs[0]}{fs[1].s}");
+    return eat(ok ? FA { xs: arr("m"), s: c ? note("p") : note("q") } : FA { xs: arr("n"), s: note("n") }) - 1;
+}
+func main(): i32 {
+    return run(true, true) + run(true, false) + run(false, true);
+}
+"#,
+    ),
+    (
+        "fixed_array_return_literal_elements",
+        r#"module probe.fixedretlit;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct H { xs: String[1]; }
+struct FA { xs: String[2]; s: String; }
+func one(t: str): String[1] { return [stringOf(t)]; }
+func arr(t: str): String[2] { return [stringOf(t), stringOf(t)]; }
+func mkHs(a: str): H[2] { return [H { xs: one(a) }, H { xs: [stringOf("w")] }]; }
+func mkFs(c: bool): FA[2] {
+    let k: String = stringOf("k");
+    defer { println(k); }
+    return [FA { xs: arr("a"), s: stringOf("s") }, FA { s: stringOf("t"), xs: c ? arr("b") : arr("c") }];
+}
+func main(): i32 {
+    let h: H[2] = mkHs("h");
+    let f: FA[2] = mkFs(false);
+    println($"{h[0].xs[0]}{h[1].xs[0]} {f[0].xs[1]}{f[1].s}{f[1].xs[0]}");
+    return 0;
+}
+"#,
+    ),
+    (
+        "generic_return_literal_pinned_field",
+        r#"module probe.genretlit;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct W<T> { v: T; xs: String[1]; s: String; }
+func one(t: str): String[1] { return [stringOf(t)]; }
+func note(t: str): String { println($"note {t}"); return stringOf(t); }
+func mk<T>(c: bool, take x: T): W<T> { return W<T> { v: x, xs: one("g"), s: c ? note("p") : note("q") }; }
+func mkAll<T>(take x: T): W<T>[1] { return [W<T> { v: x, xs: one("e"), s: note("e") }]; }
+func main(): i32 {
+    let a: W<String> = mk<String>(true, stringOf("a"));
+    let b: W<i32> = mk<i32>(false, 2);
+    let e: W<String>[1] = mkAll<String>(stringOf("e"));
+    println($"{a.v}{a.s}{a.xs[0]} {b.v}{b.s} {e[0].v}{e[0].s}");
+    return 0;
+}
+"#,
+    ),    (
+        "built_literal_nested_arrays",
+        r#"module probe.builtnested;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct Inner { x: String; y: String; }
+struct G { grid: String[2][2]; inners: Inner[2]; s: String; }
+struct GW<T> { grid: T[2][2]; s: String; }
+func mkRow(k: str): String[2] { return [stringOf(k), stringOf(k)]; }
+func note(t: str): String { println($"note {t}"); return stringOf(t); }
+func mkG(c: bool): G {
+    return G { grid: [mkRow("a"), c ? mkRow("b") : [stringOf("c"), note("c")]], inners: [Inner { x: note("i"), y: c ? note("j") : note("k") }, Inner { x: stringOf("m"), y: stringOf("n") }], s: note("s") };
+}
+func mkG2(c: bool): G {
+    let k: String = stringOf("k");
+    defer { println(k); }
+    return G { s: note("s"), grid: [[stringOf("a"), note("b")], mkRow("d")], inners: [Inner { y: note("i"), x: note("j") }, Inner { x: stringOf("m"), y: c ? note("p") : note("q") }] };
+}
+func mkGW<T>(take a: T, take b: T, take c: T, take d: T): GW<T> { return GW<T> { grid: [[a, b], [c, d]], s: note("w") }; }
+func run(ok: bool, c: bool): void {
+    let g: G = ok ? G { grid: [mkRow("x"), [note("y"), stringOf("z")]], inners: [Inner { x: note("1"), y: note("2") }, Inner { x: note("3"), y: c ? note("4") : note("5") }], s: note("t") } : mkG(c);
+    g = !ok ? mkG2(c) : G { s: note("u"), grid: [c ? mkRow("v") : mkRow("w"), mkRow("q")], inners: [Inner { x: note("6"), y: note("7") }, Inner { x: note("8"), y: note("9") }] };
+    G { grid: [mkRow("d1"), [note("d2"), stringOf("d3")]], inners: [Inner { x: note("d4"), y: c ? note("d5") : note("d6") }, Inner { x: stringOf("m"), y: stringOf("n") }], s: note("ds") };
+    println($"{g.grid[1][0]}{g.inners[1].y}{g.s}");
+}
+func main(): i32 {
+    run(true, true); run(true, false); run(false, true); run(false, false);
+    let w: GW<String> = mkGW<String>(stringOf("a"), stringOf("b"), stringOf("c"), stringOf("d"));
+    let v: GW<i32> = mkGW<i32>(1, 2, 3, 4);
+    println($"{w.grid[1][0]}{w.s} {v.grid[1][1]}");
+    return 0;
+}
+"#,
     ),
 ];
 

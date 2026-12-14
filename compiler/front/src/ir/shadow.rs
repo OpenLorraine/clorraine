@@ -473,12 +473,7 @@ impl StatementWalk<'_> {
         // The arms of each conditional run at the store into its destination.
         let arm_position = |site: &OperandSite| {
             let plan = self.plan.conditional(site);
-            let target = plan.and_then(|plan| {
-                plan.arms.iter().flat_map(|arm| &arm.operations).find_map(|op| match op {
-                    Operation::Store { target, .. } => Some(target.clone()),
-                    _ => None,
-                })
-            });
+            let target = plan.and_then(|plan| plan.arms.iter().find_map(|arm| arm.destination_store().cloned()));
             target
                 .and_then(|target| ops.iter().position(|op| matches!(op, Operation::Store { target: stored, .. } if *stored == target)))
                 .or_else(|| ops.iter().position(|op| matches!(op, Operation::Store { .. })))
@@ -635,12 +630,9 @@ impl StatementWalk<'_> {
 /// Where a conditional's arms run among `ops`: at the store into the
 /// destination its arms store into, or at the first store.
 fn store_position(plan: &crate::ir::actions::BodyPlan, site: &OperandSite, ops: &[Operation]) -> Option<usize> {
-    let target = plan.conditional(site).and_then(|conditional| {
-        conditional.arms.iter().flat_map(|arm| &arm.operations).find_map(|op| match op {
-            Operation::Store { target, .. } => Some(target.clone()),
-            _ => None,
-        })
-    });
+    let target = plan
+        .conditional(site)
+        .and_then(|conditional| conditional.arms.iter().find_map(|arm| arm.destination_store().cloned()));
     target
         .and_then(|target| ops.iter().position(|op| matches!(op, Operation::Store { target: stored, .. } if *stored == target)))
         .or_else(|| ops.iter().position(|op| matches!(op, Operation::Store { .. })))

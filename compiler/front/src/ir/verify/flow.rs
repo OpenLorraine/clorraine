@@ -584,11 +584,38 @@ impl<'c> Checker<'c> {
                 }
                 let value = self.value_at(site.block, site.position, &site.path)?;
                 let ValueKind::Unary { op: UnaryOp::AddressOf, operand } = &value.kind else {
-                    return None;
+                    return self.built_key(site).map(|key| (key, false));
                 };
                 self.place_key(&projected_place(operand)?)
             }
         }
+    }
+
+    /// The storage a struct literal with no place is built in, for the
+    /// literal's own operand site or a field's at any depth: rooted at the
+    /// outermost literal of the field chain. At a field that reads storage
+    /// (a raw dereference or a projection) the site names the storage read,
+    /// whose pointee is not tracked.
+    pub(super) fn built_key(&self, site: &OperandSite) -> Option<Key> {
+        if matches!(
+            self.value_at(site.block, site.position, &site.path).map(|value| &value.kind),
+            Some(ValueKind::Unary { op: UnaryOp::Deref, .. } | ValueKind::Member { .. } | ValueKind::Index { .. })
+        ) {
+            return None;
+        }
+        let mut path = site.path.clone();
+        let mut fields = Vec::new();
+        while let Some((step, parent)) = path.split_last() {
+            let Some(ValueKind::StructLit { fields: written, .. }) =
+                self.value_at(site.block, site.position, parent).map(|value| &value.kind)
+            else {
+                break;
+            };
+            fields.insert(0, written.get(*step as usize)?.0.clone());
+            path = parent.to_vec();
+        }
+        let literal = self.value_at(site.block, site.position, &path)?;
+        matches!(literal.kind, ValueKind::StructLit { .. }).then(|| Key { root: Root::Built(path), fields })
     }
 }
 
