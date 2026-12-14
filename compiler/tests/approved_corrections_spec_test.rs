@@ -14,7 +14,9 @@
 //! from, in the function, the loop iteration or the defer body itself, were
 //! not reached and do not run. A `return` in a running defer body that the
 //! body does not take changes nothing: the exit in progress keeps its value
-//! and skips the registrations it never reached.
+//! and skips the registrations it never reached. A `return` taken in a
+//! nested defer body still runs every enclosing defer body's older reached
+//! registrations once, newest first.
 //!
 //! Switch clauses (#304): a `defer` registered directly in a `case` or
 //! `default` clause runs once when the clause completes normally, whether it
@@ -43,8 +45,9 @@
 //! without moving or releasing either arm at every instance, fixed arrays
 //! included, whether the conditional is an ordinary argument, a dot-call
 //! receiver or an argument inside a loop condition; a fresh-call arm is
-//! released exactly once. An indexed arm reads its index where it is written,
-//! before a later argument changes it. A conditional that an owned binding, a struct
+//! released exactly once. An indexed arm reads its index, and the
+//! conditional reads its condition, where they are written, before a later
+//! argument changes them. A conditional that an owned binding, a struct
 //! field or a `take` parameter receives still moves its chosen arm.
 
 use std::path::{Path, PathBuf};
@@ -564,6 +567,78 @@ func main(): i32 {
 two 11\ntwos eleven\ntwoa eleven\nin\nfour 11\nin\nfours eleven\n\
 body\nlate\ntwo 5\nbody\nlate\ntwos five\nbody\nlate\ntwoa five\nin\nlate4\nfour 5\nin\nlate4\nfours five\n";
     assert_case("defer-untaken", source, false, expected, 0);
+}
+
+/// A `return` taken in a nested `defer` body still runs the older
+/// registrations its enclosing defer bodies reached, once each and newest
+/// first, before the function leaves with the returned value: one level
+/// deep, and two levels deep where both enclosing bodies hold an older
+/// registration.
+#[test]
+fn a_return_in_a_nested_defer_body_runs_the_older_reached_registrations() {
+    let source = r#"module defernestedreturn;
+import { println } from std.io;
+func f(): i32 {
+    defer {
+        defer { println("older"); }
+        defer { return 5; }
+        println("body");
+    }
+    return 0;
+}
+func g(): i32 {
+    defer {
+        defer { println("outer older"); }
+        defer {
+            defer { println("older"); }
+            defer { return 6; }
+            println("body");
+        }
+        println("outer body");
+    }
+    return 0;
+}
+func main(): i32 {
+    let n: i32 = f();
+    println($"f {n}");
+    n = g();
+    println($"g {n}");
+    return 0;
+}
+"#;
+    assert_case("defer-nested-return", source, false, "body\nolder\nf 5\nouter body\nbody\nolder\nouter older\ng 6\n", 0);
+}
+
+/// A defer body that returns inline from a block's cleanup leaves through
+/// the reached cleanup only: the block's owned string is released once, the
+/// function's later `defer` that was never registered is skipped, and the
+/// earlier one runs. On the other paths the same body reads the string
+/// while it is alive and the reached registrations run newest first.
+#[test]
+fn a_defer_body_that_returns_from_a_block_cleanup_runs_only_reached_cleanup() {
+    let source = r#"module deferladder;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+func lad(k: i32): i32 {
+    defer { println("f1"); }
+    {
+        let s: String = stringOf("s");
+        defer { if (k == 1) { return 9; } println(s); }
+        if (k == 2) { return 2; }
+        defer { println("late"); }
+    }
+    defer { println("f2"); }
+    return 0;
+}
+func main(): i32 {
+    for (let k: i32 = 0; k < 3; k++) {
+        let n: i32 = lad(k);
+        println($"lad {n}");
+    }
+    return 0;
+}
+"#;
+    assert_case("defer-ladder", source, false, "late\ns\nf2\nf1\nlad 0\nlate\nf1\nlad 9\ns\nf1\nlad 2\n", 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -1382,6 +1457,47 @@ view 99 0\nview 99 1\nidx 2\n\
 view 10 0\nview 20 1\nidxw 2\n\
 view 99 0\nview 99 1\nidxw 2\n";
     assert_case("lend-index", &source, false, expected, 0);
+}
+
+/// A pinned lent conditional in a loop condition whose own condition reads
+/// the loop counter reads it before the later `k++` argument changes it, as
+/// the whole condition and behind `&&`: the first test chooses the first arm
+/// and the second test the second, at `T = i32` and at `T = String`, where
+/// the caller's strings stay intact and are released once.
+#[test]
+fn a_pinned_lent_conditional_reads_its_condition_first() {
+    let source = format!(
+        r#"module lendcondorder;
+import {{ println }} from std.io;
+import {{ String, stringOf }} from std.text;
+{VIEWS}func looped<T>(a: T, b: T): i32 {{
+    let k: i32 = 0;
+    while (view<T>(k == 0 ? a : b, k++) < 1) {{ }}
+    return k;
+}}
+func anded<T>(a: T, b: T): i32 {{
+    let k: i32 = 0;
+    while (k < 2 && view<T>(k == 0 ? a : b, k++) >= 0) {{ }}
+    return k;
+}}
+func main(): i32 {{
+    println($"looped {{looped<i32>(1, 2)}}");
+    println($"anded {{anded<i32>(1, 2)}}");
+    let a: String = stringOf("A");
+    let b: String = stringOf("B");
+    println($"looped {{looped<String>(a, b)}}");
+    println($"anded {{anded<String>(a, b)}}");
+    println($"{{a}} {{b}}");
+    return 0;
+}}
+"#
+    );
+    let expected = "view 1 0\nview 2 1\nlooped 2\n\
+view 1 0\nview 2 1\nanded 2\n\
+view A 0\nview B 1\nlooped 2\n\
+view A 0\nview B 1\nanded 2\n\
+A B\n";
+    assert_case("lend-cond-order", &source, false, expected, 0);
 }
 
 /// A pinned lent conditional used as a dot-call receiver is the first
