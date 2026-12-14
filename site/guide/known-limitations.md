@@ -203,6 +203,9 @@ Examples include:
   result, or a conditional of owning struct literals holding such a view is
   not traced. Store a view of a named `String`
   instead (issue #283).
+- Outside a generic body, a lent conditional with a nested fresh-call arm,
+  passed in a loop condition or on a guarded path before an update, can
+  free the caller's `String`; bind it to a local first (issue #320).
 - In a loop condition, a conditional argument followed by an update of what
   its condition reads (`vs(k == 0 ? a : b, k++)`) is evaluated after the
   update; bind the conditional to a local first (issue #315).

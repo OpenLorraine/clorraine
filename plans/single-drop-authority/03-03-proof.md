@@ -167,7 +167,10 @@ testing strategy).
   written inside a ladder rung that several exits enter (a deferred body's
   own `goto` from a rung) records once, so the planned per-exit runs of
   that body's exit can report a false difference (recording gap, to be
-  expanded per incoming exit; the C is correct).
+  expanded per incoming exit; the C is correct); likewise a flat `for`
+  loop's `break` whose initializer release is written once at the loop
+  exit's scope end, directly followed by the function's `return`, reports
+  the planned break-edge release as not written (task 5.2.5).
 - **Activation**: debug builds only. `CLORRAINE_SHADOW_CLEANUP=1` runs the
   comparison after emission and before any output is written; differences
   are printed to stderr, one per line, and the driver exits 101 without

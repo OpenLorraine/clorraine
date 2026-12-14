@@ -872,3 +872,28 @@ outside this diff: P1 E10021 false rejection after a returning defer, P2
 `p.xs = p.xs` emits no store (unused-variable -Werror), P3 `raw T` of a
 fixed-array parameter (invalid C), P4 `raw T[2]` conversion rejection — filed #316–#319 with rows
 in docs/known-limitations.md.
+
+## Phase 4 emission-integrity audit (88650303)
+
+No C change outside AR-02: the corpus emission diff (2,133 jobs) differs
+only in the approved #303 line of `examples/amiga/message-drop.clo`; 5,079
+embedded test programs (10,158 jobs) differ in 51 programs, every one
+classified to #183, #303, #304, #305, #306 or #129; 0 panics; strict builds
+on host, hosted-amiga, hosted-amiga-13 and freestanding clean apart from
+pre-existing cases; release builds ignore the shadow switches. Variant
+probes for every correction correct and ASan-clean on head. Cost
+(`wrappers.clo`, debug): +5.1 % time, +1.7 % RSS; shadow on +15 % / +10 %;
+identical C.
+
+MAJOR (comparison only, C correct): `flat(n)` — a flat `for` loop with an
+owned initializer and a taken `break` directly followed by `return` — makes
+shadow mode report the planned break-edge release as not written and exit
+101: the printer releases `s` once at the loop exit's for-init scope end for
+both the break and the false-condition path. Same shared-exit attribution
+class as RV-009; both tracked as new task 5.2.5 (expand shared releases per
+incoming exit before the switch relies on the comparison) and listed as
+blind spots in 03-03. Pre-existing, filed with rows (#320, #321): a non-generic lent
+nested conditional with a fresh arm on a guarded path or loop condition
+empties the caller's value; `let n = null;` used as an element or field
+initializer emits invalid C; the vbcc `-O1/-O2` segfault on one probe is a
+toolchain crash (not filed).

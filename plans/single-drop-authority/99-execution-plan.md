@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-14 04:43
-> **Progress**: 33/52 tasks (63%)
+> **Progress**: 33/53 tasks (62%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: `e274d5bc` (reviewed plan `23274626` plus the #291 and #306 corrections); original emission baseline `f6893613`
@@ -124,6 +124,7 @@ a green gate. Keep #147 open.
 - [ ] 5.2.2 Propagate guarded alternatives, joins and loop exits in `ir/verify/flow.rs`; check ST-08/09.
 - [ ] 5.2.3 Interpret cleanup continuations, statement owners and pending results in `ir/verify/cleanup.rs`; check ST-09.
 - [ ] 5.2.4 Wire debug verification and forcing in `driver.rs`; exercise all-build completeness separately; ST-08–10 green.
+- [ ] 5.2.5 Close the shared-exit attribution gaps of the shadow comparison: an edge written inside a ladder rung that several exits enter (phase 4 RV-009, `rung(k)`) and a flat `for` loop's `break` whose initializer release is written once at the loop exit's scope end (emission audit, `flat(n)` in 05-findings); expand such shared releases per incoming exit in `codegen/shadow.rs`, add both shapes to ST-07, and keep emitted C unchanged.
 - [ ] 5.3.1 Add determinism and bounded-loop controls; rerun shadow with verification active and apply checkpoint rules.
 
 **Verify (gate)**: `make gate BASE=<phase 5 baseline>`
