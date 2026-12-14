@@ -857,3 +857,18 @@ recorded once. The C and output are correct; recorded as a comparison
 blind spot in 03-03 and carried to phase 5 (expand an edge recorded inside a
 rung once per incoming exit before the authority switch relies on the
 comparison).
+
+## Phase 4 memory-safety audit (88650303)
+
+No new leak, double free, use-after-free or lost value at head in any
+corrected shape or its neighbors (base vs head, both helper modes, ASan,
+LSan, UBSan; approved corrections 43/43). MAJOR (documentation): the
+remaining #306 row understated the shape: it also covers guarded calls
+outside loop conditions (`&&`, `||`, `?:`) with an index arm, constant
+indexes, and a chosen parameter arm in a loop condition (use after free or
+double free); all identical to the base C. Row rewritten (docs and site) to
+state the exact trigger and consequences; #306 stays open. Pre-existing,
+outside this diff: P1 E10021 false rejection after a returning defer, P2
+`p.xs = p.xs` emits no store (unused-variable -Werror), P3 `raw T` of a
+fixed-array parameter (invalid C), P4 `raw T[2]` conversion rejection — filed #316–#319 with rows
+in docs/known-limitations.md.
