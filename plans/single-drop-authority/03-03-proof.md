@@ -346,17 +346,39 @@ testing strategy).
   lent snapshot is the lowering's record (`Origins::lent_snapshots`), and an
   adopted temporary belongs to its consumer once the consumer stores it;
   handle recipes call the declared deleter and a saved value is released by
-  a recipe of its own type; initializers are checked for consistency
-  over the planner's own records (slots, registrations, calls, kept
-  positions), not derived independently: a slot the planner never records
-  is not detected (ruled: a bounded independent check follows — every
-  fresh owned call result, template or literal in an initializer needs an
-  `Owned` slot at its position released exactly once, except the binding's
-  own value, a part moved into an enclosing literal, an argument to an
-  owning `take` formal resolved from the type table, and a value the
-  binding retains as a view; a full re-derivation would re-implement the
-  planner's walk); branch facts are also kept on temporaries, which only
-  the body writes; within those records,
+  a recipe of its own type; initializers get a bounded independent check
+  (ruled; `verify::verify_program`, which the driver calls with the loaded
+  program and sema): each binding's expression is read with the checker's
+  types, and every fresh owned call result, template or owned struct or
+  array literal needs an `Owned` slot at its source pre-order position
+  released exactly once (a second release is `double release`), except the
+  binding's own value (through `?:` arms, conversions and `unsafe`), a part
+  moved into an enclosing literal whose destination owns, an argument to a
+  `take` formal whose type owns (the callee and its modes resolved from
+  `TypeTable::function` through the module, its imports or a qualified
+  name, a bare type-parameter formal instantiated from the call's explicit
+  type argument or its argument's checked type), and a value the binding
+  retains as a view (a view field or element of the binding's value, an
+  argument lent to a call whose kept result may hold a view or pointer);
+  a lent literal may be released whole or through its owned parts; the
+  base a kept projection reads (a view binding's `mk().name`) needs its
+  slot released once or a retained slot; a field moved out of a fresh
+  struct whose other fields own nothing leaves nothing to release; and,
+  as a documented exemption (owner ruling), a fresh value lent with no mode
+  or `const` to a call whose result is itself passed to an owning `take`
+  formal may have no slot at all while the plan pins that `take` argument
+  in an adopted slot — the known leak of issue #110, which this phase does
+  not fix; a slotted value there must still be released once, and without
+  the pinned argument the shape is reported. Not
+  covered by that check: arguments of a call the type table cannot name (a
+  dot call, a call through a function value or closure) or whose formal
+  depends on a type parameter it cannot instantiate, template
+  placeholders, lambda bodies, and whether a value is really retained
+  rather than leaked (a retained slot is accepted, never required); the
+  other initializer checks judge the planner's own records (slots,
+  registrations, calls, kept positions) against each other; branch facts
+  are also kept on temporaries, which only the body writes; within those
+  records,
   initializer adoption follows each call's `take`
   modes and known formal types (`InitCall::arguments`, `formals`), and the
   owned positions a view binding keeps (`InitializerPlan::kept`, read from
@@ -386,7 +408,8 @@ testing strategy).
   known place reads only the side it selects, keeping the walk bounded.
 - Round 2 rulings (phase 5, owner, auto-design): an emptying needs a
   transfer, never a read; branch facts leave the work-list key and are
-  intersected at joins (with per-place splits on a disagreeing fact, the
+  intersected at joins (with per-place states under fact conjunctions, the
   verifier's own choice to keep the correlated-guard shapes clean);
-  initializer obligations from an independent derivation are pending the
-  owner's decision on the estimate.
+  initializer obligations come from the bounded independent check above
+  (owner ruling on the estimate: the bounded proposal, not a full
+  re-derivation); branch facts are kept on temporaries too (accepted).

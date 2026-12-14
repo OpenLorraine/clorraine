@@ -3,7 +3,7 @@
 //! two times, a jump into a deferred body, and a superseding return that
 //! does not release the pending result.
 
-use super::{verify, Invariant, Violation};
+use super::{Invariant, Violation};
 use crate::analysis::{analyze, Mode, SourceFile};
 use crate::ir::actions::{self, ActionPlan, RecipeKind};
 use crate::ir::concrete::{self, ConcreteProgram, OperandSite, Origin, Position};
@@ -27,7 +27,7 @@ fn verified(
         let program = concrete::prepare(&loaded, &sema, &ownership).expect("prepared");
         let mut plan = actions::plan(&loaded, &sema, &ownership, &program, false).expect("planned");
         plan_edit(&program, &mut plan);
-        verify(&ownership, &program, &plan, &sema.table)
+        super::verify_program(&loaded, &sema, &ownership, &program, &plan)
     })
     .expect("the test thread starts")
 }
@@ -71,7 +71,7 @@ pub(super) fn seeded(
                 .collect(),
         };
         plan_edit(&fixture, &mut plan);
-        verify(&ownership, &program, &plan, &sema.table)
+        super::verify_program(&loaded, &sema, &ownership, &program, &plan)
     })
     .expect("the test thread starts")
 }

@@ -1,0 +1,488 @@
+//! Module initializers checked against their own expressions.
+//!
+//! The initializer checks in `init` judge the planner's records against each
+//! other; a fresh owner the planner never recorded would leave them nothing
+//! to judge. This check reads each binding's expression and the checker's
+//! types instead, and finds every fresh owned value the init function makes:
+//! a call result, a template, or a struct or array literal of an owning
+//! type. Each must be accounted for by its context:
+//!
+//! - the binding's own value (through `?:` arms and conversions) is stored in
+//!   the binding;
+//! - a field or element of a literal whose destination owns is moved into
+//!   that literal;
+//! - an argument to a `take` formal whose type owns (resolved from the type
+//!   table, a type parameter instantiated from the call's explicit type
+//!   arguments or its argument's type) is consumed by the callee;
+//! - a value a view field or element of the binding's own value keeps, an
+//!   argument lent to a call whose result the binding keeps and which may
+//!   hold a view, and the position of a fresh value that a kept projection
+//!   reads (a view binding's `mk().name`) are retained by the binding: the
+//!   last needs either its slot released once or a retained slot;
+//! - a field moved out of a fresh struct whose other fields own nothing
+//!   leaves nothing to release;
+//! - a fresh value lent (with no mode or `const`) to a call whose result is
+//!   itself passed to an owning `take` formal is never released by the
+//!   initializer: the plan pins that `take` argument in an adopted slot and
+//!   gives the lent value no slot at all. This mirrors the known leak of
+//!   issue #110 (a function body releases it); the exemption holds only
+//!   while the plan has exactly that shape, so a value the plan does slot
+//!   must still be released once, and one whose `take` argument is not
+//!   pinned is reported.
+//!
+//! Every other fresh owned value is lent for the duration of the binding's
+//! evaluation and needs an `Owned` slot at its position (its number in the
+//! expression's source pre-order) that the initializer releases exactly
+//! once. A lent literal may instead be released through its parts: then
+//! each owned part it holds is accounted for the same way. A call the type table cannot name (a dot call, a call through a
+//! function value) or a formal whose type depends on a type parameter it
+//! cannot instantiate decides nothing for its arguments; neither does a
+//! template placeholder or a lambda.
+
+use std::collections::HashMap;
+
+use super::recipes::owns;
+use super::{Invariant, Violation};
+use crate::ast::{Expr, ExprKind, Item, Mode};
+use crate::ir::actions::{ActionPlan, SlotKind};
+use crate::load::{Loaded, Module};
+use crate::sema::SemaOutput;
+use crate::types::{Ty, TyKind, TypeTable};
+
+/// Where a value's ownership goes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Fate {
+    /// Stored in the binding, or moved into a literal that is.
+    Bound,
+    /// Moved into a literal that is itself lent.
+    Moved,
+    /// Consumed by a `take` formal.
+    Taken,
+    /// Kept by a view of the binding's value.
+    Retained,
+    /// Read by a projection the binding keeps: released, or retained where
+    /// the binding keeps a view into it.
+    Kept,
+    /// Lent with no mode or `const` to the call at this position, whose
+    /// result an owning `take` formal consumes (the known leak of issue
+    /// #110).
+    Unreleased(u32),
+    /// Lent while the binding is evaluated; the initializer releases it.
+    Lent,
+    /// Not decided from the expression.
+    Unknown,
+}
+
+/// Checks every module-level binding's expression against the plan.
+pub(super) fn check(loaded: &Loaded, sema: &SemaOutput, plan: &ActionPlan) -> Result<(), Violation> {
+    for (name, module) in &loaded.modules {
+        for item in &module.items {
+            let (global, value) = match item {
+                Item::GlobalLet(decl) => (&decl.name, &decl.value),
+                Item::GlobalConst(decl) => (&decl.name, &decl.value),
+                _ => continue,
+            };
+            Binding { sema, types: &sema.table, module, numbers: preorder(value), lent: Vec::new() }
+                .run(name, global, value, plan)?;
+        }
+    }
+    Ok(())
+}
+
+/// A lent fresh owner the initializer must release.
+#[derive(Debug)]
+enum Owed {
+    /// A value with no parts of its own, at its position, and what else may
+    /// account for it.
+    At(u32, Allow),
+    /// A literal at its position, released whole or through its parts.
+    Literal(u32, Allow, Vec<Owed>),
+}
+
+/// What may account for a lent fresh owner besides one release.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Allow {
+    /// Nothing else.
+    Release,
+    /// A retained slot at its position.
+    Retained,
+    /// No slot at all, while the call at this position is pinned in an
+    /// adopted slot (the known leak of issue #110).
+    Unslotted(u32),
+}
+
+/// One binding's walk.
+struct Binding<'s> {
+    sema: &'s SemaOutput,
+    types: &'s TypeTable,
+    module: &'s Module,
+    /// The source pre-order number of every node of the expression.
+    numbers: HashMap<usize, u32>,
+    /// The lent fresh owners, in source pre-order.
+    lent: Vec<Owed>,
+}
+
+impl Binding<'_> {
+    fn run(mut self, module: &str, global: &str, value: &Expr, plan: &ActionPlan) -> Result<(), Violation> {
+        self.visit(value, Fate::Bound);
+        if self.lent.is_empty() {
+            return Ok(());
+        }
+        let function = format!("{module}::{global}");
+        let init = plan.initializers().iter().find(|init| init.module == module && init.global == global);
+        // The most releases any owned slot at a position gets, or `None` when
+        // the position has no owned slot; whether it has a retained slot; and
+        // whether it has any slot.
+        let slots = |occurrence: u32| -> Slots {
+            let Some(init) = init else {
+                return Slots::default();
+            };
+            let survivors = plan.module_releases(module);
+            let at = || init.slots().iter().filter(move |slot| slot.id.occurrence == occurrence);
+            Slots {
+                released: at()
+                    .filter(|slot| slot.kind == SlotKind::Owned)
+                    .map(|slot| init.releases().iter().chain(survivors).filter(|id| **id == slot.id).count())
+                    .max(),
+                retained: at().any(|slot| slot.kind == SlotKind::Retained),
+                adopted: at().any(|slot| slot.kind == SlotKind::Adopted),
+                any: at().next().is_some(),
+            }
+        };
+        fn settle(owed: &Owed, slots: &dyn Fn(u32) -> Slots) -> Result<(), (Invariant, u32)> {
+            let (at, allow, parts) = match owed {
+                Owed::At(at, allow) => (*at, *allow, None),
+                Owed::Literal(at, allow, parts) => (*at, *allow, Some(parts)),
+            };
+            let here = slots(at);
+            match (here.released, allow, parts) {
+                (Some(1), _, _) => Ok(()),
+                (Some(count), _, _) if count > 1 => Err((Invariant::DoubleRelease, at)),
+                (None, Allow::Retained, _) if here.retained => Ok(()),
+                (None, Allow::Unslotted(call), _) if !here.any && slots(call).adopted => Ok(()),
+                (None, _, Some(parts)) => parts.iter().try_for_each(|part| settle(part, slots)),
+                _ => Err((Invariant::MissingDrop, at)),
+            }
+        }
+        for owed in &self.lent {
+            if let Err((invariant, occurrence)) = settle(owed, &slots) {
+                let position = format!("initializer {occurrence} slot 0");
+                return Err(Violation { invariant, function, position });
+            }
+        }
+        Ok(())
+    }
+
+    /// The checker's type of `expr`.
+    fn ty(&self, expr: &Expr) -> Ty {
+        self.sema.expr_types.get(&(expr as *const Expr as usize)).cloned().unwrap_or_else(Ty::unknown)
+    }
+
+    /// True when a value of `ty` is a fresh owner the initializer accounts for.
+    fn owning(&self, ty: &Ty) -> bool {
+        !ty.is_unknown() && !crate::types::contains_param(ty) && owns(self.types, ty)
+    }
+
+    /// The position of `expr` when it is a lent fresh owner.
+    fn owed(&self, expr: &Expr, fate: Fate) -> Option<u32> {
+        if matches!(fate, Fate::Lent | Fate::Kept | Fate::Unreleased(_)) && self.owning(&self.ty(expr)) {
+            self.numbers.get(&(expr as *const Expr as usize)).copied()
+        } else {
+            None
+        }
+    }
+
+    /// Records the fate of a fresh owner with no parts at `expr`.
+    fn fresh(&mut self, expr: &Expr, fate: Fate) {
+        if let Some(at) = self.owed(expr, fate) {
+            self.lent.push(Owed::At(at, allow(fate)));
+        }
+    }
+
+    /// Visits a literal's parts, each with its fate; a lent literal owes
+    /// itself, or every owned part it holds.
+    fn literal(&mut self, expr: &Expr, fate: Fate, parts: Vec<(&Expr, Fate)>) {
+        let owed = self.owed(expr, fate);
+        let start = self.lent.len();
+        for (part, fate) in parts {
+            self.visit(part, fate);
+        }
+        if let Some(at) = owed {
+            let parts = self.lent.split_off(start);
+            self.lent.push(Owed::Literal(at, allow(fate), parts));
+        }
+    }
+
+    /// The fate of a part stored in a slot of type `slot` of a literal whose
+    /// own fate is `fate`: moved where the slot owns, kept by a view
+    /// otherwise.
+    fn part(&self, slot: Option<Ty>, fate: Fate) -> Fate {
+        let owning = slot.is_none_or(|ty| ty.is_unknown() || crate::types::contains_param(&ty) || owns(self.types, &ty));
+        match (owning, fate) {
+            (true, Fate::Bound) => Fate::Bound,
+            (true, Fate::Moved | Fate::Taken) => Fate::Moved,
+            // The parts of a lent literal are released with it.
+            (true, Fate::Lent | Fate::Unreleased(_)) => Fate::Lent,
+            (true, Fate::Kept) => Fate::Kept,
+            (false, Fate::Bound | Fate::Kept) => Fate::Retained,
+            (false, Fate::Lent | Fate::Moved | Fate::Taken | Fate::Unreleased(_)) => Fate::Lent,
+            (_, other) => other,
+        }
+    }
+
+    fn visit(&mut self, expr: &Expr, fate: Fate) {
+        let expr = strip_unsafe(expr);
+        match &expr.kind {
+            ExprKind::Conditional { condition, then_value, else_value } => {
+                self.visit(condition, Fate::Lent);
+                self.visit(then_value, fate);
+                self.visit(else_value, fate);
+            }
+            ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => self.visit(value, fate),
+            ExprKind::Call { args, .. } if self.sema.type_casts.contains(&(expr as *const Expr as usize)) => {
+                for arg in args {
+                    self.visit(&arg.value, fate);
+                }
+            }
+            ExprKind::Call { callee, type_args, args } => {
+                self.fresh(expr, fate);
+                let mut fates = self.argument_fates(callee, type_args, args);
+                // A result the binding keeps may hold a view into what the
+                // call was lent: the binding retains it.
+                if matches!(fate, Fate::Bound | Fate::Retained | Fate::Kept) && self.keeps_view(&self.ty(expr)) {
+                    for formal in &mut fates {
+                        if *formal == Fate::Lent {
+                            *formal = Fate::Retained;
+                        }
+                    }
+                    if fates.is_empty() {
+                        fates = vec![Fate::Unknown; args.len()];
+                    }
+                }
+                // What this call is lent with no mode or `const`, when an
+                // owning `take` formal consumes its result, is the known
+                // leak of issue #110.
+                if fate == Fate::Taken {
+                    if let Some(at) = self.numbers.get(&(expr as *const Expr as usize)).copied() {
+                        let plain = self.plain_lends(callee);
+                        for (formal, plain) in fates.iter_mut().zip(plain) {
+                            if *formal == Fate::Lent && plain {
+                                *formal = Fate::Unreleased(at);
+                            }
+                        }
+                    }
+                }
+                if let ExprKind::Member { base, .. } = &strip_unsafe(callee).kind {
+                    let receiver = if fates.len() == args.len() + 1 { fates[0] } else { Fate::Unknown };
+                    self.visit(base, receiver);
+                }
+                let offset = fates.len().saturating_sub(args.len());
+                for (index, arg) in args.iter().enumerate() {
+                    let fate = fates.get(offset + index).copied().unwrap_or(Fate::Unknown);
+                    self.visit(&arg.value, fate);
+                }
+            }
+            ExprKind::IntrinsicCall { args, .. } => {
+                for arg in args {
+                    self.visit_any(arg, Fate::Lent);
+                }
+            }
+            ExprKind::Template(pieces) => {
+                self.fresh(expr, fate);
+                for piece in pieces {
+                    if let crate::ast::TemplatePiece::Placeholder(inner) = piece {
+                        self.visit(inner, Fate::Unknown);
+                    }
+                }
+            }
+            ExprKind::StructLiteral { fields, .. } => {
+                let ty = self.ty(expr);
+                let parts = fields
+                    .iter()
+                    .map(|field| (&field.value, self.part(self.types.instance_field(&ty, &field.name), fate)))
+                    .collect();
+                self.literal(expr, fate, parts);
+            }
+            ExprKind::ArrayLiteral { elements, fill } => {
+                let element = match self.ty(expr).kind {
+                    TyKind::Array { element, .. } => Some(*element),
+                    _ => None,
+                };
+                let part = self.part(element, fate);
+                let parts = elements.iter().chain(fill.as_deref()).map(|element| (element, part)).collect();
+                self.literal(expr, fate, parts);
+            }
+            // A projection reads part of its base; the rest is released.
+            ExprKind::Member { base, name } => {
+                let fate = self.projected(expr, fate, || {
+                    let base_ty = self.ty(base);
+                    let TyKind::Struct(record, _) = &base_ty.kind else {
+                        return true;
+                    };
+                    let fields = self.types.struct_fields(record).map(<[_]>::to_vec).unwrap_or_default();
+                    fields.iter().any(|(field, _)| {
+                        field != name && self.types.instance_field(&base_ty, field).is_none_or(|ty| self.owning(&ty))
+                    })
+                });
+                self.visit(base, fate);
+            }
+            ExprKind::Index { base, index } => {
+                let fate = self.projected(expr, fate, || true);
+                self.visit(base, fate);
+                self.visit(index, Fate::Lent);
+            }
+            ExprKind::Lambda { .. } => {}
+            _ => crate::own::for_each_child(expr, |child| self.visit(child, Fate::Lent)),
+        }
+    }
+
+    /// True when a value of `ty` may hold a view or a pointer into other
+    /// storage.
+    fn keeps_view(&self, ty: &Ty) -> bool {
+        ty.is_unknown() || self.types.reaches_storage(ty, true)
+    }
+
+    /// The fate of the base of a projection whose own fate is `fate`: kept
+    /// where the binding keeps a view the projection reads, nothing to
+    /// release where the projected value moves out and `residual` says the
+    /// rest owns nothing, released otherwise.
+    fn projected(&self, expr: &Expr, fate: Fate, residual: impl Fn() -> bool) -> Fate {
+        let ty = self.ty(expr);
+        match fate {
+            Fate::Bound | Fate::Retained | Fate::Kept if self.keeps_view(&ty) => Fate::Kept,
+            Fate::Bound | Fate::Moved | Fate::Taken if self.owning(&ty) && !residual() => Fate::Moved,
+            Fate::Unknown => Fate::Unknown,
+            _ => Fate::Lent,
+        }
+    }
+
+    /// Visits an intrinsic's argument, whatever its syntactic form.
+    fn visit_any(&mut self, arg: &crate::ast::IntrinsicArg, fate: Fate) {
+        if let crate::ast::IntrinsicArg::Expr(expr) = arg {
+            self.visit(expr, fate);
+        }
+    }
+
+    /// The fate of each formal of a call, receiver first, or nothing when
+    /// the type table cannot name the callee.
+    fn argument_fates(&self, callee: &Expr, type_args: &[crate::ast::Type], args: &[crate::ast::Arg]) -> Vec<Fate> {
+        let Some(signature) = self.signature(callee) else {
+            return Vec::new();
+        };
+        if signature.modes.len() != signature.params.len() {
+            return Vec::new();
+        }
+        let receiver = usize::from(matches!(strip_unsafe(callee).kind, ExprKind::Member { .. }));
+        let names: Vec<String> = signature.type_params.iter().map(|param| param.name.clone()).collect();
+        let argument = |index: usize| -> Option<&Expr> { index.checked_sub(receiver).and_then(|at| args.get(at)).map(|arg| &arg.value) };
+        let receiver_expr = match &strip_unsafe(callee).kind {
+            ExprKind::Member { base, .. } => Some(&**base),
+            _ => None,
+        };
+        // The concrete type a type parameter stands for at this call: an
+        // explicit type argument, or the type of an argument whose formal is
+        // that parameter.
+        let instantiate = |name: &str| -> Option<Ty> {
+            let index = names.iter().position(|known| known == name)?;
+            if let Some(written) = type_args.get(index) {
+                let ty = crate::types::resolve_ty(written, &[], self.types);
+                return (!ty.is_unknown()).then_some(ty);
+            }
+            signature.params.iter().enumerate().find_map(|(at, formal)| match &formal.kind {
+                TyKind::Param(param) if param == name => {
+                    let value = if at < receiver { receiver_expr } else { argument(at) }?;
+                    let ty = self.ty(value);
+                    (!ty.is_unknown()).then_some(ty)
+                }
+                _ => None,
+            })
+        };
+        signature
+            .params
+            .iter()
+            .zip(&signature.modes)
+            .map(|(formal, mode)| {
+                let formal = match &formal.kind {
+                    TyKind::Param(name) => instantiate(name),
+                    _ if crate::types::contains_param(formal) => None,
+                    _ => Some(formal.clone()),
+                };
+                match (mode, formal) {
+                    (Mode::Take, Some(formal)) if owns(self.types, &formal) => Fate::Taken,
+                    (Mode::Take, Some(_)) => Fate::Lent,
+                    (Mode::Take, None) => Fate::Unknown,
+                    _ => Fate::Lent,
+                }
+            })
+            .collect()
+    }
+
+    /// For each formal of a call, receiver first, whether it is declared
+    /// with no mode or `const`.
+    fn plain_lends(&self, callee: &Expr) -> Vec<bool> {
+        self.signature(callee)
+            .map(|signature| signature.modes.iter().map(|mode| matches!(mode, Mode::None | Mode::Const)).collect())
+            .unwrap_or_default()
+    }
+
+    /// The signature of a call's callee: a function of this module, an
+    /// imported one, a qualified one, or the function a dot call names.
+    fn signature(&self, callee: &Expr) -> Option<&crate::types::FuncSig> {
+        let name = match &strip_unsafe(callee).kind {
+            ExprKind::Name(name) => name.clone(),
+            ExprKind::Member { name, .. } => name.clone(),
+            ExprKind::Qualified(qualified) => {
+                let (last, path) = qualified.segments.split_last()?;
+                return self.types.function(&path.join("."), last);
+            }
+            _ => return None,
+        };
+        if let Some(found) = self.types.function(&self.module.name, &name) {
+            return Some(found);
+        }
+        let import = self.module.imports.iter().find(|import| import.local == name && !import.poisoned)?;
+        self.types.function(&import.module, &import.original)
+    }
+}
+
+/// What may account for a lent fresh owner of `fate` besides one release.
+fn allow(fate: Fate) -> Allow {
+    match fate {
+        Fate::Kept => Allow::Retained,
+        Fate::Unreleased(call) => Allow::Unslotted(call),
+        _ => Allow::Release,
+    }
+}
+
+/// The slots a plan gives one position of an initializer.
+#[derive(Default)]
+struct Slots {
+    /// The most releases any owned slot there gets; `None` with no owned slot.
+    released: Option<usize>,
+    /// A retained slot is there.
+    retained: bool,
+    /// An adopted slot is there.
+    adopted: bool,
+    /// Any slot is there.
+    any: bool,
+}
+
+/// The expression below any `unsafe` wrappers.
+fn strip_unsafe(mut expr: &Expr) -> &Expr {
+    while let ExprKind::Unsafe(inner) = &expr.kind {
+        expr = inner;
+    }
+    expr
+}
+
+/// The source pre-order number of every node of an initializer expression.
+fn preorder(value: &Expr) -> HashMap<usize, u32> {
+    fn visit(expr: &Expr, numbers: &mut HashMap<usize, u32>) {
+        let next = numbers.len() as u32;
+        numbers.insert(expr as *const Expr as usize, next);
+        crate::own::for_each_child(expr, |child| visit(child, numbers));
+    }
+    let mut numbers = HashMap::new();
+    visit(value, &mut numbers);
+    numbers
+}

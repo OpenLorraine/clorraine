@@ -1242,3 +1242,96 @@ aliases, and individual array elements; initializer obligations are checked
 for consistency over the planner's records, not derived independently
 (RV2-003, owner ruling pending). Known limitations: unchanged (the verifier
 runs only in debug builds and changed no emitted C).
+
+## Verifier: bounded independent initializer check
+
+Owner ruling on RV2-003: the bounded proposal, not a full re-derivation.
+`ir/verify/init_exprs.rs` reads each module binding's expression with the
+checker's types (`SemaOutput::expr_types`, `type_casts`) and the type table,
+never the planner's walk or `InitCall`. A new entry point,
+`verify::verify_program(loaded, sema, ownership, program, plan)`, runs it
+before the existing checks; the debug driver and the unit-test helpers call
+it. `verify::verify` keeps its signature (the specification suite calls it),
+and the backend ALLOWLIST is unchanged (the driver reaches the verifier
+directly, not through the backend facade).
+
+Each fresh owned value (a call result, a template, an owned struct or array
+literal) gets a fate from its context:
+- **Bound**: the binding's own value, through `?:` arms, conversions and `unsafe`.
+- **Moved**: a part of a literal whose destination owns.
+- **Taken**: an argument to a `take` formal whose type owns. The callee comes
+  from `TypeTable::function` through the module, its imports or a qualified
+  name; a bare type-parameter formal is instantiated from the explicit type
+  argument or the argument's checked type.
+- **Retained**: a view field or element of the binding's value, or an argument
+  lent to a call whose kept result may hold a view or pointer
+  (`TypeTable::reaches_storage`).
+- **Kept**: the base a kept projection reads (a view binding's `mk().name`):
+  its slot is released once, or a retained slot holds it.
+- **Lent**: everything else, which needs an `Owned` slot at its source
+  pre-order position released exactly once. A lent literal may instead be
+  released through its owned parts.
+
+A field moved out of a fresh struct whose other fields own nothing leaves
+nothing to release. Arguments of calls the table cannot name, formals that
+depend on an uninstantiable type parameter, template placeholders and
+lambda bodies decide nothing (03-03 lists these).
+
+Seeds (`ir/verify/seeds_init.rs`), all red against b6015281 (a scratch
+export with only the test hook and the seed module added) and green now:
+`let n: i32 = size(stringOf("abc"));` with its owned slot and release
+removed; `let n: usize = len($"ab{k}");` with its slot removed; `let n: i32
+= width(P { a: stringOf("q") });` with the literal part's slot removed.
+
+### Reports and classification
+
+| Run | Jobs | Class | Ruling |
+|---|---:|---|---|
+| sweep r1 | 28 (14 programs) | lent arguments of a view-returning call the binding keeps (`view(stringOf(…))`, `toCString(…)`, `address(…)`, `pick(c ? stringOf(…) : maybe(…))`); kept projections of a fresh literal (`Grid { … }.rows[0][0]` into a `str`), whose kept element is `Retained`; a field taken from a struct whose other fields own nothing (`consume(mkBox().name)`) | verifier false positives, fixed (Retained/Kept fates, residual rule); 28/28 clean on re-run |
+| workspace | 1 test | `initializer_actions_spec_test::an_unbound_borrow_inside_a_consumed_initializer_argument_keeps_its_known_leak`: `let n0: i32 = consume(copyTok(tok(1)));` reports `missing drop in spec.initactions.unbound::n0 at initializer 4 slot 0`. `tok(1)` is lent to `copyTok` and the plan has no slot for it | **real plan defect, documented: issue #110** (known-limitations row "A module-level initializer that passes a `take` argument computed from a temporary it only reads …"). The spec test pins the leak. Owner ruling: exempt exactly this shape, do not fix #110 in this phase (see below) |
+
+### The #110 exemption (owner ruling)
+
+Fixing #110 would change emitted C outside the approved corrections and a
+spec test's pinned output, so the check exempts exactly the documented
+shape: inside a module initializer, a fresh owned value lent with no mode or
+`const` to a call whose result is itself passed to an owning `take` formal.
+The exemption holds only while the plan has the shape the planner produces
+for it today: the lent value has no slot at all, and the outer `take`
+argument is pinned in an `Adopted` slot. A value the plan does slot there
+must still be released exactly once, and a literal lent there with no slot
+is still checked through its parts when the pin is missing. Controls
+(`ir/verify/seeds_init.rs`, `String` stand-ins for the spec's `Tok`):
+`let n1: i32 = size(copy(stringOf("b")));` plans both values as `Owned`
+and released (not like #110), and dropping the inner value's slot is
+reported as `missing drop`; in `let n0: i32 = consume(copy(stringOf("a")));`
+(the #110 shape), dropping the pinned `take` argument's slot makes the shape
+no longer hold, and the unslotted inner value is reported as `missing
+drop`. Neither control is planned like #110 today, so the exemption was not
+widened.
+
+### Evidence
+
+Host, debug build in `build/tmp/host-target`; base = b6015281 export built
+separately (its only edits are `cfg(test)`).
+
+- Verifier unit tests 45/45 (`cargo test -p clc-front --lib verify`),
+  including the three seeds and the two #110 controls;
+  `initializer_actions_spec_test` 15/15.
+- With the #110 exemption: embedded sweep (shadow on, both modes): 10,520
+  jobs, 0 reports. Corpus (4 profiles x both modes + JSON): 2,133 jobs, 0
+  internal errors. Fuzz 0–255 x 4 profiles x both modes: 2,048 jobs, 0
+  internal errors.
+- `cargo test --workspace --no-fail-fast`: 6,003 passed, 3 failed, 10
+  ignored, 491 s; the 3 failures are the host-environment
+  `editor_sources_spec_test` failures (`vamos` not on PATH); no `IR
+  verifier` text in the log. (Before the exemption the #110 test was a
+  fourth failure.)
+- Emitted C: `cdiff.py` b6015281 vs head, 10,520 jobs, 0 differ (before
+  and after the exemption).
+- Cost, debug `clc`, median of 3, b6015281 -> head: `wrappers.clo` 22.81 /
+  414,116 KB -> 22.63 / 413,852 KB (within noise); nested `defer` D=6 2.58 ->
+  2.70 s.
+
+Known limitations: unchanged (#110 stays as documented; the verifier
+exempts exactly its shape, per the owner ruling).

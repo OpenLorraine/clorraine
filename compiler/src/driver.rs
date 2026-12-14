@@ -258,7 +258,7 @@ pub fn run(args: Vec<String>) -> i32 {
                 let verified = if verifier_fault_requested() {
                     crate::ir::verify::verify_with_fault(ownership, &program, &plan, &sema.table)
                 } else {
-                    crate::ir::verify::verify(ownership, &program, &plan, &sema.table)
+                    crate::ir::verify::verify_program(loaded, sema, ownership, &program, &plan)
                 };
                 if let Err(violation) = verified {
                     panic!("internal compiler error: {violation}");

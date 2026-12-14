@@ -374,6 +374,13 @@ impl ActionPlan {
         &mut self.initializers
     }
 
+    /// The releases at the end of each module's initialization, for a test
+    /// that drops one.
+    #[cfg(test)]
+    pub(crate) fn module_releases_mut(&mut self) -> &mut Vec<(String, Vec<SlotId>)> {
+        &mut self.module_releases
+    }
+
     /// The body plan list, for a test that drops a body's plan.
     #[cfg(test)]
     pub(crate) fn body_list_mut(&mut self) -> &mut Vec<BodyPlan> {

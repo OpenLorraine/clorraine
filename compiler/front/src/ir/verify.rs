@@ -33,6 +33,7 @@
 mod cleanup;
 mod flow;
 mod init;
+mod init_exprs;
 mod ops;
 mod reads;
 mod recipes;
@@ -44,6 +45,8 @@ mod seeds;
 mod seeds_more;
 #[cfg(test)]
 mod seeds_review;
+#[cfg(test)]
+mod seeds_init;
 #[cfg(test)]
 mod seeds_values;
 #[cfg(test)]
@@ -141,6 +144,32 @@ pub fn verify(
         verify_body(ownership, body_plan, &context, &mut recipes, body)?;
     }
     Ok(())
+}
+
+/// Checks a planned program the way the compiler does before emission:
+/// everything [`verify`] checks, and each module initializer's expression,
+/// read from the source and the checker's types, against the slots the plan
+/// gives its fresh owners.
+///
+/// # Errors
+///
+/// Returns the first violation, the same one for the same input.
+///
+/// # Example
+///
+/// ```ignore
+/// verify::verify_program(loaded, sema, ownership, &program, &plan)
+///     .unwrap_or_else(|violation| panic!("internal compiler error: {violation}"));
+/// ```
+pub fn verify_program(
+    loaded: &crate::load::Loaded,
+    sema: &crate::sema::SemaOutput,
+    ownership: &OwnershipOutput,
+    program: &ConcreteProgram,
+    plan: &ActionPlan,
+) -> Result<(), Violation> {
+    init_exprs::check(loaded, sema, plan)?;
+    verify(ownership, program, plan, &sema.table)
 }
 
 /// Requires one body plan per prepared body: a body with no plan would be
