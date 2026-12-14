@@ -2756,7 +2756,7 @@ impl<'a> Emitter<'a> {
     /// recurse, so a literal with one owning place leaf is skipped whole.
     fn arm_roots_at_place(&self, value: &Value) -> bool {
         match &value.kind {
-            ValueKind::Place(_) => self.needs_drop(&value.ty),
+            ValueKind::Place(_) => self.needs_drop(&self.substitute(&value.ty)),
             ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
                 self.arm_roots_at_place(base)
             }
@@ -3198,10 +3198,18 @@ impl<'a> Emitter<'a> {
         // A module initializer never walks an arm eagerly, so the arm's
         // element stores run their own checks too.
         let saved_walked_guards = std::mem::replace(&mut self.init_walked_guards, false);
+        // Each arm's work is recorded under its arm, at the conditional's own
+        // operand site.
+        let saved = self.shadow_enter_arms(then_value);
+        self.shadow_push_arm(1);
         self.emit_struct_value_store_arm(target_c, ty, then_value);
+        self.shadow_pop_arm();
         self.push("    } else {");
+        self.shadow_push_arm(2);
         self.emit_struct_value_store_arm(target_c, ty, else_value);
+        self.shadow_pop_arm();
         self.push("    }");
+        self.shadow_restore(saved);
         self.init_fill_guards_emitted = saved_fill_guards;
         self.init_walked_guards = saved_walked_guards;
     }

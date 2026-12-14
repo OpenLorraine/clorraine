@@ -36,6 +36,9 @@ pub(super) struct ArmDestination<'d> {
     /// True when the destination is a fixed array, whose every storage arm
     /// may name it through another spelling.
     pub(super) fixed_array: bool,
+    /// True when each arm is stored by the per-arm struct store, which builds
+    /// a literal arm that needs stores field by field before it moves in.
+    pub(super) literal_local: bool,
 }
 
 impl Planner<'_, '_, '_> {
@@ -144,6 +147,17 @@ impl Planner<'_, '_, '_> {
                     // The field stores name the destination; the literal is
                     // built in a statement local that then moves in whole.
                     if let Err(error) = self.plan_literal_fields(site, place, fields, &mut operations) {
+                        self.deferred_error.get_or_insert(error);
+                    }
+                }
+            }
+            // A literal arm the per-arm struct store builds field by field
+            // stores each field as a literal statement does.
+            ValueKind::StructLit { name, fields }
+                if destination.literal_local && destination.target.is_some() && self.literal_needs_stores(name, fields) =>
+            {
+                if let Some(target) = destination.target {
+                    if let Err(error) = self.plan_literal_fields_at(site, None, target, fields, &mut operations) {
                         self.deferred_error.get_or_insert(error);
                     }
                 }
@@ -390,6 +404,7 @@ impl Planner<'_, '_, '_> {
                         place: field_place.as_ref(),
                         element: false,
                         fixed_array: field_ty.is_fixed_array(),
+                        literal_local: false,
                     },
                 );
                 ops.push(Operation::Store { target: destination, transfer: true });

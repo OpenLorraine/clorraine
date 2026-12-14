@@ -561,14 +561,6 @@ impl StatementWalk<'_> {
             }
             let mut arm_guard = guard.to_vec();
             arm_guard.extend_from_slice(&arm.arm.path[site.path.len()..]);
-            // The planned sites inside the arm whose nearest enclosing site
-            // lies outside it run first, on the arm's path.
-            for child in self.sites.iter().copied().filter(|child| {
-                child.path.starts_with(&arm.arm.path)
-                    && self.owner(child).is_none_or(|owner| !owner.path.starts_with(&arm.arm.path))
-            }) {
-                self.push(events, child, &arm_guard);
-            }
             // A conditional nested in the arm runs on the arm's path, where
             // the arm stores into its destination, or first.
             let nested: Vec<(Option<usize>, &OperandSite)> = self
@@ -578,6 +570,23 @@ impl StatementWalk<'_> {
                 .filter(|nested| self.parent_conditional(nested).is_some_and(|(parent, path)| parent == site && path == arm.arm.path))
                 .map(|nested| (store_position(self.plan, nested, &arm.operations), nested))
                 .collect();
+            // The planned sites inside the arm whose nearest enclosing site
+            // lies outside it run first, on the arm's path; those inside a
+            // nested conditional's arm run with that arm instead.
+            let in_nested_arm = |child: &OperandSite| {
+                nested.iter().any(|(_, nested)| {
+                    child.path.len() > nested.path.len()
+                        && child.path.starts_with(&nested.path)
+                        && matches!(child.path[nested.path.len()], 1 | 2)
+                })
+            };
+            for child in self.sites.iter().copied().filter(|child| {
+                child.path.starts_with(&arm.arm.path)
+                    && self.owner(child).is_none_or(|owner| !owner.path.starts_with(&arm.arm.path))
+                    && !in_nested_arm(child)
+            }) {
+                self.push(events, child, &arm_guard);
+            }
             for (_, nested) in nested.iter().filter(|(position, _)| position.is_none()) {
                 self.push_arms(events, nested, &arm_guard);
             }

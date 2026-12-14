@@ -36,7 +36,7 @@ use super::state::Places;
 /// starts at most [`PARTITIONS`] partitions, and none once it has folded a
 /// path (a fold that merges two partitions frees a slot that is never
 /// refilled); a fold always removes at least one fact from the partition it
-/// chooses (the path carries none of that partition's facts in full, or it
+/// chooses (the path does not carry all of that partition's facts, or it
 /// would have joined it), so a key's facts only shrink after its last new
 /// partition; a merge removes a partition; and a join only grows place
 /// states, which form a finite lattice. Every queue entry follows such a

@@ -201,6 +201,7 @@ impl Planner<'_, '_, '_> {
                                 place: None,
                                 element: false,
                                 fixed_array: false,
+                                literal_local: false,
                             },
                         );
                         ops.push(Operation::Store { target: result, transfer: true });

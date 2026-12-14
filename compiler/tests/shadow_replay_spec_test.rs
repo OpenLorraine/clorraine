@@ -901,6 +901,31 @@ func main(): i32 {
 }
 "#,
     ),
+    (
+        "discard_generic_struct_conditional",
+        r#"module probe.discardgeneric;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct W<T> { v: T; s: String; }
+struct Box { name: String; n: i32; }
+func dis<T>(ok: bool, c: bool, take x: T, take y: T): T {
+    ok ? W<T> { v: x, s: c ? stringOf("p") : stringOf("q") } : W<T> { v: y, s: stringOf("z") };
+    return x;
+}
+func run(ok: bool, c: bool): void {
+    let r: String = dis<String>(ok, c, stringOf("xx"), stringOf("y"));
+    let n: i32 = dis<i32>(ok, c, 4, 5);
+    let b: Box = dis<Box>(ok, c, Box { name: stringOf("bx"), n: 1 }, Box { name: stringOf("by"), n: 2 });
+    println($"[{r}] {n} [{b.name}] {b.n}");
+}
+func main(): i32 {
+    run(true, true);
+    run(true, false);
+    run(false, false);
+    return 0;
+}
+"#,
+    ),
 ];
 
 /// A loop whose step clause calls a function, with an owned `String`

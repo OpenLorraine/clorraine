@@ -283,7 +283,7 @@ the printer actually commits.
 | function.rs 612 | none: unread-local marker is rendering | — |
 | function.rs 888–930 | `CompareAddresses`, identical-place `NoWork`, `Clear` | `stores.rs` `plan_move` |
 | function.rs 1029–1037 | pointee `SaveOld`/`ReleaseSaved` or `Release`, `CompareAddresses` | `stores.rs` `plan_store_pointer` |
-| function.rs 1162–1276, 2640, 2657 | discard destination `Release` (literal with a store-only field, fixed-array call or closure call, fresh fixed-array arm, fresh struct conditional); owning place arm stays a read | `discards.rs` |
+| function.rs 1162–1276, 2640, 2657 | discard destination `Release` (literal with a store-only field, fixed-array call or closure call, fresh fixed-array arm, fresh struct conditional); a struct conditional whose arms can both be stored plans each arm's store into the destination (a literal arm that needs stores field by field, its owned conditional fields saved per field) before the release; owning place arm stays a read | `discards.rs`, `conditionals.rs` |
 | function.rs 1405 | none: the lowering binds every owning statement-call result to a temporary, so a result-less call owns nothing | `stores.rs` `plan_call` |
 | function.rs 1669, 1919, 2226–2523, 3236–3358 | old-value `Release`, `Stage`, `SaveOld`/`ReleaseSaved`, fixed-array and conditional replacement, literal-field pointee `Clear` | `stores.rs` `plan_assign` |
 | function.rs 2014–2146, 3021–3025, 3378–4063, 4378–4632 | place, field, pointee and arm `Clear` lists; consumed `take` sources | `stores.rs` `source_clears`, `plan_move_out`, `plan_move_out_value` |

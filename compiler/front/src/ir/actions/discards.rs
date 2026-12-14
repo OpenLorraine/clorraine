@@ -70,6 +70,24 @@ impl Planner<'_, '_, '_> {
             self.plan_discard_arms(&value_site, value, &ty)?;
         }
         let mut ops = Vec::new();
+        // A struct conditional whose arms can both be stored is stored into
+        // the empty destination through the chosen arm, before the
+        // destination is released.
+        if let (Some(_), TyKind::Struct(..), ValueKind::Conditional { .. }) = (recipe, &ty.kind, &value.kind) {
+            self.plan_arms(
+                &value_site,
+                value,
+                super::conditionals::ArmDestination {
+                    target: Some(&destination),
+                    saved: false,
+                    place: None,
+                    element: false,
+                    fixed_array: false,
+                    literal_local: true,
+                },
+            );
+            ops.push(Operation::Store { target: destination.clone(), transfer: true });
+        }
         // A literal is built in the destination field by field, each field
         // moving its source, before the destination is released.
         if let (Some(_), ValueKind::StructLit { fields, .. }) = (recipe, &value.kind) {

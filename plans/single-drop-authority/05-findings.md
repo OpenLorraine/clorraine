@@ -1471,3 +1471,104 @@ separately (its only edits are `cfg(test)`).
   within the impl test's bound.
 
 Known limitations: unchanged.
+
+## Approved correction #322
+
+Owner ruling: #322 is approved for correction in this change. In a generic
+body, a discarded struct conditional whose arm reads a `T` place chose the
+safe discard path at `T = String`, because the emitter's
+`arm_roots_at_place` tested `needs_drop` on the unsubstituted `T`, which is
+never droppable. So the arm moved the caller's `x` into the discard
+destination and released it, and `return x` returned an emptied value. The
+fix substitutes the type first (`needs_drop(&self.substitute(&value.ty))`).
+
+| Change | Why | Proof |
+|---|---|---|
+| `function.rs` `arm_roots_at_place` substitutes | the approved correction: an owning instance's `T` place is an owning place, so the statement takes the read-only fallback, as the same function written with the concrete type does | the two generic cases in `approved_corrections_spec_test` (red at `6813446f`) and the concrete control |
+| `discards.rs`, `conditionals.rs` (`ArmDestination.literal_local`) | a generic instance at a duplicable `T` takes the safe path, which stores the chosen arm into the destination (`emit_struct_conditional_assign`): a literal arm that needs stores is built field by field in an arm local, and an owned conditional field saves the field, moves its chosen arm in, and releases the save. The plan had only the destination's release | `g.clo` shadow differences at `6813446f`: 9 in `dis<String>`, 6 in `dis<i32>`; with these changes, 2 in `dis<i32>`; with the manifest fix below, 0 |
+| `function.rs` `emit_struct_conditional_assign` | shadow recording of each arm under its arm path at the conditional's own site; writes no C | as above |
+| `ir/shadow.rs` `push_arms` | manifest double attribution, not a planner defect: for arm `[0,1]` of the discarded conditional, the walk listed every planned site in the arm whose owner lies outside it, which included the fills inside the nested field conditional `[0,1,1]`'s arms. The nested conditional's own `push_arms` then listed them again under `[1,1]`/`[1,2]`. Sites inside a nested conditional's arm now run only with that arm, as `push`'s `in_arm` already did for a site's own conditionals | the last 2 differences (`Release Temp(0)`/`Temp(1)` planned twice, written once) are gone; the g.clo shapes in `shadow_replay_spec_test` `EMBEDDED` (25 shadow lines at `6813446f` per helper mode, 0 at head) |
+
+### Audit of the discard decision path
+
+`struct_conditional_discard_safe`, `struct_arm_discard_safe` and
+`discard_arm_needs_dest` reach a type test only through
+`arm_roots_at_place`, whose single `needs_drop` (the `Place` case) is the
+fixed call; every other case recurses on structure. The struct-conditional
+callees (`emit_struct_conditional_assign`, `emit_struct_value_store_arm`,
+`struct_literal_needs_stores`, `emit_struct_literal_fields`,
+`emit_fixed_array_conditional_discard`, `emit_fixed_array_arm_source_move`)
+and the discard helpers in `guards.rs` (`emit_discard_effects`,
+`emit_statement_discard_fill`) substitute before `needs_drop`, or receive a
+substituted type. No other unsubstituted `needs_drop` or `duplicable` call
+is on this path.
+
+One other unsubstituted test sits on the discard path:
+`Statement::Discard` checks `value.ty.is_fixed_array()` before substituting.
+A discarded `ok ? mk<T>(y) : x;` at `T = String[2]` therefore takes the plain
+`(void)(…)` form while the planner plans the fixed-array discard (4 shadow
+differences, already present at `6813446f`). The C is valid and the run
+is correct under ASan. Substituting would change the C of generic
+fixed-array instances, which no ruling approves, so it is filed as #323
+together with a non-generic disagreement found by the same probes: a
+returned literal with an owned fixed-array field (`return W { v: v, … }`,
+`v: String[2]`), where the emitter releases the empty `__cl_ret.v` and the
+plan does not list it.
+
+### Probes
+
+Shadow comparison on, both helper modes, each program built with
+`-fsanitize=address,undefined` and run (LeakSanitizer on) over all eight
+`ok`/`c`/`d` combinations. Nine shapes, each at `T = String`, `i32` and a
+struct with an owned field, plus a concrete twin of each:
+
+- the #322 shape;
+- a nested conditional arm;
+- a nested field conditional;
+- a call arm;
+- a call inside a field conditional's arm;
+- a nested conditional with a call arm and a literal arm;
+- a place arm of `W<T>`;
+- a literal written out of declaration order;
+- nested conditionals on both sides.
+
+All 108 compile runs agree and verify clean, every run returns the
+caller's `x` intact, and there are no sanitizer reports. The same nine
+shapes at `T = String[2]` and `i32[2]` agree too, except the two
+pre-existing #323 shapes. The generic `String` and struct instances print
+exactly what their concrete twins print. That includes the #312 skips,
+because both now take the fallback. The generic `i32` instance evaluates
+every arm, while its concrete twin skips calls inside a nested arm or a
+conditional field (the #312 fallback through a materialized arm, C
+unchanged from base; noted on #312, and the known-limitations row is
+corrected).
+
+### Evidence
+
+Host, debug build in `build/tmp/host-target`. The base is a `git archive`
+of `6813446f`, built separately in `build/tmp/base322-target`.
+
+- `cargo test --workspace --no-fail-fast`: 6,021 passed, 3 failed, 10
+  ignored. The 3 failures are the host-environment `editor_sources_spec_test`
+  failures (`vamos` not on PATH). The log has no `IR verifier` text and no
+  shadow difference.
+- `approved_corrections_spec_test` 46/46, `ir_verifier_spec_test` 26/26 (also
+  26/26 with `--release`), `ir_verifier_impl_test` 6/6,
+  `backend_boundary_spec_test` 67/67, `clc-front` lib 540/540, and
+  `shadow_replay_spec_test` 8/8 (1 ignored), 9/9 with `--include-ignored`.
+- Embedded sweep (shadow comparison on, both helper modes): 10,542 jobs, 0
+  reports, 0 shadow differences. Corpus (4 profiles x both modes + JSON),
+  shadow on: 2,133 jobs, 0 internal errors. Fuzz 0–255 x 4 profiles x both
+  modes, shadow on: 2,048 jobs, 0 internal errors.
+- `make emission-diff BASE=6813446f`: 2,133 jobs identical, 0 panics.
+- Emitted C, `cdiff.py` `6813446f` vs head over the 10,542 sweep jobs: 2
+  differ, both the new `EMBEDDED` g.clo program, one per helper mode. Only
+  `dis<String>` and `dis<Box>` change: the safe store into the discard
+  destination, which moved and freed `x` and `y`, becomes the read-only
+  fallback their concrete twins take. `dis<i32>` is byte-identical. This is
+  the approved correction.
+
+Known limitations: the #312 row in `docs/known-limitations.md` and its site
+summary are corrected. A call inside an arm that is itself a conditional is
+skipped too, and at a generic instance the rule follows `T`. #322 itself
+needs no row.

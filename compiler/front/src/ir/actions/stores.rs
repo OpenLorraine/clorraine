@@ -52,6 +52,7 @@ impl Planner<'_, '_, '_> {
                     place: Some(target),
                     element: element_target,
                     fixed_array: ty.is_fixed_array(),
+                    literal_local: false,
                 },
             );
             return Ok(Some(vec![
@@ -342,6 +343,7 @@ impl Planner<'_, '_, '_> {
                     place: saved.as_ref(),
                     element: true,
                     fixed_array: ty.is_fixed_array(),
+                    literal_local: false,
                 },
             );
             return Ok(vec![
@@ -476,6 +478,7 @@ impl Planner<'_, '_, '_> {
                         place: None,
                         element: false,
                         fixed_array: false,
+                        literal_local: false,
                     },
                 );
             }
@@ -547,6 +550,7 @@ impl Planner<'_, '_, '_> {
                                 place: place.as_ref(),
                                 element: false,
                                 fixed_array: true,
+                                literal_local: false,
                             },
                         );
                         ops.push(Operation::Store { target: destination, transfer: true });
@@ -589,6 +593,7 @@ impl Planner<'_, '_, '_> {
                         place: place.as_ref(),
                         element: false,
                         fixed_array: false,
+                        literal_local: false,
                     },
                 );
                 ops.push(Operation::Store { target: destination, transfer: true });
