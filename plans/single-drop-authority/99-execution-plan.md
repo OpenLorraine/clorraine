@@ -118,6 +118,7 @@ a green gate. Keep #147 open.
 ## Phase 5: Verifier
 
 > **Reasoning**: xhigh — detect missing ownership work on branches and loops
+> **Phase baseline tree**: cccac92ec4bb54f7f50747281e5391be1505b064
 
 - [ ] 5.1.1 [spec-author] Write ST-08/09 hand-built graph tests and ST-10 driver forcing in `ir_verifier_spec_test.rs`; run red.
 - [ ] 5.2.1 Derive independent obligations and place states in `ir/verify.rs` (03-03, AR-06); check sibling recipe coverage, initializer pin deletion, transfer and read failures.

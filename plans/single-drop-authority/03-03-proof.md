@@ -262,3 +262,38 @@ later exit-boundary `missing drop` check.
 Validate against ST-08–10 and review this section against spec 17 §§4–6
 before execution. This verifies ownership of concrete IR places; it does not
 establish validity of arbitrary raw aliases or repair front-end loan analysis.
+
+### Phase 5 interface (runtime, AR-06)
+
+Recorded at phase 5 start so the specification tests and the implementation
+share one contract (AI, delegated by --auto-design: internal architecture and
+testing strategy).
+
+- Module `clc_front::ir::verify` (`clc::ir::verify`), compiled in every build
+  so release tests can drive it with directly constructed input; the driver
+  calls it only under `cfg(debug_assertions)`, so release `clc` pays nothing.
+- `verify(ownership: &OwnershipOutput, program: &ConcreteProgram, plan:
+  &ActionPlan, types: &TypeTable) -> Result<(), Violation>` checks every
+  concrete body and initializer plan in manifest order and returns the first
+  deterministic violation.
+- `Violation { invariant: Invariant, function: String, position: String }`.
+  `Invariant::{MissingDrop, ReadAfterMove, DoubleRelease,
+  MissingSourceEmptying, LiveOverwrite, InvalidCleanupContinuation}` with
+  `name()` returning `missing drop`, `read after move`, `double release`,
+  `missing source emptying`, `live overwrite`, `invalid cleanup
+  continuation`. `function` is `module::name`, plus `<key>` for an instance,
+  or `lambda <site>` (plus `<key>`) for a lifted lambda, or
+  `module::global` for an initializer. `position` is `block B statement I`,
+  `block B terminator`, or `initializer <occurrence> slot <slot>`.
+  `Display` writes `IR verifier: <invariant> in <function> at <position>`.
+- The driver (debug builds) runs `verify` after `actions::plan` and before
+  emission; a violation panics with `internal compiler error: {violation}`
+  (exit 101, no `-o` file). `CLORRAINE_FORCE_IR_VERIFIER=1` (debug builds
+  only) injects a deterministic fault so the panic path is testable; release
+  builds ignore it.
+- Test-only mutation (hidden from docs): `ActionPlan::bodies_mut()` and
+  `BodyPlan::operations_mut(site) -> Option<&mut Vec<Operation>>`, so a test
+  can remove one operation of one instance; graphs are mutated through the
+  lowered `OwnershipOutput` before planning, as the phase 3 tests do.
+- Missing or unresolved decisions stay `actions::PlanningError` (all
+  builds), separate from the verifier.
