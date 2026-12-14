@@ -321,6 +321,12 @@ impl BodyPlan {
         &mut self.results
     }
 
+    /// The exit cleanups, for a test that drops or reorders one.
+    #[cfg(test)]
+    pub(crate) fn cleanups_mut(&mut self) -> &mut Vec<ExitCleanup> {
+        &mut self.cleanups
+    }
+
     /// The operations at one site, for a test that changes one decision.
     #[doc(hidden)]
     pub fn operations_mut(&mut self, site: &OperandSite) -> Option<&mut Vec<Operation>> {

@@ -123,6 +123,12 @@ pub struct InitCall {
     pub receiver_offset: u32,
     /// Every formal's declared mode, in formal order, receiver first.
     pub modes: Vec<Mode>,
+    /// The expression each formal receives, in formal order, receiver
+    /// first; a receiver spelled as a binding path has none.
+    pub arguments: Vec<Option<Span>>,
+    /// The formal types, receiver first, with the call's explicit type
+    /// arguments applied, where they are known.
+    pub formals: Vec<Ty>,
 }
 
 /// The emptying of a position an owned slot holds, written right after the
@@ -155,6 +161,7 @@ pub struct InitializerPlan {
     releases: Vec<SlotId>,
     calls: Vec<InitCall>,
     clears: Vec<InitClear>,
+    kept: Vec<InitClear>,
 }
 
 impl InitializerPlan {
@@ -185,6 +192,18 @@ impl InitializerPlan {
         &mut self.releases
     }
 
+    /// The slots, for a test that changes what one of them is.
+    #[cfg(test)]
+    pub(crate) fn slots_mut(&mut self) -> &mut Vec<InitSlot> {
+        &mut self.slots
+    }
+
+    /// The emptied positions, for a test that removes one.
+    #[cfg(test)]
+    pub(crate) fn clears_mut(&mut self) -> &mut Vec<InitClear> {
+        &mut self.clears
+    }
+
     /// Every call whose callee has formals, in evaluation order.
     pub fn calls(&self) -> &[InitCall] {
         &self.calls
@@ -193,6 +212,14 @@ impl InitializerPlan {
     /// The `Owned` slots in the order the initializer takes them over.
     pub fn registered(&self) -> &[SlotId] {
         &self.registered
+    }
+
+    /// The owned positions of fresh values a view binding's stored value
+    /// keeps, read from the binding's own expression (the member and element
+    /// chain down to the fresh value): each must be emptied before the
+    /// fresh value is released.
+    pub fn kept(&self) -> &[InitClear] {
+        &self.kept
     }
 
     /// The positions of owned slots the initializer empties, in the order it
@@ -265,6 +292,7 @@ pub(super) fn plan(
             } else {
                 registered.iter().rev().cloned().collect()
             };
+            let kept = kept_positions(sema, &module.name, &name, &global, value);
             initializers.push(InitializerPlan {
                 module: module.name.clone(),
                 global: name,
@@ -276,6 +304,7 @@ pub(super) fn plan(
                 releases,
                 calls,
                 clears,
+                kept,
             });
         }
         survivors.reverse();
@@ -322,6 +351,51 @@ fn deleter_error(module: &str, global: &str, handle: &str) -> super::PlanningErr
     }
 }
 
+/// The owned positions a view binding keeps of the fresh value its
+/// expression projects: the member and constant-element chain from the
+/// binding's expression down to its root, spelled as an emptied position of
+/// the root's first slot, when the projected position itself owns storage.
+fn kept_positions(sema: &SemaOutput, module: &str, global: &str, declared: &Ty, value: &Expr) -> Vec<InitClear> {
+    if !crate::borrow::is_view_like(declared) || !owns(sema, &expr_type(sema, value)) {
+        return Vec::new();
+    }
+    let numbers = preorder(value);
+    let mut expr = strip_unsafe(value);
+    let mut steps = Vec::new();
+    loop {
+        match &expr.kind {
+            ExprKind::Member { base, name } => {
+                steps.push(format!(".{name}"));
+                expr = strip_unsafe(base);
+            }
+            ExprKind::Index { base, index } => {
+                steps.push(match strip_unsafe(index).kind {
+                    ExprKind::Int(position, _) => format!("[{position}]"),
+                    _ => "[?]".to_owned(),
+                });
+                expr = strip_unsafe(base);
+            }
+            _ => break,
+        }
+    }
+    let Some(occurrence) = numbers.get(&(expr as *const Expr as usize)) else {
+        return Vec::new();
+    };
+    if steps.is_empty() {
+        return Vec::new();
+    }
+    steps.reverse();
+    vec![InitClear {
+        slot: SlotId {
+            module: module.to_owned(),
+            global: global.to_owned(),
+            occurrence: *occurrence,
+            slot: 0,
+        },
+        path: steps.concat(),
+    }]
+}
+
 /// The source pre-order number of every expression of an initializer.
 fn preorder(value: &Expr) -> HashMap<usize, u32> {
     fn visit(expr: &Expr, numbers: &mut HashMap<usize, u32>) {
@@ -338,15 +412,22 @@ fn preorder(value: &Expr) -> HashMap<usize, u32> {
 /// pre-order: a call is recorded before its arguments are evaluated.
 fn collect_calls(loaded: &Loaded, sema: &SemaOutput, module: &Module, value: &Expr) -> Vec<InitCall> {
     fn visit(loaded: &Loaded, sema: &SemaOutput, module: &Module, expr: &Expr, calls: &mut Vec<InitCall>) {
-        if let ExprKind::Call { callee, type_args, .. } = &expr.kind {
+        if let ExprKind::Call { callee, type_args, args } = &expr.kind {
             if !sema.type_casts.contains(&(expr as *const Expr as usize)) {
                 if let Some(target) = resolve_call(loaded, sema, module, callee, type_args) {
                     if !target.modes.is_empty() {
+                        let receiver = match target.receiver {
+                            Receiver::None => Vec::new(),
+                            Receiver::Expr(base) => vec![Some(base.span)],
+                            Receiver::Path => vec![None],
+                        };
                         calls.push(InitCall {
                             span: expr.span,
                             kind: target.kind,
                             receiver_offset: u32::from(!matches!(target.receiver, Receiver::None)),
                             modes: target.modes,
+                            arguments: receiver.into_iter().chain(args.iter().map(|arg| Some(arg.value.span))).collect(),
+                            formals: target.formals,
                         });
                     }
                 }

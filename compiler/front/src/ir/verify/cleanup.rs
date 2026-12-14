@@ -1,14 +1,19 @@
 //! Exits: scope cleanup, `defer` continuations, returns and pending results.
 //!
-//! An exit's cleanup runs the drops its scope registers and the `defer`
-//! blocks the path reached, newest first. The reached blocks are derived from
-//! the registrations the path itself passed, in the order it passed them, and
-//! compared with the planned steps: a missing, extra or reordered block, a
+//! The exits are the graph's own: every `ScopeExit` and `ScopeEnd` marker and
+//! every normal exit the lowering recorded must have exactly one planned
+//! cleanup. An exit's cleanup runs the drops its scope registers and the
+//! `defer` blocks the path reached, in one strictly descending registration
+//! order (CL-3). The drops are the graph's `Drop` registrations of the scope;
+//! the reached blocks are derived from the registrations the path itself
+//! passed, in the order it passed them. A missing, extra or reordered step, a
 //! run the lowering recorded for a registration the path never reached, or a
-//! deferred body entered other than through its activation is an invalid
-//! continuation. A running `defer` body's normal tail resumes the exit's
-//! remaining (older) steps; a jump out of the body abandons them. Once the
-//! steps are done, every owner the scope is responsible for must be empty.
+//! deferred body entered or left other than through its activation is an
+//! invalid continuation. A running `defer` body's normal tail resumes the
+//! exit's remaining (older) steps; a jump out of the body abandons them. Once
+//! the steps are done, every owner the scope is responsible for must be
+//! empty, and when the function returns every owner of every scope must be,
+//! with no reached `defer` left unrun.
 //!
 //! A value return stores its value into the pending result before the
 //! return's cleanup runs. A later return (from a `defer` body that runs in
@@ -40,13 +45,14 @@ impl<'c> Checker<'c> {
         let exit = &self.plan.cleanups()[index];
         let position = self.point(exit.at.block, exit.at.index);
         if from == 0 {
-            self.check_defers(index, continuation, &position)?;
+            self.check_steps(index, continuation, &position)?;
         }
         for (step_index, step) in exit.steps.iter().enumerate().skip(from) {
             match step {
                 CleanupStep::Drop(site) => {
                     let ops = self.plan.operations(site).unwrap_or_default();
                     let run = SiteRun::drop_site(self, site);
+                    run.check_release(ops)?;
                     for op in ops {
                         run.drop_op(op, places, recipes)?;
                     }
@@ -85,13 +91,46 @@ impl<'c> Checker<'c> {
         Ok(None)
     }
 
-    /// Requires an exit to run exactly the `defer` blocks of its scope that
-    /// the path reached, newest first, and the lowering's recorded runs at
-    /// the exit to name reached registrations.
-    fn check_defers(&self, index: usize, continuation: &Continuation, position: &str) -> Result<(), Violation> {
+    /// Requires an exit to run exactly the drops its scope registers and the
+    /// `defer` blocks of its scope that the path reached, in strictly
+    /// descending registration order with the `defer` blocks newest first by
+    /// the path's own order, and the lowering's recorded runs at the exit to
+    /// name reached registrations.
+    fn check_steps(&self, index: usize, continuation: &Continuation, position: &str) -> Result<(), Violation> {
         let exit = &self.plan.cleanups()[index];
         let invalid = || self.violation(Invariant::InvalidCleanupContinuation, position.to_owned());
         let reached: Vec<_> = continuation.reached.iter().filter(|reached| reached.scope == exit.scope).collect();
+        // Every step's registration order, from the graph's own records.
+        let mut orders = Vec::with_capacity(exit.steps.len());
+        let mut dropped = std::collections::BTreeSet::new();
+        for step in &exit.steps {
+            let order = match step {
+                CleanupStep::Drop(site) => match self.statement(site) {
+                    Some(crate::ir::Statement::Drop { scope, order, .. }) if *scope == exit.scope => {
+                        dropped.insert(*order);
+                        *order
+                    }
+                    _ => return Err(invalid()),
+                },
+                CleanupStep::Defer { block, order, .. } => {
+                    if !reached.iter().any(|reached| reached.entry == *block && reached.order == *order) {
+                        return Err(invalid());
+                    }
+                    *order
+                }
+            };
+            orders.push(order);
+        }
+        if orders.windows(2).any(|pair| pair[0] <= pair[1]) {
+            return Err(invalid());
+        }
+        let registered = self.drop_orders.get(&exit.scope).cloned().unwrap_or_default();
+        if registered.difference(&dropped).next().is_some() {
+            return Err(self.violation(Invariant::MissingDrop, position.to_owned()));
+        }
+        if dropped.difference(&registered).next().is_some() {
+            return Err(invalid());
+        }
         let expected: Vec<BlockId> = reached.iter().rev().map(|reached| reached.entry).collect();
         let planned: Vec<BlockId> = exit
             .steps
@@ -141,6 +180,69 @@ impl<'c> Checker<'c> {
         Ok(())
     }
 
+    /// Requires every exit the graph marks or the lowering recorded, in a
+    /// block some path reaches, to have exactly one planned cleanup, and no
+    /// planned cleanup to stand for an exit the graph does not have. A scope
+    /// left without its cleanup keeps its owners (`missing drop`) or skips
+    /// its `defer` blocks (`invalid cleanup continuation`).
+    pub(super) fn check_exits(&self) -> Result<(), Violation> {
+        let mut expected = std::collections::BTreeSet::new();
+        for (block, data) in self.graph.blocks.iter().enumerate() {
+            if self.plan.unreached(block) {
+                continue;
+            }
+            for (index, instr) in data.statements.iter().enumerate() {
+                if let crate::ir::Statement::ScopeExit { scope } | crate::ir::Statement::ScopeEnd { scope } = instr.statement {
+                    expected.insert((block, index + 1, scope));
+                }
+            }
+        }
+        for exit in &origins::of(self.graph).scope_exits {
+            if !self.plan.unreached(exit.at.block) {
+                expected.insert((exit.at.block, exit.at.index, exit.scope));
+            }
+        }
+        let planned: std::collections::BTreeSet<_> = self
+            .plan
+            .cleanups()
+            .iter()
+            .filter(|exit| !self.plan.unreached(exit.at.block))
+            .map(|exit| (exit.at.block, exit.at.index, exit.scope))
+            .collect();
+        if let Some((block, index, scope)) = expected.difference(&planned).next() {
+            let owns = self.obligations.get(scope).is_some_and(|owners| !owners.is_empty());
+            let invariant = if owns { Invariant::MissingDrop } else { Invariant::InvalidCleanupContinuation };
+            return Err(self.violation(invariant, self.point(*block, *index)));
+        }
+        if let Some((block, index, _)) = planned.difference(&expected).next() {
+            return Err(self.violation(Invariant::InvalidCleanupContinuation, self.point(*block, *index)));
+        }
+        Ok(())
+    }
+
+    /// Requires, where the function returns, every owner of every scope to
+    /// be empty and every reached `defer` to have run.
+    pub(super) fn check_path_end(&self, block: BlockId, places: &Places, continuation: &Continuation) -> Result<(), Violation> {
+        let position = format!("block {block} terminator");
+        for owners in self.obligations.values() {
+            if owners.iter().any(|key| places.whole(key) & LIVE != 0) {
+                return Err(self.violation(Invariant::MissingDrop, position));
+            }
+        }
+        if !continuation.reached.is_empty() {
+            return Err(self.violation(Invariant::InvalidCleanupContinuation, position));
+        }
+        Ok(())
+    }
+
+    /// The statement at a root site.
+    fn statement(&self, site: &OperandSite) -> Option<&crate::ir::Statement> {
+        let Position::Statement(index) = site.position else {
+            return None;
+        };
+        self.graph.blocks.get(site.block)?.statements.get(index).map(|instr| &instr.statement)
+    }
+
     /// The innermost deferred body holding `block`.
     fn innermost_body(&self, block: BlockId) -> Option<(BlockId, BlockId)> {
         self.defers
@@ -160,11 +262,13 @@ impl<'c> Checker<'c> {
         work: &mut Work,
         recipes: &mut Coverage<'_>,
     ) -> Result<(), Violation> {
+        // A normal tail outside a running deferred body continues nowhere.
+        let invalid = || self.violation(Invariant::InvalidCleanupContinuation, format!("block {block} terminator"));
         let Some(body) = self.innermost_body(block) else {
-            return Ok(());
+            return Err(invalid());
         };
         let Some(frame) = continuation.frames.pop() else {
-            return Ok(());
+            return Err(invalid());
         };
         if frame.range != body {
             return Err(self.violation(Invariant::InvalidCleanupContinuation, format!("block {block} terminator")));
@@ -178,7 +282,13 @@ impl<'c> Checker<'c> {
 
     /// A return: its reads, the release of a superseded pending result, its
     /// planned work, and the store of its value into the result.
-    pub(super) fn run_return(&self, block: BlockId, places: &mut Places, recipes: &mut Coverage<'_>) -> Result<(), Violation> {
+    pub(super) fn run_return(
+        &self,
+        block: BlockId,
+        places: &mut Places,
+        facts: &[(String, bool)],
+        recipes: &mut Coverage<'_>,
+    ) -> Result<(), Violation> {
         let Terminator::Return { value, .. } = &self.graph.blocks[block].terminator else {
             return Ok(());
         };
@@ -188,7 +298,7 @@ impl<'c> Checker<'c> {
         if value.is_some() && owned && self.supersedes(block, &root) {
             SiteRun::drop_site(self, &root).release(&result, places)?;
         }
-        self.run_statement(block, Position::Terminator, places, recipes)?;
+        self.run_statement(block, Position::Terminator, places, facts, recipes)?;
         // The value is stored by the return's planned work, by its arms, or
         // here.
         let into_result =

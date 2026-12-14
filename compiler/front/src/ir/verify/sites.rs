@@ -8,67 +8,32 @@
 //! storage it addresses, and a store, a release or a save that breaks an
 //! ownership rule is reported at the statement.
 
-use super::flow::{projected_place, Checker};
-use super::recipes::{owns, same_type, Coverage};
-use super::state::{Key, Places, Root, LENT, LIVE, MOVED, RELEASED, TRANSFERRED, ZERO};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
+use super::flow::Checker;
+use super::ops::{saved, Fill, Step};
+use super::recipes::Coverage;
+use super::state::{Key, Places, LIVE, MOVED};
 use super::{Invariant, Violation};
 use crate::ast::BinaryOp;
 use crate::ir::actions::{ArmEntry, ArmPlan, Operation, Target};
 use crate::ir::concrete::{OperandSite, Position};
-use crate::ir::{Place, PlaceBase, Statement, Terminator, ValueKind};
+use crate::ir::ValueKind;
 use crate::types::Ty;
-
-impl Checker<'_> {
-    /// True when an operation's storage is a fixed array.
-    fn fixed_array_target(&self, target: &Target) -> bool {
-        let ty = match target {
-            Target::Place(place) => self.slots.place_type(place),
-            Target::Temp(temp) => self.body.temp_types().get(*temp as usize).cloned().unwrap_or_else(Ty::unknown),
-            Target::Saved(_) => return false,
-            Target::Pointee(site) if site.position == Position::Terminator && site.path.is_empty() => {
-                self.body.return_type().clone()
-            }
-            Target::Pointee(_) => return false,
-        };
-        ty.is_fixed_array()
-    }
-}
-
-/// True when `key` is a field of storage the site already stored as a
-/// whole: a value built field by field after its store, whose fields are
-/// still empty.
-fn under_construction(stored: &[Key], key: &Key) -> bool {
-    stored
-        .iter()
-        .any(|whole| whole.root == key.root && key.fields.len() > whole.fields.len() && key.fields.starts_with(&whole.fields))
-}
-
-/// How a site's store treats the value it stores.
-#[derive(Default)]
-pub(super) struct Fill {
-    /// The consumer adopts the value, so a refill does not release the
-    /// previous one.
-    adopting: bool,
-    /// The owned place the stored value reads and the site leaves full: a
-    /// snapshot of it for an adopting fill, otherwise a transfer out of it
-    /// that a later move-out completes.
-    source: Option<Key>,
-}
-
-/// The key of a save or staging slot of the site at `path`; two sites of
-/// one statement never share a slot.
-pub(super) fn saved(path: &[u32], slot: u32) -> Key {
-    Key::root(Root::Saved(path.to_vec(), slot))
-}
 
 /// The planned work of one statement or terminator.
 pub(super) struct SiteRun<'r, 'c> {
-    checker: &'r Checker<'c>,
-    root: &'r OperandSite,
+    pub(super) checker: &'r Checker<'c>,
+    pub(super) root: &'r OperandSite,
     /// The planned sites of the statement, by path.
     sites: Vec<&'c OperandSite>,
     /// The owned conditionals of the statement.
     conditionals: Vec<&'c OperandSite>,
+    /// The tracked places the statement reads or consumes.
+    pub(super) consumed: Vec<Key>,
+    /// The concrete type of each save slot's old value.
+    pub(super) saved_types: RefCell<BTreeMap<Key, Ty>>,
 }
 
 impl<'r, 'c> SiteRun<'r, 'c> {
@@ -79,18 +44,27 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             root,
             sites: checker.sites.get(&key).cloned().unwrap_or_default(),
             conditionals: checker.conditionals.get(&key).cloned().unwrap_or_default(),
+            consumed: checker.consumed(root),
+            saved_types: RefCell::default(),
         }
     }
 
     /// The work of a site with no nested work, such as a scope drop's
     /// registration.
     pub(super) fn bare(checker: &'r Checker<'c>, root: &'r OperandSite) -> Self {
-        Self { checker, root, sites: Vec::new(), conditionals: Vec::new() }
+        Self {
+            checker,
+            root,
+            sites: Vec::new(),
+            conditionals: Vec::new(),
+            consumed: Vec::new(),
+            saved_types: RefCell::default(),
+        }
     }
 
     /// Applies one operation of the site itself.
     pub(super) fn apply(&self, op: &Operation, places: &mut Places, recipes: &mut Coverage<'_>) -> Result<(), Violation> {
-        self.op(&[], op, &Fill::default(), places, recipes, &mut Vec::new())
+        self.op(&[], Step { op, later: &[] }, &Fill::default(), places, recipes, &mut Vec::new())
     }
 
     /// The report position of the statement.
@@ -98,7 +72,7 @@ impl<'r, 'c> SiteRun<'r, 'c> {
         Checker::position(self.root)
     }
 
-    fn violation(&self, invariant: Invariant) -> Violation {
+    pub(super) fn violation(&self, invariant: Invariant) -> Violation {
         self.checker.violation(invariant, self.position())
     }
 
@@ -174,6 +148,11 @@ impl<'r, 'c> SiteRun<'r, 'c> {
 
     /// Runs the site at `path` with the work nested in it.
     pub(super) fn site(&self, path: &[u32], places: Places, recipes: &mut Coverage<'_>) -> Result<Places, Violation> {
+        let site = OperandSite { block: self.root.block, position: self.root.position, path: path.to_vec() };
+        let ops = self.checker.plan.operations(&site).unwrap_or_default();
+        if self.unwritten(path, ops) {
+            return Ok(places);
+        }
         let conditionals = self.conditionals_of(path);
         let arm_paths: Vec<Vec<u32>> = conditionals
             .iter()
@@ -192,20 +171,50 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             places = self.maybe(path, &child.path, places, recipes)?;
         }
         self.mark_transfers(path, &mut places);
-        let site = OperandSite { block: self.root.block, position: self.root.position, path: path.to_vec() };
-        let ops = self.checker.plan.operations(&site).unwrap_or_default();
         // Each conditional's arms run where the site stores the value they
         // store, or first when the site stores nothing they store.
         let placed = self.place_arms(&conditionals, ops);
         for (_, conditional, _) in placed.iter().filter(|(at, _, _)| at.is_none()) {
             places = self.arms(conditional, places, recipes)?;
         }
-        let fill = self.fill(path, ops);
+        let fill = self.fill(path);
         let mut finished = Vec::new();
         self.ops(path, ops, 0, &placed, &fill, places, &mut finished, recipes)?;
         let mut joined = finished.pop().unwrap_or_default();
         for other in &finished {
             joined.join(other);
+        }
+        // The graph fills an owned place here: the plan must store the value,
+        // or it is lost.
+        if let Some(filled) = self.graph_fill(path) {
+            let into = |op: &Operation| {
+                matches!(op, Operation::Store { target, .. }
+                    if self.checker.target_key(path, target).is_some_and(|(key, _)| key == filled))
+            };
+            let armed = conditionals.iter().any(|conditional| {
+                let owner = self.save_owner(conditional);
+                self.checker.plan.conditional(conditional).is_some_and(|plan| {
+                    plan.arms.iter().flat_map(|arm| &arm.operations).any(|op| {
+                        matches!(op, Operation::Store { target, .. }
+                            if self.checker.target_key(&owner, target).is_some_and(|(key, _)| key == filled))
+                    })
+                })
+            });
+            if !ops.iter().any(into) && !armed {
+                return Err(self.violation(Invariant::MissingDrop));
+            }
+        }
+        // Every owned source the graph transfers here is emptied by the
+        // site's own work or by its arms.
+        let mut all: Vec<&Operation> = ops.iter().collect();
+        for conditional in &conditionals {
+            if let Some(plan) = self.checker.plan.conditional(conditional) {
+                all.extend(plan.arms.iter().flat_map(|arm| &arm.operations));
+            }
+        }
+        self.check_emptying(path, &all)?;
+        if path.is_empty() {
+            self.check_release(ops)?;
         }
         // A save still holding a live old value was never discharged.
         for op in ops {
@@ -216,6 +225,24 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             }
         }
         Ok(joined)
+    }
+
+    /// True when the fill at `path` is never written: a fill inside an arm of
+    /// a discarded struct conditional, which the emitter evaluates for its
+    /// guards only when it plans no work there.
+    fn unwritten(&self, path: &[u32], ops: &[Operation]) -> bool {
+        let Position::Statement(index) = self.root.position else {
+            return false;
+        };
+        let crate::ir::Statement::Discard { value } = &self.checker.graph.blocks[self.root.block].statements[index].statement else {
+            return false;
+        };
+        let in_arm = path.len() > 2 && path[0] == 0 && (path[1] == 1 || path[1] == 2);
+        in_arm
+            && matches!(value.kind, ValueKind::Conditional { .. })
+            && matches!(self.checker.slots.value_type(value).kind, crate::types::TyKind::Struct(..))
+            && matches!(self.checker.value_at(self.root.block, self.root.position, path).map(|value| &value.kind), Some(ValueKind::Materialize { .. }))
+            && ops == [Operation::NoWork]
     }
 
     /// Where each conditional's arms run among `ops`: at the store of what
@@ -249,91 +276,6 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             Ok(skipped)
         } else {
             self.site(to, places, recipes)
-        }
-    }
-
-    /// What the site's store of its value does with ownership: whether the
-    /// consumer adopts it, and the place it reads without emptying.
-    fn fill(&self, path: &[u32], ops: &[Operation]) -> Fill {
-        let graph = self.checker.graph;
-        let (adopting, value) = if path.is_empty() {
-            match self.root.position {
-                Position::Statement(index) => match &graph.blocks[self.root.block].statements[index].statement {
-                    Statement::Adopt { value, .. } => (true, Some(value)),
-                    Statement::Assign { value, .. } => (false, Some(value)),
-                    Statement::StorePointer { value, .. } => (false, Some(value)),
-                    _ => (false, None),
-                },
-                Position::Terminator => (false, None),
-            }
-        } else {
-            match self.checker.value_at(self.root.block, self.root.position, path).map(|value| &value.kind) {
-                Some(ValueKind::Materialize { adopting, value, .. }) => (*adopting, Some(&**value)),
-                _ => (false, None),
-            }
-        };
-        // A value that reads an owned local or parameter, which the site does
-        // not empty.
-        let source = value.and_then(|value| match &value.kind {
-            ValueKind::Place(_) | ValueKind::Member { .. } => projected_place(value),
-            _ => None,
-        });
-        let source = source
-            .filter(|place| matches!(place.base, PlaceBase::Local(_) | PlaceBase::Param(_)))
-            .and_then(|place| self.checker.place_key(&place))
-            .filter(|(_, element)| !element)
-            .map(|(key, _)| key)
-            .filter(|key| {
-                !ops.iter().any(|op| match op {
-                    Operation::Clear { target: Target::Place(place) } => self
-                        .checker
-                        .place_key(place)
-                        .is_some_and(|(cleared, _)| cleared.root == key.root),
-                    Operation::Clear { target: Target::Pointee(_) } => true,
-                    _ => false,
-                })
-            });
-        Fill { adopting, source }
-    }
-
-    /// Marks the sources the graph says the site transfers: a move's source,
-    /// a move-out's place, a returned place and a fill's consumed arguments.
-    /// Each still holds its value until the planned work empties it.
-    fn mark_transfers(&self, path: &[u32], places: &mut Places) {
-        let mut sources: Vec<Place> = Vec::new();
-        let graph = self.checker.graph;
-        if path.is_empty() {
-            match self.root.position {
-                Position::Statement(index) => match &graph.blocks[self.root.block].statements[index].statement {
-                    // A store of an owned value into a view (a view write at a
-                    // view instance) widens the source; it moves nothing.
-                    Statement::Move { target, source }
-                        if target != source && owns(self.checker.types, &self.checker.slots.place_type(target)) =>
-                    {
-                        sources.push(source.clone())
-                    }
-                    Statement::MoveOut { place } => sources.push(place.clone()),
-                    _ => {}
-                },
-                Position::Terminator => {
-                    if let Terminator::Return { value: Some(value), .. } = &graph.blocks[self.root.block].terminator {
-                        if owns(self.checker.types, self.checker.body.return_type()) {
-                            if let Some(place) = projected_place(value) {
-                                sources.push(place);
-                            }
-                        }
-                    }
-                }
-            }
-        } else if let Some(ValueKind::Materialize { move_outs, .. }) =
-            self.checker.value_at(self.root.block, self.root.position, path).map(|value| &value.kind)
-        {
-            sources.extend(move_outs.iter().cloned());
-        }
-        for source in sources {
-            if let Some((key, false)) = self.checker.place_key(&source) {
-                places.update(&key, |states| if states & LIVE != 0 { (states & !LIVE) | TRANSFERRED } else { states });
-            }
         }
     }
 
@@ -375,174 +317,13 @@ impl<'r, 'c> SiteRun<'r, 'c> {
                 continue;
             }
             if !replaced {
-                self.op(path, op, fill, &mut places, recipes, &mut stored)?;
+                self.op(path, Step { op, later: &ops[index + 1..] }, fill, &mut places, recipes, &mut stored)?;
             }
             for (_, conditional, _) in here {
                 places = self.arms(conditional, places, recipes)?;
             }
         }
         finished.push(places);
-        Ok(())
-    }
-
-    /// True when an address comparison's two sides may be the same storage:
-    /// two distinct tracked places of the frame never are.
-    fn may_be_equal(&self, path: &[u32], target: &Target, source: &Target) -> bool {
-        match (self.checker.target_key(path, target), self.checker.target_key(path, source)) {
-            (Some((one, false)), Some((two, false))) => one == two,
-            _ => true,
-        }
-    }
-
-    /// Applies one planned operation.
-    fn op(
-        &self,
-        path: &[u32],
-        op: &Operation,
-        fill: &Fill,
-        places: &mut Places,
-        recipes: &mut Coverage<'_>,
-        stored: &mut Vec<Key>,
-    ) -> Result<(), Violation> {
-        match op {
-            Operation::Release { target, recipe } => {
-                self.check_recipe(*recipe, target, path, recipes)?;
-                if let Some((key, false)) = self.checker.target_key(path, target) {
-                    if under_construction(stored, &key) {
-                        places.set(&key, RELEASED);
-                    } else {
-                        self.release(&key, places)?;
-                    }
-                }
-            }
-            Operation::ReleaseSaved { slot, recipe } => {
-                if !recipes.covers(*recipe) {
-                    return Err(self.violation(Invariant::MissingDrop));
-                }
-                self.release(&saved(path, *slot), places)?;
-            }
-            Operation::Clear { target } => {
-                if let Some((key, false)) = self.checker.target_key(path, target) {
-                    places.set(&key, MOVED);
-                }
-            }
-            Operation::SaveOld { slot, target } => {
-                let old = match self.checker.target_key(path, target) {
-                    // A field of a value the site is building holds nothing yet.
-                    Some((key, false)) if under_construction(stored, &key) => {
-                        places.set(&key, ZERO);
-                        ZERO
-                    }
-                    Some((key, false)) => {
-                        let old = places.whole(&key);
-                        // The destination keeps a copy of the saved value until
-                        // the store replaces it.
-                        places.update(&key, |states| {
-                            if states & (LIVE | TRANSFERRED | LENT) != 0 {
-                                (states & !(LIVE | TRANSFERRED)) | LENT
-                            } else {
-                                states
-                            }
-                        });
-                        old
-                    }
-                    _ => LIVE | ZERO,
-                };
-                places.set(&saved(path, *slot), old);
-            }
-            Operation::Stage { .. } | Operation::NoWork | Operation::CompareAddresses { .. } => {}
-            // A store fills its storage whether or not the plan counts it as a
-            // transfer: a value that owns nothing at this instance (`null`,
-            // an untyped slot) leaves nothing to release.
-            Operation::Store { target, .. } => self.store(path, target, fill, places, stored)?,
-        }
-        Ok(())
-    }
-
-    /// A store into `target`: it may not replace a live value.
-    fn store(
-        &self,
-        path: &[u32],
-        target: &Target,
-        fill: &Fill,
-        places: &mut Places,
-        stored: &mut Vec<Key>,
-    ) -> Result<(), Violation> {
-        let Some((key, element)) = self.checker.target_key(path, target) else {
-            return Ok(());
-        };
-        // A fixed array the site already stored into is filled element by
-        // element (a literal into storage it cannot name by place).
-        let part = self.checker.fixed_array_target(target) && stored.contains(&key);
-        stored.push(key.clone());
-        if element || part {
-            // An element store fills part of the array.
-            places.update(&key, |states| states | LIVE);
-            return Ok(());
-        }
-        // An adopting fill's previous value went to its consumer.
-        if !fill.adopting && !matches!(key.root, Root::Saved(..)) && places.whole(&key) & LIVE != 0 {
-            return Err(self.violation(Invariant::LiveOverwrite));
-        }
-        let source = fill.source.as_ref().filter(|source| **source != key);
-        let lent = match source.map(|source| places.whole(source)) {
-            // A snapshot of a full place lends its value; the place keeps it.
-            Some(states) if fill.adopting => states & (LIVE | LENT) != 0,
-            // A copy of a value this body does not own is still that owner's.
-            Some(states) => states & LENT != 0 && states & LIVE == 0,
-            None => false,
-        };
-        if let (Some(source), false) = (source, fill.adopting) {
-            // The value moved to the destination; the source holds its bits
-            // until a move-out empties it.
-            places.update(source, |states| if states & LIVE != 0 { (states & !LIVE) | TRANSFERRED } else { states });
-        }
-        places.set(&key, if lent { LENT } else { LIVE });
-        Ok(())
-    }
-
-    /// A null-safe release of `key`: empty storage releases nothing, but the
-    /// value of a source that was handed over and not emptied, or a copy of
-    /// another owner's live value, is released a second time.
-    pub(super) fn release(&self, key: &Key, places: &mut Places) -> Result<(), Violation> {
-        let states = places.whole(key);
-        if states & TRANSFERRED != 0 {
-            return Err(self.violation(Invariant::MissingSourceEmptying));
-        }
-        if states & LENT != 0 {
-            return Err(self.violation(Invariant::DoubleRelease));
-        }
-        places.set(key, RELEASED);
-        Ok(())
-    }
-
-    /// Requires a release's recipe to cover its type and, for a tracked
-    /// place, to be the recipe of the place's own type.
-    fn check_recipe(
-        &self,
-        recipe: crate::ir::actions::RecipeId,
-        target: &Target,
-        path: &[u32],
-        recipes: &mut Coverage<'_>,
-    ) -> Result<(), Violation> {
-        if !recipes.covers(recipe) {
-            return Err(self.violation(Invariant::MissingDrop));
-        }
-        let ty = match target {
-            Target::Place(place) if self.checker.place_key(place).is_some_and(|(_, element)| !element) => {
-                Some(self.checker.slots.place_type(place))
-            }
-            Target::Temp(temp) => self.checker.body.temp_types().get(*temp as usize).cloned(),
-            Target::Pointee(site) if site.position == Position::Terminator && site.path.is_empty() && path.is_empty() => {
-                Some(self.checker.body.return_type().clone())
-            }
-            _ => None,
-        };
-        if let (Some(ty), Some(found)) = (ty, recipes.recipe(recipe)) {
-            if !same_type(&ty, &found.ty) {
-                return Err(self.violation(Invariant::MissingDrop));
-            }
-        }
         Ok(())
     }
 
@@ -599,8 +380,11 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             places = self.arms(inner, places, recipes)?;
         }
         // The save the arm may restore belongs to the site whose store the
-        // arms replace.
+        // arms replace; an arm that saves values of its own (a literal arm
+        // stored field by field) numbers those saves in its own range.
         let owner = self.save_owner(conditional);
+        let own_saves = arm.operations.iter().any(|op| matches!(op, Operation::SaveOld { .. }));
+        let saves: &[u32] = if own_saves { &arm.arm.path } else { &owner };
         let restore = |places: &mut Places, target: &Target| {
             if let Some((key, false)) = self.checker.target_key(&owner, target) {
                 let old = places.get(&saved(&owner, 0));
@@ -629,11 +413,29 @@ impl<'r, 'c> SiteRun<'r, 'c> {
                         out.push(equal);
                     }
                 }
-                (_, Operation::Clear { target: Target::Saved(slot) }) => places.set(&saved(&owner, *slot), MOVED),
-                (_, op) => self.op(&owner, op, &Fill::default(), &mut places, recipes, &mut stored)?,
+                (_, Operation::Clear { target: Target::Saved(slot) }) => places.set(&saved(saves, *slot), MOVED),
+                (_, op) => self.op(
+                    saves,
+                    Step { op, later: &arm.operations[index + 1..] },
+                    &Fill::default(),
+                    &mut places,
+                    recipes,
+                    &mut stored,
+                )?,
             }
             for (_, inner, _) in here {
                 places = self.arms(inner, places, recipes)?;
+            }
+        }
+        // A save of the arm's own still holding a live old value was never
+        // discharged.
+        if own_saves {
+            for op in &arm.operations {
+                if let Operation::SaveOld { slot, .. } = op {
+                    if out.iter().chain(std::iter::once(&places)).any(|state| state.get(&saved(saves, *slot)) & LIVE != 0) {
+                        return Err(self.violation(Invariant::MissingDrop));
+                    }
+                }
             }
         }
         out.push(places);

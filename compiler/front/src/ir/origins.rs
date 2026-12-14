@@ -190,6 +190,9 @@ pub struct Origins {
     pub retroactive: Vec<RetroactiveReleases>,
     /// Runs of registered `defer` blocks on scope exits, in lowering order.
     pub defer_runs: Vec<DeferRun>,
+    /// The temporaries that hold an order-pin snapshot of a lent read: a
+    /// second name for a value its place still owns, never an owner.
+    pub lent_snapshots: Vec<TempId>,
 }
 
 /// The origin records of a lowered body.

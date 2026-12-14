@@ -2388,6 +2388,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if let Some(entry) = self.lent_snapshot_temps.get_mut(temp as usize) {
             *entry = true;
         }
+        let snapshots = &mut self.builder.origins_mut().lent_snapshots;
+        if !snapshots.contains(&temp) {
+            snapshots.push(temp);
+        }
     }
 
     /// True when a temporary is an order-pin snapshot of a lent read, which

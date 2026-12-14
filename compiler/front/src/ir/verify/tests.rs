@@ -32,8 +32,52 @@ fn verified(
     .expect("the test thread starts")
 }
 
+/// The prepared bodies, by their report label, with their lowered graphs.
+pub(super) struct Fixture {
+    pub(super) bodies: Vec<(String, crate::ir::Function)>,
+}
+
+impl Fixture {
+    /// The index of the body labelled `label`.
+    pub(super) fn index(&self, label: &str) -> usize {
+        self.bodies.iter().position(|(found, _)| found == label).unwrap_or_else(|| panic!("no body {label}"))
+    }
+
+    /// The graph of the body labelled `label`.
+    pub(super) fn graph(&self, label: &str) -> &crate::ir::Function {
+        &self.bodies[self.index(label)].1
+    }
+}
+
+/// Like `verified`, with the edited plan's bodies named by label.
+pub(super) fn seeded(
+    text: &str,
+    graph_edit: impl FnOnce(&mut OwnershipOutput) + Send + 'static,
+    plan_edit: impl FnOnce(&Fixture, &mut ActionPlan) + Send + 'static,
+) -> Result<(), Violation> {
+    let text = text.to_owned();
+    crate::stack::spawn_with_stack(256 * 1024 * 1024, move || {
+        let mut analysis = analyze(Profile::Host, vec![SourceFile { path: "t.clo".to_owned(), text }], Mode::Full, true);
+        let loaded = analysis.loaded.take().expect("a loaded program");
+        let (sema, mut ownership) = analysis.typed.take().expect("the program type-checks");
+        graph_edit(&mut ownership);
+        let program = concrete::prepare(&loaded, &sema, &ownership).expect("prepared");
+        let mut plan = actions::plan(&loaded, &sema, &ownership, &program, false).expect("planned");
+        let fixture = Fixture {
+            bodies: program
+                .bodies()
+                .iter()
+                .map(|body| (super::label(body), ownership.functions[body.function()].clone()))
+                .collect(),
+        };
+        plan_edit(&fixture, &mut plan);
+        verify(&ownership, &program, &plan, &sema.table)
+    })
+    .expect("the test thread starts")
+}
+
 /// The violation's invariant and function.
-fn reported(result: Result<(), Violation>) -> (Invariant, String) {
+pub(super) fn reported(result: Result<(), Violation>) -> (Invariant, String) {
     let violation = result.expect_err("the change must fail verification");
     (violation.invariant, violation.function)
 }

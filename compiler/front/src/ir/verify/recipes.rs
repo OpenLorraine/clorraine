@@ -3,13 +3,17 @@
 //! A release is only as complete as its recipe. The owned children a value
 //! of a type holds are derived here from the struct declarations, element
 //! types and box contents, independently of how the plan built its recipes:
-//! a struct recipe must release exactly the fields whose types own something,
+//! a handle recipe must call the deleter the handle's declaration names, a
+//! struct recipe must release exactly the fields whose types own something,
 //! in declaration order, a fixed or growable array its owning element, and a
 //! box its owning content, each by a recipe of that child's own type. A
 //! recipe reached again (a recursive type through a box or a growable array)
 //! is checked once, and the rest of its siblings are still checked.
 
-use crate::ir::actions::{Recipe, RecipeId, RecipeKind};
+use std::collections::BTreeMap;
+
+use crate::ir::actions::{Deleter, Recipe, RecipeId, RecipeKind};
+use crate::own::program::DeleterRef;
 use crate::types::{self, Ty, TyKind, TypeTable};
 
 /// True when a value of the concrete type owns something a release frees.
@@ -35,16 +39,34 @@ pub(super) fn same_type(one: &Ty, two: &Ty) -> bool {
 pub(super) struct Coverage<'a> {
     recipes: &'a [Recipe],
     types: &'a TypeTable,
+    /// The deleter each handle declaration names (`freedBy`), resolved.
+    deleters: &'a BTreeMap<String, DeleterRef>,
     verdicts: Vec<Option<bool>>,
 }
 
 impl<'a> Coverage<'a> {
     /// Starts with no recipe checked.
-    pub(super) fn new(recipes: &'a [Recipe], types: &'a TypeTable) -> Self {
+    pub(super) fn new(recipes: &'a [Recipe], types: &'a TypeTable, deleters: &'a BTreeMap<String, DeleterRef>) -> Self {
         Self {
             recipes,
             types,
+            deleters,
             verdicts: vec![None; recipes.len()],
+        }
+    }
+
+    /// True when a handle recipe calls the deleter the handle's declaration
+    /// names: `FreeString` for `String`, otherwise the resolved `freedBy`.
+    fn declared_deleter(&self, handle: &str, deleter: &Deleter) -> bool {
+        if handle == "String" {
+            return *deleter == Deleter::Builtin("FreeString".to_owned());
+        }
+        match (self.deleters.get(handle), deleter) {
+            (Some(declared), Deleter::Ffi { name }) => declared.ffi && declared.name == *name,
+            (Some(declared), Deleter::Native { module, name }) => {
+                !declared.ffi && declared.module == *module && declared.name == *name
+            }
+            _ => false,
         }
     }
 
@@ -123,7 +145,9 @@ impl<'a> Coverage<'a> {
             }
         };
         let ok = match &recipe.kind {
-            RecipeKind::Handle { .. } => matches!(ty.kind, TyKind::Handle(_)),
+            RecipeKind::Handle { deleter } => {
+                matches!(&ty.kind, TyKind::Handle(handle) if self.declared_deleter(handle, deleter))
+            }
             RecipeKind::Box { element } => match &ty.kind {
                 TyKind::Box(inner) => child(inner, *element),
                 _ => false,

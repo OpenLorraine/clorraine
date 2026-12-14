@@ -9,20 +9,22 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use super::ops::saved;
+use super::reads::{condition_fact, learn};
 use super::recipes::{owns, Coverage};
-use super::sites::{saved, SiteRun};
-use super::state::{Key, Places, Root, LENT, LIVE, MOVED, TRANSFERRED};
+use super::sites::SiteRun;
+use super::state::{Key, Places, Root, LENT, LIVE};
 use super::{Invariant, Violation};
 use crate::ast::{Mode, UnaryOp};
 use crate::ir::actions::{BodyPlan, Target};
 use crate::ir::concrete::{statement_operands, terminator_operands, value_children, ConcreteBody, OperandSite, Position, Slots};
 use crate::ir::origins::{self, Lifetime, Owner, Role};
-use crate::ir::{BlockId, Function, Place, PlaceBase, Projection, ScopeId, Statement, Terminator, Value, ValueKind};
+use crate::ir::{BlockId, Function, Place, PlaceBase, Projection, ScopeId, Statement, TempId, Terminator, Value, ValueKind};
 use crate::types::{Ty, TypeTable};
 
-/// The most path steps one body may take before the walk stops. A body
-/// whose place states cannot grow forever never comes near it; it only
-/// guarantees that the compiler cannot hang on a malformed graph.
+/// The most path steps one body may take. Place states only grow, so every
+/// well-formed body reaches its fixed point far below it; running out is an
+/// internal error, never a pass.
 const STEP_LIMIT: usize = 4_000_000;
 
 /// Where a path stands inside a block.
@@ -72,6 +74,9 @@ pub(super) struct Continuation {
     pub(super) reached: Vec<Reached>,
     /// The running `defer` bodies, innermost last.
     pub(super) frames: Vec<Frame>,
+    /// The value of each boolean place a branch on this path tested, newest
+    /// last, until the place is written.
+    pub(super) facts: Vec<(String, bool)>,
 }
 
 /// The pending paths of one body.
@@ -135,11 +140,17 @@ pub(super) struct Checker<'c> {
     pub(super) defers: Vec<DeferBody>,
     /// The owners each scope's exit must have released.
     pub(super) obligations: BTreeMap<ScopeId, Vec<Key>>,
+    /// The registration orders of each scope's `Drop` statements.
+    pub(super) drop_orders: BTreeMap<ScopeId, BTreeSet<u32>>,
     /// The owners a statement's drain releases, by the point right after the
     /// drain's releases, with the drain's own point.
     drained: BTreeMap<(BlockId, usize), Vec<(usize, Key)>>,
+    /// The temporaries that hold a lent snapshot, from the lowering's record.
+    pub(super) snapshots: Vec<TempId>,
     /// The places at the entry.
     initial: Places,
+    /// The step bound of the walk.
+    limit: usize,
 }
 
 impl<'c> Checker<'c> {
@@ -201,10 +212,15 @@ impl<'c> Checker<'c> {
             })
             .collect();
         let mut defers = Vec::new();
+        let mut drop_orders: BTreeMap<ScopeId, BTreeSet<u32>> = BTreeMap::new();
         for block in &graph.blocks {
             for instr in &block.statements {
-                if let Statement::Defer { block, end, .. } = &instr.statement {
-                    defers.push(DeferBody { entry: *block, end: *end });
+                match &instr.statement {
+                    Statement::Defer { block, end, .. } => defers.push(DeferBody { entry: *block, end: *end }),
+                    Statement::Drop { scope, order, .. } => {
+                        drop_orders.entry(*scope).or_default().insert(*order);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -222,8 +238,11 @@ impl<'c> Checker<'c> {
             trailing,
             defers,
             obligations: BTreeMap::new(),
+            drop_orders,
             drained: BTreeMap::new(),
+            snapshots: origins::of(graph).lent_snapshots.clone(),
             initial: Places::default(),
+            limit: STEP_LIMIT,
         };
         checker.derive_owners();
         checker.derive_drains();
@@ -267,9 +286,11 @@ impl<'c> Checker<'c> {
                     && registration.owner == Owner::Binding(param.name.clone())
                     && matches!(registration.role, Role::Parameter | Role::OutSlot)
             });
-            // A taken owner and a writable lend hold a live value; a read-only
-            // lend holds the caller's value, which this body never releases.
-            let states = if owner || param.mode == Mode::Borrow { LIVE } else { LENT };
+            // A taken owner holds a live value, and so does a `borrow` out-slot
+            // (`T?`), which this body may fill but does not owe; any other lend
+            // holds the caller's value, which this body never releases except
+            // to replace it.
+            let states = if owner || (param.mode == Mode::Borrow && ty.nullable) { LIVE } else { LENT };
             self.initial.set(&Key::root(Root::Param(param.name.clone())), states);
         }
         for registration in &records.registrations {
@@ -314,18 +335,34 @@ impl<'c> Checker<'c> {
     }
 
     /// Walks every path of the body from its entry.
+    ///
+    /// # Panics
+    ///
+    /// Panics with an internal error when the walk does not reach its fixed
+    /// point within the step bound.
     pub(super) fn run(&self, recipes: &mut Coverage<'_>) -> Result<(), Violation> {
+        self.check_exits()?;
         let mut work = Work::default();
         work.add(Cursor::at(self.graph.entry), Continuation::default(), self.initial.clone());
         let mut steps = 0usize;
         while let Some((cursor, continuation, places)) = work.next() {
             steps += 1;
-            if steps > STEP_LIMIT {
-                break;
-            }
+            assert!(
+                steps <= self.limit,
+                "internal compiler error: IR verifier: {} did not reach a fixed point within {} steps",
+                self.label,
+                self.limit
+            );
             self.walk(cursor, continuation, places, &mut work, recipes)?;
         }
         Ok(())
+    }
+
+    /// Lowers the step bound, so a test can exhaust it.
+    #[cfg(test)]
+    pub(super) fn with_limit(mut self, limit: usize) -> Self {
+        self.limit = limit;
+        self
     }
 
     /// A violation at a position of this body.
@@ -384,7 +421,7 @@ impl<'c> Checker<'c> {
             }
             let returning = matches!(block.terminator, Terminator::Return { .. });
             if returning && !cursor.returned && cursor.index == self.trailing[cursor.block] {
-                self.run_return(cursor.block, &mut places, recipes)?;
+                self.run_return(cursor.block, &mut places, &continuation.facts, recipes)?;
                 cursor.returned = true;
             }
             if cursor.index < block.statements.len() {
@@ -401,24 +438,35 @@ impl<'c> Checker<'c> {
                     }
                     // `panic` leaves without the cleanup ladder: the path ends.
                     Statement::Call { callee, receiver: None, .. } if callee == "panic" => return Ok(()),
-                    _ => self.run_statement(cursor.block, Position::Statement(cursor.index), &mut places, recipes)?,
+                    _ => {
+                        let position = Position::Statement(cursor.index);
+                        self.run_statement(cursor.block, position, &mut places, &continuation.facts, recipes)?;
+                        self.forget_written(cursor.block, position, &mut continuation.facts);
+                    }
                 }
                 cursor.index += 1;
                 cursor.exits_done = 0;
                 continue;
             }
             if cursor.returned {
-                return Ok(());
+                return self.check_path_end(cursor.block, &places, &continuation);
             }
             match &block.terminator {
                 Terminator::Goto(target) => self.jump(cursor.block, *target, places, continuation, work)?,
-                Terminator::Branch { on_true, on_false, .. } => {
-                    self.run_statement(cursor.block, Position::Terminator, &mut places, recipes)?;
-                    self.jump(cursor.block, *on_true, places.clone(), continuation.clone(), work)?;
-                    self.jump(cursor.block, *on_false, places, continuation, work)?;
+                Terminator::Branch { condition, on_true, on_false, .. } => {
+                    self.run_statement(cursor.block, Position::Terminator, &mut places, &continuation.facts, recipes)?;
+                    self.forget_written(cursor.block, Position::Terminator, &mut continuation.facts);
+                    let mut taken = continuation.clone();
+                    let mut skipped = continuation;
+                    if let Some((key, polarity)) = condition_fact(condition) {
+                        learn(&mut taken.facts, key.clone(), polarity);
+                        learn(&mut skipped.facts, key, !polarity);
+                    }
+                    self.jump(cursor.block, *on_true, places.clone(), taken, work)?;
+                    self.jump(cursor.block, *on_false, places, skipped, work)?;
                 }
                 Terminator::Switch { arms, default, .. } => {
-                    self.run_statement(cursor.block, Position::Terminator, &mut places, recipes)?;
+                    self.run_statement(cursor.block, Position::Terminator, &mut places, &continuation.facts, recipes)?;
                     for (_, target) in arms {
                         self.jump(cursor.block, *target, places.clone(), continuation.clone(), work)?;
                     }
@@ -438,10 +486,11 @@ impl<'c> Checker<'c> {
         block: BlockId,
         position: Position,
         places: &mut Places,
+        facts: &[(String, bool)],
         recipes: &mut Coverage<'_>,
     ) -> Result<(), Violation> {
         let root = OperandSite { block, position, path: Vec::new() };
-        self.check_reads(&root, places)?;
+        self.check_reads(&root, places, facts)?;
         let run = SiteRun::new(self, &root);
         *places = run.site(&[], std::mem::take(places), recipes)?;
         places.forget_saves();
@@ -465,44 +514,6 @@ impl<'c> Checker<'c> {
             value = *value_children(value).get(*step as usize)?;
         }
         Some(value)
-    }
-
-    /// Requires every owned place a statement reads to hold a value: a read
-    /// of a place whose value moved out, before anything fills it again, is
-    /// a read after move. A nullable place reads its emptied state as `null`,
-    /// and the address of a place is not a read.
-    fn check_reads(&self, root: &OperandSite, places: &Places) -> Result<(), Violation> {
-        let data = &self.graph.blocks[root.block];
-        let mut read = Vec::new();
-        match root.position {
-            Position::Statement(index) => match &data.statements[index].statement {
-                Statement::Move { source, .. } => read.push(source.clone()),
-                Statement::Borrow { .. } | Statement::MoveOut { .. } => return Ok(()),
-                statement => {
-                    for value in statement_operands(statement) {
-                        reads(value, &mut read);
-                    }
-                }
-            },
-            Position::Terminator => {
-                for value in terminator_operands(&data.terminator) {
-                    reads(value, &mut read);
-                }
-            }
-        }
-        for place in read {
-            let Some((key, _)) = self.place_key(&place) else {
-                continue;
-            };
-            if matches!(key.root, Root::Temp(_)) || self.slots.place_type(&place).nullable {
-                continue;
-            }
-            let states = places.get(&key);
-            if states & (MOVED | TRANSFERRED) != 0 && states & (LIVE | LENT) == 0 {
-                return Err(self.violation(Invariant::ReadAfterMove, Self::position(root)));
-            }
-        }
-        Ok(())
     }
 
     /// The tracked place a graph place names, and whether it is reached
@@ -551,33 +562,6 @@ impl<'c> Checker<'c> {
                     return None;
                 };
                 self.place_key(&projected_place(operand)?)
-            }
-        }
-    }
-}
-
-/// The places a value reads, outside the operand of an address-of.
-pub(super) fn reads(value: &Value, out: &mut Vec<Place>) {
-    match &value.kind {
-        ValueKind::Place(place) => out.push(place.clone()),
-        ValueKind::Unary { op: UnaryOp::AddressOf, operand } => {
-            // The address names the place without reading it; only its
-            // run-time indexes are read.
-            if projected_place(operand).is_none() {
-                reads(operand, out);
-            }
-        }
-        ValueKind::Member { .. } | ValueKind::Index { .. } => match projected_place(value) {
-            Some(place) => out.push(place),
-            None => {
-                for child in value_children(value) {
-                    reads(child, out);
-                }
-            }
-        },
-        _ => {
-            for child in value_children(value) {
-                reads(child, out);
             }
         }
     }

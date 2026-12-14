@@ -1054,3 +1054,75 @@ in the jump's target shares that scope end's events with the edge's own exit
 green now; activation control live on each). Shadow sweep 0 on all embedded
 jobs; ST-07 with `--include-ignored` 8/8 before the additions; C list
 unchanged apart from test-file index shifts.
+
+## Verifier review fixes
+
+The phase 5 semantics review (spec 17 §§4–6) and correctness review found
+that seeded plan defects passed the verifier. Owner ruling (auto-design):
+the 03-03 statement governs and no finding is accepted as a limit. Each
+finding is fixed in `ir/verify*`, and each review seed is a unit test in
+`ir/verify/seeds.rs` and `ir/verify/seeds_values.rs`: all red against the
+committed verifier (16 of 16 seed tests failed before the fixes), all green
+after.
+
+| Finding | Fix | Seed tests |
+|---|---|---|
+| RV-001 | Obligations from the graph: an owned fill (assignment, adoption, move, pointer store to `&place`, call result, fill temporary or destination) must have a planned store into that place (else `missing drop`); every owning `Drop` and `ReleaseTemp` must plan the release of its own place (else `missing drop`); every owned source the graph transfers (move source, move-out place, returned place, a fill's `move_outs`) must be emptied by the site or its arms (else `missing source emptying`); every owned place a stored value moves (the value, literal fields and elements whose destination owns) is handed over until emptied | store and drop of one owner removed; `hold<String>` planned exactly like `hold<i32>` (three body shapes) |
+| SR-003 / RV-002 | Exits from the graph: every `ScopeExit`/`ScopeEnd` marker and recorded normal exit in a reached block must match exactly one planned cleanup (a missing one is `missing drop` when the scope has owners, else `invalid cleanup continuation`; an extra one is `invalid cleanup continuation`); at every function end every registration-derived owner is empty and no reached `defer` is unrun | `break` exit cleanup removed; for-initializer exits lost (#305 shape); clause exit running the clause `defer` removed (#304 shape) |
+| SR-002 / RV-003 | CL-3: an exit's steps are exactly the scope's `Drop` registrations (from the graph) and the path's reached `defer` blocks, in strictly descending registration order; each `defer` step matches a reached registration and its order | drop before the `defer` that reads it, on the normal exit and the early return's rung; two drops swapped |
+| SR-001 | `read after move` on any path state that moved, was handed over or was released, over the whole place (a whole read of a partly moved struct fails); a null-safe release keeps the moved state; reads of temporaries and nullable places are excluded by rule. Correlated guards: a branch on a boolean place records its value for the path (four newest facts, dropped when the place is written), and a `?:` or `&&`/`||` on a known place reads only the side it selects | whole read of a partly moved struct; release of an emptied field followed by its read; read of a moved place in a `?:` arm |
+| SR-004 | An emptying of a live place that the statement's operands do not read or consume is `missing drop` at the emptying | `Clear` of a live owner nothing transferred |
+| SR-005 | A non-null `borrow` parameter starts lent: releasing it is `double release`, except a release or save that the same site's later store replaces; a `borrow T?` slot starts live with no obligation | release of a `borrow s: String` at the return (replacement and out-slot shapes stay clean) |
+| SR-006 | The lowering's lent-snapshot record is kept in `origins::Origins::lent_snapshots` (recorded where the checker marks the snapshot temporary; rolled back with speculative builders); a fill into such a temporary is lent. An adopting fill (`Adopt`, adopting materialization) holds a value its consumer will own; the consumer's store hands it over (lent), so a later release is `double release` | release of a lent element snapshot (`w.xs[0]` at `T = String`); release of an adopted temporary after its consumer stored it |
+| SR-007 / RV-004 | An `Unreachable` tail with no running deferred body is `invalid cleanup continuation`; exhausting the step bound panics with an internal error | normal jump replaced by `Unreachable`; a step bound of 2 |
+| SR-008 | Initializers: `InitCall` records `arguments` (argument spans in formal order) and `formals`; a slot a `take` formal of known owning type receives is consumed (a release is `double release`); an `Adopted` slot only lent to its call is `missing drop`; `InitializerPlan::kept` records, from the binding's own expression, the owned position a view binding keeps of a fresh value, which must be emptied (`missing source emptying`); every emptied position belongs to an owned slot that is released | taken slot flipped to `Owned` and released; lent slot flipped to `Adopted`; a view binding's emptying removed |
+| SR-009 | A handle recipe must call the handle's declared deleter (`FreeString` for `String`, else the resolved `freedBy` from `OwnershipOutput::deleter_identities`) | wrong deleter |
+| SR-010 | A `ReleaseSaved` recipe must be the recipe of the saved value's type | saved `String` released by the `Pair` recipe |
+
+### Verifier reports and classification
+
+Every report was a verifier false positive, fixed in the verifier; no plan
+defect, no change to emitted C.
+
+| Sweep | Jobs | Class | Fix |
+|---|---:|---|---|
+| r1 | 14 | `read after move` in `(c ? b : makeBox()).v` and similar: the arm reads an owner filled only on the branch that chose that arm | correlated guards (branch facts) |
+| r1 | 2 | `missing drop` in `condread`: a literal arm's own field save reused save slot 0 of the enclosing site | an arm's own saves are keyed by the arm path |
+| r1 | 2 | `missing drop` in `discardprojmixed`: a fill inside an arm of a discarded struct conditional is never written (emitter rule; planned with no work) | that exact graph shape with a no-work entry is not a fill |
+| r1 | 4 | `double release` in initializers `explicitInit`, `inits::c`: a `take` formal of `T = str` widens the owned argument | consumption needs a known owning formal type |
+| r1 | 18 | `missing source emptying` in view initializers (`mkH().names`, `Box { … }.names[0]`): the first rule required a clear for every residual slot | kept positions read from the binding's expression, only where the kept position owns |
+| r4 | 4 | `missing source emptying` in `keptviewtag`, `guardnest`: literal fields of view type widen a `String` read | a literal field or element moves only where its destination owns |
+
+### Evidence
+
+Host, debug build in `build/tmp/host-target`; base = scratch export of
+d98c481d built separately.
+
+- Seeds: 18 seed tests plus the earlier 8 verifier unit tests, 26/26
+  (`cargo test -p clc-front --lib verify`); the 16 seed tests written first
+  were all red against d98c481d's verifier.
+- `ir_verifier_spec_test` 26/26 in debug and in `--release`;
+  `ir_verifier_impl_test` (determinism, bounded work) green.
+- `cargo test --workspace --no-fail-fast` with the verifier on: 5,984
+  passed, 3 failed, 9 ignored, 499 s; the 3 failures are the
+  `editor_sources_spec_test` host-environment failures (`vamos` not on
+  PATH), unchanged from before; no `IR verifier` text in the log.
+- Embedded-program sweep (shadow switch on, host, both helper modes): 10,520
+  jobs, 0 reports, 0 shadow differences. Corpus matrix (237 inputs, 4
+  profiles x both modes + JSON): 2,133 jobs, 0 internal errors. Generated
+  fuzzer programs 0–255 x 4 profiles x both modes: 2,048 jobs, 0 internal
+  errors.
+- Emitted C: `cdiff.py` d98c481d vs head over the 10,520 sweep jobs: 0 differ
+  (C bytes, status, stderr). The lowering change only records
+  `Origins::lent_snapshots`; the initializer plan only adds `InitCall`
+  `arguments`/`formals` and `InitializerPlan::kept`.
+- Cost, debug `clc`, median of 3 (wall s / peak RSS KB), d98c481d -> head:
+  `build/perf/g2/wrappers.clo` 20.73 / 413,692 -> 22.59 / 413,416 (+9 %;
+  the no-verifier baseline at 37e03bc7 was 17.87 s); nested `defer` D=6
+  (six `defer` bodies nested in each other, each with an owner and an early
+  `return`, called 20 times) 2.51 / 24,700 -> 2.62 / 24,308 (+4 %).
+
+Verifier limits now (03-03): storage reached through pointers other than
+`&place` and the result, globals, closure environments and `for borrow`
+aliases, and individual array elements. Known limitations: unchanged (the
+verifier runs only in debug builds and changed no emitted C).

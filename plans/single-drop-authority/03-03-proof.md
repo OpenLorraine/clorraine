@@ -306,19 +306,48 @@ testing strategy).
   no separate abort edge in the IR, so those are tested on the side that
   continues; `operations_mut` takes `&OperandSite` and an instance is named
   `module::name<key>` with `ConcreteBody::key()`.
-- Implementation choices adopted at phase 5 (AI, delegated by
-  --auto-design): a `transfer: false` store fills its target; an adopted
-  value is on loan from its source only when the stored value is a plain
-  read of an owned place, otherwise its consumer owns it; the forced fault
-  removes the first scope-drop release the verifier detects; `clc` prints
-  its panic header without the thread id so the fixed internal-error text is
-  deterministic across runs. Known verifier limits (to be weighed at the
-  phase 5 review): storage reached through pointers other than `&place` and
-  the result, globals, closure environments and `for borrow` aliases is not
-  tracked; array elements are not tracked individually; `read after move`
-  is not checked for temporaries or nullable places; a second owner is
-  detected only when the stored value is a plain local, parameter or field
-  read; drop order relative to `defer` runs within one exit is checked only
-  through the `defer` sequence; handle deleter identity is not compared with
-  the declaration; initializers are checked statically; only a `panic` call
-  ends a path.
+- Implementation choices adopted at phase 5 and revised after the phase 5
+  reviews (AI, delegated by --auto-design; owner ruling: the statement
+  above governs and none of the review findings is accepted as a limit):
+  obligations come from the graph, so an owned fill (assignment, adoption,
+  move, pointer store to `&place`, call result, fill destination) makes its
+  place live whatever the plan stores, and a missing planned store, scope-drop
+  release, statement release or source emptying is a violation; every owned
+  place a stored value moves (the value, a literal's fields and elements)
+  holds its bits until emptied; an emptying the statement's operands do not
+  justify loses a live value (`missing drop`); exits are the graph's
+  `ScopeExit`/`ScopeEnd` markers and recorded normal exits, matched one to
+  one with `cleanups()`; an exit's steps are the scope's `Drop` registrations
+  and the path's reached `defer` blocks in strictly descending registration
+  order; where the function returns, every registration-derived obligation is
+  empty and no reached `defer` is unrun; an `Unreachable` tail outside a
+  running deferred body is `invalid cleanup continuation` and an exhausted
+  step bound an internal error; `read after move` covers every non-nullable,
+  non-temporary place on any path state that moved, was handed over or was
+  released, read as a whole place; a branch on a boolean place records its
+  value for the path (the four newest facts, dropped when the place is
+  written), so a `?:` or `&&`/`||` on it reads only the side it selects; a
+  non-null `borrow` parameter holds the caller's value (released only by a
+  site that replaces it), a `borrow T?` slot is live with no obligation; a
+  lent snapshot is the lowering's record (`Origins::lent_snapshots`), and an
+  adopted temporary belongs to its consumer once the consumer stores it;
+  handle recipes call the declared deleter and a saved value is released by
+  a recipe of its own type; initializer adoption follows each call's `take`
+  modes and known formal types (`InitCall::arguments`, `formals`), and the
+  owned positions a view binding keeps (`InitializerPlan::kept`, read from
+  the binding's expression) must be emptied before their slot is released;
+  a fill inside an arm of a discarded struct conditional with no planned work
+  is not written (the emitter evaluates only those arms' guards); a
+  `transfer: false` store fills its target; the forced fault removes the
+  first scope-drop release the verifier detects; `clc` prints its panic
+  header without the thread id. Verifier limits (accepted): storage reached
+  through pointers other than `&place` and the result, globals, closure
+  environments and `for borrow` aliases is not tracked, and array elements
+  are not tracked individually.
+- Review-fix rulings (phase 5, AI — delegated by --auto-design): the
+  verifier also checks the plan's shape — a drop of an owning place must
+  plan a release and every graph transfer must plan an emptying (stricter,
+  no false reports); a no-work fill is accepted only where the emitter
+  writes none (a discarded struct conditional's skipped arm, #312); each
+  path carries at most four boolean branch facts so a `?:` or `&&`/`||` on a
+  known place reads only the side it selects, keeping the walk bounded.
