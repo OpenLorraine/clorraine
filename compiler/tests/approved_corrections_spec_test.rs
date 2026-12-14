@@ -9,7 +9,10 @@
 //!
 //! Reached cleanup (#303): an exit runs only the `defer` blocks its path
 //! registered, newest first, then the enclosing scopes' reached cleanup once;
-//! a sibling branch's registration never runs.
+//! a sibling branch's registration never runs. An exit taken inside a running
+//! `defer` body is such an exit too: registrations after the point it leaves
+//! from, in the function, the loop iteration or the defer body itself, were
+//! not reached and do not run.
 //!
 //! Switch clauses (#304): a `defer` registered directly in a `case` or
 //! `default` clause runs once when the clause completes normally, whether it
@@ -35,8 +38,10 @@
 //! Pinned lent conditionals (#306, the conditional shapes): in a generic
 //! body, a lent argument whose value is a conditional of lent reads of type
 //! `T`, followed by an argument that must be evaluated first, is passed
-//! without moving or releasing either arm at every instance; a fresh-call arm
-//! is released exactly once. A conditional that an owned binding, a struct
+//! without moving or releasing either arm at every instance, fixed arrays
+//! included, whether the conditional is an ordinary argument, a dot-call
+//! receiver or an argument inside a loop condition; a fresh-call arm is
+//! released exactly once. A conditional that an owned binding, a struct
 //! field or a `take` parameter receives still moves its chosen arm.
 
 use std::path::{Path, PathBuf};
@@ -360,6 +365,128 @@ func main(): i32 {
 }
 "#;
     assert_case("loop-defers", source, false, "first 0\nsecond 1\nfirst 1\nfunction\n", 0);
+}
+
+/// A `return` taken inside the `defer` of an inner block leaves the function
+/// before anything after the block is reached: the string declared later is
+/// never made or released and the later `defer` never runs.
+#[test]
+fn a_return_inside_a_running_defer_skips_the_later_registrations() {
+    let source = r#"module deferreturn;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+func early(): i32 {
+    { defer { return 9; } }
+    let s: String = stringOf("never");
+    defer { println($"late {len(s)}"); }
+    return 2;
+}
+func main(): i32 {
+    let n: i32 = early();
+    println($"early {n}");
+    return n;
+}
+"#;
+    assert_case("defer-return", source, false, "early 9\n", 9);
+}
+
+/// A `continue` taken inside the `defer` of an inner block in a `while` body
+/// starts the next iteration: that iteration's later `defer` and the string
+/// declared after the block are not reached, so neither runs nor is released,
+/// while the other iterations run them once.
+#[test]
+fn a_continue_inside_a_running_defer_skips_the_iterations_later_registrations() {
+    let source = r#"module defercontinue;
+import { println } from std.io;
+import { String } from std.text;
+func spin(): i32 {
+    let i: i32 = 0;
+    let n: i32 = 0;
+    while (i < 4) {
+        i = i + 1;
+        { defer { if (i == 2) { continue; } } }
+        defer { println($"late {i}"); }
+        n = n + 1;
+    }
+    return n;
+}
+func spun(): i32 {
+    let i: i32 = 0;
+    let n: i32 = 0;
+    while (i < 3) {
+        i = i + 1;
+        { defer { if (i == 1) { continue; } } }
+        let s: String = $"owned {i}";
+        defer { println(s); }
+        n = n + 1;
+    }
+    return n;
+}
+func main(): i32 {
+    println($"spin {spin()}");
+    println($"spun {spun()}");
+    return 0;
+}
+"#;
+    assert_case("defer-continue", source, false, "late 1\nlate 3\nlate 4\nspin 3\nowned 2\nowned 3\nspun 2\n", 0);
+}
+
+/// A clause `defer` runs before its clause falls through to the next label;
+/// when it returns, the function leaves at once: the next clause and the
+/// `defer` after the switch are not reached. The value that selects the
+/// second clause runs it and the later `defer` normally.
+#[test]
+fn a_return_inside_a_falling_clause_defer_skips_the_later_registrations() {
+    let source = r#"module deferclause;
+import { println } from std.io;
+func h(k: i32): i32 {
+    switch (k) {
+        case 1:
+            defer { return 7; }
+        case 2:
+            println("two");
+            break;
+    }
+    defer { println("after switch"); }
+    return 0;
+}
+func main(): i32 {
+    let n: i32 = h(1);
+    println($"h {n}");
+    n = h(2);
+    println($"h {n}");
+    return 0;
+}
+"#;
+    let runs = assert_case("defer-clause", source, false, "h 7\ntwo\nafter switch\nh 0\n", 0);
+    for run in &runs {
+        assert!(run.compile_stderr.contains("W10002"), "the fall-through warning is kept:\n{}", run.compile_stderr);
+    }
+}
+
+/// A `defer` registered inside a running `defer` body after a `return` in
+/// that body runs only when the body reaches it: the returning path decides
+/// the result without running it, the other path runs it once.
+#[test]
+fn a_defer_nested_after_a_return_in_a_defer_body_runs_only_when_reached() {
+    let source = r#"module defernested;
+import { println } from std.io;
+func nd(e: bool): i32 {
+    defer {
+        if (e) { return 3; }
+        defer { println("inner"); }
+    }
+    return 1;
+}
+func main(): i32 {
+    let n: i32 = nd(true);
+    println($"nd {n}");
+    n = nd(false);
+    println($"nd {n}");
+    return 0;
+}
+"#;
+    assert_case("defer-nested", source, false, "nd 3\ninner\nnd 1\n", 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -1096,6 +1223,174 @@ const left 0\nconst left 1\npasses 2\n\
 view 4 0\nview 4 1\nview 4 2\npasses 3\n\
 left right\n";
     assert_case("lend-loop", &source, false, expected, 0);
+}
+
+/// A pinned lent conditional that is a whole `while` condition's call
+/// argument, not behind `&&`, is re-evaluated on every test, including the
+/// final false one, without moving or releasing either arm.
+#[test]
+fn a_pinned_lent_conditional_as_the_whole_loop_condition_leaves_both_arms_with_the_caller() {
+    let source = format!(
+        r#"module lendwhile;
+import {{ println }} from std.io;
+import {{ String, stringOf }} from std.text;
+{VIEWS}func looped<T>(run: bool, a: T, b: T): i32 {{
+    let k: i32 = 0;
+    while (view<T>(run ? a : b, k++) < 3) {{ }}
+    return k;
+}}
+func loopedc<T>(run: bool, a: T, b: T): i32 {{
+    let k: i32 = 1;
+    while (viewc<T>(run ? a : b, k++) < 2) {{ }}
+    return k;
+}}
+func main(): i32 {{
+    let a: String = stringOf("left");
+    let b: String = stringOf("right");
+    let n: i32 = looped<String>(true, a, b);
+    println($"passes {{n}}");
+    n = looped<String>(false, a, b);
+    println($"passes {{n}}");
+    n = loopedc<String>(false, a, b);
+    println($"passes {{n}}");
+    n = looped<i32>(false, 3, 4);
+    println($"passes {{n}}");
+    n = loopedc<i32>(true, 3, 4);
+    println($"passes {{n}}");
+    println($"{{a}} {{b}}");
+    return 0;
+}}
+"#
+    );
+    let expected = "view left 0\nview left 1\nview left 2\nview left 3\npasses 4\n\
+view right 0\nview right 1\nview right 2\nview right 3\npasses 4\n\
+const right 1\nconst right 2\npasses 3\n\
+view 4 0\nview 4 1\nview 4 2\nview 4 3\npasses 4\n\
+const 3 1\nconst 3 2\npasses 3\n\
+left right\n";
+    assert_case("lend-while", &source, false, expected, 0);
+}
+
+/// A pinned lent conditional used as a dot-call receiver is the first
+/// argument of the call it spells, so it is lent the same way: an unmarked
+/// and a `const` receiver ahead of a `k++` argument read the chosen arm and
+/// leave both arms with the caller.
+#[test]
+fn a_pinned_lent_conditional_as_a_dot_call_receiver_leaves_both_arms_with_the_caller() {
+    let source = format!(
+        r#"module lenddot;
+import {{ println }} from std.io;
+import {{ String, stringOf }} from std.text;
+{VIEWS}func dotted<T>(run: bool, a: T, b: T, i: i32): i32 {{
+    let k: i32 = i;
+    let r: i32 = (run ? a : b).view(k++);
+    return r + (run ? a : b).viewc(k++) + k;
+}}
+func main(): i32 {{
+    let a: String = stringOf("left");
+    let b: String = stringOf("right");
+    let n: i32 = dotted<String>(true, a, b, 5);
+    println($"sum {{n}}");
+    n = dotted<String>(false, a, b, 1);
+    println($"sum {{n}}");
+    n = dotted<i32>(true, 3, 4, 5);
+    println($"sum {{n}}");
+    n = dotted<i32>(false, 3, 4, 1);
+    println($"sum {{n}}");
+    println($"{{a}} {{b}}");
+    return 0;
+}}
+"#
+    );
+    let expected = "view left 5\nconst left 6\nsum 18\n\
+view right 1\nconst right 2\nsum 6\n\
+view 3 5\nconst 3 6\nsum 18\n\
+view 4 1\nconst 4 2\nsum 6\n\
+left right\n";
+    assert_case("lend-dot", &source, false, expected, 0);
+}
+
+/// The generic callee and the fresh-value maker the fixed-array cases use.
+const PAIR: &str = r#"func pair<T>(a: T, b: i32): i32 {
+    return b;
+}
+func pick<T>(take x: T): T {
+    return x;
+}
+func arm<T>(run: bool, a: T, b: T, i: i32): i32 {
+    let k: i32 = i;
+    let r: i32 = pair<T>(run ? a : b, k++);
+    return r + k;
+}
+func fresh<T>(run: bool, a: T, take c: T, i: i32): i32 {
+    let k: i32 = i;
+    let r: i32 = pair<T>(run ? a : pick<T>(take c), k++);
+    return r + k;
+}
+"#;
+
+/// A pinned lent conditional at fixed-array instances, `i32[2]` and
+/// `String[1]`, builds as valid C, passes the chosen arm after the `k++`
+/// argument's value is fixed, and leaves both of the caller's arrays intact;
+/// the fresh-arm form releases the fresh array once.
+#[test]
+fn a_pinned_lent_conditional_at_a_fixed_array_instance_leaves_both_arms_with_the_caller() {
+    let source = format!(
+        r#"module lendarray;
+import {{ println }} from std.io;
+import {{ String, stringOf }} from std.text;
+{PAIR}func main(): i32 {{
+    let xs: i32[2] = [1, 2];
+    let ys: i32[2] = [3, 4];
+    let ss: String[1] = [stringOf("left")];
+    let ts: String[1] = [stringOf("right")];
+    println($"ints {{arm<i32[2]>(true, xs, ys, 5)}} {{arm<i32[2]>(false, xs, ys, 1)}}");
+    println($"strings {{arm<String[1]>(true, ss, ts, 5)}} {{arm<String[1]>(false, ss, ts, 1)}}");
+    println($"fresh {{fresh<String[1]>(false, ss, [stringOf("made")], 5)}} {{fresh<String[1]>(true, ss, [stringOf("spare")], 1)}}");
+    println($"fresh ints {{fresh<i32[2]>(false, xs, [7, 8], 5)}} {{fresh<i32[2]>(true, xs, [7, 8], 1)}}");
+    println($"{{xs[0]}} {{xs[1]}} {{ys[0]}} {{ys[1]}}");
+    println($"{{ss[0]}} {{ts[0]}}");
+    return 0;
+}}
+"#
+    );
+    let expected = "ints 11 3\nstrings 11 3\nfresh 11 3\nfresh ints 11 3\n1 2 3 4\nleft right\n";
+    assert_case("lend-array", &source, false, expected, 0);
+}
+
+/// The fixed-array shapes at a counted `Tok[1]` instance: a conditional of
+/// lent arrays releases nothing, a chosen fresh array is released exactly
+/// once by the call, an unevaluated arm's source exactly once by the
+/// function, and the caller's arrays once each at the end of their scope.
+#[test]
+fn a_counted_fixed_array_conditional_releases_only_the_fresh_value() {
+    let source = format!(
+        r#"module lendarraycount;
+import {{ println }} from std.io;
+{COUNTED}
+{PAIR}func probe(): void {{
+    let t: Tok[1] = [probe_tok_new(1)];
+    let u: Tok[1] = [probe_tok_new(2)];
+    let before: i32 = probe_freed();
+    let r: i32 = arm<Tok[1]>(true, t, u, 5);
+    r = r + arm<Tok[1]>(false, t, u, 5);
+    println($"lent {{probe_freed() - before}} {{r}}");
+    before = probe_freed();
+    r = fresh<Tok[1]>(false, t, [probe_tok_new(3)], 5);
+    println($"fresh {{probe_freed() - before}} {{r}}");
+    before = probe_freed();
+    r = fresh<Tok[1]>(true, t, [probe_tok_new(4)], 5);
+    println($"spare {{probe_freed() - before}} {{r}}");
+}}
+func main(): i32 {{
+    let before: i32 = probe_freed();
+    probe();
+    println($"end {{probe_freed() - before}}");
+    return 0;
+}}
+"#
+    );
+    assert_case("lend-array-count", &source, true, "lent 0 22\nfresh 1 11\nspare 1 11\nend 4\n", 0);
 }
 
 /// Controls that keep moving: a conditional of owned locals stored into an
