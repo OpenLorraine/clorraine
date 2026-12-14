@@ -188,7 +188,9 @@ impl Planner<'_, '_, '_> {
                     // An owned conditional is stored into the result like an
                     // owned conditional assignment: the result's old value is
                     // saved, the chosen arm moves in, and the save is
-                    // released.
+                    // released. A literal arm is built in an arm local field by
+                    // field, so an owned conditional field saves and releases
+                    // the field as a literal statement does.
                     if let Some(recipe) = self.decide(site, &self.graph.ret.clone(), &ret, false)? {
                         let result = Target::Pointee(site.clone());
                         ops.push(Operation::SaveOld { slot: 0, target: result.clone() });
@@ -201,7 +203,7 @@ impl Planner<'_, '_, '_> {
                                 place: None,
                                 element: false,
                                 fixed_array: false,
-                                literal_local: false,
+                                literal_local: true,
                             },
                         );
                         ops.push(Operation::Store { target: result, transfer: true });
@@ -214,9 +216,24 @@ impl Planner<'_, '_, '_> {
                     // read, or a literal stored field by field moves every
                     // source it read, temporaries included.
                     let saved = self.clear_temps;
-                    let stored_by_field = matches!(&value.kind, ValueKind::StructLit { name, fields } if self.literal_needs_stores(name, fields));
-                    self.clear_temps = self.has_result_variable(&ret) || !releases.is_empty() || stored_by_field;
-                    self.source_clears(&Planner::operand(site, &[0]), value, &mut ops);
+                    let value_site = Planner::operand(site, &[0]);
+                    match &value.kind {
+                        // A literal stored field by field is built in the
+                        // result variable or a return local, and each field is
+                        // stored as a literal statement stores it (#323): an
+                        // owned conditional field saves and releases the
+                        // field, and a fixed-array field releases its empty
+                        // storage before the store.
+                        ValueKind::StructLit { name, fields } if self.literal_needs_stores(name, fields) => {
+                            self.clear_temps = true;
+                            let local = Target::Pointee(value_site.clone());
+                            self.plan_literal_fields_at(&value_site, None, &local, fields, &mut ops)?;
+                        }
+                        _ => {
+                            self.clear_temps = self.has_result_variable(&ret) || !releases.is_empty();
+                            self.source_clears(&value_site, value, &mut ops);
+                        }
+                    }
                     self.clear_temps = saved;
                 }
             }

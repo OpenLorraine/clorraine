@@ -926,6 +926,56 @@ func main(): i32 {
 }
 "#,
     ),
+    (
+        "return_conditional_field",
+        r#"module probe.returncondfield;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct Pair { a: String; b: String; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func pick(ok: bool, c: bool): Pair {
+    return ok ? Pair { a: c ? note("p") : note("q"), b: note("r") } : Pair { a: note("s"), b: note("t") };
+}
+func main(): i32 {
+    let x: Pair = pick(true, true);
+    let y: Pair = pick(true, false);
+    let z: Pair = pick(false, true);
+    println($"{x.a}{x.b} {y.a}{y.b} {z.a}{z.b}");
+    return 0;
+}
+"#,
+    ),
+    (
+        "return_fixed_array_field",
+        r#"module probe.retfixedfield;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct W { v: String[2]; s: String; }
+func mkW(take v: String[2]): W { return W { v: v, s: stringOf("s") }; }
+func main(): i32 {
+    let w: W = mkW([stringOf("a"), stringOf("b")]);
+    println($"[{w.v[0]}] [{w.v[1]}] [{w.s}]");
+    return 0;
+}
+"#,
+    ),
+    (
+        "discard_generic_fixed_array",
+        r#"module probe.discardgenericfixed;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+func mk<T>(take v: T): T { println("mk"); return v; }
+func f<T>(ok: bool, take x: T, take y: T): T {
+    ok ? mk<T>(y) : x;
+    return x;
+}
+func main(): i32 {
+    let r: String[2] = f<String[2]>(true, [stringOf("xa"), stringOf("xb")], [stringOf("ya"), stringOf("yb")]);
+    println($"[{r[0]}] [{r[1]}]");
+    return 0;
+}
+"#,
+    ),
 ];
 
 /// A loop whose step clause calls a function, with an owned `String`

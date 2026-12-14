@@ -1572,3 +1572,100 @@ Known limitations: the #312 row in `docs/known-limitations.md` and its site
 summary are corrected. A call inside an arm that is itself a conditional is
 skipped too, and at a generic instance the rule follows `T`. #322 itself
 needs no row.
+
+## Review fixes after #322
+
+The final semantics review of `1b95bf1e` confirmed #322 and the `push_arms`
+skip, and left SR-025 (fix), SR-026 (mirror) and #323 (mirror). Owner
+rulings: emitted C must build under the strict flags, so SR-025 changes the
+marker only where GCC warns. SR-026 and #323 are mirrored in the plan with
+no C change, #323 stays open as a cleanup, and a shape that cannot be
+mirrored without encoding something unsound stops and is reported.
+
+| Finding | Fix | Proof |
+|---|---|---|
+| SR-025 | `emit_place_use_marker` wrote `if (sizeof(x)) { }` for a place arm of the guards-only discard fallback. On a fixed-array parameter, which is a pointer in C, that fails `-Werror=sizeof-array-argument`, at generic `String[2]` instances (after #322's fallback) and in concrete `String[2]`/`i32[2]` code (already at base). An unprojected, non-pointer `Param` place of fixed-array type is now marked through its address (`sizeof(&x)`), as the parameter markers are. Every other marker is unchanged | generic and concrete reproductions build under `-std=c99 -Wall -Wextra -Werror` with ASan/UBSan (base: fail); the C diff below |
+| SR-026 | A returned owned struct conditional (`exits.rs`) planned its literal arms as plain source clears. The emitter's `emit_conditional_move_arm` builds each literal arm in an arm local with `emit_struct_literal_fields`, and an owned `?:` field saves the field, moves its arm in and releases the save. The return path now sets `literal_local`, and the `literal_local` branch of `leaf_arms` addresses the field work to the arm local, `Pointee(arm site)`, which the verifier does not track. Addressing the destination instead, which the discard path did, is unsound on a return: the field ops then release and re-store the tracked result, and the verifier reports a missing drop (`W<String[2]>`) | `EMBEDDED` `return_conditional_field` (1 difference per mode at `1b95bf1e`, 0 at head) |
+| #323, returned literal | A returned literal that needs stores (`emit_struct_literal_return`) is built in the result variable or a `__cl_return` local, field by field. The plan listed only source clears, so an owned `?:` field's save release and a fixed-array field's release of its empty storage were unplanned (with or without a result variable, and not only for fixed-array fields). The plan now uses `plan_literal_fields_at` into the literal's own storage, `Pointee(value site)`. The recorder spells that storage as that `Pointee` (the `__cl_return` local and the result variable's field projections) instead of skipping the local's releases or printing raw text; no C changes. Nested literal elements of such storage are stored field by field too (`plan_array_elements` with no element place, only when the whole is untracked statement-local storage) | `EMBEDDED` `return_fixed_array_field` (1 difference per mode at base, 0 at head); the `mkGrid` program in `approved_corrections_spec_test`, which the skip had hidden |
+| #323, generic discard at a fixed-array `T` | `discard_has_destination` now applies the emitter's test: a call or conditional takes a fixed-array destination by its unsubstituted `value.ty`, named #323 in the comment. So `ok ? mk<T>(y) : x;` at `String[2]` is planned as the plain discard the emitter writes | `EMBEDDED` `discard_generic_fixed_array` (4 differences per mode at base, 0 at head) |
+
+### Shapes that cannot be mirrored soundly (stopped, reported)
+
+- **Assigned conditional with a literal arm that has a fixed-array field**
+  (`f = ok ? FA { xs: arr("a"), … } : …`, a conditional argument, `let pick =
+  ok ? Grid { cells: [...] } : …`), already at base. The emitter builds the
+  arm in `__cl_arm` and releases the local's empty field. The plan stores the
+  fields into the destination place (`f.xs`), and the verifier relies on
+  that release.
+  - Re-addressing only those releases to the arm local makes the verifier
+    report a live overwrite.
+  - Addressing all of the arm's field work to the arm local, as on the
+    return path, mirrors the emitter. But it also mirrors a real
+    use-after-free, filed as #324:
+    `p = ok ? Pair { a: c ? p.a : note("x"), … } : …` saves `p` whole, moves
+    `p.a` into the arm, then releases the save, which still holds the old
+    `p.a`. The verifier then reports a read after move.
+  - Both attempts are reverted. The differences remain, and they are
+    recorded under #323.
+- **A fixed-array return of literal elements that need stores**
+  (`return [H { xs: [...] }, …]` with a result variable), already at base.
+  The emitter releases each element's empty field in `__cl_ret[i]`. Planning
+  field work against the caller's result claims the tracked result is
+  released, and the verifier reports a missing drop, so it is not planned.
+
+These are new disagreements in the sense of the G2 entry condition in
+`99-execution-plan.md`, so that condition is open again until they are
+mirrored or ruled on.
+
+### Probes
+
+Shadow comparison on, both helper modes, each program built with `-std=c99
+-Wall -Wextra -Werror -fsanitize=address,undefined` and run with leak
+checks:
+
+- **Review shapes:** the five review shapes (`dis`, `both`, `shown`, the
+  SR-025 discard, and the SR-026 return made generic) at `String`, `i32`,
+  `Box`, `String[2]` and `i32[2]`, plus concrete twins. All 50 programs
+  agree, build and run clean, and every generic program prints what its
+  concrete twin prints.
+- **Returned and assigned struct conditionals:**
+  - returns: with cleanup, nested arms, fixed-array fields, nested
+    literals, generic at four instances;
+  - stores: element and field stores, a conditional argument;
+  - returned literals with and without a result variable;
+  - nested literal arrays.
+
+  All agree except the shapes listed above. The #324 workaround
+  (`clone(p.a)`) agrees and runs clean.
+
+### Evidence
+
+Host, debug build in `build/tmp/host-target`. The base is a `git archive`
+of `1b95bf1e`, built separately.
+
+- `cargo test --workspace --no-fail-fast`: 6,021 passed, 3 failed, 10
+  ignored. The 3 failures are the host-environment `editor_sources_spec_test`
+  failures (`vamos` not on PATH). The log has no `IR verifier` text and no
+  shadow difference.
+- `approved_corrections_spec_test` 46/46, `ir_verifier_spec_test` 26/26
+  (also 26/26 with `--release`), `ir_verifier_impl_test` 6/6,
+  `backend_boundary_spec_test` 67/67, `clc-front` lib 540/540, and
+  `shadow_replay_spec_test` 8/8 (1 ignored), 9/9 with `--include-ignored`.
+- Embedded sweep (shadow on, both helper modes): 10,548 jobs, 0 reports, 0
+  shadow differences. Corpus (4 profiles x both modes + JSON), shadow on:
+  2,133 jobs, 0 internal errors. Fuzz 0–255 x 4 profiles x both modes,
+  shadow on: 2,048 jobs, 0 internal errors.
+- `make emission-diff BASE=1b95bf1e`: 2,133 jobs identical, 0 panics.
+- Emitted C, `cdiff.py` `1b95bf1e` vs head over the 10,548 sweep jobs: 0
+  differ.
+- In the probe programs, the C changes only where the base failed the
+  strict build. Each change is the `sizeof(&x)` marker:
+  - the generic and concrete SR-025 reproductions;
+  - `dis`, `both`, `shown` and `sr25` at generic `String[2]`, and at
+    concrete `String[2]`;
+  - `dis` and `both` at concrete `i32[2]`.
+
+Known limitations: a row and a site entry for #324, a use-after-free this
+work exposed. SR-025 had no row and needs none now that it is fixed. The
+remaining plan/emitter disagreements are internal to the debug-build
+comparison and do not change what a program does.

@@ -36,8 +36,9 @@ pub(super) struct ArmDestination<'d> {
     /// True when the destination is a fixed array, whose every storage arm
     /// may name it through another spelling.
     pub(super) fixed_array: bool,
-    /// True when each arm is stored by the per-arm struct store, which builds
-    /// a literal arm that needs stores field by field before it moves in.
+    /// True when a literal arm is built field by field in an arm local before
+    /// it moves in, with no destination place for the fields to name: the
+    /// per-arm struct store of a discard, and a returned owned conditional.
     pub(super) literal_local: bool,
 }
 
@@ -151,15 +152,15 @@ impl Planner<'_, '_, '_> {
                     }
                 }
             }
-            // A literal arm the per-arm struct store builds field by field
-            // stores each field as a literal statement does.
+            // A literal arm built field by field in an arm local stores each
+            // field as a literal statement does; the field work addresses
+            // that local, which then moves in whole.
             ValueKind::StructLit { name, fields }
                 if destination.literal_local && destination.target.is_some() && self.literal_needs_stores(name, fields) =>
             {
-                if let Some(target) = destination.target {
-                    if let Err(error) = self.plan_literal_fields_at(site, None, target, fields, &mut operations) {
-                        self.deferred_error.get_or_insert(error);
-                    }
+                let local = Target::Pointee(site.clone());
+                if let Err(error) = self.plan_literal_fields_at(site, None, &local, fields, &mut operations) {
+                    self.deferred_error.get_or_insert(error);
                 }
             }
             ValueKind::StructLit { fields, .. } => {

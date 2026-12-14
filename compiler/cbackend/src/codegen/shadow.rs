@@ -495,11 +495,6 @@ impl super::Emitter<'_> {
         if !self.shadow_live() {
             return;
         }
-        // A struct-literal return builds into a fresh local, whose release
-        // before the field stores frees nothing and has no planned slot.
-        if c_name.trim_start_matches('(').starts_with("__cl_return") {
-            return;
-        }
         let target = self.shadow_target(c_name);
         let kind = if target == clc_front::backend::ir::EventTarget::Saved {
             clc_front::backend::ir::EventKind::ReleaseSave
@@ -548,6 +543,11 @@ impl super::Emitter<'_> {
         // The function's result variable holds a pending owned result.
         if self.result_var.as_deref() == Some(text) {
             return EventTarget::Place("result".to_owned());
+        }
+        // A struct-literal return builds its fields in the result variable
+        // or in a fresh return local: the storage of the literal itself.
+        if self.result_var.as_deref().is_some_and(|result| text.strip_prefix(result).is_some_and(|rest| rest.starts_with('.'))) {
+            return EventTarget::Pointee;
         }
         // A writable lend passed by address is spelled `(*name)`, and an
         // element of a slice `(base).ptr[i]`; both name the IR place.
@@ -599,7 +599,11 @@ impl super::Emitter<'_> {
                 return EventTarget::Place(format!("temp:{temp}{}", spell_suffix(suffix)));
             }
         }
-        if root.starts_with("__cl_discard") || root.starts_with("__cl_call") || root.starts_with("__cl_arm") {
+        if root.starts_with("__cl_discard")
+            || root.starts_with("__cl_call")
+            || root.starts_with("__cl_arm")
+            || root.starts_with("__cl_return")
+        {
             return EventTarget::Pointee;
         }
         let binding = self
@@ -1013,7 +1017,7 @@ impl super::Emitter<'_> {
     /// Queues an expression-form release of `c_name`, whose text is
     /// `fragment`.
     pub(super) fn shadow_pend_release(&self, fragment: &str, c_name: &str, ty: &clc_front::backend::types::Ty) {
-        if !self.shadow_live() || c_name.trim_start_matches('(').starts_with("__cl_return") {
+        if !self.shadow_live() {
             return;
         }
         let target = self.shadow_target(c_name);

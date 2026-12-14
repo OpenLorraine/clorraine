@@ -2879,12 +2879,24 @@ impl<'a> Emitter<'a> {
     /// The discard never evaluates the place, so without a marker the C
     /// compiler can report the source binding as set but never used. A
     /// `sizeof` marker names the storage without reading it or running an
-    /// index expression; the guards already ran separately.
+    /// index expression; the guards already ran separately. A fixed-array
+    /// parameter is a pointer in C, where `sizeof` on it fails
+    /// `-Wsizeof-array-argument`, so it is marked through its address, as the
+    /// parameter markers are.
     fn emit_place_use_marker(&mut self, value: &Value) {
         match &value.kind {
-            ValueKind::Place(_) => {
+            ValueKind::Place(place) => {
                 let text = self.value(value);
-                self.push(&format!("        if (sizeof({text})) {{ }}"));
+                let array_param = matches!(
+                    &place.base,
+                    PlaceBase::Param(name) if !self.pointer_params.contains(name)
+                ) && place.projections.is_empty()
+                    && self.substitute(&value.ty).is_fixed_array();
+                if array_param {
+                    self.push(&format!("        if (sizeof(&{text})) {{ }}"));
+                } else {
+                    self.push(&format!("        if (sizeof({text})) {{ }}"));
+                }
             }
             ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
                 self.emit_place_use_marker(base);

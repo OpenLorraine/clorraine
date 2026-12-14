@@ -14,7 +14,7 @@ use super::analysis::{
 };
 use super::conditionals::ArmDestination;
 use super::{Operation, Planner, PlanningError, Target};
-use crate::ir::concrete::OperandSite;
+use crate::ir::concrete::{OperandSite, Position};
 use crate::ir::{Place, PlaceBase, Projection, Value, ValueKind};
 use crate::types::Ty;
 
@@ -569,9 +569,14 @@ impl Planner<'_, '_, '_> {
                 }
                 continue;
             }
-            if let (ValueKind::StructLit { name, fields }, Some(place)) = (&value.kind, place.as_ref()) {
+            // An element literal stores its fields into its place, or into
+            // statement-local storage (a discard destination, a return local)
+            // when the whole has no place; the caller's result is not
+            // addressed field by field.
+            let local = matches!(whole, Target::Pointee(site) if !site.path.is_empty() || site.position != Position::Terminator);
+            if let (ValueKind::StructLit { name, fields }, true) = (&value.kind, place.is_some() || local) {
                 if self.literal_needs_stores(name, fields) {
-                    self.plan_literal_fields(&element_site, place, fields, ops)?;
+                    self.plan_literal_fields_at(&element_site, place.as_ref(), &destination, fields, ops)?;
                     continue;
                 }
             }

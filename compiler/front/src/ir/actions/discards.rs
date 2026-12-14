@@ -145,15 +145,20 @@ impl Planner<'_, '_, '_> {
     /// True when the discarded value is evaluated into a statement-local
     /// destination of concrete type `ty`.
     fn discard_has_destination(&self, value: &Value, ty: &crate::types::Ty) -> bool {
+        // The emitter routes a discarded call or conditional to its
+        // fixed-array destination by the value's declared type, before the
+        // instance substitutes it, so a generic `T` at a fixed-array instance
+        // is discarded as a plain value; the plan follows that test (#323).
+        let fixed_array = value.ty.is_fixed_array();
         match &value.kind {
             ValueKind::StructLit { fields, .. } => self.field_needs_stores(fields),
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => ty.is_fixed_array(),
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => fixed_array,
             ValueKind::Conditional {
                 then_value,
                 else_value,
                 ..
             } => {
-                if ty.is_fixed_array() {
+                if fixed_array {
                     self.discard_arm_is_fresh(then_value) || self.discard_arm_is_fresh(else_value)
                 } else if matches!(ty.kind, TyKind::Struct(..)) {
                     self.struct_arm_discard_safe(then_value) && self.struct_arm_discard_safe(else_value)

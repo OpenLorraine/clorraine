@@ -186,6 +186,10 @@ Examples include:
   (in a generic body, a `T` parameter at an owning instance), has a
   conditional field, or is itself a conditional skips a call inside that
   arm; bind the conditional to a local (issue #312).
+- Assigning an owned struct conditional to a binding, with a literal arm
+  whose owned conditional field reads a field of that same binding
+  (`p = ok ? Pair { a: c ? p.a : … } : …;`), frees that field while the
+  binding still holds it; copy the field with `clone` first (issue #324).
 - A dot call to a generic function on a local inferred from an imported
   enum member (`q.id()`), such an array local passed whole to a generic
   parameter, or an array literal of members passed with an explicit type
