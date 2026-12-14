@@ -866,6 +866,41 @@ func main(): i32 {
     ),
     ("flat_break", FLAT_BREAK_PROGRAM),
     ("shared_rung", SHARED_RUNG_PROGRAM),
+    (
+        "discard_conditional_field",
+        r#"module probe.discardcondfield;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct Pair { a: String; b: String; }
+func run(ok: bool, c: bool): i32 {
+    let t: String = stringOf("t");
+    ok ? Pair { a: c ? stringOf("p") : stringOf("q"), b: t } : Pair { a: stringOf("x"), b: t };
+    return 0;
+}
+func main(): i32 {
+    println("start");
+    return run(true, true) + run(true, false) + run(false, true);
+}
+"#,
+    ),
+    (
+        "discard_conditional_call",
+        r#"module probe.discardcondcall;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct Pair { a: String; b: String; }
+func mkS(take s: String): String { return s; }
+func run(ok: bool, c: bool): i32 {
+    let t: String = stringOf("t");
+    ok ? Pair { a: c ? mkS(c ? stringOf("p") : stringOf("q")) : stringOf("r"), b: t } : Pair { a: stringOf("x"), b: t };
+    return 0;
+}
+func main(): i32 {
+    println("start");
+    return run(true, true) + run(true, false) + run(false, true);
+}
+"#,
+    ),
 ];
 
 /// A loop whose step clause calls a function, with an owned `String`

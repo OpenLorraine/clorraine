@@ -1155,7 +1155,7 @@ temporary holding `c`).
 
 | Finding | Fix | Seed tests |
 |---|---|---|
-| RV2-001 | Branch facts left the work-list key: the paths that reach one cursor and continuation are joined and keep only the facts they all agree on (intersection), so the walk is bounded by program points. Where joining paths disagree on a fact, each place may keep its whole states under up to eight conjunctions of facts (each disagreeing fact alone and with the facts both paths share; a path contributes its states when its facts include the conjunction, none when they contradict it, or its own recorded state) (`Places::join_paths`); a write to the place, or to a fact's place (the SR-012 rules), drops them, and a read guarded by facts (a `?:` side, a `&&`/`||` right side, plus the path's own facts) intersects the states of every conjunction it implies. Without the split the 14 correlated-guard shapes of the first round (`(c ? b : makeBox()).v`) would report again | `ir_verifier_impl_test::should_keep_the_branch_facts_of_a_state_machine_bounded`: a `while` loop around a 16-clause `switch` with a different `bool` parameter tested per clause verifies within 60 s and at most 8x the 8-clause cost; the 16-clause program compiles in 0.03 s / 18,672 KB with the debug `clc`. The blow-up sizes were not run on the old code |
+| RV2-001 | Branch facts left the work-list key: the paths that reach one cursor and continuation are joined and keep only the facts they all agree on (intersection), so the walk is bounded by program points. Where joining paths disagree on a fact, each place may keep its whole states under up to eight conjunctions of facts (each disagreeing fact alone and with the facts both paths share; a path contributes its states when its facts include the conjunction, none when they contradict it, or its own recorded state) (`Places::join_paths`); a write to the place, or to a fact's place (the SR-012 rules), drops them, and a read guarded by facts (a `?:` side, a `&&`/`||` right side, plus the path's own facts) intersects the states of every conjunction it implies. Without the split the 14 correlated-guard shapes of the first round (`(c ? b : makeBox()).v`) would report again | `ir_verifier_impl_test::should_keep_the_branch_facts_of_a_state_machine_bounded`: a `while` loop around a 16-clause `switch` with a different `bool` parameter tested per clause verifies within 60 s and at most 8x the 8-clause cost; the 16-clause program compiles in 0.03 s / 18,672 KB with the debug `clc`. The reviewer measured the old code at `d899d3f9`: the 12-case switch machine took 3.6M steps, 350 s and 5.9 GB; the current walk (fact partitions, round 4) takes 1,059 steps and 0.11 s at 16 cases and 3,107 steps and 0.31 s at 48 (reviewer's measurement) |
 | RV2-002 | Every nested fill is found in the graph's operand tree (`for_each_operand`): a `Materialize` of an owned value, or one whose `move_outs` include an owned place, needs a planned entry (`missing source emptying` when it moves sources, else `missing drop`) | `eat(Pair { a: s, b: t })` with both field fills' entries removed |
 | RV2-003 | **Not implemented in this round; owner ruling requested** (superseded: the bounded check landed later, see "Verifier: bounded independent initializer check") | none |
 | RV2-004 | One body plan per prepared body; a mismatch is `invalid cleanup continuation` naming the first unmatched body | the last plan body popped |
@@ -1405,5 +1405,69 @@ Host, debug build in `build/tmp/host-target`; base = `34d0a3a1` export
   413,560 KB -> 22.68 / 414,192 KB; nested `defer` D=6 2.62 -> 2.58 s;
   probes at head: 32 owners 1.99 s / 33,468 KB, the 16-clause state machine
   0.09 s.
+
+Known limitations: unchanged.
+
+## Verifier review fixes, round 4
+
+The semantics re-review of `eacbf0cb` closed SR-017, SR-018, SR-019, and
+SR-013 for the N7 shape; the correctness re-review of `eacbf0cb` came back
+clean. Owner rulings: fix the critical and both major findings; the planner
+mirrors the emitter where they disagree (#312 class; fixing #312 itself is
+not approved in G2).
+
+| Finding | Fix | Seed or test |
+|---|---|---|
+| SR-020 (critical) | Past the partition bound, `merge_closest` merged the best-scoring pair, which need not include the arriving path; the new partition stayed in the work list's states and was never queued, so its path went unwalked. `work.rs` now folds the arriving path into the partition that agrees most with its newest facts (that partition keeps only the shared facts and is always queued). Every branch of `Work::add` was audited: a path joins exactly one partition, and that partition is queued whenever its states or facts change; the guarantee is stated in the code comment and in 03-03 | `work::tests::every_added_path_is_walked` (1, 16, 17 and 40 single-fact paths at one cursor; every path's states reachable through `next()`); `seeds_fourth`: a spurious release of `s` in arms 0, 15, 16, 17, 18, 19 of a 20-arm `if`/`else if` chain and in arms 0, 15, 16, 19, 20, 23 of a 24-arm chain is reported; `ir_verifier_impl_test::should_verify_a_long_if_chain_in_bounded_work` (12 vs 24 arms, within 60 s and at most 8x) |
+| Termination | The reviewer noted no termination argument; with SR-020's fix, a fold that merges two partitions freed a slot a later path could refill, so "facts only shrink" did not hold. A key now starts no new partition once it has folded a path. Then each key changes finitely often: at most 16 creations, every fold removes at least one fact (the path does not carry all of the chosen partition's facts, or it would have joined it), every merge removes a partition, every join grows place states in a finite lattice; every queue entry follows a change. Stated in `work.rs` and 03-03 | all probes and suites below |
+| SR-021 | The carve-out walked past a `Materialize` whose value is the guarding `?:`; the emitter's fill writes that `?:` through its branch store | `seeds_fourth`: S5 (`a: eat(c ? stringOf("p") : stringOf("q"))`) with either inner arm's fill set to no work is reported |
+| SR-022 | Planner and emitter disagreed for a `?:` that is a literal field of a discarded unsafe arm (S1) and for one under a call there (S6): the planner planned stores the emitter's fallback never writes. One rule now defines "unwritten": `ir::guard_unwritten_fills` models the emitter's guard walk (a reached materialization is written with everything nested in it; a `?:` evaluates only its condition; `&&`/`||` only the left side; carried effects are written; every other operand is evaluated). The planner's skipped fills (`plan_discard`) and the verifier's carve-out (`SiteRun::unwritten`, on the graph) both use it; the emitter is unchanged | S1 and S6 added to `shadow_replay_spec_test` `EMBEDDED`: at `eacbf0cb` both report shadow differences (S1: planned releases at `[0,1,0,1]`, `[0,1,0,2]` not written; S6: three), in both helper modes; at head they agree |
+
+Further probes of the unwritten rule, with the shadow comparison on in
+both helper modes: 24 discarded unsafe conditionals combining a projected
+`?:`, a `?:` under a call, nested `?:`, a `?:` in a literal field's own
+literal, a template placeholder, `&&` and `||` conditions with calls on
+either side, an array literal element, a plain call arm, and an unsafe
+else arm. All 48 runs agree and verify clean; no further disagreement was
+found.
+
+The emitter (`clc-cbackend`) is untouched: the shared rule lives in the
+front end and is used by the planner and the verifier only, so no facade or
+ALLOWLIST change was needed.
+
+All new seeds (`seeds_fourth.rs`, the `Work` test) are red at `eacbf0cb`,
+checked on a scratch export with only the test modules added.
+
+### Reports and classification
+
+No verifier report and no shadow difference arose in this round's runs; the
+only disagreements found were S1 and S6, classified above as planner
+defects mirroring the emitter (#312 class) and fixed in the planner with
+emitted C unchanged.
+
+### Evidence
+
+Host, debug build in `build/tmp/host-target`; base = `eacbf0cb` export built
+separately (its only edits are `cfg(test)`).
+
+- Unit tests: verifier modules 57/57 (`cargo test -p clc-front --lib
+  verify`), including `seeds_fourth` and the `Work` test.
+- `ir_verifier_impl_test` 6/6; `shadow_replay_spec_test` 8/8 (1 ignored)
+  with S1 and S6.
+- `cargo test --workspace --no-fail-fast`: 6,018 passed, 3 failed, 10
+  ignored, 519 s; the 3 failures are the host-environment
+  `editor_sources_spec_test` failures (`vamos` not on PATH); no `IR
+  verifier` text and no shadow difference in the log.
+- Embedded sweep (shadow comparison on, both helper modes): 10,534 jobs, 0
+  reports, 0 shadow differences. Corpus (4 profiles x both modes + JSON):
+  2,133 jobs, 0 internal errors. Fuzz 0–255 x 4 profiles x both modes:
+  2,048 jobs, 0 internal errors.
+- Emitted C: `cdiff.py` eacbf0cb vs head over the 10,534 sweep jobs: 0
+  differ (C bytes, status, stderr).
+- Cost, debug `clc`, median of 3, eacbf0cb -> head (the host was shared with
+  a running review): `wrappers.clo` 23.19 / 413,736 KB -> 24.15 / 413,896 KB
+  (+4 %); nested `defer` D=6 3.02 -> 3.00 s. Probes at head: 32 owners
+  1.68 s / 31,492 KB, the 16-clause state machine 0.08 s, the 24-arm chain
+  within the impl test's bound.
 
 Known limitations: unchanged.

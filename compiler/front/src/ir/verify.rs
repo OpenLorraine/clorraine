@@ -51,6 +51,8 @@ mod seeds_init;
 #[cfg(test)]
 mod seeds_third;
 #[cfg(test)]
+mod seeds_fourth;
+#[cfg(test)]
 mod seeds_values;
 #[cfg(test)]
 mod tests;

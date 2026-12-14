@@ -46,6 +46,7 @@ mod place;
 pub use control::{BranchShape, LoopKind};
 pub use global::GlobalId;
 pub use guards::{value_has_materialize, value_needs_guards};
+pub(crate) use guards::guard_unwritten_fills;
 pub use mono::{
     CopyObligation, Instance, InstantiationTrip, LiftedSpecialization, Monomorphization, RequiresDuplicable,
     RequiresElementMove, RequiresIterable, RequiresNotLend, RequiresOpaqueStore,

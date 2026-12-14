@@ -150,3 +150,71 @@ pub fn value_needs_guards(value: &Value) -> bool {
         | ValueKind::Temp(_) => false,
     }
 }
+
+/// The materializations inside `value` that the emitter never writes when it
+/// evaluates only the value's guards, as paths relative to `value` in
+/// operand order.
+///
+/// This is the fallback a discarded struct conditional takes when an arm
+/// cannot be stored in the discard's destination: each arm's guards run and
+/// no value is formed. The guard walk fills a materialization it reaches,
+/// with everything nested inside it (the fill forms the whole value, a
+/// conditional through its branch store); it evaluates a conditional's
+/// condition but neither arm, the left side of `&&` and `||` but not the
+/// right, the effects of a value that carries them, and every operand of
+/// anything else. Every materialization it does not reach is unwritten.
+pub fn guard_unwritten_fills(value: &Value) -> Vec<Vec<u32>> {
+    fn skipped(value: &Value, path: &mut Vec<u32>, out: &mut Vec<Vec<u32>>) {
+        if matches!(value.kind, ValueKind::Materialize { .. }) {
+            out.push(path.clone());
+        }
+        for (index, child) in super::concrete::value_children(value).into_iter().enumerate() {
+            path.push(index as u32);
+            skipped(child, path, out);
+            path.pop();
+        }
+    }
+    fn walk(value: &Value, path: &mut Vec<u32>, out: &mut Vec<Vec<u32>>) {
+        let children = super::concrete::value_children(value);
+        // The operands the guard walk does not evaluate.
+        let unevaluated = |child: &Value| match &value.kind {
+            ValueKind::Conditional { condition, .. } => !std::ptr::eq(child, &**condition),
+            ValueKind::Binary {
+                op: BinaryOp::LogicalAnd | BinaryOp::LogicalOr,
+                left,
+                ..
+            } => !std::ptr::eq(child, &**left),
+            ValueKind::DiscardThen { effects, .. } => !std::ptr::eq(child, &**effects),
+            _ => false,
+        };
+        match &value.kind {
+            // A fill forms its whole value: nothing inside it is skipped.
+            ValueKind::Materialize { .. } => {}
+            // The effects run through the discard of their own form, which
+            // writes every fill they hold.
+            ValueKind::DiscardThen { effects, .. } => {
+                for (index, child) in children.into_iter().enumerate() {
+                    if !std::ptr::eq(child, &**effects) {
+                        path.push(index as u32);
+                        skipped(child, path, out);
+                        path.pop();
+                    }
+                }
+            }
+            _ => {
+                for (index, child) in children.into_iter().enumerate() {
+                    path.push(index as u32);
+                    if unevaluated(child) {
+                        skipped(child, path, out);
+                    } else {
+                        walk(child, path, out);
+                    }
+                    path.pop();
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(value, &mut Vec::new(), &mut out);
+    out
+}

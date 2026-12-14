@@ -366,3 +366,34 @@ fn should_verify_correlated_selections_in_loops_clean() {
     }
 }
 
+/// An `if`/`else if` chain over `arms` boolean parameters, each arm filling
+/// its own string, with an owner before the chain and a read after it.
+fn if_chain(arms: usize) -> String {
+    let params: Vec<String> = (0..arms).map(|index| format!("f{index}: bool")).collect();
+    let mut body = String::new();
+    for index in 0..arms {
+        let head = if index == 0 { "if" } else { " else if" };
+        body.push_str(&format!("{head} (f{index}) {{\nlet t{index}: String = stringOf(\"t\");\nprint(t{index});\n}}"));
+    }
+    body.push_str(" else {\nprint(\"none\");\n}\n");
+    let args: Vec<&str> = (0..arms).map(|index| if index == arms - 1 { "true" } else { "false" }).collect();
+    format!(
+        "module impl.verifychain;\nimport {{ String, stringOf }} from std.text;\nimport {{ print }} from std.io;\nfunc f({}): i32 {{\nlet s: String = stringOf(\"s\");\n{body}print(s);\nreturn 0;\n}}\nfunc main(): i32 {{ return f({}); }}\n",
+        params.join(", "),
+        args.join(", ")
+    )
+}
+
+/// A long `if`/`else if` chain reaches a join with more distinct fact sets
+/// than the walk keeps apart: it verifies clean within the budget, and
+/// doubling its arms costs at most eight times the work.
+#[test]
+fn should_verify_a_long_if_chain_in_bounded_work() {
+    let budget = Duration::from_secs(60);
+    let short = timed_verify(if_chain(12));
+    let long = timed_verify(if_chain(24));
+    assert!(long < budget, "a twenty-four-arm chain verifies in {long:?}");
+    let floor = Duration::from_millis(50);
+    assert!(long <= (short.max(floor)) * 8, "twenty-four arms ({long:?}) cost at most eight times twelve ({short:?})");
+}
+

@@ -333,10 +333,18 @@ testing strategy).
   reads anything; facts are not part of the work-list key: the paths that
   reach one point and continuation are kept in at most 16 partitions, each
   with the facts all its paths share and its own place states (a path
-  joins the partition with its facts; past the bound it joins the most
-  specific partition whose facts it carries, or the two partitions that
-  agree most on their newest facts merge and keep only the facts they
-  share), and a read uses only its own partition's facts,
+  joins the partition with its facts; below the bound it starts its own;
+  past the bound it joins the most specific partition whose facts it
+  carries, or is folded into the partition that agrees most with its
+  newest facts, which keeps only the facts both share), and a read uses
+  only its own partition's facts. Walk guarantee: every arriving path ends
+  up in exactly one partition, and that partition is queued whenever its
+  states or facts changed (a fold always queues the partition it formed),
+  so no path goes unwalked; and the walk terminates: a key starts at most
+  16 partitions and none after it first folds a path, a fold always removes
+  a fact from the partition it chooses, a merge removes a partition, and a
+  join only grows place states in a finite lattice, so each key changes
+  finitely often and every queue entry follows a change,
   so the walk stays bounded by the program's points; every nested fill of
   an owned value, or that moves owned sources, is found in the graph's
   operand tree and needs a planned entry; one body plan per prepared body;
@@ -392,10 +400,13 @@ testing strategy).
   their slot is released; a fill inside an arm of a discarded struct
   conditional that cannot store its arms in the discard's destination (an
   arm is a filled temporary or reads an owning place) is not written when
-  it has no planned work and it lies in a `?:` arm or the right side of a
-  `&&`/`||` within the discarded arm (the emitter evaluates only those
-  arms' guards, which write the arm's own fills), and the work nested in it
-  is still checked; an emptying of a live place is justified only by a
+  it has no planned work and the emitter's guard walk over that arm does
+  not reach it (`ir::guard_unwritten_fills`, the one rule the planner's
+  skipped fills and the verifier share: the walk fills a materialization
+  it reaches together with everything nested in it, evaluates a `?:`'s
+  condition but neither arm, the left side of `&&`/`||` but not the right,
+  a value's carried effects, and every operand of anything else), and the
+  work nested in it is still checked; an emptying of a live place is justified only by a
   transfer (a source handed over, a graph transfer at the site, a place the
   stored, returned or arm value moves), never by a read, and only when no
   part under the emptied place is still live once those transfers are
