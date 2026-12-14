@@ -69,6 +69,37 @@ pub fn run_on_compiler_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + '
     }
 }
 
+/// Reports every later panic of the process without the thread's run-time
+/// id, so the same internal error prints the same text on every run.
+///
+/// The report keeps the standard shape: a `thread '<name>' panicked at
+/// <location>:` header, the message, and either the backtrace that
+/// `RUST_BACKTRACE` asks for or the note that tells how to get one. The
+/// payload itself is untouched, so a panic raised again on another thread
+/// still ends the process with the same message and status.
+pub fn report_panics_without_thread_ids() {
+    panic::set_hook(Box::new(|info| {
+        let thread = thread::current();
+        let name = thread.name().unwrap_or("<unnamed>");
+        let message = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|text| (*text).to_owned())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "Box<dyn Any>".to_owned());
+        let location = info
+            .location()
+            .map(|location| format!(" at {}:{}:{}", location.file(), location.line(), location.column()))
+            .unwrap_or_default();
+        let backtrace = std::backtrace::Backtrace::capture();
+        let tail = match backtrace.status() {
+            std::backtrace::BacktraceStatus::Captured => format!("stack backtrace:\n{backtrace}\n"),
+            _ => "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n".to_owned(),
+        };
+        eprint!("\nthread '{name}' panicked{location}:\n{message}\n{tail}");
+    }));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

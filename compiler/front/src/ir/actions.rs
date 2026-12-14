@@ -314,6 +314,18 @@ impl BodyPlan {
     pub fn operations(&self, site: &OperandSite) -> Option<&[Operation]> {
         self.sites.get(site).map(Vec::as_slice)
     }
+
+    /// The superseded-result releases, for a test that removes one.
+    #[cfg(test)]
+    pub(crate) fn results_mut(&mut self) -> &mut BTreeMap<OperandSite, ResultContinuation> {
+        &mut self.results
+    }
+
+    /// The operations at one site, for a test that changes one decision.
+    #[doc(hidden)]
+    pub fn operations_mut(&mut self, site: &OperandSite) -> Option<&mut Vec<Operation>> {
+        self.sites.get_mut(site)
+    }
 }
 
 /// The planned operations of every emitted body, with the recipes they name.
@@ -330,6 +342,24 @@ impl ActionPlan {
     /// One body plan per prepared body, in the same order.
     pub fn bodies(&self) -> &[BodyPlan] {
         &self.bodies
+    }
+
+    /// The recipes, for a test that changes how a type is released.
+    #[cfg(test)]
+    pub(crate) fn recipes_mut(&mut self) -> &mut Vec<Recipe> {
+        &mut self.recipes
+    }
+
+    /// The initializer plans, for a test that changes one binding's releases.
+    #[cfg(test)]
+    pub(crate) fn initializers_mut(&mut self) -> &mut Vec<InitializerPlan> {
+        &mut self.initializers
+    }
+
+    /// The body plans, for a test that changes one body's decisions.
+    #[doc(hidden)]
+    pub fn bodies_mut(&mut self) -> &mut [BodyPlan] {
+        &mut self.bodies
     }
 
     /// The decisions of every module-level initializer, in initialization

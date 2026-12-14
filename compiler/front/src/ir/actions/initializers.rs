@@ -179,6 +179,12 @@ impl InitializerPlan {
         &self.releases
     }
 
+    /// The releases after the binding's store, for a test that changes them.
+    #[cfg(test)]
+    pub(crate) fn releases_mut(&mut self) -> &mut Vec<SlotId> {
+        &mut self.releases
+    }
+
     /// Every call whose callee has formals, in evaluation order.
     pub fn calls(&self) -> &[InitCall] {
         &self.calls

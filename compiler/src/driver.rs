@@ -252,6 +252,18 @@ pub fn run(args: Vec<String>) -> i32 {
             let forced = std::env::var_os("CLORRAINE_FORCE_DROP_HELPERS").is_some_and(|value| value == "1");
             let plan = crate::ir::actions::plan(loaded, sema, ownership, &program, forced)
                 .unwrap_or_else(|error| panic!("internal compiler error: ownership planning failed: {error}"));
+            // A debug build checks every planned body against the ownership
+            // rules before anything is written; a release build skips it.
+            if cfg!(debug_assertions) {
+                let verified = if verifier_fault_requested() {
+                    crate::ir::verify::verify_with_fault(ownership, &program, &plan, &sema.table)
+                } else {
+                    crate::ir::verify::verify(ownership, &program, &plan, &sema.table)
+                };
+                if let Err(violation) = verified {
+                    panic!("internal compiler error: {violation}");
+                }
+            }
             let lowered = crate::backend::Lowered::new(loaded, sema, ownership, &analyzed.sources);
             // A debug build can compare the releases the emitter writes with
             // the planned ones; any difference stops the compile before output.
@@ -324,6 +336,13 @@ fn profile_available(name: &str, diagnostics: &mut Diagnostics) -> bool {
         }
         Some(_) => true,
     }
+}
+
+/// Whether a debug build injects a fault into the verified plan, so the
+/// verifier's internal error can be exercised: `CLORRAINE_FORCE_IR_VERIFIER=1`.
+/// A release build has no verifier and ignores it.
+fn verifier_fault_requested() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("CLORRAINE_FORCE_IR_VERIFIER").is_some_and(|value| value == "1")
 }
 
 /// Whether the debug comparison of planned and written releases is on, and

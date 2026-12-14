@@ -309,3 +309,19 @@ testing strategy).
   no separate abort edge in the IR, so those are tested on the side that
   continues; `operations_mut` takes `&OperandSite` and an instance is named
   `module::name<key>` with `ConcreteBody::key()`.
+- Implementation choices adopted at phase 5 (AI, delegated by
+  --auto-design): a `transfer: false` store fills its target; an adopted
+  value is on loan from its source only when the stored value is a plain
+  read of an owned place, otherwise its consumer owns it; the forced fault
+  removes the first scope-drop release the verifier detects; `clc` prints
+  its panic header without the thread id so the fixed internal-error text is
+  deterministic across runs. Known verifier limits (to be weighed at the
+  phase 5 review): storage reached through pointers other than `&place` and
+  the result, globals, closure environments and `for borrow` aliases is not
+  tracked; array elements are not tracked individually; `read after move`
+  is not checked for temporaries or nullable places; a second owner is
+  detected only when the stored value is a plain local, parameter or field
+  read; drop order relative to `defer` runs within one exit is checked only
+  through the `defer` sequence; handle deleter identity is not compared with
+  the declaration; initializers are checked statically; only a `panic` call
+  ends a path.

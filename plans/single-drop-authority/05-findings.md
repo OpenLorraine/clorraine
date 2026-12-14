@@ -905,3 +905,141 @@ ubsan, asan, corpus-amiga and differential all passed. File size: keep-whole
 recorded for both shadow modules (retired at the switch), `ir/actions.rs`
 and the four phase 4 spec suites; the legacy printer and lowering files
 phase 4 touched are deferred under AR-09 until after the switch (02 row).
+
+## Verifier (5.2.1–5.2.4)
+
+`clc_front::ir::verify` (`ir/verify.rs`, `ir/verify/{flow,sites,cleanup,recipes,state}.rs`,
+unit tests in `ir/verify/tests.rs` and `ir/verify/state.rs`) implements the phase 5 interface;
+`driver.rs` runs it in debug builds after `actions::plan` and before emission
+and panics `internal compiler error: {violation}`; `CLORRAINE_FORCE_IR_VERIFIER=1`
+(debug only) injects a fault. Test hooks: `ActionPlan::bodies_mut`,
+`BodyPlan::operations_mut` (`#[doc(hidden)]`); crate-private test mutators for
+recipes, initializer releases and result continuations.
+
+### Design decisions
+
+- **Independent obligations.** Owners come from the lowering's registrations
+  (`owns`), their scope from the last `Scope` lifetime change (else the
+  registration scope), parameter entry states from registration and mode
+  (owning or `borrow`: live; read-only lend: another owner's value), all at
+  the body's concrete types. Transfers come from the graph: `Move` into an
+  owning destination, `MoveOut`, a returned place, a fill's `move_outs`, and an
+  `Assign`/`StorePointer`/non-adopting fill of a plain local or parameter the
+  site does not empty (the source holds its bits until a move-out empties
+  it); an `Adopt` or adopting fill of such a place is a lent snapshot. A
+  `Drop` is never evidence that an owner exists. Statement owners are also
+  checked where their statement ends: every owner a `StatementEnd` drain
+  lists must be empty right after the drain's releases. Recipe coverage is
+  derived from struct declarations (substituted), element and box types, with
+  an iterative walk (a 100,000-struct chain needs no stack) that checks a
+  recipe reached again once; a recipe must also be of the released place's
+  own type.
+- **Lattice.** Per tracked place a set of {zero, live, transferred, moved,
+  released, lent} (lent: another owner's live value; reported as `double
+  release` when released). Fields are split on first use with a residual
+  parent; array elements are never expanded (an element store fills, an
+  element release or emptying changes nothing). Tracked roots: locals,
+  parameters, temporaries, save slots (per site path) and the pending result;
+  pointees other than `&place` and the result, globals, closure environments
+  and `for borrow` element aliases are not tracked.
+- **Flow.** A FIFO work list keyed by (block, statement index, completed exits
+  at that point, returned) and continuation (reached `defer` registrations in
+  path order, running `defer` frames); states join by union and re-run only
+  when they grow; a 4,000,000-step bound per body guards a malformed graph.
+  Guarded fills (`?:` arms, right of `&&`/`||`) join with the skipped path;
+  owned conditional arms run each on its own path at the store they replace;
+  an address comparison continues on both outcomes unless both sides are
+  distinct tracked places. Only a `panic` call statement ends a path.
+- **Cleanup.** At each exit point (`ExitCleanup.at`) the planned steps run:
+  drops apply the registration's operations, a `defer` step pushes a frame
+  and enters the body; the body's `Unreachable` tail resumes the remaining
+  (older) steps, a jump out abandons them, a jump into a deferred body from
+  outside it is `invalid cleanup continuation`. The exit's `defer` steps must
+  equal the path's reached registrations of the scope, newest first (by path
+  order, not order numbers), and every recorded `DeferRun` in the exit's range
+  must name a reached registration. Running a body retires it and every newer
+  registration of its scope. After the steps, every obligation of the scope
+  must be empty (`missing drop` at the exit point).
+- **Returns.** A value return evaluates, releases the pending result when its
+  continuation is armed (the shadow manifest's emission-order rule for
+  `AfterDeferredStore`), runs its planned work (its own or its arms' store,
+  or an implicit store checked for `live overwrite`), then the return's
+  trailing scope exits run.
+- **Initializers.** Static per binding: every `Owned` slot released exactly
+  once (binding or module releases) by a covering recipe of its own type, no
+  release of a retained, adopted or unknown slot, immediate releases in
+  reverse registration order; positions `initializer O slot S`.
+- **Driver.** A deterministic panic report: `clc` installs a hook
+  (`stack::report_panics_without_thread_ids`) that prints the standard header
+  without the run-time thread id, because the Rust 1.100 default header
+  (`thread 'main' (<tid>) panicked`) made two identical runs' stderr differ
+  (ST-10 determinism). The fault injection removes the first scope-drop
+  release, in emission order, whose removal the verifier reports.
+
+### Verifier reports and classification
+
+Every report was a verifier false positive (no plan defect, no documented
+limitation needed suppression); each class was fixed in the verifier, and the
+plan and emitted C are unchanged.
+
+| Sweep | Reports | Class | Fix |
+|---|---:|---|---|
+| 1 | 230 | `live overwrite`: an array literal stored element by element into storage with no place (fixed-array result, staged array): repeated stores to one target | a repeated store of a fixed array within one path of a site fills part of it |
+| 1 | 18 | `missing source emptying`/`read after move`: `Move` into a view slot at a view instance (opaque-view generics) widens, not moves | a `Move` transfers only into an owning destination |
+| 1 | 4 | `double release`: arms of an owned fixed-array conditional are alternatives; the part-store rule leaked across arms | stores tracked per path (per arm) |
+| 1 | 12 | `double release`: a literal built field by field after its whole store (adopted aggregate) releases/saves empty fields | a field of storage the site already stored is under construction (empty) |
+| 1 | 6 | `double release`: an adopting fill released by its own statement (`[mk().v];`) | adoption is not a lend; a lend is a snapshot of a full place |
+| 1 | 4 | `live overwrite`: a conditional nested in a literal arm runs at that arm's field store | nested arms placed at their store; a saved field under construction is empty |
+| 1 | 8 | `double release`/`live overwrite`: a `transfer: false` store of an untyped `null`; a fixed-array conditional return stored by its arms | a store fills its storage; arm stores into the result count as the return's store |
+| 2 | 4 | `missing drop`: capturing-closure temporaries | a closure owns nothing (stack environment) |
+| 2 | 2 | `double release`: `s = owner.tag;` then `MoveOut owner.tag` | a copy of a live place transfers out of it until the move-out empties it |
+
+### Evidence
+
+All on the host, debug build in `build/tmp/host-target`, base = scratch
+export of 37e03bc7 built in `build/tmp/vbase-target`.
+
+- `ir_verifier_spec_test` 26/26 in debug and in `--release`; front-end unit
+  tests 491/491 (`cargo test -p clc-front --lib`, 8 new verifier tests).
+- `cargo test --workspace --no-fail-fast` (verifier on in every debug
+  compile): 5,963 passed, 3 failed, 9 ignored, 475 s wall; the 3 failures are
+  `editor_sources_spec_test` host-environment failures (`vamos` not on PATH,
+  exit 1 instead of 7), unrelated; no `IR verifier` text anywhere in the log.
+  Green among them: concrete_actions_*, concrete_instances_*, shadow_*,
+  approved_corrections, initializer_actions, backend_boundary (no facade
+  change, ALLOWLIST unchanged). An earlier run found a stack overflow in
+  `front_end_limits_impl_test` (recipe coverage recursed along the
+  100,000-struct chain on 8 MiB); made iterative, 9/9.
+- Embedded-program sweep (`shadow_sweep.py` adapted, shadow switch on,
+  host, both helper modes), final binary: 10,514 jobs, exit 0: 6,322, exit 1:
+  4,192 (expected diagnostics), 0 verifier reports, 0 shadow differences.
+- Corpus matrix (emission-diff enumeration and flags, 237 inputs, 4 profiles
+  x both modes + JSON): 2,133 jobs, 0 internal errors.
+- Generated fuzzer programs 0–255 x 4 profiles x both modes: 2,048 jobs, 0
+  internal errors.
+- Emitted C: `cdiff.py` base 37e03bc7 vs head over the 10,514 sweep jobs: 0
+  differ (C bytes, status and stderr).
+- Cost, debug `clc`, median of 3 (wall s / peak RSS KB), base -> head:
+  `build/perf/g2/wrappers.clo` 17.87 / 413,224 -> 20.93 / 413,568 (+17 %
+  time); 95-level `wrap` value 6.60 -> 7.15 (+8 %); 14 nested owning loops
+  17.61 -> 17.81 (+1 %). Release `clc` has no verifier (the driver call is
+  under `cfg!(debug_assertions)`; the module compiles in every build so
+  release tests drive it).
+
+### Not checked (model limits, recorded for the phase review)
+
+Storage reached through a pointer (other than `&place` and the result), a
+global, a closure environment or a `for borrow` alias is not tracked; array
+elements are not split into places; reads of temporaries and of nullable
+places are not checked for `read after move`, and a whole read of a partly
+moved struct is accepted; a copy is tracked as a second owner only when the
+stored value is a plain local or parameter (or a field of one); the relative
+order of drops and `defer` runs within one exit is not checked beyond the
+`defer` sequence (drops are checked by the states they leave); handle
+deleter identity is not compared with the declaration (only that a handle
+type has a handle recipe); initializers are checked statically (no IR body);
+only a `panic` call statement ends a path.
+
+Known limitations: unchanged (the verifier runs only in debug builds of the
+compiler and changed no emitted C; the debug compile times the limitation
+rows quote move by at most the measured overhead above).
