@@ -183,3 +183,186 @@ fn should_keep_the_branch_facts_of_a_state_machine_bounded() {
     );
 }
 
+/// A program whose module initializers lend, consume and keep fresh owners.
+const INITIALIZERS: &str = r#"
+module impl.verifyinit;
+import { String, stringOf } from std.text;
+func size(s: String): i32 { return i32(len(s)); }
+func consume(take s: String): i32 { return i32(len(s)); }
+func view(s: str): str { return s; }
+let n: i32 = size(stringOf("abc"));
+let m: i32 = consume(stringOf("de"));
+let shown: str = view(stringOf("kept"));
+func main(): i32 { return n + m + i32(len(shown)) - 9; }
+"#;
+
+/// Plans `INITIALIZERS`, lets `edit` change the plan, and runs the checks
+/// the debug driver runs.
+fn verify_initializers(edit: impl FnOnce(&mut actions::ActionPlan) + Send + 'static) -> Result<(), verify::Violation> {
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile { path: "main.clo".to_owned(), text: INITIALIZERS.to_owned() }],
+            Mode::Full,
+            true,
+        );
+        let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let mut plan = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
+        edit(&mut plan);
+        verify::verify_program(loaded, sema, ownership, &program, &plan)
+    })
+}
+
+/// The checks the driver runs include the initializers' own expressions:
+/// the program verifies clean, and a lent fresh owner whose slot and release
+/// are gone from the plan is reported in its binding.
+#[test]
+fn should_check_initializer_expressions_in_the_driver_entry_point() {
+    assert_eq!(verify_initializers(|_| {}), Ok(()), "the initializers verify clean");
+    let dropped = verify_initializers(|plan| {
+        let init = plan.initializers_mut().iter_mut().find(|init| init.global == "n").expect("n");
+        let owned: Vec<actions::SlotId> = init
+            .slots()
+            .iter()
+            .filter(|slot| slot.kind == actions::SlotKind::Owned)
+            .map(|slot| slot.id.clone())
+            .collect();
+        assert!(!owned.is_empty(), "the lent string has an owned slot");
+        init.slots_mut().retain(|slot| !owned.contains(&slot.id));
+        init.releases_mut().retain(|id| !owned.contains(id));
+    });
+    let violation = dropped.expect_err("the missing slot is reported");
+    assert_eq!(violation.function, "impl.verifyinit::n");
+    assert!(violation.to_string().starts_with("IR verifier: missing drop"), "{violation}");
+}
+
+/// Correlated selections: loop.
+const SELECT_LOOP: &str = r#"
+module t;
+import { String, stringOf } from std.text;
+import { println } from std.io;
+struct Box { v: String; }
+func makeBox(): Box { return Box { v: stringOf("ab") }; }
+func g(c0: bool, c1: bool): i32 {
+    let b0: Box = Box { v: stringOf("b0") };
+    let b1: Box = Box { v: stringOf("b1") };
+    let n: i32 = 0;
+    let k: i32 = 0;
+    while (k < 2) {
+        k = k + 1;
+        let v0: str = (c0 ? b0 : (c1 ? b1 : makeBox())).v;
+        n = n + i32(len(v0));
+        let v1: str = (c1 ? b1 : (c0 ? b0 : makeBox())).v;
+        n = n + i32(len(v1));
+    }
+    return n;
+}
+func main(): i32 {
+    let total: i32 = g(true, true) + g(true, false) + g(false, true) + g(false, false);
+    println($"total {total}");
+    return 0;
+}
+"#;
+
+/// Correlated selections: nested.
+const SELECT_NESTED: &str = r#"
+module t;
+import { String, stringOf } from std.text;
+import { println } from std.io;
+struct Box { v: String; }
+func makeBox(): Box { return Box { v: stringOf("ab") }; }
+func g(c0: bool, c1: bool, c2: bool): i32 {
+    let c3: bool = c0 && c2;
+    let b3: Box = Box { v: stringOf("b3") };
+    let b0: Box = Box { v: stringOf("b0") };
+    let b1: Box = Box { v: stringOf("b1") };
+    let b2: Box = Box { v: stringOf("b2") };
+    let n: i32 = 0;
+    let k: i32 = 0;
+    while (k < 2) {
+        k = k + 1;
+        let v0: str = (c0 ? b0 : (c1 ? b1 : (c2 ? b2 : (c3 ? b3 : makeBox())))).v;
+        n = n + i32(len(v0));
+        let v1: str = (c3 ? b3 : (c2 ? b2 : (c0 ? b0 : (c1 ? b1 : makeBox())))).v;
+        n = n + i32(len(v1));
+    }
+    return n;
+}
+func main(): i32 {
+    let total: i32 = g(true, true, false) + g(false, false, true) + g(false, false, false);
+    println($"total {total}");
+    return 0;
+}
+"#;
+
+/// Correlated selections: for.
+const SELECT_FOR: &str = r#"
+module t;
+import { String, stringOf } from std.text;
+import { println } from std.io;
+struct Box { v: String; }
+func makeBox(): Box { return Box { v: stringOf("ab") }; }
+func g(c0: bool, c1: bool, c2: bool): i32 {
+    let b0: Box = Box { v: stringOf("b0") };
+    let b1: Box = Box { v: stringOf("b1") };
+    let b2: Box = Box { v: stringOf("b2") };
+    let n: i32 = 0;
+    for (let k: i32 = 0; k < 2; k++) {
+        let v0: str = (c0 ? b0 : (c1 ? b1 : (c2 ? b2 : makeBox()))).v;
+        n = n + i32(len(v0));
+        let v1: str = (c2 ? b2 : (c0 ? b0 : (c1 ? b1 : makeBox()))).v;
+        n = n + i32(len(v1));
+    }
+    return n;
+}
+func main(): i32 {
+    let total: i32 = g(true, true, false) + g(false, false, true) + g(false, false, false);
+    println($"total {total}");
+    return 0;
+}
+"#;
+
+/// Correlated selections: do.
+const SELECT_DO: &str = r#"
+module t;
+import { String, stringOf } from std.text;
+import { println } from std.io;
+struct Box { v: String; }
+func makeBox(): Box { return Box { v: stringOf("ab") }; }
+func g(c0: bool, c1: bool, c2: bool): i32 {
+    let b0: Box = Box { v: stringOf("b0") };
+    let b1: Box = Box { v: stringOf("b1") };
+    let b2: Box = Box { v: stringOf("b2") };
+    let n: i32 = 0;
+    let k: i32 = 0;
+    do {
+        k = k + 1;
+        let x: bool = (c0 && len((c1 ? b1 : makeBox()).v) > 0) || (c2 && len((c0 ? b0 : makeBox()).v) > 1);
+        if (x) { n = n + 1; }
+        let y: bool = c1 || len((c2 ? b2 : makeBox()).v) > 0;
+        if (y) { n = n + 2; }
+        let z: bool = c0 || (c1 ? len((c2 ? b2 : makeBox()).v) > 0 : false);
+        if (z) { n = n + 4; }
+    } while (k < 3);
+    return n;
+}
+func main(): i32 {
+    let total: i32 = g(true, true, false) + g(false, false, true) + g(false, false, false);
+    println($"total {total}");
+    return 0;
+}
+"#;
+
+/// Owners filled on the paths a `?:` or `&&`/`||` selects and read inside
+/// the same selection, in loops, nested three and four deep, verify clean:
+/// joining the loop's paths keeps the facts each read is guarded by.
+#[test]
+fn should_verify_correlated_selections_in_loops_clean() {
+    for (name, text) in [("loop", SELECT_LOOP), ("nested", SELECT_NESTED), ("for", SELECT_FOR), ("do", SELECT_DO)] {
+        let result = with_plan(text.to_owned(), |ownership, program, plan, types| verify::verify(ownership, program, plan, types));
+        assert_eq!(result, Ok(()), "{name} verifies clean");
+    }
+}
+

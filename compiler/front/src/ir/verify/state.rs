@@ -27,8 +27,6 @@ pub(super) const LENT: u8 = 1 << 5;
 /// made, not yet stored by its consumer.
 pub(super) const ADOPTED: u8 = 1 << 6;
 
-/// The most guarded states one place keeps.
-const GUARDS: usize = 8;
 
 /// The storage a tracked place is rooted in.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -68,17 +66,9 @@ impl Key {
 }
 
 /// The possible states of every tracked place at one program point.
-///
-/// Where paths that disagree on branch facts joined, a place may also keep
-/// its states on the paths where a conjunction of facts holds, so a read
-/// those facts guard sees only the paths it runs on; any change to the
-/// place, or a write to a fact's place, drops those states.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Places {
     entries: BTreeMap<Key, u8>,
-    /// Per root: the root's whole states on the paths where each recorded
-    /// conjunction of facts (sorted) holds.
-    guards: BTreeMap<Root, BTreeMap<Vec<(String, bool)>, u8>>,
 }
 
 impl Places {
@@ -121,7 +111,6 @@ impl Places {
             self.entries.remove(&found);
         }
         self.entries.insert(key.clone(), states);
-        self.guards.remove(&key.root);
     }
 
     /// Maps the states of `key` and of every field tracked below it.
@@ -132,7 +121,6 @@ impl Places {
         for (found, states) in below {
             self.entries.insert(found, map(states));
         }
-        self.guards.remove(&key.root);
     }
 
     /// Forgets every place rooted in a save or staging slot.
@@ -140,114 +128,10 @@ impl Places {
         self.entries.retain(|key, _| !matches!(key.root, Root::Saved(..)));
     }
 
-    /// Joins the states of another path into these, by union. A guarded
-    /// state both sides keep for the same facts is joined; any other is
-    /// dropped. Returns true when anything changed.
+    /// Joins the states of another path into these, by union. Returns true
+    /// when anything changed.
     pub(super) fn join(&mut self, other: &Places) -> bool {
-        let mut guards = BTreeMap::new();
-        for (root, mine) in &self.guards {
-            let Some(theirs) = other.guards.get(root) else {
-                continue;
-            };
-            let kept: BTreeMap<Vec<(String, bool)>, u8> = mine
-                .iter()
-                .filter_map(|(facts, states)| theirs.get(facts).map(|other| (facts.clone(), states | other)))
-                .collect();
-            if !kept.is_empty() {
-                guards.insert(root.clone(), kept);
-            }
-        }
-        let changed = self.union(other) | (guards != self.guards);
-        self.guards = guards;
-        changed
-    }
-
-    /// Joins another path's states into these where the two paths carry
-    /// branch facts (`mine`, `theirs`). A root keeps its states under a
-    /// conjunction of facts when both paths say what it holds there: a path
-    /// whose facts include the conjunction contributes its states, one whose
-    /// facts contradict it contributes none, and one with a recorded state
-    /// for it contributes that. New conjunctions come only from the facts the
-    /// two paths disagree on, which the join drops, so they stay bounded.
-    pub(super) fn join_paths(&mut self, mine: &[(String, bool)], other: &Places, theirs: &[(String, bool)]) -> bool {
-        fn sorted(facts: &[(String, bool)]) -> Vec<(String, bool)> {
-            let mut facts = facts.to_vec();
-            facts.sort();
-            facts
-        }
-        let side = |places: &Places, facts: &[(String, bool)], root: &Root, condition: &[(String, bool)]| -> Option<u8> {
-            if let Some(states) = places.guards.get(root).and_then(|known| known.get(condition)) {
-                return Some(*states);
-            }
-            if condition.iter().any(|(key, value)| facts.iter().any(|(fact, known)| fact == key && known != value)) {
-                return Some(0);
-            }
-            condition
-                .iter()
-                .all(|literal| facts.contains(literal))
-                .then(|| places.whole(&Key::root(root.clone())))
-        };
-        let mut roots: Vec<Root> = self.entries.keys().chain(other.entries.keys()).map(|key| key.root.clone()).collect();
-        roots.extend(self.guards.keys().chain(other.guards.keys()).cloned());
-        roots.sort();
-        roots.dedup();
-        let mut guards = BTreeMap::new();
-        for root in roots {
-            let mut conditions: Vec<Vec<(String, bool)>> = Vec::new();
-            for known in [self.guards.get(&root), other.guards.get(&root)].into_iter().flatten() {
-                conditions.extend(known.keys().cloned());
-            }
-            // Each fact the paths disagree on, alone and with the facts they
-            // share, on either side.
-            let shared: Vec<(String, bool)> = mine.iter().filter(|fact| theirs.contains(fact)).cloned().collect();
-            for (key, value) in mine.iter().filter(|(key, value)| theirs.iter().any(|(fact, known)| fact == key && known != value)) {
-                for literal in [(key.clone(), *value), (key.clone(), !*value)] {
-                    conditions.push(vec![literal.clone()]);
-                    let mut with_shared = shared.clone();
-                    with_shared.push(literal);
-                    conditions.push(sorted(&with_shared));
-                }
-            }
-            conditions.sort();
-            conditions.dedup();
-            let whole = self.whole(&Key::root(root.clone())) | other.whole(&Key::root(root.clone()));
-            let mut kept = BTreeMap::new();
-            for condition in conditions.into_iter().filter(|condition| !condition.is_empty()) {
-                if let (Some(one), Some(two)) = (side(self, mine, &root, &condition), side(other, theirs, &root, &condition)) {
-                    if one | two != whole && kept.len() < GUARDS {
-                        kept.insert(condition, one | two);
-                    }
-                }
-            }
-            if !kept.is_empty() {
-                guards.insert(root, kept);
-            }
-        }
-        let changed = self.union(other) | (guards != self.guards);
-        self.guards = guards;
-        changed
-    }
-
-    /// The states of `key` on the paths where every fact of `context` holds,
-    /// as far as a join kept them: the intersection of the states recorded
-    /// for each conjunction the context implies.
-    pub(super) fn guarded(&self, key: &Key, context: &[(String, bool)]) -> u8 {
-        let mut states = u8::MAX;
-        for (condition, recorded) in self.guards.get(&key.root).into_iter().flatten() {
-            if condition.iter().all(|literal| context.contains(literal)) {
-                states &= recorded;
-            }
-        }
-        states
-    }
-
-    /// Drops every guarded state that depends on a fact whose place may
-    /// have changed.
-    pub(super) fn forget_guards(&mut self, forgotten: impl Fn(&str) -> bool) {
-        for known in self.guards.values_mut() {
-            known.retain(|condition, _| !condition.iter().any(|(fact, _)| forgotten(fact)));
-        }
-        self.guards.retain(|_, known| !known.is_empty());
+        self.union(other)
     }
 
     /// Unions the per-place states of another path into these.

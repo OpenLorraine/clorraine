@@ -230,7 +230,10 @@ impl<'r, 'c> SiteRun<'r, 'c> {
     /// a discarded struct conditional that cannot store its arms in the
     /// discard's destination (an arm is an already filled temporary or reads
     /// an owning place), where the emitter evaluates each arm's guards only.
-    /// The plan must say so with no work; every other fill is written.
+    /// Those guards write the arm's own fills; a fill inside a `?:` arm or
+    /// the right side of a `&&` or `||` within the discarded arm belongs to
+    /// an expression that is never evaluated. The plan must say so with no
+    /// work; every other fill is written.
     fn unwritten(&self, path: &[u32], ops: &[Operation]) -> bool {
         let Position::Statement(index) = self.root.position else {
             return false;
@@ -243,10 +246,25 @@ impl<'r, 'c> SiteRun<'r, 'c> {
         };
         let in_arm = path.len() > 2 && path[0] == 0 && (path[1] == 1 || path[1] == 2);
         in_arm
+            && self.guarded_within_arm(path)
             && matches!(self.checker.slots.value_type(value).kind, crate::types::TyKind::Struct(..))
             && !(self.discard_arm_safe(then_value) && self.discard_arm_safe(else_value))
             && matches!(self.checker.value_at(self.root.block, self.root.position, path).map(|value| &value.kind), Some(ValueKind::Materialize { .. }))
             && ops == [Operation::NoWork]
+    }
+
+    /// True when the operand at `path`, inside an arm of the discarded
+    /// conditional (`path[..2]`), lies in a `?:` arm or the right side of a
+    /// `&&` or `||` at or below that arm.
+    fn guarded_within_arm(&self, path: &[u32]) -> bool {
+        (2..path.len()).any(|depth| {
+            let step = path[depth];
+            match self.checker.value_at(self.root.block, self.root.position, &path[..depth]).map(|value| &value.kind) {
+                Some(ValueKind::Conditional { .. }) => step == 1 || step == 2,
+                Some(ValueKind::Binary { op: BinaryOp::LogicalAnd | BinaryOp::LogicalOr, .. }) => step == 1,
+                _ => false,
+            }
+        })
     }
 
     /// True when a discarded struct conditional's arm can be stored in the

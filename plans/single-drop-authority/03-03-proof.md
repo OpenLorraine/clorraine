@@ -328,13 +328,15 @@ testing strategy).
   value for the path (the four newest facts, dropped when the place is
   written), so a `?:` or `&&`/`||` on it reads only the side it selects;
   only a local, parameter or temporary whose address the body never takes
-  keeps a fact, and a call that receives the place as an argument (any
-  mode) or a loan of it forgets it; facts are not part of the work-list
-  key: paths that reach the same point and continuation are joined and
-  keep only the facts they agree on, and where they disagree on facts
-  each place may keep its states under a few conjunctions of facts
-  (dropped when the place or a fact's place changes), which a read those
-  facts guard uses,
+  keeps a fact, and a statement in which a call receives the place as an
+  argument (any mode) or a loan of it forgets it before the statement
+  reads anything; facts are not part of the work-list key: the paths that
+  reach one point and continuation are kept in at most 16 partitions, each
+  with the facts all its paths share and its own place states (a path
+  joins the partition with its facts; past the bound it joins the most
+  specific partition whose facts it carries, or the two partitions that
+  agree most on their newest facts merge and keep only the facts they
+  share), and a read uses only its own partition's facts,
   so the walk stays bounded by the program's points; every nested fill of
   an owned value, or that moves owned sources, is found in the graph's
   operand tree and needs a planned entry; one body plan per prepared body;
@@ -347,8 +349,8 @@ testing strategy).
   adopted temporary belongs to its consumer once the consumer stores it;
   handle recipes call the declared deleter and a saved value is released by
   a recipe of its own type; initializers get a bounded independent check
-  (ruled; `verify::verify_program`, which the driver calls with the loaded
-  program and sema): each binding's expression is read with the checker's
+  (ruled; `verify::verify_program`, and `verify_program_with_fault` on the
+  forcing path, which the driver calls with the loaded program and sema): each binding's expression is read with the checker's
   types, and every fresh owned call result, template or owned struct or
   array literal needs an `Owned` slot at its source pre-order position
   released exactly once (a second release is `double release`), except the
@@ -371,7 +373,10 @@ testing strategy).
   not fix; a slotted value there must still be released once, and without
   the pinned argument the shape is reported. Not
   covered by that check: arguments of a call the type table cannot name (a
-  dot call, a call through a function value or closure) or whose formal
+  call through a function value, closure or function-typed field, a dot
+  intrinsic such as `x.assert(m)`, or a dot call whose name is no function
+  of the module or its imports; a dot call that does name one is resolved
+  with its receiver as the first formal) or whose formal
   depends on a type parameter it cannot instantiate, template
   placeholders, lambda bodies, and whether a value is really retained
   rather than leaked (a retained slot is accepted, never required); the
@@ -387,11 +392,14 @@ testing strategy).
   their slot is released; a fill inside an arm of a discarded struct
   conditional that cannot store its arms in the discard's destination (an
   arm is a filled temporary or reads an owning place) is not written when
-  it has no planned work (the emitter evaluates only those arms' guards),
-  and the work nested in it is still checked; an emptying of a live place
-  is justified only by a transfer (a source handed over, a graph transfer
-  at the site, a place the stored, returned or arm value moves), never by a
-  read; a walked block the plan marks unreached is `invalid cleanup
+  it has no planned work and it lies in a `?:` arm or the right side of a
+  `&&`/`||` within the discarded arm (the emitter evaluates only those
+  arms' guards, which write the arm's own fills), and the work nested in it
+  is still checked; an emptying of a live place is justified only by a
+  transfer (a source handed over, a graph transfer at the site, a place the
+  stored, returned or arm value moves), never by a read, and only when no
+  part under the emptied place is still live once those transfers are
+  marked (an emptying wider than what moves is `missing drop`); a walked block the plan marks unreached is `invalid cleanup
   continuation`; a
   `transfer: false` store fills its target; the forced fault removes the
   first scope-drop release the verifier detects; `clc` prints its panic
@@ -408,8 +416,10 @@ testing strategy).
   known place reads only the side it selects, keeping the walk bounded.
 - Round 2 rulings (phase 5, owner, auto-design): an emptying needs a
   transfer, never a read; branch facts leave the work-list key and are
-  intersected at joins (with per-place states under fact conjunctions, the
-  verifier's own choice to keep the correlated-guard shapes clean);
+  intersected at joins (round 3: kept in at most 16 fact partitions per
+  point instead, after per-place conjunctions proved order-dependent and
+  slow; the verifier's own choice to keep the correlated-guard shapes clean
+  in loops);
   initializer obligations come from the bounded independent check above
   (owner ruling on the estimate: the bounded proposal, not a full
   re-derivation); branch facts are kept on temporaries too (accepted).

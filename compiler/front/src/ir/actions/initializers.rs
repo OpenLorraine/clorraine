@@ -188,14 +188,14 @@ impl InitializerPlan {
     }
 
     /// The releases after the binding's store, for a test that changes them.
-    #[cfg(test)]
-    pub(crate) fn releases_mut(&mut self) -> &mut Vec<SlotId> {
+    #[doc(hidden)]
+    pub fn releases_mut(&mut self) -> &mut Vec<SlotId> {
         &mut self.releases
     }
 
     /// The slots, for a test that changes what one of them is.
-    #[cfg(test)]
-    pub(crate) fn slots_mut(&mut self) -> &mut Vec<InitSlot> {
+    #[doc(hidden)]
+    pub fn slots_mut(&mut self) -> &mut Vec<InitSlot> {
         &mut self.slots
     }
 

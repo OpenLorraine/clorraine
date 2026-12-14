@@ -33,32 +33,28 @@ impl Checker<'_> {
         let mut read = Vec::new();
         match root.position {
             Position::Statement(index) => match &data.statements[index].statement {
-                Statement::Move { source, .. } => read.push((source.clone(), Vec::new())),
+                Statement::Move { source, .. } => read.push(source.clone()),
                 Statement::Borrow { .. } | Statement::MoveOut { .. } => return Ok(()),
                 statement => {
                     for value in statement_operands(statement) {
-                        reads(value, facts, &[], &mut read);
+                        reads(value, facts, &mut read);
                     }
                 }
             },
             Position::Terminator => {
                 for value in terminator_operands(&data.terminator) {
-                    reads(value, facts, &[], &mut read);
+                    reads(value, facts, &mut read);
                 }
             }
         }
-        for (place, guards) in read {
+        for place in read {
             let Some((key, _)) = self.place_key(&place) else {
                 continue;
             };
             if matches!(key.root, Root::Temp(_)) || self.slots.place_type(&place).nullable {
                 continue;
             }
-            // A read a condition guards sees only the paths it runs on, where
-            // a join kept the place's states on each side of that condition.
-            let mut context = guards;
-            context.extend(facts.iter().cloned());
-            let states = places.whole(&key) & places.guarded(&key, &context);
+            let states = places.whole(&key);
             // Any path on which the place (or a part of it) moved, was handed
             // over or was released reads storage that no longer holds it.
             if states & (MOVED | TRANSFERRED | RELEASED) != 0 {
@@ -70,7 +66,7 @@ impl Checker<'_> {
 
     /// Forgets the branch facts about every place the statement or
     /// terminator at `position` may write.
-    pub(super) fn forget_written(&self, block: BlockId, position: Position, facts: &mut Vec<(String, bool)>, places: &mut Places) {
+    pub(super) fn forget_written(&self, block: BlockId, position: Position, facts: &mut Vec<(String, bool)>) {
         let statement = match position {
             Position::Statement(index) => Some(&self.graph.blocks[block].statements[index].statement),
             Position::Terminator => None,
@@ -101,7 +97,6 @@ impl Checker<'_> {
             })
         };
         facts.retain(|(fact, _)| !forgotten(fact));
-        places.forget_guards(forgotten);
     }
 
     /// The fact a branch on `condition` records, when its place is the
@@ -166,55 +161,45 @@ fn passed(statement: Option<&Statement>, roots: &[&Value]) -> Vec<Place> {
 /// The places a value reads, outside the operand of an address-of. A `?:`
 /// or `&&`/`||` whose condition the path's branch facts decide reads only
 /// the side the condition selects.
-pub(super) fn reads(value: &Value, facts: &[(String, bool)], under: &[(String, bool)], out: &mut Vec<(Place, Vec<(String, bool)>)>) {
+pub(super) fn reads(value: &Value, facts: &[(String, bool)], out: &mut Vec<Place>) {
     let known = |condition: &Value| {
         condition_fact(condition)
             .and_then(|(key, polarity)| facts.iter().rev().find(|(fact, _)| *fact == key).map(|(_, value)| *value == polarity))
     };
-    // The guards of a side that runs when `condition` is `holds`.
-    let guarded = |condition: &Value, holds: bool| {
-        let mut guards = under.to_vec();
-        if let Some((key, polarity)) = condition_fact(condition) {
-            guards.push((key, polarity == holds));
-        }
-        guards
-    };
     match &value.kind {
-        ValueKind::Place(place) => out.push((place.clone(), under.to_vec())),
+        ValueKind::Place(place) => out.push(place.clone()),
         ValueKind::Unary { op: UnaryOp::AddressOf, operand } => {
             // The address names the place without reading it; only its
             // run-time indexes are read.
             if projected_place(operand).is_none() {
-                reads(operand, facts, under, out);
+                reads(operand, facts, out);
             }
         }
         ValueKind::Member { .. } | ValueKind::Index { .. } if projected_place(value).is_some() => {
-            out.extend(projected_place(value).map(|place| (place, under.to_vec())));
+            out.extend(projected_place(value));
         }
         ValueKind::Conditional { condition, then_value, else_value } => {
-            reads(condition, facts, under, out);
+            reads(condition, facts, out);
             match known(condition) {
-                Some(true) => reads(then_value, facts, under, out),
-                Some(false) => reads(else_value, facts, under, out),
+                Some(true) => reads(then_value, facts, out),
+                Some(false) => reads(else_value, facts, out),
                 None => {
-                    reads(then_value, facts, &guarded(condition, true), out);
-                    reads(else_value, facts, &guarded(condition, false), out);
+                    reads(then_value, facts, out);
+                    reads(else_value, facts, out);
                 }
             }
         }
         ValueKind::Binary { op, left, right } if matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr) => {
-            reads(left, facts, under, out);
+            reads(left, facts, out);
             // The right side runs when `&&`'s left is true or `||`'s is false.
-            let runs_when = *op == BinaryOp::LogicalAnd;
-            match known(left) {
-                Some(value) if value != runs_when => {}
-                Some(_) => reads(right, facts, under, out),
-                None => reads(right, facts, &guarded(left, runs_when), out),
+            let runs = known(left).is_none_or(|value| value == (*op == BinaryOp::LogicalAnd));
+            if runs {
+                reads(right, facts, out);
             }
         }
         _ => {
             for child in value_children(value) {
-                reads(child, facts, under, out);
+                reads(child, facts, out);
             }
         }
     }

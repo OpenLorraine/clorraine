@@ -39,6 +39,7 @@ mod reads;
 mod recipes;
 mod sites;
 mod state;
+mod work;
 #[cfg(test)]
 mod seeds;
 #[cfg(test)]
@@ -47,6 +48,8 @@ mod seeds_more;
 mod seeds_review;
 #[cfg(test)]
 mod seeds_init;
+#[cfg(test)]
+mod seeds_third;
 #[cfg(test)]
 mod seeds_values;
 #[cfg(test)]
@@ -170,6 +173,24 @@ pub fn verify_program(
 ) -> Result<(), Violation> {
     init_exprs::check(loaded, sema, plan)?;
     verify(ownership, program, plan, &sema.table)
+}
+
+/// [`verify_program`] with the deterministic fault of [`verify_with_fault`]
+/// injected, so a forced run passes through every check an ordinary one
+/// does.
+///
+/// # Errors
+///
+/// Returns the first violation; with the fault, normally the injected one.
+pub fn verify_program_with_fault(
+    loaded: &crate::load::Loaded,
+    sema: &crate::sema::SemaOutput,
+    ownership: &OwnershipOutput,
+    program: &ConcreteProgram,
+    plan: &ActionPlan,
+) -> Result<(), Violation> {
+    init_exprs::check(loaded, sema, plan)?;
+    verify_with_fault(ownership, program, plan, &sema.table)
 }
 
 /// Requires one body plan per prepared body: a body with no plan would be

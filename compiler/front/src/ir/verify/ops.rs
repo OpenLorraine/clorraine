@@ -310,18 +310,21 @@ impl SiteRun<'_, '_> {
         }
     }
 
-    /// True when the site hands the value at `key` over: it was marked
-    /// transferred, the graph transfers it at `path`, or the stored value
-    /// moves it.
-    fn hands_over(&self, path: &[u32], key: &Key, fill: &Fill, states: u8) -> bool {
+    /// True when emptying `key` loses nothing: once every source the site
+    /// hands over is marked (the stored value's moves, the graph's transfers
+    /// at `path`, the places a returned value moves), no part of the storage
+    /// under `key` is still live. An emptying wider than what moves would
+    /// lose the rest.
+    fn hands_over(&self, path: &[u32], key: &Key, fill: &Fill, places: &Places) -> bool {
         let mut sources = self.transferred(path);
         self.returned_moves(&mut sources);
-        states & TRANSFERRED != 0
-            || fill.moved.iter().any(|moved| overlaps(moved, key))
-            || sources
-                .iter()
-                .filter_map(|source| self.checker.place_key(source))
-                .any(|(source, _)| overlaps(&source, key))
+        let mut handed: Vec<Key> = fill.moved.clone();
+        handed.extend(sources.iter().filter_map(|source| self.checker.place_key(source)).map(|(source, _)| source));
+        let mut probe = places.clone();
+        for source in &handed {
+            probe.update(source, |states| if states & LIVE != 0 { (states & !LIVE) | TRANSFERRED } else { states });
+        }
+        probe.whole(key) & LIVE == 0
     }
 
     /// The places an owned return value moves to the caller: the value
@@ -444,7 +447,7 @@ impl SiteRun<'_, '_> {
             Operation::Clear { target } => {
                 if let Some((key, false)) = self.checker.target_key(path, target) {
                     let states = places.whole(&key);
-                    if !matches!(key.root, Root::Saved(..)) && states & LIVE != 0 && !self.hands_over(path, &key, fill, states) {
+                    if !matches!(key.root, Root::Saved(..)) && states & LIVE != 0 && !self.hands_over(path, &key, fill, places) {
                         // Only a transfer takes the value; emptying a place
                         // the statement merely reads loses it.
                         return Err(self.violation(Invariant::MissingDrop));

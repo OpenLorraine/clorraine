@@ -321,6 +321,12 @@ impl BodyPlan {
         &mut self.results
     }
 
+    /// The owned conditionals' arm plans, for a test that changes one.
+    #[cfg(test)]
+    pub(crate) fn conditionals_mut(&mut self) -> &mut BTreeMap<OperandSite, ConditionalPlan> {
+        &mut self.conditionals
+    }
+
     /// The planned sites, for a test that removes one.
     #[cfg(test)]
     pub(crate) fn sites_mut(&mut self) -> &mut BTreeMap<OperandSite, Vec<Operation>> {
@@ -369,8 +375,8 @@ impl ActionPlan {
     }
 
     /// The initializer plans, for a test that changes one binding's releases.
-    #[cfg(test)]
-    pub(crate) fn initializers_mut(&mut self) -> &mut Vec<InitializerPlan> {
+    #[doc(hidden)]
+    pub fn initializers_mut(&mut self) -> &mut Vec<InitializerPlan> {
         &mut self.initializers
     }
 

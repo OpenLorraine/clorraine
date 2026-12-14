@@ -34,10 +34,13 @@
 //! evaluation and needs an `Owned` slot at its position (its number in the
 //! expression's source pre-order) that the initializer releases exactly
 //! once. A lent literal may instead be released through its parts: then
-//! each owned part it holds is accounted for the same way. A call the type table cannot name (a dot call, a call through a
-//! function value) or a formal whose type depends on a type parameter it
-//! cannot instantiate decides nothing for its arguments; neither does a
-//! template placeholder or a lambda.
+//! each owned part it holds is accounted for the same way. A dot call
+//! resolves by its name to a module or imported function whose first formal
+//! is the receiver. A call the type table cannot name (a call through a
+//! function value or a function-typed field, a dot intrinsic) or a formal
+//! whose type depends on a type parameter it cannot instantiate decides
+//! nothing for its arguments; neither does a template placeholder or a
+//! lambda.
 
 use std::collections::HashMap;
 
@@ -246,6 +249,17 @@ impl Binding<'_> {
             }
             ExprKind::Call { callee, type_args, args } => {
                 self.fresh(expr, fate);
+                let key = expr as *const Expr as usize;
+                // A dot call the checker read as an intrinsic decides nothing.
+                if self.sema.dot_intrinsic_calls.contains(&key) || self.sema.volatile_dot_calls.contains(&key) {
+                    if let ExprKind::Member { base, .. } = &strip_unsafe(callee).kind {
+                        self.visit(base, Fate::Unknown);
+                    }
+                    for arg in args {
+                        self.visit(&arg.value, Fate::Unknown);
+                    }
+                    return;
+                }
                 let mut fates = self.argument_fates(callee, type_args, args);
                 // A result the binding keeps may hold a view into what the
                 // call was lent: the binding retains it.
@@ -430,7 +444,17 @@ impl Binding<'_> {
     fn signature(&self, callee: &Expr) -> Option<&crate::types::FuncSig> {
         let name = match &strip_unsafe(callee).kind {
             ExprKind::Name(name) => name.clone(),
-            ExprKind::Member { name, .. } => name.clone(),
+            // A dot call names a module or imported function with the
+            // receiver as its first formal, unless the receiver has a field
+            // of that name (a call through a function-typed field).
+            ExprKind::Member { base, name } => {
+                if let TyKind::Struct(record, _) = &self.ty(base).kind {
+                    if self.types.struct_fields(record).is_some_and(|fields| fields.iter().any(|(field, _)| field == name)) {
+                        return None;
+                    }
+                }
+                name.clone()
+            }
             ExprKind::Qualified(qualified) => {
                 let (last, path) = qualified.segments.split_last()?;
                 return self.types.function(&path.join("."), last);

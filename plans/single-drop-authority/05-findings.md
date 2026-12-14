@@ -1157,7 +1157,7 @@ temporary holding `c`).
 |---|---|---|
 | RV2-001 | Branch facts left the work-list key: the paths that reach one cursor and continuation are joined and keep only the facts they all agree on (intersection), so the walk is bounded by program points. Where joining paths disagree on a fact, each place may keep its whole states under up to eight conjunctions of facts (each disagreeing fact alone and with the facts both paths share; a path contributes its states when its facts include the conjunction, none when they contradict it, or its own recorded state) (`Places::join_paths`); a write to the place, or to a fact's place (the SR-012 rules), drops them, and a read guarded by facts (a `?:` side, a `&&`/`||` right side, plus the path's own facts) intersects the states of every conjunction it implies. Without the split the 14 correlated-guard shapes of the first round (`(c ? b : makeBox()).v`) would report again | `ir_verifier_impl_test::should_keep_the_branch_facts_of_a_state_machine_bounded`: a `while` loop around a 16-clause `switch` with a different `bool` parameter tested per clause verifies within 60 s and at most 8x the 8-clause cost; the 16-clause program compiles in 0.03 s / 18,672 KB with the debug `clc`. The blow-up sizes were not run on the old code |
 | RV2-002 | Every nested fill is found in the graph's operand tree (`for_each_operand`): a `Materialize` of an owned value, or one whose `move_outs` include an owned place, needs a planned entry (`missing source emptying` when it moves sources, else `missing drop`) | `eat(Pair { a: s, b: t })` with both field fills' entries removed |
-| RV2-003 | **Not implemented; owner ruling requested.** Initializer checks remain a consistency check over the planner's records; 03-03 now says so | none |
+| RV2-003 | **Not implemented in this round; owner ruling requested** (superseded: the bounded check landed later, see "Verifier: bounded independent initializer check") | none |
 | RV2-004 | One body plan per prepared body; a mismatch is `invalid cleanup continuation` naming the first unmatched body | the last plan body popped |
 | RV2-005 | Covered by the SR-012 rules: a `bool` passed to a `borrow` formal is an argument (its facts are forgotten at the call; the lowering passes it by address, so it never keeps a fact), and a place whose address is taken (`unsafe &flag`) never keeps a fact | the flag lent to `clear(borrow b: bool)`; the flag written through `*p` |
 | RV2-006 | Reachability for the expected exits and the planned cleanups is computed from the graph (entry, and each deferred body from its own entry); a graph-reachable block the plan marks unreached is `invalid cleanup continuation` | the SR-016 seed |
@@ -1240,7 +1240,9 @@ Verifier limits now (03-03): storage reached through pointers other than
 `&place` and the result, globals, closure environments and `for borrow`
 aliases, and individual array elements; initializer obligations are checked
 for consistency over the planner's records, not derived independently
-(RV2-003, owner ruling pending). Known limitations: unchanged (the verifier
+(RV2-003, owner ruling pending at the time; superseded: the owner chose the
+bounded check, see "Verifier: bounded independent initializer check"
+below). Known limitations: unchanged (the verifier
 runs only in debug builds and changed no emitted C).
 
 ## Verifier: bounded independent initializer check
@@ -1335,3 +1337,73 @@ separately (its only edits are `cfg(test)`).
 
 Known limitations: unchanged (#110 stays as documented; the verifier
 exempts exactly its shape, per the owner ruling).
+
+## Verifier review fixes, round 3
+
+The semantics re-review of `d899d3f9..34d0a3a1` closed SR-011 (reads),
+SR-012 (across statements), SR-014, SR-015 and SR-016, and confirmed that
+the #110 exemption is no wider than its shape. The correctness re-review
+closed RV2-001 to RV2-007 and confirmed test integrity (17 of the 19 round-2
+seeds red at `d899d3f9`; C2 and A1 are coverage seeds). Owner ruling: fix
+every open finding.
+
+| Finding | Fix | Seed or test |
+|---|---|---|
+| SR-013 | The no-work carve-out now also requires the fill to lie in a `?:` arm or the right side of a `&&`/`||` at or below the discarded arm (`SiteRun::guarded_within_arm`), mirroring the emitter's fallback (`emit_guards` writes an arm's own fills and only hoists the drops of nested selections) and the planner's expression fills | `WRITTEN_ARMS` now has the reviewer's N7 shape (`ok ? Pair { a: mkP().a, b: stringOf("y") } : Pair { a: stringOf("x"), b: stringOf("z") }`, else arm a filled temporary) with the then arm's nested fills set to no work; `dis` (#312 shape) with the then arm's own fill (`[0,1,1]`) set to no work |
+| SR-017 | An emptying is accepted only when, after every source the site hands over is marked (the stored value's moves, the graph's transfers at the site, the places a returned value moves), no part under the emptied place is still live | `Clear p.a` widened to `Clear p` in `let t = p.a;`, `let t = c ? p.a : stringOf("y");`, `return p.a;` and `let q = Pair { a: p.a, … };` |
+| SR-018 | A statement's written and passed places forget their facts before the statement reads anything (statements, branch and switch terminators, the return) | F7 inside the branch, its `?:` form, and the joined form after the branch |
+| SR-019 | Dot calls: `init_exprs` resolves a dot call by name to a module or imported function with the receiver first, except a call through a function-typed field of the receiver or a dot intrinsic (now excluded); 03-03 and the module comment say exactly that. The round-2 ledger's "owner ruling pending" is marked superseded | docs |
+| RV3-001 | False positive from the round-2 guarded states (a loop around correlated `?:` selections). The per-place conjunctions depended on the order paths arrived in and pruned entries that later arrivals needed; a group form fixed the order but was slow (71 s for 32 owners) and still lossy. Replaced by bounded fact partitions: under each work-list key (cursor and continuation, still without facts) at most 16 partitions, each with the facts all its paths share and its own place states; a path joins the partition with its facts, past the bound the most specific partition whose facts it carries, or the two partitions that agree most on their newest facts merge and keep the facts they share. Reads use only their partition's facts; the SR-012/SR-018 rules apply to each path's facts unchanged | `ir_verifier_impl_test::should_verify_correlated_selections_in_loops_clean` (the reviewer's program, 4-deep nesting, `for`, and `do` with `&&`/`||`); probes also clean: 3-deep `while`/`for`/`do`, `&&`/`||` guards in `while`/`for`/`do`, 2, 8 and 32 owners, the 16-clause state machine |
+| RV3-002 | `verify_program_with_fault` runs the initializer check before the forced fault; the driver's forcing path calls it | driver |
+| RV3-003 | `ir_verifier_impl_test::should_check_initializer_expressions_in_the_driver_entry_point`: an initializer program (lent, taken and view-kept owners) verifies clean through `verify_program`, and the lent owner's slot and release removed is `missing drop` in `impl.verifyinit::n`. `ActionPlan::initializers_mut`, `InitializerPlan::slots_mut` and `releases_mut` became `#[doc(hidden)] pub` for it (the backend facade is unchanged) | impl test |
+
+All nine new seeds (`seeds_third.rs` and the updated `WRITTEN_ARMS`) are red
+at `34d0a3a1`, checked on a scratch export with only the test hook and seed
+modules added, because the seeded plan verifies clean. Three SR-017 seeds
+first read `p.b` afterwards, which `34d0a3a1` already caught as a later read;
+those reads were removed so each seed tests the emptying alone. The base
+debug compiler reports the RV3-001 program (`read after move in t::g at
+block 12 statement 0`); head verifies it clean.
+
+### Reports and classification
+
+| Run | Jobs | Class | Ruling |
+|---|---:|---|---|
+| probes (per-place conjunctions) | 3-deep selections in `while`/`for`/`do` | arrival-order-dependent conjunctions: entries pruned as uninformative at an early join were missing when a later arrival differed | verifier false positive; the conjunction design was replaced |
+| probes (per-place groups) | `rv3`, 3-deep, 2–32 owners | groups merged lossily past their bound once older facts were evicted; 32 owners took 71 s | verifier false positive and cost; replaced by fact partitions |
+| final chain | 0 | none | — |
+
+No report was a plan defect; no emitted C changed.
+
+### Evidence
+
+Host, debug build in `build/tmp/host-target`; base = `34d0a3a1` export
+(only `cfg(test)` edits) built separately in debug and release.
+
+- Unit tests: `cargo test -p clc-front --lib` 536/536; the verifier
+  modules 53/53 (including the 9 new seeds).
+- `ir_verifier_spec_test` 26/26 debug and `--release`;
+  `ir_verifier_impl_test` 5/5; `approved_corrections_spec_test` 43,
+  `initializer_actions_spec_test` 15, `backend_boundary_spec_test` 67,
+  `shadow_replay_spec_test` 8 (1 ignored).
+- `cargo test --workspace --no-fail-fast`: 6,013 passed, 3 failed, 10
+  ignored, 492 s; the 3 failures are the host-environment
+  `editor_sources_spec_test` failures (`vamos` not on PATH); no `IR
+  verifier` text.
+- Embedded sweep (shadow on, both modes): 10,530 jobs, 0 reports (final
+  binary, after the `work.rs` split). Corpus (4 profiles x both modes +
+  JSON): 2,133 jobs, 0 internal errors. Fuzz 0–255 x 4 profiles x both
+  modes: 2,048 jobs, 0 internal errors.
+- Emitted C: `cdiff.py` 34d0a3a1 vs head over the 10,530 sweep jobs: 6
+  differ, all from the three new correlated-selection programs of
+  `ir_verifier_impl_test` in both helper modes, where the base debug
+  compiler exits 101 on the RV3-001 false positive and writes no C; for all
+  six, head's C is byte-identical to the base release build's (which skips
+  the verifier). Every other job is identical in C bytes, status and
+  stderr.
+- Cost, debug `clc`, median of 3, 34d0a3a1 -> head: `wrappers.clo` 22.66 /
+  413,560 KB -> 22.68 / 414,192 KB; nested `defer` D=6 2.62 -> 2.58 s;
+  probes at head: 32 owners 1.99 s / 33,468 KB, the 16-clause state machine
+  0.09 s.
+
+Known limitations: unchanged.

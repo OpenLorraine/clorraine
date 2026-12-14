@@ -256,7 +256,7 @@ pub fn run(args: Vec<String>) -> i32 {
             // rules before anything is written; a release build skips it.
             if cfg!(debug_assertions) {
                 let verified = if verifier_fault_requested() {
-                    crate::ir::verify::verify_with_fault(ownership, &program, &plan, &sema.table)
+                    crate::ir::verify::verify_program_with_fault(loaded, sema, ownership, &program, &plan)
                 } else {
                     crate::ir::verify::verify_program(loaded, sema, ownership, &program, &plan)
                 };

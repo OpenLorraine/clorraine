@@ -110,14 +110,16 @@ struct Pair { a: String; b: String; }
 struct P { a: String; }
 func mkP(): P { return P { a: stringOf("a") }; }
 func d(ok: bool): i32 {
-    ok ? Pair { a: mkP().a, b: stringOf("y") } : Pair { a: mkP().a, b: stringOf("z") };
+    ok ? Pair { a: mkP().a, b: stringOf("y") } : Pair { a: stringOf("x"), b: stringOf("z") };
     return 0;
 }
 func main(): i32 { return d(true); }
 "#;
 
-/// A discarded struct conditional whose arms read no owning place writes
-/// its arms' fills: planning them as no work loses their values.
+/// A discarded struct conditional with an arm the emitter cannot store in
+/// the discard's destination (here the else arm is a filled temporary) runs
+/// only its arms' guards, and those write each arm's own fills: planning
+/// the then arm's fills as no work loses their values.
 #[test]
 fn fills_the_emitter_writes_planned_as_no_work_are_reported() {
     clean(WRITTEN_ARMS);
@@ -128,12 +130,14 @@ fn fills_the_emitter_writes_planned_as_no_work_are_reported() {
         for_each_operand(graph, |site, value| {
             if site.block == discard[0].block
                 && site.position == discard[0].position
+                && site.path.len() > 2
+                && site.path[..2] == [0, 1]
                 && matches!(value.kind, ValueKind::Materialize { .. })
             {
                 fills.push(site.clone());
             }
         });
-        assert!(fills.len() >= 3, "the arms fill temporaries: {fills:?}");
+        assert!(fills.len() >= 2, "the then arm fills temporaries: {fills:?}");
         for site in &fills {
             *ops(fixture, plan, "t::d", site) = vec![Operation::NoWork];
         }

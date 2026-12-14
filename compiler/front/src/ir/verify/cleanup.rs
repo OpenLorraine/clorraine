@@ -19,7 +19,8 @@
 //! return's cleanup runs. A later return (from a `defer` body that runs in
 //! that cleanup) may replace a pending owned result only after releasing it.
 
-use super::flow::{Checker, Continuation, Cursor, Frame, Work};
+use super::flow::{Checker, Continuation, Cursor, Frame};
+use super::work::Work;
 use super::sites::SiteRun;
 use super::recipes::Coverage;
 use super::state::{Key, Places, Root, LIVE};

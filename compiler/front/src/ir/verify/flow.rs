@@ -7,13 +7,14 @@
 //! union grows, so a loop is followed until it adds nothing. A statement's
 //! planned work is run by [`super::sites`].
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::ops::saved;
 use super::reads::learn;
 use super::recipes::{owns, Coverage};
 use super::sites::SiteRun;
 use super::state::{Key, Places, Root, LENT, LIVE};
+use super::work::Work;
 use super::{Invariant, Violation};
 use crate::ast::{Mode, UnaryOp};
 use crate::ir::actions::{BodyPlan, Target};
@@ -77,52 +78,6 @@ pub(super) struct Continuation {
     /// The value of each boolean place a branch on this path tested, newest
     /// last, until the place is written.
     pub(super) facts: Vec<(String, bool)>,
-}
-
-/// The pending paths of one body.
-///
-/// A path's branch facts are not part of its key: the paths that reach the
-/// same cursor and continuation are joined, and keep only the facts all of
-/// them agree on, so the states are bounded by the program's points.
-#[derive(Default)]
-pub(super) struct Work {
-    states: BTreeMap<(Cursor, Continuation), (Vec<(String, bool)>, Places)>,
-    queue: VecDeque<(Cursor, Continuation)>,
-    queued: BTreeSet<(Cursor, Continuation)>,
-}
-
-impl Work {
-    /// Adds a path; it is walked again only when its states grew or its
-    /// facts shrank.
-    pub(super) fn add(&mut self, cursor: Cursor, mut continuation: Continuation, places: Places) {
-        let facts = std::mem::take(&mut continuation.facts);
-        let key = (cursor, continuation);
-        let grew = match self.states.get_mut(&key) {
-            Some((known, states)) => {
-                let shared: Vec<(String, bool)> = known.iter().filter(|fact| facts.contains(fact)).cloned().collect();
-                let joined = states.join_paths(known, &places, &facts);
-                let shrank = shared.len() != known.len();
-                *known = shared;
-                joined || shrank
-            }
-            None => {
-                self.states.insert(key.clone(), (facts, places));
-                true
-            }
-        };
-        if grew && self.queued.insert(key.clone()) {
-            self.queue.push_back(key);
-        }
-    }
-
-    fn next(&mut self) -> Option<(Cursor, Continuation, Places)> {
-        let key = self.queue.pop_front()?;
-        self.queued.remove(&key);
-        let (facts, places) = self.states.get(&key).cloned().unwrap_or_default();
-        let (cursor, mut continuation) = key;
-        continuation.facts = facts;
-        Some((cursor, continuation, places))
-    }
 }
 
 /// A `defer` registration statement of the body.
@@ -486,6 +441,9 @@ impl<'c> Checker<'c> {
             }
             let returning = matches!(block.terminator, Terminator::Return { .. });
             if returning && !cursor.returned && cursor.index == self.trailing[cursor.block] {
+                // What the statement writes or hands to a call may change
+                // during the statement: its facts are gone before it reads.
+                self.forget_written(cursor.block, Position::Terminator, &mut continuation.facts);
                 self.run_return(cursor.block, &mut places, &continuation.facts, recipes)?;
                 cursor.returned = true;
             }
@@ -505,8 +463,8 @@ impl<'c> Checker<'c> {
                     Statement::Call { callee, receiver: None, .. } if callee == "panic" => return Ok(()),
                     _ => {
                         let position = Position::Statement(cursor.index);
+                        self.forget_written(cursor.block, position, &mut continuation.facts);
                         self.run_statement(cursor.block, position, &mut places, &continuation.facts, recipes)?;
-                        self.forget_written(cursor.block, position, &mut continuation.facts, &mut places);
                     }
                 }
                 cursor.index += 1;
@@ -519,8 +477,8 @@ impl<'c> Checker<'c> {
             match &block.terminator {
                 Terminator::Goto(target) => self.jump(cursor.block, *target, places, continuation, work)?,
                 Terminator::Branch { condition, on_true, on_false, .. } => {
+                    self.forget_written(cursor.block, Position::Terminator, &mut continuation.facts);
                     self.run_statement(cursor.block, Position::Terminator, &mut places, &continuation.facts, recipes)?;
-                    self.forget_written(cursor.block, Position::Terminator, &mut continuation.facts, &mut places);
                     let mut taken = continuation.clone();
                     let mut skipped = continuation;
                     if let Some((key, polarity)) = self.branch_fact(condition) {
@@ -531,6 +489,7 @@ impl<'c> Checker<'c> {
                     self.jump(cursor.block, *on_false, places, skipped, work)?;
                 }
                 Terminator::Switch { arms, default, .. } => {
+                    self.forget_written(cursor.block, Position::Terminator, &mut continuation.facts);
                     self.run_statement(cursor.block, Position::Terminator, &mut places, &continuation.facts, recipes)?;
                     for (_, target) in arms {
                         self.jump(cursor.block, *target, places.clone(), continuation.clone(), work)?;
