@@ -297,3 +297,15 @@ testing strategy).
   lowered `OwnershipOutput` before planning, as the phase 3 tests do.
 - Missing or unresolved decisions stay `actions::PlanningError` (all
   builds), separate from the verifier.
+- Positions taken by the ST-08–10 author (adopted): defer-continuation
+  mutations are made in the graph (no plan-side `cleanups_mut`), so those
+  three tests check function and invariant, not position, and the verifier
+  derives run order from the registration sequence, not order numbers;
+  `missing source emptying` may be reported at the transfer, at the source
+  scope's exit marker or at the source's drop, and an exit-level
+  `missing drop` anywhere in the exit's block; a release of a non-owning
+  alias (a lent snapshot) is reported at that release as `double release`;
+  only `panic` is a `never` call, and a failed `assert` or runtime trap has
+  no separate abort edge in the IR, so those are tested on the side that
+  continues; `operations_mut` takes `&OperandSite` and an instance is named
+  `module::name<key>` with `ConcreteBody::key()`.
