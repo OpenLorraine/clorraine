@@ -49,6 +49,13 @@
 //! conditional reads its condition, where they are written, before a later
 //! argument changes them. A conditional that an owned binding, a struct
 //! field or a `take` parameter receives still moves its chosen arm.
+//!
+//! Discarded generic struct conditionals (#322): in a generic body, a struct
+//! conditional written as an expression statement, whose arm reads a
+//! parameter of type `T`, evaluates the chosen arm and only reads the
+//! parameter: at every instance, owning or not, the parameter keeps its
+//! value afterwards and every value is released exactly once, as in the same
+//! function written with the concrete type.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -1745,4 +1752,213 @@ func main(): i32 {{
     );
     let expected = "bind 1\nbound 2\nbuild 1 6\nbuilt 2\ntransfer 1\ngiven 2 15\n";
     assert_case("move-cond-count", &source, true, expected, 0);
+}
+
+
+// ---------------------------------------------------------------------------
+// Discarded generic struct conditionals.
+// ---------------------------------------------------------------------------
+
+/// The generic functions the discarded-conditional cases call. Each
+/// evaluates a struct conditional for its effect only, then returns the
+/// parameters the chosen arm read: `dis` returns `x`, `both` returns `x` and
+/// `y`, and `shown`, whose arms make a field with a direct `note` call, shows
+/// which arm was evaluated.
+const DISCARDS: &str = r#"struct W<T> { v: T; s: String; }
+struct P<T> { a: T; b: T; }
+func dis<T>(ok: bool, c: bool, take x: T, take y: T): T {
+    ok ? W<T> { v: x, s: c ? stringOf("p") : stringOf("q") } : W<T> { v: y, s: stringOf("z") };
+    return x;
+}
+func both<T>(ok: bool, c: bool, take x: T, take y: T): P<T> {
+    ok ? W<T> { v: x, s: c ? stringOf("p") : stringOf("q") } : W<T> { v: y, s: stringOf("z") };
+    return P<T> { a: x, b: y };
+}
+func shown<T>(ok: bool, take x: T, take y: T): P<T> {
+    ok ? W<T> { v: x, s: note("p") } : W<T> { v: y, s: note("z") };
+    return P<T> { a: x, b: y };
+}
+"#;
+
+/// A discarded struct conditional in a generic body whose arm reads a `take`
+/// parameter of type `T` evaluates the chosen arm and reads the parameter
+/// without moving it: at `T = String`, `i32` and a struct with an owned
+/// field, for both conditions and both inner choices, the returned `x`, and
+/// `x` and `y` returned together, hold the caller's values, the chosen arm's
+/// call runs once, and every fresh value and argument is released once.
+#[test]
+fn a_discarded_generic_struct_conditional_reads_its_parameters_without_moving_them() {
+    let source = format!(
+        r#"module discardgeneric;
+import {{ println }} from std.io;
+import {{ String, stringOf }} from std.text;
+func note(t: str): String {{
+    println($"arm {{t}}");
+    return stringOf(t);
+}}
+{DISCARDS}struct Box {{ name: String; n: i32; }}
+func box(name: str, n: i32): Box {{
+    return Box {{ name: stringOf(name), n: n }};
+}}
+func strings(ok: bool, c: bool): void {{
+    let r: String = dis<String>(ok, c, stringOf("xx"), stringOf("yy"));
+    let p: P<String> = both<String>(ok, c, stringOf("xx"), stringOf("yy"));
+    let s: P<String> = shown<String>(ok, stringOf("xx"), stringOf("yy"));
+    println($"string [{{r}}] [{{p.a}}] [{{p.b}}] [{{s.a}}] [{{s.b}}]");
+}}
+func ints(ok: bool, c: bool): void {{
+    let r: i32 = dis<i32>(ok, c, 11, 22);
+    let p: P<i32> = both<i32>(ok, c, 11, 22);
+    let s: P<i32> = shown<i32>(ok, 11, 22);
+    println($"int {{r}} {{p.a}} {{p.b}} {{s.a}} {{s.b}}");
+}}
+func boxes(ok: bool, c: bool): void {{
+    let r: Box = dis<Box>(ok, c, box("bx", 1), box("by", 2));
+    let p: P<Box> = both<Box>(ok, c, box("bx", 1), box("by", 2));
+    let s: P<Box> = shown<Box>(ok, box("bx", 1), box("by", 2));
+    println($"box [{{r.name}}] {{r.n}} [{{p.a.name}}] {{p.a.n}} [{{p.b.name}}] {{p.b.n}} [{{s.a.name}}] [{{s.b.name}}]");
+}}
+func all(ok: bool, c: bool): void {{
+    strings(ok, c);
+    ints(ok, c);
+    boxes(ok, c);
+}}
+func main(): i32 {{
+    all(true, true);
+    all(true, false);
+    all(false, true);
+    all(false, false);
+    return 0;
+}}
+"#
+    );
+    let mut expected = String::new();
+    for label in ["p", "p", "z", "z"] {
+        expected.push_str(&format!(
+            "arm {label}\nstring [xx] [xx] [yy] [xx] [yy]\narm {label}\nint 11 11 22 11 22\narm {label}\nbox [bx] 1 [bx] 1 [by] 2 [bx] [by]\n"
+        ));
+    }
+    assert_case("discard-generic", &source, false, &expected, 0);
+}
+
+/// The discarded conditional at a counted handle instance: the call that
+/// returns `x` releases only `y`, the calls that return both release
+/// nothing, and the returned handles are released once each when the
+/// caller's bindings end, for every condition and inner choice.
+#[test]
+fn a_counted_discarded_generic_struct_conditional_releases_each_value_once() {
+    let source = format!(
+        r#"module discardcount;
+import {{ println }} from std.io;
+import {{ String, stringOf }} from std.text;
+{COUNTED}
+func note(t: str): String {{
+    return stringOf(t);
+}}
+{DISCARDS}func probe(ok: bool, c: bool): void {{
+    let before: i32 = probe_freed();
+    let r: Tok = dis<Tok>(ok, c, probe_tok_new(1), probe_tok_new(2));
+    println($"dis {{probe_freed() - before}}");
+    before = probe_freed();
+    let p: P<Tok> = both<Tok>(ok, c, probe_tok_new(3), probe_tok_new(4));
+    println($"both {{probe_freed() - before}}");
+    before = probe_freed();
+    let s: P<Tok> = shown<Tok>(ok, probe_tok_new(5), probe_tok_new(6));
+    println($"shown {{probe_freed() - before}}");
+}}
+func run(ok: bool, c: bool): void {{
+    let before: i32 = probe_freed();
+    probe(ok, c);
+    println($"end {{probe_freed() - before}}");
+}}
+func main(): i32 {{
+    run(true, true);
+    run(true, false);
+    run(false, true);
+    run(false, false);
+    return 0;
+}}
+"#
+    );
+    let expected = "dis 1\nboth 0\nshown 0\nend 6\n".repeat(4);
+    assert_case("discard-count", &source, true, &expected, 0);
+}
+
+/// The control: the same discarded struct conditionals written with the
+/// concrete types, at `String` and at the counted handle, read their
+/// parameters without moving them, run the chosen arm's call once, and
+/// release every value once.
+#[test]
+fn a_discarded_concrete_struct_conditional_reads_its_parameters_without_moving_them() {
+    let source = format!(
+        r#"module discardconcrete;
+import {{ println }} from std.io;
+import {{ String, stringOf }} from std.text;
+{COUNTED}
+func note(t: str): String {{
+    println($"arm {{t}}");
+    return stringOf(t);
+}}
+struct WS {{ v: String; s: String; }}
+struct PS {{ a: String; b: String; }}
+struct WT {{ v: Tok; s: String; }}
+struct PT {{ a: Tok; b: Tok; }}
+func disS(ok: bool, c: bool, take x: String, take y: String): String {{
+    ok ? WS {{ v: x, s: c ? stringOf("p") : stringOf("q") }} : WS {{ v: y, s: stringOf("z") }};
+    return x;
+}}
+func bothS(ok: bool, c: bool, take x: String, take y: String): PS {{
+    ok ? WS {{ v: x, s: c ? stringOf("p") : stringOf("q") }} : WS {{ v: y, s: stringOf("z") }};
+    return PS {{ a: x, b: y }};
+}}
+func shownS(ok: bool, take x: String, take y: String): PS {{
+    ok ? WS {{ v: x, s: note("p") }} : WS {{ v: y, s: note("z") }};
+    return PS {{ a: x, b: y }};
+}}
+func disT(ok: bool, c: bool, take x: Tok, take y: Tok): Tok {{
+    ok ? WT {{ v: x, s: c ? stringOf("p") : stringOf("q") }} : WT {{ v: y, s: stringOf("z") }};
+    return x;
+}}
+func bothT(ok: bool, c: bool, take x: Tok, take y: Tok): PT {{
+    ok ? WT {{ v: x, s: c ? stringOf("p") : stringOf("q") }} : WT {{ v: y, s: stringOf("z") }};
+    return PT {{ a: x, b: y }};
+}}
+func shownT(ok: bool, take x: Tok, take y: Tok): PT {{
+    ok ? WT {{ v: x, s: note("p") }} : WT {{ v: y, s: note("z") }};
+    return PT {{ a: x, b: y }};
+}}
+func probe(ok: bool, c: bool): void {{
+    let r: String = disS(ok, c, stringOf("xx"), stringOf("yy"));
+    let p: PS = bothS(ok, c, stringOf("xx"), stringOf("yy"));
+    let s: PS = shownS(ok, stringOf("xx"), stringOf("yy"));
+    println($"string [{{r}}] [{{p.a}}] [{{p.b}}] [{{s.a}}] [{{s.b}}]");
+    let before: i32 = probe_freed();
+    let t: Tok = disT(ok, c, probe_tok_new(1), probe_tok_new(2));
+    println($"dis {{probe_freed() - before}}");
+    before = probe_freed();
+    let q: PT = bothT(ok, c, probe_tok_new(3), probe_tok_new(4));
+    println($"both {{probe_freed() - before}}");
+    before = probe_freed();
+    let u: PT = shownT(ok, probe_tok_new(5), probe_tok_new(6));
+    println($"shown {{probe_freed() - before}}");
+}}
+func run(ok: bool, c: bool): void {{
+    let before: i32 = probe_freed();
+    probe(ok, c);
+    println($"end {{probe_freed() - before}}");
+}}
+func main(): i32 {{
+    run(true, true);
+    run(true, false);
+    run(false, true);
+    run(false, false);
+    return 0;
+}}
+"#
+    );
+    let mut expected = String::new();
+    for label in ["p", "p", "z", "z"] {
+        expected.push_str(&format!("arm {label}\nstring [xx] [xx] [yy] [xx] [yy]\ndis 1\nboth 0\narm {label}\nshown 0\nend 6\n"));
+    }
+    assert_case("discard-concrete", &source, true, &expected, 0);
 }
