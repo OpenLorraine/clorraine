@@ -838,3 +838,10 @@ Recording: an element indexed by a source variable (`xs[k]`) is the pointee,
 as the plan spells it. Probes `f`, `lad`, `looped`, `guarded`, `two`, `e3`,
 `idx`, `nd`, `d3` behave per spec and compare clean; guard suites green
 (approved corrections 40/40); shadow sweep 0; sweep C unchanged.
+
+Round 3 semantics re-review (7b84b89b, 0c7eec1c): corrections clean; SR2-001
+and SR2-002 closed; three-level nested bodies, clause-defer `continue`,
+`String[2]` returns through returning and non-returning bodies, call and
+element conditions and ladder-run bodies all correct. SR3-001 🟡: the #306
+row understated the remaining shape (a nested conditional of parameters
+frees the caller's value; same on c4ad5d6d). Row corrected (docs and site).

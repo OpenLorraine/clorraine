@@ -211,7 +211,8 @@ Examples include:
 - In a generic body, a lent `T` conditional whose arm reads a run-time index
   or a dereference, or is a nested conditional, passed in a loop condition
   before an update (`view<T>(run ? xs[i] : b, i++)`), moves the chosen arm at
-  `T = String`; bind the conditional to a local first (issue #306).
+  `T = String` (emptying, leaking or, for a nested conditional, freeing the
+  caller's value); bind the conditional to a local first (issue #306).
 - A template stored as a view through a raw dereference
   (`*pv = $"t{n}"`) leaks its text (issue #289).
 - A generic nested element loop instantiated at a type whose element is not
