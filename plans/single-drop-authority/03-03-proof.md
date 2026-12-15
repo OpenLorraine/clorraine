@@ -225,6 +225,9 @@ unbounded allocation counter or path history in a loop. Before a fill can
 replace a live occupant, require its release or explicit transfer, including
 to a saved-old slot. Track that slot until discharge. Adoption transfers
 the obligation; self-alias preserves the original and clears any duplicate.
+A literal a temporary adopts whole still moves its fields' sources into it,
+as an assigned literal does: emptying such a source is its hand-over, and
+releasing it before it is emptied is reported.
 Replacing a live occupant without discharge is `live overwrite`, including
 a superseding store to a pending result. Check it at the store before any
 later exit-boundary `missing drop` check.
@@ -449,7 +452,14 @@ testing strategy).
   field chain of a fresh struct (`eatP(mkQ2().q.p)`, owner ruling), also
   reached through the arms of a conditional the owning `take` formal
   consumes (`eatP(ok ? mkQ().p : mkQ2().q.p)`): the plan pins the taken
-  value or the conditional, and without that pin the shape is reported. The known leak of issue #108
+  value or the conditional, and without that pin the shape is reported.
+  Inside a pinned `take` argument, through conditional arms and the owned
+  fields of literals, the same exemption covers (owner ruling) what a
+  non-owning field of a literal or the condition of a conditional lends,
+  a fresh struct one field (or field chain) of which moves into a literal,
+  and the chosen struct of a conditional of fresh calls one field of which
+  is taken or moved: each may stay unslotted while the argument is pinned,
+  and lent to a call instead it must be released. The known leak of issue #108
   is exempted the same way (owner ruling, not fixed): a fresh struct one
   field of which a view binding keeps may keep a retained slot that is
   never released. The field is read in a call argument whose kept result

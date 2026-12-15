@@ -2889,3 +2889,117 @@ lowering never records is invisible to it.
   errors. Fuzz 0–255 x 4 profiles x both modes, shadow on: 2,048 jobs, 0.
 
 Known limitations: the #110 and #136 rows are widened.
+
+## Final review fixes, round 4
+
+The semantics re-check of `d477c29d` closed SR-048 to SR-050 and found no
+unrecorded plan/printer disagreement: 41 of 42 function-body programs and
+34 of 36 initializer programs are clean. Two items remained, both already
+present at `a73d93f1`. The base for every comparison below is `d477c29d`.
+
+### SR-051: an adopted literal's field sources (verifier false report)
+
+`let t: V = V { w: W { k: K { p: c ? mkP("c") : mkP("q"), n: 1 }, s: c ?
+mkP("b").a : note("o") }, m: note("o") };` stopped the debug verifier with
+`missing drop`. Plan and printer agree, and release is clean.
+
+The lowering fills `W` into a temporary the enclosing literal adopts
+(`Adopt { tmp1 = W { k: tmp0, s: … } }`). It stores `W` field by field, and
+`k` moves the filled `tmp0` in, so the plan empties `tmp0`. The verifier
+took an adopting fill to move nothing, so emptying the still-live `tmp0`
+looked like a lost value. Two changes in `verify/ops.rs`:
+- an adopted struct literal still moves its fields' sources;
+- the adopting store marks them transferred, as an assignment's store
+  does.
+
+Without the second, releasing the moved temporary instead of emptying it
+would also verify clean. The per-field ranges played no part.
+
+Seeds in `seeds_fourth.rs` (`ADOPTED`: three levels, four levels, and a
+generic `h<T>` at `String`/`i32`/`P`):
+- the shape verifies clean (red at `d477c29d`);
+- at the same site, emptying a live owner the literal does not move is a
+  `missing drop` (the check the false report came from);
+- releasing the moved temporary is a `missing source emptying` (red at
+  `d477c29d` and without the second change).
+
+Neighbours, all clean at head with unchanged C:
+- a nested conditional in `p`;
+- conditional fields at three levels;
+- four-level nesting with conditional fields at two and three levels;
+- the call-argument, assignment, discard, return and `while` forms;
+- a generic body;
+- an inner literal with no conditional field;
+- the arm of an outer `?:`.
+
+13 of these stop the verifier at `d477c29d`.
+
+### SR-052: temporaries in a `take` argument's subtree (#110)
+
+Each shape leaks in release under LSan, plan and printer agree with the
+verifier bypassed (a local probe build only), and the lent and
+function-body forms are clean:
+- (a) a temporary lent in a field of a taken literal, `eatK(K { p:
+  mkP("a"), n: cntP(mkP("b")) })`, also in a `?:` arm: 10 bytes from `mkP`;
+- (b) a temporary in the condition of a taken conditional,
+  `eatP(cntP(mkP("b")) > 0 ? mkP("a") : mkP("c"))`: 10 bytes;
+- (c) a projection of a conditional of fresh calls, `eatP((okG ? mkQ() :
+  mkQ()).p)`: `Q.s`, 11 bytes;
+- (d) a fresh struct's field moved into a taken literal, `eatK(K { p:
+  mkQ().p, n: 1 })` and `eatQ(okG ? Q { p: mkQ().p, s: … } : mkQ())`: 11
+  bytes.
+
+In every shape the plan pins the `take` argument in an adopted slot and
+gives the leaked temporary no slot. That is the #110 defect: a `take`
+argument's subtree leaves a temporary unreleased. Combinations covered too,
+since they are the same defect:
+- (b) inside an owned field of a taken literal (`eatK(K { p: cntP(mkP("b"))
+  > 0 ? … : …, n: 1 })`);
+- (d) through a `?:` in such a field (`eatK(K { p: okG ? mkQ().p : …, n: 1
+  })`);
+- (c) in a moved field (`K { p: (cG ? mkQ() : mkQ()).p, … }`);
+- nested literals (`eatW(W { k: K { …, n: cntP(mkP("b")) }, … })`).
+
+The exemption: inside a pinned `take` argument, tracked through
+conditional arms and the owned fields of literals, these may stay
+unslotted while the argument is pinned:
+- what a non-owning field or a condition lends;
+- the fresh root of a field (or field chain) moved into a literal;
+- the chosen struct of a conditional of fresh calls one field of which is
+  taken or moved.
+
+The #110 seeds moved to `seeds_taken.rs` (`seeds_leaks.rs` passed the test
+size signal). `SUBTREE` covers the six shapes and the two combinations, all
+red at `d477c29d`:
+- they verify clean;
+- without the pinned argument each is reported;
+- the lent controls (`cntK`, `cntP`) are reported when the temporary's slot
+  is removed.
+
+The #110 row is widened, and #110 is commented.
+
+### Emitted C
+
+- Corpus, 4 profiles, both helper modes and JSON (`tools/emission` job
+  matrix, release binaries): 2,133 identical, 0 panics.
+- Embedded C diff vs `d477c29d`: 0 of 10,646 jobs differ.
+- Probes `build/tmp/r14p`, `r14q`, `r14e`, `r15p`, `r16p` and `r17p` vs
+  `d477c29d`: 0 of 486 jobs differ.
+
+### Evidence
+
+- `cargo test --workspace --no-fail-fast`: 6,101 passed, 3 failed, 11
+  ignored. The 3 failures are the host-environment `editor_sources_spec_test`
+  failures (`vamos` not on PATH). No `IR verifier` text, no shadow difference.
+- `approved_corrections_spec_test` 72/72 (debug and release),
+  `ir_verifier_spec_test` 26/26 (debug and release), `ir_verifier_impl_test`
+  6/6, `backend_boundary_spec_test` 67/67, `initializer_actions_spec_test`
+  15/15, `clc-front` lib 594/594, `shadow_replay_spec_test` 9/9 with
+  `--include-ignored`.
+- Embedded sweep (shadow on, both helper modes): 10,646 jobs, 0 reports.
+  Corpus (4 profiles x both modes + JSON), shadow on: 2,133 jobs, 0 internal
+  errors. Fuzz 0–255 x 4 profiles x both modes, shadow on: 2,048 jobs, 0.
+  Every probe of rounds 14–17 verifies clean; only the documented leaks
+  leak.
+
+Known limitations: the #110 row is widened.
