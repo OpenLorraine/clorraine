@@ -158,8 +158,9 @@ pub struct InitSave {
     /// conditional; empty when it always runs.
     pub guard: Vec<u32>,
     /// True when the save is released; false when it is emptied instead,
-    /// where an arm reading a position of storage may be the destination
-    /// itself and the save then repeats the value the destination keeps.
+    /// where an arm reading a position of storage or a whole fixed array may
+    /// be the destination itself and the save then repeats the value the
+    /// destination keeps.
     pub released: bool,
 }
 

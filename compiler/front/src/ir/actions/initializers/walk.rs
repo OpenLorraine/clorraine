@@ -168,8 +168,9 @@ impl Walker<'_> {
     /// the arm below it, a read of a slot by emptying that position, a
     /// literal through each owned field and a fixed array through each owned
     /// element. With the destination's old value in a save, an arm reading a
-    /// position of a slot first compares its address with the destination's
-    /// and empties the save where they are the same.
+    /// position of a slot, or a whole fixed-array slot, first compares its
+    /// address with the destination's and empties the save where they are
+    /// the same.
     fn arm_moves(&mut self, value: &V, guard: Vec<u32>, saved: bool) {
         match &value.kind {
             K::Cond { then_value, else_value, .. } => {
@@ -181,7 +182,7 @@ impl Walker<'_> {
             }
             K::Local(_) | K::Member { .. } | K::Index { .. } => {
                 if let Some((local, path)) = self.local_path(value) {
-                    if saved && !path.is_empty() {
+                    if saved && (!path.is_empty() || value.ty.is_fixed_array()) {
                         self.saves.push(InitSave { after: self.clears.len(), ty: value.ty.clone(), guard: guard.clone(), released: false });
                     }
                     self.clear_on(local, path, guard);

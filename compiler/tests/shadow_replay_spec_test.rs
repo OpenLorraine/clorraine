@@ -1882,6 +1882,35 @@ func main(): i32 {
 }
 "#,
     ),
+    (
+        "initializer_conditional_array_call_arms",
+        r#"module probe.initializerconditionalarraycallarms;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct A1 { xs: String[2]; }
+struct R2 { xs: String[2][2]; }
+func note(t: str): String { return stringOf(t); }
+func arr(t: str): String[2] { return [stringOf(t), stringOf("v")]; }
+func arr2(): String[2][2] { return [[stringOf("p"), stringOf("q")], [stringOf("r"), stringOf("s")]]; }
+func cntA1(a: A1): i32 { return i32(len(a.xs[0])) + i32(len(a.xs[1])); }
+func cntR(r: R2): i32 { return i32(len(r.xs[1][0])); }
+let okG: bool = true;
+let cG: bool = false;
+let dG: bool = true;
+let g1: i32 = cntA1(A1 { xs: cG ? [note("a"), note("b")] : arr("u") });
+let g2: i32 = cntA1(A1 { xs: cG ? arr("c") : arr("u") });
+let g3: i32 = cntA1(okG ? A1 { xs: cG ? [note("a"), note("b")] : arr("u") } : A1 { xs: [note("e"), note("f")] });
+let g4: i32 = cntA1(okG ? A1 { xs: cG ? arr("c") : arr("u") } : A1 { xs: [note("e"), note("f")] });
+let g5: i32 = cntA1(A1 { xs: cG ? arr("c") : (dG ? arr("u") : [note("a"), note("b")]) });
+let g6: i32 = cntR(R2 { xs: [cG ? arr("a") : arr("b"), [note("c"), note("d")]] });
+let g7: i32 = cntR(R2 { xs: cG ? arr2() : [arr("b"), [note("c"), note("d")]] });
+let g8: i32 = cntR(okG ? R2 { xs: [arr("x"), cG ? arr("a") : [note("e"), note("f")]] } : R2 { xs: arr2() });
+func main(): i32 {
+    println($"{g1} {g2} {g3} {g4} {g5} {g6} {g7} {g8}");
+    return 0;
+}
+"#,
+    ),
 ];
 
 /// A loop whose step clause calls a function, with an owned `String`
