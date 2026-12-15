@@ -381,7 +381,7 @@ fn should_size_the_frame_from_substituted_recorded_types() {
     let prepared = prepare("frame", GENERIC);
     for body in prepared.program.bodies() {
         let graph = &prepared.functions[body.function()];
-        let frame: Vec<&Ty> = body.frame_types().collect();
+        let frame: Vec<&Ty> = body.frame_types();
         assert_eq!(
             frame.len(),
             graph.params.len() + graph.locals.len() + graph.temps.len(),

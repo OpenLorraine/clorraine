@@ -11,7 +11,7 @@ use clc_front::backend::ast::{
     Arg, BinaryOp, EnumDecl, Expr, ExprKind, IntrinsicArg, Item, ScalarType, StructDecl,
     TemplatePiece, Type, UnaryOp,
 };
-use clc_front::backend::ir::{GlobalId, Place, PlaceBase, Position, Projection, Statement, Terminator, Value, ValueKind, ValuePiece};
+use clc_front::backend::ir::{ConcreteBody, GlobalId, Origin, Place, PlaceBase, Position, Projection, Statement, Terminator, Value, ValueKind, ValuePiece};
 use clc_front::backend::load::Module;
 use clc_front::backend::own::{pin_positions, HookCallback, HookWrapper, OperandClass};
 use clc_front::backend::profile::Profile;
@@ -127,8 +127,8 @@ impl<'a> Emitter<'a> {
     /// build before any C is written. A name declared once is unaffected.
     pub(super) fn report_generic_collisions(&mut self) {
         let mut names: BTreeSet<String> = BTreeSet::new();
-        for instance in self.ownership.instances() {
-            names.insert(instance.function.clone());
+        for (_, name, _) in self.instance_bodies() {
+            names.insert(name.to_owned());
         }
         for name in names {
             let mut matches: Vec<&FuncInfo<'a>> = self
@@ -384,13 +384,16 @@ impl<'a> Emitter<'a> {
         }
         // A generic body's slice types become concrete only where it is
         // instantiated, so collect the substituted parameter and return types
-        // of every emitted instance, plus the substituted locals and
+        // of every prepared instance, plus the substituted locals and
         // temporaries of its lowered body.
-        for instance in self.ownership.instances() {
-            let Some(info) = self.first_function_by_name(&instance.function) else {
+        for (body, _, _) in self.instance_bodies() {
+            let Origin::Instance { module, name, .. } = body.origin() else {
                 continue;
             };
-            let subst = self.instance_subst(info.decl, &instance.args);
+            let Some(info) = self.functions.get(&(module.clone(), name.clone())) else {
+                continue;
+            };
+            let subst = body.substitution();
             let params: Vec<String> = info
                 .decl
                 .type_params
@@ -399,63 +402,34 @@ impl<'a> Emitter<'a> {
                 .collect();
             for param in &info.decl.params {
                 let ty = self.resolve_in_module(&info.module, &param.ty, &params);
-                collect_slice_types(&super::substitute_in(&ty, &subst), &mut found);
+                collect_slice_types(&super::substitute_in(&ty, subst), &mut found);
             }
             let ret = self.resolve_in_module(&info.module, &info.decl.returns, &params);
-            collect_slice_types(&super::substitute_in(&ret, &subst), &mut found);
-            let module = info.module.clone();
-            // A lifted lambda can share the instance's IR name; its slice
-            // types are collected through the lifted path, not as this body.
-            let Some(body) = self
-                .ownership
-                .functions()
-                .iter()
-                .find(|function| {
-                    function.lambda_site.is_none()
-                        && function.name == instance.function
-                        && function.module == module
-                })
-            else {
-                continue;
-            };
-            for local in &body.locals {
-                collect_slice_types(&super::substitute_in(&local.ty, &subst), &mut found);
+            collect_slice_types(&super::substitute_in(&ret, subst), &mut found);
+            let graph = &self.ownership.functions()[body.function()];
+            for local in &graph.locals {
+                collect_slice_types(&super::substitute_in(&local.ty, subst), &mut found);
             }
-            for temp in &body.temps {
-                collect_slice_types(&super::substitute_in(temp, &subst), &mut found);
+            for temp in &graph.temps {
+                collect_slice_types(&super::substitute_in(temp, subst), &mut found);
             }
-            self.collect_body_slice_types(body, &subst, &mut found);
+            self.collect_body_slice_types(graph, subst, &mut found);
         }
         // A lifted lambda whose types mention an enclosing parameter is
         // emitted once per recorded specialization, so the specialization's
         // substitution decides the slice types its body spells.
-        for function in self.ownership.functions() {
-            let Some(site) = function.lambda_site else {
-                continue;
-            };
-            let Some(info) = function
-                .enclosing
-                .as_deref()
-                .and_then(|name| self.first_function_by_name(name))
-            else {
-                continue;
-            };
-            if !clc_front::backend::own::lifted_needs_specialization(function, info.decl, self.sema.closures()) {
+        for emission in self.lifted_emissions() {
+            if emission.body.key().is_none() {
                 continue;
             }
-            for specialization in self.ownership.lifted_specializations() {
-                if specialization.site != site {
-                    continue;
-                }
-                let subst = self.instance_subst(info.decl, &specialization.args);
-                for local in &function.locals {
-                    collect_slice_types(&super::substitute_in(&local.ty, &subst), &mut found);
-                }
-                for temp in &function.temps {
-                    collect_slice_types(&super::substitute_in(temp, &subst), &mut found);
-                }
-                self.collect_body_slice_types(function, &subst, &mut found);
+            let subst = emission.body.substitution();
+            for local in &emission.function.locals {
+                collect_slice_types(&super::substitute_in(&local.ty, subst), &mut found);
             }
+            for temp in &emission.function.temps {
+                collect_slice_types(&super::substitute_in(temp, subst), &mut found);
+            }
+            self.collect_body_slice_types(emission.function, subst, &mut found);
         }
         found.into_iter().collect()
     }
@@ -733,7 +707,8 @@ impl<'a> Emitter<'a> {
             if !emission.capturing {
                 continue;
             }
-            units.push((emission.site, emission.key.map(|key| (emission.subst, key))));
+            let key = emission.body.key().map(str::to_owned);
+            units.push((emission.site, key.map(|key| (emission.body.substitution().clone(), key))));
         }
         for (site, instance) in units {
             let Some(info) = self.sema.closures().get(&site) else {
@@ -1061,39 +1036,29 @@ impl<'a> Emitter<'a> {
             }
             lines.push(format!("{};", self.function_signature(&info.module, info.decl)));
         }
-        for instance in self.ownership.instances() {
-            let Some(info) = self.first_function_by_name(&instance.function) else {
+        for (body, name, key) in self.instance_bodies() {
+            let Origin::Instance { module, .. } = body.origin() else {
                 continue;
             };
-            let subst = self.instance_subst(info.decl, &instance.args);
-            let symbol =
-                self.instance_symbol(&instance.function, &self.instance_typekey(&instance.args));
+            let Some(info) = self.functions.get(&(module.clone(), name.to_owned())) else {
+                continue;
+            };
+            let symbol = self.instance_symbol(name, key);
             lines.push(format!(
                 "{};",
-                self.signature_with_symbol(&info.module, info.decl, &subst, &symbol)
+                self.signature_with_symbol(&info.module, info.decl, body.substitution(), &symbol)
             ));
         }
         // A lifted lambda is used from the body that writes it, which is
         // printed before the lifted function's own definition, so it needs a
-        // prototype too. A specialized prototype installs the instance's
-        // substitution so its types match the creation site's value.
+        // prototype too. A specialized prototype takes the instance's
+        // concrete types so they match the creation site's value.
         for emission in self.lifted_emissions() {
             let symbol = emission.symbol();
-            let saved_subst = std::mem::take(&mut self.subst);
-            let saved_key = self.instance_key.take();
-            self.subst = emission.subst;
-            self.instance_key = emission.key;
             lines.push(format!(
                 "{};",
-                self.lifted_signature(
-                    emission.function,
-                    emission.site,
-                    emission.capturing,
-                    &symbol
-                )
+                self.lifted_signature(emission.body, emission.site, emission.capturing, &symbol)
             ));
-            self.subst = saved_subst;
-            self.instance_key = saved_key;
         }
         // A synchronous hook's trampoline and wrapper are used from the body
         // that writes the call, so both need a prototype before the bodies.
@@ -1219,9 +1184,9 @@ impl<'a> Emitter<'a> {
 
     /// Writes the `cl_init_<module>` functions in topological order.
     pub(super) fn emit_init_functions(&mut self) {
-        // A module initializer has no IR function body, so no temporary type
-        // resolution applies; the map must not leak from the last emitted body.
-        self.resolved_temp_types.clear();
+        // A module initializer has no IR function body, so no prepared body's
+        // temporary types apply.
+        self.body = None;
         for module_name in self.init_order() {
             // The initializer belongs to the module's declaration line, so its
             // header and any statement before the first mapped one point there.
@@ -5356,54 +5321,21 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Writes every function body, user functions first in source order, then
-    /// one body per generic instantiation.
+    /// Writes every prepared body in the front end's order: user functions
+    /// in module and source order, then one body per generic instance, then
+    /// the lifted lambdas (once when shared, once per enclosing instance when
+    /// the body mentions a parameter).
     pub(super) fn emit_bodies(&mut self) {
-        let mut tasks: Vec<(FuncInfo<'a>, Option<(BTreeMap<String, Ty>, String)>)> = Vec::new();
-        for module in self.modules.modules().values() {
-            for item in &module.items {
-                if let Item::Func(decl) = item {
-                    if !decl.type_params.is_empty() {
+        for body in self.concrete {
+            match body.origin() {
+                Origin::Declared { module, name } | Origin::Instance { module, name, .. } => {
+                    let Some(decl) = self.functions.get(&(module.clone(), name.clone())).map(|info| info.decl) else {
                         continue;
-                    }
-                    tasks.push((
-                        FuncInfo {
-                            module: module.name.clone(),
-                            decl,
-                        },
-                        None,
-                    ));
+                    };
+                    self.emit_function(&FuncInfo { module: module.clone(), decl }, body);
                 }
+                Origin::Lifted { .. } => self.emit_lifted_function(body),
             }
-        }
-        for instance in self.ownership.instances() {
-            let Some(info) = self.first_function_by_name(&instance.function) else {
-                continue;
-            };
-            let subst = self.instance_subst(info.decl, &instance.args);
-            let typekey = self.instance_typekey(&instance.args);
-            tasks.push((
-                FuncInfo {
-                    module: info.module.clone(),
-                    decl: info.decl,
-                },
-                Some((subst, typekey)),
-            ));
-        }
-        for (info, instance) in tasks {
-            self.emit_function(&info, instance);
-        }
-        // A lifted lambda function is not a declared item, so it is emitted
-        // from the ownership stage's function list directly: once when shared,
-        // once per enclosing instance when the body mentions a parameter.
-        for emission in self.lifted_emissions() {
-            self.emit_lifted_function(
-                emission.function,
-                emission
-                    .key
-                    .as_deref()
-                    .map(|key| (&emission.subst, key)),
-            );
         }
     }
 
@@ -5721,10 +5653,8 @@ impl<'a> Emitter<'a> {
             }
             symbols.push(self.function_symbol(&info.module, &info.decl.name));
         }
-        for instance in self.ownership.instances() {
-            symbols.push(
-                self.instance_symbol(&instance.function, &self.instance_typekey(&instance.args)),
-            );
+        for (_, name, key) in self.instance_bodies() {
+            symbols.push(self.instance_symbol(name, key));
         }
         for emission in self.lifted_emissions() {
             symbols.push(emission.symbol());
@@ -5776,94 +5706,59 @@ impl<'a> Emitter<'a> {
         symbols
     }
 
-    /// The lifted lambda emissions this program needs, in deterministic order.
+    /// The lifted lambda emissions this program needs, in the front end's
+    /// order.
     ///
     /// A lifted function in a non-generic declaration, or one whose types never
     /// mention an enclosing parameter, keeps the single shared emission. A
     /// lifted function that mentions a parameter is emitted once per recorded
     /// enclosing specialization; with no recorded instance it is not emitted at
     /// all, because its body cannot be spelled with an unresolved parameter.
-    /// The list is keyed by (site, instance): a loop's speculative pass lowers
-    /// its body twice, so the ownership stage can hold two records for one
-    /// site, and a second emission would redefine the environment struct, the
-    /// closure typedef, and the lifted function.
+    /// The prepared program lists each (site, instance) once, so a site the
+    /// loop's speculative pass lowered twice never redefines the environment
+    /// struct, the closure typedef, or the lifted function.
     pub(super) fn lifted_emissions(&self) -> Vec<LiftedEmission<'a>> {
-        let mut emissions = Vec::new();
-        let mut seen: BTreeSet<(usize, Option<String>)> = BTreeSet::new();
-        for function in self.ownership.functions() {
-            let Some(site) = function.lambda_site else {
-                continue;
-            };
-            let capturing = self
-                .sema
-                .closures()
-                .get(&site)
-                .is_some_and(|closure| !closure.captures.is_empty());
-            let enclosing = function
-                .enclosing
-                .as_deref()
-                .and_then(|name| self.first_function_by_name(name))
-                .map(|info| info.decl);
-            let specialized = enclosing.is_some_and(|decl| {
-                clc_front::backend::own::lifted_needs_specialization(function, decl, self.sema.closures())
-            });
-            if !specialized {
-                if !seen.insert((site, None)) {
-                    continue;
-                }
-                emissions.push(LiftedEmission {
-                    function,
-                    site,
+        self.concrete
+            .iter()
+            .filter_map(|body| {
+                let Origin::Lifted { site, .. } = body.origin() else {
+                    return None;
+                };
+                let capturing = self
+                    .sema
+                    .closures()
+                    .get(site)
+                    .is_some_and(|closure| !closure.captures.is_empty());
+                Some(LiftedEmission {
+                    function: &self.ownership.functions()[body.function()],
+                    body,
+                    site: *site,
                     capturing,
-                    subst: BTreeMap::new(),
-                    key: None,
-                });
-                continue;
-            }
-            let Some(decl) = enclosing else {
-                continue;
-            };
-            for specialization in self.ownership.lifted_specializations() {
-                if specialization.site != site {
-                    continue;
-                }
-                let key = self.instance_typekey(&specialization.args);
-                if !seen.insert((site, Some(key.clone()))) {
-                    continue;
-                }
-                emissions.push(LiftedEmission {
-                    function,
-                    site,
-                    capturing,
-                    subst: self.instance_subst(decl, &specialization.args),
-                    key: Some(key),
-                });
-            }
-        }
-        emissions
+                })
+            })
+            .collect()
     }
 
 }
 
-/// One lifted lambda emission: the lifted function, its symbol, and, for a
-/// specialization, the enclosing instance's substitution and key.
+/// One lifted lambda emission: the lifted function, its prepared body, its
+/// site and whether it captures.
 pub(super) struct LiftedEmission<'a> {
     /// The lifted function to write.
     pub(super) function: &'a clc_front::backend::ir::Function,
+    /// The prepared body: the enclosing instance's key and substitution for
+    /// a specialization (none for a shared emission) and the concrete types.
+    pub(super) body: &'a ConcreteBody,
     /// The lambda site the lifted function came from.
     site: usize,
     /// True when the lambda captures at least one binding.
     capturing: bool,
-    /// The enclosing instance's substitution, empty for a shared emission.
-    pub(super) subst: BTreeMap<String, Ty>,
-    /// The enclosing instance key, absent for a shared emission.
-    key: Option<String>,
 }
 
 impl LiftedEmission<'_> {
     /// The C symbol of the lifted function.
     fn symbol(&self) -> String {
-        match &self.key {
+        match self.body.key() {
             Some(key) => format!("cl_lambda_{}__{key}", self.site),
             None => format!("cl_lambda_{}", self.site),
         }

@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use clc_front::backend::ast::{EnumDecl, Expr, FuncDecl, Item, StructDecl, Type};
 use clc_front::backend::ir;
+use clc_front::backend::ir::{ConcreteBody, ConcreteProgram};
 use clc_front::backend::load::Module;
 use clc_front::backend::profile::Profile;
 use clc_front::backend::span::Span;
@@ -111,7 +112,7 @@ pub(super) struct Emitter<'a> {
     functions: BTreeMap<(String, String), FuncInfo<'a>>,
     /// Lowered bodies keyed by module and function name.
     ///
-    /// The emitter looks a body up once per emitted declaration. A linear scan
+    /// The drop plan looks a body up once per generic instance. A linear scan
     /// of every body would make a program with many functions quadratic, so
     /// the index is built once alongside the other program tables.
     bodies: BTreeMap<String, BTreeMap<String, &'a ir::Function>>,
@@ -175,15 +176,17 @@ pub(super) struct Emitter<'a> {
     pub(super) used_names: BTreeSet<String>,
     /// The IR body currently being emitted, when a function is open.
     pub(super) function: Option<&'a ir::Function>,
-    /// The per-instance type of every compiler temporary whose recorded type
-    /// is still opaque, keyed by temporary id.
+    /// Every body the unit writes, in emission order, as the front end
+    /// prepared it: its origin, symbol key, substitution and slot types.
+    concrete: &'a [ConcreteBody],
+    /// The prepared body last opened, whose slot types the body's
+    /// declarations and temporaries use.
     ///
     /// A temporary created in a generic body for a value the declaration
-    /// cannot type — the selected member of a conditional take, for example —
-    /// carries the opaque type. The instance's substitution resolves it
-    /// through the value that fills the temporary, so its declaration, its
-    /// drop, and its move-outs use the instance's concrete shape.
-    pub(super) resolved_temp_types: BTreeMap<ir::TempId, Ty>,
+    /// cannot type (the selected member of a conditional take, for example)
+    /// has the type the front end resolved from the value that fills it, so
+    /// its declaration, its drop and its move-outs use the instance's shape.
+    pub(super) body: Option<&'a ConcreteBody>,
     /// C name assigned to each source local or parameter of the open function.
     pub(super) local_names: BTreeMap<String, String>,
     /// Init locals handed out in the module initializer being emitted.
@@ -469,8 +472,11 @@ pub(super) struct TakeCapture {
 ///
 /// The emitter reports the large-stack-frame warning as it emits each function
 /// body, so the driver renders it together with the front-end diagnostics.
-pub fn emit(program: Lowered<'_>, profile: Profile, reports: Reports<'_>) -> String {
-    Emitter::new(program, profile, reports).run()
+///
+/// `concrete` lists the bodies to write, in emission order, each with its
+/// symbol key, its substitution and the concrete types of its slots.
+pub fn emit(program: Lowered<'_>, concrete: &ConcreteProgram, profile: Profile, reports: Reports<'_>) -> String {
+    Emitter::new(program, concrete.bodies(), profile, reports).run()
 }
 
 /// Writes a program and compares the releases and emptyings it writes with
@@ -481,14 +487,15 @@ pub fn emit(program: Lowered<'_>, profile: Profile, reports: Reports<'_>) -> Str
 /// comparison, to prove the comparison is live.
 pub fn emit_shadowed(
     program: Lowered<'_>,
+    concrete: &ConcreteProgram,
     profile: Profile,
     reports: Reports<'_>,
     omit: Option<usize>,
 ) -> (String, Vec<shadow::Difference>) {
     let Some(expected) = program.shadow() else {
-        return (emit(program, profile, reports), Vec::new());
+        return (emit(program, concrete, profile, reports), Vec::new());
     };
-    let mut emitter = Emitter::new(program, profile, reports);
+    let mut emitter = Emitter::new(program, concrete.bodies(), profile, reports);
     emitter.shadow = Some(shadow::Recorder::new(omit));
     let (text, recorder) = emitter.run_recorded();
     let actual = recorder.map(shadow::Recorder::finish).unwrap_or_default();
@@ -497,7 +504,7 @@ pub fn emit_shadowed(
 
 impl<'a> Emitter<'a> {
     /// Collects the program facts the emitter reads repeatedly.
-    fn new(program: Lowered<'a>, profile: Profile, reports: Reports<'a>) -> Self {
+    fn new(program: Lowered<'a>, concrete: &'a [ConcreteBody], profile: Profile, reports: Reports<'a>) -> Self {
         let mut emitter = Self {
             program,
             modules: program.modules(),
@@ -524,7 +531,8 @@ impl<'a> Emitter<'a> {
             instance_key: None,
             used_names: BTreeSet::new(),
             function: None,
-            resolved_temp_types: BTreeMap::new(),
+            concrete,
+            body: None,
             local_names: BTreeMap::new(),
             init_locals: 0,
             init_templates: 0,
@@ -804,9 +812,8 @@ impl<'a> Emitter<'a> {
     fn assign_instance_symbols(&mut self) {
         let mut assigned: BTreeMap<(String, String), String> = BTreeMap::new();
         let mut taken: BTreeSet<String> = BTreeSet::new();
-        for instance in self.ownership.instances() {
-            let key = self.instance_typekey(&instance.args);
-            let id = (instance.function.clone(), key);
+        for (_, name, key) in self.instance_bodies() {
+            let id = (name.to_owned(), key.to_owned());
             if assigned.contains_key(&id) {
                 continue;
             }
@@ -825,6 +832,15 @@ impl<'a> Emitter<'a> {
         }
         self.instance_symbol_set = taken;
         self.instance_symbols = assigned;
+    }
+
+    /// The prepared generic instances in recorded order, each with its
+    /// declared name and its symbol key.
+    pub(super) fn instance_bodies(&self) -> impl Iterator<Item = (&'a ConcreteBody, &'a str, &'a str)> + 'a {
+        self.concrete.iter().filter_map(|body| match body.origin() {
+            ir::Origin::Instance { name, .. } => Some((body, name.as_str(), body.key().unwrap_or_default())),
+            _ => None,
+        })
     }
 
     /// The C symbol of one generic function instance.
@@ -1460,8 +1476,8 @@ impl<'a> Emitter<'a> {
     /// The symbol key of a function instance: its type arguments under the
     /// canonical key scheme, joined with `_`.
     ///
-    /// A call site and the instance prototype both derive the key here, so the
-    /// call and its emitted copy always name the same symbol.
+    /// This is the spelling of the prepared bodies' keys, so a closure type
+    /// tagged here names the same specialization the prepared instance does.
     fn instance_typekey(&self, args: &[Ty]) -> String {
         let keys: Vec<String> = args.iter().map(type_key).collect();
         keys.join("_")

@@ -61,7 +61,7 @@ pub fn planned_drop_helpers(program: Lowered<'_>, profile: Profile, reports: Rep
 /// The struct definitions the unit emits, in the order it emits them, each
 /// with the structs it must follow.
 pub fn ordered_struct_units(program: Lowered<'_>, profile: Profile, reports: Reports<'_>) -> Vec<(String, Vec<String>)> {
-    let emitter = Emitter::new(program, profile, reports);
+    let emitter = Emitter::new(program, &[], profile, reports);
     super::program::order_struct_units(emitter.unordered_struct_units())
         .into_iter()
         .map(|unit| (unit.symbol, unit.deps))
@@ -69,8 +69,10 @@ pub fn ordered_struct_units(program: Lowered<'_>, profile: Profile, reports: Rep
 }
 
 /// An emitter whose drop plan is the forced or the ordinary one.
+///
+/// The emitter writes no body, so it is given none.
 fn planned<'a>(program: Lowered<'a>, profile: Profile, reports: Reports<'a>, forced: bool) -> Emitter<'a> {
-    let mut emitter = Emitter::new(program, profile, reports);
+    let mut emitter = Emitter::new(program, &[], profile, reports);
     let plan = emitter.compute_drop_plan_with(forced);
     emitter.drop_plan_cache = std::cell::OnceCell::from(plan);
     emitter

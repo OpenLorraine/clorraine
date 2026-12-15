@@ -11,9 +11,9 @@
 //! place and value is read from the typed IR rather than re-inferred, and every
 //! statement is attributed to its source line with a `#line` directive.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use clc_front::backend::ir::{self, Place, PlaceBase, Statement, Terminator, Value, ValueKind, ValuePiece};
+use clc_front::backend::ir::{self, ConcreteBody, Place, PlaceBase, Statement, Terminator, Value, ValueKind, ValuePiece};
 use clc_front::backend::ast::UnaryOp;
 
 /// A byte fill covering at least this many slots is emitted as one memset.
@@ -121,23 +121,31 @@ fn nested_zero_fill(
         .is_some_and(|slots| slots >= FILL_LOOP_THRESHOLD)
 }
 
+/// The C name of a lifted lambda's environment struct, for the enclosing
+/// instance `key` (none for a shared emission).
+///
+/// The instance spelling mirrors the callable and lifted names, so the
+/// environment a creation site builds is the one the specialized lifted
+/// function expects.
+fn env_struct_name(site: usize, key: Option<&str>) -> String {
+    match key {
+        Some(key) => format!("struct ClEnv_{site}__{key}"),
+        None => format!("struct ClEnv_{site}"),
+    }
+}
+
 impl<'a> Emitter<'a> {
     // -- function emission ---------------------------------------------------
 
-    /// Emits one function body from its lowered IR.
+    /// Emits one declared function or generic instance from its prepared
+    /// body.
     ///
-    /// `instance` carries the type substitution and symbol key of a generic
-    /// instantiation; a non-generic body passes `None`.
-    pub(super) fn emit_function(
-        &mut self,
-        info: &FuncInfo<'a>,
-        instance: Option<(BTreeMap<String, Ty>, String)>,
-    ) {
-        self.subst = instance
-            .as_ref()
-            .map(|(subst, _)| subst.clone())
-            .unwrap_or_default();
-        self.instance_key = instance.as_ref().map(|(_, key)| key.clone());
+    /// The body carries the lowered graph, the instance's substitution and
+    /// symbol key (none for a non-generic function) and the concrete types of
+    /// its parameters, return, locals and temporaries.
+    pub(super) fn emit_function(&mut self, info: &FuncInfo<'a>, body: &'a ConcreteBody) {
+        self.subst = body.substitution().clone();
+        self.instance_key = body.key().map(str::to_owned);
         self.used_names.clear();
         self.local_names.clear();
         self.pointer_params.clear();
@@ -164,22 +172,12 @@ impl<'a> Emitter<'a> {
         self.loop_entry.clear();
         self.suppress_output = false;
 
-        let Some(function) = self
-            .bodies
-            .get(&info.module)
-            .and_then(|module| module.get(&info.decl.name))
-            .copied()
-        else {
-            // Every clean compile lowers a body for each declared function; a
-            // miss means an earlier stage rejected the program, so there is
-            // nothing to emit.
-            return;
-        };
+        let function = &self.ownership.functions()[body.function()];
         self.seed_generated_names(function.temps.len());
         self.function = Some(function);
-        self.resolve_temp_types(function);
+        self.body = Some(body);
         self.current_module = info.module.clone();
-        self.return_ty = self.substitute(&function.ret);
+        self.return_ty = body.return_type().clone();
         // A by-value fixed-array return is written into the hidden trailing
         // out-parameter, so the caller's destination is the result variable on
         // every path, with or without a cleanup ladder.
@@ -191,11 +189,10 @@ impl<'a> Emitter<'a> {
             function.temps.len(),
             function.params.iter().map(|param| param.name.as_str()),
         );
-        for (param, c_name) in function.params.iter().zip(param_names) {
+        for ((param, ty), c_name) in function.params.iter().zip(body.param_types()).zip(param_names) {
             self.used_names.insert(c_name.clone());
             self.local_names.insert(param.name.clone(), c_name);
-            let ty = self.substitute(&param.ty);
-            if is_pointer_param(&ty, param.mode, self.types) {
+            if is_pointer_param(ty, param.mode, self.types) {
                 self.pointer_params.insert(param.name.clone());
             }
         }
@@ -206,10 +203,10 @@ impl<'a> Emitter<'a> {
         if has_cleanup && !self.return_ty.is_void() {
             self.result_var = Some("__cl_ret".to_owned());
         }
-        self.check_stack_frame(function, info.decl.name_span);
+        self.check_stack_frame(function, body, info.decl.name_span);
 
-        let symbol = match &instance {
-            Some((_, key)) => self.instance_symbol(&info.decl.name, key),
+        let symbol = match body.key() {
+            Some(key) => self.instance_symbol(&info.decl.name, key),
             None => self.function_symbol(&info.module, &info.decl.name),
         };
         let signature = self.signature_with_symbol(&info.module, &info.decl, &self.subst, &symbol);
@@ -218,7 +215,7 @@ impl<'a> Emitter<'a> {
         self.emit_line_directive(info.decl.span);
         self.push(&signature);
         self.push("{");
-        self.emit_local_declarations(function);
+        self.emit_local_declarations(function, body);
         if let Some(recorder) = self.shadow.as_mut() {
             recorder.begin(
                 clc_front::backend::ir::BodyKey {
@@ -246,15 +243,12 @@ impl<'a> Emitter<'a> {
     /// A lifted function has no source declaration, so its symbol comes from the
     /// lambda site and its captures are read through the leading environment
     /// parameter. A capture-less lambda's function takes only the lambda's own
-    /// parameters. A lifted function in a generic body carries the enclosing
-    /// instance's substitution when specialized, so its parameter, local, and
-    /// return types resolve to the instance's concrete types and its C name
-    /// carries the instance key.
-    pub(super) fn emit_lifted_function(
-        &mut self,
-        function: &'a ir::Function,
-        instance: Option<(&BTreeMap<String, Ty>, &str)>,
-    ) {
+    /// parameters. A lifted function in a generic body is prepared per
+    /// enclosing instance when specialized, so its parameter, local, and
+    /// return types are the instance's concrete types and its C name carries
+    /// the instance key.
+    pub(super) fn emit_lifted_function(&mut self, body: &'a ConcreteBody) {
+        let function = &self.ownership.functions()[body.function()];
         let Some(site) = function.lambda_site else {
             return;
         };
@@ -267,10 +261,8 @@ impl<'a> Emitter<'a> {
         // The shared emission has neither a substitution nor an instance key;
         // a specialized emission installs both so every type and closure name
         // resolves to the instance.
-        self.subst = instance
-            .map(|(subst, _)| subst.clone())
-            .unwrap_or_default();
-        self.instance_key = instance.map(|(_, key)| key.to_owned());
+        self.subst = body.substitution().clone();
+        self.instance_key = body.key().map(str::to_owned);
         self.used_names.clear();
         self.seed_generated_names(function.temps.len());
         self.local_names.clear();
@@ -299,9 +291,9 @@ impl<'a> Emitter<'a> {
         self.suppress_output = false;
 
         self.function = Some(function);
-        self.resolve_temp_types(function);
+        self.body = Some(body);
         self.current_module = function.module.clone();
-        self.return_ty = self.substitute(&function.ret);
+        self.return_ty = body.return_type().clone();
         // A by-value fixed-array return is written into the hidden trailing
         // out-parameter, so the caller's destination is the result on every
         // path, with or without a cleanup ladder.
@@ -325,11 +317,11 @@ impl<'a> Emitter<'a> {
             self.result_var = Some("__cl_ret".to_owned());
         }
 
-        let symbol = match instance {
-            Some((_, key)) => format!("cl_lambda_{site}__{key}"),
+        let symbol = match body.key() {
+            Some(key) => format!("cl_lambda_{site}__{key}"),
             None => format!("cl_lambda_{site}"),
         };
-        let signature = self.lifted_signature(function, site, capturing, &symbol);
+        let signature = self.lifted_signature(body, site, capturing, &symbol);
         // The lifted function carries its lambda's span: the ownership stage
         // numbers a capture-less lambda's site on its own, so the site number
         // does not name a semantic lambda site.
@@ -338,7 +330,7 @@ impl<'a> Emitter<'a> {
         }
         self.push(&signature);
         self.push("{");
-        self.emit_local_declarations(function);
+        self.emit_local_declarations(function, body);
         if capturing {
             // The environment parameter is only read when the body touches a
             // capture, so name it to keep `-Wunused-parameter` quiet.
@@ -398,255 +390,50 @@ impl<'a> Emitter<'a> {
     /// declarator adds the hidden destination for a by-value fixed-array return
     /// and nests a func-typed return, so the lifted function's signature cannot
     /// drift from the value that calls it. The parameter and return types are
-    /// substituted, so a specialization takes the instance's concrete types.
+    /// the prepared body's, so a specialization takes the instance's concrete
+    /// types.
     pub(super) fn lifted_signature(
         &self,
-        function: &ir::Function,
+        body: &ConcreteBody,
         site: usize,
         capturing: bool,
         symbol: &str,
     ) -> String {
+        let function = &self.ownership.functions()[body.function()];
         let param_names = self.unique_param_names(
             function.temps.len(),
             function.params.iter().map(|param| param.name.as_str()),
         );
-        let params: Vec<String> = function
-            .params
+        let params: Vec<String> = body
+            .param_types()
             .iter()
             .zip(param_names)
-            .map(|(param, c_name)| {
-                declarator(&self.substitute(&param.ty), &c_name, self.types)
-            })
+            .map(|(ty, c_name)| declarator(ty, &c_name, self.types))
             .collect();
-        let env = capturing.then(|| format!("{} *__env", self.env_struct_name(site)));
-        let ret = self.substitute(&function.ret);
-        let signature = function_declarator(&ret, params, symbol, env, self.types);
+        let env = capturing.then(|| format!("{} *__env", env_struct_name(site, body.key())));
+        let signature = function_declarator(body.return_type(), params, symbol, env, self.types);
         format!("static {signature}")
-    }
-
-    /// The C name of a lifted lambda's environment struct.
-    ///
-    /// The instance spelling mirrors the callable and lifted names, so the
-    /// environment a creation site builds is the one the specialized lifted
-    /// function expects.
-    pub(super) fn env_struct_name(&self, site: usize) -> String {
-        match &self.instance_key {
-            Some(key) => format!("struct ClEnv_{site}__{key}"),
-            None => format!("struct ClEnv_{site}"),
-        }
-    }
-
-    /// Resolves the recorded type of every opaque compiler temporary.
-    ///
-    /// A temporary created in a generic body from a value the declaration
-    /// cannot type — the selected member of a conditional take, for example —
-    /// records the opaque type. The instance's substitution gives the filling
-    /// value its concrete type, so the fill identifies the temporary's own
-    /// type: the declaration, its drop, and its move-outs then use the
-    /// instance's shape instead of the generic fallback. A fill statement and
-    /// a guard-filled materialization are both consulted; only a temporary
-    /// whose recorded type is still opaque is resolved, and the first fill
-    /// that resolves decides. A temporary with no resolvable fill keeps its
-    /// recorded type.
-    fn resolve_temp_types(&mut self, function: &ir::Function) {
-        self.resolved_temp_types.clear();
-        for block in &function.blocks {
-            for instr in &block.statements {
-                match &instr.statement {
-                    Statement::Assign { target, value } => {
-                        self.record_temp_fill(target, self.resolved_value_ty(value));
-                        self.collect_materialized_temps(value);
-                    }
-                    Statement::Adopt { target, value } => {
-                        self.record_temp_fill(target, self.resolved_value_ty(value));
-                        self.collect_materialized_temps(value);
-                    }
-                    Statement::Move { target, source } => {
-                        self.record_temp_fill(target, self.resolved_place_ty(source));
-                    }
-                    Statement::StorePointer { pointer, value } => {
-                        self.collect_materialized_temps(pointer);
-                        self.collect_materialized_temps(value);
-                    }
-                    Statement::Call { args, receiver, .. } => {
-                        for arg in args {
-                            self.collect_materialized_temps(arg);
-                        }
-                        if let Some(receiver) = receiver {
-                            self.collect_materialized_temps(receiver);
-                        }
-                    }
-                    Statement::Discard { value } => self.collect_materialized_temps(value),
-                    Statement::Guards { checks } => {
-                        for check in checks {
-                            self.collect_materialized_temps(check);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            match &block.terminator {
-                Terminator::Branch { condition, .. } => {
-                    self.collect_materialized_temps(condition);
-                }
-                Terminator::Switch { value, arms, .. } => {
-                    self.collect_materialized_temps(value);
-                    for (label, _) in arms {
-                        self.collect_materialized_temps(label);
-                    }
-                }
-                Terminator::Return {
-                    value: Some(value), ..
-                } => self.collect_materialized_temps(value),
-                _ => {}
-            }
-        }
-    }
-
-    /// Records one fill's resolved type for an opaque temporary.
-    fn record_temp_fill(&mut self, target: &Place, filled: Ty) {
-        let PlaceBase::Temp(id) = &target.base else {
-            return;
-        };
-        if !target.projections.is_empty()
-            || !self.substitute(&target.ty).is_unknown()
-            || filled.is_unknown()
-        {
-            return;
-        }
-        self.resolved_temp_types.entry(*id).or_insert(filled);
-    }
-
-    /// Resolves the types of guard-filled temporaries from the values they
-    /// carry.
-    ///
-    /// A deferred materialization is filled by the guard emitter rather than a
-    /// statement of its own, so this walk collects the temporary's type from
-    /// the value the fill carries — the selected member of an unresolved
-    /// conditional, for example.
-    fn collect_materialized_temps(&mut self, value: &Value) {
-        if let ValueKind::Materialize {
-            temp: Some(temp),
-            destination: None,
-            value: inner,
-            ..
-        } = &value.kind
-        {
-            if self.substitute(&inner.ty).is_unknown() {
-                let resolved = self.resolved_value_ty(inner);
-                if !resolved.is_unknown() {
-                    self.resolved_temp_types.entry(*temp).or_insert(resolved);
-                }
-            }
-        }
-        match &value.kind {
-            ValueKind::DiscardThen { effects, value } => {
-                self.collect_materialized_temps(effects);
-                self.collect_materialized_temps(value);
-            }
-            ValueKind::Member { base, .. } => self.collect_materialized_temps(base),
-            ValueKind::Index { base, index } => {
-                self.collect_materialized_temps(base);
-                self.collect_materialized_temps(index);
-            }
-            ValueKind::Unary { operand, .. } => self.collect_materialized_temps(operand),
-            ValueKind::Binary { left, right, .. } => {
-                self.collect_materialized_temps(left);
-                self.collect_materialized_temps(right);
-            }
-            ValueKind::Cast { value: inner, .. } => {
-                self.collect_materialized_temps(inner)
-            }
-            ValueKind::Conditional {
-                condition,
-                then_value,
-                else_value,
-            } => {
-                self.collect_materialized_temps(condition);
-                self.collect_materialized_temps(then_value);
-                self.collect_materialized_temps(else_value);
-            }
-            ValueKind::StructLit { fields, .. } => {
-                for (_, field) in fields {
-                    self.collect_materialized_temps(field);
-                }
-            }
-            ValueKind::ArrayLit { elements, fill } => {
-                for element in elements {
-                    self.collect_materialized_temps(element);
-                }
-                if let Some(fill) = fill {
-                    self.collect_materialized_temps(fill);
-                }
-            }
-            ValueKind::Template(pieces) => {
-                for piece in pieces {
-                    if let ValuePiece::Placeholder { value: inner, .. } = piece {
-                        self.collect_materialized_temps(inner);
-                    }
-                }
-            }
-            ValueKind::Call {
-                args, receiver, ..
-            } => {
-                for arg in args {
-                    self.collect_materialized_temps(arg);
-                }
-                if let Some(receiver) = receiver {
-                    self.collect_materialized_temps(receiver);
-                }
-            }
-            ValueKind::Closure { captures, .. } => {
-                for capture in captures {
-                    self.collect_materialized_temps(capture);
-                }
-            }
-            ValueKind::ClosureCall { callable, args } => {
-                self.collect_materialized_temps(callable);
-                for arg in args {
-                    self.collect_materialized_temps(arg);
-                }
-            }
-            ValueKind::Intrinsic { args, .. } => {
-                for arg in args {
-                    self.collect_materialized_temps(arg);
-                }
-            }
-            ValueKind::Materialize { value: inner, .. } => {
-                self.collect_materialized_temps(inner)
-            }
-            ValueKind::Place(_)
-            | ValueKind::Int(_)
-            | ValueKind::Float(_)
-            | ValueKind::Char(_)
-            | ValueKind::Bool(_)
-            | ValueKind::Null
-            | ValueKind::Str(_)
-            | ValueKind::Path(_)
-            | ValueKind::Aggregate
-            | ValueKind::Temp(_) => {}
-        }
     }
 
     /// The declared type of one compiler temporary.
     ///
     /// A temporary's recorded type can still be opaque when a generic body
-    /// created it for a value the instance resolves. The fill's resolved type
-    /// then names the temporary's own type, so every use agrees with the
-    /// instance's shape.
+    /// created it for a value the instance resolves. The prepared body then
+    /// names the temporary's own type, resolved from the value that fills it,
+    /// so every use agrees with the instance's shape.
     pub(super) fn temp_type(&self, id: ir::TempId, recorded: &Ty) -> Ty {
         let substituted = self.substitute(recorded);
         if !substituted.is_unknown() {
             return substituted;
         }
-        self.resolved_temp_types
-            .get(&id)
+        self.body
+            .and_then(|body| body.temp_types().get(id as usize))
             .cloned()
             .unwrap_or(substituted)
     }
 
     /// Writes the hoisted local declarations, the temporaries, and the result.
-    fn emit_local_declarations(&mut self, function: &'a ir::Function) {
+    fn emit_local_declarations(&mut self, function: &'a ir::Function, body: &'a ConcreteBody) {
         let unread = unread_locals(
             function,
             |ty| self.needs_drop(&self.substitute(ty)),
@@ -655,7 +442,7 @@ impl<'a> Emitter<'a> {
             |place| self.resolved_place_ty(place),
         );
         let mut written: BTreeSet<String> = BTreeSet::new();
-        for local in &function.locals {
+        for (local, ty) in function.locals.iter().zip(body.local_types()) {
             if !written.insert(local.name.clone()) {
                 continue;
             }
@@ -664,9 +451,8 @@ impl<'a> Emitter<'a> {
                 .get(&local.name)
                 .cloned()
                 .unwrap_or_else(|| sanitize_identifier(&local.name));
-            let ty = self.substitute(&local.ty);
-            let empty = self.empty_state(&ty);
-            self.push(&format!("    {} = {};", declarator(&ty, &c_name, self.types), empty));
+            let empty = self.empty_state(ty);
+            self.push(&format!("    {} = {};", declarator(ty, &c_name, self.types), empty));
             // A local the emitted code never reads would otherwise fail
             // `-Wunused-but-set-variable` under `-Werror`, because the hoisted
             // declaration initializes it. A `sizeof` test marks the value as
@@ -678,12 +464,11 @@ impl<'a> Emitter<'a> {
                 self.push(&format!("    if (sizeof({c_name})) {{ }}"));
             }
         }
-        for (index, ty) in function.temps.iter().enumerate() {
-            let ty = self.temp_type(index as ir::TempId, ty);
-            let empty = self.empty_state(&ty);
+        for (index, ty) in body.temp_types().iter().enumerate() {
+            let empty = self.empty_state(ty);
             self.push(&format!(
                 "    {} = {};",
-                declarator(&ty, &format!("__cl_tmp{index}"), self.types),
+                declarator(ty, &format!("__cl_tmp{index}"), self.types),
                 empty
             ));
             // A compiler temporary may only be written on a path that never
@@ -725,20 +510,13 @@ impl<'a> Emitter<'a> {
 
     /// Reports W10004 when the summed frame of the function is too large.
     ///
-    /// Every local, parameter, and temporary contributes its exact size; one
-    /// whose size the type table does not model is left out rather than
-    /// guessed, so it cannot hide the rest of the frame.
-    fn check_stack_frame(&mut self, function: &'a ir::Function, span: clc_front::backend::span::Span) {
+    /// Every local, parameter, and temporary contributes its exact size, as
+    /// the prepared body types the frame; one whose size the type table does
+    /// not model is left out rather than guessed, so it cannot hide the rest
+    /// of the frame.
+    fn check_stack_frame(&mut self, function: &'a ir::Function, body: &ConcreteBody, span: clc_front::backend::span::Span) {
         let limit = self.profile.stack_frame_limit();
-        let total = frame_bytes(
-            function
-                .params
-                .iter()
-                .map(|param| &param.ty)
-                .chain(function.locals.iter().map(|local| &local.ty))
-                .chain(function.temps.iter())
-                .map(|ty| self.types.size_of(&self.substitute(ty))),
-        );
+        let total = frame_bytes(body.frame_types().into_iter().map(|ty| self.types.size_of(ty)));
         if total > limit {
             self.warn(
                 "W10004",

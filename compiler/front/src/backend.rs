@@ -381,7 +381,10 @@ pub mod ir {
     pub use crate::ir::stored_place;
     pub use crate::ir::value_has_materialize;
     pub use crate::ir::value_needs_guards;
+    pub use crate::ir::concrete::ConcreteBody;
+    pub use crate::ir::concrete::ConcreteProgram;
     pub use crate::ir::concrete::OperandSite;
+    pub use crate::ir::concrete::Origin;
     pub use crate::ir::concrete::address_taken_roots;
     pub use crate::ir::concrete::Position;
     pub use crate::ir::shadow::BodyEvents;

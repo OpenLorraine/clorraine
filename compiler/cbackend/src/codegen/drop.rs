@@ -18,7 +18,7 @@
 //! always gets a helper, so the drop's text is finite. The bounds were chosen
 //! so every program the size of today's examples keeps its inline drops.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use clc_front::backend::borrow::is_view;
 use clc_front::backend::ir::Place;
@@ -562,9 +562,7 @@ impl<'a> Emitter<'a> {
             };
             bodies.push((body, self.instance_subst(info.decl, &instance.args)));
         }
-        for emission in self.lifted_emissions() {
-            bodies.push((emission.function, emission.subst.clone()));
-        }
+        bodies.extend(self.lifted_root_bodies());
         for (body, subst) in bodies {
             let declared = body.params.iter().map(|param| &param.ty).chain(body.locals.iter().map(|local| &local.ty));
             for ty in declared.chain(body.temps.iter()) {
@@ -574,6 +572,37 @@ impl<'a> Emitter<'a> {
             }
         }
         roots
+    }
+
+    /// Each lifted lambda's body with the substitution it is written under:
+    /// once with none when shared, once per recorded enclosing instance when
+    /// its types mention an enclosing parameter, each (site, instance) once.
+    fn lifted_root_bodies(&self) -> Vec<(&'a clc_front::backend::ir::Function, BTreeMap<String, Ty>)> {
+        let mut bodies = Vec::new();
+        let mut seen: BTreeSet<(usize, Option<String>)> = BTreeSet::new();
+        for function in self.ownership.functions() {
+            let Some(site) = function.lambda_site else {
+                continue;
+            };
+            let enclosing = function.enclosing.as_deref().and_then(|name| self.first_function_by_name(name)).map(|info| info.decl);
+            let specialized = enclosing
+                .is_some_and(|decl| clc_front::backend::own::lifted_needs_specialization(function, decl, self.sema.closures()));
+            if !specialized {
+                if seen.insert((site, None)) {
+                    bodies.push((function, BTreeMap::new()));
+                }
+                continue;
+            }
+            let Some(decl) = enclosing else {
+                continue;
+            };
+            for specialization in self.ownership.lifted_specializations() {
+                if specialization.site == site && seen.insert((site, Some(self.instance_typekey(&specialization.args)))) {
+                    bodies.push((function, self.instance_subst(decl, &specialization.args)));
+                }
+            }
+        }
+        bodies
     }
 
     /// The node of a type whose drop the plan sizes, or `None` for a type

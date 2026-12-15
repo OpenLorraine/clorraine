@@ -265,14 +265,17 @@ pub fn run(args: Vec<String>) -> i32 {
                 }
             }
             let lowered = crate::backend::Lowered::new(loaded, sema, ownership, &analyzed.sources);
-            // A debug build can compare the releases the emitter writes with
-            // the planned ones; any difference stops the compile before output.
+            // The emitter writes the prepared bodies, in their order, with
+            // their concrete types. A debug build can compare the releases the
+            // emitter writes with the planned ones; any difference stops the
+            // compile before output.
             if let Some(omit) = shadow_requested() {
                 // The initializer functions are written before every body.
                 let mut manifest = crate::ir::shadow::initializer_manifest(&plan);
                 manifest.bodies.extend(crate::ir::shadow::manifest(&program, &plan).bodies);
                 let (text, differences) = codegen::emit_shadowed(
                     lowered.with_shadow(&manifest),
+                    &program,
                     kind,
                     crate::backend::Reports::new(&mut analyzed.diagnostics),
                     omit,
@@ -286,7 +289,7 @@ pub fn run(args: Vec<String>) -> i32 {
                 }
                 text
             } else {
-                codegen::emit(lowered, kind, crate::backend::Reports::new(&mut analyzed.diagnostics))
+                codegen::emit(lowered, &program, kind, crate::backend::Reports::new(&mut analyzed.diagnostics))
             }
         }
         _ => String::new(),

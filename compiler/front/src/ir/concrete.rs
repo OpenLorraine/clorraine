@@ -141,8 +141,8 @@ impl ConcreteBody {
     /// temporaries after substitution, before a temporary is refined from its
     /// fill. An opaque temporary contributes nothing, so the frame-size
     /// warning is decided by the same sizes on every instance.
-    pub fn frame_types(&self) -> impl Iterator<Item = &Ty> {
-        self.params.iter().chain(&self.locals).chain(&self.frame_temps)
+    pub fn frame_types(&self) -> Vec<&Ty> {
+        self.params.iter().chain(&self.locals).chain(&self.frame_temps).collect()
     }
 
     /// The concrete type of an operand whose recorded type stays opaque after

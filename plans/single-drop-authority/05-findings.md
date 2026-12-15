@@ -3370,3 +3370,107 @@ which is ignored):
   - `ffe6964fefe3afbbeff24af4a49de5eecc5833447eace934d806b5f72731dede` build/frozen-g2/vcorpus_sh.py
   - `6354e5f614d35bb000a68807bd9c23f300b11cd6ef3acffd597b5c77d87add8f` build/frozen-g2/verify_sweep.py
   - `11eda03049d51797f1831f0f18015a4bf33b52ca076c30ef0021cde1754f854f` build/frozen-g2/vfuzz_sh.py
+
+## Task 6.2.1: concrete bodies in the emitter
+
+The emitter now writes the bodies the front end prepared, instead of
+enumerating and specializing them itself.
+
+**Owner ruling (2026-12-15): the comparison stays live through 6.2.2 and is
+disabled at 6.2.3.** The plan disables it "with the first replaced
+decision", meaning an ownership decision (a release, store or emptying).
+6.2.1 changes only where the emitter gets its bodies and types; the
+release, store and emptying decisions are still the emitter's own, so the
+comparison remains independent. It is disabled with the first replaced
+ownership decision (6.2.3), where the replay suite's live tests are ruled
+on. A first draft of this task turned the comparison off; it was re-enabled
+under this ruling.
+
+### What changed
+
+- **Facade.** `backend::ir` re-exports `ConcreteProgram`, `ConcreteBody` and
+  `Origin` as raw `ir` items (ALLOWLIST: raw ir +3, variant ir +3, member ir
+  +20); the non-IR part is unchanged. The boundary scanner reads `Item` in
+  `impl Iterator<Item = &Ty>` as `backend::ast::Item` (a `printer` item), so
+  `ConcreteBody::frame_types` now returns `Vec<&Ty>`.
+- **Entry point.** `codegen::emit(program, concrete, profile, reports)` takes
+  the prepared program; the driver passes it. It is a parameter, not a
+  `Lowered` method: a `Lowered::with_*` attach row would have no backend
+  consumer under ST-11, like `with_shadow` today.
+- **Bodies and symbols from the prepared program** (`codegen.rs`,
+  `program.rs`, `function.rs`): the body list and order (declared, instances,
+  lifted), each body's graph, symbol key and substitution, instance symbol
+  assignment, the generic collision report, instance and lifted prototypes,
+  the private-function references, the generated helper symbol set, closure
+  environment declarations, and the identities the slice discovery pass
+  walks. Each body's return, parameter, local and temporary types (opaque
+  temporaries resolved from their fill) and its W10004 frame types come from
+  the `ConcreteBody`; the emitter's own temporary resolution
+  (`resolve_temp_types` and its walk) is gone. `lifted_signature` and the
+  environment name take the prepared body, so the lifted prototype no longer
+  swaps the emitter's substitution.
+- **Comparison.** Unchanged and live: the driver builds and attaches the
+  manifest and calls `emit_shadowed`, which now also takes the prepared
+  program; `CLORRAINE_SHADOW_CLEANUP` and `CLORRAINE_SHADOW_OMIT` work as
+  before.
+
+### Boundary decisions (03-02 Switch)
+
+- The drop plan's root enumeration (`drop.rs` `drop_plan_roots`) keeps its
+  own instance and lifted walk (moved into `drop.rs` as
+  `lifted_root_bodies`) until recipes and helper bodies move (6.2.5): the test
+  support that ST-05/ST-06 read builds an emitter from `Lowered` alone, with
+  no prepared program, and must keep the printer's inventory.
+- Test-support emitters (drop texts, helper inventory, struct units) get an
+  empty body list; they write no body.
+- Call target inference and per-call type arguments (`expr.rs`
+  `resolved_call_type_args`) stay with the ABI and call task (6.2.2).
+- Operand-level types inside expressions still go through the emitter's
+  `substitute` (with the body's substitution and key) and closure tagging:
+  they feed the store, release and initializer decisions that 6.2.3-6.2.5
+  replace. Declared signatures keep their printer spelling of the written
+  types (03-01).
+
+### Evidence
+
+Reference: `build/frozen-g2/clc-release-c84cfc85` (release) and the frozen
+sweep scripts. Final head binaries, with the comparison live: debug
+`9bbcc9ff…`, release `d40326ce…`.
+
+- `make emission-diff BASE=c84cfc85` (run before the comparison was
+  re-enabled; the re-enable touches only the driver's debug wiring): 2,133
+  jobs (default 948, drop-helpers 948, json 237), 2,133 identical, 0
+  differing, 0 panics.
+- Embedded programs of `compiler/tests/*.rs` plus the host spec, example and
+  benchmark inputs, both helper modes (`cdiff.py`, C bytes, exit status,
+  stderr), final release head: 10,654 jobs, 0 differ.
+- Emitted function symbols (every column-0 `cl_*` prototype and definition,
+  in order, with exit status), the release reference against the release
+  head before the re-enable, over the embedded programs (host, both helper
+  modes) and the spec, example, benchmark and fuzz-seed inputs on all four
+  profiles and both helper modes: 12,100 jobs, 6,934 with output, 603,505
+  definitions and 140,471 prototypes compared, 0 differ.
+- Frozen sweeps with the final debug head, comparison live: embedded 10,654
+  jobs (exit 0: 6,428, 1: 4,226), 0 failing, 0 differences, 0 verifier
+  reports; corpus 2,133 (0: 587, 1: 1,537, 2: 9), 0 internal errors; fuzz
+  0-255 2,048 (0: 1,536, 1: 512), 0 internal errors. Each row matches the
+  frozen one.
+- `shadow_replay_spec_test --include-ignored`: 9/9, including the four
+  dropped-event controls (each fails the compile with exit 101 and writes no
+  output) and the four-profile registered replay.
+- `cargo test --workspace --no-fail-fast` (debug): 6,122 passed, 7 failed, 11
+  ignored. Failures: `editor_sources_spec_test` 3 (`vamos` not on the host
+  PATH) and ST-11 4, the same set as at `c84cfc85`.
+  `shadow_comparison_spec_test` 16/16, `approved_corrections_spec_test` 75/75
+  and `ir_verifier_spec_test` 26/26 (both also in `--release`, run before the
+  re-enable, which a release build ignores), `backend_boundary_spec_test`
+  67/67.
+- ST-11 red assertions: `no_record_entry_is_tagged_with_the_drop_decisions`
+  (the 7 `drops` rows and their 3 count lines),
+  `no_facade_item_is_a_drop_deciding_predicate` (`Types::duplicable`,
+  `Types::emits_drop`), `no_facade_item_forwards_a_drop_deciding_predicate`
+  (the two facade functions), `every_record_row_has_a_backend_consumer`
+  (`Lowered::with_shadow`, `ir::place_spelling`). The new rows all have a
+  consumer.
+
+Known limitations: unchanged (no user-visible behavior changed).
