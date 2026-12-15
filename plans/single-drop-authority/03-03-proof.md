@@ -227,7 +227,11 @@ to a saved-old slot. Track that slot until discharge. Adoption transfers
 the obligation; self-alias preserves the original and clears any duplicate.
 A literal a temporary adopts whole still moves its fields' sources into it,
 as an assigned literal does: emptying such a source is its hand-over, and
-releasing it before it is emptied is reported.
+releasing it before it is emptied is reported. An adopted temporary is its
+consumer's until the consumer stores it: releasing it before that store
+leaves the consumer storing freed storage, a `double release` reported at
+the store (a discarded literal never stores its adopted fields, and its
+statement releases them).
 Replacing a live occupant without discharge is `live overwrite`, including
 a superseding store to a pending result. Check it at the store before any
 later exit-boundary `missing drop` check.
@@ -454,9 +458,11 @@ testing strategy).
   consumes (`eatP(ok ? mkQ().p : mkQ2().q.p)`): the plan pins the taken
   value or the conditional, and without that pin the shape is reported.
   Inside a pinned `take` argument, through conditional arms and the owned
-  fields of literals, the same exemption covers (owner ruling) what a
-  non-owning field of a literal or the condition of a conditional lends,
-  a fresh struct one field (or field chain) of which moves into a literal,
+  fields and elements of literals, the same exemption covers (owner
+  ruling) any temporary of the argument's subtree: what a non-owning field
+  of a literal, the condition of a conditional, or a call the argument is
+  or moves into lends (nested call arguments included), a fresh struct one
+  field (or field chain) of which moves into a literal or array element,
   and the chosen struct of a conditional of fresh calls one field of which
   is taken or moved: each may stay unslotted while the argument is pinned,
   and lent to a call instead it must be released. The known leak of issue #108
@@ -510,9 +516,10 @@ testing strategy).
   conditional, each element of an array literal) must be emptied before
   their slot is released; a fill inside an arm of a discarded struct
   conditional that cannot store its arms in the discard's destination (an
-  arm is a filled temporary or reads an owning place) is not written when
-  it has no planned work and the emitter's guard walk over that arm does
-  not reach it (`ir::guard_unwritten_fills`, the one rule the planner's
+  arm is a filled temporary or reads an owning place), or inside a
+  discarded struct or array literal with no destination of its own (whose
+  guards only run, #312), is not written when it has no planned work and
+  the emitter's guard walk over that arm or literal does not reach it (`ir::guard_unwritten_fills`, the one rule the planner's
   skipped fills and the verifier share: the walk fills a materialization
   it reaches together with everything nested in it, evaluates a `?:`'s
   condition but neither arm, the left side of `&&`/`||` but not the right,

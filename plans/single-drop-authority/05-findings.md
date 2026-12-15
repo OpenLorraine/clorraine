@@ -3003,3 +3003,237 @@ The #110 row is widened, and #110 is commented.
   leak.
 
 Known limitations: the #110 row is widened.
+
+## Final review fixes, round 5
+
+The semantics re-check of `e6308b1d` closed SR-051 and SR-052. It seeded
+the SR-051 fix in 7 functions; every seed was caught except SR-056. Five
+items remained, all present at `d477c29d`. The base for every comparison
+below is `e6308b1d`.
+
+### SR-053: an initializer literal's field of a conditional of fresh calls (#329)
+
+`let gN: i32 = cntK(K { n: 1 + 1, p: (cG ? mkQ() : mkQ()).p });` wrote
+`__cl_itmp5.p = (__cl_itmp2 ? __cl_itmp3 : __cl_itmp4).p;`. The chosen arm
+kept its `.p`, and both the literal and the arm released it: a double free
+under ASan, and a `double release` from the verifier. The plan encoded the
+defect, so shadow agreed with it. With `p` first, the literal is a lent
+compound released only through its arms, and a plain `mkQ().p` empties its
+field.
+
+Now, when an owned field of an init literal stored field by field reads a
+field chain over a conditional whose every arm reads an init slot, the
+emitter (`projected_init_conditional`) and the planner
+(`projected_conditional`) push the projection into the arms:
+`(c ? a : b).p` becomes `c ? a.p : b.p`. The field is then stored as an
+owned conditional field: under a save, the chosen arm's `.p` moves in on
+its own path and is emptied there (with the address compare a projected arm
+gets), and the save is released. The function-body form reaches the same
+result through its own fill. The verifier stays strict and now verifies the
+plan clean.
+
+The spec author's three cases (`7746b980`, cherry-picked) pass in debug and
+release in both helper modes: `22 32 22 32` and `freed 8 sum 8`.
+
+The C changed only for initializers of this shape, all of which double-free
+at base:
+- nested conditionals;
+- field chains (`(c ? mkQ2() : mkQ2()).q.p`);
+- a nested literal;
+- a later field;
+- a literal in an outer conditional's arm;
+- two literals in one initializer.
+
+These keep their C:
+- `p` first and other in-order literals;
+- arms already projected (`c ? mkQ().p : mkQ().p`);
+- the `take` forms (`eatK(K { n: …, p: (c ? mkQ() : mkQ()).p })`), which
+  leak as the documented #110 shape (a field of a conditional of fresh
+  calls moved into a taken literal).
+
+### SR-054: an adopted literal's conditional field arms
+
+`let t: W = W { k: K { p: c ? mkP("r") : mkPP(note("q")), n: 1 }, s:
+note("s") };` put the release of `Temp(1)` (the `mkPP` fill in arm 2) after
+the nested `note` fill's. The literal `K` is filled into a temporary by an
+`Adopt` statement, and `expression_fills` took an `Adopt` value as no
+statement root. So the conditional field's arms counted as expression fills
+(nested work first), while the emitter writes them as statements, exactly
+as for an `Assign`. An `Adopt` value is now a statement root. The C does
+not change.
+
+At `e6308b1d`, 11 neighbours differed by 1–2:
+- return, `take` argument, call argument, assignment, discard and `while`
+  forms;
+- deeper nesting (`V { w: W { … } }`);
+- a struct field (`K2 { s: c ? S2 { … } : S2 { a: mk(note("b")) } }`);
+- `mkPP(mk(y))` arms;
+- nested conditional arms.
+
+The bare `K`, the generic `h<T>` and an outer `?:` arm agreed already.
+
+### SR-055: a struct-conditional field of a discarded literal
+
+A discarded `W { k: c ? K { p: c ? P { … } : P { … }, n: 1 } : K { … }, s:
+… };`, or the same as `V`'s field, wrote a `ReleaseSave` of `P` that the
+plan lacked. The conditional field is filled into a temporary with a save,
+and its literal arm `K`, which has an owned conditional field, is built in
+an arm local. The plan built such an arm only with a place or a discard or
+return local. A saved fill's arms are now planned as built in an arm local
+(`literal_local`), as round 3 did for field stores. The C does not change.
+Five shapes differed by 1 at base:
+- the two above;
+- a nested arm conditional;
+- a `while` loop;
+- a nested discarded literal.
+
+The element-store, call-argument, `take`, return, generic and bound forms
+agreed already.
+
+**Not mirrored: the reduction itself.** In `V { m: note("a"), w: c ? W {
+k: K { p: c ? P { … } : P { … }, n: cntP(mkP("c")) }, s: y } : W { … } };`
+discarded, the emitter evaluates neither arm of `w`. Printing calls show
+that neither `say("c")` and `sayP("c")` in the chosen arm, nor the direct
+calls of the other arm, ever run, at `e6308b1d` and at `d477c29d`. The spec
+evaluates a conditional's condition "then exactly one branch". This is the
+#312 defect (a discarded struct conditional skips calls in its arms) one
+level down, and wider: the #312 row said a direct-call field still runs.
+The plan's one remaining difference, the planned `Release __cl_owned0`
+for `mkP("c")` inside the skipped arm, marks code the emitter never writes.
+Mirroring would encode the skipped calls, so it is left for the owner's
+ruling. The #312 rows on both pages now name this shape, and #312 is
+commented. The hunt's `dis3`, `dis12`, `dis21` and `dis30` were not
+available here. The reductions above cover the correct-C shapes, and the
+dropped-call shape is the one documented.
+
+**Owner ruling: a documented #312 shape, mirrored.** #312 is not approved
+for correction in G2, and the plan mirrors the emitter's skipped calls for
+its other shapes.
+- A discarded struct literal with no statement-local destination, or a
+  discarded array literal, is written as its guards only. The guard walk
+  evaluates a field conditional's condition and neither arm.
+- The planner (`discards.rs`) now plans every fill the shared
+  `guard_unwritten_fills` lists for such a literal as no work, and the
+  verifier (`sites.rs` `unwritten`) takes the same fills as unwritten,
+  with its own copy of the destination test (`literal_has_destination`).
+  So the planner, verifier and emitter keep one definition.
+
+Probes with printing calls show the trigger is an arm of the field's
+conditional that reads an owning place (`s: y`): with it, neither arm runs,
+with or without a conditional field in the arm. Without it, the field is
+filled whole and the chosen arm runs (`n1`, `n3`). The literal's other
+fields run either way. The #312 rows on both pages now name exactly that.
+
+Only the reduction differed at base (1 difference, `e1`/`e2`); the
+owning-place forms without a fill in the arm agreed already. Neighbours
+agree in both helper modes, with unchanged C:
+- the inner field in `p` and in `s`;
+- three-level nesting;
+- an array of discarded literals;
+- nested arm conditionals;
+- a field order with the conditional field first;
+- direct-call fields beside the conditional, which run.
+
+`EMBEDDED` adds `discarded_literal_owning_conditional_field`, 1 difference
+per mode at `e6308b1d`. The `seeds_more.rs` test
+`a_discarded_literal_plans_no_work_exactly_for_the_fills_its_guards_skip`
+checks that the plan marks exactly the skipped fills as no work, and that
+the verifier accepts it. With the planner side alone the program is a
+`missing drop`.
+
+A seeded change found a pre-existing verifier gap, filed as #330, the same
+at `e6308b1d`: a written fill in a discarded literal (the owned argument of
+`cntP(mkP("t"))`) planned as no work verifies clean. Shadow catches it.
+
+### SR-056: releasing an adopted temporary before its consumer stores it
+
+A seeded `Release Temp(0)` after `K`'s adopting fill verified clean. A
+blanket rule ("releasing `ADOPTED` storage is a `double release`") reported
+two programs falsely: a discarded literal's adopted field temporaries are
+never stored by a consumer, so the statement releases them. The check is now
+precise:
+- a release of an adopted temporary keeps its `ADOPTED` mark;
+- the consumer's store reports a `double release` when a temporary it
+  consumes is adopted and already released.
+
+The seed is in the new `seeds_adopt.rs` (red at `e6308b1d`), with round 4's
+adopted-literal seeds moved there from `seeds_fourth.rs`. The sweeps raise
+no false report.
+
+### SR-057: more #110 temporaries in a `take` argument's subtree
+
+Each shape leaks in release under LSan (10 bytes from `mkP`, or `Q.s`).
+Plan and printer agree with the verifier bypassed (a local probe build
+only), the lent and function-body forms are clean, and the plan pins the
+`take` argument and gives the leaked temporary no slot. That is the #110
+defect:
+- `eatK(K { p: pickP(mkP("a"), cntP(mkP("b"))), n: 1 })`;
+- `eatP(pickP(mkP("a"), cntP(mkP("b"))))`;
+- `eatA(A { xs: [mkQ().s, note("x")], s: … })`;
+- `eatA(A { xs: [cntP(mkP("b")) > 0 ? note("x") : note("z"), …], … })`.
+
+The exemption now also covers:
+- the lent arguments of a call that is the taken value, moves into it, or
+  is lent to the call whose result is taken (nested calls included);
+- an array literal inside the taken value, whose elements carry the taken
+  context as a struct literal's fields do.
+
+Neighbours verify clean and leak as documented: a doubly nested
+`pickP`, an array of literals, an array in a `?:` arm, and a call in a
+field's `?:` arm. A lent expression that itself contains a `take`
+argument (`cntP(pickP(pickP(mkP("a"), cntP(mkP("b"))), …))`) is also
+#110: the inner `pickP(…)` is a `take` argument and leaks the same way.
+
+Seeds in `seeds_taken.rs` (`NESTED`, red at `e6308b1d`):
+- the four shapes verify clean;
+- without the pin each is reported;
+- the lent controls (`cntK`, `cntP`, `cntA`) are reported without their
+  temporary's slot. The `cntA` control's emptying of `mkQ().s` is also
+  recorded at that slot, so it reports as `invalid cleanup continuation`.
+
+The #110 row now names any temporary in a `take` argument's subtree,
+including nested call arguments and array elements. #110 is commented.
+
+### Emitted C
+
+- Corpus, 4 profiles, both helper modes and JSON (`tools/emission` job
+  matrix, release binaries): 2,133 identical, 0 panics.
+- Embedded C diff vs `e6308b1d`: 2 of 10,652 jobs differ, both
+  `initializer_projected_conditional_fields` (the #329 C; base stops in the
+  verifier).
+- Probes `build/tmp/r14p` to `r18p` vs `e6308b1d`: 22 of 626 jobs differ,
+  all SR-053 initializers (`a1`, `b2`–`b5`, `b7`–`b9`, `b11`, `b13` and the
+  embedded reduction, both modes).
+
+### Tests
+
+- `shadow_replay_spec_test` `EMBEDDED`, inputs only:
+  - `initializer_projected_conditional_fields`: the verifier stops at
+    `e6308b1d`;
+  - `adopted_literal_conditional_arm_fills`: 13 differences;
+  - `discarded_struct_conditional_field_arms`: 5 differences.
+- `approved_corrections_spec_test`: the three #329 cases.
+- `seeds_adopt.rs`: the SR-056 seed. `seeds_taken.rs`: the `NESTED` seeds.
+- Probes: `r18p` run clean under ASan and UBSan in both helper modes and
+  agree under shadow, apart from the #110 forms, which leak as documented,
+  and `e1`/`e2` (the dropped-call #312 shape above).
+
+### Evidence
+
+- `cargo test --workspace --no-fail-fast`: 6,108 passed, 3 failed, 11
+  ignored. The 3 failures are the host-environment `editor_sources_spec_test`
+  failures (`vamos` not on PATH). No `IR verifier` text, no shadow difference.
+- `approved_corrections_spec_test` 75/75 (debug and release),
+  `ir_verifier_spec_test` 26/26 (debug and release), `ir_verifier_impl_test`
+  6/6, `backend_boundary_spec_test` 67/67, `initializer_actions_spec_test`
+  15/15, `clc-front` lib 598/598, `shadow_replay_spec_test` 9/9 with
+  `--include-ignored`.
+- Embedded sweep (shadow on, both helper modes): 10,652 jobs, 0 reports.
+  Corpus (4 profiles x both modes + JSON), shadow on: 2,133 jobs, 0 internal
+  errors. Fuzz 0–255 x 4 profiles x both modes, shadow on: 2,048 jobs, 0.
+
+Known limitations:
+- #329 stays fixed, with no new row;
+- the #110 row is widened;
+- the #312 rows (docs and site) name the discarded-literal field shape
+  with an owning-place arm.
