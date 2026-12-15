@@ -1854,6 +1854,34 @@ func main(): i32 {
 }
 "#,
     ),
+    (
+        "initializer_take_conditional_field_reads",
+        r#"module probe.initializertakeconditionalfieldreads;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct P { a: String; }
+struct K { p: P; n: i32; }
+struct Q { p: P; s: String; }
+func note(t: str): String { return stringOf(t); }
+func mkP(t: str): P { return P { a: stringOf(t) }; }
+func mkK(): K { return K { p: P { a: stringOf("k") }, n: 2 }; }
+func eatP(take p: P): i32 { return i32(len(p.a)); }
+func eatQ(take q: Q): i32 { return i32(len(q.p.a)) + i32(len(q.s)); }
+let okG: bool = true;
+let cG: bool = false;
+let dG: bool = true;
+let g1: i32 = eatP(okG ? P { a: dG ? mkP("b").a : note("w") } : P { a: note("E") });
+let g2: i32 = eatP(!okG ? P { a: note("E") } : P { a: !dG ? note("w") : mkP("b").a });
+let g3: i32 = eatP(okG ? P { a: dG ? mkK().p.a : note("w") } : P { a: note("E") });
+let g4: i32 = eatP(okG ? P { a: dG ? (cG ? mkP("x").a : note("y")) : note("w") } : P { a: note("E") });
+let g5: i32 = eatQ(okG ? Q { p: dG ? P { a: mkP("b").a } : P { a: note("w") }, s: note("s") } : Q { p: P { a: note("E") }, s: note("t") });
+let g6: i32 = eatQ(okG ? Q { p: dG ? mkK().p : P { a: note("w") }, s: note("s") } : Q { p: P { a: note("E") }, s: note("t") });
+func main(): i32 {
+    println($"{g1} {g2} {g3} {g4} {g5} {g6}");
+    return 0;
+}
+"#,
+    ),
 ];
 
 /// A loop whose step clause calls a function, with an owned `String`

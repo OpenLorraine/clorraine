@@ -6412,9 +6412,14 @@ fn init_fill_binds(value: &Value) -> bool {
 }
 
 /// True when an init function's value reads storage: an init local or a
-/// position of one.
+/// position of one. A field or element of a call's result reads no
+/// storage: the call made the value, and nothing else owns it.
 fn is_init_read(value: &Value) -> bool {
-    matches!(value.kind, ValueKind::Place(_) | ValueKind::Member { .. } | ValueKind::Index { .. })
+    match &value.kind {
+        ValueKind::Place(_) => true,
+        ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => is_init_read(base),
+        _ => false,
+    }
 }
 
 /// True when a lowered divisor is a constant that cannot fault: not `0`, and
