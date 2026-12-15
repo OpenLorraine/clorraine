@@ -71,6 +71,8 @@ mod seeds_handover;
 #[cfg(test)]
 mod seeds_refresh;
 #[cfg(test)]
+mod seeds_discards;
+#[cfg(test)]
 mod tests;
 
 use std::fmt;

@@ -156,7 +156,7 @@ impl<'r, 'c> SiteRun<'r, 'c> {
     pub(super) fn site(&self, path: &[u32], places: Places, recipes: &mut Coverage<'_>) -> Result<Places, Violation> {
         let site = OperandSite { block: self.root.block, position: self.root.position, path: path.to_vec() };
         let ops = self.checker.plan.operations(&site).unwrap_or_default();
-        let unwritten = self.unwritten(path, ops);
+        let unwritten = self.unwritten(path);
         let conditionals = self.conditionals_of(path);
         let arm_paths: Vec<Vec<u32>> = conditionals
             .iter()
@@ -174,8 +174,8 @@ impl<'r, 'c> SiteRun<'r, 'c> {
         for child in children {
             places = self.maybe(path, &child.path, places, recipes)?;
         }
-        // The emitter writes nothing for this fill; the work nested in it is
-        // still checked on its own.
+        // The emitter writes nothing for this fill, whatever the plan says;
+        // the work nested in it is still checked on its own.
         if unwritten {
             return Ok(places);
         }
@@ -213,6 +213,15 @@ impl<'r, 'c> SiteRun<'r, 'c> {
                 return Err(self.violation(Invariant::MissingDrop));
             }
         }
+        // The emitter writes every fill it reaches, one that owns nothing
+        // included (the result of a call that consumes an owned argument):
+        // the plan must store the value where the graph fills it, or the
+        // evaluation and everything it consumes are lost (#330).
+        if let Some(storage) = self.fill_storage(path) {
+            if !ops.iter().any(|op| matches!(op, Operation::Store { target, .. } if *target == storage)) {
+                return Err(self.violation(Invariant::MissingDrop));
+            }
+        }
         // Every owned source the graph transfers here is emptied by the
         // site's own work or by its arms.
         let mut all: Vec<&Operation> = ops.iter().collect();
@@ -243,9 +252,10 @@ impl<'r, 'c> SiteRun<'r, 'c> {
     /// or inside a discarded literal with no destination of its own, whose
     /// guards only run, and that the guard walk does not reach
     /// (`guard_unwritten_fills`: a fill outside any filled value, in a `?:`
-    /// arm or the right side of a `&&` or `||`). The plan must say so with no
-    /// work; every other fill is written.
-    fn unwritten(&self, path: &[u32], ops: &[Operation]) -> bool {
+    /// arm or the right side of a `&&` or `||`). This is derived from the
+    /// graph alone, never from the plan's choice; every other fill is
+    /// written and must plan its store.
+    fn unwritten(&self, path: &[u32]) -> bool {
         let Position::Statement(index) = self.root.position else {
             return false;
         };
@@ -261,7 +271,6 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             return match path {
                 [0, relative @ ..] => {
                     crate::ir::guard_unwritten_fills(value).iter().any(|skipped| skipped.as_slice() == relative)
-                        && ops == [Operation::NoWork]
                 }
                 _ => false,
             };
@@ -277,7 +286,6 @@ impl<'r, 'c> SiteRun<'r, 'c> {
         matches!(self.checker.slots.value_type(value).kind, crate::types::TyKind::Struct(..))
             && !(self.discard_arm_safe(then_value) && self.discard_arm_safe(else_value))
             && crate::ir::guard_unwritten_fills(value_arm).iter().any(|skipped| skipped.as_slice() == relative)
-            && ops == [Operation::NoWork]
     }
 
     /// True when a discarded literal is built in a destination of its own: a

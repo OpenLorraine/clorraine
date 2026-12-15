@@ -259,6 +259,19 @@ impl SiteRun<'_, '_> {
         }
     }
 
+    /// The storage the graph says a fill at `path` stores its value in,
+    /// whether or not it owns: the fill's named destination or temporary.
+    pub(super) fn fill_storage(&self, path: &[u32]) -> Option<Target> {
+        if path.is_empty() {
+            return None;
+        }
+        match &self.checker.value_at(self.root.block, self.root.position, path)?.kind {
+            ValueKind::Materialize { destination: Some(place), .. } => Some(Target::Place(place.clone())),
+            ValueKind::Materialize { temp: Some(temp), .. } => Some(Target::Temp(*temp)),
+            _ => None,
+        }
+    }
+
     /// Marks the sources the graph says the site transfers: a move's source,
     /// a move-out's place, a returned place and a fill's consumed arguments.
     /// Each still holds its value until the planned work empties it.
