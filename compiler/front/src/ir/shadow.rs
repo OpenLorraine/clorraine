@@ -514,7 +514,7 @@ impl StatementWalk<'_> {
                         && self.owner(child).is_none_or(|owner| !owner.path.starts_with(&arm.arm.path))
                         && !in_nested_arm(child)
                 })
-                .map(|child| (arm.nested_work_position(child), child))
+                .map(|child| (arm.nested_work_position(self.plan, child), child))
                 .collect();
             for (_, child) in inside.iter().filter(|(position, _)| position.is_none()) {
                 self.push(events, child, &arm_guard);

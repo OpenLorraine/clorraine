@@ -55,9 +55,19 @@ pub(super) fn seeded(
     graph_edit: impl FnOnce(&mut OwnershipOutput) + Send + 'static,
     plan_edit: impl FnOnce(&Fixture, &mut ActionPlan) + Send + 'static,
 ) -> Result<(), Violation> {
-    let text = text.to_owned();
+    seeded_files(&[("t.clo", text)], graph_edit, plan_edit)
+}
+
+/// Like `seeded`, for a program of several files, each with its path.
+pub(super) fn seeded_files(
+    files: &[(&str, &str)],
+    graph_edit: impl FnOnce(&mut OwnershipOutput) + Send + 'static,
+    plan_edit: impl FnOnce(&Fixture, &mut ActionPlan) + Send + 'static,
+) -> Result<(), Violation> {
+    let files: Vec<SourceFile> =
+        files.iter().map(|(path, text)| SourceFile { path: (*path).to_owned(), text: (*text).to_owned() }).collect();
     crate::stack::spawn_with_stack(256 * 1024 * 1024, move || {
-        let mut analysis = analyze(Profile::Host, vec![SourceFile { path: "t.clo".to_owned(), text }], Mode::Full, true);
+        let mut analysis = analyze(Profile::Host, files, Mode::Full, true);
         let loaded = analysis.loaded.take().expect("a loaded program");
         let (sema, mut ownership) = analysis.typed.take().expect("the program type-checks");
         graph_edit(&mut ownership);

@@ -2315,3 +2315,100 @@ File size: `SiteIndex` moved to `ir/shadow/site_index.rs` (`shadow.rs` 791
 
 Known limitations: unchanged. SR-036 was not listed, and SR-037 is a
 plan/printer disagreement whose release C was already correct.
+
+## Review fixes, writable lends round 4
+
+The semantics re-check of `b15ed6b2` closed SR-036 and SR-037. Global
+resolution held for imported, aliased and qualified globals, same-named
+globals in two modules, a shadowing local, and a function next to a global.
+Two items remained.
+
+### SR-038: an array-literal field of `take`-call elements
+
+`let t: F = ok ? F { s: note("s"), xs: [mk(y), mk(z)] } : …;` (`F { s:
+String; xs: String[2] }`, `mk(take a: String): String`) made shadow exit
+101 with 1 out-of-order `Clear Temp(1)` at base, in both helper modes. The
+assignment form did the same. The emitter writes an array literal's
+elements in turn:
+1. element 0's fill (`__cl_tmp0 = mk(y)`, emptying `y`);
+2. element 0's store and the clearing of `__cl_tmp0`;
+3. then element 1.
+
+The plan's field operations are the field's release and store, then one
+`Clear` per element temporary. Every element fill sat before the field's
+store, so element 1's fill ran before element 0's clear.
+
+`ArmPlan::nested_work_position` now places work that fills a temporary its
+field empties right before that `Clear`. Any other work keeps its place
+(before the field's save or store, or before its first emptying, or at the
+end of the field's range). The manifest and the verifier both use the rule.
+The C does not change.
+
+Neighbours, all agreeing at head in both helper modes:
+
+| Shape | At `b15ed6b2` |
+|---|---|
+| the assignment form | 1 difference |
+| the shape in a loop | 1 |
+| three `take` elements | 2 |
+| nested arrays (`g: [[mk(u), mk(v)], [mk(g1), mk(g2)]]`) | 3 |
+| `take` elements mixed with literal elements (`[mk(y), note("m"), mk(z)]`) | 1 |
+| struct literal elements (`ps: [P { a: mk(y) }, P { a: mk(z) }]`) | 1 |
+| a generic `G<T>` at `String` and `i32` | 1 |
+| a returned form | 1 |
+| the discarded form | agreed already |
+| a single `take` element (`[mk(t.s), note("x")]`) | agreed already |
+
+### The verifier's alias lookup
+
+The concern: `global_modes` resolves a callee by the body's module or a
+unique name without consulting imports, so `import { gf as hf } from glib;`
+might hide a removed refresh. A new two-file seed (`seeded_files`, a
+multi-file variant of the seed harness) checks it with the refresh removed
+from `p = hf(p)` and from `p = ok ? hf(p) : …`. Both are reported as a
+`double release` at `b15ed6b2` and at head. The lowering spells an imported
+global's callee with its declaring module (`glib.gf`, which the seed now
+asserts), and the verifier's qualified branch resolves that. The gap is not
+real, so the lookup is unchanged and the seed stays as a guard.
+
+### Emitted C
+
+- `make emission-diff BASE=b15ed6b2`: 2,133 identical, 0 panics.
+- Embedded C diff vs `b15ed6b2`: 0 of 10,628 jobs differ, including the two
+  new inputs.
+- Every probe of rounds 10–13 is byte-identical to `b15ed6b2`: 134 programs
+  in both helper modes.
+
+### Tests
+
+- `shadow_replay_spec_test` `EMBEDDED`, inputs only, each differing at
+  `b15ed6b2` and agreeing at head:
+  - `arm_array_field_of_take_call_elements`: the let and assignment forms,
+    three elements mixed with a literal element, nested arrays and struct
+    elements; 7 differences per helper mode at base;
+  - `generic_and_returned_arm_array_field_of_take_call_elements`: 2
+    differences per helper mode at base.
+- `seeds_refresh.rs`: the aliased-import seed (green at base and head, a
+  guard).
+- Probes: 134 programs in `build/tmp/r10p` to `build/tmp/r13p`. All build
+  under `-std=c99 -Wall -Wextra -Werror` with ASan and UBSan, run
+  leak-clean, print the same in both helper modes, and agree under shadow.
+  The exceptions are the documented #326 and #327 reproductions and the
+  #325 raw-pointer residual forms.
+
+### Evidence
+
+- `cargo test --workspace --no-fail-fast`: 6,068 passed, 3 failed, 11
+  ignored. The 3 failures are the host-environment `editor_sources_spec_test`
+  failures (`vamos` not on PATH). No `IR verifier` text, no shadow difference.
+- `approved_corrections_spec_test` 68/68 (debug and release),
+  `ir_verifier_spec_test` 26/26 (debug and release), `ir_verifier_impl_test`
+  6/6, `backend_boundary_spec_test` 67/67, `initializer_actions_spec_test`
+  15/15, `clc-front` lib 565/565, `shadow_replay_spec_test` 9/9 with
+  `--include-ignored`.
+- Embedded sweep (shadow on, both helper modes): 10,628 jobs, 0 reports.
+  Corpus (4 profiles x both modes + JSON), shadow on: 2,133 jobs, 0 internal
+  errors. Fuzz 0–255 x 4 profiles x both modes, shadow on: 2,048 jobs, 0.
+
+Known limitations: unchanged. SR-038 is a plan/printer order disagreement
+whose release C was already correct, and the alias gap is not real.

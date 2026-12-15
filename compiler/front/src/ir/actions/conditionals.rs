@@ -14,7 +14,7 @@
 //! when one of its fields may read that value.
 
 use super::analysis::{arm_has_storage_root, value_moves_pointee, value_reads_base};
-use super::{ArmEntry, ArmPlan, ConditionalPlan, Operation, Planner, Target};
+use super::{ArmEntry, ArmPlan, BodyPlan, ConditionalPlan, Operation, Planner, Target};
 use crate::ir::concrete::OperandSite;
 use crate::ir::{Place, PlaceBase, Value, ValueKind};
 use crate::types::TyKind;
@@ -536,25 +536,42 @@ impl ArmPlan {
     /// Where the planned work of a site nested in this arm runs among the
     /// arm's operations, when the arm is a struct literal: the literal's
     /// fields are written in turn, so the work runs within the operations of
-    /// the field it lies in, right before the field's save or store into the
-    /// arm's storage (a field built there releases what that storage held
-    /// before its value is evaluated) or before the field's first emptying,
-    /// and after them when the field has neither, before the next field's
-    /// work. `None` runs it before the arm's own operations; the operation
-    /// count runs it after all of them.
-    pub fn nested_work_position(&self, nested: &OperandSite) -> Option<usize> {
+    /// the field it lies in. Work that fills a temporary the field empties
+    /// runs right before that emptying, as an array literal's elements are
+    /// each written and emptied in turn. Other work runs right before the
+    /// field's save or store into the arm's storage (a field built there
+    /// releases what that storage held before its value is evaluated) or
+    /// before the field's first emptying, and after them when the field has
+    /// neither, before the next field's work. `None` runs it before the
+    /// arm's own operations; the operation count runs it after all of them.
+    pub fn nested_work_position(&self, plan: &BodyPlan, nested: &OperandSite) -> Option<usize> {
         if self.fields.is_empty() || nested.path.len() <= self.arm.path.len() || !nested.path.starts_with(&self.arm.path) {
             return None;
         }
         let index = nested.path[self.arm.path.len()] as usize;
         let (start, end) = (*self.fields.get(index)?, *self.fields.get(index + 1)?);
         let field = &nested.path[..=self.arm.path.len()];
-        let at = self.operations[start..end].iter().position(|op| match op {
-            Operation::SaveOld { target: Target::Pointee(site), .. } | Operation::Store { target: Target::Pointee(site), .. } => {
-                site.path.starts_with(field)
-            }
-            Operation::Clear { .. } => true,
-            _ => false,
+        let range = &self.operations[start..end];
+        let filled: Vec<u32> = plan
+            .operations(nested)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|op| match op {
+                Operation::Store { target: Target::Temp(temp), .. } => Some(*temp),
+                _ => None,
+            })
+            .collect();
+        let emptied = range
+            .iter()
+            .position(|op| matches!(op, Operation::Clear { target: Target::Temp(temp) } if filled.contains(temp)));
+        let at = emptied.or_else(|| {
+            range.iter().position(|op| match op {
+                Operation::SaveOld { target: Target::Pointee(site), .. } | Operation::Store { target: Target::Pointee(site), .. } => {
+                    site.path.starts_with(field)
+                }
+                Operation::Clear { .. } => true,
+                _ => false,
+            })
         });
         Some(at.map_or(end, |at| start + at))
     }

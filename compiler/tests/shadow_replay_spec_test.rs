@@ -1638,6 +1638,76 @@ func main(): i32 {
 }
 "#,
     ),
+    (
+        "arm_array_field_of_take_call_elements",
+        r#"module probe.armarrayfieldoftakecallelements;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct F { s: String; xs: String[2]; }
+struct F3 { s: String; xs: String[3]; }
+struct FG { s: String; g: String[2][2]; }
+struct P { a: String; }
+struct FP { s: String; ps: P[2]; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func mk(take a: String): String { return a; }
+func run(ok: bool): void {
+    let y: String = note("y");
+    let z: String = note("z");
+    let t: F = ok ? F { s: note("s"), xs: [mk(y), mk(z)] } : F { s: note("a"), xs: [note("b"), note("c")] };
+    let y2: String = note("y2");
+    let z2: String = note("z2");
+    t = ok ? F { s: note("s"), xs: [mk(y2), mk(z2)] } : F { s: note("a"), xs: [note("b"), note("c")] };
+    let y3: String = note("y3");
+    let z3: String = note("z3");
+    let w3: String = note("w3");
+    let t3: F3 = ok ? F3 { s: note("s"), xs: [mk(y3), note("m"), mk(z3)] } : F3 { s: note("a"), xs: [note("b"), note("c"), mk(w3)] };
+    let u: String = note("u");
+    let v: String = note("v");
+    let g1: String = note("g1");
+    let g2: String = note("g2");
+    let tg: FG = ok ? FG { s: note("s"), g: [[mk(u), mk(v)], [mk(g1), mk(g2)]] } : FG { s: note("a"), g: [[note("b"), note("c")], [note("d"), note("e")]] };
+    let p1: String = note("p1");
+    let p2: String = note("p2");
+    let tp: FP = ok ? FP { s: note("s"), ps: [P { a: mk(p1) }, P { a: mk(p2) }] } : FP { s: note("a"), ps: [P { a: note("b") }, P { a: note("c") }] };
+    println($"{t.s}{t.xs[0]}{t.xs[1]} {t3.xs[2]} {tg.g[1][1]} {tp.ps[1].a}");
+}
+func main(): i32 {
+    run(true);
+    run(false);
+    return 0;
+}
+"#,
+    ),
+    (
+        "generic_and_returned_arm_array_field_of_take_call_elements",
+        r#"module probe.genericandreturnedarmarrayfieldoftakecallelements;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct F { s: String; xs: String[2]; }
+struct G<T> { s: String; xs: T[2]; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func mk(take a: String): String { return a; }
+func mkT<T>(take a: T): T { return a; }
+func gen<T>(ok: bool, take y: T, take z: T, take e: G<T>): G<T> {
+    let t: G<T> = ok ? G<T> { s: note("s"), xs: [mkT<T>(y), mkT<T>(z)] } : e;
+    return t;
+}
+func pick(ok: bool, take y: String, take z: String): F {
+    return ok ? F { s: note("s"), xs: [mk(y), mk(z)] } : F { s: note("a"), xs: [note("b"), note("c")] };
+}
+func run(ok: bool): void {
+    let a: G<String> = gen<String>(ok, note("y"), note("z"), G<String> { s: note("e"), xs: [note("e0"), note("e1")] });
+    let b: G<i32> = gen<i32>(ok, 1, 2, G<i32> { s: note("e"), xs: [3, 4] });
+    let c: F = pick(ok, note("y"), note("z"));
+    println($"{a.s}{a.xs[1]} {b.s} {c.s}{c.xs[1]}");
+}
+func main(): i32 {
+    run(true);
+    run(false);
+    return 0;
+}
+"#,
+    ),
 ];
 
 /// A loop whose step clause calls a function, with an owned `String`

@@ -249,8 +249,11 @@ conditional field or an owned fixed-array field, at any depth of nested
 literals), must have its planned store, or the value is lost (`missing
 drop`). The literal's fields are written in turn. The plan records where
 each field's operations start (`ArmPlan::fields`), and work nested in a
-field runs within that field's operations: right before its save or store
-into the arm's storage, or before its first emptying. A field with neither,
+field runs within that field's operations. Work that fills a temporary the
+field empties runs right before that emptying, as an array literal's
+elements are each written and emptied in turn. Other work runs right before
+the field's save or store into the arm's storage, or before its first
+emptying. A field with neither,
 such as one whose nested fill stores into a named owner (a literal passed to
 a call), runs its work at the end of its own operations, before the next
 field's. The manifest and the verifier place it from the same rule. While a save holds a live old value, the

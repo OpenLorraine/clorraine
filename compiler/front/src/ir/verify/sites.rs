@@ -413,7 +413,7 @@ impl<'r, 'c> SiteRun<'r, 'c> {
                 .iter()
                 .copied()
                 .filter(|site| site.path.starts_with(&arm.arm.path) && !self.owner_of(&site.path).starts_with(&arm.arm.path))
-                .map(|site| (arm.nested_work_position(site), site))
+                .map(|site| (arm.nested_work_position(self.checker.plan, site), site))
                 .collect();
             for (_, site) in inside.iter().filter(|(position, _)| position.is_none()) {
                 state = self.maybe(&arm.arm.path, &site.path, state, recipes)?;

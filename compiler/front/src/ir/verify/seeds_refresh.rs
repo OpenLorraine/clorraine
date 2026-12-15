@@ -7,7 +7,7 @@
 //! each seed holds whatever the planner's trigger decides.
 
 use super::seeds::{caught, clean, sites};
-use super::tests::{seeded, Fixture};
+use super::tests::{seeded, seeded_files, Fixture};
 use super::Invariant;
 use crate::ir::actions::{ActionPlan, ArmPlan, Operation};
 use crate::ir::concrete::OperandSite;
@@ -185,4 +185,70 @@ fn an_arm_that_only_reads_the_destination_takes_no_save_anew() {
         });
         assert!(result.is_ok(), "{statement}: {result:?}");
     }
+}
+
+/// A module whose func-typed globals lend their argument writably.
+const GLOBALS: &str = r#"module glib;
+import { String, stringOf, clone } from std.text;
+export struct Pair { a: String; b: String; }
+export func rebuild(borrow p: Pair): Pair { p.b = stringOf("new"); return Pair { a: stringOf("ra"), b: clone(p.b) }; }
+export let gf: func(borrow Pair): Pair = rebuild;
+"#;
+
+/// A call through an imported func-typed global under another name: the
+/// lowering names the global by its declaring module (`glib.gf`), which the
+/// verifier resolves, so a whole call and a call arm whose refresh is
+/// removed are reported.
+#[test]
+fn a_call_through_an_aliased_imported_global_must_take_the_save_anew() {
+    let main = r#"module t;
+import { String, stringOf } from std.text;
+import { print } from std.io;
+import { Pair, gf as hf } from glib;
+func mkP(): Pair { return Pair { a: stringOf("m1"), b: stringOf("m2") }; }
+func f(ok: bool): i32 {
+    let p: Pair = mkP();
+    p = hf(p);
+    p = ok ? hf(p) : mkP();
+    print(p.a);
+    return 0;
+}
+func main(): i32 { return f(true); }
+"#;
+    let files = [("t.clo", main), ("glib.clo", GLOBALS)];
+    seeded_files(&files, |_| {}, |fixture, _| {
+        let callees: Vec<String> = fixture
+            .graph("t::f")
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .filter_map(|instr| match &instr.statement {
+                Statement::Assign { value: crate::ir::Value { kind: crate::ir::ValueKind::Call { callee, .. }, .. }, .. } => {
+                    Some(callee.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(callees.iter().any(|callee| callee == "glib.gf"), "the lowering names the global by its module: {callees:?}");
+    })
+    .expect("the unchanged program verifies clean");
+    let whole = seeded_files(&files, |_| {}, |fixture, plan| {
+        let found = sites(fixture.graph("t::f"), |statement| matches!(statement, Statement::Assign { .. }));
+        let body = &mut plan.bodies_mut()[fixture.index("t::f")];
+        let mut removed = 0;
+        for site in &found {
+            if let Some(ops) = body.operations_mut(site) {
+                let saves: Vec<usize> =
+                    ops.iter().enumerate().filter(|(_, op)| matches!(op, Operation::SaveOld { .. })).map(|(at, _)| at).collect();
+                if saves.len() == 2 {
+                    ops.remove(saves[1]);
+                    removed += 1;
+                }
+            }
+        }
+        assert_eq!(removed, 1, "the whole call takes the save anew");
+    });
+    assert_eq!(caught(whole, "t::f"), Invariant::DoubleRelease);
+    let arm = seeded_files(&files, |_| {}, drop_arm_refresh);
+    assert_eq!(caught(arm, "t::f"), Invariant::DoubleRelease);
 }
