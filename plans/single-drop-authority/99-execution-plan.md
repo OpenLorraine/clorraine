@@ -138,8 +138,12 @@ a green gate. Keep #147 open.
 > 6.1.1 freezes the comparison evidence: the #323 shapes (a returned literal's
 > owned fixed-array field, a generic discard at a fixed-array `T`) and the
 > returned struct conditional with an owned `?:` field are mirrored by the plan
-> and listed in the shadow replay inputs; #312 and #110 stay mirrored. A new
-> disagreement found later reopens this condition.
+> and listed in the shadow replay inputs; #312 and #110 stay mirrored. A
+> documented defect whose program the debug verifier stops on and whose
+> release C does not build either way (#327) has no comparison to resolve and
+> does not hold the switch. A new disagreement found later reopens this
+> condition (the array-literal field with two or more `take`-call elements in
+> a literal arm is the latest; it is mirrored before 6.1.1).
 
 - [ ] 6.1.1 [spec-author] Write ST-11 in `drop_boundary_spec_test.rs`; show red on real legacy access. Freeze clean comparison evidence first.
 - [ ] 6.2.1 Disable shadow with the first replacement. Consume concrete bodies and types in `codegen.rs`, `program.rs`, `function.rs` (03-01/02, AR-03/04); compare emitted symbols.
