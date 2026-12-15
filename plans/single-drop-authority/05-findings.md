@@ -2495,7 +2495,9 @@ literal and the arm's own slot.
   moved, or the result is a `double release`. The position is followed
   through conditional arms, conversions and projections. A part only lent
   while the literal is built, such as an argument of the call the part is
-  or `n: mkN().n` into an integer field, is released as usual.
+  or `mkN()` in `n: mkN().n`, was meant to stay owed as usual. At
+  `cccf23fd` the check skipped it instead, and the literal's release
+  discharged it; round 2 (SR-045) corrects this.
 - Seeds (`seeds_init.rs`): `MOVED_ARM` and `MOVED_FIELD`. `MOVED_ARM` is red
   against the `6d684bf2` planner with the new check (`double release in t::gN
   at initializer 7 slot 0`). `MOVED_FIELD` covers a field read moved through
@@ -2584,3 +2586,158 @@ nothing), and the leak itself is unchanged.
 Known limitations: the #329 rows are removed from `docs/known-limitations.md`
 and `site/guide/known-limitations.md`; the #108 row is unchanged (the leak
 remains; only the debug verifier's stop is lifted).
+
+## Final review fixes, round 2
+
+The semantics re-check of `cccf23fd` raised SR-043 to SR-047. The base for
+every comparison below is `cccf23fd`, unless a row names `6d684bf2`. #108
+and #109 stay open.
+
+### SR-043: a `take` initializer with a field-read arm (regression)
+
+`let gN: i32 = eatP(okG ? P { a: dG ? mkP("b").a : note("w") } : P { a:
+note("E") });` (`eatP(take p: P)`) emitted `cl_t_mkP(cl_str("b")).a =
+NULL;`. That is no C lvalue, so the release C did not build, and shadow
+reported the written emptying as unplanned. A `take` argument's fresh
+struct is not bound to an init local, and the emitter's `is_init_read`
+took every field read for a read of one. A field or element read now
+counts as a read only when its chain is rooted in an init local.
+
+Every `take`/lent × arm combination is probed in both arm positions. The arm
+is a field read of a call, a plain call, a nested `take` call, a field chain
+(`mkK().p.a`), or a nested conditional with a field-read arm. The struct
+forms add a nested literal arm and a call arm (`eatQ`/`cntQ`). All 28 run
+clean under ASan and UBSan and agree under shadow. Every `take` form's C is
+byte-identical to `6d684bf2`. The `take` form was never broken, so the
+CHANGELOG no longer claims a fix for it.
+
+### SR-044: a whole fixed-array call arm in a saved store
+
+`cntA1(A1 { xs: cG ? [note("a"), note("b")] : arr("u") })` gave 1 unplanned
+`ClearSave`, and `cG ? arr("c") : arr("u")` gave 2. For a fixed-array
+destination the emitter compares the address of every arm with a storage
+root, a whole init local included, before copying. The plan modelled the
+compare only for a projected read. It now also models it for a whole
+fixed-array slot. The C does not change.
+
+| Shape | At `cccf23fd` |
+|---|---|
+| a literal and a call arm | 1 difference |
+| two call arms | 2 |
+| the guarded forms (in a conditional's arm) | 1 and 2 |
+| a nested conditional of call arms | 2 |
+| the `take` forms | 1 and 2 |
+| a row element of call arms (`[cG ? arr("a") : arr("b"), …]`) | 2 |
+| a 2-D field with a call and a row arm | 1 |
+| a guarded row element | 1 |
+
+### SR-045: a literal's release discharged its unmoved parts
+
+The check's own release of a lent literal discharged everything nested in
+its parts. The parts' own obligations went unchecked, including values the
+literal never holds:
+- the `mkN()` whose `.n` the literal copies;
+- the literal's own slot, when its parts' slots were emptied into it.
+
+Now:
+- A literal released whole discharges only what moved into it. Every other
+  part is owed on its own.
+- A literal with no slot is released through its parts only while no part
+  was emptied into it. Otherwise it is `missing drop`.
+- The exception is a literal that is an arm, through nested conditionals,
+  of a conditional stored in a released slot of its own. A conditional
+  pinned before a later argument releases what moved into it. The sweep
+  found this case in two existing programs
+  (`score(flag ? S { s: stringOf("x"), … } : …, next())`). A guard seed
+  covers it.
+
+The check's settling moved to `verify/init_exprs/settle.rs`, so
+`init_exprs.rs` stays under the size signal.
+
+The three seeds in `seeds_parts.rs` are red at `cccf23fd` (the mutated plan
+verified clean):
+- the `K` literal's slot removed;
+- the `mkN()` residual's slot removed;
+- the `P` literal's slot removed.
+
+The "Final review fixes" ledger said a part such as `mkN()` in `n:
+mkN().n` "is released as usual". At `cccf23fd` that was not checked, and
+the entry is corrected.
+
+### SR-046: #109
+
+`let v: str = pick(view(stringOf("a")), size(stringOf("bb")));`, the #109
+row's example, stopped the debug verifier with `missing drop`. Plan and
+printer agree, and the release C leaks as documented. The row's `Lab {
+name: "x", n: size(stringOf("ab")) }` form does the same. Per the owner's
+ruling, a binding whose declared type stores a view may keep every
+temporary it lends in a retained slot instead of releasing it
+(`init_exprs/leaks.rs`, naming #109). With no slot at all the temporary is
+reported. The control: a binding that stores no view (`let n: i32 =
+size(stringOf("bb"));`) is reported when its temporary is retained instead
+of released. The combined form `pick(mkS(5).a, size(stringOf("zz")))` is
+the documented #108 call-argument shape plus #109, and is covered by both.
+
+### SR-047: #108 through field-chain and nested-conditional arms
+
+`let gV: str = (okG ? mkQ().p : mkQ().p).a;` and `let gV: str = (okG ?
+mkQ() : (cG ? mkQ() : mkQ())).p.a;` stopped the debug verifier. Release
+builds under LSan leak 11 bytes in one allocation each: the `b` field of the
+chosen `mkQ()` result, allocated from `cl_init_*`. That is the #108 defect.
+- The exemption's fresh root accepts nested-conditional arms.
+- Its root is now visited through field chains and nested conditionals, so
+  each fresh call it reaches may keep its retained slot.
+- Without that slot, each is reported.
+- The control: the same read measured into an integer binding (`i32(len((okG
+  ? mkQ().p : mkQ().p).a))`) releases both structs, and keeping one instead
+  is reported.
+
+The #108 row in `docs/known-limitations.md` now names a member reached
+through a struct conditional of fresh calls, including field-chain and
+nested-conditional arms.
+
+### Emitted C
+
+- Corpus, 4 profiles, both helper modes and JSON (`tools/emission` job
+  matrix, release binaries): 2,133 identical, 0 panics.
+- Embedded C diff vs `cccf23fd`: 2 of 10,640 jobs differ, both
+  `initializer_take_conditional_field_reads` (`cccf23fd` emits C that does
+  not build).
+- Probes `build/tmp/r14p`, `r14q`, `r14e` and `r15p` vs `cccf23fd`: only
+  `r15p` `a11`, `a12`, `a17`–`a20` and `a26`–`a28` changed, in both modes.
+  These are the SR-043 `take` forms, now identical to `6d684bf2`.
+
+### Tests
+
+- `shadow_replay_spec_test` `EMBEDDED`, inputs only:
+  - `initializer_take_conditional_field_reads`: 6 differences at
+    `cccf23fd`, and the release C does not build;
+  - `initializer_conditional_array_call_arms`: 12 differences at
+    `cccf23fd`.
+- `seeds_parts.rs`: the three SR-045 seeds (red at `cccf23fd`) and the
+  pinned-conditional guard.
+- `seeds_leaks.rs`: the #108/#109 shapes clean, without their slots
+  reported, and the two no-view controls. All five are red at `cccf23fd`,
+  where the unchanged program stops the verifier.
+- Probes: `r15p` a1–a28, b1–b13 and the two embedded inputs run clean under
+  ASan and UBSan in both helper modes and agree under shadow. c1–c9 (#108
+  and #109) leak as documented and verify clean.
+
+### Evidence
+
+- `cargo test --workspace --no-fail-fast`: 6,089 passed, 3 failed, 11
+  ignored. The 3 failures are the host-environment `editor_sources_spec_test`
+  failures (`vamos` not on PATH). No `IR verifier` text, no shadow difference.
+- `approved_corrections_spec_test` 72/72 (debug and release),
+  `ir_verifier_spec_test` 26/26 (debug and release), `ir_verifier_impl_test`
+  6/6, `backend_boundary_spec_test` 67/67, `initializer_actions_spec_test`
+  15/15, `clc-front` lib 582/582, `shadow_replay_spec_test` 9/9 with
+  `--include-ignored`.
+- Embedded sweep (shadow on, both helper modes): 10,640 jobs, 0 reports.
+  Corpus (4 profiles x both modes + JSON), shadow on: 2,133 jobs, 0 internal
+  errors. Fuzz 0–255 x 4 profiles x both modes, shadow on: 2,048 jobs, 0.
+
+Known limitations:
+- The #108 row is widened.
+- #329 stays removed, now that SR-043 is fixed.
+- #109 is unchanged; only the debug verifier's stop is lifted.

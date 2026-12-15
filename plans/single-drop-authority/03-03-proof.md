@@ -442,23 +442,36 @@ testing strategy).
   not fix; a slotted value there must still be released once, and without
   the pinned argument the shape is reported. The known leak of issue #108
   is exempted the same way (owner ruling, not fixed): a fresh struct one
-  field of which a view binding keeps (read in a call argument whose kept
-  result may hold a view, in an array literal inside a conditional's arm
-  or in a nested row, or through a struct conditional of fresh calls at
-  the top of the binding, `(ok ? mkQ() : mkQ()).p.a`) may keep a retained
-  slot that is never released; without that slot the shape is reported,
-  and the same read at the top of the binding with no conditional
-  (`mkS(1).a`) must still release the struct. A lent literal released
-  whole releases what moved into it: a part that moved in (through a
-  conditional field's chosen arm, a conversion or a projection too) and
-  has a released slot of its own must have that slot emptied at the
-  position it moved, or the moved value is released twice (`double
-  release`; #329). A part only lent while the literal is built, such as an
-  argument of the call the part is or a field read into a non-owning
-  field, is released as usual. The initializer plan records each such
-  emptying on the arm that runs it, and the save an owned conditional
-  field or element store keeps (released, or emptied where a projected
-  arm may be the destination itself). Not
+  field of which a view binding keeps may keep a retained slot that is
+  never released. The field is read in a call argument whose kept result
+  may hold a view, in an array literal inside a conditional's arm or in a
+  nested row, or through a struct conditional of fresh calls at the top of
+  the binding, whose arms may be field chains or nested conditionals of
+  fresh calls (`(ok ? mkQ() : mkQ()).p.a`, `(ok ? mkQ().p : mkQ().p).a`,
+  `(ok ? mkQ() : (c ? mkQ() : mkQ())).p.a`). Without that slot the shape is
+  reported, and the same read at the top of the binding with no
+  conditional (`mkS(1).a`), or measured into a binding that stores no
+  view, must still release the struct. The known leak of issue #109 is
+  exempted too (owner ruling, not fixed): in a binding whose declared type
+  stores a view, every temporary the initializer lends may keep a retained
+  slot instead of a release; with no slot at all it is reported, and in a
+  binding that stores no view a retained slot is reported. A lent literal
+  released whole releases only what moved into it: a part that moved in
+  (through a conditional field's chosen arm, a conversion or a projection
+  too) and has a released slot of its own must have that slot emptied at
+  the position it moved, or the moved value is released twice (`double
+  release`; #329). Every other part (an argument of the call the part is,
+  the struct a non-owning field such as `n: mkN().n` reads from) is owed on
+  its own. A lent literal with no slot is released through its parts only
+  while no part was emptied into it; otherwise its value is in the literal
+  and nothing releases it (`missing drop`), unless the literal is an arm,
+  through nested conditionals, of a conditional stored in a released slot
+  of its own (a conditional pinned before a later argument), which
+  releases what moved into it. The initializer plan records each emptying
+  on the arm that runs it, and the save an owned conditional field or
+  element store keeps (released, or emptied where an arm reading a
+  position of storage or a whole fixed array may be the destination
+  itself). Not
   covered by that check: arguments of a call the type table cannot name (a
   call through a function value, closure or function-typed field, a dot
   intrinsic such as `x.assert(m)`, or a dot call whose name is no function
