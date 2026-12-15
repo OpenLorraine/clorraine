@@ -2155,6 +2155,68 @@ func main(): i32 {
 }
 "#,
     ),
+    (
+        "adopted_literal_conditional_arm_fills",
+        r#"module probe.adoptedliteralconditionalarmfills;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct P { a: String; }
+struct K { p: P; n: i32; }
+struct W { k: K; s: String; }
+struct V { w: W; m: String; }
+func note(t: str): String { return stringOf(t); }
+func mk(take a: String): String { return a; }
+func mkP(t: str): P { return P { a: stringOf(t) }; }
+func mkPP(take a: String): P { return P { a: a }; }
+func cntP(p: P): i32 { return i32(len(p.a)); }
+func cntW(w: W): i32 { return i32(len(w.k.p.a)) + i32(len(w.s)); }
+struct G<T> { v: T; }
+struct GK<T> { g: G<T>; n: i32; }
+struct GW<T> { k: GK<T>; s: String; }
+struct S2 { a: String; }
+struct K2 { s: S2; n: i32; }
+struct W2 { k: K2; s: String; }
+func eatW(take w: W): i32 { return cntW(w); }
+func mkT<T>(take a: T): T { return a; }
+func mkG<T>(take a: T): G<T> { return G<T> { v: a }; }
+func run0(c: bool): void { let t: W = W { k: K { p: c ? mkP("r") : mkPP(note("q")), n: 1 }, s: note("s") }; println($"{t.k.p.a}"); }
+func f1(c: bool): W { return W { k: K { p: c ? mkP("r") : mkPP(note("q")), n: 1 }, s: note("s") }; } func run1(c: bool): void { let t: W = f1(c); println($"{t.k.p.a}"); }
+func run2(c: bool): void { println($"{eatW(W { k: K { p: c ? mkP("r") : mkPP(note("q")), n: 1 }, s: note("s") })}"); }
+func run3(c: bool): void { println($"{cntW(W { k: K { p: c ? mkP("r") : mkPP(note("q")), n: 1 }, s: note("s") })}"); }
+func run4(c: bool): void { let t: W = W { k: K { p: mkP("i"), n: 0 }, s: note("i") }; t = W { k: K { p: c ? mkP("r") : mkPP(note("q")), n: 1 }, s: note("s") }; println($"{t.k.p.a}"); }
+func run5(c: bool): void { W { k: K { p: c ? mkP("r") : mkPP(note("q")), n: 1 }, s: note("s") }; println("d"); }
+func run6(c: bool): void { let i: i32 = 0; while (i < 2) { let t: W = W { k: K { p: c ? mkP("r") : mkPP(note("q")), n: 1 }, s: note("s") }; println($"{t.k.p.a}"); i = i + 1; } }
+func run7(c: bool): void { let t: V = V { w: W { k: K { p: c ? mkP("r") : mkPP(note("q")), n: 1 }, s: note("s") }, m: note("m") }; println($"{t.w.k.p.a}"); }
+func run8(c: bool): void { let t: W2 = W2 { k: K2 { s: c ? S2 { a: note("a") } : S2 { a: mk(note("b")) }, n: 1 }, s: note("s") }; println($"{t.k.s.a}"); }
+func run9(c: bool): void { let y: String = note("y"); let t: W = W { k: K { p: c ? mkPP(mk(y)) : mkPP(note("q")), n: 1 }, s: note("s") }; println($"{t.k.p.a}"); }
+func run10(c: bool): void { let t: W = W { k: K { p: c ? mkPP(note("r")) : (c ? mkP("x") : mkPP(note("q"))), n: 1 }, s: note("s") }; println($"{t.k.p.a}"); }
+func main(): i32 {
+    run0(true);
+    run0(false);
+    run1(true);
+    run1(false);
+    run2(true);
+    run2(false);
+    run3(true);
+    run3(false);
+    run4(true);
+    run4(false);
+    run5(true);
+    run5(false);
+    run6(true);
+    run6(false);
+    run7(true);
+    run7(false);
+    run8(true);
+    run8(false);
+    run9(true);
+    run9(false);
+    run10(true);
+    run10(false);
+    return 0;
+}
+"#,
+    ),
 ];
 
 /// A loop whose step clause calls a function, with an owned `String`

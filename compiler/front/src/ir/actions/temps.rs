@@ -272,7 +272,7 @@ impl Planner<'_, '_, '_> {
         for (block_id, block) in self.graph.blocks.iter().enumerate() {
             for (index, instr) in block.statements.iter().enumerate() {
                 let roots: Vec<bool> = match &instr.statement {
-                    Statement::Assign { .. } | Statement::Discard { .. } => vec![true],
+                    Statement::Assign { .. } | Statement::Adopt { .. } | Statement::Discard { .. } => vec![true],
                     Statement::StorePointer { .. } => vec![false, true],
                     _ => Vec::new(),
                 };
