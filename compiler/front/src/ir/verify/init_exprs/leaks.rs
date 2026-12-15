@@ -1,8 +1,9 @@
-//! The shapes of the known leak of issue #108 the initializer check
-//! exempts: a fresh struct one field of which a view binding keeps without
-//! the struct being released.
+//! The shapes of known leaks the initializer check exempts: a fresh struct
+//! one field of which a view binding keeps without the struct being
+//! released (issue #108), and every temporary of a binding whose declared
+//! type stores a view, kept for the program (issue #109).
 
-use super::{strip_unsafe, Binding, Fate};
+use super::{allow, strip_unsafe, Allow, Binding, Fate};
 use crate::ast::{Expr, ExprKind};
 
 impl Binding<'_> {
@@ -40,9 +41,45 @@ impl Binding<'_> {
         }
     }
 
-    /// True when a conditional's arm is a fresh call or a field chain over
-    /// a fresh root.
+    /// True when a conditional's arm is a fresh call, a field chain over a
+    /// fresh root, or a conditional of such arms.
     fn fresh_arm(&self, arm: &Expr) -> bool {
-        self.is_fresh_call(arm) || (matches!(strip_unsafe(arm).kind, ExprKind::Member { .. }) && self.fresh_root(arm).is_some())
+        let arm = strip_unsafe(arm);
+        match &arm.kind {
+            ExprKind::Member { .. } => self.fresh_root(arm).is_some(),
+            ExprKind::Conditional { then_value, else_value, .. } => self.fresh_arm(then_value) && self.fresh_arm(else_value),
+            _ => self.is_fresh_call(arm),
+        }
+    }
+
+    /// Visits the root a view binding's field read keeps through a struct
+    /// conditional (#108): each fresh call an arm reaches, directly, through
+    /// a field chain or through a nested conditional, may keep a retained
+    /// slot; the conditions are lent.
+    pub(super) fn keep_fresh_roots(&mut self, root: &Expr) {
+        let root = strip_unsafe(root);
+        match &root.kind {
+            ExprKind::Conditional { condition, then_value, else_value } => {
+                self.visit(condition, Fate::Lent);
+                self.keep_fresh_roots(then_value);
+                self.keep_fresh_roots(else_value);
+            }
+            ExprKind::Member { .. } => match self.fresh_root(root) {
+                Some(inner) => self.keep_fresh_roots(inner),
+                None => self.visit(root, Fate::Kept),
+            },
+            _ => self.visit(root, Fate::Kept),
+        }
+    }
+
+    /// What may account for a fresh owner of `fate` besides one release:
+    /// in a binding whose declared type stores a view, the plan keeps every
+    /// temporary it lends for the program, the known leak of issue #109.
+    pub(super) fn allow(&self, fate: Fate) -> Allow {
+        if fate == Fate::Lent && self.keeps_all {
+            Allow::Retained
+        } else {
+            allow(fate)
+        }
     }
 }
