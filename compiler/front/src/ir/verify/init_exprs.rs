@@ -32,18 +32,34 @@
 //!   fields an owning `take` formal consumes while its other owned fields
 //!   remain (`eatS(mkQ2().b, 1)`): the taken field is pinned and the struct
 //!   has no slot.
+//! - a fresh struct one field of which a view binding keeps without the
+//!   struct being released, the known leak of issue #108, is retained: the
+//!   field read in a call argument whose result the binding keeps, in an
+//!   array literal inside a conditional's arm or a nested row, or through a
+//!   struct conditional of fresh calls at the top of the binding
+//!   (`(ok ? mkQ() : mkQ()).p.a`). The plan keeps each such struct in a
+//!   retained slot and never releases its other fields; like the #110
+//!   exemption it holds only while the plan has that slot, and the same
+//!   read at the top of the binding without a conditional (`mkS(1).a`)
+//!   must still release the struct.
 //!
 //! Every other fresh owned value is lent for the duration of the binding's
 //! evaluation and needs an `Owned` slot at its position (its number in the
 //! expression's source pre-order) that the initializer releases exactly
 //! once. A lent literal may instead be released through its parts: then
-//! each owned part it holds is accounted for the same way. A dot call
+//! each owned part it holds is accounted for the same way. A lent literal
+//! released whole releases what moved into it, so a part that moved in
+//! (through a conditional field's chosen arm, a conversion or a projection
+//! too) and has a released slot of its own must have that slot emptied at
+//! the position it moved. A dot call
 //! resolves by its name to a module or imported function whose first formal
 //! is the receiver. A call the type table cannot name (a call through a
 //! function value or a function-typed field, a dot intrinsic) or a formal
 //! whose type depends on a type parameter it cannot instantiate decides
 //! nothing for its arguments; neither does a template placeholder or a
 //! lambda.
+
+mod leaks;
 
 use std::collections::HashMap;
 
@@ -89,8 +105,19 @@ pub(super) fn check(loaded: &Loaded, sema: &SemaOutput, plan: &ActionPlan) -> Re
                 Item::GlobalConst(decl) => (&decl.name, &decl.value),
                 _ => continue,
             };
-            Binding { sema, types: &sema.table, module, numbers: preorder(value), lent: Vec::new() }
-                .run(name, global, value, plan)?;
+            let view = sema.table.global(name, global).is_none_or(|ty| ty.is_unknown() || sema.table.reaches_storage(ty, true));
+            Binding {
+                sema,
+                types: &sema.table,
+                module,
+                numbers: preorder(value),
+                lent: Vec::new(),
+                view,
+                in_rows: false,
+                moving: None,
+                moved: HashMap::new(),
+            }
+            .run(name, global, value, plan)?;
         }
     }
     Ok(())
@@ -127,6 +154,19 @@ struct Binding<'s> {
     numbers: HashMap<usize, u32>,
     /// The lent fresh owners, in source pre-order.
     lent: Vec<Owed>,
+    /// True when the binding holds a view, a pointer or a handle into other
+    /// storage.
+    view: bool,
+    /// True while the visit is inside a conditional's arm or an array
+    /// literal's element.
+    in_rows: bool,
+    /// Set while the visited value moves into the literal around it: the
+    /// position below the visited value the move reads, spelled `.field`,
+    /// or `None` inside it when an index makes it unknown.
+    moving: Option<Option<String>>,
+    /// The fresh owners whose value, or a position of it, moves into the
+    /// literal around them, by position, with the position moved.
+    moved: HashMap<u32, Option<String>>,
 }
 
 impl Binding<'_> {
@@ -154,25 +194,53 @@ impl Binding<'_> {
                 retained: at().any(|slot| slot.kind == SlotKind::Retained),
                 adopted: at().any(|slot| slot.kind == SlotKind::Adopted),
                 any: at().next().is_some(),
+                cleared: at()
+                    .filter(|slot| slot.kind == SlotKind::Owned)
+                    .flat_map(|slot| init.clears().iter().filter(move |clear| clear.slot == slot.id))
+                    .map(|clear| clear.path.clone())
+                    .collect(),
             }
         };
-        fn settle(owed: &Owed, slots: &dyn Fn(u32) -> Slots) -> Result<(), (Invariant, u32)> {
+        fn settle(owed: &Owed, slots: &dyn Fn(u32) -> Slots, moved: &Moved) -> Result<(), (Invariant, u32)> {
             let (at, allow, parts) = match owed {
                 Owed::At(at, allow) => (*at, *allow, None),
                 Owed::Literal(at, allow, parts) => (*at, *allow, Some(parts)),
             };
             let here = slots(at);
             match (here.released, allow, parts) {
+                // A literal released whole releases the parts it holds: a
+                // part moved into it (through a conditional field's chosen
+                // arm too) may keep a released slot of its own only when the
+                // slot is emptied as the part moves on.
+                (Some(1), _, Some(parts)) => parts.iter().try_for_each(|part| consumed(part, slots, moved)),
                 (Some(1), _, _) => Ok(()),
                 (Some(count), _, _) if count > 1 => Err((Invariant::DoubleRelease, at)),
                 (None, Allow::Retained, _) if here.retained => Ok(()),
                 (None, Allow::Unslotted(call), _) if !here.any && slots(call).adopted => Ok(()),
-                (None, _, Some(parts)) => parts.iter().try_for_each(|part| settle(part, slots)),
+                (None, _, Some(parts)) => parts.iter().try_for_each(|part| settle(part, slots, moved)),
                 _ => Err((Invariant::MissingDrop, at)),
             }
         }
+        // A part that moved into the literal leaves its own released slot
+        // emptied at the position it moved; one only lent while the literal
+        // is built (an argument of a call the part is) is released as usual.
+        fn consumed(part: &Owed, slots: &dyn Fn(u32) -> Slots, moved: &Moved) -> Result<(), (Invariant, u32)> {
+            let (at, parts) = match part {
+                Owed::At(at, _) => (*at, None),
+                Owed::Literal(at, _, parts) => (*at, Some(parts)),
+            };
+            let Some(path) = moved.get(&at) else {
+                return Ok(());
+            };
+            let here = slots(at);
+            let emptied = here.cleared.iter().any(|cleared| path.as_ref().is_none_or(|path| path == cleared));
+            if here.released.is_some() && !emptied {
+                return Err((Invariant::DoubleRelease, at));
+            }
+            parts.map_or(Ok(()), |parts| parts.iter().try_for_each(|part| consumed(part, slots, moved)))
+        }
         for owed in &self.lent {
-            if let Err((invariant, occurrence)) = settle(owed, &slots) {
+            if let Err((invariant, occurrence)) = settle(owed, &slots, &self.moved) {
                 let position = format!("initializer {occurrence} slot 0");
                 return Err(Violation { invariant, function, position });
             }
@@ -200,23 +268,31 @@ impl Binding<'_> {
     }
 
     /// Records the fate of a fresh owner with no parts at `expr`.
-    fn fresh(&mut self, expr: &Expr, fate: Fate) {
+    fn fresh(&mut self, expr: &Expr, fate: Fate, moving: Option<Option<String>>) {
         if let Some(at) = self.owed(expr, fate) {
             self.lent.push(Owed::At(at, allow(fate)));
+            if let Some(path) = moving {
+                self.moved.insert(at, path);
+            }
         }
     }
 
-    /// Visits a literal's parts, each with its fate; a lent literal owes
-    /// itself, or every owned part it holds.
-    fn literal(&mut self, expr: &Expr, fate: Fate, parts: Vec<(&Expr, Fate)>) {
+    /// Visits a literal's parts, each with its fate and whether it moves
+    /// into the literal; a lent literal owes itself, or every owned part it
+    /// holds.
+    fn literal(&mut self, expr: &Expr, fate: Fate, moving: Option<Option<String>>, parts: Vec<(&Expr, Fate, bool)>) {
         let owed = self.owed(expr, fate);
         let start = self.lent.len();
-        for (part, fate) in parts {
+        for (part, fate, moves) in parts {
+            self.moving = moves.then(|| Some(String::new()));
             self.visit(part, fate);
         }
         if let Some(at) = owed {
             let parts = self.lent.split_off(start);
             self.lent.push(Owed::Literal(at, allow(fate), parts));
+            if let Some(path) = moving {
+                self.moved.insert(at, path);
+            }
         }
     }
 
@@ -224,8 +300,7 @@ impl Binding<'_> {
     /// own fate is `fate`: moved where the slot owns, kept by a view
     /// otherwise.
     fn part(&self, slot: Option<Ty>, fate: Fate) -> Fate {
-        let owning = slot.is_none_or(|ty| ty.is_unknown() || crate::types::contains_param(&ty) || owns(self.types, &ty));
-        match (owning, fate) {
+        match (self.slot_owns(&slot), fate) {
             (true, Fate::Bound) => Fate::Bound,
             (true, Fate::Moved | Fate::Taken) => Fate::Moved,
             // The parts of a lent literal are released with it.
@@ -237,22 +312,38 @@ impl Binding<'_> {
         }
     }
 
+    /// True when a literal's slot of type `slot` owns what it holds.
+    fn slot_owns(&self, slot: &Option<Ty>) -> bool {
+        slot.as_ref().is_none_or(|ty| ty.is_unknown() || crate::types::contains_param(ty) || owns(self.types, ty))
+    }
+
     fn visit(&mut self, expr: &Expr, fate: Fate) {
         let expr = strip_unsafe(expr);
+        // Only the value itself, through conditionals, conversions and
+        // projections, moves on; its other parts do not.
+        let moving = self.moving.take();
         match &expr.kind {
             ExprKind::Conditional { condition, then_value, else_value } => {
                 self.visit(condition, Fate::Lent);
+                let rows = std::mem::replace(&mut self.in_rows, true);
+                self.moving = moving.clone();
                 self.visit(then_value, fate);
+                self.moving = moving;
                 self.visit(else_value, fate);
+                self.in_rows = rows;
             }
-            ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => self.visit(value, fate),
+            ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => {
+                self.moving = moving;
+                self.visit(value, fate);
+            }
             ExprKind::Call { args, .. } if self.sema.type_casts.contains(&(expr as *const Expr as usize)) => {
                 for arg in args {
+                    self.moving = moving.clone();
                     self.visit(&arg.value, fate);
                 }
             }
             ExprKind::Call { callee, type_args, args } => {
-                self.fresh(expr, fate);
+                self.fresh(expr, fate, moving);
                 let key = expr as *const Expr as usize;
                 // A dot call the checker read as an intrinsic decides nothing.
                 if self.sema.dot_intrinsic_calls.contains(&key) || self.sema.volatile_dot_calls.contains(&key) {
@@ -297,7 +388,10 @@ impl Binding<'_> {
                 let offset = fates.len().saturating_sub(args.len());
                 for (index, arg) in args.iter().enumerate() {
                     let fate = fates.get(offset + index).copied().unwrap_or(Fate::Unknown);
-                    self.visit(&arg.value, fate);
+                    match self.unreleased_root(&arg.value, fate) {
+                        Some(root) => self.visit(root, Fate::Kept),
+                        None => self.visit(&arg.value, fate),
+                    }
                 }
             }
             ExprKind::IntrinsicCall { args, .. } => {
@@ -306,7 +400,7 @@ impl Binding<'_> {
                 }
             }
             ExprKind::Template(pieces) => {
-                self.fresh(expr, fate);
+                self.fresh(expr, fate, moving);
                 for piece in pieces {
                     if let crate::ast::TemplatePiece::Placeholder(inner) = piece {
                         self.visit(inner, Fate::Unknown);
@@ -317,18 +411,46 @@ impl Binding<'_> {
                 let ty = self.ty(expr);
                 let parts = fields
                     .iter()
-                    .map(|field| (&field.value, self.part(self.types.instance_field(&ty, &field.name), fate)))
+                    .map(|field| {
+                        let slot = self.types.instance_field(&ty, &field.name);
+                        (&field.value, self.part(slot.clone(), fate), self.slot_owns(&slot))
+                    })
                     .collect();
-                self.literal(expr, fate, parts);
+                self.literal(expr, fate, moving, parts);
             }
             ExprKind::ArrayLiteral { elements, fill } => {
                 let element = match self.ty(expr).kind {
                     TyKind::Array { element, .. } => Some(*element),
                     _ => None,
                 };
+                let moves = self.slot_owns(&element);
                 let part = self.part(element, fate);
-                let parts = elements.iter().chain(fill.as_deref()).map(|element| (element, part)).collect();
-                self.literal(expr, fate, parts);
+                // An element read from a fresh struct in a conditional's array
+                // arm or in a nested row leaves the struct unreleased (#108).
+                let rows = self.in_rows;
+                let parts = elements
+                    .iter()
+                    .chain(fill.as_deref())
+                    .map(|element| match self.unreleased_root(element, part).filter(|_| rows) {
+                        Some(root) => (root, Fate::Kept, false),
+                        None => (element, part, moves),
+                    })
+                    .collect();
+                let rows = std::mem::replace(&mut self.in_rows, true);
+                self.literal(expr, fate, moving, parts);
+                self.in_rows = rows;
+            }
+            // A field read through a struct conditional of fresh calls that
+            // a view binding keeps leaves the chosen struct unreleased
+            // (#108).
+            ExprKind::Member { .. }
+                if fate == Fate::Bound
+                    && self.view
+                    && self.fresh_root(expr).is_some_and(|root| matches!(strip_unsafe(root).kind, ExprKind::Conditional { .. })) =>
+            {
+                if let Some(root) = self.fresh_root(expr) {
+                    self.visit(root, Fate::Kept);
+                }
             }
             // A projection reads part of its base; the rest is released.
             ExprKind::Member { base, name } => {
@@ -351,10 +473,12 @@ impl Binding<'_> {
                         projected = Fate::Unreleased(at);
                     }
                 }
+                self.moving = moving.map(|below| below.map(|below| format!(".{name}{below}")));
                 self.visit(base, projected);
             }
             ExprKind::Index { base, index } => {
                 let fate = self.projected(expr, fate, || true);
+                self.moving = moving.map(|_| None);
                 self.visit(base, fate);
                 self.visit(index, Fate::Lent);
             }
@@ -509,7 +633,14 @@ struct Slots {
     adopted: bool,
     /// Any slot is there.
     any: bool,
+    /// The positions below an owned slot there that are emptied, `""` for
+    /// the whole value: what moved on.
+    cleared: Vec<String>,
 }
+
+/// The fresh owners that move into the literal around them, by position,
+/// with the position below them moved (`None` when unknown).
+type Moved = HashMap<u32, Option<String>>;
 
 /// The expression below any `unsafe` wrappers.
 fn strip_unsafe(mut expr: &Expr) -> &Expr {
