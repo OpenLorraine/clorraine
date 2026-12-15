@@ -5,6 +5,7 @@
 
 use super::{allow, strip_unsafe, Allow, Binding, Fate};
 use crate::ast::{Expr, ExprKind};
+use crate::types::TyKind;
 
 impl Binding<'_> {
     /// The fresh struct a retained field read takes its value from, when
@@ -70,6 +71,35 @@ impl Binding<'_> {
             },
             _ => self.visit(root, Fate::Kept),
         }
+    }
+
+    /// The fresh call at the root of a field chain an owning `take` formal
+    /// consumes, when some link of the chain leaves other owned fields
+    /// behind: the plan pins the taken value (or the conditional of the
+    /// formal it is an arm of) in an adopted slot and leaves the struct
+    /// unreleased, the known leak of issue #110 (`eatS(mkQ2().b, 1)`,
+    /// `eatP(mkQ2().q.p)`).
+    pub(super) fn taken_chain_root<'e>(&self, expr: &'e Expr) -> Option<&'e Expr> {
+        let mut node = strip_unsafe(expr);
+        let mut rest = false;
+        while let ExprKind::Member { base, name } = &node.kind {
+            rest |= self.leaves_rest(base, name);
+            node = strip_unsafe(base);
+        }
+        (rest && self.is_fresh_call(node)).then_some(node)
+    }
+
+    /// True when reading field `name` of `base` leaves another field of the
+    /// struct that owns, or one whose type is unknown.
+    pub(super) fn leaves_rest(&self, base: &Expr, name: &str) -> bool {
+        let base_ty = self.ty(base);
+        let TyKind::Struct(record, _) = &base_ty.kind else {
+            return true;
+        };
+        let fields = self.types.struct_fields(record).map(<[_]>::to_vec).unwrap_or_default();
+        fields
+            .iter()
+            .any(|(field, _)| field != name && self.types.instance_field(&base_ty, field).is_none_or(|ty| self.owning(&ty)))
     }
 
     /// What may account for a fresh owner of `fate` besides one release:

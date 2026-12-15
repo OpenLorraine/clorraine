@@ -2820,12 +2820,19 @@ Seeds in `seeds_leaks.rs`, all red at `a73d93f1`:
 
 The #110 row is widened.
 
-A field chain is outside the documented #110 shape and still stops the
+A field chain is outside the documented #110 shape and still stopped the
 debug verifier, as at `a73d93f1`:
 - `eatP(mkQ2().q.p)`, plain or in an arm, leaks 22 bytes;
 - `eatP(okG ? mkQ().p : mkQ2().q.p)`.
 
-It needs an owner ruling.
+Owner ruling: the same #110 defect. The exemption now covers field chains
+of a fresh call: plain, in a conditional's arm, and mixed with a single
+field in the other arm. It applies while some link leaves other owned
+fields behind and the plan pins the taken value or the conditional. The
+#110 row now names a field or field chain. Three more seeds in
+`seeds_leaks.rs` (red at `a73d93f1`): the shapes verify clean, each without
+its pin is reported, and the chain lent to `cntP` must still release
+`mkQ2()`. The C does not change.
 
 ### SR-050: #136 outside `return`
 

@@ -31,9 +31,10 @@
 //!   pinned is reported. The same holds for a fresh struct one of whose
 //!   fields an owning `take` formal consumes while its other owned fields
 //!   remain (`eatS(mkQ2().b, 1)`): the taken field is pinned and the struct
-//!   has no slot. Reached through the arms of a conditional the formal
-//!   consumes (`eatP(ok ? mkQ().p : P { … })`), the conditional is pinned
-//!   instead; a field chain (`mkQ2().q.p`) is not exempt.
+//!   has no slot. The same holds for a field chain of a fresh struct
+//!   (`eatP(mkQ2().q.p)`), and reached through the arms of a conditional
+//!   the formal consumes (`eatP(ok ? mkQ().p : mkQ2().q.p)`) the
+//!   conditional is pinned instead.
 //! - a fresh struct one field of which a view binding keeps without the
 //!   struct being released, the known leak of issue #108, is retained: the
 //!   field read in a call argument whose result the binding keeps, in an
@@ -457,27 +458,17 @@ impl Binding<'_> {
             }
             // A projection reads part of its base; the rest is released.
             ExprKind::Member { base, name } => {
-                let mut projected = self.projected(expr, fate, || {
-                    let base_ty = self.ty(base);
-                    let TyKind::Struct(record, _) = &base_ty.kind else {
-                        return true;
-                    };
-                    let fields = self.types.struct_fields(record).map(<[_]>::to_vec).unwrap_or_default();
-                    fields.iter().any(|(field, _)| {
-                        field != name && self.types.instance_field(&base_ty, field).is_none_or(|ty| self.owning(&ty))
-                    })
-                });
-                // A field of a fresh struct taken by an owning `take` formal
-                // while the struct's other owned fields remain: the plan pins
-                // the taken field in an adopted slot and leaves the struct
-                // unreleased, the known leak of issue #110. Reached through
-                // the arms of a conditional the formal takes, the plan pins
-                // that conditional instead.
-                if fate == Fate::Taken && projected == Fate::Lent && self.is_fresh_call(base) {
-                    if let Some(at) = taken_through.or_else(|| self.numbers.get(&(expr as *const Expr as usize)).copied()) {
-                        projected = Fate::Unreleased(at);
+                // A field or field chain of a fresh struct taken by an owning
+                // `take` formal while other owned fields remain (#110).
+                if fate == Fate::Taken {
+                    if let Some(root) = self.taken_chain_root(expr) {
+                        if let Some(at) = taken_through.or_else(|| self.numbers.get(&(expr as *const Expr as usize)).copied()) {
+                            self.visit(root, Fate::Unreleased(at));
+                            return;
+                        }
                     }
                 }
+                let projected = self.projected(expr, fate, || self.leaves_rest(base, name));
                 self.moving = moving.map(|below| below.map(|below| format!(".{name}{below}")));
                 self.visit(base, projected);
             }
