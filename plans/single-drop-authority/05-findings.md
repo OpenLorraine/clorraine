@@ -3351,3 +3351,22 @@ Debug `clc` built at `c84cfc85` (tree `d0b1e8f1`), every compile with
 
 This is the evidence the switch is measured against; the comparison is retired
 with its legacy sites in 6.2.6.
+
+Reference for the post-switch comparison (kept under `build/frozen-g2/`,
+which is ignored):
+
+- Commit `c84cfc85`, tree `d0b1e8f1fdfc18a1362ed1a2933b65b2392fd439`; debug
+  `clc` sha256 `3fa6395dccab89edec6756a1f83fd0439d89d67a64e250166611c0f9c6909d79` (`build/frozen-g2/clc-debug-c84cfc85`).
+- Replay from the repository root at that commit, with
+  `CLORRAINE_SHADOW_CLEANUP=1` set by the scripts:
+  - `python3 build/frozen-g2/verify_sweep.py CLC OUT` (embedded programs of
+    `compiler/tests/*.rs` in sorted file order, raw-string order within a file);
+  - `python3 build/frozen-g2/vcorpus_sh.py CLC OUT` (`tools/emission`
+    `enumerate_inputs` and `plan_jobs` over the four profiles);
+  - `python3 build/frozen-g2/vfuzz_sh.py CLC OUT 256` (fuzzer generator seeds
+    0-255);
+  - `cargo test -p clc --test shadow_replay_spec_test -- --include-ignored`.
+- Script hashes:
+  - `ffe6964fefe3afbbeff24af4a49de5eecc5833447eace934d806b5f72731dede` build/frozen-g2/vcorpus_sh.py
+  - `6354e5f614d35bb000a68807bd9c23f300b11cd6ef3acffd597b5c77d87add8f` build/frozen-g2/verify_sweep.py
+  - `11eda03049d51797f1831f0f18015a4bf33b52ca076c30ef0021cde1754f854f` build/frozen-g2/vfuzz_sh.py
