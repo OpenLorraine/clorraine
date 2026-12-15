@@ -621,8 +621,9 @@ fn with_view_forwarder(tree: &Tree) -> Tree {
 }
 
 /// The tree with a renamed public method forwarding `duplicable` added to
-/// the front end's `Ty`, which the facade re-exports, and recorded as an
-/// `ir` member.
+/// the front end's `Ty`, which the facade re-exports and the backend keeps
+/// using, and recorded as an `ir` member. Its signature names only `Ty`, so
+/// the injection depends on no other facade item.
 fn with_raw_forwarder(tree: &Tree) -> Tree {
     let mut mutated = tree.clone();
     let index = index(&tree.front);
@@ -631,7 +632,7 @@ fn with_raw_forwarder(tree: &Tree) -> Tree {
     let home = index.items.get(&name).and_then(|defs| defs.iter().find(|def| within(&def.module))).map(|def| def.module.clone()).expect("Ty is defined");
     let source = mutated.front.iter_mut().find(|(module, _)| *module == home).map(|(_, source)| source).expect("Ty's module");
     source.push_str(&format!(
-        "\nimpl {name} {{\n    /// Whether this value is plain.\n    pub fn plain_in(&self, facts: &crate::ir::ModifyFacts) -> bool {{\n        facts.duplicable(self)\n    }}\n}}\n"
+        "\nimpl {name} {{\n    /// Whether this value is plain.\n    pub fn plain_in(&self, within: &{name}) -> bool {{\n        within.duplicable(self)\n    }}\n}}\n"
     ));
     mutated.record = with_entry(&tree.record, "member", IR, "backend::types::Ty::plain_in");
     mutated
