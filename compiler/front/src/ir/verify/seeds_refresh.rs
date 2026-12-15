@@ -1,8 +1,10 @@
 //! Seeded defects in taking a save anew: a right side whose evaluation may
 //! change the saved destination (it moves part of it out through a
-//! materialized conditional, or lends it writably to a `borrow` callee)
-//! leaves the save holding a value the destination no longer has, so the
-//! save must be taken anew right before the store (#324, #325).
+//! materialized conditional or into a call argument's literal, or lends it
+//! writably to a `borrow` callee) leaves the save holding a value the
+//! destination no longer has, so the save must be taken anew right before
+//! the store (#324, #325). The verifier derives those changes on its own, so
+//! each seed holds whatever the planner's trigger decides.
 
 use super::seeds::{caught, clean, sites};
 use super::tests::{seeded, Fixture};
@@ -19,6 +21,7 @@ struct Pair { a: String; b: String; }
 func mkP(): Pair { return Pair { a: stringOf("m1"), b: stringOf("m2") }; }
 func bump(borrow p: Pair): String { p.b = stringOf("new"); return stringOf("r"); }
 func rebuild(borrow p: Pair): Pair { p.b = stringOf("new"); return Pair { a: stringOf("ra"), b: clone(p.b) }; }
+func look(const p: Pair): String { return clone(p.a); }
 "#;
 
 /// A program whose `t::f` runs `statement` on a pair `p` and a pair array
@@ -106,6 +109,28 @@ fn a_call_arm_lending_the_destination_writably_must_take_the_save_anew() {
 #[test]
 fn a_call_arm_lending_an_element_of_the_destination_array_must_take_the_save_anew() {
     arm_refresh_is_required("xs[i] = ok ? rebuild(xs[0]) : mkP();");
+}
+
+/// A literal arm passing a literal that moves a field of the destination to
+/// a `const` call: the verifier derives the move itself, so the arm must
+/// take the save anew whatever the planner's own trigger decides.
+#[test]
+fn an_arm_moving_into_a_call_argument_literal_must_take_the_save_anew() {
+    arm_refresh_is_required(r#"p = ok ? Pair { a: look(Pair { a: p.b, b: stringOf("x") }), b: stringOf("y") } : mkP();"#);
+}
+
+/// A call arm through a func-typed local lending the destination: the
+/// verifier reads the lend from the lowering's call record.
+#[test]
+fn a_call_arm_through_a_func_typed_local_must_take_the_save_anew() {
+    arm_refresh_is_required("let fv: func(borrow Pair): Pair = rebuild; p = ok ? fv(p) : mkP();");
+}
+
+/// An array-literal arm of a fixed-array destination lending one of its
+/// elements to a `borrow` callee.
+#[test]
+fn a_fixed_array_literal_arm_lending_the_destination_must_take_the_save_anew() {
+    arm_refresh_is_required(r#"xs = ok ? [mkP(), Pair { a: bump(xs[0]), b: stringOf("y") }] : [mkP(), mkP()];"#);
 }
 
 /// A whole right side that is a call lending the destination: the save

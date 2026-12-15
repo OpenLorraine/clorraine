@@ -39,7 +39,7 @@ pub struct ModifyFacts<'f> {
 /// let refresh = arm_may_modify(arm, &destination, &facts);
 /// ```
 pub fn arm_may_modify(arm: &Value, destination: &Place, facts: &ModifyFacts<'_>) -> bool {
-    moves_from(arm, destination, facts.owns) || lends_writably(arm, destination, facts)
+    moves_from(arm, destination, facts) || lends_writably(arm, destination, facts)
 }
 
 /// For the lambda at `site`, whether each capture, in order, is a writable
@@ -64,14 +64,15 @@ pub fn stored_place(pointer: &Value) -> Option<Place> {
 }
 
 /// The parameter modes of a call or closure call, one per argument: a call
-/// through a func value takes them from the value's function type, and a
-/// named call from the declaration the emitter resolves the name to (the
-/// module-qualified function, the caller's own, an imported one, else the
-/// only function of that name).
+/// through a func value, or through a func-typed local or parameter of
+/// `function`, takes them from that function type, and a named call from the
+/// declaration the emitter resolves the name to (the module-qualified
+/// function, the caller's own, an imported one, else the only function of
+/// that name).
 pub(crate) fn call_modes(
     types: &crate::types::TypeTable,
     loaded: Option<&crate::load::Loaded>,
-    module: &str,
+    function: &super::Function,
     call: &Value,
 ) -> Option<Vec<Mode>> {
     let from_type = |callable: &Value| match &callable.ty.kind {
@@ -84,6 +85,21 @@ pub(crate) fn call_modes(
             receiver: Some(callable), ..
         } => from_type(callable),
         ValueKind::Call { callee, .. } => {
+            // A func-typed local or parameter shadows a function of the same
+            // name; the call names it by its IR spelling.
+            let binding = function
+                .locals
+                .iter()
+                .map(|local| (&local.name, &local.ty))
+                .chain(function.params.iter().map(|param| (&param.name, &param.ty)))
+                .find(|(name, _)| *name == callee);
+            if let Some((_, ty)) = binding {
+                return match &ty.kind {
+                    crate::types::TyKind::Func(signature) => Some(signature.params.iter().map(|param| param.mode).collect()),
+                    _ => None,
+                };
+            }
+            let module = function.module.as_str();
             let signature = if let Some((qualifier, simple)) = callee.rsplit_once('.') {
                 types.function(qualifier, simple)
             } else if let Some(found) = types.function(module, callee) {
@@ -107,28 +123,55 @@ pub(crate) fn call_modes(
     }
 }
 
-/// True when storing `value` moves an owned part of `destination` out of it:
-/// a place read in a moving position (a literal field or element, an arm of
-/// a conditional, the value a materialization fills) that names storage
+/// True when evaluating `value` moves an owned part of `destination` out of
+/// it: a place read in a moving position (a literal field or element, an arm
+/// of a conditional in a moving position, the value a materialization fills,
+/// a non-place argument a `take` formal consumes) that names storage
 /// overlapping the destination, or a projection of such a materialization.
-fn moves_from(value: &Value, destination: &Place, owns: &dyn Fn(&Value) -> bool) -> bool {
+/// Every evaluated position is searched, call arguments included, so a
+/// literal passed to a call moves its fields as any literal does. A `take`
+/// of a plain place is not counted: its move-out empties the saved range on
+/// its own.
+fn moves_from(value: &Value, destination: &Place, facts: &ModifyFacts<'_>) -> bool {
+    moves_in(value, true, destination, facts)
+}
+
+/// [`moves_from`] for a value evaluated in a moving position or not.
+fn moves_in(value: &Value, moving: bool, destination: &Place, facts: &ModifyFacts<'_>) -> bool {
+    let within = |value: &Value, moving: bool| moves_in(value, moving, destination, facts);
+    // A call's arguments move only where a `take` formal consumes them.
+    let arguments = |call: &Value, args: &[Value]| {
+        let modes = (facts.modes)(call).unwrap_or_default();
+        args.iter().enumerate().any(|(index, arg)| {
+            let taken = modes.get(index) == Some(&Mode::Take);
+            !(taken && named_place(arg).is_some()) && within(arg, taken)
+        })
+    };
     match &value.kind {
-        ValueKind::StructLit { fields, .. } => fields.iter().any(|(_, field)| moves_from(field, destination, owns)),
-        ValueKind::ArrayLit { elements, fill } => elements
-            .iter()
-            .chain(fill.as_deref())
-            .any(|element| moves_from(element, destination, owns)),
+        ValueKind::StructLit { fields, .. } => fields.iter().any(|(_, field)| within(field, true)),
+        ValueKind::ArrayLit { elements, fill } => elements.iter().chain(fill.as_deref()).any(|element| within(element, true)),
         ValueKind::Conditional {
-            then_value, else_value, ..
-        } => moves_from(then_value, destination, owns) || moves_from(else_value, destination, owns),
-        ValueKind::Materialize { value: inner, .. } => moves_from(inner, destination, owns),
+            condition,
+            then_value,
+            else_value,
+        } => within(condition, false) || within(then_value, moving) || within(else_value, moving),
+        ValueKind::Materialize { value: inner, .. } => within(inner, moving),
+        ValueKind::Call { args, receiver, .. } => {
+            receiver.as_deref().is_some_and(|receiver| within(receiver, false)) || arguments(value, args)
+        }
+        ValueKind::ClosureCall { callable, args } => within(callable, false) || arguments(value, args),
+        // A closure's captures are copies or addresses, never moves.
+        ValueKind::Closure { .. } => false,
         _ => match named_place(value) {
-            Some(place) => overlaps(&place, destination) && owns(value),
+            Some(place) => moving && overlaps(&place, destination) && (facts.owns)(value),
             // A field or element of a materialized value moves the whole
             // materialized value out of its sources first.
-            None => projection_root(value)
-                .filter(|root| matches!(root.kind, ValueKind::Materialize { .. }))
-                .is_some_and(|root| moves_from(root, destination, owns)),
+            None => match projection_root(value) {
+                Some(root) if matches!(root.kind, ValueKind::Materialize { .. }) => {
+                    within(root, moving) || children(value).into_iter().skip(1).any(|child| within(child, false))
+                }
+                _ => children(value).into_iter().any(|child| within(child, false)),
+            },
         },
     }
 }

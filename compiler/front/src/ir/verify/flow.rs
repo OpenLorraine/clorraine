@@ -125,8 +125,6 @@ pub(super) struct Checker<'c> {
     /// The roots of the places whose address the body takes: no branch fact
     /// is kept about them.
     pub(super) escaping: BTreeSet<String>,
-    /// The loaded program, for resolving a called name to its declaration.
-    pub(super) loaded: Option<&'c crate::load::Loaded>,
     /// The lambda sites, with how each captures its bindings.
     pub(super) closures: Option<&'c BTreeMap<usize, crate::types::ClosureSite>>,
     /// The places at the entry.
@@ -226,7 +224,6 @@ impl<'c> Checker<'c> {
             out_slots: Vec::new(),
             escaping: Self::address_taken(graph),
             fills: BTreeMap::new(),
-            loaded: None,
             closures: None,
             initial: Places::default(),
             limit: STEP_LIMIT,
@@ -387,11 +384,9 @@ impl<'c> Checker<'c> {
         self
     }
 
-    /// Resolves called names against the loaded program's imports, and
-    /// reads lambda captures from the checker's records.
-    pub(super) fn with_source(mut self, source: Option<(&'c crate::load::Loaded, &'c crate::sema::SemaOutput)>) -> Self {
-        self.loaded = source.map(|(loaded, _)| loaded);
-        self.closures = source.map(|(_, sema)| &sema.closures);
+    /// Reads lambda captures from the checker's records.
+    pub(super) fn with_sema(mut self, sema: Option<&'c crate::sema::SemaOutput>) -> Self {
+        self.closures = sema.map(|sema| &sema.closures);
         self
     }
 
@@ -566,18 +561,6 @@ impl<'c> Checker<'c> {
             Statement::StorePointer { pointer, .. } => Some((crate::ir::stored_place(pointer)?, vec![1])),
             _ => None,
         }
-    }
-
-    /// True when evaluating `value` may change storage overlapping
-    /// `destination` before it is stored: it moves an owned part out, or
-    /// lends one writably.
-    pub(super) fn may_modify(&self, value: &Value, destination: &Place) -> bool {
-        let facts = crate::ir::ModifyFacts {
-            owns: &|value| owns(self.types, &self.slots.value_type(value)),
-            modes: &|call| crate::ir::call_modes(self.types, self.loaded, &self.graph.module, call),
-            writable_captures: &|site| self.closures.map(|closures| crate::ir::writable_captures(closures, site)).unwrap_or_default(),
-        };
-        crate::ir::arm_may_modify(value, destination, &facts)
     }
 
     /// The tracked place a graph place names, and whether it is reached

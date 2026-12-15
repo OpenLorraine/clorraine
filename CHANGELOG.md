@@ -22,10 +22,17 @@
   and the whole-call form `p = rebuild(p);`, also as a method call), the
   destination's address passed in the right side (`rawBump(&p)`), or a
   lambda that captures it with `[borrow p]`. The same holds for a field or
-  element destination (`bx.p = rebuild(bx.p);`, `xs[i] = rebuild(xs[0]);`).
-  The old value was saved before the right side ran and released after the
-  store, so the field the callee replaced was released twice (a double
-  free) (#325).
+  element destination (`bx.p = rebuild(bx.p);`, `xs[i] = rebuild(xs[0]);`),
+  for a call through a func-typed local or parameter
+  (`let fv: func(borrow Pair): Pair = rebuild; p = fv(p);`), and for a
+  fixed-array destination whose array-literal or call arm lends it
+  (`xs = ok ? [mkP(), Pair { a: bump(xs[0]), … }] : …;`,
+  `v = ok ? redo(v) : …;`, also a fixed-array field or element). An arm
+  that moves a field of the destination into a literal it passes to a call
+  (`a: look(Pair { a: p.b, … })`, `a: first([p.b, …])`) keeps the moved
+  value too. The old value was saved before the right side ran and released
+  after the store, so the field the callee replaced or the arm moved was
+  released twice (a double free) (#325).
 - A store whose right side reads a projection through a raw pointer
   (`p.s = clone(r.s)`, `w.xs = p.xs`, `w.xs = (*p).xs`) into storage whose
   address the function takes keeps the old value until the store and

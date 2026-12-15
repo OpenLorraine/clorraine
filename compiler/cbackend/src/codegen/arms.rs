@@ -12,7 +12,7 @@
 use clc_front::backend::ir::{Place, Value, ValueKind};
 use clc_front::backend::types::{CaptureMode, Ty, TyKind};
 
-use super::function::{arm_is_projected_place, target_object_text};
+use super::function::{arm_is_projected_place, target_object_text, ArrayTarget};
 use super::types::declarator;
 use super::Emitter;
 
@@ -167,6 +167,17 @@ impl Emitter<'_> {
         }
     }
 
+    /// Takes a fixed-array save anew from its destination right before an
+    /// arm that may have changed the destination is copied in.
+    pub(super) fn refresh_array_save(&mut self, arm: &Value, target: &ArrayTarget, save: Option<&str>) {
+        if let Some(save) = self.refreshed_save(arm, &target.text, save) {
+            self.push(&format!(
+                "                memcpy(&({save}), {}, {});",
+                target.address, target.bytes
+            ));
+        }
+    }
+
     /// The save an arm takes anew right before its store: the statement's
     /// save, when the arm stores into the statement's own destination and
     /// its evaluation may change that destination (#324, #325).
@@ -201,8 +212,9 @@ impl Emitter<'_> {
     }
 
     /// The parameter modes of a call or closure call, one per argument: a
-    /// call through a func value from its function type, a named call from
-    /// the declaration it resolves to.
+    /// call through a func value, or through a func-typed local or
+    /// parameter, from its function type, a named call from the declaration
+    /// it resolves to.
     fn call_modes(&self, call: &Value) -> Option<Vec<clc_front::backend::ast::Mode>> {
         let from_type = |callable: &Value| match &callable.ty.kind {
             TyKind::Func(signature) => Some(signature.params.iter().map(|param| param.mode).collect()),
@@ -214,9 +226,26 @@ impl Emitter<'_> {
                 receiver: Some(callable),
                 ..
             } => from_type(callable),
-            ValueKind::Call { callee, .. } => self
-                .resolve_function(callee)
-                .map(|info| info.decl.params.iter().map(|param| param.mode).collect()),
+            ValueKind::Call { callee, .. } => {
+                // A func-typed local or parameter shadows a function of the
+                // same name; the call names it by its IR spelling.
+                let binding = self.function.and_then(|function| {
+                    function
+                        .locals
+                        .iter()
+                        .map(|local| (&local.name, &local.ty))
+                        .chain(function.params.iter().map(|param| (&param.name, &param.ty)))
+                        .find(|(name, _)| *name == callee)
+                });
+                if let Some((_, ty)) = binding {
+                    return match &ty.kind {
+                        TyKind::Func(signature) => Some(signature.params.iter().map(|param| param.mode).collect()),
+                        _ => None,
+                    };
+                }
+                self.resolve_function(callee)
+                    .map(|info| info.decl.params.iter().map(|param| param.mode).collect())
+            }
             _ => None,
         }
     }

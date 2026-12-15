@@ -256,17 +256,27 @@ leaves the save stale: it still holds the moved part. The arm must take the
 save anew from the destination before it stores (a `SaveOld` of its own
 destination, which refreshes the enclosing site's save), so the save
 releases only what was not moved (#324). The same holds when the arm's
-evaluation may change the destination in any way the shared predicate
-`arm_may_modify` sees: a move out through a materialized conditional or a
-projection of one, a `borrow` argument naming the destination or a part of
-it, or its address taken (#325). The verifier asks that predicate
-independently of the plan (with the callee modes from the type table and
-the program's imports): an arm of an assigned or pointer-stored conditional
-that may change the destination leaves the save stale at its destination
-store unless it took the save anew first, and so does a whole call stored
-with a save unless the save is taken again right before the store.
-Releasing a stale save is a `double release`. A `take` that consumes part
-of the saved value is its fill's work and is not affected.
+evaluation may change the destination in any other way: a move out
+through a materialized conditional or a projection of one, a move into a
+literal, array or conditional passed as a call argument, a `borrow`
+argument naming the destination or a part of it (also through a func-typed
+local, parameter or field), its address taken, or a `[borrow]` lambda
+capture of it (#325). An array-literal or call arm of a fixed-array
+destination takes the save anew the same way. The planner and the emitter
+decide this with one shared predicate (`arm_may_modify`). The verifier
+derives it on its own and never calls that predicate: moves from the
+graph (owned places read where the evaluated value takes them over: literal
+fields and elements, conditional arms in such a position, fills, non-place
+`take` arguments), writable lends from the lowering's call records
+(`origins.calls` modes of a declared function or a func-typed binding; an
+`ffi` callee takes its arguments by value), addresses taken, and the
+checker's capture modes. An arm of an assigned or pointer-stored
+conditional that may change the destination leaves the save stale at its
+destination store unless it took the save anew first, and so does a whole
+call stored with a save unless the save is taken again right before the
+store. Releasing a stale save is a `double release`. A `take` of a plain
+place that consumes part of the saved value is its fill's work and is not
+counted.
 
 * Check source reads before transfer, then require physical emptying before
   subsequent cleanup where the transferred storage survives. A moved-empty

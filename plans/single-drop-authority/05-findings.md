@@ -2032,3 +2032,171 @@ Known limitations: the #324 rows stay removed (the materialized shapes are
 fixed). A narrowed #325 row records the raw pointer taken before the
 statement. The #110 row is unchanged (the leak stays; only the verifier's
 exemption now matches it).
+
+## Review fixes, writable lends round 2
+
+The semantics re-check of `3558d63f` closed SR-028 to SR-030 and found two
+more defects in the shared trigger, one in its verifier check, and two
+existing issues. The emission-integrity audit of `d67c0f4e..3558d63f` was
+clean for its range and found two more #325 shapes already present at
+`d67c0f4e`; the owner folded them into the approved correction.
+
+### SR-031: moves into a call argument's literal
+
+`p = ok ? Pair { a: look(Pair { a: p.b, b: note("x") }), … } : …;` (`look`
+takes a `const`), the same with `eatP(take q: Pair)`, and `a: first([p.b,
+note("e")])` were double frees in release while debug and shadow stayed
+silent: `moves_from` did not look inside call arguments. It now searches
+every evaluated position with a "moving" flag. Literal fields and elements
+are moving positions. A conditional's arms inherit the flag and its
+condition does not. A fill inherits it, and so does a field or element of a
+fill. A call argument moves only where a `take` formal consumes it, except a
+`take` of a plain place, which is the fill's own move-out. Every other
+argument is searched as a read, so a literal inside it still moves its
+fields.
+
+### Verifier independence
+
+The verifier's stale-save rule no longer calls the shared predicate.
+`verify/changes.rs` derives the change on its own:
+- moves, from the graph: owned places read where the evaluated value takes
+  them over (literal fields and elements, conditional arms in such a
+  position, fills and their selections, non-place `take` arguments);
+- writable lends, from the lowering's call records: the `origins.calls`
+  modes of a call of the same callee and arity, for a declared function or
+  a func-typed binding (an `ffi` callee takes its arguments by value),
+  and from the function type of a func value;
+- an address taken of the destination;
+- a `[borrow]` capture, from the checker's capture modes.
+
+Places compare by base, fields and constant indexes, with their own
+spelling, not the shared predicate's. Before this round, the verifier with
+its own derivation already stopped the debug compiler on the P2 programs
+below, which the shared predicate missed.
+
+Sweeping for false positives found one: `f = Dup(borrow f)` with an `ffi`
+`Dup` (`codegen_run_spec_test`, `rv431`). The `ffi` ABI passes `f` by value,
+so nothing changes. Recorded modes now count only for a declared function or
+a func-typed binding, which is what the emitter treats as passing by
+address.
+
+### SR-032 and P1: fixed-array destinations
+
+`xs = ok ? [mkP(), Pair { a: bump(xs[0]), … }] : [mkP(), mkP()];` (head:
+debug `double release`, release double free) and `v = ok ? redo(v) : […];`
+with `redo(borrow v: String[2])` (a double free since `d67c0f4e`; the
+planner already planned the refresh, but the fixed-array emitter never
+wrote it, so the verifier was satisfied with a plan the C did not follow)
+had no refresh. The fixed-array store now records its destination: a named
+place, and also the place a pointer store addresses (`m[i] = …`). Each of
+these arms takes the save anew right before its bytes are copied in
+(`memcpy(&(__cl_save), &(xs), sizeof(xs));`):
+- an array literal staged for the destination;
+- a call or closure call;
+- a filled arm.
+
+The planner plans the same refresh for an array-literal arm of a
+fixed-array destination. A fixed-array field (`h.v = …`) and a run-time
+element of a nested array (`m[i] = …`) are covered. The plain `v = redo(v);`
+was already correct and is unchanged.
+
+### P2: calls through a func-typed local or parameter
+
+`let fv: func(borrow Pair): Pair = rebuild; p = fv(p);` (also `p = ok ?
+fv(p) : …`, a func-typed parameter `g(p)`, and `Pair { a: fb(p), … }`) was a
+double free. The call is lowered as `Call { callee: "fv", receiver: None }`,
+which the mode lookup resolved as a function name. Both `call_modes` now take
+the modes from the function type of a local or parameter of that IR name
+first. A func-typed struct field (`ops.f(p)`) already worked.
+
+### SR-033: raw pointer taken before the statement, both directions
+
+`let r: raw Pair = unsafe &p; unsafe { *r = ok ? Pair { a: bump(p), … } : …;
+}` is a double free like the right-side direction (`rawBump(r)`). Resolving
+`r` to `p` needs a whole-function scan for writes to `r` in the planner, the
+emitter and the verifier. That is not a narrow change, so both directions
+are documented in one #325 known-limitations row, with checked workarounds:
+assign to `p` itself, pass `&p` in the statement, or evaluate the call into
+a local first.
+
+### #326 and #327 (existing at base)
+
+- #326 (`W { v: (c ? u : mkW(2)).v, … }`): shadow agrees in both helper
+  modes, so the plan mirrors the emitter's leak. The verifier does not
+  report it. Release C is identical at `3558d63f` and head.
+- #327 (the same with a fixed-array field): the debug compiler stops with
+  `IR verifier: double release` at `3558d63f` and at head. Release C is
+  identical at both and does not build. The plan cannot be compared under
+  shadow because the verifier stops first.
+
+Neither fix falls out of SR-031/032. Both have known-limitations rows with
+checked workarounds: bind the conditional (`let t: W = c ? u : mkW(2);`) or
+the member read (`let k: i32 = (c ? u : mkW(2)).v;`) to a local first; for
+#327 bind the conditional and use `v: t.v`. All build, run leak-clean, and
+agree under shadow.
+
+### Emitted C
+
+- `make emission-diff BASE=3558d63f`: 2,133 identical, 0 panics.
+- Embedded C diff vs `3558d63f`: 6 of 10,616 jobs differ, the three new
+  `EMBEDDED` programs in both helper modes:
+  `assigned_arm_moves_into_a_call_argument_literal` and
+  `fixed_array_arm_lends_destination_writably` (both stopped by the base
+  verifier) and `call_through_func_value_lends_destination_writably`.
+- Probes whose C changes: the SR-031 shapes, the SR-032 and P1 shapes, and
+  the P2 shapes. Each gains one re-save line per modifying arm or whole
+  call. The changed probes are the call-argument moves through `look`,
+  `eatP`, `first`, `firstT`, `wrap` and a conditional argument; the array
+  literal, call and nested-conditional arms of `xs: Pair[2]`; and `v`,
+  `h.v`, `m[i]` and `m[1]`.
+- Byte-identical controls:
+  - a `clone` inside the passed literal;
+  - `eat(take p.a)`;
+  - `const` lends and `clone` fields;
+  - a literal moving another binding's field;
+  - the unconditional literal with a call-argument move (already staged);
+  - a fixed-array literal arm with a `const` lend or a `clone`;
+  - the whole-call `xs = rebuildAll(xs)` and `v = redo(v)`;
+  - the func-typed field call;
+  - #326 and #327 release C.
+
+### Tests
+
+- `shadow_replay_spec_test` `EMBEDDED`: the three programs above, inputs
+  only. Two differ at `3558d63f` (verifier stop). The func-value one agrees
+  at both: the comparison records no event for a re-save, so its red signal
+  is the runtime probe (an ASan double free at base) and the seed.
+- `seeds_refresh.rs`: three seeds with the refresh removed, all red at
+  `3558d63f` and caught by the independent derivation as a `double release`:
+  - a move into a call argument's literal;
+  - a call through a func-typed local;
+  - an array-literal arm of a fixed-array destination.
+- Probes: 107 programs in `build/tmp/r10p` and `build/tmp/r11p` (this
+  round: SR-031, SR-032, P1, P2, the SR-033 forms and their workarounds,
+  #326 and #327 with their workarounds). All except the #326 and #327
+  reproductions and the documented #325 residuals build under `-std=c99
+  -Wall -Wextra -Werror` with ASan and UBSan, run leak-clean, print the same
+  in both helper modes, and agree under shadow.
+
+### Evidence
+
+- `cargo test --workspace --no-fail-fast`: 6,057 passed, 3 failed, 11
+  ignored. The 3 failures are the host-environment `editor_sources_spec_test`
+  failures (`vamos` not on PATH). No `IR verifier` text, no shadow difference.
+- `approved_corrections_spec_test` 59/59 (debug and release),
+  `ir_verifier_spec_test` 26/26 (debug and release), `ir_verifier_impl_test`
+  6/6, `backend_boundary_spec_test` 67/67, `initializer_actions_spec_test`
+  15/15, `clc-front` lib 563/563, `shadow_replay_spec_test` 9/9 with
+  `--include-ignored`.
+- Embedded sweep (shadow on, both helper modes): 10,616 jobs, 0 reports.
+  Corpus (4 profiles x both modes + JSON), shadow on: 2,133 jobs, 0 internal
+  errors. Fuzz 0–255 x 4 profiles x both modes, shadow on: 2,048 jobs, 0.
+
+File size: the fixed-array arm emission moved from `function.rs` to
+`codegen/array_arms.rs` (`function.rs` 6,040 → 5,812). This is a pure move:
+the C of all 10,616 embedded and corpus jobs is identical before and after
+it.
+
+Known limitations: the #325 row now covers exactly what is left, a raw
+pointer taken before the statement in either direction. New #326 and #327
+rows are added on both pages.

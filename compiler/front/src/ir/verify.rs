@@ -31,6 +31,7 @@
 //! not tracked, and an array's elements are not split into places.
 
 mod built;
+mod changes;
 mod cleanup;
 mod flow;
 mod init;
@@ -148,15 +149,14 @@ pub fn verify(
     verify_in(ownership, program, plan, types, None)
 }
 
-/// [`verify`], resolving called names against the loaded program's imports
-/// and reading lambda captures from the checker's records when they are
-/// given.
+/// [`verify`], reading lambda captures from the checker's records when they
+/// are given.
 fn verify_in(
     ownership: &OwnershipOutput,
     program: &ConcreteProgram,
     plan: &ActionPlan,
     types: &TypeTable,
-    source: Option<(&crate::load::Loaded, &crate::sema::SemaOutput)>,
+    sema: Option<&crate::sema::SemaOutput>,
 ) -> Result<(), Violation> {
     let mut recipes = recipes::Coverage::new(plan.recipes(), types, &ownership.deleter_identities);
     init::check(plan, types, &mut recipes)?;
@@ -166,7 +166,7 @@ fn verify_in(
     };
     check_counts(program, plan)?;
     for (body, body_plan) in program.bodies().iter().zip(plan.bodies()) {
-        verify_body(ownership, body_plan, &context, &mut recipes, body, source)?;
+        verify_body(ownership, body_plan, &context, &mut recipes, body, sema)?;
     }
     Ok(())
 }
@@ -194,7 +194,7 @@ pub fn verify_program(
     plan: &ActionPlan,
 ) -> Result<(), Violation> {
     init_exprs::check(loaded, sema, plan)?;
-    verify_in(ownership, program, plan, &sema.table, Some((loaded, sema)))
+    verify_in(ownership, program, plan, &sema.table, Some(sema))
 }
 
 /// [`verify_program`] with the deterministic fault of [`verify_with_fault`]
@@ -304,11 +304,11 @@ fn verify_body(
     context: &crate::ir::concrete::Context<'_>,
     recipes: &mut recipes::Coverage<'_>,
     body: &ConcreteBody,
-    source: Option<(&crate::load::Loaded, &crate::sema::SemaOutput)>,
+    sema: Option<&crate::sema::SemaOutput>,
 ) -> Result<(), Violation> {
     let graph = &ownership.functions[body.function()];
     let slots = body.slots(context, graph);
-    let checker = flow::Checker::new(label(body), graph, body, plan, slots, context.types).with_source(source);
+    let checker = flow::Checker::new(label(body), graph, body, plan, slots, context.types).with_sema(sema);
     checker.run(recipes)
 }
 

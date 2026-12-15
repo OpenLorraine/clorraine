@@ -567,7 +567,7 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             && self
                 .checker
                 .value_at(arm.arm.block, arm.arm.position, &arm.arm.path)
-                .is_some_and(|value| self.checker.may_modify(value, &place))
+                .is_some_and(|value| self.checker.changes(value, &place))
     }
 
     /// True when the arm is a struct literal of a conditional stored whole
@@ -593,7 +593,7 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             .value_at(self.root.block, self.root.position, &value_path)
             .is_some_and(|value| {
                 matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. })
-                    && self.checker.may_modify(value, &place)
+                    && self.checker.changes(value, &place)
             })
     }
 

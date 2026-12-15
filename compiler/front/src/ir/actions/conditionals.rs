@@ -151,14 +151,16 @@ impl Planner<'_, '_, '_> {
         // or lends it writably) takes the save again from the destination
         // right before storing, so the save releases only what the
         // destination no longer holds (#324, #325): a literal built in its
-        // own storage, and a call or filled temporary stored whole.
+        // own storage, a call or filled temporary stored whole, and an array
+        // literal staged for a fixed-array destination.
         let refresh = destination.saved
             && entry == ArmEntry::Transfer
             && (built
                 || matches!(
                     arm.kind,
                     ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Materialize { .. }
-                ))
+                )
+                || (destination.fixed_array && matches!(arm.kind, ValueKind::ArrayLit { .. })))
             && destination.refresh.is_some_and(|place| self.arm_may_modify(arm, place));
         let refresh_save = |ops: &mut Vec<Operation>| {
             if let (true, Some(target)) = (refresh, destination.target) {
@@ -214,7 +216,7 @@ impl Planner<'_, '_, '_> {
     pub(super) fn arm_may_modify(&self, arm: &Value, destination: &Place) -> bool {
         let facts = crate::ir::ModifyFacts {
             owns: &|value| self.owns(&self.value_type(value)),
-            modes: &|call| crate::ir::call_modes(self.types, Some(self.loaded), &self.graph.module, call),
+            modes: &|call| crate::ir::call_modes(self.types, Some(self.loaded), self.graph, call),
             writable_captures: &|site| crate::ir::writable_captures(self.closures, site),
         };
         crate::ir::arm_may_modify(arm, destination, &facts)

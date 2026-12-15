@@ -1438,6 +1438,113 @@ func main(): i32 {
 }
 "#,
     ),
+    (
+        "assigned_arm_moves_into_a_call_argument_literal",
+        r#"module probe.assignedarmmovesintoacallargumentliteral;
+import { println } from std.io;
+import { String, stringOf, clone } from std.text;
+struct Pair { a: String; b: String; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func mkP(): Pair { return Pair { a: note("ma"), b: note("mb") }; }
+func look(const p: Pair): String { return clone(p.a); }
+func eatP(take q: Pair): String { return clone(q.a); }
+func first(xs: String[2]): String { return clone(xs[0]); }
+func firstT(take xs: String[2]): String { return clone(xs[0]); }
+func wrap(take q: Pair): Pair { return q; }
+func run(ok: bool, c: bool): void {
+    let p: Pair = mkP();
+    p = ok ? Pair { a: look(Pair { a: p.b, b: note("x") }), b: note("y") } : Pair { a: note("s"), b: note("t") };
+    p = ok ? Pair { a: eatP(Pair { a: p.b, b: note("x") }), b: note("y") } : Pair { a: note("s"), b: note("t") };
+    p = ok ? Pair { a: first([p.b, note("e")]), b: note("y") } : Pair { a: note("s"), b: note("t") };
+    p = ok ? Pair { a: firstT([p.b, note("e")]), b: note("y") } : mkP();
+    p = ok ? wrap(Pair { a: p.b, b: note("x") }) : mkP();
+    p = ok ? Pair { a: look(c ? Pair { a: p.b, b: note("x") } : mkP()), b: note("y") } : mkP();
+    p = ok ? Pair { a: look(Pair { a: clone(p.b), b: note("x") }), b: note("y") } : mkP();
+    println($"{p.a}{p.b}");
+}
+func main(): i32 {
+    run(true, true);
+    run(true, false);
+    run(false, true);
+    return 0;
+}
+"#,
+    ),
+    (
+        "fixed_array_arm_lends_destination_writably",
+        r#"module probe.fixedarrayarmlendsdestinationwritably;
+import { println } from std.io;
+import { String, stringOf, clone } from std.text;
+struct Pair { a: String; b: String; }
+struct H { v: String[2]; n: i32; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func mkP(): Pair { return Pair { a: note("ma"), b: note("mb") }; }
+func bump(borrow p: Pair): String { p.b = stringOf("new"); return stringOf("r"); }
+func bumpAll(borrow xs: Pair[2]): String { xs[1].b = stringOf("all"); return stringOf("ba"); }
+func rebuildAll(borrow xs: Pair[2]): Pair[2] { xs[0].b = stringOf("rall"); return [mkP(), mkP()]; }
+func redo(borrow v: String[2]): String[2] { v[1] = stringOf("w"); return [stringOf("n0"), stringOf("n1")]; }
+func run(ok: bool, c: bool, i: i32): void {
+    let xs: Pair[2] = [mkP(), mkP()];
+    xs = ok ? [mkP(), Pair { a: bump(xs[0]), b: note("y") }] : [mkP(), mkP()];
+    xs = ok ? [Pair { a: bumpAll(xs), b: note("y") }, mkP()] : [mkP(), mkP()];
+    xs = ok ? rebuildAll(xs) : [mkP(), mkP()];
+    xs = ok ? [mkP(), Pair { a: bump(xs[0]), b: note("y") }] : (c ? rebuildAll(xs) : [mkP(), mkP()]);
+    let v: String[2] = [stringOf("a"), stringOf("b")];
+    v = ok ? redo(v) : [stringOf("x"), stringOf("y")];
+    let h: H = H { v: [stringOf("c"), stringOf("d")], n: 1 };
+    h.v = ok ? redo(h.v) : [stringOf("x"), stringOf("y")];
+    let m: String[2][2] = [[stringOf("e"), stringOf("f")], [stringOf("g"), stringOf("h")]];
+    m[i] = ok ? redo(m[i]) : [stringOf("x"), stringOf("y")];
+    m[1] = ok ? redo(m[1]) : [stringOf("x"), stringOf("y")];
+    v = redo(v);
+    println($"{xs[0].b}{xs[1].b} {v[0]}{v[1]} {h.v[1]} {m[0][1]}{m[1][1]}");
+}
+func main(): i32 {
+    run(true, true, 0);
+    run(false, true, 1);
+    run(false, false, 1);
+    return 0;
+}
+"#,
+    ),
+    (
+        "call_through_func_value_lends_destination_writably",
+        r#"module probe.callthroughfuncvaluelendsdestinationwritably;
+import { println } from std.io;
+import { String, stringOf, clone } from std.text;
+struct Pair { a: String; b: String; }
+struct Ops { f: func(borrow Pair): Pair; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func mkP(): Pair { return Pair { a: note("ma"), b: note("mb") }; }
+func rebuild(borrow p: Pair): Pair { p.b = stringOf("new"); return Pair { a: stringOf("ra"), b: clone(p.b) }; }
+func bump(borrow p: Pair): String { p.b = stringOf("nb"); return stringOf("r"); }
+func viaParam(ok: bool, g: func(borrow Pair): Pair): void {
+    let p: Pair = mkP();
+    p = ok ? g(p) : mkP();
+    p = g(p);
+    println($"{p.a}{p.b}");
+}
+func run(ok: bool): void {
+    let p: Pair = mkP();
+    let fv: func(borrow Pair): Pair = rebuild;
+    p = fv(p);
+    p = ok ? fv(p) : mkP();
+    let fb: func(borrow Pair): String = bump;
+    p = ok ? Pair { a: fb(p), b: note("y") } : mkP();
+    let ops: Ops = Ops { f: rebuild };
+    p = ops.f(p);
+    p = ok ? ops.f(p) : mkP();
+    println($"{p.a}{p.b}");
+}
+func main(): i32 {
+    run(true);
+    run(false);
+    viaParam(true, rebuild);
+    viaParam(false, rebuild);
+    return 0;
+}
+"#,
+    ),
 ];
 
 /// A loop whose step clause calls a function, with an owned `String`
