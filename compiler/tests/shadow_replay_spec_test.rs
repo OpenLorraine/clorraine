@@ -1076,6 +1076,104 @@ func main(): i32 {
 }
 "#,
     ),
+    (
+        "assigned_arm_moves_destination_field",
+        r#"module probe.assignedarmmovesdestinationfield;
+import { println } from std.io;
+import { String, stringOf, clone } from std.text;
+struct Pair { a: String; b: String; }
+struct FA { xs: String[2]; s: String; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func arr(t: str): String[2] { return [stringOf(t), stringOf(t)]; }
+func main(): i32 {
+    let ok: bool = true;
+    let p: Pair = Pair { a: note("a0"), b: note("b0") };
+    p = ok ? Pair { a: p.b, b: note("y") } : Pair { a: note("s"), b: note("t") };
+    println($"{p.a}{p.b}");
+    return 0;
+}
+"#,
+    ),
+    (
+        "assigned_arm_conditional_field_moves_destination",
+        r#"module probe.assignedarmconditionalfieldmovesdestination;
+import { println } from std.io;
+import { String, stringOf, clone } from std.text;
+struct Pair { a: String; b: String; }
+struct FA { xs: String[2]; s: String; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func arr(t: str): String[2] { return [stringOf(t), stringOf(t)]; }
+func main(): i32 {
+    let ok: bool = true;
+    let c: bool = true;
+    let p: Pair = Pair { a: note("a0"), b: note("b0") };
+    p = ok ? Pair { a: c ? p.a : note("x"), b: note("y") } : Pair { a: note("s"), b: note("t") };
+    println($"{p.a}{p.b}");
+    return 0;
+}
+"#,
+    ),
+    (
+        "assigned_arm_moves_destination_fixed_array",
+        r#"module probe.assignedarmmovesdestinationfixedarray;
+import { println } from std.io;
+import { String, stringOf, clone } from std.text;
+struct Pair { a: String; b: String; }
+struct FA { xs: String[2]; s: String; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func arr(t: str): String[2] { return [stringOf(t), stringOf(t)]; }
+func main(): i32 {
+    let ok: bool = true;
+    let f: FA = FA { xs: arr("i"), s: note("i") };
+    f = ok ? FA { xs: f.xs, s: note("y") } : FA { xs: arr("b"), s: note("t") };
+    println($"{f.xs[0]}{f.s}");
+    return 0;
+}
+"#,
+    ),
+    (
+        "assigned_arm_conditional_field_reads_destination",
+        r#"module probe.assignedarmconditionalfieldreadsdestination;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct Pair { a: String; b: String; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func main(): i32 {
+    let ok: bool = true;
+    let c: bool = true;
+    let p: Pair = Pair { a: note("a0"), b: note("b0") };
+    p = ok ? Pair { a: c ? p.a : note("x"), b: note("y") } : Pair { a: note("s"), b: note("t") };
+    println($"{p.a}{p.b}");
+    return 0;
+}
+"#,
+    ),
+    (
+        "assigned_arms_move_or_clone_destination_fields",
+        r#"module probe.assignedarmsmoveorclonedestinationfields;
+import { println } from std.io;
+import { String, stringOf, clone } from std.text;
+struct Pair { a: String; b: String; }
+struct FA { xs: String[2]; s: String; }
+struct Out { p: Pair; n: i32; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func arr(t: str): String[2] { println($"arr {t}"); return [stringOf(t), stringOf(t)]; }
+func eat(take p: Pair): i32 { println($"eat {p.a}{p.b}"); return 1; }
+func eatF(take f: FA): i32 { println($"eatF {f.xs[0]}{f.xs[1]}{f.s}"); return 1; }
+func main(): i32 {
+    let ok: bool = true;
+    let c: bool = true;
+    let p: Pair = Pair { a: note("a0"), b: note("b0") };
+    p = ok ? Pair { a: c ? p.a : note("x"), b: note("y") } : Pair { a: note("s"), b: note("t") };
+    let o: Out = Out { p: Pair { a: note("oa"), b: note("ob") }, n: 0 };
+    o.p = ok ? Pair { a: c ? clone(o.p.b) : note("x"), b: note("y") } : Pair { a: note("s"), b: note("t") };
+    let q: Pair = Pair { a: note("qa"), b: note("qb") };
+    q = !ok ? q : Pair { b: c ? clone(q.a) : note("x"), a: note("y") };
+    println($"{p.a}{p.b} {o.p.a}{o.p.b} {q.a}{q.b}");
+    return 0;
+}
+"#,
+    ),
 ];
 
 /// A loop whose step clause calls a function, with an owned `String`

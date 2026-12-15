@@ -430,7 +430,11 @@ impl<'r, 'c> SiteRun<'r, 'c> {
         // arms replace; an arm that saves values of its own (a literal arm
         // stored field by field) numbers those saves in its own range.
         let owner = self.save_owner(conditional);
-        let own_saves = arm.operations.iter().any(|op| matches!(op, Operation::SaveOld { .. }));
+        // A save of the arm's destination takes the enclosing site's save
+        // anew; it is not a save of the arm's own.
+        let destination = arm.destination_store();
+        let refreshes = |op: &Operation| matches!(op, Operation::SaveOld { target, .. } if Some(target) == destination);
+        let own_saves = arm.operations.iter().any(|op| matches!(op, Operation::SaveOld { .. }) && !refreshes(op));
         let saves: &[u32] = if own_saves { &arm.arm.path } else { &owner };
         let restore = |places: &mut Places, target: &Target| {
             if let Some((key, false)) = self.checker.target_key(&owner, target) {
@@ -448,7 +452,6 @@ impl<'r, 'c> SiteRun<'r, 'c> {
                     if site.path.len() > arm.arm.path.len() && site.path.starts_with(&arm.arm.path))
             })
         });
-        let destination = arm.destination_store();
         let mut out = Vec::new();
         let mut stored = Vec::new();
         for (index, op) in arm.operations.iter().enumerate() {
@@ -471,9 +474,10 @@ impl<'r, 'c> SiteRun<'r, 'c> {
                     }
                 }
                 (_, Operation::Clear { target: Target::Saved(slot) }) => places.set(&saved(saves, *slot), MOVED),
+                (_, Operation::SaveOld { slot, target }) if refreshes(op) => self.refresh_save(&owner, *slot, target, &mut places),
                 (_, op) => {
                     if let Operation::Clear { target } = op {
-                        self.check_arm_emptying(saves, target, &places)?;
+                        self.stale_saves(saves, target, &mut places);
                     }
                     self.op(saves, Step { op, later: &arm.operations[index + 1..] }, &fill, &mut places, recipes, &mut stored)?;
                     if let (Some(built), Operation::Store { target, .. }) = (&built, op) {

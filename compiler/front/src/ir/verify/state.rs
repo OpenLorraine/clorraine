@@ -4,7 +4,8 @@
 //! paths that reach a program point: never filled, holding a live value it
 //! owns, holding a value it has handed over but not yet emptied, emptied
 //! after a transfer, released, holding another owner's live value, or
-//! holding a fresh value its consumer adopts. A
+//! holding a fresh value its consumer adopts, and a save left stale by a
+//! move out of its destination. A
 //! struct's fields are tracked separately once an operation names one; the
 //! untouched fields keep the state of their nearest tracked parent. Array
 //! elements are never expanded into places of their own.
@@ -26,6 +27,10 @@ pub(super) const LENT: u8 = 1 << 5;
 /// A fresh value whose consumer will own it: a temporary an adopting fill
 /// made, not yet stored by its consumer.
 pub(super) const ADOPTED: u8 = 1 << 6;
+/// A save whose copy of its destination an arm has moved part of out: the
+/// save still holds that part, so releasing it releases the moved value
+/// again, until the save is taken anew from the destination.
+pub(super) const STALE: u8 = 1 << 7;
 
 
 /// The storage a tracked place is rooted in.

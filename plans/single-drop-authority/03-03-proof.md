@@ -239,9 +239,12 @@ literal moves it into the destination whole, and the destination's fields
 take the built fields' states, so a field released or moved during
 construction is still seen there. While a save holds a live old value, the
 destination holds only a copy of it. An arm that moves part of that copy out
-(the emitter's behavior in #324) leaves the save releasing the moved value,
-and is reported as a `double release`, never accepted. A `take` that
-consumes part of the saved value is its fill's work and is not affected.
+leaves the save stale: it still holds the moved part. The arm must take the
+save anew from the destination before it stores (a `SaveOld` of its own
+destination, which refreshes the enclosing site's save), so the save
+releases only what was not moved (#324). Releasing a stale save is a
+`double release`. A `take` that consumes part of the saved value is its
+fill's work and is not affected.
 
 * Check source reads before transfer, then require physical emptying before
   subsequent cleanup where the transferred storage survives. A moved-empty

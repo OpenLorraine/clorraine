@@ -131,19 +131,24 @@ impl Planner<'_, '_, '_> {
             ArmEntry::Transfer
         };
         // A literal arm is built field by field in an arm local, which then
-        // moves into the destination whole: in a saved store whose fields do
-        // not read the destination, and where the per-arm struct store or a
-        // returned conditional builds a literal that needs stores.
+        // moves into the destination whole: in a saved store, and where the
+        // per-arm struct store or a returned conditional builds a literal
+        // that needs stores.
         let built = match &arm.kind {
             ValueKind::StructLit { name, fields } if entry == ArmEntry::Transfer && destination.target.is_some() => {
-                (destination.saved
-                    && destination
-                        .place
-                        .is_some_and(|place| !fields.iter().any(|(_, field)| value_reads_base(field, place))))
+                (destination.saved && destination.place.is_some())
                     || (destination.literal_local && self.literal_needs_stores(name, fields))
             }
             _ => false,
         };
+        // An arm that moves part of the destination out of it while the save
+        // still holds the old value takes the save again from the destination
+        // before storing, so the save releases only what was not moved
+        // (#324).
+        let refresh = built
+            && destination.saved
+            && !destination.element
+            && destination.place.is_some_and(|place| self.literal_moves_from(arm, place));
         if !built {
             store(&mut operations);
         }
@@ -162,17 +167,6 @@ impl Planner<'_, '_, '_> {
                     self.deferred_error.get_or_insert(error);
                 }
             }
-            // A literal arm of a saved store whose fields read the destination
-            // is planned with its field stores naming the destination: the
-            // arm local's moves out of the destination's own storage are
-            // issue #324, which the plan does not reproduce.
-            ValueKind::StructLit { fields, .. } if destination.saved && destination.place.is_some() => {
-                if let Some(place) = destination.place {
-                    if let Err(error) = self.plan_literal_fields(site, place, fields, &mut operations) {
-                        self.deferred_error.get_or_insert(error);
-                    }
-                }
-            }
             ValueKind::StructLit { fields, .. } => {
                 for (index, (_, field)) in fields.iter().enumerate() {
                     if self.owns(&self.value_type(field)) {
@@ -185,6 +179,11 @@ impl Planner<'_, '_, '_> {
             _ => self.source_clears(site, arm, &mut operations),
         }
         self.clear_temps = saved;
+        if refresh {
+            if let Some(target) = destination.target {
+                operations.push(Operation::SaveOld { slot: 0, target: target.clone() });
+            }
+        }
         if built {
             store(&mut operations);
         }
@@ -193,6 +192,27 @@ impl Planner<'_, '_, '_> {
             entry,
             operations,
         });
+    }
+
+    /// True when storing a literal arm moves part of `destination` out of it:
+    /// an owned field, a field of a nested literal or an element of an array
+    /// literal, or an arm of a conditional field, that names storage
+    /// overlapping the destination.
+    pub(super) fn literal_moves_from(&self, value: &Value, destination: &Place) -> bool {
+        match &value.kind {
+            ValueKind::StructLit { fields, .. } => fields.iter().any(|(_, field)| self.literal_moves_from(field, destination)),
+            ValueKind::ArrayLit { elements, fill } => elements
+                .iter()
+                .chain(fill.as_deref())
+                .any(|element| self.literal_moves_from(element, destination)),
+            ValueKind::Conditional {
+                then_value, else_value, ..
+            } => self.literal_moves_from(then_value, destination) || self.literal_moves_from(else_value, destination),
+            _ => {
+                named_place(value).is_some_and(|place| overlaps(&place, destination))
+                    && self.owns(&self.value_type(value))
+            }
+        }
     }
 
     /// True when evaluating `value` may consume part of the saved destination
@@ -521,4 +541,23 @@ fn has_deferred_fill(value: &Value) -> bool {
         ValueKind::StructLit { fields, .. } => fields.iter().any(|(_, field)| has_deferred_fill(field)),
         _ => false,
     }
+}
+
+/// The place a plain place read or a field chain over one names.
+fn named_place(value: &Value) -> Option<Place> {
+    match &value.kind {
+        ValueKind::Place(place) => Some(place.clone()),
+        ValueKind::Member { base, name } => {
+            let mut place = named_place(base)?;
+            place.projections.push(crate::ir::Projection::Field(name.clone()));
+            Some(place)
+        }
+        _ => None,
+    }
+}
+
+/// True when two places name overlapping storage: the same base, one
+/// selection a prefix of the other.
+fn overlaps(one: &Place, two: &Place) -> bool {
+    one.base == two.base && (one.projections.starts_with(&two.projections) || two.projections.starts_with(&one.projections))
 }

@@ -10,7 +10,7 @@
 use super::flow::{projected_place, Checker};
 use super::recipes::{owns, same_type, Coverage};
 use super::sites::SiteRun;
-use super::state::{Key, Places, Root, ADOPTED, LENT, LIVE, MOVED, RELEASED, TRANSFERRED, ZERO};
+use super::state::{Key, Places, Root, ADOPTED, LENT, LIVE, MOVED, RELEASED, STALE, TRANSFERRED, ZERO};
 use super::{Invariant, Violation};
 use crate::ir::actions::{Operation, RecipeId, Target};
 use crate::ir::concrete::{value_children, OperandSite, Position};
@@ -557,25 +557,41 @@ impl SiteRun<'_, '_> {
         Ok(())
     }
 
-    /// Requires an arm's emptying not to move part of storage whose old
-    /// value a live save of the statement holds: the storage keeps only a
-    /// copy of that value, so the moved part would be released again with
-    /// the save (a `take` that consumes part of the saved value is the
+    /// An arm's emptying of storage whose old value a live save of the
+    /// statement holds: the storage keeps only a copy of that value, so the
+    /// moved part is still in the save, which is left stale until it is
+    /// taken anew (a `take` that consumes part of the saved value is the
     /// nested fill's work, not the arm's).
-    pub(super) fn check_arm_emptying(&self, path: &[u32], target: &Target, places: &Places) -> Result<(), Violation> {
+    pub(super) fn stale_saves(&self, path: &[u32], target: &Target, places: &mut Places) {
         let Some((key, false)) = self.checker.target_key(path, target) else {
-            return Ok(());
+            return;
         };
         let states = places.whole(&key);
-        let saved = self
-            .saved_targets
-            .borrow()
-            .iter()
-            .any(|(slot, target)| overlaps(&key, target) && places.get(slot) & LIVE != 0);
-        if states & LENT != 0 && states & (LIVE | TRANSFERRED) == 0 && saved {
-            return Err(self.violation(Invariant::DoubleRelease));
+        if states & LENT == 0 || states & (LIVE | TRANSFERRED) != 0 {
+            return;
         }
-        Ok(())
+        for (slot, saved) in self.saved_targets.borrow().iter() {
+            if overlaps(&key, saved) && places.get(slot) & LIVE != 0 {
+                places.update(slot, |states| states | STALE);
+            }
+        }
+    }
+
+    /// Takes the save of the enclosing site anew from its destination, after
+    /// an arm moved part of the destination out: the save holds the
+    /// destination's current value, the moved parts empty, as its own.
+    pub(super) fn refresh_save(&self, owner: &[u32], slot: u32, target: &Target, places: &mut Places) {
+        let key = saved(owner, slot);
+        let Some((destination, false)) = self.checker.target_key(owner, target) else {
+            return;
+        };
+        let own = |states: u8| if states & LENT != 0 { (states & !LENT) | LIVE } else { states };
+        places.set(&key, own(places.get(&destination)));
+        for (fields, states) in places.below(&destination) {
+            let mut field = key.clone();
+            field.fields.extend(fields);
+            places.set(&field, own(states));
+        }
     }
 
     /// A null-safe release of `key`: empty storage releases nothing, but the
@@ -584,6 +600,9 @@ impl SiteRun<'_, '_> {
     /// stays moved for a later read.
     pub(super) fn release(&self, key: &Key, places: &mut Places) -> Result<(), Violation> {
         let states = places.whole(key);
+        if states & STALE != 0 {
+            return Err(self.violation(Invariant::DoubleRelease));
+        }
         if states & TRANSFERRED != 0 {
             return Err(self.violation(Invariant::MissingSourceEmptying));
         }

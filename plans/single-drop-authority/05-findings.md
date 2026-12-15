@@ -1794,3 +1794,82 @@ of `b51571a4`, built separately.
 Known limitations: the #324 row widens to a plain field that moves out of
 the destination (`a: p.b`, `xs: f.xs`), which is the same use-after-free.
 Nothing else changes.
+
+## Approved correction #324
+
+Ruling (auto-design, owner may veto): #324 is an approved correction in G2.
+The plan cannot soundly mirror a use-after-free, and after the switch these
+programs would either stop the debug verifier or need correct C.
+
+Target behavior (spec 04 §3): in an owned struct conditional assigned to a
+binding, the chosen literal arm reads the destination's old fields before
+the old value is released, and every value is released exactly once.
+
+### Change
+
+| Part | Change |
+|---|---|
+| Emitter (`function.rs`) | The assignment records its destination (C text and place) while its arms are written. A literal arm built in `__cl_arm` takes the save again from the destination after its fields are stored and before the destination store (`__cl_save = p;`), when the literal moves storage overlapping the destination out (`literal_moves_from`): an owned field, nested literal field, array literal element or conditional-field arm naming the destination or one of its fields. The save then holds the destination's current value, the moved parts emptied by their own moves, and releases only what was not moved. No other C changes |
+| Planner (`conditionals.rs`) | Every literal arm of a saved store is built in its arm local; the destination-place model kept for #324 arms last round is gone. An arm whose literal moves part of a non-element destination plans `SaveOld { slot: 0, target: destination }` before its destination store, with the same predicate as the emitter |
+| Verifier | An arm's emptying of a lent copy whose old value a live save holds marks that save `STALE`. An arm's `SaveOld` of its own destination refreshes the enclosing site's save from the destination's current states (a lent copy becomes the save's own value, moved parts stay moved) and clears `STALE`. Releasing a `STALE` save is a `double release`. The check stays strict: a plan that moves out without the refresh is reported |
+
+Shapes the language rejects need nothing: a pointer store whose arm moves
+the pointee's field (`E10020`), a nested partial move (`E10026`), and an
+owned module-level binding (`E11106`). An element destination cannot move
+its own fields for the same reasons, so it takes no refresh.
+
+### Emitted C
+
+- `make emission-diff BASE=a1a74229`: 2,133 jobs identical, 0 panics.
+- Embedded C diff vs `a1a74229`: 10 of 10,578 jobs differ, all of #324
+  shape, the five new `EMBEDDED` programs in both helper modes:
+  `assigned_arm_moves_destination_field` (u1) and
+  `assigned_arm_moves_destination_fixed_array` (u3) stopped with the
+  verifier's `read after move` at base (exit 101) and now compile;
+  `assigned_arm_conditional_field_moves_destination` (u2),
+  `assigned_arm_conditional_field_reads_destination` (wr1) and
+  `assigned_arms_move_or_clone_destination_fields` (wrestore) gain one line,
+  the save refresh, in the moving assignment.
+- In the probes, the C changes by exactly one `__cl_save_N = <destination>;`
+  line per moving arm and nothing else: u1, u2, u3, wr1, `wrestore` (only
+  its moving assignment; its two `clone` assignments are byte-identical),
+  nested arms, a whole struct field, a nested literal, array literal
+  elements, a generic `W<T>` at `String`, `i32` and `String[2]`, a loop.
+  A `clone` read and a consumed `take` of the destination, both already
+  correct, are byte-identical.
+
+### Tests
+
+- `approved_corrections_spec_test`: the spec author's six #324 cases (five
+  red at `a1a74229`, one `clone` control) pass; 52/52 in debug and
+  `--release`.
+- `shadow_replay_spec_test` `EMBEDDED`: u1, u2, u3, wr1 and `wrestore` added
+  as inputs. Each differs at `a1a74229`: u1 and u3 by the verifier stop, the
+  other three by 2 shadow differences per helper mode. All agree at head.
+- `seeds_built.rs`: a #324 arm whose refresh is removed is reported as a
+  `double release`. The earlier seed, a built arm that moves out of the
+  saved destination without a refresh, is still reported, now at the
+  save's release.
+- Probes: all #324 shapes above, plus a `take` parameter destination, build
+  under `-std=c99 -Wall -Wextra -Werror` with ASan and UBSan, run with leak
+  checks clean, print the same in both helper modes, and agree with shadow
+  on and no verifier report.
+
+### Evidence
+
+- `cargo test --workspace --no-fail-fast`: 6,033 passed, 3 failed, 10
+  ignored. The 3 failures are the host-environment `editor_sources_spec_test`
+  failures (`vamos` not on PATH). The log has no `IR verifier` text and no
+  shadow difference.
+- `approved_corrections_spec_test` 52/52 (debug and release),
+  `ir_verifier_spec_test` 26/26 (debug and release), `ir_verifier_impl_test`
+  6/6, `backend_boundary_spec_test` 67/67, `initializer_actions_spec_test`
+  15/15, `clc-front` lib 546/546 (verifier modules 63/63), and
+  `shadow_replay_spec_test` 8/8 (1 ignored), 9/9 with `--include-ignored`.
+- Embedded sweep (shadow on, both helper modes): 10,578 jobs, 0 reports, 0
+  shadow differences. Corpus (4 profiles x both modes + JSON), shadow on:
+  2,133 jobs, 0 internal errors. Fuzz 0–255 x 4 profiles x both modes,
+  shadow on: 2,048 jobs, 0 internal errors.
+
+Known limitations: the #324 row and site entry are removed. The defect is
+fixed for every shape the language accepts.

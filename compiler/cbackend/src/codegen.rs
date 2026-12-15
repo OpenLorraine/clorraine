@@ -429,6 +429,10 @@ pub(super) struct Emitter<'a> {
     /// each store clears its own saved subrange before its arms run. A store
     /// restores the stack it found when it finishes.
     pub(super) take_capture: Vec<TakeCapture>,
+    /// The destination of the owned conditional assignment being written,
+    /// as its C text and its place: a literal arm that moves part of it out
+    /// takes the save again before it stores.
+    pub(super) move_destination: Option<(String, ir::Place)>,
     /// The diagnostic sink, for the large-stack-frame warning.
     reports: Reports<'a>,
     /// The struct definitions this unit emits, in definition order, built
@@ -570,6 +574,7 @@ impl<'a> Emitter<'a> {
             shadow_expr_path: std::cell::RefCell::new(Vec::new()),
             shadow_expr_guard: std::cell::RefCell::new(Vec::new()),
             take_capture: Vec::new(),
+            move_destination: None,
             reports,
             struct_unit_cache: std::cell::OnceCell::new(),
             drop_plan_cache: std::cell::OnceCell::new(),

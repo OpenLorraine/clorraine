@@ -1985,6 +1985,10 @@ impl<'a> Emitter<'a> {
             } = &value.kind
             {
                 let target_c = self.place(target);
+                // A literal arm may move part of a named destination out of
+                // it while the save holds the old value.
+                let destination = (!element_target).then(|| (target_c.clone(), target.clone()));
+                let outer = std::mem::replace(&mut self.move_destination, destination);
                 self.emit_conditional_move_assign_for(
                     &target_c,
                     &ty,
@@ -1993,6 +1997,7 @@ impl<'a> Emitter<'a> {
                     else_value,
                     element_target,
                 );
+                self.move_destination = outer;
                 return;
             }
         }
@@ -3753,6 +3758,14 @@ impl<'a> Emitter<'a> {
                 self.empty_state(ty)
             ));
             self.emit_struct_literal_fields(&local, ty, fields);
+            // An arm that moved part of the destination out leaves the save
+            // holding that part too: the save is taken again from the
+            // destination, so it releases only what the arm did not move.
+            if let (Some(save), Some((destination_c, destination))) = (save, &self.move_destination) {
+                if destination_c == target_c && self.literal_moves_from(arm, destination) {
+                    self.push(&format!("                {save} = {target_c};"));
+                }
+            }
             self.push(&format!("                {target_c} = {local};"));
             self.push("            }");
             return;
@@ -3774,6 +3787,37 @@ impl<'a> Emitter<'a> {
                 let arm_c = self.store_text(arm, ty);
                 self.push(&format!("            {target_c} = {arm_c};"));
                 self.emit_arm_source_moves_with_target(arm, ty, Some(target_c), save);
+            }
+        }
+    }
+
+    /// True when storing a literal arm moves part of `destination` out of it:
+    /// an owned field, a field of a nested literal or an element of an array
+    /// literal, or an arm of a conditional field, that names storage
+    /// overlapping the destination.
+    fn literal_moves_from(&self, value: &Value, destination: &Place) -> bool {
+        match &value.kind {
+            ValueKind::StructLit { fields, .. } => fields
+                .iter()
+                .any(|(_, field)| self.literal_moves_from(field, destination)),
+            ValueKind::ArrayLit { elements, fill } => elements
+                .iter()
+                .chain(fill.as_deref())
+                .any(|element| self.literal_moves_from(element, destination)),
+            ValueKind::Conditional {
+                then_value,
+                else_value,
+                ..
+            } => {
+                self.literal_moves_from(then_value, destination)
+                    || self.literal_moves_from(else_value, destination)
+            }
+            _ => {
+                named_place(value).is_some_and(|place| {
+                    place.base == destination.base
+                        && (place.projections.starts_with(&destination.projections)
+                            || destination.projections.starts_with(&place.projections))
+                }) && self.needs_drop(&self.substitute(&value.ty))
             }
         }
     }
@@ -6108,5 +6152,18 @@ impl Emitter<'_> {
         self.emit_drop_expr(&save, &ty);
         self.push("        }");
         self.push("    }");
+    }
+}
+
+/// The place a plain place read or a field chain over one names.
+fn named_place(value: &Value) -> Option<Place> {
+    match &value.kind {
+        ValueKind::Place(place) => Some(place.clone()),
+        ValueKind::Member { base, name } => {
+            let mut place = named_place(base)?;
+            place.projections.push(ir::Projection::Field(name.clone()));
+            Some(place)
+        }
+        _ => None,
     }
 }

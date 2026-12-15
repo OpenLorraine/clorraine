@@ -165,3 +165,39 @@ fn a_built_arm_moving_out_of_the_saved_destination_is_reported() {
     });
     assert_eq!(caught(result, "t::f"), Invariant::DoubleRelease);
 }
+
+const MOVED_OUT: &str = r#"module t;
+import { String, stringOf } from std.text;
+import { print } from std.io;
+struct Pair { a: String; b: String; }
+func f(ok: bool): i32 {
+    let p: Pair = Pair { a: stringOf("a"), b: stringOf("b") };
+    p = ok ? Pair { a: p.b, b: stringOf("y") } : Pair { a: stringOf("s"), b: stringOf("t") };
+    print(p.a);
+    return 0;
+}
+func main(): i32 { return f(true); }
+"#;
+
+/// An arm that moves part of the saved destination out takes the save anew
+/// from the destination before storing, so the save releases only what the
+/// arm did not move (#324): without that, the save releases the moved value
+/// a second time.
+#[test]
+fn a_moved_out_arm_without_taking_the_save_anew_is_reported() {
+    clean(MOVED_OUT);
+    let result = seeded(MOVED_OUT, |_| {}, |fixture, plan| {
+        let found = sites(fixture.graph("t::f"), |statement| {
+            matches!(statement, Statement::Assign { target, .. } if target.projections.is_empty() && target.base == PlaceBase::Local("p".to_owned()))
+        });
+        let mut conditional = found.last().expect("the assignment").clone();
+        conditional.path.push(0);
+        let body = &mut plan.bodies_mut()[fixture.index("t::f")];
+        let arms = &mut body.conditionals_mut().get_mut(&conditional).expect("the arms").arms;
+        let arm = arms.iter_mut().find(|arm| arm.arm.path == at(&conditional, &[1]).path).expect("the literal arm");
+        let before = arm.operations.len();
+        arm.operations.retain(|op| !matches!(op, Operation::SaveOld { .. }));
+        assert_eq!(arm.operations.len(), before - 1, "the arm takes the save anew: {:?}", arm.operations);
+    });
+    assert_eq!(caught(result, "t::f"), Invariant::DoubleRelease);
+}
