@@ -121,6 +121,9 @@ Examples include:
 - A field moved out of a temporary (`mk().a`) is accepted, as the language
   says, but in some shapes the rest of the temporary is released when the
   function returns rather than at the end of its statement (issue #157).
+- A module-level initializer that passes a struct conditional with a
+  conditional field to a call frees that field twice; compute the value in
+  a function and call it from the initializer (issue #329).
 - A struct temporary lent to a call whose result is stored
   (`let r = f(S { … });`) is released when the function returns, not at the
   end of its statement (issue #328).
