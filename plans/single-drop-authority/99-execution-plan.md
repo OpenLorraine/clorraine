@@ -134,6 +134,8 @@ a green gate. Keep #147 open.
 
 > **Reasoning**: xhigh — remove every legacy decision without changing the printer contract
 
+> **Phase baseline tree**: d0b1e8f1fdfc18a1362ed1a2933b65b2392fd439
+
 > **Entry condition**: every known plan/printer disagreement is resolved before
 > 6.1.1 freezes the comparison evidence: the #323 shapes (a returned literal's
 > owned fixed-array field, a generic discard at a fixed-array `T`) and the
