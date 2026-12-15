@@ -29,7 +29,7 @@ mod temps;
 use std::collections::BTreeMap;
 use std::fmt;
 
-pub use initializers::{CallKind, InitCall, InitClear, InitSlot, InitializerPlan, Occurrence, SlotId, SlotKind, SlotOrigin};
+pub use initializers::{CallKind, InitCall, InitClear, InitSave, InitSlot, InitializerPlan, Occurrence, SlotId, SlotKind, SlotOrigin};
 pub use recipes::{Deleter, HelperFamily, HelperKey, Recipe, RecipeId, RecipeKind};
 
 use crate::ast::Item;

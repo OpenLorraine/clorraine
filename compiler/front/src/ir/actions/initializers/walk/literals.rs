@@ -120,9 +120,11 @@ impl Walker<'_> {
                 }
             }
             if self.owns(&field.ty) {
-                if let K::Cond { then_value, else_value, .. } = &field.kind {
-                    self.source_moves(then_value);
-                    self.source_moves(else_value);
+                // An owned conditional field moves its chosen arm in on that
+                // arm's path, keeping the field's old value in a save it
+                // then releases.
+                if let K::Cond { .. } = &field.kind {
+                    self.conditional_store_moves(field, Vec::new());
                     continue;
                 }
                 self.source_moves(field);
@@ -131,7 +133,9 @@ impl Walker<'_> {
     }
 
     /// Empties the sources a fixed-array store copied out of: each owned
-    /// element or row that reads a slot.
+    /// element or row that reads a slot. A conditional array or element
+    /// moves its chosen arm in on that arm's path, keeping the old value in
+    /// a save it then releases.
     pub(super) fn array_store_moves(&mut self, value: &V) {
         if !self.owns(&value.ty) {
             return;
@@ -142,6 +146,7 @@ impl Walker<'_> {
                     self.array_store_moves_element(element);
                 }
             }
+            K::Cond { .. } => self.conditional_store_moves(value, Vec::new()),
             _ => self.source_moves(value),
         }
     }
@@ -150,7 +155,11 @@ impl Walker<'_> {
         if element.ty.is_fixed_array() {
             self.array_store_moves(element);
         } else if self.owns(&element.ty) {
-            self.source_moves(element);
+            if let K::Cond { .. } = &element.kind {
+                self.conditional_store_moves(element, Vec::new());
+            } else {
+                self.source_moves(element);
+            }
         }
     }
 

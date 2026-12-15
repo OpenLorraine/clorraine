@@ -1755,6 +1755,66 @@ func main(): i32 {
 }
 "#,
     ),
+    (
+        "initializer_conditional_fields",
+        r#"module probe.initializerconditionalfields;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct P { a: String; }
+struct R { a: String; b: String; }
+struct Q { p: P; s: String; }
+struct W { q: Q; }
+func note(t: str): String { return stringOf(t); }
+func mkP(t: str): P { return P { a: stringOf(t) }; }
+func cntP(p: P): i32 { return i32(len(p.a)); }
+func countR(r: R): i32 { return i32(len(r.a)) + i32(len(r.b)); }
+func cntQ(q: Q): i32 { return i32(len(q.p.a)) + i32(len(q.s)); }
+func cntW(w: W): i32 { return cntQ(w.q); }
+let okG: bool = true;
+let cG: bool = false;
+let dG: bool = true;
+let gN: i32 = cntP(P { a: cG ? note("d") : note("o") });
+let g1: i32 = countR(okG ? R { a: note("x"), b: note("y") } : R { a: note("p"), b: note("q") });
+let g2: i32 = countR(R { a: cG ? note("d") : (okG ? note("e") : note("f")), b: note("z") });
+let g3: i32 = countR(R { a: note("m"), b: cG ? note("d") : note("o") });
+let g4: i32 = cntW(W { q: cG ? Q { p: P { a: note("d") }, s: note("s") } : Q { p: P { a: note("o") }, s: note("t") } });
+let g5: i32 = cntQ(Q { p: cG ? mkP("a") : mkP("b"), s: note("s") });
+let g6: i32 = cntP(P { a: cG ? mkP("m").a : note("o") });
+func main(): i32 {
+    println($"{gN} {g1} {g2} {g3} {g4} {g5} {g6}");
+    return 0;
+}
+"#,
+    ),
+    (
+        "initializer_conditional_arrays",
+        r#"module probe.initializerconditionalarrays;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct P { a: String; }
+struct N { a: String; n: i32; }
+struct A { xs: String[2]; }
+func note(t: str): String { return stringOf(t); }
+func mkP(t: str): P { return P { a: stringOf(t) }; }
+func mkN(): N { return N { a: stringOf("n"), n: 3 }; }
+func cntA(a: A): i32 { return i32(len(a.xs[0])) + i32(len(a.xs[1])); }
+let okG: bool = true;
+let cG: bool = false;
+let dG: bool = true;
+let g1: i32 = cntA(A { xs: cG ? [note("a"), note("b")] : [note("c"), note("d")] });
+let g2: i32 = cntA(okG ? A { xs: cG ? [note("a"), note("b")] : [note("c"), note("d")] } : A { xs: [note("e"), note("f")] });
+let g3: i32 = cntA(A { xs: [cG ? note("a") : note("b"), note("c")] });
+let g4: i32 = cntA(okG ? A { xs: [cG ? note("a") : note("b"), note("c")] } : A { xs: [note("e"), note("f")] });
+let g5: i32 = cntA(okG ? A { xs: dG ? [cG ? note("a") : note("b"), mkP("c").a] : [note("c"), note("d")] } : A { xs: [note("e"), note("f")] });
+let g6: i32 = cntA(A { xs: [cG ? note("a") : (dG ? note("b") : mkP("c").a), mkN().a] });
+let g7: i32 = cntA(A { xs: cG ? [mkP("a").a, note("b")] : [note("c"), mkN().a] });
+let g8: i32 = cntA(okG ? A { xs: [cG ? mkP("a").a : note("b"), note("c")] } : A { xs: [note("e"), note("f")] });
+func main(): i32 {
+    println($"{g1} {g2} {g3} {g4} {g5} {g6} {g7} {g8}");
+    return 0;
+}
+"#,
+    ),
 ];
 
 /// A loop whose step clause calls a function, with an owned `String`

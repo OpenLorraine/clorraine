@@ -74,6 +74,7 @@ pub(super) fn positions(sema: &SemaOutput, module: &str, global: &str, declared:
                 slot: 0,
             },
             path: steps.concat(),
+            guard: Vec::new(),
         });
     }
     kept

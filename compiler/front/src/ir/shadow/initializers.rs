@@ -57,14 +57,30 @@ pub fn initializer_manifest(plan: &ActionPlan) -> Manifest {
             };
             let mut events = Vec::new();
             for (block, init) in inits.iter().enumerate() {
-                for clear in init.clears() {
+                let save_end = |events: &mut Vec<Event>, after: usize| {
+                    for save in init.saves().iter().filter(|save| save.after == after) {
+                        let mut site = at(block, Position::Statement(0));
+                        site.guard = save.guard.clone();
+                        let (kind, ty) = if save.released {
+                            (EventKind::ReleaseSave, types::type_key(&save.ty))
+                        } else {
+                            (EventKind::ClearSave, String::new())
+                        };
+                        events.push(Event { site, kind, target: EventTarget::Saved, ty });
+                    }
+                };
+                for (index, clear) in init.clears().iter().enumerate() {
+                    save_end(&mut events, index);
+                    let mut site = at(block, Position::Statement(0));
+                    site.guard = clear.guard.clone();
                     events.push(Event {
-                        site: at(block, Position::Statement(0)),
+                        site,
                         kind: EventKind::Clear,
                         target: EventTarget::Place(spelled(&clear.slot, &clear.path)),
                         ty: String::new(),
                     });
                 }
+                save_end(&mut events, init.clears().len());
                 for id in init.releases() {
                     events.push(release(at(block, Position::Statement(0)), id));
                 }

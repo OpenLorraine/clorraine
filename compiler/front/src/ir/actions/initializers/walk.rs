@@ -19,7 +19,7 @@ mod value;
 use std::collections::{BTreeSet, HashMap};
 
 use self::value::{collect_fill_rows, fills_element_wise, pinned, pure, view_select, Local, Role, Select, K, V};
-use super::{InitClear, InitSlot, SlotId, SlotKind, SlotOrigin};
+use super::{InitClear, InitSave, InitSlot, SlotId, SlotKind, SlotOrigin};
 use crate::ast::{BinaryOp, Expr, Mode};
 use crate::load::{Loaded, Module};
 use crate::own::OperandClass;
@@ -32,6 +32,7 @@ pub(super) struct Walked {
     /// The slots the initializer releases, in the order it took them over.
     pub(super) registered: Vec<SlotId>,
     pub(super) clears: Vec<InitClear>,
+    pub(super) saves: Vec<InitSave>,
 }
 
 /// Walks the initializer `value` of binding `global` of `module`.
@@ -53,6 +54,7 @@ pub(super) fn walk(
         slots: Vec::new(),
         registered: Vec::new(),
         clears: Vec::new(),
+        saves: Vec::new(),
         locals: Vec::new(),
         next_id: 0,
         retain: sema.table.stores_view_storage(declared),
@@ -66,6 +68,7 @@ pub(super) fn walk(
         slots: walker.slots,
         registered: walker.registered,
         clears: walker.clears,
+        saves: walker.saves,
     }
 }
 
@@ -83,6 +86,7 @@ struct Walker<'w> {
     /// The owned slots, in the order the initializer takes them over.
     registered: Vec<SlotId>,
     clears: Vec<InitClear>,
+    saves: Vec<InitSave>,
     /// The slots of the init function the walk has made.
     locals: Vec<Local>,
     /// The identity the next lowered node takes.
@@ -146,12 +150,74 @@ impl Walker<'_> {
     /// Records the emptying of `path` below `local`, when the initializer
     /// releases the local; storage nobody releases needs no emptying.
     fn clear(&mut self, local: usize, path: String) {
+        self.clear_on(local, path, Vec::new());
+    }
+
+    /// [`Self::clear`] on the conditional arm `guard`.
+    fn clear_on(&mut self, local: usize, path: String, guard: Vec<u32>) {
         if !self.locals[local].registered {
             return;
         }
         if let Some(slot) = self.locals[local].slot {
-            self.clears.push(InitClear { slot: self.slots[slot].id.clone(), path });
+            self.clears.push(InitClear { slot: self.slots[slot].id.clone(), path, guard });
         }
+    }
+
+    /// Empties the sources the chosen arm of an owned conditional moves
+    /// into its destination, each on its own arm: a nested conditional on
+    /// the arm below it, a read of a slot by emptying that position, a
+    /// literal through each owned field and a fixed array through each owned
+    /// element. With the destination's old value in a save, an arm reading a
+    /// position of a slot first compares its address with the destination's
+    /// and empties the save where they are the same.
+    fn arm_moves(&mut self, value: &V, guard: Vec<u32>, saved: bool) {
+        match &value.kind {
+            K::Cond { then_value, else_value, .. } => {
+                for (step, arm) in [(1, then_value), (2, else_value)] {
+                    let mut inner = guard.clone();
+                    inner.push(step);
+                    self.arm_moves(arm, inner, saved);
+                }
+            }
+            K::Local(_) | K::Member { .. } | K::Index { .. } => {
+                if let Some((local, path)) = self.local_path(value) {
+                    if saved && !path.is_empty() {
+                        self.saves.push(InitSave { after: self.clears.len(), ty: value.ty.clone(), guard: guard.clone(), released: false });
+                    }
+                    self.clear_on(local, path, guard);
+                }
+            }
+            K::Lit { fields, .. } => {
+                for (_, field) in fields {
+                    if self.owns(&field.ty) {
+                        self.arm_moves(field, guard.clone(), false);
+                    }
+                }
+            }
+            // An element is stored on its own: a conditional element keeps
+            // the old element in a save of its own on this arm.
+            K::Arr { elements, fill } => {
+                for element in elements.iter().chain(fill.as_deref()) {
+                    if !self.owns(&element.ty) {
+                        continue;
+                    }
+                    if let K::Cond { .. } = &element.kind {
+                        self.conditional_store_moves(element, guard.clone());
+                    } else {
+                        self.arm_moves(element, guard.clone(), false);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Moves an owned conditional on the arm `guard` into storage that keeps
+    /// its old value in a save: the chosen arm's sources are emptied on its
+    /// path, then the save is released.
+    fn conditional_store_moves(&mut self, value: &V, guard: Vec<u32>) {
+        self.arm_moves(value, guard.clone(), true);
+        self.saves.push(InitSave { after: self.clears.len(), ty: value.ty.clone(), guard, released: true });
     }
 
     // -- the binding -----------------------------------------------------------

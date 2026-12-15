@@ -141,6 +141,26 @@ pub struct InitClear {
     pub slot: SlotId,
     /// The emptied position below the slot, spelled `.field` and `[index]`.
     pub path: String,
+    /// The conditional arm the emptying runs on, by its arm steps below the
+    /// conditional; empty when it always runs.
+    pub guard: Vec<u32>,
+}
+
+/// The end of the old value an owned conditional field or element store
+/// keeps in a save while its chosen arm moves in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InitSave {
+    /// How many of the initializer's emptyings run before it.
+    pub after: usize,
+    /// The field's or element's type.
+    pub ty: Ty,
+    /// The conditional arm it runs on, by its arm steps below the
+    /// conditional; empty when it always runs.
+    pub guard: Vec<u32>,
+    /// True when the save is released; false when it is emptied instead,
+    /// where an arm reading a position of storage may be the destination
+    /// itself and the save then repeats the value the destination keeps.
+    pub released: bool,
 }
 
 /// The ownership decisions of one module-level binding's initializer.
@@ -162,6 +182,7 @@ pub struct InitializerPlan {
     releases: Vec<SlotId>,
     calls: Vec<InitCall>,
     clears: Vec<InitClear>,
+    saves: Vec<InitSave>,
     kept: Vec<InitClear>,
 }
 
@@ -229,6 +250,12 @@ impl InitializerPlan {
     pub fn clears(&self) -> &[InitClear] {
         &self.clears
     }
+
+    /// The save releases of the owned conditional field stores, in order
+    /// among the emptyings.
+    pub fn saves(&self) -> &[InitSave] {
+        &self.saves
+    }
 }
 
 /// The initializer plans of every module, in initialization order, and the
@@ -279,7 +306,7 @@ pub(super) fn plan(
                 occurrences.insert(expr as *const Expr as usize, Occurrence { ty, release, modes });
                 crate::own::for_each_child(expr, |child| stack.push(child));
             }
-            let walk::Walked { mut slots, registered, clears } = walk::walk(loaded, sema, module, &name, &global, value);
+            let walk::Walked { mut slots, registered, clears, saves } = walk::walk(loaded, sema, module, &name, &global, value);
             let calls = collect_calls(loaded, sema, module, value);
             for slot in &mut slots {
                 if slot.kind == SlotKind::Owned {
@@ -305,6 +332,7 @@ pub(super) fn plan(
                 releases,
                 calls,
                 clears,
+                saves,
                 kept,
             });
         }
