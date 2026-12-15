@@ -78,6 +78,13 @@
 //! when the callee is reached through a func-typed local. A destination
 //! field moved into a literal that is itself a call argument is likewise
 //! taken before the old value is dropped.
+//!
+//! Conditional fields in module initializers (#329): a module-level `let`
+//! whose initializer lends a struct conditional to a call, where an arm is a
+//! literal whose field is itself a conditional, computes the same value as
+//! the same expression in a function body. The globals hold only duplicable
+//! values, so every owned value the initializer makes is a temporary
+//! released exactly once before `main` runs.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -2721,4 +2728,113 @@ fn a_cloned_argument_field_an_unconditional_array_rewrite_and_a_func_field_call_
     let tail = "redo v0 v1\ngot v0 w\nrebuild a0 b0\ngot ra new\n";
     let expected = format!("arm x\nlook b0 x\narm y\ngot b0 y\n{tail}arm s\narm t\ngot s t\n{tail}");
     assert_case("nested-control", &source, false, &expected, 0);
+}
+
+// ---------------------------------------------------------------------------
+// Conditional fields in module initializers.
+// ---------------------------------------------------------------------------
+
+/// The declarations the initializer cases share: the string struct and its
+/// measuring callee, the counted-handle struct and its callee, and the four
+/// condition globals every combination reads.
+const INIT_DECLS: &str = r#"struct P { a: String; }
+struct T { a: Tok; }
+func note(t: str): String {
+    return stringOf(t);
+}
+func cntP(p: P): i32 {
+    return i32(len(p.a));
+}
+func cntT(t: T): i32 {
+    return 1;
+}
+let okT: bool = true;
+let okF: bool = false;
+let cT: bool = true;
+let cF: bool = false;
+"#;
+
+/// A program over the shared initializer declarations, with `globals` added
+/// at module level and `main` printing `report`.
+fn init_program(module: &str, globals: &str, report: &str) -> String {
+    format!(
+        "module {module};\nimport {{ println }} from std.io;\nimport {{ String, stringOf }} from std.text;\n{COUNTED}\n{INIT_DECLS}{globals}func main(): i32 {{\n    println({report});\n    return 0;\n}}\n"
+    )
+}
+
+/// The issue's initializer over every pair of conditions: each global holds
+/// the length of the string its chosen arm made (`dd`, `ooo` or `hhhh`), and
+/// the chosen string is released once while the module initializes.
+#[test]
+fn an_initializer_lending_a_struct_conditional_with_a_conditional_field_computes_the_chosen_value() {
+    let source = init_program(
+        "initcond",
+        r#"let g1: i32 = cntP(okT ? P { a: cT ? note("dd") : note("ooo") } : P { a: note("hhhh") });
+let g2: i32 = cntP(okT ? P { a: cF ? note("dd") : note("ooo") } : P { a: note("hhhh") });
+let g3: i32 = cntP(okF ? P { a: cT ? note("dd") : note("ooo") } : P { a: note("hhhh") });
+let g4: i32 = cntP(okF ? P { a: cF ? note("dd") : note("ooo") } : P { a: note("hhhh") });
+"#,
+        r#"$"{g1} {g2} {g3} {g4}""#,
+    );
+    assert_case("init-cond", &source, true, "2 3 4 4\n", 0);
+}
+
+/// The same initializers at a counted handle field: each makes exactly one
+/// handle, its chosen arm's, and releases it exactly once before `main`.
+#[test]
+fn a_counted_initializer_lending_a_struct_conditional_with_a_conditional_field_releases_each_value_once() {
+    let source = init_program(
+        "initcondcount",
+        r#"let g1: i32 = cntT(okT ? T { a: cT ? probe_tok_new(1) : probe_tok_new(2) } : T { a: probe_tok_new(3) });
+let g2: i32 = cntT(okT ? T { a: cF ? probe_tok_new(1) : probe_tok_new(2) } : T { a: probe_tok_new(3) });
+let g3: i32 = cntT(okF ? T { a: cT ? probe_tok_new(1) : probe_tok_new(2) } : T { a: probe_tok_new(3) });
+let g4: i32 = cntT(okF ? T { a: cF ? probe_tok_new(1) : probe_tok_new(2) } : T { a: probe_tok_new(3) });
+"#,
+        r#"$"freed {probe_freed()} sum {g1 + g2 + g3 + g4}""#,
+    );
+    assert_case("init-cond-count", &source, true, "freed 4 sum 4\n", 0);
+}
+
+/// The control: the same expression in a function body, called from each
+/// initializer with the conditions as arguments (a global cannot be lent to
+/// a parameter), computes the same values and releases each string and
+/// handle once.
+#[test]
+fn an_initializer_calling_a_function_that_lends_the_conditional_computes_the_chosen_value() {
+    let source = init_program(
+        "initcondfn",
+        r#"func viaFn(ok: bool, c: bool): i32 {
+    return cntP(ok ? P { a: c ? note("dd") : note("ooo") } : P { a: note("hhhh") });
+}
+func viaFnT(ok: bool, c: bool): i32 {
+    return cntT(ok ? T { a: c ? probe_tok_new(1) : probe_tok_new(2) } : T { a: probe_tok_new(3) });
+}
+let g1: i32 = viaFn(true, true);
+let g2: i32 = viaFn(true, false);
+let g3: i32 = viaFn(false, true);
+let g4: i32 = viaFn(false, false);
+let h1: i32 = viaFnT(true, true);
+let h2: i32 = viaFnT(true, false);
+let h3: i32 = viaFnT(false, true);
+let h4: i32 = viaFnT(false, false);
+"#,
+        r#"$"{g1} {g2} {g3} {g4} freed {probe_freed()} sum {h1 + h2 + h3 + h4}""#,
+    );
+    assert_case("init-cond-fn", &source, true, "2 3 4 4 freed 4 sum 4\n", 0);
+}
+
+/// The control: the initializer without the inner conditional computes the
+/// chosen arm's value and releases each string and handle once.
+#[test]
+fn an_initializer_lending_a_struct_conditional_without_a_conditional_field_computes_the_chosen_value() {
+    let source = init_program(
+        "initplain",
+        r#"let g1: i32 = cntP(okT ? P { a: note("dd") } : P { a: note("hhhh") });
+let g2: i32 = cntP(okF ? P { a: note("dd") } : P { a: note("hhhh") });
+let h1: i32 = cntT(okT ? T { a: probe_tok_new(1) } : T { a: probe_tok_new(3) });
+let h2: i32 = cntT(okF ? T { a: probe_tok_new(1) } : T { a: probe_tok_new(3) });
+"#,
+        r#"$"{g1} {g2} freed {probe_freed()} sum {h1 + h2}""#,
+    );
+    assert_case("init-plain", &source, true, "2 4 freed 2 sum 2\n", 0);
 }
