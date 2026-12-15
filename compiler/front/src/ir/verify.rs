@@ -30,6 +30,7 @@
 //! a pointer, a global, a closure environment or a `for borrow` alias is
 //! not tracked, and an array's elements are not split into places.
 
+mod built;
 mod cleanup;
 mod flow;
 mod init;
@@ -56,6 +57,10 @@ mod seeds_fourth;
 mod seeds_values;
 #[cfg(test)]
 mod seeds_built;
+#[cfg(test)]
+mod seeds_handover;
+#[cfg(test)]
+mod seeds_refresh;
 #[cfg(test)]
 mod tests;
 
@@ -140,6 +145,19 @@ pub fn verify(
     plan: &ActionPlan,
     types: &TypeTable,
 ) -> Result<(), Violation> {
+    verify_in(ownership, program, plan, types, None)
+}
+
+/// [`verify`], resolving called names against the loaded program's imports
+/// and reading lambda captures from the checker's records when they are
+/// given.
+fn verify_in(
+    ownership: &OwnershipOutput,
+    program: &ConcreteProgram,
+    plan: &ActionPlan,
+    types: &TypeTable,
+    source: Option<(&crate::load::Loaded, &crate::sema::SemaOutput)>,
+) -> Result<(), Violation> {
     let mut recipes = recipes::Coverage::new(plan.recipes(), types, &ownership.deleter_identities);
     init::check(plan, types, &mut recipes)?;
     let context = crate::ir::concrete::Context {
@@ -148,7 +166,7 @@ pub fn verify(
     };
     check_counts(program, plan)?;
     for (body, body_plan) in program.bodies().iter().zip(plan.bodies()) {
-        verify_body(ownership, body_plan, &context, &mut recipes, body)?;
+        verify_body(ownership, body_plan, &context, &mut recipes, body, source)?;
     }
     Ok(())
 }
@@ -176,7 +194,7 @@ pub fn verify_program(
     plan: &ActionPlan,
 ) -> Result<(), Violation> {
     init_exprs::check(loaded, sema, plan)?;
-    verify(ownership, program, plan, &sema.table)
+    verify_in(ownership, program, plan, &sema.table, Some((loaded, sema)))
 }
 
 /// [`verify_program`] with the deterministic fault of [`verify_with_fault`]
@@ -248,7 +266,7 @@ pub fn verify_with_fault(
             if let Some(ops) = faulty.operations_mut(&site) {
                 *ops = vec![crate::ir::actions::Operation::NoWork];
             }
-            verify_body(ownership, &faulty, &context, &mut recipes, body)?;
+            verify_body(ownership, &faulty, &context, &mut recipes, body, None)?;
         }
     }
     // A program with no release to remove still fails, so the switch always
@@ -286,10 +304,11 @@ fn verify_body(
     context: &crate::ir::concrete::Context<'_>,
     recipes: &mut recipes::Coverage<'_>,
     body: &ConcreteBody,
+    source: Option<(&crate::load::Loaded, &crate::sema::SemaOutput)>,
 ) -> Result<(), Violation> {
     let graph = &ownership.functions[body.function()];
     let slots = body.slots(context, graph);
-    let checker = flow::Checker::new(label(body), graph, body, plan, slots, context.types);
+    let checker = flow::Checker::new(label(body), graph, body, plan, slots, context.types).with_source(source);
     checker.run(recipes)
 }
 

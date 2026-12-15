@@ -109,3 +109,41 @@ fn the_known_leak_without_its_pinned_argument_is_reported() {
     assert_eq!((violation.invariant, violation.function.as_str()), (Invariant::MissingDrop, "t::n0"));
 }
 
+
+const FIELD_TAKEN: &str = r#"module t;
+import { String, stringOf } from std.text;
+struct Q2 { a: String; b: String; }
+func mkQ2(): Q2 { return Q2 { a: stringOf("qa"), b: stringOf("qbb") }; }
+func eatS(take s: String, k: i32): i32 { return k + i32(len(s)); }
+func useS(s: String, k: i32): i32 { return k + i32(len(s)); }
+let n1: i32 = eatS(mkQ2().b, 1);
+let n2: i32 = useS(mkQ2().b, 1);
+func main(): i32 { return n1 + n2 - 8; }
+"#;
+
+/// The field-projection shape of the known leak of issue #110: a fresh
+/// struct one of whose fields an owning `take` formal consumes while its
+/// other owned field remains has no slot, and the taken field is pinned.
+/// (Positions: 0 the outer call, 1 its name, 2 the projection, 3 the inner
+/// call, 4 its name.)
+#[test]
+fn a_fresh_struct_whose_field_is_taken_verifies_as_the_known_leak() {
+    clean(FIELD_TAKEN);
+}
+
+/// With the taken field's pin dropped the shape no longer holds, and the
+/// unreleased struct is reported.
+#[test]
+fn the_field_taken_leak_without_its_pinned_field_is_reported() {
+    clean(FIELD_TAKEN);
+    let result = seeded(FIELD_TAKEN, |_| {}, |_, plan| without_slot_at(plan, "n1", 2));
+    let violation = result.expect_err("the change must fail verification");
+    assert_eq!((violation.invariant, violation.function.as_str()), (Invariant::MissingDrop, "t::n1"));
+}
+
+/// The neighbor that is not the leak: the same field only lent is released
+/// with its struct, whose slot dropped is reported.
+#[test]
+fn a_fresh_struct_whose_field_is_only_lent_without_its_slot_is_reported() {
+    assert_eq!(caught(FIELD_TAKEN, "n2"), Invariant::MissingDrop);
+}

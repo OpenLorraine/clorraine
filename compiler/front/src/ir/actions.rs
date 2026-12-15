@@ -21,6 +21,7 @@ mod conditionals;
 mod discards;
 mod exits;
 mod initializers;
+mod pointer_stores;
 mod recipes;
 mod stores;
 mod temps;
@@ -194,22 +195,9 @@ pub struct ArmPlan {
     /// The arm's store and the emptying of its sources, in order. A save
     /// slot named here is the one the enclosing site introduced.
     pub operations: Vec<Operation>,
-}
-
-impl ArmPlan {
-    /// The storage the arm stores its value into: the first store that does
-    /// not fill a field of a literal arm built in its own storage.
-    pub fn destination_store(&self) -> Option<&Target> {
-        self.operations.iter().find_map(|op| match op {
-            Operation::Store { target: Target::Pointee(site), .. }
-                if site.path.len() > self.arm.path.len() && site.path.starts_with(&self.arm.path) =>
-            {
-                None
-            }
-            Operation::Store { target, .. } => Some(target),
-            _ => None,
-        })
-    }
+    /// True when the arm is a struct literal, whose fields are written in
+    /// turn.
+    pub literal: bool,
 }
 
 /// The per-arm plan of an owned conditional at its operand site.
@@ -514,6 +502,8 @@ pub fn plan(
         let graph = &ownership.functions[body.function()];
         let planner = Planner {
             types,
+            loaded,
+            closures: &sema.closures,
             builder: &builder,
             table: &mut table,
             graph,
@@ -642,6 +632,10 @@ fn body_label(body: &ConcreteBody, graph: &Function) -> String {
 /// Plans one concrete body.
 struct Planner<'p, 'a, 'b> {
     types: &'a TypeTable,
+    /// The loaded program, for resolving a called name to its declaration.
+    loaded: &'p Loaded,
+    /// The lambda sites, with how each captures its bindings.
+    closures: &'p BTreeMap<usize, crate::types::ClosureSite>,
     builder: &'p recipes::Builder<'a>,
     table: &'p mut recipes::RecipeTable,
     graph: &'b Function,

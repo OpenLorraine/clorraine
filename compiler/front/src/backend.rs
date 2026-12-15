@@ -376,6 +376,9 @@ pub mod ir {
     pub use crate::ir::Value;
     pub use crate::ir::ValueKind;
     pub use crate::ir::ValuePiece;
+    pub use crate::ir::arm_may_modify;
+    pub use crate::ir::ModifyFacts;
+    pub use crate::ir::stored_place;
     pub use crate::ir::value_has_materialize;
     pub use crate::ir::value_needs_guards;
     pub use crate::ir::concrete::OperandSite;

@@ -28,7 +28,10 @@
 //!   issue #110 (a function body releases it); the exemption holds only
 //!   while the plan has exactly that shape, so a value the plan does slot
 //!   must still be released once, and one whose `take` argument is not
-//!   pinned is reported.
+//!   pinned is reported. The same holds for a fresh struct one of whose
+//!   fields an owning `take` formal consumes while its other owned fields
+//!   remain (`eatS(mkQ2().b, 1)`): the taken field is pinned and the struct
+//!   has no slot.
 //!
 //! Every other fresh owned value is lent for the duration of the binding's
 //! evaluation and needs an `Owned` slot at its position (its number in the
@@ -67,7 +70,8 @@ enum Fate {
     /// the binding keeps a view into it.
     Kept,
     /// Lent with no mode or `const` to the call at this position, whose
-    /// result an owning `take` formal consumes (the known leak of issue
+    /// result an owning `take` formal consumes, or a fresh struct whose field
+    /// at this position such a formal consumes (the known leak of issue
     /// #110).
     Unreleased(u32),
     /// Lent while the binding is evaluated; the initializer releases it.
@@ -328,7 +332,7 @@ impl Binding<'_> {
             }
             // A projection reads part of its base; the rest is released.
             ExprKind::Member { base, name } => {
-                let fate = self.projected(expr, fate, || {
+                let mut projected = self.projected(expr, fate, || {
                     let base_ty = self.ty(base);
                     let TyKind::Struct(record, _) = &base_ty.kind else {
                         return true;
@@ -338,7 +342,16 @@ impl Binding<'_> {
                         field != name && self.types.instance_field(&base_ty, field).is_none_or(|ty| self.owning(&ty))
                     })
                 });
-                self.visit(base, fate);
+                // A field of a fresh struct taken by an owning `take` formal
+                // while the struct's other owned fields remain: the plan pins
+                // the taken field in an adopted slot and leaves the struct
+                // unreleased, the known leak of issue #110.
+                if fate == Fate::Taken && projected == Fate::Lent && self.is_fresh_call(base) {
+                    if let Some(at) = self.numbers.get(&(expr as *const Expr as usize)).copied() {
+                        projected = Fate::Unreleased(at);
+                    }
+                }
+                self.visit(base, projected);
             }
             ExprKind::Index { base, index } => {
                 let fate = self.projected(expr, fate, || true);
@@ -348,6 +361,13 @@ impl Binding<'_> {
             ExprKind::Lambda { .. } => {}
             _ => crate::own::for_each_child(expr, |child| self.visit(child, Fate::Lent)),
         }
+    }
+
+    /// True when `expr` is a call (not a type conversion) whose result is a
+    /// fresh value.
+    fn is_fresh_call(&self, expr: &Expr) -> bool {
+        let expr = strip_unsafe(expr);
+        matches!(expr.kind, ExprKind::Call { .. }) && !self.sema.type_casts.contains(&(expr as *const Expr as usize))
     }
 
     /// True when a value of `ty` may hold a view or a pointer into other

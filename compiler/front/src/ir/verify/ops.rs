@@ -577,6 +577,18 @@ impl SiteRun<'_, '_> {
         }
     }
 
+    /// Leaves a live save stale: the destination it was taken from may have
+    /// changed since, so the save may hold a value released elsewhere.
+    pub(super) fn stale_save(&self, key: &Key, places: &mut Places) {
+        let stale = |states: u8| if states & LIVE != 0 { states | STALE } else { states };
+        places.update(key, stale);
+        for (fields, _) in places.below(key) {
+            let mut field = key.clone();
+            field.fields.extend(fields);
+            places.update(&field, stale);
+        }
+    }
+
     /// Takes the save of the enclosing site anew from its destination, after
     /// an arm moved part of the destination out: the save holds the
     /// destination's current value, the moved parts empty, as its own.

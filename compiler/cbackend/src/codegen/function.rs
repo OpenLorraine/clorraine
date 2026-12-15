@@ -1104,6 +1104,11 @@ impl<'a> Emitter<'a> {
                     } = &value.kind
                     {
                         let target_c = format!("*({pointer_c})");
+                        // An arm may lend the addressed place writably while
+                        // the save holds its old value.
+                        let destination = clc_front::backend::ir::stored_place(pointer)
+                            .map(|place| (target_c.clone(), place));
+                        let outer = std::mem::replace(&mut self.move_destination, destination);
                         self.emit_conditional_move_assign_for(
                             &target_c,
                             &pointer_ty,
@@ -1112,6 +1117,7 @@ impl<'a> Emitter<'a> {
                             else_value,
                             true,
                         );
+                        self.move_destination = outer;
                     } else if value_reads_named_binding(value)
                         || value_reads_alias(value)
                         || value_moves_pointee(value)
@@ -1157,7 +1163,8 @@ impl<'a> Emitter<'a> {
                                 self.emit_guards(value);
                             }
                             let lowered = self.store_text(value, &pointer_ty);
-                            self.push(&format!("        {target_c} = {lowered};"));
+                            let stored = clc_front::backend::ir::stored_place(pointer);
+                            self.emit_saved_store(&target_c, &pointer_ty, value, &lowered, &save, stored.as_ref());
                             self.emit_arm_source_moves(value, &pointer_ty);
                             self.emit_drop_expr(&save, &pointer_ty);
                             self.push("    }");
@@ -1985,9 +1992,9 @@ impl<'a> Emitter<'a> {
             } = &value.kind
             {
                 let target_c = self.place(target);
-                // A literal arm may move part of a named destination out of
-                // it while the save holds the old value.
-                let destination = (!element_target).then(|| (target_c.clone(), target.clone()));
+                // An arm may move part of the destination out of it, or lend
+                // it writably, while the save holds the old value.
+                let destination = Some((target_c.clone(), target.clone()));
                 let outer = std::mem::replace(&mut self.move_destination, destination);
                 self.emit_conditional_move_assign_for(
                     &target_c,
@@ -2120,7 +2127,7 @@ impl<'a> Emitter<'a> {
             ));
             self.emit_guards(value);
             let lowered = self.store_text(value, &ty);
-            self.push(&format!("        {target_c} = {lowered};"));
+            self.emit_saved_store(&target_c, &ty, value, &lowered, &save, Some(target));
             if moves_pointee {
                 // The raw source may name the destination's own storage. The
                 // source move then clears the saved duplicate instead of the
@@ -3685,143 +3692,6 @@ impl<'a> Emitter<'a> {
         self.take_capture = saved_capture;
     }
 
-    /// Emits one arm of an owned conditional store.
-    ///
-    /// A call arm assigns its result directly, because the call produces a
-    /// fresh value. A deferred call temporary is moved into the destination and
-    /// emptied, so the statement-end release is a no-op. A place arm is copied
-    /// and then emptied, so only the chosen arm is moved. An arm that names the
-    /// destination restores the saved value when a save exists; an element
-    /// destination matches a projected arm by its storage address, so a
-    /// different index spelling for the same slot is recognized too.
-    fn emit_conditional_move_arm(
-        &mut self,
-        target_c: &str,
-        ty: &Ty,
-        arm: &Value,
-        save: Option<&str>,
-        element_target: bool,
-    ) {
-        if let ValueKind::Conditional {
-            condition,
-            then_value,
-            else_value,
-        } = &arm.kind
-        {
-            self.emit_guards(condition);
-            let condition_c = self.value(condition);
-            self.push(&format!("            if ({condition_c}) {{"));
-            self.shadow_push_arm(1);
-            self.emit_conditional_move_arm(target_c, ty, then_value, save, element_target);
-            self.shadow_pop_arm();
-            self.push("            } else {");
-            self.shadow_push_arm(2);
-            self.emit_conditional_move_arm(target_c, ty, else_value, save, element_target);
-            self.shadow_pop_arm();
-            self.push("            }");
-            return;
-        }
-        if self.value(arm) == target_c || self.value(arm) == target_object_text(target_c) {
-            if let Some(save) = save {
-                self.push(&format!("            {target_c} = {save};"));
-                self.emit_move_zero(save, ty);
-            }
-            return;
-        }
-        if element_target && arm_is_projected_place(arm) {
-            let arm_c = self.value(arm);
-            self.emit_guards(arm);
-            self.push(&format!(
-                "            if ((&({arm_c})) == (&({target_c}))) {{"
-            ));
-            if let Some(save) = save {
-                self.push(&format!("                {target_c} = {save};"));
-                self.emit_move_zero(save, ty);
-            }
-            self.push("            } else {");
-            self.push(&format!("                {target_c} = {arm_c};"));
-            self.emit_arm_source_moves_with_target(arm, ty, Some(target_c), save);
-            self.push("            }");
-            return;
-        }
-        // A struct-literal arm is built in a fresh local through per-field
-        // stores, so a conditional field evaluates its condition once and a
-        // target-reading condition still sees the old destination. A
-        // fixed-array field stores through the same core as an owned
-        // conditional field, because a C aggregate initializer cannot name it.
-        if let ValueKind::StructLit { fields, .. } = &arm.kind {
-            let local = self.unique_local("__cl_arm");
-            self.push("            {");
-            self.push(&format!(
-                "                {} = {};",
-                declarator(ty, &local, self.types),
-                self.empty_state(ty)
-            ));
-            self.emit_struct_literal_fields(&local, ty, fields);
-            // An arm that moved part of the destination out leaves the save
-            // holding that part too: the save is taken again from the
-            // destination, so it releases only what the arm did not move.
-            if let (Some(save), Some((destination_c, destination))) = (save, &self.move_destination) {
-                if destination_c == target_c && self.literal_moves_from(arm, destination) {
-                    self.push(&format!("                {save} = {target_c};"));
-                }
-            }
-            self.push(&format!("                {target_c} = {local};"));
-            self.push("            }");
-            return;
-        }
-        match &arm.kind {
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {
-                self.emit_guards(arm);
-                let call = self.value(arm);
-                self.push(&format!("            {target_c} = {call};"));
-            }
-            ValueKind::Materialize { .. } => {
-                self.emit_guards(arm);
-                let temp = self.value(arm);
-                self.push(&format!("            {target_c} = {temp};"));
-                self.emit_move_zero(&temp, ty);
-            }
-            _ => {
-                self.emit_guards(arm);
-                let arm_c = self.store_text(arm, ty);
-                self.push(&format!("            {target_c} = {arm_c};"));
-                self.emit_arm_source_moves_with_target(arm, ty, Some(target_c), save);
-            }
-        }
-    }
-
-    /// True when storing a literal arm moves part of `destination` out of it:
-    /// an owned field, a field of a nested literal or an element of an array
-    /// literal, or an arm of a conditional field, that names storage
-    /// overlapping the destination.
-    fn literal_moves_from(&self, value: &Value, destination: &Place) -> bool {
-        match &value.kind {
-            ValueKind::StructLit { fields, .. } => fields
-                .iter()
-                .any(|(_, field)| self.literal_moves_from(field, destination)),
-            ValueKind::ArrayLit { elements, fill } => elements
-                .iter()
-                .chain(fill.as_deref())
-                .any(|element| self.literal_moves_from(element, destination)),
-            ValueKind::Conditional {
-                then_value,
-                else_value,
-                ..
-            } => {
-                self.literal_moves_from(then_value, destination)
-                    || self.literal_moves_from(else_value, destination)
-            }
-            _ => {
-                named_place(value).is_some_and(|place| {
-                    place.base == destination.base
-                        && (place.projections.starts_with(&destination.projections)
-                            || destination.projections.starts_with(&place.projections))
-                }) && self.needs_drop(&self.substitute(&value.ty))
-            }
-        }
-    }
-
     /// True when evaluating a value consumes the destination lvalue through a
     /// deferred `take` move-out.
     ///
@@ -4184,7 +4054,7 @@ impl<'a> Emitter<'a> {
     /// and emptying the source would empty the destination itself. The save is
     /// the duplicate owner in that case, so it is cleared and the source stays
     /// intact; every other source is emptied normally.
-    fn emit_arm_source_moves_with_target(
+    pub(super) fn emit_arm_source_moves_with_target(
         &mut self,
         arm: &Value,
         ty: &Ty,
@@ -5562,7 +5432,7 @@ fn value_reads_alias(value: &Value) -> bool {
 /// A projected arm may reach the destination through another index or alias
 /// spelling, so the branch compares the two storage addresses instead of the
 /// rendered text.
-fn arm_is_projected_place(value: &Value) -> bool {
+pub(super) fn arm_is_projected_place(value: &Value) -> bool {
     match &value.kind {
         ValueKind::Member { .. } | ValueKind::Index { .. } => true,
         ValueKind::Place(place) => {
@@ -5638,7 +5508,7 @@ fn value_names_storage(value: &Value) -> bool {
 /// object as the bare lvalue (`a[i]`), so the branch compares against the
 /// object instead of emitting an address comparison the C compiler folds to a
 /// tautology.
-fn target_object_text(target_c: &str) -> &str {
+pub(super) fn target_object_text(target_c: &str) -> &str {
     let mut text = target_c;
     loop {
         if let Some(inner) = text
@@ -6155,15 +6025,3 @@ impl Emitter<'_> {
     }
 }
 
-/// The place a plain place read or a field chain over one names.
-fn named_place(value: &Value) -> Option<Place> {
-    match &value.kind {
-        ValueKind::Place(place) => Some(place.clone()),
-        ValueKind::Member { base, name } => {
-            let mut place = named_place(base)?;
-            place.projections.push(ir::Projection::Field(name.clone()));
-            Some(place)
-        }
-        _ => None,
-    }
-}

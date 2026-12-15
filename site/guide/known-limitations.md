@@ -186,6 +186,11 @@ Examples include:
   (in a generic body, a `T` parameter at an owning instance), has a
   conditional field, or is itself a conditional skips a call inside that
   arm; bind the conditional to a local (issue #312).
+- An assignment whose right side changes the destination through a raw
+  pointer taken before the statement (`p = ok ? Pair { a: rawBump(r), … } :
+  …;` with `r = &p`) releases the replaced field twice; pass `&p` in the
+  assignment itself, lend `p` with `borrow`, or assign the call's result to
+  a local first (issue #325).
 - A dot call to a generic function on a local inferred from an imported
   enum member (`q.id()`), such an array local passed whole to a generic
   parameter, or an array literal of members passed with an explicit type

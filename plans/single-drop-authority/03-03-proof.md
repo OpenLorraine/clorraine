@@ -237,14 +237,36 @@ each field at the field's site. A raw dereference or projection site keeps
 its meaning as the storage it reads, untracked. An arm that builds such a
 literal moves it into the destination whole, and the destination's fields
 take the built fields' states, so a field released or moved during
-construction is still seen there. While a save holds a live old value, the
+construction is still seen there. The emitter copies the arm local into the
+destination without emptying it, so after the hand-over the built storage
+is dead: any later operation on it is a violation (a release is a `double
+release`), never a null-safe release. A release of built storage needs a
+store into that storage in the same operation list, and a release at a
+literal field that reads storage (a projection or dereference) is always a
+violation: the literal's own work never releases it. Before the hand-over,
+every field that only a store fills, derived from the graph (an owned
+conditional field or an owned fixed-array field, at any depth of nested
+literals), must have its planned store, or the value is lost (`missing
+drop`). The literal's fields are written in turn, so work nested in a field
+runs right before that field's save or store into the arm's storage, or
+before the emptying of the temporary it fills; the manifest and the verifier
+place it there from the same rule. While a save holds a live old value, the
 destination holds only a copy of it. An arm that moves part of that copy out
 leaves the save stale: it still holds the moved part. The arm must take the
 save anew from the destination before it stores (a `SaveOld` of its own
 destination, which refreshes the enclosing site's save), so the save
-releases only what was not moved (#324). Releasing a stale save is a
-`double release`. A `take` that consumes part of the saved value is its
-fill's work and is not affected.
+releases only what was not moved (#324). The same holds when the arm's
+evaluation may change the destination in any way the shared predicate
+`arm_may_modify` sees: a move out through a materialized conditional or a
+projection of one, a `borrow` argument naming the destination or a part of
+it, or its address taken (#325). The verifier asks that predicate
+independently of the plan (with the callee modes from the type table and
+the program's imports): an arm of an assigned or pointer-stored conditional
+that may change the destination leaves the save stale at its destination
+store unless it took the save anew first, and so does a whole call stored
+with a save unless the save is taken again right before the store.
+Releasing a stale save is a `double release`. A `take` that consumes part
+of the saved value is its fill's work and is not affected.
 
 * Check source reads before transfer, then require physical emptying before
   subsequent cleanup where the transferred storage survives. A moved-empty

@@ -176,6 +176,7 @@ impl Planner<'_, '_, '_> {
                                 arm: arm_site,
                                 entry: super::ArmEntry::Transfer,
                                 operations,
+                                literal: false,
                             });
                         }
                         self.conditionals.insert(value_site, super::ConditionalPlan { arms, consumed_range: false });
@@ -204,6 +205,7 @@ impl Planner<'_, '_, '_> {
                                 element: false,
                                 fixed_array: false,
                                 literal_local: true,
+                                refresh: None,
                             },
                         );
                         ops.push(Operation::Store { target: result, transfer: true });

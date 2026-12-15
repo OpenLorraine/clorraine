@@ -84,6 +84,7 @@ impl Planner<'_, '_, '_> {
                     element: false,
                     fixed_array: false,
                     literal_local: true,
+                    refresh: None,
                 },
             );
             ops.push(Operation::Store { target: destination.clone(), transfer: true });
@@ -130,6 +131,7 @@ impl Planner<'_, '_, '_> {
                 arm: arm_site,
                 entry: super::ArmEntry::Transfer,
                 operations,
+                literal: false,
             });
         }
         self.conditionals.insert(

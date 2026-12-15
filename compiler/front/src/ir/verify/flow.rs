@@ -125,6 +125,10 @@ pub(super) struct Checker<'c> {
     /// The roots of the places whose address the body takes: no branch fact
     /// is kept about them.
     pub(super) escaping: BTreeSet<String>,
+    /// The loaded program, for resolving a called name to its declaration.
+    pub(super) loaded: Option<&'c crate::load::Loaded>,
+    /// The lambda sites, with how each captures its bindings.
+    pub(super) closures: Option<&'c BTreeMap<usize, crate::types::ClosureSite>>,
     /// The places at the entry.
     initial: Places,
     /// The step bound of the walk.
@@ -222,6 +226,8 @@ impl<'c> Checker<'c> {
             out_slots: Vec::new(),
             escaping: Self::address_taken(graph),
             fills: BTreeMap::new(),
+            loaded: None,
+            closures: None,
             initial: Places::default(),
             limit: STEP_LIMIT,
         };
@@ -378,6 +384,14 @@ impl<'c> Checker<'c> {
     #[cfg(test)]
     pub(super) fn with_limit(mut self, limit: usize) -> Self {
         self.limit = limit;
+        self
+    }
+
+    /// Resolves called names against the loaded program's imports, and
+    /// reads lambda captures from the checker's records.
+    pub(super) fn with_source(mut self, source: Option<(&'c crate::load::Loaded, &'c crate::sema::SemaOutput)>) -> Self {
+        self.loaded = source.map(|(loaded, _)| loaded);
+        self.closures = source.map(|(_, sema)| &sema.closures);
         self
     }
 
@@ -539,6 +553,31 @@ impl<'c> Checker<'c> {
             value = *value_children(value).get(*step as usize)?;
         }
         Some(value)
+    }
+
+    /// The place an assignment, or a store through the address of a named
+    /// place, writes, with the operand path of the value it stores.
+    pub(super) fn stored(&self, block: BlockId, position: Position) -> Option<(Place, Vec<u32>)> {
+        let Position::Statement(index) = position else {
+            return None;
+        };
+        match &self.graph.blocks.get(block)?.statements.get(index)?.statement {
+            Statement::Assign { target, .. } => Some((target.clone(), vec![0])),
+            Statement::StorePointer { pointer, .. } => Some((crate::ir::stored_place(pointer)?, vec![1])),
+            _ => None,
+        }
+    }
+
+    /// True when evaluating `value` may change storage overlapping
+    /// `destination` before it is stored: it moves an owned part out, or
+    /// lends one writably.
+    pub(super) fn may_modify(&self, value: &Value, destination: &Place) -> bool {
+        let facts = crate::ir::ModifyFacts {
+            owns: &|value| owns(self.types, &self.slots.value_type(value)),
+            modes: &|call| crate::ir::call_modes(self.types, self.loaded, &self.graph.module, call),
+            writable_captures: &|site| self.closures.map(|closures| crate::ir::writable_captures(closures, site)).unwrap_or_default(),
+        };
+        crate::ir::arm_may_modify(value, destination, &facts)
     }
 
     /// The tracked place a graph place names, and whether it is reached

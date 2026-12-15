@@ -8,8 +8,7 @@
 //! transfer empties its source; a duplicable instance copies and keeps it.
 
 use super::analysis::{
-    pointer_targets_local_storage, store_value_is_constant, value_is_stable_alias_source,
-    value_moves_pointee, value_names_storage, value_reads_alias, value_reads_base,
+    store_value_is_constant, value_moves_pointee, value_names_storage, value_reads_alias, value_reads_base,
     value_reads_named_binding, value_reads_raw_deref, value_reads_with,
 };
 use super::conditionals::ArmDestination;
@@ -53,6 +52,7 @@ impl Planner<'_, '_, '_> {
                     element: element_target,
                     fixed_array: ty.is_fixed_array(),
                     literal_local: false,
+                    refresh: Some(target),
                 },
             );
             return Ok(Some(vec![
@@ -176,6 +176,9 @@ impl Planner<'_, '_, '_> {
             let names_raw_storage = moves_pointee
                 || (value_names_storage(value) && self.raw_read_may_reach(target, value));
             ops.push(Operation::SaveOld { slot: 0, target: place.clone() });
+            if self.whole_call_may_modify(value, Some(target)) {
+                ops.push(Operation::SaveOld { slot: 0, target: place.clone() });
+            }
             ops.push(Operation::Store { target: place.clone(), transfer: true });
             if names_raw_storage {
                 ops.push(Operation::CompareAddresses {
@@ -314,131 +317,6 @@ impl Planner<'_, '_, '_> {
         Ok(ops)
     }
 
-    /// A store through a pointer-derived address.
-    pub(super) fn plan_store_pointer(
-        &mut self,
-        site: &OperandSite,
-        pointer: &Value,
-        value: &Value,
-    ) -> Result<Vec<Operation>, PlanningError> {
-        let ty = self.value_type(pointer);
-        let pointee = Target::Pointee(Planner::operand(site, &[0]));
-        let value_site = Planner::operand(site, &[1]);
-        let Some(recipe) = self.decide(site, &pointer.ty, &ty, self.value_param_origin(pointer))? else {
-            return Ok(vec![Operation::Store {
-                target: pointee,
-                transfer: false,
-            }]);
-        };
-        if matches!(value.kind, ValueKind::Conditional { .. }) {
-            // The element keeps its old value in a save while the chosen arm
-            // is stored; a projected arm may be the element itself.
-            let saved = pointee_place(pointer);
-            self.plan_arms(
-                &value_site,
-                value,
-                ArmDestination {
-                    target: Some(&pointee),
-                    saved: true,
-                    place: saved.as_ref(),
-                    element: true,
-                    fixed_array: ty.is_fixed_array(),
-                    literal_local: false,
-                },
-            );
-            return Ok(vec![
-                Operation::SaveOld { slot: 0, target: pointee.clone() },
-                Operation::Store { target: pointee, transfer: true },
-                Operation::ReleaseSaved { slot: 0, recipe },
-            ]);
-        }
-        if let ValueKind::StructLit { name, fields } = &value.kind {
-            if !ty.is_fixed_array() && self.literal_needs_stores(name, fields) {
-                // The literal is built in a staged destination, the element's
-                // old value is released, and the staged value moves in.
-                return Ok(vec![
-                    Operation::Stage { slot: 0 },
-                    Operation::Release { target: pointee.clone(), recipe },
-                    Operation::Store { target: pointee, transfer: true },
-                    Operation::Clear { target: Target::Saved(0) },
-                ]);
-            }
-        }
-        let mut ops = Vec::new();
-        if ty.is_fixed_array() {
-            // The pointer may alias the value, so the old elements are always
-            // saved; a stable source of the same storage is compared first.
-            if value_names_storage(value) && value_is_stable_alias_source(value) {
-                ops.push(Operation::CompareAddresses {
-                    target: pointee.clone(),
-                    source: Target::Pointee(value_site.clone()),
-                });
-            }
-            match &value.kind {
-                // A call fills a staged array before the old elements are
-                // released.
-                ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {
-                    ops.push(Operation::Stage { slot: 0 });
-                    ops.push(Operation::Release { target: pointee.clone(), recipe });
-                    ops.push(Operation::Store { target: pointee, transfer: true });
-                }
-                // A literal is staged element by element, then the old
-                // elements are saved, the staged ones move in, and the save
-                // is released.
-                ValueKind::ArrayLit { elements, .. } => {
-                    let stage = super::conditionals::next_slot(&ops);
-                    ops.push(Operation::Stage { slot: stage });
-                    self.plan_array_elements(&value_site, None, &Target::Saved(stage), &ty, elements, &mut ops)?;
-                    let slot = super::conditionals::next_slot(&ops);
-                    ops.push(Operation::SaveOld { slot, target: pointee.clone() });
-                    ops.push(Operation::Store { target: pointee, transfer: true });
-                    ops.push(Operation::Clear { target: Target::Saved(stage) });
-                    ops.push(Operation::ReleaseSaved { slot, recipe });
-                }
-                // Any other value is copied in and its sources emptied; the
-                // addresses then decide whether the save is a duplicate of
-                // the value, emptied, or the old value, released.
-                _ => {
-                    ops.push(Operation::SaveOld { slot: 0, target: pointee.clone() });
-                    ops.push(Operation::Store { target: pointee.clone(), transfer: true });
-                    self.source_clears(&value_site, value, &mut ops);
-                    ops.push(Operation::CompareAddresses {
-                        target: pointee,
-                        source: value_storage(&value_site, value),
-                    });
-                    ops.push(Operation::ReleaseSaved { slot: 0, recipe });
-                }
-            }
-            return Ok(ops);
-        }
-        if value_reads_named_binding(value)
-            || value_reads_alias(value)
-            || value_moves_pointee(value)
-            || self.pointee_raw_read(pointer, value)
-            || self.element_store_reads_old_value(pointer, value)
-        {
-            // The right side may read the element through another base, so
-            // the old value is saved until the store has run; a right side
-            // naming storage may be the element itself, which the addresses
-            // decide.
-            if value_names_storage(value) {
-                ops.push(Operation::CompareAddresses {
-                    target: pointee.clone(),
-                    source: Target::Pointee(value_site.clone()),
-                });
-            }
-            ops.push(Operation::SaveOld { slot: 0, target: pointee.clone() });
-            ops.push(Operation::Store { target: pointee, transfer: true });
-            self.source_clears(&value_site, value, &mut ops);
-            ops.push(Operation::ReleaseSaved { slot: 0, recipe });
-        } else {
-            ops.push(Operation::Release { target: pointee.clone(), recipe });
-            ops.push(Operation::Store { target: pointee, transfer: true });
-            self.source_clears(&value_site, value, &mut ops);
-        }
-        Ok(ops)
-    }
-
     /// A call statement: a result stored into a place is the callee's fresh
     /// value. A call with no result place decides nothing: the lowering binds
     /// every owning or maybe-owning result to a statement temporary, so a
@@ -479,6 +357,7 @@ impl Planner<'_, '_, '_> {
                         element: false,
                         fixed_array: false,
                         literal_local: false,
+                        refresh: None,
                     },
                 );
             }
@@ -559,6 +438,7 @@ impl Planner<'_, '_, '_> {
                                 element: false,
                                 fixed_array: true,
                                 literal_local: false,
+                                refresh: None,
                             },
                         );
                         ops.push(Operation::Store { target: destination, transfer: true });
@@ -611,6 +491,7 @@ impl Planner<'_, '_, '_> {
                         element: false,
                         fixed_array: false,
                         literal_local: false,
+                        refresh: None,
                     },
                 );
                 ops.push(Operation::Store { target: destination, transfer: true });
@@ -652,22 +533,9 @@ impl Planner<'_, '_, '_> {
         !self.value_reads_reaching_storage(value, views)
     }
 
-    /// True when an owning store through `pointer` must evaluate `value`
-    /// before it releases the element's old value.
-    fn element_store_reads_old_value(&self, pointer: &Value, value: &Value) -> bool {
-        if store_value_is_constant(value) {
-            return false;
-        }
-        if pointer_targets_local_storage(pointer) {
-            self.value_reads_reaching_storage(value, true)
-        } else {
-            true
-        }
-    }
-
     /// True when `value` reads a place or temporary whose type can reach
     /// other storage.
-    fn value_reads_reaching_storage(&self, value: &Value, views: bool) -> bool {
+    pub(super) fn value_reads_reaching_storage(&self, value: &Value, views: bool) -> bool {
         value_reads_with(
             value,
             &|place| self.types.reaches_storage(&self.place_type(place), views),
@@ -686,20 +554,9 @@ fn row_release(destination: &Target, recipe: super::RecipeId) -> Operation {
 }
 
 /// The storage a stored value names, for a runtime address comparison.
-fn value_storage(site: &OperandSite, value: &Value) -> Target {
+pub(super) fn value_storage(site: &OperandSite, value: &Value) -> Target {
     match super::exits::projected_place(value) {
         Some(place) => Target::Place(place),
         None => Target::Pointee(site.clone()),
-    }
-}
-
-/// The place a pointer of the form `&place` addresses, when it has one.
-fn pointee_place(pointer: &Value) -> Option<Place> {
-    match &pointer.kind {
-        ValueKind::Unary {
-            op: crate::ast::UnaryOp::AddressOf,
-            operand,
-        } => super::exits::projected_place(operand),
-        _ => None,
     }
 }

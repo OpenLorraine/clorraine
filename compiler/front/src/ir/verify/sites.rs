@@ -35,6 +35,9 @@ pub(super) struct SiteRun<'r, 'c> {
     /// Each save slot of the statement with the storage whose old value it
     /// holds.
     pub(super) saved_targets: RefCell<Vec<(Key, Key)>>,
+    /// The literals built in their own storage that have moved into their
+    /// destination, by operand path: their storage is dead.
+    pub(super) handed: RefCell<Vec<Vec<u32>>>,
 }
 
 impl<'r, 'c> SiteRun<'r, 'c> {
@@ -47,6 +50,7 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             conditionals: checker.conditionals.get(&key).cloned().unwrap_or_default(),
             saved_types: RefCell::default(),
             saved_targets: RefCell::default(),
+            handed: RefCell::default(),
         }
     }
 
@@ -60,6 +64,7 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             conditionals: Vec::new(),
             saved_types: RefCell::default(),
             saved_targets: RefCell::default(),
+            handed: RefCell::default(),
         }
     }
 
@@ -342,10 +347,27 @@ impl<'r, 'c> SiteRun<'r, 'c> {
     ) -> Result<(), Violation> {
         // The storage this path of the site has stored into.
         let mut stored = Vec::new();
+        let whole_call = path.is_empty() && self.whole_call_modifies();
         for (index, op) in ops.iter().enumerate().skip(from) {
             let here: Vec<&(Option<usize>, &OperandSite, bool)> =
                 placed.iter().filter(|(at, _, _)| *at == Some(index)).collect();
             let replaced = here.iter().any(|(_, _, replaces)| *replaces);
+            // A whole call that may change the destination runs between the
+            // save and the store: the save must be taken anew right before
+            // the store, or it holds a value the destination no longer has.
+            if let (true, false, Operation::Store { target, .. }) = (whole_call, replaced, op) {
+                let saves = |op: &Operation| matches!(op, Operation::SaveOld { target: saved, .. } if saved == target);
+                let refreshed = index >= 1 && saves(&ops[index - 1]) && ops[..index - 1].iter().any(saves);
+                if !refreshed {
+                    for earlier in &ops[..index] {
+                        if let Operation::SaveOld { slot, target: saved_target } = earlier {
+                            if saved_target == target {
+                                self.stale_save(&saved(path, *slot), &mut places);
+                            }
+                        }
+                    }
+                }
+            }
             if let Operation::CompareAddresses { target, source } = op {
                 if self.may_be_equal(path, target, source) {
                     // Equal addresses run nothing that follows, except that a
@@ -364,7 +386,9 @@ impl<'r, 'c> SiteRun<'r, 'c> {
                 continue;
             }
             if !replaced {
-                self.op(path, Step { op, later: &ops[index + 1..] }, fill, &mut places, recipes, &mut stored)?;
+                let step = Step { op, later: &ops[index + 1..] };
+                self.check_built(path, ops, &step)?;
+                self.op(path, step, fill, &mut places, recipes, &mut stored)?;
             }
             for (_, conditional, _) in here {
                 places = self.arms(conditional, places, recipes)?;
@@ -383,14 +407,15 @@ impl<'r, 'c> SiteRun<'r, 'c> {
         for arm in &plan.arms {
             let mut state = places.clone();
             // The planned work inside the arm whose nearest site lies outside
-            // it runs first, on the arm's path.
-            let inside: Vec<&OperandSite> = self
+            // it runs on the arm's path: first, or at its field's turn.
+            let inside: Vec<(Option<usize>, &OperandSite)> = self
                 .sites
                 .iter()
                 .copied()
                 .filter(|site| site.path.starts_with(&arm.arm.path) && !self.owner_of(&site.path).starts_with(&arm.arm.path))
+                .map(|site| (arm.nested_work_position(self.checker.plan, site), site))
                 .collect();
-            for site in inside {
+            for (_, site) in inside.iter().filter(|(position, _)| position.is_none()) {
                 state = self.maybe(&arm.arm.path, &site.path, state, recipes)?;
             }
             let nested: Vec<&OperandSite> = self
@@ -399,7 +424,7 @@ impl<'r, 'c> SiteRun<'r, 'c> {
                 .copied()
                 .filter(|nested| self.parent_arm(nested).is_some_and(|(parent, path)| parent == conditional && path == arm.arm.path))
                 .collect();
-            for result in self.arm(conditional, arm, &nested, state, recipes)? {
+            for result in self.arm(conditional, arm, &nested, &inside, state, recipes)? {
                 match &mut joined {
                     Some(all) => {
                         all.join(&result);
@@ -412,13 +437,15 @@ impl<'r, 'c> SiteRun<'r, 'c> {
     }
 
     /// Runs one arm's own work, with the conditionals nested in the arm where
-    /// the arm stores what they store (or first); an arm that may name the
-    /// destination ends on two paths.
+    /// the arm stores what they store (or first) and the nested work placed
+    /// at a field's turn before that field's first operation; an arm that
+    /// may name the destination ends on two paths.
     fn arm(
         &self,
         conditional: &OperandSite,
         arm: &ArmPlan,
         nested: &[&'c OperandSite],
+        inside: &[(Option<usize>, &'c OperandSite)],
         mut places: Places,
         recipes: &mut Coverage<'_>,
     ) -> Result<Vec<Places>, Violation> {
@@ -452,9 +479,19 @@ impl<'r, 'c> SiteRun<'r, 'c> {
                     if site.path.len() > arm.arm.path.len() && site.path.starts_with(&arm.arm.path))
             })
         });
+        // An arm whose evaluation may change the assigned destination leaves
+        // the save stale unless it takes the save anew before its store.
+        let modifies = arm.entry == ArmEntry::Transfer && self.arm_modifies(conditional, arm);
+        // A literal arm of an assigned conditional is built in its own
+        // storage, whose store-only fields it must fill before moving in.
+        let assigned_literal = arm.entry == ArmEntry::Transfer && self.assigned_literal(conditional, arm);
+        let mut refreshed = false;
         let mut out = Vec::new();
         let mut stored = Vec::new();
         for (index, op) in arm.operations.iter().enumerate() {
+            for (_, site) in inside.iter().filter(|(position, _)| *position == Some(index)) {
+                places = self.maybe(&arm.arm.path, &site.path, places, recipes)?;
+            }
             let here: Vec<&(Option<usize>, &OperandSite, bool)> =
                 placed.iter().filter(|(at, _, _)| *at == Some(index)).collect();
             if here.iter().any(|(_, _, replaces)| *replaces) {
@@ -474,12 +511,25 @@ impl<'r, 'c> SiteRun<'r, 'c> {
                     }
                 }
                 (_, Operation::Clear { target: Target::Saved(slot) }) => places.set(&saved(saves, *slot), MOVED),
-                (_, Operation::SaveOld { slot, target }) if refreshes(op) => self.refresh_save(&owner, *slot, target, &mut places),
+                (_, Operation::SaveOld { slot, target }) if refreshes(op) => {
+                    refreshed = true;
+                    self.refresh_save(&owner, *slot, target, &mut places);
+                }
                 (_, op) => {
                     if let Operation::Clear { target } = op {
                         self.stale_saves(saves, target, &mut places);
                     }
-                    self.op(saves, Step { op, later: &arm.operations[index + 1..] }, &fill, &mut places, recipes, &mut stored)?;
+                    if let Operation::Store { target, .. } = op {
+                        if modifies && !refreshed && destination == Some(target) {
+                            self.stale_save(&saved(&owner, 0), &mut places);
+                        }
+                        if assigned_literal && destination == Some(target) {
+                            self.check_built_fields(arm, &arm.operations[..index])?;
+                        }
+                    }
+                    let step = Step { op, later: &arm.operations[index + 1..] };
+                    self.check_built(saves, &arm.operations, &step)?;
+                    self.op(saves, step, &fill, &mut places, recipes, &mut stored)?;
                     if let (Some(built), Operation::Store { target, .. }) = (&built, op) {
                         if destination == Some(target) {
                             self.hand_over_built(saves, built, target, &mut places);
@@ -506,18 +556,45 @@ impl<'r, 'c> SiteRun<'r, 'c> {
         Ok(out)
     }
 
-    /// Moves a literal built in its own storage into the destination it was
-    /// stored into: each built field's states become the destination
-    /// field's, and the built storage is left moved.
-    fn hand_over_built(&self, path: &[u32], built: &Key, target: &Target, places: &mut Places) {
-        if let Some((destination, false)) = self.checker.target_key(path, target) {
-            for (fields, states) in places.below(built) {
-                let mut key = destination.clone();
-                key.fields.extend(fields);
-                places.set(&key, states);
-            }
-        }
-        places.set(built, MOVED);
+    /// True when the arm of a conditional stored whole by its statement (an
+    /// assignment, or a store through the address of a named place) may
+    /// change that statement's destination while it is evaluated.
+    fn arm_modifies(&self, conditional: &OperandSite, arm: &ArmPlan) -> bool {
+        let Some((place, value_path)) = self.checker.stored(conditional.block, conditional.position) else {
+            return false;
+        };
+        conditional.path == value_path
+            && self
+                .checker
+                .value_at(arm.arm.block, arm.arm.position, &arm.arm.path)
+                .is_some_and(|value| self.checker.may_modify(value, &place))
+    }
+
+    /// True when the arm is a struct literal of a conditional stored whole
+    /// by its statement, an assignment or a store through the address of a
+    /// named place: the arm is built in its own storage.
+    fn assigned_literal(&self, conditional: &OperandSite, arm: &ArmPlan) -> bool {
+        self.checker
+            .stored(conditional.block, conditional.position)
+            .is_some_and(|(_, value_path)| conditional.path == value_path)
+            && matches!(
+                self.checker.value_at(arm.arm.block, arm.arm.position, &arm.arm.path).map(|value| &value.kind),
+                Some(ValueKind::StructLit { .. })
+            )
+    }
+
+    /// True when the statement stores a whole call that may change its
+    /// destination while it is evaluated.
+    fn whole_call_modifies(&self) -> bool {
+        let Some((place, value_path)) = self.checker.stored(self.root.block, self.root.position) else {
+            return false;
+        };
+        self.checker
+            .value_at(self.root.block, self.root.position, &value_path)
+            .is_some_and(|value| {
+                matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. })
+                    && self.checker.may_modify(value, &place)
+            })
     }
 
     /// The path of the site whose save slots a conditional's arms name.

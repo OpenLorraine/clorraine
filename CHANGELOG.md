@@ -11,8 +11,21 @@
   in the new value and releases only the old value's other contents, once.
   The old value was released whole after the move, so the binding held
   freed storage (a use-after-free). The same holds in a loop and for nested
-  literals and arms. A debug build no longer stops at these assignments
-  with an internal verifier error (#324).
+  literals and arms, and when the field moves out through a conditional of
+  the binding itself (`a: (c ? p : mkP()).a`, `a: (c ? p : q).a`, nested
+  conditionals, a fixed-array field, and in a generic body). A debug build
+  no longer stops at these assignments with an internal verifier error
+  (#324).
+- An assignment whose right side lends the destination writably keeps the
+  callee's write and releases the old value once: a `borrow` argument
+  (`p = ok ? Pair { a: bump(p), b: … } : …;`, `p = ok ? rebuild(p) : …;`,
+  and the whole-call form `p = rebuild(p);`, also as a method call), the
+  destination's address passed in the right side (`rawBump(&p)`), or a
+  lambda that captures it with `[borrow p]`. The same holds for a field or
+  element destination (`bx.p = rebuild(bx.p);`, `xs[i] = rebuild(xs[0]);`).
+  The old value was saved before the right side ran and released after the
+  store, so the field the callee replaced was released twice (a double
+  free) (#325).
 - A store whose right side reads a projection through a raw pointer
   (`p.s = clone(r.s)`, `w.xs = p.xs`, `w.xs = (*p).xs`) into storage whose
   address the function takes keeps the old value until the store and

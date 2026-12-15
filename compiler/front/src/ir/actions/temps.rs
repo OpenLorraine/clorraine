@@ -90,6 +90,7 @@ impl Planner<'_, '_, '_> {
                     element: false,
                     fixed_array: false,
                     literal_local: false,
+                    refresh: None,
                 },
             );
             leaf_places(inner, &mut arm_sources);
@@ -192,6 +193,7 @@ impl Planner<'_, '_, '_> {
                                 element: false,
                                 fixed_array: false,
                                 literal_local: false,
+                                refresh: None,
                             },
                         );
                     }

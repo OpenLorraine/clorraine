@@ -1173,6 +1173,270 @@ func main(): i32 {
     return 0;
 }
 "#,
+    ),    (
+        "assigned_arm_moves_through_conditional_of_destination",
+        r#"module probe.assignedarmmovesthroughconditionalofdestination;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct Pair { a: String; b: String; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func mkP(): Pair { return Pair { a: note("ma"), b: note("mb") }; }
+func run(ok: bool, c: bool, d: bool): void {
+    let p: Pair = mkP();
+    let q: Pair = mkP();
+    p = ok ? Pair { a: (c ? p : mkP()).a, b: note("y") } : Pair { a: note("x"), b: note("z") };
+    p = ok ? Pair { a: note("y"), b: (c ? p : q).b } : Pair { a: note("x"), b: note("z") };
+    p = ok ? Pair { a: (c ? (d ? p : mkP()) : mkP()).a, b: (d ? p : mkP()).b } : mkP();
+    for (let i: i32 = 0; i < 2; i = i + 1) {
+        p = ok ? Pair { a: (c ? p : mkP()).a, b: note("l") } : Pair { a: note("x"), b: note("z") };
+    }
+    println($"{p.a}{p.b}");
+}
+func main(): i32 {
+    run(true, true, true);
+    run(true, false, true);
+    run(true, true, false);
+    run(false, true, true);
+    return 0;
+}
+"#,
+    ),
+    (
+        "assigned_arm_moves_fixed_array_through_conditional_of_destination",
+        r#"module probe.assignedarmmovesfixedarraythroughconditional;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct FX { xs: String[2]; s: String; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func arr(t: str): String[2] { return [stringOf(t), stringOf(t)]; }
+func mkFX(): FX { return FX { xs: arr("mx"), s: note("ms") }; }
+func run(ok: bool, c: bool): void {
+    let p: FX = mkFX();
+    p = ok ? FX { xs: (c ? p : mkFX()).xs, s: note("y") } : FX { xs: arr("x"), s: note("z") };
+    println($"{p.xs[0]}{p.s}");
+}
+func main(): i32 {
+    run(true, true);
+    run(true, false);
+    run(false, true);
+    return 0;
+}
+"#,
+    ),
+    (
+        "generic_arm_moves_through_conditional_of_destination",
+        r#"module probe.genericarmmovesthroughconditional;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct G<T> { a: T; b: T; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func g<T>(ok: bool, c: bool, take p: G<T>, take q: G<T>, take z: T, take e: G<T>): G<T> {
+    p = ok ? G<T> { a: (c ? p : q).a, b: z } : e;
+    return p;
+}
+func main(): i32 {
+    let r: G<String> = g<String>(true, true, G<String> { a: note("pa"), b: note("pb") }, G<String> { a: note("qa"), b: note("qb") }, note("z"), G<String> { a: note("ea"), b: note("eb") });
+    let s: G<String> = g<String>(true, false, G<String> { a: note("pa"), b: note("pb") }, G<String> { a: note("qa"), b: note("qb") }, note("z"), G<String> { a: note("ea"), b: note("eb") });
+    let i: G<i32> = g<i32>(true, true, G<i32> { a: 1, b: 2 }, G<i32> { a: 3, b: 4 }, 5, G<i32> { a: 6, b: 7 });
+    println($"{r.a}{r.b} {s.a}{s.b} {i.a}{i.b}");
+    return 0;
+}
+"#,
+    ),
+    (
+        "assigned_arm_field_work_runs_in_field_order",
+        r#"module probe.assignedarmfieldworkrunsinfieldorder;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct Pair { a: String; b: String; }
+struct PV { v: String[2]; a: String; }
+struct W { v: String[2]; s: String; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func arr(t: str): String[2] { return [stringOf(t), stringOf(t)]; }
+func mk(take a: String[2]): String[2] { return a; }
+func mkS(take a: String): String { return a; }
+func mkP(): Pair { return Pair { a: note("ma"), b: note("mb") }; }
+func run(ok: bool, c: bool): void {
+    let p: Pair = mkP();
+    let q: Pair = mkP();
+    q = ok ? Pair { a: (c ? p : mkP()).a, b: note("y") } : Pair { a: note("x"), b: note("z") };
+    let y: String[2] = arr("y");
+    let w: W = W { v: arr("i"), s: note("i") };
+    w = ok ? W { v: c ? mk(y) : arr("q"), s: note("s") } : W { v: arr("b"), s: note("t") };
+    let r: Pair = mkP();
+    let v: PV = PV { v: arr("i"), a: note("i") };
+    v = ok ? PV { v: arr("x"), a: (c ? r : mkP()).a } : PV { v: arr("b"), a: note("t") };
+    let s: String = note("s0");
+    let u: W = W { v: arr("i"), s: note("i") };
+    u = ok ? W { v: arr("x"), s: mkS(s) } : W { v: arr("b"), s: note("t") };
+    println($"{q.a} {w.v[0]}{w.s} {v.v[0]}{v.a} {u.v[0]}{u.s}");
+}
+func main(): i32 {
+    run(true, true);
+    run(true, false);
+    run(false, true);
+    return 0;
+}
+"#,
+    ),
+    (
+        "arm_fixed_array_field_filled_by_a_take_call",
+        r#"module probe.armfixedarrayfieldfilledbyatakecall;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct W { v: String[2]; s: String; }
+struct W2 { s: String; v: String[2]; }
+struct WW { w: W; t: String; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func arr(t: str): String[2] { return [stringOf(t), stringOf(t)]; }
+func mk(take a: String[2]): String[2] { return a; }
+func pick(ok: bool, take y: String[2]): W {
+    return ok ? W { v: mk(y), s: note("s") } : W { v: arr("b"), s: note("t") };
+}
+func run(ok: bool): void {
+    let y: String[2] = arr("y");
+    let w: W = W { v: arr("i"), s: note("i") };
+    w = ok ? W { v: mk(y), s: note("s") } : W { v: arr("b"), s: note("t") };
+    let y2: String[2] = arr("y");
+    let w2: W2 = W2 { s: note("i"), v: arr("i") };
+    w2 = ok ? W2 { s: note("s"), v: mk(y2) } : W2 { s: note("t"), v: arr("b") };
+    let y3: String[2] = arr("y");
+    let ww: WW = WW { w: W { v: arr("i"), s: note("i") }, t: note("i") };
+    ww = ok ? WW { w: W { v: mk(y3), s: note("s") }, t: note("t") } : WW { w: W { v: arr("b"), s: note("t") }, t: note("u") };
+    let y4: String[2] = arr("y");
+    let l: W = ok ? W { v: mk(y4), s: note("s") } : W { v: arr("b"), s: note("t") };
+    let r: W = pick(ok, arr("r"));
+    let y5: String[2] = arr("y");
+    for (let i: i32 = 0; i < 2; i = i + 1) {
+        let x: W = W { v: arr("i"), s: note("i") };
+        x = ok ? W { v: mk(y5), s: note("s") } : W { v: arr("b"), s: note("t") };
+        println($"{x.v[0]}{x.s}");
+        y5 = arr("z");
+    }
+    println($"{w.v[0]}{w.s} {w2.v[0]}{w2.s} {ww.w.v[0]}{ww.t} {l.v[0]}{l.s} {r.v[0]}{r.s}");
+}
+func main(): i32 {
+    run(true);
+    run(false);
+    return 0;
+}
+"#,
+    ),
+    (
+        "generic_arm_field_filled_by_a_take_call",
+        r#"module probe.genericarmfieldfilledbyatakecall;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct G<T> { v: T; s: String; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func arr(t: str): String[2] { return [stringOf(t), stringOf(t)]; }
+func mkT<T>(take a: T): T { return a; }
+func genA<T>(ok: bool, take x: T, take z: T, take u: T): void {
+    let g: G<T> = G<T> { v: z, s: note("g") };
+    g = ok ? G<T> { v: mkT<T>(x), s: note("s") } : G<T> { v: u, s: note("t") };
+    println($"{g.s}");
+}
+func genR<T>(ok: bool, take x: T, take u: T): G<T> {
+    return ok ? G<T> { v: mkT<T>(x), s: note("s") } : G<T> { v: u, s: note("t") };
+}
+func run(ok: bool): void {
+    genA<String[2]>(ok, arr("x"), arr("z"), arr("u"));
+    let r: G<String[2]> = genR<String[2]>(ok, arr("x"), arr("u"));
+    genA<String>(ok, note("x"), note("z"), note("u"));
+    genA<i32>(ok, 1, 2, 3);
+    println($"{r.v[0]}{r.s}");
+}
+func main(): i32 {
+    run(true);
+    run(false);
+    return 0;
+}
+"#,
+    ),
+    (
+        "assigned_arm_lends_destination_writably",
+        r#"module probe.assignedarmlendsdestinationwritably;
+import { println } from std.io;
+import { String, stringOf, clone } from std.text;
+struct Pair { a: String; b: String; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func mkP(): Pair { return Pair { a: note("ma"), b: note("mb") }; }
+func bump(borrow p: Pair): String { println($"bump {p.a}{p.b}"); p.b = stringOf("new"); return stringOf("r"); }
+func rebuild(borrow p: Pair): Pair { println($"rebuild {p.a}{p.b}"); p.b = stringOf("new"); return Pair { a: stringOf("ra"), b: clone(p.b) }; }
+func rawBump(r: raw Pair): String { unsafe { (*r).b = stringOf("rawnew"); } return stringOf("rr"); }
+func look(const p: Pair): String { return clone(p.b); }
+func run(ok: bool): void {
+    let p: Pair = mkP();
+    p = ok ? Pair { a: bump(p), b: note("n") } : Pair { a: note("s"), b: note("t") };
+    p = ok ? rebuild(p) : mkP();
+    p = ok ? Pair { a: p.bump(), b: note("m") } : mkP();
+    unsafe {
+        p = ok ? Pair { a: rawBump(&p), b: note("w") } : mkP();
+    }
+    let q: Pair = mkP();
+    p = ok ? Pair { a: bump(q), b: look(p) } : mkP();
+    println($"{p.a}{p.b} {q.b}");
+}
+func main(): i32 {
+    run(true);
+    run(false);
+    return 0;
+}
+"#,
+    ),
+    (
+        "assigned_call_lends_destination_writably",
+        r#"module probe.assignedcalllendsdestinationwritably;
+import { println } from std.io;
+import { String, stringOf, clone } from std.text;
+struct Pair { a: String; b: String; }
+struct Box2 { p: Pair; n: i32; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func mkP(): Pair { return Pair { a: note("ma"), b: note("mb") }; }
+func rebuild(borrow p: Pair): Pair { println($"rebuild {p.a}{p.b}"); p.b = stringOf("new"); return Pair { a: stringOf("ra"), b: clone(p.b) }; }
+func again(const p: Pair): Pair { return Pair { a: clone(p.b), b: clone(p.a) }; }
+func main(): i32 {
+    let ok: bool = true;
+    let p: Pair = mkP();
+    p = rebuild(p);
+    p = p.rebuild();
+    p = again(p);
+    let bx: Box2 = Box2 { p: mkP(), n: 1 };
+    bx.p = rebuild(bx.p);
+    bx.p = ok ? rebuild(bx.p) : mkP();
+    println($"{p.a}{p.b} {bx.p.a}{bx.p.b}");
+    return 0;
+}
+"#,
+    ),
+    (
+        "element_store_lends_destination_writably",
+        r#"module probe.elementstorelendsdestinationwritably;
+import { println } from std.io;
+import { String, stringOf, clone } from std.text;
+struct Pair { a: String; b: String; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func mkP(): Pair { return Pair { a: note("ma"), b: note("mb") }; }
+func bump(borrow p: Pair): String { println($"bump {p.a}{p.b}"); p.b = stringOf("new"); return stringOf("r"); }
+func rebuild(borrow p: Pair): Pair { println($"rebuild {p.a}{p.b}"); p.b = stringOf("new"); return Pair { a: stringOf("ra"), b: clone(p.b) }; }
+func run(ok: bool, i: i32): void {
+    let xs: Pair[2] = [mkP(), mkP()];
+    xs[0] = ok ? rebuild(xs[0]) : mkP();
+    xs[0] = rebuild(xs[0]);
+    xs[1] = ok ? Pair { a: bump(xs[1]), b: note("n") } : mkP();
+    xs[i] = ok ? rebuild(xs[0]) : mkP();
+    xs[i] = rebuild(xs[0]);
+    xs[i] = ok ? Pair { a: bump(xs[i]), b: note("n") } : mkP();
+    xs[1] = ok ? Pair { a: bump(xs[0]), b: note("o") } : mkP();
+    println($"{xs[0].a}{xs[0].b} {xs[1].a}{xs[1].b}");
+}
+func main(): i32 {
+    run(true, 0);
+    run(false, 0);
+    run(true, 1);
+    return 0;
+}
+"#,
     ),
 ];
 

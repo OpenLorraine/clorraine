@@ -27,18 +27,18 @@
 # count method ir 12
 # count function order 3
 # count function printer 24
-# count function ir 4
+# count function ir 6
 # count raw drops 1
 # count raw order 5
 # count raw printer 52
-# count raw ir 51
+# count raw ir 52
 # count variant order 4
 # count variant printer 96
 # count variant ir 141
 # count member drops 3
 # count member order 17
 # count member printer 203
-# count member ir 229
+# count member ir 232
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -472,7 +472,9 @@ member printer backend::init_graph::GlobalRef::module
 member printer backend::init_graph::GlobalRef::name
 
 function ir backend::ir::address_taken_roots
+function ir backend::ir::arm_may_modify
 function ir backend::ir::place_spelling
+function ir backend::ir::stored_place
 function ir backend::ir::value_has_materialize
 function ir backend::ir::value_needs_guards
 raw ir backend::ir::BasicBlock
@@ -486,6 +488,7 @@ raw ir backend::ir::LiftedSpecialization
 raw ir backend::ir::LoanKind
 raw ir backend::ir::Local
 raw ir backend::ir::LoopKind
+raw ir backend::ir::ModifyFacts
 raw ir backend::ir::Param
 raw ir backend::ir::Place
 raw ir backend::ir::PlaceBase
@@ -602,6 +605,9 @@ member ir backend::ir::LiftedSpecialization::site
 member ir backend::ir::Local::generated
 member ir backend::ir::Local::name
 member ir backend::ir::Local::ty
+member ir backend::ir::ModifyFacts::modes
+member ir backend::ir::ModifyFacts::owns
+member ir backend::ir::ModifyFacts::writable_captures
 member ir backend::ir::Param::mode
 member ir backend::ir::Param::name
 member ir backend::ir::Param::ty

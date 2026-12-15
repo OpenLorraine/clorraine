@@ -40,12 +40,15 @@ pub mod shadow;
 pub mod verify;
 mod global;
 mod guards;
+mod modifies;
 mod mono;
 mod place;
 
 pub use control::{BranchShape, LoopKind};
 pub use global::GlobalId;
 pub use guards::{value_has_materialize, value_needs_guards};
+pub use modifies::{arm_may_modify, stored_place, ModifyFacts};
+pub(crate) use modifies::{call_modes, writable_captures};
 pub(crate) use guards::guard_unwritten_fills;
 pub use mono::{
     CopyObligation, Instance, InstantiationTrip, LiftedSpecialization, Monomorphization, RequiresDuplicable,

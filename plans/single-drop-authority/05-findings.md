@@ -1873,3 +1873,162 @@ its own fields for the same reasons, so it takes no refresh.
 
 Known limitations: the #324 row and site entry are removed. The defect is
 fixed for every shape the language accepts.
+
+## Review fixes after #324
+
+The semantics review of `1b37e89d` found three defects (a #324 shape still
+wrong at run time, built storage that can hide defects, a plan/emitter
+ordering disagreement), and the memory-safety audit of `d67c0f4e..1b37e89d`
+found two more. The owner ruled #325 an approved correction in the same
+family and narrowed the #110 verifier exemption to its documented shape.
+
+### #324 through a materialized conditional
+
+`p = ok ? Pair { a: (c ? p : mkP()).a, b: note("y") } : …;` moved `p.a`
+through a filled temporary (`__cl_tmp2 = p.a; p.a = NULL;`) and never took
+the save anew, so the save's release freed the new `p.a` (release: heap
+use-after-free; debug: `IR verifier: double release` at base and at
+`1b37e89d`). The trigger recognized only a plain place or a field chain over
+one.
+
+### #325: an arm or a right side that lends the destination writably
+
+`p = ok ? Pair { a: bump(p), … } : …;`, `p = ok ? rebuild(p) : …;` and the
+unconditional `p = rebuild(p);` (with `borrow` callees rewriting `p.b`) were
+double frees at base: the save is taken before the right side runs. The same
+held for field and element destinations (`bx.p = rebuild(bx.p);`,
+`xs[0] = …`, the run-time indexed `xs[i] = …` store through an address), a
+method call (`p.bump()`), the destination's address in the right side
+(`rawBump(&p)`), and a lambda with a `[borrow p]` capture called in an arm.
+
+### One shared trigger
+
+| Part | Change |
+|---|---|
+| Shared predicate (`front/src/ir/modifies.rs`, facade `backend::ir::arm_may_modify`, `ModifyFacts`, `stored_place`) | True when evaluating a value may change storage overlapping a destination: a move in a moving position (literal field or element, conditional arm, the value a materialization fills, a field or element of a materialized value), a `borrow` argument naming it, its address taken, or a `[borrow]` lambda capture of it. A `take` argument is not counted (its move-out already empties the saved range), and neither is a copy, a `const` or plain lend, or a read-only capture. Places compare by base, fields and constant indexes; a run-time index may name any element. The caller supplies ownership, callee modes (planner and verifier resolve the name as the emitter does: qualified, own module, import, unique) and capture modes |
+| Emitter (`cbackend/src/codegen/arms.rs`) | The conditional store's destination is recorded for element and pointer-addressed destinations too. A literal arm takes the save anew before its store as before; a call arm that may change the destination is stored through a local (`T __cl_arm = call; save = p; p = __cl_arm;`); a filled-temporary arm takes the save after its fill. A saved whole-call store (`emit_saved_store`, named and pointer destinations) runs the call into `__cl_new`, takes the save anew, then stores. Nothing else changes |
+| Planner | `ArmDestination::refresh` names the place an arm is checked against (the assignment's target, or the place a pointer store addresses); built, call, closure-call and filled-temporary arms plan `SaveOld { slot: 0, destination }` right before the destination store when the predicate holds. A saved whole-call store plans a second `SaveOld` right before its `Store` |
+| Verifier | Asks the predicate independently of the plan: an arm of an assigned or pointer-stored conditional that may change the destination leaves the save `STALE` at its destination store unless it took the save anew first; a whole call stored with a save does the same unless the save is taken again right before the store. Releasing a stale save is a `double release` |
+
+### Built storage
+
+| Seed (`seeds_handover.rs`) | Rule | Report |
+|---|---|---|
+| B1: a release of the built field `s` after `Store q` | after the hand-over the arm local is dead: any later operation on it is a violation, never a null-safe release | `double release` |
+| B2: the fixed-array field's store removed | a release of built storage needs a store into it in the same operation list | `double release` |
+| B2 with the field's release removed too | every field only a store fills (owned conditional or fixed-array field, at any depth), derived from the graph, needs its store before the hand-over | `missing drop` |
+| by-value arm (`Pair { a: p.b, … }`), a release of an arm field before the store | a release at a literal field that reads storage is always a violation | `double release` |
+| the same after the store | the field is never filled | `double release` |
+
+### Field order inside a literal arm (the ordering disagreement)
+
+`w = ok ? W { v: mk(y), s: note("s") } : …;` (`mk(take a: String[2])`)
+differed under shadow at base in both helper modes: the emitter releases the
+arm local's `v`, then evaluates the field (the take-call fill), then copies
+it in; the plan ran the fill at the arm's start. The emitter writes every
+literal arm's fields in turn, so `ArmPlan::nested_work_position` (with the
+new `ArmPlan::literal`) places work nested in field *i* right before that
+field's save or store into the arm local, or before the emptying of the
+temporary it fills. The manifest and the verifier both use it. The same rule
+fixed field-order disagreements of plain fields after a fixed-array field
+(`PV { v: arr("x"), a: (c ? r : mkP()).a }`, `W { v: arr("x"), s: mkS(s) }`)
+and of two materialized fields in one arm. No C change.
+
+The recorder also double-counted a helper-mode release: a probe render
+queued the helper call text, and the statement-form release line both
+recorded itself and claimed that queued text. `shadow_commit` now skips
+lines written inside a statement-form release (instrumentation only).
+
+### #110 exemption
+
+`let n1: i32 = eatS(mkQ2().b, 1);` stopped the debug compiler with `missing
+drop in k110::n1 at initializer 3 slot 0`. The plan pins the taken field
+(occurrence 2) in an adopted slot and gives the fresh struct (occurrence 3)
+no slot: the documented leak. The exemption now also covers exactly that
+shape: a field of a fresh call result consumed by an owning `take` formal
+while the struct's other owned fields remain. With the pin dropped it is
+reported, and the same projection only lent (`useS(mkQ2().b, 1)`) still
+needs its release.
+
+### Residual
+
+A raw pointer taken before the statement and written through by a callee in
+the right side (`let r: raw Pair = &p; p = ok ? Pair { a: rawBump(r), … } :
+…;`) is still a double free: nothing in the statement names the destination.
+It is recorded as a narrowed #325 row in the known limitations.
+
+### Emitted C
+
+- `make emission-diff BASE=1b37e89d`: 2,133 jobs identical, 0 panics.
+- Embedded C diff vs `1b37e89d`: 10 of 10,610 jobs differ, the five new
+  `EMBEDDED` programs of the changed shapes in both helper modes:
+  `assigned_arm_moves_through_conditional_of_destination` and
+  `generic_arm_moves_through_conditional_of_destination` (stopped by the
+  base verifier, exit 101), `assigned_arm_lends_destination_writably`,
+  `assigned_call_lends_destination_writably` and
+  `element_store_lends_destination_writably` (a save taken anew per
+  modifying arm or whole call).
+- Probes whose C changes, all moving or writably lending the destination:
+  the materialized moves (`(c ? p : mkP()).a`, `(c ? p : q).a`, nested, `.b`,
+  two in one arm, a loop, generic `G<T>`), the `borrow` lends (literal arm,
+  call arm, whole call, method call, field destination, constant and
+  run-time element destinations), `rawBump(&p)` and a `[borrow p]` lambda.
+  Byte-identical controls: a copied field (`N { n: x.n, … }`), `eat(take
+  p.a)`, `const` and plain lends (`look(p)`, `plainLook(p)`, `again(p)`),
+  `clone` fields, a lend of another binding, a lend of a different constant
+  element, a `[p]` read capture, an unconditional literal with a `borrow`
+  field (lowering already evaluates it first), the fixed-array field moved
+  through a conditional, and every ordering probe.
+
+### Tests
+
+- `approved_corrections_spec_test`: the spec author's seven new cases (six
+  red at `1b37e89d`, one control) pass; 59/59 in debug and `--release`.
+- `shadow_replay_spec_test` `EMBEDDED`, inputs only: six differ at
+  `1b37e89d` and agree at head (`assigned_arm_moves_through_conditional_of_destination`
+  and `generic_arm_moves_through_conditional_of_destination` by the verifier
+  stop; `assigned_arm_moves_fixed_array_through_conditional_of_destination`
+  1 difference in helper mode 1; `assigned_arm_field_work_runs_in_field_order`
+  2/5; `arm_fixed_array_field_filled_by_a_take_call` 6/6;
+  `generic_arm_field_filled_by_a_take_call` 2/2). The three #325 inputs
+  agree at both: the comparison records no event for a save taken anew,
+  so their red signal is the runtime cases and the verifier seeds.
+- Verifier seeds, all red at `1b37e89d` (run in a base copy):
+  `seeds_handover.rs` (5), `seeds_refresh.rs` (5 plus a control: a moving
+  or lending arm or whole call with its refresh removed is a `double
+  release`), `seeds_init.rs` (3: the #110 field shape verifies clean, is
+  reported without its pin, and the lent neighbor still needs its release).
+- Probes: 64 programs (every shape above, the ordering family at `String[2]`
+  incl. generic, returned, let, nested, loop, and the controls) build under
+  `-std=c99 -Wall -Wextra -Werror` with ASan and UBSan, run leak-clean, print
+  the same in both helper modes, and agree with shadow on and no verifier
+  report.
+
+### Evidence
+
+Host, debug build in `build/tmp/host-target`; base is a `git archive` of
+`1b37e89d`.
+
+- `cargo test --workspace --no-fail-fast`: 6,054 passed, 3 failed, 11
+  ignored. The 3 failures are the host-environment `editor_sources_spec_test`
+  failures (`vamos` not on PATH). No `IR verifier` text, no shadow difference.
+- `approved_corrections_spec_test` 59/59 (debug and release),
+  `ir_verifier_spec_test` 26/26 (debug and release), `ir_verifier_impl_test`
+  6/6, `backend_boundary_spec_test` 67/67, `initializer_actions_spec_test`
+  15/15, `clc-front` lib 560/560, `shadow_replay_spec_test` 9/9 with
+  `--include-ignored`.
+- Embedded sweep (shadow on, both helper modes): 10,610 jobs, 0 reports.
+  Corpus (4 profiles x both modes + JSON), shadow on: 2,133 jobs, 0 internal
+  errors. Fuzz 0–255 x 4 profiles x both modes, shadow on: 2,048 jobs, 0.
+
+File size: `plan_store_pointer` moved to `actions/pointer_stores.rs`
+(`stores.rs` 705 → 562), `ArmPlan::destination_store` to `conditionals.rs`,
+the initializer manifest to `ir/shadow/initializers.rs`, the conditional-arm
+emission to `codegen/arms.rs` (`function.rs` 6,169 → 6,027), and the
+comparison to `codegen/shadow/compare.rs`. All are moves; the C diffs above
+are unchanged by them.
+
+Known limitations: the #324 rows stay removed (the materialized shapes are
+fixed). A narrowed #325 row records the raw pointer taken before the
+statement. The #110 row is unchanged (the leak stays; only the verifier's
+exemption now matches it).

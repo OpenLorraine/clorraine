@@ -21,6 +21,7 @@ use clc_front::backend::span::Span;
 use clc_front::backend::{Lowered, Modules, Ownership, Reports, Sema, Sources, Types};
 use clc_front::backend::types::{resolve_ty, resolve_ty_folded, Ty, TyKind};
 
+mod arms;
 mod calls;
 mod cleanup;
 mod control;

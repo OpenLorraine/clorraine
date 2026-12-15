@@ -574,6 +574,11 @@ impl TypeTable {
         self.functions.get(module).and_then(|fns| fns.get(name))
     }
 
+    /// The signatures of every module-level function with this simple name.
+    pub fn functions_named<'t>(&'t self, name: &'t str) -> impl Iterator<Item = &'t FuncSig> + 't {
+        self.functions.values().filter_map(move |fns| fns.get(name))
+    }
+
     /// The declared type of a module-level `let` or `const`.
     pub fn global(&self, module: &str, name: &str) -> Option<&Ty> {
         self.globals.get(module).and_then(|globals| globals.get(name))
