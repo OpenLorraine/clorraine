@@ -2115,6 +2115,46 @@ func main(): i32 {
 }
 "#,
     ),
+    (
+        "initializer_projected_conditional_fields",
+        r#"module probe.initializerprojectedconditionalfields;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct P { a: String; }
+struct K { p: P; n: i32; }
+struct Q { p: P; s: String; }
+struct Q2 { q: Q; t: String; }
+struct KK { k: K; m: String; }
+func note(t: str): String { return stringOf(t); }
+func mkP(t: str): P { return P { a: stringOf(t) }; }
+func mkQ(): Q { return Q { p: P { a: stringOf("qa") }, s: stringOf("qs") }; }
+func mkQ2(): Q2 { return Q2 { q: mkQ(), t: stringOf("qt") }; }
+func cntP(p: P): i32 { return i32(len(p.a)); }
+func cntK(k: K): i32 { return i32(len(k.p.a)) + k.n; }
+func eatK(take k: K): i32 { return i32(len(k.p.a)) + k.n; }
+func cntKK(k: KK): i32 { return cntK(k.k) + i32(len(k.m)); }
+let okG: bool = true;
+let cG: bool = false;
+struct R { n: i32; s: String; }
+func cntR(r: R): i32 { return r.n + i32(len(r.s)); }
+func eatR(take r: R): i32 { return r.n + i32(len(r.s)); }
+let dG: bool = true;
+let g0: i32 = cntK(K { n: 1 + 1, p: (cG ? mkQ() : mkQ()).p });
+let g1: i32 = cntK(K { n: 2, p: (cG ? mkQ() : (dG ? mkQ() : mkQ())).p });
+let g2: i32 = cntK(K { n: 2, p: (cG ? mkQ2() : mkQ2()).q.p });
+let g3: i32 = cntK(okG ? K { n: 2, p: (cG ? mkQ() : mkQ()).p } : K { p: mkP("e"), n: 1 });
+let g4: i32 = cntKK(KK { m: note("m"), k: K { n: 2, p: (cG ? mkQ() : mkQ()).p } });
+let g5: i32 = cntR(R { s: (cG ? mkQ() : mkQ()).s, n: 1 });
+let g6: i32 = cntKK(KK { k: K { n: 2, p: (cG ? mkQ() : mkQ()).p }, m: note("m") });
+let g7: i32 = cntK(K { n: cntP(mkP("x")), p: (okG ? mkQ() : mkQ()).p });
+let g8: i32 = cntK(K { n: 2, p: (cG ? mkQ() : mkQ()).p }) + cntK(K { n: 3, p: (dG ? mkQ() : mkQ()).p });
+let g9: i32 = cntK(okG ? K { n: 2, p: (cG ? mkQ() : (dG ? mkQ() : mkQ())).p } : K { n: 3, p: (dG ? mkQ() : mkQ()).p });
+func main(): i32 {
+    println($"{g0} {g1} {g2} {g3} {g4} {g5} {g6} {g7} {g8} {g9}");
+    return 0;
+}
+"#,
+    ),
 ];
 
 /// A loop whose step clause calls a function, with an owned `String`

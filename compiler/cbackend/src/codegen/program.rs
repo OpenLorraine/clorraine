@@ -3102,6 +3102,26 @@ impl<'a> Emitter<'a> {
                     continue;
                 }
             }
+            // A field of a conditional whose arms read init locals moves
+            // that field out of the chosen arm, as an owned conditional
+            // field does (#329).
+            if self.needs_drop(&field_ty) {
+                if let Some(ValueKind::Conditional {
+                    condition,
+                    then_value,
+                    else_value,
+                }) = projected_init_conditional(field).map(|pushed| pushed.kind)
+                {
+                    self.emit_conditional_move_assign(
+                        &field_c,
+                        &field_ty,
+                        &condition,
+                        &then_value,
+                        &else_value,
+                    );
+                    continue;
+                }
+            }
             if !self.init_walked_guards {
                 self.emit_guards(field);
             }
@@ -6408,6 +6428,49 @@ fn init_fill_binds(value: &Value) -> bool {
         ValueKind::Member { base, .. } => init_fill_binds(base),
         ValueKind::ArrayLit { elements, fill } => elements.iter().chain(fill.as_deref()).any(init_fill_binds),
         _ => false,
+    }
+}
+
+/// A field chain over a conditional whose every arm reads an init local,
+/// as the conditional of those fields: `(c ? a : b).p` is `c ? a.p : b.p`.
+fn projected_init_conditional(value: &Value) -> Option<Value> {
+    let mut steps = Vec::new();
+    let mut node = value;
+    while let ValueKind::Member { base, name } = &node.kind {
+        steps.push((name.clone(), node.ty.clone()));
+        node = base;
+    }
+    if steps.is_empty() || !matches!(node.kind, ValueKind::Conditional { .. }) {
+        return None;
+    }
+    steps.reverse();
+    push_init_projection(node, &steps)
+}
+
+fn push_init_projection(value: &Value, steps: &[(String, Ty)]) -> Option<Value> {
+    match &value.kind {
+        ValueKind::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } => Some(Value::new(
+            steps.last()?.1.clone(),
+            ValueKind::Conditional {
+                condition: condition.clone(),
+                then_value: Box::new(push_init_projection(then_value, steps)?),
+                else_value: Box::new(push_init_projection(else_value, steps)?),
+            },
+        )),
+        _ if is_init_read(value) => Some(steps.iter().fold(value.clone(), |base, (name, ty)| {
+            Value::new(
+                ty.clone(),
+                ValueKind::Member {
+                    base: Box::new(base),
+                    name: name.clone(),
+                },
+            )
+        })),
+        _ => None,
     }
 }
 

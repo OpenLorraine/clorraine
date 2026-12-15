@@ -122,13 +122,55 @@ impl Walker<'_> {
             if self.owns(&field.ty) {
                 // An owned conditional field moves its chosen arm in on that
                 // arm's path, keeping the field's old value in a save it
-                // then releases.
+                // then releases; so does a field of a conditional whose
+                // arms read slots, field by field from the chosen arm.
                 if let K::Cond { .. } = &field.kind {
                     self.conditional_store_moves(field, Vec::new());
                     continue;
                 }
+                if let Some(pushed) = self.projected_conditional(field) {
+                    self.conditional_store_moves(&pushed, Vec::new());
+                    continue;
+                }
                 self.source_moves(field);
             }
+        }
+    }
+
+    /// A field chain over a conditional whose every arm reads a slot, as the
+    /// conditional of those fields: `(c ? a : b).p` is `c ? a.p : b.p`.
+    pub(super) fn projected_conditional(&self, value: &V) -> Option<V> {
+        let mut steps = Vec::new();
+        let mut node = value;
+        while let K::Member { base, name } = &node.kind {
+            steps.push((name.clone(), node.ty.clone()));
+            node = base;
+        }
+        if steps.is_empty() || !matches!(node.kind, K::Cond { .. }) {
+            return None;
+        }
+        steps.reverse();
+        self.push_projection(node, &steps)
+    }
+
+    fn push_projection(&self, value: &V, steps: &[(String, Ty)]) -> Option<V> {
+        match &value.kind {
+            K::Cond { condition, then_value, else_value } => Some(V {
+                kind: K::Cond {
+                    condition: condition.clone(),
+                    then_value: Box::new(self.push_projection(then_value, steps)?),
+                    else_value: Box::new(self.push_projection(else_value, steps)?),
+                },
+                ty: steps.last()?.1.clone(),
+                ..value.clone()
+            }),
+            _ if self.local_path(value).is_some() => Some(steps.iter().fold(value.clone(), |base, (name, ty)| V {
+                kind: K::Member { base: Box::new(base.clone()), name: name.clone() },
+                ty: ty.clone(),
+                slot: None,
+                ..base
+            })),
+            _ => None,
         }
     }
 
