@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-15 14:30
-> **Progress**: 41/53 tasks (77%)
+> **Last Updated**: 2026-12-15 14:41
+> **Progress**: 42/53 tasks (79%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: `e274d5bc` (reviewed plan `23274626` plus the #291 and #306 corrections); original emission baseline `f6893613`
@@ -149,7 +149,7 @@ a green gate. Keep #147 open.
 > stop on an accepted program where plan and printer agree holds the switch
 > until it is fixed as a false report or exempted for a documented defect.
 
-- [ ] 6.1.1 [spec-author] Write ST-11 in `drop_boundary_spec_test.rs`; show red on real legacy access. Freeze clean comparison evidence first.
+- [x] 6.1.1 [spec-author] Write ST-11 in `drop_boundary_spec_test.rs`; show red on real legacy access. Freeze clean comparison evidence first. ✅ (completed: 2026-12-15 14:41; ST-11 drop_boundary_spec_test.rs red at c84cfc85 on the 7 drops entries, the duplicable/emits_drop methods and forwarders, and the two debug-comparison rows (Lowered::with_shadow, ir::place_spelling) retired in 6.2.6; mutation controls green; clean comparison evidence frozen in 858ae4e7)
 - [ ] 6.2.1 Disable shadow with the first replacement. Consume concrete bodies and types in `codegen.rs`, `program.rs`, `function.rs` (03-01/02, AR-03/04); compare emitted symbols.
 - [ ] 6.2.2 Use planned ABI in `types.rs`, `calls.rs` and `function.rs`; verify prototype and call agreement.
 - [ ] 6.2.3 Render stores, temp releases and clears in `function.rs`, `guards.rs` and `expr.rs`; run ST-04/12.
