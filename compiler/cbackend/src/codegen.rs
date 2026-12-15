@@ -32,6 +32,7 @@ mod expr;
 mod function;
 mod guards;
 mod init;
+mod plan;
 mod program;
 mod render;
 pub mod shadow;
@@ -195,6 +196,13 @@ pub(super) struct Emitter<'a> {
     /// The operand and statement sites of the body last opened, so a call
     /// written from the graph finds its prepared type arguments.
     pub(super) sites: SiteIndex,
+    /// The site of the statement or terminator being written, whose planned
+    /// operations decide its ownership work.
+    pub(super) stmt_site: Option<clc_front::backend::ir::OperandSite>,
+    /// The planned operations of the store being written: the statement's,
+    /// or a fill's while its value is stored. A nested field, element or arm
+    /// store has its own and clears this one.
+    pub(super) store_ops: Option<&'a [clc_front::backend::ir::Operation]>,
     /// The prepared body last opened, whose slot types the body's
     /// declarations and temporaries use.
     ///
@@ -324,8 +332,6 @@ pub(super) struct Emitter<'a> {
     /// together, so dominance inside a deferred body is decided from the
     /// body's own root.
     pub(super) body_idoms: Vec<Option<usize>>,
-    /// The roots whose address the body takes; a raw pointer may reach them.
-    pub(super) address_taken: Vec<clc_front::backend::ir::PlaceBase>,
     /// True while a direct whole-array store whose source, read through a raw
     /// pointer, may be its destination is written: the save form compares the
     /// addresses before it empties the source.
@@ -587,6 +593,8 @@ impl<'a> Emitter<'a> {
             instance_bodies,
             body_plan: None,
             sites: SiteIndex::default(),
+            stmt_site: None,
+            store_ops: None,
             body: None,
             local_names: BTreeMap::new(),
             init_locals: 0,
@@ -610,7 +618,6 @@ impl<'a> Emitter<'a> {
             defer_sites: BTreeMap::new(),
             idoms: Vec::new(),
             body_idoms: Vec::new(),
-            address_taken: Vec::new(),
             raw_alias_order: false,
             cleanup_at: None,
             scope_end_at: None,

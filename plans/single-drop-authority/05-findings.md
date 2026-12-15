@@ -3577,3 +3577,83 @@ comparison is live throughout.
   consumer.
 
 Known limitations: unchanged (no user-visible behavior changed).
+
+## Task 6.2.3 (in progress): stores, temporaries and clears from the plan
+
+The cleanup comparison is off from this change on (owner ruling at 6.2.1:
+it is disabled with the first replaced ownership decision). The driver no
+longer builds the manifest or calls `emit_shadowed`;
+`CLORRAINE_SHADOW_CLEANUP` and `CLORRAINE_SHADOW_OMIT` are ignored, and the
+recorder code stays inert until 6.2.6. The debug IR verifier is now the net.
+
+### Converted
+
+The emitter reads the planned operations of the store it writes
+(`codegen/plan.rs`: the statement's site, a fill's site, and the store being
+written as `store_ops`):
+
+- statements: `Move` (owned source, self-copy, runtime element comparison,
+  raw-alias save, source clear), `MoveOut`, `MoveOutValue`, `StorePointer`
+  (owned element, staged literal release and clear), `Discard` (release of
+  the statement-local destination: literal, fixed-array call, closure call,
+  struct conditional), a discarded fixed-array call result, and `Assign`
+  (owned or plain store, owned conditional, save / stage / release-first
+  order from `SaveOld` / `Stage`, raw-pointee field clears), with the
+  reassigned-target release;
+- fixed-array statement stores: the raw-alias compare-first order and the
+  save decision from the operations, and the top-level owned decisions of
+  the shared store core (literal, call, closure call, copy, conditional);
+- materializations, statement and expression form: the refill release, the
+  hoisted release (`BodyPlan::hoisted_release`, now public), the owned
+  conditional fill, and the place and value move-outs.
+
+Removed: the backend's `emits_drop` and the facade's `Types::emits_drop`
+(a `drops` row), `raw_alias_store`, `value_reads_raw_root`, and the
+`address_taken` field with the facade's `ir::address_taken_roots`. Every
+converted point was first cross-checked against the legacy answer over the
+embedded and registered programs; the only disagreement was a closure store
+(legacy `needs_drop` true, planned plain store), where the legacy path also
+wrote a plain store.
+
+### Not yet converted (6.2.3 remainder)
+
+Shared helpers keep the legacy answer only where no plan entry covers the
+store being written (`planned_or`: module initializers, returns, and nested
+field, element and arm stores). Still deciding by predicate:
+`emit_array_assign_to_at` (element and row stores, two `duplicable` uses),
+`emit_struct_literal_fields_at`, `emit_struct_literal_store`,
+`struct_literal_needs_stores`, `emit_prefix_row_assign_to`,
+`emit_conditional_move_store`, `emit_arm_source_moves_with_target`,
+`emit_take_alias`, `arm_roots_at_place`,
+`emit_fixed_array_conditional_discard`, the inner owned decision of
+`emit_fixed_array_conditional_assign`, `store_value_is_stable` with
+`type_reaches_storage`, `type_holds_handle` and
+`value_reads_reaching_storage` (`function.rs`); `conditional_move_arm_expr`,
+`row_memcpy_expr`, `array_element_store`, `struct_assign_expr`,
+`value_hands_over_storage_with` (`guards.rs`); `may_modify` with
+`arm_may_modify` (`arms.rs`); `emit_fixed_array_arm_source_move`
+(`array_arms.rs`); the unread-local marker in `emit_local_declarations`.
+For 6.2.4: `program.rs` (23 uses in the initializer lowering) and
+`cleanup.rs` (`emit_return`, `return_source_needs_emptying`,
+`emit_superseded_result_release`). For 6.2.5: `drop.rs` (`needs_drop` itself,
+`plan_node`, the drop expression and statement spellings, `deleter_symbol`).
+
+### Evidence (this state)
+
+- Embedded C vs `clc-release-c84cfc85`: 10,764 jobs, 0 differ (the count
+  includes the new runtime suite's programs).
+- `make emission-diff BASE=c84cfc85`: 2,133 identical, 0 differing, 0 panics.
+- Frozen sweeps with the debug head (comparison off): embedded 10,654
+  (0: 6,428, 1: 4,226), 0 failing, 0 verifier reports; corpus 2,133
+  (0: 587, 1: 1,537, 2: 9); fuzz 2,048 (0: 1,536, 1: 512); 0 internal errors.
+- ST-04 `concrete_actions_stores_spec_test` 18/18, ST-12
+  `approved_corrections_spec_test` 75/75, `ir_verifier_spec_test` 26/26,
+  `codegen_run_spec_test` 54/54, `conditional_projection_residue_spec_test`
+  230/230, debug and `--release`; `shadow_comparison_spec_test` 16/16;
+  `cleanup_shapes_runtime_spec_test` 6/6 (its ignored four-profile test needs
+  the m68k toolchain and `vamos`, not on the host PATH).
+- Workspace: failures are `editor_sources_spec_test` 3 (`vamos`) and ST-11 4.
+  ST-11 shrank: `Types::emits_drop` is gone from the `drops` entries and the
+  predicate and forwarder lists.
+
+Known limitations: unchanged (no user-visible behavior changed).

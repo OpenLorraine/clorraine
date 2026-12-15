@@ -30,6 +30,20 @@ impl Emitter<'_> {
         save: Option<&str>,
         literal_self_read: bool,
     ) {
+        let outer = self.store_ops.take();
+        self.emit_fixed_array_assign_arm_at(target, ty, arm, save, literal_self_read);
+        self.store_ops = outer;
+    }
+
+    /// One arm of [`Self::emit_fixed_array_assign_arm`].
+    fn emit_fixed_array_assign_arm_at(
+        &mut self,
+        target: &ArrayTarget,
+        ty: &Ty,
+        arm: &Value,
+        save: Option<&str>,
+        literal_self_read: bool,
+    ) {
         if let ValueKind::Conditional {
             condition,
             then_value,

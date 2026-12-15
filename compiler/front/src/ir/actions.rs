@@ -344,7 +344,7 @@ impl BodyPlan {
     /// True when the fill at `site` sits inside an expression and releases
     /// the old value by a statement written before the whole expression,
     /// outer fills first.
-    pub(crate) fn hoisted_release(&self, site: &OperandSite) -> bool {
+    pub fn hoisted_release(&self, site: &OperandSite) -> bool {
         self.hoisted.contains(site)
     }
 

@@ -266,32 +266,9 @@ pub fn run(args: Vec<String>) -> i32 {
             }
             let lowered = crate::backend::Lowered::new(loaded, sema, ownership, &analyzed.sources);
             // The emitter writes the prepared bodies, in their order, with
-            // their concrete types and planned parameter forms. A debug build can compare the releases the
-            // emitter writes with the planned ones; any difference stops the
-            // compile before output.
-            if let Some(omit) = shadow_requested() {
-                // The initializer functions are written before every body.
-                let mut manifest = crate::ir::shadow::initializer_manifest(&plan);
-                manifest.bodies.extend(crate::ir::shadow::manifest(&program, &plan).bodies);
-                let (text, differences) = codegen::emit_shadowed(
-                    lowered.with_shadow(&manifest),
-                    &program,
-                    &plan,
-                    kind,
-                    crate::backend::Reports::new(&mut analyzed.diagnostics),
-                    omit,
-                );
-                if !differences.is_empty() {
-                    for difference in &differences {
-                        eprintln!("{difference}");
-                    }
-                    eprintln!("shadow: {} difference(s) between the planned and the written releases", differences.len());
-                    return 101;
-                }
-                text
-            } else {
-                codegen::emit(lowered, &program, &plan, kind, crate::backend::Reports::new(&mut analyzed.diagnostics))
-            }
+            // their concrete types, planned parameter forms and planned
+            // ownership operations.
+            codegen::emit(lowered, &program, &plan, kind, crate::backend::Reports::new(&mut analyzed.diagnostics))
         }
         _ => String::new(),
     };
@@ -347,23 +324,6 @@ fn profile_available(name: &str, diagnostics: &mut Diagnostics) -> bool {
 /// A release build has no verifier and ignores it.
 fn verifier_fault_requested() -> bool {
     cfg!(debug_assertions) && std::env::var_os("CLORRAINE_FORCE_IR_VERIFIER").is_some_and(|value| value == "1")
-}
-
-/// Whether the debug comparison of planned and written releases is on, and
-/// which written event to drop to prove it is live.
-///
-/// `CLORRAINE_SHADOW_CLEANUP=1` turns the comparison on in a debug build;
-/// `CLORRAINE_SHADOW_OMIT=N` drops the N-th written event. A release build
-/// ignores both.
-fn shadow_requested() -> Option<Option<usize>> {
-    if !cfg!(debug_assertions) {
-        return None;
-    }
-    if std::env::var_os("CLORRAINE_SHADOW_CLEANUP").is_none_or(|value| value != "1") {
-        return None;
-    }
-    let omit = std::env::var("CLORRAINE_SHADOW_OMIT").ok().and_then(|value| value.parse().ok());
-    Some(omit)
 }
 
 #[cfg(test)]

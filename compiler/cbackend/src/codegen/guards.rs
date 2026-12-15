@@ -7,7 +7,7 @@
 //! owns both spellings and the conditions they share.
 
 use clc_front::backend::ast::{BinaryOp, ScalarType};
-use clc_front::backend::ir::{Value, ValueKind, ValuePiece};
+use clc_front::backend::ir::{OperandSite, Operation, Target, Value, ValueKind, ValuePiece};
 use clc_front::backend::types::{is_signed_scalar, Ty, TyKind};
 
 use super::function::{arm_has_storage_root, ArrayTarget};
@@ -146,19 +146,24 @@ impl<'a> Emitter<'a> {
                 // instance substitutes, exactly as the declaration does.
                 let inner_ty = self.resolved_value_ty(inner);
                 let destination_c = self.materialize_destination(*temp, destination);
+                let fill = self.value_plan(value);
+                let fill_site = self.sites.site(value).cloned();
                 if !adopting {
                     self.emit_reassigned_materialize_drop(
                         *temp,
                         destination.as_ref(),
                         &inner_ty,
+                        fill.map(|ops| super::plan::releases(ops, |_| true)),
                     );
                 }
                 // A deferred `len` effect needs the statement-form release for
                 // a fresh growable container, which has no C expression form.
                 // Fill the temporary on the evaluated path, and skip the
                 // ordinary value fill that would drop the effects.
+                let outer_ops = std::mem::replace(&mut self.store_ops, fill);
                 if self.needs_statement_discard(inner) && !inner_ty.is_fixed_array() {
                     self.emit_statement_discard_fill(&destination_c, inner);
+                    self.store_ops = outer_ops;
                     return;
                 }
                 // An array literal's store core emits the guards for each
@@ -198,7 +203,7 @@ impl<'a> Emitter<'a> {
                             else_value,
                             false,
                         );
-                    } else if self.needs_drop(&ty) {
+                    } else if self.planned_or(fill.map(|ops| ops.iter().any(|op| matches!(op, Operation::Store { transfer: true, .. }))), || self.needs_drop(&ty)) {
                         self.emit_conditional_move_assign(
                             &destination_c,
                             &ty,
@@ -317,6 +322,7 @@ impl<'a> Emitter<'a> {
                         }
                     }
                 }
+                self.store_ops = outer_ops;
                 // The call's `take` arguments and a consume carrier's source
                 // slot are emptied only now, on the evaluated path, so a
                 // skipped guard leaves them owned. A duplicable instance
@@ -325,7 +331,7 @@ impl<'a> Emitter<'a> {
                 // opaquely resolves through its own base and projections.
                 for place in move_outs {
                     let ty = self.resolved_place_ty(place);
-                    if !self.needs_drop(&ty) {
+                    if !self.planned_or(self.fill_clears_place(fill, place), || self.needs_drop(&ty)) {
                         continue;
                     }
                     let source = self.place(place);
@@ -341,9 +347,10 @@ impl<'a> Emitter<'a> {
                 // the evaluated path, so a skipped guard leaves the pointee
                 // owned. A duplicable pointee copies and the emptying is a
                 // no-op.
-                for value in value_move_outs {
+                for (index, value) in value_move_outs.iter().enumerate() {
                     let ty = self.resolved_value_ty(value);
-                    if !self.needs_drop(&ty) {
+                    let planned = self.fill_clears_value(fill, fill_site.as_ref(), index);
+                    if !self.planned_or(planned, || self.needs_drop(&ty)) {
                         continue;
                     }
                     self.emit_take_alias(value, &ty);
@@ -391,10 +398,13 @@ impl<'a> Emitter<'a> {
                 }
                 let inner_ty = self.substitute(&inner.ty);
                 let destination_c = self.materialize_destination(*temp, destination);
-                if !*adopting
-                    && self.needs_drop(&inner_ty)
-                    && self.drop_expr_text(&destination_c, &inner_ty).is_none()
-                {
+                let planned = self
+                    .sites
+                    .site(value)
+                    .zip(self.body_plan)
+                    .map(|(site, plan)| plan.hoisted_release(site));
+                let legacy = self.needs_drop(&inner_ty) && self.drop_expr_text(&destination_c, &inner_ty).is_none();
+                if !*adopting && self.planned_or(planned, || legacy) {
                     // A guard temporary is re-filled on each evaluation, so
                     // its previous value must be released before the fill
                     // overwrites it. An adopting carrier's consumer owns the
@@ -405,6 +415,7 @@ impl<'a> Emitter<'a> {
                         *temp,
                         destination.as_ref(),
                         &inner.ty,
+                        Some(true),
                     );
                 }
                 self.emit_conditional_drop_hoists(inner);
@@ -484,9 +495,6 @@ impl<'a> Emitter<'a> {
     /// drop is null-safe, so the first evaluation releases nothing.
     fn emit_reassigned_temp_drop(&mut self, temp: clc_front::backend::ir::TempId, ty: &Ty) {
         let ty = self.substitute(ty);
-        if !self.needs_drop(&ty) {
-            return;
-        }
         let place = clc_front::backend::ir::Place {
             base: clc_front::backend::ir::PlaceBase::Temp(temp),
             projections: Vec::new(),
@@ -505,9 +513,10 @@ impl<'a> Emitter<'a> {
         temp: Option<clc_front::backend::ir::TempId>,
         destination: Option<&clc_front::backend::ir::Place>,
         ty: &Ty,
+        planned: Option<bool>,
     ) {
         let ty = self.substitute(ty);
-        if !self.needs_drop(&ty) {
+        if !self.planned_or(planned, || self.needs_drop(&ty)) {
             return;
         }
         match destination {
@@ -520,6 +529,24 @@ impl<'a> Emitter<'a> {
                 self.emit_reassigned_temp_drop(temp, &ty);
             }
         }
+    }
+
+    /// Whether a fill's planned operations empty the moved-out `place`.
+    fn fill_clears_place(&self, fill: Option<&[Operation]>, place: &clc_front::backend::ir::Place) -> Option<bool> {
+        fill.map(|ops| ops.iter().any(|op| matches!(op, Operation::Clear { target: Target::Place(cleared) } if cleared == place)))
+    }
+
+    /// Whether a fill's planned operations empty the storage its `index`-th
+    /// consumed value reads through (on the arms' paths for a conditional).
+    fn fill_clears_value(&self, fill: Option<&[Operation]>, site: Option<&OperandSite>, index: usize) -> Option<bool> {
+        let ops = fill?;
+        let mut moved = site?.clone();
+        moved.path.push(1 + index as u32);
+        Some(
+            ops.iter().any(|op| {
+                matches!(op, Operation::Clear { target: Target::Pointee(cleared) } if cleared.path.starts_with(&moved.path))
+            }) || self.body_plan.and_then(|plan| plan.conditional(&moved)).is_some(),
+        )
     }
 
     /// The C lvalue a materialization fills.
@@ -1985,6 +2012,8 @@ impl<'a> Emitter<'a> {
                 // instance substitutes, exactly as the declaration does.
                 let inner_ty = self.resolved_value_ty(inner);
                 let destination = self.materialize_destination(*temp, destination_place);
+                let fill = self.value_plan(value);
+                let fill_site = self.sites.site(value).cloned();
                 let conditional_needs_stores = matches!(
                     &inner.kind,
                     ValueKind::Conditional {
@@ -1999,7 +2028,7 @@ impl<'a> Emitter<'a> {
                 );
                 let stored_conditional = !inner_ty.is_fixed_array()
                     && matches!(inner.kind, ValueKind::Conditional { .. })
-                    && (self.needs_drop(&inner_ty) || conditional_needs_stores);
+                    && (self.planned_or(fill.map(|ops| ops.iter().any(|op| matches!(op, Operation::Store { transfer: true, .. }))), || self.needs_drop(&inner_ty)) || conditional_needs_stores);
                 if let (
                     true,
                     ValueKind::Conditional {
@@ -2065,7 +2094,9 @@ impl<'a> Emitter<'a> {
                     if !literal_stores && struct_store.is_none() {
                         self.guard_expressions(inner, out);
                     }
-                    if !*adopting && self.needs_drop(&inner_ty) {
+                    if !*adopting
+                        && self.planned_or(fill.map(|ops| super::plan::releases(ops, |_| true)), || self.needs_drop(&inner_ty))
+                    {
                         if let Some(drop) = self.drop_expr_text(&destination, &inner_ty) {
                             out.push(drop);
                         }
@@ -2134,16 +2165,17 @@ impl<'a> Emitter<'a> {
                 // caller its copy.
                 for place in move_outs {
                     let ty = self.resolved_place_ty(place);
-                    if !self.needs_drop(&ty) {
+                    if !self.planned_or(self.fill_clears_place(fill, place), || self.needs_drop(&ty)) {
                         continue;
                     }
                     out.push(self.place_move_zero_expr(place));
                 }
                 // A consumed value that names no place is emptied through its
                 // own address in the same comma sequence, after the call.
-                for value in value_move_outs {
+                for (index, value) in value_move_outs.iter().enumerate() {
                     let ty = self.resolved_value_ty(value);
-                    if !self.needs_drop(&ty) {
+                    let planned = self.fill_clears_value(fill, fill_site.as_ref(), index);
+                    if !self.planned_or(planned, || self.needs_drop(&ty)) {
                         continue;
                     }
                     if let Some(move_out) = self.storage_move_zero_expr(value, &ty) {

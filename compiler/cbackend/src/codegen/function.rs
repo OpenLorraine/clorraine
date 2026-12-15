@@ -13,7 +13,7 @@
 
 use std::collections::BTreeSet;
 
-use clc_front::backend::ir::{self, BodyPlan, ConcreteBody, ParameterForm, Place, PlaceBase, Statement, Terminator, Value, ValueKind, ValuePiece};
+use clc_front::backend::ir::{self, BodyPlan, ConcreteBody, Operation, ParameterForm, Place, Target, PlaceBase, Statement, Terminator, Value, ValueKind, ValuePiece};
 use clc_front::backend::ast::UnaryOp;
 
 /// A byte fill covering at least this many slots is emitted as one memset.
@@ -534,6 +534,24 @@ impl<'a> Emitter<'a> {
 
     /// Emits one IR statement that has a run-time effect.
     pub(super) fn emit_statement(&mut self, span: clc_front::backend::span::Span, statement: &Statement) {
+        let site = self.sites.statement(statement).cloned();
+        let outer = std::mem::replace(&mut self.stmt_site, site);
+        let ops = self.statement_plan();
+        let outer_ops = std::mem::replace(&mut self.store_ops, ops);
+        self.emit_statement_at(span, statement);
+        self.store_ops = outer_ops;
+        self.stmt_site = outer;
+    }
+
+    /// Whether the discard being written releases its statement-local
+    /// destination.
+    fn discard_releases(&self) -> Option<bool> {
+        self.statement_plan()
+            .map(|ops| super::plan::releases(ops, |target| matches!(target, clc_front::backend::ir::Target::Pointee(_))))
+    }
+
+    /// Emits one IR statement whose site is already the current one.
+    fn emit_statement_at(&mut self, span: clc_front::backend::span::Span, statement: &Statement) {
         match statement {
             Statement::Adopt { target, value } => {
                 self.emit_line_directive(span);
@@ -724,8 +742,8 @@ impl<'a> Emitter<'a> {
                 // addresses first and treats an equal pair as a self-copy. An
                 // identical object text is already a self-copy and needs no
                 // emitted comparison at all.
-                let source_ty = self.resolved_place_ty(source);
-                let runtime_source = self.needs_drop(&source_ty)
+                let owned = self.planned_only(self.statement_plan().map(|ops| super::plan::clears(ops) || matches!(ops, [Operation::NoWork])));
+                let runtime_source = owned
                     && source.projections.iter().any(|projection| {
                         matches!(projection, ir::Projection::ElementTemp(_))
                     });
@@ -734,7 +752,7 @@ impl<'a> Emitter<'a> {
                 // already holds it. A duplicable instance copies instead, so
                 // its plain assignment stays. A runtime element source compares
                 // the addresses; the constant spelling is identical text.
-                if self.needs_drop(&source_ty)
+                if owned
                     && target_object_text(&target_c) == target_object_text(&source_c)
                 {
                     return;
@@ -755,7 +773,7 @@ impl<'a> Emitter<'a> {
                 // recorded opaquely — the member of an element placeholder —
                 // empties exactly as the top-level spelling does.
                 let ty = self.resolved_place_ty(place);
-                if self.needs_drop(&ty) {
+                if self.planned_only(self.statement_plan().map(super::plan::clears)) {
                     let source = self.place(place);
                     self.emit_move_zero_place(place, &source, &ty);
                 }
@@ -767,7 +785,15 @@ impl<'a> Emitter<'a> {
                 // the raw store's value source is. A duplicable value copies
                 // and the emptying is a no-op.
                 let ty = self.resolved_value_ty(value);
-                if self.needs_drop(&ty) {
+                let conditional = self.stmt_site.as_ref().and_then(|site| {
+                    let mut operand = site.clone();
+                    operand.path.push(0);
+                    self.body_plan?.conditional(&operand)
+                });
+                let planned = self
+                    .statement_plan()
+                    .map(|ops| super::plan::clears(ops) || conditional.is_some());
+                if self.planned_only(planned) {
                     self.emit_take_alias(value, &ty);
                     self.emit_arm_source_moves(value, &ty);
                 }
@@ -871,15 +897,16 @@ impl<'a> Emitter<'a> {
                         self.empty_state(&ty)
                     ));
                     self.emit_struct_literal_fields(&dest, &ty, fields);
-                    if self.needs_drop(&pointer_ty) {
+                    let owned = self.statement_plan().map(super::plan::transfers);
+                    if self.planned_only(owned) {
                         self.emit_drop_expr(&format!("*({pointer_c})"), &pointer_ty);
                     }
                     self.push(&format!("        *({pointer_c}) = {dest};"));
-                    if self.needs_drop(&ty) {
+                    if self.planned_only(owned) {
                         self.emit_move_zero(&dest, &ty);
                     }
                     self.push("    }");
-                } else if self.needs_drop(&pointer_ty) {
+                } else if self.planned_only(self.statement_plan().map(super::plan::transfers)) {
                     // An owned conditional moves the chosen arm into the
                     // element per path, exactly as it does for a named
                     // destination; a value expression would copy the handle and
@@ -1011,7 +1038,7 @@ impl<'a> Emitter<'a> {
                             self.empty_state(&ty)
                         ));
                         self.emit_struct_literal_fields(&dest, &ty, fields);
-                        if self.needs_drop(&ty) {
+                        if self.planned_only(self.discard_releases()) {
                             self.emit_drop_expr(&dest, &ty);
                         }
                         self.push("    }");
@@ -1055,7 +1082,7 @@ impl<'a> Emitter<'a> {
                         );
                         self.push(&format!("        {call};"));
                         self.push(&format!("        (void)({dest});"));
-                        if self.needs_drop(&ty) {
+                        if self.planned_only(self.discard_releases()) {
                             self.emit_drop_expr(&dest, &ty);
                         }
                         self.push("    }");
@@ -1074,7 +1101,7 @@ impl<'a> Emitter<'a> {
                         let call =
                             self.closure_call_with_destination(callable, args, Some(&dest));
                         self.push(&format!("        {call};"));
-                        if self.needs_drop(&ty) {
+                        if self.planned_only(self.discard_releases()) {
                             self.emit_drop_expr(&dest, &ty);
                         }
                         self.push("    }");
@@ -1125,7 +1152,7 @@ impl<'a> Emitter<'a> {
                                 then_value,
                                 else_value,
                             );
-                            if self.needs_drop(&ty) {
+                            if self.planned_only(self.discard_releases()) {
                                 self.emit_drop_expr(&dest, &ty);
                             } else {
                                 self.push(&format!("        (void)({dest});"));
@@ -1254,7 +1281,8 @@ impl<'a> Emitter<'a> {
                             &dest,
                         );
                         self.push(&format!("        {call};"));
-                        if self.needs_drop(&ty) {
+                        let planned = Some(self.statement_plan().is_some_and(super::plan::transfers));
+                        if self.planned_only(planned) {
                             self.emit_drop_expr(&dest, &ty);
                         }
                         self.push("    }");
@@ -1508,8 +1536,10 @@ impl<'a> Emitter<'a> {
     /// it leaks. The drop is null-safe, so writing a fresh (empty) target is
     /// unaffected; a scalar target owns nothing and is skipped.
     fn emit_reassigned_target_drop(&mut self, target: &Place) {
-        let ty = self.resolved_place_ty(target);
-        if self.needs_drop(&ty) {
+        let planned = self
+            .statement_plan()
+            .map(|ops| super::plan::releases(ops, |released| matches!(released, Target::Place(place) if place == target)));
+        if self.planned_only(planned) {
             self.emit_drop(target);
         }
     }
@@ -1759,7 +1789,10 @@ impl<'a> Emitter<'a> {
                 ir::Projection::Element(_) | ir::Projection::ElementTemp(_)
             )
         });
-        if self.needs_drop(&ty) {
+        let ops = self.statement_plan();
+        let planned_owned = ops.map(super::plan::transfers);
+        let owned = self.planned_only(planned_owned);
+        if owned {
             // An owned conditional moves the chosen arm into the destination
             // per path: a value expression would copy the handle and leave the
             // arm owning the same storage.
@@ -1818,7 +1851,7 @@ impl<'a> Emitter<'a> {
                 || self.needs_statement_discard(else_value)
             {
                 let target_c = self.place(target);
-                if self.emits_drop(&ty) {
+                if self.planned_only(planned_owned) {
                     self.emit_conditional_move_assign(
                         &target_c,
                         &ty,
@@ -1838,7 +1871,7 @@ impl<'a> Emitter<'a> {
                 return;
             }
         }
-        if !self.emits_drop(&ty) {
+        if !self.planned_only(planned_owned) {
             if matches!(target.base, PlaceBase::Temp(temp) if Some(temp) == self.split_condition_temp)
                 && target.projections.is_empty()
             {
@@ -1859,15 +1892,14 @@ impl<'a> Emitter<'a> {
         // value is emptied, so only the destination owns the moved value. A
         // projected member (`(*p).s`) moves the selected member, not the whole
         // pointee. A duplicable value copies and stays intact.
-        let moves_pointee = self.needs_drop(&ty) && value_moves_pointee(value);
-        let reads_target = value_reads_base(value, target)
-            || self.raw_alias_store(target, value)
-            || (element_target && moves_pointee)
-            || (element_target
-                && (value_reads_named_binding(value) || value_reads_alias(value)))
-            || (matches!(target.base, PlaceBase::DerefTemp { .. })
-                && (value_reads_named_binding(value) || value_reads_alias(value)));
-        if !reads_target && self.store_value_is_stable(target, value) {
+        let moves_pointee = owned && value_moves_pointee(value);
+        // The plan keeps the old value in a save when the right-hand side may
+        // read it, stages the new value when it may reach the old value through
+        // other storage, and otherwise releases the old value first.
+        let reads_target = self.planned_only(ops.map(|ops| ops.iter().any(|op| matches!(op, Operation::SaveOld { .. }))));
+        let stable = !reads_target
+            && self.planned_only(ops.map(|ops| !ops.iter().any(|op| matches!(op, Operation::Stage { .. }))));
+        if stable {
             // A value that cannot reach the old value through any storage it
             // reads may run after the release (`f = OpenFile()` closes the old
             // file first).
@@ -1927,10 +1959,15 @@ impl<'a> Emitter<'a> {
         // no statement position of its own, so a field that reads through a
         // raw pointer is emptied here once the literal holds its value.
         if let ValueKind::StructLit { fields, .. } = &value.kind {
-            for (_, field) in fields {
+            for (index, (_, field)) in fields.iter().enumerate() {
                 if value_moves_pointee(field) {
                     let field_ty = self.resolved_value_ty(field);
-                    if self.needs_drop(&field_ty) {
+                    let planned = ops.map(|ops| {
+                        ops.iter().any(|op| {
+                            matches!(op, Operation::Clear { target: Target::Pointee(site) } if site.path == [0, index as u32])
+                        })
+                    });
+                    if self.planned_only(planned) {
                         self.emit_arm_source_moves(field, &field_ty);
                     }
                 }
@@ -1943,8 +1980,10 @@ impl<'a> Emitter<'a> {
     /// The caller has already rendered the two places and decided whether the
     /// move needs the runtime self-slot guard.
     fn emit_move_place(&mut self, target: &Place, source: &Place, target_c: &str, source_c: &str) {
-        let source_value = Value::new(source.ty.clone(), ValueKind::Place(source.clone()));
-        if self.needs_drop(&self.resolved_place_ty(target)) && self.raw_alias_store(target, &source_value) {
+        // A source read through a raw pointer may be the destination itself:
+        // the plan saves the old value and compares the addresses.
+        let ops = self.statement_plan();
+        if self.planned_only(ops.map(|ops| ops.iter().any(|op| matches!(op, Operation::SaveOld { .. })))) {
             self.emit_raw_alias_move(target, source, target_c, source_c);
             return;
         }
@@ -1997,7 +2036,7 @@ impl<'a> Emitter<'a> {
         // member of an element placeholder — empties exactly as the
         // concrete spelling does.
         let source_ty = self.resolved_place_ty(source);
-        if self.needs_drop(&source_ty) {
+        if self.planned_only(ops.map(super::plan::clears)) {
             self.emit_move_zero_place(source, source_c, &source_ty);
         }
     }
@@ -2013,12 +2052,9 @@ impl<'a> Emitter<'a> {
         // An array target is storage a view binding or a loop alias can read
         // through another base, so the release waits for any named or aliased
         // read the right-hand side carries.
-        let raw_alias = self.needs_drop(ty) && self.raw_alias_store(target, value);
-        let reads_target = value_reads_base(value, target)
-            || value_reads_named_binding(value)
-            || value_reads_alias(value)
-            || value_reads_raw_deref(value)
-            || raw_alias;
+        let ops = self.statement_plan();
+        let raw_alias = self.planned_only(ops.map(compare_first));
+        let reads_target = self.planned_only(ops.map(|ops| ops.iter().any(|op| matches!(op, Operation::SaveOld { .. }))));
         // The duplicable path only needs an eager temporary when the literal
         // actually reads the destination storage; a named source that names
         // another object does not. An element reached through a loop alias can
@@ -2088,7 +2124,7 @@ impl<'a> Emitter<'a> {
         if let ValueKind::ArrayLit { elements, fill } = &value.kind {
             // An array literal has one initializer per element, so it is
             // stored element by element; a `memcpy` cannot name its braces.
-            if self.needs_drop(ty) {
+            if self.planned_or(self.store_owned(), || self.needs_drop(ty)) {
                 if reads_target {
                     // The literal may read the destination, so its elements are
                     // evaluated into a zeroed temporary first: the reads see
@@ -2195,7 +2231,7 @@ impl<'a> Emitter<'a> {
                     &temp,
                 );
             self.push(&format!("        {call};"));
-            if self.needs_drop(ty) {
+            if self.planned_or(self.store_owned(), || self.needs_drop(ty)) {
                 self.emit_drop_expr(&target.text, ty);
             }
             self.push(&format!(
@@ -2223,7 +2259,7 @@ impl<'a> Emitter<'a> {
             ));
             let call = self.closure_call_with_destination(callable, args, Some(&temp));
             self.push(&format!("        {call};"));
-            if self.needs_drop(ty) {
+            if self.planned_or(self.store_owned(), || self.needs_drop(ty)) {
                 self.emit_drop_expr(&target.text, ty);
             }
             self.push(&format!(
@@ -2239,7 +2275,7 @@ impl<'a> Emitter<'a> {
             self.emit_guards(value);
             return;
         }
-        if !self.needs_drop(ty) {
+        if !self.planned_or(self.store_owned(), || self.needs_drop(ty)) {
             self.emit_guards(value);
             let value_c = self.store_text(value, ty);
             let source = self.array_source_address(value, &value_c);
@@ -2337,7 +2373,7 @@ impl<'a> Emitter<'a> {
         else_value: &Value,
         literal_self_read: bool,
     ) {
-        if !self.needs_drop(ty) {
+        if !self.planned_or(self.store_owned(), || self.needs_drop(ty)) {
             if !self.init_fill_guards_emitted {
                 self.emit_guards(condition);
             }
@@ -3019,7 +3055,14 @@ impl<'a> Emitter<'a> {
     /// branches through [`Self::emit_conditional_move_assign`] so the chosen
     /// arm moves into the field; every other field is stored as a plain
     /// assignment, and a moved source is emptied.
-    pub(super) fn emit_struct_literal_fields(
+    pub(super) fn emit_struct_literal_fields(&mut self, target_c: &str, ty: &Ty, fields: &[(String, Value)]) {
+        let outer = self.store_ops.take();
+        self.emit_struct_literal_fields_at(target_c, ty, fields);
+        self.store_ops = outer;
+    }
+
+    /// The field stores of [`Self::emit_struct_literal_fields`].
+    fn emit_struct_literal_fields_at(
         &mut self,
         target_c: &str,
         _ty: &Ty,
@@ -4167,6 +4210,20 @@ impl<'a> Emitter<'a> {
     /// list. `compact` selects the loop or `memset` form for a covered scalar
     /// fill; a field, volatile, alias, or materialized target passes `false`.
     pub(super) fn emit_array_assign_to(
+        &mut self,
+        target: &ArrayTarget,
+        ty: &Ty,
+        elements: &[ir::Value],
+        fill: &Option<Box<ir::Value>>,
+        compact: bool,
+    ) {
+        let outer = self.store_ops.take();
+        self.emit_array_assign_to_at(target, ty, elements, fill, compact);
+        self.store_ops = outer;
+    }
+
+    /// The element stores of [`Self::emit_array_assign_to`].
+    fn emit_array_assign_to_at(
         &mut self,
         target: &ArrayTarget,
         ty: &Ty,
@@ -5537,29 +5594,6 @@ mod tests {
 }
 
 impl Emitter<'_> {
-    /// True when a store into `target` may read its old value through a raw
-    /// pointer: `value` reads a projection through a raw binding (`p.s`, or
-    /// `(*p).s`), and the destination is reachable through one — its root's
-    /// address is taken in the body, it is itself reached through a raw
-    /// binding, or it is a global.
-    pub(super) fn raw_alias_store(&self, target: &Place, value: &Value) -> bool {
-        let reachable = matches!(target.base, PlaceBase::Global(_))
-            || self.address_taken.contains(&target.base)
-            || matches!(self.substitute(&self.place_base_type(&target.base)).kind, TyKind::Raw(_));
-        let raw_projection =
-            value_moves_pointee(value) && matches!(value.kind, ValueKind::Member { .. } | ValueKind::Index { .. });
-        reachable && (self.value_reads_raw_root(value) || raw_projection)
-    }
-
-    /// True when `value` reads a projection through a binding of raw pointer
-    /// type.
-    pub(super) fn value_reads_raw_root(&self, value: &Value) -> bool {
-        value_reads_place(value, &|place| {
-            !place.projections.is_empty()
-                && matches!(self.substitute(&self.place_base_type(&place.base)).kind, TyKind::Raw(_))
-        })
-    }
-
     /// Moves `source` into `target` when the source, read through a raw
     /// pointer, may be the target itself: the old value is saved, the source
     /// is copied in, and the addresses decide whether the source is emptied
@@ -5589,3 +5623,12 @@ impl Emitter<'_> {
     }
 }
 
+
+/// True when the planned store compares the source and destination addresses
+/// before it empties any source: a source read through a raw pointer may be
+/// the destination itself, so it is emptied only when the addresses differ.
+fn compare_first(ops: &[Operation]) -> bool {
+    let compare = ops.iter().position(|op| matches!(op, Operation::CompareAddresses { .. }));
+    let clear = ops.iter().position(|op| matches!(op, Operation::Clear { .. }));
+    matches!((compare, clear), (Some(compare), Some(clear)) if compare < clear)
+}

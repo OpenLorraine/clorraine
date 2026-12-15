@@ -75,7 +75,6 @@ impl<'a> Emitter<'a> {
             }
         }
         self.body_idoms = dominators_from(function, &roots);
-        self.address_taken = clc_front::backend::ir::address_taken_roots(function);
         let reachable = reachable_blocks(function);
         let mut edge_scopes: BTreeSet<usize> = BTreeSet::new();
         for block in &function.blocks {

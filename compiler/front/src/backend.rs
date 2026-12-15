@@ -236,11 +236,6 @@ impl<'a> Types<'a> {
         self.0.duplicable(ty)
     }
 
-    /// Whether a value of `ty` is released by a drop.
-    pub fn emits_drop(&self, ty: &types::Ty) -> bool {
-        self.0.emits_drop(ty)
-    }
-
     /// The fields of struct `name`.
     pub fn struct_fields(&self, name: &str) -> Option<&'a [(String, types::Ty)]> {
         self.0.struct_fields(name)
@@ -416,7 +411,6 @@ pub mod ir {
     pub use crate::ir::concrete::ConcreteProgram;
     pub use crate::ir::concrete::OperandSite;
     pub use crate::ir::concrete::Origin;
-    pub use crate::ir::concrete::address_taken_roots;
     pub use crate::ir::concrete::Position;
     pub use crate::ir::concrete::SiteIndex;
     pub use crate::ir::shadow::BodyEvents;

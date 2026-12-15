@@ -21,13 +21,13 @@
 # count view ir 4
 # count constructor printer 1
 # count constructor ir 2
-# count method drops 3
+# count method drops 2
 # count method order 5
 # count method printer 21
 # count method ir 12
 # count function order 3
 # count function printer 24
-# count function ir 6
+# count function ir 5
 # count raw drops 1
 # count raw order 5
 # count raw printer 52
@@ -38,7 +38,7 @@
 # count member drops 3
 # count member order 17
 # count member printer 203
-# count member ir 369
+# count member ir 370
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -80,7 +80,6 @@ method ir backend::Lowered::with_shadow
 method ir backend::Sources::location
 method ir backend::Sources::path
 method drops backend::Types::duplicable
-method drops backend::Types::emits_drop
 method printer backend::Types::enum_backing
 method order backend::Types::holds_handle
 method printer backend::Types::instance_field
@@ -471,7 +470,6 @@ member printer backend::init_graph::GlobalRef::fields
 member printer backend::init_graph::GlobalRef::module
 member printer backend::init_graph::GlobalRef::name
 
-function ir backend::ir::address_taken_roots
 function ir backend::ir::arm_may_modify
 function ir backend::ir::place_spelling
 function ir backend::ir::stored_place
@@ -1162,6 +1160,7 @@ member ir backend::ir::BodyPlan::parameter_forms
 member ir backend::ir::BodyPlan::result_continuation
 
 member ir backend::ir::BodyPlan::sites
+member ir backend::ir::BodyPlan::hoisted_release
 
 member ir backend::ir::CleanupStep::Defer::block
 
