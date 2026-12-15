@@ -29,6 +29,7 @@ mod temps;
 use std::collections::BTreeMap;
 use std::fmt;
 
+pub use conditionals::{deepest_field, field_work_position, FieldRange};
 pub use initializers::{CallKind, InitCall, InitClear, InitSave, InitSlot, InitializerPlan, Occurrence, SlotId, SlotKind, SlotOrigin};
 pub use recipes::{Deleter, HelperFamily, HelperKey, Recipe, RecipeId, RecipeKind};
 
@@ -198,6 +199,9 @@ pub struct ArmPlan {
     /// For a struct literal arm, each field's first operation index, then
     /// the count after the last field; empty for any other arm.
     pub fields: Vec<usize>,
+    /// The operations of each field of a nested literal the arm stores field
+    /// by field, at any depth.
+    pub inner: Vec<FieldRange>,
 }
 
 /// The per-arm plan of an owned conditional at its operand site.
@@ -239,9 +243,17 @@ pub struct BodyPlan {
     cleanups: Vec<ExitCleanup>,
     parameters: Vec<ParameterForm>,
     hidden_result: bool,
+    field_ranges: BTreeMap<OperandSite, Vec<FieldRange>>,
 }
 
 impl BodyPlan {
+    /// The operations of each field of a literal the site stores field by
+    /// field, nested literals included, at any depth; empty for any other
+    /// site.
+    pub fn field_ranges(&self, site: &OperandSite) -> &[FieldRange] {
+        self.field_ranges.get(site).map(Vec::as_slice).unwrap_or_default()
+    }
+
     /// The effective cleanup of every scope exit, in block and position
     /// order.
     pub fn cleanups(&self) -> &[ExitCleanup] {
@@ -520,6 +532,8 @@ pub fn plan(
             deferred_error: None,
             hoisted: std::collections::BTreeSet::new(),
             unwritten_fills: std::collections::BTreeSet::new(),
+            field_ranges: Some(Vec::new()),
+            site_field_ranges: BTreeMap::new(),
         };
         bodies.push(planner.plan()?);
     }
@@ -666,6 +680,12 @@ struct Planner<'p, 'a, 'b> {
     /// The fills the emitter never writes: inside an expression of an arm
     /// of a discarded conditional that only runs its arms' guards.
     unwritten_fills: std::collections::BTreeSet<OperandSite>,
+    /// The operations of each field of a literal stored field by field,
+    /// recorded against the operations being planned: a site's, or a built
+    /// literal arm's; `None` inside an arm that is not built.
+    field_ranges: Option<Vec<FieldRange>>,
+    /// The recorded field operations of each planned site.
+    site_field_ranges: BTreeMap<OperandSite, Vec<FieldRange>>,
 }
 
 impl Planner<'_, '_, '_> {
@@ -787,6 +807,7 @@ impl Planner<'_, '_, '_> {
             cleanups,
             parameters,
             hidden_result,
+            field_ranges: self.site_field_ranges,
         })
     }
 
@@ -794,6 +815,10 @@ impl Planner<'_, '_, '_> {
     fn entry(&mut self, site: OperandSite, mut ops: Vec<Operation>) {
         if ops.is_empty() {
             ops.push(Operation::NoWork);
+        }
+        let ranges = self.field_ranges.replace(Vec::new()).unwrap_or_default();
+        if !ranges.is_empty() {
+            self.site_field_ranges.insert(site.clone(), ranges);
         }
         self.sites.insert(site, ops);
     }

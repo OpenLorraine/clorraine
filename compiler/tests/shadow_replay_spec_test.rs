@@ -1911,6 +1911,210 @@ func main(): i32 {
 }
 "#,
     ),
+    (
+        "nested_literal_arm_conditional_field_saves",
+        r#"module probe.nestedliteralarmconditionalfieldsaves;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct P { a: String; }
+struct K { p: P; n: i32; }
+struct W { k: K; s: String; }
+struct KA { xs: String[2]; n: i32; }
+struct BW { w: W; }
+struct G<T> { v: T; }
+struct GK<T> { g: G<T>; n: i32; }
+struct GW<T> { k: GK<T>; s: String; }
+func note(t: str): String { return stringOf(t); }
+func mk(take a: String): String { return a; }
+func mkP(t: str): P { return P { a: stringOf(t) }; }
+func mkPP(take a: String): P { return P { a: a }; }
+func cntP(p: P): i32 { return i32(len(p.a)); }
+func cntK(k: K): i32 { return i32(len(k.p.a)) + k.n; }
+func cntW(w: W): i32 { return i32(len(w.k.p.a)) + w.k.n + i32(len(w.s)); }
+func mkK(): K { return K { p: P { a: stringOf("k") }, n: 9 }; }
+func mkT<T>(take a: T): T { return a; }
+func cntG<T>(g: G<T>): i32 { return 1; }
+func run0(ok: bool, c: bool): void { let t: K = ok ? K { p: c ? P { a: c ? note("a") : note("b") } : P { a: note("r") }, n: 1 } : mkK(); println($"{t.p.a} {t.n}"); }
+func run1(ok: bool, c: bool): void { let t: K = mkK(); t = ok ? K { p: c ? P { a: c ? note("a") : note("b") } : P { a: note("r") }, n: 1 } : mkK(); println($"{t.p.a}"); }
+func run2(ok: bool, c: bool): void { println($"{cntK(ok ? K { p: c ? P { a: c ? note("a") : note("b") } : P { a: note("r") }, n: 1 } : mkK())}"); }
+func f3(ok: bool, c: bool): K { return ok ? K { p: c ? P { a: c ? note("a") : note("b") } : P { a: note("r") }, n: 1 } : mkK(); } func run3(ok: bool, c: bool): void { let t: K = f3(ok, c); println($"{t.p.a}"); }
+func run4(ok: bool, c: bool): void { let i: i32 = 0; while (i < 2) { let t: K = ok ? K { p: c ? P { a: c ? note("a") : note("b") } : P { a: note("r") }, n: 1 } : mkK(); println($"{t.p.a}"); i = i + 1; } }
+func h5<T>(ok: bool, c: bool, take a: T, take b: T, take r: T, take e: T): GK<T> { return ok ? GK<T> { g: c ? G<T> { v: c ? mkT<T>(a) : mkT<T>(b) } : G<T> { v: r }, n: 1 } : GK<T> { g: G<T> { v: e }, n: 2 }; } func run5(ok: bool, c: bool): void { let a: GK<String> = h5<String>(ok, c, note("a"), note("b"), note("r"), note("e")); let b: GK<i32> = h5<i32>(ok, c, 1, 2, 3, 4); let d: GK<P> = h5<P>(ok, c, mkP("a"), mkP("b"), mkP("r"), mkP("e")); println($"{a.g.v} {b.g.v} {d.g.v.a}"); }
+func run6(ok: bool, c: bool): void { let t: K = ok ? K { p: c ? P { a: c ? note("a") : (ok ? note("b") : note("q")) } : (ok ? P { a: c ? note("x") : note("y") } : mkP("z")), n: 1 } : mkK(); println($"{t.p.a}"); }
+func run7(ok: bool, c: bool): void { let ks: K[2] = [mkK(), mkK()]; ks[1] = ok ? K { p: c ? P { a: c ? note("a") : note("b") } : P { a: note("r") }, n: 1 } : mkK(); println($"{ks[1].p.a}"); }
+func run8(ok: bool, c: bool): void { let t: W = ok ? W { k: c ? K { p: c ? P { a: c ? note("a") : note("b") } : mkP("q"), n: 1 } : mkK(), s: note("s") } : W { k: mkK(), s: note("t") }; println($"{t.k.p.a}"); }
+func run9(ok: bool, c: bool): void { let y2: String = note("y"); let i: i32 = 0; let t: K = mkK(); while (i < 2) { t = ok ? K { p: c ? P { a: c ? note("a") : mk(y2) } : P { a: note("r") }, n: 1 } : mkK(); i = i + 1; y2 = note("w"); } println($"{t.p.a}"); }
+func main(): i32 {
+    run0(true, true);
+    run0(true, false);
+    run0(false, true);
+    run1(true, true);
+    run1(true, false);
+    run1(false, true);
+    run2(true, true);
+    run2(true, false);
+    run2(false, true);
+    run3(true, true);
+    run3(true, false);
+    run3(false, true);
+    run4(true, true);
+    run4(true, false);
+    run4(false, true);
+    run5(true, true);
+    run5(true, false);
+    run5(false, true);
+    run6(true, true);
+    run6(true, false);
+    run6(false, true);
+    run7(true, true);
+    run7(true, false);
+    run7(false, true);
+    run8(true, true);
+    run8(true, false);
+    run8(false, true);
+    run9(true, true);
+    run9(true, false);
+    run9(false, true);
+    return 0;
+}
+"#,
+    ),
+    (
+        "nested_literal_field_work_in_turn",
+        r#"module probe.nestedliteralfieldworkinturn;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct P { a: String; }
+struct K { p: P; n: i32; }
+struct W { k: K; s: String; }
+struct KA { xs: String[2]; n: i32; }
+struct BW { w: W; }
+struct G<T> { v: T; }
+struct GK<T> { g: G<T>; n: i32; }
+struct GW<T> { k: GK<T>; s: String; }
+func note(t: str): String { return stringOf(t); }
+func mk(take a: String): String { return a; }
+func mkP(t: str): P { return P { a: stringOf(t) }; }
+func mkPP(take a: String): P { return P { a: a }; }
+func cntP(p: P): i32 { return i32(len(p.a)); }
+func cntK(k: K): i32 { return i32(len(k.p.a)) + k.n; }
+func cntW(w: W): i32 { return i32(len(w.k.p.a)) + w.k.n + i32(len(w.s)); }
+func mkK(): K { return K { p: P { a: stringOf("k") }, n: 9 }; }
+func mkT<T>(take a: T): T { return a; }
+func cntG<T>(g: G<T>): i32 { return 1; }
+func run0(ok: bool, c: bool): void { let y2: String = note("y"); let t: W = ok ? W { k: K { p: P { a: c ? note("b") : note("x") }, n: cntP(P { a: mk(y2) }) }, s: note("c") } : W { k: mkK(), s: note("d") }; println($"{t.k.p.a} {t.k.n} {t.s}"); }
+func run1(ok: bool, c: bool): void { let t: W = ok ? W { k: K { p: P { a: c ? note("b") : note("x") }, n: cntP(P { a: note("z") }) }, s: note("c") } : W { k: mkK(), s: note("d") }; println($"{t.k.p.a} {t.k.n} {t.s}"); }
+func run2(ok: bool, c: bool): void { let y2: String = note("y"); let t: W = W { k: mkK(), s: note("i") }; t = ok ? W { k: K { p: P { a: c ? note("b") : note("x") }, n: cntP(P { a: mk(y2) }) }, s: note("c") } : W { k: mkK(), s: note("d") }; println($"{t.k.p.a}"); }
+func run3(ok: bool, c: bool): void { let y2: String = note("y"); println($"{cntW(ok ? W { k: K { p: P { a: c ? note("b") : note("x") }, n: cntP(P { a: mk(y2) }) }, s: note("c") } : W { k: mkK(), s: note("d") })}"); }
+func f4(ok: bool, c: bool, take y2: String): W { return ok ? W { k: K { p: P { a: c ? note("b") : note("x") }, n: cntP(P { a: mk(y2) }) }, s: note("c") } : W { k: mkK(), s: note("d") }; } func run4(ok: bool, c: bool): void { let t: W = f4(ok, c, note("y")); println($"{t.k.p.a}"); }
+func run5(ok: bool, c: bool): void { let i: i32 = 0; while (i < 2) { let y2: String = note("y"); let t: W = ok ? W { k: K { p: P { a: c ? note("b") : note("x") }, n: cntP(P { a: mk(y2) }) }, s: note("c") } : W { k: mkK(), s: note("d") }; println($"{t.k.p.a}"); i = i + 1; } }
+func h6<T>(ok: bool, c: bool, take a: T, take b: T, take y: T, take e: T): GW<T> { return ok ? GW<T> { k: GK<T> { g: G<T> { v: c ? mkT<T>(a) : mkT<T>(b) }, n: cntG<T>(G<T> { v: mkT<T>(y) }) }, s: note("c") } : GW<T> { k: GK<T> { g: G<T> { v: e }, n: 0 }, s: note("d") }; } func run6(ok: bool, c: bool): void { let a: GW<String> = h6<String>(ok, c, note("a"), note("b"), note("y"), note("e")); let b: GW<i32> = h6<i32>(ok, c, 1, 2, 3, 4); let d: GW<P> = h6<P>(ok, c, mkP("a"), mkP("b"), mkP("y"), mkP("e")); println($"{a.k.g.v} {b.k.g.v} {d.k.g.v.a}"); }
+func run7(ok: bool, c: bool): void { let y2: String = note("y"); let t: W = ok ? W { k: K { p: mkPP(mk(y2)), n: cntP(P { a: c ? note("b") : note("x") }) }, s: c ? note("c") : note("e") } : W { k: mkK(), s: note("d") }; println($"{t.k.p.a}"); }
+func run8(ok: bool, c: bool): void { let y2: String = note("y"); let t: BW = ok ? BW { w: W { k: K { p: P { a: c ? note("b") : note("x") }, n: cntP(P { a: mk(y2) }) }, s: note("c") } } : BW { w: W { k: mkK(), s: note("d") } }; println($"{t.w.k.p.a}"); }
+func run9(ok: bool, c: bool): void { let y2: String = note("y"); let t: W = ok ? W { k: K { p: P { a: c ? note("b") : note("x") }, n: cntP(c ? mkP("r") : mkPP(mk(y2))) }, s: note("c") } : W { k: mkK(), s: note("d") }; println($"{t.k.p.a}"); }
+func main(): i32 {
+    run0(true, true);
+    run0(true, false);
+    run0(false, true);
+    run1(true, true);
+    run1(true, false);
+    run1(false, true);
+    run2(true, true);
+    run2(true, false);
+    run2(false, true);
+    run3(true, true);
+    run3(true, false);
+    run3(false, true);
+    run4(true, true);
+    run4(true, false);
+    run4(false, true);
+    run5(true, true);
+    run5(true, false);
+    run5(false, true);
+    run6(true, true);
+    run6(true, false);
+    run6(false, true);
+    run7(true, true);
+    run7(true, false);
+    run7(false, true);
+    run8(true, true);
+    run8(true, false);
+    run8(false, true);
+    run9(true, true);
+    run9(true, false);
+    run9(false, true);
+    return 0;
+}
+"#,
+    ),
+    (
+        "statement_literal_field_work_in_turn",
+        r#"module probe.statementliteralfieldworkinturn;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct P { a: String; }
+struct K { p: P; n: i32; }
+struct W { k: K; s: String; }
+struct KA { xs: String[2]; n: i32; }
+struct BW { w: W; }
+struct G<T> { v: T; }
+struct GK<T> { g: G<T>; n: i32; }
+struct GW<T> { k: GK<T>; s: String; }
+func note(t: str): String { return stringOf(t); }
+func mk(take a: String): String { return a; }
+func mkP(t: str): P { return P { a: stringOf(t) }; }
+func mkPP(take a: String): P { return P { a: a }; }
+func cntP(p: P): i32 { return i32(len(p.a)); }
+func cntK(k: K): i32 { return i32(len(k.p.a)) + k.n; }
+func cntW(w: W): i32 { return i32(len(w.k.p.a)) + w.k.n + i32(len(w.s)); }
+func mkK(): K { return K { p: P { a: stringOf("k") }, n: 9 }; }
+func mkT<T>(take a: T): T { return a; }
+func cntG<T>(g: G<T>): i32 { return 1; }
+func run0(ok: bool, c: bool): void { let y2: String = note("y"); let t: K = K { p: mkPP(note("b")), n: cntP(c ? mkP("r") : mkPP(mk(y2))) }; println($"{t.p.a} {t.n}"); }
+func run1(ok: bool, c: bool): void { let y2: String = note("y"); let t: K = mkK(); t = K { p: mkPP(note("b")), n: cntP(c ? mkP("r") : mkPP(mk(y2))) }; println($"{t.p.a}"); }
+func run2(ok: bool, c: bool): void { let y2: String = note("y"); println($"{cntK(K { p: mkPP(note("b")), n: cntP(c ? mkP("r") : mkPP(mk(y2))) })}"); }
+func f3(c: bool, take y2: String): K { return K { p: mkPP(note("b")), n: cntP(c ? mkP("r") : mkPP(mk(y2))) }; } func run3(ok: bool, c: bool): void { let t: K = f3(c, note("y")); println($"{t.p.a}"); }
+func run4(ok: bool, c: bool): void { let i: i32 = 0; while (i < 2) { let y2: String = note("y"); let t: K = K { p: mkPP(note("b")), n: cntP(c ? mkP("r") : mkPP(mk(y2))) }; println($"{t.p.a}"); i = i + 1; } }
+func run5(ok: bool, c: bool): void { let y2: String = note("y"); let t: W = W { k: K { p: mkPP(note("b")), n: cntP(c ? mkP("r") : mkPP(mk(y2))) }, s: note("s") }; println($"{t.k.p.a}"); }
+func run6(ok: bool, c: bool): void { let y2: String = note("y"); let w: W = W { k: mkK(), s: note("s") }; w.k = K { p: mkPP(note("b")), n: cntP(c ? mkP("r") : mkPP(mk(y2))) }; println($"{w.k.p.a}"); }
+func run7(ok: bool, c: bool): void { let y2: String = note("y"); let ks: K[2] = [mkK(), mkK()]; ks[0] = K { p: mkPP(note("b")), n: cntP(c ? mkP("r") : mkPP(mk(y2))) }; println($"{ks[0].p.a}"); }
+func run8(ok: bool, c: bool): void { let y2: String = note("y"); let z2: String = note("z"); let t: KA = KA { xs: [mk(y2), note("b")], n: cntP(c ? mkP("r") : mkPP(mk(z2))) }; println($"{t.xs[0]}"); }
+func run9(ok: bool, c: bool): void { let y2: String = note("y"); let t: W = W { k: K { p: mkPP(note("b")), n: cntP(c ? mkP("r") : mkPP(mk(y2))) }, s: c ? note("c") : note("e") }; println($"{t.k.p.a}"); }
+func main(): i32 {
+    run0(true, true);
+    run0(true, false);
+    run0(false, true);
+    run1(true, true);
+    run1(true, false);
+    run1(false, true);
+    run2(true, true);
+    run2(true, false);
+    run2(false, true);
+    run3(true, true);
+    run3(true, false);
+    run3(false, true);
+    run4(true, true);
+    run4(true, false);
+    run4(false, true);
+    run5(true, true);
+    run5(true, false);
+    run5(false, true);
+    run6(true, true);
+    run6(true, false);
+    run6(false, true);
+    run7(true, true);
+    run7(true, false);
+    run7(false, true);
+    run8(true, true);
+    run8(true, false);
+    run8(false, true);
+    run9(true, true);
+    run9(true, false);
+    run9(false, true);
+    return 0;
+}
+"#,
+    ),
 ];
 
 /// A loop whose step clause calls a function, with an owned `String`

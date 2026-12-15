@@ -8,7 +8,7 @@
 //! moves or reorders a release cannot pass unnoticed. Stores, staging, saves
 //! and address comparisons write no release of their own and have no event.
 
-use crate::ir::actions::{ActionPlan, CleanupStep, Operation, Target};
+use crate::ir::actions::{deepest_field, field_work_position, ActionPlan, CleanupStep, Operation, Target};
 use crate::ir::concrete::{ConcreteBody, ConcreteProgram, OperandSite, Origin, Position};
 use crate::ir::{Place, PlaceBase, Projection};
 use crate::types;
@@ -330,15 +330,11 @@ impl StatementWalk<'_> {
             }
         }
         let skip_release = hoisted;
-        let ops: Vec<Operation> = {
-            let all = self.plan.operations(owner).unwrap_or_default();
-            let first_release = all.iter().position(|op| matches!(op, Operation::Release { .. }));
-            all.iter()
-                .enumerate()
-                .filter(|(index, _)| !(skip_release && Some(*index) == first_release))
-                .map(|(_, op)| op.clone())
-                .collect()
-        };
+        let all = self.plan.operations(owner).unwrap_or_default();
+        let first_release = all.iter().position(|op| matches!(op, Operation::Release { .. }));
+        let skipped = first_release.filter(|_| skip_release);
+        let ops: Vec<Operation> =
+            all.iter().enumerate().filter(|(index, _)| Some(*index) != skipped).map(|(_, op)| op.clone()).collect();
         let ops = ops.as_slice();
         // A conditional belongs to the nearest site at or above its own path.
         let conditional_sites: Vec<&OperandSite> = self
@@ -381,7 +377,17 @@ impl StatementWalk<'_> {
         let mut first = Vec::new();
         let mut at_eval = Vec::new();
         let mut before: Vec<(usize, &OperandSite)> = Vec::new();
+        // A literal stored field by field writes each field in turn: the
+        // work nested in a field runs at that field's turn, as in a literal
+        // arm built in its own storage.
+        let ranges = self.plan.field_ranges(owner);
+        let mut at_field: Vec<(usize, &OperandSite)> = Vec::new();
         for child in children.iter().copied().filter(|child| !in_arm(child)) {
+            if let Some(range) = deepest_field(ranges, child) {
+                let at = field_work_position(self.plan, all, range, child);
+                at_field.push((at - usize::from(skipped.is_some_and(|skipped| skipped < at)), child));
+                continue;
+            }
             let emptied = child_temp(self.plan, child).and_then(|temp| {
                 ops.iter().position(|op| matches!(op, Operation::Clear { target: Target::Temp(t) } if *t == temp))
             });
@@ -436,7 +442,7 @@ impl StatementWalk<'_> {
             if index == eval_at {
                 run_eval(events, &mut eval_done);
             }
-            for (_, child) in before.iter().filter(|(at, _)| *at == index) {
+            for (_, child) in before.iter().chain(&at_field).filter(|(at, _)| *at == index) {
                 self.push(events, child, guard);
             }
             // An address comparison after a save empties the save on the
@@ -450,6 +456,9 @@ impl StatementWalk<'_> {
             for (_, site) in pending_arms.iter().filter(|(position, _)| *position == Some(index)) {
                 self.push_arms(events, site, guard);
             }
+        }
+        for (_, child) in at_field.iter().filter(|(at, _)| *at == ops.len()) {
+            self.push(events, child, guard);
         }
         run_eval(events, &mut eval_done);
     }

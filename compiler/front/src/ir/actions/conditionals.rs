@@ -19,6 +19,17 @@ use crate::ir::concrete::OperandSite;
 use crate::ir::{Place, PlaceBase, Value, ValueKind};
 use crate::types::TyKind;
 
+/// The operations of one field of a nested literal stored field by field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldRange {
+    /// The field's operand path.
+    pub path: Vec<u32>,
+    /// Its first operation index.
+    pub start: usize,
+    /// The index after its last operation.
+    pub end: usize,
+}
+
 /// Where the chosen arm of a conditional goes and what it may restore.
 #[derive(Clone, Copy)]
 pub(super) struct ArmDestination<'d> {
@@ -112,6 +123,7 @@ impl Planner<'_, '_, '_> {
                 entry: ArmEntry::Restore,
                 operations,
                 fields: Vec::new(),
+                inner: Vec::new(),
             });
             return;
         }
@@ -175,6 +187,7 @@ impl Planner<'_, '_, '_> {
         // included. A literal's fields are written in turn; where each
         // field's work starts is kept with the arm.
         let mut field_starts = Vec::new();
+        let outer_ranges = std::mem::replace(&mut self.field_ranges, built.then(Vec::new));
         let saved = std::mem::replace(&mut self.clear_temps, true);
         match &arm.kind {
             // A fresh call result has no source to empty.
@@ -206,6 +219,7 @@ impl Planner<'_, '_, '_> {
             _ => self.source_clears(site, arm, &mut operations),
         }
         self.clear_temps = saved;
+        let inner = std::mem::replace(&mut self.field_ranges, outer_ranges).unwrap_or_default();
         if built {
             refresh_save(&mut operations);
             store(&mut operations);
@@ -215,6 +229,7 @@ impl Planner<'_, '_, '_> {
             entry,
             operations,
             fields: field_starts,
+            inner,
         });
     }
 
@@ -434,9 +449,21 @@ impl Planner<'_, '_, '_> {
         ops: &mut Vec<Operation>,
     ) -> Result<(), super::PlanningError> {
         for (index, (name, field)) in fields.iter().enumerate() {
+            let start = ops.len();
             self.plan_literal_field(site, target, whole, index, name, field, ops)?;
+            self.record_field(site, index, start, ops.len());
         }
         Ok(())
+    }
+
+    /// Records where the operations of field `index` of the literal at
+    /// `site` lie, when the operations being planned record them.
+    fn record_field(&mut self, site: &OperandSite, index: usize, start: usize, end: usize) {
+        if let Some(ranges) = &mut self.field_ranges {
+            let mut path = site.path.clone();
+            path.push(index as u32);
+            ranges.push(FieldRange { path, start, end });
+        }
     }
 
     /// The work of the field at `index` of a literal stored field by field:
@@ -485,7 +512,9 @@ impl Planner<'_, '_, '_> {
                     place: field_place.as_ref(),
                     element: false,
                     fixed_array: field_ty.is_fixed_array(),
-                    literal_local: false,
+                    // A literal arm with no field place to name is built in
+                    // an arm local, as every literal arm of a field store is.
+                    literal_local: true,
                     refresh: None,
                 },
             );
@@ -552,33 +581,54 @@ impl ArmPlan {
         if self.fields.is_empty() || nested.path.len() <= self.arm.path.len() || !nested.path.starts_with(&self.arm.path) {
             return None;
         }
+        // The deepest field holding the site: a field of a nested literal
+        // stored field by field, or one of the arm literal's own.
+        if let Some(range) = deepest_field(&self.inner, nested) {
+            return Some(field_work_position(plan, &self.operations, range, nested));
+        }
         let index = nested.path[self.arm.path.len()] as usize;
         let (start, end) = (*self.fields.get(index)?, *self.fields.get(index + 1)?);
-        let field = &nested.path[..=self.arm.path.len()];
-        let range = &self.operations[start..end];
-        let filled: Vec<u32> = plan
-            .operations(nested)
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|op| match op {
-                Operation::Store { target: Target::Temp(temp), .. } => Some(*temp),
-                _ => None,
-            })
-            .collect();
-        let emptied = range
-            .iter()
-            .position(|op| matches!(op, Operation::Clear { target: Target::Temp(temp) } if filled.contains(temp)));
-        let at = emptied.or_else(|| {
-            range.iter().position(|op| match op {
-                Operation::SaveOld { target: Target::Pointee(site), .. } | Operation::Store { target: Target::Pointee(site), .. } => {
-                    site.path.starts_with(field)
-                }
-                Operation::Clear { .. } => true,
-                _ => false,
-            })
-        });
-        Some(at.map_or(end, |at| start + at))
+        let field = FieldRange { path: nested.path[..=self.arm.path.len()].to_vec(), start, end };
+        Some(field_work_position(plan, &self.operations, &field, nested))
     }
+}
+
+/// The deepest of `ranges` whose field holds the site `nested`.
+pub fn deepest_field<'r>(ranges: &'r [FieldRange], nested: &OperandSite) -> Option<&'r FieldRange> {
+    ranges
+        .iter()
+        .filter(|range| nested.path.len() > range.path.len() && nested.path.starts_with(&range.path))
+        .max_by_key(|range| range.path.len())
+}
+
+/// Where the planned work of the site `nested`, inside the literal field
+/// `field` whose operations lie in `operations`, runs: see
+/// [`ArmPlan::nested_work_position`].
+pub fn field_work_position(plan: &BodyPlan, operations: &[Operation], field: &FieldRange, nested: &OperandSite) -> usize {
+    let (start, end) = (field.start, field.end);
+    let range = &operations[start..end];
+    let filled: Vec<u32> = plan
+        .operations(nested)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|op| match op {
+            Operation::Store { target: Target::Temp(temp), .. } => Some(*temp),
+            _ => None,
+        })
+        .collect();
+    let emptied = range
+        .iter()
+        .position(|op| matches!(op, Operation::Clear { target: Target::Temp(temp) } if filled.contains(temp)));
+    let at = emptied.or_else(|| {
+        range.iter().position(|op| match op {
+            Operation::SaveOld { target: Target::Pointee(site), .. } | Operation::Store { target: Target::Pointee(site), .. } => {
+                site.path.starts_with(&field.path)
+            }
+            Operation::Clear { .. } => true,
+            _ => false,
+        })
+    });
+    at.map_or(end, |at| start + at)
 }
 
 /// The next unused save or stage slot of a site's operations.

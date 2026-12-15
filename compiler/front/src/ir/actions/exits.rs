@@ -177,6 +177,7 @@ impl Planner<'_, '_, '_> {
                                 entry: super::ArmEntry::Transfer,
                                 operations,
                                 fields: Vec::new(),
+                                inner: Vec::new(),
                             });
                         }
                         self.conditionals.insert(value_site, super::ConditionalPlan { arms, consumed_range: false });
