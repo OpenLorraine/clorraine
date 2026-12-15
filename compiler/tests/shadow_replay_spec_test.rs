@@ -2217,6 +2217,54 @@ func main(): i32 {
 }
 "#,
     ),
+    (
+        "discarded_struct_conditional_field_arms",
+        r#"module probe.discardedstructconditionalfieldarms;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct P { a: String; }
+struct K { p: P; n: i32; }
+struct W { k: K; s: String; }
+struct V { w: W; m: String; }
+func note(t: str): String { return stringOf(t); }
+func mk(take a: String): String { return a; }
+func mkP(t: str): P { return P { a: stringOf(t) }; }
+func mkPP(take a: String): P { return P { a: a }; }
+func cntP(p: P): i32 { return i32(len(p.a)); }
+func cntW(w: W): i32 { return i32(len(w.k.p.a)) + i32(len(w.s)); }
+struct G<T> { v: T; }
+struct GK<T> { g: G<T>; n: i32; }
+struct GW<T> { k: GK<T>; s: String; }
+struct S2 { a: String; }
+struct K2 { s: S2; n: i32; }
+struct W2 { k: K2; s: String; }
+func eatW(take w: W): i32 { return cntW(w); }
+func mkT<T>(take a: T): T { return a; }
+func mkG<T>(take a: T): G<T> { return G<T> { v: a }; }
+func say(t: str): String { println($"say {t}"); return stringOf(t); }
+func sayP(t: str): P { println($"sayP {t}"); return P { a: stringOf(t) }; }
+func cntK(k: K): i32 { return i32(len(k.p.a)) + k.n; }
+func eatK(take k: K): i32 { return i32(len(k.p.a)) + k.n; }
+func run0(c: bool): void { V { m: say("a"), w: c ? W { k: K { p: c ? P { a: say("c") } : P { a: say("o") }, n: 1 }, s: say("s") } : W { k: K { p: sayP("e"), n: 2 }, s: say("e") } }; println("d"); }
+func run1(c: bool): void { W { k: c ? K { p: c ? P { a: say("c") } : P { a: say("o") }, n: 1 } : K { p: sayP("e"), n: 2 }, s: say("s") }; println("d"); }
+func run2(c: bool): void { let i: i32 = 0; while (i < 2) { W { k: c ? K { p: c ? P { a: say("c") } : P { a: say("o") }, n: 1 } : K { p: sayP("e"), n: 2 }, s: say("s") }; i = i + 1; } println("d"); }
+func run3(c: bool): void { V { m: say("m"), w: W { k: c ? K { p: c ? P { a: say("c") } : P { a: say("o") }, n: 1 } : K { p: sayP("e"), n: 2 }, s: say("s") } }; println("d"); }
+func run4(c: bool): void { W { k: c ? K { p: c ? P { a: say("c") } : (c ? P { a: say("x") } : P { a: say("o") }), n: 1 } : K { p: sayP("e"), n: 2 }, s: say("s") }; println("d"); }
+func main(): i32 {
+    run0(true);
+    run0(false);
+    run1(true);
+    run1(false);
+    run2(true);
+    run2(false);
+    run3(true);
+    run3(false);
+    run4(true);
+    run4(false);
+    return 0;
+}
+"#,
+    ),
 ];
 
 /// A loop whose step clause calls a function, with an owned `String`

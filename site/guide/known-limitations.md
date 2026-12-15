@@ -188,7 +188,8 @@ Examples include:
 - A discarded struct conditional statement whose arm reads an owning place
   (in a generic body, a `T` parameter at an owning instance), has a
   conditional field, or is itself a conditional skips a call inside that
-  arm; bind the conditional to a local (issue #312).
+  arm; stored as a field of a discarded struct literal, such a conditional
+  runs neither arm. Bind the conditional to a local (issue #312).
 - An assignment that reaches the same storage through a raw pointer taken
   before the statement, on either side (a right side writing the
   destination through `r = &p`, or `*r = …` while the right side lends or

@@ -89,7 +89,9 @@ impl Planner<'_, '_, '_> {
                     place: None,
                     element: false,
                     fixed_array: false,
-                    literal_local: false,
+                    // A fill written as statements builds a literal arm in an
+                    // arm local, as every saved conditional store does.
+                    literal_local: saved,
                     refresh: None,
                 },
             );
