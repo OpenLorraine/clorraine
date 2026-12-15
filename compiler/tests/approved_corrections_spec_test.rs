@@ -73,7 +73,11 @@
 //! happens before the old value is dropped: the result holds what the arm
 //! built, and the old value, including the field the callee stored, is
 //! released exactly once. The same holds when such a call is the whole
-//! right side of an assignment without a conditional.
+//! right side of an assignment without a conditional, when the destination
+//! is a fixed array (whole or a field) or one of its elements is lent, and
+//! when the callee is reached through a func-typed local. A destination
+//! field moved into a literal that is itself a call argument is likewise
+//! taken before the old value is dropped.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -2510,4 +2514,211 @@ plainT 3\nend 5\n\
 arm n\nconst b0 n\nconst n b0\n\
 arm s\narm t\nconst s t\narm s\narm t\nconst s t\n";
     assert_case("lend-write-control", &source, true, expected, 0);
+}
+
+// ---------------------------------------------------------------------------
+// Right sides that move from or write to the destination in nested places.
+// ---------------------------------------------------------------------------
+
+/// The callees the nested-place cases share: `look`, `eatP` and `first`
+/// take a pair or an array by lend, by `take` and by lend and print what
+/// they received; `mkP` makes a fresh pair; `redo` rewrites the second
+/// element of a lent string array and returns a copy of it.
+const NESTED: &str = r#"func look(q: Pair): String {
+    println($"look {q.a} {q.b}");
+    return clone(q.a);
+}
+func eatP(take q: Pair): String {
+    println($"eat {q.a} {q.b}");
+    return clone(q.a);
+}
+func first(xs: String[2]): String {
+    println($"first {xs[0]} {xs[1]}");
+    return clone(xs[0]);
+}
+func mkP(): Pair {
+    println("mk");
+    return Pair { a: stringOf("m1"), b: stringOf("m2") };
+}
+func redo(borrow v: String[2]): String[2] {
+    println($"redo {v[0]} {v[1]}");
+    v[1] = stringOf("w");
+    return [clone(v[0]), clone(v[1])];
+}
+struct H { v: String[2]; n: i32; }
+"#;
+
+/// A program over the shared pair callees whose `run(ok)` is `body`, called
+/// with `true` and then `false`.
+fn nested_program(module: &str, body: &str) -> String {
+    format!("module {module};\n{PAIRS}{BUMPS}{NESTED}func run(ok: bool): void {{\n{body}\n}}\nfunc main(): i32 {{\n    run(true);\n    run(false);\n    return 0;\n}}\n")
+}
+
+/// A destination field moved into a pair literal lent to a call in the
+/// chosen arm: the callee sees the old field, the new value holds what the
+/// callee returned, and the literal and the old value are released once.
+#[test]
+fn a_destination_field_moved_into_a_lent_argument_literal_sees_the_old_value() {
+    let source = nested_program(
+        "argmovelook",
+        "    let p: Pair = Pair { a: stringOf(\"a0\"), b: stringOf(\"b0\") };\n    p = ok ? Pair { a: look(Pair { a: p.b, b: note(\"x\") }), b: note(\"y\") } : Pair { a: note(\"s\"), b: note(\"t\") };\n    println($\"got {p.a} {p.b}\");",
+    );
+    assert_case("arg-move-look", &source, false, "arm x\nlook b0 x\narm y\ngot b0 y\narm s\narm t\ngot s t\n", 0);
+}
+
+/// The same with the literal passed to a `take` parameter: the callee owns
+/// the literal holding the old field and releases it once.
+#[test]
+fn a_destination_field_moved_into_a_taken_argument_literal_sees_the_old_value() {
+    let source = nested_program(
+        "argmoveeat",
+        "    let p: Pair = Pair { a: stringOf(\"a0\"), b: stringOf(\"b0\") };\n    p = ok ? Pair { a: eatP(Pair { a: p.b, b: note(\"x\") }), b: note(\"y\") } : Pair { a: note(\"s\"), b: note(\"t\") };\n    println($\"got {p.a} {p.b}\");",
+    );
+    assert_case("arg-move-eat", &source, false, "arm x\neat b0 x\narm y\ngot b0 y\narm s\narm t\ngot s t\n", 0);
+}
+
+/// The same with a fixed-array literal argument: the callee sees the old
+/// field as the first element.
+#[test]
+fn a_destination_field_moved_into_an_array_argument_literal_sees_the_old_value() {
+    let source = nested_program(
+        "argmovefirst",
+        "    let p: Pair = Pair { a: stringOf(\"a0\"), b: stringOf(\"b0\") };\n    p = ok ? Pair { a: first([p.b, note(\"e\")]), b: note(\"y\") } : Pair { a: note(\"s\"), b: note(\"t\") };\n    println($\"got {p.a} {p.b}\");",
+    );
+    assert_case("arg-move-first", &source, false, "arm e\nfirst b0 e\narm y\ngot b0 y\narm s\narm t\ngot s t\n", 0);
+}
+
+/// A fixed-array destination whose chosen arm lends one of its elements to
+/// a `borrow` callee that rewrites it: the callee sees the old element, the
+/// new array holds the fresh pair and the arm's literal, and the old array
+/// with the callee's field is released once.
+#[test]
+fn a_fixed_array_destination_with_a_lent_element_rewritten_in_the_chosen_arm_releases_each_value_once() {
+    let source = nested_program(
+        "arraybump",
+        "    let xs: Pair[2] = [Pair { a: stringOf(\"a0\"), b: stringOf(\"b0\") }, Pair { a: stringOf(\"c0\"), b: stringOf(\"d0\") }];\n    xs = ok ? [mkP(), Pair { a: bump(xs[0]), b: note(\"y\") }] : [mkP(), mkP()];\n    println($\"got {xs[0].a} {xs[0].b} {xs[1].a} {xs[1].b}\");",
+    );
+    assert_case("array-bump", &source, false, "mk\nbump a0 b0\narm y\ngot m1 m2 r y\nmk\nmk\ngot m1 m2 m1 m2\n", 0);
+}
+
+/// A fixed-array destination lent whole to a `borrow` callee that rewrites
+/// an element, as the chosen arm: the binding holds the returned copy of the
+/// rewritten array, and the old array with the callee's element is released
+/// once.
+#[test]
+fn a_fixed_array_destination_rewritten_by_the_chosen_arm_releases_each_value_once() {
+    let source = nested_program(
+        "arrayredo",
+        "    let v: String[2] = [stringOf(\"v0\"), stringOf(\"v1\")];\n    v = ok ? redo(v) : [stringOf(\"x\"), stringOf(\"y\")];\n    println($\"got {v[0]} {v[1]}\");",
+    );
+    assert_case("array-redo", &source, false, "redo v0 v1\ngot v0 w\ngot x y\n", 0);
+}
+
+/// The same with a fixed-array field of a struct as the destination: the
+/// other field is untouched.
+#[test]
+fn a_fixed_array_field_destination_rewritten_by_the_chosen_arm_releases_each_value_once() {
+    let source = nested_program(
+        "fieldredo",
+        "    let h: H = H { v: [stringOf(\"v0\"), stringOf(\"v1\")], n: 3 };\n    h.v = ok ? redo(h.v) : [stringOf(\"x\"), stringOf(\"y\")];\n    println($\"got {h.v[0]} {h.v[1]} {h.n}\");",
+    );
+    assert_case("field-redo", &source, false, "redo v0 v1\ngot v0 w 3\ngot x y 3\n", 0);
+}
+
+/// A writable lend of the destination to a callee reached through a
+/// func-typed local, as the whole right side and as the chosen arm: the
+/// callee sees the old value and the old value with the callee's field is
+/// released once.
+#[test]
+fn a_writable_lend_of_the_destination_through_a_func_typed_local_releases_each_value_once() {
+    let source = nested_program(
+        "funclocal",
+        "    let fv: func(borrow Pair): Pair = rebuild;\n    let p: Pair = Pair { a: stringOf(\"a0\"), b: stringOf(\"b0\") };\n    p = fv(p);\n    println($\"got {p.a} {p.b}\");\n    let q: Pair = Pair { a: stringOf(\"a0\"), b: stringOf(\"b0\") };\n    q = ok ? fv(q) : Pair { a: note(\"s\"), b: note(\"t\") };\n    println($\"got {q.a} {q.b}\");",
+    );
+    let expected = "rebuild a0 b0\ngot ra new\nrebuild a0 b0\ngot ra new\n\
+rebuild a0 b0\ngot ra new\narm s\narm t\ngot s t\n";
+    assert_case("func-local", &source, false, expected, 0);
+}
+
+/// One shape of each kind at counted handles: a destination field moved
+/// into a lent argument literal, a fixed-array destination rewritten by the
+/// chosen arm, and a writable lend through a func-typed local. The
+/// assignment releases exactly the old contents the new value does not
+/// take, the callee releases what it replaces, and the scope end releases
+/// the new value, each once. The argument-literal shape is checked by its
+/// total alone, because when its lent literal is released within the
+/// function is a separate rule (#328).
+#[test]
+fn counted_nested_place_moves_and_writes_release_each_value_once() {
+    let source = format!(
+        r#"module nestedcount;
+import {{ println }} from std.io;
+{COUNTED}
+struct TP {{ a: Tok; b: Tok; }}
+func lookT(q: TP): Tok {{
+    return probe_tok_new(7);
+}}
+func redoT(borrow v: Tok[2]): Tok[2] {{
+    v[1] = probe_tok_new(9);
+    return [probe_tok_new(7), probe_tok_new(8)];
+}}
+func rebuildT(borrow t: TP): TP {{
+    t.b = probe_tok_new(9);
+    return TP {{ a: probe_tok_new(7), b: probe_tok_new(8) }};
+}}
+func arg(ok: bool): void {{
+    let t: TP = TP {{ a: probe_tok_new(1), b: probe_tok_new(2) }};
+    t = ok ? TP {{ a: lookT(TP {{ a: t.b, b: probe_tok_new(3) }}), b: probe_tok_new(4) }} : TP {{ a: probe_tok_new(5), b: probe_tok_new(6) }};
+}}
+func array(ok: bool): void {{
+    let v: Tok[2] = [probe_tok_new(1), probe_tok_new(2)];
+    let before: i32 = probe_freed();
+    v = ok ? redoT(v) : [probe_tok_new(5), probe_tok_new(6)];
+    println($"array {{probe_freed() - before}}");
+}}
+func viaLocal(): void {{
+    let fv: func(borrow TP): TP = rebuildT;
+    let t: TP = TP {{ a: probe_tok_new(1), b: probe_tok_new(2) }};
+    let before: i32 = probe_freed();
+    t = fv(t);
+    println($"func {{probe_freed() - before}}");
+}}
+func main(): i32 {{
+    let before: i32 = probe_freed();
+    arg(true);
+    println($"end {{probe_freed() - before}}");
+    before = probe_freed();
+    arg(false);
+    println($"end {{probe_freed() - before}}");
+    before = probe_freed();
+    array(true);
+    println($"end {{probe_freed() - before}}");
+    before = probe_freed();
+    array(false);
+    println($"end {{probe_freed() - before}}");
+    before = probe_freed();
+    viaLocal();
+    println($"end {{probe_freed() - before}}");
+    return 0;
+}}
+"#
+    );
+    let expected = "end 5\nend 4\narray 3\nend 5\narray 2\nend 4\nfunc 3\nend 5\n";
+    assert_case("nested-count", &source, true, expected, 0);
+}
+
+/// The controls: a clone of the destination's field in the argument
+/// literal, a fixed-array destination rewritten by a call without a
+/// conditional, and a writable lend through a func-typed struct field keep
+/// the same values and release every value once.
+#[test]
+fn a_cloned_argument_field_an_unconditional_array_rewrite_and_a_func_field_call_keep_their_values() {
+    let source = nested_program(
+        "nestedcontrol",
+        "    let p: Pair = Pair { a: stringOf(\"a0\"), b: stringOf(\"b0\") };\n    p = ok ? Pair { a: look(Pair { a: clone(p.b), b: note(\"x\") }), b: note(\"y\") } : Pair { a: note(\"s\"), b: note(\"t\") };\n    println($\"got {p.a} {p.b}\");\n    let v: String[2] = [stringOf(\"v0\"), stringOf(\"v1\")];\n    v = redo(v);\n    println($\"got {v[0]} {v[1]}\");\n    let ops: Ops = Ops { f: rebuild };\n    let q: Pair = Pair { a: stringOf(\"a0\"), b: stringOf(\"b0\") };\n    q = ops.f(q);\n    println($\"got {q.a} {q.b}\");",
+    )
+    .replace("func run(ok: bool)", "struct Ops { f: func(borrow Pair): Pair; }\nfunc run(ok: bool)");
+    let tail = "redo v0 v1\ngot v0 w\nrebuild a0 b0\ngot ra new\n";
+    let expected = format!("arm x\nlook b0 x\narm y\ngot b0 y\n{tail}arm s\narm t\ngot s t\n{tail}");
+    assert_case("nested-control", &source, false, &expected, 0);
 }
