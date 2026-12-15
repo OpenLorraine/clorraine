@@ -320,6 +320,11 @@ counted.
 Validate against ST-08–10 and review this section against spec 17 §§4–6
 before execution. This verifies ownership of concrete IR places; it does not
 establish validity of arbitrary raw aliases or repair front-end loan analysis.
+A residual the lowering never records is invisible to it: the rest of a
+fresh struct one field of which a `?:` arm reads (`ok ? K { p: …, n:
+mkN().n } : mkK()`, issue #136) has no place, fill or release in the graph,
+so there is no obligation to check, and the shadow comparison is silent too
+because plan and printer both omit it.
 
 ### Phase 5 interface (runtime, AR-06)
 
@@ -440,7 +445,11 @@ testing strategy).
   formal may have no slot at all while the plan pins that `take` argument
   in an adopted slot — the known leak of issue #110, which this phase does
   not fix; a slotted value there must still be released once, and without
-  the pinned argument the shape is reported. The known leak of issue #108
+  the pinned argument the shape is reported. The same holds for one field
+  of a fresh struct reached through the arms of a conditional the owning
+  `take` formal consumes (`eatP(ok ? mkQ().p : P { … })`): the plan pins the
+  conditional, and without that pin the shape is reported; a field chain
+  (`mkQ2().q.p`) is not exempt. The known leak of issue #108
   is exempted the same way (owner ruling, not fixed): a fresh struct one
   field of which a view binding keeps may keep a retained slot that is
   never released. The field is read in a call argument whose kept result

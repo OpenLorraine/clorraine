@@ -2741,3 +2741,144 @@ Known limitations:
 - The #108 row is widened.
 - #329 stays removed, now that SR-043 is fixed.
 - #109 is unchanged; only the debug verifier's stop is lifted.
+
+## Final review fixes, round 3
+
+The semantics re-check of `a73d93f1` closed SR-043 to SR-047: 157 slot
+mutations, and the `held` exception is never too wide. It raised SR-048 to
+SR-050, all already present at `cccf23fd`. The base for every comparison
+below is `a73d93f1`. #110 and #136 stay open.
+
+### SR-048: three function-body plan/printer disagreements
+
+Each runs correctly and ASan clean. The C does not change for any of them.
+
+**F1: a conditional field inside a literal arm of a conditional field.**
+`let t: K = ok ? K { p: c ? P { a: c ? note("a") : note("b") } : P { a:
+note("r") }, n: 1 } : mkK();` gave an unplanned `ReleaseSave` of `String`
+on arm `[1, 1]`. The emitter builds every literal arm of a field store in
+an arm local, field by field. The planner built such an arm only when its
+destination had a place, or was a discard's or a return's local. The
+literal arm of a conditional field inside a built literal has neither, so
+the inner conditional field's save was missing. A conditional field's arms
+are now planned as built in an arm local (`literal_local`).
+
+**F2: a nested literal's fields in turn.** `ok ? W { k: K { p: P { a: c ?
+… }, n: cntP(P { a: mk(y2) }) }, s: … } : …` wrote the `ReleaseSave` of
+`k.p.a` before the work nested in `k.n` (with `note("z")`, the release of
+`__cl_owned0`). The plan put it after. `ArmPlan::fields` records ranges
+only for the arm literal's own fields, so all work nested in `k` ran before
+`k`'s first save. The planner now also records the operations of each field
+of a nested literal stored field by field (`ArmPlan::inner`, a
+`FieldRange` per field at any depth). `nested_work_position` places work in
+the deepest field that holds it, by the unchanged rule
+(`field_work_position`). The manifest and the verifier share it.
+
+**F3: a statement-level literal stored field by field.** `let t: K = K { p:
+mkPP(note("b")), n: cntP(c ? mkP("r") : mkPP(mk(y2))) };` wrote field `p`'s
+emptyings (`Clear Temp(0)`, `Clear Temp(1)`) before the in-expression fills
+of field `n`. The manifest ran every evaluated child at the store. A site
+that stores a literal field by field now records each field's operations
+(`BodyPlan::field_ranges`, from `plan_literal_fields_at`, for every site).
+The manifest runs the work nested in a field at that field's turn, by the
+same rule as an arm. The verifier runs a statement's nested work before the
+statement's own work and is unaffected.
+
+Neighbours probed in both helper modes. All agree at head, run clean under
+ASan and UBSan, and keep their C:
+
+| Family | Forms (differences per mode at `a73d93f1`) |
+|---|---|
+| F1 | let 1, assignment 1, call argument 1, return 1, `while` 1, generic `h<T>` at `String`/`i32`/`P` 2, deeper nesting 2, element store 1, three levels 2, assigned in a loop 1; discard agreed already |
+| F2 | let 1 (both forms), assignment 1, call argument 1, return 1, `while` 1, generic 8, a save in a later field 1, two levels 1, with a conditional argument 1; discard, unconditional, and call-argument, return, discard and array-element literals agreed already |
+| F3 | let 2, assignment 2, call argument 2, return 2, `while` 2, field store 2, element store 2, nested in a literal 2, a fixed-array field 3, a later conditional field 2; discard, generic, out-of-order fields, in an arm and two lent arguments agreed already |
+
+### SR-049: #110 through a conditional's arm
+
+`let gN: i32 = eatP(okG ? mkQ().p : P { a: note("E") });` (`Q { p: P; s:
+String }`, `eatP(take p: P)`) stopped the debug verifier with `missing
+drop`. Release under LSan leaks `Q.s`: 11 bytes in one allocation from
+`mkQ`, the same as the plain `eatP(mkQ().p)`. With the verifier bypassed
+(a local probe build only), plan and printer agree in both helper modes, so
+the plan needs no change.
+
+The plan pins the conditional, not the field, in the adopted slot. The
+exemption follows: a single-field projection of a fresh call reached
+through the arms of a conditional an owning `take` formal consumes, at any
+depth of nested conditionals, may leave the struct unslotted while the
+conditional is pinned. These verify clean:
+- either arm;
+- both arms;
+- a nested conditional;
+- a `String` field (`eatS(okG ? mkQ().s : …, 1)`).
+
+Seeds in `seeds_leaks.rs`, all red at `a73d93f1`:
+- the shape verifies clean;
+- without the pin it is reported;
+- the control, the same conditional lent to `cntP`, is reported when its
+  `mkQ()` slot is removed.
+
+The #110 row is widened.
+
+A field chain is outside the documented #110 shape and still stops the
+debug verifier, as at `a73d93f1`:
+- `eatP(mkQ2().q.p)`, plain or in an arm, leaks 22 bytes;
+- `eatP(okG ? mkQ().p : mkQ2().q.p)`.
+
+It needs an owner ruling.
+
+### SR-050: #136 outside `return`
+
+`let t: K = ok ? K { p: mkP("a"), n: mkN().n } : mkK();` leaks `mkN()`'s
+string (11 bytes, one allocation from `mkN`) under LSan in release. So do:
+- the assignment;
+- the call-argument form;
+- the discarded statement;
+- the `while` body (once per iteration);
+- the documented `return`.
+
+The verifier and shadow are silent: the lowering never records the root,
+so there is nothing to check. Per the ruling, #136 is not fixed in G2. The
+row in `docs/known-limitations.md` now covers every form; the site has no
+#136 entry. 03-03 records, among the verifier's limits, that a residual the
+lowering never records is invisible to it.
+
+### Emitted C
+
+- Corpus, 4 profiles, both helper modes and JSON (`tools/emission` job
+  matrix, release binaries): 2,133 identical, 0 panics.
+- Embedded C diff vs `a73d93f1`: 0 of 10,646 jobs differ, including the
+  three new inputs.
+- Probes `build/tmp/r14p`, `r14q`, `r14e`, `r15p` and `r16p` vs `a73d93f1`:
+  0 of 396 jobs differ.
+
+### Tests
+
+- `shadow_replay_spec_test` `EMBEDDED`, inputs only, one program per
+  family, each with its let, assignment, call-argument, return, `while`,
+  generic and destination neighbours:
+  - `nested_literal_arm_conditional_field_saves`: 13 differences at
+    `a73d93f1`;
+  - `nested_literal_field_work_in_turn`: 17;
+  - `statement_literal_field_work_in_turn`: 21.
+- `seeds_leaks.rs`: the three #110 seeds.
+- Probes: `r16p` f1–f3, g1a–g3i and h1–h20 run clean under ASan and UBSan in
+  both helper modes and agree under shadow. j1–j9 and m1–m6 (#110 and #136)
+  leak as documented. The j5, j8 and k1 field chains above still stop the
+  verifier.
+
+### Evidence
+
+- `cargo test --workspace --no-fail-fast`: 6,092 passed, 3 failed, 11
+  ignored. The 3 failures are the host-environment `editor_sources_spec_test`
+  failures (`vamos` not on PATH). No `IR verifier` text, no shadow difference.
+- `approved_corrections_spec_test` 72/72 (debug and release),
+  `ir_verifier_spec_test` 26/26 (debug and release), `ir_verifier_impl_test`
+  6/6, `backend_boundary_spec_test` 67/67, `initializer_actions_spec_test`
+  15/15, `concrete_actions_impl_test` 21/21, `clc-front` lib 585/585,
+  `shadow_replay_spec_test` 9/9 with `--include-ignored`.
+- Embedded sweep (shadow on, both helper modes): 10,646 jobs, 0 reports.
+  Corpus (4 profiles x both modes + JSON), shadow on: 2,133 jobs, 0 internal
+  errors. Fuzz 0–255 x 4 profiles x both modes, shadow on: 2,048 jobs, 0.
+
+Known limitations: the #110 and #136 rows are widened.
