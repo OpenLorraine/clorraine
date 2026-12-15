@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-15 21:42
-> **Progress**: 44/53 tasks (83%)
+> **Last Updated**: 2026-12-16 00:19
+> **Progress**: 45/53 tasks (85%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: `e274d5bc` (reviewed plan `23274626` plus the #291 and #306 corrections); original emission baseline `f6893613`
@@ -152,7 +152,7 @@ a green gate. Keep #147 open.
 - [x] 6.1.1 [spec-author] Write ST-11 in `drop_boundary_spec_test.rs`; show red on real legacy access. Freeze clean comparison evidence first. ✅ (completed: 2026-12-15 14:41; ST-11 drop_boundary_spec_test.rs red at c84cfc85 on the 7 drops entries, the duplicable/emits_drop methods and forwarders, and the two debug-comparison rows (Lowered::with_shadow, ir::place_spelling) retired in 6.2.6; mutation controls green; clean comparison evidence frozen in 858ae4e7)
 - [x] 6.2.1 Disable shadow with the first replacement. Consume concrete bodies and types in `codegen.rs`, `program.rs`, `function.rs` (03-01/02, AR-03/04); compare emitted symbols. ✅ (completed: 2026-12-15 18:48; emitter consumes prepared concrete bodies and types; emission-diff c84cfc85 0/2133, embedded 0/10654, symbols 0/12100; comparison kept live until the first ownership decision (6.2.3))
 - [x] 6.2.2 Use planned ABI in `types.rs`, `calls.rs` and `function.rs`; verify prototype and call agreement. ✅ (completed: 2026-12-15 21:42; planned parameter forms and call type arguments; emission-diff c84cfc85 0/2133, embedded 0/10654; prototype/call agreement over 12,100 jobs identical to reference; comparison live and clean)
-- [ ] 6.2.3 Render stores, temp releases and clears in `function.rs`, `guards.rs` and `expr.rs`; run ST-04/12.
+- [x] 6.2.3 Render stores, temp releases and clears in `function.rs`, `guards.rs` and `expr.rs`; run ST-04/12. ✅ (completed: 2026-12-16 00:19; stores, temp releases and clears from the plan inside statements; comparison off; emission-diff c84cfc85 0/2133, embedded 0/10654; frozen sweeps clean; ST-04 18/18, ST-12 75/75)
 - [ ] 6.2.4 Consume initializer and effective exit plans in `program.rs` and `cleanup.rs`; run ST-05/12.
 - [ ] 6.2.5 Spell recipes and planned helper bodies in `drop.rs`, `program.rs` and test support; verify both modes.
 - [ ] 6.2.6 Retire comparison instrumentation with its legacy sites. Remove residual shadow module, facade decisions and exact allowlist entries; ST-11 green.
