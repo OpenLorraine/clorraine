@@ -56,6 +56,14 @@
 //! parameter: at every instance, owning or not, the parameter keeps its
 //! value afterwards and every value is released exactly once, as in the same
 //! function written with the concrete type.
+//!
+//! Assigned conditionals reading the destination (#324): an owned struct
+//! conditional assigned to a binding, whose chosen literal arm reads a field
+//! of that same binding directly or through a conditional field, evaluates
+//! the right side first: the new value holds the old field's value, the old
+//! value's other contents are released once, and nothing is released twice
+//! or read after its release, for string, fixed-array and handle fields and
+//! for a binding reassigned on every pass of a loop.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -1961,4 +1969,219 @@ func main(): i32 {{
         expected.push_str(&format!("arm {label}\nstring [xx] [xx] [yy] [xx] [yy]\ndis 1\nboth 0\narm {label}\nshown 0\nend 6\n"));
     }
     assert_case("discard-concrete", &source, true, &expected, 0);
+}
+
+// ---------------------------------------------------------------------------
+// Assigned conditionals reading the destination.
+// ---------------------------------------------------------------------------
+
+/// The string pair and the arm marker the assigned-conditional cases share.
+const PAIRS: &str = r#"import { println } from std.io;
+import { String, stringOf, clone } from std.text;
+struct Pair { a: String; b: String; }
+func note(t: str): String {
+    println($"arm {t}");
+    return stringOf(t);
+}
+"#;
+
+/// A literal arm field that reads another field of the assigned binding
+/// takes the old field's value: the chosen arm runs, the new value holds the
+/// old `b` and the fresh string, and the old `a` is released once; the other
+/// arm replaces both fields.
+#[test]
+fn an_assigned_conditional_arm_reading_a_field_of_the_destination_sees_the_old_value() {
+    let source = format!(
+        r#"module assignplain;
+{PAIRS}func plain(ok: bool): void {{
+    let p: Pair = Pair {{ a: stringOf("a0"), b: stringOf("b0") }};
+    p = ok ? Pair {{ a: p.b, b: note("n") }} : Pair {{ a: note("s"), b: note("t") }};
+    println($"plain {{p.a}} {{p.b}}");
+}}
+func main(): i32 {{
+    plain(true);
+    plain(false);
+    return 0;
+}}
+"#
+    );
+    assert_case("assign-plain", &source, false, "arm n\nplain b0 n\narm s\narm t\nplain s t\n", 0);
+}
+
+/// The same read through a conditional field of the chosen arm, for every
+/// pair of conditions: the inner choice of the binding's own field keeps
+/// the old value, the inner fresh choice runs its call, and the other outer
+/// arm replaces both fields.
+#[test]
+fn an_assigned_conditional_with_a_conditional_field_reading_the_destination_sees_the_old_value() {
+    let source = format!(
+        r#"module assigncond;
+{PAIRS}func cond(ok: bool, c: bool): void {{
+    let p: Pair = Pair {{ a: stringOf("a0"), b: stringOf("b0") }};
+    p = ok ? Pair {{ a: c ? p.a : note("x"), b: note("y") }} : Pair {{ a: note("s"), b: note("t") }};
+    println($"cond {{p.a}} {{p.b}}");
+}}
+func main(): i32 {{
+    cond(true, true);
+    cond(true, false);
+    cond(false, true);
+    cond(false, false);
+    return 0;
+}}
+"#
+    );
+    let expected = "arm y\ncond a0 y\n\
+arm x\narm y\ncond x y\n\
+arm s\narm t\ncond s t\n\
+arm s\narm t\ncond s t\n";
+    assert_case("assign-cond", &source, false, expected, 0);
+}
+
+/// A literal arm that reads the assigned binding's owned fixed-array field
+/// keeps the old array: both elements keep their values and the old string
+/// field is released once; the other arm stores a fresh array.
+#[test]
+fn an_assigned_conditional_arm_reading_a_fixed_array_field_of_the_destination_sees_the_old_value() {
+    let source = format!(
+        r#"module assignarray;
+{PAIRS}struct FA {{ xs: String[2]; s: String; }}
+func arr(t: str): String[2] {{
+    return [stringOf(t), $"{{t}}2"];
+}}
+func fixed(ok: bool): void {{
+    let f: FA = FA {{ xs: arr("a"), s: stringOf("s0") }};
+    f = ok ? FA {{ xs: f.xs, s: note("y") }} : FA {{ xs: arr("b"), s: note("t") }};
+    println($"fixed {{f.xs[0]}} {{f.xs[1]}} {{f.s}}");
+}}
+func main(): i32 {{
+    fixed(true);
+    fixed(false);
+    return 0;
+}}
+"#
+    );
+    assert_case("assign-array", &source, false, "arm y\nfixed a a2 y\narm t\nfixed b b2 t\n", 0);
+}
+
+/// The three forms at counted handle fields: the assignment releases only
+/// the old contents the new value does not take (one handle when the arm
+/// keeps a field, all of them otherwise), and the binding's scope end
+/// releases the new value's handles once each.
+#[test]
+fn a_counted_assigned_conditional_reading_the_destination_releases_each_value_once() {
+    let source = format!(
+        r#"module assigncount;
+import {{ println }} from std.io;
+{COUNTED}
+struct TP {{ a: Tok; b: Tok; }}
+struct TA {{ xs: Tok[2]; s: Tok; }}
+func plainT(ok: bool): void {{
+    let t: TP = TP {{ a: probe_tok_new(1), b: probe_tok_new(2) }};
+    let before: i32 = probe_freed();
+    t = ok ? TP {{ a: t.b, b: probe_tok_new(3) }} : TP {{ a: probe_tok_new(4), b: probe_tok_new(5) }};
+    println($"plain {{probe_freed() - before}}");
+}}
+func condT(ok: bool, c: bool): void {{
+    let t: TP = TP {{ a: probe_tok_new(1), b: probe_tok_new(2) }};
+    let before: i32 = probe_freed();
+    t = ok ? TP {{ a: c ? t.a : probe_tok_new(3), b: probe_tok_new(4) }} : TP {{ a: probe_tok_new(5), b: probe_tok_new(6) }};
+    println($"cond {{probe_freed() - before}}");
+}}
+func fixedT(ok: bool): void {{
+    let f: TA = TA {{ xs: [probe_tok_new(1), probe_tok_new(2)], s: probe_tok_new(3) }};
+    let before: i32 = probe_freed();
+    f = ok ? TA {{ xs: f.xs, s: probe_tok_new(4) }} : TA {{ xs: [probe_tok_new(5), probe_tok_new(6)], s: probe_tok_new(7) }};
+    println($"fixed {{probe_freed() - before}}");
+}}
+func main(): i32 {{
+    let before: i32 = probe_freed();
+    plainT(true);
+    println($"end {{probe_freed() - before}}");
+    before = probe_freed();
+    plainT(false);
+    println($"end {{probe_freed() - before}}");
+    before = probe_freed();
+    condT(true, true);
+    println($"end {{probe_freed() - before}}");
+    before = probe_freed();
+    condT(true, false);
+    println($"end {{probe_freed() - before}}");
+    before = probe_freed();
+    condT(false, true);
+    println($"end {{probe_freed() - before}}");
+    before = probe_freed();
+    fixedT(true);
+    println($"end {{probe_freed() - before}}");
+    before = probe_freed();
+    fixedT(false);
+    println($"end {{probe_freed() - before}}");
+    return 0;
+}}
+"#
+    );
+    let expected = "plain 1\nend 3\nplain 2\nend 4\n\
+cond 1\nend 3\ncond 2\nend 4\ncond 2\nend 4\n\
+fixed 1\nend 4\nfixed 3\nend 6\n";
+    assert_case("assign-count", &source, true, expected, 0);
+}
+
+/// The same binding reassigned on two passes of a loop, through a plain
+/// field read and through a conditional field read: each pass sees the
+/// value the previous pass stored, and every string is released once.
+#[test]
+fn a_binding_reassigned_in_a_loop_from_its_own_field_sees_each_previous_value() {
+    let source = format!(
+        r#"module assignloop;
+{PAIRS}func lab(i: i32): String {{
+    return $"n{{i}}";
+}}
+func looped(ok: bool, c: bool): void {{
+    let p: Pair = Pair {{ a: stringOf("a0"), b: stringOf("b0") }};
+    let q: Pair = Pair {{ a: stringOf("c0"), b: stringOf("d0") }};
+    for (let i: i32 = 0; i < 2; i++) {{
+        p = ok ? Pair {{ a: p.b, b: lab(i) }} : Pair {{ a: note("s"), b: note("t") }};
+        q = ok ? Pair {{ a: c ? q.b : note("x"), b: lab(i + 5) }} : Pair {{ a: note("s"), b: note("t") }};
+        println($"pass {{i}} {{p.a}} {{p.b}} {{q.a}} {{q.b}}");
+    }}
+}}
+func main(): i32 {{
+    looped(true, true);
+    return 0;
+}}
+"#
+    );
+    assert_case("assign-loop", &source, false, "pass 0 b0 n0 d0 n5\npass 1 n0 n1 n5 n6\n", 0);
+}
+
+/// The control: the same assignments with the destination's field cloned
+/// instead of read keep the same values and release every string once.
+#[test]
+fn an_assigned_conditional_arm_cloning_a_field_of_the_destination_keeps_its_value() {
+    let source = format!(
+        r#"module assignclone;
+{PAIRS}func plain(ok: bool): void {{
+    let p: Pair = Pair {{ a: stringOf("a0"), b: stringOf("b0") }};
+    p = ok ? Pair {{ a: clone(p.b), b: note("n") }} : Pair {{ a: note("s"), b: note("t") }};
+    println($"plain {{p.a}} {{p.b}}");
+}}
+func cond(ok: bool, c: bool): void {{
+    let p: Pair = Pair {{ a: stringOf("a0"), b: stringOf("b0") }};
+    p = ok ? Pair {{ a: c ? clone(p.a) : note("x"), b: note("y") }} : Pair {{ a: note("s"), b: note("t") }};
+    println($"cond {{p.a}} {{p.b}}");
+}}
+func main(): i32 {{
+    plain(true);
+    plain(false);
+    cond(true, true);
+    cond(true, false);
+    cond(false, true);
+    return 0;
+}}
+"#
+    );
+    let expected = "arm n\nplain b0 n\narm s\narm t\nplain s t\n\
+arm y\ncond a0 y\n\
+arm x\narm y\ncond x y\n\
+arm s\narm t\ncond s t\n";
+    assert_case("assign-clone", &source, false, expected, 0);
 }
