@@ -247,10 +247,13 @@ violation: the literal's own work never releases it. Before the hand-over,
 every field that only a store fills, derived from the graph (an owned
 conditional field or an owned fixed-array field, at any depth of nested
 literals), must have its planned store, or the value is lost (`missing
-drop`). The literal's fields are written in turn, so work nested in a field
-runs right before that field's save or store into the arm's storage, or
-before the emptying of the temporary it fills; the manifest and the verifier
-place it there from the same rule. While a save holds a live old value, the
+drop`). The literal's fields are written in turn. The plan records where
+each field's operations start (`ArmPlan::fields`), and work nested in a
+field runs within that field's operations: right before its save or store
+into the arm's storage, or before its first emptying. A field with neither,
+such as one whose nested fill stores into a named owner (a literal passed to
+a call), runs its work at the end of its own operations, before the next
+field's. The manifest and the verifier place it from the same rule. While a save holds a live old value, the
 destination holds only a copy of it. An arm that moves part of that copy out
 leaves the save stale: it still holds the moved part. The arm must take the
 save anew from the destination before it stores (a `SaveOld` of its own
@@ -260,7 +263,7 @@ evaluation may change the destination in any other way: a move out
 through a materialized conditional or a projection of one, a move into a
 literal, array or conditional passed as a call argument, a `borrow`
 argument naming the destination or a part of it (also through a func-typed
-local, parameter or field), its address taken, or a `[borrow]` lambda
+local, parameter, field or module-level global), its address taken, or a `[borrow]` lambda
 capture of it (#325). An array-literal or call arm of a fixed-array
 destination takes the save anew the same way. The planner and the emitter
 decide this with one shared predicate (`arm_may_modify`). The verifier
@@ -269,7 +272,9 @@ graph (owned places read where the evaluated value takes them over: literal
 fields and elements, conditional arms in such a position, fills, non-place
 `take` arguments), writable lends from the lowering's call records
 (`origins.calls` modes of a declared function or a func-typed binding; an
-`ffi` callee takes its arguments by value), addresses taken, and the
+`ffi` callee takes its arguments by value; any other callee is looked up as
+a module-level func-typed global and its type gives the modes), addresses
+taken, and the
 checker's capture modes. An arm of an assigned or pointer-stored
 conditional that may change the destination leaves the save stale at its
 destination store unless it took the save anew first, and so does a whole

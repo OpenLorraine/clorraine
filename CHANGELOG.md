@@ -23,8 +23,9 @@
   destination's address passed in the right side (`rawBump(&p)`), or a
   lambda that captures it with `[borrow p]`. The same holds for a field or
   element destination (`bx.p = rebuild(bx.p);`, `xs[i] = rebuild(xs[0]);`),
-  for a call through a func-typed local or parameter
-  (`let fv: func(borrow Pair): Pair = rebuild; p = fv(p);`), and for a
+  for a call through a func-typed local, parameter or module-level global
+  (`let fv: func(borrow Pair): Pair = rebuild; p = fv(p);`, also a global
+  `gf` declared in this or an imported module), and for a
   fixed-array destination whose array-literal or call arm lends it
   (`xs = ok ? [mkP(), Pair { a: bump(xs[0]), … }] : …;`,
   `v = ok ? redo(v) : …;`, also a fixed-array field or element). An arm

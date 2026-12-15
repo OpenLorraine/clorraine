@@ -1545,6 +1545,99 @@ func main(): i32 {
 }
 "#,
     ),
+    (
+        "call_through_func_typed_global_lends_destination_writably",
+        r#"module probe.callthroughfunctypedgloballendsdestinationwritably;
+import { println } from std.io;
+import { String, stringOf, clone } from std.text;
+struct Pair { a: String; b: String; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func mkP(): Pair { return Pair { a: note("ma"), b: note("mb") }; }
+func rebuild(borrow p: Pair): Pair { p.b = stringOf("new"); return Pair { a: stringOf("ra"), b: clone(p.b) }; }
+func bump(borrow p: Pair): String { p.b = stringOf("nb"); return stringOf("r"); }
+let gf: func(borrow Pair): Pair = rebuild;
+let gs: func(borrow Pair): String = bump;
+func run(ok: bool): void {
+    let p: Pair = mkP();
+    p = gf(p);
+    p = ok ? gf(p) : mkP();
+    p = ok ? Pair { a: gs(p), b: note("y") } : mkP();
+    println($"{p.a}{p.b}");
+}
+func main(): i32 {
+    run(true);
+    run(false);
+    return 0;
+}
+"#,
+    ),
+    (
+        "arm_field_after_a_take_field_moves_into_a_call_argument_literal",
+        r#"module probe.armfieldafteratakefieldmovesintoacallargumentliteral;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct W { v: String; s: String; }
+struct W3 { a: String; v: String; s: String; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func mk(take a: String): String { return a; }
+func lookW(w: W): String { return stringOf("l"); }
+func lookPair(a: String, w: W): String { return stringOf("lp"); }
+func wrapW(w: W): W { return W { v: stringOf("wv"), s: stringOf("ws") }; }
+func run(ok: bool): void {
+    let y: String = note("y0");
+    let w: W = W { v: note("v0"), s: note("s0") };
+    w = ok ? W { v: mk(y), s: lookW(W { v: w.v, s: note("i") }) } : W { v: note("z"), s: note("e") };
+    let y2: String = note("y1");
+    w = ok ? W { v: mk(y2), s: lookW(wrapW(W { v: w.v, s: note("i") })) } : W { v: note("z"), s: note("e") };
+    let y3: String = note("y2");
+    w = ok ? W { v: mk(y3), s: lookPair(note("a"), W { v: w.v, s: note("i") }) } : W { v: note("z"), s: note("e") };
+    let y4: String = note("y3");
+    let z4: String = note("z3");
+    let x: W3 = W3 { a: note("a0"), v: note("v0"), s: note("s0") };
+    x = ok ? W3 { a: mk(y4), v: lookW(W { v: x.v, s: note("i") }), s: mk(z4) } : W3 { a: note("p"), v: note("q"), s: note("r") };
+    let y5: String = note("y5");
+    let r: W = ok ? W { v: mk(y5), s: lookW(W { v: w.v, s: note("i") }) } : W { v: note("z"), s: note("e") };
+    println($"{w.s} {x.a}{x.v}{x.s} {r.v}{r.s}");
+}
+func main(): i32 {
+    run(true);
+    run(false);
+    return 0;
+}
+"#,
+    ),
+    (
+        "fixed_array_arm_field_after_a_take_field_moves_into_a_call_argument_literal",
+        r#"module probe.fixedarrayarmfieldafteratakefieldmovesintoacallargumentliteral;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct WA { v: String[2]; s: String; }
+struct G<T> { v: T; s: String; }
+func note(t: str): String { println($"arm {t}"); return stringOf(t); }
+func arr(t: str): String[2] { return [stringOf(t), stringOf(t)]; }
+func mkA(take a: String[2]): String[2] { return a; }
+func lookWA(w: WA): String { return stringOf("la"); }
+func mkT<T>(take a: T): T { return a; }
+func lookG<T>(g: G<T>): String { return stringOf("lg"); }
+func gen<T>(ok: bool, take y: T, take w: G<T>, take e: G<T>): G<T> {
+    w = ok ? G<T> { v: mkT<T>(y), s: lookG<T>(G<T> { v: w.v, s: note("i") }) } : e;
+    return w;
+}
+func run(ok: bool): void {
+    let y: String[2] = arr("y0");
+    let w: WA = WA { v: arr("v0"), s: note("s0") };
+    w = ok ? WA { v: mkA(y), s: lookWA(WA { v: w.v, s: note("i") }) } : WA { v: arr("z"), s: note("e") };
+    let a: G<String> = gen<String>(ok, note("y"), G<String> { v: note("v"), s: note("s") }, G<String> { v: note("ev"), s: note("es") });
+    let b: G<String[2]> = gen<String[2]>(ok, arr("y"), G<String[2]> { v: arr("v"), s: note("s") }, G<String[2]> { v: arr("ev"), s: note("es") });
+    println($"{w.v[0]}{w.s} {a.s} {b.s}");
+}
+func main(): i32 {
+    run(true);
+    run(false);
+    return 0;
+}
+"#,
+    ),
 ];
 
 /// A loop whose step clause calls a function, with an owned `String`

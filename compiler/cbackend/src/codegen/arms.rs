@@ -212,9 +212,9 @@ impl Emitter<'_> {
     }
 
     /// The parameter modes of a call or closure call, one per argument: a
-    /// call through a func value, or through a func-typed local or
-    /// parameter, from its function type, a named call from the declaration
-    /// it resolves to.
+    /// call through a func value, a func-typed local or parameter, or a
+    /// module-level func-typed global, from its function type, a named call
+    /// from the declaration it resolves to.
     fn call_modes(&self, call: &Value) -> Option<Vec<clc_front::backend::ast::Mode>> {
         let from_type = |callable: &Value| match &callable.ty.kind {
             TyKind::Func(signature) => Some(signature.params.iter().map(|param| param.mode).collect()),
@@ -242,6 +242,13 @@ impl Emitter<'_> {
                         TyKind::Func(signature) => Some(signature.params.iter().map(|param| param.mode).collect()),
                         _ => None,
                     };
+                }
+                // A module-level func-typed global no function in scope
+                // shadows.
+                if let Some((_, ty)) = self.func_global_binding(callee) {
+                    if let TyKind::Func(signature) = &ty.kind {
+                        return Some(signature.params.iter().map(|param| param.mode).collect());
+                    }
                 }
                 self.resolve_function(callee)
                     .map(|info| info.decl.params.iter().map(|param| param.mode).collect())

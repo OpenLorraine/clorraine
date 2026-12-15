@@ -14,7 +14,9 @@ use crate::ir::{Place, PlaceBase, Projection};
 use crate::types;
 
 mod initializers;
+mod site_index;
 pub use initializers::initializer_manifest;
+pub use site_index::SiteIndex;
 
 /// Which emitted body a list of events belongs to.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -512,7 +514,7 @@ impl StatementWalk<'_> {
                         && self.owner(child).is_none_or(|owner| !owner.path.starts_with(&arm.arm.path))
                         && !in_nested_arm(child)
                 })
-                .map(|child| (arm.nested_work_position(self.plan, child), child))
+                .map(|child| (arm.nested_work_position(child), child))
                 .collect();
             for (_, child) in inside.iter().filter(|(position, _)| position.is_none()) {
                 self.push(events, child, &arm_guard);
@@ -535,6 +537,10 @@ impl StatementWalk<'_> {
                 for (_, nested) in nested.iter().filter(|(position, _)| *position == Some(index)) {
                     self.push_arms(events, nested, &arm_guard);
                 }
+            }
+            let end = Some(arm.operations.len());
+            for (_, child) in inside.iter().filter(|(position, _)| *position == end) {
+                self.push(events, child, &arm_guard);
             }
         }
     }
@@ -763,29 +769,4 @@ pub fn place_spelling(place: &Place) -> String {
         }
     }
     text
-}
-
-/// The operand site of every value of one lowered graph, by address.
-///
-/// Every instance of a declaration shares its graph, so an emitter that
-/// prints a value can find the site that decided it from the value alone.
-#[derive(Clone, Debug, Default)]
-pub struct SiteIndex {
-    sites: std::collections::HashMap<usize, OperandSite>,
-}
-
-impl SiteIndex {
-    /// Indexes every operand of `function`.
-    pub fn of(function: &crate::ir::Function) -> Self {
-        let mut sites = std::collections::HashMap::new();
-        crate::ir::concrete::for_each_operand(function, |site, value| {
-            sites.entry(value as *const crate::ir::Value as usize).or_insert_with(|| site.clone());
-        });
-        Self { sites }
-    }
-
-    /// The site of `value`, when it is an operand of the indexed graph.
-    pub fn site(&self, value: &crate::ir::Value) -> Option<&OperandSite> {
-        self.sites.get(&(value as *const crate::ir::Value as usize))
-    }
 }

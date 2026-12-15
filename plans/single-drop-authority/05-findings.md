@@ -2200,3 +2200,118 @@ it.
 Known limitations: the #325 row now covers exactly what is left, a raw
 pointer taken before the statement in either direction. New #326 and #327
 rows are added on both pages.
+
+## Review fixes, writable lends round 3
+
+The semantics re-check of `968c3adb` closed SR-031 to SR-033, found no false
+triggers, and confirmed the #326 and #327 rows. It found two existing items.
+
+### SR-036: a call through a module-level func-typed global
+
+With `let gf: func(borrow Pair): Pair = rebuild;` and `let gs: func(borrow
+Pair): String = bump;` at module level, the following were release double
+frees while debug, the verifier and shadow stayed silent:
+- `p = gf(p);`
+- `p = ok ? gf(p) : …;`
+- `p = ok ? Pair { a: gs(p), … } : …;`
+
+The call is lowered as `Call { callee: "gf" }`. Neither rule resolved a
+global:
+- the shared `call_modes` resolved locals, parameters, declared functions
+  and imports;
+- the verifier's `recorded_modes` found no call record it would trust.
+
+| Part | Change |
+|---|---|
+| Front `call_modes` | After a func-typed local or parameter, and unless the caller's module declares or imports a function of that name, a module-level func-typed global gives the modes: spelled with its module, declared by the caller's module, or the only global of that name (`TypeTable::globals_named`). This is the order the emitter's `func_global_binding` uses |
+| Emitter `call_modes` (`arms.rs`) | The same, through `func_global_binding` |
+| Verifier (`verify/changes.rs`) | A callee that is neither a declared function nor a func-typed binding is looked up as a module-level global by the verifier's own code. Its function type gives the modes |
+
+An imported module's global (`import { gf } from glib;`, two files) is a
+double free at `968c3adb` and clean at head. Its C gains the same re-save
+lines. A seed with the refresh removed (call arm and literal arm through the
+globals) is reported as a `double release`, and is red at `968c3adb`.
+
+### SR-037: field order with a call argument's literal
+
+`w = ok ? W { v: mk(y), s: lookW(W { v: w.v, s: note("i") }) } : …;` made
+shadow exit 101 with 2 out-of-order events (3 at `String[2]`). The fill of
+the literal passed to `lookW` stores into a named owner (`__cl_owned0`), so
+field `s` has no operation of its own in the arm. `nested_work_position`
+therefore placed that fill at the arm's start. The emitter writes it at
+`s`'s turn, after `v`'s work.
+
+The plan now records where each field's operations start: `ArmPlan::fields`
+replaces `ArmPlan::literal`, and `plan_literal_fields_at` is split into a
+per-field `plan_literal_field` so the arm planner can count operations.
+Nested work runs within its field's range:
+- before the field's save or store into the arm's storage;
+- or before the field's first emptying;
+- or at the end of the range, before the next field's work.
+
+The manifest and the verifier both use this rule, including work placed after
+the arm's last operation. The C does not change.
+
+Neighbours probed, all agreeing at head, both helper modes:
+
+| Shape | At `968c3adb` |
+|---|---|
+| the `String[2]` form | 3 differences |
+| a nested argument (`lookW(wrapW(W { … }))`) | 3 |
+| a second argument (`lookPair(note("a"), W { … })`) | 3 |
+| a `take`-filled field before and after the moving field (`W3 { a: mk(y), v: lookW(…), s: mk(z) }`) | 2 |
+| the moving field first (`W3 { a: lookW(…), v: mk(y), … }`) | agreed |
+| a `let` initializer | 2 |
+| a generic `G<T>` at `String`, `String[2]` and `i32` | 5 |
+| `v: note("n")` (control) | agreed |
+
+### Emitted C
+
+- `make emission-diff BASE=968c3adb`: 2,133 identical, 0 panics.
+- Embedded C diff vs `968c3adb`: 2 of 10,624 jobs differ, the new
+  `call_through_func_typed_global_lends_destination_writably` input in both
+  helper modes.
+- Probes: only the SR-036 programs change, the single-file one and the
+  two-module one. The SR-037 neighbours are byte-identical, and so is every
+  earlier probe.
+
+### Tests
+
+- `shadow_replay_spec_test` `EMBEDDED`, inputs only:
+  - `call_through_func_typed_global_lends_destination_writably`: agrees at
+    `968c3adb` too, because the comparison records no event for a re-save;
+    its red signal is the runtime probe (an ASan double free at base) and
+    the seed;
+  - `arm_field_after_a_take_field_moves_into_a_call_argument_literal`:
+    differs at `968c3adb` (12 differences per helper mode) and agrees at head;
+  - `fixed_array_arm_field_after_a_take_field_moves_into_a_call_argument_literal`:
+    differs at `968c3adb` (8 per helper mode) and agrees at head.
+- `seeds_refresh.rs`: the func-typed global seed, red at `968c3adb`.
+- Probes: 121 programs in `build/tmp/r10p`, `build/tmp/r11p` and
+  `build/tmp/r12p`, plus the two-module program. All build under
+  `-std=c99 -Wall -Wextra -Werror` with ASan and UBSan, run leak-clean,
+  print the same in both helper modes, and agree under shadow. The
+  exceptions are the documented #326 and #327 reproductions and the #325
+  raw-pointer residual forms.
+
+### Evidence
+
+- `cargo test --workspace --no-fail-fast`: 6,067 passed, 3 failed, 11
+  ignored. The 3 failures are the host-environment `editor_sources_spec_test`
+  failures (`vamos` not on PATH). No `IR verifier` text, no shadow difference.
+- `approved_corrections_spec_test` 68/68 (debug and release; the spec
+  author's new cases included), `ir_verifier_spec_test` 26/26 (debug and
+  release), `ir_verifier_impl_test` 6/6, `backend_boundary_spec_test` 67/67,
+  `initializer_actions_spec_test` 15/15, `clc-front` lib 564/564,
+  `shadow_replay_spec_test` 9/9 with `--include-ignored`.
+- Embedded sweep (shadow on, both helper modes): 10,624 jobs, 0 reports.
+  Corpus (4 profiles x both modes + JSON), shadow on: 2,133 jobs, 0 internal
+  errors. Fuzz 0–255 x 4 profiles x both modes, shadow on: 2,048 jobs, 0.
+
+File size: `SiteIndex` moved to `ir/shadow/site_index.rs` (`shadow.rs` 791
+→ 772), and the by-name lookups `functions_named` and `globals_named` to
+`types/table/names.rs` (`table.rs` 1,460 → 1,456). `actions.rs` stays at
+987.
+
+Known limitations: unchanged. SR-036 was not listed, and SR-037 is a
+plan/printer disagreement whose release C was already correct.

@@ -413,7 +413,7 @@ impl<'r, 'c> SiteRun<'r, 'c> {
                 .iter()
                 .copied()
                 .filter(|site| site.path.starts_with(&arm.arm.path) && !self.owner_of(&site.path).starts_with(&arm.arm.path))
-                .map(|site| (arm.nested_work_position(self.checker.plan, site), site))
+                .map(|site| (arm.nested_work_position(site), site))
                 .collect();
             for (_, site) in inside.iter().filter(|(position, _)| position.is_none()) {
                 state = self.maybe(&arm.arm.path, &site.path, state, recipes)?;
@@ -540,6 +540,10 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             for (_, inner, _) in here {
                 places = self.arms(inner, places, recipes)?;
             }
+        }
+        let end = Some(arm.operations.len());
+        for (_, site) in inside.iter().filter(|(position, _)| *position == end) {
+            places = self.maybe(&arm.arm.path, &site.path, places, recipes)?;
         }
         // A save of the arm's own still holding a live old value was never
         // discharged.

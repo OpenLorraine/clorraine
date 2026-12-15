@@ -23,6 +23,7 @@ use super::facts::ByValue;
 use super::layout::{AbiLayout, Measure};
 use super::{instance_over_cap, int_literal_value, substitute_instance, FuncParam, FuncTy, Ty, TyKind, MAX_INSTANCES};
 
+mod names;
 mod sizes;
 
 /// The largest size, in bytes, of any type a program may declare.
@@ -572,11 +573,6 @@ impl TypeTable {
     /// The signature of a module-level function.
     pub fn function(&self, module: &str, name: &str) -> Option<&FuncSig> {
         self.functions.get(module).and_then(|fns| fns.get(name))
-    }
-
-    /// The signatures of every module-level function with this simple name.
-    pub fn functions_named<'t>(&'t self, name: &'t str) -> impl Iterator<Item = &'t FuncSig> + 't {
-        self.functions.values().filter_map(move |fns| fns.get(name))
     }
 
     /// The declared type of a module-level `let` or `const`.

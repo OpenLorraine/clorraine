@@ -10,6 +10,7 @@
 //! through [`arm_may_modify`], each with its own type and signature facts.
 
 use crate::ast::{Mode, UnaryOp};
+use crate::types::TyKind;
 
 use super::{Place, Projection, Value, ValueKind, ValuePiece};
 
@@ -64,9 +65,10 @@ pub fn stored_place(pointer: &Value) -> Option<Place> {
 }
 
 /// The parameter modes of a call or closure call, one per argument: a call
-/// through a func value, or through a func-typed local or parameter of
-/// `function`, takes them from that function type, and a named call from the
-/// declaration the emitter resolves the name to (the module-qualified
+/// through a func value, through a func-typed local or parameter of
+/// `function`, or through a module-level func-typed global no function in
+/// scope shadows, takes them from that function type, and a named call from
+/// the declaration the emitter resolves the name to (the module-qualified
 /// function, the caller's own, an imported one, else the only function of
 /// that name).
 pub(crate) fn call_modes(
@@ -100,6 +102,17 @@ pub(crate) fn call_modes(
                 };
             }
             let module = function.module.as_str();
+            // A module-level func-typed global, unless the caller's module
+            // declares or imports a function of that name: spelled with its
+            // module, declared by the caller's module, or the only one.
+            let imported = || loaded.and_then(|loaded| loaded.module(module)?.import(callee));
+            let function_in_scope = types.function(module, callee).is_some()
+                || imported().is_some_and(|binding| types.function(&binding.module, &binding.original).is_some());
+            if !function_in_scope {
+                if let Some(TyKind::Func(signature)) = func_global(types, module, callee).map(|ty| &ty.kind) {
+                    return Some(signature.params.iter().map(|param| param.mode).collect());
+                }
+            }
             let signature = if let Some((qualifier, simple)) = callee.rsplit_once('.') {
                 types.function(qualifier, simple)
             } else if let Some(found) = types.function(module, callee) {
@@ -120,6 +133,25 @@ pub(crate) fn call_modes(
             signature.map(|signature| signature.modes.clone())
         }
         _ => None,
+    }
+}
+
+/// The type of the module-level func-typed global a callee names: spelled
+/// with its module, declared by `module`, or the only one of that name.
+fn func_global<'t>(types: &'t crate::types::TypeTable, module: &str, callee: &'t str) -> Option<&'t crate::types::Ty> {
+    let is_func = |ty: &&crate::types::Ty| matches!(ty.kind, TyKind::Func(_));
+    if let Some((qualifier, simple)) = callee.rsplit_once('.') {
+        return types.global(qualifier, simple).filter(is_func);
+    }
+    if let Some(found) = types.global(module, callee).filter(is_func) {
+        return Some(found);
+    }
+    let mut found = types.globals_named(callee).filter(is_func);
+    let first = found.next();
+    if found.next().is_some() {
+        None
+    } else {
+        first
     }
 }
 

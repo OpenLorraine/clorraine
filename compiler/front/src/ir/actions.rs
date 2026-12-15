@@ -195,9 +195,9 @@ pub struct ArmPlan {
     /// The arm's store and the emptying of its sources, in order. A save
     /// slot named here is the one the enclosing site introduced.
     pub operations: Vec<Operation>,
-    /// True when the arm is a struct literal, whose fields are written in
-    /// turn.
-    pub literal: bool,
+    /// For a struct literal arm, each field's first operation index, then
+    /// the count after the last field; empty for any other arm.
+    pub fields: Vec<usize>,
 }
 
 /// The per-arm plan of an owned conditional at its operand site.

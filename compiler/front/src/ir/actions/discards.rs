@@ -131,7 +131,7 @@ impl Planner<'_, '_, '_> {
                 arm: arm_site,
                 entry: super::ArmEntry::Transfer,
                 operations,
-                literal: false,
+                fields: Vec::new(),
             });
         }
         self.conditionals.insert(

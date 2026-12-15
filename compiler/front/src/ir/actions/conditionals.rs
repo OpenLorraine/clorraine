@@ -14,7 +14,7 @@
 //! when one of its fields may read that value.
 
 use super::analysis::{arm_has_storage_root, value_moves_pointee, value_reads_base};
-use super::{ArmEntry, ArmPlan, BodyPlan, ConditionalPlan, Operation, Planner, Target};
+use super::{ArmEntry, ArmPlan, ConditionalPlan, Operation, Planner, Target};
 use crate::ir::concrete::OperandSite;
 use crate::ir::{Place, PlaceBase, Value, ValueKind};
 use crate::types::TyKind;
@@ -111,7 +111,7 @@ impl Planner<'_, '_, '_> {
                 arm: site.clone(),
                 entry: ArmEntry::Restore,
                 operations,
-                literal: false,
+                fields: Vec::new(),
             });
             return;
         }
@@ -172,7 +172,9 @@ impl Planner<'_, '_, '_> {
             store(&mut operations);
         }
         // The chosen arm moves its sources into the destination, a temporary
-        // included.
+        // included. A literal's fields are written in turn; where each
+        // field's work starts is kept with the arm.
+        let mut field_starts = Vec::new();
         let saved = std::mem::replace(&mut self.clear_temps, true);
         match &arm.kind {
             // A fresh call result has no source to empty.
@@ -182,18 +184,24 @@ impl Planner<'_, '_, '_> {
             // value in a save as every owned conditional store does.
             ValueKind::StructLit { fields, .. } if built => {
                 let local = Target::Pointee(site.clone());
-                if let Err(error) = self.plan_literal_fields_at(site, None, &local, fields, &mut operations) {
-                    self.deferred_error.get_or_insert(error);
+                for (index, (name, field)) in fields.iter().enumerate() {
+                    field_starts.push(operations.len());
+                    if let Err(error) = self.plan_literal_field(site, None, &local, index, name, field, &mut operations) {
+                        self.deferred_error.get_or_insert(error);
+                    }
                 }
+                field_starts.push(operations.len());
             }
             ValueKind::StructLit { fields, .. } => {
                 for (index, (_, field)) in fields.iter().enumerate() {
+                    field_starts.push(operations.len());
                     if self.owns(&self.value_type(field)) {
                         let mut path = site.path.clone();
                         path.push(index as u32);
                         self.source_clears(&Planner::operand(site, &path), field, &mut operations);
                     }
                 }
+                field_starts.push(operations.len());
             }
             _ => self.source_clears(site, arm, &mut operations),
         }
@@ -206,7 +214,7 @@ impl Planner<'_, '_, '_> {
             arm: site.clone(),
             entry,
             operations,
-            literal: matches!(arm.kind, ValueKind::StructLit { .. }),
+            fields: field_starts,
         });
     }
 
@@ -426,68 +434,85 @@ impl Planner<'_, '_, '_> {
         ops: &mut Vec<Operation>,
     ) -> Result<(), super::PlanningError> {
         for (index, (name, field)) in fields.iter().enumerate() {
-            let mut path = site.path.clone();
-            path.push(index as u32);
-            let field_site = Planner::operand(site, &path);
-            let field_ty = self.value_type(field);
-            if !self.owns(&field_ty) {
-                continue;
-            }
-            let field_place = target.map(|target| {
-                let mut field_place = target.clone();
-                field_place.projections.push(crate::ir::Projection::Field(name.clone()));
-                field_place.ty = field_ty.clone();
-                field_place
-            });
-            let destination = match (&field_place, whole) {
-                (Some(place), _) => Target::Place(place.clone()),
-                (None, Target::Pointee(_)) => Target::Pointee(field_site.clone()),
-                (None, whole) => whole.clone(),
+            self.plan_literal_field(site, target, whole, index, name, field, ops)?;
+        }
+        Ok(())
+    }
+
+    /// The work of the field at `index` of a literal stored field by field:
+    /// see [`Self::plan_literal_fields_at`].
+    #[allow(clippy::too_many_arguments)]
+    fn plan_literal_field(
+        &mut self,
+        site: &OperandSite,
+        target: Option<&Place>,
+        whole: &Target,
+        index: usize,
+        name: &str,
+        field: &Value,
+        ops: &mut Vec<Operation>,
+    ) -> Result<(), super::PlanningError> {
+        let mut path = site.path.clone();
+        path.push(index as u32);
+        let field_site = Planner::operand(site, &path);
+        let field_ty = self.value_type(field);
+        if !self.owns(&field_ty) {
+            return Ok(());
+        }
+        let field_place = target.map(|target| {
+            let mut field_place = target.clone();
+            field_place.projections.push(crate::ir::Projection::Field(name.to_owned()));
+            field_place.ty = field_ty.clone();
+            field_place
+        });
+        let destination = match (&field_place, whole) {
+            (Some(place), _) => Target::Place(place.clone()),
+            (None, Target::Pointee(_)) => Target::Pointee(field_site.clone()),
+            (None, whole) => whole.clone(),
+        };
+        if matches!(field.kind, ValueKind::Conditional { .. }) {
+            let Some(recipe) = self.release(&field_site, &field_ty)? else {
+                return Ok(());
             };
-            if matches!(field.kind, ValueKind::Conditional { .. }) {
-                let Some(recipe) = self.release(&field_site, &field_ty)? else {
-                    continue;
-                };
-                let slot = next_slot(ops);
-                ops.push(Operation::SaveOld { slot, target: destination.clone() });
-                self.plan_arms(
-                    &field_site,
-                    field,
-                    ArmDestination {
-                        target: Some(&destination),
-                        saved: true,
-                        place: field_place.as_ref(),
-                        element: false,
-                        fixed_array: field_ty.is_fixed_array(),
-                        literal_local: false,
-                        refresh: None,
-                    },
-                );
-                ops.push(Operation::Store { target: destination, transfer: true });
-                ops.push(Operation::ReleaseSaved { slot, recipe });
-            } else if field_ty.is_fixed_array() {
-                if let Some(recipe) = self.release(&field_site, &field_ty)? {
-                    ops.push(Operation::Release { target: destination.clone(), recipe });
-                }
-                ops.push(Operation::Store { target: destination.clone(), transfer: true });
-                match &field.kind {
-                    ValueKind::ArrayLit { elements, .. } => {
-                        self.plan_array_elements(&field_site, field_place.as_ref(), &destination, &field_ty, elements, ops)?
-                    }
-                    _ => self.source_clears(&field_site, field, ops),
-                }
-            } else if let ValueKind::StructLit { name: inner_name, fields: inner_fields } = &field.kind {
-                if self.literal_needs_stores(inner_name, inner_fields) {
-                    self.plan_literal_fields_at(&field_site, field_place.as_ref(), &destination, inner_fields, ops)?;
-                }
-            } else {
-                // A field stored through a statement moves its source, a
-                // temporary included, even inside a returned literal.
-                let saved = self.clear_temps;
-                self.clear_temps = true;
-                self.source_clears(&field_site, field, ops);
-                self.clear_temps = saved;
+            let slot = next_slot(ops);
+            ops.push(Operation::SaveOld { slot, target: destination.clone() });
+            self.plan_arms(
+                &field_site,
+                field,
+                ArmDestination {
+                    target: Some(&destination),
+                    saved: true,
+                    place: field_place.as_ref(),
+                    element: false,
+                    fixed_array: field_ty.is_fixed_array(),
+                    literal_local: false,
+                    refresh: None,
+                },
+            );
+            ops.push(Operation::Store { target: destination, transfer: true });
+            ops.push(Operation::ReleaseSaved { slot, recipe });
+        } else if field_ty.is_fixed_array() {
+            if let Some(recipe) = self.release(&field_site, &field_ty)? {
+                ops.push(Operation::Release { target: destination.clone(), recipe });
             }
+            ops.push(Operation::Store { target: destination.clone(), transfer: true });
+            match &field.kind {
+                ValueKind::ArrayLit { elements, .. } => {
+                    self.plan_array_elements(&field_site, field_place.as_ref(), &destination, &field_ty, elements, ops)?
+                }
+                _ => self.source_clears(&field_site, field, ops),
+            }
+        } else if let ValueKind::StructLit { name: inner_name, fields: inner_fields } = &field.kind {
+            if self.literal_needs_stores(inner_name, inner_fields) {
+                self.plan_literal_fields_at(&field_site, field_place.as_ref(), &destination, inner_fields, ops)?;
+            }
+        } else {
+            // A field stored through a statement moves its source, a
+            // temporary included, even inside a returned literal.
+            let saved = self.clear_temps;
+            self.clear_temps = true;
+            self.source_clears(&field_site, field, ops);
+            self.clear_temps = saved;
         }
         Ok(())
     }
@@ -510,29 +535,28 @@ impl ArmPlan {
 
     /// Where the planned work of a site nested in this arm runs among the
     /// arm's operations, when the arm is a struct literal: the literal's
-    /// fields are written in turn, a field built in the arm's storage
-    /// releasing what that storage held before its value is evaluated, so
-    /// the work runs right before the field's save or store into the arm's
-    /// storage, or before the emptying of the temporary the work fills.
-    /// `None` runs it before the arm's own operations.
-    pub fn nested_work_position(&self, plan: &BodyPlan, nested: &OperandSite) -> Option<usize> {
-        if !self.literal || nested.path.len() <= self.arm.path.len() || !nested.path.starts_with(&self.arm.path) {
+    /// fields are written in turn, so the work runs within the operations of
+    /// the field it lies in, right before the field's save or store into the
+    /// arm's storage (a field built there releases what that storage held
+    /// before its value is evaluated) or before the field's first emptying,
+    /// and after them when the field has neither, before the next field's
+    /// work. `None` runs it before the arm's own operations; the operation
+    /// count runs it after all of them.
+    pub fn nested_work_position(&self, nested: &OperandSite) -> Option<usize> {
+        if self.fields.is_empty() || nested.path.len() <= self.arm.path.len() || !nested.path.starts_with(&self.arm.path) {
             return None;
         }
+        let index = nested.path[self.arm.path.len()] as usize;
+        let (start, end) = (*self.fields.get(index)?, *self.fields.get(index + 1)?);
         let field = &nested.path[..=self.arm.path.len()];
-        let filled = plan.operations(nested).and_then(|ops| {
-            ops.iter().find_map(|op| match op {
-                Operation::Store { target: Target::Temp(temp), .. } => Some(*temp),
-                _ => None,
-            })
-        });
-        self.operations.iter().position(|op| match op {
+        let at = self.operations[start..end].iter().position(|op| match op {
             Operation::SaveOld { target: Target::Pointee(site), .. } | Operation::Store { target: Target::Pointee(site), .. } => {
                 site.path.starts_with(field)
             }
-            Operation::Clear { target: Target::Temp(temp) } => Some(*temp) == filled,
+            Operation::Clear { .. } => true,
             _ => false,
-        })
+        });
+        Some(at.map_or(end, |at| start + at))
     }
 }
 

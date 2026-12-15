@@ -22,6 +22,8 @@ func mkP(): Pair { return Pair { a: stringOf("m1"), b: stringOf("m2") }; }
 func bump(borrow p: Pair): String { p.b = stringOf("new"); return stringOf("r"); }
 func rebuild(borrow p: Pair): Pair { p.b = stringOf("new"); return Pair { a: stringOf("ra"), b: clone(p.b) }; }
 func look(const p: Pair): String { return clone(p.a); }
+let gf: func(borrow Pair): Pair = rebuild;
+let gs: func(borrow Pair): String = bump;
 "#;
 
 /// A program whose `t::f` runs `statement` on a pair `p` and a pair array
@@ -124,6 +126,15 @@ fn an_arm_moving_into_a_call_argument_literal_must_take_the_save_anew() {
 #[test]
 fn a_call_arm_through_a_func_typed_local_must_take_the_save_anew() {
     arm_refresh_is_required("let fv: func(borrow Pair): Pair = rebuild; p = ok ? fv(p) : mkP();");
+}
+
+/// A call arm and a literal arm calling through a module-level func-typed
+/// global that lends the destination: the verifier reads the lend from the
+/// global's type.
+#[test]
+fn an_arm_calling_through_a_func_typed_global_must_take_the_save_anew() {
+    arm_refresh_is_required("p = ok ? gf(p) : mkP();");
+    arm_refresh_is_required(r#"p = ok ? Pair { a: gs(p), b: stringOf("y") } : mkP();"#);
 }
 
 /// An array-literal arm of a fixed-array destination lending one of its

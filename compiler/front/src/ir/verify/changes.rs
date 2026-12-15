@@ -9,6 +9,7 @@
 //! argument an owning `take` formal consumes). A writable lend is read from
 //! the lowering's call records (a `borrow` formal of a declared function or
 //! a func-typed binding; an `ffi` callee takes its arguments by value), from
+//! a module-level func-typed global's type, from
 //! an address taken, and from the checker's capture modes (a `[borrow]`
 //! lambda capture). A
 //! `take` of a plain place is the fill's own move-out, which empties the
@@ -111,7 +112,9 @@ impl Checker<'_> {
     /// `callee` with `count` arguments, or none when it recorded no such
     /// call. An `ffi` callee follows its mode-ignoring prototype, so its
     /// arguments are passed by value and lend the caller nothing writably:
-    /// only a declared function or a func-typed binding counts.
+    /// only a declared function or a func-typed binding counts. Any other
+    /// callee is a module-level func-typed global, whose type gives the
+    /// modes.
     fn recorded_modes(&self, callee: &str, count: usize) -> Vec<Mode> {
         let binding = self.graph.locals.iter().any(|local| local.name == callee)
             || self.graph.params.iter().any(|param| param.name == callee);
@@ -120,7 +123,7 @@ impl Checker<'_> {
             None => self.types.functions_named(callee).next().is_some(),
         };
         if !binding && !declared {
-            return Vec::new();
+            return self.global_modes(callee);
         }
         crate::ir::origins::of(self.graph)
             .calls
@@ -128,6 +131,26 @@ impl Checker<'_> {
             .find(|call| call.callee == callee && call.modes.len() == count)
             .map(|call| call.modes.clone())
             .unwrap_or_default()
+    }
+}
+
+impl Checker<'_> {
+    /// The parameter modes of the module-level func-typed global a call
+    /// names, by its module-qualified spelling, in the body's own module, or
+    /// as the only global of that name.
+    fn global_modes(&self, callee: &str) -> Vec<Mode> {
+        let found = match callee.rsplit_once('.') {
+            Some((module, simple)) => self.types.global(module, simple),
+            None => self.types.global(&self.graph.module, callee).or_else(|| {
+                let mut named = self.types.globals_named(callee);
+                let first = named.next();
+                named.next().is_none().then_some(first).flatten()
+            }),
+        };
+        match found.map(|ty| &ty.kind) {
+            Some(TyKind::Func(signature)) => signature.params.iter().map(|param| param.mode).collect(),
+            _ => Vec::new(),
+        }
     }
 }
 
