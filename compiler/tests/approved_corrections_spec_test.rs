@@ -63,7 +63,17 @@
 //! the right side first: the new value holds the old field's value, the old
 //! value's other contents are released once, and nothing is released twice
 //! or read after its release, for string, fixed-array and handle fields and
-//! for a binding reassigned on every pass of a loop.
+//! for a binding reassigned on every pass of a loop. The same holds when
+//! the field is moved out through a conditional of the destination itself
+//! (`(c ? p : mkP()).a`).
+//!
+//! Writable lends of the destination (#325): when the chosen arm of an
+//! owned struct conditional assigned to a binding lends that binding to a
+//! `borrow` callee that rewrites one of its fields, the callee's write
+//! happens before the old value is dropped: the result holds what the arm
+//! built, and the old value, including the field the callee stored, is
+//! released exactly once. The same holds when such a call is the whole
+//! right side of an assignment without a conditional.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -2184,4 +2194,320 @@ arm y\ncond a0 y\n\
 arm x\narm y\ncond x y\n\
 arm s\narm t\ncond s t\n";
     assert_case("assign-clone", &source, false, expected, 0);
+}
+
+/// A literal arm field moved out through a conditional of the destination
+/// itself takes the old field when the inner condition chooses the
+/// destination, and the fresh value's field (releasing the rest of it) when
+/// it chooses the call; in every case the old value's other contents are
+/// released once and the arm's calls run in field order.
+#[test]
+fn a_field_moved_through_a_conditional_of_the_destination_sees_the_old_value() {
+    let source = format!(
+        r#"module assignproject;
+{PAIRS}func mkP(): Pair {{
+    println("mk");
+    return Pair {{ a: stringOf("m1"), b: stringOf("m2") }};
+}}
+func proj(ok: bool, c: bool): void {{
+    let p: Pair = Pair {{ a: stringOf("a0"), b: stringOf("b0") }};
+    p = ok ? Pair {{ a: (c ? p : mkP()).a, b: note("y") }} : Pair {{ a: note("x"), b: note("z") }};
+    println($"proj {{p.a}} {{p.b}}");
+}}
+func main(): i32 {{
+    proj(true, true);
+    proj(true, false);
+    proj(false, true);
+    proj(false, false);
+    return 0;
+}}
+"#
+    );
+    let expected = "arm y\nproj a0 y\n\
+mk\narm y\nproj m1 y\n\
+arm x\narm z\nproj x z\n\
+arm x\narm z\nproj x z\n";
+    assert_case("assign-proj", &source, false, expected, 0);
+}
+
+/// The same move through a conditional of the destination and another
+/// binding: the chosen binding's field moves into the new value, the other
+/// binding keeps its value, and every string is released once.
+#[test]
+fn a_field_moved_through_a_conditional_of_the_destination_and_another_binding_sees_the_old_value() {
+    let source = format!(
+        r#"module assignprojother;
+{PAIRS}func proj(ok: bool, c: bool): void {{
+    let p: Pair = Pair {{ a: stringOf("a0"), b: stringOf("b0") }};
+    let q: Pair = Pair {{ a: stringOf("q1"), b: stringOf("q2") }};
+    p = ok ? Pair {{ a: (c ? p : q).a, b: note("y") }} : Pair {{ a: note("x"), b: note("z") }};
+    println($"proj {{p.a}} {{p.b}} {{q.b}}");
+}}
+func main(): i32 {{
+    proj(true, true);
+    proj(true, false);
+    proj(false, true);
+    proj(false, false);
+    return 0;
+}}
+"#
+    );
+    let expected = "arm y\nproj a0 y q2\n\
+arm y\nproj q1 y q2\n\
+arm x\narm z\nproj x z q2\n\
+arm x\narm z\nproj x z q2\n";
+    assert_case("assign-proj-other", &source, false, expected, 0);
+}
+
+/// Both moves through a conditional at counted handle fields: the
+/// assignment releases exactly the old contents and the fresh value's
+/// remainder that the new value does not take, and the scope end releases
+/// the rest once.
+#[test]
+fn a_counted_field_moved_through_a_conditional_of_the_destination_releases_each_value_once() {
+    let source = format!(
+        r#"module assignprojcount;
+import {{ println }} from std.io;
+{COUNTED}
+struct TP {{ a: Tok; b: Tok; }}
+func mkT(): TP {{
+    return TP {{ a: probe_tok_new(10), b: probe_tok_new(11) }};
+}}
+func fresh(ok: bool, c: bool): void {{
+    let t: TP = TP {{ a: probe_tok_new(1), b: probe_tok_new(2) }};
+    let before: i32 = probe_freed();
+    t = ok ? TP {{ a: (c ? t : mkT()).a, b: probe_tok_new(3) }} : TP {{ a: probe_tok_new(4), b: probe_tok_new(5) }};
+    println($"fresh {{probe_freed() - before}}");
+}}
+func other(ok: bool, c: bool): void {{
+    let t: TP = TP {{ a: probe_tok_new(1), b: probe_tok_new(2) }};
+    let u: TP = TP {{ a: probe_tok_new(6), b: probe_tok_new(7) }};
+    let before: i32 = probe_freed();
+    t = ok ? TP {{ a: (c ? t : u).a, b: probe_tok_new(3) }} : TP {{ a: probe_tok_new(4), b: probe_tok_new(5) }};
+    println($"other {{probe_freed() - before}}");
+}}
+func main(): i32 {{
+    let before: i32 = probe_freed();
+    fresh(true, true);
+    println($"end {{probe_freed() - before}}");
+    before = probe_freed();
+    fresh(true, false);
+    println($"end {{probe_freed() - before}}");
+    before = probe_freed();
+    fresh(false, true);
+    println($"end {{probe_freed() - before}}");
+    before = probe_freed();
+    other(true, true);
+    println($"end {{probe_freed() - before}}");
+    before = probe_freed();
+    other(true, false);
+    println($"end {{probe_freed() - before}}");
+    before = probe_freed();
+    other(false, false);
+    println($"end {{probe_freed() - before}}");
+    return 0;
+}}
+"#
+    );
+    let expected = "fresh 1\nend 3\nfresh 3\nend 5\nfresh 2\nend 4\n\
+other 1\nend 5\nother 2\nend 5\nother 2\nend 6\n";
+    assert_case("assign-proj-count", &source, true, expected, 0);
+}
+
+// ---------------------------------------------------------------------------
+// Writable lends of the destination.
+// ---------------------------------------------------------------------------
+
+/// The `borrow` callees the writable-lend cases call: each rewrites the
+/// lent pair's `b` and prints what it saw first.
+const BUMPS: &str = r#"func bump(borrow p: Pair): String {
+    println($"bump {p.a} {p.b}");
+    p.b = stringOf("new");
+    return stringOf("r");
+}
+func rebuild(borrow p: Pair): Pair {
+    println($"rebuild {p.a} {p.b}");
+    p.b = stringOf("new");
+    return Pair { a: stringOf("ra"), b: clone(p.b) };
+}
+"#;
+
+/// A chosen arm that lends the destination to a `borrow` callee rewriting
+/// its field, inside a literal arm and as the whole arm: the callee sees the
+/// old value, the new value holds what the arm built (the whole-arm callee
+/// returns the field it wrote), and the old value with the callee's field
+/// is released once; the other arm replaces both fields.
+#[test]
+fn a_writable_lend_of_the_destination_in_a_chosen_arm_runs_before_the_old_value_is_dropped() {
+    let source = format!(
+        r#"module lendwrite;
+{PAIRS}{BUMPS}func lit(ok: bool): void {{
+    let p: Pair = Pair {{ a: stringOf("a0"), b: stringOf("b0") }};
+    p = ok ? Pair {{ a: bump(p), b: note("n") }} : Pair {{ a: note("s"), b: note("t") }};
+    println($"lit {{p.a}} {{p.b}}");
+}}
+func call(ok: bool): void {{
+    let p: Pair = Pair {{ a: stringOf("a0"), b: stringOf("b0") }};
+    p = ok ? rebuild(p) : Pair {{ a: note("s"), b: note("t") }};
+    println($"call {{p.a}} {{p.b}}");
+}}
+func main(): i32 {{
+    lit(true);
+    lit(false);
+    call(true);
+    call(false);
+    return 0;
+}}
+"#
+    );
+    let expected = "bump a0 b0\narm n\nlit r n\n\
+arm s\narm t\nlit s t\n\
+rebuild a0 b0\ncall ra new\n\
+arm s\narm t\ncall s t\n";
+    assert_case("lend-write", &source, false, expected, 0);
+}
+
+/// The writable lend at counted handle fields: the callee releases the old
+/// field it replaces, the assignment releases the old value holding the
+/// callee's new field, and the scope end releases the new value, each once.
+#[test]
+fn a_counted_writable_lend_of_the_destination_in_a_chosen_arm_releases_each_value_once() {
+    let source = format!(
+        r#"module lendwritecount;
+import {{ println }} from std.io;
+{COUNTED}
+struct TP {{ a: Tok; b: Tok; }}
+func bumpT(borrow t: TP): Tok {{
+    t.b = probe_tok_new(9);
+    return probe_tok_new(8);
+}}
+func rebuildT(borrow t: TP): TP {{
+    t.b = probe_tok_new(9);
+    return TP {{ a: probe_tok_new(7), b: probe_tok_new(8) }};
+}}
+func lit(ok: bool): void {{
+    let t: TP = TP {{ a: probe_tok_new(1), b: probe_tok_new(2) }};
+    let before: i32 = probe_freed();
+    t = ok ? TP {{ a: bumpT(t), b: probe_tok_new(3) }} : TP {{ a: probe_tok_new(4), b: probe_tok_new(5) }};
+    println($"lit {{probe_freed() - before}}");
+}}
+func call(ok: bool): void {{
+    let t: TP = TP {{ a: probe_tok_new(1), b: probe_tok_new(2) }};
+    let before: i32 = probe_freed();
+    t = ok ? rebuildT(t) : TP {{ a: probe_tok_new(4), b: probe_tok_new(5) }};
+    println($"call {{probe_freed() - before}}");
+}}
+func main(): i32 {{
+    let before: i32 = probe_freed();
+    lit(true);
+    println($"end {{probe_freed() - before}}");
+    before = probe_freed();
+    lit(false);
+    println($"end {{probe_freed() - before}}");
+    before = probe_freed();
+    call(true);
+    println($"end {{probe_freed() - before}}");
+    before = probe_freed();
+    call(false);
+    println($"end {{probe_freed() - before}}");
+    return 0;
+}}
+"#
+    );
+    let expected = "lit 3\nend 5\nlit 2\nend 4\ncall 3\nend 5\ncall 2\nend 4\n";
+    assert_case("lend-write-count", &source, true, expected, 0);
+}
+
+/// A whole assignment whose right side is a call lending the destination to
+/// a `borrow` callee that rewrites its field, without a conditional: the
+/// callee sees the old value, the binding holds the returned value, and the
+/// old value with the callee's field is released once, at strings and at
+/// counted handles.
+#[test]
+fn a_writable_lend_of_the_destination_as_the_whole_right_side_runs_before_the_old_value_is_dropped() {
+    let source = format!(
+        r#"module lendwholecall;
+{PAIRS}{BUMPS}{COUNTED}
+struct TP {{ a: Tok; b: Tok; }}
+func rebuildT(borrow t: TP): TP {{
+    t.b = probe_tok_new(9);
+    return TP {{ a: probe_tok_new(7), b: probe_tok_new(8) }};
+}}
+func whole(): void {{
+    let p: Pair = Pair {{ a: stringOf("a0"), b: stringOf("b0") }};
+    p = rebuild(p);
+    println($"whole {{p.a}} {{p.b}}");
+}}
+func wholeT(): void {{
+    let t: TP = TP {{ a: probe_tok_new(1), b: probe_tok_new(2) }};
+    let before: i32 = probe_freed();
+    t = rebuildT(t);
+    println($"wholeT {{probe_freed() - before}}");
+}}
+func main(): i32 {{
+    whole();
+    let before: i32 = probe_freed();
+    wholeT();
+    println($"end {{probe_freed() - before}}");
+    return 0;
+}}
+"#
+    );
+    assert_case("lend-whole-call", &source, true, "rebuild a0 b0\nwhole ra new\nwholeT 3\nend 5\n", 0);
+}
+
+/// The controls: the same writable lend inside a literal assigned without a
+/// conditional, at strings and counted handles, and a `const` lend of the
+/// destination in a chosen arm, keep the same values and release every
+/// value once.
+#[test]
+fn a_writable_lend_without_a_conditional_and_a_const_lend_in_an_arm_keep_their_values() {
+    let source = format!(
+        r#"module lendwritecontrol;
+{PAIRS}{BUMPS}{COUNTED}
+struct TP {{ a: Tok; b: Tok; }}
+func bumpT(borrow t: TP): Tok {{
+    t.b = probe_tok_new(9);
+    return probe_tok_new(8);
+}}
+func look(const p: Pair): String {{
+    return clone(p.b);
+}}
+func again(const p: Pair): Pair {{
+    return Pair {{ a: clone(p.b), b: clone(p.a) }};
+}}
+func plain(): void {{
+    let p: Pair = Pair {{ a: stringOf("a0"), b: stringOf("b0") }};
+    p = Pair {{ a: bump(p), b: note("n") }};
+    println($"plain {{p.a}} {{p.b}}");
+}}
+func plainT(): void {{
+    let t: TP = TP {{ a: probe_tok_new(1), b: probe_tok_new(2) }};
+    let before: i32 = probe_freed();
+    t = TP {{ a: bumpT(t), b: probe_tok_new(3) }};
+    println($"plainT {{probe_freed() - before}}");
+}}
+func viewed(ok: bool): void {{
+    let p: Pair = Pair {{ a: stringOf("a0"), b: stringOf("b0") }};
+    p = ok ? Pair {{ a: look(p), b: note("n") }} : Pair {{ a: note("s"), b: note("t") }};
+    println($"const {{p.a}} {{p.b}}");
+    p = ok ? again(p) : Pair {{ a: note("s"), b: note("t") }};
+    println($"const {{p.a}} {{p.b}}");
+}}
+func main(): i32 {{
+    plain();
+    let before: i32 = probe_freed();
+    plainT();
+    println($"end {{probe_freed() - before}}");
+    viewed(true);
+    viewed(false);
+    return 0;
+}}
+"#
+    );
+    let expected = "bump a0 b0\narm n\nplain r n\n\
+plainT 3\nend 5\n\
+arm n\nconst b0 n\nconst n b0\n\
+arm s\narm t\nconst s t\narm s\narm t\nconst s t\n";
+    assert_case("lend-write-control", &source, true, expected, 0);
 }
