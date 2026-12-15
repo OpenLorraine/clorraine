@@ -84,7 +84,11 @@
 //! literal whose field is itself a conditional, computes the same value as
 //! the same expression in a function body. The globals hold only duplicable
 //! values, so every owned value the initializer makes is a temporary
-//! released exactly once before `main` runs.
+//! released exactly once before `main` runs. The same holds for a field
+//! read through a conditional of fresh calls (`(c ? mkQ(..) : mkQ(..)).p`)
+//! and stored into a struct literal the initializer lends to a call: the
+//! chosen call's field is used, and the rest of that call's value is
+//! released once.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -2837,4 +2841,100 @@ let h2: i32 = cntT(okF ? T { a: probe_tok_new(1) } : T { a: probe_tok_new(3) });
         r#"$"{g1} {g2} freed {probe_freed()} sum {h1 + h2}""#,
     );
     assert_case("init-plain", &source, true, "2 4 freed 2 sum 2\n", 0);
+}
+
+/// The structs and callees the projected-field initializer cases add: `mkQ`
+/// and `mkQT` make a fresh value whose `p` field is projected, and `cntK`
+/// and `cntKT` measure the literal the field is stored into.
+const PROJECTED: &str = r#"struct Q { p: P; s: String; }
+struct K { p: P; n: i32; }
+struct PT { a: Tok; }
+struct QT { p: PT; s: Tok; }
+struct KT { p: PT; n: i32; }
+func mkQ(t: str): Q {
+    return Q { p: P { a: stringOf(t) }, s: stringOf("s") };
+}
+func mkQT(id: i32): QT {
+    return QT { p: PT { a: probe_tok_new(id) }, s: probe_tok_new(id + 10) };
+}
+func cntK(k: K): i32 {
+    return i32(len(k.p.a)) * 10 + k.n;
+}
+func cntKT(k: KT): i32 {
+    return k.n;
+}
+"#;
+
+/// A field read through a conditional of fresh calls and stored into a
+/// struct literal an initializer lends to a call, written after and before
+/// the literal's other field, for both conditions: each global measures the
+/// chosen call's string (`dd` or `ooo`), and the chosen value is released
+/// once while the module initializes.
+#[test]
+fn an_initializer_storing_a_field_of_a_conditional_of_fresh_calls_computes_the_chosen_value() {
+    let source = init_program(
+        "initproj",
+        &format!(
+            r#"{PROJECTED}let g1: i32 = cntK(K {{ n: 1 + 1, p: (cT ? mkQ("dd") : mkQ("ooo")).p }});
+let g2: i32 = cntK(K {{ n: 1 + 1, p: (cF ? mkQ("dd") : mkQ("ooo")).p }});
+let g3: i32 = cntK(K {{ p: (cT ? mkQ("dd") : mkQ("ooo")).p, n: 1 + 1 }});
+let g4: i32 = cntK(K {{ p: (cF ? mkQ("dd") : mkQ("ooo")).p, n: 1 + 1 }});
+"#
+        ),
+        r#"$"{g1} {g2} {g3} {g4}""#,
+    );
+    assert_case("init-proj", &source, true, "22 32 22 32\n", 0);
+}
+
+/// The same initializers at counted handle fields: each makes exactly the
+/// chosen call's two handles and releases both exactly once before `main`.
+#[test]
+fn a_counted_initializer_storing_a_field_of_a_conditional_of_fresh_calls_releases_each_value_once() {
+    let source = init_program(
+        "initprojcount",
+        &format!(
+            r#"{PROJECTED}let g1: i32 = cntKT(KT {{ n: 1 + 1, p: (cT ? mkQT(1) : mkQT(2)).p }});
+let g2: i32 = cntKT(KT {{ n: 1 + 1, p: (cF ? mkQT(1) : mkQT(2)).p }});
+let g3: i32 = cntKT(KT {{ p: (cT ? mkQT(1) : mkQT(2)).p, n: 1 + 1 }});
+let g4: i32 = cntKT(KT {{ p: (cF ? mkQT(1) : mkQT(2)).p, n: 1 + 1 }});
+"#
+        ),
+        r#"$"freed {probe_freed()} sum {g1 + g2 + g3 + g4}""#,
+    );
+    assert_case("init-proj-count", &source, true, "freed 8 sum 8\n", 0);
+}
+
+/// The control: the same expressions in function bodies, called from each
+/// initializer with the condition as an argument, compute the same values
+/// and release each string and handle once before `main`.
+#[test]
+fn an_initializer_calling_a_function_that_stores_the_projected_field_computes_the_chosen_value() {
+    let source = init_program(
+        "initprojfn",
+        &format!(
+            r#"{PROJECTED}func first(c: bool): i32 {{
+    return cntK(K {{ n: 1 + 1, p: (c ? mkQ("dd") : mkQ("ooo")).p }});
+}}
+func last(c: bool): i32 {{
+    return cntK(K {{ p: (c ? mkQ("dd") : mkQ("ooo")).p, n: 1 + 1 }});
+}}
+func firstT(c: bool): i32 {{
+    return cntKT(KT {{ n: 1 + 1, p: (c ? mkQT(1) : mkQT(2)).p }});
+}}
+func lastT(c: bool): i32 {{
+    return cntKT(KT {{ p: (c ? mkQT(1) : mkQT(2)).p, n: 1 + 1 }});
+}}
+let g1: i32 = first(true);
+let g2: i32 = first(false);
+let g3: i32 = last(true);
+let g4: i32 = last(false);
+let h1: i32 = firstT(true);
+let h2: i32 = firstT(false);
+let h3: i32 = lastT(true);
+let h4: i32 = lastT(false);
+"#
+        ),
+        r#"$"{g1} {g2} {g3} {g4} freed {probe_freed()} sum {h1 + h2 + h3 + h4}""#,
+    );
+    assert_case("init-proj-fn", &source, true, "22 32 22 32 freed 8 sum 8\n", 0);
 }
