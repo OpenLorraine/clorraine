@@ -202,3 +202,90 @@ fn the_temporaries_of_a_lent_subtree_without_their_slots_are_reported() {
         assert_eq!(subtree_caught(global, expr, true), Invariant::MissingDrop, "{global}");
     }
 }
+
+const NESTED: &str = r#"module t;
+import { String, stringOf } from std.text;
+struct P { a: String; }
+struct K { p: P; n: i32; }
+struct Q { p: P; s: String; }
+struct A { xs: String[2]; s: String; }
+func note(t: str): String { return stringOf(t); }
+func mkP(t: str): P { return P { a: stringOf(t) }; }
+func mkQ(): Q { return Q { p: P { a: stringOf("qa") }, s: stringOf("qs") }; }
+func cntP(p: P): i32 { return i32(len(p.a)); }
+func pickP(take p: P, n: i32): P { return p; }
+func eatP(take p: P): i32 { return i32(len(p.a)); }
+func eatK(take k: K): i32 { return i32(len(k.p.a)) + k.n; }
+func eatA(take a: A): i32 { return i32(len(a.xs[0])) + i32(len(a.s)); }
+func cntK(k: K): i32 { return i32(len(k.p.a)) + k.n; }
+func cntA(a: A): i32 { return i32(len(a.xs[0])) + i32(len(a.s)); }
+let gG: i32 = eatK(K { p: pickP(mkP("a"), cntP(mkP("b"))), n: 1 });
+let gH: i32 = eatP(pickP(mkP("a"), cntP(mkP("b"))));
+let gI: i32 = eatA(A { xs: [mkQ().s, note("x")], s: note("s") });
+let gJ: i32 = eatA(A { xs: [cntP(mkP("b")) > 0 ? note("x") : note("z"), note("y")], s: note("s") });
+let lG: i32 = cntK(K { p: pickP(mkP("a"), cntP(mkP("b"))), n: 1 });
+let lH: i32 = cntP(pickP(mkP("a"), cntP(mkP("b"))));
+let lI: i32 = cntA(A { xs: [mkQ().s, note("x")], s: note("s") });
+let lJ: i32 = cntA(A { xs: [cntP(mkP("b")) > 0 ? note("x") : note("z"), note("y")], s: note("s") });
+func main(): i32 { return gG + gH + gI + gJ + lG + lH + lI + lJ - 18; }
+"#;
+
+/// The report for `global` of `NESTED` with the slots of `expr` dropped.
+fn nested_caught(global: &'static str, expr: &'static str) -> Invariant {
+    let result = seeded(NESTED, |_| {}, move |_, plan| {
+        let init = plan.initializers_mut().iter_mut().find(|init| init.global == global).expect("the binding");
+        let dropped: Vec<_> = init
+            .slots()
+            .iter()
+            .filter(|slot| NESTED.get(slot.span.start as usize..slot.span.end as usize) == Some(expr))
+            .map(|slot| slot.id.clone())
+            .collect();
+        assert!(!dropped.is_empty(), "{global} has a slot for `{expr}`");
+        init.slots_mut().retain(|slot| !dropped.contains(&slot.id));
+        init.releases_mut().retain(|id| !dropped.contains(id));
+    });
+    let violation = result.expect_err("the change must fail verification");
+    assert_eq!(violation.function, format!("t::{global}"), "the report names the binding");
+    violation.invariant
+}
+
+/// A temporary lent to a call in an owned field of a taken literal, lent
+/// inside an argument of the call whose result is taken, a fresh struct's
+/// field moved into an array element of a taken literal, and a temporary
+/// in a condition inside such an element verify as the known leak of #110
+/// while the plan pins the `take` argument.
+#[test]
+fn the_nested_temporaries_of_a_taken_subtree_verify_as_the_known_leak() {
+    clean(NESTED);
+}
+
+/// Without the pinned argument each shape is reported.
+#[test]
+fn the_nested_temporaries_of_a_taken_subtree_without_the_pin_are_reported() {
+    clean(NESTED);
+    for (global, expr) in [
+        ("gG", r#"K { p: pickP(mkP("a"), cntP(mkP("b"))), n: 1 }"#),
+        ("gH", r#"pickP(mkP("a"), cntP(mkP("b")))"#),
+        ("gI", r#"A { xs: [mkQ().s, note("x")], s: note("s") }"#),
+        ("gJ", r#"A { xs: [cntP(mkP("b")) > 0 ? note("x") : note("z"), note("y")], s: note("s") }"#),
+    ] {
+        assert_eq!(nested_caught(global, expr), Invariant::MissingDrop, "{global}");
+    }
+}
+
+/// The neighbours that are not #110: the same temporaries lent outside a
+/// `take` argument are released, and without their slots each is reported
+/// (the struct whose field moves out also has that field's emptying
+/// recorded at the slot, which the plan's own records then lack).
+#[test]
+fn the_nested_temporaries_of_a_lent_value_without_their_slots_are_reported() {
+    clean(NESTED);
+    for (global, expr, invariant) in [
+        ("lG", r#"mkP("b")"#, Invariant::MissingDrop),
+        ("lH", r#"mkP("b")"#, Invariant::MissingDrop),
+        ("lI", "mkQ()", Invariant::InvalidCleanupContinuation),
+        ("lJ", r#"mkP("b")"#, Invariant::MissingDrop),
+    ] {
+        assert_eq!(nested_caught(global, expr), invariant, "{global}");
+    }
+}

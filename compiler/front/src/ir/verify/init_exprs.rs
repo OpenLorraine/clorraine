@@ -35,13 +35,15 @@
 //!   (`eatP(mkQ2().q.p)`), and reached through the arms of a conditional
 //!   the formal consumes (`eatP(ok ? mkQ().p : mkQ2().q.p)`) the
 //!   conditional is pinned instead. Inside a pinned `take` argument
-//!   (through conditional arms and the owned fields of literals), the plan
-//!   also leaves unreleased what a non-owning field of a literal or the
-//!   condition of a conditional lends (`eatK(K { p: …, n: cntP(mkP("b")) })`,
-//!   `eatP(cntP(mkP("b")) > 0 ? … : …)`), a fresh struct one field of which
-//!   moves into a literal (`eatK(K { p: mkQ().p, n: 1 })`), and the chosen
-//!   struct of a conditional of fresh calls one field of which is taken or
-//!   moved (`eatP((ok ? mkQ() : mkQ()).p)`).
+//!   (through conditional arms and the owned fields and elements of
+//!   literals), the plan also leaves unreleased what a non-owning field of
+//!   a literal, the condition of a conditional, or a call the argument is or
+//!   moves into lends (`eatK(K { p: …, n: cntP(mkP("b")) })`,
+//!   `eatP(cntP(mkP("b")) > 0 ? … : …)`, `eatP(pickP(mkP("a"),
+//!   cntP(mkP("b"))))`), a fresh struct one field of which moves into a
+//!   literal or array element (`eatK(K { p: mkQ().p, n: 1 })`), and the
+//!   chosen struct of a conditional of fresh calls one field of which is
+//!   taken or moved (`eatP((ok ? mkQ() : mkQ()).p)`).
 //! - a fresh struct one field of which a view binding keeps without the
 //!   struct being released, the known leak of issue #108, is retained: the
 //!   field read in a call argument whose result the binding keeps, in an
@@ -287,13 +289,9 @@ impl Binding<'_> {
 
     /// Visits a literal's parts, each with its fate and whether it moves
     /// into the literal; a lent literal owes itself, or every owned part it
-    /// holds.
-    fn literal(&mut self, expr: &Expr, fate: Fate, moving: Option<Option<String>>, parts: Vec<(&Expr, Fate, bool)>) {
-        self.literal_in(expr, fate, moving, parts, None);
-    }
-
-    /// [`Self::literal`] for a literal inside the `take` argument at
-    /// `taken`, when it is one.
+    /// holds. Inside the `take` argument at `taken`, the owned parts move on
+    /// with the argument and what the others lend is left unreleased with
+    /// it.
     fn literal_in(&mut self, expr: &Expr, fate: Fate, moving: Option<Option<String>>, parts: Vec<(&Expr, Fate, bool)>, taken: Option<u32>) {
         let owed = self.owed(expr, fate);
         let start = self.lent.len();
@@ -423,6 +421,14 @@ impl Binding<'_> {
                     let receiver = if fates.len() == args.len() + 1 { fates[0] } else { Fate::Unknown };
                     self.visit(base, receiver);
                 }
+                // A call a `take` argument is, one moving into a literal it
+                // consumes, or one lent to the call whose result it takes,
+                // leaves what it lends unreleased with the argument (#110).
+                let lends_in = match fate {
+                    Fate::Taken | Fate::Moved => taken_arg,
+                    Fate::Unreleased(at) => Some(at),
+                    _ => None,
+                };
                 let offset = fates.len().saturating_sub(args.len());
                 for (index, arg) in args.iter().enumerate() {
                     let fate = fates.get(offset + index).copied().unwrap_or(Fate::Unknown);
@@ -431,6 +437,7 @@ impl Binding<'_> {
                     }
                     match self.unreleased_root(&arg.value, fate) {
                         Some(root) => self.visit(root, Fate::Kept),
+                        None if fate == Fate::Lent => self.visit_unreleased(&arg.value, fate, lends_in),
                         None => self.visit(&arg.value, fate),
                     }
                 }
@@ -482,7 +489,10 @@ impl Binding<'_> {
                     })
                     .collect();
                 let rows = std::mem::replace(&mut self.in_rows, true);
-                self.literal(expr, fate, moving, parts);
+                // The elements of an array a `take` argument consumes move
+                // on with the argument, as a struct literal's fields do.
+                let taken = taken_arg.filter(|_| matches!(fate, Fate::Taken | Fate::Moved));
+                self.literal_in(expr, fate, moving, parts, taken);
                 self.in_rows = rows;
             }
             // A field read through a struct conditional of fresh calls that
