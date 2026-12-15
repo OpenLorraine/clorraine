@@ -240,10 +240,11 @@ impl<'r, 'c> SiteRun<'r, 'c> {
     /// a discarded struct conditional that cannot store its arms in the
     /// discard's destination (an arm is an already filled temporary or reads
     /// an owning place), where the emitter evaluates each arm's guards only,
-    /// and that the guard walk does not reach (`guard_unwritten_fills`: a
-    /// fill outside any filled value, in a `?:` arm or the right side of a
-    /// `&&` or `||`). The plan must say so with no work; every other fill is
-    /// written.
+    /// or inside a discarded literal with no destination of its own, whose
+    /// guards only run, and that the guard walk does not reach
+    /// (`guard_unwritten_fills`: a fill outside any filled value, in a `?:`
+    /// arm or the right side of a `&&` or `||`). The plan must say so with no
+    /// work; every other fill is written.
     fn unwritten(&self, path: &[u32], ops: &[Operation]) -> bool {
         let Position::Statement(index) = self.root.position else {
             return false;
@@ -251,6 +252,20 @@ impl<'r, 'c> SiteRun<'r, 'c> {
         let crate::ir::Statement::Discard { value } = &self.checker.graph.blocks[self.root.block].statements[index].statement else {
             return false;
         };
+        let guards_only = match &value.kind {
+            ValueKind::StructLit { fields, .. } => !self.literal_has_destination(fields),
+            ValueKind::ArrayLit { .. } => true,
+            _ => false,
+        };
+        if guards_only {
+            return match path {
+                [0, relative @ ..] => {
+                    crate::ir::guard_unwritten_fills(value).iter().any(|skipped| skipped.as_slice() == relative)
+                        && ops == [Operation::NoWork]
+                }
+                _ => false,
+            };
+        }
         let ValueKind::Conditional { then_value, else_value, .. } = &value.kind else {
             return false;
         };
@@ -263,6 +278,38 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             && !(self.discard_arm_safe(then_value) && self.discard_arm_safe(else_value))
             && crate::ir::guard_unwritten_fills(value_arm).iter().any(|skipped| skipped.as_slice() == relative)
             && ops == [Operation::NoWork]
+    }
+
+    /// True when a discarded literal is built in a destination of its own: a
+    /// field is a fixed array filled by a call or a conditional, or a nested
+    /// literal or array element has one.
+    fn literal_has_destination(&self, fields: &[(String, Value)]) -> bool {
+        fields.iter().any(|(_, field)| {
+            if self.checker.slots.value_type(field).is_fixed_array()
+                && matches!(field.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Conditional { .. })
+            {
+                return true;
+            }
+            match &field.kind {
+                ValueKind::StructLit { fields, .. } => self.literal_has_destination(fields),
+                ValueKind::ArrayLit { elements, fill } => {
+                    elements.iter().chain(fill.as_deref()).any(|element| self.element_has_destination(element))
+                }
+                _ => false,
+            }
+        })
+    }
+
+    /// True when an array-literal element, or an arm of a conditional one,
+    /// is a literal that [`Self::literal_has_destination`].
+    fn element_has_destination(&self, element: &Value) -> bool {
+        match &element.kind {
+            ValueKind::StructLit { fields, .. } => self.literal_has_destination(fields),
+            ValueKind::Conditional { then_value, else_value, .. } => {
+                self.element_has_destination(then_value) || self.element_has_destination(else_value)
+            }
+            _ => false,
+        }
     }
 
     /// True when a discarded struct conditional's arm can be stored in the

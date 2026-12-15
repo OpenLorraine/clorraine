@@ -60,6 +60,22 @@ impl Planner<'_, '_, '_> {
                 }
             }
         }
+        // A discarded literal with no statement-local destination runs only
+        // its guards, so a fill the guard walk does not reach (inside a
+        // field's conditional arm, for one) is never written either (#312).
+        let guards_only = match &value.kind {
+            ValueKind::StructLit { fields, .. } => !self.field_needs_stores(fields),
+            ValueKind::ArrayLit { .. } => true,
+            _ => false,
+        };
+        if guards_only {
+            let value_site = Planner::operand(site, &[0]);
+            for relative in crate::ir::guard_unwritten_fills(value) {
+                let mut path = value_site.path.clone();
+                path.extend(relative);
+                self.unwritten_fills.insert(Planner::operand(site, &path));
+            }
+        }
         if !self.discard_has_destination(value, &ty) {
             return Ok(Vec::new());
         }

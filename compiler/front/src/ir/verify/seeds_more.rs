@@ -145,6 +145,55 @@ fn fills_the_emitter_writes_planned_as_no_work_are_reported() {
     caught(result, "t::d");
 }
 
+const DISCARDED_LITERAL: &str = r#"module t;
+import { String, stringOf } from std.text;
+struct P { a: String; }
+struct K { p: P; n: i32; }
+struct W { k: K; s: String; }
+struct V { w: W; m: String; n: i32; }
+func mkP(t: str): P { return P { a: stringOf(t) }; }
+func cntP(p: P): i32 { return i32(len(p.a)); }
+func d(c: bool): i32 {
+    let y: String = stringOf("y");
+    V { m: stringOf("m"), w: c ? W { k: K { p: c ? mkP("c") : mkP("o"), n: cntP(mkP("n")) }, s: y } : W { k: K { p: mkP("e"), n: 2 }, s: stringOf("e") }, n: cntP(mkP("t")) };
+    return 0;
+}
+func main(): i32 { return d(true) + d(false); }
+"#;
+
+/// A discarded literal with no destination of its own runs only its guards,
+/// so the fills inside its field's conditional arms are never written
+/// (#312). The planner plans exactly the fills the shared guard walk
+/// skips as no work, and the verifier, which takes the same fills as
+/// unwritten, accepts the plan; with either side alone the skipped fill is
+/// a `missing drop` or a planned release the emitter never writes.
+#[test]
+fn a_discarded_literal_plans_no_work_exactly_for_the_fills_its_guards_skip() {
+    clean(DISCARDED_LITERAL);
+    let result = seeded(DISCARDED_LITERAL, |_| {}, |fixture, plan| {
+        let graph = fixture.graph("t::d");
+        let discard = sites(graph, |statement| matches!(statement, Statement::Discard { .. }));
+        let Some(Statement::Discard { value }) = graph.blocks[discard[0].block].statements.iter().map(|instr| &instr.statement).find(|statement| matches!(statement, Statement::Discard { .. })) else {
+            unreachable!()
+        };
+        let unwritten = crate::ir::guard_unwritten_fills(value);
+        assert!(!unwritten.is_empty(), "the field's arms hold fills the guard walk skips");
+        let mut fills = Vec::new();
+        for_each_operand(graph, |site, operand| {
+            if site.block == discard[0].block && site.position == discard[0].position && matches!(operand.kind, ValueKind::Materialize { .. }) {
+                fills.push(site.clone());
+            }
+        });
+        assert!(fills.len() > unwritten.len(), "a fill the guard walk reaches is written: {fills:?}");
+        for site in &fills {
+            let skipped = unwritten.iter().any(|relative| site.path.len() == relative.len() + 1 && site.path[1..] == relative[..]);
+            let planned = ops(fixture, plan, "t::d", site).clone();
+            assert_eq!(planned == [Operation::NoWork], skipped, "{site:?}: {planned:?}");
+        }
+    });
+    assert!(result.is_ok(), "the unchanged plan verifies clean: {result:?}");
+}
+
 const VIEW_SELECTS: [(&str, &str); 2] = [
     ("v1", r#"module t;
 import { String, stringOf } from std.text;

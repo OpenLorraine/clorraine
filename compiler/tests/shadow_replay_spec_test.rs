@@ -2265,6 +2265,43 @@ func main(): i32 {
 }
 "#,
     ),
+    (
+        "discarded_literal_owning_conditional_field",
+        r#"module probe.discardedliteralowningconditionalfield;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct P { a: String; }
+struct K { p: P; n: i32; }
+struct W { k: K; s: String; }
+struct V { w: W; m: String; }
+struct U { v: V; z: String; }
+struct W3 { k: K; s: String; t: String; }
+struct V3 { w: W3; m: String; }
+func say(t: str): String { println($"say {t}"); return stringOf(t); }
+func sayP(t: str): P { println($"sayP {t}"); return P { a: stringOf(t) }; }
+func cntP(p: P): i32 { return i32(len(p.a)); }
+func note(t: str): String { return stringOf(t); }
+func mkP(t: str): P { return P { a: stringOf(t) }; }
+func run0(c: bool): void { let y22: String = note("y"); V { m: say("a"), w: c ? W { k: K { p: c ? P { a: say("c") } : P { a: say("o") }, n: cntP(sayP("c")) }, s: y22 } : W { k: K { p: sayP("e"), n: 2 }, s: say("e") } }; println("d"); }
+func run1(c: bool): void { let y: String = say("y"); V { m: say("m"), w: c ? W { k: K { p: sayP("p"), n: 1 }, s: y } : W { k: K { p: sayP("e"), n: 2 }, s: say("e") } }; }
+func run2(c: bool): void { let y: String = say("y"); V { m: say("m"), w: c ? W { k: K { p: c ? P { a: say("c") } : P { a: say("o") }, n: 1 }, s: y } : W { k: K { p: sayP("e"), n: 2 }, s: say("e") } }; }
+func run3(c: bool): void { let y: String = say("y"); V { m: say("m"), w: c ? W { k: K { p: sayP("p"), n: 1 }, s: say("s") } : W { k: K { p: sayP("e"), n: 2 }, s: y } }; }
+func run4(c: bool): void { let y: String = say("y"); V { m: say("m"), w: c ? W { k: K { p: c ? P { a: say("c") } : P { a: say("o") }, n: 1 }, s: say("s") } : W { k: K { p: sayP("e"), n: 2 }, s: y } }; }
+func main(): i32 {
+    run0(true);
+    run0(false);
+    run1(true);
+    run1(false);
+    run2(true);
+    run2(false);
+    run3(true);
+    run3(false);
+    run4(true);
+    run4(false);
+    return 0;
+}
+"#,
+    ),
 ];
 
 /// A loop whose step clause calls a function, with an owned `String`
