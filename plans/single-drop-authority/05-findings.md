@@ -3302,3 +3302,37 @@ store. The `seeds_more.rs` #312 test still passes.
 
 Known limitations: unchanged. The verifier runs in debug builds only, and
 #330 stays open until the owner closes it.
+
+## Phase 5 checkpoint (5.3.1)
+
+- **Controls:** `ir_verifier_impl_test` holds the determinism control (three
+  identical verdicts and forced-fault texts), the bounded-work controls (12
+  nested owning loops, 50 versus 100 sequential loops, a 16-clause state
+  machine, 12 versus 24 `if` arms) and the `verify_program` entry-point case;
+  6/6.
+- **Shadow with verification active:** every debug compile in the workspace
+  run, the embedded sweep (10,654 jobs, both helper modes), the four-profile
+  corpus (2,133 jobs) and fuzz 0-255 (2,048 jobs) ran the verifier with the
+  comparison on: 0 verifier reports, 0 differences.
+- **Review:** the semantics reviewer's last round of `e6308b1d..4c843555` plus
+  the #312 wording (`0049593d`, `31f566bb`) answered the switch-gate question
+  "no" and closed with "review clean"; the correctness reviewer had cleared
+  `eacbf0cb` with no findings, and every later round was re-checked by the
+  semantics reviewer with fresh hunts. The memory-safety audit
+  (`d67c0f4e..1b37e89d`) and the emission-integrity audit
+  (`d67c0f4e..3558d63f`) found no defect in the range; their pre-existing
+  findings became #325 and the writable-lend rounds.
+- **Owner-approved C changes in the phase:** #322, #324, #325 and #329 (each
+  changes C only in its own shapes; the corpus emission diff stayed identical
+  throughout), plus the fixed-array parameter marker (C that failed the strict
+  build). Mirrored documented defects: #110, #108, #109, #312, #323, #326;
+  #327 is verifier-blocked and does not hold the switch. Issues filed in the
+  phase: #322-#330.
+- **Gate:** `make gate BASE=cccac92e` passed at `7a0e8ae5` (check, ubsan, asan,
+  corpus-amiga, differential); the later #312 wording passed its
+  `docs_guide_spec_test` leg.
+- **File size:** keep-whole verdicts recorded for `ir/actions.rs`, `ir.rs`, both
+  shadow modules, the ALLOWLIST, `verify/init_exprs.rs` and the four verifier
+  and correction test files; the legacy printer and lowering files
+  (`program.rs`, `function.rs`, `codegen.rs`, `own.rs`, `types/table.rs`) stay
+  deferred until after the authority switch, as at phase 4.
