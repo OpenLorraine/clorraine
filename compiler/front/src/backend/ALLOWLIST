@@ -31,14 +31,14 @@
 # count raw drops 1
 # count raw order 5
 # count raw printer 52
-# count raw ir 55
+# count raw ir 86
 # count variant order 4
 # count variant printer 96
-# count variant ir 144
+# count variant ir 184
 # count member drops 3
 # count member order 17
 # count member printer 203
-# count member ir 252
+# count member ir 369
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -826,6 +826,7 @@ function printer backend::types::type_key
 function printer backend::types::view_element
 function printer backend::types::view_member_ty
 function printer backend::types::view_type
+
 raw order backend::types::CaptureInfo
 raw printer backend::types::CaptureMode
 raw ir backend::types::ClosureTy
@@ -847,6 +848,67 @@ raw ir backend::ir::Position
 raw ir backend::ir::SiteIndex
 raw ir backend::types::Ty
 raw ir backend::types::TyKind
+raw ir backend::ir::ActionPlan
+
+raw ir backend::ir::ArmEntry
+
+raw ir backend::ir::ArmPlan
+
+raw ir backend::ir::BodyPlan
+
+raw ir backend::ir::CallKind
+
+raw ir backend::ir::CleanupStep
+
+raw ir backend::ir::ConditionalPlan
+
+raw ir backend::ir::Deleter
+
+raw ir backend::ir::ExitCleanup
+
+raw ir backend::ir::FieldRange
+
+raw ir backend::ir::HelperFamily
+
+raw ir backend::ir::HelperKey
+
+raw ir backend::ir::InitCall
+
+raw ir backend::ir::InitClear
+
+raw ir backend::ir::InitSave
+
+raw ir backend::ir::InitSlot
+
+raw ir backend::ir::InitializerPlan
+
+raw ir backend::ir::Occurrence
+
+raw ir backend::ir::Operation
+
+raw ir backend::ir::ParameterForm
+
+raw ir backend::ir::ProgramPoint
+
+raw ir backend::ir::Recipe
+
+raw ir backend::ir::RecipeId
+
+raw ir backend::ir::RecipeKind
+
+raw ir backend::ir::ResultContinuation
+
+raw ir backend::ir::SlotId
+
+raw ir backend::ir::SlotKind
+
+raw ir backend::ir::SlotOrigin
+
+raw ir backend::ir::SupersedeGate
+
+raw ir backend::ir::Target
+raw ir backend::ir::ParameterForms
+
 variant printer backend::types::CaptureMode::Copy
 variant printer backend::types::CaptureMode::ReadOnlyBorrow
 variant printer backend::types::CaptureMode::WriteBorrow
@@ -879,6 +941,86 @@ variant ir backend::types::TyKind::Str
 variant ir backend::types::TyKind::Struct
 variant ir backend::types::TyKind::Unknown
 variant ir backend::types::TyKind::Void
+variant ir backend::ir::ArmEntry::Restore
+
+variant ir backend::ir::ArmEntry::RestoreWhenSameAddress
+
+variant ir backend::ir::ArmEntry::Transfer
+
+variant ir backend::ir::CallKind::Closure
+
+variant ir backend::ir::CallKind::Indirect
+
+variant ir backend::ir::CallKind::Named
+
+variant ir backend::ir::CleanupStep::Defer
+
+variant ir backend::ir::CleanupStep::Drop
+
+variant ir backend::ir::Deleter::Builtin
+
+variant ir backend::ir::Deleter::Ffi
+
+variant ir backend::ir::Deleter::Native
+
+variant ir backend::ir::HelperFamily::Array
+
+variant ir backend::ir::HelperFamily::Struct
+
+variant ir backend::ir::Operation::Clear
+
+variant ir backend::ir::Operation::CompareAddresses
+
+variant ir backend::ir::Operation::NoWork
+
+variant ir backend::ir::Operation::Release
+
+variant ir backend::ir::Operation::ReleaseSaved
+
+variant ir backend::ir::Operation::SaveOld
+
+variant ir backend::ir::Operation::Stage
+
+variant ir backend::ir::Operation::Store
+
+variant ir backend::ir::ParameterForm::ByPointer
+
+variant ir backend::ir::ParameterForm::ByValue
+
+variant ir backend::ir::RecipeKind::Box
+
+variant ir backend::ir::RecipeKind::FixedArray
+
+variant ir backend::ir::RecipeKind::Growable
+
+variant ir backend::ir::RecipeKind::Handle
+
+variant ir backend::ir::RecipeKind::Struct
+
+variant ir backend::ir::SlotKind::Adopted
+
+variant ir backend::ir::SlotKind::Owned
+
+variant ir backend::ir::SlotKind::Retained
+
+variant ir backend::ir::SlotOrigin::Binding
+
+variant ir backend::ir::SlotOrigin::Pin
+
+variant ir backend::ir::SlotOrigin::Residual
+
+variant ir backend::ir::SupersedeGate::AfterDeferredStore
+
+variant ir backend::ir::SupersedeGate::Always
+
+variant ir backend::ir::Target::Place
+
+variant ir backend::ir::Target::Pointee
+
+variant ir backend::ir::Target::Saved
+
+variant ir backend::ir::Target::Temp
+
 member order backend::types::CaptureInfo::mode
 member order backend::types::CaptureInfo::name
 member order backend::types::CaptureInfo::ty
@@ -969,3 +1111,233 @@ member ir backend::types::Ty::usize_ty
 member ir backend::types::Ty::void
 member ir backend::types::TyKind::Array::element
 member ir backend::types::TyKind::Array::extents
+member ir backend::ir::ActionPlan::bodies
+
+member ir backend::ir::ActionPlan::bodies_mut
+
+member ir backend::ir::ActionPlan::helpers
+
+member ir backend::ir::ActionPlan::initializers
+
+member ir backend::ir::ActionPlan::initializers_mut
+
+member ir backend::ir::ActionPlan::module_releases
+
+member ir backend::ir::ActionPlan::recipes
+
+member ir backend::ir::ArmPlan::arm
+
+member ir backend::ir::ArmPlan::destination_store
+
+member ir backend::ir::ArmPlan::entry
+
+member ir backend::ir::ArmPlan::fields
+
+member ir backend::ir::ArmPlan::inner
+
+member ir backend::ir::ArmPlan::nested_work_position
+
+member ir backend::ir::ArmPlan::operations
+
+member ir backend::ir::BodyPlan::cleanups
+
+member ir backend::ir::BodyPlan::conditional
+
+member ir backend::ir::BodyPlan::conditional_sites
+
+member ir backend::ir::BodyPlan::drop_registration
+
+member ir backend::ir::BodyPlan::field_ranges
+
+member ir backend::ir::BodyPlan::hidden_result
+
+member ir backend::ir::BodyPlan::is_drop
+
+member ir backend::ir::BodyPlan::operations
+
+member ir backend::ir::BodyPlan::operations_mut
+
+member ir backend::ir::BodyPlan::parameter_forms
+
+member ir backend::ir::BodyPlan::result_continuation
+
+member ir backend::ir::BodyPlan::sites
+
+member ir backend::ir::CleanupStep::Defer::block
+
+member ir backend::ir::CleanupStep::Defer::end
+
+member ir backend::ir::CleanupStep::Defer::order
+
+member ir backend::ir::ConditionalPlan::arms
+
+member ir backend::ir::ConditionalPlan::consumed_range
+
+member ir backend::ir::Deleter::Ffi::name
+
+member ir backend::ir::Deleter::Native::module
+
+member ir backend::ir::Deleter::Native::name
+
+member ir backend::ir::ExitCleanup::at
+
+member ir backend::ir::ExitCleanup::marker
+
+member ir backend::ir::ExitCleanup::scope
+
+member ir backend::ir::ExitCleanup::steps
+
+member ir backend::ir::FieldRange::end
+
+member ir backend::ir::FieldRange::path
+
+member ir backend::ir::FieldRange::start
+
+member ir backend::ir::HelperKey::family
+
+member ir backend::ir::HelperKey::key
+
+member ir backend::ir::InitCall::arguments
+
+member ir backend::ir::InitCall::formals
+
+member ir backend::ir::InitCall::kind
+
+member ir backend::ir::InitCall::modes
+
+member ir backend::ir::InitCall::receiver_offset
+
+member ir backend::ir::InitCall::span
+
+member ir backend::ir::InitClear::guard
+
+member ir backend::ir::InitClear::path
+
+member ir backend::ir::InitClear::slot
+
+member ir backend::ir::InitSave::after
+
+member ir backend::ir::InitSave::guard
+
+member ir backend::ir::InitSave::released
+
+member ir backend::ir::InitSave::ty
+
+member ir backend::ir::InitSlot::id
+
+member ir backend::ir::InitSlot::kind
+
+member ir backend::ir::InitSlot::origin
+
+member ir backend::ir::InitSlot::recipe
+
+member ir backend::ir::InitSlot::span
+
+member ir backend::ir::InitSlot::ty
+
+member ir backend::ir::InitializerPlan::calls
+
+member ir backend::ir::InitializerPlan::clears
+
+member ir backend::ir::InitializerPlan::global
+
+member ir backend::ir::InitializerPlan::keeps_owners
+
+member ir backend::ir::InitializerPlan::kept
+
+member ir backend::ir::InitializerPlan::module
+
+
+member ir backend::ir::InitializerPlan::occurrences
+
+member ir backend::ir::InitializerPlan::registered
+
+member ir backend::ir::InitializerPlan::releases
+
+member ir backend::ir::InitializerPlan::releases_mut
+
+member ir backend::ir::InitializerPlan::retains
+
+member ir backend::ir::InitializerPlan::saves
+
+member ir backend::ir::InitializerPlan::slots
+
+member ir backend::ir::InitializerPlan::slots_mut
+
+member ir backend::ir::Occurrence::modes
+
+member ir backend::ir::Occurrence::release
+
+member ir backend::ir::Occurrence::ty
+
+member ir backend::ir::Operation::Clear::target
+
+member ir backend::ir::Operation::CompareAddresses::source
+
+member ir backend::ir::Operation::CompareAddresses::target
+
+member ir backend::ir::Operation::Release::recipe
+
+member ir backend::ir::Operation::Release::target
+
+member ir backend::ir::Operation::ReleaseSaved::recipe
+
+member ir backend::ir::Operation::ReleaseSaved::slot
+
+member ir backend::ir::Operation::SaveOld::slot
+
+member ir backend::ir::Operation::SaveOld::target
+
+member ir backend::ir::Operation::Stage::slot
+
+member ir backend::ir::Operation::Store::target
+
+member ir backend::ir::Operation::Store::transfer
+
+member ir backend::ir::ProgramPoint::block
+
+member ir backend::ir::ProgramPoint::index
+
+member ir backend::ir::Recipe::expression
+
+member ir backend::ir::Recipe::helper
+
+member ir backend::ir::Recipe::kind
+
+member ir backend::ir::Recipe::ty
+
+member ir backend::ir::RecipeId::0
+
+member ir backend::ir::RecipeKind::Box::element
+
+member ir backend::ir::RecipeKind::FixedArray::element
+
+member ir backend::ir::RecipeKind::FixedArray::extents
+
+member ir backend::ir::RecipeKind::FixedArray::ty
+
+member ir backend::ir::RecipeKind::Growable::element
+
+member ir backend::ir::RecipeKind::Growable::ty
+
+member ir backend::ir::RecipeKind::Handle::deleter
+
+member ir backend::ir::RecipeKind::Struct::fields
+
+member ir backend::ir::RecipeKind::Struct::ty
+
+member ir backend::ir::ResultContinuation::gate
+
+member ir backend::ir::ResultContinuation::recipe
+
+member ir backend::ir::SlotId::global
+
+member ir backend::ir::SlotId::module
+
+member ir backend::ir::SlotId::occurrence
+
+member ir backend::ir::SlotId::slot
+member ir backend::ir::ActionPlan::forms
+member ir backend::ir::ParameterForms::form
+member ir backend::ir::ParameterForms::new
+member ir backend::ir::SiteIndex::statement

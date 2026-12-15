@@ -11,18 +11,17 @@ use clc_front::backend::ast::{
     Arg, BinaryOp, EnumDecl, Expr, ExprKind, IntrinsicArg, Item, ScalarType, StructDecl,
     TemplatePiece, Type, UnaryOp,
 };
-use clc_front::backend::ir::{ConcreteBody, GlobalId, Origin, Place, PlaceBase, Position, Projection, Statement, Terminator, Value, ValueKind, ValuePiece};
+use clc_front::backend::ir::{BodyPlan, ConcreteBody, GlobalId, Origin, Place, PlaceBase, Position, Projection, Statement, Terminator, Value, ValueKind, ValuePiece};
 use clc_front::backend::load::Module;
 use clc_front::backend::own::{pin_positions, HookCallback, HookWrapper, OperandClass};
 use clc_front::backend::profile::Profile;
-use clc_front::backend::Types;
 use clc_front::backend::types::{resolve_ty, resolve_ty_folded, substitute_instance, view_type, CaptureMode, Ty, TyKind};
 
 use super::function::ArrayTarget;
 use super::types::{
     c_type, collect_slice_types, declarator, function_declarator, innermost_is_struct,
     is_struct_view, mangle_module, pointer_to_array_declarator, scalar_of, type_key,
-    zero_view_helper,
+    zero_view_helper, Spelling,
 };
 use super::{Emitter, FuncInfo};
 
@@ -315,7 +314,7 @@ impl<'a> Emitter<'a> {
                             let ty = resolve_ty_folded(
                                 &param.ty,
                                 &params,
-                                self.types,
+                                self.types.table,
                                 module,
                                 self.modules,
                             );
@@ -324,7 +323,7 @@ impl<'a> Emitter<'a> {
                         let ty = resolve_ty_folded(
                             &decl.returns,
                             &params,
-                            self.types,
+                            self.types.table,
                             module,
                             self.modules,
                         );
@@ -334,7 +333,7 @@ impl<'a> Emitter<'a> {
                         let ty = resolve_ty_folded(
                             &decl.ty,
                             &[],
-                            self.types,
+                            self.types.table,
                             module,
                             self.modules,
                         );
@@ -345,7 +344,7 @@ impl<'a> Emitter<'a> {
                         let ty = resolve_ty_folded(
                             &decl.ty,
                             &[],
-                            self.types,
+                            self.types.table,
                             module,
                             self.modules,
                         );
@@ -1001,7 +1000,7 @@ impl<'a> Emitter<'a> {
             let ty = declared_fields
                 .and_then(|fields| fields.get(index))
                 .map(|(_, ty)| ty.clone())
-                .unwrap_or_else(|| resolve_ty(&field.ty, &params, self.types));
+                .unwrap_or_else(|| resolve_ty(&field.ty, &params, self.types.table));
             let ty = substitute_instance(&ty, &params, args);
             collect_value_deps(&ty, &mut deps, self.types);
             fields.push((field.name.clone(), ty, field.volatile));
@@ -1018,7 +1017,7 @@ impl<'a> Emitter<'a> {
     /// No member is written as a macro: each use is emitted as its folded
     /// value.
     pub(super) fn emit_enum(&mut self, decl: &EnumDecl) {
-        let backing = resolve_ty(&decl.backing, &[], self.types);
+        let backing = resolve_ty(&decl.backing, &[], self.types.table);
         self.push(&format!(
             "typedef {} Cl{};",
             c_type(&backing, self.types),
@@ -1044,9 +1043,10 @@ impl<'a> Emitter<'a> {
                 continue;
             };
             let symbol = self.instance_symbol(name, key);
+            let forms = self.instance_plan(name, key).map(BodyPlan::parameter_forms);
             lines.push(format!(
                 "{};",
-                self.signature_with_symbol(&info.module, info.decl, body.substitution(), &symbol)
+                self.signature_with_symbol(&info.module, info.decl, body.substitution(), forms, &symbol)
             ));
         }
         // A lifted lambda is used from the body that writes it, which is
@@ -1105,11 +1105,11 @@ impl<'a> Emitter<'a> {
     /// never shapes it: the declared type alone fixes the C type. The
     /// parameters are unnamed because the prototype only declares the ABI.
     pub(super) fn ffi_signature(&self, signature: &clc_front::backend::ast::FuncSignature) -> String {
-        let ret = resolve_ty(&signature.returns, &[], self.types);
+        let ret = resolve_ty(&signature.returns, &[], self.types.table);
         let ret_c = self.ffi_c_type(&ret);
         let mut params: Vec<String> = Vec::new();
         for param in &signature.params {
-            let ty = resolve_ty(&param.ty, &[], self.types);
+            let ty = resolve_ty(&param.ty, &[], self.types.table);
             params.push(self.ffi_c_type(&ty));
         }
         if params.is_empty() {
@@ -1185,8 +1185,10 @@ impl<'a> Emitter<'a> {
     /// Writes the `cl_init_<module>` functions in topological order.
     pub(super) fn emit_init_functions(&mut self) {
         // A module initializer has no IR function body, so no prepared body's
-        // temporary types apply.
+        // temporary types, plan or sites apply.
         self.body = None;
+        self.body_plan = None;
+        self.sites = clc_front::backend::ir::SiteIndex::default();
         for module_name in self.init_order() {
             // The initializer belongs to the module's declaration line, so its
             // header and any statement before the first mapped one point there.
@@ -3145,7 +3147,7 @@ impl<'a> Emitter<'a> {
                 receiver,
             } => self.call_with_destination(
                 callee,
-                type_args,
+                &self.value_call_type_args(value, type_args),
                 args,
                 receiver.as_deref(),
                 destination,
@@ -3205,7 +3207,7 @@ impl<'a> Emitter<'a> {
                 let formals = if self.callee_func_type(callee, receiver.as_deref()).is_some() {
                     expected.clone()
                 } else {
-                    self.instance_param_types(callee, type_args, args)
+                    self.instance_param_types(callee, type_args)
                 };
                 // Strict left-to-right order: the callable value, when the
                 // call goes through one, and then each argument is pinned
@@ -5326,15 +5328,15 @@ impl<'a> Emitter<'a> {
     /// the lifted lambdas (once when shared, once per enclosing instance when
     /// the body mentions a parameter).
     pub(super) fn emit_bodies(&mut self) {
-        for body in self.concrete {
+        for (body, plan) in self.concrete.iter().zip(self.plans) {
             match body.origin() {
                 Origin::Declared { module, name } | Origin::Instance { module, name, .. } => {
                     let Some(decl) = self.functions.get(&(module.clone(), name.clone())).map(|info| info.decl) else {
                         continue;
                     };
-                    self.emit_function(&FuncInfo { module: module.clone(), decl }, body);
+                    self.emit_function(&FuncInfo { module: module.clone(), decl }, body, plan);
                 }
-                Origin::Lifted { .. } => self.emit_lifted_function(body),
+                Origin::Lifted { .. } => self.emit_lifted_function(body, plan),
             }
         }
     }
@@ -5768,7 +5770,7 @@ impl LiftedEmission<'_> {
 /// The parameter of an array drop helper: a pointer to the array's first
 /// element (`E *name`), or to its first row (`E (*name)[M]...`) for an array
 /// of more than one extent, the type an array argument converts to.
-fn decayed_array_parameter(ty: &Ty, name: &str, table: Types<'_>) -> String {
+fn decayed_array_parameter(ty: &Ty, name: &str, table: Spelling<'_>) -> String {
     let TyKind::Array { element, extents } = &ty.kind else {
         return String::new();
     };
@@ -5799,7 +5801,7 @@ pub(super) struct StructUnit {
 ///
 /// A pointer, handle, function pointer, or slice does not embed its referent,
 /// so only a struct and a fixed array contribute.
-fn collect_value_deps(ty: &Ty, deps: &mut Vec<String>, table: Types<'_>) {
+fn collect_value_deps(ty: &Ty, deps: &mut Vec<String>, table: Spelling<'_>) {
     match &ty.kind {
         TyKind::Struct(..) => deps.push(c_type(ty, table)),
         TyKind::Array { element, extents } if extents.iter().all(Option::is_some) => {

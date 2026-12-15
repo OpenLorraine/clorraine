@@ -1042,7 +1042,7 @@ impl<'a> Emitter<'a> {
                 }
                 let call = self.call_with_destination(
                     callee,
-                    type_args,
+                    &self.value_call_type_args(value, type_args),
                     args,
                     receiver.as_deref(),
                     "__cl_ret",

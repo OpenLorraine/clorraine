@@ -15,11 +15,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use clc_front::backend::ast::{EnumDecl, Expr, FuncDecl, Item, StructDecl, Type};
 use clc_front::backend::ir;
-use clc_front::backend::ir::{ConcreteBody, ConcreteProgram};
+use clc_front::backend::ir::{ActionPlan, BodyPlan, ConcreteBody, ConcreteProgram, ParameterForm, ParameterForms, SiteIndex};
 use clc_front::backend::load::Module;
 use clc_front::backend::profile::Profile;
 use clc_front::backend::span::Span;
-use clc_front::backend::{Lowered, Modules, Ownership, Reports, Sema, Sources, Types};
+use clc_front::backend::{Lowered, Modules, Ownership, Reports, Sema, Sources};
 use clc_front::backend::types::{resolve_ty, resolve_ty_folded, Ty, TyKind};
 
 mod arms;
@@ -43,7 +43,7 @@ mod updates;
 pub mod test_support;
 
 use cleanup::Action;
-use types::{declarator, function_declarator, is_pointer_param, mangle_module, type_key};
+use types::{declarator, function_declarator, mangle_module, type_key, Spelling};
 
 /// Everything the emitter needs about one function with a body.
 pub(super) struct FuncInfo<'a> {
@@ -96,8 +96,9 @@ pub(super) struct Emitter<'a> {
     program: Lowered<'a>,
     /// The loaded modules.
     modules: Modules<'a>,
-    /// The type facts the type stage computed.
-    types: Types<'a>,
+    /// The type facts the type stage computed, with the program's planned
+    /// parameter forms.
+    types: Spelling<'a>,
     /// The checker's per-expression records.
     sema: Sema<'a>,
     /// The generic instantiations and lowered bodies the ownership stage built.
@@ -179,6 +180,21 @@ pub(super) struct Emitter<'a> {
     /// Every body the unit writes, in emission order, as the front end
     /// prepared it: its origin, symbol key, substitution and slot types.
     concrete: &'a [ConcreteBody],
+    /// The ownership and passing plan of each prepared body, in the same
+    /// order as [`Self::concrete`].
+    plans: &'a [BodyPlan],
+    /// The position of each declared function's prepared body, by module and
+    /// name.
+    declared_bodies: BTreeMap<(String, String), usize>,
+    /// The position of each generic instance's prepared body, by declared
+    /// name and symbol key.
+    instance_bodies: BTreeMap<(String, String), usize>,
+    /// The plan of the prepared body last opened: its parameter forms and
+    /// hidden result.
+    pub(super) body_plan: Option<&'a BodyPlan>,
+    /// The operand and statement sites of the body last opened, so a call
+    /// written from the graph finds its prepared type arguments.
+    pub(super) sites: SiteIndex,
     /// The prepared body last opened, whose slot types the body's
     /// declarations and temporaries use.
     ///
@@ -474,9 +490,17 @@ pub(super) struct TakeCapture {
 /// body, so the driver renders it together with the front-end diagnostics.
 ///
 /// `concrete` lists the bodies to write, in emission order, each with its
-/// symbol key, its substitution and the concrete types of its slots.
-pub fn emit(program: Lowered<'_>, concrete: &ConcreteProgram, profile: Profile, reports: Reports<'_>) -> String {
-    Emitter::new(program, concrete.bodies(), profile, reports).run()
+/// symbol key, its substitution and the concrete types of its slots; `plan`
+/// holds each body's plan (its parameter forms among them) and the passing
+/// form of every other formal the program spells.
+pub fn emit(
+    program: Lowered<'_>,
+    concrete: &ConcreteProgram,
+    plan: &ActionPlan,
+    profile: Profile,
+    reports: Reports<'_>,
+) -> String {
+    Emitter::new(program, concrete.bodies(), plan.bodies(), plan.forms(), profile, reports).run()
 }
 
 /// Writes a program and compares the releases and emptyings it writes with
@@ -488,14 +512,15 @@ pub fn emit(program: Lowered<'_>, concrete: &ConcreteProgram, profile: Profile, 
 pub fn emit_shadowed(
     program: Lowered<'_>,
     concrete: &ConcreteProgram,
+    plan: &ActionPlan,
     profile: Profile,
     reports: Reports<'_>,
     omit: Option<usize>,
 ) -> (String, Vec<shadow::Difference>) {
     let Some(expected) = program.shadow() else {
-        return (emit(program, concrete, profile, reports), Vec::new());
+        return (emit(program, concrete, plan, profile, reports), Vec::new());
     };
-    let mut emitter = Emitter::new(program, concrete.bodies(), profile, reports);
+    let mut emitter = Emitter::new(program, concrete.bodies(), plan.bodies(), plan.forms(), profile, reports);
     emitter.shadow = Some(shadow::Recorder::new(omit));
     let (text, recorder) = emitter.run_recorded();
     let actual = recorder.map(shadow::Recorder::finish).unwrap_or_default();
@@ -504,11 +529,36 @@ pub fn emit_shadowed(
 
 impl<'a> Emitter<'a> {
     /// Collects the program facts the emitter reads repeatedly.
-    fn new(program: Lowered<'a>, concrete: &'a [ConcreteBody], profile: Profile, reports: Reports<'a>) -> Self {
+    fn new(
+        program: Lowered<'a>,
+        concrete: &'a [ConcreteBody],
+        plans: &'a [BodyPlan],
+        forms: &'a ParameterForms,
+        profile: Profile,
+        reports: Reports<'a>,
+    ) -> Self {
+        let mut declared_bodies = BTreeMap::new();
+        let mut instance_bodies = BTreeMap::new();
+        for (position, body) in concrete.iter().enumerate() {
+            match body.origin() {
+                ir::Origin::Declared { module, name } => {
+                    declared_bodies.entry((module.clone(), name.clone())).or_insert(position);
+                }
+                ir::Origin::Instance { name, .. } => {
+                    instance_bodies
+                        .entry((name.clone(), body.key().unwrap_or_default().to_owned()))
+                        .or_insert(position);
+                }
+                ir::Origin::Lifted { .. } => {}
+            }
+        }
         let mut emitter = Self {
             program,
             modules: program.modules(),
-            types: program.types(),
+            types: Spelling {
+                table: program.types(),
+                forms,
+            },
             sema: program.sema(),
             ownership: program.ownership(),
             sources: program.sources(),
@@ -532,6 +582,11 @@ impl<'a> Emitter<'a> {
             used_names: BTreeSet::new(),
             function: None,
             concrete,
+            plans,
+            declared_bodies,
+            instance_bodies,
+            body_plan: None,
+            sites: SiteIndex::default(),
             body: None,
             local_names: BTreeMap::new(),
             init_locals: 0,
@@ -739,11 +794,11 @@ impl<'a> Emitter<'a> {
     /// True when a GCC compile leg of the profile has a built-in function of
     /// the binding's name whose type differs from the binding's prototype.
     fn mismatches_builtin(&self, signature: &clc_front::backend::ast::FuncSignature) -> bool {
-        let returns = self.ffi_c_type(&resolve_ty(&signature.returns, &[], self.types));
+        let returns = self.ffi_c_type(&resolve_ty(&signature.returns, &[], self.types.table));
         let params: Vec<String> = signature
             .params
             .iter()
-            .map(|param| self.ffi_c_type(&resolve_ty(&param.ty, &[], self.types)))
+            .map(|param| self.ffi_c_type(&resolve_ty(&param.ty, &[], self.types.table)))
             .collect();
         mismatches_builtin(&signature.name, &returns, &params, self.profile)
     }
@@ -954,7 +1009,7 @@ impl<'a> Emitter<'a> {
             name
         ));
         let ty = declared
-            .map(|ty| resolve_ty_folded(ty, &[], self.types, module, self.modules))
+            .map(|ty| resolve_ty_folded(ty, &[], self.types.table, module, self.modules))
             .or_else(|| self.expr_type(init))
             .unwrap_or_else(Ty::unknown);
         self.globals
@@ -1241,15 +1296,34 @@ impl<'a> Emitter<'a> {
     /// The signature of a non-generic function.
     fn function_signature(&self, module: &str, decl: &FuncDecl) -> String {
         let symbol = self.function_symbol(module, &decl.name);
-        self.signature_with_symbol(module, decl, &BTreeMap::new(), &symbol)
+        let forms = self.declared_plan(module, &decl.name).map(BodyPlan::parameter_forms);
+        self.signature_with_symbol(module, decl, &BTreeMap::new(), forms, &symbol)
+    }
+
+    /// The plan of a declared function's prepared body.
+    pub(super) fn declared_plan(&self, module: &str, name: &str) -> Option<&'a BodyPlan> {
+        let position = *self.declared_bodies.get(&(module.to_owned(), name.to_owned()))?;
+        self.plans.get(position)
+    }
+
+    /// The plan of a generic instance's prepared body, by declared name and
+    /// symbol key.
+    pub(super) fn instance_plan(&self, name: &str, key: &str) -> Option<&'a BodyPlan> {
+        let position = *self.instance_bodies.get(&(name.to_owned(), key.to_owned()))?;
+        self.plans.get(position)
     }
 
     /// Builds a full C function signature.
+    ///
+    /// `forms` are the planned parameter forms of the function's prepared
+    /// body; a declaration with none (it has no lowered body) takes the
+    /// program's form for each written parameter.
     fn signature_with_symbol(
         &self,
         module: &str,
         decl: &FuncDecl,
         subst: &BTreeMap<String, Ty>,
+        forms: Option<&[ParameterForm]>,
         symbol: &str,
     ) -> String {
         let storage = if decl.exported { "" } else { "static " };
@@ -1261,7 +1335,10 @@ impl<'a> Emitter<'a> {
             let ty = self.resolve_in_module(module, &param.ty, &type_param_names(decl));
             let ty = substitute_in(&ty, subst);
             let c_name = &c_names[index];
-            if is_pointer_param(&ty, param.mode, self.types) {
+            let form = forms
+                .and_then(|forms| forms.get(index).copied())
+                .unwrap_or_else(|| self.types.forms.form(&ty, param.mode));
+            if form == ParameterForm::ByPointer {
                 params.push(declarator(&Ty::raw(ty), c_name, self.types));
             } else {
                 params.push(declarator(&ty, c_name, self.types));
@@ -1506,9 +1583,9 @@ impl<'a> Emitter<'a> {
     ) -> Ty {
         match self.modules.module(module_name) {
             Some(module) => {
-                resolve_ty_folded(ty, type_params, self.types, module, self.modules)
+                resolve_ty_folded(ty, type_params, self.types.table, module, self.modules)
             }
-            None => resolve_ty(ty, type_params, self.types),
+            None => resolve_ty(ty, type_params, self.types.table),
         }
     }
 }

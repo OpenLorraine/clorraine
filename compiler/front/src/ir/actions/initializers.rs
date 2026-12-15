@@ -189,12 +189,13 @@ pub struct InitializerPlan {
 
 impl InitializerPlan {
     /// The decision for one expression of the initializer.
-    pub fn occurrence(&self, expr: &Expr) -> Option<&Occurrence> {
+    #[allow(dead_code)]
+    pub(crate) fn occurrence(&self, expr: &Expr) -> Option<&Occurrence> {
         self.occurrences.get(&(expr as *const Expr as usize))
     }
 
     /// Every occurrence the plan holds.
-    pub fn occurrences(&self) -> impl Iterator<Item = &Occurrence> {
+    pub fn occurrences(&self) -> std::collections::btree_map::Values<'_, usize, Occurrence> {
         self.occurrences.values()
     }
 

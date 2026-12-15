@@ -22,9 +22,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::ast::Item;
+mod site_index;
 mod sites;
 mod slots;
 
+pub use site_index::SiteIndex;
 pub use sites::{
     address_taken_roots,
     for_each_operand, statement_operands, terminator_operands, value_children, OperandSite, Position,
@@ -171,8 +173,13 @@ impl ConcreteBody {
         }
     }
 
-    /// The substituted type arguments of a call, keyed by the call's site (the
+    /// The concrete type arguments of a call, keyed by the call's site (the
     /// empty path for a call statement), or `None` when the call names none.
+    ///
+    /// A recorded argument that stays opaque after substitution (a member
+    /// read on an element placeholder, for example) is inferred from the
+    /// call's concrete argument types against the callee's declared
+    /// parameters, so the arguments name the instance the program declares.
     pub fn call_type_args(&self, site: &OperandSite) -> Option<&[Ty]> {
         self.calls.get(site).map(Vec::as_slice)
     }
@@ -249,6 +256,7 @@ pub fn prepare(
                 continue;
             };
             bodies.push(context.body(
+                Some(loaded),
                 &ownership.functions,
                 Origin::Declared {
                     module: module.name.clone(),
@@ -269,6 +277,7 @@ pub fn prepare(
             continue;
         };
         bodies.push(context.body(
+            Some(loaded),
             &ownership.functions,
             Origin::Instance {
                 module: module.to_owned(),
@@ -301,6 +310,7 @@ pub fn prepare(
         if !specialized {
             if seen.insert((site, None)) {
                 bodies.push(context.body(
+                    Some(loaded),
                     &ownership.functions,
                     Origin::Lifted {
                         site,
@@ -326,6 +336,7 @@ pub fn prepare(
                 continue;
             }
             bodies.push(context.body(
+                Some(loaded),
                 &ownership.functions,
                 Origin::Lifted {
                     site,
@@ -362,6 +373,7 @@ pub fn prepare_body(
         lifted: &[],
     };
     context.body(
+        None,
         std::slice::from_ref(function),
         Origin::Declared {
             module: function.module.clone(),
@@ -383,6 +395,81 @@ pub(super) fn instance_key(args: &[Ty]) -> String {
 /// The type-parameter names of a declaration, in declaration order.
 fn type_param_names(decl: &crate::ast::FuncDecl) -> Vec<String> {
     decl.type_params.iter().map(|param| param.name.clone()).collect()
+}
+
+/// The concrete type arguments of one call in a body.
+///
+/// The recorded arguments are substituted. When one stays opaque or still
+/// names a type parameter, and the callee resolves to a declared function,
+/// the arguments are inferred from the call's concrete argument types against
+/// the callee's declared parameter types; an argument the inference cannot
+/// bind keeps the substituted list.
+fn call_type_args(
+    loaded: Option<&Loaded>,
+    slots: &Slots<'_, '_>,
+    callee: &str,
+    type_args: &[Ty],
+    args: &[crate::ir::Value],
+) -> Vec<Ty> {
+    let resolved: Vec<Ty> = type_args.iter().map(|ty| slots.substitute(ty)).collect();
+    if !resolved.iter().any(|ty| ty.is_unknown() || ty.is_param()) {
+        return resolved;
+    }
+    let Some(loaded) = loaded else {
+        return resolved;
+    };
+    let Some((module, decl)) = resolve_callee(loaded, &slots.function.module, callee) else {
+        return resolved;
+    };
+    let declared = type_param_names(decl);
+    let param_types: Vec<Ty> = decl
+        .params
+        .iter()
+        .map(|param| types::resolve_ty_folded(&param.ty, &declared, slots.context.types, module, loaded))
+        .collect();
+    let arg_types: Vec<Ty> = args.iter().map(|arg| slots.value_type(arg)).collect();
+    crate::sema::call::infer_type_args(&declared, &param_types, &arg_types).unwrap_or(resolved)
+}
+
+/// The declared function a call's callee names, seen from `current`.
+///
+/// A qualified name resolves in its module only. A simple name resolves in
+/// the caller's module first, then through the caller's import of that name,
+/// and only then to a unique declaration elsewhere; an ambiguous name
+/// resolves to nothing. Within a module the first declaration of a name wins.
+fn resolve_callee<'l>(
+    loaded: &'l Loaded,
+    current: &str,
+    name: &str,
+) -> Option<(&'l crate::load::Module, &'l crate::ast::FuncDecl)> {
+    let find = |module: &str, simple: &str| {
+        let module = loaded.module(module)?;
+        module.items.iter().find_map(|item| match item {
+            Item::Func(decl) if decl.name == simple => Some((module, decl)),
+            _ => None,
+        })
+    };
+    if let Some((module, simple)) = name.rsplit_once('.') {
+        return find(module, simple);
+    }
+    if let Some(found) = find(current, name) {
+        return Some(found);
+    }
+    if let Some(binding) = loaded.module(current).and_then(|module| module.import(name)) {
+        if let Some(found) = find(&binding.module, &binding.original) {
+            return Some(found);
+        }
+    }
+    let mut found = None;
+    for module in loaded.modules.values() {
+        if let Some(candidate) = find(&module.name, name) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(candidate);
+        }
+    }
+    found
 }
 
 /// Lookups shared by every body of one program.
@@ -447,9 +534,12 @@ pub(crate) struct Context<'a> {
 }
 
 impl Context<'_> {
-    /// Prepares one body of the graph at `position`.
+    /// Prepares one body of the graph at `position`. `loaded` resolves the
+    /// callees whose type arguments are inferred; a hand-built graph has none.
+    #[allow(clippy::too_many_arguments)]
     fn body(
         &self,
+        loaded: Option<&Loaded>,
         functions: &[Function],
         origin: Origin,
         position: usize,
@@ -497,15 +587,15 @@ impl Context<'_> {
                     operands.insert(site.clone(), resolved);
                 }
             }
-            if let ValueKind::Call { type_args, .. } = &value.kind {
+            if let ValueKind::Call { callee, type_args, args, .. } = &value.kind {
                 if !type_args.is_empty() {
-                    calls.insert(site.clone(), type_args.iter().map(|ty| slots.substitute(ty)).collect());
+                    calls.insert(site.clone(), call_type_args(loaded, &slots, callee, type_args, args));
                 }
             }
         });
         for (block_id, block) in function.blocks.iter().enumerate() {
             for (index, instr) in block.statements.iter().enumerate() {
-                if let Statement::Call { type_args, .. } = &instr.statement {
+                if let Statement::Call { callee, type_args, args, .. } = &instr.statement {
                     if !type_args.is_empty() {
                         calls.insert(
                             OperandSite {
@@ -513,7 +603,7 @@ impl Context<'_> {
                                 position: Position::Statement(index),
                                 path: Vec::new(),
                             },
-                            type_args.iter().map(|ty| slots.substitute(ty)).collect(),
+                            call_type_args(loaded, &slots, callee, type_args, args),
                         );
                     }
                 }

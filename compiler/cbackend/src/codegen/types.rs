@@ -2,18 +2,40 @@
 //!
 //! The mapping is the codegen contract table: fixed-width typedefs, view
 //! structs, contract-table handle types, user aggregates, and the FFI ABI. The
-//! functions here are pure spellings: the type table is passed in so a
-//! function type can apply the named-parameter rule to a `borrow` parameter,
-//! and no function touches the output buffer.
+//! functions here are pure spellings: the type table and the program's
+//! planned parameter forms are passed in, so a function type spells each
+//! parameter the way the named-function ABI passes it, and no function
+//! touches the output buffer.
 
 use std::collections::BTreeMap;
 
 use crate::abi;
-use clc_front::backend::ast::{Mode, ScalarType};
+use clc_front::backend::ast::ScalarType;
+use clc_front::backend::ir::{ParameterForm, ParameterForms};
 use clc_front::backend::Types;
 use clc_front::backend::types::{contains_param, ClosureTy, Ty, TyKind};
 
 pub(super) use clc_front::backend::types::{type_key, view_element};
+
+/// The type facts a C spelling reads: the type table, and the planned
+/// passing form of every formal the program spells, so a function-pointer
+/// type passes each parameter exactly as a named function of that signature
+/// does.
+#[derive(Clone, Copy)]
+pub(super) struct Spelling<'a> {
+    /// The type table.
+    pub(super) table: Types<'a>,
+    /// The program's planned parameter forms.
+    pub(super) forms: &'a ParameterForms,
+}
+
+impl<'a> std::ops::Deref for Spelling<'a> {
+    type Target = Types<'a>;
+
+    fn deref(&self) -> &Types<'a> {
+        &self.table
+    }
+}
 
 /// Replaces the dots of a dotted module path with underscores.
 pub(super) fn mangle_module(module: &str) -> String {
@@ -88,21 +110,6 @@ pub(super) fn runtime_symbols(text: &str) -> std::collections::BTreeSet<String> 
     symbols
 }
 
-/// True when a parameter lowers to a C pointer rather than a value.
-///
-/// A writable lend of a non-duplicable struct must reach the caller's storage,
-/// so it becomes a `T *`; a duplicable struct lend binds a copy and stays by
-/// value, matching the unnecessary-lend warning. A nullable lend is an
-/// ownership out-slot the callee writes and releases through, so it becomes a
-/// pointer as well; structs cannot be nullable, so that arm covers handles,
-/// `raw`, `cstring`, and views. The named-function ABI and a function-pointer
-/// type both spell their parameters this way, so a func value's C type matches
-/// every function it can hold.
-pub(super) fn is_pointer_param(ty: &Ty, mode: Mode, table: Types<'_>) -> bool {
-    mode == Mode::Borrow
-        && (ty.nullable || (matches!(ty.kind, TyKind::Struct(..)) && !table.duplicable(ty)))
-}
-
 /// True when a type is a view emitted as a value struct rather than a pointer.
 ///
 /// `str`, `static str`, and slice arrays (`T[]`) lower to pointer-and-length
@@ -145,7 +152,7 @@ pub(super) fn innermost_is_struct(ty: &Ty) -> bool {
 }
 
 /// The C spelling of a type in a value position.
-pub(super) fn c_type(ty: &Ty, table: Types<'_>) -> String {
+pub(super) fn c_type(ty: &Ty, table: Spelling<'_>) -> String {
     match &ty.kind {
         TyKind::Void => "void".to_owned(),
         TyKind::Scalar(scalar) => scalar_c_type(*scalar).to_owned(),
@@ -187,7 +194,7 @@ pub(super) fn c_type(ty: &Ty, table: Types<'_>) -> String {
 /// A `func` value is a C function pointer, so it can be stored in a field and
 /// called through the field. An unnamed `ret (*)(params)` is a complete type
 /// usable in casts and `sizeof`.
-fn func_pointer_type(signature: &clc_front::backend::types::FuncTy, table: Types<'_>) -> String {
+fn func_pointer_type(signature: &clc_front::backend::types::FuncTy, table: Spelling<'_>) -> String {
     function_declarator(
         &signature.returns,
         func_pointer_params(signature, table),
@@ -198,7 +205,7 @@ fn func_pointer_type(signature: &clc_front::backend::types::FuncTy, table: Types
 }
 
 /// The spelling of a function-pointer declarator that names the pointer.
-fn func_pointer_declarator(signature: &clc_front::backend::types::FuncTy, name: &str, table: Types<'_>) -> String {
+fn func_pointer_declarator(signature: &clc_front::backend::types::FuncTy, name: &str, table: Spelling<'_>) -> String {
     function_declarator(
         &signature.returns,
         func_pointer_params(signature, table),
@@ -211,16 +218,16 @@ fn func_pointer_declarator(signature: &clc_front::backend::types::FuncTy, name: 
 /// The parameter declarations of a function pointer, without names.
 ///
 /// A function-pointer type lists only each parameter's type, so the same
-/// spelling fits a field, a cast, or a nested return. A `borrow` parameter
-/// follows [`is_pointer_param`]: a non-duplicable struct lend is the pointer
-/// to the value, exactly as the named-function ABI spells it, and every other
-/// parameter stays by value.
-fn func_pointer_params(signature: &clc_front::backend::types::FuncTy, table: Types<'_>) -> Vec<String> {
+/// spelling fits a field, a cast, or a nested return. A parameter the plan
+/// passes by address (a nullable out-slot, a struct lent in place) is the
+/// pointer to the value, exactly as the named-function ABI spells it, and
+/// every other parameter stays by value.
+fn func_pointer_params(signature: &clc_front::backend::types::FuncTy, table: Spelling<'_>) -> Vec<String> {
     signature
         .params
         .iter()
         .map(|param| {
-            if is_pointer_param(&param.ty, param.mode, table) {
+            if table.forms.form(&param.ty, param.mode) == ParameterForm::ByPointer {
                 declarator(&Ty::raw(param.ty.clone()), "", table)
                     .trim()
                     .to_owned()
@@ -246,7 +253,7 @@ pub(super) fn function_declarator(
     params: Vec<String>,
     name: &str,
     env: Option<String>,
-    table: Types<'_>,
+    table: Spelling<'_>,
 ) -> String {
     let mut params = params;
     if let Some(env) = env {
@@ -331,7 +338,7 @@ fn fixed_extent_suffix(row: &Ty) -> Option<String> {
 /// not to the element type; `T (*)[M]` is a pointer to a whole row, while
 /// `T *` is a pointer to one element. `None` for a non-array type or a slice,
 /// which keeps the ordinary pointer spelling.
-pub(super) fn pointer_to_array_type(row: &Ty, table: Types<'_>) -> Option<String> {
+pub(super) fn pointer_to_array_type(row: &Ty, table: Spelling<'_>) -> Option<String> {
     let TyKind::Array { element, .. } = &row.kind else {
         return None;
     };
@@ -348,7 +355,7 @@ pub(super) fn pointer_to_array_type(row: &Ty, table: Types<'_>) -> Option<String
 pub(super) fn pointer_to_array_declarator(
     row: &Ty,
     name: &str,
-    table: Types<'_>,
+    table: Spelling<'_>,
 ) -> Option<String> {
     let TyKind::Array { element, .. } = &row.kind else {
         return None;
@@ -366,7 +373,7 @@ pub(super) fn pointer_to_array_declarator(
 /// function pointer needs the two indirections inside the declarator
 /// (`T (**)(params)`), not an appended ` *`, which C rejects. Every other
 /// pointee appends the ordinary pointer star.
-fn raw_pointer_type(inner: &Ty, table: Types<'_>) -> String {
+fn raw_pointer_type(inner: &Ty, table: Spelling<'_>) -> String {
     if let Some(array) = pointer_to_array_type(inner, table) {
         return array;
     }
@@ -400,7 +407,7 @@ pub(super) fn scalar_c_type(scalar: ScalarType) -> &'static str {
 }
 
 /// A declaration of `name` with type `ty`, handling array suffixes.
-pub(super) fn declarator(ty: &Ty, name: &str, table: Types<'_>) -> String {
+pub(super) fn declarator(ty: &Ty, name: &str, table: Spelling<'_>) -> String {
     match &ty.kind {
         TyKind::Array { element, extents } if extents.iter().all(Option::is_some) => {
             let mut suffix = String::new();

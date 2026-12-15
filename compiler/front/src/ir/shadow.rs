@@ -14,9 +14,7 @@ use crate::ir::{Place, PlaceBase, Projection};
 use crate::types;
 
 mod initializers;
-mod site_index;
 pub use initializers::initializer_manifest;
-pub use site_index::SiteIndex;
 
 /// Which emitted body a list of events belongs to.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

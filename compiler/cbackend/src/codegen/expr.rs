@@ -10,7 +10,7 @@
 
 use clc_front::backend::ast::{BinaryOp, ScalarType, UnaryOp};
 use clc_front::backend::ir::{
-    Place, PlaceBase, Projection, Value, ValueKind, ValuePiece,
+    OperandSite, Place, PlaceBase, Projection, Statement, Value, ValueKind, ValuePiece,
 };
 use clc_front::backend::types::{
     is_signed_scalar, scalar_bits, CaptureMode, FuncParam, FuncTy, Ty, TyKind,
@@ -24,7 +24,6 @@ use super::types::{
     c_type, is_struct_view, scalar_of, type_key, zero_view_helper,
 };
 use super::Emitter;
-use super::FuncInfo;
 
 impl<'a> Emitter<'a> {
     // -- values --------------------------------------------------------------
@@ -138,7 +137,7 @@ impl<'a> Emitter<'a> {
                 type_args,
                 args,
                 receiver,
-            } => self.call(callee, type_args, args, receiver.as_deref()),
+            } => self.call(callee, &self.value_call_type_args(value, type_args), args, receiver.as_deref()),
             ValueKind::Closure { site, captures } => self.closure_value(*site, captures),
             ValueKind::ClosureCall { callable, args } => self.closure_call(callable, args),
             // A staged-out form never reaches a valid compile; the fallback
@@ -1289,11 +1288,7 @@ impl<'a> Emitter<'a> {
             let symbol = if type_args.is_empty() {
                 self.function_symbol(&info.module, name)
             } else {
-                let keys: Vec<String> = self
-                    .resolved_call_type_args(info, type_args, args)
-                    .iter()
-                    .map(type_key)
-                    .collect();
+                let keys: Vec<String> = type_args.iter().map(type_key).collect();
                 self.instance_symbol(name, &keys.join("_"))
             };
             return format!("{symbol}({argument_list})");
@@ -1315,37 +1310,34 @@ impl<'a> Emitter<'a> {
         format!("{spelled}({argument_list})")
     }
 
-    /// The concrete type arguments of a call in the instance being emitted.
+    /// The concrete type arguments of the call `value` in the body being
+    /// written, as the prepared body resolved them.
     ///
-    /// A recorded argument can still be opaque in a generic body — a member
-    /// read on the element placeholder, for example — because the declaration
-    /// has no substitution to resolve it with. The substituted argument values
-    /// resolve it through the same matcher the call's own inference uses, so
-    /// the symbol names the concrete instance the monomorphization declares.
-    pub(super) fn resolved_call_type_args(
-        &self,
-        info: &FuncInfo,
-        type_args: &[Ty],
-        args: &[Value],
-    ) -> Vec<Ty> {
-        let resolved: Vec<Ty> = type_args.iter().map(|ty| self.substitute(ty)).collect();
-        if !resolved.iter().any(|ty| ty.is_unknown() || ty.is_param()) {
-            return resolved;
+    /// A call outside a prepared body (a module initializer's) carries the
+    /// arguments its own lowering resolved, so the recorded list is kept.
+    pub(super) fn value_call_type_args(&self, value: &Value, recorded: &[Ty]) -> Vec<Ty> {
+        self.prepared_call_type_args(self.sites.site(value), recorded)
+    }
+
+    /// The concrete type arguments of the call statement `statement` in the
+    /// body being written, as the prepared body resolved them.
+    pub(super) fn statement_call_type_args(&self, statement: &Statement, recorded: &[Ty]) -> Vec<Ty> {
+        self.prepared_call_type_args(self.sites.statement(statement), recorded)
+    }
+
+    /// The prepared type arguments of the call at `site`, or the recorded
+    /// ones under the active substitution for a call no prepared body lists.
+    fn prepared_call_type_args(&self, site: Option<&OperandSite>, recorded: &[Ty]) -> Vec<Ty> {
+        if recorded.is_empty() {
+            return Vec::new();
         }
-        let declared: Vec<String> = info
-            .decl
-            .type_params
-            .iter()
-            .map(|param| param.name.clone())
-            .collect();
-        let param_types: Vec<Ty> = info
-            .decl
-            .params
-            .iter()
-            .map(|param| self.resolve_in_module(&info.module, &param.ty, &declared))
-            .collect();
-        let arg_types: Vec<Ty> = args.iter().map(|arg| self.resolved_value_ty(arg)).collect();
-        clc_front::backend::sema::infer_type_args(&declared, &param_types, &arg_types).unwrap_or(resolved)
+        match (self.body, site) {
+            (Some(body), Some(site)) => match body.call_type_args(site) {
+                Some(prepared) => prepared.to_vec(),
+                None => recorded.iter().map(|ty| self.substitute(ty)).collect(),
+            },
+            _ => recorded.iter().map(|ty| self.substitute(ty)).collect(),
+        }
     }
 
     /// The closure type of a callable parameter of the open function.

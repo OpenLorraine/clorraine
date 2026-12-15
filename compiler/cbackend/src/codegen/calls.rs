@@ -6,11 +6,11 @@
 //! `slice` here so the view struct and its bounds guard live in one place.
 
 use clc_front::backend::ast::Mode;
-use clc_front::backend::ir::{PlaceBase, Value, ValueKind};
+use clc_front::backend::ir::{ParameterForm, PlaceBase, Value, ValueKind};
 use clc_front::backend::types::{contains_param, Ty, TyKind};
 
 use super::render::escape_c_string;
-use super::types::{c_type, declarator, is_pointer_param, is_struct_view, type_key};
+use super::types::{c_type, declarator, is_struct_view, type_key};
 use super::Emitter;
 
 impl Emitter<'_> {
@@ -139,10 +139,17 @@ impl Emitter<'_> {
             // the call's explicit type arguments when there are any.
             None => (
                 self.callee_modes(callee),
-                self.instance_param_types(callee, type_args, args),
+                self.instance_param_types(callee, type_args),
             ),
         };
         let user_call = !ffi_abi && self.resolve_function(callee).is_some();
+        // A declared callee passes each argument the way its prepared body
+        // takes the formal, so the call and the prototype agree.
+        let callee_forms = if func_ty.is_none() && user_call {
+            self.callee_parameter_forms(callee, type_args)
+        } else {
+            None
+        };
         let rendered: Vec<String> = args
             .iter()
             .enumerate()
@@ -228,29 +235,26 @@ impl Emitter<'_> {
                 } else {
                     text
                 };
-                // The declared parameter type decides whether the argument is
-                // the address of a writable out-slot, not the written argument
-                // type: a nullable borrow parameter always lowers to a pointer,
-                // and the front end has already required its argument to be an
-                // exact-typed place. A parameter type that still mentions a type
-                // parameter is not yet the instance's type, so the substituted
-                // argument type stands in for it. An `ffi` callee ignores modes
-                // in its prototype, so its arguments stay by value.
+                // The planned form of the formal decides whether the argument
+                // is the address of the caller's storage (a nullable out-slot,
+                // a struct lent in place), not the written argument type; the
+                // front end has already required such an argument to be an
+                // exact-typed place. A declared callee's prepared body plans
+                // its own formals. A call through a `func` value takes the
+                // program's form for its signature's parameter; one that still
+                // mentions a type parameter is not yet the instance's type, so
+                // the substituted argument type stands in for it. An `ffi`
+                // callee ignores modes in its prototype, so its arguments stay
+                // by value.
+                let form_of = |ty: &Ty| self.types.forms.form(ty, mode.unwrap_or(Mode::None));
                 let pointer = if ffi_abi || (func_ty.is_none() && !user_call) {
                     false
+                } else if let Some(form) = callee_forms.and_then(|forms| forms.get(index)) {
+                    *form == ParameterForm::ByPointer
                 } else {
                     match expected.filter(|expected| !contains_param(expected)) {
-                        Some(expected) => {
-                            is_pointer_param(expected, mode.unwrap_or(Mode::None), self.types)
-                        }
-                        None => {
-                            user_call
-                                && is_pointer_param(
-                                    &self.substitute(&arg.ty),
-                                    mode.unwrap_or(Mode::None),
-                                    self.types,
-                                )
-                        }
+                        Some(expected) => form_of(expected) == ParameterForm::ByPointer,
+                        None => user_call && form_of(&self.substitute(&arg.ty)) == ParameterForm::ByPointer,
                     }
                 };
                 if pointer {
@@ -269,6 +273,20 @@ impl Emitter<'_> {
             })
             .collect();
         rendered.join(", ")
+    }
+
+    /// The planned parameter forms of a declared callee's prepared body: the
+    /// declared function's own, or, with type arguments, the instance's they
+    /// name.
+    fn callee_parameter_forms(&self, callee: &str, type_args: &[Ty]) -> Option<&[ParameterForm]> {
+        let info = self.resolve_function(callee)?;
+        let plan = if type_args.is_empty() {
+            self.declared_plan(&info.module, &info.decl.name)?
+        } else {
+            let key: Vec<String> = type_args.iter().map(type_key).collect();
+            self.instance_plan(&info.decl.name, &key.join("_"))?
+        };
+        Some(plan.parameter_forms())
     }
 
     /// Renders the address of a conditional argument, one address per arm.

@@ -265,7 +265,7 @@ impl<'a> Emitter<'a> {
                         } if inner_ty.is_fixed_array() => {
                             let call = self.call_with_destination(
                                 callee,
-                                type_args,
+                                &self.value_call_type_args(inner, type_args),
                                 args,
                                 receiver.as_deref(),
                                 &destination,
@@ -1116,7 +1116,7 @@ impl<'a> Emitter<'a> {
             } => {
                 let call = self.call_with_destination(
                     callee,
-                    type_args,
+                    &self.value_call_type_args(value, type_args),
                     args,
                     receiver.as_deref(),
                     target_c,
@@ -2080,7 +2080,7 @@ impl<'a> Emitter<'a> {
                                 receiver,
                             } if inner_ty.is_fixed_array() => self.call_with_destination(
                                 callee,
-                                type_args,
+                                &self.value_call_type_args(inner, type_args),
                                 args,
                                 receiver.as_deref(),
                                 &destination,

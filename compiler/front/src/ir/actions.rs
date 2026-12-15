@@ -127,6 +127,31 @@ pub enum ParameterForm {
     ByPointer,
 }
 
+/// The passing form of every formal the program can spell: a body's own
+/// formals, an indirect call's, and the parameters of a function-pointer or
+/// closure type, which no body plan lists.
+#[derive(Clone, Debug, Default)]
+pub struct ParameterForms {
+    /// The type keys of the struct types a `borrow` lends in place.
+    lent_in_place: std::collections::BTreeSet<String>,
+}
+
+impl ParameterForms {
+    /// A table that lends no struct in place, for spelling types outside a
+    /// planned program: only a nullable `borrow` is passed by address.
+    pub const fn new() -> Self {
+        Self {
+            lent_in_place: std::collections::BTreeSet::new(),
+        }
+    }
+
+    /// How a formal of concrete type `ty` and mode `mode` is passed; the same
+    /// answer [`parameter_form`] gives for a type the program spells.
+    pub fn form(&self, ty: &Ty, mode: crate::ast::Mode) -> ParameterForm {
+        form_of(ty, mode, |ty| self.lent_in_place.contains(&types::type_key(ty)))
+    }
+}
+
 /// One step of a scope's cleanup on one exit.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CleanupStep {
@@ -378,9 +403,16 @@ pub struct ActionPlan {
     module_releases: Vec<(String, Vec<SlotId>)>,
     recipes: Vec<Recipe>,
     helpers: Vec<HelperKey>,
+    forms: ParameterForms,
 }
 
 impl ActionPlan {
+    /// The passing form of any formal the program spells, for the formals
+    /// no body plan lists: an indirect call's and a function-pointer type's.
+    pub fn forms(&self) -> &ParameterForms {
+        &self.forms
+    }
+
     /// One body plan per prepared body, in the same order.
     pub fn bodies(&self) -> &[BodyPlan] {
         &self.bodies
@@ -538,13 +570,89 @@ pub fn plan(
         bodies.push(planner.plan()?);
     }
     let planned = initializers::plan(loaded, sema, ownership, &builder, &mut table)?;
+    let forms = parameter_forms(types, loaded, ownership, program);
+    for (body, plan) in program.bodies().iter().zip(&bodies) {
+        let graph = &ownership.functions[body.function()];
+        for ((param, ty), form) in graph.params.iter().zip(body.param_types()).zip(plan.parameter_forms()) {
+            if forms.form(ty, param.mode) != *form {
+                return Err(PlanningError {
+                    function: body_label(body, graph),
+                    site: None,
+                    message: format!("parameter '{}' of type {} has no passing form in the program table", param.name, ty.display()),
+                });
+            }
+        }
+    }
     Ok(ActionPlan {
         bodies,
         initializers: planned.initializers,
         module_releases: planned.modules,
         recipes: table.recipes,
         helpers: table.helpers,
+        forms,
     })
+}
+
+/// The passing-form table of a program: every struct type it declares or
+/// instantiates, and every struct type a prepared body's slots mention
+/// (through arrays, pointers, boxes, struct arguments and function or
+/// closure signatures), that a `borrow` lends in place.
+fn parameter_forms(types: &TypeTable, loaded: &Loaded, ownership: &OwnershipOutput, program: &ConcreteProgram) -> ParameterForms {
+    let mut structs: BTreeMap<String, Ty> = BTreeMap::new();
+    for module in loaded.modules.values() {
+        for item in &module.items {
+            if let Item::Struct(decl) = item {
+                if decl.type_params.is_empty() {
+                    collect_structs(&Ty::struct_(decl.name.clone()), &mut structs);
+                }
+            }
+        }
+    }
+    for instance in ownership.monomorphization.struct_instances() {
+        collect_structs(&Ty::struct_with(instance.name.clone(), instance.args.clone()), &mut structs);
+    }
+    for body in program.bodies() {
+        for ty in body.param_types().iter().chain(body.local_types()).chain(body.temp_types()).chain(std::iter::once(body.return_type())) {
+            collect_structs(ty, &mut structs);
+        }
+    }
+    let mut forms = ParameterForms::new();
+    for (key, ty) in structs {
+        if !types.duplicable(&ty) {
+            forms.lent_in_place.insert(key);
+        }
+    }
+    forms
+}
+
+/// Every struct type `ty` mentions, by type key.
+fn collect_structs(ty: &Ty, found: &mut BTreeMap<String, Ty>) {
+    match &ty.kind {
+        crate::types::TyKind::Struct(_, args) => {
+            let mut plain = ty.clone();
+            plain.nullable = false;
+            if found.insert(types::type_key(&plain), plain).is_none() {
+                for arg in args {
+                    collect_structs(arg, found);
+                }
+            }
+        }
+        crate::types::TyKind::Raw(inner) | crate::types::TyKind::Box(inner) => collect_structs(inner, found),
+        crate::types::TyKind::Array { element, .. } => collect_structs(element, found),
+        crate::types::TyKind::Func(signature) => {
+            for param in &signature.params {
+                collect_structs(&param.ty, found);
+            }
+            collect_structs(&signature.returns, found);
+        }
+        crate::types::TyKind::Closure(closure) => {
+            for param in &closure.params {
+                collect_structs(param, found);
+            }
+            collect_structs(&closure.returns, found);
+        }
+        _ => {}
+    }
 }
 
 /// How a formal of concrete type `ty` and mode `mode` is passed.
@@ -554,8 +662,13 @@ pub fn plan(
 /// pass the caller's address. Every other formal is passed by value, and a
 /// fixed array decays to its address in C either way.
 pub fn parameter_form(types: &TypeTable, ty: &Ty, mode: crate::ast::Mode) -> ParameterForm {
+    form_of(ty, mode, |ty| !types.duplicable(ty))
+}
+
+/// The passing form of a formal, given which struct types are lent in place.
+fn form_of(ty: &Ty, mode: crate::ast::Mode, lent_in_place: impl Fn(&Ty) -> bool) -> ParameterForm {
     let pointer = mode == crate::ast::Mode::Borrow
-        && (ty.nullable || (matches!(ty.kind, crate::types::TyKind::Struct(..)) && !types.duplicable(ty)));
+        && (ty.nullable || (matches!(ty.kind, crate::types::TyKind::Struct(..)) && lent_in_place(ty)));
     if pointer {
         ParameterForm::ByPointer
     } else {

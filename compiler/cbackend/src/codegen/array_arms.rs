@@ -171,7 +171,7 @@ impl Emitter<'_> {
                 }
                 let call = self.call_with_destination(
                     callee,
-                    type_args,
+                    &self.value_call_type_args(arm, type_args),
                     args,
                     receiver.as_deref(),
                     &temp,

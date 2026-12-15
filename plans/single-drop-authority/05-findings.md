@@ -3474,3 +3474,106 @@ sweep scripts. Final head binaries, with the comparison live: debug
   consumer.
 
 Known limitations: unchanged (no user-visible behavior changed).
+
+## Task 6.2.2: planned ABI in the emitter
+
+The emitter now takes every passing fact from the front end: the
+by-value or by-address form of each formal, and each call's concrete type
+arguments. The cleanup comparison stays live (owner ruling at 6.2.1: it is
+disabled at 6.2.3; ABI is not a release decision).
+
+### What changed
+
+- **Planned parameter forms.** `BodyPlan::parameter_forms` spells each
+  prepared body's formals: its definition, its prototype (declared and
+  instance), the pointer-parameter set of the open body, and every direct
+  call to it (`calls.rs` finds the callee's prepared body by module and name,
+  or by name and the call's instance key). `BodyPlan::hidden_result` decides
+  the hidden fixed-array result variable.
+- **Program form table.** `ActionPlan::forms()` (`ParameterForms`) answers
+  the formals no body plan lists: a function-pointer or closure type's
+  parameters (`types.rs`) and a call through a `func` value. It holds the
+  type keys of the struct types a `borrow` lends in place, collected from
+  every declared struct, struct instance and prepared slot type. `plan()`
+  fails (in every build mode) if a body formal's planned form disagrees with
+  the table, so the table cannot drift from the body plans.
+- **Call type arguments.** `ConcreteBody::call_type_args` now applies the
+  printer's inference fallback: a recorded argument that stays opaque or
+  names a type parameter is inferred from the call's concrete argument types
+  against the callee's declared parameters, the callee resolved as the
+  printer resolves it. The emitter reads them at each IR call site (values
+  through `SiteIndex::site`, call statements through the new
+  `SiteIndex::statement`), so the symbol, the argument conversions and the
+  callee's forms all use the same arguments.
+- **Removed from the emitter:** `is_pointer_param` (its `duplicable` use),
+  `resolved_call_type_args` and its inference, and the args parameter of
+  `instance_param_types`. The type spelling functions take a `Spelling`
+  (type table plus form table) instead of `Types`.
+- **Facade.** `ActionPlan` and the types it exposes are re-exported as raw
+  `ir` items (ALLOWLIST: raw ir 55 -> 86, variant ir 144 -> 184, member ir
+  252 -> 369; 188 rows, all `ir`); the non-IR part is unchanged. `SiteIndex`
+  moved from `ir::shadow` to `ir::concrete` (same facade path), since it
+  outlives the comparison. Two front-end signatures changed for the boundary
+  scanner: `InitializerPlan::occurrence(&Expr)` is `pub(crate)` (it exposed
+  the printer-tagged `ast::Expr` and had no caller), and
+  `InitializerPlan::occurrences()` returns `btree_map::Values` (the scanner
+  reads `Item` in `impl Iterator<Item = …>` as `ast::Item`).
+
+### Boundary decisions (03-02 Switch)
+
+- Module-initializer calls keep the type arguments their own lowering
+  resolves (`program.rs` `init_call_type_args`, the backend's remaining
+  `sema::infer_type_args` use); they move with the initializer plan (6.2.4).
+  A call outside a prepared body therefore keeps its recorded arguments.
+- `Types::duplicable` stays in the facade: its remaining backend uses are
+  store decisions in `function.rs` (6.2.3). ST-11 is unchanged.
+- A direct call to a callee with no prepared body (none in a clean compile)
+  falls back to the program table on the callee's declared parameter types.
+
+### Evidence
+
+Reference: `build/frozen-g2/clc-release-c84cfc85` and the frozen sweep
+scripts; head binaries debug `083067cc…`, release `2d10f83b…`. The cleanup
+comparison is live throughout.
+
+- `make emission-diff BASE=c84cfc85`: 2,133 jobs (default 948, drop-helpers
+  948, json 237), 2,133 identical, 0 differing, 0 panics.
+- Embedded programs of `compiler/tests/*.rs` plus the host spec, example and
+  benchmark inputs, both helper modes (`cdiff.py`): 10,654 jobs, 0 differ.
+- Prototype/call agreement (`build/tmp/p622/agree.py`), reference and head,
+  over the embedded programs (host, both helper modes) and the spec,
+  example, benchmark and fuzz-seed inputs on all four profiles and both
+  helper modes: 12,100 jobs, 6,934 units, 581,601 declared `cl_*` symbols and
+  778,851 calls checked. Every program function's definition matches its
+  prototype (count, pointer-ness, types), and every call to a declared
+  symbol has the declared argument count. On host, 6,452 units ran through
+  `gcc -std=c99 -fsyntax-only` with `incompatible-pointer-types`,
+  `int-conversion` and `implicit-function-declaration` as errors. The
+  verdicts of the two binaries are identical on every job (0 differ).
+  Findings present identically in both: 254 units declare a runtime deleter
+  twice (the shim's `void *` prototype beside the standard library's `ffi`
+  handle-typed one; no call or definition disagrees), and 5 test programs
+  (both helper modes) fail gcc for reasons outside the ABI. Those are the
+  `checker_conformance_spec_test` null-shape element programs (the
+  documented null-shape hole: `int` from `void *`) and the
+  `compiler_robustness_impl_test` inexact enum type-name call
+  (`E<i32>(2)`).
+- Frozen sweeps with the debug head, comparison live: embedded 10,654 jobs
+  (exit 0: 6,428, 1: 4,226), 0 failing, 0 differences, 0 verifier reports;
+  corpus 2,133 (0: 587, 1: 1,537, 2: 9), 0 internal errors; fuzz 0-255 2,048
+  (0: 1,536, 1: 512), 0 internal errors. Each row matches the frozen one.
+- `cargo test --workspace --no-fail-fast` (debug): 6,122 passed, 7 failed, 11
+  ignored. Failures: `editor_sources_spec_test` 3 (`vamos` not on the host
+  PATH) and ST-11 4. `shadow_replay_spec_test` 8/8 (1 ignored),
+  `shadow_comparison_spec_test` 16/16, `backend_boundary_spec_test` 67/67.
+- `approved_corrections_spec_test` 75/75 and `ir_verifier_spec_test` 26/26,
+  debug and `--release`.
+- ST-11 is unchanged: `no_record_entry_is_tagged_with_the_drop_decisions`
+  (the 7 `drops` rows and 3 count lines),
+  `no_facade_item_is_a_drop_deciding_predicate` (`Types::duplicable`,
+  `Types::emits_drop`), `no_facade_item_forwards_a_drop_deciding_predicate`
+  (the two facade functions), `every_record_row_has_a_backend_consumer`
+  (`Lowered::with_shadow`, `ir::place_spelling`). The 188 new rows all have a
+  consumer.
+
+Known limitations: unchanged (no user-visible behavior changed).

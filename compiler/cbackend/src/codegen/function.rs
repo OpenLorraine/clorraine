@@ -13,7 +13,7 @@
 
 use std::collections::BTreeSet;
 
-use clc_front::backend::ir::{self, ConcreteBody, Place, PlaceBase, Statement, Terminator, Value, ValueKind, ValuePiece};
+use clc_front::backend::ir::{self, BodyPlan, ConcreteBody, ParameterForm, Place, PlaceBase, Statement, Terminator, Value, ValueKind, ValuePiece};
 use clc_front::backend::ast::UnaryOp;
 
 /// A byte fill covering at least this many slots is emitted as one memset.
@@ -27,7 +27,7 @@ use clc_front::backend::types::{resolve_ty, substitute_instance, Ty, TyKind};
 use super::render::{element_type, escape_c_string};
 use super::types::{declarator, function_declarator, is_struct_view};
 use super::{
-    is_pointer_param, sanitize_identifier, substitute_in, type_param_names, Emitter, FuncInfo,
+    sanitize_identifier, substitute_in, type_param_names, Emitter, FuncInfo,
     TakeCapture,
 };
 
@@ -143,7 +143,7 @@ impl<'a> Emitter<'a> {
     /// The body carries the lowered graph, the instance's substitution and
     /// symbol key (none for a non-generic function) and the concrete types of
     /// its parameters, return, locals and temporaries.
-    pub(super) fn emit_function(&mut self, info: &FuncInfo<'a>, body: &'a ConcreteBody) {
+    pub(super) fn emit_function(&mut self, info: &FuncInfo<'a>, body: &'a ConcreteBody, plan: &'a BodyPlan) {
         self.subst = body.substitution().clone();
         self.instance_key = body.key().map(str::to_owned);
         self.used_names.clear();
@@ -176,12 +176,14 @@ impl<'a> Emitter<'a> {
         self.seed_generated_names(function.temps.len());
         self.function = Some(function);
         self.body = Some(body);
+        self.body_plan = Some(plan);
+        self.sites = ir::SiteIndex::of(function);
         self.current_module = info.module.clone();
         self.return_ty = body.return_type().clone();
         // A by-value fixed-array return is written into the hidden trailing
         // out-parameter, so the caller's destination is the result variable on
         // every path, with or without a cleanup ladder.
-        if self.return_ty.is_fixed_array() {
+        if plan.hidden_result() {
             self.result_var = Some("__cl_ret".to_owned());
         }
 
@@ -189,10 +191,10 @@ impl<'a> Emitter<'a> {
             function.temps.len(),
             function.params.iter().map(|param| param.name.as_str()),
         );
-        for ((param, ty), c_name) in function.params.iter().zip(body.param_types()).zip(param_names) {
+        for ((param, form), c_name) in function.params.iter().zip(plan.parameter_forms()).zip(param_names) {
             self.used_names.insert(c_name.clone());
             self.local_names.insert(param.name.clone(), c_name);
-            if is_pointer_param(ty, param.mode, self.types) {
+            if *form == ParameterForm::ByPointer {
                 self.pointer_params.insert(param.name.clone());
             }
         }
@@ -209,7 +211,7 @@ impl<'a> Emitter<'a> {
             Some(key) => self.instance_symbol(&info.decl.name, key),
             None => self.function_symbol(&info.module, &info.decl.name),
         };
-        let signature = self.signature_with_symbol(&info.module, &info.decl, &self.subst, &symbol);
+        let signature = self.signature_with_symbol(&info.module, info.decl, &self.subst, Some(plan.parameter_forms()), &symbol);
         // The header and the hoisted declarations belong to the `func` line;
         // the body's statements map their own lines.
         self.emit_line_directive(info.decl.span);
@@ -247,7 +249,7 @@ impl<'a> Emitter<'a> {
     /// enclosing instance when specialized, so its parameter, local, and
     /// return types are the instance's concrete types and its C name carries
     /// the instance key.
-    pub(super) fn emit_lifted_function(&mut self, body: &'a ConcreteBody) {
+    pub(super) fn emit_lifted_function(&mut self, body: &'a ConcreteBody, plan: &'a BodyPlan) {
         let function = &self.ownership.functions()[body.function()];
         let Some(site) = function.lambda_site else {
             return;
@@ -292,12 +294,14 @@ impl<'a> Emitter<'a> {
 
         self.function = Some(function);
         self.body = Some(body);
+        self.body_plan = Some(plan);
+        self.sites = ir::SiteIndex::of(function);
         self.current_module = function.module.clone();
         self.return_ty = body.return_type().clone();
         // A by-value fixed-array return is written into the hidden trailing
         // out-parameter, so the caller's destination is the result on every
         // path, with or without a cleanup ladder.
-        if self.return_ty.is_fixed_array() {
+        if plan.hidden_result() {
             self.result_var = Some("__cl_ret".to_owned());
         }
 
@@ -676,7 +680,7 @@ impl<'a> Emitter<'a> {
                             target,
                             &ty,
                             callee,
-                            type_args,
+                            &self.value_call_type_args(value, type_args),
                             args,
                             receiver.as_deref(),
                         );
@@ -985,7 +989,7 @@ impl<'a> Emitter<'a> {
                 self.emit_call(
                     span,
                     callee,
-                    type_args,
+                    &self.statement_call_type_args(statement, type_args),
                     args,
                     receiver.as_deref(),
                     result.as_ref(),
@@ -1044,7 +1048,7 @@ impl<'a> Emitter<'a> {
                         ));
                         let call = self.call_with_destination(
                             callee,
-                            type_args,
+                            &self.value_call_type_args(value, type_args),
                             args,
                             receiver.as_deref(),
                             &dest,
@@ -1359,44 +1363,35 @@ impl<'a> Emitter<'a> {
             signature
                 .params
                 .iter()
-                .map(|param| resolve_ty(&param.ty, &[], self.types))
+                .map(|param| resolve_ty(&param.ty, &[], self.types.table))
                 .collect()
         })
     }
 
-    /// The parameter types of a known user function under the call's explicit
-    /// type arguments.
+    /// The parameter types of a known user function under the call's type
+    /// arguments.
     ///
     /// The call's own type arguments fix the callee's parameters, so the
     /// caller's substitution must not leak into them: the declared parameter
-    /// types are resolved fresh and the instance substitution is applied. A
-    /// type argument that mentions the caller's parameter is substituted first.
-    /// Without type arguments the call is inferred and
-    /// [`Self::callee_param_types`] already carries the caller's substitution;
-    /// an `ffi` callee has no type parameters and keeps its own signature.
-    pub(super) fn instance_param_types(
-        &self,
-        callee: &str,
-        type_args: &[Ty],
-        args: &[Value],
-    ) -> Option<Vec<Ty>> {
+    /// types are resolved fresh and the instance's arguments are applied.
+    /// `type_args` are the call's concrete arguments, as the prepared body
+    /// resolved them (or, in a module initializer, as its lowering resolved
+    /// them). Without type arguments the callee is not generic and
+    /// [`Self::callee_param_types`] already carries its signature; an `ffi`
+    /// callee has no type parameters and keeps its own signature.
+    pub(super) fn instance_param_types(&self, callee: &str, type_args: &[Ty]) -> Option<Vec<Ty>> {
         if type_args.is_empty() {
             return self.callee_param_types(callee);
         }
         let info = self.resolve_function(callee)?;
         let names = type_param_names(info.decl);
-        // A generic body's recorded type arguments can still be opaque: the
-        // substituted argument values resolve them through the same matcher
-        // the call symbol uses, so the rendered argument conversions match the
-        // prototype the symbol names.
-        let concrete = self.resolved_call_type_args(info, type_args, args);
         Some(
             info.decl
                 .params
                 .iter()
                 .map(|param| {
                     let ty = self.resolve_in_module(&info.module, &param.ty, &names);
-                    substitute_instance(&ty, &names, &concrete)
+                    substitute_instance(&ty, &names, type_args)
                 })
                 .collect(),
         )
@@ -2192,7 +2187,13 @@ impl<'a> Emitter<'a> {
                 self.empty_state(ty)
             ));
             let call =
-                self.call_with_destination(callee, type_args, args, receiver.as_deref(), &temp);
+                self.call_with_destination(
+                    callee,
+                    &self.value_call_type_args(value, type_args),
+                    args,
+                    receiver.as_deref(),
+                    &temp,
+                );
             self.push(&format!("        {call};"));
             if self.needs_drop(ty) {
                 self.emit_drop_expr(&target.text, ty);

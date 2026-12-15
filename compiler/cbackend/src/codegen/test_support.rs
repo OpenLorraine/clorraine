@@ -5,7 +5,7 @@
 //! reach the emitter only through these functions, which take facade views
 //! and return plain data, so no emitter type or method crosses the crate.
 
-use clc_front::backend::ir::Function;
+use clc_front::backend::ir::{Function, ParameterForms};
 use clc_front::backend::profile::Profile;
 use clc_front::backend::types::Ty;
 use clc_front::backend::{Lowered, Reports, Types};
@@ -14,12 +14,21 @@ use super::Emitter;
 
 /// The C type of `ty`.
 pub fn c_type(ty: &Ty, types: Types<'_>) -> String {
-    super::types::c_type(ty, types)
+    super::types::c_type(ty, spelling(types))
 }
 
 /// The C declaration of `name` with type `ty`.
 pub fn declarator(ty: &Ty, name: &str, types: Types<'_>) -> String {
-    super::types::declarator(ty, name, types)
+    super::types::declarator(ty, name, spelling(types))
+}
+
+/// The forms of a program that lends no struct in place: these helpers spell
+/// types outside a planned program.
+static NO_FORMS: ParameterForms = ParameterForms::new();
+
+/// The spelling context of `types` outside a planned program.
+fn spelling(types: Types<'_>) -> super::types::Spelling<'_> {
+    super::types::Spelling { table: types, forms: &NO_FORMS }
 }
 
 /// For each module and name the emitter's body index holds, the position in
@@ -61,7 +70,7 @@ pub fn planned_drop_helpers(program: Lowered<'_>, profile: Profile, reports: Rep
 /// The struct definitions the unit emits, in the order it emits them, each
 /// with the structs it must follow.
 pub fn ordered_struct_units(program: Lowered<'_>, profile: Profile, reports: Reports<'_>) -> Vec<(String, Vec<String>)> {
-    let emitter = Emitter::new(program, &[], profile, reports);
+    let emitter = Emitter::new(program, &[], &[], &NO_FORMS, profile, reports);
     super::program::order_struct_units(emitter.unordered_struct_units())
         .into_iter()
         .map(|unit| (unit.symbol, unit.deps))
@@ -72,7 +81,7 @@ pub fn ordered_struct_units(program: Lowered<'_>, profile: Profile, reports: Rep
 ///
 /// The emitter writes no body, so it is given none.
 fn planned<'a>(program: Lowered<'a>, profile: Profile, reports: Reports<'a>, forced: bool) -> Emitter<'a> {
-    let mut emitter = Emitter::new(program, &[], profile, reports);
+    let mut emitter = Emitter::new(program, &[], &[], &NO_FORMS, profile, reports);
     let plan = emitter.compute_drop_plan_with(forced);
     emitter.drop_plan_cache = std::cell::OnceCell::from(plan);
     emitter

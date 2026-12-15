@@ -266,7 +266,7 @@ pub fn run(args: Vec<String>) -> i32 {
             }
             let lowered = crate::backend::Lowered::new(loaded, sema, ownership, &analyzed.sources);
             // The emitter writes the prepared bodies, in their order, with
-            // their concrete types. A debug build can compare the releases the
+            // their concrete types and planned parameter forms. A debug build can compare the releases the
             // emitter writes with the planned ones; any difference stops the
             // compile before output.
             if let Some(omit) = shadow_requested() {
@@ -276,6 +276,7 @@ pub fn run(args: Vec<String>) -> i32 {
                 let (text, differences) = codegen::emit_shadowed(
                     lowered.with_shadow(&manifest),
                     &program,
+                    &plan,
                     kind,
                     crate::backend::Reports::new(&mut analyzed.diagnostics),
                     omit,
@@ -289,7 +290,7 @@ pub fn run(args: Vec<String>) -> i32 {
                 }
                 text
             } else {
-                codegen::emit(lowered, &program, kind, crate::backend::Reports::new(&mut analyzed.diagnostics))
+                codegen::emit(lowered, &program, &plan, kind, crate::backend::Reports::new(&mut analyzed.diagnostics))
             }
         }
         _ => String::new(),
