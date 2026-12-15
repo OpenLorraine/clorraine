@@ -159,8 +159,10 @@ impl SiteRun<'_, '_> {
             .and_then(|place| checker.place_key(&place))
             .filter(|(_, element)| !element)
             .map(|(key, _)| key);
+        // An adopted value is the destination's own copy, but a literal
+        // adopted whole still moves its fields' sources into it.
         let mut moved = Vec::new();
-        if let (Some(value), false) = (value, adopting) {
+        if let Some(value) = value.filter(|value| !adopting || matches!(value.kind, ValueKind::StructLit { .. })) {
             self.moving_places(value, true, &mut moved);
         }
         let moved = moved
@@ -536,7 +538,14 @@ impl SiteRun<'_, '_> {
             places.set(&key, LENT);
             return Ok(());
         }
+        let transfer = |places: &mut Places| {
+            for source in fill.moved.iter().filter(|source| **source != key) {
+                places.update(source, |states| if states & LIVE != 0 { (states & !LIVE) | TRANSFERRED } else { states });
+            }
+        };
+        // An adopted literal's field sources moved into it all the same.
         if fill.adopting {
+            transfer(places);
             places.set(&key, ADOPTED);
             return Ok(());
         }
@@ -549,9 +558,7 @@ impl SiteRun<'_, '_> {
         // The value moved to the destination; each owned source holds its
         // bits until the plan or a later move-out empties it.
         if !lent {
-            for source in fill.moved.iter().filter(|source| **source != key) {
-                places.update(source, |states| if states & LIVE != 0 { (states & !LIVE) | TRANSFERRED } else { states });
-            }
+            transfer(places);
         }
         places.set(&key, if lent { LENT } else { LIVE });
         Ok(())
