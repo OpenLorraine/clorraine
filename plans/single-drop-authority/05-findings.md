@@ -3237,3 +3237,68 @@ Known limitations:
 - the #110 row is widened;
 - the #312 rows (docs and site) name the discarded-literal field shape
   with an owning-place arm.
+
+## Final review fixes, round 6
+
+The base for every comparison below is `84ef2c9d`.
+
+### #330: a written fill of a discarded literal planned as no work
+
+The store obligation came only from `graph_fill`, which keys owned storage.
+A fill whose temporary owns nothing (the `i32` result of `cntP(mkP("t"))`,
+filled where it stands because `n` follows a field that moves `y`) had no
+obligation, so planning it as no work verified clean. The issue named the
+owned argument `mkP("t")`; the fill the seed changes is the call's own
+result, at path `[0, 2]`. A probe of shapes A–O (`NoWork` at each written
+fill, one at a time) found the same gap at every such fill: A `[0,2]`, B and
+H `[0,1]` (a conditional of `i32` arms), H `[0,1,0,2,0]` (an arm of that
+filled conditional), E `[0,2]`, F `[0,0,1]` (an array element's field), J
+`[0,1,1]` (a nested literal's field), and the owned-argument calls I, M, N
+and O. Every owned fill was already caught.
+
+The fix, in the verifier only:
+- `ops.rs` `fill_storage`: the storage the graph fills at a
+  materialization, its destination or its temporary, owned or not.
+- `sites.rs`: every fill the verifier derives as written must plan a store
+  into that storage, or it is `missing drop`.
+- `sites.rs` `unwritten` is derived from the graph alone: it no longer
+  requires the plan's `NoWork` to call a fill skipped. A fill the guard walk
+  skips is not written whatever the plan says, and its nested work is still
+  checked. The planner and verifier still share `guard_unwritten_fills` and
+  each keep their own destination test.
+
+Seeds in the new `seeds_discards.rs`, each red at `84ef2c9d` (checked with
+the fix stashed) and reported as `missing drop`:
+- the issue's program, `[0, 2]`;
+- a call with an owned literal argument, `K { p: P { a: y }, n: cntP(P {
+  a: stringOf("b") }) }`, `[0, 1]`;
+- a nested literal's field, `W { s: y, k: K { p: mkP("e"), n:
+  cntP(mkP("q")) } }`, `[0, 1, 1]`;
+- a fill under a written arm, `K { p: mkP("a"), n: c ? cntP(mkP("b")) :
+  cntP(mkP("x")) + cntP(mkP("z")) }`, `[0, 1, 0, 2, 0]`;
+- an array element, `[K { p: mkP("a"), n: cntP(mkP("b")) }, K { … }]`,
+  `[0, 0, 1]`.
+
+The control (the #312 shape, a discarded `V` whose field `w` is a struct
+conditional with an owning-place arm) verifies clean: the arm's skipped
+fill is planned as no work and the field `n`'s fill beside it plans its
+store. The `seeds_more.rs` #312 test still passes.
+
+### Evidence
+
+- `cargo test --workspace --no-fail-fast`: 6,115 passed, 3 failed, 11
+  ignored. The 3 failures are the host-environment `editor_sources_spec_test`
+  failures (`vamos` not on PATH).
+- `clc-front` lib 605/605 (the six new tests included),
+  `ir_verifier_spec_test` 26/26 (debug and release), `ir_verifier_impl_test`
+  6/6, `approved_corrections_spec_test` 75/75, `initializer_actions_spec_test`
+  15/15, `shadow_replay_spec_test` 8/8 and 9/9 with `--include-ignored`,
+  `backend_boundary_spec_test` 67/67.
+- Embedded sweep (shadow on, both helper modes): 10,654 jobs, 0 reports.
+  Corpus (4 profiles x both modes + JSON), shadow on: 2,133 jobs, 0 internal
+  errors. Fuzz 0–255 x 4 profiles x both modes, shadow on: 2,048 jobs, 0.
+- Emitted C vs `84ef2c9d` (embedded and corpus job list): 10,654 jobs, 0
+  differ. The change is in the verifier only.
+
+Known limitations: unchanged. The verifier runs in debug builds only, and
+#330 stays open until the owner closes it.

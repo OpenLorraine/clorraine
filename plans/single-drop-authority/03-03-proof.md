@@ -518,13 +518,17 @@ testing strategy).
   conditional that cannot store its arms in the discard's destination (an
   arm is a filled temporary or reads an owning place), or inside a
   discarded struct or array literal with no destination of its own (whose
-  guards only run, #312), is not written when it has no planned work and
-  the emitter's guard walk over that arm or literal does not reach it (`ir::guard_unwritten_fills`, the one rule the planner's
+  guards only run, #312), is not written when the emitter's guard walk
+  over that arm or literal does not reach it, whatever the plan says (`ir::guard_unwritten_fills`, the one rule the planner's
   skipped fills and the verifier share: the walk fills a materialization
   it reaches together with everything nested in it, evaluates a `?:`'s
   condition but neither arm, the left side of `&&`/`||` but not the right,
-  a value's carried effects, and every operand of anything else), and the
-  work nested in it is still checked; an emptying of a live place is justified only by a
+  a value's carried effects, and every operand of anything else; the
+  verifier keeps its own copy of the destination test), and the
+  work nested in it is still checked; every other fill is written, and
+  must plan a store into the storage the graph fills (its destination or
+  temporary), whether or not that storage owns: a written fill planned as
+  no work is `missing drop` (#330); an emptying of a live place is justified only by a
   transfer (a source handed over, a graph transfer at the site, a place the
   stored, returned or arm value moves), never by a read, and only when no
   part under the emptied place is still live once those transfers are
@@ -540,7 +544,8 @@ testing strategy).
   verifier also checks the plan's shape — a drop of an owning place must
   plan a release and every graph transfer must plan an emptying (stricter,
   no false reports); a no-work fill is accepted only where the emitter
-  writes none (a discarded struct conditional's skipped arm, #312); each
+  writes none (a discarded struct conditional's skipped arm or a discarded
+  literal's skipped fill, #312, derived from the graph alone, #330); each
   path carries at most four boolean branch facts so a `?:` or `&&`/`||` on a
   known place reads only the side it selects, keeping the walk bounded.
 - Round 2 rulings (phase 5, owner, auto-design): an emptying needs a
