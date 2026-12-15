@@ -514,8 +514,14 @@ impl SiteRun<'_, '_> {
 
     /// A store into `target`: it may not replace a live value.
     fn store(&self, path: &[u32], target: &Target, fill: &Fill, places: &mut Places, stored: &mut Vec<Key>) -> Result<(), Violation> {
-        // Storing an adopted temporary hands it to the destination.
+        // Storing an adopted temporary hands it to the destination; one
+        // released before its consumer stores it is released again with
+        // the destination.
         for consumed in &fill.consumes {
+            let states = places.whole(consumed);
+            if states & ADOPTED != 0 && states & RELEASED != 0 {
+                return Err(self.violation(Invariant::DoubleRelease));
+            }
             places.update(consumed, |states| if states & ADOPTED != 0 { (states & !ADOPTED) | LENT } else { states });
         }
         let Some((key, element)) = self.checker.target_key(path, target) else {
@@ -628,7 +634,9 @@ impl SiteRun<'_, '_> {
         if states & LENT != 0 {
             return Err(self.violation(Invariant::DoubleRelease));
         }
-        places.set(key, RELEASED | (states & MOVED));
+        // A released adopted value stays marked: a consumer that stores it
+        // afterwards stores freed storage.
+        places.set(key, RELEASED | (states & (MOVED | ADOPTED)));
         Ok(())
     }
 

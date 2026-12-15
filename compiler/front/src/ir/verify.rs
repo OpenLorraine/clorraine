@@ -61,6 +61,8 @@ mod seeds_third;
 #[cfg(test)]
 mod seeds_fourth;
 #[cfg(test)]
+mod seeds_adopt;
+#[cfg(test)]
 mod seeds_values;
 #[cfg(test)]
 mod seeds_built;
