@@ -1,7 +1,8 @@
 //! The known initializer leaks the independent check exempts, each with its
 //! slot taken away and with a neighbour that is not the leak: issue #109
-//! (every temporary of a binding that stores a view is kept) and the
-//! struct-conditional shapes of issue #108.
+//! (every temporary of a binding that stores a view is kept), the
+//! struct-conditional shapes of issue #108, and a field of a fresh struct an
+//! owning `take` formal consumes through a conditional's arm (issue #110).
 
 use super::seeds::clean;
 use super::tests::seeded;
@@ -136,4 +137,69 @@ fn a_struct_conditional_root_of_a_binding_without_a_view_is_reported() {
     });
     let violation = result.expect_err("the change must fail verification");
     assert_eq!((violation.invariant, violation.function.as_str()), (Invariant::MissingDrop, "t::count"));
+}
+
+const TAKEN: &str = r#"module t;
+import { String, stringOf } from std.text;
+struct P { a: String; }
+struct Q { p: P; s: String; }
+func note(t: str): String { return stringOf(t); }
+func mkQ(): Q { return Q { p: P { a: stringOf("qa") }, s: stringOf("qs") }; }
+func eatP(take p: P): i32 { return i32(len(p.a)); }
+func cntP(p: P): i32 { return i32(len(p.a)); }
+let okG: bool = true;
+let cG: bool = false;
+let gT: i32 = eatP(okG ? mkQ().p : P { a: note("E") });
+let gN: i32 = eatP(okG ? (cG ? P { a: note("F") } : mkQ().p) : P { a: note("E") });
+let gL: i32 = cntP(okG ? mkQ().p : P { a: note("E") });
+func main(): i32 { return gT + gN + gL - 6; }
+"#;
+
+/// Drops the slots of `global` in `TAKEN` holding `expr`, with their
+/// releases.
+fn without_taken_slot_of(plan: &mut ActionPlan, global: &str, expr: &str) {
+    let init = plan.initializers_mut().iter_mut().find(|init| init.global == global).expect("the binding");
+    let dropped: Vec<_> = init
+        .slots()
+        .iter()
+        .filter(|slot| TAKEN.get(slot.span.start as usize..slot.span.end as usize) == Some(expr))
+        .map(|slot| slot.id.clone())
+        .collect();
+    assert!(!dropped.is_empty(), "{global} has a slot for `{expr}`");
+    init.slots_mut().retain(|slot| !dropped.contains(&slot.id));
+    init.releases_mut().retain(|id| !dropped.contains(id));
+    for (_, releases) in plan.module_releases_mut() {
+        releases.retain(|id| !dropped.contains(id));
+    }
+}
+
+/// The report for `global` of `TAKEN` with the slot of `expr` dropped.
+fn taken_caught(global: &'static str, expr: &'static str) -> Invariant {
+    clean(TAKEN);
+    let result = seeded(TAKEN, |_| {}, move |_, plan| without_taken_slot_of(plan, global, expr));
+    let violation = result.expect_err("the change must fail verification");
+    assert_eq!(violation.function, format!("t::{global}"), "the report names the binding");
+    violation.invariant
+}
+
+/// A field of a fresh struct an owning `take` formal consumes through a
+/// conditional's arm, directly or through a nested conditional, verifies
+/// as the known leak of #110 while the plan pins the conditional.
+#[test]
+fn a_field_taken_through_a_conditional_arm_verifies_as_the_known_leak() {
+    clean(TAKEN);
+}
+
+/// Without the pinned conditional the shape no longer holds and the fresh
+/// struct is reported.
+#[test]
+fn a_field_taken_through_a_conditional_arm_without_its_pin_is_reported() {
+    assert_eq!(taken_caught("gT", r#"okG ? mkQ().p : P { a: note("E") }"#), Invariant::MissingDrop);
+}
+
+/// The neighbour that is not #110: the same conditional lent to a call
+/// releases the fresh struct, and without its slot it is reported.
+#[test]
+fn a_field_lent_through_a_conditional_arm_without_its_slot_is_reported() {
+    assert_eq!(taken_caught("gL", "mkQ()"), Invariant::MissingDrop);
 }

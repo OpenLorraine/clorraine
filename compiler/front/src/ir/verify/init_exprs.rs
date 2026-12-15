@@ -31,7 +31,9 @@
 //!   pinned is reported. The same holds for a fresh struct one of whose
 //!   fields an owning `take` formal consumes while its other owned fields
 //!   remain (`eatS(mkQ2().b, 1)`): the taken field is pinned and the struct
-//!   has no slot.
+//!   has no slot. Reached through the arms of a conditional the formal
+//!   consumes (`eatP(ok ? mkQ().p : P { … })`), the conditional is pinned
+//!   instead; a field chain (`mkQ2().q.p`) is not exempt.
 //! - a fresh struct one field of which a view binding keeps without the
 //!   struct being released, the known leak of issue #108, is retained: the
 //!   field read in a call argument whose result the binding keeps, in an
@@ -134,6 +136,7 @@ pub(super) fn check(loaded: &Loaded, sema: &SemaOutput, plan: &ActionPlan) -> Re
                 moving: None,
                 moved: HashMap::new(),
                 arm_of: HashMap::new(),
+                taken_through: None,
             }
             .run(name, global, value, plan)?;
         }
@@ -190,6 +193,9 @@ struct Binding<'s> {
     moved: HashMap<u32, Option<String>>,
     /// The conditional each arm belongs to, by position.
     arm_of: HashMap<u32, u32>,
+    /// Set while the visit is in an arm of a conditional an owning `take`
+    /// formal consumes: the position of the outermost such conditional.
+    taken_through: Option<u32>,
 }
 
 impl Binding<'_> {
@@ -307,8 +313,11 @@ impl Binding<'_> {
         // Only the value itself, through conditionals, conversions and
         // projections, moves on; its other parts do not.
         let moving = self.moving.take();
+        let taken_through = self.taken_through.take();
         match &expr.kind {
             ExprKind::Conditional { condition, then_value, else_value } => {
+                let position = self.numbers.get(&(expr as *const Expr as usize)).copied();
+                let through = if fate == Fate::Taken { taken_through.or(position) } else { None };
                 if let Some(&at) = self.numbers.get(&(expr as *const Expr as usize)) {
                     for arm in [then_value, else_value] {
                         if let Some(&arm) = self.numbers.get(&(strip_unsafe(arm) as *const Expr as usize)) {
@@ -319,8 +328,10 @@ impl Binding<'_> {
                 self.visit(condition, Fate::Lent);
                 let rows = std::mem::replace(&mut self.in_rows, true);
                 self.moving = moving.clone();
+                self.taken_through = through;
                 self.visit(then_value, fate);
                 self.moving = moving;
+                self.taken_through = through;
                 self.visit(else_value, fate);
                 self.in_rows = rows;
             }
@@ -459,9 +470,11 @@ impl Binding<'_> {
                 // A field of a fresh struct taken by an owning `take` formal
                 // while the struct's other owned fields remain: the plan pins
                 // the taken field in an adopted slot and leaves the struct
-                // unreleased, the known leak of issue #110.
+                // unreleased, the known leak of issue #110. Reached through
+                // the arms of a conditional the formal takes, the plan pins
+                // that conditional instead.
                 if fate == Fate::Taken && projected == Fate::Lent && self.is_fresh_call(base) {
-                    if let Some(at) = self.numbers.get(&(expr as *const Expr as usize)).copied() {
+                    if let Some(at) = taken_through.or_else(|| self.numbers.get(&(expr as *const Expr as usize)).copied()) {
                         projected = Fate::Unreleased(at);
                     }
                 }
