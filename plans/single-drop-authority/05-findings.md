@@ -3336,3 +3336,18 @@ Known limitations: unchanged. The verifier runs in debug builds only, and
   and correction test files; the legacy printer and lowering files
   (`program.rs`, `function.rs`, `codegen.rs`, `own.rs`, `types/table.rs`) stay
   deferred until after the authority switch, as at phase 4.
+
+## Frozen comparison evidence before the switch (6.1.1)
+
+Debug `clc` built at `c84cfc85` (tree `d0b1e8f1`), every compile with
+`CLORRAINE_SHADOW_CLEANUP=1` and the IR verifier active:
+
+| Run | Jobs | Result |
+|---|---|---|
+| Embedded programs of `compiler/tests/*.rs`, both helper modes | 10,654 (exit 0: 6,428, exit 1: 4,226 expected rejections) | 0 failing jobs, 0 verifier reports, 0 differences |
+| Corpus matrix (`tools/emission` inputs: spec, examples, benchmarks, fuzz seeds), 4 profiles x 2 helper modes + JSON | 2,133 (exit 0: 587, 1: 1,537, 2: 9) | 0 internal errors |
+| Fuzz generator 0-255, 4 profiles x 2 helper modes | 2,048 (exit 0: 1,536, 1: 512) | 0 internal errors |
+| `shadow_replay_spec_test --include-ignored` (registered inputs on every profile, embedded shapes, generated programs, dropped-event controls) | 9 tests | 9/9 pass |
+
+This is the evidence the switch is measured against; the comparison is retired
+with its legacy sites in 6.2.6.
