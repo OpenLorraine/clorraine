@@ -189,7 +189,8 @@ Examples include:
   (in a generic body, a `T` parameter at an owning instance), has a
   conditional field, or is itself a conditional skips a call inside that
   arm; a conditional of any type stored as a field of a discarded struct
-  literal or as an element of a discarded array literal, with an arm that
+  literal or as an element of a discarded array literal (or of an array
+  literal that is a field of a discarded struct literal), with an arm that
   reads an owning place anywhere, runs neither arm, not even a direct
   call. Bind the conditional to a local (issue #312).
 - An assignment that reaches the same storage through a raw pointer taken
