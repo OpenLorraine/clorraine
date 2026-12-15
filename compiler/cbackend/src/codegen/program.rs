@@ -2570,6 +2570,108 @@ impl<'a> Emitter<'a> {
         (name, read)
     }
 
+    /// Binds an owned conditional into an init local under `guard`, moving
+    /// the chosen arm in.
+    ///
+    /// Each arm stores its value into the local on its own path and empties
+    /// the init local it read, so only the local owns the chosen value
+    /// (#329); a C selection would copy the arm's handle and leave both
+    /// owning it.
+    fn materialize_init_moved_conditional(&mut self, value: &Value, guard: &str, zero: &str) -> Value {
+        let name = self.next_init_local();
+        self.push(&format!(
+            "    {} = {zero};",
+            declarator(&value.ty, &name, self.types)
+        ));
+        self.push(&format!("    if ({guard}) {{"));
+        if let ValueKind::Conditional { then_value, .. } = &value.kind {
+            let saved = self.shadow_enter_arms(then_value);
+            self.emit_init_moved_arm(&name, &value.ty, value);
+            self.shadow_leave(saved);
+        }
+        self.push("    }");
+        if !self.init_retain_owners && !self.init_skip_owner_binding {
+            self.register_init_owner(name.clone(), value.ty.clone());
+        }
+        Value::new(
+            value.ty.clone(),
+            ValueKind::Place(Place {
+                base: PlaceBase::Local(name),
+                projections: Vec::new(),
+                ty: value.ty.clone(),
+            }),
+        )
+    }
+
+    /// Moves `arm` into the init local `name`: a nested conditional on the
+    /// path of each of its arms, a read of an init local by emptying it, a
+    /// literal by emptying each owned field that reads one, at any depth.
+    fn emit_init_moved_arm(&mut self, name: &str, ty: &Ty, arm: &Value) {
+        if let ValueKind::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } = &arm.kind
+        {
+            let condition_c = self.guarded_value(condition);
+            self.push(&format!("        if ({condition_c}) {{"));
+            self.shadow_push_arm(1);
+            self.emit_init_moved_arm(name, ty, then_value);
+            self.shadow_pop_arm();
+            self.push("        } else {");
+            self.shadow_push_arm(2);
+            self.emit_init_moved_arm(name, ty, else_value);
+            self.shadow_pop_arm();
+            self.push("        }");
+            return;
+        }
+        let arm_c = self.guarded_value(arm);
+        self.push(&format!("            {name} = {arm_c};"));
+        if is_init_read(arm) {
+            self.emit_move_zero(&arm_c, ty);
+        } else {
+            self.emit_init_moved_fields(arm);
+        }
+    }
+
+    /// True when choosing an arm of `value` moves storage that must be
+    /// emptied: an arm, at any depth of conditionals, reads storage or is a
+    /// literal one of whose owned fields does.
+    fn init_arm_moves(&self, value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Conditional { then_value, else_value, .. } => {
+                self.init_arm_moves(then_value) || self.init_arm_moves(else_value)
+            }
+            ValueKind::StructLit { fields, .. } => fields
+                .iter()
+                .any(|(_, field)| {
+                    self.needs_drop(&self.substitute(&field.ty))
+                        && (is_init_read(field) || (matches!(field.kind, ValueKind::StructLit { .. }) && self.init_arm_moves(field)))
+                }),
+            _ => is_init_read(value),
+        }
+    }
+
+    /// Empties the init locals each owned field of the literal `value` read
+    /// once the literal has moved them on.
+    fn emit_init_moved_fields(&mut self, value: &Value) {
+        let ValueKind::StructLit { fields, .. } = &value.kind else {
+            return;
+        };
+        for (_, field) in fields {
+            let field_ty = self.substitute(&field.ty);
+            if !self.needs_drop(&field_ty) {
+                continue;
+            }
+            if is_init_read(field) {
+                let field_c = self.value(field);
+                self.emit_move_zero(&field_c, &field_ty);
+            } else {
+                self.emit_init_moved_fields(field);
+            }
+        }
+    }
+
     /// Binds a struct literal whose fields need statements into an init local.
     ///
     /// A compound literal cannot carry an array member initialized from an
@@ -2699,7 +2801,11 @@ impl<'a> Emitter<'a> {
                 // run at its own position. Bind it here, before the array
                 // retention below, so a later fill cannot hoist above it.
                 let zero = self.empty_state(&field.ty);
-                let (_, read) = self.materialize_init_local(field, Some(guard), &zero);
+                let read = if matches!(field.kind, ValueKind::Conditional { .. }) && self.needs_drop(&field.ty) && self.init_arm_moves(field) {
+                    self.materialize_init_moved_conditional(field, guard, &zero)
+                } else {
+                    self.materialize_init_local(field, Some(guard), &zero).1
+                };
                 stored_fields.push((field_name.clone(), read));
                 continue;
             }
@@ -6303,6 +6409,12 @@ fn init_fill_binds(value: &Value) -> bool {
         ValueKind::ArrayLit { elements, fill } => elements.iter().chain(fill.as_deref()).any(init_fill_binds),
         _ => false,
     }
+}
+
+/// True when an init function's value reads storage: an init local or a
+/// position of one.
+fn is_init_read(value: &Value) -> bool {
+    matches!(value.kind, ValueKind::Place(_) | ValueKind::Member { .. } | ValueKind::Index { .. })
 }
 
 /// True when a lowered divisor is a constant that cannot fault: not `0`, and

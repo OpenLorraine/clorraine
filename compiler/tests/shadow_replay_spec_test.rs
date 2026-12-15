@@ -1815,6 +1815,45 @@ func main(): i32 {
 }
 "#,
     ),
+    (
+        "initializer_moved_conditional_arms",
+        r#"module probe.initializermovedconditionalarms;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct P { a: String; }
+struct Q { p: P; s: String; }
+struct W { q: Q; }
+struct K { p: P; n: i32; }
+struct N { a: String; n: i32; }
+struct G<T> { v: T; }
+func note(t: str): String { return stringOf(t); }
+func mk(take a: String): String { return a; }
+func mkP(t: str): P { return P { a: stringOf(t) }; }
+func mkN(): N { return N { a: stringOf("n"), n: 3 }; }
+func cntP(p: P): i32 { return i32(len(p.a)); }
+func eatP(take p: P): i32 { return i32(len(p.a)); }
+func cntQ(q: Q): i32 { return i32(len(q.p.a)) + i32(len(q.s)); }
+func cntW(w: W): i32 { return cntQ(w.q); }
+func cntK(k: K): i32 { return i32(len(k.p.a)) + k.n; }
+func cntG(g: G<String>): i32 { return i32(len(g.v)); }
+let okG: bool = true;
+let cG: bool = false;
+let dG: bool = true;
+let g1: i32 = cntP(okG ? P { a: cG ? note("d") : note("o") } : P { a: note("h") });
+let g2: i32 = cntP(!okG ? P { a: note("h") } : P { a: cG ? note("d") : (dG ? note("e") : mk(note("f"))) });
+let g3: i32 = cntQ(okG ? Q { p: cG ? P { a: note("d") } : mkP("o"), s: note("s") } : Q { p: P { a: note("h") }, s: note("t") });
+let g4: i32 = cntW(okG ? W { q: cG ? Q { p: P { a: note("d") }, s: note("s") } : Q { p: P { a: note("o") }, s: note("t") } } : W { q: Q { p: P { a: note("h") }, s: note("u") } });
+let g5: i32 = cntP(okG ? P { a: cG ? mkP("m").a : note("o") } : P { a: mkP("n").a });
+let g6: i32 = cntK(okG ? K { p: cG ? mkP("s") : mkP("t"), n: mkN().n } : K { p: mkP("u"), n: 1 });
+let g7: i32 = cntW(okG ? W { q: cG ? Q { p: mkP("d"), s: mkP("s").a } : Q { p: P { a: note("o") }, s: note("t") } } : W { q: Q { p: P { a: note("h") }, s: note("u") } });
+let g8: i32 = cntG(okG ? G<String> { v: cG ? note("d") : note("o") } : G<String> { v: note("h") });
+let g9: i32 = eatP(okG ? P { a: cG ? note("d") : note("o") } : P { a: note("h") });
+func main(): i32 {
+    println($"{g1} {g2} {g3} {g4} {g5} {g6} {g7} {g8} {g9}");
+    return 0;
+}
+"#,
+    ),
 ];
 
 /// A loop whose step clause calls a function, with an owned `String`

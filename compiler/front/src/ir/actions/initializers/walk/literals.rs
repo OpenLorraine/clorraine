@@ -178,6 +178,11 @@ impl Walker<'_> {
             }
             if matches!(field.kind, K::Call { .. } | K::Cond { .. }) {
                 let read = self.bind(field, SlotOrigin::Binding);
+                // An owned conditional moves its chosen arm into the bound
+                // slot, emptying that arm's own slot (#329).
+                if matches!(field.kind, K::Cond { .. }) && self.owns(&field.ty) {
+                    self.arm_moves(field, Vec::new(), false);
+                }
                 stored.push((field_name.clone(), read));
                 continue;
             }

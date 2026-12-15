@@ -34,6 +34,15 @@
   value too. The old value was saved before the right side ran and released
   after the store, so the field the callee replaced or the arm moved was
   released twice (a double free) (#325).
+- A module-level initializer that passes a struct conditional to a call,
+  where a struct-literal arm has an owned field that is itself a
+  conditional (`let n: i32 = cntP(ok ? P { a: c ? note("d") : note("o") } :
+  P { a: note("h") });`), moves the chosen value into the literal and
+  releases it once, as the same expression in a function body does. The
+  initializer copied the chosen value and released both copies (a double
+  free). The same holds for nested conditionals, for arms that are nested
+  literals, calls or a field of a fresh struct (`c ? mkP("m").a : …`), and
+  for a `take` parameter (#329).
 - A store whose right side reads a projection through a raw pointer
   (`p.s = clone(r.s)`, `w.xs = p.xs`, `w.xs = (*p).xs`) into storage whose
   address the function takes keeps the old value until the store and
