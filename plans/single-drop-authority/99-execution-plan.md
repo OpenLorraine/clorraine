@@ -143,7 +143,9 @@ a green gate. Keep #147 open.
 > release C does not build either way (#327) has no comparison to resolve and
 > does not hold the switch. A new disagreement found later reopens this
 > condition (the array-literal field with two or more `take`-call elements in
-> a literal arm is the latest; it is mirrored before 6.1.1).
+> a literal arm is the latest; it is mirrored before 6.1.1). A debug verifier
+> stop on an accepted program where plan and printer agree holds the switch
+> until it is fixed as a false report or exempted for a documented defect.
 
 - [ ] 6.1.1 [spec-author] Write ST-11 in `drop_boundary_spec_test.rs`; show red on real legacy access. Freeze clean comparison evidence first.
 - [ ] 6.2.1 Disable shadow with the first replacement. Consume concrete bodies and types in `codegen.rs`, `program.rs`, `function.rs` (03-01/02, AR-03/04); compare emitted symbols.

@@ -256,7 +256,11 @@ the field's save or store into the arm's storage, or before its first
 emptying. A field with neither,
 such as one whose nested fill stores into a named owner (a literal passed to
 a call), runs its work at the end of its own operations, before the next
-field's. The manifest and the verifier place it from the same rule. While a save holds a live old value, the
+field's. The manifest and the verifier place it from the same rule. Work
+inside an arm of a conditional nested in the arm (a `take` call in
+`c ? P { a: mk(y) } : …` under an outer literal arm) is not on the outer
+arm's own path: the nested conditional's arm walk checks it on the path of
+the arm that runs it. While a save holds a live old value, the
 destination holds only a copy of it. An arm that moves part of that copy out
 leaves the save stale: it still holds the moved part. The arm must take the
 save anew from the destination before it stores (a `SaveOld` of its own
@@ -436,7 +440,25 @@ testing strategy).
   formal may have no slot at all while the plan pins that `take` argument
   in an adopted slot — the known leak of issue #110, which this phase does
   not fix; a slotted value there must still be released once, and without
-  the pinned argument the shape is reported. Not
+  the pinned argument the shape is reported. The known leak of issue #108
+  is exempted the same way (owner ruling, not fixed): a fresh struct one
+  field of which a view binding keeps (read in a call argument whose kept
+  result may hold a view, in an array literal inside a conditional's arm
+  or in a nested row, or through a struct conditional of fresh calls at
+  the top of the binding, `(ok ? mkQ() : mkQ()).p.a`) may keep a retained
+  slot that is never released; without that slot the shape is reported,
+  and the same read at the top of the binding with no conditional
+  (`mkS(1).a`) must still release the struct. A lent literal released
+  whole releases what moved into it: a part that moved in (through a
+  conditional field's chosen arm, a conversion or a projection too) and
+  has a released slot of its own must have that slot emptied at the
+  position it moved, or the moved value is released twice (`double
+  release`; #329). A part only lent while the literal is built, such as an
+  argument of the call the part is or a field read into a non-owning
+  field, is released as usual. The initializer plan records each such
+  emptying on the arm that runs it, and the save an owned conditional
+  field or element store keeps (released, or emptied where a projected
+  arm may be the destination itself). Not
   covered by that check: arguments of a call the type table cannot name (a
   call through a function value, closure or function-typed field, a dot
   intrinsic such as `x.assert(m)`, or a dot call whose name is no function

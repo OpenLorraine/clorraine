@@ -2412,3 +2412,175 @@ real, so the lookup is unchanged and the seed stays as a guard.
 
 Known limitations: unchanged. SR-038 is a plan/printer order disagreement
 whose release C was already correct, and the alias gap is not real.
+
+## Final review fixes
+
+The last semantics review of `7da331ee` raised SR-039 to SR-042. The base
+for every comparison below is `6d684bf2`, the last code commit. All four
+items are fixed at head; #108 itself stays open.
+
+### SR-039: a `take` call inside a nested conditional's arm
+
+`let t: Q1 = ok ? Q1 { p: c ? P { a: mk(y) } : P { a: note("r") } } : …;`
+(`mk(take a: String): String`) stopped the debug verifier with `missing
+source emptying`. The emitter and the plan both empty `y` on the nested
+arm that calls `mk`. The verifier also walked the work inside the nested
+conditional's arms as the outer arm's own work, outside the nested arm's
+path, and found the move of `y` without its emptying there.
+`verify/sites.rs` now leaves work inside a nested conditional's arm to that
+conditional's own arm walk.
+
+A planner gap showed up alongside it. `plan_literal_field` skipped a nested
+literal field that needs no stores (`Out { g: In { v: e } }` in an arm), so
+the plan had no source emptying for it, and the verifier reported `missing
+source emptying` at base. The field now moves its sources like any other
+stored field. The C does not change.
+
+The let, assignment, return and discarded forms, and a generic body at
+`String`, `i32` and `P`, verify clean, agree under shadow and run clean under
+ASan.
+
+### SR-040: an initializer's owned conditional field
+
+`let gN: i32 = cntP(P { a: cG ? note("d") : note("o") });` gave 3 shadow
+differences under `<init>`: the two arm emptyings written under another arm,
+and an unplanned `ReleaseSave`. The emitter stores the field through a save:
+1. it keeps the old field;
+2. it moves the chosen arm in on that arm's path, emptying its slot;
+3. it releases the save.
+
+The initializer plan now records each emptying with the arm that runs it
+(`InitClear::guard`) and each save's end (`InitSave`): a release, or an
+emptying where an arm that reads a position of storage may be the
+destination itself and the emitter compares the addresses. It does this at
+any depth:
+- nested conditionals;
+- literal arms, nested literal arms and fixed-array arms;
+- an owned conditional fixed-array field;
+- a conditional element of an array field, with its own save on the arm
+  that stores it.
+
+The `countR(okG ? R { … } : …)` globals agree too. The C does not change.
+
+| Shape | At `6d684bf2` |
+|---|---|
+| the reported `cntP(P { a: cG ? … })` | 3 differences |
+| the reported `countR` globals | 7 |
+| a nested literal arm (`W { q: cG ? Q { p: P { … }, … } : … }`) | 5 |
+| a call arm (`p: cG ? mkP("a") : mkP("b")`) | 3 |
+| a field-read arm (`a: cG ? mkP("m").a : …`) | 4 |
+| a conditional fixed-array field, unguarded or in a conditional's arm | 5 each |
+| a conditional array element, unguarded or in an arm | 3 each |
+| a field-read element in an arm (`[cG ? mkP("a").a : …, …]`) | 4 |
+| a conditional element nested in an arm's array | 7 |
+
+### #329: an initializer's moved conditional arm (approved correction)
+
+`let gN: i32 = cntP(okG ? P { a: cG ? note("d") : note("o") } : P { a:
+note("h") });` double-freed in `cl_init_*`. The initializer bound the inner
+conditional with a C selection (`__cl_itmp5 = (__cl_itmp1 ? __cl_itmp2 :
+__cl_itmp3);`), stored `__cl_itmp5` into the literal, and released both the
+literal and the arm's own slot.
+
+- Emitter (`codegen/program.rs`): an owned conditional field of a guarded
+  literal whose chosen arm reads storage is bound by moving that arm in on
+  its own path and emptying what it read. This covers a slot, a field of a
+  fresh struct (`mkP("m").a`), and each owned field of a literal arm at any
+  depth. The function-body form already did this. A conditional whose arms
+  are plain calls keeps its C selection, since nothing is shared.
+- Planner: the same emptyings, each on its arm.
+- Verifier (`verify/init_exprs.rs`, independent of the plan): a lent literal
+  released whole releases what moved into it. A part that moved in has a
+  released slot of its own, and that slot must be emptied at the position it
+  moved, or the result is a `double release`. The position is followed
+  through conditional arms, conversions and projections. A part only lent
+  while the literal is built, such as an argument of the call the part is
+  or `n: mkN().n` into an integer field, is released as usual.
+- Seeds (`seeds_init.rs`): `MOVED_ARM` and `MOVED_FIELD`. `MOVED_ARM` is red
+  against the `6d684bf2` planner with the new check (`double release in t::gN
+  at initializer 7 slot 0`). `MOVED_FIELD` covers a field read moved through
+  an arm and the integer field read, and is red when the `.a` emptying is
+  removed.
+
+Neighbours that double-freed at base and run clean at head: nested
+conditionals (`cG ? … : (dG ? … : mk(note("f")))`), call and nested-literal
+arms (two levels deep), `mkP("m").a` arms, a `K { p: cG ? mkP("s") :
+mkP("t"), n: mkN().n }` arm, a generic `G<String>` literal, and the
+conditional field in the outer `else` arm. The `take` form (`eatP(okG ?
+P { … } : …)`) was already correct and keeps its C.
+
+The spec author's four #329 cases (`e4ff26c9`, cherry-picked) are red at
+base for the two conditional-field cases, green for the two controls, and
+all green at head.
+
+### SR-042: the #108 leaks stop the debug verifier
+
+The documented #108 shapes stopped the debug verifier with `missing drop`:
+- `pick(mkS(5).a, next())`;
+- `flag ? [mkS(11).a, …] : …`;
+- nested rows;
+- `(okG ? mkQ() : mkQ()).p.a`.
+
+Per the owner's ruling, `init_exprs.rs` exempts exactly those shapes, the
+same way it exempts #110. The helpers are in `init_exprs/leaks.rs`, and the
+comments name #108. The struct may keep its retained slot unreleased while
+the plan has that slot.
+
+Seeds:
+- `VIEW_LEAKS` verifies clean;
+- removing the retained slot of the call-argument or the conditional shape
+  is still reported as `missing drop`;
+- the control, `let g: str = mkS(1).a;` (the same read at the top of the
+  binding), is reported when its release is removed.
+
+The template-placeholder shape was never checked (placeholders decide
+nothing), and the leak itself is unchanged.
+
+### Emitted C
+
+- Corpus, 4 profiles, both helper modes and JSON (`tools/emission` job
+  matrix with prebuilt release binaries; `make emission-diff` cannot run in
+  the worktree): 2,133 identical, 0 panics.
+- Embedded C diff vs `6d684bf2` (debug binaries): 4 of 10,636 jobs differ,
+  all new `EMBEDDED` inputs:
+  - `nested_arm_take_call_in_literal_arm` (base stops in the verifier, both
+    modes);
+  - `initializer_moved_conditional_arms` (the #329 C, both modes).
+- Probes in `build/tmp/r14p`, `r14q` and `r14e` (81 programs that compile,
+  both modes): the C changed only for #329-shaped initializers (`m1`–`m4`,
+  `s41`, `x1`–`x4`, `x6`–`x10`, `x12`, `y6`, `y8`, `y9`, `z3`–`z5`, `z8`, and
+  `initializer_moved_conditional_arms`). Every array-field, unguarded and
+  `take` form is byte-identical.
+
+### Tests
+
+- `shadow_replay_spec_test` `EMBEDDED`, inputs only:
+  - `nested_arm_take_call_in_literal_arm`: the verifier stops at base;
+  - `initializer_conditional_fields`: 22 differences per mode at base;
+  - `initializer_conditional_arrays`: 37 per mode at base;
+  - `initializer_moved_conditional_arms`: silent at base, double free.
+- `seeds_fourth.rs`: `NESTED_ARM` clean (red at base), and the control with
+  `y`'s emptying removed is `missing source emptying`.
+- `seeds_init.rs`: `MOVED_ARM`, `MOVED_FIELD` (2), `VIEW_LEAKS` (3).
+- Probes: all build under `-std=c99 -Wall -Wextra -Werror` with ASan and
+  UBSan, run leak-clean, print the same in both helper modes, and agree
+  under shadow. The exceptions are the #108 reproductions, which leak as
+  documented and now verify clean.
+
+### Evidence
+
+- `cargo test --workspace --no-fail-fast`: 6,080 passed, 3 failed, 11
+  ignored. The 3 failures are the host-environment `editor_sources_spec_test`
+  failures (`vamos` not on PATH). No `IR verifier` text, no shadow difference.
+- `approved_corrections_spec_test` 72/72 (debug and release),
+  `ir_verifier_spec_test` 26/26 (debug and release), `ir_verifier_impl_test`
+  6/6, `backend_boundary_spec_test` 67/67, `initializer_actions_spec_test`
+  15/15, `clc-front` lib 573/573, `shadow_replay_spec_test` 9/9 with
+  `--include-ignored`.
+- Embedded sweep (shadow on, both helper modes): 10,636 jobs, 0 reports.
+  Corpus (4 profiles x both modes + JSON), shadow on: 2,133 jobs, 0 internal
+  errors. Fuzz 0–255 x 4 profiles x both modes, shadow on: 2,048 jobs, 0.
+
+Known limitations: the #329 rows are removed from `docs/known-limitations.md`
+and `site/guide/known-limitations.md`; the #108 row is unchanged (the leak
+remains; only the debug verifier's stop is lifted).
