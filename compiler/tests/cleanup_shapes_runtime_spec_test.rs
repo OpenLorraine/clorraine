@@ -1,52 +1,63 @@
-//! Specification tests for the debug cleanup comparison in real compilations.
+//! Runtime controls for the cleanup shapes and every registered program.
 //!
-//! A debug `clc` run with `CLORRAINE_SHADOW_CLEANUP=1` compares the cleanup
-//! the front end planned for every emitted body with the releases, emptyings
-//! and deferred runs the C printer actually committed, after emission and
-//! before any output is written. A clean comparison is silent and leaves the
-//! compiler's output unchanged; a difference is printed to standard error, the
-//! compiler exits 101 and writes no translation unit. With the comparison on,
-//! `CLORRAINE_SHADOW_OMIT=N` drops the N-th recorded event, which proves the
-//! comparison is live: a program with at least one release then fails.
-//! Release builds ignore both switches.
+//! These programs once fed the debug comparison between the cleanup the
+//! front end planned and the releases the C printer wrote. That comparison
+//! and its replay have been retired. The programs stay as permanent runtime
+//! controls, which hold whoever decides the cleanup:
 //!
-//! The replay group compiles every registered input (the spec trees, the
-//! examples, the benchmarks and the fuzzer seeds) and the generated fuzzer
-//! programs, with and without forced drop helpers: the generated programs
-//! on all four profiles, the registered inputs on `host` by default and on
-//! all four profiles in an ignored test the phase gate runs explicitly. Every
-//! accepted program must compile with the comparison on, byte for byte as it
-//! does without it. A rejected source must be rejected the same way, and is
-//! counted as a rejection, never as a comparison failure. The number of live
-//! comparisons is counted separately from the exit status, by dropping one
-//! event and seeing the comparison fail, and must be substantial.
+//! - each program is compiled in both helper modes
+//!   (`CLORRAINE_FORCE_DROP_HELPERS` absent and set to `1`) and is accepted
+//!   or rejected as it documents;
+//! - an accepted program's C builds under the strict flags with
+//!   AddressSanitizer (and UndefinedBehaviorSanitizer when `RDC_UBSAN` is
+//!   set) and runs with leak detection and no sanitizer report;
+//! - its output and exit status match a fixed expectation: one written next
+//!   to the embedded program, the program's own documented expectation
+//!   (`expected-output.txt`, a seed's `.expected.txt` or
+//!   `.expected-fault.txt`, an `// expect-fault`, `// expect-error` or
+//!   `// expect-warning` line, the fuzzer generator's expected output), or,
+//!   where none is documented (most examples, some generated families), the
+//!   same output and exit status in both helper modes. Two embedded programs
+//!   whose spec-derived output an open defect changes today keep their
+//!   spec-derived exit status and use the both-modes output check until the
+//!   defect is fixed; their spec-derived output stays written next to them.
 //!
-//! The activation group drops one event through each route (a registered
-//! file, a generated program, an embedded program), in the ordinary and the
-//! forced-helper mode, and requires the failure contract.
-//!
-//! The embedded group replays small programs for the cleanup shapes the
-//! comparison must agree on: reached and unreached `defer` registrations,
-//! switch clause cleanup, loop initializers, aggregate replacement and
-//! stores through raw aliases, a flat loop's taken `break` directly followed
-//! by the function's `return`, and a deferred body run from a cleanup rung
-//! that two exits enter. They compare clean only once the printer commits
-//! exactly the planned cleanup, and a dropped event fails each of the last
-//! two.
+//! The host group runs the registered inputs (the spec trees, the examples,
+//! the benchmarks and the fuzzer seeds), the generated fuzzer programs, the
+//! embedded cleanup shapes and two handle probes. An ignored test, run at a
+//! phase gate, builds every accepted program on the other three profiles
+//! with their compile-matrix lines (an object only on `freestanding`, which
+//! has no target runtime) and runs on `hosted-amiga` under `vamos`
+//! the programs a gate runs there today (the portable corpus, the
+//! benchmarks, the seeds, the generated programs and the runtime faults),
+//! and on `hosted-amiga-13` the runtime faults.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// How long one compiler run may take before it counts as a hang.
+/// How long one compiler run may take.
 const COMPILE_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// The four profiles every input is replayed on.
+/// How long one C build may take.
+const BUILD_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// How long one program run may take.
+const RUN_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How long one `vamos` run may take.
+const AMIGA_RUN_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How many programs are checked at once.
+const WORKERS: usize = 2;
+
+/// The four profiles.
 const PROFILES: [&str; 4] = ["host", "hosted-amiga", "hosted-amiga-13", "freestanding"];
 
-/// The registered input trees, as the emission diff enumerates them.
+/// The registered input trees.
 const INPUT_DIRS: [&str; 7] = [
     "spec/tests/corpus",
     "spec/tests/run",
@@ -61,15 +72,31 @@ const INPUT_DIRS: [&str; 7] = [
 /// every generator family is added.
 const GENERATED_COUNT: u64 = 16;
 
-/// The exit status of a failed comparison (and of a panic).
-const FAILURE_STATUS: i32 = 101;
+/// The strict host build flags, before the sanitizers.
+const STRICT: [&str; 6] = ["-std=c99", "-O0", "-g", "-Wall", "-Wextra", "-Werror"];
 
-/// True when the `clc` under test is a debug build: integration tests are
-/// built with the same profile as the binaries they run.
-const DEBUG_COMPILER: bool = cfg!(debug_assertions);
+/// The sanitizer build flags every host run uses.
+const SANITIZE: [&str; 3] = ["-fsanitize=address", "-fno-omit-frame-pointer", "-no-pie"];
+
+/// The exit status of a compiler panic.
+const PANIC_STATUS: i32 = 101;
+
+/// The C fixture behind the handle probe: every non-null release frees.
+const HANDLE_FIXTURE: &str = r#"#include <stdint.h>
+#include <stdlib.h>
+void *probe_tok_new(int32_t id) {
+    int32_t *cell = malloc(sizeof *cell);
+    if (cell == NULL) { abort(); }
+    *cell = id;
+    return cell;
+}
+void probe_tok_free(void *t) {
+    free(t);
+}
+"#;
 
 // ---------------------------------------------------------------------------
-// Scratch space and compiler runs.
+// Scratch space and bounded commands.
 // ---------------------------------------------------------------------------
 
 /// The repository root.
@@ -88,7 +115,7 @@ impl ScratchDir {
     fn new(tag: &str) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = root().join("build").join("tmp").join(format!("clc-shadow-{}-{tag}-{sequence}", std::process::id()));
+        let path = root().join("build").join("tmp").join(format!("clc-runtime-{}-{tag}-{sequence}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap_or_else(|err| panic!("cannot create {}: {err}", path.display()));
         Self { path }
     }
@@ -105,100 +132,20 @@ impl Drop for ScratchDir {
     }
 }
 
-/// Whether the comparison runs, and which recorded event it drops.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Shadow {
-    /// Neither switch is set.
-    Off,
-    /// The comparison runs.
-    On,
-    /// The comparison runs and drops the event with this index.
-    Omit(u32),
-    /// Only the omission switch is set, without the comparison.
-    OmitOnly(u32),
-}
-
-/// One compilation: an input on a profile, in one helper mode, with the
-/// arguments its `// cli:` lines add.
-#[derive(Clone, Debug)]
-struct Job {
-    /// The input path, relative to `cwd`.
-    input: String,
-    /// The directory the compiler runs in.
-    cwd: PathBuf,
-    profile: &'static str,
-    forced: bool,
-    /// Adds `--diagnostics=json`.
-    json: bool,
-    extra: Vec<String>,
-}
-
-impl Job {
-    /// A short label for failure messages.
-    fn label(&self) -> String {
-        format!(
-            "{} [{}{}{}]",
-            self.input,
-            self.profile,
-            if self.forced { ", forced helpers" } else { "" },
-            if self.json { ", json" } else { "" }
-        )
-    }
-}
-
-/// What one compiler run produced.
-#[derive(Clone, Debug)]
-struct Outcome {
-    /// The exit status, or `None` when the process died by a signal or ran
-    /// out of time.
+/// What one bounded command produced.
+struct Ran {
+    /// The exit status, or `None` for a signal or a timeout.
     status: Option<i32>,
-    stderr: String,
     stdout: String,
-    /// The bytes of the `-o` file after the run, if it exists.
-    c: Option<Vec<u8>>,
+    stderr: String,
     timed_out: bool,
 }
 
-/// Runs the built `clc` on `job` with the given comparison switches, writing
-/// `-o` to `out`. When `sentinel` is set, `out` is created with that content
-/// before the run.
-fn run_clc(job: &Job, shadow: Shadow, out: &Path, sentinel: Option<&[u8]>) -> Outcome {
-    let _ = std::fs::remove_file(out);
-    if let Some(bytes) = sentinel {
-        std::fs::write(out, bytes).expect("write the sentinel output");
-    }
-    let mut command = Command::new(env!("CARGO_BIN_EXE_clc"));
-    command
-        .current_dir(&job.cwd)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into()))
-        .env("LC_ALL", "C")
-        .arg("--profile")
-        .arg(job.profile)
-        .args(&job.extra)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if job.json {
-        command.arg("--diagnostics=json");
-    }
-    command.arg("-o").arg(out).arg(&job.input);
-    if job.forced {
-        command.env("CLORRAINE_FORCE_DROP_HELPERS", "1");
-    }
-    match shadow {
-        Shadow::Off => {}
-        Shadow::On => {
-            command.env("CLORRAINE_SHADOW_CLEANUP", "1");
-        }
-        Shadow::Omit(index) => {
-            command.env("CLORRAINE_SHADOW_CLEANUP", "1").env("CLORRAINE_SHADOW_OMIT", index.to_string());
-        }
-        Shadow::OmitOnly(index) => {
-            command.env("CLORRAINE_SHADOW_OMIT", index.to_string());
-        }
-    }
-    let mut child = command.spawn().unwrap_or_else(|err| panic!("{}: cannot run clc: {err}", job.label()));
-    let deadline = Instant::now() + COMPILE_TIMEOUT;
+/// Runs `command` with no standard input, killing it after `limit`.
+fn bounded(mut command: Command, limit: Duration) -> Ran {
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn().unwrap_or_else(|err| panic!("cannot start {command:?}: {err}"));
+    let deadline = Instant::now() + limit;
     let mut timed_out = false;
     loop {
         match child.try_wait() {
@@ -209,71 +156,130 @@ fn run_clc(job: &Job, shadow: Shadow, out: &Path, sentinel: Option<&[u8]>) -> Ou
                 timed_out = true;
                 break;
             }
-            Err(err) => panic!("{}: cannot wait for clc: {err}", job.label()),
+            Err(err) => panic!("cannot wait for {command:?}: {err}"),
         }
     }
-    let output: Output = child.wait_with_output().unwrap_or_else(|err| panic!("{}: cannot collect clc output: {err}", job.label()));
-    Outcome {
+    let output = child.wait_with_output().unwrap_or_else(|err| panic!("cannot collect {command:?}: {err}"));
+    Ran {
         status: if timed_out { None } else { output.status.code() },
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        c: std::fs::read(out).ok(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         timed_out,
     }
 }
 
-/// How a compiler run ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Verdict {
-    /// Exit 0 with a translation unit.
-    Accepted,
-    /// A source diagnostic: a non-zero exit other than a failure, with a
-    /// report (an error, or a warning the source denies) and no output.
-    Rejected,
-    /// The comparison found a difference: exit 101, no panic, a report.
-    ShadowDifference,
-    /// A compiler panic.
-    Panic,
-    /// A signal, a timeout, or an exit that fits none of the above.
-    Broken,
+/// The sanitizer flags beyond the address sanitizer.
+fn extra_sanitizers() -> Vec<&'static str> {
+    if std::env::var_os("RDC_UBSAN").is_some() {
+        vec!["-fsanitize=undefined", "-fno-sanitize-recover=all"]
+    } else {
+        Vec::new()
+    }
 }
 
-/// Classifies one run.
-fn verdict(outcome: &Outcome) -> Verdict {
-    if outcome.timed_out {
-        return Verdict::Broken;
-    }
-    match outcome.status {
-        Some(0) if outcome.c.is_some() => Verdict::Accepted,
-        Some(FAILURE_STATUS) if outcome.stderr.contains("panicked at") => Verdict::Panic,
-        Some(FAILURE_STATUS) if shadow_lines(&outcome.stderr).next().is_some() => Verdict::ShadowDifference,
-        Some(FAILURE_STATUS) => Verdict::Panic,
-        Some(status)
-            if status > 0
-                && outcome.c.is_none()
-                && (!outcome.stderr.trim().is_empty() || !outcome.stdout.trim().is_empty()) =>
-        {
-            Verdict::Rejected
+/// Whether a run's standard error carries a sanitizer report.
+fn sanitizer_report(stderr: &str) -> bool {
+    stderr.contains("Sanitizer") || stderr.contains("runtime error:")
+}
+
+/// Normalizes line endings and trailing newlines, as the fuzzer's goldens
+/// are compared.
+fn normalize(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n").trim_end_matches('\n').to_owned()
+}
+
+// ---------------------------------------------------------------------------
+// Programs and their expectations.
+// ---------------------------------------------------------------------------
+
+/// How a program must compile.
+#[derive(Clone, Debug)]
+enum Compiles {
+    /// Accepted, with these codes among its warnings.
+    Accepted(Vec<String>),
+    /// Rejected, naming these codes.
+    Rejected(Vec<String>),
+    /// Accepted or rejected, the same way in both helper modes.
+    Either,
+}
+
+/// What an accepted program's run must show.
+#[derive(Clone, Debug)]
+enum Runs {
+    /// Exactly this standard output (normalized when `normalized`) and exit
+    /// status.
+    Output { stdout: String, exit: i32, normalized: bool },
+    /// The output contains this fault line and the program does not exit 0.
+    Fault(String),
+    /// The same output and exit status in both helper modes.
+    Consistent,
+    /// The same output in both helper modes and this exit status.
+    Exits(i32),
+}
+
+/// One program and what it documents.
+#[derive(Clone, Debug)]
+struct Program {
+    /// A short name for reports.
+    label: String,
+    /// The input path, relative to `cwd`.
+    input: String,
+    /// The directory the compiler runs in.
+    cwd: PathBuf,
+    /// The arguments its `// cli:` lines add.
+    extra: Vec<String>,
+    compiles: Compiles,
+    runs: Runs,
+    /// The profile its `// expect-error` or `// expect-warning` lines are
+    /// written for: the one a `// profile:` line names, else `host`, as the
+    /// compile-fail suite reads them. `None` when its compile expectation
+    /// comes from elsewhere and holds on every hosted profile.
+    profile: Option<String>,
+    /// Whether it imports a `std.amiga` module, which the host profile does
+    /// not provide, so the host rejects it with `E11200`.
+    host_rejects: bool,
+    /// Whether it has a `main` to run.
+    has_main: bool,
+    /// Extra C sources to link into a host build.
+    fixture: Option<&'static str>,
+}
+
+impl Program {
+    /// The compile expectation on `profile`: the documented one where it
+    /// applies, else the same verdict in both helper modes. A program that
+    /// imports a `std.amiga` module is rejected on the host, accepted as
+    /// documented on `hosted-amiga`, and either elsewhere.
+    fn compiles_on(&self, profile: &str) -> Compiles {
+        if self.host_rejects {
+            return match profile {
+                "host" => Compiles::Rejected(vec!["E11200".to_owned()]),
+                "hosted-amiga" => self.compiles.clone(),
+                _ => Compiles::Either,
+            };
         }
-        _ => Verdict::Broken,
+        match &self.profile {
+            Some(named) if named != profile => Compiles::Either,
+            _ => self.compiles.clone(),
+        }
     }
 }
 
-/// The standard-error lines that report a comparison difference.
-fn shadow_lines(stderr: &str) -> impl Iterator<Item = &str> {
-    stderr.lines().filter(|line| line.contains("shadow"))
+/// The arguments of every whole-line `// cli:` comment.
+fn cli_flags(text: &str) -> Vec<String> {
+    text.lines().filter_map(|line| line.strip_prefix("// cli:")).flat_map(|rest| rest.split_whitespace().map(str::to_owned)).collect()
 }
 
-// ---------------------------------------------------------------------------
-// Inputs.
-// ---------------------------------------------------------------------------
-
-/// The arguments of every whole-line `// cli:` comment, in order.
-fn cli_flags(text: &str) -> Vec<String> {
+/// The codes of every whole-line `// <key>` comment.
+fn annotated(text: &str, key: &str) -> Vec<String> {
     text.lines()
-        .filter_map(|line| line.strip_prefix("// cli:"))
+        .filter_map(|line| line.strip_prefix(&format!("// {key} ")))
         .flat_map(|rest| rest.split_whitespace().map(str::to_owned))
         .collect()
+}
+
+/// Whether the program text declares `main`.
+fn declares_main(text: &str) -> bool {
+    text.contains("func main(")
 }
 
 /// Every `.clo` file under `dir`, recursively.
@@ -289,49 +295,89 @@ fn collect_clo(dir: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every registered input, as sorted paths relative to the repository root.
-fn registered_inputs() -> Vec<String> {
+/// A registered input with the expectation it documents.
+fn registered_program(relative: &str) -> Program {
+    let root = root();
+    let path = root.join(relative);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {relative}: {err}"));
+    let extra = cli_flags(&text);
+    let errors = annotated(&text, "expect-error");
+    let warnings = annotated(&text, "expect-warning");
+    let profile = (!errors.is_empty() || !warnings.is_empty())
+        .then(|| annotated(&text, "profile:").into_iter().next().unwrap_or_else(|| "host".to_owned()));
+    let faults = annotated(&text, "expect-fault");
+    let staged = relative.starts_with("spec/tests/staged/");
+    let compiles = if staged {
+        Compiles::Either
+    } else if !errors.is_empty() {
+        Compiles::Rejected(errors)
+    } else if !warnings.is_empty() && extra.iter().any(|flag| flag == "--deny-warnings") {
+        Compiles::Rejected(warnings)
+    } else if relative.starts_with("spec/tests/compile-fail/") || !warnings.is_empty() || !faults.is_empty() {
+        Compiles::Accepted(warnings)
+    } else if relative.starts_with("spec/tests/corpus/") || relative.starts_with("benchmarks/") || relative.starts_with("tools/fuzz/seeds/") {
+        Compiles::Accepted(Vec::new())
+    } else {
+        Compiles::Either
+    };
+    let sibling = path.with_file_name("expected-output.txt");
+    let stem = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+    let seed_stdout = path.with_file_name(format!("{stem}.expected.txt"));
+    let seed_fault = path.with_file_name(format!("{stem}.expected-fault.txt"));
+    let runs = if let Some(code) = faults.first() {
+        Runs::Fault(format!("error {code}:"))
+    } else if relative.starts_with("tools/fuzz/seeds/") && seed_stdout.exists() {
+        Runs::Output { stdout: std::fs::read_to_string(&seed_stdout).expect("the seed golden"), exit: 0, normalized: true }
+    } else if relative.starts_with("tools/fuzz/seeds/") && seed_fault.exists() {
+        Runs::Fault(normalize(&std::fs::read_to_string(&seed_fault).expect("the seed fault")).trim().to_owned())
+    } else if path.file_name().is_some_and(|name| name == "program.clo") && sibling.exists() {
+        Runs::Output { stdout: std::fs::read_to_string(&sibling).expect("the recorded output"), exit: 0, normalized: false }
+    } else {
+        Runs::Consistent
+    };
+    let host_rejects = matches!(compiles, Compiles::Accepted(_)) && text.contains("from std.amiga.");
+    Program {
+        label: relative.to_owned(),
+        input: relative.to_owned(),
+        cwd: root,
+        extra,
+        compiles,
+        runs,
+        profile,
+        host_rejects,
+        has_main: declares_main(&text),
+        fixture: None,
+    }
+}
+
+/// Every registered input, in path order.
+fn registered_programs() -> Vec<Program> {
     let root = root();
     let mut found = Vec::new();
     for dir in INPUT_DIRS {
         collect_clo(&root.join(dir), &mut found);
     }
-    let mut relative: Vec<String> = found
-        .iter()
-        .map(|path| path.strip_prefix(&root).expect("under the root").to_string_lossy().replace('\\', "/"))
-        .collect();
+    let mut relative: Vec<String> =
+        found.iter().map(|path| path.strip_prefix(&root).expect("under the root").to_string_lossy().replace('\\', "/")).collect();
     relative.sort();
     relative.dedup();
-    relative
+    relative.iter().map(|path| registered_program(path)).collect()
 }
 
-/// The jobs of one input: both helper modes on each profile, and on `host`
-/// also the JSON diagnostics mode when `json` is set.
-fn jobs_for(input: &str, cwd: &Path, profiles: &[&'static str], json: bool) -> Vec<Job> {
-    let text = std::fs::read_to_string(cwd.join(input)).unwrap_or_default();
-    let extra = cli_flags(&text);
-    let mut jobs = Vec::new();
-    for profile in profiles {
-        for forced in [false, true] {
-            jobs.push(Job { input: input.to_owned(), cwd: cwd.to_path_buf(), profile, forced, json: false, extra: extra.clone() });
-        }
-        if json && *profile == "host" {
-            jobs.push(Job { input: input.to_owned(), cwd: cwd.to_path_buf(), profile, forced: false, json: true, extra: extra.clone() });
-        }
-    }
-    jobs
-}
-
-/// Writes the generated fuzzer programs for `seeds` into `dir` as
-/// `generated-<seed>.clo` and returns their file names.
-fn write_generated(dir: &Path, seeds: &[u64]) -> Vec<String> {
+/// Writes the generated fuzzer programs for `seeds` into `dir` with the
+/// generator's expected output where it has one, and returns them.
+fn generated_programs(dir: &Path, seeds: &[u64]) -> Vec<Program> {
     let script = r#"import sys
 sys.path.insert(0, sys.argv[1])
 from fuzz import fuzz
 out = sys.argv[2]
 for seed in [int(s) for s in sys.argv[3:]]:
+    source, expected = fuzz.generate_case(seed)
     with open(f"{out}/generated-{seed}.clo", "w", encoding="utf-8") as handle:
-        handle.write(fuzz.generate_program(seed))
+        handle.write(source)
+    if expected is not None:
+        with open(f"{out}/generated-{seed}.expected.txt", "w", encoding="utf-8") as handle:
+            handle.write(expected)
 "#;
     let output = Command::new("python3")
         .arg("-I")
@@ -343,7 +389,28 @@ for seed in [int(s) for s in sys.argv[3:]]:
         .output()
         .expect("python3 runs the fuzzer's generator");
     assert!(output.status.success(), "the generator failed: {}", String::from_utf8_lossy(&output.stderr));
-    seeds.iter().map(|seed| format!("generated-{seed}.clo")).collect()
+    seeds
+        .iter()
+        .map(|seed| {
+            let golden = dir.join(format!("generated-{seed}.expected.txt"));
+            let runs = match std::fs::read_to_string(&golden) {
+                Ok(stdout) => Runs::Output { stdout, exit: 0, normalized: true },
+                Err(_) => Runs::Consistent,
+            };
+            Program {
+                label: format!("generated-{seed}"),
+                input: format!("generated-{seed}.clo"),
+                cwd: dir.to_path_buf(),
+                extra: Vec::new(),
+                compiles: Compiles::Accepted(Vec::new()),
+                runs,
+                profile: None,
+                host_rejects: false,
+                has_main: true,
+                fixture: None,
+            }
+        })
+        .collect()
 }
 
 /// The first seed of every generator family at or after zero.
@@ -371,297 +438,221 @@ fn generated_seeds() -> Vec<u64> {
     seeds
 }
 
-/// The generated seed of the family that drops owned strings and runs
-/// `defer` blocks.
-fn drops_seed() -> u64 {
-    let output = Command::new("python3")
-        .arg("-I")
-        .arg("-c")
-        .arg("import sys\nsys.path.insert(0, sys.argv[1])\nfrom fuzz import fuzz\nprint(next(s for s in fuzz.family_representatives(0) if fuzz.GENERATORS[fuzz.family_of(s)].__name__ == '_drops'))\n")
-        .arg(root().join("tools"))
-        .output()
-        .expect("python3 runs the fuzzer's generator");
-    assert!(output.status.success(), "the generator failed: {}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8_lossy(&output.stdout).trim().parse().expect("a seed")
-}
-
 // ---------------------------------------------------------------------------
-// The replay.
+// Compiling, building and running.
 // ---------------------------------------------------------------------------
 
-/// The tally of a replay.
-#[derive(Debug, Default)]
-struct Tally {
-    attempts: usize,
-    accepted: usize,
-    rejected: usize,
-    /// The labels of the rejected jobs.
-    rejected_jobs: Vec<String>,
-    /// Accepted jobs whose comparison was shown to be live: dropping the
-    /// first recorded event made the comparison fail.
-    live: usize,
-    /// Accepted jobs with nothing recorded to drop.
-    eventless: usize,
-    failures: Vec<String>,
-    per_verdict: BTreeMap<String, usize>,
+/// How one compiler run ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verdict {
+    Accepted,
+    Rejected,
+    /// A panic, a signal, a timeout, or an exit that fits neither.
+    Broken,
 }
 
-impl Tally {
-    /// A one-line summary.
-    fn summary(&self) -> String {
-        format!(
-            "{} attempts, {} accepted, {} rejected, {} live comparisons, {} with no recorded event, {} failures",
-            self.attempts,
-            self.accepted,
-            self.rejected,
-            self.live,
-            self.eventless,
-            self.failures.len()
-        )
+/// Compiles `program` for `profile` in one helper mode into `out`.
+fn compile(program: &Program, profile: &str, forced: bool, out: &Path) -> (Verdict, String) {
+    let _ = std::fs::remove_file(out);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_clc"));
+    command
+        .current_dir(&program.cwd)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into()))
+        .env("LC_ALL", "C")
+        .arg("--profile")
+        .arg(profile)
+        .args(&program.extra)
+        .arg("-o")
+        .arg(out)
+        .arg(&program.input);
+    if forced {
+        command.env("CLORRAINE_FORCE_DROP_HELPERS", "1");
     }
+    let ran = bounded(command, COMPILE_TIMEOUT);
+    let diagnostics = format!("{}{}", ran.stdout, ran.stderr);
+    let verdict = match ran.status {
+        Some(0) if out.exists() => Verdict::Accepted,
+        Some(status) if status > 0 && status != PANIC_STATUS && !out.exists() && !diagnostics.trim().is_empty() => Verdict::Rejected,
+        _ => Verdict::Broken,
+    };
+    (verdict, diagnostics)
 }
 
-/// Replays `job` without the comparison, with it, and with one event
-/// dropped, and records the result.
-fn replay(job: &Job, scratch: &Path, tally: &mut Tally) {
-    let out = scratch.join("out.c");
-    tally.attempts += 1;
-    let plain = run_clc(job, Shadow::Off, &out, None);
-    let checked = run_clc(job, Shadow::On, &out, None);
-    let plain_verdict = verdict(&plain);
-    *tally.per_verdict.entry(format!("{plain_verdict:?}")).or_default() += 1;
-    let label = job.label();
-    match plain_verdict {
-        Verdict::Accepted => tally.accepted += 1,
-        Verdict::Rejected => {
-            tally.rejected += 1;
-            tally.rejected_jobs.push(label.clone());
-            // A rejected source is not compared; the comparison must not
-            // turn it into a comparison failure or change its report.
-            if (checked.status, &checked.stderr, &checked.c) != (plain.status, &plain.stderr, &plain.c) {
-                tally.failures.push(format!(
-                    "{label}: a rejected source changed with the comparison on: status {:?} -> {:?}\n{}",
-                    plain.status, checked.status, checked.stderr
-                ));
+/// Checks a verdict and its diagnostics against an expectation.
+fn check_compile(expect: &Compiles, verdict: Verdict, diagnostics: &str) -> Result<(), String> {
+    match (expect, verdict) {
+        (_, Verdict::Broken) => Err(format!("the compiler failed:\n{diagnostics}")),
+        (Compiles::Accepted(codes), Verdict::Accepted) | (Compiles::Rejected(codes), Verdict::Rejected) => {
+            match codes.iter().find(|code| !diagnostics.contains(code.as_str())) {
+                Some(code) => Err(format!("the diagnostics do not name {code}:\n{diagnostics}")),
+                None => Ok(()),
             }
-            return;
         }
-        other => {
-            tally.failures.push(format!("{label}: the compiler itself failed ({other:?}) without the comparison:\n{}", plain.stderr));
-            return;
-        }
-    }
-    let checked_verdict = verdict(&checked);
-    if checked_verdict != Verdict::Accepted {
-        tally.failures.push(format!("{label}: {checked_verdict:?} with the comparison on:\n{}", checked.stderr));
-        return;
-    }
-    if checked.c != plain.c || checked.stderr != plain.stderr || checked.stdout != plain.stdout {
-        tally.failures.push(format!("{label}: a clean comparison changed the compiler's output or was not silent:\n{}", checked.stderr));
-        return;
-    }
-    let omitted = run_clc(job, Shadow::Omit(0), &out, None);
-    match verdict(&omitted) {
-        Verdict::ShadowDifference if omitted.c.is_none() => tally.live += 1,
-        Verdict::Accepted if !DEBUG_COMPILER || omitted.c == plain.c => tally.eventless += 1,
-        other => tally.failures.push(format!(
-            "{label}: dropping the first recorded event gave {other:?} (output written: {}):\n{}",
-            omitted.c.is_some(),
-            omitted.stderr
-        )),
+        (Compiles::Either, _) => Ok(()),
+        (Compiles::Accepted(_), Verdict::Rejected) => Err(format!("rejected, but documented as accepted:\n{diagnostics}")),
+        (Compiles::Rejected(_), Verdict::Accepted) => Err("accepted, but documented as rejected".to_owned()),
     }
 }
 
-/// Replays every job and returns the tally.
-fn replay_all(tag: &str, jobs: &[Job]) -> Tally {
-    let scratch = ScratchDir::new(tag);
-    let mut tally = Tally::default();
-    for job in jobs {
-        replay(job, scratch.path(), &mut tally);
+/// Builds `c` into `program_path` with the strict host flags and the
+/// sanitizers, plus a fixture and extra link arguments; an object only when
+/// there is no `main`.
+fn host_build(dir: &Path, c: &Path, program_path: &Path, has_main: bool, fixture: Option<&str>, link: &[&str]) -> Result<(), String> {
+    let mut cc = Command::new("cc");
+    cc.args(STRICT).args(SANITIZE).args(extra_sanitizers());
+    if !has_main {
+        cc.arg("-c");
     }
-    tally
-}
-
-/// Requires a clean replay: no failure, some accepted programs, and in a
-/// debug build at least `min_live` live comparisons.
-fn assert_clean_replay(tag: &str, tally: &Tally, min_live: usize) {
-    assert!(
-        tally.failures.is_empty(),
-        "{tag}: {}\n{}",
-        tally.summary(),
-        tally.failures.iter().take(40).cloned().collect::<Vec<_>>().join("\n")
-    );
-    assert!(tally.accepted > 0, "{tag}: no program was accepted: {}", tally.summary());
-    if DEBUG_COMPILER {
-        assert!(
-            tally.live >= min_live,
-            "{tag}: the comparison was shown live on only {} jobs (at least {min_live} required): {}",
-            tally.live,
-            tally.summary()
-        );
+    cc.arg("-o").arg(program_path).arg(c);
+    if let Some(fixture) = fixture {
+        let path = dir.join("fixture.c");
+        std::fs::write(&path, fixture).expect("write the fixture");
+        cc.arg(path);
+    }
+    cc.args(link);
+    let built = bounded(cc, BUILD_TIMEOUT);
+    if built.status == Some(0) {
+        Ok(())
     } else {
-        assert_eq!(tally.live, 0, "{tag}: a release build ignores the comparison switches: {}", tally.summary());
+        Err(format!("the strict C build failed:\n{}", built.stderr))
     }
-    eprintln!("{tag}: {}", tally.summary());
 }
 
-/// Replays every registered input on `profiles` and requires a clean
-/// replay with rejections present and a live comparison on at least a
-/// quarter of the accepted jobs (and never fewer than `floor`).
-fn replay_registered(tag: &str, profiles: &[&'static str], json: bool, floor: usize) {
-    let root = root();
-    let inputs = registered_inputs();
-    assert!(inputs.len() > 100, "{tag}: the registered inputs are enumerated: {}", inputs.len());
-    let jobs: Vec<Job> = inputs.iter().flat_map(|input| jobs_for(input, &root, profiles, json)).collect();
-    let tally = replay_all(tag, &jobs);
-    assert!(tally.rejected > 0, "{tag}: the compile-fail tree is replayed as rejections: {}", tally.summary());
-    assert_clean_replay(tag, &tally, (tally.accepted / 4).max(floor));
+/// Runs a built host program in a private directory with leak detection.
+fn host_run(dir: &Path, program_path: &Path) -> Ran {
+    let rundir = dir.join("run");
+    let _ = std::fs::remove_dir_all(&rundir);
+    std::fs::create_dir_all(&rundir).expect("the run directory");
+    let mut run = Command::new(program_path);
+    run.current_dir(&rundir)
+        .env("ASAN_OPTIONS", "detect_leaks=1:abort_on_error=0")
+        .env("UBSAN_OPTIONS", "print_stacktrace=1");
+    bounded(run, RUN_TIMEOUT)
 }
 
-/// Every registered input compiles on `host` in both helper modes with the
-/// comparison on exactly as it does without it: an accepted program has no
-/// difference and the same output, a rejected source is rejected the same
-/// way and counted as a rejection. Dropping one recorded event makes the
-/// comparison fail on at least a quarter of the accepted jobs, counted apart
-/// from the exit status of the clean run.
-#[test]
-fn registered_inputs_replay_on_host_with_no_difference() {
-    replay_registered("registered-host", &["host"], false, 20);
+/// Checks one run against an expectation, where it fixes the output.
+fn check_run(runs: &Runs, ran: &Ran) -> Result<(), String> {
+    if ran.timed_out {
+        return Err("the program did not finish".to_owned());
+    }
+    match runs {
+        Runs::Output { stdout, exit, normalized } => {
+            let (got, want) = if *normalized { (normalize(&ran.stdout), normalize(stdout)) } else { (ran.stdout.clone(), stdout.clone()) };
+            if got != want {
+                Err(format!("standard output:\n--- expected\n{want}\n--- got\n{got}\n--- stderr\n{}", ran.stderr))
+            } else if ran.status != Some(*exit) {
+                Err(format!("exit status {:?}, expected {exit}:\n{}", ran.status, ran.stderr))
+            } else {
+                Ok(())
+            }
+        }
+        Runs::Fault(line) => {
+            let output = normalize(&format!("{}\n{}", ran.stdout, ran.stderr));
+            if !output.lines().any(|candidate| candidate.trim() == line.as_str() || candidate.starts_with(line.as_str())) {
+                Err(format!("no fault line `{line}`:\n{output}"))
+            } else if ran.status == Some(0) {
+                Err("exit status 0 after a fault".to_owned())
+            } else {
+                Ok(())
+            }
+        }
+        Runs::Exits(exit) if ran.status != Some(*exit) => Err(format!("exit status {:?}, expected {exit}:\n{}", ran.status, ran.stderr)),
+        Runs::Exits(_) | Runs::Consistent => Ok(()),
+    }
 }
 
-/// The full registered matrix: every input on all four profiles, in both
-/// helper modes and with JSON diagnostics on `host`, under the same
-/// requirements. It takes minutes with a debug compiler, so it is ignored
-/// by default and run explicitly (`--ignored`) as part of the phase gate.
-#[test]
-#[ignore = "full four-profile matrix; run with --ignored at the phase gate"]
-fn registered_inputs_replay_on_every_profile_with_no_difference() {
-    replay_registered("registered-all", &PROFILES, true, 40);
+/// What one helper mode produced on the host: the verdict, and the run's
+/// status and output when it ran.
+type HostResult = (Verdict, Option<(Option<i32>, String)>);
+
+/// Checks `program` on the host in both helper modes, optionally adding
+/// link arguments to every build; returns the failures and the ordinary
+/// mode's result.
+fn check_host(program: &Program, link: &[&str]) -> (Vec<String>, HostResult) {
+    let scratch = ScratchDir::new("host");
+    let mut failures = Vec::new();
+    let mut results: Vec<HostResult> = Vec::new();
+    let expect = program.compiles_on("host");
+    for forced in [false, true] {
+        let mode = if forced { "forced helpers" } else { "ordinary" };
+        let tag = format!("{} [{mode}]", program.label);
+        let c = scratch.path().join("out.c");
+        let (verdict, diagnostics) = compile(program, "host", forced, &c);
+        if let Err(message) = check_compile(&expect, verdict, &diagnostics) {
+            failures.push(format!("{tag}: {message}"));
+            results.push((verdict, None));
+            continue;
+        }
+        if verdict != Verdict::Accepted {
+            results.push((verdict, None));
+            continue;
+        }
+        let built = scratch.path().join(if program.has_main { "prog" } else { "prog.o" });
+        if let Err(message) = host_build(scratch.path(), &c, &built, program.has_main, program.fixture, link) {
+            failures.push(format!("{tag}: {message}"));
+            results.push((verdict, None));
+            continue;
+        }
+        if !program.has_main {
+            results.push((verdict, None));
+            continue;
+        }
+        let ran = host_run(scratch.path(), &built);
+        if sanitizer_report(&ran.stderr) {
+            failures.push(format!("{tag}: a sanitizer reported an error:\n{}", ran.stderr));
+        }
+        if let Err(message) = check_run(&program.runs, &ran) {
+            failures.push(format!("{tag}: {message}"));
+        }
+        results.push((verdict, Some((ran.status, ran.stdout))));
+    }
+    if failures.is_empty() && results[0] != results[1] {
+        failures.push(format!("{}: the two helper modes differ: {:?} and {:?}", program.label, results[0], results[1]));
+    }
+    (failures, results.swap_remove(0))
 }
 
-/// The generated fuzzer programs of the smoke range and of every generator
-/// family's first seed compile on every profile and in both helper modes with
-/// the comparison on, with no difference, and the comparison is live on the
-/// families that own values. The generator targets the hosted profiles, so a
-/// program may be rejected only on `freestanding` (which has no heap), and
-/// there only as an ordinary rejection.
-#[test]
-fn generated_programs_replay_with_no_difference() {
-    let scratch = ScratchDir::new("generated-src");
-    let seeds = generated_seeds();
-    let files = write_generated(scratch.path(), &seeds);
-    let jobs: Vec<Job> = files.iter().flat_map(|file| jobs_for(file, scratch.path(), &PROFILES, false)).collect();
-    let tally = replay_all("generated", &jobs);
-    let hosted: Vec<&String> = tally.rejected_jobs.iter().filter(|label| !label.contains("[freestanding")).collect();
-    assert!(hosted.is_empty(), "generated: every generated program is accepted on the hosted profiles: {hosted:?}");
-    assert_clean_replay("generated", &tally, 8);
+/// Runs `check` over `programs` on a few workers and collects every failure
+/// in program order.
+fn check_all<F>(programs: &[Program], check: F) -> Vec<String>
+where
+    F: Fn(&Program) -> Vec<String> + Sync,
+{
+    let next = AtomicUsize::new(0);
+    let found: Mutex<BTreeMap<usize, Vec<String>>> = Mutex::new(BTreeMap::new());
+    std::thread::scope(|scope| {
+        for _ in 0..WORKERS {
+            scope.spawn(|| loop {
+                let at = next.fetch_add(1, Ordering::Relaxed);
+                let Some(program) = programs.get(at) else { break };
+                let failures = check(program);
+                found.lock().expect("the failure list").insert(at, failures);
+            });
+        }
+    });
+    found.into_inner().expect("the failure list").into_values().flatten().collect()
 }
 
-// ---------------------------------------------------------------------------
-// Activation.
-// ---------------------------------------------------------------------------
-
-/// The sentinel an existing `-o` file holds before a failing run.
-const SENTINEL: &[u8] = b"/* sentinel: a failed comparison must not overwrite this */\n";
-
-/// Requires the failure contract of a dropped event: exit 101 without a
-/// panic, a difference line naming `body` (when given), and no translation
-/// unit written or overwritten. A release build instead ignores the switch
-/// and compiles exactly as without it.
-fn assert_activation(tag: &str, job: &Job, body: Option<&str>) {
-    let scratch = ScratchDir::new(tag);
-    let out = scratch.path().join("out.c");
-    let plain = run_clc(job, Shadow::Off, &out, None);
-    assert_eq!(verdict(&plain), Verdict::Accepted, "{tag}: {} must compile:\n{}", job.label(), plain.stderr);
-    let omitted = run_clc(job, Shadow::Omit(0), &out, None);
-    let overwritten = run_clc(job, Shadow::Omit(0), &out, Some(SENTINEL));
-    // The omission switch alone does nothing: the comparison is off.
-    let alone = run_clc(job, Shadow::OmitOnly(0), &out, None);
-    assert_eq!(
-        (alone.status, &alone.c, &alone.stderr),
-        (plain.status, &plain.c, &plain.stderr),
-        "{tag}: the omission switch without the comparison changes nothing"
+/// Requires no failures, showing at most forty.
+fn assert_clean(tag: &str, checked: usize, failures: &[String]) {
+    assert!(
+        failures.is_empty(),
+        "{tag}: {} failures over {checked} programs:\n{}",
+        failures.len(),
+        failures.iter().take(40).cloned().collect::<Vec<_>>().join("\n")
     );
-    if !DEBUG_COMPILER {
-        for run in [&omitted] {
-            assert_eq!(
-                (run.status, &run.c, &run.stderr),
-                (plain.status, &plain.c, &plain.stderr),
-                "{tag}: a release build ignores the comparison switches"
-            );
-        }
-        assert_eq!(overwritten.c, plain.c, "{tag}: a release build writes its output as usual");
-        return;
-    }
-    assert_eq!(omitted.status, Some(FAILURE_STATUS), "{tag}: {} must fail with a dropped event:\n{}", job.label(), omitted.stderr);
-    assert_eq!(verdict(&omitted), Verdict::ShadowDifference, "{tag}: the failure is a reported difference, not a panic:\n{}", omitted.stderr);
-    assert!(omitted.c.is_none(), "{tag}: a failed comparison writes no translation unit");
-    assert_eq!(overwritten.status, Some(FAILURE_STATUS), "{tag}: the failure repeats:\n{}", overwritten.stderr);
-    assert_eq!(overwritten.c.as_deref(), Some(SENTINEL), "{tag}: a failed comparison leaves an existing output alone");
-    if let Some(body) = body {
-        assert!(
-            shadow_lines(&omitted.stderr).any(|line| line.contains(body)),
-            "{tag}: a difference line names {body}:\n{}",
-            omitted.stderr
-        );
-    }
-    assert!(omitted.stdout.is_empty(), "{tag}: differences go to standard error only: {}", omitted.stdout);
+    eprintln!("{tag}: {checked} programs checked");
 }
 
-/// A registered corpus program that owns strings fails the comparison when
-/// one recorded event is dropped, in both helper modes, on host.
-#[test]
-fn dropping_an_event_fails_a_registered_program() {
-    for forced in [false, true] {
-        let job = Job {
-            input: "spec/tests/corpus/string-parser/program.clo".to_owned(),
-            cwd: root(),
-            profile: "host",
-            forced,
-            json: false,
-            extra: Vec::new(),
-        };
-        assert_activation(if forced { "registered-forced" } else { "registered" }, &job, None);
-    }
-}
-
-/// A generated program of the family that drops owned strings fails the
-/// comparison when one recorded event is dropped, in both helper modes.
-#[test]
-fn dropping_an_event_fails_a_generated_program() {
-    let scratch = ScratchDir::new("activation-generated");
-    let files = write_generated(scratch.path(), &[drops_seed()]);
-    for forced in [false, true] {
-        let job = Job { input: files[0].clone(), cwd: scratch.path().to_path_buf(), profile: "host", forced, json: false, extra: Vec::new() };
-        assert_activation(if forced { "generated-forced" } else { "generated" }, &job, None);
-    }
-}
-
-/// An embedded program whose only owning function is `hold`: dropping the
-/// first recorded event fails the comparison with a difference that names
-/// `probe.omit::hold`, in both helper modes and on every profile.
-#[test]
-fn dropping_an_event_fails_an_embedded_program() {
-    let scratch = ScratchDir::new("activation-embedded");
-    std::fs::write(scratch.path().join("omit.clo"), OMIT_PROGRAM).expect("write the program");
-    for profile in PROFILES {
-        for forced in [false, true] {
-            let job = Job {
-                input: "omit.clo".to_owned(),
-                cwd: scratch.path().to_path_buf(),
-                profile,
-                forced,
-                json: false,
-                extra: Vec::new(),
-            };
-            assert_activation(&format!("embedded-{profile}-{forced}"), &job, Some("probe.omit::hold"));
-        }
-    }
-}
+// ---------------------------------------------------------------------------
+// The programs.
+// ---------------------------------------------------------------------------
 
 /// A program whose only owned value is the handle `hold` creates, built
-/// without the standard library so it compiles on every profile. `hold` is
-/// the first body emitted with a recorded event.
+/// without the standard library so it compiles on every profile; on the
+/// host its handle functions come from the C fixture, and `main` returns
+/// 3 + 1 - 4.
 const OMIT_PROGRAM: &str = r#"module probe.omit;
 
 handle Tok freedBy freeTok;
@@ -689,26 +680,10 @@ func main(): i32 {
 }
 "#;
 
-/// A program with no owned value: with an event dropped it still compiles,
-/// because there is nothing recorded to drop.
-#[test]
-fn a_program_with_no_events_is_unaffected_by_a_dropped_event() {
-    let scratch = ScratchDir::new("activation-empty");
-    std::fs::write(scratch.path().join("empty.clo"), "module probe.empty;\nfunc main(): i32 {\n    let x: i32 = 2;\n    return x - 2;\n}\n")
-        .expect("write the program");
-    let job = Job { input: "empty.clo".to_owned(), cwd: scratch.path().to_path_buf(), profile: "host", forced: false, json: false, extra: Vec::new() };
-    let out = scratch.path().join("out.c");
-    let plain = run_clc(&job, Shadow::Off, &out, None);
-    let omitted = run_clc(&job, Shadow::Omit(0), &out, None);
-    assert_eq!(verdict(&plain), Verdict::Accepted, "{}", plain.stderr);
-    assert_eq!((omitted.status, &omitted.c, &omitted.stderr), (plain.status, &plain.c, &plain.stderr));
-}
-
-// ---------------------------------------------------------------------------
-// Embedded cleanup shapes.
-// ---------------------------------------------------------------------------
-
-/// Small host programs for the cleanup shapes the comparison must agree on.
+/// Small host programs for the cleanup shapes: reached and unreached `defer`
+/// registrations, switch clause cleanup, loop initializers, aggregate
+/// replacement, stores through raw aliases, conditionals whose arms move,
+/// lend or rewrite the destination, and module initializers.
 const EMBEDDED: &[(&str, &str)] = &[
     (
         "reached",
@@ -2306,8 +2281,7 @@ func main(): i32 {
 
 /// A loop whose step clause calls a function, with an owned `String`
 /// initializer and a taken `break`, directly followed by the function's
-/// `return`: the initializer's release on the `break` edge is planned and
-/// written once.
+/// `return`: the initializer is released once, and `main` returns 2 - 2.
 const FLAT_BREAK_PROGRAM: &str = r#"module probe.flatbreak;
 import { String, stringOf } from std.text;
 let calls: i32 = 0;
@@ -2326,8 +2300,9 @@ func main(): i32 {
 "#;
 
 /// A `defer` body run from a cleanup rung that two returns enter, which
-/// itself returns through the function's own rung on one of them: the
-/// body's runs and its exit's releases are planned and written per exit.
+/// itself returns through the function's own rung on one of them: each
+/// exit runs its reached cleanup once, and `main` returns
+/// 0 + 1 + 0 + 33 - 34.
 const SHARED_RUNG_PROGRAM: &str = r#"module probe.rung;
 import { println } from std.io;
 import { String, stringOf } from std.text;
@@ -2347,36 +2322,585 @@ func main(): i32 {
 }
 "#;
 
-/// Each embedded cleanup shape compiles clean with the comparison on in both
-/// helper modes: no difference, the same output as without the comparison,
-/// and a live comparison where the program owns a value.
-#[test]
-fn embedded_cleanup_shapes_replay_with_no_difference() {
-    let scratch = ScratchDir::new("embedded-src");
-    let mut jobs = Vec::new();
-    for (name, text) in EMBEDDED {
-        let file = format!("{name}.clo");
-        std::fs::write(scratch.path().join(&file), text).expect("write the program");
-        jobs.extend(jobs_for(&file, scratch.path(), &["host"], false));
-    }
-    let tally = replay_all("embedded", &jobs);
-    assert_eq!(tally.rejected, 0, "embedded: every embedded program is accepted: {}", tally.summary());
-    assert_clean_replay("embedded", &tally, jobs.len() - 2);
+/// The output and exit status each embedded program's text and the spec
+/// give it, by name.
+fn embedded_expectations() -> BTreeMap<&'static str, (String, i32)> {
+    let s = |text: &str| text.to_owned();
+    let mut all: BTreeMap<&'static str, (String, i32)> = BTreeMap::new();
+    all.insert("reached", (s("early\nlate\nregistered\n"), 0));
+    all.insert("siblings", (s("first\nsecond\n"), 0));
+    // The clause defer runs `pick(1)` (its own clause defer before the fall
+    // into `case 2`, then `two`) and `pick(3)` (`default`), so 7 - 0 - 0.
+    all.insert("clause", (s("one\ntwo\nother\n"), 7));
+    all.insert("loop_init", (s("after\nflat 2\nflat 2\n"), 0));
+    all.insert("replacement", (s("end\n"), 0));
+    // 2 + 3 + 3 + 1 + (3 + 3) - 13.
+    all.insert("raw_alias", (s(""), 2));
+    all.insert("generic", (s("a\n"), 0));
+    all.insert("flat_break", (s(""), 0));
+    all.insert("shared_rung", (format!("{}r-in\nr-fn\n", "r-in\nrs\nr-fn\n".repeat(3)), 0));
+    all.insert("discard_conditional_field", (s("start\n"), 0));
+    all.insert("discard_conditional_call", (s("start\n"), 0));
+    all.insert("discard_generic_struct_conditional", ("[xx] 4 [bx] 1\n".repeat(3), 0));
+    all.insert("return_conditional_field", (s("arm p\narm r\narm q\narm r\narm s\narm t\npr qr st\n"), 0));
+    all.insert("return_fixed_array_field", (s("[a] [b] [s]\n"), 0));
+    all.insert("discard_generic_fixed_array", (s("mk\n[xa] [xb]\n"), 0));
+    all.insert(
+        "stored_literal_arm_fixed_array_field",
+        (
+            s("note p\nnote p\nnote i\nnote g\nnote 0\nnote 1\nnote j\nep gg jj\nnote p\neat mp\n\
+note q\nnote q\nnote i\nnote g\nnote 0\nnote 1\nnote j\neq gg jj\nnote q\neat mq\n\
+note t\nnote d\nnote i\nnote h\nnote 0\nnote 1\nnote k\ndd hh kk\nnote n\neat nn\n"),
+            0,
+        ),
+    );
+    all.insert("fixed_array_return_literal_elements", (s("k\nhw atc\n"), 0));
+    all.insert("generic_return_literal_pinned_field", (s("note p\nnote q\nnote e\napg 2q ee\n"), 0));
+    all.insert(
+        "built_literal_nested_arrays",
+        (
+            s("note y\nnote 1\nnote 2\nnote 3\nnote 4\nnote t\nnote u\nnote 6\nnote 7\nnote 8\nnote 9\nnote d2\nnote d4\nnote d5\nnote ds\nq9u\n\
+note y\nnote 1\nnote 2\nnote 3\nnote 5\nnote t\nnote u\nnote 6\nnote 7\nnote 8\nnote 9\nnote d2\nnote d4\nnote d6\nnote ds\nq9u\n\
+note i\nnote j\nnote s\nnote s\nnote b\nnote i\nnote j\nnote p\nk\nnote d2\nnote d4\nnote d5\nnote ds\ndps\n\
+note c\nnote i\nnote k\nnote s\nnote s\nnote b\nnote i\nnote j\nnote q\nk\nnote d2\nnote d4\nnote d6\nnote ds\ndqs\n\
+note w\nnote w\ncw 4\n"),
+            0,
+        ),
+    );
+    all.insert("assigned_arm_moves_destination_field", (s("arm a0\narm b0\narm y\nb0y\n"), 0));
+    all.insert("assigned_arm_conditional_field_moves_destination", (s("arm a0\narm b0\narm y\na0y\n"), 0));
+    all.insert("assigned_arm_moves_destination_fixed_array", (s("arm i\narm y\niy\n"), 0));
+    all.insert("assigned_arm_conditional_field_reads_destination", (s("arm a0\narm b0\narm y\na0y\n"), 0));
+    all.insert(
+        "assigned_arms_move_or_clone_destination_fields",
+        (s("arm a0\narm b0\narm y\narm oa\narm ob\narm y\narm qa\narm qb\narm y\na0y oby yqa\n"), 0),
+    );
+    let made = "arm ma\narm mb\n";
+    all.insert(
+        "assigned_arm_moves_through_conditional_of_destination",
+        (
+            format!(
+                "{i}arm y\narm y\narm l\narm l\nyl\n\
+{i}{m}arm y\narm y\n{m}{m}arm l\n{m}arm l\nmal\n\
+{i}arm y\narm y\n{m}{m}arm l\narm l\nmal\n\
+{i}arm x\narm z\narm x\narm z\n{m}arm x\narm z\narm x\narm z\nxz\n",
+                i = made.repeat(2),
+                m = made
+            ),
+            0,
+        ),
+    );
+    all.insert(
+        "assigned_arm_moves_fixed_array_through_conditional_of_destination",
+        (s("arm ms\narm y\nmxy\narm ms\narm ms\narm y\nmxy\narm ms\narm z\nxz\n"), 0),
+    );
+    let args = "arm pa\narm pb\narm qa\narm qb\narm z\narm ea\narm eb\n";
+    all.insert("generic_arm_moves_through_conditional_of_destination", (format!("{args}{args}paz qaz 15\n"), 0));
+    all.insert(
+        "assigned_arm_field_work_runs_in_field_order",
+        (
+            format!(
+                "{m}{m}arm y\narm i\narm s\n{m}arm i\narm s0\narm i\nma ys xma xs0\n\
+{m}{m}{m}arm y\narm i\narm s\n{m}arm i\n{m}arm s0\narm i\nma qs xma xs0\n\
+{m}{m}arm x\narm z\narm i\narm t\n{m}arm i\narm t\narm s0\narm i\narm t\nx bt bt bt\n",
+                m = made
+            ),
+            0,
+        ),
+    );
+    all.insert(
+        "arm_fixed_array_field_filled_by_a_take_call",
+        (
+            s("arm i\narm s\narm i\narm s\narm i\narm i\narm s\narm t\narm s\narm s\narm i\narm s\nys\narm i\narm s\nzs\nys ys yt ys rs\n\
+arm i\narm t\narm i\narm t\narm i\narm i\narm t\narm u\narm t\narm t\narm i\narm t\nbt\narm i\narm t\nbt\nbt bt bu bt bt\n"),
+            0,
+        ),
+    );
+    all.insert(
+        "generic_arm_field_filled_by_a_take_call",
+        (
+            s("arm g\narm s\ns\narm s\narm x\narm z\narm u\narm g\narm s\ns\narm g\narm s\ns\nxs\n\
+arm g\narm t\nt\narm t\narm x\narm z\narm u\narm g\narm t\nt\narm g\narm t\nt\nut\n"),
+            0,
+        ),
+    );
+    all.insert(
+        "assigned_arm_lends_destination_writably",
+        (
+            format!(
+                "{m}bump mamb\narm n\nrebuild rn\nbump ranew\narm m\narm w\n{m}bump mamb\nrw new\n\
+{m}arm s\narm t\n{m}{m}{m}{m}{m}mamb mb\n",
+                m = made
+            ),
+            0,
+        ),
+    );
+    all.insert(
+        "assigned_call_lends_destination_writably",
+        (format!("{m}rebuild mamb\nrebuild ranew\n{m}rebuild mamb\nrebuild ranew\nnewra ranew\n", m = made), 0),
+    );
+    all.insert(
+        "element_store_lends_destination_writably",
+        (
+            format!(
+                "{i}rebuild mamb\nrebuild ranew\nbump mamb\narm n\nrebuild ranew\nrebuild ranew\nbump ranew\narm n\nbump rn\narm o\nrnew ro\n\
+{i}{m}rebuild mamb\n{m}{m}rebuild mamb\n{m}{m}mamb mamb\n\
+{i}rebuild mamb\nrebuild ranew\nbump mamb\narm n\nrebuild ranew\nrebuild ranew\nbump ranew\narm n\nbump ranew\narm o\nranew ro\n",
+                i = made.repeat(2),
+                m = made
+            ),
+            0,
+        ),
+    );
+    all.insert(
+        "assigned_arm_moves_into_a_call_argument_literal",
+        (
+            format!(
+                "{m}arm x\narm y\narm x\narm y\narm e\narm y\narm e\narm y\narm x\narm x\narm y\narm x\narm y\nyy\n\
+{m}arm x\narm y\narm x\narm y\narm e\narm y\narm e\narm y\narm x\n{m}arm y\narm x\narm y\nyy\n\
+{m}arm s\narm t\narm s\narm t\narm s\narm t\n{four}mamb\n",
+                m = made,
+                four = made.repeat(4)
+            ),
+            0,
+        ),
+    );
+    all.insert(
+        "fixed_array_arm_lends_destination_writably",
+        (
+            format!(
+                "{i}{m}arm y\narm y\n{m}{m}{m}{m}arm y\nmby n0n1 n1 n1n1\n\
+{i}{eight}mbmb n0n1 y fy\n\
+{i}{eight}mbmb n0n1 y fy\n",
+                i = made.repeat(2),
+                m = made,
+                eight = made.repeat(8)
+            ),
+            0,
+        ),
+    );
+    all.insert(
+        "call_through_func_value_lends_destination_writably",
+        (format!("{m}arm y\nranew\n{m}{m}{m}{m}mamb\n{m}ranew\n{m}{m}ranew\n", m = made), 0),
+    );
+    all.insert("call_through_func_typed_global_lends_destination_writably", (format!("{m}arm y\nry\n{m}{m}{m}mamb\n", m = made), 0));
+    all.insert(
+        "arm_field_after_a_take_field_moves_into_a_call_argument_literal",
+        (
+            s("arm y0\narm v0\narm s0\narm i\narm y1\narm i\narm y2\narm a\narm i\narm y3\narm z3\narm a0\narm v0\narm s0\narm i\narm y5\narm i\nlp y3lz3 y5l\n\
+arm y0\narm v0\narm s0\narm z\narm e\narm y1\narm z\narm e\narm y2\narm z\narm e\narm y3\narm z3\narm a0\narm v0\narm s0\narm p\narm q\narm r\narm y5\narm z\narm e\ne pqr ze\n"),
+            0,
+        ),
+    );
+    all.insert(
+        "fixed_array_arm_field_after_a_take_field_moves_into_a_call_argument_literal",
+        (
+            s("arm s0\narm i\narm y\narm v\narm s\narm ev\narm es\narm i\narm s\narm es\narm i\ny0la lg lg\n\
+arm s0\narm e\narm y\narm v\narm s\narm ev\narm es\narm s\narm es\nze es es\n"),
+            0,
+        ),
+    );
+    all.insert(
+        "arm_array_field_of_take_call_elements",
+        (
+            s("arm y\narm z\narm s\narm y2\narm z2\narm s\narm y3\narm z3\narm w3\narm s\narm m\narm u\narm v\narm g1\narm g2\narm s\narm p1\narm p2\narm s\nsy2z2 z3 g2 p2\n\
+arm y\narm z\narm a\narm b\narm c\narm y2\narm z2\narm a\narm b\narm c\narm y3\narm z3\narm w3\narm a\narm b\narm c\narm u\narm v\narm g1\narm g2\narm a\narm b\narm c\narm d\narm e\narm p1\narm p2\narm a\narm b\narm c\nabc w3 e c\n"),
+            0,
+        ),
+    );
+    all.insert(
+        "generic_and_returned_arm_array_field_of_take_call_elements",
+        (
+            s("arm y\narm z\narm e\narm e0\narm e1\narm s\narm e\narm s\narm y\narm z\narm s\nsz s sz\n\
+arm y\narm z\narm e\narm e0\narm e1\narm e\narm y\narm z\narm a\narm b\narm c\nee1 e ac\n"),
+            0,
+        ),
+    );
+    all.insert("nested_arm_take_call_in_literal_arm", (s("y\ny\ny y 1 y\nr\nr\nr r 2 r\ne\ne\ne e 3 e\n"), 0));
+    all.insert("initializer_conditional_fields", (s("1 2 2 2 2 2 1\n"), 0));
+    all.insert("initializer_conditional_arrays", (s("2 2 2 2 2 2 2 2\n"), 0));
+    all.insert("initializer_moved_conditional_arms", (s("1 1 2 2 1 4 2 1 1\n"), 0));
+    all.insert("initializer_take_conditional_field_reads", (s("1 1 1 1 2 2\n"), 0));
+    all.insert("initializer_conditional_array_call_arms", (s("2 2 2 2 2 1 1 1\n"), 0));
+    all.insert(
+        "nested_literal_arm_conditional_field_saves",
+        (
+            s("a 1\nr 1\nk 9\na\nr\nk\n2\n2\n10\na\nr\nk\na\na\nr\nr\nk\nk\na 1 a\nr 3 r\ne 4 e\na\ny\nk\na\nr\nk\na\nk\nk\na\nr\nk\n"),
+            0,
+        ),
+    );
+    all.insert(
+        "nested_literal_field_work_in_turn",
+        (
+            s("b 1 c\nx 1 c\nk 9 d\nb 1 c\nx 1 c\nk 9 d\nb\nx\nk\n3\n3\n11\nb\nx\nk\nb\nb\nx\nx\nk\nk\na 1 a\nb 2 b\ne 4 e\ny\ny\nk\nb\nx\nk\nb\nx\nk\n"),
+            0,
+        ),
+    );
+    all.insert(
+        "statement_literal_field_work_in_turn",
+        (format!("{}{}{}{}{}{}{}{}{}{}", "b 1\n".repeat(3), "b\n".repeat(3), "2\n".repeat(3), "b\n".repeat(3), "b\n".repeat(6), "b\n".repeat(3), "b\n".repeat(3), "b\n".repeat(3), "y\n".repeat(3), "b\n".repeat(3)), 0),
+    );
+    all.insert("initializer_projected_conditional_fields", (s("4 4 4 4 5 3 5 3 9 4\n"), 0));
+    all.insert(
+        "adopted_literal_conditional_arm_fills",
+        (s("r\nq\nr\nq\n2\n2\n2\n2\nr\nq\nd\nd\nr\nr\nq\nq\nr\nq\na\nb\ny\nq\nr\nq\n"), 0),
+    );
+    all.insert(
+        "discarded_struct_conditional_field_arms",
+        (
+            s("say a\nsay c\nsay s\nd\nsay a\nsayP e\nsay e\nd\n\
+say c\nsay s\nd\nsayP e\nsay s\nd\n\
+say c\nsay s\nsay c\nsay s\nd\nsayP e\nsay s\nsayP e\nsay s\nd\n\
+say m\nsay c\nsay s\nd\nsay m\nsayP e\nsay s\nd\n\
+say c\nsay s\nd\nsayP e\nsay s\nd\n"),
+            0,
+        ),
+    );
+    all.insert(
+        "discarded_literal_owning_conditional_field",
+        (
+            s("say a\nsay c\nsayP c\nd\nsay a\nsayP e\nsay e\nd\n\
+say y\nsay m\nsayP p\nsay y\nsay m\nsayP e\nsay e\n\
+say y\nsay m\nsay c\nsay y\nsay m\nsayP e\nsay e\n\
+say y\nsay m\nsayP p\nsay s\nsay y\nsay m\nsayP e\n\
+say y\nsay m\nsay c\nsay s\nsay y\nsay m\nsayP e\n"),
+            0,
+        ),
+    );
+    all
 }
 
-/// The flat-loop `break` and the shared-rung programs each fail the
-/// comparison when one recorded event is dropped, with a difference that
-/// names their only owning function, in both helper modes.
-#[test]
-fn dropping_an_event_fails_the_flat_break_and_shared_rung_programs() {
-    let scratch = ScratchDir::new("activation-shapes");
-    for (file, text, body) in
-        [("flat_break.clo", FLAT_BREAK_PROGRAM, "probe.flatbreak::flat"), ("shared_rung.clo", SHARED_RUNG_PROGRAM, "probe.rung::rung")]
-    {
-        std::fs::write(scratch.path().join(file), text).expect("write the program");
-        for forced in [false, true] {
-            let job = Job { input: file.to_owned(), cwd: scratch.path().to_path_buf(), profile: "host", forced, json: false, extra: Vec::new() };
-            assert_activation(&format!("{file}-{forced}"), &job, Some(body));
+/// Embedded programs whose spec-derived output a documented open defect
+/// changes today, with the defect. Each is checked by its spec-derived exit
+/// status, the same output in both helper modes and the sanitizers until the
+/// defect is fixed; its spec-derived output stays in `embedded_expectations`.
+const KNOWN_DEVIATIONS: [(&str, &str); 2] = [
+    (
+        "built_literal_nested_arrays",
+        "a statement struct literal runs an array field's calls after a later struct field's calls (#331)",
+    ),
+    (
+        "discarded_literal_owning_conditional_field",
+        "a conditional field of a discarded struct literal whose arm reads an owning place runs neither arm (#312)",
+    ),
+];
+
+/// The embedded programs as runtime controls, written into `dir`.
+fn embedded_programs(dir: &Path) -> Vec<Program> {
+    let expected = embedded_expectations();
+    EMBEDDED
+        .iter()
+        .map(|(name, text)| {
+            std::fs::write(dir.join(format!("{name}.clo")), text).expect("write the program");
+            let (stdout, exit) = expected.get(name).cloned().unwrap_or_else(|| panic!("{name} has no expectation"));
+            Program {
+                label: (*name).to_owned(),
+                input: format!("{name}.clo"),
+                cwd: dir.to_path_buf(),
+                extra: Vec::new(),
+                compiles: Compiles::Accepted(Vec::new()),
+                runs: if KNOWN_DEVIATIONS.iter().any(|(deviating, _)| deviating == name) {
+                    Runs::Exits(exit)
+                } else {
+                    Runs::Output { stdout, exit, normalized: false }
+                },
+                profile: None,
+                host_rejects: false,
+                has_main: true,
+                fixture: None,
+            }
+        })
+        .collect()
+}
+
+/// The handle probe and a program that owns nothing, as runtime controls.
+fn probe_programs(dir: &Path) -> Vec<Program> {
+    let empty = "module probe.empty;\nfunc main(): i32 {\n    let x: i32 = 2;\n    return x - 2;\n}\n";
+    std::fs::write(dir.join("omit.clo"), OMIT_PROGRAM).expect("write the program");
+    std::fs::write(dir.join("empty.clo"), empty).expect("write the program");
+    [("omit", Some(HANDLE_FIXTURE)), ("empty", None)]
+        .into_iter()
+        .map(|(name, fixture)| Program {
+            label: name.to_owned(),
+            input: format!("{name}.clo"),
+            cwd: dir.to_path_buf(),
+            extra: Vec::new(),
+            compiles: Compiles::Accepted(Vec::new()),
+            runs: Runs::Output { stdout: String::new(), exit: 0, normalized: false },
+            profile: None,
+            host_rejects: false,
+            has_main: true,
+            fixture,
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Other profiles.
+// ---------------------------------------------------------------------------
+
+/// The compile-matrix flags and libraries of a target profile.
+fn matrix_line(profile: &str) -> (Vec<&'static str>, Vec<&'static str>) {
+    let warnings = ["-O0", "-g", "-Wall", "-Wextra", "-Werror"];
+    let (mut flags, libs) = match profile {
+        "hosted-amiga" => (vec!["-std=c99", "-mcrt=nix20", "-m68000", "-fwrapv"], vec!["-lamiga", "-lm"]),
+        "hosted-amiga-13" => (vec!["-std=c99", "-mcrt=nix13", "-m68000", "-fwrapv"], vec!["-lamiga", "-lm"]),
+        "freestanding" => (vec!["-std=c99", "-ffreestanding", "-fno-builtin", "-nostdlib", "-m68000", "-fwrapv"], vec!["-lg"]),
+        other => panic!("no matrix line for {other}"),
+    };
+    flags.extend(warnings);
+    (flags, libs)
+}
+
+/// How many programs ran under `vamos`, so the target leg cannot pass
+/// without running anything.
+static VAMOS_RUNS: AtomicUsize = AtomicUsize::new(0);
+
+/// The corpus programs the corpus gate runs under `vamos`.
+const VAMOS_CORPUS: [&str; 4] = [
+    "spec/tests/corpus/file-copier/program.clo",
+    "spec/tests/corpus/string-parser/program.clo",
+    "spec/tests/corpus/buffer-container/program.clo",
+    "spec/tests/corpus/volatile-mmio/program.clo",
+];
+
+/// Whether a gate runs `program` on `profile` today: on `hosted-amiga` the
+/// portable corpus, the benchmarks, the seeds, the generated programs and
+/// the runtime faults; on `hosted-amiga-13` the runtime faults.
+fn runs_today(program: &Program, profile: &str) -> bool {
+    let label = program.label.as_str();
+    let faults = label.starts_with("spec/tests/run/");
+    match profile {
+        "hosted-amiga" => {
+            faults
+                || label.starts_with("benchmarks/")
+                || label.starts_with("tools/fuzz/seeds/")
+                || label.starts_with("generated-")
+                || VAMOS_CORPUS.contains(&label)
         }
+        "hosted-amiga-13" => faults,
+        _ => false,
+    }
+}
+
+/// Checks `program` on a target profile in both helper modes: the verdict,
+/// the strict build with the profile's matrix line, and the `vamos` run
+/// where a gate runs it today, against its expectation or, without one, the
+/// host run.
+fn check_profile(program: &Program, profile: &str, host: &HostResult) -> Vec<String> {
+    let scratch = ScratchDir::new("target");
+    let mut failures = Vec::new();
+    let mut verdicts = Vec::new();
+    let mut expect = program.compiles_on(profile);
+    if profile == "freestanding" {
+        // The freestanding profile has no heap or hosted library, so a
+        // hosted program may be rejected there.
+        if let Compiles::Accepted(_) = expect {
+            expect = Compiles::Either;
+        }
+    }
+    for forced in [false, true] {
+        let tag = format!("{} [{profile}{}]", program.label, if forced { ", forced helpers" } else { "" });
+        let c = scratch.path().join("out.c");
+        let (verdict, diagnostics) = compile(program, profile, forced, &c);
+        verdicts.push(verdict);
+        if let Err(message) = check_compile(&expect, verdict, &diagnostics) {
+            failures.push(format!("{tag}: {message}"));
+            continue;
+        }
+        if verdict != Verdict::Accepted {
+            continue;
+        }
+        // The freestanding profile has no target runtime to link against or
+        // run on, so its leg builds an object, as the benchmark shape leg does.
+        let link = program.has_main && profile != "freestanding";
+        let (flags, libs) = matrix_line(profile);
+        let built = scratch.path().join("prog");
+        let mut cc = Command::new("m68k-amigaos-gcc");
+        cc.args(&flags);
+        if !link {
+            cc.arg("-c");
+        }
+        cc.arg("-o").arg(&built).arg(&c);
+        if link {
+            cc.args(&libs);
+        }
+        let build = bounded(cc, BUILD_TIMEOUT);
+        if build.status != Some(0) {
+            failures.push(format!("{tag}: the strict build failed:\n{}", build.stderr));
+            continue;
+        }
+        if !link || !runs_today(program, profile) {
+            continue;
+        }
+        let rundir = scratch.path().join("run");
+        let _ = std::fs::remove_dir_all(&rundir);
+        std::fs::create_dir_all(&rundir).expect("the run directory");
+        let mut vamos = Command::new("vamos");
+        vamos.current_dir(&rundir).arg(&built);
+        let mut ran = bounded(vamos, AMIGA_RUN_TIMEOUT);
+        VAMOS_RUNS.fetch_add(1, Ordering::Relaxed);
+        ran.stdout = ran.stdout.replace('\r', "");
+        let expectation = match (&program.runs, &host.1) {
+            (Runs::Consistent, Some((status, stdout))) => {
+                Runs::Output { stdout: stdout.clone(), exit: status.unwrap_or(-1), normalized: true }
+            }
+            (runs, _) => runs.clone(),
+        };
+        if let Err(message) = check_run(&expectation, &ran) {
+            failures.push(format!("{tag}: {message}"));
+        }
+    }
+    if failures.is_empty() && verdicts[0] != verdicts[1] {
+        failures.push(format!("{} [{profile}]: the two helper modes give {:?} and {:?}", program.label, verdicts[0], verdicts[1]));
+    }
+    failures
+}
+
+/// Whether the m68k toolchain and `vamos` are on the path.
+fn amiga_toolchain() -> bool {
+    ["m68k-amigaos-gcc", "vamos"].iter().all(|tool| {
+        Command::new("sh").arg("-c").arg(format!("command -v {tool}")).stdout(Stdio::null()).status().is_ok_and(|status| status.success())
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Tests.
+// ---------------------------------------------------------------------------
+
+/// Every registered input compiles on the host in both helper modes as it
+/// documents; an accepted one builds under the strict flags and runs clean
+/// under AddressSanitizer with leak detection, with its documented output,
+/// or the same output in both helper modes where none is documented.
+#[test]
+fn registered_inputs_run_clean_on_the_host() {
+    let programs = registered_programs();
+    assert!(programs.len() > 100, "the registered inputs are enumerated: {}", programs.len());
+    let failures = check_all(&programs, |program| check_host(program, &[]).0);
+    assert_clean("registered", programs.len(), &failures);
+}
+
+/// The full profile matrix: every registered input and generated program
+/// on the host as above and, in both helper modes, on the three target
+/// profiles: the documented verdict, the strict build with the profile's
+/// matrix line, and the output under `vamos` where a gate runs the program
+/// today. It needs the m68k toolchain and takes minutes, so it is ignored by
+/// default and run explicitly (`--ignored`) at the phase gate.
+#[test]
+#[ignore = "full four-profile matrix; run with --ignored at the phase gate"]
+fn registered_and_generated_programs_hold_on_every_profile() {
+    assert!(amiga_toolchain(), "the m68k toolchain and vamos are on the path");
+    let scratch = ScratchDir::new("generated-all");
+    let mut programs = registered_programs();
+    programs.extend(generated_programs(scratch.path(), &generated_seeds()));
+    let failures = check_all(&programs, |program| {
+        let (mut failures, host) = check_host(program, &[]);
+        for profile in &PROFILES[1..] {
+            failures.extend(check_profile(program, profile, &host));
+        }
+        failures
+    });
+    assert_clean("every profile", programs.len(), &failures);
+    // The portable corpus (4), the benchmarks, the seeds, the generated
+    // programs and the runtime faults, in both helper modes.
+    let runs = VAMOS_RUNS.load(Ordering::Relaxed);
+    assert!(runs >= 100, "the target leg ran {runs} programs under vamos");
+    eprintln!("every profile: {runs} runs under vamos");
+}
+
+/// The generated fuzzer programs of the smoke range and of every generator
+/// family's first seed run clean on the host in both helper modes with the
+/// generator's expected output (or the same output in both modes where the
+/// generator gives none), and are accepted on the hosted target profiles.
+#[test]
+fn generated_programs_run_clean_on_the_host() {
+    let scratch = ScratchDir::new("generated-src");
+    let programs = generated_programs(scratch.path(), &generated_seeds());
+    let failures = check_all(&programs, |program| {
+        let mut failures = check_host(program, &[]).0;
+        for profile in ["hosted-amiga", "hosted-amiga-13"] {
+            for forced in [false, true] {
+                let out = ScratchDir::new("generated-target");
+                let (verdict, diagnostics) = compile(program, profile, forced, &out.path().join("out.c"));
+                if verdict != Verdict::Accepted {
+                    failures.push(format!("{} [{profile}, forced {forced}]: not accepted:\n{diagnostics}", program.label));
+                }
+            }
+        }
+        failures
+    });
+    assert_clean("generated", programs.len(), &failures);
+}
+
+/// Each embedded cleanup shape is accepted, builds under the strict flags,
+/// and runs clean under AddressSanitizer with leak detection in both helper
+/// modes, printing exactly what its text and the spec give it.
+#[test]
+fn embedded_cleanup_shapes_run_with_their_expected_output() {
+    let scratch = ScratchDir::new("embedded-src");
+    let programs = embedded_programs(scratch.path());
+    let failures = check_all(&programs, |program| check_host(program, &[]).0);
+    assert_clean("embedded", programs.len(), &failures);
+}
+
+/// Every embedded program has a written expectation, and every expectation
+/// names an embedded program.
+#[test]
+fn every_embedded_shape_has_an_expectation() {
+    let names: Vec<&str> = EMBEDDED.iter().map(|(name, _)| *name).collect();
+    let expected: Vec<&str> = embedded_expectations().keys().copied().collect();
+    let mut sorted = names.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted.len(), names.len(), "embedded names are unique");
+    assert_eq!(sorted, expected, "embedded programs and expectations match");
+    for (name, _) in KNOWN_DEVIATIONS {
+        assert!(names.contains(&name), "a known deviation names an embedded program: {name}");
+    }
+}
+
+/// The handle probe, whose only owner is a handle with an external release,
+/// and a program that owns nothing run clean on the host in both helper
+/// modes; both are accepted on every profile.
+#[test]
+fn the_handle_and_no_owner_probes_run_clean() {
+    let scratch = ScratchDir::new("probes");
+    let programs = probe_programs(scratch.path());
+    let failures = check_all(&programs, |program| {
+        let mut failures = check_host(program, &[]).0;
+        for profile in &PROFILES[1..] {
+            for forced in [false, true] {
+                let out = ScratchDir::new("probe-target");
+                let (verdict, diagnostics) = compile(program, profile, forced, &out.path().join("out.c"));
+                if verdict != Verdict::Accepted {
+                    failures.push(format!("{} [{profile}, forced {forced}]: not accepted:\n{diagnostics}", program.label));
+                }
+            }
+        }
+        failures
+    });
+    assert_clean("probes", programs.len(), &failures);
+}
+
+/// A release that frees twice, linked in place of the C library's `free`,
+/// turns a clean control red under AddressSanitizer in both helper modes,
+/// so a clean run means correct releases, not an inactive check.
+#[test]
+fn a_broken_release_turns_a_control_red() {
+    let scratch = ScratchDir::new("broken");
+    let programs = embedded_programs(scratch.path());
+    let control = programs.iter().find(|program| program.label == "replacement").expect("the replacement shape").clone();
+    let (clean, _) = check_host(&control, &[]);
+    assert!(clean.is_empty(), "the control is clean: {clean:?}");
+    let broken = Program {
+        fixture: Some("void __real_free(void *p);\nvoid __wrap_free(void *p) {\n    __real_free(p);\n    __real_free(p);\n}\n"),
+        ..control
+    };
+    let (failures, _) = check_host(&broken, &["-Wl,--wrap=free"]);
+    for mode in ["[ordinary]", "[forced helpers]"] {
+        assert!(
+            failures.iter().any(|failure| failure.contains(mode) && failure.contains("double-free")),
+            "a double release is reported in {mode}: {failures:?}"
+        );
     }
 }
