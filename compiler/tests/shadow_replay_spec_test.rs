@@ -1708,6 +1708,53 @@ func main(): i32 {
 }
 "#,
     ),
+    (
+        "nested_arm_take_call_in_literal_arm",
+        r#"module probe.nestedarmtakecallinliteralarm;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct P { a: String; }
+struct Q1 { p: P; }
+struct G<T> { v: T; }
+struct H<T> { g: G<T>; }
+func note(t: str): String { return stringOf(t); }
+func mk(take a: String): String { return a; }
+func mkT<T>(take a: T): T { return a; }
+func bound(ok: bool, c: bool): void {
+    let y: String = note("y");
+    let t: Q1 = ok ? Q1 { p: c ? P { a: mk(y) } : P { a: note("r") } } : Q1 { p: P { a: note("e") } };
+    println(t.p.a);
+}
+func assigned(ok: bool, c: bool): void {
+    let y: String = note("y");
+    let t: Q1 = Q1 { p: P { a: note("i") } };
+    t = ok ? Q1 { p: c ? P { a: mk(y) } : P { a: note("r") } } : Q1 { p: P { a: note("e") } };
+    println(t.p.a);
+}
+func returned(ok: bool, c: bool, take y: String): Q1 {
+    return ok ? Q1 { p: c ? P { a: mk(y) } : P { a: note("r") } } : Q1 { p: P { a: note("e") } };
+}
+func gen<T>(ok: bool, c: bool, take y: T, take r: T, take e: T): H<T> {
+    let t: H<T> = ok ? H<T> { g: c ? G<T> { v: mkT<T>(y) } : G<T> { v: r } } : H<T> { g: G<T> { v: e } };
+    return t;
+}
+func run(ok: bool, c: bool): void {
+    let q: Q1 = returned(ok, c, note("y"));
+    let a: H<String> = gen<String>(ok, c, note("y"), note("r"), note("e"));
+    let b: H<i32> = gen<i32>(ok, c, 1, 2, 3);
+    let d: H<P> = gen<P>(ok, c, P { a: note("y") }, P { a: note("r") }, P { a: note("e") });
+    bound(ok, c);
+    assigned(ok, c);
+    println($"{q.p.a} {a.g.v} {b.g.v} {d.g.v.a}");
+}
+func main(): i32 {
+    run(true, true);
+    run(true, false);
+    run(false, true);
+    return 0;
+}
+"#,
+    ),
 ];
 
 /// A loop whose step clause calls a function, with an owned `String`

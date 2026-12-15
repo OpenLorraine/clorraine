@@ -406,24 +406,33 @@ impl<'r, 'c> SiteRun<'r, 'c> {
         let mut joined: Option<Places> = None;
         for arm in &plan.arms {
             let mut state = places.clone();
-            // The planned work inside the arm whose nearest site lies outside
-            // it runs on the arm's path: first, or at its field's turn.
-            let inside: Vec<(Option<usize>, &OperandSite)> = self
-                .sites
-                .iter()
-                .copied()
-                .filter(|site| site.path.starts_with(&arm.arm.path) && !self.owner_of(&site.path).starts_with(&arm.arm.path))
-                .map(|site| (arm.nested_work_position(self.checker.plan, site), site))
-                .collect();
-            for (_, site) in inside.iter().filter(|(position, _)| position.is_none()) {
-                state = self.maybe(&arm.arm.path, &site.path, state, recipes)?;
-            }
             let nested: Vec<&OperandSite> = self
                 .conditionals
                 .iter()
                 .copied()
                 .filter(|nested| self.parent_arm(nested).is_some_and(|(parent, path)| parent == conditional && path == arm.arm.path))
                 .collect();
+            // The planned work inside the arm whose nearest site lies outside
+            // it runs on the arm's path: first, or at its field's turn. Work
+            // inside a nested conditional's arm runs with that arm instead.
+            let in_nested_arm = |site: &OperandSite| {
+                nested.iter().any(|nested| {
+                    site.path.len() > nested.path.len()
+                        && site.path.starts_with(&nested.path)
+                        && matches!(site.path[nested.path.len()], 1 | 2)
+                })
+            };
+            let inside: Vec<(Option<usize>, &OperandSite)> = self
+                .sites
+                .iter()
+                .copied()
+                .filter(|site| site.path.starts_with(&arm.arm.path) && !self.owner_of(&site.path).starts_with(&arm.arm.path))
+                .filter(|site| !in_nested_arm(site))
+                .map(|site| (arm.nested_work_position(self.checker.plan, site), site))
+                .collect();
+            for (_, site) in inside.iter().filter(|(position, _)| position.is_none()) {
+                state = self.maybe(&arm.arm.path, &site.path, state, recipes)?;
+            }
             for result in self.arm(conditional, arm, &nested, &inside, state, recipes)? {
                 match &mut joined {
                     Some(all) => {

@@ -1,6 +1,7 @@
 //! Seeded defects of the fourth review: a path past the partition bound
-//! that must still be walked, and the fills of a filled `?:` inside an arm
-//! the emitter only guards.
+//! that must still be walked, the fills of a filled `?:` inside an arm
+//! the emitter only guards, and the work inside a nested conditional's arm
+//! that runs with that arm.
 
 use super::seeds::{caught, clean, ops, sites};
 use super::tests::seeded;
@@ -109,5 +110,72 @@ fn the_arms_of_a_filled_selection_planned_as_no_work_are_reported() {
             assert_eq!(changed, 1, "one written fill in the selection's arm {arm}: {targets:?}");
         });
         caught(result, "t::g");
+    }
+}
+
+const NESTED_ARM: &str = r#"module t;
+import { String, stringOf } from std.text;
+struct P { a: String; }
+struct Q1 { p: P; }
+struct G<T> { v: T; }
+struct H<T> { g: G<T>; }
+func note(t: str): String { return stringOf(t); }
+func mk(take a: String): String { return a; }
+func mkT<T>(take a: T): T { return a; }
+func bound(ok: bool, c: bool): i32 {
+    let y: String = note("y");
+    let t: Q1 = ok ? Q1 { p: c ? P { a: mk(y) } : P { a: note("r") } } : Q1 { p: P { a: note("e") } };
+    return i32(len(t.p.a));
+}
+func assigned(ok: bool, c: bool): i32 {
+    let y: String = note("y");
+    let t: Q1 = Q1 { p: P { a: note("i") } };
+    t = ok ? Q1 { p: c ? P { a: mk(y) } : P { a: note("r") } } : Q1 { p: P { a: note("e") } };
+    return i32(len(t.p.a));
+}
+func returned(ok: bool, c: bool, take y: String): Q1 {
+    return ok ? Q1 { p: c ? P { a: mk(y) } : P { a: note("r") } } : Q1 { p: P { a: note("e") } };
+}
+func gen<T>(ok: bool, c: bool, take y: T, take r: T, take e: T): H<T> {
+    let t: H<T> = ok ? H<T> { g: c ? G<T> { v: mkT<T>(y) } : G<T> { v: r } } : H<T> { g: G<T> { v: e } };
+    return t;
+}
+func main(): i32 {
+    let q: Q1 = returned(true, false, note("y"));
+    let a: H<String> = gen<String>(true, true, note("y"), note("r"), note("e"));
+    let b: H<i32> = gen<i32>(true, false, 1, 2, 3);
+    let d: H<P> = gen<P>(false, true, P { a: note("y") }, P { a: note("r") }, P { a: note("e") });
+    return bound(true, true) + assigned(true, false) + i32(len(q.p.a)) + i32(len(a.g.v)) + b.g.v + i32(len(d.g.v.a)) - 7;
+}
+"#;
+
+/// A call moving a source inside a nested conditional's arm, under a
+/// literal arm of the outer conditional, empties the source on the nested
+/// arm's path: bound, assigned, returned and in generic instances at a
+/// string, an integer and a struct, the plan verifies clean.
+#[test]
+fn a_move_inside_a_nested_conditional_arm_verifies_clean() {
+    clean(NESTED_ARM);
+}
+
+/// The emptying of the moved source taken out of the nested arm is
+/// reported: walking that work with the nested arm still checks it.
+#[test]
+fn a_move_inside_a_nested_conditional_arm_without_its_emptying_is_reported() {
+    for label in ["t::bound", "t::assigned"] {
+        let result = seeded(NESTED_ARM, |_| {}, move |fixture, plan| {
+            let body = &mut plan.bodies_mut()[fixture.index(label)];
+            let mut removed = 0;
+            for planned in body.sites_mut().values_mut() {
+                let before = planned.len();
+                planned.retain(|operation| {
+                    !matches!(operation, Operation::Clear { target: Target::Place(Place { base: PlaceBase::Local(name), projections, .. }) }
+                        if name == "y" && projections.is_empty())
+                });
+                removed += before - planned.len();
+            }
+            assert_eq!(removed, 1, "one emptying of `y` in {label}");
+        });
+        assert_eq!(caught(result, label), Invariant::MissingSourceEmptying, "{label}");
     }
 }

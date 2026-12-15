@@ -502,13 +502,17 @@ impl Planner<'_, '_, '_> {
                 }
                 _ => self.source_clears(&field_site, field, ops),
             }
-        } else if let ValueKind::StructLit { name: inner_name, fields: inner_fields } = &field.kind {
-            if self.literal_needs_stores(inner_name, inner_fields) {
-                self.plan_literal_fields_at(&field_site, field_place.as_ref(), &destination, inner_fields, ops)?;
+        } else if let Some(inner_fields) = match &field.kind {
+            ValueKind::StructLit { name: inner_name, fields: inner_fields } if self.literal_needs_stores(inner_name, inner_fields) => {
+                Some(inner_fields)
             }
+            _ => None,
+        } {
+            self.plan_literal_fields_at(&field_site, field_place.as_ref(), &destination, inner_fields, ops)?;
         } else {
             // A field stored through a statement moves its source, a
-            // temporary included, even inside a returned literal.
+            // temporary included, even inside a returned literal; a nested
+            // literal stored whole moves each of its fields' sources.
             let saved = self.clear_temps;
             self.clear_temps = true;
             self.source_clears(&field_site, field, ops);
