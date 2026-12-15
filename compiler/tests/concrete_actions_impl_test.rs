@@ -455,6 +455,114 @@ func main(): i32 {
     assert_eq!(discards[2], vec![actions::Operation::NoWork], "an owning place arm stays a read");
 }
 
+/// A discarded conditional that owns nothing still says where its value goes:
+/// each fresh arm of a fixed-array conditional is copied into the
+/// statement-local destination without a transfer, and a struct conditional
+/// whose arms can both be stored is copied there.
+#[test]
+fn should_plan_the_copy_of_a_discarded_conditional_that_owns_nothing() {
+    let bodies = plan_mutated(
+        vec![(
+            "plaindiscard.clo",
+            r#"
+module impl.plaindiscard;
+struct P { x: i32; }
+func plain(): i32[2] { return [1, 2]; }
+func point(): P { return P { x: 1 }; }
+func main(): i32 {
+    let flag: bool = true;
+    flag ? plain() : plain();
+    flag ? point() : point();
+    return 0;
+}
+"#,
+        )],
+        |_| {},
+    )
+    .expect("plans");
+    let main = &bodies.iter().find(|(name, _)| name == "main").expect("main").1;
+    let mut discards = Vec::new();
+    for (block, statements) in main.graph.blocks.iter().map(|block| &block.statements).enumerate() {
+        for (index, instr) in statements.iter().enumerate() {
+            if matches!(instr.statement, Statement::Discard { .. }) {
+                discards.push(clc::ir::concrete::OperandSite {
+                    block,
+                    position: clc::ir::concrete::Position::Statement(index),
+                    path: Vec::new(),
+                });
+            }
+        }
+    }
+    assert_eq!(discards.len(), 2, "two discarded conditionals");
+    let arrays = main.plan.conditional(&below(&discards[0], &[0])).expect("the fixed-array discard plans its arms");
+    assert_eq!(arrays.arms.len(), 2, "both leaf arms: {arrays:?}");
+    for arm in &arrays.arms {
+        assert!(
+            matches!(arm.operations.as_slice(), [actions::Operation::Store { target: actions::Target::Pointee(_), transfer: false }]),
+            "a fresh arm is copied into the destination: {:?}",
+            arm.operations
+        );
+        assert_eq!(main.plan.arm(&arm.arm), Some(arm), "the arm is found by its own site");
+    }
+    assert_eq!(main.plan.operations(&discards[0]), Some(&[actions::Operation::NoWork][..]), "nothing is released");
+    assert!(
+        matches!(
+            main.plan.operations(&discards[1]),
+            Some([actions::Operation::Store { target: actions::Target::Pointee(_), transfer: false }])
+        ),
+        "the struct conditional is copied into its destination: {:?}",
+        main.plan.operations(&discards[1])
+    );
+}
+
+/// A literal stored field by field and an array literal stored element by
+/// element keep the operations of each part where its own site finds them:
+/// an element read from a place moves it, a fresh element is only stored, and
+/// a field that owns nothing has no work.
+#[test]
+fn should_locate_the_operations_of_each_literal_field_and_array_element() {
+    let bodies = plan_mutated(
+        vec![(
+            "parts.clo",
+            r#"
+module impl.parts;
+import { String, stringOf } from std.text;
+struct W { xs: String[2]; n: i32; }
+func main(): i32 {
+    let a = stringOf("a");
+    let w = W { xs: [stringOf("b"), stringOf("c")], n: 1 };
+    w = W { xs: [a, stringOf("d")], n: 2 };
+    return w.n - 2;
+}
+"#,
+        )],
+        |_| {},
+    )
+    .expect("plans");
+    let main = &bodies.iter().find(|(name, _)| name == "main").expect("main").1;
+    let site = statement_site(main, |statement| {
+        assigns(statement, "w")
+            && matches!(statement, Statement::Assign { value, .. }
+                if matches!(&value.kind, clc::ir::ValueKind::StructLit { fields, .. } if matches!(fields[1].1.kind, clc::ir::ValueKind::Int(2))))
+    });
+    let part = |path: &[u32]| main.plan.part(&below(&site, path));
+    let moved = part(&[0, 0, 0]).expect("the first element is a part");
+    assert!(
+        matches!(moved.first(), Some(actions::Operation::Store { transfer: true, .. }))
+            && moved.iter().any(|op| matches!(op, actions::Operation::Clear { .. })),
+        "the element moves its source: {moved:?}"
+    );
+    let fresh = part(&[0, 0, 1]).expect("the second element is a part");
+    assert!(
+        matches!(fresh, [actions::Operation::Store { transfer: true, .. }]),
+        "a fresh element is stored: {fresh:?}"
+    );
+    let field = part(&[0, 0]).expect("the array field is a part");
+    assert!(field.len() > moved.len() + fresh.len(), "the field holds its elements' work: {field:?}");
+    assert_eq!(part(&[0, 1]), Some(&[][..]), "a field that owns nothing has no work");
+    assert_eq!(main.plan.part(&site), None, "the statement itself is not a part");
+}
+
 /// A value return inside a `defer` body always releases the pending result it
 /// supersedes; a later ordinary return does so once such a store ran, and a
 /// body without a returning `defer` supersedes nothing.

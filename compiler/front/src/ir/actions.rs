@@ -229,7 +229,9 @@ pub struct ArmPlan {
     pub inner: Vec<FieldRange>,
 }
 
-/// The per-arm plan of an owned conditional at its operand site.
+/// The per-arm plan of an owned conditional at its operand site, or of a
+/// discarded fixed-array conditional evaluated into its statement-local
+/// destination.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConditionalPlan {
     /// Every leaf arm, nested conditionals flattened, in source order.
@@ -269,9 +271,57 @@ pub struct BodyPlan {
     parameters: Vec<ParameterForm>,
     hidden_result: bool,
     field_ranges: BTreeMap<OperandSite, Vec<FieldRange>>,
+    parts: BTreeMap<OperandSite, PartRange>,
+}
+
+/// Where the operations of one nested part of a store lie.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PartRange {
+    /// The planned site, or the conditional arm, whose operations hold them.
+    owner: PartOwner,
+    /// The first operation index.
+    start: usize,
+    /// The index after the last operation.
+    end: usize,
+}
+
+/// The operation list a part's range indexes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PartOwner {
+    /// The operations of a planned site.
+    Site(OperandSite),
+    /// The operations of the conditional arm at this operand site.
+    Arm(OperandSite),
 }
 
 impl BodyPlan {
+    /// The operations that store or empty the nested value at `site`: a
+    /// literal field, an array element or row, or a source a store moves
+    /// within a literal, an array or a conditional arm. They are a range of
+    /// the operations of the site or arm that plans the enclosing store, in
+    /// the order they run there; `None` when no planned store reaches the
+    /// value.
+    pub fn part(&self, site: &OperandSite) -> Option<&[Operation]> {
+        let range = self.parts.get(site)?;
+        let operations = match &range.owner {
+            PartOwner::Site(owner) => self.sites.get(owner)?.as_slice(),
+            PartOwner::Arm(arm) => self.arm(arm)?.operations.as_slice(),
+        };
+        operations.get(range.start..range.end)
+    }
+
+    /// The plan of the leaf arm at `site` of a planned conditional.
+    pub fn arm(&self, site: &OperandSite) -> Option<&ArmPlan> {
+        (0..site.path.len()).rev().find_map(|depth| {
+            let conditional = OperandSite {
+                block: site.block,
+                position: site.position,
+                path: site.path[..depth].to_vec(),
+            };
+            self.conditionals.get(&conditional)?.arms.iter().find(|arm| arm.arm == *site)
+        })
+    }
+
     /// The operations of each field of a literal the site stores field by
     /// field, nested literals included, at any depth; empty for any other
     /// site.
@@ -302,9 +352,10 @@ impl BodyPlan {
         self.results.get(site)
     }
 
-    /// The per-arm plan of the owned conditional at an operand site. The
-    /// enclosing site's operations list the store as a whole; the arms say
-    /// what runs on each path.
+    /// The per-arm plan of the owned conditional, or of the discarded
+    /// fixed-array conditional, at an operand site. The enclosing site's
+    /// operations list the store as a whole; the arms say what runs on each
+    /// path.
     pub fn conditional(&self, site: &OperandSite) -> Option<&ConditionalPlan> {
         self.conditionals.get(site)
     }
@@ -566,6 +617,8 @@ pub fn plan(
             unwritten_fills: std::collections::BTreeSet::new(),
             field_ranges: Some(Vec::new()),
             site_field_ranges: BTreeMap::new(),
+            parts: Vec::new(),
+            part_ranges: BTreeMap::new(),
         };
         bodies.push(planner.plan()?);
     }
@@ -799,6 +852,12 @@ struct Planner<'p, 'a, 'b> {
     field_ranges: Option<Vec<FieldRange>>,
     /// The recorded field operations of each planned site.
     site_field_ranges: BTreeMap<OperandSite, Vec<FieldRange>>,
+    /// The nested parts recorded against the operations being planned (a
+    /// site's, or a conditional arm's): each part's operand site and the
+    /// range of operations that store or empty it, inner parts first.
+    parts: Vec<(OperandSite, usize, usize)>,
+    /// Where the operations of every recorded part lie.
+    part_ranges: BTreeMap<OperandSite, PartRange>,
 }
 
 impl Planner<'_, '_, '_> {
@@ -921,6 +980,7 @@ impl Planner<'_, '_, '_> {
             parameters,
             hidden_result,
             field_ranges: self.site_field_ranges,
+            parts: self.part_ranges,
         })
     }
 
@@ -933,7 +993,37 @@ impl Planner<'_, '_, '_> {
         if !ranges.is_empty() {
             self.site_field_ranges.insert(site.clone(), ranges);
         }
+        let parts = std::mem::take(&mut self.parts);
+        self.keep_parts(parts, &PartOwner::Site(site.clone()));
         self.sites.insert(site, ops);
+    }
+
+    /// Records that the operations from `start` to `end` of the list being
+    /// planned store or empty the nested value at `site`.
+    fn record_part(&mut self, site: &OperandSite, start: usize, end: usize) {
+        self.parts.push((site.clone(), start, end));
+    }
+
+    /// Keeps the recorded parts against the list that holds them; a part
+    /// recorded later (an enclosing one) replaces an earlier one at the same
+    /// site.
+    fn keep_parts(&mut self, parts: Vec<(OperandSite, usize, usize)>, owner: &PartOwner) {
+        for (site, start, end) in parts {
+            self.part_ranges.insert(site, PartRange { owner: owner.clone(), start, end });
+        }
+    }
+
+    /// Starts the operations of a conditional arm: the parts recorded so far
+    /// belong to the enclosing list.
+    fn begin_arm_parts(&mut self) -> Vec<(OperandSite, usize, usize)> {
+        std::mem::take(&mut self.parts)
+    }
+
+    /// Ends the operations of the conditional arm at `arm`: its parts are kept
+    /// against the arm, and the enclosing list's parts are restored.
+    fn end_arm_parts(&mut self, arm: &OperandSite, outer: Vec<(OperandSite, usize, usize)>) {
+        let parts = std::mem::replace(&mut self.parts, outer);
+        self.keep_parts(parts, &PartOwner::Arm(arm.clone()));
     }
 
     /// The concrete type of a place.

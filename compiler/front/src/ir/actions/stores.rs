@@ -345,6 +345,13 @@ impl Planner<'_, '_, '_> {
     /// arm, through its [`super::ConditionalPlan`]; a site that already planned
     /// the conditional's arms with a destination keeps that plan.
     pub(super) fn source_clears(&mut self, site: &OperandSite, value: &Value, ops: &mut Vec<Operation>) {
+        let start = ops.len();
+        self.source_clears_work(site, value, ops);
+        self.record_part(site, start, ops.len());
+    }
+
+    /// The emptying of [`Self::source_clears`].
+    fn source_clears_work(&mut self, site: &OperandSite, value: &Value, ops: &mut Vec<Operation>) {
         if let ValueKind::Conditional { .. } = &value.kind {
             if !self.conditionals.contains_key(site) && self.owns(&self.value_type(value)) {
                 self.plan_arms(
@@ -396,114 +403,137 @@ impl Planner<'_, '_, '_> {
         let crate::types::TyKind::Array { element, extents } = &ty.kind else {
             return Ok(());
         };
-        let row_ty = (extents.len() > 1).then(|| Ty::array((**element).clone(), extents[1..].to_vec()));
-        let element_ty = row_ty.clone().unwrap_or_else(|| (**element).clone());
         for (index, value) in elements.iter().enumerate() {
             let mut path = site.path.clone();
             path.push(index as u32);
             let element_site = Planner::operand(site, &path);
-            let place = target.map(|target| {
-                let mut place = target.clone();
-                place.projections.push(Projection::Element(Some(index)));
-                place.ty = element_ty.clone();
-                place
-            });
-            let destination = match (&place, whole) {
-                (Some(place), _) => Target::Place(place.clone()),
-                (None, Target::Pointee(whole)) if !(whole.position == Position::Terminator && whole.path.is_empty()) => {
-                    Target::Pointee(element_site.clone())
-                }
-                (None, whole) => whole.clone(),
-            };
-            let slot = super::conditionals::next_slot(ops);
-            if row_ty.is_some() {
-                if let ValueKind::ArrayLit { elements: row, .. } = &value.kind {
-                    self.plan_array_elements(&element_site, place.as_ref(), whole, &element_ty, row, ops)?;
-                    continue;
-                }
-                let Some(recipe) = self.release(&element_site, &element_ty)? else {
-                    ops.push(Operation::Store { target: destination, transfer: false });
-                    continue;
-                };
-                match &value.kind {
-                    ValueKind::Conditional { .. } => {
-                        ops.push(Operation::SaveOld { slot, target: destination.clone() });
-                        self.plan_arms(
-                            &element_site,
-                            value,
-                            ArmDestination {
-                                target: Some(&destination),
-                                saved: true,
-                                place: place.as_ref(),
-                                element: false,
-                                fixed_array: true,
-                                literal_local: false,
-                                refresh: None,
-                            },
-                        );
-                        ops.push(Operation::Store { target: destination, transfer: true });
-                        ops.push(Operation::ReleaseSaved { slot, recipe });
-                    }
-                    ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {
-                        ops.push(Operation::Stage { slot });
-                        ops.push(row_release(&destination, recipe));
-                        ops.push(Operation::Store { target: destination, transfer: true });
-                    }
-                    _ => {
-                        ops.push(row_release(&destination, recipe));
-                        ops.push(Operation::Store { target: destination, transfer: true });
-                        self.source_clears(&element_site, value, ops);
-                    }
-                }
-                continue;
-            }
-            // An element literal stores its fields into its place, or, when
-            // the whole has no place (a discard destination, a return local,
-            // the caller's result), fills its part of the whole and builds
-            // its fields in the element's own storage there.
-            if let (ValueKind::StructLit { name, fields }, true) =
-                (&value.kind, place.is_some() || matches!(whole, Target::Pointee(_)))
-            {
-                if self.literal_needs_stores(name, fields) {
-                    if place.is_none() {
-                        ops.push(Operation::Store { target: destination.clone(), transfer: true });
-                    }
-                    self.plan_literal_fields_at(&element_site, place.as_ref(), &destination, fields, ops)?;
-                    continue;
-                }
-            }
-            if !self.owns(&element_ty) {
-                ops.push(Operation::Store { target: destination, transfer: false });
-                continue;
-            }
-            if matches!(value.kind, ValueKind::Conditional { .. }) {
-                let Some(recipe) = self.release(&element_site, &element_ty)? else {
-                    continue;
-                };
-                ops.push(Operation::SaveOld { slot, target: destination.clone() });
-                self.plan_arms(
-                    &element_site,
-                    value,
-                    ArmDestination {
-                        target: Some(&destination),
-                        saved: true,
-                        place: place.as_ref(),
-                        element: false,
-                        fixed_array: false,
-                        literal_local: false,
-                        refresh: None,
-                    },
-                );
-                ops.push(Operation::Store { target: destination, transfer: true });
-                ops.push(Operation::ReleaseSaved { slot, recipe });
-                continue;
-            }
-            ops.push(Operation::Store { target: destination, transfer: true });
-            let saved = self.clear_temps;
-            self.clear_temps = true;
-            self.source_clears(&element_site, value, ops);
-            self.clear_temps = saved;
+            let start = ops.len();
+            self.plan_array_element(site, target, whole, element, extents, index, value, ops)?;
+            self.record_part(&element_site, start, ops.len());
         }
+        Ok(())
+    }
+
+    /// The work of storing the element or row at `index` of an array literal:
+    /// see [`Self::plan_array_elements`].
+    #[allow(clippy::too_many_arguments)]
+    fn plan_array_element(
+        &mut self,
+        site: &OperandSite,
+        target: Option<&Place>,
+        whole: &Target,
+        element: &Ty,
+        extents: &[Option<usize>],
+        index: usize,
+        value: &Value,
+        ops: &mut Vec<Operation>,
+    ) -> Result<(), PlanningError> {
+        let row_ty = (extents.len() > 1).then(|| Ty::array(element.clone(), extents[1..].to_vec()));
+        let element_ty = row_ty.clone().unwrap_or_else(|| element.clone());
+        let mut path = site.path.clone();
+        path.push(index as u32);
+        let element_site = Planner::operand(site, &path);
+        let place = target.map(|target| {
+            let mut place = target.clone();
+            place.projections.push(Projection::Element(Some(index)));
+            place.ty = element_ty.clone();
+            place
+        });
+        let destination = match (&place, whole) {
+            (Some(place), _) => Target::Place(place.clone()),
+            (None, Target::Pointee(whole)) if !(whole.position == Position::Terminator && whole.path.is_empty()) => {
+                Target::Pointee(element_site.clone())
+            }
+            (None, whole) => whole.clone(),
+        };
+        let slot = super::conditionals::next_slot(ops);
+        if row_ty.is_some() {
+            if let ValueKind::ArrayLit { elements: row, .. } = &value.kind {
+                self.plan_array_elements(&element_site, place.as_ref(), whole, &element_ty, row, ops)?;
+                return Ok(());
+            }
+            let Some(recipe) = self.release(&element_site, &element_ty)? else {
+                ops.push(Operation::Store { target: destination, transfer: false });
+                return Ok(());
+            };
+            match &value.kind {
+                ValueKind::Conditional { .. } => {
+                    ops.push(Operation::SaveOld { slot, target: destination.clone() });
+                    self.plan_arms(
+                        &element_site,
+                        value,
+                        ArmDestination {
+                            target: Some(&destination),
+                            saved: true,
+                            place: place.as_ref(),
+                            element: false,
+                            fixed_array: true,
+                            literal_local: false,
+                            refresh: None,
+                        },
+                    );
+                    ops.push(Operation::Store { target: destination, transfer: true });
+                    ops.push(Operation::ReleaseSaved { slot, recipe });
+                }
+                ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {
+                    ops.push(Operation::Stage { slot });
+                    ops.push(row_release(&destination, recipe));
+                    ops.push(Operation::Store { target: destination, transfer: true });
+                }
+                _ => {
+                    ops.push(row_release(&destination, recipe));
+                    ops.push(Operation::Store { target: destination, transfer: true });
+                    self.source_clears(&element_site, value, ops);
+                }
+            }
+            return Ok(());
+        }
+        // An element literal stores its fields into its place, or, when
+        // the whole has no place (a discard destination, a return local,
+        // the caller's result), fills its part of the whole and builds
+        // its fields in the element's own storage there.
+        if let (ValueKind::StructLit { name, fields }, true) =
+            (&value.kind, place.is_some() || matches!(whole, Target::Pointee(_)))
+        {
+            if self.literal_needs_stores(name, fields) {
+                if place.is_none() {
+                    ops.push(Operation::Store { target: destination.clone(), transfer: true });
+                }
+                self.plan_literal_fields_at(&element_site, place.as_ref(), &destination, fields, ops)?;
+                return Ok(());
+            }
+        }
+        if !self.owns(&element_ty) {
+            ops.push(Operation::Store { target: destination, transfer: false });
+            return Ok(());
+        }
+        if matches!(value.kind, ValueKind::Conditional { .. }) {
+            let Some(recipe) = self.release(&element_site, &element_ty)? else {
+                return Ok(());
+            };
+            ops.push(Operation::SaveOld { slot, target: destination.clone() });
+            self.plan_arms(
+                &element_site,
+                value,
+                ArmDestination {
+                    target: Some(&destination),
+                    saved: true,
+                    place: place.as_ref(),
+                    element: false,
+                    fixed_array: false,
+                    literal_local: false,
+                    refresh: None,
+                },
+            );
+            ops.push(Operation::Store { target: destination, transfer: true });
+            ops.push(Operation::ReleaseSaved { slot, recipe });
+            return Ok(());
+        }
+        ops.push(Operation::Store { target: destination, transfer: true });
+        let saved = self.clear_temps;
+        self.clear_temps = true;
+        self.source_clears(&element_site, value, ops);
+        self.clear_temps = saved;
         Ok(())
     }
 

@@ -171,7 +171,9 @@ impl Planner<'_, '_, '_> {
                         let mut arms = Vec::new();
                         for (arm_site, arm) in leaves {
                             let mut operations = Vec::new();
+                            let outer_parts = self.begin_arm_parts();
                             self.fixed_return_value(&arm_site, arm, &ret, recipe, &result, &mut operations)?;
+                            self.end_arm_parts(&arm_site, outer_parts);
                             arms.push(super::ArmPlan {
                                 arm: arm_site,
                                 entry: super::ArmEntry::Transfer,

@@ -106,6 +106,7 @@ impl Planner<'_, '_, '_> {
             }
         };
         let mut operations = Vec::new();
+        let outer_parts = self.begin_arm_parts();
         // An arm spelled as the destination itself, directly or through
         // constant projections, restores the save.
         let names_destination = destination.saved
@@ -118,6 +119,7 @@ impl Planner<'_, '_, '_> {
             operations.push(Operation::Clear {
                 target: Target::Saved(0),
             });
+            self.end_arm_parts(site, outer_parts);
             out.push(ArmPlan {
                 arm: site.clone(),
                 entry: ArmEntry::Restore,
@@ -224,6 +226,7 @@ impl Planner<'_, '_, '_> {
             refresh_save(&mut operations);
             store(&mut operations);
         }
+        self.end_arm_parts(site, outer_parts);
         out.push(ArmPlan {
             arm: site.clone(),
             entry,
@@ -470,6 +473,26 @@ impl Planner<'_, '_, '_> {
     /// see [`Self::plan_literal_fields_at`].
     #[allow(clippy::too_many_arguments)]
     fn plan_literal_field(
+        &mut self,
+        site: &OperandSite,
+        target: Option<&Place>,
+        whole: &Target,
+        index: usize,
+        name: &str,
+        field: &Value,
+        ops: &mut Vec<Operation>,
+    ) -> Result<(), super::PlanningError> {
+        let mut path = site.path.clone();
+        path.push(index as u32);
+        let start = ops.len();
+        self.plan_literal_field_work(site, target, whole, index, name, field, ops)?;
+        self.record_part(&Planner::operand(site, &path), start, ops.len());
+        Ok(())
+    }
+
+    /// The work of [`Self::plan_literal_field`].
+    #[allow(clippy::too_many_arguments)]
+    fn plan_literal_field_work(
         &mut self,
         site: &OperandSite,
         target: Option<&Place>,

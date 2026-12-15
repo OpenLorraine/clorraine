@@ -3578,7 +3578,7 @@ comparison is live throughout.
 
 Known limitations: unchanged (no user-visible behavior changed).
 
-## Task 6.2.3 (in progress): stores, temporaries and clears from the plan
+## Task 6.2.3: stores, temporaries and clears from the plan
 
 The cleanup comparison is off from this change on (owner ruling at 6.2.1:
 it is disabled with the first replaced ownership decision). The driver no
@@ -3615,30 +3615,7 @@ embedded and registered programs; the only disagreement was a closure store
 (legacy `needs_drop` true, planned plain store), where the legacy path also
 wrote a plain store.
 
-### Not yet converted (6.2.3 remainder)
-
-Shared helpers keep the legacy answer only where no plan entry covers the
-store being written (`planned_or`: module initializers, returns, and nested
-field, element and arm stores). Still deciding by predicate:
-`emit_array_assign_to_at` (element and row stores, two `duplicable` uses),
-`emit_struct_literal_fields_at`, `emit_struct_literal_store`,
-`struct_literal_needs_stores`, `emit_prefix_row_assign_to`,
-`emit_conditional_move_store`, `emit_arm_source_moves_with_target`,
-`emit_take_alias`, `arm_roots_at_place`,
-`emit_fixed_array_conditional_discard`, the inner owned decision of
-`emit_fixed_array_conditional_assign`, `store_value_is_stable` with
-`type_reaches_storage`, `type_holds_handle` and
-`value_reads_reaching_storage` (`function.rs`); `conditional_move_arm_expr`,
-`row_memcpy_expr`, `array_element_store`, `struct_assign_expr`,
-`value_hands_over_storage_with` (`guards.rs`); `may_modify` with
-`arm_may_modify` (`arms.rs`); `emit_fixed_array_arm_source_move`
-(`array_arms.rs`); the unread-local marker in `emit_local_declarations`.
-For 6.2.4: `program.rs` (23 uses in the initializer lowering) and
-`cleanup.rs` (`emit_return`, `return_source_needs_emptying`,
-`emit_superseded_result_release`). For 6.2.5: `drop.rs` (`needs_drop` itself,
-`plan_node`, the drop expression and statement spellings, `deleter_symbol`).
-
-### Evidence (this state)
+### Evidence (first part, `0ea95429`)
 
 - Embedded C vs `clc-release-c84cfc85`: 10,764 jobs, 0 differ (the count
   includes the new runtime suite's programs).
@@ -3655,5 +3632,137 @@ For 6.2.4: `program.rs` (23 uses in the initializer lowering) and
 - Workspace: failures are `editor_sources_spec_test` 3 (`vamos`) and ST-11 4.
   ST-11 shrank: `Types::emits_drop` is gone from the `drops` entries and the
   predicate and forwarder lists.
+
+### Converted in the second part
+
+The rest of the store decisions now read the plan:
+
+- **Nested parts.** A literal field, an array element or row, and a source a
+  literal, array or arm moves are found by their own operand site
+  (`BodyPlan::part`); the emitter reads the part's operations wherever it
+  writes the nested store. Converted: the element and row stores of
+  `emit_array_assign_to_at` (the owned conditional element, the source
+  move, the row store core and `emit_prefix_row_assign_to`), the field
+  stores of `emit_struct_literal_fields_at` (fixed-array field core, owned
+  or per-arm-copy conditional field, source move), the field moves of
+  `emit_arm_source_moves_with_target`, and the owned-field shape terms of
+  `struct_literal_needs_stores` (an owned conditional field has an arm
+  plan, an owned raw-pointee field empties its pointee).
+- **Arms.** `refreshed_save` reads the arm's planned re-save of its
+  destination and `emit_saved_store` the statement's second save
+  (`arm_may_modify`, `may_modify` and `call_modes` are gone from the
+  emitter); `emit_fixed_array_arm_source_move` reads the arm's clears; the
+  take-alias capture of `emit_conditional_move_store` and
+  `emit_fixed_array_conditional_assign` reads `ConditionalPlan::consumed_range`;
+  `emit_take_alias` no longer asks whether the type owns (every caller
+  already decides from the plan).
+- **Statements.** `emit_struct_literal_store` stages the literal when the
+  plan's first operation is `Stage`; the pointer store saves the old value
+  when the plan saves it; the fixed-array conditional discard reads its arm
+  plans (destination, read-only arm) and its release; the struct
+  conditional discard stores through its destination when the plan does.
+- **Expression forms** (`guards.rs`): the owned conditional arm, row,
+  element and field moves of `conditional_move_arm_expr`, `row_memcpy_expr`,
+  `array_element_store`, `struct_assign_expr` and
+  `value_hands_over_storage_with` read the arm plan, the part's clears or
+  the conditional plan.
+- **Unread-local marker.** A drop, statement release or return release
+  reads its place when the plan releases it there.
+- **Fill duplicability.** The two `duplicable` tests in the fill forms are
+  removed: the literal check rejects a fill of a non-duplicable element, and
+  no corpus or embedded program reached either with a non-duplicable one.
+- **`planned_or`.** Inside a planned statement it is now plan-only: a store
+  the plan lists with no such operation does no such work. It keeps the
+  emitter's own answer only outside a planned statement, in a module
+  initializer (no body plan) or a return's store into the result (no
+  statement site).
+
+Removed: `store_value_is_stable`, `type_holds_handle`, `type_reaches_storage`,
+`type_viewable`, `value_reads_reaching_storage`,
+`element_store_reads_old_value`, `store_value_is_constant`,
+`pointer_targets_local_storage`, `arm_roots_at_place` with
+`struct_conditional_discard_safe`, `struct_arm_discard_safe` and
+`discard_arm_needs_dest`, and the place half of `move_destination`. The
+facade loses `Types::holds_handle` and `Types::reaches_storage` (`order`),
+`Types::viewable` (`printer`), `ir::arm_may_modify` and `ir::stored_place`
+(`ir`), and gains `BodyPlan::part` and `BodyPlan::arm` (`ir`).
+`ir::ModifyFacts` stays although the backend no longer reads it: the ST-11
+raw-member mutation control (`drop_boundary_spec_test`) injects a method
+over it, and the control fails without it. Its rows join the ST-11 consumer
+list until 6.2.6.
+
+### Planner additions
+
+- **Part ranges** (`BodyPlan::part`, `BodyPlan::arm`). Each literal field,
+  array element or row, expression-filled element and moved source records
+  the range of operations that stores or empties it, against the site or
+  conditional arm whose operations hold them (an enclosing part replaces an
+  inner one at the same site). The ranges index operations the verifier
+  already walks; they add no operation.
+- **Discards that own nothing.** A discarded fixed-array conditional plans
+  its arms whether or not its elements own (`Store { transfer: false }`
+  into the destination for an arm that does not read an owning place, no
+  work for one that does), and a discarded struct conditional whose arms
+  can both be stored, of a type that owns nothing, stores into its
+  destination with `Store { transfer: false }`. Before, both were `NoWork`
+  and the emitter decided by `arm_roots_at_place`. The verifier walks the
+  new arm plans and stores (0 reports over the sweeps).
+- New implementation tests in `concrete_actions_impl_test`: the part
+  ranges of a field-stored literal with an owned array field, and the
+  copy plans of the two discards (the discard test fails when the arms are
+  planned only for an owning type).
+
+### Remaining fallbacks (6.2.4 and later)
+
+`planned_or` falls back to `needs_drop` only outside a planned statement.
+Reached in the corpus and embedded programs:
+
+- module initializers (6.2.4): the fixed-array store core (literal, copy,
+  conditional), the conditional take captures, `emit_array_assign_to_at`
+  elements, the field and arm-source moves,
+  `emit_fixed_array_arm_source_move`, and the owned-field shape terms of
+  `struct_literal_needs_stores`;
+- a return's store into the result (6.2.4): the fixed-array store core's
+  copy path (`return a;` with an owned array).
+
+The expression-form and fill fallbacks in `guards.rs` were never reached
+outside a planned statement. Out of scope as before: `program.rs` and
+`cleanup.rs` (6.2.4), `drop.rs` with `needs_drop`, `duplicable`
+(`drop.rs`) and `deleter_identities` (6.2.5).
+
+### Evidence (task close)
+
+Method: every decision was first cross-checked against the legacy answer
+over the embedded and registered programs (10,678 jobs). The only
+disagreements left were fresh nested values (a call element or field,
+whose part has no source to empty, so the legacy source move wrote
+nothing) and the fallbacks above; the cross-check is removed. Head
+binaries: release `94d819fa…` (identical before and after the
+`ModifyFacts` restore), debug `9edd6dc2…` (the sweeps; the restore adds one
+facade re-export and no code).
+
+- Embedded C vs `clc-release-c84cfc85` (`cdiff.py`): 10,654 jobs, 0 differ.
+- `make emission-diff BASE=c84cfc85`: 2,133 jobs (default 948, drop-helpers
+  948, json 237), 2,133 identical, 0 differing, 0 panics.
+- Frozen sweeps with the debug head: embedded 10,654 (0: 6,428, 1: 4,226),
+  0 failing, 0 verifier reports; corpus 2,133 (0: 587, 1: 1,537, 2: 9), 0
+  internal errors; fuzz 0-255 2,048 (0: 1,536, 1: 512), 0 internal errors.
+  Each row matches the frozen one.
+- Debug and `--release`: `concrete_actions_stores_spec_test` 18/18,
+  `approved_corrections_spec_test` 75/75, `ir_verifier_spec_test` 26/26,
+  `codegen_run_spec_test` 54/54, `conditional_projection_residue_spec_test`
+  230/230, `cleanup_shapes_runtime_spec_test` 6/6 (1 ignored: needs the m68k
+  toolchain and `vamos`), `backend_boundary_spec_test` 67/67;
+  `concrete_actions_impl_test` 23/23 (debug).
+- `cargo test --workspace --no-fail-fast` (debug): 6,122 passed, 7 failed,
+  11 ignored. Failures: `editor_sources_spec_test` 3 (`vamos` not on the
+  host) and ST-11 4: `no_record_entry_is_tagged_with_the_drop_decisions`
+  (`DeleterRef` and its 3 members, `Ownership::deleter_identities`,
+  `Types::duplicable`, and the 3 count lines),
+  `no_facade_item_is_a_drop_deciding_predicate` (`Types::duplicable`),
+  `no_facade_item_forwards_a_drop_deciding_predicate` (the `duplicable`
+  forwarder), `every_record_row_has_a_backend_consumer`
+  (`ir::place_spelling`, `Lowered::with_shadow`, and now `ir::ModifyFacts`
+  with `ModifyFacts::writable_captures`).
 
 Known limitations: unchanged (no user-visible behavior changed).

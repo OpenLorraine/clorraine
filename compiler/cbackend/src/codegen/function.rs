@@ -440,7 +440,9 @@ impl<'a> Emitter<'a> {
     fn emit_local_declarations(&mut self, function: &'a ir::Function, body: &'a ConcreteBody) {
         let unread = unread_locals(
             function,
-            |ty| self.needs_drop(&self.substitute(ty)),
+            |site, place| {
+                self.planned_only(self.planned(&site).map(|ops| super::plan::releases(ops, |target| releases_place(target, place))))
+            },
             |ty| clc_front::backend::types::is_null_shaped(&self.substitute(ty)),
             |ty| self.carries_null_value(ty),
             |place| self.resolved_place_ty(place),
@@ -846,8 +848,7 @@ impl<'a> Emitter<'a> {
                     );
                     // An arm may lend the addressed place writably while the
                     // save holds its old value.
-                    let destination = clc_front::backend::ir::stored_place(pointer).map(|place| (target_c.clone(), place));
-                    let outer = std::mem::replace(&mut self.move_destination, destination);
+                    let outer = std::mem::replace(&mut self.move_destination, Some(target_c.clone()));
                     if value_names_storage(value) && value_is_stable_alias_source(value) {
                         let value_c = self.value(value);
                         if target_object_text(&target_c) == target_object_text(&value_c) {
@@ -920,9 +921,7 @@ impl<'a> Emitter<'a> {
                         let target_c = format!("*({pointer_c})");
                         // An arm may lend the addressed place writably while
                         // the save holds its old value.
-                        let destination = clc_front::backend::ir::stored_place(pointer)
-                            .map(|place| (target_c.clone(), place));
-                        let outer = std::mem::replace(&mut self.move_destination, destination);
+                        let outer = std::mem::replace(&mut self.move_destination, Some(target_c.clone()));
                         self.emit_conditional_move_assign_for(
                             &target_c,
                             &pointer_ty,
@@ -932,21 +931,18 @@ impl<'a> Emitter<'a> {
                             true,
                         );
                         self.move_destination = outer;
-                    } else if value_reads_named_binding(value)
-                        || value_reads_alias(value)
-                        || value_moves_pointee(value)
-                        || self.element_store_reads_old_value(pointer, value)
-                    {
-                        // The pointer addresses the container the element
-                        // belongs to, so a right-hand side that reads a named
-                        // binding can read the element itself through a
-                        // different base; the replaced value must survive
-                        // until the right-hand side has been evaluated. Save
-                        // it, store the new value, then release the saved
-                        // value. A projected source may name the destination
-                        // slot itself (`w.items[i] = w.items[i]`), so the
-                        // object texts are compared first and an identical
-                        // pair is a self-copy.
+                    } else if self.planned_only(self.statement_plan().map(|ops| ops.iter().any(|op| matches!(op, Operation::SaveOld { .. })))) {
+                        // The plan saves the old value when the right-hand
+                        // side may read it: the pointer addresses the
+                        // container the element belongs to, so a right-hand
+                        // side can read the element itself through a
+                        // different base, and the replaced value must survive
+                        // until it has been evaluated. Save it, store the new
+                        // value, then release the saved value. A projected
+                        // source may name the destination slot itself
+                        // (`w.items[i] = w.items[i]`), so the object texts
+                        // are compared first and an identical pair is a
+                        // self-copy.
                         let target_c = format!("*({pointer_c})");
                         let aliasable = value_names_storage(value);
                         let value_c = if aliasable {
@@ -977,8 +973,7 @@ impl<'a> Emitter<'a> {
                                 self.emit_guards(value);
                             }
                             let lowered = self.store_text(value, &pointer_ty);
-                            let stored = clc_front::backend::ir::stored_place(pointer);
-                            self.emit_saved_store(&target_c, &pointer_ty, value, &lowered, &save, stored.as_ref());
+                            self.emit_saved_store(&target_c, &pointer_ty, &lowered, &save);
                             self.emit_arm_source_moves(value, &pointer_ty);
                             self.emit_drop_expr(&save, &pointer_ty);
                             self.push("    }");
@@ -1137,7 +1132,12 @@ impl<'a> Emitter<'a> {
                 {
                     let ty = self.substitute(&value.ty);
                     if matches!(ty.kind, TyKind::Struct(..)) {
-                        if self.struct_conditional_discard_safe(then_value, else_value) {
+                        // The plan stores the chosen arm into the destination
+                        // when both arms can be stored there.
+                        let stored = self.statement_plan().map(|ops| {
+                            ops.iter().any(|op| matches!(op, Operation::Store { target: Target::Pointee(_), .. }))
+                        });
+                        if self.planned_only(stored) {
                             let dest = self.unique_local("__cl_discard");
                             self.push("    {");
                             self.push(&format!(
@@ -1654,116 +1654,6 @@ impl<'a> Emitter<'a> {
         self.push(&format!("        {target_c} = {lowered};"));
     }
 
-    /// True when an owning store's value cannot observe the destination's
-    /// old value, so the old value may be released before the value is
-    /// evaluated (the language releases the old value, then stores the new
-    /// one).
-    ///
-    /// The old value can only be reached through storage that holds a view, a
-    /// pointer, or a handle into it, so a value that reads no such storage —
-    /// a call over constants, a literal, a read of scalars — cannot observe
-    /// the release. A global destination is visible to every call, so any
-    /// value other than a bare constant is evaluated first there; every other
-    /// destination is reachable only through what the value reads.
-    fn store_value_is_stable(&self, target: &Place, value: &Value) -> bool {
-        if store_value_is_constant(value) {
-            return true;
-        }
-        // A local, a compiler temporary, a parameter (a lent slot is always a
-        // caller's frame storage, because a global cannot be lent), a
-        // captured binding, and a loop alias are reachable only through what
-        // the value reads; a global is visible to any call.
-        if matches!(target.base, PlaceBase::Global(_)) {
-            return false;
-        }
-        // A string or array view can lead only to storage a view can be
-        // taken of; an opaque handle such as a file has none, so reopening
-        // one (`f = openFile(toCString(path), …)`) still closes it first.
-        let views = self.type_viewable(&self.resolved_place_ty(target));
-        // A parameter or a captured binding may be the same storage as
-        // another argument the caller lent alongside it (`g(x, x.s)` passes
-        // the old `x.s` handle as `c`), so a value that reads a parameter, a
-        // capture, or a temporary copied from one, whose type could carry the
-        // old value or reach it, is evaluated first there.
-        let may_alias = |ty: &Ty| self.type_reaches_storage(ty, views) || self.type_holds_handle(ty);
-        if matches!(target.base, PlaceBase::Param(_) | PlaceBase::EnvField { .. })
-            && value_reads_with(
-                value,
-                &|place| {
-                    matches!(place.base, PlaceBase::Param(_) | PlaceBase::EnvField { .. })
-                        && may_alias(&self.resolved_place_ty(place))
-                },
-                &|temp| may_alias(&self.resolved_value_ty(temp)),
-            )
-        {
-            return false;
-        }
-        !self.value_reads_reaching_storage(value, views)
-    }
-
-    /// True when a value of `ty` holds an owned handle or box (directly, in a
-    /// fixed array, or in a struct field or type argument), so a copy of it
-    /// may be the very handle another binding owns. A type parameter or an
-    /// unknown type is assumed to hold one.
-    fn type_holds_handle(&self, ty: &Ty) -> bool {
-        self.types.holds_handle(&self.substitute(ty))
-    }
-
-    /// True when an owning store through `pointer` must evaluate `value`
-    /// before it releases the element's old value.
-    ///
-    /// The rule matches [`Self::store_value_is_stable`]: an element of frame
-    /// storage is reachable only through what the value reads, so only a
-    /// value that reads storage able to reach it (a pinned view argument in a
-    /// temporary, for example) waits; an element of a global or behind a
-    /// `raw` pointer is visible to any call, so every value but a constant
-    /// waits.
-    fn element_store_reads_old_value(&self, pointer: &Value, value: &Value) -> bool {
-        if store_value_is_constant(value) {
-            return false;
-        }
-        if pointer_targets_local_storage(pointer) {
-            self.value_reads_reaching_storage(value, true)
-        } else {
-            true
-        }
-    }
-
-    /// True when `value` reads a place or compiler temporary (a pinned view
-    /// argument, for example) whose type can reach other storage (see
-    /// [`Self::type_reaches_storage`]); with `views` false, string and array
-    /// views do not count.
-    fn value_reads_reaching_storage(&self, value: &Value, views: bool) -> bool {
-        value_reads_with(
-            value,
-            &|place| self.type_reaches_storage(&self.resolved_place_ty(place), views),
-            &|temp| self.type_reaches_storage(&self.resolved_value_ty(temp), views),
-        )
-    }
-
-    /// True when a view can be taken of storage a value of `ty` owns: a
-    /// `String` or `Buffer`, a fixed array (a slice of it), a box, or an
-    /// aggregate, closure, or type parameter that may hold one.
-    ///
-    /// Any other owned handle (a file, a window, a user handle) is opaque:
-    /// safe code cannot derive a string or array view from it.
-    fn type_viewable(&self, ty: &Ty) -> bool {
-        self.types.viewable(&self.substitute(ty))
-    }
-
-    /// True when a value of `ty` can hold a view or a pointer, and so can
-    /// lead to storage it does not own: a string or array view, a `cstring`,
-    /// a `raw` pointer, a closure, or an aggregate that holds one.
-    ///
-    /// Scalars, enums, owned handles and boxes, function pointers, and fixed
-    /// arrays and structs built only from them cannot. A type parameter or an
-    /// unknown type is assumed to reach storage, and a generic instance counts
-    /// its type arguments as well as its fields (a growable array of views
-    /// stores them behind a handle).
-    fn type_reaches_storage(&self, ty: &Ty, views: bool) -> bool {
-        self.types.reaches_storage(&self.substitute(ty), views)
-    }
-
     fn emit_assign(&mut self, span: clc_front::backend::span::Span, target: &Place, value: &Value) {
         let ty = self.resolved_place_ty(target);
         self.emit_line_directive(span);
@@ -1805,8 +1695,7 @@ impl<'a> Emitter<'a> {
                 let target_c = self.place(target);
                 // An arm may move part of the destination out of it, or lend
                 // it writably, while the save holds the old value.
-                let destination = Some((target_c.clone(), target.clone()));
-                let outer = std::mem::replace(&mut self.move_destination, destination);
+                let outer = std::mem::replace(&mut self.move_destination, Some(target_c.clone()));
                 self.emit_conditional_move_assign_for(
                     &target_c,
                     &ty,
@@ -1937,7 +1826,7 @@ impl<'a> Emitter<'a> {
             ));
             self.emit_guards(value);
             let lowered = self.store_text(value, &ty);
-            self.emit_saved_store(&target_c, &ty, value, &lowered, &save, Some(target));
+            self.emit_saved_store(&target_c, &ty, &lowered, &save);
             if moves_pointee {
                 // The raw source may name the destination's own storage. The
                 // source move then clears the saved duplicate instead of the
@@ -2064,7 +1953,7 @@ impl<'a> Emitter<'a> {
             || value_reads_raw_deref(value);
         // An arm may lend the destination writably while the save holds its
         // old value.
-        let outer = std::mem::replace(&mut self.move_destination, Some((target_c.clone(), target.clone())));
+        let outer = std::mem::replace(&mut self.move_destination, Some(target_c.clone()));
         let target = self.array_target(target, &target_c);
         self.raw_alias_order = raw_alias;
         self.emit_fixed_array_assign_to(
@@ -2441,7 +2330,8 @@ impl<'a> Emitter<'a> {
         let place_consumed = self.arm_consumes_target(condition, &target.text)
             || self.arm_consumes_target(then_value, &target.text)
             || self.arm_consumes_target(else_value, &target.text);
-        let capture = (place_consumed
+        let planned_capture = self.conditional_of_arm(then_value).map(|plan| plan.consumed_range);
+        let capture = self.planned_or(planned_capture, || place_consumed
             || pointees
                 .iter()
                 .any(|pointee| self.needs_drop(&self.resolved_value_ty(pointee))))
@@ -2548,8 +2438,12 @@ impl<'a> Emitter<'a> {
         then_value: &Value,
         else_value: &Value,
     ) {
-        let needs_dest =
-            self.discard_arm_needs_dest(then_value) || self.discard_arm_needs_dest(else_value);
+        // The plan stores every arm that does not read an owning place into
+        // the destination.
+        let stored = self.conditional_of_arm(then_value).map(|plan| {
+            plan.arms.iter().any(|arm| arm.operations.iter().any(|op| matches!(op, Operation::Store { .. })))
+        });
+        let needs_dest = self.planned_only(stored);
         let mut target = None;
         if needs_dest {
             let dest = self.unique_local("__cl_discard");
@@ -2575,99 +2469,13 @@ impl<'a> Emitter<'a> {
         self.shadow_leave(saved);
         self.push("    }");
         if let Some(target) = &target {
-            if self.needs_drop(ty) {
+            if self.planned_only(self.discard_releases()) {
                 self.emit_drop_expr(&target.text, ty);
             }
         }
         if needs_dest {
             self.push("    }");
         }
-    }
-
-    /// True when a discarded arm reads an owning place.
-    ///
-    /// A duplicable place can be copied into the discard destination and
-    /// dropped harmlessly; an owning place must stay a read, because the
-    /// destination's release would free the caller's storage. Composite arms
-    /// recurse, so a literal with one owning place leaf is skipped whole.
-    fn arm_roots_at_place(&self, value: &Value) -> bool {
-        match &value.kind {
-            ValueKind::Place(_) => self.needs_drop(&self.substitute(&value.ty)),
-            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
-                self.arm_roots_at_place(base)
-            }
-            ValueKind::Unary {
-                op: UnaryOp::Deref,
-                operand,
-            } => self.arm_roots_at_place(operand),
-            ValueKind::Conditional {
-                then_value,
-                else_value,
-                ..
-            } => {
-                self.arm_roots_at_place(then_value) || self.arm_roots_at_place(else_value)
-            }
-            ValueKind::ArrayLit { elements, fill } => {
-                elements.iter().any(|element| self.arm_roots_at_place(element))
-                    || fill
-                        .as_deref()
-                        .is_some_and(|fill| self.arm_roots_at_place(fill))
-            }
-            ValueKind::StructLit { fields, .. } => {
-                fields.iter().any(|(_, field)| self.arm_roots_at_place(field))
-            }
-            ValueKind::Cast { value, .. } => self.arm_roots_at_place(value),
-            _ => false,
-        }
-    }
-
-    /// True when a discarded struct conditional can store both arms safely.
-    ///
-    /// A fresh call or a struct literal with only fresh or duplicable-place
-    /// fields may be stored into the discard destination and released; an arm
-    /// with an owning place field must not be copied there, because the
-    /// destination's release would free storage the caller still owns. A
-    /// nested conditional recurses through the per-arm store; only an
-    /// already-materialized temporary or an owning place arm keeps the
-    /// per-arm fallback.
-    fn struct_conditional_discard_safe(&self, then_value: &Value, else_value: &Value) -> bool {
-        self.struct_arm_discard_safe(then_value) && self.struct_arm_discard_safe(else_value)
-    }
-
-    /// True when one struct-conditional arm can be stored in the discard
-    /// destination.
-    ///
-    /// A nested conditional recurses through the same per-arm store. An
-    /// already-materialized temporary or an owning place arm keeps the
-    /// per-arm fallback.
-    fn struct_arm_discard_safe(&self, arm: &Value) -> bool {
-        match &arm.kind {
-            ValueKind::Conditional {
-                then_value,
-                else_value,
-                ..
-            } => {
-                self.struct_arm_discard_safe(then_value)
-                    && self.struct_arm_discard_safe(else_value)
-            }
-            ValueKind::Materialize { .. } | ValueKind::Temp(_) => false,
-            _ => !self.arm_roots_at_place(arm),
-        }
-    }
-
-    /// True when a discarded arm needs a destination to evaluate its fresh
-    /// value.
-    fn discard_arm_needs_dest(&self, arm: &Value) -> bool {
-        if let ValueKind::Conditional {
-            then_value,
-            else_value,
-            ..
-        } = &arm.kind
-        {
-            return self.discard_arm_needs_dest(then_value)
-                || self.discard_arm_needs_dest(else_value);
-        }
-        !self.arm_roots_at_place(arm)
     }
 
     /// Emits one arm of a discarded fixed-array conditional.
@@ -2696,7 +2504,8 @@ impl<'a> Emitter<'a> {
             self.push("        }");
             return;
         }
-        if self.arm_roots_at_place(arm) {
+        let read = self.arm_plan(arm).map(|plan| !plan.operations.iter().any(|op| matches!(op, Operation::Store { .. })));
+        if self.planned_only(read) {
             // The selector and any index guards still run; the bytes stay with
             // the caller. The `sizeof` marker keeps the C build warning-free
             // when the arm's only source use is the skipped read.
@@ -2974,10 +2783,18 @@ impl<'a> Emitter<'a> {
         }
         fields.iter().any(|(_, field)| {
             let field_ty = self.substitute(&field.ty);
+            // The plan moves an owned conditional field through its arm plan
+            // and empties the pointee of an owned raw-pointee field.
+            let shape = matches!(field.kind, ValueKind::Conditional { .. }) || value_moves_pointee(field);
+            let planned = self.body_plan.map(|plan| {
+                if matches!(field.kind, ValueKind::Conditional { .. }) {
+                    self.sites.site(field).is_some_and(|site| plan.conditional(site).is_some())
+                } else {
+                    self.part_plan(field).is_some_and(|ops| ops.iter().any(|op| matches!(op, Operation::Clear { target: Target::Pointee(_) })))
+                }
+            });
             if field_ty.is_fixed_array()
-                || (self.needs_drop(&field_ty)
-                    && (matches!(field.kind, ValueKind::Conditional { .. })
-                        || value_moves_pointee(field)))
+                || (shape && self.planned_or(planned, || self.needs_drop(&field_ty)))
             {
                 return true;
             }
@@ -3023,11 +2840,16 @@ impl<'a> Emitter<'a> {
         let target_c = self.place(target);
         // A field that reads the target, or (for an owning type) one that may
         // reach the old value through what it reads, is built before the old
-        // value is released, as a whole-value store is.
-        let reads_target = fields.iter().any(|(_, field)| {
-            value_reads_base(field, target)
-                || (self.needs_drop(ty) && !self.store_value_is_stable(target, field))
+        // value is released, as a whole-value store is: the plan stages the
+        // literal first.
+        let planned_reads = self.statement_plan().map(|ops| {
+            if super::plan::transfers(ops) {
+                matches!(ops.first(), Some(Operation::Stage { .. }))
+            } else {
+                fields.iter().any(|(_, field)| value_reads_base(field, target))
+            }
         });
+        let reads_target = self.planned_only(planned_reads);
         if !reads_target {
             self.emit_drop(target);
             self.emit_struct_literal_fields(&target_c, ty, fields);
@@ -3071,9 +2893,12 @@ impl<'a> Emitter<'a> {
         for (name, field) in fields {
             let field_ty = self.substitute(&field.ty);
             let field_c = format!("{target_c}.{}", super::member_c_name(name));
+            let part = self.part_plan(field);
             if field_ty.is_fixed_array() {
                 let field_target = ArrayTarget::object(&field_c);
+                let outer = std::mem::replace(&mut self.store_ops, part);
                 self.emit_fixed_array_assign_to(&field_target, &field_ty, field, false, false);
+                self.store_ops = outer;
                 continue;
             }
             if let ValueKind::StructLit { name, fields: inner } = &field.kind {
@@ -3082,10 +2907,11 @@ impl<'a> Emitter<'a> {
                     continue;
                 }
             }
+            let owned = self.planned_or(self.part_owned(field), || self.needs_drop(&field_ty));
             // The per-arm copy form below owns nothing: a place arm would be
             // copied while its source still owns the value. An owning field
             // keeps the save/move branch further down.
-            if !self.needs_drop(&field_ty) {
+            if !owned {
                 if let ValueKind::Conditional {
                     condition,
                     then_value,
@@ -3104,7 +2930,7 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
-            if self.needs_drop(&field_ty) {
+            if owned {
                 if let ValueKind::Conditional {
                     condition,
                     then_value,
@@ -3124,7 +2950,7 @@ impl<'a> Emitter<'a> {
             self.emit_guards(field);
             let lowered = self.store_text(field, &field_ty);
             self.push(&format!("    {field_c} = {lowered};"));
-            if self.needs_drop(&field_ty) {
+            if owned {
                 self.emit_arm_source_moves(field, &field_ty);
             }
         }
@@ -3224,11 +3050,12 @@ impl<'a> Emitter<'a> {
             && (self.arm_consumes_target(condition, target_c)
                 || self.arm_consumes_target(then_value, target_c)
                 || self.arm_consumes_target(else_value, target_c));
+        let planned_capture = self.conditional_of_arm(then_value).map(|plan| plan.consumed_range);
         let capture = save.and_then(|save| {
-            let owns = place_consumed
+            let owns = self.planned_or(planned_capture, || place_consumed
                 || pointees
                     .iter()
-                    .any(|pointee| self.needs_drop(&self.resolved_value_ty(pointee)));
+                    .any(|pointee| self.needs_drop(&self.resolved_value_ty(pointee))));
             owns.then(|| TakeCapture {
                 flag: self.unique_local("__cl_take_alias"),
                 address: format!("&({target_c})"),
@@ -3583,9 +3410,6 @@ impl<'a> Emitter<'a> {
     /// cast that reaches a destination through a different nominal type is
     /// still recognized and an unrelated object simply compares unequal.
     pub(super) fn emit_take_alias(&mut self, value: &Value, ty: &Ty) {
-        if !self.needs_drop(ty) {
-            return;
-        }
         let captures = self.take_capture.clone();
         if captures.is_empty() {
             return;
@@ -3723,7 +3547,7 @@ impl<'a> Emitter<'a> {
             ValueKind::StructLit { fields, .. } => {
                 for (_, field) in fields {
                     let field_ty = self.substitute(&field.ty);
-                    if self.needs_drop(&field_ty) {
+                    if self.planned_or(self.part_owned(field), || self.needs_drop(&field_ty)) {
                         self.emit_arm_source_moves(field, &field_ty);
                     }
                 }
@@ -4038,7 +3862,7 @@ impl<'a> Emitter<'a> {
     /// evaluate the call once per leaf. An owning row falls back to the core;
     /// its volatile-copy class is a separate limitation.
     fn emit_prefix_row_assign_to(&mut self, target: &ArrayTarget, ty: &Ty, value: &Value) {
-        if target.is_volatile && !self.needs_drop(ty) {
+        if target.is_volatile && !self.planned_or(self.store_owned(), || self.needs_drop(ty)) {
             if stable_storage_value(value) {
                 self.emit_guards(value);
                 let value_c = self.store_text(value, ty);
@@ -4250,7 +4074,12 @@ impl<'a> Emitter<'a> {
                     // A whole row that is not a literal has no scalar form; it
                     // travels through the fixed-array store wrapper, one
                     // dimension in.
-                    _ => self.emit_prefix_row_assign_to(&sub, element_ty, value),
+                    _ => {
+                        let part = self.part_plan(value);
+                        let outer = std::mem::replace(&mut self.store_ops, part);
+                        self.emit_prefix_row_assign_to(&sub, element_ty, value);
+                        self.store_ops = outer;
+                    }
                 }
                 continue;
             }
@@ -4262,6 +4091,7 @@ impl<'a> Emitter<'a> {
                     continue;
                 }
             }
+            let element_owned = self.planned_or(self.part_owned(value), || self.needs_drop(element));
             // An owned conditional element moves the chosen arm into the
             // element per path; a plain copy would leave the chosen arm owning
             // the same storage, so the element and the arm would both release
@@ -4273,7 +4103,7 @@ impl<'a> Emitter<'a> {
                 else_value,
             } = &value.kind
             {
-                if self.needs_drop(element) {
+                if element_owned {
                     self.emit_conditional_move_assign(
                         &sub.text,
                         element,
@@ -4306,7 +4136,7 @@ impl<'a> Emitter<'a> {
             }
             let lowered = self.store_text(value, element);
             self.push(&format!("    {} = {lowered};", sub.text));
-            if self.needs_drop(element) {
+            if element_owned {
                 self.emit_arm_source_moves(value, element);
             }
         }
@@ -4390,8 +4220,7 @@ impl<'a> Emitter<'a> {
             else_value,
         } = &fill.kind
         {
-            if self.types.duplicable(element)
-                && self.conditional_struct_needs_stores(element, then_value, else_value)
+            if self.conditional_struct_needs_stores(element, then_value, else_value)
             {
                 let local = self.unique_local("__cl_fill");
                 self.push(&format!(
@@ -4420,8 +4249,7 @@ impl<'a> Emitter<'a> {
         // direct expression form would render the compound literal once per
         // element and evaluate its fields out of source order.
         if let ValueKind::StructLit { name, fields } = &fill.kind {
-            if self.types.duplicable(element)
-                && self.struct_literal_needs_stores(name, fields)
+            if self.struct_literal_needs_stores(name, fields)
             {
                 let local = self.unique_local("__cl_fill");
                 self.push(&format!(
@@ -4716,19 +4544,20 @@ impl ArrayTarget {
 /// a move source, a dropped place, and a terminator's condition or return. A
 /// local reached only from a write is absent from the result, so the emitter
 /// can mark it unused and keep the generated C free of
-/// `-Wunused-but-set-variable`. `drop_reads` decides whether a drop actually
-/// reads its place at this instance: a maybe-owning type that substitutes to a
-/// duplicable one emits no drop, so the local stays unread.
+/// `-Wunused-but-set-variable`. `drop_reads` says whether the plan releases a
+/// dropped place at its statement or return: a maybe-owning type that
+/// substitutes to a duplicable one is not released, so the local stays unread.
 fn unread_locals(
     function: &ir::Function,
-    drop_reads: impl Fn(&Ty) -> bool,
+    drop_reads: impl Fn(ir::OperandSite, &Place) -> bool,
     null_shape: impl Fn(&Ty) -> bool,
     null_capable: impl Fn(&Ty) -> bool,
     place_ty: impl Fn(&Place) -> Ty,
 ) -> BTreeSet<String> {
     let mut read: BTreeSet<String> = BTreeSet::new();
-    for block in &function.blocks {
-        for instr in &block.statements {
+    let site = |block: usize, position: ir::Position| ir::OperandSite { block, position, path: Vec::new() };
+    for (block_id, block) in function.blocks.iter().enumerate() {
+        for (index, instr) in block.statements.iter().enumerate() {
             match &instr.statement {
                 Statement::Assign { target, value } => {
                     note_store_value(value, &target.ty, &mut read, &null_shape, &null_capable);
@@ -4769,7 +4598,7 @@ fn unread_locals(
                     }
                 }
                 Statement::Drop { place, .. } => {
-                    if drop_reads(&place.ty) {
+                    if drop_reads(site(block_id, ir::Position::Statement(index)), place) {
                         note_place(place, &mut read);
                     }
                 }
@@ -4777,7 +4606,7 @@ fn unread_locals(
                 // that release, exactly as a scope drop reads it.
                 Statement::ReleaseTemp(release) => {
                     let place = release.place();
-                    if drop_reads(&place.ty) {
+                    if drop_reads(site(block_id, ir::Position::Statement(index)), &place) {
                         note_place(&place, &mut read);
                     }
                 }
@@ -4787,7 +4616,7 @@ fn unread_locals(
         if let Terminator::Return { releases, .. } = &block.terminator {
             for release in releases {
                 let place = release.place();
-                if drop_reads(&place.ty) {
+                if drop_reads(site(block_id, ir::Position::Terminator), &place) {
                     note_place(&place, &mut read);
                 }
             }
@@ -4814,6 +4643,16 @@ fn unread_locals(
         .map(|local| local.name.clone())
         .filter(|name| !read.contains(name))
         .collect()
+}
+
+/// True when a planned release names `place`: the place itself, or the
+/// compiler temporary it roots at.
+fn releases_place(target: &Target, place: &Place) -> bool {
+    match target {
+        Target::Place(released) => released == place,
+        Target::Temp(temp) => place.projections.is_empty() && place.base == PlaceBase::Temp(*temp),
+        _ => false,
+    }
 }
 
 /// True when a value is a projection chain rooted at a raw dereference.
@@ -5154,52 +4993,6 @@ pub(super) fn target_object_text(target_c: &str) -> &str {
             continue;
         }
         return text;
-    }
-}
-
-/// True when a stored value is a constant or a function name, which reads
-/// no storage at all.
-fn store_value_is_constant(value: &Value) -> bool {
-    matches!(
-        value.kind,
-        ValueKind::Int(_)
-            | ValueKind::Float(_)
-            | ValueKind::Char(_)
-            | ValueKind::Bool(_)
-            | ValueKind::Null
-            | ValueKind::Str(_)
-            | ValueKind::Path(_)
-    )
-}
-
-/// True when a store pointer is the address of a member or element chain
-/// rooted in storage no global names: a local, a temporary, a parameter, a
-/// capture, a loop alias, or the pointee of a lent parameter — not a global
-/// and not the pointee of a `raw` pointer.
-fn pointer_targets_local_storage(pointer: &Value) -> bool {
-    fn rooted_locally(value: &Value) -> bool {
-        match &value.kind {
-            ValueKind::Place(place) => !matches!(place.base, PlaceBase::Global(_)),
-            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => rooted_locally(base),
-            ValueKind::Temp(_) => true,
-            // A lent parameter's storage is a caller's frame (a global cannot
-            // be lent); a `raw` pointer may point anywhere.
-            ValueKind::Unary {
-                op: UnaryOp::Deref,
-                operand,
-            } => {
-                !matches!(operand.ty.kind, TyKind::Raw(_))
-                    && matches!(&operand.kind, ValueKind::Place(place) if matches!(place.base, PlaceBase::Param(_)))
-            }
-            _ => false,
-        }
-    }
-    match &pointer.kind {
-        ValueKind::Unary {
-            op: UnaryOp::AddressOf,
-            operand,
-        } => rooted_locally(operand),
-        _ => false,
     }
 }
 

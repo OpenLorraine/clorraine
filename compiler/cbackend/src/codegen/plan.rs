@@ -38,12 +38,55 @@ impl<'a> Emitter<'a> {
         planned.unwrap_or(false)
     }
 
-    /// A decision the plan makes where it covers the store being written.
-    /// A store no plan entry reaches yet (one inside a module initializer, a
-    /// return, or a nested field, element or arm store) keeps the emitter's
-    /// own answer.
+    /// A decision the plan makes at the store being written.
+    ///
+    /// Inside a planned statement, a store the plan lists with no such
+    /// operation does no such work. A store outside one, in a module
+    /// initializer or in a return's store into the result, keeps the
+    /// emitter's own answer until those paths read their plans.
     pub(super) fn planned_or(&self, planned: Option<bool>, unplanned: impl FnOnce() -> bool) -> bool {
-        planned.unwrap_or_else(unplanned)
+        match planned {
+            Some(planned) => planned,
+            None if self.body_plan.is_none() || self.stmt_site.is_none() => unplanned(),
+            None => false,
+        }
+    }
+
+    /// The planned operations that store or empty the nested value `value`
+    /// of the store being written: a literal field, an array element or row,
+    /// or a source a literal, an array or an arm moves.
+    pub(super) fn part_plan(&self, value: &clc_front::backend::ir::Value) -> Option<&'a [Operation]> {
+        self.body_plan?.part(self.sites.site(value)?)
+    }
+
+    /// Whether the nested value `value` moves into the store being written:
+    /// an owned conditional has an arm plan, and any other value's part
+    /// transfers or empties a source.
+    pub(super) fn part_owned(&self, value: &clc_front::backend::ir::Value) -> Option<bool> {
+        let plan = self.body_plan?;
+        if matches!(value.kind, clc_front::backend::ir::ValueKind::Conditional { .. })
+            && self.sites.site(value).is_some_and(|site| plan.conditional(site).is_some())
+        {
+            return Some(true);
+        }
+        self.part_plan(value).map(transfers)
+    }
+
+    /// The plan of the conditional arm `value`.
+    pub(super) fn arm_plan(&self, value: &clc_front::backend::ir::Value) -> Option<&'a clc_front::backend::ir::ArmPlan> {
+        self.body_plan?.arm(self.sites.site(value)?)
+    }
+
+    /// The per-arm plan of the owned conditional whose arm is `arm`.
+    pub(super) fn conditional_of_arm(&self, arm: &clc_front::backend::ir::Value) -> Option<&'a clc_front::backend::ir::ConditionalPlan> {
+        let mut site = self.sites.site(arm)?.clone();
+        site.path.pop()?;
+        self.body_plan?.conditional(&site)
+    }
+
+    /// The per-arm plan of the owned conditional `value`.
+    pub(super) fn conditional_plan(&self, value: &clc_front::backend::ir::Value) -> Option<&'a clc_front::backend::ir::ConditionalPlan> {
+        self.body_plan?.conditional(self.sites.site(value)?)
     }
 }
 

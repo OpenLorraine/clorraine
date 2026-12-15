@@ -22,12 +22,12 @@
 # count constructor printer 1
 # count constructor ir 2
 # count method drops 2
-# count method order 5
-# count method printer 21
+# count method order 3
+# count method printer 20
 # count method ir 12
 # count function order 3
 # count function printer 24
-# count function ir 5
+# count function ir 3
 # count raw drops 1
 # count raw order 5
 # count raw printer 52
@@ -38,7 +38,7 @@
 # count member drops 3
 # count member order 17
 # count member printer 203
-# count member ir 370
+# count member ir 372
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -81,16 +81,13 @@ method ir backend::Sources::location
 method ir backend::Sources::path
 method drops backend::Types::duplicable
 method printer backend::Types::enum_backing
-method order backend::Types::holds_handle
 method printer backend::Types::instance_field
 method printer backend::Types::is_lend_capable
 method printer backend::Types::is_overlay
-method order backend::Types::reaches_storage
 method printer backend::Types::size_of
 method printer backend::Types::stores_view_storage
 method printer backend::Types::struct_fields
 method printer backend::Types::struct_type_params
-method printer backend::Types::viewable
 
 raw printer backend::ast::Arg
 raw printer backend::ast::AssignOp
@@ -470,9 +467,7 @@ member printer backend::init_graph::GlobalRef::fields
 member printer backend::init_graph::GlobalRef::module
 member printer backend::init_graph::GlobalRef::name
 
-function ir backend::ir::arm_may_modify
 function ir backend::ir::place_spelling
-function ir backend::ir::stored_place
 function ir backend::ir::value_has_materialize
 function ir backend::ir::value_needs_guards
 raw ir backend::ir::BasicBlock
@@ -1137,6 +1132,8 @@ member ir backend::ir::ArmPlan::nested_work_position
 
 member ir backend::ir::ArmPlan::operations
 
+member ir backend::ir::BodyPlan::arm
+
 member ir backend::ir::BodyPlan::cleanups
 
 member ir backend::ir::BodyPlan::conditional
@@ -1156,6 +1153,8 @@ member ir backend::ir::BodyPlan::operations
 member ir backend::ir::BodyPlan::operations_mut
 
 member ir backend::ir::BodyPlan::parameter_forms
+
+member ir backend::ir::BodyPlan::part
 
 member ir backend::ir::BodyPlan::result_continuation
 

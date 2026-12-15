@@ -251,19 +251,9 @@ impl<'a> Types<'a> {
         self.0.size_of(ty)
     }
 
-    /// Whether `ty` may be viewed.
-    pub fn viewable(&self, ty: &types::Ty) -> bool {
-        self.0.viewable(ty)
-    }
-
     /// Whether a value of `ty` stores view storage.
     pub fn stores_view_storage(&self, ty: &types::Ty) -> bool {
         self.0.stores_view_storage(ty)
-    }
-
-    /// Whether a value of `ty` reaches storage (views included when `views`).
-    pub fn reaches_storage(&self, ty: &types::Ty, views: bool) -> bool {
-        self.0.reaches_storage(ty, views)
     }
 
     /// Whether struct `name` is a hardware overlay.
@@ -279,11 +269,6 @@ impl<'a> Types<'a> {
     /// The type of field `field` of an instance of `base`.
     pub fn instance_field(&self, base: &types::Ty, field: &str) -> Option<types::Ty> {
         self.0.instance_field(base, field)
-    }
-
-    /// Whether a value of `ty` holds a handle.
-    pub fn holds_handle(&self, ty: &types::Ty) -> bool {
-        self.0.holds_handle(ty)
     }
 
     /// The backing scalar of enum `name`.
@@ -371,9 +356,7 @@ pub mod ir {
     pub use crate::ir::Value;
     pub use crate::ir::ValueKind;
     pub use crate::ir::ValuePiece;
-    pub use crate::ir::arm_may_modify;
     pub use crate::ir::ModifyFacts;
-    pub use crate::ir::stored_place;
     pub use crate::ir::value_has_materialize;
     pub use crate::ir::value_needs_guards;
     pub use crate::ir::actions::ActionPlan;

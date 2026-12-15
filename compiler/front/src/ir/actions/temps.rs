@@ -180,6 +180,7 @@ impl Planner<'_, '_, '_> {
             let mut path = site.path.clone();
             path.push(index as u32);
             let element_site = Planner::operand(site, &path);
+            let start = ops.len();
             match &element.kind {
                 ValueKind::ArrayLit { elements: row, .. } => self.expression_elements(&element_site, row, ops),
                 // A conditional row copies its chosen arm on that arm's path.
@@ -209,6 +210,7 @@ impl Planner<'_, '_, '_> {
                     }
                 }
             }
+            self.record_part(&element_site, start, ops.len());
         }
     }
 

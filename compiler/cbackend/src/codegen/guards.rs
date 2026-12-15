@@ -1092,7 +1092,7 @@ impl<'a> Emitter<'a> {
         // Only an owning arm is emptied. A duplicable destination copies the
         // arm, so zeroing its source would corrupt a value the source still
         // owns.
-        if storage && self.needs_drop(ty) {
+        if storage && self.planned_or(self.arm_plan(arm).map(|plan| super::plan::clears(&plan.operations)), || self.needs_drop(ty)) {
             let source = self.value(arm);
             // A storage arm is moved into the destination. When the arm is
             // the source of a taken conditional, the move-out records the
@@ -1201,7 +1201,7 @@ impl<'a> Emitter<'a> {
             &value.kind,
             ValueKind::Member { .. } | ValueKind::Index { .. }
         )) && arm_has_storage_root(value));
-        if storage && self.needs_drop(row_ty) {
+        if storage && self.planned_or(self.part_plan(value).map(super::plan::clears), || self.needs_drop(row_ty)) {
             let zero = self
                 .storage_move_zero_expr(value, row_ty)
                 .unwrap_or_else(|| {
@@ -1325,7 +1325,7 @@ impl<'a> Emitter<'a> {
             else_value,
         } = &value.kind
         {
-            if self.needs_drop(element) {
+            if self.planned_or(self.body_plan.map(|_| self.conditional_plan(value).is_some()), || self.needs_drop(element)) {
                 return Some(self.conditional_move_expr(
                     sub,
                     element,
@@ -1341,7 +1341,7 @@ impl<'a> Emitter<'a> {
         let mut store = format!("{sub} = {lowered}");
         // An owned element source is a move: the store leaves the element
         // owning, so the source is emptied in the same comma expression.
-        if self.needs_drop(element) && arm_has_storage_root(value) {
+        if arm_has_storage_root(value) && self.planned_or(self.part_plan(value).map(super::plan::clears), || self.needs_drop(element)) {
             let source = self.value(value);
             store = format!(
                 "({store}, {})",
@@ -1385,11 +1385,8 @@ impl<'a> Emitter<'a> {
         value: &Value,
         include_materialized: bool,
     ) -> bool {
-        if !self.needs_drop(ty) {
-            return false;
-        }
         if arm_has_storage_root(value) {
-            return include_materialized
+            let counts = include_materialized
                 || !matches!(
                     value.kind,
                     ValueKind::Materialize {
@@ -1397,6 +1394,7 @@ impl<'a> Emitter<'a> {
                         ..
                     }
                 );
+            return counts && self.planned_or(self.part_plan(value).map(super::plan::clears), || self.needs_drop(ty));
         }
         match &value.kind {
             ValueKind::StructLit { fields, .. } => fields.iter().any(|(field, value)| {
@@ -1632,7 +1630,7 @@ impl<'a> Emitter<'a> {
             // and empties that arm's source, exactly as an element store does.
             // A plain store would copy the handle and leave the chosen arm
             // owning the same value until its own cleanup released it again.
-            if self.needs_drop(&field_ty) {
+            if matches!(value.kind, ValueKind::Conditional { .. }) && self.planned_or(self.body_plan.map(|_| self.conditional_plan(value).is_some()), || self.needs_drop(&field_ty)) {
                 if let ValueKind::Conditional {
                     condition,
                     then_value,
@@ -1669,7 +1667,7 @@ impl<'a> Emitter<'a> {
             let mut store = format!("{sub} = {lowered}");
             // An owned field source is a move: the store leaves the field
             // owning, so the source is emptied in the same comma expression.
-            if self.needs_drop(&field_ty) && arm_has_storage_root(value) {
+            if arm_has_storage_root(value) && self.planned_or(self.part_plan(value).map(super::plan::clears), || self.needs_drop(&field_ty)) {
                 let source = self.value(value);
                 store = format!(
                     "({store}, {})",

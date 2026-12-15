@@ -242,11 +242,9 @@ impl Emitter<'_> {
     /// a place arm empties through its own storage so the spelled slot is the
     /// one that is cleared.
     fn emit_fixed_array_arm_source_move(&mut self, arm: &Value, arm_c: &str, ty: &Ty) {
-        if !self.needs_drop(ty) {
-            return;
-        }
         let source_ty = self.substitute(&arm.ty);
-        if !self.needs_drop(&source_ty) {
+        let planned = self.arm_plan(arm).map(|plan| super::plan::clears(&plan.operations));
+        if !self.planned_or(planned, || self.needs_drop(ty) && self.needs_drop(&source_ty)) {
             return;
         }
         self.emit_take_alias(arm, &source_ty);

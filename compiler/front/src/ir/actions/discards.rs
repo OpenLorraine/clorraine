@@ -82,10 +82,18 @@ impl Planner<'_, '_, '_> {
         let recipe = self.decide(site, &value.ty, &ty, self.value_param_origin(value))?;
         let value_site = Planner::operand(site, &[0]);
         let destination = Target::Pointee(value_site.clone());
-        if let (Some(_), true, ValueKind::Conditional { .. }) = (recipe, ty.is_fixed_array(), &value.kind) {
-            self.plan_discard_arms(&value_site, value, &ty)?;
+        // A fixed-array conditional is evaluated into the destination arm by
+        // arm, whether or not its elements own anything: an arm that reads
+        // an owning place stays a read either way.
+        if let (true, ValueKind::Conditional { .. }) = (ty.is_fixed_array(), &value.kind) {
+            self.plan_discard_arms(&value_site, value, &ty, recipe.is_some())?;
         }
         let mut ops = Vec::new();
+        // A struct conditional that owns nothing is copied into the
+        // destination through the chosen arm.
+        if let (None, TyKind::Struct(..), ValueKind::Conditional { .. }) = (recipe, &ty.kind, &value.kind) {
+            ops.push(Operation::Store { target: destination.clone(), transfer: false });
+        }
         // A struct conditional whose arms can both be stored is stored into
         // the empty destination through the chosen arm, before the
         // destination is released.
@@ -120,17 +128,18 @@ impl Planner<'_, '_, '_> {
     /// The per-arm work of a discarded fixed-array conditional evaluated
     /// into its statement-local destination: an arm that reads an owning
     /// place stays a read; a call arm fills the destination itself; a literal
-    /// arm stores its elements; any other arm is copied in and its source
-    /// emptied, a temporary included.
-    fn plan_discard_arms(&mut self, site: &OperandSite, value: &Value, ty: &crate::types::Ty) -> Result<(), PlanningError> {
+    /// arm stores its elements; any other arm is copied in and, when the
+    /// elements are `owned`, its source emptied, a temporary included.
+    fn plan_discard_arms(&mut self, site: &OperandSite, value: &Value, ty: &crate::types::Ty, owned: bool) -> Result<(), PlanningError> {
         let destination = Target::Pointee(site.clone());
         let mut arms = Vec::new();
         let mut leaves = Vec::new();
         conditional_leaves(site, value, &mut leaves);
         for (arm_site, arm) in leaves {
             let mut operations = Vec::new();
+            let outer_parts = self.begin_arm_parts();
             if !self.roots_at_owning_place(arm) {
-                operations.push(Operation::Store { target: destination.clone(), transfer: true });
+                operations.push(Operation::Store { target: destination.clone(), transfer: owned });
                 match &arm.kind {
                     ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {}
                     ValueKind::ArrayLit { elements, .. } => {
@@ -143,6 +152,7 @@ impl Planner<'_, '_, '_> {
                     }
                 }
             }
+            self.end_arm_parts(&arm_site, outer_parts);
             arms.push(super::ArmPlan {
                 arm: arm_site,
                 entry: super::ArmEntry::Transfer,

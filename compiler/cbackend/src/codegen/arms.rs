@@ -9,8 +9,8 @@
 //! save anew right before its store, as a whole call stored with a save
 //! does (#324, #325).
 
-use clc_front::backend::ir::{Place, Value, ValueKind};
-use clc_front::backend::types::{CaptureMode, Ty, TyKind};
+use clc_front::backend::ir::{Operation, Value, ValueKind};
+use clc_front::backend::types::Ty;
 
 use super::function::{arm_is_projected_place, target_object_text, ArrayTarget};
 use super::types::declarator;
@@ -139,22 +139,13 @@ impl Emitter<'_> {
         }
     }
 
-    /// Stores `lowered`, the text of `value`, into `target_c` while `save`
-    /// holds the old value. A whole call that may change the destination (it
-    /// lends `destination` writably) runs first and the save is taken anew,
-    /// so the save releases only what the destination still holds (#325).
-    pub(super) fn emit_saved_store(
-        &mut self,
-        target_c: &str,
-        ty: &Ty,
-        value: &Value,
-        lowered: &str,
-        save: &str,
-        destination: Option<&Place>,
-    ) {
-        let refresh = matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. })
-            && destination.is_some_and(|place| self.may_modify(value, place));
-        if refresh {
+    /// Stores `lowered` into `target_c` while `save` holds the old value. A
+    /// whole call the plan saves around twice may change the destination (it
+    /// lends it writably): it runs first and the save is taken anew, so the
+    /// save releases only what the destination still holds (#325).
+    pub(super) fn emit_saved_store(&mut self, target_c: &str, ty: &Ty, lowered: &str, save: &str) {
+        let saves = self.store_ops.map(|ops| ops.iter().filter(|op| matches!(op, Operation::SaveOld { .. })).count());
+        if self.planned_only(saves.map(|saves| saves >= 2)) {
             let fresh = self.unique_local("__cl_new");
             self.push(&format!(
                 "        {} = {lowered};",
@@ -179,81 +170,17 @@ impl Emitter<'_> {
     }
 
     /// The save an arm takes anew right before its store: the statement's
-    /// save, when the arm stores into the statement's own destination and
-    /// its evaluation may change that destination (#324, #325).
+    /// save, when the arm stores into the statement's own destination and its
+    /// plan saves that destination again, because its evaluation may change
+    /// it (#324, #325).
     fn refreshed_save<'s>(&self, arm: &Value, target_c: &str, save: Option<&'s str>) -> Option<&'s str> {
         let save = save?;
-        let (destination_c, destination) = self.move_destination.as_ref()?;
-        (destination_c == target_c && self.may_modify(arm, destination)).then_some(save)
-    }
-
-    /// True when evaluating `value` may change storage overlapping
-    /// `destination` before it is stored: it moves an owned part out, or
-    /// lends one writably.
-    fn may_modify(&self, value: &Value, destination: &Place) -> bool {
-        let facts = clc_front::backend::ir::ModifyFacts {
-            owns: &|value| self.needs_drop(&self.substitute(&value.ty)),
-            modes: &|call| self.call_modes(call),
-            writable_captures: &|site| {
-                self.sema
-                    .closures()
-                    .get(&site)
-                    .map(|closure| {
-                        closure
-                            .captures
-                            .iter()
-                            .map(|capture| capture.mode == CaptureMode::WriteBorrow)
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            },
-        };
-        clc_front::backend::ir::arm_may_modify(value, destination, &facts)
-    }
-
-    /// The parameter modes of a call or closure call, one per argument: a
-    /// call through a func value, a func-typed local or parameter, or a
-    /// module-level func-typed global, from its function type, a named call
-    /// from the declaration it resolves to.
-    fn call_modes(&self, call: &Value) -> Option<Vec<clc_front::backend::ast::Mode>> {
-        let from_type = |callable: &Value| match &callable.ty.kind {
-            TyKind::Func(signature) => Some(signature.params.iter().map(|param| param.mode).collect()),
-            _ => None,
-        };
-        match &call.kind {
-            ValueKind::ClosureCall { callable, .. } => from_type(callable),
-            ValueKind::Call {
-                receiver: Some(callable),
-                ..
-            } => from_type(callable),
-            ValueKind::Call { callee, .. } => {
-                // A func-typed local or parameter shadows a function of the
-                // same name; the call names it by its IR spelling.
-                let binding = self.function.and_then(|function| {
-                    function
-                        .locals
-                        .iter()
-                        .map(|local| (&local.name, &local.ty))
-                        .chain(function.params.iter().map(|param| (&param.name, &param.ty)))
-                        .find(|(name, _)| *name == callee)
-                });
-                if let Some((_, ty)) = binding {
-                    return match &ty.kind {
-                        TyKind::Func(signature) => Some(signature.params.iter().map(|param| param.mode).collect()),
-                        _ => None,
-                    };
-                }
-                // A module-level func-typed global no function in scope
-                // shadows.
-                if let Some((_, ty)) = self.func_global_binding(callee) {
-                    if let TyKind::Func(signature) = &ty.kind {
-                        return Some(signature.params.iter().map(|param| param.mode).collect());
-                    }
-                }
-                self.resolve_function(callee)
-                    .map(|info| info.decl.params.iter().map(|param| param.mode).collect())
-            }
-            _ => None,
-        }
+        let destination_c = self.move_destination.as_ref()?;
+        let planned = self.arm_plan(arm).map(|plan| {
+            plan.operations
+                .iter()
+                .any(|op| matches!(op, Operation::SaveOld { target, .. } if Some(target) == plan.destination_store()))
+        });
+        (destination_c == target_c && self.planned_only(planned)).then_some(save)
     }
 }
