@@ -55,6 +55,8 @@ mod seeds_parts;
 #[cfg(test)]
 mod seeds_leaks;
 #[cfg(test)]
+mod seeds_taken;
+#[cfg(test)]
 mod seeds_third;
 #[cfg(test)]
 mod seeds_fourth;

@@ -102,10 +102,23 @@ impl Binding<'_> {
             .any(|(field, _)| field != name && self.types.instance_field(&base_ty, field).is_none_or(|ty| self.owning(&ty)))
     }
 
+    /// Visits `expr` with `fate`; inside the `take` argument at `taken`, a
+    /// fresh value it lends is left unreleased with the pinned argument
+    /// (#110).
+    pub(super) fn visit_unreleased(&mut self, expr: &Expr, fate: Fate, taken: Option<u32>) {
+        let outer = self.unreleased_in;
+        self.unreleased_in = taken.or(outer);
+        self.visit(expr, fate);
+        self.unreleased_in = outer;
+    }
+
     /// What may account for a fresh owner of `fate` besides one release:
     /// in a binding whose declared type stores a view, the plan keeps every
     /// temporary it lends for the program, the known leak of issue #109.
     pub(super) fn allow(&self, fate: Fate) -> Allow {
+        if let (Fate::Lent, Some(at)) = (fate, self.unreleased_in) {
+            return Allow::Unslotted(at);
+        }
         if fate == Fate::Lent && self.keeps_all {
             Allow::Retained
         } else {

@@ -34,7 +34,14 @@
 //!   has no slot. The same holds for a field chain of a fresh struct
 //!   (`eatP(mkQ2().q.p)`), and reached through the arms of a conditional
 //!   the formal consumes (`eatP(ok ? mkQ().p : mkQ2().q.p)`) the
-//!   conditional is pinned instead.
+//!   conditional is pinned instead. Inside a pinned `take` argument
+//!   (through conditional arms and the owned fields of literals), the plan
+//!   also leaves unreleased what a non-owning field of a literal or the
+//!   condition of a conditional lends (`eatK(K { p: …, n: cntP(mkP("b")) })`,
+//!   `eatP(cntP(mkP("b")) > 0 ? … : …)`), a fresh struct one field of which
+//!   moves into a literal (`eatK(K { p: mkQ().p, n: 1 })`), and the chosen
+//!   struct of a conditional of fresh calls one field of which is taken or
+//!   moved (`eatP((ok ? mkQ() : mkQ()).p)`).
 //! - a fresh struct one field of which a view binding keeps without the
 //!   struct being released, the known leak of issue #108, is retained: the
 //!   field read in a call argument whose result the binding keeps, in an
@@ -138,6 +145,8 @@ pub(super) fn check(loaded: &Loaded, sema: &SemaOutput, plan: &ActionPlan) -> Re
                 moved: HashMap::new(),
                 arm_of: HashMap::new(),
                 taken_through: None,
+                taken_arg: None,
+                unreleased_in: None,
             }
             .run(name, global, value, plan)?;
         }
@@ -197,6 +206,13 @@ struct Binding<'s> {
     /// Set while the visit is in an arm of a conditional an owning `take`
     /// formal consumes: the position of the outermost such conditional.
     taken_through: Option<u32>,
+    /// Set while the visit is in the value an owning `take` formal
+    /// consumes, through conditional arms and the owned fields of
+    /// literals: the position of the argument.
+    taken_arg: Option<u32>,
+    /// Set inside the parts of a `take` argument the plan leaves
+    /// unreleased (#110): the position of the pinned argument.
+    unreleased_in: Option<u32>,
 }
 
 impl Binding<'_> {
@@ -273,11 +289,22 @@ impl Binding<'_> {
     /// into the literal; a lent literal owes itself, or every owned part it
     /// holds.
     fn literal(&mut self, expr: &Expr, fate: Fate, moving: Option<Option<String>>, parts: Vec<(&Expr, Fate, bool)>) {
+        self.literal_in(expr, fate, moving, parts, None);
+    }
+
+    /// [`Self::literal`] for a literal inside the `take` argument at
+    /// `taken`, when it is one.
+    fn literal_in(&mut self, expr: &Expr, fate: Fate, moving: Option<Option<String>>, parts: Vec<(&Expr, Fate, bool)>, taken: Option<u32>) {
         let owed = self.owed(expr, fate);
         let start = self.lent.len();
         for (part, fate, moves) in parts {
             self.moving = moves.then(|| Some(String::new()));
-            self.visit(part, fate);
+            if moves {
+                self.taken_arg = taken;
+                self.visit(part, fate);
+            } else {
+                self.visit_unreleased(part, fate, taken);
+            }
         }
         if let Some(at) = owed {
             let parts = self.lent.split_off(start);
@@ -315,6 +342,7 @@ impl Binding<'_> {
         // projections, moves on; its other parts do not.
         let moving = self.moving.take();
         let taken_through = self.taken_through.take();
+        let taken_arg = self.taken_arg.take();
         match &expr.kind {
             ExprKind::Conditional { condition, then_value, else_value } => {
                 let position = self.numbers.get(&(expr as *const Expr as usize)).copied();
@@ -326,13 +354,19 @@ impl Binding<'_> {
                         }
                     }
                 }
-                self.visit(condition, Fate::Lent);
+                // The condition of a conditional a `take` argument consumes,
+                // or one moved into a literal it consumes, is left
+                // unreleased with the argument (#110).
+                let in_taken = taken_arg.filter(|_| matches!(fate, Fate::Taken | Fate::Moved));
+                self.visit_unreleased(condition, Fate::Lent, in_taken);
                 let rows = std::mem::replace(&mut self.in_rows, true);
                 self.moving = moving.clone();
                 self.taken_through = through;
+                self.taken_arg = in_taken;
                 self.visit(then_value, fate);
                 self.moving = moving;
                 self.taken_through = through;
+                self.taken_arg = in_taken;
                 self.visit(else_value, fate);
                 self.in_rows = rows;
             }
@@ -392,6 +426,9 @@ impl Binding<'_> {
                 let offset = fates.len().saturating_sub(args.len());
                 for (index, arg) in args.iter().enumerate() {
                     let fate = fates.get(offset + index).copied().unwrap_or(Fate::Unknown);
+                    if fate == Fate::Taken {
+                        self.taken_arg = self.numbers.get(&(strip_unsafe(&arg.value) as *const Expr as usize)).copied();
+                    }
                     match self.unreleased_root(&arg.value, fate) {
                         Some(root) => self.visit(root, Fate::Kept),
                         None => self.visit(&arg.value, fate),
@@ -420,7 +457,11 @@ impl Binding<'_> {
                         (&field.value, self.part(slot.clone(), fate), self.slot_owns(&slot))
                     })
                     .collect();
-                self.literal(expr, fate, moving, parts);
+                // A literal a `take` argument consumes moves its owned fields
+                // on with the argument; what its other fields evaluate is
+                // left unreleased with it (#110).
+                let taken = taken_arg.filter(|_| matches!(fate, Fate::Taken | Fate::Moved));
+                self.literal_in(expr, fate, moving, parts, taken);
             }
             ExprKind::ArrayLiteral { elements, fill } => {
                 let element = match self.ty(expr).kind {
@@ -465,6 +506,28 @@ impl Binding<'_> {
                         if let Some(at) = taken_through.or_else(|| self.numbers.get(&(expr as *const Expr as usize)).copied()) {
                             self.visit(root, Fate::Unreleased(at));
                             return;
+                        }
+                    }
+                }
+                // The same field moved into a literal a `take` argument
+                // consumes, and a field of a conditional of fresh calls the
+                // argument is or moves into such a literal, leave their
+                // structs unreleased with the argument (#110).
+                if let Some(at) = taken_arg {
+                    if fate == Fate::Moved {
+                        if let Some(root) = self.taken_chain_root(expr) {
+                            self.visit(root, Fate::Unreleased(at));
+                            return;
+                        }
+                    }
+                    if matches!(fate, Fate::Taken | Fate::Moved) && self.leaves_rest(base, name) {
+                        if let ExprKind::Conditional { condition, then_value, else_value } = &strip_unsafe(base).kind {
+                            if self.is_fresh_call(then_value) && self.is_fresh_call(else_value) {
+                                self.visit(condition, Fate::Lent);
+                                self.visit(then_value, Fate::Unreleased(at));
+                                self.visit(else_value, Fate::Unreleased(at));
+                                return;
+                            }
                         }
                     }
                 }
