@@ -97,6 +97,17 @@
 //! field of a fresh struct, or reads a field of a fresh struct, reads it
 //! before a later argument's call changes what it read, as in a function
 //! body.
+//! The same holds when the read is inside the chosen arm of a conditional
+//! argument, in an initializer or a function body: as the then or the else
+//! arm, in a nested conditional, through the element's field, and when both
+//! arms index.
+//!
+//! Nested fixed-array returns: a function returning a fixed array of fixed
+//! arrays of owning elements (rows from calls, a literal row, a row chosen
+//! by a conditional, three levels, or a generic `T[2][2]`) holds the
+//! elements its literal names and releases each value once. These cases
+//! guard the debug verifier's acceptance of such returns; release builds
+//! already ran them clean.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -3215,4 +3226,286 @@ let n1: i32 = twoI(ints()[mdx], nextM());
         r#"$"{f1} {f2} {f3} {fk} {n1} freed {probe_freed()}""#,
     );
     assert_case("init-indexed-control", &source, true, "3 3 3 21 3 freed 2\n", 0);
+}
+
+// ---------------------------------------------------------------------------
+// Indexed fresh arrays inside conditional arms.
+// ---------------------------------------------------------------------------
+
+/// `count` index globals `i1`, `i2`, … starting at 1, each with a callee
+/// `next1`, `next2`, … that resets it to 0, so every case reads and changes
+/// its own index.
+fn arm_indexes(count: usize) -> String {
+    (1..=count).map(|n| format!("let i{n}: usize = 1;\nfunc next{n}(): i32 {{\n    i{n} = 0;\n    return 1;\n}}\n")).collect()
+}
+
+/// The callees the conditional-arm cases add to the indexed-array ones:
+/// `twoS` measures a lent string, `ints` is a fresh array that owns nothing
+/// and `twoI` adds its element to the next argument.
+const ARMED: &str = r#"func twoS(s: String, n: i32): i32 {
+    return i32(len(s)) + n;
+}
+func ints(): i32[2] {
+    return [1, 2];
+}
+func twoI(x: i32, n: i32): i32 {
+    return x + n;
+}
+"#;
+
+/// An initializer argument whose chosen conditional arm indexes a fresh
+/// array of owning elements reads the index before the next argument's call
+/// resets it: as the then arm, as the else arm, inside a nested conditional,
+/// through the element's field, and when both arms index, each sees the
+/// longer string, 2 + 1.
+#[test]
+fn an_initializer_conditional_arm_indexing_a_fresh_owning_array_reads_its_index_first() {
+    let source = init_program(
+        "initarmindexed",
+        &format!(
+            r#"{INDEXED}{ARMED}{}let g1: i32 = two(true ? pair()[i1] : P {{ a: stringOf("x") }}, next1());
+let g2: i32 = two(false ? P {{ a: stringOf("x") }} : pair()[i2], next2());
+let g3: i32 = two(true ? (cT ? pair()[i3] : P {{ a: stringOf("y") }}) : P {{ a: stringOf("x") }}, next3());
+let g4: i32 = twoS(true ? pair()[i4].a : stringOf("x"), next4());
+let g5: i32 = two(cT ? pair()[i5] : box2().ps[i5], next5());
+let g6: i32 = two(cF ? pair()[i6] : box2().ps[i6], next6());
+"#,
+            arm_indexes(6)
+        ),
+        r#"$"{g1} {g2} {g3} {g4} {g5} {g6}""#,
+    );
+    assert_case("init-arm-indexed", &source, true, "3 3 3 3 3 3\n", 0);
+}
+
+/// The same six arguments in function bodies, each setting its index
+/// first: every one reads the longer string before the next argument resets
+/// the index.
+#[test]
+fn a_function_body_conditional_arm_indexing_a_fresh_owning_array_reads_its_index_first() {
+    let source = init_program(
+        "fnarmindexed",
+        &format!(
+            r#"{INDEXED}{ARMED}{}func f1(): i32 {{
+    i1 = 1;
+    return two(true ? pair()[i1] : P {{ a: stringOf("x") }}, next1());
+}}
+func f2(): i32 {{
+    i2 = 1;
+    return two(false ? P {{ a: stringOf("x") }} : pair()[i2], next2());
+}}
+func f3(): i32 {{
+    i3 = 1;
+    return two(true ? (cT ? pair()[i3] : P {{ a: stringOf("y") }}) : P {{ a: stringOf("x") }}, next3());
+}}
+func f4(): i32 {{
+    i4 = 1;
+    return twoS(true ? pair()[i4].a : stringOf("x"), next4());
+}}
+func f5(): i32 {{
+    i5 = 1;
+    return two(cT ? pair()[i5] : box2().ps[i5], next5());
+}}
+func f6(): i32 {{
+    i6 = 1;
+    return two(cF ? pair()[i6] : box2().ps[i6], next6());
+}}
+"#,
+            arm_indexes(6)
+        ),
+        r#"$"{f1()} {f2()} {f3()} {f4()} {f5()} {f6()}""#,
+    );
+    assert_case("fn-arm-indexed", &source, true, "3 3 3 3 3 3\n", 0);
+}
+
+/// The conditional-arm reads at counted handles, in initializers and a
+/// function body: each reads the second element (number 20) before the
+/// index is reset, only the chosen arm's array is made (the literal arms'
+/// handles never are), and each fresh array's two handles are released
+/// once, the initializers' before `main`.
+#[test]
+fn a_counted_conditional_arm_indexing_a_fresh_owning_array_reads_its_index_first() {
+    let source = init_program(
+        "armindexedcount",
+        &format!(
+            r#"{INDEXED}{ARMED}{}let k1: i32 = twoT(true ? pairT()[i1] : PT2 {{ a: probe_tok_new(9), n: 90 }}, next1());
+let k2: i32 = twoT(false ? PT2 {{ a: probe_tok_new(9), n: 90 }} : pairT()[i2], next2());
+let k3: i32 = twoT(cT ? pairT()[i3] : boxT().ps[i3], next3());
+let k4: i32 = twoT(true ? (cT ? pairT()[i4] : PT2 {{ a: probe_tok_new(8), n: 80 }}) : PT2 {{ a: probe_tok_new(9), n: 90 }}, next4());
+func viaT(): i32 {{
+    i5 = 1;
+    return twoT(true ? pairT()[i5] : PT2 {{ a: probe_tok_new(9), n: 90 }}, next5());
+}}
+"#,
+            arm_indexes(5)
+        ),
+        r#"$"{k1} {k2} {k3} {k4} freed {probe_freed()} {viaT()} freed {probe_freed()}""#,
+    );
+    assert_case("arm-indexed-count", &source, true, "21 21 21 21 freed 8 21 freed 10\n", 0);
+}
+
+/// The controls: a conditional arm indexing a fresh array of integers, and
+/// arms indexing with a constant, in initializers and function bodies, read
+/// the element the source names and release each value once.
+#[test]
+fn conditional_arms_indexing_integers_or_with_a_constant_read_the_element_written() {
+    let source = init_program(
+        "armindexedcontrol",
+        &format!(
+            r#"{INDEXED}{ARMED}{}let c1: i32 = twoI(true ? ints()[i1] : 7, next1());
+let c2: i32 = two(true ? pair()[1] : P {{ a: stringOf("x") }}, next2());
+let c3: i32 = twoT(true ? pairT()[1] : PT2 {{ a: probe_tok_new(9), n: 90 }}, next3());
+func viaI(): i32 {{
+    i4 = 1;
+    return twoI(true ? ints()[i4] : 7, next4());
+}}
+func viaC(): i32 {{
+    return two(true ? pair()[1] : P {{ a: stringOf("x") }}, next5());
+}}
+"#,
+            arm_indexes(5)
+        ),
+        r#"$"{c1} {c2} {c3} {viaI()} {viaC()} freed {probe_freed()}""#,
+    );
+    assert_case("arm-indexed-control", &source, true, "3 3 21 3 3 freed 2\n", 0);
+}
+
+// ---------------------------------------------------------------------------
+// Nested fixed arrays returned from functions.
+// ---------------------------------------------------------------------------
+
+/// Functions returning nested fixed arrays of owning elements: rows from
+/// calls, a mixed row of a call and a literal, a row chosen by a
+/// conditional, three levels, and a generic `T[2][2]` built from two taken
+/// rows; `show` prints a grid row by row.
+const GRIDS: &str = r#"struct P { a: String; }
+struct PT { a: Tok; }
+func pair(): P[2] {
+    return [P { a: stringOf("p") }, P { a: stringOf("qq") }];
+}
+func row(x: str, y: str): P[2] {
+    return [P { a: stringOf(x) }, P { a: stringOf(y) }];
+}
+func grid(): P[2][2] {
+    return [pair(), pair()];
+}
+func mixed(): P[2][2] {
+    return [row("a", "b"), [P { a: stringOf("m") }, P { a: stringOf("n") }]];
+}
+func chosen(ok: bool): P[2][2] {
+    return [ok ? row("a", "b") : row("x", "y"), row("c", "d")];
+}
+func cube(): P[2][2][2] {
+    return [grid(), [row("e", "f"), row("g", "h")]];
+}
+func rowsOf<T>(take r: T[2], take s: T[2]): T[2][2] {
+    return [r, s];
+}
+func show(g: P[2][2]): void {
+    println($"{g[0][0].a} {g[0][1].a} {g[1][0].a} {g[1][1].a}");
+}
+func rowT(x: i32, y: i32): PT[2] {
+    return [PT { a: probe_tok_new(x) }, PT { a: probe_tok_new(y) }];
+}
+func gridT(): PT[2][2] {
+    return [rowT(1, 2), rowT(3, 4)];
+}
+func mixedT(): PT[2][2] {
+    return [rowT(1, 2), [PT { a: probe_tok_new(5) }, PT { a: probe_tok_new(6) }]];
+}
+func chosenT(ok: bool): PT[2][2] {
+    return [ok ? rowT(1, 2) : rowT(7, 8), rowT(3, 4)];
+}
+func cubeT(): PT[2][2][2] {
+    return [gridT(), gridT()];
+}
+func held(g: PT[2][2]): i32 {
+    return 4;
+}
+"#;
+
+/// A program over the grid declarations with `body` as `main`'s body.
+fn grid_program(module: &str, body: &str) -> String {
+    format!("module {module};\nimport {{ println }} from std.io;\nimport {{ String, stringOf }} from std.text;\n{COUNTED}\n{GRIDS}func main(): i32 {{\n{body}    return 0;\n}}\n")
+}
+
+/// Every returned nested fixed array holds the elements its literal names,
+/// row by row, at every level and at every instance of the generic, and
+/// each string is released once.
+///
+/// These programs already ran clean in release builds before the fix; the
+/// debug compiler's verifier stopped them instead. So they guard the
+/// verifier's acceptance of nested fixed-array returns, not a runtime
+/// defect.
+#[test]
+fn a_returned_nested_fixed_array_holds_its_rows_and_releases_each_value_once() {
+    let source = grid_program(
+        "gridreturn",
+        r#"    let g: P[2][2] = grid();
+    show(g);
+    let m: P[2][2] = mixed();
+    show(m);
+    let t: P[2][2] = chosen(true);
+    show(t);
+    let f: P[2][2] = chosen(false);
+    show(f);
+    let c: P[2][2][2] = cube();
+    show(c[0]);
+    show(c[1]);
+    let r: P[2][2] = rowsOf<P>(row("r", "s"), row("t", "u"));
+    show(r);
+    let rs: String[2][2] = rowsOf<String>([stringOf("v"), stringOf("w")], [stringOf("x"), stringOf("y")]);
+    println($"{rs[0][0]} {rs[0][1]} {rs[1][0]} {rs[1][1]}");
+    let ri: i32[2][2] = rowsOf<i32>([1, 2], [3, 4]);
+    println($"{ri[0][0]} {ri[0][1]} {ri[1][0]} {ri[1][1]}");
+"#,
+    );
+    let expected = "p qq p qq\na b m n\na b c d\nx y c d\np qq p qq\ne f g h\nr s t u\nv w x y\n1 2 3 4\n";
+    assert_case("grid-return", &source, true, expected, 0);
+}
+
+/// The nested returns at counted handles, each held in its own block: a
+/// grid releases its four handles once at the block's end, only the chosen
+/// row of the conditional is made, three levels release eight, and the
+/// generic instance four.
+///
+/// Like the string version, these guard the verifier's acceptance of nested
+/// fixed-array returns rather than a runtime defect.
+#[test]
+fn a_counted_returned_nested_fixed_array_releases_each_handle_once() {
+    let source = grid_program(
+        "gridreturncount",
+        r#"    {
+        let g: PT[2][2] = gridT();
+        held(g);
+    }
+    println($"grid freed {probe_freed()}");
+    {
+        let m: PT[2][2] = mixedT();
+        held(m);
+    }
+    println($"mixed freed {probe_freed()}");
+    {
+        let t: PT[2][2] = chosenT(true);
+        held(t);
+    }
+    println($"then freed {probe_freed()}");
+    {
+        let f: PT[2][2] = chosenT(false);
+        held(f);
+    }
+    println($"else freed {probe_freed()}");
+    {
+        let c: PT[2][2][2] = cubeT();
+        held(c[1]);
+    }
+    println($"cube freed {probe_freed()}");
+    {
+        let r: PT[2][2] = rowsOf<PT>(rowT(1, 2), rowT(3, 4));
+        held(r);
+    }
+    println($"generic freed {probe_freed()}");
+"#,
+    );
+    let expected = "grid freed 4\nmixed freed 8\nthen freed 12\nelse freed 16\ncube freed 24\ngeneric freed 28\n";
+    assert_case("grid-return-count", &source, true, expected, 0);
 }
