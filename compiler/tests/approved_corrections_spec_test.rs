@@ -120,6 +120,14 @@
 //! holds a conditional whose chosen arm reads an element of a fresh array,
 //! at a constant or a run-time index, in a nested loop, and at counted
 //! handles, where each step's temporaries are made and released once.
+//!
+//! Views of temporaries (#119): a view of a temporary string pushed or set
+//! into a growable array of views, directly or through a generic function,
+//! stays readable wherever the array can still be read: after a return,
+//! through a lent array, and after a loop. The string may leak there (the
+//! documented outcome), so those cases run without leak detection, but
+//! reading freed memory fails them. Pushed and read in one function, the
+//! string is released once.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -242,6 +250,11 @@ fn extra_sanitizers() -> Vec<&'static str> {
 /// with the strict flags and the sanitizers (linking the counted fixture
 /// when `counted` is set), and runs it with leak detection.
 fn run_case(tag: &str, source: &str, forced: bool, counted: bool) -> Run {
+    run_case_with(tag, source, forced, counted, true)
+}
+
+/// `run_case`, with leak detection on or off.
+fn run_case_with(tag: &str, source: &str, forced: bool, counted: bool, leaks: bool) -> Run {
     let scratch = ScratchDir::new(tag);
     let source_path = scratch.path().join("main.clo");
     std::fs::write(&source_path, source).expect("write the program");
@@ -268,7 +281,7 @@ fn run_case(tag: &str, source: &str, forced: bool, counted: bool) -> Run {
     let built = bounded(tag, cc);
     assert!(built.status.success(), "{tag}: the strict C build failed:\n{}", String::from_utf8_lossy(&built.stderr));
     let mut run = Command::new(&program);
-    run.env("ASAN_OPTIONS", "detect_leaks=1:abort_on_error=0").env("UBSAN_OPTIONS", "print_stacktrace=1");
+    run.env("ASAN_OPTIONS", if leaks { "detect_leaks=1:abort_on_error=0" } else { "detect_leaks=0:abort_on_error=0" }).env("UBSAN_OPTIONS", "print_stacktrace=1");
     let ran = bounded(tag, run);
     Run {
         compile_stderr,
@@ -292,6 +305,20 @@ fn assert_case(tag: &str, source: &str, counted: bool, stdout: &str, exit: i32) 
         runs.push(run);
     }
     runs
+}
+
+/// `assert_case` with leak detection off: every other sanitizer report still
+/// fails the case. For a case whose only accepted defect is a documented
+/// leak.
+fn assert_case_allowing_leaks(tag: &str, source: &str, stdout: &str, exit: i32) {
+    for forced in [false, true] {
+        let mode = if forced { "forced helpers" } else { "ordinary" };
+        let run = run_case_with(&format!("{tag}-{}", if forced { "forced" } else { "plain" }), source, forced, false, false);
+        let report = run.stderr.contains("Sanitizer") || run.stderr.contains("runtime error");
+        assert!(!report, "{tag} ({mode}): a sanitizer reported an error:\n{}", run.stderr);
+        assert_eq!(run.stdout, stdout, "{tag} ({mode}): standard output\nstderr:\n{}", run.stderr);
+        assert_eq!(run.status, Some(exit), "{tag} ({mode}): exit status\nstderr:\n{}", run.stderr);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -4060,4 +4087,129 @@ fn the_same_conditional_element_read_in_a_for_body_runs_every_iteration() {
 "#,
     );
     assert_case("step-body", &source, true, "60\n", 0);
+}
+
+// ---------------------------------------------------------------------------
+// A view of a temporary string stored where it outlives the statement.
+// ---------------------------------------------------------------------------
+
+/// A program reading growable arrays of views, with `items` at module level
+/// and `body` as `main`'s body.
+fn views_program(module: &str, items: &str, body: &str) -> String {
+    format!(
+        "module {module};\nimport {{ println }} from std.io;\nimport {{ String, stringOf }} from std.text;\nimport {{ Array, arrayNew }} from std.mem;\n{items}func main(): i32 {{\n{body}    return 0;\n}}\n"
+    )
+}
+
+/// A view of a temporary string pushed into an array the function returns
+/// is still readable in the caller: the string lives as long as the view
+/// can be read. Leaking it is the documented outcome; reading freed memory
+/// is not.
+#[test]
+fn a_view_of_a_temporary_pushed_into_a_returned_array_stays_readable() {
+    let source = views_program(
+        "viewreturned",
+        r#"func make(): Array<str> {
+    let xs: Array<str> = arrayNew<str>();
+    xs.push(stringOf("xy"));
+    return xs;
+}
+"#,
+        r#"    let xs: Array<str> = make();
+    println(xs.get(0)[0]);
+"#,
+    );
+    assert_case_allowing_leaks("view-returned", &source, "xy\n", 0);
+}
+
+/// A view of a temporary string pushed by a callee into the caller's array
+/// is still readable in the caller.
+#[test]
+fn a_view_of_a_temporary_pushed_by_a_callee_into_a_lent_array_stays_readable() {
+    let source = views_program(
+        "viewlent",
+        r#"func fill(borrow xs: Array<str>): void {
+    xs.push(stringOf("xy"));
+}
+"#,
+        r#"    let xs: Array<str> = arrayNew<str>();
+    fill(borrow xs);
+    println(xs.get(0)[0]);
+"#,
+    );
+    assert_case_allowing_leaks("view-lent", &source, "xy\n", 0);
+}
+
+/// Views of temporary strings pushed on every pass of a loop are all still
+/// readable after the loop.
+#[test]
+fn views_of_temporaries_pushed_on_every_loop_pass_stay_readable_after_the_loop() {
+    let source = views_program(
+        "viewloop",
+        "",
+        r#"    let xs: Array<str> = arrayNew<str>();
+    for (let i: i32 = 0; i < 3; i = i + 1) {
+        xs.push(stringOf($"s{i}"));
+    }
+    println($"{xs.get(0)[0]} {xs.get(1)[0]} {xs.get(2)[0]}");
+"#,
+    );
+    assert_case_allowing_leaks("view-loop", &source, "s0 s1 s2\n", 0);
+}
+
+/// A view of a temporary string stored with `set` into an array the
+/// function returns is still readable in the caller.
+#[test]
+fn a_view_of_a_temporary_set_into_a_returned_array_stays_readable() {
+    let source = views_program(
+        "viewset",
+        r#"func make(): Array<str> {
+    let xs: Array<str> = arrayNew<str>();
+    xs.push("a");
+    xs.set(0, stringOf("zz"));
+    return xs;
+}
+"#,
+        r#"    let xs: Array<str> = make();
+    println(xs.get(0)[0]);
+"#,
+    );
+    assert_case_allowing_leaks("view-set", &source, "zz\n", 0);
+}
+
+/// A view of a temporary string taken by a generic function at `T = str`
+/// and pushed into an array the caller returns is still readable.
+#[test]
+fn a_view_of_a_temporary_taken_by_a_generic_push_stays_readable() {
+    let source = views_program(
+        "viewgeneric",
+        r#"func put<T>(borrow xs: Array<T>, take v: T): void {
+    xs.push(v);
+}
+func make(): Array<str> {
+    let xs: Array<str> = arrayNew<str>();
+    put<str>(xs, stringOf("hh"));
+    return xs;
+}
+"#,
+        r#"    let xs: Array<str> = make();
+    println(xs.get(0)[0]);
+"#,
+    );
+    assert_case_allowing_leaks("view-generic", &source, "hh\n", 0);
+}
+
+/// The control: a view pushed and read in the same function, with the array
+/// gone before the string, reads the text and leaks nothing.
+#[test]
+fn a_view_of_a_temporary_pushed_and_read_in_one_function_is_released_once() {
+    let source = views_program(
+        "viewsame",
+        "",
+        r#"    let xs: Array<str> = arrayNew<str>();
+    xs.push(stringOf("xy"));
+    println(xs.get(0)[0]);
+"#,
+    );
+    assert_case("view-same", &source, false, "xy\n", 0);
 }
