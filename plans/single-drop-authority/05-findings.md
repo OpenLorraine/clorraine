@@ -4247,3 +4247,14 @@ Head (on `7ea38dcb`): release `86e4a019…`, debug `d6b74475…`.
   (`editor_sources_spec_test`, `vamos`), 11 ignored.
 
 Known limitations: unchanged (no user-visible behavior changed).
+
+### Ruling: the helper-inventory spec test replacement (6.2.5/6.2.6)
+
+Once the emitter spelled the plan's helpers, the `concrete_actions_spec_test`
+assertion that compared the plan's helper inventory with the printer's became a
+self-comparison. It was a migration check. The independent spec author
+replaced it (`7ea38dcb`) with three tests that read the helpers out of the
+emitted C and check them against inventories derived from the program text in
+both helper modes, with C mutations a missing, extra or uncalled helper fails.
+For deep chains only the documented 32-field inline bound is asserted, not the
+helpers' exact placement.

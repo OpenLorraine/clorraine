@@ -320,3 +320,20 @@ plan walked, not indexed by type, and the verifier checks it independently
 (a recipe exists exactly when the expression's type owns storage, and is of
 that type); the backend cannot ask about an expression the plan did not see.
 A per-type ownership table (`owns`) was removed at the same step.
+
+### Type-indexed recipe lookup and RD-02 AC3 (ruling at the phase 6 review)
+
+AC3 forbids a facade accessor that computes the same answer as a drop
+predicate. `ActionPlan::recipe_of(type)` did (`recipe_of(ty).is_some()` is
+`needs_drop(ty)`), so it is removed from the facade: box helper bodies use the
+box recipe's element id, the initializer store core uses the occurrence's
+planned record, a fresh array-literal field reads what its part's plan names,
+and test support computes from the plan's own recipe list. Every release
+spells the recipe its operation or record names.
+
+`InitializerPlan::release_at(occurrence)` stays (see the value-shape ruling
+above): it answers for one expression the plan walked, so the backend cannot
+ask it about a type, a generic parameter or an expression the plan did not
+see, and the verifier checks each record against that expression's type.
+It does not let the backend reclassify drops or source emptying, which is
+the purpose of AC3.
