@@ -11,7 +11,9 @@ use clc_front::backend::ast::{
     BinaryOp, EnumDecl, Expr, ExprKind, IntrinsicArg, Item, ScalarType, StructDecl,
     TemplatePiece, UnaryOp,
 };
-use clc_front::backend::ir::{BodyPlan, ConcreteBody, GlobalId, Origin, Place, PlaceBase, Projection, Statement, Terminator, Value, ValueKind, ValuePiece};
+use clc_front::backend::ir::{
+    BodyPlan, ConcreteBody, GlobalId, Origin, Place, PlaceBase, Projection, RecipeId, RecipeKind, Statement, Terminator, Value, ValueKind, ValuePiece,
+};
 use clc_front::backend::load::Module;
 use clc_front::backend::own::{pin_positions, HookCallback, HookWrapper, OperandClass};
 use clc_front::backend::profile::Profile;
@@ -775,11 +777,19 @@ impl<'a> Emitter<'a> {
     /// parameter has the reserved spelling `__cl_box`, so a user or `ffi`
     /// function named `box` (a handle's deleter) stays callable in its body.
     pub(super) fn emit_box_helpers(&mut self) {
-        let mut elements: BTreeMap<String, Ty> = BTreeMap::new();
-        for element in self.ownership.boxes() {
+        // Each boxed element's box recipe names how its helper releases the
+        // element.
+        let mut elements: BTreeMap<String, (Ty, Option<RecipeId>)> = BTreeMap::new();
+        for recipe in self.action.map(|plan| plan.box_helpers()).unwrap_or_default() {
+            let RecipeKind::Box { element: element_recipe } = &self.recipe(*recipe).kind else {
+                continue;
+            };
+            let TyKind::Box(element) = &self.recipe_type(*recipe).kind else {
+                continue;
+            };
             elements
                 .entry(type_key(element))
-                .or_insert_with(|| element.clone());
+                .or_insert_with(|| ((**element).clone(), *element_recipe));
         }
         let (struct_helpers, array_helpers) = self.planned_drop_helpers();
         if elements.is_empty() && struct_helpers.is_empty() && array_helpers.is_empty() {
@@ -801,7 +811,7 @@ impl<'a> Emitter<'a> {
             self.push(&format!("static inline int cl_drop_arr__{key}({parameter});"));
         }
         self.push("");
-        for (key, element) in &elements {
+        for (key, (element, element_recipe)) in &elements {
             let pointer = c_type(&Ty::raw(element.clone()), self.types);
             let element_c = declarator(element, "", self.types).trim().to_owned();
             self.push(&format!("static inline void *cl_box_alloc__{key}(void)"));
@@ -812,10 +822,8 @@ impl<'a> Emitter<'a> {
             self.push("{");
             self.push("    if (!__cl_box) { return; }");
             let place = format!("(*({pointer})__cl_box)");
-            // A boxed element's helper body is written for every boxed type
-            // the program names; no operation names its release.
-            if let Some(recipe) = self.type_recipe(element) {
-                self.emit_release(&place, recipe);
+            if let Some(recipe) = element_recipe {
+                self.emit_release(&place, *recipe);
             }
             self.push("    cl_box_free(__cl_box);");
             self.push("}");
@@ -1223,13 +1231,19 @@ impl<'a> Emitter<'a> {
                 });
                 self.emit_global_init(&module_name, &name, value);
                 // The owners the initializer took over are its plan's
-                // registered slots, in the order it registered their locals.
-                let taken: Vec<(String, Ty)> = self.init_owners[floor..].to_vec();
+                // registered slots, in the order it registered their locals;
+                // each holds the value of its slot's expression.
+                let taken: Vec<(String, Option<u32>, Ty)> = self.init_owners[floor..].to_vec();
                 if let Some(plan) = self.init_plan {
                     debug_assert_eq!(plan.registered().len(), taken.len(), "the initializer registers its plan's owners");
-                    for (slot, (owner, _)) in plan.registered().iter().zip(&taken) {
+                    for (slot, (owner, occurrence, ty)) in plan.registered().iter().zip(&taken) {
+                        debug_assert_eq!(
+                            slot.occurrence,
+                            occurrence.unwrap_or(u32::MAX),
+                            "the init local {owner} holds the value of its slot's expression"
+                        );
                         let recipe = plan.slots().iter().find(|known| known.id == *slot).and_then(|known| known.recipe);
-                        self.init_slot_owners.push((slot.clone(), owner.clone(), recipe));
+                        self.init_slot_owners.push((slot.clone(), owner.clone(), recipe, ty.clone()));
                     }
                 }
                 // An initializer's temporaries live to the end of that
@@ -1241,8 +1255,8 @@ impl<'a> Emitter<'a> {
                     self.init_owners.truncate(floor);
                     let releases = self.init_plan.map(|plan| plan.releases()).unwrap_or_default();
                     for slot in releases {
-                        if let Some((owner, recipe)) = self.init_slot_owner(slot) {
-                            self.emit_release(&owner, recipe);
+                        if let Some((owner, recipe, ty)) = self.init_slot_owner(slot) {
+                            self.emit_typed_release(&owner, recipe, &ty);
                         }
                     }
                 }
@@ -1254,8 +1268,8 @@ impl<'a> Emitter<'a> {
             self.init_owners.clear();
             let releases = self.action.map(|plan| plan.module_releases(&module_name)).unwrap_or_default();
             for slot in releases {
-                if let Some((owner, recipe)) = self.init_slot_owner(slot) {
-                    self.emit_release(&owner, recipe);
+                if let Some((owner, recipe, ty)) = self.init_slot_owner(slot) {
+                    self.emit_typed_release(&owner, recipe, &ty);
                 }
             }
             self.push("}");
@@ -1274,17 +1288,19 @@ impl<'a> Emitter<'a> {
     }
 
     /// The init local holding the owned slot `slot`, with the recipe the
-    /// plan releases the slot with.
-    fn init_slot_owner(&self, slot: &clc_front::backend::ir::SlotId) -> Option<(String, clc_front::backend::ir::RecipeId)> {
+    /// plan releases the slot with and the local's type.
+    fn init_slot_owner(&self, slot: &clc_front::backend::ir::SlotId) -> Option<(String, clc_front::backend::ir::RecipeId, Ty)> {
         self.init_slot_owners
             .iter()
-            .find(|(known, _, _)| known == slot)
-            .and_then(|(_, owner, recipe)| Some((owner.clone(), (*recipe)?)))
+            .find(|(known, _, _, _)| known == slot)
+            .and_then(|(_, owner, recipe, ty)| Some((owner.clone(), (*recipe)?, ty.clone())))
     }
 
-    /// Registers an init local whose owned value the release pass frees.
+    /// Registers an init local whose owned value the release pass frees,
+    /// with the expression whose value it holds.
     fn register_init_owner(&mut self, name: String, ty: Ty) {
-        self.init_owners.push((name, ty));
+        let occurrence = self.init_local_occurrences.get(&name).copied().flatten();
+        self.init_owners.push((name, occurrence, ty));
     }
 
     /// Notes the init local and the position, spelled `.field` and `[index]`
@@ -1300,7 +1316,7 @@ impl<'a> Emitter<'a> {
         // or keeps for the binding's view.
         let planned = self.init_move_outs.get(move_out).cloned().and_then(|(local, path)| {
             let plan = self.init_plan?;
-            let position = self.init_owners.iter().position(|(owner, _)| *owner == local);
+            let position = self.init_owners.iter().position(|(owner, _, _)| *owner == local);
             let slot = position
                 .and_then(|position| position.checked_sub(self.init_slot_base))
                 .and_then(|index| plan.registered().get(index));
@@ -1697,7 +1713,7 @@ impl<'a> Emitter<'a> {
             // walk has already moved its inner fields into this root, while a
             // sibling literal whose member widened into a view stored elsewhere
             // must stay retained or the view backing is freed.
-            if !self.init_owners.iter().any(|(owner, _)| owner == &name) {
+            if !self.init_owners.iter().any(|(owner, _, _)| owner == &name) {
                 self.register_init_owner(name.clone(), root.ty.clone());
             }
             (name, root.clone())
@@ -2172,7 +2188,7 @@ impl<'a> Emitter<'a> {
             return value.clone();
         }
         if let Some(name) = prepared_root {
-            if !self.init_owners.iter().any(|(owner, _)| owner == &name) {
+            if !self.init_owners.iter().any(|(owner, _, _)| owner == &name) {
                 self.register_init_owner(name, cursor.ty.clone());
             }
             return value.clone();
@@ -2516,6 +2532,7 @@ impl<'a> Emitter<'a> {
                 declarator(&value.ty, &name, self.types)
             ));
             let target = ArrayTarget::object(&name);
+            let outer = self.bind_init_store(value);
             match guard {
                 Some(enclosing) => {
                     self.push(&format!("    if ({enclosing}) {{"));
@@ -2526,6 +2543,7 @@ impl<'a> Emitter<'a> {
                     self.emit_fixed_array_assign_to(&target, &value.ty, value, false, false);
                 }
             }
+            self.init_store = outer;
         } else {
             match guard {
                 Some(enclosing) => {
@@ -3055,6 +3073,7 @@ impl<'a> Emitter<'a> {
                     )
                 };
                 let field_target = ArrayTarget::object(&field_c);
+                let outer = self.bind_init_store(field);
                 self.emit_fixed_array_assign_to(
                     &field_target,
                     &field_ty,
@@ -3062,6 +3081,7 @@ impl<'a> Emitter<'a> {
                     false,
                     false,
                 );
+                self.init_store = outer;
                 for move_out in move_outs {
                     self.push_init_move_out(&move_out);
                 }
@@ -3092,6 +3112,7 @@ impl<'a> Emitter<'a> {
                     else_value,
                 } = &field.kind
                 {
+                    let outer = self.bind_init_store(field);
                     self.emit_conditional_move_assign(
                         &field_c,
                         &field_ty,
@@ -3099,6 +3120,7 @@ impl<'a> Emitter<'a> {
                         then_value,
                         else_value,
                     );
+                    self.init_store = outer;
                     continue;
                 }
             }
@@ -3112,6 +3134,7 @@ impl<'a> Emitter<'a> {
                     else_value,
                 }) = projected_init_conditional(field).map(|pushed| pushed.kind)
                 {
+                    let outer = self.bind_init_store(field);
                     self.emit_conditional_move_assign(
                         &field_c,
                         &field_ty,
@@ -3119,6 +3142,7 @@ impl<'a> Emitter<'a> {
                         &then_value,
                         &else_value,
                     );
+                    self.init_store = outer;
                     continue;
                 }
             }
@@ -3130,6 +3154,41 @@ impl<'a> Emitter<'a> {
             if self.init_carries_owner(field) {
                 self.emit_arm_source_moves(field, &field_ty);
             }
+        }
+    }
+
+    /// Binds the recipes the initializer's plan records for `value` and the
+    /// values stored inside it as the ones the shared store core's releases
+    /// take while it stores `value`, and returns the binding it replaces.
+    fn bind_init_store(&mut self, value: &Value) -> Option<Vec<RecipeId>> {
+        let mut recipes = Vec::new();
+        self.init_stored_recipes(value, &mut recipes);
+        self.init_store.replace(recipes)
+    }
+
+    /// Collects the recipe the initializer's plan records for `value`, then
+    /// those of the elements, fields and arms the store core stores in turn.
+    fn init_stored_recipes(&self, value: &Value, recipes: &mut Vec<RecipeId>) {
+        let recipe = self.init_plan.zip(value.occurrence).and_then(|(plan, occurrence)| plan.release_at(occurrence));
+        if let Some(recipe) = recipe.filter(|recipe| !recipes.contains(recipe)) {
+            recipes.push(recipe);
+        }
+        match &value.kind {
+            ValueKind::ArrayLit { elements, fill } => {
+                for element in elements.iter().chain(fill.as_deref()) {
+                    self.init_stored_recipes(element, recipes);
+                }
+            }
+            ValueKind::StructLit { fields, .. } => {
+                for (_, field) in fields {
+                    self.init_stored_recipes(field, recipes);
+                }
+            }
+            ValueKind::Conditional { then_value, else_value, .. } => {
+                self.init_stored_recipes(then_value, recipes);
+                self.init_stored_recipes(else_value, recipes);
+            }
+            _ => {}
         }
     }
 

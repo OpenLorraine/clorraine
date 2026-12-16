@@ -26,7 +26,7 @@ mod recipes;
 mod stores;
 mod temps;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fmt;
 
 pub use conditionals::{deepest_field, field_work_position, FieldRange};
@@ -309,6 +309,39 @@ impl BodyPlan {
         operations.get(range.start..range.end)
     }
 
+    /// Every part's range, for the verifier: the part's site, the operation
+    /// list its owner holds (`None` when the owner is missing), the planned
+    /// site that owns it (`None` for a conditional arm), and the range.
+    pub(crate) fn part_ranges(&self) -> impl Iterator<Item = (&OperandSite, Option<&[Operation]>, Option<&OperandSite>, usize, usize)> {
+        self.parts.iter().map(|(site, range)| {
+            let (operations, owner) = match &range.owner {
+                PartOwner::Site(owner) => (self.sites.get(owner).map(Vec::as_slice), Some(owner)),
+                PartOwner::Arm(arm) => (self.arm(arm).map(|plan| plan.operations.as_slice()), None),
+            };
+            (site, operations, owner, range.start, range.end)
+        })
+    }
+
+    /// Every site's field ranges, for the verifier.
+    pub(crate) fn field_range_sites(&self) -> impl Iterator<Item = (&OperandSite, &[FieldRange])> {
+        self.field_ranges.iter().map(|(site, ranges)| (site, ranges.as_slice()))
+    }
+
+    /// Empties the range of the part at `site`, for a test that corrupts the
+    /// part index.
+    #[cfg(test)]
+    pub(crate) fn empty_part(&mut self, site: &OperandSite) {
+        if let Some(range) = self.parts.get_mut(site) {
+            range.end = range.start;
+        }
+    }
+
+    /// The sites of every part, for a test that picks one.
+    #[cfg(test)]
+    pub(crate) fn part_sites(&self) -> Vec<OperandSite> {
+        self.parts.keys().cloned().collect()
+    }
+
     /// The plan of the leaf arm at `site` of a planned conditional.
     pub fn arm(&self, site: &OperandSite) -> Option<&ArmPlan> {
         (0..site.path.len()).rev().find_map(|depth| {
@@ -445,8 +478,8 @@ pub struct ActionPlan {
     initializers: Vec<InitializerPlan>,
     module_releases: Vec<(String, Vec<SlotId>)>,
     recipes: Vec<Recipe>,
-    index: HashMap<Ty, RecipeId>,
     helpers: Vec<HelperKey>,
+    boxes: Vec<RecipeId>,
     forms: ParameterForms,
 }
 
@@ -516,22 +549,17 @@ impl ActionPlan {
         &self.recipes
     }
 
-    /// The recipe the plan built for the concrete type `ty`, the one every
-    /// planned release of a value of that type names; a nullable type shares
-    /// its non-null form's recipe. `None` when the plan built none: the
-    /// program releases no value of the type.
-    pub fn recipe_of(&self, ty: &Ty) -> Option<RecipeId> {
-        self.index.get(ty).copied().or_else(|| {
-            ty.nullable
-                .then(|| Ty { kind: ty.kind.clone(), nullable: false })
-                .and_then(|plain| self.index.get(&plain).copied())
-        })
-    }
-
     /// The generated release helpers: structs first, then fixed arrays, each
     /// family in type-key order.
     pub fn helpers(&self) -> &[HelperKey] {
         &self.helpers
+    }
+
+    /// The box recipe of every boxed element type the program names, whose
+    /// allocation and release helpers the unit writes: each releases its
+    /// element by the box recipe's element recipe.
+    pub fn box_helpers(&self) -> &[RecipeId] {
+        &self.boxes
     }
 }
 
@@ -622,7 +650,7 @@ pub fn plan(
         bodies.push(planner.plan()?);
     }
     let planned = initializers::plan(loaded, sema, ownership, &builder, &mut table)?;
-    sized_recipes(ownership, &builder, &mut table)?;
+    let boxes = sized_recipes(ownership, &builder, &mut table)?;
     let forms = parameter_forms(types, loaded, ownership, program);
     for (body, plan) in program.bodies().iter().zip(&bodies) {
         let graph = &ownership.functions[body.function()];
@@ -641,32 +669,43 @@ pub fn plan(
         initializers: planned.initializers,
         module_releases: planned.modules,
         recipes: table.recipes,
-        index: table.index,
         helpers: table.helpers,
+        boxes,
         forms,
     })
 }
 
 /// Builds, after every body and initializer, the recipes the generated
-/// helpers spell: every type released through a helper and every boxed
-/// element, whose helper bodies the unit writes whether or not a planned
-/// operation names them, then every other type the helper plan sized.
+/// helpers spell: every type released through a helper and the box of every
+/// boxed element, whose helper bodies the unit writes whether or not a
+/// planned operation names them, then every other type the helper plan
+/// sized. Returns the box recipes, one per boxed element.
 ///
 /// # Errors
 ///
 /// A helper or boxed element that holds a handle whose deleter cannot be
 /// named is a planning error.
-fn sized_recipes(ownership: &OwnershipOutput, builder: &recipes::Builder<'_>, table: &mut recipes::RecipeTable) -> Result<(), PlanningError> {
+fn sized_recipes(
+    ownership: &OwnershipOutput,
+    builder: &recipes::Builder<'_>,
+    table: &mut recipes::RecipeTable,
+) -> Result<Vec<RecipeId>, PlanningError> {
     let helpers: Vec<Ty> = table.sized.iter().filter(|(_, helper)| *helper).map(|(ty, _)| ty.clone()).collect();
-    let boxes = ownership.monomorphization.boxes().iter().filter(|ty| !types::contains_param(ty) && !ty.is_unknown());
-    for ty in helpers.iter().chain(boxes) {
-        builder.recipe(table, ty);
+    let elements = ownership.monomorphization.boxes().iter().filter(|ty| !types::contains_param(ty) && !ty.is_unknown());
+    let mut boxes = Vec::new();
+    for (ty, boxed) in helpers.iter().map(|ty| (ty, false)).chain(elements.map(|ty| (ty, true))) {
+        let recipe = if boxed { builder.recipe(table, &Ty::boxed(ty.clone())) } else { builder.recipe(table, ty) };
         if let Some(handle) = table.missing_deleter.take() {
             return Err(PlanningError {
                 function: format!("the release helper of {}", ty.display()),
                 site: None,
                 message: format!("the handle {handle} has no deleter to release it with"),
             });
+        }
+        if let (true, Some(recipe)) = (boxed, recipe) {
+            if !boxes.contains(&recipe) {
+                boxes.push(recipe);
+            }
         }
     }
     let rest: Vec<Ty> = table.sized.iter().filter(|(_, helper)| !*helper).map(|(ty, _)| ty.clone()).collect();
@@ -676,7 +715,7 @@ fn sized_recipes(ownership: &OwnershipOutput, builder: &recipes::Builder<'_>, ta
         // written: a deleter it cannot name decides nothing.
         table.missing_deleter = None;
     }
-    Ok(())
+    Ok(boxes)
 }
 
 /// The passing-form table of a program: every struct type it declares or

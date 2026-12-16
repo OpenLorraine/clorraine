@@ -35,6 +35,7 @@ mod changes;
 mod cleanup;
 mod flow;
 mod init;
+mod indexes;
 mod init_exprs;
 mod ops;
 mod reads;
@@ -52,6 +53,8 @@ mod seeds_review;
 mod seeds_init;
 #[cfg(test)]
 mod seeds_records;
+#[cfg(test)]
+mod seeds_indexes;
 #[cfg(test)]
 mod seeds_parts;
 #[cfg(test)]
@@ -321,7 +324,11 @@ fn verify_body(
     let graph = &ownership.functions[body.function()];
     let slots = body.slots(context, graph);
     let checker = flow::Checker::new(label(body), graph, body, plan, slots, context.types).with_sema(sema);
-    checker.run(recipes)
+    checker.run(recipes)?;
+    // The flow check reads the indexed parts through bounds-checked lookups,
+    // so a defect in the operations themselves is reported as that defect;
+    // an index that names the wrong operations is reported here.
+    indexes::check(&label(body), plan)
 }
 
 /// The name a report gives a body.

@@ -137,7 +137,7 @@ impl<'a> Emitter<'a> {
                 let fill = self.value_plan(value);
                 let fill_site = self.sites.site(value).cloned();
                 if let (false, Some(recipe)) = (adopting, fill.and_then(|ops| super::plan::released_recipe(ops, |_| true))) {
-                    self.emit_reassigned_materialize_drop(*temp, destination.as_ref(), recipe);
+                    self.emit_reassigned_materialize_drop(*temp, destination.as_ref(), recipe, &inner_ty);
                 }
                 // A deferred `len` effect needs the statement-form release for
                 // a fresh growable container, which has no C expression form.
@@ -392,7 +392,8 @@ impl<'a> Emitter<'a> {
                     // value, so the consumer's own cleanup is the sole owner:
                     // releasing the carrier here would free the consumer's
                     // storage again when the guarded statement re-executes.
-                    self.emit_reassigned_materialize_drop(*temp, destination.as_ref(), recipe);
+                    let inner_ty = self.resolved_value_ty(inner);
+                    self.emit_reassigned_materialize_drop(*temp, destination.as_ref(), recipe, &inner_ty);
                 }
                 self.emit_conditional_drop_hoists(inner);
             }
@@ -476,6 +477,7 @@ impl<'a> Emitter<'a> {
         temp: Option<clc_front::backend::ir::TempId>,
         destination: Option<&clc_front::backend::ir::Place>,
         recipe: clc_front::backend::ir::RecipeId,
+        ty: &Ty,
     ) {
         let text = match destination {
             Some(place) => self.place(place),
@@ -488,7 +490,7 @@ impl<'a> Emitter<'a> {
                 })
             }
         };
-        self.emit_release(&text, recipe);
+        self.emit_typed_release(&text, recipe, ty);
     }
 
     /// Whether a fill's planned operations empty the moved-out `place`.
@@ -1978,6 +1980,7 @@ impl<'a> Emitter<'a> {
                     // is the sole owner.
                     if !*adopting {
                         let recipe = fill.and_then(|ops| super::plan::released_recipe(ops, |_| true));
+                        debug_assert!(recipe.is_none_or(|recipe| self.releases_type(recipe, &inner_ty)), "a re-fill releases its value's recipe");
                         if let Some(drop) = recipe.and_then(|recipe| self.release_expr_text(&destination, recipe)) {
                             // A release with no work renders the explicit
                             // no-effect marker; a bare `0` comma operand warns
@@ -2027,6 +2030,7 @@ impl<'a> Emitter<'a> {
                     }
                     let recipe = fill.and_then(|ops| super::plan::released_recipe(ops, |_| true));
                     if let (false, Some(recipe)) = (*adopting, recipe) {
+                        debug_assert!(self.releases_type(recipe, &inner_ty), "a re-fill releases its value's recipe");
                         if let Some(drop) = self.release_expr_text(&destination, recipe) {
                             out.push(drop);
                         }

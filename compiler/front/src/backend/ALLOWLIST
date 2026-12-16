@@ -1056,6 +1056,8 @@ member ir backend::ir::ActionPlan::bodies
 
 member ir backend::ir::ActionPlan::bodies_mut
 
+member ir backend::ir::ActionPlan::box_helpers
+
 member ir backend::ir::ActionPlan::helpers
 
 member ir backend::ir::ActionPlan::initializers
@@ -1063,8 +1065,6 @@ member ir backend::ir::ActionPlan::initializers
 member ir backend::ir::ActionPlan::initializers_mut
 
 member ir backend::ir::ActionPlan::module_releases
-
-member ir backend::ir::ActionPlan::recipe_of
 
 member ir backend::ir::ActionPlan::recipes
 

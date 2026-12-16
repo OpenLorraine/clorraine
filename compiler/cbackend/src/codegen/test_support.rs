@@ -5,7 +5,7 @@
 //! reach the emitter only through these functions, which take facade views
 //! and return plain data, so no emitter type or method crosses the crate.
 
-use clc_front::backend::ir::{ActionPlan, ParameterForms};
+use clc_front::backend::ir::{ActionPlan, ParameterForms, RecipeId};
 use clc_front::backend::profile::Profile;
 use clc_front::backend::types::Ty;
 use clc_front::backend::{Lowered, Reports, Types};
@@ -34,6 +34,10 @@ fn spelling(types: Types<'_>) -> super::types::Spelling<'_> {
 /// The expression form that releases a value of each queried type held in
 /// `place`, spelled from the recipes of the program's forced or ordinary
 /// plan; `None` where the recipe has none or the plan built none.
+///
+/// The query names types, so each is matched against the plan's own recipe
+/// list here; the emitter itself only spells the recipes planned operations
+/// name.
 pub fn drop_expr_texts(
     program: Lowered<'_>,
     profile: Profile,
@@ -46,7 +50,16 @@ pub fn drop_expr_texts(
         return vec![None; types.len()];
     };
     let emitter = planned(program, &plan, profile, reports);
-    types.iter().map(|ty| emitter.release_expr_text(place, emitter.type_recipe(ty)?)).collect()
+    let recipes = plan.recipes();
+    let find = |ty: &Ty| recipes.iter().position(|recipe| recipe.ty == *ty);
+    types
+        .iter()
+        .map(|ty| {
+            let plain = Ty { kind: ty.kind.clone(), nullable: false };
+            let id = find(ty).or_else(|| find(&plain))?;
+            emitter.release_expr_text(place, RecipeId(u32::try_from(id).ok()?))
+        })
+        .collect()
 }
 
 /// The keys of the struct and fixed-array release helpers the program's

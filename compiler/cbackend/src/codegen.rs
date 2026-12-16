@@ -228,11 +228,11 @@ pub(super) struct Emitter<'a> {
     /// and continues across user function bodies, so each emitted name is
     /// distinct within its function.
     pub(super) init_templates: usize,
-    /// The owning init locals of the current init function, in creation order.
-    ///
-    /// The release pass frees them in reverse order at the init function's
-    /// end; a local an untaken path left zero drops nothing.
-    pub(super) init_owners: Vec<(String, Ty)>,
+    /// The owning init locals of the current init function, in the order
+    /// they were taken over, each with the initializer expression, by its
+    /// number in source pre-order, whose value it holds, and the local's
+    /// type.
+    pub(super) init_owners: Vec<(String, Option<u32>, Ty)>,
     /// The init local and the position each move-out statement empties.
     pub(super) init_move_outs: BTreeMap<String, (String, String)>,
     /// The initializer expression, by its number in source pre-order, whose
@@ -242,8 +242,14 @@ pub(super) struct Emitter<'a> {
     /// owner.
     pub(super) init_slot_base: usize,
     /// The init local that holds each owned slot the module's initializers
-    /// took over, with the recipe the plan releases the slot with.
-    pub(super) init_slot_owners: Vec<(clc_front::backend::ir::SlotId, String, Option<clc_front::backend::ir::RecipeId>)>,
+    /// took over, with the recipe the plan releases the slot with and the
+    /// local's type.
+    pub(super) init_slot_owners: Vec<(clc_front::backend::ir::SlotId, String, Option<clc_front::backend::ir::RecipeId>, Ty)>,
+    /// The recipes the initializer's plan records for the value the shared
+    /// store core is storing and the values stored inside it, which its
+    /// releases take: an initializer has no per-store operations. `None`
+    /// outside such a store.
+    pub(super) init_store: Option<Vec<clc_front::backend::ir::RecipeId>>,
     /// Init locals that hold a store-needing struct literal.
     ///
     /// A view destination that reads one member of such a literal moves the
@@ -565,6 +571,7 @@ impl<'a> Emitter<'a> {
             init_local_occurrences: BTreeMap::new(),
             init_slot_base: 0,
             init_slot_owners: Vec::new(),
+            init_store: None,
             init_literal_locals: BTreeSet::new(),
             init_global_literals: Vec::new(),
             init_retain_owners: false,

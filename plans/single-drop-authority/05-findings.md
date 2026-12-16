@@ -4258,3 +4258,130 @@ emitted C and check them against inventories derived from the program text in
 both helper modes, with C mutations a missing, extra or uncalled helper fails.
 For deep chains only the documented 32-field inline bound is asserted, not the
 helpers' exact placement.
+
+## Phase 6 review fixes
+
+Start: HEAD `baef73ea` (6.2.6 = `d409b90b`); the AC3 ruling (`16bce3a5`)
+landed during the work. The correctness review's seven minor findings and
+the ruling that removes `ActionPlan::recipe_of` from the facade.
+
+### `recipe_of` removed (RD-02 AC3)
+
+`ActionPlan::recipe_of` and the plan's type index are gone. Its four uses:
+
+1. **Box helper bodies.** The plan builds the `Box<T>` recipe of every boxed
+   element and lists them (`ActionPlan::box_helpers`). Each helper pair is
+   written from that list, and the body releases the element by the box
+   recipe's element recipe.
+2. **Initializer store core.** Initializer code that hands a value to the
+   shared store core binds the recipes its plan records for that value and
+   for the elements, fields and arms stored inside it (`release_at` of each
+   occurrence): the three field stores of `emit_init_literal_fields` and
+   the fixed-array fill of `materialize_init_local`. A store-core release
+   with no operation takes the bound recipe of the released storage's type.
+   A debug assertion requires a binding for every such release inside an
+   initializer, and another that none happens inside a body.
+3. **Owned array literal stored into a field still being built (RV6-004).**
+   The plan already names this release. A fixed-array field's store
+   releases its destination, and for a literal staged before the store that
+   destination is `Target::Saved(0)`, which the emitter's target filter left
+   out. The emitter now accepts it and writes nothing the plan did not
+   release. The earlier ledger was inaccurate about the four jobs that
+   reached the fallback: only `approved_corrections_spec_test-23` is a body
+   (the staged literal). The other three (`cleanup_shapes_runtime_spec_test`
+   44 and 47, `evaluation_order_and_temporaries_impl_test-18`) are
+   initializers and now go through item 2.
+4. **Test support.** `drop_expr_texts` matches each queried type against
+   the plan's own recipe list inside test support, so the facade is not
+   widened. Only `codegen_internals_impl_test` calls it; no spec test's
+   call shape forces a type query.
+
+Facade: `-ActionPlan::recipe_of`, `+ActionPlan::box_helpers` (both `ir`).
+The counts are unchanged (ir 641, order 30, printer 394; non-IR 424).
+
+**Recipe-type assertion.** The earlier ledger claimed the assertion
+covered "every chosen recipe". In fact it ran only in
+`emit_planned_release`, and it compared against `recipe_of`. Now one entry
+(`emit_typed_release`) checks that the recipe's own type is the released
+value's type, with no facade accessor. Every top-level release goes through
+it:
+
+- planned releases;
+- place releases: scope drops, reassigned targets, statement and return
+  temporaries;
+- discards and superseded results;
+- materialization refills, in both statement and expression form;
+- initializer slot releases (the owner's type now travels with it).
+
+Field, element and buffer releases spelled from the parent recipe's ids are
+not checked separately.
+
+### Findings
+
+- **RV6-001.** An owned conditional's arm source is zeroed only where the
+  arm's plan, or else the nested value's part, empties it. In a module
+  initializer, the plan's emptyings decide.
+- **RV6-002.** An exit, and the normal end of a scope, now run their
+  planned `ExitCleanup.steps` in order, mapped to the scope's actions.
+  Before switching, a scan of 10,688 jobs showed that steps and the written
+  actions agree exactly at every exit (1,170) and scope end (14,268). A
+  ladder rung is shared by every exit that jumps to it, so it still runs
+  the scope's whole action list. A debug assertion at each jump requires
+  the exit's planned steps to equal that list, newest first, and a debug
+  assertion requires every exit to have its planned cleanup.
+- **RV6-003.** Each registered initializer owner carries the expression
+  occurrence whose value it holds, and the pairing with the plan's slots
+  asserts that each owner's occurrence is its slot's.
+- **RV6-005.** New verifier check (`verify/indexes.rs`, run after the flow
+  check):
+  - every part range lies inside its owner's operation list;
+  - a part starts where its previous sibling in the same list ends;
+  - nested parts lie inside their enclosing part, which ends with its last
+    nested part;
+  - every field range lies inside its site's list and equals that field's
+    part range.
+
+  The seed `seeds_indexes::an_emptied_part_range_is_reported` empties each
+  of the 10 parts of a field-by-field literal store (literal fields,
+  elements, a conditional field) one at a time; each is reported. Without
+  the check the first one, `[0, 0]`, verifies clean. The check runs after
+  the flow check because two existing seeds remove arm operations, which
+  also shifts the index. Their flow defect is reported first, as before.
+- **RV6-006.** A `Move` whose plan is `[NoWork]` is the planner's answer
+  for an owned value moved into the place that already holds it. The
+  emitter now writes nothing for it, explicitly, instead of counting it as
+  owned for the self-copy skip and the address comparison.
+
+### Evidence
+
+Release `7dd889ed…`, debug `c5494c57…` (`build/tmp/p6r`):
+
+- `make emission-diff BASE=c84cfc85`: 2,133 jobs (default 948, forced
+  helpers 948, json 237), 2,133 identical, 0 differing, 0 panics.
+- `cdiff.py` against the frozen release, both helper modes: 10,664 jobs,
+  0 differ.
+- Frozen sweeps, verifier only (debug, every new assertion active):
+  embedded 10,664 (0: 6,438, 1: 4,226), 0 failing; corpus 2,133
+  (0: 587, 1: 1,537, 2: 9), 0 internal errors; fuzz 0-255 2,048
+  (0: 1,536, 1: 512), 0 internal errors.
+- `make drop-helpers`: all legs passed. ASan `codegen_run_spec_test` 54/54,
+  `corpus_spec_test` 6/6, `array_value_integrity_spec_test` 42/42,
+  `deep_type_walks_spec_test` 76/76, `run_fault_spec_test` 6/6;
+  `fuzz-smoke` 30 cases, 0 failures; `corpus-amiga` all match;
+  `run-fault-amiga` 16 + 15 match.
+- Debug and `--release`:
+  - ST-05 15/15, ST-12 75/75;
+  - `ir_verifier_spec_test` 26/26;
+  - `cleanup_shapes_runtime_spec_test` 6/6 (1 ignored);
+  - `backend_boundary_spec_test` 67/67;
+  - `drop_boundary_spec_test` 11/11;
+  - `codegen_run_spec_test` 54/54, `corpus_spec_test` 6/6;
+  - `deep_type_walks_spec_test` 76/76, `array_value_integrity_spec_test`
+    42/42;
+  - `module_initializer_integrity_spec_test` 66/66;
+  - `concrete_actions_spec_test` 26/26, `concrete_actions_impl_test` 25/25.
+- `clc-front` unit tests 612/612.
+- `cargo test --workspace --no-fail-fast` (debug): 6,119 passed, 3 failed
+  (`editor_sources_spec_test`, `vamos`), 11 ignored.
+
+Known limitations: unchanged (no user-visible behavior changed).

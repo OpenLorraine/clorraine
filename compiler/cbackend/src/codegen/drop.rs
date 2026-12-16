@@ -27,22 +27,33 @@ impl<'a> Emitter<'a> {
     /// a local in a loop body, whose per-iteration cleanup runs on each pass.
     pub(super) fn emit_place_release(&mut self, place: &Place, recipe: RecipeId) {
         let c_name = self.place(place);
-        self.emit_release(&c_name, recipe);
+        let ty = self.resolved_place_ty(place);
+        self.emit_typed_release(&c_name, recipe, &ty);
+    }
+
+    /// Emits the release `recipe` of `c_name`, which holds a value of `ty`:
+    /// the outermost release of a value, whose recipe a planned operation or
+    /// record names.
+    pub(super) fn emit_typed_release(&mut self, c_name: &str, recipe: RecipeId, ty: &Ty) {
+        debug_assert!(self.releases_type(recipe, ty), "the release of {c_name} names the recipe of its value's type");
+        self.emit_release(c_name, recipe);
     }
 
     /// Emits the release of `c_name` with the recipe a planned operation of
     /// the store or statement being written names. The stores the shared
     /// store core writes for a module initializer have no operations of their
-    /// own; there the release takes the recipe the plan built for `ty`.
+    /// own; there the release takes a recipe the initializer's plan records
+    /// for the value being stored.
     pub(super) fn emit_planned_release(&mut self, c_name: &str, recipe: Option<RecipeId>, ty: &Ty) {
         match recipe {
-            Some(recipe) => {
-                debug_assert_eq!(Some(recipe), self.type_recipe(ty), "a planned release names the recipe of its value's type");
-                self.emit_release(c_name, recipe);
-            }
+            Some(recipe) => self.emit_typed_release(c_name, recipe, ty),
             None => {
                 debug_assert!(self.body_plan.is_none(), "a release in a body names its planned recipe");
-                if let Some(recipe) = self.type_recipe(ty) {
+                debug_assert!(self.init_plan.is_none() || self.init_store.is_some(), "an initializer store releases a recipe its plan records");
+                // The recipe of the stored value, or of the element, row or
+                // arm inside it, whose storage this release empties.
+                let recipe = self.init_store.iter().flatten().copied().find(|recipe| self.releases_type(*recipe, ty));
+                if let Some(recipe) = recipe {
                     self.emit_release(c_name, recipe);
                 }
             }
@@ -93,21 +104,13 @@ impl<'a> Emitter<'a> {
     }
 
     /// True when the planned recipe `recipe` releases a value of `ty`.
-    fn releases_type(&self, recipe: RecipeId, ty: &Ty) -> bool {
+    pub(super) fn releases_type(&self, recipe: RecipeId, ty: &Ty) -> bool {
         let plain = |ty: &Ty| Ty { kind: ty.kind.clone(), nullable: false };
         plain(&self.recipe(recipe).ty) == plain(&self.substitute(ty))
     }
 
-    /// The recipe the plan built for a value of `ty`, for a release no
-    /// planned operation names: a store a module initializer writes through
-    /// the shared store core, a boxed element's helper body, and test
-    /// support.
-    pub(super) fn type_recipe(&self, ty: &Ty) -> Option<RecipeId> {
-        self.action?.recipe_of(&self.substitute(ty))
-    }
-
     /// The recipe `id` of the plan.
-    fn recipe(&self, id: RecipeId) -> &'a Recipe {
+    pub(super) fn recipe(&self, id: RecipeId) -> &'a Recipe {
         &self.action.expect("a release spells a planned recipe").recipes()[id.0 as usize]
     }
 

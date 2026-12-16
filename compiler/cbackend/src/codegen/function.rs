@@ -701,6 +701,12 @@ impl<'a> Emitter<'a> {
                 }
                 let target_c = self.place(target);
                 let source_c = self.place(source);
+                // The plan answers a move of an owned value into the very
+                // place that holds it with no work: the value is already
+                // where it belongs, so nothing is written.
+                if matches!(self.statement_plan(), Some([Operation::NoWork])) {
+                    return;
+                }
                 // A source reached through a run-time element may name the
                 // destination slot itself (`w.items[i].name = w.items[j].name`
                 // with `i == j`). The move must not empty the source when it is
@@ -708,7 +714,7 @@ impl<'a> Emitter<'a> {
                 // addresses first and treats an equal pair as a self-copy. An
                 // identical object text is already a self-copy and needs no
                 // emitted comparison at all.
-                let owned = self.planned_only(self.statement_plan().map(|ops| super::plan::clears(ops) || matches!(ops, [Operation::NoWork])));
+                let owned = self.planned_only(self.statement_plan().map(super::plan::clears));
                 let runtime_source = owned
                     && source.projections.iter().any(|projection| {
                         matches!(projection, ir::Projection::ElementTemp(_))
@@ -998,7 +1004,7 @@ impl<'a> Emitter<'a> {
                         ));
                         self.emit_struct_literal_fields(&dest, &ty, fields);
                         if let Some(recipe) = self.discard_release_recipe() {
-                            self.emit_release(&dest, recipe);
+                            self.emit_typed_release(&dest, recipe, &ty);
                         }
                         self.push("    }");
                         return;
@@ -1042,7 +1048,7 @@ impl<'a> Emitter<'a> {
                         self.push(&format!("        {call};"));
                         self.push(&format!("        (void)({dest});"));
                         if let Some(recipe) = self.discard_release_recipe() {
-                            self.emit_release(&dest, recipe);
+                            self.emit_typed_release(&dest, recipe, &ty);
                         }
                         self.push("    }");
                         return;
@@ -1061,7 +1067,7 @@ impl<'a> Emitter<'a> {
                             self.closure_call_with_destination(callable, args, Some(&dest));
                         self.push(&format!("        {call};"));
                         if let Some(recipe) = self.discard_release_recipe() {
-                            self.emit_release(&dest, recipe);
+                            self.emit_typed_release(&dest, recipe, &ty);
                         }
                         self.push("    }");
                         return;
@@ -1117,7 +1123,7 @@ impl<'a> Emitter<'a> {
                                 else_value,
                             );
                             if let Some(recipe) = self.discard_release_recipe() {
-                                self.emit_release(&dest, recipe);
+                                self.emit_typed_release(&dest, recipe, &ty);
                             } else {
                                 self.push(&format!("        (void)({dest});"));
                             }
@@ -2022,16 +2028,15 @@ impl<'a> Emitter<'a> {
                     self.push("    }");
                 } else {
                     // An owned array literal stored element by element first
-                    // releases the destination's old elements. A field of a
-                    // literal being built field by field has fresh storage
-                    // and no planned release; the release of its empty
-                    // elements takes the recipe of the array's type.
-                    let recipe = self
-                        .planned_release_recipe(|target| matches!(target, Target::Place(_) | Target::Pointee(_)), ty)
-                        .or_else(|| self.type_recipe(ty));
-                    if let Some(recipe) = recipe {
-                        self.emit_release(&target.text, recipe);
-                    }
+                    // releases the destination's old elements, as its plan
+                    // says; a field of a literal staged before the store
+                    // releases the staging slot's field, which is still
+                    // empty.
+                    let recipe = self.planned_release_recipe(
+                        |target| matches!(target, Target::Place(_) | Target::Pointee(_) | Target::Saved(_)),
+                        ty,
+                    );
+                    self.emit_planned_release(&target.text, recipe, ty);
                     self.emit_array_assign_to(target, ty, elements, fill, false);
                 }
             } else {
@@ -2426,7 +2431,7 @@ impl<'a> Emitter<'a> {
         self.push("    }");
         if let Some(target) = &target {
             if let Some(recipe) = self.discard_release_recipe() {
-                self.emit_release(&target.text, recipe);
+                self.emit_typed_release(&target.text, recipe, ty);
             }
         }
         if needs_dest {
@@ -3457,9 +3462,18 @@ impl<'a> Emitter<'a> {
             }
             self.push("    } else {");
         }
-        // A module initializer empties only the positions of its own slots
-        // that its plan empties.
-        let planned_source = self.init_plan.is_none() || self.body_plan.is_some() || self.init_empties(arm);
+        // A source is emptied where its plan empties it: in a body, the
+        // operations of the arm or the nested value being moved; in a module
+        // initializer, the plan's emptyings of its own slots.
+        let planned_source = match (self.body_plan, self.init_plan) {
+            (Some(_), _) => self.planned_only(
+                self.arm_plan(arm)
+                    .map(|plan| super::plan::clears(&plan.operations))
+                    .or_else(|| self.part_plan(arm).map(super::plan::clears)),
+            ),
+            (None, Some(_)) => self.init_empties(arm),
+            (None, None) => true,
+        };
         match &arm.kind {
             ValueKind::Place(place) if planned_source => {
                 let source = self.value(arm);

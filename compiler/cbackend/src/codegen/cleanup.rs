@@ -5,9 +5,9 @@
 //! last registered drop or `defer` runs first and the two kinds interleave
 //! exactly as the checker registered them. A scope outside a loop takes a rung
 //! of the function-end ladder only when an early edge actually leaves it; every
-//! other scope runs its cleanup inline. Each exit's planned cleanup says which
-//! `defer` blocks its path reached, and each scope drop's plan says whether it
-//! releases. This module also owns the block walk that decides which cleanup
+//! other scope runs its cleanup inline. Each exit's planned cleanup lists the
+//! drops and `defer` blocks its path runs, in order, and each scope drop's
+//! plan says whether it releases. This module also owns the block walk that decides which cleanup
 //! an edge carries and the terminators that leave a function.
 
 use std::collections::BTreeSet;
@@ -163,7 +163,7 @@ impl<'a> Emitter<'a> {
                     // fall-through path, so it happens for every scope and not
                     // only for an edge that jumps into the ladder.
                     // The normal end of a scope has run every registration in it.
-                    let outer_at = self.cleanup_at.take();
+                    let outer_at = self.cleanup_at.replace((id, index));
                     self.emit_scope_inline(*scope, ctx);
                     self.cleanup_at = outer_at;
                 }
@@ -181,6 +181,7 @@ impl<'a> Emitter<'a> {
                     let all_reached = self.all_defers_reached(*scope, (id, index));
                     if !jump_out && !running && all_reached && self.labels.contains_key(scope) {
                         if !edge_scopes.contains(scope) {
+                            debug_assert!(self.rung_matches_plan(*scope, (id, index)), "a rung runs the exit's planned cleanup");
                             edge_scopes.push(*scope);
                             edge_markers.push((*scope, index));
                         }
@@ -260,6 +261,7 @@ impl<'a> Emitter<'a> {
                             self.cleanup_at = None;
                         }
                     } else if !edge_scopes.contains(scope) {
+                        debug_assert!(self.rung_matches_plan(*scope, (id, index)), "a rung runs the exit's planned cleanup");
                         edge_scopes.push(*scope);
                     }
                 }
@@ -368,31 +370,34 @@ impl<'a> Emitter<'a> {
         self.push(&format!("#line {line} \"{path}\""));
     }
 
-    /// Runs a list of cleanup actions in reverse registration order.
+    /// Runs a scope's cleanup actions.
     ///
-    /// Drops and `defer` entries interleave exactly as the checker registered
-    /// them, and the whole list runs backwards, so the last registered cleanup
-    /// runs first. Running drops and defers as one reversed list is what honours
-    /// the single reverse-registration cleanup order. `ctx` is the ambient flow
-    /// context at the cleanup site, threaded into a deferred copy so its
-    /// out-edges print as the enclosing loop's edges.
+    /// An exit or a scope end runs the cleanup its plan lists for it: the
+    /// drops and `defer` blocks its path reached, in the planned order (the
+    /// reverse of registration, so the last registered cleanup runs first).
+    /// A ladder rung is shared by every exit that jumps to it and runs the
+    /// whole list backwards; an exit only jumps to a rung whose list its plan
+    /// matches. `ctx` is the ambient flow context at the cleanup site,
+    /// threaded into a deferred copy so its out-edges print as the enclosing
+    /// loop's edges.
     fn emit_actions(&mut self, actions: &[(u32, Action)], scope: usize, ctx: FlowContext) {
-        for (position, (_, action)) in actions.iter().enumerate().rev() {
+        let positions: Vec<usize> = match self.cleanup_at {
+            Some(at) => {
+                let planned = self.exit_cleanup(scope, at);
+                debug_assert!(planned.is_some(), "an exit runs its planned cleanup");
+                // A scope re-entered from its own running cleanup holds only
+                // the actions older than the running one, so a step past them
+                // has already run.
+                planned
+                    .map(|cleanup| cleanup.steps.iter().filter_map(|step| step_position(actions, step)).collect())
+                    .unwrap_or_default()
+            }
+            None => (0..actions.len()).rev().collect(),
+        };
+        for position in positions {
             self.cleanup_frames.push(CleanupFrame { scope, position });
-            match action {
+            match &actions[position].1 {
                 Action::Defer(root, end) => {
-                    // An exit runs only the `defer` blocks its path registered,
-                    // as its planned cleanup lists them.
-                    let order = actions[position].0;
-                    if let Some(at) = self.cleanup_at {
-                        let planned = self.exit_cleanup(scope, at).map(|cleanup| {
-                            cleanup.steps.iter().any(|step| matches!(step, ir::CleanupStep::Defer { order: run, .. } if *run == order))
-                        });
-                        if !self.planned_only(planned) {
-                            self.cleanup_frames.pop();
-                            continue;
-                        }
-                    }
                     // The deferred body's own exits are decided by its own
                     // statements, not by the exit that runs it.
                     let outer_at = self.cleanup_at.take();
@@ -412,6 +417,17 @@ impl<'a> Emitter<'a> {
             }
             self.cleanup_frames.pop();
         }
+    }
+
+    /// True when the planned cleanup of the exit that leaves `scope` at `at`
+    /// is the scope's whole action list, newest first: what its ladder rung
+    /// runs.
+    fn rung_matches_plan(&self, scope: usize, at: (BlockId, usize)) -> bool {
+        let actions = self.scope_actions.get(&scope).map(Vec::as_slice).unwrap_or_default();
+        self.exit_cleanup(scope, at).is_some_and(|cleanup| {
+            cleanup.steps.len() == actions.len()
+                && cleanup.steps.iter().map(|step| step_position(actions, step)).eq((0..actions.len()).rev().map(Some))
+        })
     }
 
     /// True when the planned cleanup of the exit that leaves `scope` at `at`
@@ -781,7 +797,8 @@ impl<'a> Emitter<'a> {
             self.deferred_result_store = true;
         }
         if let (true, Some(Some(continuation))) = (self.planned_only(release), continuation) {
-            self.emit_release(result, continuation.recipe);
+            let ret_ty = self.return_ty.clone();
+            self.emit_typed_release(result, continuation.recipe, &ret_ty);
         }
     }
 
@@ -1130,4 +1147,14 @@ fn scope_depth(function: &ir::Function, scope: usize) -> usize {
         current = parent;
     }
     depth
+}
+
+/// The position in `actions` of the cleanup `step` names, when the list
+/// holds it.
+fn step_position(actions: &[(u32, Action)], step: &ir::CleanupStep) -> Option<usize> {
+    actions.iter().position(|(order, action)| match (step, action) {
+        (ir::CleanupStep::Drop(site), Action::Drop(_, known)) => site == known,
+        (ir::CleanupStep::Defer { order: run, .. }, Action::Defer(..)) => run == order,
+        _ => false,
+    })
 }
