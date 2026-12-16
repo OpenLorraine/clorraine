@@ -5355,7 +5355,7 @@ both helper modes); notes in `build/tmp/p7t/p7-triage.md`.
 
 - **Fixed and closed (owner-approved), each with its pinning test:** #183,
   #291, #303, #304, #305, #322, #324, #330, #333, #335.
-- **Partly fixed, open with narrowed rows:** #129, #306, #323, #325, #329
+- **Partly fixed, open with narrowed rows:** #129, #306, #323 (no user-visible row), #325, #329
   (its residual moves with the initializer-move work in #337), #119 (the
   #291 correction had turned its escaping shapes into a use-after-free; fixed
   in `6e5114d6` and `7460ce55`, the leak remains; the unsafe callee route is
@@ -5574,3 +5574,47 @@ Known limitations: unchanged (measurement only; no code or behaviour change).
 - Compiler cost has no threshold (AR-07/AR-08); the growth is filed as #340
   with a known-limitations row. The phase 6 audit measured the wrapper
   workload at about 405 MB at `c84cfc85` too, so it predates the switch.
+
+### Re-batch reasons (7.2.1, AC8)
+
+Every open issue the triage kept, with its batch on the delivery project
+(`Release` Later; `Batch` as listed, `Unscheduled` for Later) and the reason
+G2's drop authority does not remove its cause.
+
+| Issue | Batch | Reason |
+|---|---|---|
+| #108 | G3 | an initializer's view binding keeps a temporary's other fields; they need owners in the lowered initializer, not a different drop |
+| #109 | Later | which owners a retained initializer view points into is a view-backing question |
+| #110 | G3 | an initializer temporary inside a `take` argument has no owner; the A-normal-form lowering gives it one |
+| #140 | Later | a module raw pointer into an initializer temporary is a pointer/view escape |
+| #115 | G3 | a fresh struct read on a short-circuit right side has no statement owner |
+| #117 | G3 | a fresh struct projected in a conditional argument has no owner for its other fields |
+| #136 | G3 | a `?:` literal arm's call result has no owner |
+| #139 | G3 | a call result compared with null has no owner |
+| #157 | G3 | the rest of a field-moved temporary is released at function end, a release placement the lowering decides |
+| #202 | G3 | a dot call on a generic call result has no owner |
+| #119 | Later | the remaining leak keeps escaping views valid; releasing it needs a view-lifetime model (with #135, #149, #338, #339) |
+| #121 | Later | a `defer` storing a temporary's view is a view escape |
+| #122 | Later | a borrow-capture lambda storing a temporary's view is a view escape |
+| #135 | Later | a callee pushing its own temporary's view is a view escape |
+| #149 | Later | a kept view or pointer to a temporary is a view escape |
+| #283 | Later | the residual named-local raw store is a view escape; the stopgap E10030 holds |
+| #289 | G3 | a template stored through a raw dereference leaks until templates are lowered to IR |
+| #120 | Later | a missing E10034 is a loan judgment, not an emission decision |
+| #124 | Later | a false E10031 is loan liveness |
+| #131 | Later | a missing E10032 is a loan judgment |
+| #137 | Later | a false E10021 is the initialization-state analysis |
+| #123 | G4 | a duplicable fixed-array lend reaching the caller is the parameter ABI |
+| #129 | G3 | the remaining global and bare-pointee forms need the right side evaluated before the release |
+| #130 | G3 | a store through a view whose index reassigns it is evaluation order |
+| #134 | G3 | the loop-initializer backing released on `continue` is an IR placement decision |
+| #306 | G3 | the remaining loop-condition shape is a move decision the emitter still makes (#337) |
+| #323 | G3 | the discard form chosen from the unsubstituted type is a move decision (#337); no user-visible defect |
+| #325 | G3 | a raw pointer taken before the statement is an unseen alias, with #129 |
+| #326 | G3 | a fresh arm read inline in a literal arm is an emitter-chosen move form (#337) |
+| #327 | G3 | the invalid fixed-array field copy is an emitter-chosen move form (#337) |
+| #328 | G3 | a lent struct temporary released at function end is a release placement the lowering decides |
+| #329 | G3 | the fixed-array element residual is an initializer move (#337); owner decision |
+| #331 | G3 | struct-literal field order is evaluation order, like #128 |
+| #332 | G4 | the both-null conditional needs the typed C printer |
+| #334 | G3 | the guarded conditional element move is an emitter-chosen move form (#337) |

@@ -245,8 +245,8 @@ Examples include:
   nested arm, passed on a guarded path (`&&`, `||`, `?:`) or in a loop
   condition before an update (`view<T>(run ? xs[k] : b, k++)`), takes the
   owning path at `T = String`: it can empty and leak the caller's element or
-  free the caller's value. Bind the conditional to a local first (issue
-  #306).
+  free the caller's value; a debug compiler stops with an internal verifier
+  error. Bind the conditional to a local first (issue #306).
 - A template stored as a view through a raw dereference
   (`*pv = $"t{n}"`) leaks its text (issue #289).
 - A generic nested element loop instantiated at a type whose element is not
