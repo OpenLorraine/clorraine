@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-16 03:54
-> **Progress**: 47/53 tasks (89%)
+> **Last Updated**: 2026-12-16 04:34
+> **Progress**: 48/53 tasks (91%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: `e274d5bc` (reviewed plan `23274626` plus the #291 and #306 corrections); original emission baseline `f6893613`
@@ -155,7 +155,7 @@ a green gate. Keep #147 open.
 - [x] 6.2.3 Render stores, temp releases and clears in `function.rs`, `guards.rs` and `expr.rs`; run ST-04/12. ✅ (completed: 2026-12-16 00:19; stores, temp releases and clears from the plan inside statements; comparison off; emission-diff c84cfc85 0/2133, embedded 0/10654; frozen sweeps clean; ST-04 18/18, ST-12 75/75)
 - [x] 6.2.4 Consume initializer and effective exit plans in `program.rs` and `cleanup.rs`; run ST-05/12. ✅ (completed: 2026-12-16 03:01; exit cleanup, returns and module initializers from the plan (per-occurrence records, owns removed); emission-diff c84cfc85 0/2133, embedded 0/10662; frozen sweeps clean; ST-05 15/15, ST-12 75/75)
 - [x] 6.2.5 Spell recipes and planned helper bodies in `drop.rs`, `program.rs` and test support; verify both modes. ✅ (completed: 2026-12-16 03:54; recipes and helper bodies from the plan in both modes; needs_drop/duplicable gone from the backend, drops rows removed; emission-diff c84cfc85 0/2133, embedded 0/10662; make drop-helpers green; ST-11 10/11 (two debug-comparison rows left for 6.2.6))
-- [ ] 6.2.6 Retire comparison instrumentation with its legacy sites. Remove residual shadow module, facade decisions and exact allowlist entries; ST-11 green.
+- [x] 6.2.6 Retire comparison instrumentation with its legacy sites. Remove residual shadow module, facade decisions and exact allowlist entries; ST-11 green. ✅ (completed: 2026-12-16 04:34; comparison retired (recorder, manifest, facade rows, migration-only units); ST-11 11/11; releases spell their operation's recipe; non-IR facade 424 rows; emission-diff c84cfc85 0/2133, embedded 0/10664; make drop-helpers green)
 - [ ] 6.3.1 Audit all inventory consumers and exact non-IR set. Run both complete post-switch comparisons (03-03), checkpoint rules and ST-12.
 
 **Verify (gate)**: `make gate BASE=<phase 6 baseline>`
