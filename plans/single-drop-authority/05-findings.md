@@ -5137,3 +5137,133 @@ Known limitations: unchanged (#335 had no row).
   (`2cda5c99…`) and debug (`3fa6395d…`) binaries under `build/frozen-g2/`.
 - No behavior changes in this phase; any fix found during triage goes back
   through the phase 6 review rules.
+
+## #119 regression from #291: lend a widened String only where its view stays in the body
+
+Start: HEAD `72be8020`. The spec author's cases are cherry-picked as
+`70778797` (`96a9df07`); `d96cd49e`, a docs commit, landed during the work.
+
+### The defect
+
+`46ea9064` (#291) lowers a `String` passed to a `take` formal whose type is
+`str` (or a type parameter that is `str` at the instance) on the lend path:
+the caller keeps the `String` and releases it, instead of clearing it after
+the call (the leak). The checker still sees a `take`, so it ties no lifetime
+to the view the callee receives.
+
+- **What goes wrong:** a callee that keeps the view in storage outliving
+  the caller's release point now leaves it dangling. A generated owner holds
+  the lent `String`; it is released when the function returns, or on the next
+  pass of a loop.
+- **Where:** `push`, `set` and a generic `put<T>` into a returned
+  `Array<str>`, into a `borrow` parameter's array, or from inside a loop.
+- **Commits:** heap use-after-free at `e274d5bc` and HEAD. `f6893613` only
+  leaks.
+
+### The rule
+
+`keep_widened_argument_owners` (`own/call.rs`) still finds the widened
+arguments, but lends them only when the view cannot outlive the `String`.
+Otherwise every argument keeps its declared `take`: the pre-#291 behaviour,
+the documented #119 leak. The view cannot outlive it when either half holds:
+
+1. **The call gives the callee nowhere to keep it**
+   (`widened_view_can_escape`). The checker already rejects a view stored
+   in a global (E10033), a module-level container (E11106), a declared `str`
+   field or `G<str>` (E10205), a boxed view (E10227), a `borrow str` out
+   parameter (E10030), and a bare view return (E10036). A slice parameter is
+   read-only (E10024). So the callee can keep it only:
+   - in storage a `borrow` operand reaches whose formal can hold a view or a
+     pointer (`can_hold_view` / `can_hold_pointer`; a type parameter may);
+   - through a raw pointer an operand's concrete formal can hold;
+   - in a result type that can hold a view or a pointer, or is not known.
+
+   A capturing closure has no `func` signature and a callable bound has no
+   modes, so neither ever takes the widening path; the callee is not a
+   channel.
+2. **The channel is this body's own storage, which dies with the `String`**
+   (`lent_text_stays_in_body`). The generated owner holding the `String` is
+   released after every scope's drops and `defer` blocks. So everything the
+   view can reach in this body dies first when the body:
+   - is not a lambda body (its `[borrow]` captures outlive it; tracked by a
+     new `lambda_depth`);
+   - is not in a loop or a loop condition;
+   - returns a type that can hold neither a view nor a pointer;
+   - has no `borrow` parameter that can, and no parameter whose concrete
+     type can hold a pointer.
+
+   This keeps #291's fix for the issue's own reproduction (push and read in
+   `main`). `defer` needs no exclusion: it runs before the owner's release.
+
+#291's own cases (`pick`, `observe`, `count`, `two`, the dot and `func`
+value forms, the generic `T = str` instance moves, module initializers) pass
+the first half, so they still lend.
+
+**Initializers are unchanged.** An initializer's writable storage is module
+globals, which must be duplicable, and the checker rejects storing a view
+in them. Its temporaries die with the initializer, together with the lent
+`String`. A probe lending to a callee that pushes into an initializer
+temporary `Array<str>` is clean, with identical C.
+
+### Probes
+
+`build/tmp/p13/{r119,sib,sib2}`, ASan/UBSan with leak detection, both
+helper modes, at `f6893613` / `e274d5bc` / HEAD / fix.
+
+- **Escaping (use-after-free at `e274d5bc` and HEAD, now the `f6893613`
+  leak):**
+  - `119b` / `esc_ret` (returned array), `119c` / `esc_fill` (`borrow`
+    parameter), `119d` / `esc_loop`, `esc_while`;
+  - `esc_set`, `esc_put` and `esc_putinf` (generic `put<T>` at `T = str`);
+  - `esc_named` (a named `String` pushed directly), `esc_bag` (an
+    `Array<str>` field of a returned struct);
+  - `fv_ret` (a `func`-value callee).
+- **Contained (clean, no leak, C identical to HEAD and `c84cfc85`):**
+  - `119` / `ok_same`, `ok_set`, `ok_put`, `ok_two`, `ok_view`, `ok_helper`;
+  - guarded forms: `ok_if`, `ok_block`, `ok_and`, `ok_cond`, `ok_switch`;
+  - inner-call and template arguments: `ok_inner`, `ok_tmpl`;
+  - `defer` before, after, in a block, with an early return: `def_*`;
+  - `fv_same`, `clo_same`, and the generic body forms `gen_same`,
+    `gen_borrow`, `esc_genbody`;
+  - the initializer temporary `init_tmp`.
+- **Rejected by the checker:** `Box<str>` (E10227), a returned capturing
+  closure (E10404). A `str` field and `G<str>` (E10205), per the spec
+  author.
+- **Not from #291, filed as #338:** an explicit view of a named local
+  `String` pushed into a returned `Array<str>` is a use-after-free at every
+  commit (`f6893613` included). It also invalidates the #119 row's
+  workaround when the array leaves the function.
+
+### Changed programs (C)
+
+- Against HEAD and `c84cfc85`, both modes: exactly the escaping probes
+  above (`119b`, `119c`, `119d`, `esc_ret`, `esc_fill`, `esc_loop`,
+  `esc_while`, `esc_set`, `esc_put`, `esc_putinf`, `esc_named`, `esc_bag`,
+  `fv_ret`), and the spec author's five escaping cases, which are the same
+  shapes. Every contained probe is identical.
+- Embedded programs the comparison extracts: against HEAD 0 differ; against
+  `c84cfc85` only the known #333 initializer.
+- Emission-diff corpus: identical.
+
+### Evidence (`build/tmp/p13/ev`)
+
+- `cdiff.py`: 10,664 jobs; vs HEAD 0 differ, vs `c84cfc85` 2 (the #333
+  program).
+- `make emission-diff BASE=c84cfc85`: 2,133 identical.
+- Sweeps (debug): embedded 10,664 (0: 6,438, 1: 4,226), 0 failing; corpus
+  2,133 (0: 587, 1: 1,537, 2: 9), 0 internal errors; fuzz 2,048
+  (0: 1,536, 1: 512), 0 internal errors. The debug verifier reports
+  nothing on any probe.
+- `make drop-helpers`: all legs passed.
+- `--release`:
+  - `approved_corrections_spec_test` 120/120 (the six #119 cases
+    included), `callable_release_integrity_spec_test` 72/72 (#291's cases),
+    `drop_boundary_spec_test` 21/21;
+  - `ir_verifier_spec_test` 26/26, `ir_verifier_impl_test` 6/6;
+  - the other named suites green.
+- Forced helpers, debug and `--release`: `approved_corrections` 120/120,
+  `callable_release_integrity` 72/72, `drop_boundary` 21/21.
+- Workspace (debug): 6,185 passed, 3 failed (`vamos`), 11 ignored.
+
+Known limitations: not edited (owner's instruction). The #119 row needs
+the wording given in the report, and #338 needs a row.

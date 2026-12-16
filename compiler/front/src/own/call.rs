@@ -558,14 +558,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // local, parameter, or capture, a module-level func-typed global, or
         // the declared function the name resolves to. A same-named module
         // function's modes are never applied to a value callee.
-        let callable_params = if let Some(callable) = &receiver {
-            self.callable_signature(&callable.ty)
+        let callable_type = if let Some(callable) = &receiver {
+            Some(callable.ty.clone())
         } else if let Some(id) = local_callee_id {
-            self.callable_signature(&self.bindings[id].ty)
+            Some(self.bindings[id].ty.clone())
         } else {
             self.value_callee_global_type(callee)
-                .and_then(|ty| self.callable_signature(&ty))
         };
+        let callable_params = callable_type.as_ref().and_then(|ty| self.callable_signature(ty));
         let mut modes: Option<Vec<Mode>> = if self.is_builtin_text_call(callee) {
             // The compiler-known text conversion reads its argument; the
             // synthetic borrow lets an owned temporary be materialized and
@@ -587,8 +587,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 actuals.push(self.dot_receiver_type(callee));
             }
             actuals.extend(args.iter().map(|arg| self.ty(&arg.value)));
-            instance_moves =
-                self.keep_widened_argument_owners(modes, callable_params, &name, &explicit, &actuals);
+            instance_moves = self.keep_widened_argument_owners(
+                modes,
+                callable_params,
+                callable_type.as_ref(),
+                &name,
+                &explicit,
+                &actuals,
+            );
         }
         // Strict left-to-right order: the callable value, the dot receiver,
         // and each argument is pinned where a later operand could observe or
@@ -1136,10 +1142,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// Such an argument also takes the lend path, so a temporary gets an
     /// owner. The returned formal type, indexed like `modes`, lets the
     /// move-out clear that owner only at an instance whose formal type owns.
+    ///
+    /// The checker sees a `take`, so it ties no lifetime to the view. The
+    /// String is lent only when the view cannot outlive the call: when the
+    /// call gives the callee nowhere to keep it (see
+    /// [`Self::widened_view_can_escape`]). Otherwise every argument keeps its
+    /// `take`, and the String the view reads is never released (a leak, but
+    /// never a dangling view).
     fn keep_widened_argument_owners(
         &self,
         modes: &mut [Mode],
         callable_params: Option<Vec<(Mode, Ty)>>,
+        callable_type: Option<&Ty>,
         name: &str,
         explicit: &[Ty],
         actuals: &[Ty],
@@ -1155,10 +1169,19 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }) {
             return instance_moves;
         }
-        let formals = match callable_params {
-            Some(params) => params.into_iter().map(|(_, ty)| ty).collect(),
-            None => self.take_call_parameter_types(name, explicit, actuals),
+        let (formals, returns) = match callable_params {
+            Some(params) => (
+                params.into_iter().map(|(_, ty)| ty).collect(),
+                callable_type.and_then(|ty| match &ty.kind {
+                    TyKind::Func(signature) => Some((*signature.returns).clone()),
+                    _ => None,
+                }),
+            ),
+            None => self.take_call_signature(name, explicit, actuals),
         };
+        if self.widened_view_can_escape(modes, &formals, returns.as_ref()) && !self.lent_text_stays_in_body() {
+            return instance_moves;
+        }
         for (((mode, actual), formal), instance_move) in modes
             .iter_mut()
             .zip(actuals)
@@ -1180,13 +1203,74 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         instance_moves
     }
 
-    /// Resolves formal types for a named call that might widen an owned take
-    /// argument. Inference uses the arguments before any ownership binding.
-    fn take_call_parameter_types(&self, name: &str, explicit: &[Ty], actuals: &[Ty]) -> Vec<Ty> {
+    /// True when the callee could keep a view of a widened argument past the
+    /// call. Views cannot be stored in a global, a declared struct field or a
+    /// `borrow` view parameter, or returned bare (the checker rejects each),
+    /// so the callee can keep one only:
+    ///
+    /// - in storage a writable (`borrow`) operand reaches, when its formal can
+    ///   hold a view or a pointer: a receiver `Array<str>`, a container of
+    ///   views, a type parameter;
+    /// - through a raw pointer any operand's concrete formal can hold;
+    /// - in its result, when the result type can hold a view or a pointer,
+    ///   or is not known.
+    ///
+    /// `modes` are the declared modes, `formals` the formal types under the
+    /// call's type arguments and `returns` its result type, where known.
+    fn widened_view_can_escape(&self, modes: &[Mode], formals: &[Ty], returns: Option<&Ty>) -> bool {
+        let table = &self.sema.table;
+        let keeps = |ty: &Ty| table.can_hold_view(ty) || table.can_hold_pointer(ty);
+        let operand = modes.iter().zip(formals).any(|(mode, formal)| match mode {
+            Mode::Borrow => keeps(formal),
+            // A generic callee cannot write through an opaque type parameter.
+            _ => !formal.is_param() && table.can_hold_pointer(formal),
+        });
+        operand || returns.is_none_or(keeps)
+    }
+
+    /// True when everything a view lent here could be kept in dies by the
+    /// time the lent String is released. The String a widened argument
+    /// reads is held by a generated owner of the function's outermost scope,
+    /// released when the function returns, after every scope's drops and
+    /// `defer` blocks: nothing outlives that point except what the function
+    /// hands back, so a view kept in this body's own storage cannot dangle
+    /// when the body:
+    ///
+    /// - is not a lambda body, whose `[borrow]` captures outlive it;
+    /// - is not inside a loop or a loop condition, where the String is
+    ///   released on the next pass while storage from before the loop lives
+    ///   on;
+    /// - returns a type that can hold neither a view nor a pointer;
+    /// - has no `borrow` parameter that can hold a view or a pointer, and no
+    ///   parameter whose concrete type can hold a pointer.
+    fn lent_text_stays_in_body(&self) -> bool {
+        let table = &self.sema.table;
+        let keeps = |ty: &Ty| table.can_hold_view(ty) || table.can_hold_pointer(ty);
+        if self.lambda_depth > 0
+            || self.in_loop_condition
+            || self.in_loop_condition_check
+            || self.exits.iter().any(|frame| frame.continue_block.is_some())
+            || keeps(&self.returns)
+        {
+            return false;
+        }
+        self.decl.params.iter().all(|param| {
+            let ty = self.resolve(&param.ty);
+            match param.mode {
+                Mode::Borrow => !keeps(&ty),
+                _ => ty.is_param() || !table.can_hold_pointer(&ty),
+            }
+        })
+    }
+
+    /// Resolves the formal types and the result type of a named call that
+    /// might widen an owned take argument. Inference uses the arguments
+    /// before any ownership binding.
+    fn take_call_signature(&self, name: &str, explicit: &[Ty], actuals: &[Ty]) -> (Vec<Ty>, Option<Ty>) {
         match self.resolved_callee(name) {
             Some(Callee::User(decl)) => {
                 let Some((params, formals)) = self.declared_call_types(decl) else {
-                    return Vec::new();
+                    return (Vec::new(), None);
                 };
                 let inferred;
                 let bindings = if explicit.is_empty() && !params.is_empty() {
@@ -1195,17 +1279,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 } else {
                     explicit
                 };
-                formals
-                    .iter()
-                    .map(|ty| substitute_instance(ty, &params, bindings))
-                    .collect()
+                let returns = self.declaring_module(decl).map(|module| {
+                    let declared = resolve_ty_folded(&decl.returns, &params, &self.sema.table, module, self.loaded);
+                    substitute_instance(&declared, &params, bindings)
+                });
+                let formals = formals.iter().map(|ty| substitute_instance(ty, &params, bindings)).collect();
+                (formals, returns)
             }
-            Some(Callee::Ffi(signature)) => signature
-                .params
-                .iter()
-                .map(|param| self.resolve(&param.ty))
-                .collect(),
-            _ => Vec::new(),
+            Some(Callee::Ffi(signature)) => (
+                signature.params.iter().map(|param| self.resolve(&param.ty)).collect(),
+                Some(self.resolve(&signature.returns)),
+            ),
+            _ => (Vec::new(), None),
         }
     }
 

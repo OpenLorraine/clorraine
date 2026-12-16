@@ -1875,6 +1875,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.loop_condition_statements = false;
         self.eager_conditional_arm = false;
         self.returns = ret.clone();
+        self.lambda_depth += 1;
         // The elision judgment belongs to the enclosing function, not to a
         // lifted lambda body; the body's own view returns must not decide it.
         self.return_derivation_mismatch = false;
@@ -2045,6 +2046,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.rolled_back_generated = saved_parked;
         self.reported_escape_owners = saved_escape_owners;
         self.returns = saved_returns;
+        self.lambda_depth -= 1;
         self.current_span = saved_current_span;
         self.elision_candidate = saved_elision_candidate;
         self.return_derivation_mismatch = saved_derivation_mismatch;

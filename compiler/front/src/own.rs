@@ -943,6 +943,8 @@ struct FunctionChecker<'a, 'd> {
     /// arm's own path; a loop condition that raises it ends its test in a
     /// block of its own.
     arm_settles: usize,
+    /// How many lambda bodies enclose the code being lowered.
+    lambda_depth: u32,
     /// True while lowering a loop condition whose lowering emits loop-head
     /// statements anyway (a call argument with no C value form, or a
     /// projection of a call result).
@@ -1264,6 +1266,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             address_taken: BTreeSet::new(),
             flat_loops: 0,
             arm_settles: 0,
+            lambda_depth: 0,
             loop_condition_statements: false,
             literal_leaf_pins: None,
             in_loop_condition: false,
