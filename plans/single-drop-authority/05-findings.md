@@ -5120,3 +5120,20 @@ Known limitations: unchanged (#335 had no row).
   `own/lower.rs`) are deferred by owner decision to a separate
   behavior-preserving split after G2 closes (#336), proven by the emission
   diff.
+
+## Phase 7 prerequisites (7.1.1)
+
+- Target guard baseline: `build/perf/g2/target-base.json` (harness `014ab8a1`,
+  compiler `e274d5bc`, debug `clc` sha256 `1813171409661f9f…`, matching
+  `build/perf/g2/base-clc`); `toolchain.vbcc` and `flags.vbcc_release` are
+  recorded, so `make bench-compare` against a fresh `make bench` is valid
+  while the SDK's vbcc fingerprint is unchanged.
+- Compiler cost baseline: `build/perf/g2/compile-base.json` and
+  `wrappers-base.json`; the wrapper source still hashes to `ef9a7666…`, and
+  `g2cost.py` is kept beside it. The warm workspace baseline is 712.5 s,
+  5,758 passed.
+- Proof baselines: plan baseline `e274d5bc` and original `f6893613` exist;
+  the frozen corrected reference `c84cfc85` keeps its release
+  (`2cda5c99…`) and debug (`3fa6395d…`) binaries under `build/frozen-g2/`.
+- No behavior changes in this phase; any fix found during triage goes back
+  through the phase 6 review rules.
