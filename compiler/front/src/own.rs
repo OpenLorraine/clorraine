@@ -939,6 +939,10 @@ struct FunctionChecker<'a, 'd> {
     /// How many loops so far took the flat label-and-`goto` form; a loop
     /// whose body raises it is flat too.
     flat_loops: usize,
+    /// How many conditionals so far had a run-time arm index settled on the
+    /// arm's own path; a loop condition that raises it ends its test in a
+    /// block of its own.
+    arm_settles: usize,
     /// True while lowering a loop condition whose lowering emits loop-head
     /// statements anyway (a call argument with no C value form, or a
     /// projection of a call result).
@@ -1259,6 +1263,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             defer_move_outs: 0,
             address_taken: BTreeSet::new(),
             flat_loops: 0,
+            arm_settles: 0,
             loop_condition_statements: false,
             literal_leaf_pins: None,
             in_loop_condition: false,

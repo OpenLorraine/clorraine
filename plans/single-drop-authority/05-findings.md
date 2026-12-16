@@ -4995,3 +4995,92 @@ Evidence (release and debug `build/tmp/p11/ev`):
   of `recipe_type` or `releases_type` is added.
 
 Known limitations: unchanged. Nothing is exempted from `body_order`.
+
+### RV10-001 and #335: loop shapes
+
+Start: HEAD `b9fc1471`. The spec author's #335 cases are cherry-picked as
+`1154d5a5` (`e90f5e21`).
+
+- **RV10-001: the new loop-test shape leaked to loops without a settled arm
+  index.**
+  - **Cause:** RV9 made `while`, `for` and `do`-`while` take their shape
+    from the block that ends with the test whenever that differed from the
+    head. A condition that branches on its own (a conditional with a
+    fresh-call arm, `c ? stringOf("q") : three()[1]`) also does that, and
+    there base gave the head the shape: `for` overwrote the inner branch
+    with the flat form, and `settle_loop_shape` flattened the head when a
+    nested loop was flat.
+  - **Fix:** the lowering counts the conditionals whose run-time arm index
+    it settled on the arm's path (`arm_settles`). A loop uses the test
+    block (`loop_test`) only when its condition raised that count, and
+    otherwise the head, exactly as base did.
+  - **Sibling hunt** (`build/tmp/p12/sib`, 225 programs, both helper
+    modes):
+    - 9 condition cores: constant-index arm, fresh-call arms, nested
+      conditional, both arms constant-indexed, each of those with head
+      statements, a run-time arm index with and without head statements,
+      and a plain read;
+    - × 4 forms: bare, `&&`, `||`, inside `?:`;
+    - × `while`, `for`, `do`-`while`, `while` with a nested flat loop, an
+      element loop's body `if`, a plain `if`; plus `switch` scrutinees.
+
+    211 are byte-identical to `c84cfc85`, none stops a debug build. The
+    14 that changed are exactly the unguarded run-time arm index shapes
+    (#333); their values equal base's or are corrected (`switch` on
+    `two(c ? three()[k] : …, next())` gives `1 1 3 3`, base `3 3 3 3`).
+    The guarded forms keep the arm inline and are identical. The RV10
+    reproduction itself is identical to base.
+- **#335: a `for` step that lowers into several blocks was truncated.**
+  - **Cause:** `for_step_is_structured` checked only the step's first
+    block. A step that branched (a conditional with a run-time or constant
+    arm index read as statements) ended in another block, the structured
+    header printed only the first block's statement, and the rest was
+    emitted after the function's `return`.
+  - **Fix:** the `for` keeps the structured form only when the step ends
+    in the block it began in; otherwise it takes the flat
+    label-and-`goto` loop, where the jump back and every `continue` run
+    the whole step. This is the same rule as a multi-block test.
+  - **Probes** (`build/tmp/p12/step`, with the auditor's counting fixture,
+    ASan/UBSan, both helper modes; every value is the spec value with
+    `made == freed`):
+    - `continue` (380), `break` (40), `defer` in the body (3060), `defer`
+      plus `continue` (3062);
+    - a nested `for` with a multi-block step in both loops (400), and an
+      inner `continue` (44);
+    - a step with a later writing argument (63), a two-clause step (40);
+    - the auditor's `s3a`–`s3e`.
+
+    Base gives 0 or a short total for every multi-block step. A step of
+    two fresh-call arms and a conditional in the body are byte-identical
+    to base.
+  - **Verifier:** no seed. The lowered blocks were correct and the
+    ownership flow over them was sound; the defect was in how the loop
+    shape told the emitter to print them, which the verifier does not
+    read.
+
+Changed programs (C against `c84cfc85`):
+- Embedded programs, both modes: only the #333 initializer in
+  `concrete_actions_impl_test`; against the `b9fc1471` build, none.
+- Emission-diff corpus: identical.
+- Probes: the 14 #333 shapes above, the 8 multi-block `for` step programs
+  in `build/tmp/p12/step` (`brk`, `cont`, `dfr`, `dfrcont`, `later`,
+  `nest`, `nestcont`, `twostep`), and the earlier #333 loop probes
+  (`build/tmp/p11/loops`, `c6`, the auditor's `m2`), which still print
+  their spec values.
+
+Evidence (`build/tmp/p12/ev`):
+- `cdiff.py`: 10,664 jobs, 2 differ against `c84cfc85` (the #333
+  program), 0 against `b9fc1471`.
+- `make emission-diff BASE=c84cfc85`: 2,133 identical.
+- Sweeps (debug): embedded 10,664 (0: 6,438, 1: 4,226), 0 failing; corpus
+  2,133 (0: 587, 1: 1,537, 2: 9), 0 internal errors; fuzz 2,048
+  (0: 1,536, 1: 512), 0 internal errors.
+- `make drop-helpers`: all legs passed.
+- `--release`: `approved_corrections_spec_test` 114/114 (the nine #335
+  cases included), `drop_boundary_spec_test` 21/21, `ir_verifier_spec_test`
+  26/26, `ir_verifier_impl_test` 6/6, the other named suites green.
+- Forced helpers, debug and `--release`: `approved_corrections_spec_test`
+  114/114, `drop_boundary_spec_test` 21/21, `ir_verifier_spec_test` 26/26.
+- Workspace (debug): 6,179 passed, 3 failed (`vamos`), 11 ignored.
+
+Known limitations: unchanged (#335 had no row).

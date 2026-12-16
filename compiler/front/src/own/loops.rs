@@ -54,8 +54,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.in_loop_condition_check = true;
         self.eval(&decl.condition);
         self.in_loop_condition_check = saved_condition_check;
+        let settles = self.arm_settles;
         let condition = self.lower_loop_condition(&decl.condition);
-        let test = self.builder.current();
+        let test = self.loop_test(head, settles);
         // The condition may move an owner, so the state after evaluating it is
         // the exit state on the false path, not the head state.
         let condition_state = self.state.clone();
@@ -155,12 +156,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.in_loop_condition_check = true;
         self.eval(&decl.condition);
         self.in_loop_condition_check = saved_condition_check;
+        let settles = self.arm_settles;
         let condition = self.lower_loop_condition(&decl.condition);
         // A condition that is not view-carrying has already released what it
         // made, so only a view-carrying one leaves releases for the body's
         // returns to copy.
         self.append_condition_releases(body_block, body_floor, release_floor);
-        let test = self.builder.current();
+        let test = self.loop_test(condition_block, settles);
         let shape = self.loop_test_shape(LoopKind::DoWhile, body_block, exit, condition_block, test);
         self.terminate(Terminator::Branch {
             condition,
@@ -392,6 +394,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if let Some(condition) = &decl.condition {
             self.eval(condition);
         }
+        let settles = self.arm_settles;
         let condition = match &decl.condition {
             Some(condition) => self.lower_loop_condition(condition),
             None => Value::bool(Ty::boolean(), true),
@@ -399,7 +402,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // The condition may move an owner, so the state after evaluating it is
         // the exit state on the false path, not the head state.
         let condition_state = self.state.clone();
-        let test = self.builder.current();
+        let test = self.loop_test(head, settles);
         let condition_ok = test == head && !self.block_has_statements(head);
         self.terminate(Terminator::Branch {
             condition,
@@ -433,10 +436,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         for step in &decl.step {
             self.check_for_clause(step);
         }
+        // A step that branched on its own way (a conditional it evaluates as
+        // statements) spans several blocks, which the C `for` header cannot
+        // hold, so the loop keeps the flat form: the jump back and every
+        // `continue` then run the whole step.
+        let step_in_one_block = self.builder.current() == step_block;
         if !self.is_terminated() {
             self.terminate(Terminator::Goto(head));
         }
-        let shape = if condition_ok && self.for_step_is_structured(step_block) {
+        let shape = if condition_ok && step_in_one_block && self.for_step_is_structured(step_block) {
             BranchShape::Loop {
                 kind: LoopKind::For,
                 body: body_block,
@@ -892,6 +900,19 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         if self.builder.is_plain_branch(head) {
             self.flat_loops += 1;
+        }
+    }
+
+    /// The block whose terminator is the loop's test, for the shape: the
+    /// current block when the condition settled a conditional's run-time arm
+    /// index on the arm's own path (`settles` is the count before the
+    /// condition was lowered), and otherwise the loop head, whose shape a
+    /// condition that branched on its own way has always taken.
+    fn loop_test(&self, head: BlockId, settles: usize) -> BlockId {
+        if self.arm_settles > settles {
+            self.builder.current()
+        } else {
+            head
         }
     }
 
