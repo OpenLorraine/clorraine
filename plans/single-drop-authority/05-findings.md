@@ -5608,7 +5608,7 @@ G2's drop authority does not remove its cause.
 | #129 | G3 | the remaining global and bare-pointee forms need the right side evaluated before the release |
 | #130 | G3 | a store through a view whose index reassigns it is evaluation order |
 | #134 | G3 | the loop-initializer backing released on `continue` is an IR placement decision |
-| #306 | G3 | the remaining loop-condition shape is a move decision the emitter still makes (#337) |
+| #306 | G3 | the remaining loop-condition shape is lowered with an adopting carrier, so the plan moves the arms; G3's sequencing of conditionals fixes it (with #337) |
 | #323 | G3 | the discard form chosen from the unsubstituted type is a move decision (#337); no user-visible defect |
 | #325 | G3 | a raw pointer taken before the statement is an unseen alias, with #129 |
 | #326 | G3 | a fresh arm read inline in a literal arm is an emitter-chosen move form (#337) |
