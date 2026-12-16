@@ -4328,7 +4328,8 @@ not checked separately.
   ladder rung is shared by every exit that jumps to it, so it still runs
   the scope's whole action list. A debug assertion at each jump requires
   the exit's planned steps to equal that list, newest first, and a debug
-  assertion requires every exit to have its planned cleanup.
+  assertion requires every exit to have its planned cleanup (made an
+  internal error in every build by RV7-002 below).
 - **RV6-003.** Each registered initializer owner carries the expression
   occurrence whose value it holds, and the pairing with the plan's slots
   asserts that each owner's occurrence is its slot's.
@@ -4385,3 +4386,79 @@ Release `7dd889ed…`, debug `c5494c57…` (`build/tmp/p6r`):
   (`editor_sources_spec_test`, `vamos`), 11 ignored.
 
 Known limitations: unchanged (no user-visible behavior changed).
+
+### Re-check follow-ups (RV7)
+
+The correctness re-check closed RV6-001 to RV6-007 and raised two minor
+items. Start: HEAD `5f69dc8e` (`6ad50f16`, a docs commit, landed during
+the work).
+
+- **RV7-001 (`verify/indexes.rs`).** The structural check never bounded a
+  part with no following sibling and no enclosing part: the last element
+  of an array-literal store, or a lone top-level part such as a return
+  value or a moved-out value. An emptied range there verified clean, and
+  the C lost the source emptying.
+  - **Fix: the planner records the extent.** When the planner keeps a
+    list's parts, it also records, for each sibling group (the parts of
+    one owner list whose operands share the enclosing operand, or a part
+    alone at its site), the extent the group covered as it was planned.
+    The verifier requires each group's indexed parts to tile that extent
+    exactly, from its start to its end, with no gap. It also requires
+    every indexed part to belong to a recorded group.
+  - **Why not check operation targets.** The other option was to check
+    that each part's operations target storage under its operand. It
+    would pass an emptied part vacuously, since an empty part has no
+    operations to check.
+  - **The extent's limit.** It is built from the same record calls, so it
+    guards the index the emitter reads against later corruption. It would
+    not catch a range the planner recorded wrong in the first place; the
+    flow check of the operations themselves covers that.
+  - **Seed:** `seeds_indexes::an_emptied_last_element_of_an_array_store_is_reported`
+    (`xs = [y, z];` with the part `[0, 1]` of the assignment emptied).
+    It is reported with the fix and verifies clean without the extent
+    check.
+- **RV7-002 (`cleanup.rs` `emit_actions`).**
+  - **(a) Missing exit cleanup.** An exit without a planned
+    `ExitCleanup` is now an internal compiler error in every build, as
+    planning errors are. A release build no longer silently writes no
+    cleanup for that exit.
+  - **(b) Unresolved steps.** Every planned step must resolve in the
+    scope's action list, also an internal error in every build. A step
+    may fall outside the list being run only when the scope is re-entered
+    from inside its own running cleanup, and then only past the running
+    action, which has already run.
+  - **Neither fires:** the sweeps below report no internal errors, and the
+    release C comparison would show an aborted compile as a difference.
+
+Evidence (release `66516e04…`, debug `d0491bd0…`, `build/tmp/p7`):
+
+- `make emission-diff BASE=c84cfc85`: 2,133 jobs (default 948, forced
+  helpers 948, json 237), 2,133 identical, 0 differing, 0 panics.
+- `cdiff.py` against the frozen release, both helper modes: 10,664 jobs,
+  0 differ.
+- Frozen sweeps, verifier only (debug): embedded 10,664 (0: 6,438,
+  1: 4,226), 0 failing; corpus 2,133 (0: 587, 1: 1,537, 2: 9), 0
+  internal errors; fuzz 0-255 2,048 (0: 1,536, 1: 512), 0 internal
+  errors.
+- `make drop-helpers`: all legs passed. ASan `codegen_run_spec_test` 54/54,
+  `corpus_spec_test` 6/6, `array_value_integrity_spec_test` 42/42,
+  `deep_type_walks_spec_test` 76/76, `run_fault_spec_test` 6/6;
+  `fuzz-smoke` 30 cases, 0 failures; `corpus-amiga` all match;
+  `run-fault-amiga` 16 + 15 match.
+- Debug and `--release`:
+  - ST-05 15/15, ST-12 75/75;
+  - `ir_verifier_spec_test` 26/26;
+  - `cleanup_shapes_runtime_spec_test` 6/6 (1 ignored);
+  - `backend_boundary_spec_test` 67/67;
+  - `drop_boundary_spec_test` 11/11;
+  - `codegen_run_spec_test` 54/54, `corpus_spec_test` 6/6;
+  - `deep_type_walks_spec_test` 76/76, `array_value_integrity_spec_test`
+    42/42;
+  - `module_initializer_integrity_spec_test` 66/66;
+  - `concrete_actions_spec_test` 26/26, `concrete_actions_impl_test` 25/25.
+- `clc-front` unit tests 613/613.
+- `cargo test --workspace --no-fail-fast` (debug): 6,120 passed, 3 failed
+  (`editor_sources_spec_test`, `vamos`), 11 ignored.
+
+Facade unchanged. Known limitations: unchanged (no user-visible behavior
+changed).

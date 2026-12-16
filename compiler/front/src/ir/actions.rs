@@ -271,6 +271,26 @@ pub struct BodyPlan {
     hidden_result: bool,
     field_ranges: BTreeMap<OperandSite, Vec<FieldRange>>,
     parts: BTreeMap<OperandSite, PartRange>,
+    part_regions: BTreeMap<PartGroup, (usize, usize)>,
+}
+
+/// One part's index entry, as the verifier reads it.
+pub(crate) struct PartEntry<'p> {
+    /// The part's operand.
+    pub(crate) site: &'p OperandSite,
+    /// The list it indexes; `None` when its owner is missing.
+    pub(crate) operations: Option<&'p [Operation]>,
+    /// The owner: true for a conditional arm, with the arm's or the planned
+    /// site's operand.
+    pub(crate) owner: (bool, &'p OperandSite),
+    /// The enclosing operand its siblings share, or its own operand.
+    pub(crate) group: OperandSite,
+    /// True when the part is alone in its group: its operand is the site.
+    pub(crate) lone: bool,
+    /// The first operation index.
+    pub(crate) start: usize,
+    /// The index after the last operation.
+    pub(crate) end: usize,
 }
 
 /// Where the operations of one nested part of a store lie.
@@ -285,12 +305,24 @@ struct PartRange {
 }
 
 /// The operation list a part's range indexes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum PartOwner {
     /// The operations of a planned site.
     Site(OperandSite),
     /// The operations of the conditional arm at this operand site.
     Arm(OperandSite),
+}
+
+/// The parts of one list that are siblings: those whose operands share the
+/// enclosing operand, or a part whose operand is the site itself, alone.
+type PartGroup = (PartOwner, OperandSite, bool);
+
+/// The sibling group of the part at `site` in the list `owner` holds.
+fn part_group(owner: &PartOwner, site: &OperandSite) -> PartGroup {
+    match site.path.split_last() {
+        Some((_, parent)) => (owner.clone(), OperandSite { block: site.block, position: site.position, path: parent.to_vec() }, false),
+        None => (owner.clone(), site.clone(), true),
+    }
 }
 
 impl BodyPlan {
@@ -310,15 +342,30 @@ impl BodyPlan {
     }
 
     /// Every part's range, for the verifier: the part's site, the operation
-    /// list its owner holds (`None` when the owner is missing), the planned
-    /// site that owns it (`None` for a conditional arm), and the range.
-    pub(crate) fn part_ranges(&self) -> impl Iterator<Item = (&OperandSite, Option<&[Operation]>, Option<&OperandSite>, usize, usize)> {
+    /// list its owner holds (`None` when the owner is missing), the owner
+    /// (true for a conditional arm, with the arm's or the planned site's
+    /// operand), the part's sibling group, and the range.
+    pub(crate) fn part_ranges(&self) -> impl Iterator<Item = PartEntry<'_>> {
         self.parts.iter().map(|(site, range)| {
             let (operations, owner) = match &range.owner {
-                PartOwner::Site(owner) => (self.sites.get(owner).map(Vec::as_slice), Some(owner)),
-                PartOwner::Arm(arm) => (self.arm(arm).map(|plan| plan.operations.as_slice()), None),
+                PartOwner::Site(owner) => (self.sites.get(owner).map(Vec::as_slice), (false, owner)),
+                PartOwner::Arm(arm) => (self.arm(arm).map(|plan| plan.operations.as_slice()), (true, arm)),
             };
-            (site, operations, owner, range.start, range.end)
+            let (_, group, lone) = part_group(&range.owner, site);
+            PartEntry { site, operations, owner, group, lone, start: range.start, end: range.end }
+        })
+    }
+
+    /// The extent each sibling group of parts covered in its list when the
+    /// parts were planned, for the verifier: the owner (as in
+    /// [`Self::part_ranges`]), the group, and the extent.
+    pub(crate) fn part_regions(&self) -> impl Iterator<Item = ((bool, &OperandSite), &OperandSite, bool, usize, usize)> {
+        self.part_regions.iter().map(|((owner, group, lone), (start, end))| {
+            let owner = match owner {
+                PartOwner::Site(site) => (false, site),
+                PartOwner::Arm(arm) => (true, arm),
+            };
+            (owner, group, *lone, *start, *end)
         })
     }
 
@@ -646,6 +693,7 @@ pub fn plan(
             site_field_ranges: BTreeMap::new(),
             parts: Vec::new(),
             part_ranges: BTreeMap::new(),
+            part_regions: BTreeMap::new(),
         };
         bodies.push(planner.plan()?);
     }
@@ -930,6 +978,8 @@ struct Planner<'p, 'a, 'b> {
     parts: Vec<(OperandSite, usize, usize)>,
     /// Where the operations of every recorded part lie.
     part_ranges: BTreeMap<OperandSite, PartRange>,
+    /// The extent of every sibling group of recorded parts.
+    part_regions: BTreeMap<PartGroup, (usize, usize)>,
 }
 
 impl Planner<'_, '_, '_> {
@@ -1025,6 +1075,7 @@ impl Planner<'_, '_, '_> {
             hidden_result,
             field_ranges: self.site_field_ranges,
             parts: self.part_ranges,
+            part_regions: self.part_regions,
         })
     }
 
@@ -1050,9 +1101,12 @@ impl Planner<'_, '_, '_> {
 
     /// Keeps the recorded parts against the list that holds them; a part
     /// recorded later (an enclosing one) replaces an earlier one at the same
-    /// site.
+    /// site. Each sibling group also keeps the extent its parts covered as
+    /// they were planned, which the indexed parts must tile.
     fn keep_parts(&mut self, parts: Vec<(OperandSite, usize, usize)>, owner: &PartOwner) {
         for (site, start, end) in parts {
+            let region = self.part_regions.entry(part_group(owner, &site)).or_insert((start, end));
+            *region = (region.0.min(start), region.1.max(end));
             self.part_ranges.insert(site, PartRange { owner: owner.clone(), start, end });
         }
     }

@@ -383,14 +383,32 @@ impl<'a> Emitter<'a> {
     fn emit_actions(&mut self, actions: &[(u32, Action)], scope: usize, ctx: FlowContext) {
         let positions: Vec<usize> = match self.cleanup_at {
             Some(at) => {
-                let planned = self.exit_cleanup(scope, at);
-                debug_assert!(planned.is_some(), "an exit runs its planned cleanup");
+                // The plan is the only record of what an exit releases, so an
+                // exit without a planned cleanup is a compiler defect.
+                let Some(cleanup) = self.exit_cleanup(scope, at) else {
+                    panic!(
+                        "internal compiler error: the exit at block {} statement {} leaving scope {scope} has no planned cleanup",
+                        at.0, at.1
+                    );
+                };
                 // A scope re-entered from its own running cleanup holds only
                 // the actions older than the running one, so a step past them
-                // has already run.
-                planned
-                    .map(|cleanup| cleanup.steps.iter().filter_map(|step| step_position(actions, step)).collect())
-                    .unwrap_or_default()
+                // has already run. Every other step names an action of the
+                // list being run.
+                let reentered = self.active_frame_position(scope).is_some();
+                let all = self.scope_actions.get(&scope).map(Vec::as_slice).unwrap_or_default();
+                let mut positions = Vec::new();
+                for step in &cleanup.steps {
+                    match step_position(actions, step) {
+                        Some(position) => positions.push(position),
+                        None if reentered && step_position(all, step).is_some_and(|position| position >= actions.len()) => {}
+                        None => panic!(
+                            "internal compiler error: a planned cleanup step of the exit at block {} statement {} names no cleanup of scope {scope}: {step:?}",
+                            at.0, at.1
+                        ),
+                    }
+                }
+                positions
             }
             None => (0..actions.len()).rev().collect(),
         };

@@ -2,9 +2,10 @@
 //! nested part's work from the range the part index names, so a range that
 //! no longer names its part's operations must be reported.
 
-use super::seeds::clean;
+use super::seeds::{clean, sites};
 use super::tests::seeded;
 use super::Invariant;
+use crate::ir::{PlaceBase, Statement};
 
 const FIELDS: &str = r#"module t;
 import { String, stringOf } from std.text;
@@ -48,4 +49,41 @@ fn an_emptied_part_range_is_reported() {
         };
         assert_eq!((violation.invariant, violation.function.as_str()), (Invariant::InvalidCleanupContinuation, "t::f"), "{part:?}");
     }
+}
+
+const ELEMENTS: &str = r#"module t;
+import { String, stringOf } from std.text;
+import { print } from std.io;
+func f(): i32 {
+    let y: String = stringOf("y");
+    let z: String = stringOf("z");
+    let xs: String[2] = [stringOf("a"), stringOf("b")];
+    xs = [y, z];
+    print(xs[1]);
+    return 0;
+}
+func main(): i32 { return f(); }
+"#;
+
+/// The last element of an array literal stored element by element has no
+/// sibling after it and no enclosing part: with its range emptied, the
+/// emitter would store the element without emptying its source. The extent
+/// its group covered when it was planned still bounds it.
+#[test]
+fn an_emptied_last_element_of_an_array_store_is_reported() {
+    clean(ELEMENTS);
+    let result = seeded(ELEMENTS, |_| {}, |fixture, plan| {
+        let found = sites(fixture.graph("t::f"), |statement| {
+            matches!(statement, Statement::Assign { target, .. } if target.projections.is_empty() && target.base == PlaceBase::Local("xs".to_owned()))
+        });
+        let mut last = found.last().expect("the assignment to xs").clone();
+        last.path.extend([0, 1]);
+        let body = &mut plan.bodies_mut()[fixture.index("t::f")];
+        assert!(body.part(&last).is_some_and(|ops| !ops.is_empty()), "the last element moves its source");
+        body.empty_part(&last);
+    });
+    let Err(violation) = result else {
+        panic!("emptying the last element's part must fail verification");
+    };
+    assert_eq!((violation.invariant, violation.function.as_str()), (Invariant::InvalidCleanupContinuation, "t::f"));
 }
