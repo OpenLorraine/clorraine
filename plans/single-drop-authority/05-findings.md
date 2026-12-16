@@ -4134,3 +4134,116 @@ Head: release `76d9190c…`, debug `c1ae96a9…`.
   11 ignored: `editor_sources_spec_test` 3 (`vamos`) and the ST-11 row above.
 
 Known limitations: unchanged (no user-visible behavior changed).
+
+## Task 6.2.6: comparison instrumentation retired
+
+The debug cleanup comparison is gone with its legacy sites, releases name the
+recipe of the operation that plans them, and ST-11 is green.
+
+### Removed
+
+- **Recorder:** `cbackend/src/codegen/shadow.rs` and `shadow/compare.rs`,
+  `emit_shadowed`, `run_recorded`, the emitter's `shadow*` fields and every
+  hook (arm, site, exit, defer-marker, drop-site, initializer-owner and
+  move-out notes, pending expression events, line commits). The hooks only
+  touched the recorder; the wrappers they leave behind
+  (`emit_guards_at`, `guard_expressions_at`, `storage_move_zero_expr_at`,
+  `place_move_zero_expr_at`) are folded into their callers.
+- **Manifest:** `front/src/ir/shadow.rs` and `shadow/initializers.rs` (no
+  other module used them), the planner's `values` record and
+  `value_operand` that only the manifest read, with `return_stores_first`
+  and `expression_fill_releases_first`, and `ActionPlan::modules`.
+- **Facade:** `Lowered::with_shadow` and `Lowered::shadow`,
+  `ir::place_spelling`, and `ir::{BodyEvents, BodyKey, Event, EventKind,
+  EventSite, EventTarget, Manifest}` with their variants and members: 36
+  `ir` rows. The driver no longer reads `CLORRAINE_SHADOW_CLEANUP` or
+  `CLORRAINE_SHADOW_OMIT` (it stopped attaching the manifest at 6.2.3); the
+  two spec tests that `env_remove` them are unchanged and the removal is
+  harmless.
+- **Test:** `shadow_comparison_spec_test.rs` (16 tests). Every test was
+  comparison-specific: hand-built manifests compared after one mutation, and
+  the derived manifest's body list, events and determinism. Its evidence is
+  frozen above (6.1.1).
+
+### Releases name their operation's recipe (ruling on `recipe_of`)
+
+A top-level release spells the recipe id its operation names:
+
+- scope drops (`Release` at the drop site), statement and return temporary
+  releases (`Release` of that place), reassigned targets (`Release` of the
+  target place), discard destinations (`Release` of the pointee), pointer
+  stores, superseded results (`ResultContinuation::recipe`), materialization
+  re-fills and guarded fill releases (the fill's `Release`), saves
+  (`ReleaseSaved`; an owned conditional store's from the conditional's own
+  site), and the array stores of the shared store core (`Release` of the
+  place or pointee);
+- initializer releases after a binding's store and at the module's end
+  (the slot's `recipe`);
+- fields, elements and buffers from the parent recipe's ids, helper bodies
+  from the recipe each helper names.
+
+Where a site holds several releases, the one whose recipe releases a value of
+the released type is taken. A debug assertion checks every planned recipe
+against the type's recipe, and that a body never lacks one where it releases;
+the debug sweeps ran with both active.
+
+`recipe_of(type)` remains only where no operation carries a recipe:
+
+1. stores a module initializer writes through the shared store core
+   (`emit_planned_release` with no operation, debug-asserted to happen
+   outside any body): the initializer plan has no per-store operations;
+2. an owned fixed-array literal stored element by element into a field of
+   a literal being built field by field: the field's storage is fresh, the
+   plan releases nothing there, and the release of its empty elements is
+   kept so the C is unchanged (4 embedded jobs reach it);
+3. the box helper bodies, written for every boxed type the program names;
+4. test support (`drop_expr_texts`), which queries types with no operation.
+
+### Other dead code
+
+- `planned_or` fallbacks in `guards.rs` (7): the expression-form store
+  renderers (`conditional_move_expr`, `struct_assign_expr`,
+  `array_assign_expr`, `array_element_store`, `row_memcpy_expr`,
+  `value_hands_over_storage`) are reached only from a `Materialize` fill,
+  which an initializer never holds, so their initializer fallback never ran
+  (a scan of 10,688 jobs confirmed none was evaluated) and they read the
+  plan alone. The remaining fallbacks answer from the initializer plan and
+  were reached by initializers.
+- `planned_drop_helpers`-era test support: the release text for test
+  queries lives in `test_support.rs`.
+
+### Facade counts
+
+Non-IR rows before and after this task: 424 (order 30, printer 394); the
+task removed only `ir` rows (677 to 641). Every remaining row has a backend
+consumer (ST-11 `every_record_row_has_a_backend_consumer`).
+
+### Evidence
+
+Head (on `7ea38dcb`): release `86e4a019…`, debug `d6b74475…`.
+
+- `make emission-diff BASE=c84cfc85`: 2,133 jobs (default 948,
+  drop-helpers 948, json 237), 2,133 identical, 0 differing, 0 panics.
+- Embedded C vs `clc-release-c84cfc85` (`cdiff.py`, both helper modes):
+  10,664 jobs, 0 differ. The job list lost the removed test's program and
+  gained the two new `concrete_actions_spec_test` programs of `7ea38dcb`.
+- Frozen sweeps with the debug head, verifier only (copies of the frozen
+  scripts without the shadow switch, `build/tmp/p626`): embedded 10,664
+  (0: 6,438, 1: 4,226), 0 failing, 0 verifier reports, 0 assertion stops;
+  corpus 2,133 (0: 587, 1: 1,537, 2: 9) and fuzz 0-255 2,048 (0: 1,536,
+  1: 512), 0 internal errors.
+- `make drop-helpers`: ASan `codegen_run_spec_test` 54/54,
+  `corpus_spec_test` 6/6, `array_value_integrity_spec_test` 42/42,
+  `deep_type_walks_spec_test` 76/76, `run_fault_spec_test` 6/6,
+  `fuzz-smoke` 30 cases 0 failures, `corpus-amiga` all match,
+  `run-fault-amiga` 16 + 15 match: all legs passed.
+- Debug and `--release`: ST-05 15/15, ST-12 75/75, `ir_verifier_spec_test`
+  26/26, `cleanup_shapes_runtime_spec_test` 6/6 (1 ignored),
+  `backend_boundary_spec_test` 67/67, `drop_boundary_spec_test` (ST-11)
+  11/11, `codegen_run_spec_test` 54/54, `corpus_spec_test` 6/6,
+  `deep_type_walks_spec_test` 76/76, `array_value_integrity_spec_test`
+  42/42.
+- `cargo test --workspace --no-fail-fast` (debug): 6,118 passed, 3 failed
+  (`editor_sources_spec_test`, `vamos`), 11 ignored.
+
+Known limitations: unchanged (no user-visible behavior changed).

@@ -6,7 +6,7 @@
 //! store takes ownership. The emitter reads those operations at the site it
 //! is writing and spells them; it never asks whether a type owns storage.
 
-use clc_front::backend::ir::{OperandSite, Operation, Target};
+use clc_front::backend::ir::{OperandSite, Operation, RecipeId, Target};
 
 use super::Emitter;
 
@@ -177,6 +177,14 @@ pub(super) fn transfers(ops: &[Operation]) -> bool {
 /// True when the operations empty a source.
 pub(super) fn clears(ops: &[Operation]) -> bool {
     ops.iter().any(|op| matches!(op, Operation::Clear { .. }))
+}
+
+/// The recipe of the first planned release of the storage `target` names.
+pub(super) fn released_recipe(ops: &[Operation], target: impl Fn(&Target) -> bool) -> Option<RecipeId> {
+    ops.iter().find_map(|op| match op {
+        Operation::Release { target: released, recipe } if target(released) => Some(*recipe),
+        _ => None,
+    })
 }
 
 /// True when the operations release the storage `target` names.

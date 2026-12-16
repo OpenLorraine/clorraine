@@ -46,7 +46,7 @@ pub fn drop_expr_texts(
         return vec![None; types.len()];
     };
     let emitter = planned(program, &plan, profile, reports);
-    types.iter().map(|ty| emitter.drop_expr_text(place, ty)).collect()
+    types.iter().map(|ty| emitter.release_expr_text(place, emitter.type_recipe(ty)?)).collect()
 }
 
 /// The keys of the struct and fixed-array release helpers the program's

@@ -245,23 +245,6 @@ impl Planner<'_, '_, '_> {
         })
     }
 
-    /// True when a fill inside an expression releases the carrier's old
-    /// value before it evaluates the new one: an owned or field-stored
-    /// conditional, a literal stored field by field, or a fixed-array value
-    /// other than a call. Any other value is evaluated first.
-    pub(super) fn expression_fill_releases_first(&self, inner: &Value) -> bool {
-        let ty = self.value_type(inner);
-        match &inner.kind {
-            ValueKind::Conditional { then_value, else_value, .. } => {
-                !ty.is_fixed_array() && (self.owns(&ty) || self.struct_conditional_needs_stores(&ty, then_value, else_value))
-                    || ty.is_fixed_array()
-            }
-            ValueKind::StructLit { name, fields } => self.fill_stores_fields(name, fields),
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => false,
-            _ => ty.is_fixed_array(),
-        }
-    }
-
     /// The materializations the emitter fills inside an expression.
     ///
     /// The emitter writes a statement's operands as statements before the

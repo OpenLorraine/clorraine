@@ -11,7 +11,7 @@ use clc_front::backend::ast::{
     BinaryOp, EnumDecl, Expr, ExprKind, IntrinsicArg, Item, ScalarType, StructDecl,
     TemplatePiece, UnaryOp,
 };
-use clc_front::backend::ir::{BodyPlan, ConcreteBody, GlobalId, Origin, Place, PlaceBase, Position, Projection, Statement, Terminator, Value, ValueKind, ValuePiece};
+use clc_front::backend::ir::{BodyPlan, ConcreteBody, GlobalId, Origin, Place, PlaceBase, Projection, Statement, Terminator, Value, ValueKind, ValuePiece};
 use clc_front::backend::load::Module;
 use clc_front::backend::own::{pin_positions, HookCallback, HookWrapper, OperandClass};
 use clc_front::backend::profile::Profile;
@@ -812,7 +812,11 @@ impl<'a> Emitter<'a> {
             self.push("{");
             self.push("    if (!__cl_box) { return; }");
             let place = format!("(*({pointer})__cl_box)");
-            self.emit_drop_expr(&place, element);
+            // A boxed element's helper body is written for every boxed type
+            // the program names; no operation names its release.
+            if let Some(recipe) = self.type_recipe(element) {
+                self.emit_release(&place, recipe);
+            }
             self.push("    cl_box_free(__cl_box);");
             self.push("}");
             self.push("");
@@ -843,7 +847,7 @@ impl<'a> Emitter<'a> {
                 self.push(&format!("{indent}while ({index} < {extent}) {{"));
             }
             let place: String = std::iter::once("__cl_p".to_owned()).chain(indices.iter().map(|index| format!("[{index}]"))).collect();
-            self.emit_element_release(&place, element);
+            self.emit_release(&place, element);
             for (level, index) in indices.iter().enumerate().rev() {
                 let indent = "    ".repeat(level + 1);
                 self.push(&format!("{indent}    {index} = {index} + 1;"));
@@ -1210,15 +1214,8 @@ impl<'a> Emitter<'a> {
             // same-named function elsewhere must not supply the callee's
             // symbol, signature, or parameter modes.
             self.current_module = module_name.clone();
-            if let Some(recorder) = self.shadow.as_mut() {
-                recorder.begin_init(&module_name);
-            }
             let globals = self.global_init_order(&module_name);
-            let count = globals.len();
-            for (position, (name, value)) in globals.into_iter().enumerate() {
-                // The events of one binding's initializer, its releases
-                // included, belong to that binding.
-                self.shadow_at(position, Position::Statement(0));
+            for (name, value) in globals {
                 let floor = self.init_owners.len();
                 self.init_slot_base = floor;
                 self.init_plan = self.action.and_then(|plan| {
@@ -1230,9 +1227,9 @@ impl<'a> Emitter<'a> {
                 let taken: Vec<(String, Ty)> = self.init_owners[floor..].to_vec();
                 if let Some(plan) = self.init_plan {
                     debug_assert_eq!(plan.registered().len(), taken.len(), "the initializer registers its plan's owners");
-                    for (slot, (owner, ty)) in plan.registered().iter().zip(&taken) {
-                        let slot_ty = plan.slots().iter().find(|known| known.id == *slot).map_or_else(|| ty.clone(), |known| known.ty.clone());
-                        self.init_slot_owners.push((slot.clone(), owner.clone(), slot_ty));
+                    for (slot, (owner, _)) in plan.registered().iter().zip(&taken) {
+                        let recipe = plan.slots().iter().find(|known| known.id == *slot).and_then(|known| known.recipe);
+                        self.init_slot_owners.push((slot.clone(), owner.clone(), recipe));
                     }
                 }
                 // An initializer's temporaries live to the end of that
@@ -1244,8 +1241,8 @@ impl<'a> Emitter<'a> {
                     self.init_owners.truncate(floor);
                     let releases = self.init_plan.map(|plan| plan.releases()).unwrap_or_default();
                     for slot in releases {
-                        if let Some((owner, ty)) = self.init_slot_owner(slot) {
-                            self.emit_drop_expr(&owner, &ty);
+                        if let Some((owner, recipe)) = self.init_slot_owner(slot) {
+                            self.emit_release(&owner, recipe);
                         }
                     }
                 }
@@ -1253,17 +1250,13 @@ impl<'a> Emitter<'a> {
             // Release the kept owners, as the plan orders them: newest first
             // across the module. A local an untaken conditional path left
             // zero drops nothing.
-            self.shadow_at(count, Position::Terminator);
             self.init_plan = None;
             self.init_owners.clear();
             let releases = self.action.map(|plan| plan.module_releases(&module_name)).unwrap_or_default();
             for slot in releases {
-                if let Some((owner, ty)) = self.init_slot_owner(slot) {
-                    self.emit_drop_expr(&owner, &ty);
+                if let Some((owner, recipe)) = self.init_slot_owner(slot) {
+                    self.emit_release(&owner, recipe);
                 }
-            }
-            if let Some(recorder) = self.shadow.as_mut() {
-                recorder.end();
             }
             self.push("}");
             self.push("");
@@ -1280,17 +1273,17 @@ impl<'a> Emitter<'a> {
         self.planned_only(self.init_plan.map(|plan| plan.keeps_owners))
     }
 
-    /// The init local holding the owned slot `slot`, with the slot's type.
-    fn init_slot_owner(&self, slot: &clc_front::backend::ir::SlotId) -> Option<(String, Ty)> {
+    /// The init local holding the owned slot `slot`, with the recipe the
+    /// plan releases the slot with.
+    fn init_slot_owner(&self, slot: &clc_front::backend::ir::SlotId) -> Option<(String, clc_front::backend::ir::RecipeId)> {
         self.init_slot_owners
             .iter()
             .find(|(known, _, _)| known == slot)
-            .map(|(_, owner, ty)| (owner.clone(), ty.clone()))
+            .and_then(|(_, owner, recipe)| Some((owner.clone(), (*recipe)?)))
     }
 
     /// Registers an init local whose owned value the release pass frees.
     fn register_init_owner(&mut self, name: String, ty: Ty) {
-        self.shadow_init_owner(&name);
         self.init_owners.push((name, ty));
     }
 
@@ -1298,7 +1291,6 @@ impl<'a> Emitter<'a> {
     /// (`[?]` for a run-time index), a move-out statement empties.
     fn note_init_move_out(&mut self, statement: &str, local: &str, path: String) {
         self.init_move_outs.insert(statement.to_owned(), (local.to_owned(), path.clone()));
-        self.shadow_note_init_move_out(statement, local, path);
     }
 
     /// Writes a move-out statement that empties a read position after the
@@ -1320,7 +1312,6 @@ impl<'a> Emitter<'a> {
             return;
         }
         self.push(&format!("    {move_out};"));
-        self.shadow_init_move_out(move_out);
     }
 
     /// The constant projection steps from a literal root to a stored value.
@@ -2592,10 +2583,8 @@ impl<'a> Emitter<'a> {
             declarator(&value.ty, &name, self.types)
         ));
         self.push(&format!("    if ({guard}) {{"));
-        if let ValueKind::Conditional { then_value, .. } = &value.kind {
-            let saved = self.shadow_enter_arms(then_value);
+        if let ValueKind::Conditional { .. } = &value.kind {
             self.emit_init_moved_arm(&name, &value.ty, value);
-            self.shadow_leave(saved);
         }
         self.push("    }");
         if !self.init_retain_owners && !self.init_skip_owner_binding {
@@ -2623,13 +2612,9 @@ impl<'a> Emitter<'a> {
         {
             let condition_c = self.guarded_value(condition);
             self.push(&format!("        if ({condition_c}) {{"));
-            self.shadow_push_arm(1);
             self.emit_init_moved_arm(name, ty, then_value);
-            self.shadow_pop_arm();
             self.push("        } else {");
-            self.shadow_push_arm(2);
             self.emit_init_moved_arm(name, ty, else_value);
-            self.shadow_pop_arm();
             self.push("        }");
             return;
         }

@@ -46,9 +46,6 @@ impl<'a> Emitter<'a> {
             for (index, instr) in block.statements.iter().enumerate() {
                 match &instr.statement {
                     Statement::Drop { place, scope, order } => {
-                        if let Some(recorder) = self.shadow.as_mut() {
-                            recorder.drop_sites.entry((*scope, *order)).or_insert((block.id, index));
-                        }
                         let site = ir::OperandSite { block: block.id, position: ir::Position::Statement(index), path: Vec::new() };
                         self.push_action(*scope, *order, Action::Drop(place.clone(), site));
                     }
@@ -159,19 +156,16 @@ impl<'a> Emitter<'a> {
         let mut deferred_inline: Vec<usize> = Vec::new();
         let mut edge_markers: Vec<(usize, usize)> = Vec::new();
         for (index, instr) in block.statements.iter().enumerate() {
-            self.shadow_at(id, clc_front::backend::ir::Position::Statement(index));
             match &instr.statement {
                 Statement::ScopeEnd { scope } => {
                     pending_scope = Some(*scope);
                     // Cleanup runs at the closing brace on the normal
                     // fall-through path, so it happens for every scope and not
                     // only for an edge that jumps into the ladder.
-                    self.shadow_exit(Some((id, index)));
                     // The normal end of a scope has run every registration in it.
                     let outer_at = self.cleanup_at.take();
                     self.emit_scope_inline(*scope, ctx);
                     self.cleanup_at = outer_at;
-                    self.shadow_exit(None);
                 }
                 Statement::ScopeExit { scope } => {
                     // An early edge carries the scopes it leaves. A scope with
@@ -211,8 +205,6 @@ impl<'a> Emitter<'a> {
                                     .iter()
                                     .find(|(known, _)| *known == edge_scope)
                                     .map_or(index, |(_, at)| *at);
-                                self.shadow_exit(Some((id, marker)));
-                                self.shadow_defer_marker(edge_scope, value_return, (id, marker));
                                 self.cleanup_at = Some((id, marker));
                                 if value_return {
                                     self.deferred_at.insert(edge_scope, (id, marker));
@@ -224,8 +216,6 @@ impl<'a> Emitter<'a> {
                                     ctx,
                                 );
                             }
-                            self.shadow_exit(Some((id, index)));
-                            self.shadow_defer_marker(*scope, value_return, (id, index));
                             self.cleanup_at = Some((id, index));
                             if value_return {
                                 self.deferred_at.insert(*scope, (id, index));
@@ -237,7 +227,6 @@ impl<'a> Emitter<'a> {
                                 ctx,
                             );
                             self.cleanup_at = None;
-                            self.shadow_exit(None);
                         }
                     }
                 }
@@ -258,7 +247,6 @@ impl<'a> Emitter<'a> {
                         if inlined_edge.insert(*scope) {
                             // A cleanup a drop statement triggers has no exit
                             // marker of its own.
-                            self.shadow_exit(None);
                             self.cleanup_at = Some((id, index));
                             if value_return {
                                 self.deferred_at.insert(*scope, (id, index));
@@ -270,7 +258,6 @@ impl<'a> Emitter<'a> {
                                 ctx,
                             );
                             self.cleanup_at = None;
-                            self.shadow_exit(None);
                         }
                     } else if !edge_scopes.contains(scope) {
                         edge_scopes.push(*scope);
@@ -290,22 +277,6 @@ impl<'a> Emitter<'a> {
         let jump = edge_scopes
             .first()
             .and_then(|scope| self.labels.get(scope).copied());
-        if let Some(recorder) = self.shadow.as_mut() {
-            // A scope left through a drop statement has no exit marker.
-            recorder.pending_edge = edge_scopes
-                .iter()
-                .map(|scope| {
-                    let marker = edge_markers.iter().find(|(known, _)| known == scope).map(|(_, at)| {
-                        clc_front::backend::ir::OperandSite {
-                            block: id,
-                            position: clc_front::backend::ir::Position::Statement(*at),
-                            path: Vec::new(),
-                        }
-                    });
-                    (*scope, marker)
-                })
-                .collect();
-        }
         (jump, deferred_inline)
     }
 
@@ -422,49 +393,21 @@ impl<'a> Emitter<'a> {
                             continue;
                         }
                     }
-                    self.shadow_defer_run(*root);
-                    // The deferred body's own statements are written at their
-                    // own sites, outside the exit that runs them.
-                    let saved = self.shadow.as_mut().map(|recorder| {
-                        recorder.deferred_bodies += 1;
-                        (recorder.site, recorder.exit.take(), std::mem::take(&mut recorder.path), std::mem::take(&mut recorder.guard))
-                    });
                     // The deferred body's own exits are decided by its own
                     // statements, not by the exit that runs it.
                     let outer_at = self.cleanup_at.take();
                     // The body's own value returns record their own exit
                     // points; the enclosing value return keeps its entries.
                     let outer_deferred = self.deferred_at.clone();
-                    let outer_markers = self.shadow.as_ref().map(|recorder| recorder.deferred_markers.clone());
-                    // The body's own blocks must not replace the ladder edge of
-                    // the exit that runs it.
-                    let outer_edge = self.shadow.as_mut().map(|recorder| std::mem::take(&mut recorder.pending_edge));
                     self.emit_defer(*root, *end, ctx);
-                    if let (Some(recorder), Some(edge)) = (self.shadow.as_mut(), outer_edge) {
-                        recorder.pending_edge = edge;
-                    }
                     self.deferred_at = outer_deferred;
-                    if let (Some(recorder), Some(markers)) = (self.shadow.as_mut(), outer_markers) {
-                        recorder.deferred_markers = markers;
-                    }
                     self.cleanup_at = outer_at;
-                    if let (Some(recorder), Some((site, exit, path, guard))) = (self.shadow.as_mut(), saved) {
-                        recorder.deferred_bodies -= 1;
-                        recorder.site = site;
-                        recorder.exit = exit;
-                        recorder.path = path;
-                        recorder.guard = guard;
-                    }
                 }
                 Action::Drop(place, site) => {
-                    let order = actions[position].0;
-                    let saved = self.shadow_drop_site(scope, order);
                     // The scope drop releases what its plan releases there.
-                    let released = self.planned(site).map(|ops| ops.iter().any(|op| matches!(op, ir::Operation::Release { .. })));
-                    if self.planned_only(released) {
-                        self.emit_drop(place);
+                    if let Some(recipe) = self.planned(site).and_then(|ops| super::plan::released_recipe(ops, |_| true)) {
+                        self.emit_place_release(place, recipe);
                     }
-                    self.shadow_restore(saved);
                 }
             }
             self.cleanup_frames.pop();
@@ -520,8 +463,7 @@ impl<'a> Emitter<'a> {
         if let Some(value) = value {
             if self.return_ty.is_fixed_array() {
                 if let Some(result) = self.result_var.clone() {
-                    let ret_ty = self.return_ty.clone();
-                    self.emit_superseded_result_release(&result, &ret_ty);
+                    self.emit_superseded_result_release(&result);
                 }
                 self.emit_fixed_array_return(value);
             } else {
@@ -595,7 +537,7 @@ impl<'a> Emitter<'a> {
                     let lowered = self.store_text(value, &ret_ty);
                     match self.result_var.clone() {
                         Some(result) => {
-                            self.emit_superseded_result_release(&result, &ret_ty);
+                            self.emit_superseded_result_release(&result);
                             self.push(&format!("    {result} = {lowered};"));
                             // Returning an owned value transfers it to the
                             // caller, so the source is emptied before the
@@ -653,10 +595,6 @@ impl<'a> Emitter<'a> {
         if let Some(label) = jump {
             if !self.suppress_output {
                 self.used_rung_labels.insert(label);
-                if let Some(recorder) = self.shadow.as_mut() {
-                    let edge = std::mem::take(&mut recorder.pending_edge);
-                    recorder.edge(edge);
-                }
             }
             self.push(&format!("    goto __cl_c{label};"));
         } else if self.return_ty.is_fixed_array() {
@@ -719,7 +657,7 @@ impl<'a> Emitter<'a> {
         ctx: FlowContext,
     ) -> bool {
         if let Some(result) = self.result_var.clone() {
-            self.emit_superseded_result_release(&result, ret_ty);
+            self.emit_superseded_result_release(&result);
             self.emit_conditional_move_assign(
                 &result,
                 ret_ty,
@@ -760,7 +698,7 @@ impl<'a> Emitter<'a> {
         ctx: FlowContext,
     ) -> bool {
         if let Some(result) = self.result_var.clone() {
-            self.emit_superseded_result_release(&result, ret_ty);
+            self.emit_superseded_result_release(&result);
             self.emit_struct_literal_fields(&result, ret_ty, fields);
             return false;
         }
@@ -797,7 +735,7 @@ impl<'a> Emitter<'a> {
         ctx: FlowContext,
     ) -> bool {
         if let Some(result) = self.result_var.clone() {
-            self.emit_superseded_result_release(&result, ret_ty);
+            self.emit_superseded_result_release(&result);
             self.emit_struct_conditional_assign(&result, ret_ty, condition, then_value, else_value);
             return false;
         }
@@ -827,7 +765,7 @@ impl<'a> Emitter<'a> {
     /// defer can preempt a return anywhere), or once a return inside a
     /// deferred body has been written. The release is null-safe; a return the
     /// plan gives no continuation keeps its unchanged shape.
-    fn emit_superseded_result_release(&mut self, result: &str, ret_ty: &Ty) {
+    fn emit_superseded_result_release(&mut self, result: &str) {
         let continuation = self
             .return_site
             .as_ref()
@@ -842,8 +780,8 @@ impl<'a> Emitter<'a> {
         if continuation.flatten().is_some() && !self.active_defers.is_empty() {
             self.deferred_result_store = true;
         }
-        if self.planned_only(release) {
-            self.emit_drop_expr(result, ret_ty);
+        if let (true, Some(Some(continuation))) = (self.planned_only(release), continuation) {
+            self.emit_release(result, continuation.recipe);
         }
     }
 
@@ -865,16 +803,9 @@ impl<'a> Emitter<'a> {
             if remaining == 0 {
                 continue;
             }
-            let marker = self.shadow.as_ref().and_then(|recorder| recorder.deferred_markers.get(scope).cloned());
-            if let Some(recorder) = self.shadow.as_mut() {
-                recorder.exit = marker;
-            }
             self.cleanup_at = self.deferred_at.get(scope).copied();
             self.emit_scope_inline(*scope, ctx);
             self.cleanup_at = None;
-            if let Some(recorder) = self.shadow.as_mut() {
-                recorder.exit = None;
-            }
         }
     }
 
@@ -888,9 +819,8 @@ impl<'a> Emitter<'a> {
         let ops = self.return_site.as_ref().and_then(|site| self.planned(site));
         for release in releases {
             let place = release.place();
-            let released = ops.map(|ops| super::plan::releases(ops, |target| super::function::releases_place(target, &place)));
-            if self.planned_only(released) {
-                self.emit_drop(&place);
+            if let Some(recipe) = ops.and_then(|ops| super::plan::released_recipe(ops, |target| super::function::releases_place(target, &place))) {
+                self.emit_place_release(&place, recipe);
             }
         }
     }
@@ -920,15 +850,9 @@ impl<'a> Emitter<'a> {
                 self.emit_guards(condition);
                 let condition_c = self.value(condition);
                 self.push(&format!("    if ({condition_c}) {{"));
-                let saved = self.shadow_enter_arms(then_value);
-                self.shadow_push_arm(1);
                 self.emit_fixed_array_return_arm(then_value);
-                self.shadow_pop_arm();
                 self.push("    } else {");
-                self.shadow_push_arm(2);
                 self.emit_fixed_array_return_arm(else_value);
-                self.shadow_pop_arm();
-                self.shadow_leave(saved);
                 self.push("    }");
             }
             ValueKind::ArrayLit { elements, fill } => {
@@ -1068,13 +992,7 @@ impl<'a> Emitter<'a> {
             // switch, so its copies have no ambient edge context. A scope whose
             // deferred bodies carry an out-edge never takes a rung (the rung
             // filter keeps it inline).
-            if let Some(recorder) = self.shadow.as_mut() {
-                recorder.rung = Some(*scope);
-            }
             self.emit_actions(&actions, *scope, FlowContext::default());
-            if let Some(recorder) = self.shadow.as_mut() {
-                recorder.rung = None;
-            }
             let _ = index;
             if let Some(next) = parent_rung(*scope).filter(|parent| emitted.contains(parent)) {
                 let next = self.labels[&next];

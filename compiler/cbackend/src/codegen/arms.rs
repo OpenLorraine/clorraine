@@ -43,13 +43,9 @@ impl Emitter<'_> {
             self.emit_guards(condition);
             let condition_c = self.value(condition);
             self.push(&format!("            if ({condition_c}) {{"));
-            self.shadow_push_arm(1);
             self.emit_conditional_move_arm(target_c, ty, then_value, save, element_target);
-            self.shadow_pop_arm();
             self.push("            } else {");
-            self.shadow_push_arm(2);
             self.emit_conditional_move_arm(target_c, ty, else_value, save, element_target);
-            self.shadow_pop_arm();
             self.push("            }");
             return;
         }

@@ -264,7 +264,6 @@ pub struct BodyPlan {
     conditionals: BTreeMap<OperandSite, ConditionalPlan>,
     drops: std::collections::BTreeSet<OperandSite>,
     registrations: BTreeMap<OperandSite, OperandSite>,
-    values: BTreeMap<OperandSite, Vec<u32>>,
     unreached: std::collections::BTreeSet<crate::ir::BlockId>,
     hoisted: std::collections::BTreeSet<OperandSite>,
     cleanups: Vec<ExitCleanup>,
@@ -377,13 +376,6 @@ impl BodyPlan {
     /// scope and registration order.
     pub fn drop_registration<'s>(&'s self, site: &'s OperandSite) -> &'s OperandSite {
         self.registrations.get(site).unwrap_or(site)
-    }
-
-    /// The operand path of the value a store or fill at `site` evaluates
-    /// where it stages or stores it, after any release that precedes the
-    /// store; `None` when the site evaluates its operands first.
-    pub(crate) fn value_operand(&self, site: &OperandSite) -> Option<&[u32]> {
-        self.values.get(site).map(Vec::as_slice)
     }
 
     /// True when no path from the entry reaches `block`, nor the entry of the
@@ -517,12 +509,6 @@ impl ActionPlan {
             .find(|(name, _)| name == module)
             .map(|(_, releases)| releases.as_slice())
             .unwrap_or_default()
-    }
-
-    /// Every module in initialization order, with the owners its
-    /// initialization releases when it ends.
-    pub(crate) fn modules(&self) -> &[(String, Vec<SlotId>)] {
-        &self.module_releases
     }
 
     /// Every recipe, indexed by [`RecipeId`].
@@ -914,7 +900,6 @@ impl Planner<'_, '_, '_> {
         self.expression_fills = self.expression_fills();
         let defers = exits::DeferRanges::of(graph);
         let mut first_drops: BTreeMap<(usize, u32), OperandSite> = BTreeMap::new();
-        let mut values: BTreeMap<OperandSite, Vec<u32>> = BTreeMap::new();
         for (block_id, block) in graph.blocks.iter().enumerate() {
             for (index, instr) in block.statements.iter().enumerate() {
                 let site = OperandSite {
@@ -930,21 +915,12 @@ impl Planner<'_, '_, '_> {
                         Some(self.plan_drop(&site, place)?)
                     }
                     Statement::ReleaseTemp(release) => Some(self.plan_release(&site, release)?),
-                    Statement::Assign { target, value } => {
-                        values.insert(site.clone(), vec![0]);
-                        self.plan_assign(&site, target, value)?
-                    }
-                    Statement::Adopt { target, value } => {
-                        values.insert(site.clone(), vec![0]);
-                        Some(self.plan_adopt(&site, target, value)?)
-                    }
+                    Statement::Assign { target, value } => self.plan_assign(&site, target, value)?,
+                    Statement::Adopt { target, value } => Some(self.plan_adopt(&site, target, value)?),
                     Statement::Move { target, source } => Some(self.plan_move(&site, target, source)?),
                     Statement::MoveOut { place } => Some(self.plan_move_out(&site, place)?),
                     Statement::MoveOutValue { value } => Some(self.plan_move_out_value(&site, value)?),
-                    Statement::StorePointer { pointer, value } => {
-                        values.insert(site.clone(), vec![1]);
-                        Some(self.plan_store_pointer(&site, pointer, value)?)
-                    }
+                    Statement::StorePointer { pointer, value } => Some(self.plan_store_pointer(&site, pointer, value)?),
                     Statement::Call { result, .. } => self.plan_call(&site, result.as_ref())?,
                     Statement::Discard { value } => Some(self.plan_discard(&site, value)?),
                     Statement::Guards { .. }
@@ -964,11 +940,6 @@ impl Planner<'_, '_, '_> {
                     position: Position::Terminator,
                     path: Vec::new(),
                 };
-                if let Some(value) = value {
-                    if self.return_stores_first(value) {
-                        values.insert(site.clone(), vec![0]);
-                    }
-                }
                 let ops = self.plan_return(&site, value.as_ref(), releases)?;
                 if value.is_some() {
                     if let Some(continuation) = self.plan_result_continuation(&site, block_id, &defers)? {
@@ -989,18 +960,6 @@ impl Planner<'_, '_, '_> {
                 self.entry(site, Vec::new());
                 continue;
             }
-            // A fill written as statements releases the old value before it
-            // evaluates the new one; a fill inside an expression evaluates
-            // its nested work first unless it stores the value in parts.
-            let releases_first = match &value.kind {
-                ValueKind::Materialize { value: inner, .. } => self.expression_fill_releases_first(inner),
-                _ => false,
-            };
-            if !self.expression_fills.contains(&site) || releases_first {
-                let mut inner = site.path.clone();
-                inner.push(0);
-                values.insert(site.clone(), inner);
-            }
             let ops = self.plan_materialize(&site, value)?;
             self.entry(site, ops);
         }
@@ -1020,7 +979,6 @@ impl Planner<'_, '_, '_> {
             conditionals: self.conditionals,
             drops: self.drops,
             registrations: self.registrations,
-            values,
             unreached: unreached_blocks(graph),
             hoisted: self.hoisted,
             cleanups,

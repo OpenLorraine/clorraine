@@ -24,18 +24,6 @@ impl<'a> Emitter<'a> {
     /// hoisted here; hoisting would check an operand the program never
     /// evaluates and trap a correct program.
     pub(super) fn emit_guards(&mut self, value: &Value) {
-        // A materialization's fill is written at its own operand site.
-        if matches!(value.kind, ValueKind::Materialize { .. }) && self.shadow.is_some() {
-            let saved = self.shadow_enter(value);
-            self.emit_guards_at(value);
-            self.shadow_leave(saved);
-            return;
-        }
-        self.emit_guards_at(value);
-    }
-
-    /// The statements [`Self::emit_guards`] writes for `value`.
-    fn emit_guards_at(&mut self, value: &Value) {
         match &value.kind {
             ValueKind::Binary {
                 op: BinaryOp::LogicalAnd | BinaryOp::LogicalOr,
@@ -148,13 +136,8 @@ impl<'a> Emitter<'a> {
                 let destination_c = self.materialize_destination(*temp, destination);
                 let fill = self.value_plan(value);
                 let fill_site = self.sites.site(value).cloned();
-                if !adopting {
-                    self.emit_reassigned_materialize_drop(
-                        *temp,
-                        destination.as_ref(),
-                        &inner_ty,
-                        fill.map(|ops| super::plan::releases(ops, |_| true)),
-                    );
+                if let (false, Some(recipe)) = (adopting, fill.and_then(|ops| super::plan::released_recipe(ops, |_| true))) {
+                    self.emit_reassigned_materialize_drop(*temp, destination.as_ref(), recipe);
                 }
                 // A deferred `len` effect needs the statement-form release for
                 // a fresh growable container, which has no C expression form.
@@ -401,19 +384,15 @@ impl<'a> Emitter<'a> {
                     .site(value)
                     .zip(self.body_plan)
                     .map(|(site, plan)| plan.hoisted_release(site));
-                if !*adopting && self.planned_only(planned) {
+                let recipe = self.value_plan(value).and_then(|ops| super::plan::released_recipe(ops, |_| true));
+                if let (false, true, Some(recipe)) = (*adopting, self.planned_only(planned), recipe) {
                     // A guard temporary is re-filled on each evaluation, so
                     // its previous value must be released before the fill
                     // overwrites it. An adopting carrier's consumer owns the
                     // value, so the consumer's own cleanup is the sole owner:
                     // releasing the carrier here would free the consumer's
                     // storage again when the guarded statement re-executes.
-                    self.emit_reassigned_materialize_drop(
-                        *temp,
-                        destination.as_ref(),
-                        &inner.ty,
-                        Some(true),
-                    );
+                    self.emit_reassigned_materialize_drop(*temp, destination.as_ref(), recipe);
                 }
                 self.emit_conditional_drop_hoists(inner);
             }
@@ -485,47 +464,31 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Releases a temporary's previous value before it is re-materialized.
+    /// Releases a materialization's previous value before it is re-filled,
+    /// with the recipe its fill's planned release names.
     ///
-    /// A guarded operand inside a loop reuses one temporary, so the previous
-    /// iteration's value must be released before the new one is stored; the
-    /// drop is null-safe, so the first evaluation releases nothing.
-    fn emit_reassigned_temp_drop(&mut self, temp: clc_front::backend::ir::TempId, ty: &Ty) {
-        let ty = self.substitute(ty);
-        let place = clc_front::backend::ir::Place {
-            base: clc_front::backend::ir::PlaceBase::Temp(temp),
-            projections: Vec::new(),
-            ty,
-        };
-        self.emit_drop(&place);
-    }
-
-    /// Releases a materialization's previous value before it is re-filled.
-    ///
-    /// A named destination's binding outlives the statement, so a re-fill must
-    /// release the previous value exactly as the temporary form does. The drop
-    /// is null-safe, so the first fill releases nothing.
+    /// A guarded operand inside a loop reuses one temporary, and a named
+    /// destination's binding outlives the statement, so the previous value
+    /// must be released before the new one is stored. The release is
+    /// null-safe, so the first fill releases nothing.
     fn emit_reassigned_materialize_drop(
         &mut self,
         temp: Option<clc_front::backend::ir::TempId>,
         destination: Option<&clc_front::backend::ir::Place>,
-        ty: &Ty,
-        planned: Option<bool>,
+        recipe: clc_front::backend::ir::RecipeId,
     ) {
-        let ty = self.substitute(ty);
-        if !self.planned_only(planned) {
-            return;
-        }
-        match destination {
-            Some(place) => {
-                let text = self.place(place);
-                self.emit_drop_expr(&text, &ty);
-            }
+        let text = match destination {
+            Some(place) => self.place(place),
             None => {
                 let temp = temp.expect("a materialization names a temporary or a destination");
-                self.emit_reassigned_temp_drop(temp, &ty);
+                self.place(&clc_front::backend::ir::Place {
+                    base: clc_front::backend::ir::PlaceBase::Temp(temp),
+                    projections: Vec::new(),
+                    ty: Ty::unknown(),
+                })
             }
-        }
+        };
+        self.emit_release(&text, recipe);
     }
 
     /// Whether a fill's planned operations empty the moved-out `place`.
@@ -1044,8 +1007,8 @@ impl<'a> Emitter<'a> {
         // — unparenthesized, the sequence's tail would run after the whole
         // conditional on every path.
         let condition = self.guarded_value(condition);
-        let then_text = self.shadow_expr_arm(1, || self.conditional_move_arm_expr(target_c, ty, then_value));
-        let else_text = self.shadow_expr_arm(2, || self.conditional_move_arm_expr(target_c, ty, else_value));
+        let then_text = self.conditional_move_arm_expr(target_c, ty, then_value);
+        let else_text = self.conditional_move_arm_expr(target_c, ty, else_value);
         format!("({condition} ? ({then_text}) : ({else_text}))")
     }
 
@@ -1089,7 +1052,7 @@ impl<'a> Emitter<'a> {
         // Only an owning arm is emptied. A duplicable destination copies the
         // arm, so zeroing its source would corrupt a value the source still
         // owns.
-        if storage && self.planned_or(self.arm_plan(arm).map(|plan| super::plan::clears(&plan.operations)), || self.init_moves_sources(arm)) {
+        if storage && self.planned_only(self.arm_plan(arm).map(|plan| super::plan::clears(&plan.operations))) {
             let source = self.value(arm);
             // A storage arm is moved into the destination. When the arm is
             // the source of a taken conditional, the move-out records the
@@ -1097,7 +1060,7 @@ impl<'a> Emitter<'a> {
             // same comma sequence.
             let move_out = self
                 .storage_move_zero_expr(arm, ty)
-                .unwrap_or_else(|| self.shadow_moved_text(self.move_zero_text_expr(&source, ty), &source));
+                .unwrap_or_else(|| self.move_zero_text_expr(&source, ty));
             format!("({target_c} = {value_text}, {move_out})")
         } else {
             format!("({target_c} = {value_text})")
@@ -1123,8 +1086,8 @@ impl<'a> Emitter<'a> {
                 then_value,
                 else_value,
             } => {
-                let then_row = self.shadow_expr_arm(1, || self.array_row_expr(target_c, row_ty, then_value))?;
-                let else_row = self.shadow_expr_arm(2, || self.array_row_expr(target_c, row_ty, else_value))?;
+                let then_row = self.array_row_expr(target_c, row_ty, then_value)?;
+                let else_row = self.array_row_expr(target_c, row_ty, else_value)?;
                 // Both arms end in the same value, so the ternary has one
                 // operand type; the row's own value is discarded later.
                 Some(format!(
@@ -1198,11 +1161,11 @@ impl<'a> Emitter<'a> {
             &value.kind,
             ValueKind::Member { .. } | ValueKind::Index { .. }
         )) && arm_has_storage_root(value));
-        if storage && self.planned_or(self.part_plan(value).map(super::plan::clears), || self.init_moves_sources(value)) {
+        if storage && self.planned_only(self.part_plan(value).map(super::plan::clears)) {
             let zero = self
                 .storage_move_zero_expr(value, row_ty)
                 .unwrap_or_else(|| {
-                    self.shadow_moved_text(self.move_zero_text_expr(&source, &self.substitute(&value.ty)), &source)
+                    self.move_zero_text_expr(&source, &self.substitute(&value.ty))
                 });
             parts.push(zero);
         }
@@ -1322,7 +1285,7 @@ impl<'a> Emitter<'a> {
             else_value,
         } = &value.kind
         {
-            if self.planned_or(self.body_plan.map(|_| self.conditional_plan(value).is_some()), || self.init_saves(value)) {
+            if self.conditional_plan(value).is_some() {
                 return Some(self.conditional_move_expr(
                     sub,
                     element,
@@ -1338,11 +1301,11 @@ impl<'a> Emitter<'a> {
         let mut store = format!("{sub} = {lowered}");
         // An owned element source is a move: the store leaves the element
         // owning, so the source is emptied in the same comma expression.
-        if arm_has_storage_root(value) && self.planned_or(self.part_plan(value).map(super::plan::clears), || self.init_moves_sources(value)) {
+        if arm_has_storage_root(value) && self.planned_only(self.part_plan(value).map(super::plan::clears)) {
             let source = self.value(value);
             store = format!(
                 "({store}, {})",
-                self.shadow_moved_text(self.move_zero_text_expr(&source, element), &source)
+                self.move_zero_text_expr(&source, element)
             );
         }
         Some(if guards.is_empty() {
@@ -1391,7 +1354,7 @@ impl<'a> Emitter<'a> {
                         ..
                     }
                 );
-            return counts && self.planned_or(self.part_plan(value).map(super::plan::clears), || self.init_moves_sources(value));
+            return counts && self.planned_only(self.part_plan(value).map(super::plan::clears));
         }
         match &value.kind {
             ValueKind::StructLit { fields, .. } => fields.iter().any(|(field, value)| {
@@ -1627,7 +1590,7 @@ impl<'a> Emitter<'a> {
             // and empties that arm's source, exactly as an element store does.
             // A plain store would copy the handle and leave the chosen arm
             // owning the same value until its own cleanup released it again.
-            if matches!(value.kind, ValueKind::Conditional { .. }) && self.planned_or(self.body_plan.map(|_| self.conditional_plan(value).is_some()), || self.init_saves(value)) {
+            if matches!(value.kind, ValueKind::Conditional { .. }) && self.conditional_plan(value).is_some() {
                 if let ValueKind::Conditional {
                     condition,
                     then_value,
@@ -1664,11 +1627,11 @@ impl<'a> Emitter<'a> {
             let mut store = format!("{sub} = {lowered}");
             // An owned field source is a move: the store leaves the field
             // owning, so the source is emptied in the same comma expression.
-            if arm_has_storage_root(value) && self.planned_or(self.part_plan(value).map(super::plan::clears), || self.init_moves_sources(value)) {
+            if arm_has_storage_root(value) && self.planned_only(self.part_plan(value).map(super::plan::clears)) {
                 let source = self.value(value);
                 store = format!(
                     "({store}, {})",
-                    self.shadow_moved_text(self.move_zero_text_expr(&source, &field_ty), &source)
+                    self.move_zero_text_expr(&source, &field_ty)
                 );
             }
             parts.push(if guards.is_empty() {
@@ -1708,16 +1671,6 @@ impl<'a> Emitter<'a> {
         if let ValueKind::Place(place) = &value.kind {
             return Some(self.place_move_zero_expr(place));
         }
-        let text = self.storage_move_zero_expr_at(value, ty);
-        if let Some(text) = &text {
-            self.shadow_pend_clear(text, &self.value(value));
-        }
-        text
-    }
-
-    /// The text [`Self::storage_move_zero_expr`] renders for a value that is
-    /// not a named place.
-    fn storage_move_zero_expr_at(&self, value: &Value, ty: &Ty) -> Option<String> {
         let address = self.take_alias_address(value)?;
         let rendered = self.value(value);
         let move_out = self.move_zero_text_expr(&rendered, ty);
@@ -1791,13 +1744,6 @@ impl<'a> Emitter<'a> {
     /// sequence as the move-out, so a skipped short-circuit right leaves the
     /// store's save owned.
     fn place_move_zero_expr(&self, place: &clc_front::backend::ir::Place) -> String {
-        let text = self.place_move_zero_expr_at(place);
-        self.shadow_pend_clear(&text, &self.place(place));
-        text
-    }
-
-    /// The text [`Self::place_move_zero_expr`] renders.
-    fn place_move_zero_expr_at(&self, place: &clc_front::backend::ir::Place) -> String {
         let zero = self.move_zero_expr(place);
         if self.take_capture.is_empty() {
             return zero;
@@ -1885,17 +1831,6 @@ impl<'a> Emitter<'a> {
     /// out because [`Self::guarded_value`] embeds their guards where the
     /// operand is actually evaluated.
     fn guard_expressions(&self, value: &Value, out: &mut Vec<String>) {
-        // A guarded materialization's fill is rendered at its own operand
-        // site.
-        let entered = matches!(value.kind, ValueKind::Materialize { .. }) && self.shadow_enter_expr(value);
-        self.guard_expressions_at(value, out);
-        if entered {
-            self.shadow_expr_path.borrow_mut().pop();
-        }
-    }
-
-    /// The guard expressions [`Self::guard_expressions`] renders.
-    fn guard_expressions_at(&self, value: &Value, out: &mut Vec<String>) {
         match &value.kind {
             ValueKind::Binary {
                 op: BinaryOp::LogicalAnd | BinaryOp::LogicalOr,
@@ -2042,8 +1977,9 @@ impl<'a> Emitter<'a> {
                     // release the previous value; the consumer's own cleanup
                     // is the sole owner.
                     if !*adopting {
-                        if let Some(drop) = self.drop_expr_text(&destination, &inner_ty) {
-                            // A duplicable destination's drop is the explicit
+                        let recipe = fill.and_then(|ops| super::plan::released_recipe(ops, |_| true));
+                        if let Some(drop) = recipe.and_then(|recipe| self.release_expr_text(&destination, recipe)) {
+                            // A release with no work renders the explicit
                             // no-effect marker; a bare `0` comma operand warns
                             // under `-Werror=unused-value`.
                             if drop != "0" {
@@ -2089,10 +2025,9 @@ impl<'a> Emitter<'a> {
                     if !literal_stores && struct_store.is_none() {
                         self.guard_expressions(inner, out);
                     }
-                    if !*adopting
-                        && self.planned_only(fill.map(|ops| super::plan::releases(ops, |_| true)))
-                    {
-                        if let Some(drop) = self.drop_expr_text(&destination, &inner_ty) {
+                    let recipe = fill.and_then(|ops| super::plan::released_recipe(ops, |_| true));
+                    if let (false, Some(recipe)) = (*adopting, recipe) {
+                        if let Some(drop) = self.release_expr_text(&destination, recipe) {
                             out.push(drop);
                         }
                     }

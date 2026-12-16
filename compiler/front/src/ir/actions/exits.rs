@@ -439,23 +439,6 @@ impl Planner<'_, '_, '_> {
         Ok(())
     }
 
-    /// True when a value return stores into the result by statements before
-    /// it evaluates the value: a fixed-array result, a literal stored field
-    /// by field, an owned conditional or a struct conditional stored per arm.
-    /// The superseded result is then released before the value's operands
-    /// run, and after them otherwise.
-    pub(super) fn return_stores_first(&self, value: &Value) -> bool {
-        let ret = self.slots.substitute(&self.graph.ret);
-        ret.is_fixed_array()
-            || match &value.kind {
-                ValueKind::StructLit { name, fields } => self.literal_needs_stores(name, fields),
-                ValueKind::Conditional {
-                    then_value, else_value, ..
-                } => self.owns(&ret) || self.struct_conditional_needs_stores(&ret, then_value, else_value),
-                _ => false,
-            }
-    }
-
     /// True when the body's value returns go through a result variable: it
     /// has cleanup, or it returns a fixed array.
     pub(super) fn has_result_variable(&self, ret: &crate::types::Ty) -> bool {

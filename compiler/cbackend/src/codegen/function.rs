@@ -214,22 +214,8 @@ impl<'a> Emitter<'a> {
         self.push(&signature);
         self.push("{");
         self.emit_local_declarations(function, body);
-        if let Some(recorder) = self.shadow.as_mut() {
-            recorder.begin(
-                clc_front::backend::ir::BodyKey {
-                    module: info.module.clone(),
-                    name: info.decl.name.clone(),
-                    key: self.instance_key.clone(),
-                    lifted_site: None,
-                },
-                function,
-            );
-        }
         self.emit_structured_body(function, has_cleanup);
         self.emit_closing_return();
-        if let Some(recorder) = self.shadow.as_mut() {
-            recorder.end();
-        }
         self.push("}");
         self.push("");
 
@@ -332,22 +318,8 @@ impl<'a> Emitter<'a> {
             // capture, so name it to keep `-Wunused-parameter` quiet.
             self.push("    if (sizeof(&__env)) { }");
         }
-        if let Some(recorder) = self.shadow.as_mut() {
-            recorder.begin(
-                clc_front::backend::ir::BodyKey {
-                    module: String::new(),
-                    name: String::new(),
-                    key: self.instance_key.clone(),
-                    lifted_site: Some(site),
-                },
-                function,
-            );
-        }
         self.emit_structured_body(function, has_cleanup);
         self.emit_closing_return();
-        if let Some(recorder) = self.shadow.as_mut() {
-            recorder.end();
-        }
         self.push("}");
         self.push("");
 
@@ -537,11 +509,11 @@ impl<'a> Emitter<'a> {
         self.stmt_site = outer;
     }
 
-    /// Whether the discard being written releases its statement-local
-    /// destination.
-    fn discard_releases(&self) -> Option<bool> {
+    /// The recipe of the planned release of the statement-local destination
+    /// of the discard being written, when the plan releases it.
+    fn discard_release_recipe(&self) -> Option<clc_front::backend::ir::RecipeId> {
         self.statement_plan()
-            .map(|ops| super::plan::releases(ops, |target| matches!(target, clc_front::backend::ir::Target::Pointee(_))))
+            .and_then(|ops| super::plan::released_recipe(ops, |target| matches!(target, clc_front::backend::ir::Target::Pointee(_))))
     }
 
     /// Emits one IR statement whose site is already the current one.
@@ -892,7 +864,7 @@ impl<'a> Emitter<'a> {
                     self.emit_struct_literal_fields(&dest, &ty, fields);
                     let owned = self.statement_plan().map(super::plan::transfers);
                     if self.planned_only(owned) {
-                        self.emit_drop_expr(&format!("*({pointer_c})"), &pointer_ty);
+                        self.emit_planned_release(&format!("*({pointer_c})"), self.planned_release_recipe(|target| matches!(target, Target::Pointee(_)), &pointer_ty), &pointer_ty);
                     }
                     self.push(&format!("        *({pointer_c}) = {dest};"));
                     if self.planned_only(owned) {
@@ -967,7 +939,7 @@ impl<'a> Emitter<'a> {
                             let lowered = self.store_text(value, &pointer_ty);
                             self.emit_saved_store(&target_c, &pointer_ty, &lowered, &save);
                             self.emit_arm_source_moves(value, &pointer_ty);
-                            self.emit_drop_expr(&save, &pointer_ty);
+                            self.emit_planned_release(&save, self.planned_save_recipe(&pointer_ty), &pointer_ty);
                             self.push("    }");
                             if aliasable {
                                 self.push("    }");
@@ -981,7 +953,7 @@ impl<'a> Emitter<'a> {
                         // — then reads the emptied storage instead of the freed
                         // one. The value's own source is emptied once the
                         // element holds it.
-                        self.emit_drop_expr(&format!("*({pointer_c})"), &pointer_ty);
+                        self.emit_planned_release(&format!("*({pointer_c})"), self.planned_release_recipe(|target| matches!(target, Target::Pointee(_)), &pointer_ty), &pointer_ty);
                         self.emit_guards(value);
                         let lowered = self.store_text(value, &pointer_ty);
                         self.push(&format!("    *({pointer_c}) = {lowered};"));
@@ -1025,8 +997,8 @@ impl<'a> Emitter<'a> {
                             self.empty_state(&ty)
                         ));
                         self.emit_struct_literal_fields(&dest, &ty, fields);
-                        if self.planned_only(self.discard_releases()) {
-                            self.emit_drop_expr(&dest, &ty);
+                        if let Some(recipe) = self.discard_release_recipe() {
+                            self.emit_release(&dest, recipe);
                         }
                         self.push("    }");
                         return;
@@ -1069,8 +1041,8 @@ impl<'a> Emitter<'a> {
                         );
                         self.push(&format!("        {call};"));
                         self.push(&format!("        (void)({dest});"));
-                        if self.planned_only(self.discard_releases()) {
-                            self.emit_drop_expr(&dest, &ty);
+                        if let Some(recipe) = self.discard_release_recipe() {
+                            self.emit_release(&dest, recipe);
                         }
                         self.push("    }");
                         return;
@@ -1088,8 +1060,8 @@ impl<'a> Emitter<'a> {
                         let call =
                             self.closure_call_with_destination(callable, args, Some(&dest));
                         self.push(&format!("        {call};"));
-                        if self.planned_only(self.discard_releases()) {
-                            self.emit_drop_expr(&dest, &ty);
+                        if let Some(recipe) = self.discard_release_recipe() {
+                            self.emit_release(&dest, recipe);
                         }
                         self.push("    }");
                         return;
@@ -1144,8 +1116,8 @@ impl<'a> Emitter<'a> {
                                 then_value,
                                 else_value,
                             );
-                            if self.planned_only(self.discard_releases()) {
-                                self.emit_drop_expr(&dest, &ty);
+                            if let Some(recipe) = self.discard_release_recipe() {
+                                self.emit_release(&dest, recipe);
                             } else {
                                 self.push(&format!("        (void)({dest});"));
                             }
@@ -1182,9 +1154,8 @@ impl<'a> Emitter<'a> {
             Statement::ReleaseTemp(release) => {
                 self.emit_line_directive(span);
                 let place = release.place();
-                let released = self.statement_plan().map(|ops| super::plan::releases(ops, |target| releases_place(target, &place)));
-                if self.planned_only(released) {
-                    self.emit_drop(&place);
+                if let Some(recipe) = self.statement_plan().and_then(|ops| super::plan::released_recipe(ops, |target| releases_place(target, &place))) {
+                    self.emit_place_release(&place, recipe);
                 }
             }
             Statement::Guards { checks } => {
@@ -1277,9 +1248,8 @@ impl<'a> Emitter<'a> {
                             &dest,
                         );
                         self.push(&format!("        {call};"));
-                        let planned = Some(self.statement_plan().is_some_and(super::plan::transfers));
-                        if self.planned_only(planned) {
-                            self.emit_drop_expr(&dest, &ty);
+                        if self.statement_plan().is_some_and(super::plan::transfers) {
+                            self.emit_planned_release(&dest, self.planned_release_recipe(|target| matches!(target, Target::Pointee(_)), &ty), &ty);
                         }
                         self.push("    }");
                     }
@@ -1532,11 +1502,11 @@ impl<'a> Emitter<'a> {
     /// it leaks. The drop is null-safe, so writing a fresh (empty) target is
     /// unaffected; a scalar target owns nothing and is skipped.
     fn emit_reassigned_target_drop(&mut self, target: &Place) {
-        let planned = self
+        let recipe = self
             .statement_plan()
-            .map(|ops| super::plan::releases(ops, |released| matches!(released, Target::Place(place) if place == target)));
-        if self.planned_only(planned) {
-            self.emit_drop(target);
+            .and_then(|ops| super::plan::released_recipe(ops, |released| matches!(released, Target::Place(place) if place == target)));
+        if let Some(recipe) = recipe {
+            self.emit_place_release(target, recipe);
         }
     }
 
@@ -1788,7 +1758,7 @@ impl<'a> Emitter<'a> {
             // A value that cannot reach the old value through any storage it
             // reads may run after the release (`f = OpenFile()` closes the old
             // file first).
-            self.emit_drop(target);
+            self.emit_planned_place_release(target);
             self.emit_guards(value);
             let lowered = self.store_text(value, &ty);
             self.push(&format!("    {target_c} = {lowered};"));
@@ -1805,7 +1775,7 @@ impl<'a> Emitter<'a> {
                 "        {} = {lowered};",
                 declarator(&ty, &fresh, self.types)
             ));
-            self.emit_drop(target);
+            self.emit_planned_place_release(target);
             self.push(&format!("        {target_c} = {fresh};"));
             self.push("    }");
         } else {
@@ -1834,7 +1804,7 @@ impl<'a> Emitter<'a> {
                     Some(&save),
                 );
             }
-            self.emit_drop_expr(&save, &ty);
+            self.emit_planned_release(&save, self.planned_save_recipe(&ty), &ty);
             self.push("    }");
         }
         if moves_pointee && !reads_target {
@@ -2044,15 +2014,24 @@ impl<'a> Emitter<'a> {
                         "        memcpy({}, &({rhs}), {});",
                         target.address, target.bytes
                     ));
-                    self.shadow_clear(&rhs);
                     self.push(&format!(
                         "        memset(&({rhs}), 0, {});",
                         target.bytes
                     ));
-                    self.emit_drop_expr(&save, ty);
+                    self.emit_planned_release(&save, self.planned_save_recipe(ty), ty);
                     self.push("    }");
                 } else {
-                    self.emit_drop_expr(&target.text, ty);
+                    // An owned array literal stored element by element first
+                    // releases the destination's old elements. A field of a
+                    // literal being built field by field has fresh storage
+                    // and no planned release; the release of its empty
+                    // elements takes the recipe of the array's type.
+                    let recipe = self
+                        .planned_release_recipe(|target| matches!(target, Target::Place(_) | Target::Pointee(_)), ty)
+                        .or_else(|| self.type_recipe(ty));
+                    if let Some(recipe) = recipe {
+                        self.emit_release(&target.text, recipe);
+                    }
                     self.emit_array_assign_to(target, ty, elements, fill, false);
                 }
             } else {
@@ -2117,7 +2096,7 @@ impl<'a> Emitter<'a> {
                 );
             self.push(&format!("        {call};"));
             if self.planned_or(self.store_owned(), || self.init_carries_owner(value)) {
-                self.emit_drop_expr(&target.text, ty);
+                self.emit_planned_release(&target.text, self.planned_release_recipe(|target| matches!(target, Target::Place(_) | Target::Pointee(_)), ty), ty);
             }
             self.push(&format!(
                 "        memcpy({}, &({temp}), {});",
@@ -2145,7 +2124,7 @@ impl<'a> Emitter<'a> {
             let call = self.closure_call_with_destination(callable, args, Some(&temp));
             self.push(&format!("        {call};"));
             if self.planned_or(self.store_owned(), || self.init_carries_owner(value)) {
-                self.emit_drop_expr(&target.text, ty);
+                self.emit_planned_release(&target.text, self.planned_release_recipe(|target| matches!(target, Target::Place(_) | Target::Pointee(_)), ty), ty);
             }
             self.push(&format!(
                 "        memcpy({}, &({temp}), {});",
@@ -2173,7 +2152,7 @@ impl<'a> Emitter<'a> {
         if !reads_target {
             // The value does not read the target, so the old value is released
             // before the value is evaluated.
-            self.emit_drop_expr(&target.text, ty);
+            self.emit_planned_release(&target.text, self.planned_release_recipe(|target| matches!(target, Target::Place(_) | Target::Pointee(_)), ty), ty);
             self.emit_guards(value);
             let value_c = self.store_text(value, ty);
             let source = self.array_source_address(value, &value_c);
@@ -2230,13 +2209,12 @@ impl<'a> Emitter<'a> {
             "        if (((void *)({alias_source})) == ((void *)({}))) {{",
             target.address
         ));
-        self.shadow_clear(&save);
         self.push(&format!("            cl_zero(&({save}));"));
         self.push("        } else {");
         if raw_source {
             self.emit_arm_source_moves(value, ty);
         }
-        self.emit_drop_expr(&save, ty);
+        self.emit_planned_release(&save, self.planned_save_recipe(ty), ty);
         self.push("        }");
         self.push("    }");
     }
@@ -2269,8 +2247,6 @@ impl<'a> Emitter<'a> {
             // A module initializer never walks an arm eagerly, so the arm's
             // element stores run their own checks too.
             let saved_walked_guards = std::mem::replace(&mut self.init_walked_guards, false);
-            let saved = self.shadow_enter_arms(then_value);
-            self.shadow_push_arm(1);
             self.emit_fixed_array_assign_arm(
                 target,
                 ty,
@@ -2278,9 +2254,7 @@ impl<'a> Emitter<'a> {
                 None,
                 literal_self_read,
             );
-            self.shadow_pop_arm();
             self.push("    } else {");
-            self.shadow_push_arm(2);
             self.emit_fixed_array_assign_arm(
                 target,
                 ty,
@@ -2288,8 +2262,6 @@ impl<'a> Emitter<'a> {
                 None,
                 literal_self_read,
             );
-            self.shadow_pop_arm();
-            self.shadow_leave(saved);
             self.push("    }");
             self.init_fill_guards_emitted = saved_fill_guards;
             self.init_walked_guards = saved_walked_guards;
@@ -2380,8 +2352,6 @@ impl<'a> Emitter<'a> {
         let saved_walked_guards = std::mem::replace(&mut self.init_walked_guards, false);
         // Each arm's work is recorded under its arm, at the conditional's own
         // operand site.
-        let saved = self.shadow_enter_arms(then_value);
-        self.shadow_push_arm(1);
         self.emit_fixed_array_assign_arm(
             target,
             ty,
@@ -2389,9 +2359,7 @@ impl<'a> Emitter<'a> {
             Some(&save),
             literal_self_read,
         );
-        self.shadow_pop_arm();
         self.push("        } else {");
-        self.shadow_push_arm(2);
         self.emit_fixed_array_assign_arm(
             target,
             ty,
@@ -2399,8 +2367,6 @@ impl<'a> Emitter<'a> {
             Some(&save),
             literal_self_read,
         );
-        self.shadow_pop_arm();
-        self.shadow_leave(saved);
         self.push("        }");
         self.init_fill_guards_emitted = saved_fill_guards;
         self.init_walked_guards = saved_walked_guards;
@@ -2416,7 +2382,7 @@ impl<'a> Emitter<'a> {
             self.push("        }");
         }
         self.take_capture = saved_capture;
-        self.emit_drop_expr(&save, ty);
+        self.emit_planned_release(&save, self.planned_save_recipe(ty), ty);
         self.push("    }");
     }
 
@@ -2454,19 +2420,13 @@ impl<'a> Emitter<'a> {
         self.emit_guards(condition);
         let condition_c = self.value(condition);
         self.push(&format!("    if ({condition_c}) {{"));
-        let saved = self.shadow_enter_arms(then_value);
-        self.shadow_push_arm(1);
         self.emit_fixed_array_discard_arm(ty, then_value, target.as_ref());
-        self.shadow_pop_arm();
         self.push("    } else {");
-        self.shadow_push_arm(2);
         self.emit_fixed_array_discard_arm(ty, else_value, target.as_ref());
-        self.shadow_pop_arm();
-        self.shadow_leave(saved);
         self.push("    }");
         if let Some(target) = &target {
-            if self.planned_only(self.discard_releases()) {
-                self.emit_drop_expr(&target.text, ty);
+            if let Some(recipe) = self.discard_release_recipe() {
+                self.emit_release(&target.text, recipe);
             }
         }
         if needs_dest {
@@ -2490,13 +2450,9 @@ impl<'a> Emitter<'a> {
             self.emit_guards(condition);
             let condition_c = self.value(condition);
             self.push(&format!("        if ({condition_c}) {{"));
-            self.shadow_push_arm(1);
             self.emit_fixed_array_discard_arm(ty, then_value, target);
-            self.shadow_pop_arm();
             self.push("        } else {");
-            self.shadow_push_arm(2);
             self.emit_fixed_array_discard_arm(ty, else_value, target);
-            self.shadow_pop_arm();
             self.push("        }");
             return;
         }
@@ -2629,16 +2585,10 @@ impl<'a> Emitter<'a> {
         let saved_walked_guards = std::mem::replace(&mut self.init_walked_guards, false);
         // Each arm's work is recorded under its arm, at the conditional's own
         // operand site.
-        let saved = self.shadow_enter_arms(then_value);
-        self.shadow_push_arm(1);
         self.emit_struct_value_store_arm(target_c, ty, then_value);
-        self.shadow_pop_arm();
         self.push("    } else {");
-        self.shadow_push_arm(2);
         self.emit_struct_value_store_arm(target_c, ty, else_value);
-        self.shadow_pop_arm();
         self.push("    }");
-        self.shadow_restore(saved);
         self.init_fill_guards_emitted = saved_fill_guards;
         self.init_walked_guards = saved_walked_guards;
     }
@@ -2847,7 +2797,7 @@ impl<'a> Emitter<'a> {
         });
         let reads_target = self.planned_only(planned_reads);
         if !reads_target {
-            self.emit_drop(target);
+            self.emit_planned_place_release(target);
             self.emit_struct_literal_fields(&target_c, ty, fields);
             return;
         }
@@ -2859,7 +2809,7 @@ impl<'a> Emitter<'a> {
             self.empty_state(ty)
         ));
         self.emit_struct_literal_fields(&local, ty, fields);
-        self.emit_drop(target);
+        self.emit_planned_place_release(target);
         self.push(&format!("        {target_c} = {local};"));
         self.push("    }");
     }
@@ -3009,7 +2959,8 @@ impl<'a> Emitter<'a> {
             Some(&save),
             element_target,
         );
-        self.emit_drop_expr(&save, ty);
+        let recipe = self.conditional_save_recipe(then_value, ty).or_else(|| self.planned_save_recipe(ty));
+        self.emit_planned_release(&save, recipe, ty);
         self.push("    }");
     }
 
@@ -3097,15 +3048,9 @@ impl<'a> Emitter<'a> {
         }
         // Each arm's work is recorded under its arm, at the conditional's own
         // operand site.
-        let saved = self.shadow_enter_arms(then_value);
-        self.shadow_push_arm(1);
         self.emit_conditional_move_arm(target_c, ty, then_value, save, element_target);
-        self.shadow_pop_arm();
         self.push("        } else {");
-        self.shadow_push_arm(2);
         self.emit_conditional_move_arm(target_c, ty, else_value, save, element_target);
-        self.shadow_pop_arm();
-        self.shadow_leave(saved);
         self.push("        }");
         // An arm that consumes the destination through a raw pointer records
         // its alias only while the arm runs, so the saved subrange is checked
@@ -4359,7 +4304,6 @@ impl<'a> Emitter<'a> {
     /// Zeroes a moved-out source: the null literal for a handle, `cl_zero`
     /// otherwise.
     pub(super) fn emit_move_zero(&mut self, source: &str, ty: &Ty) {
-        self.shadow_clear(source);
         match &ty.kind {
             TyKind::Handle(_) | TyKind::Raw(_) | TyKind::CString => {
                 let null = self.null_literal();
@@ -4452,7 +4396,6 @@ impl<'a> Emitter<'a> {
     /// element instead, which empties every handle the move transferred.
     pub(super) fn emit_move_zero_place(&mut self, place: &Place, source: &str, ty: &Ty) {
         if self.is_array_param_place(place) {
-            self.shadow_clear(source);
             let TyKind::Array { element, extents } = &ty.kind else {
                 return;
             };
@@ -5409,7 +5352,7 @@ impl Emitter<'_> {
         self.push("        } else {");
         let source_ty = self.resolved_place_ty(source);
         self.emit_move_zero_place(source, source_c, &source_ty);
-        self.emit_drop_expr(&save, &ty);
+        self.emit_planned_release(&save, self.planned_save_recipe(&ty), &ty);
         self.push("        }");
         self.push("    }");
     }

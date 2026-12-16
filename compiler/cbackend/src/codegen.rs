@@ -35,7 +35,6 @@ mod init;
 mod plan;
 mod program;
 mod render;
-pub mod shadow;
 mod types;
 mod updates;
 
@@ -243,8 +242,8 @@ pub(super) struct Emitter<'a> {
     /// owner.
     pub(super) init_slot_base: usize,
     /// The init local that holds each owned slot the module's initializers
-    /// took over, with the slot's type.
-    pub(super) init_slot_owners: Vec<(clc_front::backend::ir::SlotId, String, Ty)>,
+    /// took over, with the recipe the plan releases the slot with.
+    pub(super) init_slot_owners: Vec<(clc_front::backend::ir::SlotId, String, Option<clc_front::backend::ir::RecipeId>)>,
     /// Init locals that hold a store-needing struct literal.
     ///
     /// A view destination that reads one member of such a literal moves the
@@ -423,19 +422,6 @@ pub(super) struct Emitter<'a> {
     /// True while a planning pass runs; it suppresses output but records the
     /// labels the real pass needs.
     pub(super) suppress_output: bool,
-    /// The releases and emptyings written so far, when the debug comparison
-    /// with the planned manifest is on.
-    pub(super) shadow: Option<shadow::Recorder>,
-    /// Releases and emptyings rendered as expression text, kept until a
-    /// written line contains their text.
-    pub(super) shadow_pending: std::cell::RefCell<Vec<shadow::Pending>>,
-    /// How deep the current expression-form release recursion is.
-    pub(super) shadow_text_depth: std::cell::Cell<usize>,
-    /// The operand paths of the guarded materializations being rendered.
-    pub(super) shadow_expr_path: std::cell::RefCell<Vec<Vec<u32>>>,
-    /// The arm path of the expression-form owned conditionals being rendered,
-    /// below the recorder's own arm (debug comparison only).
-    pub(super) shadow_expr_guard: std::cell::RefCell<Vec<u32>>,
     /// The live conditional stores whose saved destination may be consumed
     /// through a raw pointer.
     ///
@@ -495,30 +481,6 @@ pub fn emit(
 ) -> String {
     let emitter = Emitter::new(program, concrete.bodies(), plan.bodies(), Some(plan), plan.forms(), profile, reports);
     emitter.run()
-}
-
-/// Writes a program and compares the releases and emptyings it writes with
-/// the expected manifest `program` carries.
-///
-/// Returns the C text and every difference; without an expected manifest the
-/// list is empty. `omit` drops the given zero-based written event before the
-/// comparison, to prove the comparison is live.
-pub fn emit_shadowed(
-    program: Lowered<'_>,
-    concrete: &ConcreteProgram,
-    plan: &ActionPlan,
-    profile: Profile,
-    reports: Reports<'_>,
-    omit: Option<usize>,
-) -> (String, Vec<shadow::Difference>) {
-    let Some(expected) = program.shadow() else {
-        return (emit(program, concrete, plan, profile, reports), Vec::new());
-    };
-    let mut emitter = Emitter::new(program, concrete.bodies(), plan.bodies(), Some(plan), plan.forms(), profile, reports);
-    emitter.shadow = Some(shadow::Recorder::new(omit));
-    let (text, recorder) = emitter.run_recorded();
-    let actual = recorder.map(shadow::Recorder::finish).unwrap_or_default();
-    (text, shadow::compare(expected, &actual))
 }
 
 impl<'a> Emitter<'a> {
@@ -637,11 +599,6 @@ impl<'a> Emitter<'a> {
             copy_region: None,
             loop_entry: BTreeMap::new(),
             suppress_output: false,
-            shadow: None,
-            shadow_pending: std::cell::RefCell::new(Vec::new()),
-            shadow_text_depth: std::cell::Cell::new(0),
-            shadow_expr_path: std::cell::RefCell::new(Vec::new()),
-            shadow_expr_guard: std::cell::RefCell::new(Vec::new()),
             take_capture: Vec::new(),
             move_destination: None,
             reports,
@@ -1031,12 +988,7 @@ impl<'a> Emitter<'a> {
     /// follow, the slice typedefs name element typedefs declared above, and
     /// the struct definitions, closure environments, prototypes, and bodies
     /// come after every type they name.
-    fn run(self) -> String {
-        self.run_recorded().0
-    }
-
-    /// Writes the program, returning the text and the recorder.
-    fn run_recorded(mut self) -> (String, Option<shadow::Recorder>) {
+    fn run(mut self) -> String {
         self.report_generic_collisions();
         self.emit_header();
         self.out.push_str(crate::shim::shim(self.profile));
@@ -1057,7 +1009,7 @@ impl<'a> Emitter<'a> {
         // The 2.0+ Workbench/icon/expansion shim follows the user program so
         // its headers' macros cannot rewrite user identifiers.
         self.emit_shim_suffix();
-        (self.out, self.shadow)
+        self.out
     }
 
     /// Appends the profile's runtime suffix, each runtime file starting with
@@ -1092,7 +1044,6 @@ impl<'a> Emitter<'a> {
         }
         self.out.push_str(line);
         self.out.push('\n');
-        self.shadow_commit(line);
     }
 
     /// The resolved type of an expression, with any active generic
