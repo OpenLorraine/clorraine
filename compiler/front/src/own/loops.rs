@@ -55,10 +55,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.eval(&decl.condition);
         self.in_loop_condition_check = saved_condition_check;
         let condition = self.lower_loop_condition(&decl.condition);
+        let test = self.builder.current();
         // The condition may move an owner, so the state after evaluating it is
         // the exit state on the false path, not the head state.
         let condition_state = self.state.clone();
-        let shape = self.loop_shape(LoopKind::While, body_block, exit, head);
+        let shape = self.loop_test_shape(LoopKind::While, body_block, exit, head, test);
         self.terminate(Terminator::Branch {
             condition,
             on_true: body_block,
@@ -78,7 +79,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if !body_terminated {
             self.terminate(Terminator::Goto(head));
         }
-        self.settle_loop_shape(head, flat_before);
+        self.settle_loop_shape(test, flat_before);
         let frame = self.exits.pop().expect("loop frame");
         let always_true = condition_is_true(&decl.condition);
         self.state = loop_exit_state(condition_state, post, body_terminated, always_true, &frame);
@@ -159,19 +160,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // made, so only a view-carrying one leaves releases for the body's
         // returns to copy.
         self.append_condition_releases(body_block, body_floor, release_floor);
-        let shape = self.loop_shape(
-            LoopKind::DoWhile,
-            body_block,
-            exit,
-            condition_block,
-        );
+        let test = self.builder.current();
+        let shape = self.loop_test_shape(LoopKind::DoWhile, body_block, exit, condition_block, test);
         self.terminate(Terminator::Branch {
             condition,
             on_true: body_block,
             on_false: exit,
             shape,
         });
-        self.settle_loop_shape(condition_block, flat_before);
+        self.settle_loop_shape(test, flat_before);
         let frame = self.exits.pop().expect("loop frame");
         // The condition may move an owner, so the state after evaluating it is
         // the exit state on the false path.
@@ -402,7 +399,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // The condition may move an owner, so the state after evaluating it is
         // the exit state on the false path, not the head state.
         let condition_state = self.state.clone();
-        let condition_ok = !self.block_has_statements(head);
+        let test = self.builder.current();
+        let condition_ok = test == head && !self.block_has_statements(head);
         self.terminate(Terminator::Branch {
             condition,
             on_true: body_block,
@@ -448,8 +446,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         } else {
             BranchShape::Plain
         };
-        self.builder.set_branch_shape(head, shape);
-        self.settle_loop_shape(head, flat_before);
+        self.builder.set_branch_shape(test, shape);
+        self.settle_loop_shape(test, flat_before);
         let frame = self.exits.pop().expect("loop frame");
         let always_true = decl
             .condition
@@ -894,6 +892,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         if self.builder.is_plain_branch(head) {
             self.flat_loops += 1;
+        }
+    }
+
+    /// The shape of a loop whose test ends the block `test`: a condition
+    /// that branched on its own way to the test spans several blocks, which
+    /// a C loop header cannot hold, so the loop keeps the flat form.
+    fn loop_test_shape(&self, kind: LoopKind, body: BlockId, exit: BlockId, header: BlockId, test: BlockId) -> BranchShape {
+        if test == header {
+            self.loop_shape(kind, body, exit, header)
+        } else {
+            BranchShape::Plain
         }
     }
 

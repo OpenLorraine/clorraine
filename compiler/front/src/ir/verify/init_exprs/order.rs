@@ -13,6 +13,11 @@
 //! once ahead of its arms, a result kept in a local, a value kept in a slot;
 //! a pin's slot alone, without its pin, stores nothing); a read inside a
 //! nested call runs when that call does, at the argument's own position.
+//!
+//! The verifier's six invariants are fixed; an argument left to read a
+//! binding after a later argument may have written it is reported as `read
+//! after move`, the one that names a read of a value that is no longer the
+//! one the source reads.
 
 use std::collections::{HashMap, HashSet};
 
@@ -65,7 +70,7 @@ pub(super) fn check(loaded: &Loaded, module: &Module, plan: &ActionPlan, global:
                 };
                 if !covered {
                     return Err(Violation {
-                        invariant: Invariant::InvalidCleanupContinuation,
+                        invariant: Invariant::ReadAfterMove,
                         function: format!("{}::{global}", module.name),
                         position: format!("initializer {} slot 0", numbers[&(read as *const Expr as usize)]),
                     });

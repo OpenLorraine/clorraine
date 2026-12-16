@@ -622,11 +622,11 @@ impl Walker<'_> {
     }
 
     /// Stores each run-time index of a conditional arm's field and element
-    /// chain, and of its nested conditionals' arms, that only reads and that
-    /// a later operand could change. The arm reads it when it is evaluated,
-    /// inside the expression; reading it here instead cannot trap, so it is
-    /// read whichever arm is chosen, while the arm's own calls still run
-    /// only on its path.
+    /// chain, and of its nested conditionals' arms, that a later operand
+    /// could change. The arm reads it when it is evaluated, inside the
+    /// expression; it is stored instead on the arm's own path, after the
+    /// arm's base, so an index that traps (a remainder, an element read)
+    /// traps exactly where the source evaluates it.
     fn pin_arm_reads(&mut self, value: V, later: &[OperandClass]) -> V {
         match value.kind {
             K::Member { base, name } => V {
@@ -635,7 +635,8 @@ impl Walker<'_> {
             },
             K::Index { base, index } => {
                 let base = Box::new(self.pin_arm_reads(*base, later));
-                let index = if self.classify(&index) == OperandClass::Read && pinned(OperandClass::Read, later) {
+                let class = self.classify(&index);
+                let index = if class != OperandClass::Stable && pinned(class, later) {
                     let read = self.bind(&index, SlotOrigin::Pin);
                     self.pins.push(InitPin { occurrence: index.at.map(|at| at.occurrence), slot: None });
                     Box::new(read)
@@ -679,9 +680,8 @@ impl Walker<'_> {
         !self.owns(&value.ty) || self.retain || self.skip || self.pin_takes_over(value)
     }
 
-    /// True when the field and element chain of a value reads a run-time
-    /// index that is not stable, or an arm of a conditional it is reads one
-    /// that only reads.
+    /// True when the field and element chain of a value, or of an arm of a
+    /// conditional it is, reads a run-time index that is not stable.
     fn reads_changeable_index(&self, value: &V) -> bool {
         match &value.kind {
             K::Member { base, .. } => self.reads_changeable_index(base),
@@ -692,11 +692,11 @@ impl Walker<'_> {
     }
 
     /// True when a conditional arm's field and element chain, or a nested
-    /// conditional's arm, reads a run-time index that only reads.
+    /// conditional's arm, reads a run-time index that is not stable.
     fn arm_reads_index(&self, value: &V) -> bool {
         match &value.kind {
             K::Member { base, .. } => self.arm_reads_index(base),
-            K::Index { base, index } => self.classify(index) == OperandClass::Read || self.arm_reads_index(base),
+            K::Index { base, index } => self.classify(index) != OperandClass::Stable || self.arm_reads_index(base),
             K::Cond { then_value, else_value, .. } => self.arm_reads_index(then_value) || self.arm_reads_index(else_value),
             _ => false,
         }

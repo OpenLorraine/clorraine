@@ -113,7 +113,7 @@ fn a_pinned_operand_recorded_as_unpinned_is_reported() {
         let occurrence = records.pins.remove(pin).occurrence;
         records.unpinned.push(occurrence);
     });
-    assert_eq!(found, (Invariant::InvalidCleanupContinuation, "t::g".to_owned()));
+    assert_eq!(found, (Invariant::ReadAfterMove, "t::g".to_owned()));
 }
 
 /// The same literal with its pin removed and nothing in its place.
@@ -124,7 +124,7 @@ fn a_removed_pin_of_an_argument_read_is_reported() {
         assert_eq!(records.pins.len(), 1, "the literal is pinned");
         records.pins.clear();
     });
-    assert_eq!(found, (Invariant::InvalidCleanupContinuation, "t::g".to_owned()));
+    assert_eq!(found, (Invariant::ReadAfterMove, "t::g".to_owned()));
 }
 
 /// An owned element read at a run-time index stays in place, and the index
@@ -137,5 +137,5 @@ fn a_removed_pin_of_an_element_index_is_reported() {
         assert!(records.pins.iter().any(|pin| pin.slot.is_none()), "the index is pinned");
         records.pins.retain(|pin| pin.slot.is_some());
     });
-    assert_eq!(found, (Invariant::InvalidCleanupContinuation, "t::h".to_owned()));
+    assert_eq!(found, (Invariant::ReadAfterMove, "t::h".to_owned()));
 }

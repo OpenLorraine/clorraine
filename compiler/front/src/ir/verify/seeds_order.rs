@@ -64,7 +64,7 @@ fn a_removed_pin_of_an_index_in_a_conditional_arm_is_reported() {
         records.pins.clear();
     });
     let violation = result.expect_err("the change must fail verification");
-    assert_eq!((violation.invariant, violation.function.as_str()), (Invariant::InvalidCleanupContinuation, "t::g"));
+    assert_eq!((violation.invariant, violation.function.as_str()), (Invariant::ReadAfterMove, "t::g"));
 }
 
 const GRID: &str = r#"module t;

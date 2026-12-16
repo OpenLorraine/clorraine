@@ -4011,13 +4011,20 @@ impl<'a> Emitter<'a> {
                 };
                 rebuilt(&value, ValueKind::Index { base, index })
             }
+            // An arm's index is stored on the arm's own path, so its checks
+            // run only where the source evaluates it.
             ValueKind::Conditional {
                 condition,
                 then_value,
                 else_value,
             } => {
-                let then_value = Box::new(self.pin_init_reads((**then_value).clone(), guard));
-                let else_value = Box::new(self.pin_init_reads((**else_value).clone(), guard));
+                let condition_c = self.value(condition);
+                let (then_guard, else_guard) = match guard {
+                    Some(enclosing) => (format!("{enclosing} && ({condition_c})"), format!("{enclosing} && !({condition_c})")),
+                    None => (format!("({condition_c})"), format!("!({condition_c})")),
+                };
+                let then_value = Box::new(self.pin_init_reads((**then_value).clone(), Some(&then_guard)));
+                let else_value = Box::new(self.pin_init_reads((**else_value).clone(), Some(&else_guard)));
                 rebuilt(&value, ValueKind::Conditional { condition: condition.clone(), then_value, else_value })
             }
             _ => value,

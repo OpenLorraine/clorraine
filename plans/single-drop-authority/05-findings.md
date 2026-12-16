@@ -4842,7 +4842,10 @@ auditor found the same regression.
   The earlier #333 arm probes (`build/tmp/p10/p2b`) still print the body
   form's value in both forms. Binding a call root on the arm's path also
   ends the base leak of `mkR().ps[idx]` and `mkH().xs[k]` in a conditional
-  arm.
+  arm, but only where the arm's root is bound: when a later argument calls
+  or updates. With a constant later argument, or a constant index
+  (`xs[1]`), the arm keeps its form and leaks exactly as base does (the #117
+  class). Corrected at RV9 after the memory audit.
 - **C changes.**
   - Embedded programs (both helper modes): against `c84cfc85` and against
     `5f69dc8e`, only `concrete_actions_impl_test`'s
@@ -4855,8 +4858,11 @@ auditor found the same regression.
     argument that calls or updates must not read a module-level binding
     inline. A read inside a nested call, or inside a value a temporary is
     filled with ahead of the statement, doesn't count.
-  - **Evidence:** it reports nothing over the sweeps, the probes, and the
-    loop-condition and guarded forms. It found one real defect while this
+  - **Evidence:** it reports nothing over the sweeps and the guarded
+    forms. The claim made here at first, that it reported nothing over
+    loop-condition forms either, was wrong: it stopped on the loop-condition
+    form and three other #333-class programs (RV9-001, below). It found one
+    real defect while this
     fix was in progress: the else arm of
     `two(cT ? pair()[i5] : box2().ps[i5], next5())` kept `i5` inline after
     `box2()` was bound later. That led to binding call roots on the arm's
@@ -4889,3 +4895,103 @@ Evidence (release and debug `build/tmp/p10/ev`):
   adds no caller of `recipe_type` or `releases_type`.
 
 Known limitations: unchanged.
+
+### RV9: the remaining #333 arm shapes, and the order checks' name
+
+Start: HEAD `ac6861db`. The spec author's cases are cherry-picked as
+`1e1fc610` (`fd223e33`); `0e617e2b` (a docs commit) landed during the work.
+The correctness re-check (RV9-001..003) and the memory audit found the
+shapes `body_order` stops a debug build on.
+
+- **RV9-001: every index along an arm chain is stored on the arm's path, in
+  both forms.**
+  - **Function body:** `settle_arm_chain` now settles the arm's whole field
+    and element chain in source order. The chain's root runs first: a
+    deferred fill is filled; a deferred call with `take` arguments fills
+    its temporary and then empties what it consumed (as the eager call
+    path does), which covers the generic `gen<String>(…)` base; and a
+    plain call is bound. Then every non-constant index is stored, whatever
+    its expression is: a remainder, an element read, a conditional, or an
+    inner index of a multi-level chain. Each is stored once its base has
+    nothing left to evaluate, so a trapping index traps exactly where the
+    source evaluates it.
+  - **Loop conditions: feasible, done.** A loop condition that already
+    carries head statements (`loop_condition_statements`) takes the same
+    branch form. The condition then spans several blocks, so `while`,
+    `for` and `do`-`while` now record the block that ends with the test,
+    give the loop the flat form when that is not the head
+    (`loop_test_shape`), and settle the shape on that block. A loop
+    condition without head statements, and a guarded operand, keep the arm
+    inline, as base does. `body_order` reports nothing on them, and they
+    are exempt from nothing.
+  - **Initializers:** the walk now stores any arm index that isn't stable
+    (it was only plain reads), and the emitter stores it under the arm's
+    own guard (the enclosing guard ∧ the condition, or ∧ its negation). An
+    element-read or trapping index (`ix[k]`, `ixFar[k]`) is therefore
+    evaluated only on the arm's path, after the arm's base.
+- **Probes** (spec values, ASan/UBSan, against `c84cfc85`):
+  - your c2, c4, c5 and c6 forms (`build/tmp/p11/c*.clo`), and the
+    initializer `ix[k]` / `ixFar[k]` forms (`i5`, `i6`);
+  - all 43 of the memory auditor's programs (`build/tmp/ms3/p`, run with
+    my binaries through `build/tmp/p11/runp.sh`); `p04_guard` doesn't build
+    at base or head, and `r_globelem` is rejected at both;
+  - the initializer forms of the multi-level and field chains
+    (`build/tmp/p11/init`: grid two-level in both index orders, box-field
+    chain, conditional index, `%` index, generic `genA<P>`);
+  - a sibling sweep, body and initializer (`build/tmp/p11/sib`):
+    - field chains one and two levels deep, and a two-level grid;
+    - a struct-literal field as the argument;
+    - a method-style call, a lambda, a stored function value;
+    - a nested call as the later argument;
+    - a `take` form (an element `take` is rejected by the language, so
+      only the arm's conditional is taken);
+    - a template, a generic call base;
+    - conditional, element-read and `%` indexes;
+    - both arms indexed;
+  - loops (`build/tmp/p11/loops`): `while`, `for`, `do`-`while`, a nested
+    pair with a structured outer loop, `continue`/`break`.
+
+  Every one verifies clean in debug and prints its spec value at head,
+  with no new sanitizer report. The remaining leaks are the documented
+  #117 class, equally at base.
+- **RV9-002: the name.** The verifier's six invariants are fixed by design
+  (03-03, and `ir_verifier_spec_test` rejects any other). Both order
+  checks, the body's (`body_order`) and the initializer's
+  (`init_exprs/order`, which had used `invalid cleanup continuation`), now
+  report `read after move`: the only one of the six that names a read of a
+  value that is no longer the one the source reads. Mapping: argument-order
+  violation → `read after move`. Both modules say so. The four seeds of the
+  initializer check were updated to the name.
+- **RV9-003:** `is_pure_value`'s doc comment is restored, and the new
+  predicate (`arm_reads_run_time_index`, replacing
+  `arm_reads_pinnable_index`) has its own. `reads_without_trap` is gone,
+  since every index is now stored.
+
+Changed programs (C against `c84cfc85`):
+- Embedded programs, both helper modes: only `concrete_actions_impl_test`'s
+  `two(pair()[idx], next())` initializer (#333).
+- Emission-diff corpus: identical.
+- Every probe program above that holds a #333 arm shape, in the forms where
+  the value changes to the spec value. The probes whose values are equal at
+  base and head are identical too (`q_andg`, `q_org`, `q_tailarg`, and the
+  guarded forms).
+
+Evidence (release and debug `build/tmp/p11/ev`):
+- `cdiff.py` against the frozen release, both modes: 10,664 jobs, 2 differ
+  (the #333 program).
+- `make emission-diff BASE=c84cfc85`: 2,133 identical.
+- Sweeps (debug): embedded 10,664 (0: 6,438, 1: 4,226), 0 failing; corpus
+  2,133 (0: 587, 1: 1,537, 2: 9), 0 internal errors; fuzz 2,048
+  (0: 1,536, 1: 512), 0 internal errors.
+- `make drop-helpers`: all legs passed.
+- `--release`: `approved_corrections_spec_test` 105/105 (the loop-condition
+  case included), `drop_boundary_spec_test` 21/21, `ir_verifier_spec_test`
+  26/26, `ir_verifier_impl_test` 6/6, and the other named suites green.
+- Forced helpers, debug and `--release`: `approved_corrections_spec_test`
+  105/105, `drop_boundary_spec_test` 21/21, `ir_verifier_spec_test` 26/26.
+- `clc-front` unit tests 623/623.
+- Workspace (debug): 6,170 passed, 3 failed (`vamos`), 11 ignored.
+- The ST-11 guard tests pass: no `drop.rs` reader is touched and no caller
+  of `recipe_type` or `releases_type` is added.
+
+Known limitations: unchanged. Nothing is exempted from `body_order`.

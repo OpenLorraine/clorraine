@@ -3860,11 +3860,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // a later operand could change is read on the arm's own path:
             // the condition is stored first, then, under it, the arm's
             // projection base is filled and its index stored, before any
-            // later operand runs. A loop condition and a guarded operand
-            // keep the arm inline, where it is evaluated after the
-            // condition.
+            // later operand runs. A guarded operand, and a loop condition
+            // that carries no head statements, keep the arm inline, where it
+            // is evaluated after the condition.
             ValueKind::Conditional { .. }
-                if self.defer_move_outs == 0 && !self.in_loop_condition && arm_reads_pinnable_index(&value) =>
+                if self.defer_move_outs == 0
+                    && (!self.in_loop_condition || self.loop_condition_statements)
+                    && arm_reads_run_time_index(&value) =>
             {
                 self.pin_conditional_arm_locations(value)
             }
@@ -3935,7 +3937,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// conditional stores its own condition under this one; every other arm
     /// keeps its form.
     fn settle_arm_location(&mut self, value: Value) -> Value {
-        if !arm_reads_pinnable_index(&value) {
+        if !arm_reads_run_time_index(&value) {
             return value;
         }
         if matches!(value.kind, ValueKind::Conditional { .. }) {
@@ -3954,8 +3956,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         match value.kind {
             ValueKind::Index { base, index } => {
                 let base = self.settle_arm_chain(*base);
-                let index = if is_pure_value(&base) && reads_without_trap(&index) && !matches!(index.kind, ValueKind::Int(_)) {
-                    self.pin_update_value(*index)
+                // The index is evaluated here, at its source position on the
+                // arm's path, so one that traps (a remainder, an element
+                // read) traps exactly where the source evaluates it.
+                let index = if is_pure_value(&base) && !matches!(index.kind, ValueKind::Int(_)) {
+                    let index = self.settle_projection_base(*index);
+                    self.pin_update_value(index)
                 } else {
                     *index
                 };
@@ -3980,6 +3986,31 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // The chain's root runs first on the arm's path: a deferred fill
             // is filled, and a call binds a temporary the statement
             // releases, so nothing of the base is left for the expression.
+            // A deferred call that consumes `take` arguments fills its
+            // temporary and empties what it consumed right after, as the
+            // same call evaluated eagerly does.
+            ValueKind::Materialize {
+                temp: Some(temp),
+                destination: None,
+                value: inner,
+                move_outs,
+                value_move_outs,
+                adopting: false,
+            } if !move_outs.is_empty() || !value_move_outs.is_empty() => {
+                let place = Place {
+                    base: ir::PlaceBase::Temp(temp),
+                    projections: Vec::new(),
+                    ty: inner.ty.clone(),
+                };
+                self.emit(Statement::Assign { target: place, value: *inner });
+                for place in move_outs {
+                    self.emit(Statement::MoveOut { place });
+                }
+                for value in value_move_outs {
+                    self.emit(Statement::MoveOutValue { value });
+                }
+                Value::new(ty, ValueKind::Temp(temp))
+            }
             ValueKind::Materialize { .. } => self.settle_projection_base(Value::new(ty, value.kind)),
             ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => self.hoist_ownerless_arm(Value::new(ty, value.kind)),
             other => Value::new(ty, other),
@@ -8045,45 +8076,25 @@ fn contains_template_placeholder(expr: &Expr) -> bool {
     }
 }
 
+/// True when a conditional arm's field and element chain, or a nested
+/// conditional's arm, reads an element at a run-time index.
+fn arm_reads_run_time_index(value: &Value) -> bool {
+    match &value.kind {
+        ValueKind::Member { base, .. } => arm_reads_run_time_index(base),
+        ValueKind::Index { base, index } => !matches!(index.kind, ValueKind::Int(_)) || arm_reads_run_time_index(base),
+        ValueKind::Conditional { then_value, else_value, .. } => {
+            arm_reads_run_time_index(then_value) || arm_reads_run_time_index(else_value)
+        }
+        _ => false,
+    }
+}
+
 /// True when evaluating a value has no side effect and may be rendered twice.
 ///
 /// A call, an intrinsic, or a template can allocate, read, or write, so it is
 /// not safe to re-evaluate; every other shape is a read of a place or a pure
 /// operator over pure operands. A discarded expression statement with a pure
 /// value has nothing to run and lowers to nothing.
-/// True when a conditional arm's field and element chain, or a nested
-/// conditional's arm, reads an element at a non-constant plain scalar index.
-fn arm_reads_pinnable_index(value: &Value) -> bool {
-    match &value.kind {
-        ValueKind::Member { base, .. } => arm_reads_pinnable_index(base),
-        ValueKind::Index { base, index } => {
-            (reads_without_trap(index) && !matches!(index.kind, ValueKind::Int(_))) || arm_reads_pinnable_index(base)
-        }
-        ValueKind::Conditional { then_value, else_value, .. } => {
-            arm_reads_pinnable_index(then_value) || arm_reads_pinnable_index(else_value)
-        }
-        _ => false,
-    }
-}
-
-/// True when evaluating a scalar value only reads variables and fields,
-/// and so can neither trap nor change anything: a constant, a variable or
-/// field read, a cast, or arithmetic other than division over such values.
-fn reads_without_trap(value: &Value) -> bool {
-    match &value.kind {
-        ValueKind::Int(_) | ValueKind::Bool(_) | ValueKind::Char(_) => true,
-        ValueKind::Place(place) => place.projections.iter().all(|projection| matches!(projection, ir::Projection::Field(_))),
-        ValueKind::Cast { value: inner, .. } => reads_without_trap(inner),
-        ValueKind::Unary { op, operand } => {
-            matches!(op, UnaryOp::Neg | UnaryOp::Not | UnaryOp::BitNot) && reads_without_trap(operand)
-        }
-        ValueKind::Binary { op, left, right } => {
-            !matches!(op, BinaryOp::Div | BinaryOp::Rem) && reads_without_trap(left) && reads_without_trap(right)
-        }
-        _ => false,
-    }
-}
-
 pub(super) fn is_pure_value(value: &Value) -> bool {
     match &value.kind {
         ValueKind::Call { .. }

@@ -9,6 +9,10 @@
 //! have that read stored before the call: the lowering pins it into a
 //! temporary. A read inside a nested call's arguments runs with that call
 //! and is judged at that call.
+//!
+//! The verifier's six invariants are fixed; the violation is reported as
+//! `read after move`, the one that names a read of a value that is no
+//! longer the one the source reads.
 
 use super::{Invariant, Violation};
 use crate::ir::{Function, PlaceBase, Statement, Terminator, Value, ValueKind, ValuePiece};
