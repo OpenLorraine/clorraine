@@ -27,8 +27,16 @@
 //!
 //! The recipe group checks owned struct fields in declaration order, nested
 //! fixed arrays with their extents, growable arrays with and without element
-//! recipes, boxes, native and foreign deleters with similar spellings, and
-//! the helper inventory against the printer's plan in both helper modes.
+//! recipes, boxes, and native and foreign deleters with similar spellings.
+//!
+//! The helper group reads the drop helpers out of the emitted C and checks
+//! them against an inventory derived from the program text: with forced
+//! helpers every droppable struct and fixed array the program releases has
+//! one (generic instances, handle holders, box elements and growable
+//! elements included); in the ordinary mode an inline drop follows at most
+//! 32 nested fields before it calls a helper, so only deeper nesting gets
+//! one; every box has its box helper in both modes; and every struct or
+//! array helper is called.
 //!
 //! The unresolved group plans a hand-built body whose release has no concrete
 //! type: planning fails naming the function and the site, and the same body
@@ -40,11 +48,13 @@
 //! emptying of non-owning storage, and recipes that match the released type.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use clc::analysis::{analyze, Mode, SourceFile};
-use clc::backend::{Lowered, Reports};
-use clc::codegen::test_support;
-use clc::diag::{Diagnostics, Severity};
+use clc::diag::Severity;
 use clc::ir::actions::{self, ActionPlan, Deleter, HelperFamily, Operation, RecipeId, RecipeKind, Target};
 use clc::ir::concrete::{self, for_each_operand, ConcreteBody, OperandSite, Origin, Position};
 use clc::ir::{Builder, Function, Place, PlaceBase, Projection, Release, ReleaseTarget, Statement, Terminator, ValueKind};
@@ -241,11 +251,6 @@ impl PlannedBody {
 #[derive(Clone, Debug)]
 struct Planned {
     bodies: Vec<PlannedBody>,
-    /// The plan's helper inventory, sorted by family then in listed order.
-    helpers: Vec<(Family, String)>,
-    /// The printer's struct and array helper keys for the same mode, when
-    /// asked for.
-    printer: Option<(Vec<String>, Vec<String>)>,
 }
 
 impl Planned {
@@ -545,13 +550,11 @@ fn copy_error(error: &actions::PlanningError) -> (String, Option<OperandSite>, S
 }
 
 /// Analyzes `files`, lets `mutate` change the ownership output, prepares the
-/// concrete program and plans it with the given helper mode. When `printer`
-/// is set the printer's helper plan for the same mode is copied too.
+/// concrete program and plans it with the given helper mode.
 fn plan_with(
     tag: &str,
     files: &[(&str, &str)],
     forced: bool,
-    printer: bool,
     mutate: impl FnOnce(&mut OwnershipOutput) + Send + 'static,
 ) -> Result<Planned, (String, Option<OperandSite>, String)> {
     let tag = tag.to_owned();
@@ -588,31 +591,14 @@ fn plan_with(
             .zip(body_plans.iter())
             .map(|(body, body_plan)| copy_body_plan(&plan, body_plan, body, &ownership.functions[body.function()], &sema.table))
             .collect();
-        let mut helpers: Vec<(Family, String)> = plan
-            .helpers()
-            .iter()
-            .map(|helper| {
-                let family = match helper.family {
-                    HelperFamily::Struct { .. } => Family::Struct,
-                    HelperFamily::Array { .. } => Family::Array,
-                };
-                (family, helper.key.to_string())
-            })
-            .collect();
-        helpers.sort_by_key(|(family, _)| *family);
-        let printer = printer.then(|| {
-            let mut diagnostics = Diagnostics::new(false, None);
-            let lowered = Lowered::new(loaded, sema, ownership, &analysis.sources);
-            test_support::planned_drop_helpers(lowered, Profile::Host, Reports::new(&mut diagnostics), forced)
-        });
-        Ok(Planned { bodies, helpers, printer })
+        Ok(Planned { bodies })
     })
 }
 
 /// Analyzes, prepares and plans `files`, failing the case on a planning
 /// error, and checks the plan-wide invariants.
-fn plan_files(tag: &str, files: &[(&str, &str)], forced: bool, printer: bool) -> Planned {
-    let planned = plan_with(tag, files, forced, printer, |_| {})
+fn plan_files(tag: &str, files: &[(&str, &str)], forced: bool) -> Planned {
+    let planned = plan_with(tag, files, forced, |_| {})
         .unwrap_or_else(|(function, site, message)| panic!("{tag}: planning failed in {function} at {site:?}: {message}"));
     check_invariants(tag, &planned);
     planned
@@ -620,7 +606,7 @@ fn plan_files(tag: &str, files: &[(&str, &str)], forced: bool, printer: bool) ->
 
 /// Plans one host program in the ordinary helper mode.
 fn plan_program(tag: &str, text: &str) -> Planned {
-    plan_files(tag, &[(&format!("{tag}.clo"), text)], false, false)
+    plan_files(tag, &[(&format!("{tag}.clo"), text)], false)
 }
 
 // ---------------------------------------------------------------------------
@@ -1634,7 +1620,7 @@ func main(): i32 {
 #[test]
 fn should_resolve_native_and_ffi_deleters_with_similar_spellings_to_distinct_targets() {
     let tag = "recipes-deleters";
-    let planned = plan_files(tag, &[("main.clo", DELETERS), ("tok.clo", TOK_MODULE)], false, false);
+    let planned = plan_files(tag, &[("main.clo", DELETERS), ("tok.clo", TOK_MODULE)], false);
     let tok = drop_recipe(tag, &planned, "t");
     assert!(
         matches!(&tok.kind, RecKind::Handle(Del::Native { module, name }) if module == "probe.tok" && name == "releaseTok"),
@@ -1681,36 +1667,13 @@ fn aggregate_recipes(planned: &Planned) -> Vec<(String, Rec)> {
     out
 }
 
-/// The plan's helper inventory equals the printer's in the ordinary and the
-/// forced helper modes, and a recipe names a helper exactly when the
-/// printer's plan has one for that key.
-#[test]
-fn should_match_the_printer_helper_inventory_in_ordinary_and_forced_modes() {
-    for forced in [false, true] {
-        let tag = if forced { "helpers-forced" } else { "helpers-ordinary" };
-        let planned = plan_files(tag, &[("recipes.clo", RECIPES)], forced, true);
-        let (structs, arrays) = planned.printer.clone().expect("the printer's helper plan");
-        let mut expected: Vec<(Family, String)> = structs.iter().map(|key| (Family::Struct, key.clone())).collect();
-        expected.extend(arrays.iter().map(|key| (Family::Array, key.clone())));
-        assert_eq!(planned.helpers, expected, "{tag}: the plan's helper inventory is the printer's");
-        for (path, recipe) in aggregate_recipes(&planned) {
-            if let Some((family, key)) = &recipe.helper {
-                assert!(
-                    expected.contains(&(*family, key.clone())),
-                    "{tag}: the helper {family:?} {key} of {path} is in the inventory"
-                );
-            }
-        }
-    }
-}
-
 /// With forced helpers every droppable struct and fixed array is released
 /// through a helper, so the small owning struct switches from inline release
 /// to its helper.
 #[test]
 fn should_give_every_struct_and_fixed_array_a_helper_when_forced() {
     let tag = "helpers-every";
-    let planned = plan_files(tag, &[("recipes.clo", RECIPES)], true, true);
+    let planned = plan_files(tag, &[("recipes.clo", RECIPES)], true);
     let aggregates = aggregate_recipes(&planned);
     assert!(!aggregates.is_empty(), "{tag}: the program releases structs and fixed arrays");
     for (path, recipe) in &aggregates {
@@ -1723,14 +1686,387 @@ fn should_give_every_struct_and_fixed_array_a_helper_when_forced() {
     let two = drop_recipe(tag, &planned, "two");
     assert_eq!(two.helper, Some((Family::Struct, "Two".to_owned())), "{tag}: the forced Two helper");
 
-    let ordinary = plan_files("helpers-inline", &[("recipes.clo", RECIPES)], false, true);
-    let (structs, _) = ordinary.printer.clone().expect("the printer's helper plan");
+    // An inline drop follows up to 32 nested fields, so the ordinary mode
+    // releases the shallow Two in place.
+    let ordinary = plan_files("helpers-inline", &[("recipes.clo", RECIPES)], false);
     let two = drop_recipe("helpers-inline", &ordinary, "two");
-    assert_eq!(
-        two.helper.is_some(),
-        structs.iter().any(|key| key == "Two"),
-        "helpers-inline: the ordinary Two recipe names a helper exactly when the printer writes one"
-    );
+    assert_eq!(two.helper, None, "helpers-inline: the ordinary Two is released inline");
+}
+
+// ---------------------------------------------------------------------------
+// The drop helpers in the emitted C.
+// ---------------------------------------------------------------------------
+
+/// How long one compiler run may take.
+const COMPILE_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// A scratch directory under the repository's build tree that removes
+/// itself when the test finishes.
+struct ScratchDir {
+    path: PathBuf,
+}
+
+impl ScratchDir {
+    /// Creates a unique directory for one test process and tag.
+    fn new(tag: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the repository root").to_path_buf();
+        let path = root.join("build").join("tmp").join(format!("clc-helpers-{}-{tag}-{sequence}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap_or_else(|err| panic!("cannot create {}: {err}", path.display()));
+        Self { path }
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Compiles `text` for the host profile in one helper mode with the built
+/// `clc` and returns the emitted C.
+fn emit_c(tag: &str, text: &str, forced: bool) -> String {
+    let scratch = ScratchDir::new(tag);
+    let source = scratch.path.join("main.clo");
+    let out = scratch.path.join("out.c");
+    std::fs::write(&source, text).expect("write the program");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_clc"));
+    command.args(["--profile", "host", "-o"]).arg(&out).arg(&source).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    if forced {
+        command.env("CLORRAINE_FORCE_DROP_HELPERS", "1");
+    } else {
+        command.env_remove("CLORRAINE_FORCE_DROP_HELPERS");
+    }
+    let mut child = command.spawn().unwrap_or_else(|err| panic!("{tag}: cannot start clc: {err}"));
+    let deadline = Instant::now() + COMPILE_TIMEOUT;
+    while child.try_wait().expect("wait for clc").is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            panic!("{tag}: clc did not finish within {COMPILE_TIMEOUT:?}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().expect("collect clc");
+    assert!(output.status.success(), "{tag}: the program compiles:\n{}", String::from_utf8_lossy(&output.stderr));
+    std::fs::read_to_string(&out).unwrap_or_else(|err| panic!("{tag}: read the emitted C: {err}"))
+}
+
+/// A generated drop-helper family, by the prefix the emitted C gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum HelperKind {
+    /// A struct helper, `cl_drop__<key>`.
+    Struct,
+    /// A fixed-array helper, `cl_drop_arr__<key>`.
+    Array,
+    /// A box helper, `cl_box_drop__<key>`.
+    Box,
+}
+
+/// The helper prefixes, longest first so a prefix match is unambiguous.
+const HELPER_PREFIXES: [(&str, HelperKind); 3] =
+    [("cl_drop_arr__", HelperKind::Array), ("cl_box_drop__", HelperKind::Box), ("cl_drop__", HelperKind::Struct)];
+
+/// One helper the emitted C defines: its family, its key split into the
+/// type's words (`Labeled__String` gives `Labeled`, `String`), and how often
+/// it is called outside its own body.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Helper {
+    kind: HelperKind,
+    words: Vec<String>,
+    name: String,
+}
+
+/// The drop helpers `c` defines, each with the number of calls to it from
+/// outside its own body.
+fn helper_inventory(c: &str) -> Vec<(Helper, usize)> {
+    let lines: Vec<&str> = c.lines().collect();
+    let mut helpers: Vec<(Helper, usize, usize)> = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        let Some(rest) = line.strip_prefix("static inline ") else { continue };
+        if line.trim_end().ends_with(';') {
+            continue;
+        }
+        let Some(name) = rest.split_whitespace().nth(1).and_then(|word| word.split('(').next()) else { continue };
+        let Some((prefix, kind)) = HELPER_PREFIXES.iter().find(|(prefix, _)| name.starts_with(prefix)) else { continue };
+        let end = (at..lines.len()).find(|&index| lines[index] == "}").unwrap_or(lines.len() - 1);
+        let words = name[prefix.len()..].split('_').filter(|word| !word.is_empty()).map(str::to_owned).collect();
+        helpers.push((Helper { kind: *kind, words, name: name.to_owned() }, at, end));
+    }
+    helpers
+        .iter()
+        .map(|(helper, start, end)| {
+            // Calls are uses outside the helper's own body, its definition
+            // line and its prototype.
+            let call = format!("{}(", helper.name);
+            let calls = lines
+                .iter()
+                .enumerate()
+                .filter(|(index, line)| (*index < *start || *index > *end) && !line.starts_with("static inline "))
+                .map(|(_, line)| line.matches(call.as_str()).count())
+                .sum();
+            (helper.clone(), calls)
+        })
+        .collect()
+}
+
+/// An expected helper: its family and the words of the type it releases.
+fn expect(kind: HelperKind, words: &[&str]) -> (HelperKind, Vec<String>) {
+    (kind, words.iter().map(|word| (*word).to_owned()).collect())
+}
+
+/// The families and type words of `inventory`'s helpers of `kinds`, sorted.
+fn kinds_and_words(inventory: &[(Helper, usize)], kinds: &[HelperKind]) -> Vec<(HelperKind, Vec<String>)> {
+    let mut found: Vec<(HelperKind, Vec<String>)> =
+        inventory.iter().filter(|(helper, _)| kinds.contains(&helper.kind)).map(|(helper, _)| (helper.kind, helper.words.clone())).collect();
+    found.sort();
+    found
+}
+
+/// The inventory problems of `c` against the expected struct and array
+/// helpers and the expected box helpers: a missing or an extra helper, and a
+/// struct or array helper nothing calls.
+fn inventory_errors(c: &str, aggregates: &[(HelperKind, Vec<String>)], boxes: &[(HelperKind, Vec<String>)]) -> Vec<String> {
+    let inventory = helper_inventory(c);
+    let mut errors = Vec::new();
+    for (kinds, expected) in [(&[HelperKind::Struct, HelperKind::Array][..], aggregates), (&[HelperKind::Box][..], boxes)] {
+        let mut want = expected.to_vec();
+        want.sort();
+        let got = kinds_and_words(&inventory, kinds);
+        for missing in want.iter().filter(|entry| !got.contains(entry)) {
+            errors.push(format!("missing helper {missing:?}"));
+        }
+        for extra in got.iter().filter(|entry| !want.contains(entry)) {
+            errors.push(format!("extra helper {extra:?}"));
+        }
+        if errors.is_empty() && got.len() != want.len() {
+            errors.push(format!("helper counts differ: {got:?} and {want:?}"));
+        }
+    }
+    for (helper, calls) in &inventory {
+        if helper.kind != HelperKind::Box && *calls == 0 {
+            errors.push(format!("{} is defined but never called", helper.name));
+        }
+    }
+    errors
+}
+
+/// A program that releases every kind of owner: shallow structs with owned
+/// fields, a struct with no owned field, a struct holding a handle, a
+/// generic struct at an owning and a copyable instance, a struct holding a
+/// growable array, fixed arrays of strings, integers and handle holders, a
+/// fixed-array field, and boxes of a string and of a struct.
+const INVENTORY: &str = r#"module spec.helpers.inventory;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+import { Array, arrayNew, push, Box, boxNew } from std.mem;
+
+handle Tok freedBy freeTok;
+
+ffi probeinv {
+    func probe_tok_new(id: i32): Tok;
+    func probe_tok_free(take t: Tok): void;
+}
+
+func freeTok(take t: Tok): void {
+    probe_tok_free(take t);
+}
+
+struct Two { first: String; count: i32; second: String; }
+struct Plain { x: i32; y: i32; }
+struct Outer { inner: Two; row: String[3]; tag: i32; }
+struct Holder { t: Tok; n: i32; }
+struct Labeled<U> { label: String; extra: U; }
+struct Bag { names: Array<String>; }
+
+func main(): i32 {
+    let two: Two = Two { first: stringOf("a"), count: 1, second: stringOf("b") };
+    let plain: Plain = Plain { x: 1, y: 2 };
+    let outer: Outer = Outer { inner: Two { first: stringOf("g"), count: 2, second: stringOf("h") }, row: [stringOf("r"), stringOf("s"), stringOf("t")], tag: 3 };
+    let holder: Holder = Holder { t: probe_tok_new(1), n: 4 };
+    let li: Labeled<i32> = Labeled<i32> { label: stringOf("i"), extra: 5 };
+    let ls: Labeled<String> = Labeled<String> { label: stringOf("s"), extra: stringOf("x") };
+    let pair: String[2] = [stringOf("p"), stringOf("q")];
+    let nums: i32[4] = [1, 2, 3, 4];
+    let holders: Holder[2] = [Holder { t: probe_tok_new(2), n: 1 }, Holder { t: probe_tok_new(3), n: 2 }];
+    let boxed: Box<String> = boxNew<String>(stringOf("box"));
+    let boxedTwo: Box<Two> = boxNew<Two>(Two { first: stringOf("c"), count: 3, second: stringOf("d") });
+    let bag: Bag = Bag { names: arrayNew<String>() };
+    push<String>(bag.names, stringOf("n"));
+    println(two.first);
+    return plain.x + outer.tag + holder.n + li.extra + nums[0] - 13 + two.count;
+}
+"#;
+
+/// A program whose owners reach aggregates through a growable array of
+/// structs, a fixed-array field, a fixed array of structs and a box of a
+/// fixed array.
+const GROWABLE: &str = r#"module spec.helpers.growable;
+
+import { String, stringOf } from std.text;
+import { Array, arrayNew, push, Box, boxNew } from std.mem;
+
+struct Two { first: String; second: String; }
+struct Big { xs: String[8]; }
+
+func big(): Big {
+    return Big { xs: [stringOf("a"), stringOf("b"), stringOf("c"), stringOf("d"), stringOf("e"), stringOf("f"), stringOf("g"), stringOf("h")] };
+}
+
+func main(): i32 {
+    let twos: Array<Two> = arrayNew<Two>();
+    push<Two>(twos, Two { first: stringOf("a"), second: stringOf("b") });
+    let boxedRow: Box<String[2]> = boxNew<String[2]>([stringOf("c"), stringOf("d")]);
+    let bigs: Big[3] = [big(), big(), big()];
+    return i32(len(bigs[0].xs[0])) - 1;
+}
+"#;
+
+/// With forced helpers the emitted C defines exactly one helper for each
+/// droppable struct and fixed array the program releases, reached through
+/// locals, fields, box elements and growable elements, including both
+/// instances of a generic struct and a struct that holds only a handle, and
+/// none for a struct or array that owns nothing. Without them, nothing nests
+/// past 32 fields, so no struct or array helper is defined. Each box element
+/// type has its box helper in both modes, and every struct or array helper
+/// is called.
+#[test]
+fn should_emit_the_helper_inventory_the_program_text_gives_in_both_modes() {
+    use HelperKind::{Array, Box, Struct};
+    let cases = [
+        (
+            "helpers-inventory",
+            INVENTORY,
+            vec![
+                expect(Struct, &["Two"]),
+                expect(Struct, &["Outer"]),
+                expect(Struct, &["Holder"]),
+                expect(Struct, &["Labeled", "i32"]),
+                expect(Struct, &["Labeled", "String"]),
+                expect(Struct, &["Bag"]),
+                expect(Array, &["arr2", "String"]),
+                expect(Array, &["arr3", "String"]),
+                expect(Array, &["arr2", "Holder"]),
+            ],
+            vec![expect(Box, &["String"]), expect(Box, &["Two"])],
+        ),
+        (
+            "helpers-growable",
+            GROWABLE,
+            vec![
+                expect(Struct, &["Two"]),
+                expect(Struct, &["Big"]),
+                expect(Array, &["arr8", "String"]),
+                expect(Array, &["arr3", "Big"]),
+                expect(Array, &["arr2", "String"]),
+            ],
+            vec![expect(Box, &["arr2", "String"])],
+        ),
+    ];
+    for (tag, text, aggregates, boxes) in cases {
+        let forced = emit_c(tag, text, true);
+        let errors = inventory_errors(&forced, &aggregates, &boxes);
+        assert!(errors.is_empty(), "{tag} (forced helpers): {errors:?}");
+        let ordinary = emit_c(tag, text, false);
+        let errors = inventory_errors(&ordinary, &[], &boxes);
+        assert!(errors.is_empty(), "{tag} (ordinary): {errors:?}");
+    }
+}
+
+/// A chain of `depth` structs, each holding the next, ending in one string
+/// field, released from a local of the outermost.
+fn chain(depth: usize) -> String {
+    let mut text = format!("module spec.helpers.chain{depth};\nimport {{ String, stringOf }} from std.text;\nstruct C0 {{ s: String; }}\n");
+    for level in 1..=depth {
+        text.push_str(&format!("struct C{level} {{ inner: C{}; }}\n", level - 1));
+    }
+    text.push_str("func mk0(): C0 { return C0 { s: stringOf(\"x\") }; }\n");
+    for level in 1..=depth {
+        text.push_str(&format!("func mk{level}(): C{level} {{ return C{level} {{ inner: mk{}() }}; }}\n", level - 1));
+    }
+    text.push_str(&format!("func main(): i32 {{\n    let top: C{depth} = mk{depth}();\n    return 0;\n}}\n"));
+    text
+}
+
+/// In the ordinary mode an inline drop follows at most 32 nested fields
+/// before it calls a helper: a chain of 20 needs none, and every helper the
+/// chains of 40 and 70 get is one of the chain's structs and is called, and
+/// no inline run from the released local or a helper to the next helper's
+/// call or the string leaf follows more than 32 nested fields. With forced
+/// helpers every struct of the chain has one.
+#[test]
+fn should_break_only_deep_inline_drops_into_helpers_in_the_ordinary_mode() {
+    for depth in [20usize, 40, 70] {
+        let tag = format!("helpers-chain-{depth}");
+        let text = chain(depth);
+        let forced = emit_c(&tag, &text, true);
+        let every: Vec<(HelperKind, Vec<String>)> = (0..=depth).map(|level| (HelperKind::Struct, vec![format!("C{level}")])).collect();
+        let errors = inventory_errors(&forced, &every, &[]);
+        assert!(errors.is_empty(), "{tag} (forced helpers): {errors:?}");
+
+        let ordinary = emit_c(&tag, &text, false);
+        let inventory = helper_inventory(&ordinary);
+        let mut levels: Vec<usize> = Vec::new();
+        for (helper, calls) in &inventory {
+            assert_eq!(helper.kind, HelperKind::Struct, "{tag}: only struct helpers: {}", helper.name);
+            assert!(*calls > 0, "{tag}: {} is called", helper.name);
+            let level = helper.words.first().and_then(|word| word.strip_prefix('C')).and_then(|n| n.parse().ok());
+            levels.push(level.unwrap_or_else(|| panic!("{tag}: {} is a chain struct", helper.name)));
+        }
+        levels.sort_unstable();
+        levels.dedup();
+        assert_eq!(levels.len(), inventory.len(), "{tag}: one helper per struct: {levels:?}");
+        // The released local and each helper start an inline run that ends
+        // at the next helper's call or at the string below C0: at most 32
+        // nested fields, then the call or the string.
+        let mut cuts: Vec<i64> = vec![depth as i64];
+        cuts.extend(levels.iter().rev().map(|level| *level as i64));
+        cuts.push(-1);
+        cuts.dedup();
+        for pair in cuts.windows(2) {
+            assert!(pair[0] - pair[1] <= 33, "{tag}: an inline run from level {} to {} follows more than 32 nested fields: {levels:?}", pair[0], pair[1]);
+        }
+        if depth <= 32 {
+            assert!(levels.is_empty(), "{tag}: a chain of {depth} is released inline: {levels:?}");
+        }
+    }
+}
+
+/// The inventory check fails when a helper the program text calls for is
+/// missing from the emitted C and when the C defines one it does not call
+/// for.
+#[test]
+fn should_reject_a_missing_or_an_extra_helper() {
+    use HelperKind::{Array, Box, Struct};
+    let tag = "helpers-mutation";
+    let c = emit_c(tag, GROWABLE, true);
+    let aggregates = [
+        expect(Struct, &["Two"]),
+        expect(Struct, &["Big"]),
+        expect(Array, &["arr8", "String"]),
+        expect(Array, &["arr3", "Big"]),
+        expect(Array, &["arr2", "String"]),
+    ];
+    let boxes = [expect(Box, &["arr2", "String"])];
+    assert_eq!(inventory_errors(&c, &aggregates, &boxes), Vec::<String>::new(), "{tag}: the real C passes");
+
+    // A dropped helper: the definition of the Big helper renamed away.
+    let dropped = c.replacen("static inline int cl_drop__Big(ClBig *__cl_p)\n", "static inline int cl_gone__Big(ClBig *__cl_p)\n", 1);
+    assert_ne!(dropped, c, "{tag}: the Big helper definition is found");
+    let errors = inventory_errors(&dropped, &aggregates, &boxes);
+    assert!(errors.iter().any(|error| error.contains("missing helper") && error.contains("Big")), "{tag}: a dropped helper is reported: {errors:?}");
+
+    // An extra helper: a struct helper for a type the program does not
+    // release, defined and called.
+    let extra = format!("{c}\nstatic inline int cl_drop__Plain(int *__cl_p)\n{{\n    return *__cl_p;\n}}\nstatic int cl_use_plain(int *p) {{ return cl_drop__Plain(p); }}\n");
+    let errors = inventory_errors(&extra, &aggregates, &boxes);
+    assert!(errors.iter().any(|error| error.contains("extra helper") && error.contains("Plain")), "{tag}: an extra helper is reported: {errors:?}");
+
+    // A helper nothing calls.
+    let unused = format!("{c}\nstatic inline int cl_drop__Lonely(int *__cl_p)\n{{\n    return *__cl_p;\n}}\n");
+    let errors = inventory_errors(&unused, &aggregates, &boxes);
+    assert!(errors.iter().any(|error| error.contains("cl_drop__Lonely is defined but never called")), "{tag}: an uncalled helper is reported: {errors:?}");
 }
 
 // ---------------------------------------------------------------------------
@@ -1784,7 +2120,7 @@ fn release_graph(ty: Ty, at: ReleaseAt) -> Function {
 
 /// Plans the contrived program with `probe_unresolved` replaced by `graph`.
 fn plan_contrived(tag: &str, graph: Function) -> Result<Planned, (String, Option<OperandSite>, String)> {
-    plan_with(tag, &[("contrived.clo", CONTRIVED)], false, false, move |ownership| {
+    plan_with(tag, &[("contrived.clo", CONTRIVED)], false, move |ownership| {
         let at = ownership
             .functions
             .iter()
