@@ -1,7 +1,7 @@
 # Single drop authority and IR verifier (G2)
 
 > **Feature**: Resolve ownership operations before C emission
-> **Status**: [Preflight passed](00-preflight-report.md); #291 and the #306 place reads corrected before phase 1; [execution progress](99-execution-plan.md)
+> **Status**: ✅ Complete 2026-12-16 (53/53; `make verify` passed at `de9e09c0`); [execution](99-execution-plan.md), [findings](05-findings.md)
 > **Created**: 2026-12-12
 > **Implements**: RD-02
 > **Source**: [RD-02](../../requirements/RD-02-single-drop-authority.md)

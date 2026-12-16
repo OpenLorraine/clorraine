@@ -5618,3 +5618,25 @@ G2's drop authority does not remove its cause.
 | #331 | G3 | struct-literal field order is evaluation order, like #128 |
 | #332 | G4 | the both-null conditional needs the typed C printer |
 | #334 | G3 | the guarded conditional element move is an emitter-chosen move form (#337) |
+
+## Close-out (7.3.1)
+
+- **Whole-change review** (`e274d5bc..de9e09c0`): RD-02's eleven acceptance
+  criteria traced to evidence; AC3 met under the recorded ruling, AC2 by the
+  frozen comparison the Should-Have retired. Findings RV13-001 (re-batch
+  reasons, AC8), RV13-002 (#306 debug stop), RV13-003 (dead accessor),
+  RV13-004 and RV14-001 (ledger wording) fixed; the confirmation round read
+  every re-batched issue's board fields back. Review clean.
+- **`make asan`** passed at `e52a4891` (52 suites, no sanitizer report). The
+  only compiler change after it is `b4cf3f10`, the removal of an unused
+  accessor.
+- **`make verify`** passed at `de9e09c0` (18:47-19:53): check, bench-shape,
+  ubsan, drop-helpers, every FS-UAE gate (A500/KS1.3, A600, A1200, both RTG
+  boards), differential, corpus-fs-uae and run-fault-amiga. It covers the
+  phase 7 gate's selected legs (check, ubsan) and the asan leg above.
+- **Dist:** `make dist` and `make dist-verify` passed in 7.2.2.
+- **Known limitations:** reconciled through phases 6-7 (#115, #119, #120,
+  #306, #331, #332, #334, #338, #339, #340 and the #329 residual); no
+  further change at close-out.
+- **Open by design:** #46 (until #337), #147, the partly fixed and
+  re-batched issues listed above; follow-ups #336-#340.
