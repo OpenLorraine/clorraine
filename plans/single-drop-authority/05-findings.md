@@ -5117,4 +5117,6 @@ Known limitations: unchanged (#335 had no row).
   conditional and initializer planners and six test suites. The legacy
   printer and lowering files (`codegen.rs`, `cleanup.rs`, `expr.rs`,
   `function.rs`, `guards.rs`, `program.rs`, `own.rs`, `own/loops.rs`,
-  `own/lower.rs`) are left for the owner's split decision.
+  `own/lower.rs`) are deferred by owner decision to a separate
+  behavior-preserving split after G2 closes (#336), proven by the emission
+  diff.
