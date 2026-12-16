@@ -108,14 +108,6 @@ impl<'a> Emitter<'a> {
     /// Records the reachable blocks and the entry of every structured loop.
     fn prepare_regions(&mut self, function: &'a ir::Function) {
         self.reachable = super::cleanup::reachable_blocks(function);
-        // A deferred body that leaves its own block range can preempt a
-        // pending return at any exit edge, so every ordinary result store in
-        // the function releases first. A function with no such defer keeps
-        // its stores unchanged.
-        self.out_edge_defer = self
-            .scope_actions
-            .values()
-            .any(|actions| super::cleanup::defer_region_has_out_edge(function, actions));
         self.loop_entry.clear();
         for block in &function.blocks {
             if let Terminator::Branch {
@@ -369,6 +361,12 @@ impl<'a> Emitter<'a> {
                     current = *join;
                 }
                 Terminator::Return { value, releases } => {
+                    let site = clc_front::backend::ir::OperandSite {
+                        block: current,
+                        position: clc_front::backend::ir::Position::Terminator,
+                        path: Vec::new(),
+                    };
+                    let outer = self.return_site.replace(site);
                     self.emit_return(
                         span,
                         value.as_ref(),
@@ -377,6 +375,7 @@ impl<'a> Emitter<'a> {
                         &deferred_inline,
                         ctx,
                     );
+                    self.return_site = outer;
                     return;
                 }
                 Terminator::Unreachable => return,

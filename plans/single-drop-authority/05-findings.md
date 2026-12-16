@@ -3766,3 +3766,136 @@ facade re-export and no code).
   with `ModifyFacts::writable_captures`).
 
 Known limitations: unchanged (no user-visible behavior changed).
+
+## Task 6.2.4: initializer and exit plans in the emitter
+
+The emitter now takes the exit cleanup, return and module-initializer
+decisions from the plan. `needs_drop` is left only in `drop.rs` (6.2.5).
+
+### Exits and returns (`cleanup.rs`, `control.rs`)
+
+- **Defer runs.** Which `defer` blocks an exit runs, and whether a shared
+  ladder rung can serve an exit (every `defer` of the scope reached), come
+  from the exit's planned `ExitCleanup` steps, found by scope and the exit's
+  marker or first statement. The emitter's own reachability (dominator trees
+  of the body and of each deferred body, registration sites, the running
+  contexts of nested deferred bodies) is removed. The order is the scope's
+  registration order, which the plan's steps share.
+- **Drops.** An exit's scope drop, a statement release (`ReleaseTemp`) and a
+  return's temporary release are written only where the planned operations
+  at that site release; the spelling stays with the type (6.2.5).
+- **Pending results.** The superseded-result release reads
+  `BodyPlan::result_continuation` at the return's site (`Always`, or
+  `AfterDeferredStore` once a deferred return was written); the emitter's
+  out-edge gate (`out_edge_defer`) is removed.
+- **Return stores.** The owned conditional return reads the return's
+  `SaveOld`, the source move after a returned value and the direct-return
+  emptying (`return_source_needs_emptying`) read the value's planned
+  clears, and the fixed-array return's copy core runs with the value's or
+  the arm's planned operations as its store.
+- **`planned_or`.** Its return-path fallback is gone: in a body a missing
+  plan entry is no work everywhere (every such fallback the cross-check
+  reached answered "no work").
+
+### Module initializers (`program.rs`)
+
+- **Ownership answers.** Every ownership question of the initializer walk
+  (the 20 predicate uses, the take captures and the hoisted release) and the
+  initializer fallback of every `planned_or` helper read
+  `InitializerPlan::owns`; a type the initializer makes no value of owns
+  nothing there.
+- **Retention and release schedule.** `retains` and `keeps_owners` come from
+  the plan. The owners an initializer took over are matched, in
+  registration order, with the plan's `registered` slots (a debug assertion
+  checks the counts), and both the per-binding releases (`releases`) and the
+  module-end releases (`module_releases`) are written from the plan's slot
+  lists, each with its slot's type.
+- **Move-outs.** A move-out statement after a binding's store is written
+  where the plan's `clears` or `kept` name that slot and position.
+- **Call type arguments.** A call that writes none takes the plan's
+  inferred arguments (`InitializerPlan::call_type_args`); the emitter's
+  `init_call_type_args` and its `sema::infer_type_args` use are gone.
+
+Facade: `Types::stores_view_storage`, `Types::is_lend_capable` and
+`Ownership::launders_view_pointers` (`printer`), `sema::infer_type_args`
+(`order`) and `ir::ModifyFacts` with its three members (`ir`; the ST-11
+raw-member control no longer names it after `f08db7fb`) are removed;
+`InitializerPlan::owns`, `InitializerPlan::call_type_args`,
+`BodyPlan::part` and `BodyPlan::arm` stay as `ir` rows. The non-IR part
+shrank.
+
+### Planner additions
+
+- **Return value parts.** `plan_return` records the returned value's work
+  (store into the result and the emptying of its sources) as the value's
+  part, so the return-copy store reads it like any nested store. It indexes
+  operations the verifier already walks.
+- **Initializer ownership** (`InitializerPlan::owns`). The initializer walk
+  records every concrete type it asked whether it owns, with the answer;
+  the plan answers from that record, then from its own expressions'
+  releases. It is the predicate the walk's verified slots were decided
+  with; it adds no operation and the verifier does not check it
+  separately.
+- **Initializer call type arguments** (`InitializerPlan::call_type_args`,
+  new `initializers/type_args.rs`). Inferred for every call that writes
+  none, with the emitter's callee, receiver and parameter rules
+  (`concrete::resolve_callee` made crate-visible). Not an ownership
+  decision; the verifier does not check it.
+- New implementation test in `concrete_actions_impl_test`: inferred
+  arguments and ownership answers of two initializers.
+
+### Not translated, with the owner
+
+Initializer decisions that stay structural in the emitter, now answered
+from the plan's ownership record: operand pins, call modes (read from the
+declaration or func type, as the plan's `InitCall` records them),
+emptyings other than move-out statements (moved literal fields, arm and pin
+moves), and the save of an owned conditional field store, which the shared
+conditional store core releases or empties by address. The plan's `saves`
+are not read. These follow the plan only through `owns` and the debug
+registration check. Translating them needs the lowered initializer values
+to carry their expressions. No task in the plan covers this yet; it needs
+an owner decision.
+
+For 6.2.5: `drop.rs` (`needs_drop` and its 12 uses, the drop spelling by
+type rather than recipe, helper bodies, `deleter_symbol` with
+`deleter_identities`) and the facade's `Types::duplicable` and `DeleterRef`
+rows. The shadow recorder's `needs_drop` use in `emit_drop_expr` goes with
+the recorder (6.2.6).
+
+### Evidence
+
+Method: each decision was cross-checked against the legacy answer over the
+embedded and registered programs (10,682 jobs) before the switch. The only
+disagreements were a returned fresh call (the legacy source move wrote
+nothing), a rung test of an exit whose cleanup is inlined either way, and
+closure temporaries in the emitter's output-free planning pass; every
+initializer answer, registration, release order and move-out matched. The
+cross-check is removed. Head: release `94b77ef6…` (identical before and
+after the `ModifyFacts` removal), debug `7729524f…`.
+
+- `make emission-diff BASE=c84cfc85`: 2,133 jobs (default 948, drop-helpers
+  948, json 237), 2,133 identical, 0 differing, 0 panics.
+- Embedded C vs `clc-release-c84cfc85` (`cdiff.py`): 10,660 jobs, 0 differ.
+- Frozen sweeps with the debug head: embedded 10,660 (0: 6,434, 1: 4,226),
+  0 failing, 0 verifier reports; the frozen row is 10,654 (0: 6,428), and
+  the 6 new jobs are the three new implementation-test programs, which all
+  compile. Corpus 2,133 (0: 587, 1: 1,537, 2: 9) and fuzz 0-255 2,048
+  (0: 1,536, 1: 512), 0 internal errors; both match the frozen rows.
+- Debug and `--release`: ST-05 `initializer_actions_spec_test` 15/15, ST-12
+  `approved_corrections_spec_test` 75/75,
+  `module_initializer_integrity_spec_test` 66/66,
+  `defer_integrity_spec_test` 16/16, `ir_verifier_spec_test` 26/26,
+  `cleanup_shapes_runtime_spec_test` 6/6 (1 ignored: needs the m68k
+  toolchain and `vamos`), `backend_boundary_spec_test` 67/67;
+  `concrete_actions_impl_test` 24/24 (debug).
+- `cargo test --workspace --no-fail-fast` (debug): 6,123 passed, 7 failed,
+  11 ignored. Failures: `editor_sources_spec_test` 3 (`vamos`) and ST-11 4:
+  `no_record_entry_is_tagged_with_the_drop_decisions` (`DeleterRef` and its
+  3 members, `Ownership::deleter_identities`, `Types::duplicable`, and the
+  3 count lines), `no_facade_item_is_a_drop_deciding_predicate` and
+  `no_facade_item_forwards_a_drop_deciding_predicate` (`Types::duplicable`),
+  `every_record_row_has_a_backend_consumer` (`ir::place_spelling`,
+  `Lowered::with_shadow`; the `ModifyFacts` rows are gone).
+
+Known limitations: unchanged (no user-visible behavior changed).

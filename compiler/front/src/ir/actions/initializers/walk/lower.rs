@@ -20,7 +20,12 @@ impl Walker<'_> {
     }
 
     pub(super) fn owns(&self, ty: &Ty) -> bool {
-        super::super::owns(self.sema, ty)
+        let owns = super::super::owns(self.sema, ty);
+        let mut asked = self.ownership.borrow_mut();
+        if !asked.iter().any(|(known, _)| known == ty) {
+            asked.push((ty.clone(), owns));
+        }
+        owns
     }
 
     pub(super) fn node(&mut self, kind: K, ty: Ty, expr: Option<&Expr>) -> V {

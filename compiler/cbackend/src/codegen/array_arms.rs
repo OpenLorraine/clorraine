@@ -244,7 +244,7 @@ impl Emitter<'_> {
     fn emit_fixed_array_arm_source_move(&mut self, arm: &Value, arm_c: &str, ty: &Ty) {
         let source_ty = self.substitute(&arm.ty);
         let planned = self.arm_plan(arm).map(|plan| super::plan::clears(&plan.operations));
-        if !self.planned_or(planned, || self.needs_drop(ty) && self.needs_drop(&source_ty)) {
+        if !self.planned_or(planned, || self.initializer_owns(ty) && self.initializer_owns(&source_ty)) {
             return;
         }
         self.emit_take_alias(arm, &source_ty);

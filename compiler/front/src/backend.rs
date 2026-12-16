@@ -176,11 +176,6 @@ impl<'a> Ownership<'a> {
     pub fn deleter_identities(&self) -> &'a BTreeMap<String, own::DeleterRef> {
         &self.0.deleter_identities
     }
-
-    /// Whether the program makes a pointer to view storage anywhere.
-    pub fn launders_view_pointers(&self) -> bool {
-        self.0.launders_view_pointers
-    }
 }
 
 impl<'a> Sema<'a> {
@@ -251,19 +246,9 @@ impl<'a> Types<'a> {
         self.0.size_of(ty)
     }
 
-    /// Whether a value of `ty` stores view storage.
-    pub fn stores_view_storage(&self, ty: &types::Ty) -> bool {
-        self.0.stores_view_storage(ty)
-    }
-
     /// Whether struct `name` is a hardware overlay.
     pub fn is_overlay(&self, name: &str) -> bool {
         self.0.is_overlay(name)
-    }
-
-    /// Whether a value of `ty` can be lent.
-    pub fn is_lend_capable(&self, ty: &types::Ty) -> bool {
-        self.0.is_lend_capable(ty)
     }
 
     /// The type of field `field` of an instance of `base`.
@@ -356,7 +341,6 @@ pub mod ir {
     pub use crate::ir::Value;
     pub use crate::ir::ValueKind;
     pub use crate::ir::ValuePiece;
-    pub use crate::ir::ModifyFacts;
     pub use crate::ir::value_has_materialize;
     pub use crate::ir::value_needs_guards;
     pub use crate::ir::actions::ActionPlan;
@@ -505,15 +489,6 @@ pub mod own {
 /// Records of the checker.
 pub mod sema {
     pub use crate::types::ClosureSite;
-
-    /// Infers the type arguments of a generic call.
-    pub fn infer_type_args(
-        declared: &[String],
-        param_types: &[super::types::Ty],
-        arg_types: &[super::types::Ty],
-    ) -> Option<Vec<super::types::Ty>> {
-        crate::sema::call::infer_type_args(declared, param_types, arg_types)
-    }
 }
 
 /// Source positions.

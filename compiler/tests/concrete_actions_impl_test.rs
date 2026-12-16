@@ -332,6 +332,44 @@ func main(): i32 { return width - 4 + i32(len(shown)) - 4; }
     assert!(shown.retains && shown.keeps_owners, "a view destination keeps what it points into: {shown:?}");
 }
 
+/// An initializer's plan names the type arguments a call that writes none
+/// instantiates its generic callee with, and answers whether the
+/// initializer owns a value of each type it makes.
+#[test]
+fn should_plan_initializer_call_type_arguments_and_ownership() {
+    let views = clc::stack::run_on_compiler_stack(|| {
+        let text = r#"
+module impl.inits;
+import { String, stringOf } from std.text;
+func pick<T>(take a: T, take b: T): T { return a; }
+let n: i32 = pick(3, 4);
+let w: i32 = i32(len(pick(stringOf("a"), stringOf("bc"))));
+func main(): i32 { return n - 3 + w - 1; }
+"#;
+        let analysis = analyze(Profile::Host, vec![SourceFile { path: "typeargs.clo".to_owned(), text: text.to_owned() }], Mode::Full, true);
+        let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let planned = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
+        planned
+            .initializers()
+            .iter()
+            .filter(|init| init.module == "impl.inits")
+            .map(|init| {
+                let args: Vec<Vec<Ty>> = init.calls().iter().map(|call| init.call_type_args(call.span).to_vec()).collect();
+                (init.global.clone(), args, init.owns(&Ty::handle("String")), init.owns(&Ty::i32_ty()))
+            })
+            .collect::<Vec<_>>()
+    });
+    let n = views.iter().find(|(global, ..)| global == "n").expect("n");
+    assert_eq!(n.1, vec![vec![Ty::i32_ty()]], "the call infers its argument from the integers: {n:?}");
+    assert_eq!(n.2, None, "the initializer makes no String: {n:?}");
+    let w = views.iter().find(|(global, ..)| global == "w").expect("w");
+    assert!(w.1.contains(&vec![Ty::handle("String")]), "the call infers String: {w:?}");
+    assert_eq!(w.2, Some(true), "a String the initializer makes owns storage: {w:?}");
+    assert_eq!(w.3, Some(false), "an integer owns nothing: {w:?}");
+}
+
 /// The kind of every slot of each initializer of module `impl.inits`, by
 /// binding.
 fn initializer_slot_kinds(tag: &str, text: &str) -> Vec<(String, Vec<actions::SlotKind>)> {

@@ -24,6 +24,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 mod kept;
+mod type_args;
 mod walk;
 
 use super::recipes::{self, RecipeId, RecipeTable};
@@ -185,9 +186,33 @@ pub struct InitializerPlan {
     clears: Vec<InitClear>,
     saves: Vec<InitSave>,
     kept: Vec<InitClear>,
+    ownership: Vec<(Ty, bool)>,
+    type_args: Vec<(Span, Vec<Ty>)>,
 }
 
 impl InitializerPlan {
+    /// The type arguments the call at `call` instantiates its generic callee
+    /// with when it writes none; empty for any other call.
+    pub fn call_type_args(&self, call: Span) -> &[Ty] {
+        self.type_args
+            .iter()
+            .find(|(span, _)| *span == call)
+            .map(|(_, args)| args.as_slice())
+            .unwrap_or_default()
+    }
+
+    /// Whether the initializer owns a value of the concrete type `ty`: the
+    /// answer its walk gave where it decided over a value of that type, or
+    /// the release its own expressions of that type record; `None` when the
+    /// initializer has no value of the type.
+    pub fn owns(&self, ty: &Ty) -> Option<bool> {
+        self.ownership
+            .iter()
+            .find(|(known, _)| known == ty)
+            .map(|(_, owns)| *owns)
+            .or_else(|| self.occurrences.values().find(|occurrence| occurrence.ty == *ty).map(|occurrence| occurrence.release.is_some()))
+    }
+
     /// The decision for one expression of the initializer.
     #[allow(dead_code)]
     pub(crate) fn occurrence(&self, expr: &Expr) -> Option<&Occurrence> {
@@ -308,7 +333,7 @@ pub(super) fn plan(
                 occurrences.insert(expr as *const Expr as usize, Occurrence { ty, release, modes });
                 crate::own::for_each_child(expr, |child| stack.push(child));
             }
-            let walk::Walked { mut slots, registered, clears, saves } = walk::walk(loaded, sema, module, &name, &global, value);
+            let walk::Walked { mut slots, registered, clears, saves, ownership } = walk::walk(loaded, sema, module, &name, &global, value);
             let calls = collect_calls(loaded, sema, module, value);
             for slot in &mut slots {
                 if slot.kind == SlotKind::Owned {
@@ -323,6 +348,7 @@ pub(super) fn plan(
                 registered.iter().rev().cloned().collect()
             };
             let kept = kept::positions(sema, &module.name, &name, &global, value);
+            let type_args = type_args::inferred(loaded, sema, module, value);
             initializers.push(InitializerPlan {
                 module: module.name.clone(),
                 global: name,
@@ -336,6 +362,8 @@ pub(super) fn plan(
                 clears,
                 saves,
                 kept,
+                ownership,
+                type_args,
             });
         }
         survivors.reverse();

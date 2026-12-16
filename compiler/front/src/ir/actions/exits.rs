@@ -156,93 +156,9 @@ impl Planner<'_, '_, '_> {
     ) -> Result<Vec<Operation>, PlanningError> {
         let mut ops = Vec::new();
         if let Some(value) = value {
-            let ret = self.slots.substitute(&self.graph.ret);
-            if self.owns(&ret) {
-                let source = self.value_type(value);
-                if ret.is_fixed_array() && self.owns(&source) {
-                    // A fixed-array value is written into the caller's result
-                    // directly; a conditional does so on each arm's path.
-                    let value_site = Planner::operand(site, &[0]);
-                    let result = Target::Pointee(site.clone());
-                    let recipe = self.decide(site, &self.graph.ret.clone(), &ret, false)?;
-                    if matches!(value.kind, ValueKind::Conditional { .. }) {
-                        let mut leaves = Vec::new();
-                        super::discards::conditional_leaves(&value_site, value, &mut leaves);
-                        let mut arms = Vec::new();
-                        for (arm_site, arm) in leaves {
-                            let mut operations = Vec::new();
-                            let outer_parts = self.begin_arm_parts();
-                            self.fixed_return_value(&arm_site, arm, &ret, recipe, &result, &mut operations)?;
-                            self.end_arm_parts(&arm_site, outer_parts);
-                            arms.push(super::ArmPlan {
-                                arm: arm_site,
-                                entry: super::ArmEntry::Transfer,
-                                operations,
-                                fields: Vec::new(),
-                                inner: Vec::new(),
-                            });
-                        }
-                        self.conditionals.insert(value_site, super::ConditionalPlan { arms, consumed_range: false });
-                    } else {
-                        self.fixed_return_value(&value_site, value, &ret, recipe, &result, &mut ops)?;
-                    }
-                } else if let (true, false, ValueKind::Conditional { .. }) =
-                    (self.owns(&source), ret.is_fixed_array(), &value.kind)
-                {
-                    // An owned conditional is stored into the result like an
-                    // owned conditional assignment: the result's old value is
-                    // saved, the chosen arm moves in, and the save is
-                    // released. A literal arm is built in an arm local field by
-                    // field, so an owned conditional field saves and releases
-                    // the field as a literal statement does.
-                    if let Some(recipe) = self.decide(site, &self.graph.ret.clone(), &ret, false)? {
-                        let result = Target::Pointee(site.clone());
-                        ops.push(Operation::SaveOld { slot: 0, target: result.clone() });
-                        self.plan_arms(
-                            &Planner::operand(site, &[0]),
-                            value,
-                            super::conditionals::ArmDestination {
-                                target: Some(&result),
-                                saved: true,
-                                place: None,
-                                element: false,
-                                fixed_array: false,
-                                literal_local: true,
-                                refresh: None,
-                            },
-                        );
-                        ops.push(Operation::Store { target: result, transfer: true });
-                        ops.push(Operation::ReleaseSaved { slot: 0, recipe });
-                    }
-                } else if self.owns(&source) {
-                    // A return through a result variable (a body with cleanup,
-                    // or a fixed-array result), one that stores the value in a
-                    // local so the statement releases can run after it is
-                    // read, or a literal stored field by field moves every
-                    // source it read, temporaries included.
-                    let saved = self.clear_temps;
-                    let value_site = Planner::operand(site, &[0]);
-                    match &value.kind {
-                        // A literal stored field by field is built in the
-                        // result variable or a return local, and each field is
-                        // stored as a literal statement stores it (#323): an
-                        // owned conditional field saves and releases the
-                        // field, and a fixed-array field releases its empty
-                        // storage before the store.
-                        ValueKind::StructLit { name, fields } if self.literal_needs_stores(name, fields) => {
-                            self.clear_temps = true;
-                            let local = Target::Pointee(value_site.clone());
-                            ops.push(Operation::Store { target: local.clone(), transfer: true });
-                            self.plan_literal_fields_at(&value_site, None, &local, fields, &mut ops)?;
-                        }
-                        _ => {
-                            self.clear_temps = self.has_result_variable(&ret) || !releases.is_empty();
-                            self.source_clears(&value_site, value, &mut ops);
-                        }
-                    }
-                    self.clear_temps = saved;
-                }
-            }
+            let value_site = Planner::operand(site, &[0]);
+            self.plan_return_value(site, value, !releases.is_empty(), &mut ops)?;
+            self.record_part(&value_site, 0, ops.len());
         }
         for release in releases {
             let (target, ty) = self.release_target(release);
@@ -251,6 +167,105 @@ impl Planner<'_, '_, '_> {
             }
         }
         Ok(ops)
+    }
+
+    /// The store of a returned value into the result, with the emptying of
+    /// its sources: see [`Self::plan_return`].
+    fn plan_return_value(
+        &mut self,
+        site: &OperandSite,
+        value: &Value,
+        has_releases: bool,
+        ops: &mut Vec<Operation>,
+    ) -> Result<(), PlanningError> {
+        let ret = self.slots.substitute(&self.graph.ret);
+        if self.owns(&ret) {
+            let source = self.value_type(value);
+            if ret.is_fixed_array() && self.owns(&source) {
+                // A fixed-array value is written into the caller's result
+                // directly; a conditional does so on each arm's path.
+                let value_site = Planner::operand(site, &[0]);
+                let result = Target::Pointee(site.clone());
+                let recipe = self.decide(site, &self.graph.ret.clone(), &ret, false)?;
+                if matches!(value.kind, ValueKind::Conditional { .. }) {
+                    let mut leaves = Vec::new();
+                    super::discards::conditional_leaves(&value_site, value, &mut leaves);
+                    let mut arms = Vec::new();
+                    for (arm_site, arm) in leaves {
+                        let mut operations = Vec::new();
+                        let outer_parts = self.begin_arm_parts();
+                        self.fixed_return_value(&arm_site, arm, &ret, recipe, &result, &mut operations)?;
+                        self.end_arm_parts(&arm_site, outer_parts);
+                        arms.push(super::ArmPlan {
+                            arm: arm_site,
+                            entry: super::ArmEntry::Transfer,
+                            operations,
+                            fields: Vec::new(),
+                            inner: Vec::new(),
+                        });
+                    }
+                    self.conditionals.insert(value_site, super::ConditionalPlan { arms, consumed_range: false });
+                } else {
+                    self.fixed_return_value(&value_site, value, &ret, recipe, &result, ops)?;
+                }
+            } else if let (true, false, ValueKind::Conditional { .. }) =
+                (self.owns(&source), ret.is_fixed_array(), &value.kind)
+            {
+                // An owned conditional is stored into the result like an
+                // owned conditional assignment: the result's old value is
+                // saved, the chosen arm moves in, and the save is
+                // released. A literal arm is built in an arm local field by
+                // field, so an owned conditional field saves and releases
+                // the field as a literal statement does.
+                if let Some(recipe) = self.decide(site, &self.graph.ret.clone(), &ret, false)? {
+                    let result = Target::Pointee(site.clone());
+                    ops.push(Operation::SaveOld { slot: 0, target: result.clone() });
+                    self.plan_arms(
+                        &Planner::operand(site, &[0]),
+                        value,
+                        super::conditionals::ArmDestination {
+                            target: Some(&result),
+                            saved: true,
+                            place: None,
+                            element: false,
+                            fixed_array: false,
+                            literal_local: true,
+                            refresh: None,
+                        },
+                    );
+                    ops.push(Operation::Store { target: result, transfer: true });
+                    ops.push(Operation::ReleaseSaved { slot: 0, recipe });
+                }
+            } else if self.owns(&source) {
+                // A return through a result variable (a body with cleanup,
+                // or a fixed-array result), one that stores the value in a
+                // local so the statement releases can run after it is
+                // read, or a literal stored field by field moves every
+                // source it read, temporaries included.
+                let saved = self.clear_temps;
+                let value_site = Planner::operand(site, &[0]);
+                match &value.kind {
+                    // A literal stored field by field is built in the
+                    // result variable or a return local, and each field is
+                    // stored as a literal statement stores it (#323): an
+                    // owned conditional field saves and releases the
+                    // field, and a fixed-array field releases its empty
+                    // storage before the store.
+                    ValueKind::StructLit { name, fields } if self.literal_needs_stores(name, fields) => {
+                        self.clear_temps = true;
+                        let local = Target::Pointee(value_site.clone());
+                        ops.push(Operation::Store { target: local.clone(), transfer: true });
+                        self.plan_literal_fields_at(&value_site, None, &local, fields, ops)?;
+                    }
+                    _ => {
+                        self.clear_temps = self.has_result_variable(&ret) || has_releases;
+                        self.source_clears(&value_site, value, ops);
+                    }
+                }
+                self.clear_temps = saved;
+            }
+        }
+        Ok(())
     }
 
     /// The emptying of a returned or stored source: a place, a projection of

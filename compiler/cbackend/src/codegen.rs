@@ -203,6 +203,12 @@ pub(super) struct Emitter<'a> {
     /// or a fill's while its value is stored. A nested field, element or arm
     /// store has its own and clears this one.
     pub(super) store_ops: Option<&'a [clc_front::backend::ir::Operation]>,
+    /// The site of the return being written.
+    pub(super) return_site: Option<clc_front::backend::ir::OperandSite>,
+    /// The program's plan: its initializers and module releases.
+    pub(super) action: Option<&'a ActionPlan>,
+    /// The plan of the module initializer being written.
+    pub(super) init_plan: Option<&'a clc_front::backend::ir::InitializerPlan>,
     /// The prepared body last opened, whose slot types the body's
     /// declarations and temporaries use.
     ///
@@ -231,6 +237,14 @@ pub(super) struct Emitter<'a> {
     /// The release pass frees them in reverse order at the init function's
     /// end; a local an untaken path left zero drops nothing.
     pub(super) init_owners: Vec<(String, Ty)>,
+    /// The init local and the position each move-out statement empties.
+    pub(super) init_move_outs: BTreeMap<String, (String, String)>,
+    /// The position in `init_owners` of the binding being written's first
+    /// owner.
+    pub(super) init_slot_base: usize,
+    /// The init local that holds each owned slot the module's initializers
+    /// took over, with the slot's type.
+    pub(super) init_slot_owners: Vec<(clc_front::backend::ir::SlotId, String, Ty)>,
     /// Init locals that hold a store-needing struct literal.
     ///
     /// A view destination that reads one member of such a literal moves the
@@ -324,14 +338,6 @@ pub(super) struct Emitter<'a> {
     /// Each entry pairs an action with its registration order so a scope's
     /// drops and `defer` entries can be run in one reverse registration order.
     pub(super) scope_actions: BTreeMap<usize, Vec<(u32, Action)>>,
-    /// Where each `defer` is registered, by scope and registration order.
-    pub(super) defer_sites: BTreeMap<(usize, u32), (usize, usize)>,
-    /// The immediate dominator of each block reachable from the entry.
-    pub(super) idoms: Vec<Option<usize>>,
-    /// The immediate dominators over the entry and every `defer` body root
-    /// together, so dominance inside a deferred body is decided from the
-    /// body's own root.
-    pub(super) body_idoms: Vec<Option<usize>>,
     /// True while a direct whole-array store whose source, read through a raw
     /// pointer, may be its destination is written: the save form compares the
     /// addresses before it empties the source.
@@ -339,13 +345,6 @@ pub(super) struct Emitter<'a> {
     /// The exit point whose cleanup is being written: its `defer` blocks run
     /// only when the path to that point registered them.
     pub(super) cleanup_at: Option<(usize, usize)>,
-    /// The scope end whose cleanup is being written: every registration of
-    /// that scope was reached there.
-    pub(super) scope_end_at: Option<(usize, usize)>,
-    /// The exit point running each `defer` body being written, outermost
-    /// first (`None` where a shared ladder rung runs it). An exit inside a
-    /// body has reached what the point running the body had reached.
-    pub(super) defer_contexts: Vec<Option<(usize, usize)>>,
     /// The exit point of each scope whose cleanup a value return writes
     /// after storing its value.
     pub(super) deferred_at: BTreeMap<usize, (usize, usize)>,
@@ -368,16 +367,6 @@ pub(super) struct Emitter<'a> {
     /// functions where such a store exists, so ordinary returns keep their
     /// unchanged shape.
     pub(super) deferred_result_store: bool,
-    /// True when the open function has a deferred body that leaves its own
-    /// block range.
-    ///
-    /// Such a body runs inline at each exit edge, so its `break` or
-    /// `continue` can preempt a return anywhere in the function and abandon
-    /// the stored result. Every ordinary store in the function then releases
-    /// a pending value first; the release is null-safe, so a path that
-    /// preempted nothing stays a no-op. A function with no such defer keeps
-    /// the release to the deferred-store path alone.
-    pub(super) out_edge_defer: bool,
     /// Name of the result variable, set when the function has a ladder.
     pub(super) result_var: Option<String>,
     /// The open function's return type.
@@ -506,7 +495,9 @@ pub fn emit(
     profile: Profile,
     reports: Reports<'_>,
 ) -> String {
-    Emitter::new(program, concrete.bodies(), plan.bodies(), plan.forms(), profile, reports).run()
+    let mut emitter = Emitter::new(program, concrete.bodies(), plan.bodies(), plan.forms(), profile, reports);
+    emitter.action = Some(plan);
+    emitter.run()
 }
 
 /// Writes a program and compares the releases and emptyings it writes with
@@ -527,6 +518,7 @@ pub fn emit_shadowed(
         return (emit(program, concrete, plan, profile, reports), Vec::new());
     };
     let mut emitter = Emitter::new(program, concrete.bodies(), plan.bodies(), plan.forms(), profile, reports);
+    emitter.action = Some(plan);
     emitter.shadow = Some(shadow::Recorder::new(omit));
     let (text, recorder) = emitter.run_recorded();
     let actual = recorder.map(shadow::Recorder::finish).unwrap_or_default();
@@ -595,11 +587,17 @@ impl<'a> Emitter<'a> {
             sites: SiteIndex::default(),
             stmt_site: None,
             store_ops: None,
+            return_site: None,
+            action: None,
+            init_plan: None,
             body: None,
             local_names: BTreeMap::new(),
             init_locals: 0,
             init_templates: 0,
             init_owners: Vec::new(),
+            init_move_outs: BTreeMap::new(),
+            init_slot_base: 0,
+            init_slot_owners: Vec::new(),
             init_literal_locals: BTreeSet::new(),
             init_global_literals: Vec::new(),
             init_retain_owners: false,
@@ -615,19 +613,13 @@ impl<'a> Emitter<'a> {
             split_condition_temp: None,
             pointer_params: BTreeSet::new(),
             scope_actions: BTreeMap::new(),
-            defer_sites: BTreeMap::new(),
-            idoms: Vec::new(),
-            body_idoms: Vec::new(),
             raw_alias_order: false,
             cleanup_at: None,
-            scope_end_at: None,
-            defer_contexts: Vec::new(),
             deferred_at: BTreeMap::new(),
             rungs: Vec::new(),
             labels: BTreeMap::new(),
             used_rung_labels: BTreeSet::new(),
             deferred_result_store: false,
-            out_edge_defer: false,
             result_var: None,
             return_ty: Ty::void(),
             reachable: BTreeSet::new(),

@@ -437,7 +437,7 @@ fn call_type_args(
 /// the caller's module first, then through the caller's import of that name,
 /// and only then to a unique declaration elsewhere; an ambiguous name
 /// resolves to nothing. Within a module the first declaration of a name wins.
-fn resolve_callee<'l>(
+pub(crate) fn resolve_callee<'l>(
     loaded: &'l Loaded,
     current: &str,
     name: &str,

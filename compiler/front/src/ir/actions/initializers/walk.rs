@@ -33,6 +33,8 @@ pub(super) struct Walked {
     pub(super) registered: Vec<SlotId>,
     pub(super) clears: Vec<InitClear>,
     pub(super) saves: Vec<InitSave>,
+    /// Every concrete type the walk asked whether it owns, with the answer.
+    pub(super) ownership: Vec<(Ty, bool)>,
 }
 
 /// Walks the initializer `value` of binding `global` of `module`.
@@ -61,6 +63,7 @@ pub(super) fn walk(
         skip: false,
         select: Select::Whole,
         fill_rows: BTreeSet::new(),
+        ownership: std::cell::RefCell::new(Vec::new()),
     };
     let lowered = walker.lower(value, Role::Value);
     walker.binding(declared, lowered);
@@ -69,6 +72,7 @@ pub(super) fn walk(
         registered: walker.registered,
         clears: walker.clears,
         saves: walker.saves,
+        ownership: walker.ownership.into_inner(),
     }
 }
 
@@ -99,6 +103,8 @@ struct Walker<'w> {
     select: Select,
     /// The array literals an array fill stores element by element.
     fill_rows: BTreeSet<usize>,
+    /// The ownership answers of the walk, by type, in the order first asked.
+    ownership: std::cell::RefCell<Vec<(Ty, bool)>>,
 }
 
 impl Walker<'_> {

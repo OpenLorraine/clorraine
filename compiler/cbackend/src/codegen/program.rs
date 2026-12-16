@@ -8,8 +8,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use clc_front::backend::ast::{
-    Arg, BinaryOp, EnumDecl, Expr, ExprKind, IntrinsicArg, Item, ScalarType, StructDecl,
-    TemplatePiece, Type, UnaryOp,
+    BinaryOp, EnumDecl, Expr, ExprKind, IntrinsicArg, Item, ScalarType, StructDecl,
+    TemplatePiece, UnaryOp,
 };
 use clc_front::backend::ir::{BodyPlan, ConcreteBody, GlobalId, Origin, Place, PlaceBase, Position, Projection, Statement, Terminator, Value, ValueKind, ValuePiece};
 use clc_front::backend::load::Module;
@@ -1203,6 +1203,8 @@ impl<'a> Emitter<'a> {
             self.init_locals = 0;
             self.init_templates = 0;
             self.init_owners.clear();
+            self.init_slot_owners.clear();
+            self.init_move_outs.clear();
             self.init_literal_locals.clear();
             // An initializer resolves its names in its own module: a
             // same-named function elsewhere must not supply the callee's
@@ -1218,27 +1220,47 @@ impl<'a> Emitter<'a> {
                 // included, belong to that binding.
                 self.shadow_at(position, Position::Statement(0));
                 let floor = self.init_owners.len();
+                self.init_slot_base = floor;
+                self.init_plan = self.action.and_then(|plan| {
+                    plan.initializers().iter().find(|init| init.module == module_name && init.global == name)
+                });
                 self.emit_global_init(&module_name, &name, value);
+                // The owners the initializer took over are its plan's
+                // registered slots, in the order it registered their locals.
+                let taken: Vec<(String, Ty)> = self.init_owners[floor..].to_vec();
+                if let Some(plan) = self.init_plan {
+                    debug_assert_eq!(plan.registered().len(), taken.len(), "the initializer registers its plan's owners");
+                    for (slot, (owner, ty)) in plan.registered().iter().zip(&taken) {
+                        let slot_ty = plan.slots().iter().find(|known| known.id == *slot).map_or_else(|| ty.clone(), |known| known.ty.clone());
+                        self.init_slot_owners.push((slot.clone(), owner.clone(), slot_ty));
+                    }
+                }
                 // An initializer's temporaries live to the end of that
-                // initializer, like those of any statement: they release
-                // newest first right after its own store, before the next
-                // initializer runs. A global that can hold a view or a handle
-                // may still reach what they own, so its owners keep the
-                // release at the function's end.
-                if !self.init_keeps_owners(&module_name, &name) {
-                    let owners = self.init_owners.split_off(floor);
-                    for (owner, ty) in owners.into_iter().rev() {
-                        self.emit_drop_expr(&owner, &ty);
+                // initializer, like those of any statement: the plan releases
+                // them newest first right after its own store, before the
+                // next initializer runs, unless the binding keeps its owners
+                // to the function's end.
+                if !self.init_keeps_owners() {
+                    self.init_owners.truncate(floor);
+                    let releases = self.init_plan.map(|plan| plan.releases()).unwrap_or_default();
+                    for slot in releases {
+                        if let Some((owner, ty)) = self.init_slot_owner(slot) {
+                            self.emit_drop_expr(&owner, &ty);
+                        }
                     }
                 }
             }
-            // Release the kept owning init temporaries in reverse creation
-            // order. A local an untaken conditional path left zero drops
-            // nothing.
+            // Release the kept owners, as the plan orders them: newest first
+            // across the module. A local an untaken conditional path left
+            // zero drops nothing.
             self.shadow_at(count, Position::Terminator);
-            let owners = std::mem::take(&mut self.init_owners);
-            for (name, ty) in owners.into_iter().rev() {
-                self.emit_drop_expr(&name, &ty);
+            self.init_plan = None;
+            self.init_owners.clear();
+            let releases = self.action.map(|plan| plan.module_releases(&module_name)).unwrap_or_default();
+            for slot in releases {
+                if let Some((owner, ty)) = self.init_slot_owner(slot) {
+                    self.emit_drop_expr(&owner, &ty);
+                }
             }
             if let Some(recorder) = self.shadow.as_mut() {
                 recorder.end();
@@ -1249,27 +1271,21 @@ impl<'a> Emitter<'a> {
     }
 
     /// True when the initializer just emitted keeps its owners until the end
-    /// of the init function.
-    ///
-    /// A global whose type stores view storage retains its initializer's
-    /// storage for the program, and the few owners such an initializer still
-    /// registers free residual fields at the function's end. A global whose
-    /// type can hold a view, a pointer, or a handle
-    /// ([`clc_front::backend::Types::is_lend_capable`]) may keep a lend of what the
-    /// owners hold even when nothing is retained, so a later initializer that
-    /// reads it still sees live storage. Every other global holds only
-    /// copied bytes. An unknown global keeps its owners, and so does every
-    /// initializer of a program whose own code handles a pointer to view or
-    /// pointer storage: unsafe code can keep a lent view through a pointer
-    /// no initializer stores, exactly as a call in a function body can.
-    fn init_keeps_owners(&self, module_name: &str, name: &str) -> bool {
-        if self.init_retain_owners || self.ownership.launders_view_pointers() {
-            return true;
-        }
-        let Some(global) = self.globals.get(&GlobalId::new(module_name, name)) else {
-            return true;
-        };
-        self.types.is_lend_capable(&self.substitute(&global.ty))
+    /// of the init function, as its plan decides: a global that stores view
+    /// storage or may keep a lend of what the owners hold (a view, a pointer
+    /// or a handle), an unknown global, and every initializer of a program
+    /// whose own code handles a pointer to view or pointer storage. Every
+    /// other initializer releases its owners right after its own store.
+    fn init_keeps_owners(&self) -> bool {
+        self.planned_only(self.init_plan.map(|plan| plan.keeps_owners))
+    }
+
+    /// The init local holding the owned slot `slot`, with the slot's type.
+    fn init_slot_owner(&self, slot: &clc_front::backend::ir::SlotId) -> Option<(String, Ty)> {
+        self.init_slot_owners
+            .iter()
+            .find(|(known, _, _)| known == slot)
+            .map(|(_, owner, ty)| (owner.clone(), ty.clone()))
     }
 
     /// Registers an init local whose owned value the release pass frees.
@@ -1278,9 +1294,31 @@ impl<'a> Emitter<'a> {
         self.init_owners.push((name, ty));
     }
 
+    /// Notes the init local and the position, spelled `.field` and `[index]`
+    /// (`[?]` for a run-time index), a move-out statement empties.
+    fn note_init_move_out(&mut self, statement: &str, local: &str, path: String) {
+        self.init_move_outs.insert(statement.to_owned(), (local.to_owned(), path.clone()));
+        self.shadow_note_init_move_out(statement, local, path);
+    }
+
     /// Writes a move-out statement that empties a read position after the
-    /// initializer's store.
+    /// initializer's store, where the plan empties it.
     fn push_init_move_out(&mut self, move_out: &str) {
+        // The statement empties a position of an owned slot the plan clears
+        // or keeps for the binding's view.
+        let planned = self.init_move_outs.get(move_out).cloned().and_then(|(local, path)| {
+            let plan = self.init_plan?;
+            let position = self.init_owners.iter().position(|(owner, _)| *owner == local);
+            let slot = position
+                .and_then(|position| position.checked_sub(self.init_slot_base))
+                .and_then(|index| plan.registered().get(index));
+            Some(slot.is_some_and(|slot| {
+                plan.clears().iter().chain(plan.kept()).any(|clear| clear.slot == *slot && clear.path == path)
+            }))
+        });
+        if !self.planned_only(planned) {
+            return;
+        }
         self.push(&format!("    {move_out};"));
         self.shadow_init_move_out(move_out);
     }
@@ -1344,11 +1382,10 @@ impl<'a> Emitter<'a> {
         let declared_ty = global.map(|global| global.ty.clone());
         let volatile = global.is_some_and(|global| global.volatile);
         // A view destination keeps the storage it points into for the
-        // program's lifetime, so this initializer's owned values are retained
-        // rather than released; every other destination copies its bytes.
-        self.init_retain_owners = declared_ty
-            .as_ref()
-            .is_some_and(|declared| self.stores_view_storage(declared));
+        // program's lifetime, so the plan retains this initializer's owned
+        // values rather than releasing them; every other destination copies
+        // its bytes.
+        self.init_retain_owners = self.planned_only(self.init_plan.map(|plan| plan.retains));
         self.init_global_literals.clear();
         self.init_call_locals.clear();
         self.init_select = ViewSelect::Whole;
@@ -1610,7 +1647,7 @@ impl<'a> Emitter<'a> {
                     | ValueKind::StructLit { .. }
             ) || literal_root
                 || call_root)
-            || !self.needs_drop(&cursor.ty)
+            || !self.initializer_owns(&cursor.ty)
             // The read position itself need not own storage: a view position
             // reads storage the root never owned, so the root still binds for
             // its remaining fields and the view position empties like the
@@ -1691,7 +1728,7 @@ impl<'a> Emitter<'a> {
         };
         let move_out = move_out.then(|| format!("{local}{} = {empty}", self.accessors_text(&accessors)));
         if let Some(statement) = &move_out {
-            self.shadow_note_init_move_out(statement, &local, Self::accessors_spelling(&accessors));
+            self.note_init_move_out(statement, &local, Self::accessors_spelling(&accessors));
         }
         (read, move_out)
     }
@@ -1828,7 +1865,7 @@ impl<'a> Emitter<'a> {
                 "if ({guard}) {{ {local}{} = {empty}; }}",
                 self.accessors_text(&accessors)
             );
-            self.shadow_note_init_move_out(&statement, &local, Self::accessors_spelling(&accessors));
+            self.note_init_move_out(&statement, &local, Self::accessors_spelling(&accessors));
             move_outs.push(statement);
         }
         read
@@ -2107,7 +2144,7 @@ impl<'a> Emitter<'a> {
     /// and a value that is not a projection over a fresh owning call keeps its
     /// form.
     fn retain_view_array_fill_root(&mut self, value: &Value) -> Value {
-        if !self.init_retain_owners || self.needs_drop(&value.ty.iterated_element()) {
+        if !self.init_retain_owners || self.initializer_owns(&value.ty.iterated_element()) {
             return value.clone();
         }
         let mut cursor = value;
@@ -2139,7 +2176,7 @@ impl<'a> Emitter<'a> {
         {
             return value.clone();
         }
-        if !self.needs_drop(&cursor.ty) {
+        if !self.initializer_owns(&cursor.ty) {
             return value.clone();
         }
         if let Some(name) = prepared_root {
@@ -2520,7 +2557,7 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        if !self.init_retain_owners && !self.init_skip_owner_binding && self.needs_drop(&value.ty) {
+        if !self.init_retain_owners && !self.init_skip_owner_binding && self.initializer_owns(&value.ty) {
             // The local holds an owned value, so the release pass frees it at
             // the init function's end; a view destination retains it, and a
             // consumed argument's subtree records nothing.
@@ -2612,7 +2649,7 @@ impl<'a> Emitter<'a> {
             ValueKind::StructLit { fields, .. } => fields
                 .iter()
                 .any(|(_, field)| {
-                    self.needs_drop(&self.substitute(&field.ty))
+                    self.initializer_owns(&self.substitute(&field.ty))
                         && (is_init_read(field) || (matches!(field.kind, ValueKind::StructLit { .. }) && self.init_arm_moves(field)))
                 }),
             _ => is_init_read(value),
@@ -2627,7 +2664,7 @@ impl<'a> Emitter<'a> {
         };
         for (_, field) in fields {
             let field_ty = self.substitute(&field.ty);
-            if !self.needs_drop(&field_ty) {
+            if !self.initializer_owns(&field_ty) {
                 continue;
             }
             if is_init_read(field) {
@@ -2721,7 +2758,7 @@ impl<'a> Emitter<'a> {
         }
         self.init_walked_guards = saved_walked_guards;
         self.init_fill_guards_emitted = saved_fill_guards;
-        if !self.init_retain_owners && !self.init_skip_owner_binding && self.needs_drop(&ty) {
+        if !self.init_retain_owners && !self.init_skip_owner_binding && self.initializer_owns(&ty) {
             // The literal owns fields, so the release pass frees them at the
             // init function's end; a view destination registers the local
             // only when it moves the read member out.
@@ -2768,7 +2805,7 @@ impl<'a> Emitter<'a> {
                 // run at its own position. Bind it here, before the array
                 // retention below, so a later fill cannot hoist above it.
                 let zero = self.empty_state(&field.ty);
-                let read = if matches!(field.kind, ValueKind::Conditional { .. }) && self.needs_drop(&field.ty) && self.init_arm_moves(field) {
+                let read = if matches!(field.kind, ValueKind::Conditional { .. }) && self.initializer_owns(&field.ty) && self.init_arm_moves(field) {
                     self.materialize_init_moved_conditional(field, guard, &zero)
                 } else {
                     self.materialize_init_local(field, Some(guard), &zero).1
@@ -2862,7 +2899,7 @@ impl<'a> Emitter<'a> {
                     );
                     (stored, Vec::new())
                 } else if bind_fills
-                    && !self.needs_drop(&element_value.ty)
+                    && !self.initializer_owns(&element_value.ty)
                     && !self.has_fresh_projection_root(element_value)
                     && !matches!(
                         &element_value.kind,
@@ -3052,7 +3089,7 @@ impl<'a> Emitter<'a> {
                     continue;
                 }
             }
-            if self.needs_drop(&field_ty) {
+            if self.initializer_owns(&field_ty) {
                 if let ValueKind::Conditional {
                     condition,
                     then_value,
@@ -3072,7 +3109,7 @@ impl<'a> Emitter<'a> {
             // A field of a conditional whose arms read init locals moves
             // that field out of the chosen arm, as an owned conditional
             // field does (#329).
-            if self.needs_drop(&field_ty) {
+            if self.initializer_owns(&field_ty) {
                 if let Some(ValueKind::Conditional {
                     condition,
                     then_value,
@@ -3094,7 +3131,7 @@ impl<'a> Emitter<'a> {
             }
             let lowered = self.store_text(field, &field_ty);
             self.push(&format!("    {field_c} = {lowered};"));
-            if self.needs_drop(&field_ty) {
+            if self.initializer_owns(&field_ty) {
                 self.emit_arm_source_moves(field, &field_ty);
             }
         }
@@ -3118,18 +3155,6 @@ impl<'a> Emitter<'a> {
             }
         }
         self.callee_modes(callee)
-    }
-
-    /// True when a declared type reaches view storage anywhere it stores.
-    ///
-    /// A view destination keeps the storage it points into for the program's
-    /// lifetime, so its initializer's owned values are retained rather than
-    /// released. Views hide behind arrays and struct fields too, so the check
-    /// descends both; a generic field that names no resolved view stays out,
-    /// because the retention question is only ever asked of a concrete
-    /// destination type.
-    fn stores_view_storage(&self, ty: &Ty) -> bool {
-        self.types.stores_view_storage(ty)
     }
 
     /// Renders a call whose result lands in `destination`.
@@ -3674,7 +3699,7 @@ impl<'a> Emitter<'a> {
                     let walked = if later_effect
                         && !already_stored
                         && !constant
-                        && !self.needs_drop(&walked.ty)
+                        && !self.initializer_owns(&walked.ty)
                     {
                         // A view-array field stored before a later effect can
                         // read fresh members (`names: [mk().v]`). Retain each
@@ -3788,7 +3813,7 @@ impl<'a> Emitter<'a> {
                 );
                 // A formatted value owns its buffer; bind it so the release
                 // pass frees it, unless a view destination retains it.
-                if !self.init_retain_owners && self.needs_drop(&value.ty) {
+                if !self.init_retain_owners && self.initializer_owns(&value.ty) {
                     let zero = self.empty_state(&value.ty);
                     let (_, local) = self.materialize_init_local(&walked, guard, &zero);
                     return local;
@@ -3835,7 +3860,7 @@ impl<'a> Emitter<'a> {
         let unregistered = self.init_retain_owners || self.init_skip_owner_binding;
         !ty.is_fixed_array()
             && !ty.is_unknown()
-            && (!self.needs_drop(&ty) || unregistered || self.init_pin_takes_over(value))
+            && (!self.initializer_owns(&ty) || unregistered || self.init_pin_takes_over(value))
     }
 
     /// True when the stored copy of an owning value can become the only
@@ -3851,7 +3876,7 @@ impl<'a> Emitter<'a> {
     fn init_pin_takes_over(&self, value: &Value) -> bool {
         match &value.kind {
             ValueKind::StructLit { fields, .. } => fields.iter().all(|(_, field)| {
-                !self.needs_drop(&self.substitute(&field.ty)) || self.init_pin_field_moves(field)
+                !self.initializer_owns(&self.substitute(&field.ty)) || self.init_pin_field_moves(field)
             }),
             ValueKind::Null => true,
             ValueKind::Conditional {
@@ -3887,7 +3912,7 @@ impl<'a> Emitter<'a> {
     fn init_pin_has_sources(&self, value: &Value) -> bool {
         match &value.kind {
             ValueKind::StructLit { fields, .. } => fields.iter().any(|(_, field)| {
-                self.needs_drop(&self.substitute(&field.ty)) && self.init_pin_has_sources(field)
+                self.initializer_owns(&self.substitute(&field.ty)) && self.init_pin_has_sources(field)
             }),
             ValueKind::Conditional {
                 then_value,
@@ -3961,7 +3986,7 @@ impl<'a> Emitter<'a> {
         // storage the value read moves into the copy and has one owner,
         // whatever later consumes the copy.
         let unregistered = self.init_retain_owners || self.init_skip_owner_binding;
-        if !unregistered && self.needs_drop(&value.ty) {
+        if !unregistered && self.initializer_owns(&value.ty) {
             self.emit_init_pin_moves(&value, guard);
         }
         local
@@ -3992,7 +4017,7 @@ impl<'a> Emitter<'a> {
         !fields.iter().any(|(_, field)| {
             let field_ty = self.substitute(&field.ty);
             field_ty.is_fixed_array()
-                || (self.needs_drop(&field_ty)
+                || (self.initializer_owns(&field_ty)
                     && (matches!(field.kind, ValueKind::Conditional { .. })
                         || super::function::value_moves_pointee(field)))
         })
@@ -4466,7 +4491,7 @@ impl<'a> Emitter<'a> {
     /// prepares the same way, so this predicate gates the structured
     /// conditional and logical paths too.
     fn init_result_needs_binding(&self, ty: &Ty) -> bool {
-        !self.init_retain_owners && !self.init_skip_owner_binding && self.needs_drop(ty)
+        !self.init_retain_owners && !self.init_skip_owner_binding && self.initializer_owns(ty)
     }
 
     /// The C name of the next init-function local.
@@ -4846,14 +4871,18 @@ impl<'a> Emitter<'a> {
                         .iter()
                         .map(|ty| self.resolve_written(ty))
                         .collect()
+                } else if !type_args.is_empty() {
+                    type_args
+                        .iter()
+                        .map(|ty| self.resolve_written(ty))
+                        .collect()
                 } else {
-                    self.init_call_type_args(
-                        module,
-                        &name,
-                        type_args,
-                        args,
-                        receiver.as_ref().map(|value| value.ty.clone()),
-                    )
+                    // A call that writes no type arguments instantiates its
+                    // generic callee with the ones the initializer's plan
+                    // inferred.
+                    self.init_plan
+                        .map(|plan| plan.call_type_args(expr.span).to_vec())
+                        .unwrap_or_default()
                 };
                 if let Some(callable) = callable {
                     return Value::new(
@@ -4924,57 +4953,6 @@ impl<'a> Emitter<'a> {
             _ => ValueKind::Aggregate,
         };
         Value { ty, kind }
-    }
-
-    /// The resolved type arguments of a program-level call.
-    ///
-    /// A written list resolves to its types directly. With none written, a
-    /// user generic callee derives its arguments from the checked argument
-    /// types with the same matcher the body path's inference uses, so an
-    /// inferred call spells the keyed instance the monomorphization declares;
-    /// a callee that is not generic, or whose parameters the arguments leave
-    /// unbound, resolves to no arguments. `receiver_ty` is the dot receiver
-    /// the call carries as its argument position zero, so it takes part in
-    /// the derivation first, exactly as the body's inference sees it.
-    fn init_call_type_args(
-        &self,
-        module: &Module,
-        name: &str,
-        type_args: &[Type],
-        args: &[Arg],
-        receiver_ty: Option<Ty>,
-    ) -> Vec<Ty> {
-        if !type_args.is_empty() {
-            return type_args
-                .iter()
-                .map(|ty| self.resolve_written(ty))
-                .collect();
-        }
-        let Some(info) = self.resolve_function(name) else {
-            return Vec::new();
-        };
-        let decl = info.decl;
-        if decl.type_params.is_empty() {
-            return Vec::new();
-        }
-        let declared: Vec<String> = decl
-            .type_params
-            .iter()
-            .map(|param| param.name.clone())
-            .collect();
-        let param_types: Vec<Ty> = decl
-            .params
-            .iter()
-            .map(|param| self.resolve_in_module(&module.name, &param.ty, &declared))
-            .collect();
-        let mut arg_types: Vec<Ty> = receiver_ty.into_iter().collect();
-        for arg in args {
-            let Some(ty) = self.expr_type(&arg.value) else {
-                return Vec::new();
-            };
-            arg_types.push(ty);
-        }
-        clc_front::backend::sema::infer_type_args(&declared, &param_types, &arg_types).unwrap_or_default()
     }
 
     /// The `std.fmt.text` ffi signature a module-initializer callee names.

@@ -40,16 +40,37 @@ impl<'a> Emitter<'a> {
 
     /// A decision the plan makes at the store being written.
     ///
-    /// Inside a planned statement, a store the plan lists with no such
-    /// operation does no such work. A store outside one, in a module
-    /// initializer or in a return's store into the result, keeps the
-    /// emitter's own answer until those paths read their plans.
+    /// In a body, a store the plan lists with no such operation does no such
+    /// work. A module initializer has no body plan: `unplanned` answers from
+    /// the initializer's plan.
     pub(super) fn planned_or(&self, planned: Option<bool>, unplanned: impl FnOnce() -> bool) -> bool {
         match planned {
             Some(planned) => planned,
-            None if self.body_plan.is_none() || self.stmt_site.is_none() => unplanned(),
+            None if self.body_plan.is_none() => unplanned(),
             None => false,
         }
+    }
+
+    /// Whether the module initializer being written owns a value of `ty`.
+    pub(super) fn init_owns(&self, ty: &clc_front::backend::types::Ty) -> Option<bool> {
+        self.init_plan?.owns(ty)
+    }
+
+    /// Whether the module initializer being written owns a value of `ty`, as
+    /// its plan records it; a type the initializer has no value of owns
+    /// nothing there.
+    pub(super) fn initializer_owns(&self, ty: &clc_front::backend::types::Ty) -> bool {
+        self.planned_only(self.init_owns(ty))
+    }
+
+    /// The planned cleanup of the exit that leaves `scope` at `at`: the
+    /// marker that announces it, or a statement of an exit without one.
+    pub(super) fn exit_cleanup(&self, scope: usize, at: (usize, usize)) -> Option<&'a clc_front::backend::ir::ExitCleanup> {
+        self.body_plan?
+            .cleanups()
+            .iter()
+            .filter(|cleanup| cleanup.scope == scope && cleanup.at.block == at.0 && cleanup.at.index <= at.1 + 1)
+            .max_by_key(|cleanup| cleanup.at.index)
     }
 
     /// The planned operations that store or empty the nested value `value`

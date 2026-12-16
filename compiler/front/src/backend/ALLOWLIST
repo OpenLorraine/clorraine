@@ -23,22 +23,22 @@
 # count constructor ir 2
 # count method drops 2
 # count method order 3
-# count method printer 20
+# count method printer 17
 # count method ir 12
-# count function order 3
+# count function order 2
 # count function printer 24
 # count function ir 3
 # count raw drops 1
 # count raw order 5
 # count raw printer 52
-# count raw ir 86
+# count raw ir 85
 # count variant order 4
 # count variant printer 96
 # count variant ir 184
 # count member drops 3
 # count member order 17
 # count member printer 203
-# count member ir 372
+# count member ir 371
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -67,7 +67,6 @@ method ir backend::Ownership::functions
 method order backend::Ownership::hook_wrappers
 method printer backend::Ownership::init_lambdas
 method ir backend::Ownership::instances
-method printer backend::Ownership::launders_view_pointers
 method ir backend::Ownership::lifted_specializations
 method ir backend::Ownership::struct_instances
 method ir backend::Reports::push
@@ -82,10 +81,8 @@ method ir backend::Sources::path
 method drops backend::Types::duplicable
 method printer backend::Types::enum_backing
 method printer backend::Types::instance_field
-method printer backend::Types::is_lend_capable
 method printer backend::Types::is_overlay
 method printer backend::Types::size_of
-method printer backend::Types::stores_view_storage
 method printer backend::Types::struct_fields
 method printer backend::Types::struct_type_params
 
@@ -481,7 +478,6 @@ raw ir backend::ir::LiftedSpecialization
 raw ir backend::ir::LoanKind
 raw ir backend::ir::Local
 raw ir backend::ir::LoopKind
-raw ir backend::ir::ModifyFacts
 raw ir backend::ir::Param
 raw ir backend::ir::Place
 raw ir backend::ir::PlaceBase
@@ -598,9 +594,6 @@ member ir backend::ir::LiftedSpecialization::site
 member ir backend::ir::Local::generated
 member ir backend::ir::Local::name
 member ir backend::ir::Local::ty
-member ir backend::ir::ModifyFacts::modes
-member ir backend::ir::ModifyFacts::owns
-member ir backend::ir::ModifyFacts::writable_captures
 member ir backend::ir::Param::mode
 member ir backend::ir::Param::name
 member ir backend::ir::Param::ty
@@ -777,7 +770,6 @@ member ir backend::profile::Profile::parse
 member ir backend::profile::Profile::stack_frame_limit
 member ir backend::profile::Profile::supports_module
 
-function order backend::sema::infer_type_args
 raw order backend::sema::ClosureSite
 member order backend::sema::ClosureSite::captures
 member order backend::sema::ClosureSite::id
@@ -1233,6 +1225,8 @@ member ir backend::ir::InitSlot::span
 
 member ir backend::ir::InitSlot::ty
 
+member ir backend::ir::InitializerPlan::call_type_args
+
 member ir backend::ir::InitializerPlan::calls
 
 member ir backend::ir::InitializerPlan::clears
@@ -1247,6 +1241,8 @@ member ir backend::ir::InitializerPlan::module
 
 
 member ir backend::ir::InitializerPlan::occurrences
+
+member ir backend::ir::InitializerPlan::owns
 
 member ir backend::ir::InitializerPlan::registered
 

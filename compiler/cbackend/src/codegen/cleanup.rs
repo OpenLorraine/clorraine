@@ -5,9 +5,10 @@
 //! last registered drop or `defer` runs first and the two kinds interleave
 //! exactly as the checker registered them. A scope outside a loop takes a rung
 //! of the function-end ladder only when an early edge actually leaves it; every
-//! other scope runs its cleanup inline. This module also owns the block walk
-//! that decides which cleanup an edge carries and the terminators that leave a
-//! function.
+//! other scope runs its cleanup inline. Each exit's planned cleanup says which
+//! `defer` blocks its path reached, and each scope drop's plan says whether it
+//! releases. This module also owns the block walk that decides which cleanup
+//! an edge carries and the terminators that leave a function.
 
 use std::collections::BTreeSet;
 
@@ -21,8 +22,9 @@ use super::{CleanupFrame, Emitter};
 /// One cleanup entry of a scope, in registration order.
 #[derive(Clone)]
 pub(crate) enum Action {
-    /// Drop a place through its type's deleter.
-    Drop(Place),
+    /// Drop a place through its type's deleter, as the scope drop at the
+    /// site planned it.
+    Drop(Place, ir::OperandSite),
     /// Run a deferred block's statements: the body's root block and one past
     /// its last block.
     Defer(BlockId, BlockId),
@@ -47,7 +49,8 @@ impl<'a> Emitter<'a> {
                         if let Some(recorder) = self.shadow.as_mut() {
                             recorder.drop_sites.entry((*scope, *order)).or_insert((block.id, index));
                         }
-                        self.push_action(*scope, *order, Action::Drop(place.clone()));
+                        let site = ir::OperandSite { block: block.id, position: ir::Position::Statement(index), path: Vec::new() };
+                        self.push_action(*scope, *order, Action::Drop(place.clone(), site));
                     }
                     Statement::Defer {
                         block: root,
@@ -55,7 +58,6 @@ impl<'a> Emitter<'a> {
                         order,
                         end,
                     } => {
-                        self.defer_sites.entry((*scope, *order)).or_insert((block.id, index));
                         self.push_action(*scope, *order, Action::Defer(*root, *end));
                     }
                     _ => {}
@@ -63,18 +65,6 @@ impl<'a> Emitter<'a> {
             }
         }
 
-        self.idoms = immediate_dominators(function);
-        let mut roots = vec![function.entry];
-        for block in &function.blocks {
-            for instr in &block.statements {
-                if let Statement::Defer { block: root, .. } = &instr.statement {
-                    if !roots.contains(root) {
-                        roots.push(*root);
-                    }
-                }
-            }
-        }
-        self.body_idoms = dominators_from(function, &roots);
         let reachable = reachable_blocks(function);
         let mut edge_scopes: BTreeSet<usize> = BTreeSet::new();
         for block in &function.blocks {
@@ -118,7 +108,7 @@ impl<'a> Emitter<'a> {
     fn push_action(&mut self, scope: usize, order: u32, action: Action) {
         let actions = self.scope_actions.entry(scope).or_default();
         let duplicate = actions.iter().any(|(_, known)| match (known, &action) {
-            (Action::Drop(a), Action::Drop(b)) => a == b,
+            (Action::Drop(a, _), Action::Drop(b, _)) => a == b,
             (Action::Defer(a, _), Action::Defer(b, _)) => a == b,
             _ => false,
         });
@@ -179,9 +169,7 @@ impl<'a> Emitter<'a> {
                     self.shadow_exit(Some((id, index)));
                     // The normal end of a scope has run every registration in it.
                     let outer_at = self.cleanup_at.take();
-                    let outer_end = self.scope_end_at.replace((id, index));
                     self.emit_scope_inline(*scope, ctx);
-                    self.scope_end_at = outer_end;
                     self.cleanup_at = outer_at;
                     self.shadow_exit(None);
                 }
@@ -422,10 +410,14 @@ impl<'a> Emitter<'a> {
             self.cleanup_frames.push(CleanupFrame { scope, position });
             match action {
                 Action::Defer(root, end) => {
-                    // An exit runs only the `defer` blocks its path registered.
+                    // An exit runs only the `defer` blocks its path registered,
+                    // as its planned cleanup lists them.
                     let order = actions[position].0;
                     if let Some(at) = self.cleanup_at {
-                        if !self.defer_reached(scope, order, at) {
+                        let planned = self.exit_cleanup(scope, at).map(|cleanup| {
+                            cleanup.steps.iter().any(|step| matches!(step, ir::CleanupStep::Defer { order: run, .. } if *run == order))
+                        });
+                        if !self.planned_only(planned) {
                             self.cleanup_frames.pop();
                             continue;
                         }
@@ -440,12 +432,6 @@ impl<'a> Emitter<'a> {
                     // The deferred body's own exits are decided by its own
                     // statements, not by the exit that runs it.
                     let outer_at = self.cleanup_at.take();
-                    // An exit inside the body reaches what the exit running it
-                    // reached; a point inside an enclosing body keeps that
-                    // body's context.
-                    let running_at = outer_at.or(self.scope_end_at);
-                    self.defer_contexts.push(running_at);
-                    let outer_end = self.scope_end_at.take();
                     // The body's own value returns record their own exit
                     // points; the enclosing value return keeps its entries.
                     let outer_deferred = self.deferred_at.clone();
@@ -457,8 +443,6 @@ impl<'a> Emitter<'a> {
                     if let (Some(recorder), Some(edge)) = (self.shadow.as_mut(), outer_edge) {
                         recorder.pending_edge = edge;
                     }
-                    self.scope_end_at = outer_end;
-                    self.defer_contexts.pop();
                     self.deferred_at = outer_deferred;
                     if let (Some(recorder), Some(markers)) = (self.shadow.as_mut(), outer_markers) {
                         recorder.deferred_markers = markers;
@@ -472,10 +456,14 @@ impl<'a> Emitter<'a> {
                         recorder.guard = guard;
                     }
                 }
-                Action::Drop(place) => {
+                Action::Drop(place, site) => {
                     let order = actions[position].0;
                     let saved = self.shadow_drop_site(scope, order);
-                    self.emit_drop(place);
+                    // The scope drop releases what its plan releases there.
+                    let released = self.planned(site).map(|ops| ops.iter().any(|op| matches!(op, ir::Operation::Release { .. })));
+                    if self.planned_only(released) {
+                        self.emit_drop(place);
+                    }
                     self.shadow_restore(saved);
                 }
             }
@@ -483,78 +471,18 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// True when the path to `at` registered every `defer` of `scope`.
+    /// True when the planned cleanup of the exit that leaves `scope` at `at`
+    /// runs every `defer` of the scope, so a shared ladder rung can run it.
     fn all_defers_reached(&self, scope: usize, at: (BlockId, usize)) -> bool {
-        self.scope_actions.get(&scope).is_none_or(|actions| {
-            actions.iter().all(|(order, action)| {
-                !matches!(action, Action::Defer(..)) || self.defer_reached(scope, *order, at)
+        let planned = self.exit_cleanup(scope, at).map(|cleanup| {
+            self.scope_actions.get(&scope).is_none_or(|actions| {
+                actions.iter().all(|(order, action)| {
+                    !matches!(action, Action::Defer(..))
+                        || cleanup.steps.iter().any(|step| matches!(step, ir::CleanupStep::Defer { order: run, .. } if run == order))
+                })
             })
-        })
-    }
-
-    /// True when the path to `at` registered the `defer` of `scope` with
-    /// registration order `order`.
-    ///
-    /// Within one body (the function's own, or one deferred body) the
-    /// registration is reached when it precedes `at` in its block or its block
-    /// dominates `at`'s. A point inside a deferred body whose registration
-    /// lies outside that body has reached what the point running the body had
-    /// reached, so the check moves outward through the running points until
-    /// both lie in one body. With no known running point (a shared ladder
-    /// rung), every registration counts as reached.
-    fn defer_reached(&self, scope: usize, order: u32, at: (BlockId, usize)) -> bool {
-        let Some(&(block, index)) = self.defer_sites.get(&(scope, order)) else {
-            return true;
-        };
-        let registration_body = self.body_root(block);
-        let mut at = at;
-        let mut level = self.defer_contexts.len();
-        loop {
-            if block == at.0 {
-                return index < at.1;
-            }
-            let point_body = self.body_root(at.0);
-            if point_body == registration_body {
-                return match point_body {
-                    None => dominates(&self.idoms, block, at.0),
-                    Some(_) => dominates(&self.body_idoms, block, at.0),
-                };
-            }
-            // A registration inside a deferred body is never part of the
-            // cleanup of a point outside that body.
-            if point_body.is_none() || level == 0 {
-                return true;
-            }
-            level -= 1;
-            match self.defer_contexts[level] {
-                Some(context) => at = context,
-                None => return true,
-            }
-        }
-    }
-
-    /// The root of the deferred body `block` belongs to, or `None` for a block
-    /// the function's entry reaches.
-    fn body_root(&self, block: BlockId) -> Option<BlockId> {
-        if self.block_reachable(block) {
-            return None;
-        }
-        let virtual_root = self.body_idoms.len().checked_sub(1)?;
-        let mut current = block;
-        loop {
-            match self.body_idoms.get(current).copied().flatten() {
-                Some(parent) if parent == virtual_root => return Some(current),
-                Some(parent) if parent != current => current = parent,
-                _ => return Some(current),
-            }
-        }
-    }
-
-    /// True when the function's entry reaches `block` (a deferred body's
-    /// blocks are entered only by the cleanup that runs them).
-    fn block_reachable(&self, block: BlockId) -> bool {
-        let entry = self.function.map_or(0, |function| function.entry);
-        block == entry || self.idoms.get(block).copied().flatten().is_some()
+        });
+        self.planned_only(planned)
     }
 
     /// The position of the innermost running action of `scope`, when its
@@ -612,7 +540,11 @@ impl<'a> Emitter<'a> {
                         value_stored = true;
                     }
                 }
-                if !value_stored && self.needs_drop(&ret_ty) {
+                // The plan saves the result's old value around an owned
+                // conditional.
+                let return_ops = self.return_site.as_ref().and_then(|site| self.planned(site));
+                let planned_saved = return_ops.map(|ops| ops.iter().any(|op| matches!(op, ir::Operation::SaveOld { .. })));
+                if !value_stored && matches!(value.kind, ValueKind::Conditional { .. }) && self.planned_only(planned_saved) {
                     if let ValueKind::Conditional {
                         condition,
                         then_value,
@@ -672,15 +604,14 @@ impl<'a> Emitter<'a> {
                             // place (a field or an element) is emptied through
                             // the same arm walk, and a duplicable instance's
                             // source owns nothing to empty.
-                            if self.needs_drop(&ret_ty) {
-                                let source_ty = self.substitute(&value.ty);
-                                if self.needs_drop(&source_ty) {
-                                    self.emit_arm_source_moves(value, &source_ty);
-                                }
+                            let source_ty = self.substitute(&value.ty);
+                            let planned = self.part_plan(value).map(super::plan::clears);
+                            if self.planned_only(planned) {
+                                self.emit_arm_source_moves(value, &source_ty);
                             }
                         }
                         None if !releases.is_empty()
-                            || self.return_source_needs_emptying(value, &ret_ty) =>
+                            || self.return_source_needs_emptying(value) =>
                         {
                             // Without a cleanup ladder the value would return
                             // directly, and a release cannot run after a
@@ -697,11 +628,10 @@ impl<'a> Emitter<'a> {
                             let decl = super::types::declarator(&ret_ty, &local, self.types);
                             self.push("    {");
                             self.push(&format!("        {decl} = {lowered};"));
-                            if self.needs_drop(&ret_ty) {
-                                let source_ty = self.substitute(&value.ty);
-                                if self.needs_drop(&source_ty) {
-                                    self.emit_arm_source_moves(value, &source_ty);
-                                }
+                            let source_ty = self.substitute(&value.ty);
+                            let planned = self.part_plan(value).map(super::plan::clears);
+                            if self.planned_only(planned) {
+                                self.emit_arm_source_moves(value, &source_ty);
                             }
                             self.emit_temp_releases(releases);
                             self.emit_deferred_return_cleanup(deferred, ctx);
@@ -753,26 +683,22 @@ impl<'a> Emitter<'a> {
     /// pointer parameter, or the pointee of a raw-deref read — leaves the
     /// caller's slot and the result aliasing one allocation, so the direct
     /// branch stores the value in a block local and empties the source before
-    /// control leaves. A by-value parameter, a local, a view, and a fresh
-    /// temporary have no caller storage to empty and keep the direct emission.
-    fn return_source_needs_emptying(&self, value: &ir::Value, ret_ty: &Ty) -> bool {
-        if !self.needs_drop(ret_ty) {
-            return false;
-        }
-        // A raw-deref read returns a copy of its pointee, so the pointee must
-        // be emptied or the caller and the read would share one owner. A
-        // projected member (`(*p).s`) empties that member through the pointer,
-        // not the whole pointee.
-        if value_moves_pointee(value) {
-            return self.needs_drop(&self.substitute(&value.ty));
-        }
-        let ir::ValueKind::Place(place) = &value.kind else {
-            return false;
-        };
-        let ir::PlaceBase::Param(name) = &place.base else {
-            return false;
-        };
-        self.pointer_params.contains(name) && self.needs_drop(&self.substitute(&value.ty))
+    /// control leaves, where the plan empties it. A by-value parameter, a
+    /// local, a view, and a fresh temporary have no caller storage to empty
+    /// and keep the direct emission.
+    fn return_source_needs_emptying(&self, value: &ir::Value) -> bool {
+        let emptied = self.part_plan(value).map(|ops| {
+            ops.iter().any(|op| match op {
+                ir::Operation::Clear { target: ir::Target::Pointee(_) } => value_moves_pointee(value),
+                ir::Operation::Clear { target: ir::Target::Place(cleared) } => matches!(
+                    &value.kind,
+                    ir::ValueKind::Place(place) if place == cleared
+                        && matches!(&place.base, ir::PlaceBase::Param(name) if self.pointer_params.contains(name))
+                ),
+                _ => false,
+            })
+        });
+        self.planned_only(emptied)
     }
 
     /// Emits an owned conditional return through the branch store.
@@ -895,25 +821,30 @@ impl<'a> Emitter<'a> {
     /// A deferred return stores into the live result variable and continues the
     /// running cleanup; a deferred `break` or `continue` among the older
     /// actions can then preempt the pending return, so control reaches an
-    /// ordinary store that supersedes it. A function with any out-edge defer
-    /// releases at every ordinary store, because such a defer can preempt the
-    /// return anywhere; a function whose only deferred stores exist releases
-    /// after the first of them. Both cases release the pending owner first,
-    /// exactly as an assignment to a live owner does. The release is
-    /// null-safe and gated: a function with no out-edge defer and no deferred
-    /// store keeps its unchanged shape.
+    /// ordinary store that supersedes it. The plan says when the return's
+    /// store releases the pending owner first, exactly as an assignment to a
+    /// live owner does: always (inside a deferred body, or where an out-edge
+    /// defer can preempt a return anywhere), or once a return inside a
+    /// deferred body has been written. The release is null-safe; a return the
+    /// plan gives no continuation keeps its unchanged shape.
     fn emit_superseded_result_release(&mut self, result: &str, ret_ty: &Ty) {
-        if !self.needs_drop(ret_ty) {
-            return;
-        }
-        if self.active_defers.is_empty() {
-            if !self.deferred_result_store && !self.out_edge_defer {
-                return;
-            }
-        } else {
+        let continuation = self
+            .return_site
+            .as_ref()
+            .and_then(|site| self.body_plan.map(|plan| plan.result_continuation(site).copied()));
+        let release = continuation.map(|continuation| match continuation.map(|found| found.gate) {
+            None => false,
+            Some(ir::SupersedeGate::Always) => true,
+            Some(ir::SupersedeGate::AfterDeferredStore) => self.deferred_result_store,
+        });
+        // A return written inside a deferred body has stored a result a later
+        // return may supersede.
+        if continuation.flatten().is_some() && !self.active_defers.is_empty() {
             self.deferred_result_store = true;
         }
-        self.emit_drop_expr(result, ret_ty);
+        if self.planned_only(release) {
+            self.emit_drop_expr(result, ret_ty);
+        }
     }
 
     /// Emits the inline cleanup a value return deferred past its value store.
@@ -947,15 +878,20 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Drops every statement temporary and generated owner a return carries,
-    /// in list order.
+    /// Drops every statement temporary and generated owner a return carries
+    /// and its plan releases, in list order.
     ///
     /// The checker records the releases newest first, and each drop is
     /// null-safe and empties its place, so an unevaluated guarded path
     /// releases nothing and a second drop would be a no-op.
     fn emit_temp_releases(&mut self, releases: &[ir::Release]) {
+        let ops = self.return_site.as_ref().and_then(|site| self.planned(site));
         for release in releases {
-            self.emit_drop(&release.place());
+            let place = release.place();
+            let released = ops.map(|ops| super::plan::releases(ops, |target| super::function::releases_place(target, &place)));
+            if self.planned_only(released) {
+                self.emit_drop(&place);
+            }
         }
     }
 
@@ -1021,7 +957,10 @@ impl<'a> Emitter<'a> {
                     "__cl_ret",
                     self.array_param_bytes("__cl_ret", &ty),
                 );
+                let ops = self.arm_plan(value).map(|arm| arm.operations.as_slice()).or_else(|| self.part_plan(value));
+                let outer = std::mem::replace(&mut self.store_ops, ops);
                 self.emit_fixed_array_assign_to(&destination, &ty, value, false, false);
+                self.store_ops = outer;
             }
             ValueKind::Call {
                 callee,
@@ -1273,171 +1212,4 @@ fn scope_depth(function: &ir::Function, scope: usize) -> usize {
         current = parent;
     }
     depth
-}
-
-/// The immediate dominator of every block the entry reaches (the entry is its
-/// own), by the iterative algorithm of Cooper, Harvey and Kennedy over the
-/// reverse postorder.
-fn immediate_dominators(function: &ir::Function) -> Vec<Option<BlockId>> {
-    let count = function.blocks.len();
-    let mut order: Vec<BlockId> = Vec::new();
-    let mut seen = vec![false; count];
-    let mut stack: Vec<(BlockId, usize)> = vec![(function.entry, 0)];
-    if function.entry < count {
-        seen[function.entry] = true;
-    }
-    while let Some((block, next)) = stack.pop() {
-        let targets = successors(&function.blocks[block].terminator);
-        if next < targets.len() {
-            stack.push((block, next + 1));
-            let target = targets[next];
-            if target < count && !seen[target] {
-                seen[target] = true;
-                stack.push((target, 0));
-            }
-        } else {
-            order.push(block);
-        }
-    }
-    order.reverse();
-    let mut rank = vec![usize::MAX; count];
-    for (position, block) in order.iter().enumerate() {
-        rank[*block] = position;
-    }
-    let mut predecessors: Vec<Vec<BlockId>> = vec![Vec::new(); count];
-    for block in &order {
-        for target in successors(&function.blocks[*block].terminator) {
-            if target < count {
-                predecessors[target].push(*block);
-            }
-        }
-    }
-    let mut idoms: Vec<Option<BlockId>> = vec![None; count];
-    if function.entry >= count {
-        return idoms;
-    }
-    idoms[function.entry] = Some(function.entry);
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for block in order.iter().skip(1) {
-            let mut chosen: Option<BlockId> = None;
-            for pred in &predecessors[*block] {
-                if idoms[*pred].is_none() {
-                    continue;
-                }
-                chosen = Some(match chosen {
-                    None => *pred,
-                    Some(other) => {
-                        let (mut left, mut right) = (*pred, other);
-                        while left != right {
-                            while rank[left] > rank[right] {
-                                left = idoms[left].unwrap_or(function.entry);
-                            }
-                            while rank[right] > rank[left] {
-                                right = idoms[right].unwrap_or(function.entry);
-                            }
-                        }
-                        left
-                    }
-                });
-            }
-            if chosen.is_some() && idoms[*block] != chosen {
-                idoms[*block] = chosen;
-                changed = true;
-            }
-        }
-    }
-    idoms
-}
-
-/// True when block `dominator` dominates block `block`.
-fn dominates(idoms: &[Option<BlockId>], dominator: BlockId, block: BlockId) -> bool {
-    let mut current = block;
-    loop {
-        if current == dominator {
-            return true;
-        }
-        match idoms.get(current).copied().flatten() {
-            Some(parent) if parent != current => current = parent,
-            _ => return false,
-        }
-    }
-}
-
-/// The immediate dominators of every block reachable from any of `roots`,
-/// over a virtual root that precedes them all (the virtual root has index
-/// `function.blocks.len()`; a root's immediate dominator is that index).
-fn dominators_from(function: &ir::Function, roots: &[BlockId]) -> Vec<Option<BlockId>> {
-    let count = function.blocks.len();
-    let virtual_root = count;
-    let successors_of = |block: BlockId| -> Vec<BlockId> {
-        if block == virtual_root {
-            roots.iter().copied().filter(|root| *root < count).collect()
-        } else {
-            successors(&function.blocks[block].terminator).into_iter().filter(|target| *target < count).collect()
-        }
-    };
-    let mut order: Vec<BlockId> = Vec::new();
-    let mut seen = vec![false; count + 1];
-    seen[virtual_root] = true;
-    let mut stack: Vec<(BlockId, usize)> = vec![(virtual_root, 0)];
-    while let Some((block, next)) = stack.pop() {
-        let targets = successors_of(block);
-        if next < targets.len() {
-            stack.push((block, next + 1));
-            let target = targets[next];
-            if !seen[target] {
-                seen[target] = true;
-                stack.push((target, 0));
-            }
-        } else {
-            order.push(block);
-        }
-    }
-    order.reverse();
-    let mut rank = vec![usize::MAX; count + 1];
-    for (position, block) in order.iter().enumerate() {
-        rank[*block] = position;
-    }
-    let mut predecessors: Vec<Vec<BlockId>> = vec![Vec::new(); count + 1];
-    for block in &order {
-        for target in successors_of(*block) {
-            predecessors[target].push(*block);
-        }
-    }
-    let mut idoms: Vec<Option<BlockId>> = vec![None; count + 1];
-    idoms[virtual_root] = Some(virtual_root);
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for block in order.iter().skip(1) {
-            let mut chosen: Option<BlockId> = None;
-            for pred in &predecessors[*block] {
-                if idoms[*pred].is_none() {
-                    continue;
-                }
-                chosen = Some(match chosen {
-                    None => *pred,
-                    Some(other) => {
-                        let (mut left, mut right) = (*pred, other);
-                        while left != right {
-                            while rank[left] > rank[right] {
-                                left = idoms[left].unwrap_or(virtual_root);
-                            }
-                            while rank[right] > rank[left] {
-                                right = idoms[right].unwrap_or(virtual_root);
-                            }
-                        }
-                        left
-                    }
-                });
-            }
-            if chosen.is_some() && idoms[*block] != chosen {
-                idoms[*block] = chosen;
-                changed = true;
-            }
-        }
-    }
-    idoms
 }
