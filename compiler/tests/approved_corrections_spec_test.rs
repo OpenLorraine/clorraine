@@ -104,7 +104,9 @@
 //! a condition that sets the index is seen by the arm's read, also through
 //! a nested conditional, and the later argument's reset comes after both.
 //! The chosen arm's array is made before its index is read, so a write the
-//! array's call makes to the index is seen too.
+//! array's call makes to the index is seen too. The same order holds when the arm's
+//! array comes from a generic call, when its index can trap, when the index
+//! is itself an element read, and in a loop condition, on every evaluation.
 //!
 //! Nested fixed-array returns: a function returning a fixed array of fixed
 //! arrays of owning elements (rows from calls, a literal row, a row chosen
@@ -3702,4 +3704,152 @@ fn a_function_body_conditional_arm_reads_its_index_after_making_the_array() {
         r#"$"{viaBump()}""#,
     );
     assert_case("rebased-bump", &source, true, "2\n", 0);
+}
+
+// ---------------------------------------------------------------------------
+// The condition before the chosen arm's base and index, more shapes.
+// ---------------------------------------------------------------------------
+
+/// The declarations the further order cases add to the condition-order
+/// ones: a struct holding a string, a generic call that makes a fresh
+/// array of three taken values, and two index tables. A stale read of `ix`
+/// (at index 0) gives 1 where the right one (at index 2) gives 2; a stale
+/// read of `ixFar` gives 7, out of range of a three-element array.
+const SHAPED: &str = r#"struct P { a: String; }
+let ix: usize[3] = [1, 0, 2];
+let ixFar: usize[3] = [7, 0, 2];
+func gen<T>(take a: T, take b: T, take c: T): T[3] {
+    return [a, b, c];
+}
+func twoP(p: P, n: i32): i32 {
+    return i32(len(p.a)) * 10 + n;
+}
+"#;
+
+/// Requires `expr`, returned from a function body that first sets the index
+/// to 0, to give `expected` in both helper modes.
+fn assert_body_order(tag: &str, module: &str, expr: &str, expected: &str) {
+    let items = format!("{SHAPED}func probe(): i32 {{\n    k = 0;\n    return {expr};\n}}\n");
+    let source = ordered_program(module, &items, r#"$"{probe()}""#);
+    assert_case(tag, &source, false, &format!("{expected}\n"), 0);
+}
+
+/// Requires `expr` as a module initializer to give `expected` in both helper
+/// modes.
+fn assert_init_order(tag: &str, module: &str, expr: &str, expected: &str) {
+    let items = format!("{SHAPED}let g: i32 = {expr};\n");
+    let source = ordered_program(module, &items, r#"$"{g}""#);
+    assert_case(tag, &source, false, &format!("{expected}\n"), 0);
+}
+
+/// A generic call that makes the chosen arm's array: the condition sets the
+/// index before the call's array is indexed, so the arm reads the third
+/// string, 3 * 10 + 5.
+#[test]
+fn a_function_body_conditional_arm_indexing_a_generic_call_reads_the_index_its_condition_wrote() {
+    assert_body_order(
+        "order-gen-string",
+        "ordergenstring",
+        r#"two(setk() ? gen<String>(stringOf("a"), stringOf("bb"), stringOf("ccc"))[k] : stringOf("x"), next())"#,
+        "35",
+    );
+}
+
+/// The same generic call at a struct holding a string: the arm reads the
+/// third struct, 3 * 10 + 5, and the other two are released once.
+#[test]
+fn a_function_body_conditional_arm_indexing_a_generic_struct_array_reads_the_index_its_condition_wrote() {
+    assert_body_order(
+        "order-gen-struct",
+        "ordergenstruct",
+        r#"twoP(setk() ? gen<P>(P { a: stringOf("a") }, P { a: stringOf("bb") }, P { a: stringOf("ccc") })[k] : P { a: stringOf("x") }, next())"#,
+        "35",
+    );
+}
+
+/// An index expression that can trap (a remainder) is evaluated after the
+/// condition: `k % 3` is 2, so the arm reads the third string, 3 * 10 + 5.
+#[test]
+fn a_function_body_conditional_arm_with_a_trapping_index_expression_reads_the_index_its_condition_wrote() {
+    assert_body_order("order-rem", "orderrem", r#"two(setk() ? three()[k % 3] : stringOf("x"), next())"#, "35");
+}
+
+/// An index that is itself an element read is read after the condition:
+/// `ix[2]` is 2, so the arm reads the third string, 3 * 10 + 5; a stale
+/// `ix[0]` would give the second.
+#[test]
+fn a_function_body_conditional_arm_whose_index_is_an_element_read_reads_the_index_its_condition_wrote() {
+    assert_body_order("order-elem", "orderelem", r#"two(setk() ? three()[ix[k]] : stringOf("x"), next())"#, "35");
+}
+
+/// The same with a table whose stale entry is out of range: read in order,
+/// `ixFar[2]` is 2 and the arm reads the third string, 3 * 10 + 5, with no
+/// fault.
+#[test]
+fn a_function_body_conditional_arm_whose_index_is_an_element_read_does_not_fault_on_a_stale_entry() {
+    assert_body_order("order-elem-far", "orderelemfar", r#"two(setk() ? three()[ixFar[k]] : stringOf("x"), next())"#, "35");
+}
+
+/// In a loop condition every evaluation runs the condition, the arm's read
+/// and the reset in order, so each gives 3 * 10 + 5: the loop body runs
+/// while `n` is 0 and 1, the third evaluation stops it, and `n` ends at 2.
+#[test]
+fn a_loop_condition_conditional_arm_reads_the_index_its_condition_wrote_on_every_evaluation() {
+    let items = format!(
+        r#"{SHAPED}func probe(): i32 {{
+    k = 0;
+    let n: i32 = 0;
+    while (two(setk() ? three()[k] : stringOf("x"), next()) == 35 && n < 2) {{
+        n = n + 1;
+    }}
+    return n;
+}}
+"#
+    );
+    let source = ordered_program("orderloop", &items, r#"$"{probe()}""#);
+    assert_case("order-loop", &source, false, "2\n", 0);
+}
+
+/// The control: the generic call at a string as a module initializer.
+#[test]
+fn an_initializer_conditional_arm_indexing_a_generic_call_reads_the_index_its_condition_wrote() {
+    assert_init_order(
+        "order-gen-string-init",
+        "ordergenstringinit",
+        r#"two(setk() ? gen<String>(stringOf("a"), stringOf("bb"), stringOf("ccc"))[k] : stringOf("x"), next())"#,
+        "35",
+    );
+}
+
+/// The control: the generic call at a struct as a module initializer.
+#[test]
+fn an_initializer_conditional_arm_indexing_a_generic_struct_array_reads_the_index_its_condition_wrote() {
+    assert_init_order(
+        "order-gen-struct-init",
+        "ordergenstructinit",
+        r#"twoP(setk() ? gen<P>(P { a: stringOf("a") }, P { a: stringOf("bb") }, P { a: stringOf("ccc") })[k] : P { a: stringOf("x") }, next())"#,
+        "35",
+    );
+}
+
+/// The control: the trapping index expression as a module initializer.
+#[test]
+fn an_initializer_conditional_arm_with_a_trapping_index_expression_reads_the_index_its_condition_wrote() {
+    assert_init_order("order-rem-init", "orderreminit", r#"two(setk() ? three()[k % 3] : stringOf("x"), next())"#, "35");
+}
+
+/// In a module initializer an index that is itself an element read is also
+/// read after the condition: `ix[2]` is 2, so the arm reads the third
+/// string, 3 * 10 + 5.
+#[test]
+fn an_initializer_conditional_arm_whose_index_is_an_element_read_reads_the_index_its_condition_wrote() {
+    assert_init_order("order-elem-init", "orderneleminit", r#"two(setk() ? three()[ix[k]] : stringOf("x"), next())"#, "35");
+}
+
+/// In a module initializer the out-of-range stale entry is never read:
+/// `ixFar[2]` is 2, so the arm reads the third string, 3 * 10 + 5, with no
+/// fault.
+#[test]
+fn an_initializer_conditional_arm_whose_index_is_an_element_read_does_not_fault_on_a_stale_entry() {
+    assert_init_order("order-elem-far-init", "orderelemfarinit", r#"two(setk() ? three()[ixFar[k]] : stringOf("x"), next())"#, "35");
 }
