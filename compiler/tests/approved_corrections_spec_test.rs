@@ -124,10 +124,10 @@
 //! Views of temporaries (#119): a view of a temporary string pushed or set
 //! into a growable array of views, directly or through a generic function,
 //! stays readable wherever the array can still be read: after a return,
-//! through a lent array, and after a loop. The string may leak there (the
-//! documented outcome), so those cases run without leak detection, but
-//! reading freed memory fails them. Pushed and read in one function, the
-//! string is released once.
+//! through a lent array or a raw pointer, and after a loop. The string may
+//! leak there (the documented outcome), so those cases run without leak
+//! detection, but reading freed memory fails them. Pushed and read in one
+//! function, the string is released once.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -4212,4 +4212,58 @@ fn a_view_of_a_temporary_pushed_and_read_in_one_function_is_released_once() {
 "#,
     );
     assert_case("view-same", &source, false, "xy\n", 0);
+}
+
+/// A view of a temporary string pushed, inside a callee with no parameters,
+/// into the caller's array reached through a module-level raw pointer is
+/// still readable in the caller after the callee returns.
+#[test]
+fn a_view_of_a_temporary_pushed_through_a_module_raw_pointer_stays_readable() {
+    let source = views_program(
+        "viewglobalraw",
+        r#"let gp: raw Array<str> = raw Array<str>(0);
+func fill(): i32 {
+    unsafe {
+        (*gp).push(stringOf("glob"));
+    }
+    return 0;
+}
+"#,
+        r#"    let xs: Array<str> = arrayNew<str>();
+    unsafe {
+        gp = &xs;
+    }
+    fill();
+    println($"v {xs.get(0)[0]}");
+"#,
+    );
+    assert_case_allowing_leaks("view-global-raw", &source, "v glob\n", 0);
+}
+
+/// The same with the raw pointer taken from a call result: the pushed view
+/// is still readable in the caller after the callee returns.
+#[test]
+fn a_view_of_a_temporary_pushed_through_a_raw_pointer_call_result_stays_readable() {
+    let source = views_program(
+        "viewcallraw",
+        r#"let gp: raw Array<str> = raw Array<str>(0);
+func target(): raw Array<str> {
+    return gp;
+}
+func fill(): i32 {
+    unsafe {
+        (*target()).push(stringOf("call"));
+    }
+    return 0;
+}
+"#,
+        r#"    let xs: Array<str> = arrayNew<str>();
+    unsafe {
+        gp = &xs;
+    }
+    fill();
+    println($"v {xs.get(0)[0]}");
+"#,
+    );
+    assert_case_allowing_leaks("view-call-raw", &source, "v call\n", 0);
 }
