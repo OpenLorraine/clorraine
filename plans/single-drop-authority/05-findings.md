@@ -5084,3 +5084,37 @@ Evidence (`build/tmp/p12/ev`):
 - Workspace (debug): 6,179 passed, 3 failed (`vamos`), 11 ignored.
 
 Known limitations: unchanged (#335 had no row).
+
+## Phase 6 checkpoint (6.3.1)
+
+- **Switch:** 6.2.1-6.2.6 moved every body, ABI, store, release, clear,
+  exit, initializer and helper decision to the plan; `needs_drop`,
+  `duplicable`, `emits_drop`, `recipe_of` and the cleanup comparison are gone
+  from the backend. ST-11 is 21/21: no drop predicate, forwarder, recipe
+  listing, type-indexed lookup or buildable key on the facade, and only the
+  pinned helper- and recipe-spelling functions read a helper key or recipe
+  type (accepted under the AC3 ruling with that guard).
+- **Comparisons (03-03):** against `c84cfc85`, 48,564 jobs (embedded,
+  de-templated, fuzz 0-255, four profiles, both helper modes) identical at
+  `baef73ea`, plus fuzz 256-767; against `e274d5bc` and `f6893613`, every
+  delta bisected to an approved correction. After the review fixes the
+  embedded set and the corpus stay identical to `c84cfc85` except the #333
+  initializer; probe-only C changes are the #329 nested, #333 and #335 shapes.
+- **Reviews:** correctness RV6-RV10, semantics SR-059-SR-061, memory-safety
+  F1-F3 and MAJOR-1, all fixed; the last correctness round
+  (`b9fc1471..8d6ece78`) is "review clean" and the last memory audit of
+  `b9fc1471` found no defect. Switch regressions fixed in the phase: F1/F2
+  (staged literals), RV8-001 (arm index read before its condition), the
+  staged-array call-row release and RV10-001 (loop shape).
+- **Corrections approved in the phase:** the #329 nested-literal residual,
+  the #333 family (indexed fresh arrays in initializers and bodies, arm
+  indexes and chains, loop conditions) and #335 (multi-block `for` step).
+  Issues filed: #331-#335; rows added for #331, #332, #334 and the #329
+  array-element residual.
+- **Gate:** `make gate BASE=d0b1e8f1` passed at `8d6ece78` (check, ubsan,
+  asan, corpus-amiga, differential).
+- **File size:** keep-whole verdicts recorded for the ALLOWLIST, the
+  conditional and initializer planners and six test suites. The legacy
+  printer and lowering files (`codegen.rs`, `cleanup.rs`, `expr.rs`,
+  `function.rs`, `guards.rs`, `program.rs`, `own.rs`, `own/loops.rs`,
+  `own/lower.rs`) are left for the owner's split decision.
