@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-16 13:56
-> **Progress**: 50/53 tasks (94%)
+> **Last Updated**: 2026-12-16 16:32
+> **Progress**: 51/53 tasks (96%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `7ea452d6` on `develop`
 > **Plan baseline commit**: `e274d5bc` (reviewed plan `23274626` plus the #291 and #306 corrections); original emission baseline `f6893613`
@@ -167,7 +167,7 @@ a green gate. Keep #147 open.
 > **Phase baseline tree**: dea95b175f69fb6c030405ae31097e8216bdc3c7
 
 - [x] 7.1.1 Recheck ST-13 prerequisites and both proof baselines in `05-findings.md`; no new behavior in this phase. ✅ (completed: 2026-12-16 13:56; target and cost baselines, frozen reference binaries and both proof baselines present and matching their recorded hashes)
-- [ ] 7.2.1 Reproduce and disposition every snapshot row, #291, #303, #304, #305 and #306; file the remaining move issue and link from #46 with evidence. Respect issue-close authority (AR-01).
+- [x] 7.2.1 Reproduce and disposition every snapshot row, #291, #303, #304, #305 and #306; file the remaining move issue and link from #46 with evidence. Respect issue-close authority (AR-01). ✅ (completed: 2026-12-16 16:32; 46 issues triaged; 10 closed with owner approval; #119 regression fixed; move issue #337 linked from #46; #336-#339 filed)
 - [ ] 7.2.2 Update both limitations pages and affected guides; record paired target and compiler results, package layout and final emission evidence (03-04).
 - [ ] 7.3.1 Complete whole-change review, `make asan`, `make dist`, `make dist-verify` and final acceptance. Reconcile `05-findings.md`, roadmap and release index.
 

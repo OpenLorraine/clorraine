@@ -5346,3 +5346,25 @@ checked per instance (`viaGen<T>` at `str` can call a non-generic `stashG`).
 Closing it needs a call-graph summary pass. The owner chose to keep the
 current fix, which covers every safe route, and to document the unsafe
 callee route as #339 (known-limitations row) for the view-lifetime work.
+
+## Issue triage (7.2.1)
+
+Snapshot of 28 issues plus #303-#306 and #322-#335, reproduced at `72be8020`
+against `e274d5bc` and `f6893613` (strict C99, ASan/UBSan with leak detection,
+both helper modes); notes in `build/tmp/p7t/p7-triage.md`.
+
+- **Fixed and closed (owner-approved), each with its pinning test:** #183,
+  #291, #303, #304, #305, #322, #324, #330, #333, #335.
+- **Partly fixed, open with narrowed rows:** #129, #306, #323, #325, #329
+  (its residual moves with the initializer-move work in #337), #119 (the
+  #291 correction had turned its escaping shapes into a use-after-free; fixed
+  in `6e5114d6` and `7460ce55`, the leak remains; the unsafe callee route is
+  #339).
+- **Unchanged, re-batched with a reason:** #108, #109, #110, #115, #117,
+  #120, #121, #122, #123, #124, #130, #131, #134, #135, #136, #137, #139,
+  #140, #149, #157, #202, #283, #289, #326, #327, #328, #331, #332, #334.
+- **#46:** stays open; G2's evidence is commented and the remaining backend
+  move decisions are #337 (AR-15).
+- **Filed in phase 7:** #336 (file split), #337 (move authority), #338
+  (named local's view in a returned array), #339 (unsafe callee route); all
+  on the delivery project as Inbox / Later.
