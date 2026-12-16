@@ -5334,3 +5334,15 @@ Evidence (`build/tmp/p14/ev`):
 Known limitations: the #119 row's "leaks when the array can outlive the
 function" now also covers an array reached through a pointer the function
 obtains; a sentence for the owner to add, not edited here.
+
+### #119 callee-side route (owner decision)
+
+The confirmation of `7460ce55` found one route left: a callee that stores its
+`str` argument through a raw pointer it reaches by itself (a raw module
+binding or an `ffi` pointer) inside `unsafe`, with no pointer in the caller,
+reads freed memory at `e274d5bc` and HEAD (a leak at `f6893613`). A rule
+limited to generic `T` formals is not sound, because generic bodies are
+checked per instance (`viaGen<T>` at `str` can call a non-generic `stashG`).
+Closing it needs a call-graph summary pass. The owner chose to keep the
+current fix, which covers every safe route, and to document the unsafe
+callee route as #339 (known-limitations row) for the view-lifetime work.
