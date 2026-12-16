@@ -1242,7 +1242,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     ///   on;
     /// - returns a type that can hold neither a view nor a pointer;
     /// - has no `borrow` parameter that can hold a view or a pointer, and no
-    ///   parameter whose concrete type can hold a pointer.
+    ///   parameter whose concrete type can hold a pointer;
+    /// - evaluates no expression whose type can hold a pointer. A pointer can
+    ///   reach storage that outlives the body wherever it comes from (a
+    ///   module-level `raw` binding, a call result, an address, a cast), and
+    ///   whatever reaches through it, a dereference here or a callee handed
+    ///   it, first evaluates it as such an expression.
     fn lent_text_stays_in_body(&self) -> bool {
         let table = &self.sema.table;
         let keeps = |ty: &Ty| table.can_hold_view(ty) || table.can_hold_pointer(ty);
@@ -1254,13 +1259,22 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         {
             return false;
         }
-        self.decl.params.iter().all(|param| {
+        let parameters = self.decl.params.iter().all(|param| {
             let ty = self.resolve(&param.ty);
             match param.mode {
                 Mode::Borrow => !keeps(&ty),
                 _ => ty.is_param() || !table.can_hold_pointer(&ty),
             }
-        })
+        });
+        let mut pointer = false;
+        super::sequencing::visit_block_exprs(&self.decl.body, &mut |expr| {
+            pointer |= self
+                .sema
+                .expr_types
+                .get(&(expr as *const Expr as usize))
+                .is_some_and(|ty| !ty.is_param() && table.can_hold_pointer(ty));
+        });
+        parameters && !pointer
     }
 
     /// Resolves the formal types and the result type of a named call that

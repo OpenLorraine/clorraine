@@ -5190,7 +5190,9 @@ the documented #119 leak. The view cannot outlive it when either half holds:
    - is not in a loop or a loop condition;
    - returns a type that can hold neither a view nor a pointer;
    - has no `borrow` parameter that can, and no parameter whose concrete
-     type can hold a pointer.
+     type can hold a pointer;
+   - evaluates no expression whose type can hold a pointer (added by
+     RV12-001, below).
 
    This keeps #291's fix for the issue's own reproduction (push and read in
    `main`). `defer` needs no exclusion: it runs before the owner's release.
@@ -5267,3 +5269,68 @@ helper modes, at `f6893613` / `e274d5bc` / HEAD / fix.
 
 Known limitations: not edited (owner's instruction). The #119 row needs
 the wording given in the report, and #338 needs a row.
+
+### RV12-001: pointers the body obtains other than through its parameters
+
+Start: HEAD `d2bb8322` (`6e5114d6` plus docs). The spec author's cases are
+cherry-picked as `3d6f9dcf` (`a39449d8`).
+
+- **The gap.** The body half looked at parameters and the return type only.
+  A body that reaches outliving storage through a pointer it obtains
+  otherwise still lent, and the caller read freed memory. The forms (all a
+  use-after-free at `72be8020` and `6e5114d6`):
+  - a module-level `raw` binding, `(*gp).push(stringOf(…))`;
+  - a raw field of a module-level struct, `(*gs.p).push(…)`;
+  - a raw local copied from one, `(*p).push(…)`;
+  - a call result, `(*target()).push(…)`.
+- **Fix: any expression in the body whose type can hold a pointer** (other
+  than a bare type parameter, as for parameters) keeps the `take`.
+  `lent_text_stays_in_body` walks the body's expressions with
+  `visit_block_exprs`, lambda bodies included, and reads each checked type.
+- **Why this test, not "any `unsafe` block" alone.** Whatever reaches
+  outliving storage through a pointer first evaluates that pointer as an
+  expression: a global read, a field, a local, a call result, an address, a
+  cast. So the test covers every source by construction. An `unsafe` test
+  alone is not sound: in `build/tmp/p14/r/via.clo`, `fill` copies `gp` into a
+  local and hands it to a callee that dereferences it. `fill` has no
+  `unsafe` block, and that form is a use-after-free at `6e5114d6`; it leaks
+  now. An added `unsafe` clause would catch nothing more, since a
+  dereference reads a pointer-typed operand.
+- **Cost.** It applies only after the call-level half has found a channel,
+  so a body with no pointer expressions is unaffected. One unsafe
+  contained form changed: `localaddr`, an `unsafe` push through a pointer
+  to the function's own local, was clean and now leaks.
+
+Probes (ASan/UBSan with leak detection, both helper modes):
+- `build/tmp/p14/r`: `rv12` (the reproduction), `callptr` (a call result
+  copied to a local), `via`, `localaddr`. All leak, none is a
+  use-after-free; C changed for these four only.
+- The memory auditor's `build/tmp/ms5/p` set, run with my binaries:
+  - `a21_rawglobal`, `b06_rawlocal`, `c03_rawglobal_struct` were a
+    use-after-free and now leak; C changed for these three only.
+  - The contained `a09`, `a09b`, `a10`–`a12`, `a18`, `a20`, `a07` and
+    `view-same` are clean and byte-identical to `6e5114d6`.
+  - Every other program is byte-identical and leaks as before.
+- The #119 probes of the previous round (`build/tmp/p13/{r119,sib,sib2}`):
+  byte-identical to `6e5114d6`.
+- No debug stop on any probe.
+
+Changed programs (C against `6e5114d6`): the seven above, and the spec
+author's two new cases, which are the same shapes. Embedded programs the
+comparison extracts: 0 differ against `6e5114d6`, and against `c84cfc85`
+only the #333 initializer. Emission-diff corpus: identical.
+
+Evidence (`build/tmp/p14/ev`):
+- sweeps (debug) clean: embedded 10,664, 0 failing; corpus 2,133 and fuzz
+  2,048, 0 internal errors;
+- `make emission-diff BASE=c84cfc85`: 2,133 identical;
+- `make drop-helpers`: all legs passed;
+- `--release`: `approved_corrections_spec_test` 122/122 (the eight #119
+  cases included), `callable_release_integrity_spec_test` 72/72,
+  `drop_boundary_spec_test` 21/21, the verifier suites green;
+- forced helpers, debug and `--release`: the same three suites green;
+- workspace (debug): 6,187 passed, 3 failed (`vamos`), 11 ignored.
+
+Known limitations: the #119 row's "leaks when the array can outlive the
+function" now also covers an array reached through a pointer the function
+obtains; a sentence for the owner to add, not edited here.
