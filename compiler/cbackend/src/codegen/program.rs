@@ -3092,7 +3092,7 @@ impl<'a> Emitter<'a> {
                 fields: inner,
             } = &field.kind
             {
-                if self.struct_literal_needs_stores(inner_name, inner) {
+                if self.struct_literal_needs_stores(inner_name, inner) || self.init_literal_moves_projected(inner) {
                     self.emit_init_literal_fields(
                         &field_c,
                         inner,
@@ -3155,6 +3155,17 @@ impl<'a> Emitter<'a> {
                 self.emit_arm_source_moves(field, &field_ty);
             }
         }
+    }
+
+    /// True when the plan moves an owned field chain over a conditional,
+    /// at any depth of the nested literals among `fields`, out of the chosen
+    /// arm through a save: the literal holding it is then stored field by
+    /// field, so the field is moved rather than copied.
+    fn init_literal_moves_projected(&self, fields: &[(String, Value)]) -> bool {
+        fields.iter().any(|(_, field)| match &field.kind {
+            ValueKind::StructLit { fields: inner, .. } => self.init_literal_moves_projected(inner),
+            _ => projected_conditional_base(field).is_some_and(|base| self.init_saves(base)),
+        })
     }
 
     /// Binds the recipes the initializer's plan records for `value` and the
@@ -3967,7 +3978,7 @@ impl<'a> Emitter<'a> {
             return value;
         }
         let Some(pin) = self.init_pin(&value) else {
-            return value;
+            return self.pin_init_reads(value, guard);
         };
         let zero = self.empty_state(&value.ty);
         let (_, local) = self.materialize_init_local(&value, guard, &zero);
@@ -3978,6 +3989,29 @@ impl<'a> Emitter<'a> {
             self.emit_init_pin_moves(&value, guard);
         }
         local
+    }
+
+    /// Stores each run-time index the plan pins in the field and element
+    /// chain of an owned operand left in place, as a function body stores
+    /// the index of an element it reads.
+    fn pin_init_reads(&mut self, value: Value, guard: Option<&str>) -> Value {
+        match &value.kind {
+            ValueKind::Member { base, name } => {
+                let base = Box::new(self.pin_init_reads((**base).clone(), guard));
+                rebuilt(&value, ValueKind::Member { base, name: name.clone() })
+            }
+            ValueKind::Index { base, index } => {
+                let base = Box::new(self.pin_init_reads((**base).clone(), guard));
+                let index = if self.init_pin(index).is_some() {
+                    let zero = self.empty_state(&index.ty);
+                    Box::new(self.materialize_init_local(index, guard, &zero).1)
+                } else {
+                    index.clone()
+                };
+                rebuilt(&value, ValueKind::Index { base, index })
+            }
+            _ => value,
+        }
     }
 
     /// True when the walk would pin some operand of a construct.

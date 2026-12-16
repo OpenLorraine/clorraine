@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use clc_front::backend::ast::{EnumDecl, Expr, FuncDecl, Item, StructDecl, Type};
 use clc_front::backend::ir;
-use clc_front::backend::ir::{ActionPlan, BodyPlan, ConcreteBody, ConcreteProgram, ParameterForm, ParameterForms, SiteIndex};
+use clc_front::backend::ir::{BodyPlan, ConcreteBody, ConcreteProgram, ParameterForm, ParameterForms, PlanView, SiteIndex};
 use clc_front::backend::load::Module;
 use clc_front::backend::profile::Profile;
 use clc_front::backend::span::Span;
@@ -202,7 +202,7 @@ pub(super) struct Emitter<'a> {
     /// The site of the return being written.
     pub(super) return_site: Option<clc_front::backend::ir::OperandSite>,
     /// The program's plan: its initializers and module releases.
-    pub(super) action: Option<&'a ActionPlan>,
+    pub(super) action: Option<PlanView<'a>>,
     /// The plan of the module initializer being written.
     pub(super) init_plan: Option<&'a clc_front::backend::ir::InitializerPlan>,
     /// The prepared body last opened, whose slot types the body's
@@ -481,7 +481,7 @@ pub(super) struct TakeCapture {
 pub fn emit(
     program: Lowered<'_>,
     concrete: &ConcreteProgram,
-    plan: &ActionPlan,
+    plan: PlanView<'_>,
     profile: Profile,
     reports: Reports<'_>,
 ) -> String {
@@ -497,7 +497,7 @@ impl<'a> Emitter<'a> {
         program: Lowered<'a>,
         concrete: &'a [ConcreteBody],
         plans: &'a [BodyPlan],
-        action: Option<&'a ActionPlan>,
+        action: Option<PlanView<'a>>,
         forms: &'a ParameterForms,
         profile: Profile,
         reports: Reports<'a>,

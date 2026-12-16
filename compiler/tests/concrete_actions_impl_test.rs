@@ -373,9 +373,10 @@ func main(): i32 { return n - 3 + w - 1; }
 
 /// An initializer's plan names the operands it pins, the owned slot a pinned
 /// copy holds, the positions a store empties once their value moved into
-/// that copy, and the owned operands it leaves in place unpinned.
+/// that copy, and, for an owned element read a copy cannot take over, the
+/// run-time index it pins instead.
 #[test]
-fn should_plan_initializer_pins_emptyings_and_unpinned_operands() {
+fn should_plan_initializer_pins_emptyings_and_pinned_indexes() {
     let views = clc::stack::run_on_compiler_stack(|| {
         let text = r#"
 module impl.inits;
@@ -426,9 +427,12 @@ func main(): i32 { return g + h - 7; }
     assert_eq!(g.2, vec![true], "the String the literal moved into the copy is emptied: {g:?}");
     assert!(g.3.is_empty(), "nothing owned stays in place: {g:?}");
     let h = views.iter().find(|(global, ..)| global == "h").expect("h");
-    assert!(h.1.is_empty(), "a copy of an element read at a run-time index could not take over it: {h:?}");
-    assert_eq!(h.3.len(), 1, "the element read stays in place unpinned: {h:?}");
-    assert!(h.3[0].is_some(), "the unpinned operand is an expression of the initializer: {h:?}");
+    // A copy of an element read at a run-time index could not take over it,
+    // so the element read stays in place and its index is pinned instead.
+    assert_eq!(h.1.len(), 1, "one pin: {h:?}");
+    let (pinned, slot, owned) = h.1[0];
+    assert!(pinned.is_some() && slot.is_none() && !owned, "the index is pinned, with no owned slot: {h:?}");
+    assert!(h.3.is_empty(), "nothing is left in place unpinned: {h:?}");
 }
 
 /// The kind of every slot of each initializer of module `impl.inits`, by

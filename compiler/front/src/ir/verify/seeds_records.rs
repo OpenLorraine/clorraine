@@ -62,9 +62,9 @@ fn an_owning_expression_without_its_recipe_is_reported() {
 fn an_unpinned_operand_that_owns_nothing_is_reported() {
     let found = changed("h", |plan, global| {
         let records = init(plan, global).records_mut();
-        assert_eq!(records.unpinned.len(), 1, "the element read stays in place");
+        assert!(records.unpinned.is_empty(), "the element read stays in place with its index pinned");
         // The binding's value, an integer, owns nothing.
-        records.unpinned[0] = Some(0);
+        records.unpinned.push(Some(0));
     });
     assert_eq!(found, (Invariant::DoubleRelease, "t::h".to_owned()));
 }
@@ -99,4 +99,43 @@ fn a_call_record_of_another_expression_is_reported() {
         call.occurrence += 1;
     });
     assert_eq!(found, (Invariant::InvalidCleanupContinuation, "t::g".to_owned()));
+}
+
+/// An argument that reads a module binding a later argument can change is
+/// pinned: the literal `Q { a: stringOf("x"), n: count }` reads `count`
+/// before `next()` runs. Recording it as left in place instead leaves the
+/// read inline, where C may evaluate it after the later argument.
+#[test]
+fn a_pinned_operand_recorded_as_unpinned_is_reported() {
+    let found = changed("g", |plan, global| {
+        let records = init(plan, global).records_mut();
+        let pin = records.pins.iter().position(|pin| pin.slot.is_some()).expect("the pinned literal");
+        let occurrence = records.pins.remove(pin).occurrence;
+        records.unpinned.push(occurrence);
+    });
+    assert_eq!(found, (Invariant::InvalidCleanupContinuation, "t::g".to_owned()));
+}
+
+/// The same literal with its pin removed and nothing in its place.
+#[test]
+fn a_removed_pin_of_an_argument_read_is_reported() {
+    let found = changed("g", |plan, global| {
+        let records = init(plan, global).records_mut();
+        assert_eq!(records.pins.len(), 1, "the literal is pinned");
+        records.pins.clear();
+    });
+    assert_eq!(found, (Invariant::InvalidCleanupContinuation, "t::g".to_owned()));
+}
+
+/// An owned element read at a run-time index stays in place, and the index
+/// `idx` is pinned before `next()` changes it. Without that pin the element
+/// read uses the changed index.
+#[test]
+fn a_removed_pin_of_an_element_index_is_reported() {
+    let found = changed("h", |plan, global| {
+        let records = init(plan, global).records_mut();
+        assert!(records.pins.iter().any(|pin| pin.slot.is_none()), "the index is pinned");
+        records.pins.retain(|pin| pin.slot.is_some());
+    });
+    assert_eq!(found, (Invariant::InvalidCleanupContinuation, "t::h".to_owned()));
 }

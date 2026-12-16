@@ -41,6 +41,7 @@ mod ops;
 mod reads;
 mod recipes;
 mod sites;
+mod staged;
 mod state;
 mod work;
 #[cfg(test)]
@@ -55,6 +56,8 @@ mod seeds_init;
 mod seeds_records;
 #[cfg(test)]
 mod seeds_indexes;
+#[cfg(test)]
+mod seeds_staged;
 #[cfg(test)]
 mod seeds_parts;
 #[cfg(test)]
@@ -325,6 +328,7 @@ fn verify_body(
     let slots = body.slots(context, graph);
     let checker = flow::Checker::new(label(body), graph, body, plan, slots, context.types).with_sema(sema);
     checker.run(recipes)?;
+    staged::check(&label(body), graph, plan, &body.slots(context, graph), context.types)?;
     // The flow check reads the indexed parts through bounds-checked lookups,
     // so a defect in the operations themselves is reported as that defect;
     // an index that names the wrong operations is reported here.

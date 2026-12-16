@@ -268,7 +268,7 @@ pub fn run(args: Vec<String>) -> i32 {
             // The emitter writes the prepared bodies, in their order, with
             // their concrete types, planned parameter forms and planned
             // ownership operations.
-            codegen::emit(lowered, &program, &plan, kind, crate::backend::Reports::new(&mut analyzed.diagnostics))
+            codegen::emit(lowered, &program, plan.for_backend(), kind, crate::backend::Reports::new(&mut analyzed.diagnostics))
         }
         _ => String::new(),
     };

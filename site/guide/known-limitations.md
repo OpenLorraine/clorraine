@@ -203,6 +203,11 @@ Examples include:
   call arm (`W { v: (c ? u : mkW(2)).v, … }`) leaks the fresh struct; with a
   fixed-array field (`v: (c ? w : mkW(y)).v`) the C does not build. Bind the
   conditional to a local first (issues #326, #327).
+- A module-level initializer whose struct literal argument has a fixed-array
+  field of struct literals, one of whose fields reads a field of a
+  conditional with fresh call arms (`ks: [K { p: (c ? mkQ() : mkQ()).p, … }]`),
+  releases the chosen arm's field twice; compute the value in a function
+  instead (issue #329).
 - A dot call to a generic function on a local inferred from an imported
   enum member (`q.id()`), such an array local passed whole to a generic
   parameter, or an array literal of members passed with an explicit type

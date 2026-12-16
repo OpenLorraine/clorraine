@@ -5,7 +5,7 @@
 //! reach the emitter only through these functions, which take facade views
 //! and return plain data, so no emitter type or method crosses the crate.
 
-use clc_front::backend::ir::{ActionPlan, ParameterForms, RecipeId};
+use clc_front::backend::ir::{ParameterForms, PlanView, RecipeId};
 use clc_front::backend::profile::Profile;
 use clc_front::backend::types::Ty;
 use clc_front::backend::{Lowered, Reports, Types};
@@ -31,35 +31,19 @@ fn spelling(types: Types<'_>) -> super::types::Spelling<'_> {
     super::types::Spelling { table: types, forms: &NO_FORMS }
 }
 
-/// The expression form that releases a value of each queried type held in
-/// `place`, spelled from the recipes of the program's forced or ordinary
-/// plan; `None` where the recipe has none or the plan built none.
-///
-/// The query names types, so each is matched against the plan's own recipe
-/// list here; the emitter itself only spells the recipes planned operations
-/// name.
+/// The expression form of the release `recipe` of `plan` for a value held
+/// in `place`, for each queried recipe; `None` where the recipe has none or
+/// no recipe is given.
 pub fn drop_expr_texts(
     program: Lowered<'_>,
+    plan: PlanView<'_>,
     profile: Profile,
     reports: Reports<'_>,
-    forced: bool,
     place: &str,
-    types: &[Ty],
+    recipes: &[Option<RecipeId>],
 ) -> Vec<Option<String>> {
-    let Some(plan) = program.action_plan(forced) else {
-        return vec![None; types.len()];
-    };
-    let emitter = planned(program, &plan, profile, reports);
-    let recipes = plan.recipes();
-    let find = |ty: &Ty| recipes.iter().position(|recipe| recipe.ty == *ty);
-    types
-        .iter()
-        .map(|ty| {
-            let plain = Ty { kind: ty.kind.clone(), nullable: false };
-            let id = find(ty).or_else(|| find(&plain))?;
-            emitter.release_expr_text(place, RecipeId(u32::try_from(id).ok()?))
-        })
-        .collect()
+    let emitter = planned(program, plan, profile, reports);
+    recipes.iter().map(|recipe| emitter.release_expr_text(place, (*recipe)?)).collect()
 }
 
 /// The keys of the struct and fixed-array release helpers the program's
@@ -68,7 +52,7 @@ pub fn planned_drop_helpers(program: Lowered<'_>, profile: Profile, reports: Rep
     let Some(plan) = program.action_plan(forced) else {
         return (Vec::new(), Vec::new());
     };
-    let emitter = planned(program, &plan, profile, reports);
+    let emitter = planned(program, plan.view(), profile, reports);
     let (structs, arrays) = emitter.planned_drop_helpers();
     (structs.into_iter().map(|(key, _)| key).collect(), arrays.into_iter().map(|(key, _)| key).collect())
 }
@@ -86,6 +70,6 @@ pub fn ordered_struct_units(program: Lowered<'_>, profile: Profile, reports: Rep
 /// An emitter that spells the releases of `plan`.
 ///
 /// The emitter writes no body, so it is given none.
-fn planned<'a>(program: Lowered<'a>, plan: &'a ActionPlan, profile: Profile, reports: Reports<'a>) -> Emitter<'a> {
+fn planned<'a>(program: Lowered<'a>, plan: PlanView<'a>, profile: Profile, reports: Reports<'a>) -> Emitter<'a> {
     Emitter::new(program, &[], &[], Some(plan), &NO_FORMS, profile, reports)
 }

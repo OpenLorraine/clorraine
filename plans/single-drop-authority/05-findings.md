@@ -4462,3 +4462,204 @@ Evidence (release `66516e04…`, debug `d0491bd0…`, `build/tmp/p7`):
 
 Facade unchanged. Known limitations: unchanged (no user-visible behavior
 changed).
+
+## Phase 6 semantics review fixes
+
+Start: HEAD `77720c6c` (`a8ea929a`, a docs commit, landed during the work).
+The spec author's cases are cherry-picked as `094425d8`
+(`approved_corrections_spec_test`, six tests). Items: SR-059, SR-060 (#333,
+an approved correction), SR-061, and the memory-safety audit's F1 and F2.
+
+### SR-059: projected conditional field in a nested literal (#329)
+
+- **Failing shape.** A field read through a conditional of fresh calls
+  (`(cG ? mkQ() : mkQ()).p`), inside a struct literal nested in a literal
+  the initializer stores in a slot of its own. The slot is used when the
+  outer fields are written out of declaration order, or the literal has a
+  fixed-array field: `cntW(W { k: K { p: …, n: 1 }, s: note("s") })` with
+  `W { s: String; k: K }`.
+- **Cause.** The nested `K` literal was stored whole, so its field copied
+  the chosen arm's `p` without emptying it there. Both the stored literal
+  and the arm released it.
+- **Fix, walk and emitter alike.** A nested literal that holds an owned
+  field chain over a conditional, at any depth of its nested literals, is
+  stored field by field. The existing projected-field move then applies to
+  it, as it does to a direct field.
+- **Probes.** Compiled with ASan/UBSan and compared with the function-body
+  form:
+  - outer and inner field orders, both condition values;
+  - a two-level field chain `(c ? mkQ2() : mkQ2()).q.p`;
+  - a nested conditional;
+  - deeper nesting (`V { w: W { k: K { … } }, m }`, in and out of order);
+  - generic `GW<K>` and `GV<K>`;
+  - an owned conditional arm;
+  - two uses in one expression.
+
+  All run clean and print the body form's result.
+- **Not fixed: the same field inside a struct literal that is an element of
+  a fixed-array field** (`KS { ks: [K { p: (c ? mkQ() : mkQ()).p, n: 1 }],
+  s }`). It double-frees at `c84cfc85` too; the debug compiler stops with a
+  verifier report. It is commented on #329 and added to the known
+  limitations.
+- **The `take` form leaks.** `eatW(W { k: K { p: … }, s })` leaks the chosen
+  `Q`'s other field. That is the documented #110 class: it leaks at base,
+  and even `eatP((c ? mkQ() : mkQ()).p)` leaks in an initializer.
+
+### SR-060 (#333): an owned element read at an index a later argument changes
+
+- **Cause.** The walk pins an owned operand only by a copy that takes over
+  everything it holds. An element read at a run-time index can't be taken
+  over, so `two(pair()[idx], next())` left the whole operand inline, and C
+  read `idx` after `next()` changed it.
+- **Fix.** Such an operand now stays in place, and each run-time index in
+  its field and element chain that a later operand could change is pinned
+  instead, as the function body pins it (`__cl_itmp3 = idx`). The emitter
+  pins exactly the index expressions the plan names. An operand is
+  recorded as unpinned only when it has no such index.
+- **Probes** (ASan/UBSan, against the function-body form):
+  - `pair()[idx + 0]`;
+  - `mkR().ps[idx]`;
+  - three operands;
+  - nested calls on either side;
+  - generic `twoG<P>`.
+
+  All print the body's result. `mkS(wlen + 0).p` with a later `flip()`
+  and `i32[2]` element reads are unchanged.
+- **Independent verifier check (`verify/init_exprs/order.rs`).** It works
+  from the binding's expression and the module declarations (spec 04 §3).
+  In a call, an argument that reads a mutable module binding inline,
+  followed by an argument that calls, assigns or updates, must have that
+  read stored. Stored means one of:
+  - a pin at the read, or at an expression around it inside the argument;
+  - a slot made at such an expression for a reason other than a pin (a
+    pin's slot without its pin stores nothing);
+  - the read sits inside a nested call, which runs at the argument's
+    position.
+- **Seeds** (`seeds_records.rs`), each reported with the check and
+  verifying clean without it:
+  - the pinned `Q { a: stringOf("x"), n: count }` of
+    `three(…, next())` recorded as unpinned;
+  - the same with its pin removed;
+  - the index pin of `two(pair()[idx], next())` removed.
+
+  The existing unpinned-operand seed now adds its own entry, since
+  `pair()[idx]` is no longer left unpinned. `concrete_actions_impl_test`'s
+  pin test now expects the index pin.
+
+### F1: the staging slot's fixed-array field release
+
+- **The plan was complete.** A literal staged because it reads its
+  destination plans `Release { Saved(0), recipe }` for its fixed-array
+  field.
+- **The emitter skipped it.** The store core's three release sites in
+  `emit_fixed_array_assign_to` accepted only `Place` and `Pointee`
+  targets. They now share one filter that also accepts `Saved`, as the
+  array-literal site already did.
+- **No verifier check for this one.** That release frees an empty slot,
+  so a plan without it is not unsound and the verifier does not require
+  it. The emitter's debug assertion caught the gap.
+
+### F2: element store at a run-time index
+
+- **The plan lacked the work.** `plan_store_pointer` staged a literal that
+  needs stores without planning its fields, so the moved temporary's clear
+  and the slot field's release were missing.
+- **Fix.** It now plans the fields into the staging slot, as
+  `plan_literal_store` does.
+- **The same gap in staged arrays.** The broader probe found it at
+  `T = String[2]` in a generic body: `plan_array_element` planned a literal
+  element's fields only for a place or pointee whole, not a staging slot.
+  It now covers `Saved` too.
+- **New verifier check (`verify/staged.rs`).** The flow check treats
+  `Stage` as no work, so it couldn't see a staged literal's field work go
+  missing; the uncleared temporary is latent, which ASan confirms even in
+  a loop. A struct literal staged and built field by field (a fixed-array
+  field, at any depth, or fields written out of declaration order) must
+  empty, among its site's operations, every temporary or place an owned
+  field reads.
+- **Seeds** (`seeds_staged.rs`): an element store (F2) and a place store
+  (F1's program), each with the staged literal's field work removed. Both
+  are reported `missing source emptying` and verify clean without the
+  check.
+- **Probe set.** 98 function-body programs:
+  - targets: a local, run-time and constant elements, a struct field, an
+    element's field, a nested element;
+  - literals: self-reading, reordered, conditional fields, array fields,
+    calls, another local's fields;
+  - generic `G<T>` at `String[2]`, `String` and `W`.
+
+  The 74 the language accepts have C identical to `c84cfc85` in both
+  helper modes, with no debug stops; the 24 others are rejected at base
+  too.
+
+### SR-061: the facade no longer lists recipes
+
+- **`ActionPlan` is no longer re-exported.** The backend reads the plan
+  through `ir::PlanView`: bodies, forms, initializers, module releases,
+  `recipe(id)`, `helpers`, `helper_recipe(key)` and `box_helpers`. The
+  driver passes `plan.for_backend()`; `Lowered::action_plan` returns an
+  `ir::OwnedPlan` whose `view()` test support reads.
+- **Why `ActionPlan` itself couldn't just drop `recipes()`.** Three spec
+  tests call `ActionPlan::recipes()`, and the audit lists every public
+  method of a re-exported type. A facade-side view with a constructor
+  taking `&ActionPlan` would expose it, because `ActionPlan` is not in the
+  audit's view-only list.
+- **Test support.** `drop_expr_texts` now takes recipe ids; its one
+  caller, `codegen_internals_impl_test`, finds them on its own
+  `ActionPlan` outside the facade. No spec test's call shape needed a type
+  query.
+- **Facade rows.**
+  - Removed: `raw ActionPlan` and its 9 members (`recipes`, `bodies_mut`
+    and `initializers_mut` among them).
+  - Added: `raw PlanView` with 8 members, and `raw OwnedPlan` with
+    `view`.
+  - ir 641 → 642; non-IR 424 → 424.
+- **Why `Recipe::ty` stays public.** The helper prototypes, element
+  declarators and box-helper names spell it, and the recipe-type
+  assertion compares it. A map the backend could build from it covers
+  only the types the plan already chose to release.
+- **`RecipeId`'s field stays public.** A spec test reads `id.0`.
+  `PlanView::recipe` panics on an id the plan never named, and the view
+  offers no count or listing.
+
+### Programs whose C changed (against `c84cfc85`)
+
+- **Embedded programs (both helper modes):** only
+  `concrete_actions_impl_test`'s `two(pair()[idx], next())` initializer
+  (#333; `usize __cl_itmp3 = cl_impl_inits_idx;` added). All other jobs
+  are identical.
+- **Emission-diff corpus:** identical.
+- **SR-059 and #333 probe programs** (`build/tmp/p8/m2`, `build/tmp/p8/p60`):
+  changed only in initializers of the corrected shapes; each double-frees
+  or prints the wrong value at base. `flip` and the `i32` reads are
+  unchanged.
+
+### Evidence
+
+Release `build/tmp/p8/ev/clc-release`, debug `build/tmp/p8/ev/clc-debug`:
+
+- `make emission-diff BASE=c84cfc85`: 2,133 jobs (default 948, forced
+  helpers 948, json 237), 2,133 identical, 0 differing, 0 panics.
+- `cdiff.py` against the frozen release, both helper modes: 10,664 jobs,
+  2 differ (the #333 program above).
+- Frozen sweeps, verifier only (debug): embedded 10,664 (0: 6,438,
+  1: 4,226), 0 failing; corpus 2,133 (0: 587, 1: 1,537, 2: 9), 0 internal
+  errors; fuzz 0-255 2,048 (0: 1,536, 1: 512), 0 internal errors.
+- `make drop-helpers`: all legs passed.
+- `approved_corrections_spec_test` 81/81 in debug and `--release`, each
+  with ordinary and forced helpers.
+- `--release`: ST-05 15/15, `ir_verifier_spec_test` 26/26,
+  `cleanup_shapes_runtime_spec_test` 6/6, `backend_boundary_spec_test`
+  67/67, `drop_boundary_spec_test` 11/11, `codegen_run_spec_test` 54/54,
+  `corpus_spec_test` 6/6, `deep_type_walks_spec_test` 76/76,
+  `array_value_integrity_spec_test` 42/42,
+  `module_initializer_integrity_spec_test` 66/66,
+  `concrete_actions_spec_test` 26/26, `concrete_actions_impl_test` 25/25,
+  `codegen_internals_impl_test` 8/8.
+- `cargo test --workspace --no-fail-fast` (debug): 6,131 passed, 3 failed
+  (`editor_sources_spec_test`, `vamos`), 11 ignored.
+
+Known limitations: one row added (docs §8 and the site summary) for the
+#329 array-element residual. No other row changes: #329 and #333 had none.
+Issue comments: #333 (fixed, left open), #329 (the residual, with a
+reproduction), #106 (the indexed array literal form).

@@ -65,9 +65,9 @@ impl<'a> Lowered<'a> {
     /// is set, the forced helper inventory, for the backend's test support,
     /// which spells releases without the driver; `None` when preparation or
     /// planning fails.
-    pub fn action_plan(&self, forced: bool) -> Option<ir::ActionPlan> {
+    pub fn action_plan(&self, forced: bool) -> Option<ir::OwnedPlan> {
         let program = crate::ir::concrete::prepare(self.loaded, self.sema, self.ownership).ok()?;
-        crate::ir::actions::plan(self.loaded, self.sema, self.ownership, &program, forced).ok()
+        crate::ir::actions::plan(self.loaded, self.sema, self.ownership, &program, forced).ok().map(crate::ir::actions::ActionPlan::into_owned_view)
     }
 
     /// A constant folder for declarations of `module`.
@@ -102,6 +102,7 @@ pub struct Consts<'a>(crate::consts::ConstFolder<'a>);
 
 /// Where the backend reports its diagnostics.
 pub struct Reports<'a>(&'a mut Diagnostics);
+
 
 impl<'a> Reports<'a> {
     /// Wraps the diagnostics the driver collects.
@@ -320,7 +321,6 @@ pub mod ir {
     pub use crate::ir::ValuePiece;
     pub use crate::ir::value_has_materialize;
     pub use crate::ir::value_needs_guards;
-    pub use crate::ir::actions::ActionPlan;
     pub use crate::ir::actions::ArmEntry;
     pub use crate::ir::actions::ArmPlan;
     pub use crate::ir::actions::BodyPlan;
@@ -342,7 +342,9 @@ pub mod ir {
     pub use crate::ir::actions::Occurrence;
     pub use crate::ir::actions::Operation;
     pub use crate::ir::actions::ParameterForm;
+    pub use crate::ir::actions::OwnedPlan;
     pub use crate::ir::actions::ParameterForms;
+    pub use crate::ir::actions::PlanView;
     pub use crate::ir::actions::Recipe;
     pub use crate::ir::actions::RecipeId;
     pub use crate::ir::actions::RecipeKind;

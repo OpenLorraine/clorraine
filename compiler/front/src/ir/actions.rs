@@ -25,6 +25,7 @@ mod pointer_stores;
 mod recipes;
 mod stores;
 mod temps;
+mod view;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -32,6 +33,7 @@ use std::fmt;
 pub use conditionals::{deepest_field, field_work_position, FieldRange};
 pub use initializers::{CallKind, InitCall, InitClear, InitEmptying, InitPin, InitSave, InitSlot, InitializerPlan, Occurrence, SlotId, SlotKind, SlotOrigin};
 pub use recipes::{Deleter, HelperFamily, HelperKey, Recipe, RecipeId, RecipeKind};
+pub use view::{OwnedPlan, PlanView};
 
 use crate::ast::Item;
 use crate::ir::concrete::{self, ConcreteBody, ConcreteProgram, OperandSite, Position, Slots};
@@ -383,6 +385,17 @@ impl BodyPlan {
         }
     }
 
+    /// Forgets every part, field range and part extent recorded at the
+    /// statement or terminator of `site`, for a test that rebuilds a site's
+    /// operations without its nested parts.
+    #[cfg(test)]
+    pub(crate) fn forget_parts_at(&mut self, site: &OperandSite) {
+        let at = |known: &OperandSite| known.block == site.block && known.position == site.position;
+        self.parts.retain(|known, _| !at(known));
+        self.field_ranges.retain(|known, _| !at(known));
+        self.part_regions.retain(|(_, group, _), _| !at(group));
+    }
+
     /// The sites of every part, for a test that picks one.
     #[cfg(test)]
     pub(crate) fn part_sites(&self) -> Vec<OperandSite> {
@@ -600,6 +613,12 @@ impl ActionPlan {
     /// family in type-key order.
     pub fn helpers(&self) -> &[HelperKey] {
         &self.helpers
+    }
+
+    /// The recipe the helper `key` spells.
+    pub(crate) fn helper_recipe(&self, key: &HelperKey) -> Option<RecipeId> {
+        let at = self.recipes.iter().position(|recipe| recipe.helper.as_ref() == Some(key))?;
+        Some(RecipeId(u32::try_from(at).ok()?))
     }
 
     /// The box recipe of every boxed element type the program names, whose

@@ -59,14 +59,17 @@ impl Planner<'_, '_, '_> {
         }
         if let ValueKind::StructLit { name, fields } = &value.kind {
             if !ty.is_fixed_array() && self.literal_needs_stores(name, fields) {
-                // The literal is built in a staged destination, the element's
-                // old value is released, and the staged value moves in.
-                return Ok(vec![
-                    Operation::Stage { slot: 0 },
+                // The literal is built in a staged destination, its fields
+                // moving their sources there, the element's old value is
+                // released, and the staged value moves in.
+                let mut ops = vec![Operation::Stage { slot: 0 }];
+                self.plan_literal_fields_at(&value_site, None, &Target::Saved(0), fields, &mut ops)?;
+                ops.extend([
                     Operation::Release { target: pointee.clone(), recipe },
                     Operation::Store { target: pointee, transfer: true },
                     Operation::Clear { target: Target::Saved(0) },
                 ]);
+                return Ok(ops);
             }
         }
         let mut ops = Vec::new();

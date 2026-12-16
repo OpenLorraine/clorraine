@@ -111,7 +111,7 @@ impl<'a> Emitter<'a> {
 
     /// The recipe `id` of the plan.
     pub(super) fn recipe(&self, id: RecipeId) -> &'a Recipe {
-        &self.action.expect("a release spells a planned recipe").recipes()[id.0 as usize]
+        self.action.expect("a release spells a planned recipe").recipe(id)
     }
 
     /// Emits the release `id` of `c_name`.
@@ -290,10 +290,10 @@ impl<'a> Emitter<'a> {
         let mut structs = Vec::new();
         let mut arrays = Vec::new();
         for helper in plan.helpers() {
-            let Some(at) = plan.recipes().iter().position(|recipe| recipe.helper.as_ref() == Some(helper)) else {
+            let Some(recipe) = plan.helper_recipe(helper) else {
                 continue;
             };
-            let entry = (helper.key.clone(), RecipeId(at as u32));
+            let entry = (helper.key.clone(), recipe);
             match helper.family {
                 HelperFamily::Struct => structs.push(entry),
                 HelperFamily::Array => arrays.push(entry),

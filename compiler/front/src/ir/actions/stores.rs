@@ -490,10 +490,11 @@ impl Planner<'_, '_, '_> {
         }
         // An element literal stores its fields into its place, or, when
         // the whole has no place (a discard destination, a return local,
-        // the caller's result), fills its part of the whole and builds
-        // its fields in the element's own storage there.
+        // the caller's result, an array staged before its store), fills its
+        // part of the whole and builds its fields in the element's own
+        // storage there.
         if let (ValueKind::StructLit { name, fields }, true) =
-            (&value.kind, place.is_some() || matches!(whole, Target::Pointee(_)))
+            (&value.kind, place.is_some() || matches!(whole, Target::Pointee(_) | Target::Saved(_)))
         {
             if self.literal_needs_stores(name, fields) {
                 if place.is_none() {

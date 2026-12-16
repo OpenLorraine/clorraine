@@ -87,6 +87,7 @@
 //! lambda.
 
 mod leaks;
+mod order;
 mod records;
 mod settle;
 
@@ -156,6 +157,7 @@ pub(super) fn check(loaded: &Loaded, sema: &SemaOutput, plan: &ActionPlan) -> Re
             }
             .run(name, global, value, plan)?;
             records::check(sema, plan, name, global, value)?;
+            order::check(loaded, module, plan, global, value)?;
         }
     }
     Ok(())

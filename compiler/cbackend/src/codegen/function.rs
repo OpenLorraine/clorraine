@@ -2032,10 +2032,7 @@ impl<'a> Emitter<'a> {
                     // says; a field of a literal staged before the store
                     // releases the staging slot's field, which is still
                     // empty.
-                    let recipe = self.planned_release_recipe(
-                        |target| matches!(target, Target::Place(_) | Target::Pointee(_) | Target::Saved(_)),
-                        ty,
-                    );
+                    let recipe = self.planned_release_recipe(releases_array_target, ty);
                     self.emit_planned_release(&target.text, recipe, ty);
                     self.emit_array_assign_to(target, ty, elements, fill, false);
                 }
@@ -2101,7 +2098,7 @@ impl<'a> Emitter<'a> {
                 );
             self.push(&format!("        {call};"));
             if self.planned_or(self.store_owned(), || self.init_carries_owner(value)) {
-                self.emit_planned_release(&target.text, self.planned_release_recipe(|target| matches!(target, Target::Place(_) | Target::Pointee(_)), ty), ty);
+                self.emit_planned_release(&target.text, self.planned_release_recipe(releases_array_target, ty), ty);
             }
             self.push(&format!(
                 "        memcpy({}, &({temp}), {});",
@@ -2129,7 +2126,7 @@ impl<'a> Emitter<'a> {
             let call = self.closure_call_with_destination(callable, args, Some(&temp));
             self.push(&format!("        {call};"));
             if self.planned_or(self.store_owned(), || self.init_carries_owner(value)) {
-                self.emit_planned_release(&target.text, self.planned_release_recipe(|target| matches!(target, Target::Place(_) | Target::Pointee(_)), ty), ty);
+                self.emit_planned_release(&target.text, self.planned_release_recipe(releases_array_target, ty), ty);
             }
             self.push(&format!(
                 "        memcpy({}, &({temp}), {});",
@@ -2157,7 +2154,7 @@ impl<'a> Emitter<'a> {
         if !reads_target {
             // The value does not read the target, so the old value is released
             // before the value is evaluated.
-            self.emit_planned_release(&target.text, self.planned_release_recipe(|target| matches!(target, Target::Place(_) | Target::Pointee(_)), ty), ty);
+            self.emit_planned_release(&target.text, self.planned_release_recipe(releases_array_target, ty), ty);
             self.emit_guards(value);
             let value_c = self.store_text(value, ty);
             let source = self.array_source_address(value, &value_c);
@@ -5380,4 +5377,11 @@ fn compare_first(ops: &[Operation]) -> bool {
     let compare = ops.iter().position(|op| matches!(op, Operation::CompareAddresses { .. }));
     let clear = ops.iter().position(|op| matches!(op, Operation::Clear { .. }));
     matches!((compare, clear), (Some(compare), Some(clear)) if compare < clear)
+}
+
+/// True when a planned release names the storage a fixed-array store writes:
+/// a place, a pointee, or the field of a literal staged before the store
+/// (which is still empty, so its release frees nothing).
+fn releases_array_target(target: &Target) -> bool {
+    matches!(target, Target::Place(_) | Target::Pointee(_) | Target::Saved(_))
 }

@@ -553,10 +553,16 @@ impl Walker<'_> {
 
     /// Evaluates an operand a later operand could observe or change into a
     /// slot of its own. An owned value copied this way moves the storage it
-    /// read into the copy, which becomes its only owner.
+    /// read into the copy, which becomes its only owner. An owned value a
+    /// copy cannot take over stays in place, and the reads inside it that a
+    /// later operand could change are stored instead, as a function body
+    /// stores the index of an element it reads.
     fn pin(&mut self, value: V, later: &[OperandClass]) -> V {
         if !pinned(self.classify(&value), later) || !self.pin_applies(&value) {
             return value;
+        }
+        if !self.pin_copies(&value) {
+            return self.pin_reads(value, later);
         }
         let unregistered = self.retain || self.skip;
         let read = self.bind(&value, SlotOrigin::Pin);
@@ -571,19 +577,60 @@ impl Walker<'_> {
         read
     }
 
+    /// Stores each run-time index, in the field and element chain of an
+    /// owned operand left in place, that a later operand could change.
+    fn pin_reads(&mut self, value: V, later: &[OperandClass]) -> V {
+        match value.kind {
+            K::Member { base, name } => V {
+                kind: K::Member { base: Box::new(self.pin_reads(*base, later)), name },
+                ..value
+            },
+            K::Index { base, index } => {
+                let base = Box::new(self.pin_reads(*base, later));
+                let index = if pinned(self.classify(&index), later) {
+                    let read = self.bind(&index, SlotOrigin::Pin);
+                    self.pins.push(InitPin { occurrence: index.at.map(|at| at.occurrence), slot: None });
+                    Box::new(read)
+                } else {
+                    index
+                };
+                V { kind: K::Index { base, index }, ..value }
+            }
+            kind => V { kind, ..value },
+        }
+    }
+
     /// True when the walk can store an operand the order rule pins: not a
     /// fixed array or a value of unknown type, and, for an owned value the
-    /// initializer would take over, only when its copy can take over
-    /// everything it holds. An owned operand left in place is recorded.
+    /// initializer would take over, either a copy that can take over
+    /// everything it holds or a run-time index inside it to store instead.
+    /// An owned operand left entirely in place is recorded.
     fn pin_applies(&self, value: &V) -> bool {
         if value.ty.is_fixed_array() || value.ty.is_unknown() {
             return false;
         }
-        if !self.owns(&value.ty) || self.retain || self.skip || self.pin_takes_over(value) {
+        if self.pin_copies(value) || self.reads_changeable_index(value) {
             return true;
         }
         self.unpinned.borrow_mut().insert(value.at.map(|at| at.occurrence));
         false
+    }
+
+    /// True when the walk pins an operand by storing a copy of it: a value
+    /// that owns nothing or that the initializer does not take over, or one
+    /// whose copy can take over everything it holds.
+    fn pin_copies(&self, value: &V) -> bool {
+        !self.owns(&value.ty) || self.retain || self.skip || self.pin_takes_over(value)
+    }
+
+    /// True when the field and element chain of a value reads a run-time
+    /// index that is not stable.
+    fn reads_changeable_index(&self, value: &V) -> bool {
+        match &value.kind {
+            K::Member { base, .. } => self.reads_changeable_index(base),
+            K::Index { base, index } => self.classify(index) != OperandClass::Stable || self.reads_changeable_index(base),
+            _ => false,
+        }
     }
 
     /// True when a stored copy of an owned value can become the only owner

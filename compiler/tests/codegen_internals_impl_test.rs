@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use clc::analysis::{analyze, Mode, SourceFile};
 use clc::ast::ScalarType;
 use clc::backend::{Lowered, Reports, Types};
+use clc::ir::actions::{ActionPlan, RecipeId};
 use clc::codegen::test_support;
 use clc::diag::Diagnostics;
 use clc::profile::Profile;
@@ -34,6 +35,28 @@ fn with_program<R: Send + 'static>(
     })
 }
 
+/// Like [`with_program`], with the program's ordinary or forced plan.
+fn with_plan<R: Send + 'static>(
+    profile: Profile,
+    path: &str,
+    text: String,
+    forced: bool,
+    check: impl FnOnce(Lowered<'_>, &ActionPlan, Reports<'_>) -> R + Send + 'static,
+) -> R {
+    let path = path.to_owned();
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(profile, vec![SourceFile { path: path.clone(), text }], Mode::Full, true);
+        let (sema, ownership) = analysis.typed.as_ref().unwrap_or_else(|| panic!("{path} must type-check"));
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = clc::ir::concrete::prepare(loaded, sema, ownership)
+            .unwrap_or_else(|error| panic!("{path}: concrete preparation failed: {error}"));
+        let plan = clc::ir::actions::plan(loaded, sema, ownership, &program, forced)
+            .unwrap_or_else(|error| panic!("{path}: planning failed: {error:?}"));
+        let mut diagnostics = Diagnostics::new(false, None);
+        check(Lowered::new(loaded, sema, ownership, &analysis.sources), &plan, Reports::new(&mut diagnostics))
+    })
+}
+
 // The release recipes.
 
 #[test]
@@ -45,9 +68,12 @@ fn the_expression_form_is_absent_in_both_modes_where_the_inline_form_has_none() 
                   struct P { a: S0; h: H; }\n\
                   func main(): i32 { return 0; }\n";
     for forced in [false, true] {
-        let texts = with_program(Profile::Host, "main.clo", source.to_owned(), move |program, reports| {
-            let types = ["Node", "H", "P", "S0"].map(Ty::struct_);
-            test_support::drop_expr_texts(program, Profile::Host, reports, forced, "x", &types)
+        let texts = with_plan(Profile::Host, "main.clo", source.to_owned(), forced, move |program, plan, reports| {
+            // The test finds each type's recipe in the plan's own list; the
+            // backend reads recipes only by the ids the plan names.
+            let recipes = ["Node", "H", "P", "S0"]
+                .map(|name| plan.recipes().iter().position(|recipe| recipe.ty == Ty::struct_(name)).map(|at| RecipeId(at as u32)));
+            test_support::drop_expr_texts(program, plan.for_backend(), Profile::Host, reports, "x", &recipes)
         });
         for (name, text) in ["Node", "H", "P"].iter().zip(&texts) {
             assert_eq!(*text, None, "{name}, forced {forced}");

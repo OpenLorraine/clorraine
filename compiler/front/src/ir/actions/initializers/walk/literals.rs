@@ -114,7 +114,7 @@ impl Walker<'_> {
                 continue;
             }
             if let K::Lit { name, fields: inner } = &field.kind {
-                if self.needs_stores(name, inner) {
+                if self.needs_stores(name, inner) || self.holds_projected_conditional(inner) {
                     self.literal_fields(local, field_path, inner, field_select, guarded, already_retained);
                     continue;
                 }
@@ -135,6 +135,18 @@ impl Walker<'_> {
                 self.source_moves(field);
             }
         }
+    }
+
+    /// True when a nested literal stored whole would copy an owned field
+    /// chain over a conditional, at any depth of its own nested literals,
+    /// out of the chosen arm without emptying it there. Such a literal is
+    /// stored field by field, so that field moves out of the chosen arm as a
+    /// direct field of the stored literal does.
+    fn holds_projected_conditional(&self, fields: &[(String, V)]) -> bool {
+        fields.iter().any(|(_, field)| match &field.kind {
+            K::Lit { fields: inner, .. } => self.holds_projected_conditional(inner),
+            _ => self.owns(&field.ty) && self.projected_conditional(field).is_some(),
+        })
     }
 
     /// A field chain over a conditional whose every arm reads a slot, as the
