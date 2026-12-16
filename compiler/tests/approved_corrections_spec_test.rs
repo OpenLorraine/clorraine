@@ -88,7 +88,15 @@
 //! read through a conditional of fresh calls (`(c ? mkQ(..) : mkQ(..)).p`)
 //! and stored into a struct literal the initializer lends to a call: the
 //! chosen call's field is used, and the rest of that call's value is
-//! released once.
+//! released once, also when that struct literal is itself a field of the
+//! lent literal, written before or after its other field, in a plain or a
+//! generic struct.
+//!
+//! Indexed fresh arrays in module initializers (#333): an initializer
+//! argument that indexes a fresh array of owning elements, directly or as a
+//! field of a fresh struct, or reads a field of a fresh struct, reads it
+//! before a later argument's call changes what it read, as in a function
+//! body.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -2937,4 +2945,274 @@ let h4: i32 = lastT(false);
         r#"$"{g1} {g2} {g3} {g4} freed {probe_freed()} sum {h1 + h2 + h3 + h4}""#,
     );
     assert_case("init-proj-fn", &source, true, "22 32 22 32 freed 8 sum 8\n", 0);
+}
+
+/// The structs and callees the nested projected-field cases add: `W` and
+/// `GG<K>` hold the `K` literal after a string field, and `WT` and `GG<KT>`
+/// do the same at counted handles.
+const NESTED_PROJECTED: &str = r#"struct W { s: String; k: K; }
+struct WT { s: Tok; k: KT; }
+struct GG<V> { s: String; v: V; }
+func cntW(w: W): i32 {
+    return i32(len(w.s)) * 100 + cntK(w.k);
+}
+func cntGK(g: GG<K>): i32 {
+    return i32(len(g.s)) * 100 + cntK(g.v);
+}
+func cntWT(w: WT): i32 {
+    return w.k.n;
+}
+func cntGT(g: GG<KT>): i32 {
+    return g.v.n;
+}
+"#;
+
+/// A field read through a conditional of fresh calls, stored into a struct
+/// literal that is a field of the literal an initializer lends to a call,
+/// written after and before the outer literal's other field, for both
+/// conditions, in a plain and a generic struct: each global measures the
+/// outer string and the chosen call's string (`dd` or `ooo`), and every
+/// value is released once before `main`.
+#[test]
+fn an_initializer_storing_a_projected_field_in_a_nested_literal_computes_the_chosen_value() {
+    let source = init_program(
+        "initnestedproj",
+        &format!(
+            r#"{PROJECTED}{NESTED_PROJECTED}let g1: i32 = cntW(W {{ s: note("s"), k: K {{ p: (cT ? mkQ("dd") : mkQ("ooo")).p, n: 1 }} }});
+let g2: i32 = cntW(W {{ s: note("s"), k: K {{ p: (cF ? mkQ("dd") : mkQ("ooo")).p, n: 1 }} }});
+let g3: i32 = cntW(W {{ k: K {{ p: (cT ? mkQ("dd") : mkQ("ooo")).p, n: 1 }}, s: note("s") }});
+let g4: i32 = cntW(W {{ k: K {{ p: (cF ? mkQ("dd") : mkQ("ooo")).p, n: 1 }}, s: note("s") }});
+let g5: i32 = cntGK(GG<K> {{ s: note("s"), v: K {{ p: (cT ? mkQ("dd") : mkQ("ooo")).p, n: 1 }} }});
+let g6: i32 = cntGK(GG<K> {{ s: note("s"), v: K {{ p: (cF ? mkQ("dd") : mkQ("ooo")).p, n: 1 }} }});
+let g7: i32 = cntGK(GG<K> {{ v: K {{ p: (cT ? mkQ("dd") : mkQ("ooo")).p, n: 1 }}, s: note("s") }});
+let g8: i32 = cntGK(GG<K> {{ v: K {{ p: (cF ? mkQ("dd") : mkQ("ooo")).p, n: 1 }}, s: note("s") }});
+"#
+        ),
+        r#"$"{g1} {g2} {g3} {g4} {g5} {g6} {g7} {g8}""#,
+    );
+    assert_case("init-nested-proj", &source, true, "121 131 121 131 121 131 121 131\n", 0);
+}
+
+/// The same initializers at counted handles: each makes exactly its own
+/// handle (in `WT`) and the chosen call's two, and releases every one
+/// exactly once before `main`.
+#[test]
+fn a_counted_initializer_storing_a_projected_field_in_a_nested_literal_releases_each_value_once() {
+    let source = init_program(
+        "initnestedprojcount",
+        &format!(
+            r#"{PROJECTED}{NESTED_PROJECTED}let g1: i32 = cntWT(WT {{ s: probe_tok_new(5), k: KT {{ p: (cT ? mkQT(1) : mkQT(2)).p, n: 1 }} }});
+let g2: i32 = cntWT(WT {{ s: probe_tok_new(5), k: KT {{ p: (cF ? mkQT(1) : mkQT(2)).p, n: 1 }} }});
+let g3: i32 = cntWT(WT {{ k: KT {{ p: (cT ? mkQT(1) : mkQT(2)).p, n: 1 }}, s: probe_tok_new(5) }});
+let g4: i32 = cntWT(WT {{ k: KT {{ p: (cF ? mkQT(1) : mkQT(2)).p, n: 1 }}, s: probe_tok_new(5) }});
+let g5: i32 = cntGT(GG<KT> {{ s: note("s"), v: KT {{ p: (cT ? mkQT(1) : mkQT(2)).p, n: 1 }} }});
+let g6: i32 = cntGT(GG<KT> {{ s: note("s"), v: KT {{ p: (cF ? mkQT(1) : mkQT(2)).p, n: 1 }} }});
+let g7: i32 = cntGT(GG<KT> {{ v: KT {{ p: (cT ? mkQT(1) : mkQT(2)).p, n: 1 }}, s: note("s") }});
+let g8: i32 = cntGT(GG<KT> {{ v: KT {{ p: (cF ? mkQT(1) : mkQT(2)).p, n: 1 }}, s: note("s") }});
+"#
+        ),
+        r#"$"freed {probe_freed()} sum {g1 + g2 + g3 + g4 + g5 + g6 + g7 + g8}""#,
+    );
+    assert_case("init-nested-proj-count", &source, true, "freed 20 sum 8\n", 0);
+}
+
+/// The control: the same nested expressions in function bodies, called from
+/// each initializer with the condition as an argument, compute the same
+/// values and release each string and handle once before `main`.
+#[test]
+fn an_initializer_calling_a_function_that_stores_a_nested_projected_field_computes_the_chosen_value() {
+    let source = init_program(
+        "initnestedprojfn",
+        &format!(
+            r#"{PROJECTED}{NESTED_PROJECTED}func nested(c: bool): i32 {{
+    return cntW(W {{ s: note("s"), k: K {{ p: (c ? mkQ("dd") : mkQ("ooo")).p, n: 1 }} }});
+}}
+func nestedFirst(c: bool): i32 {{
+    return cntW(W {{ k: K {{ p: (c ? mkQ("dd") : mkQ("ooo")).p, n: 1 }}, s: note("s") }});
+}}
+func generic(c: bool): i32 {{
+    return cntGK(GG<K> {{ s: note("s"), v: K {{ p: (c ? mkQ("dd") : mkQ("ooo")).p, n: 1 }} }});
+}}
+func genericFirst(c: bool): i32 {{
+    return cntGK(GG<K> {{ v: K {{ p: (c ? mkQ("dd") : mkQ("ooo")).p, n: 1 }}, s: note("s") }});
+}}
+func nestedT(c: bool): i32 {{
+    return cntWT(WT {{ s: probe_tok_new(5), k: KT {{ p: (c ? mkQT(1) : mkQT(2)).p, n: 1 }} }});
+}}
+func nestedFirstT(c: bool): i32 {{
+    return cntWT(WT {{ k: KT {{ p: (c ? mkQT(1) : mkQT(2)).p, n: 1 }}, s: probe_tok_new(5) }});
+}}
+func genericT(c: bool): i32 {{
+    return cntGT(GG<KT> {{ s: note("s"), v: KT {{ p: (c ? mkQT(1) : mkQT(2)).p, n: 1 }} }});
+}}
+func genericFirstT(c: bool): i32 {{
+    return cntGT(GG<KT> {{ v: KT {{ p: (c ? mkQT(1) : mkQT(2)).p, n: 1 }}, s: note("s") }});
+}}
+let g1: i32 = nested(true);
+let g2: i32 = nested(false);
+let g3: i32 = nestedFirst(true);
+let g4: i32 = nestedFirst(false);
+let g5: i32 = generic(true);
+let g6: i32 = generic(false);
+let g7: i32 = genericFirst(true);
+let g8: i32 = genericFirst(false);
+let h1: i32 = nestedT(true);
+let h2: i32 = nestedT(false);
+let h3: i32 = nestedFirstT(true);
+let h4: i32 = nestedFirstT(false);
+let h5: i32 = genericT(true);
+let h6: i32 = genericT(false);
+let h7: i32 = genericFirstT(true);
+let h8: i32 = genericFirstT(false);
+"#
+        ),
+        r#"$"{g1} {g2} {g3} {g4} {g5} {g6} {g7} {g8} freed {probe_freed()} sum {h1 + h2 + h3 + h4 + h5 + h6 + h7 + h8}""#,
+    );
+    assert_case("init-nested-proj-fn", &source, true, "121 131 121 131 121 131 121 131 freed 20 sum 8\n", 0);
+}
+
+// ---------------------------------------------------------------------------
+// Indexed fresh arrays in module initializers.
+// ---------------------------------------------------------------------------
+
+/// The callees the indexed-fresh-array cases share: `pair` makes a fresh
+/// array whose second element is longer, `box2` the same array as a struct
+/// field, `mkS` a struct whose string's length follows its argument, and
+/// `next`, `nextJ` and `flip` each change the global an earlier argument
+/// read. The counted versions carry each element's number beside its
+/// handle.
+const INDEXED: &str = r#"struct B { ps: P[2]; }
+struct S { p: P; }
+struct PT2 { a: Tok; n: i32; }
+struct BT { ps: PT2[2]; }
+let idx: usize = 1;
+let jdx: usize = 1;
+let wlen: i32 = 2;
+let kdx: usize = 1;
+let ldx: usize = 1;
+func next(): i32 {
+    idx = 0;
+    return 1;
+}
+func nextJ(): i32 {
+    jdx = 0;
+    return 1;
+}
+func flip(): i32 {
+    wlen = 1;
+    return 1;
+}
+func nextK(): i32 {
+    kdx = 0;
+    return 1;
+}
+func nextL(): i32 {
+    ldx = 0;
+    return 1;
+}
+func two(p: P, n: i32): i32 {
+    return i32(len(p.a)) + n;
+}
+func pair(): P[2] {
+    return [P { a: stringOf("p") }, P { a: stringOf("qq") }];
+}
+func box2(): B {
+    return B { ps: pair() };
+}
+func mkS(w: i32): S {
+    return S { p: P { a: w == 2 ? stringOf("qq") : stringOf("p") } };
+}
+func pairT(): PT2[2] {
+    return [PT2 { a: probe_tok_new(1), n: 10 }, PT2 { a: probe_tok_new(2), n: 20 }];
+}
+func boxT(): BT {
+    return BT { ps: pairT() };
+}
+func twoT(p: PT2, n: i32): i32 {
+    return p.n + n;
+}
+"#;
+
+/// An initializer argument that indexes a fresh array of owning elements,
+/// directly or as a field of a fresh struct, or reads a field of a fresh
+/// struct made from a global, is read before the next argument's call
+/// changes that global: each sees the longer string, 2 + 1.
+#[test]
+fn an_initializer_argument_indexing_a_fresh_owning_array_reads_its_index_first() {
+    let source = init_program(
+        "initindexed",
+        &format!(
+            r#"{INDEXED}let h1: i32 = two(pair()[idx], next());
+let h2: i32 = two(box2().ps[jdx], nextJ());
+let h3: i32 = two(mkS(wlen + 0).p, flip());
+"#
+        ),
+        r#"$"{h1} {h2} {h3}""#,
+    );
+    assert_case("init-indexed", &source, true, "3 3 3\n", 0);
+}
+
+/// The indexed reads at counted handles: each reads the second element
+/// (number 20) before the next argument resets the index, and both fresh
+/// arrays' handles are released exactly once before `main`.
+#[test]
+fn a_counted_initializer_argument_indexing_a_fresh_owning_array_reads_its_index_first() {
+    let source = init_program(
+        "initindexedcount",
+        &format!(
+            r#"{INDEXED}let k1: i32 = twoT(pairT()[kdx], nextK());
+let k2: i32 = twoT(boxT().ps[ldx], nextL());
+"#
+        ),
+        r#"$"{k1} {k2} freed {probe_freed()}""#,
+    );
+    assert_case("init-indexed-count", &source, true, "21 21 freed 4\n", 0);
+}
+
+/// The controls: the same arguments in function bodies (each setting its
+/// global first), called from initializers, and an initializer indexing a
+/// fresh array of integers, read before the later argument, and release
+/// each value once.
+#[test]
+fn indexed_fresh_arrays_in_function_bodies_and_of_integers_read_their_index_first() {
+    let source = init_program(
+        "initindexedcontrol",
+        &format!(
+            r#"{INDEXED}func viaIdx(): i32 {{
+    idx = 1;
+    return two(pair()[idx], next());
+}}
+func viaField(): i32 {{
+    jdx = 1;
+    return two(box2().ps[jdx], nextJ());
+}}
+func viaRead(): i32 {{
+    wlen = 2;
+    return two(mkS(wlen + 0).p, flip());
+}}
+func viaT(): i32 {{
+    kdx = 1;
+    return twoT(pairT()[kdx], nextK());
+}}
+func ints(): i32[2] {{
+    return [1, 2];
+}}
+func twoI(x: i32, n: i32): i32 {{
+    return x + n;
+}}
+let mdx: usize = 1;
+func nextM(): i32 {{
+    mdx = 0;
+    return 1;
+}}
+let f1: i32 = viaIdx();
+let f2: i32 = viaField();
+let f3: i32 = viaRead();
+let fk: i32 = viaT();
+let n1: i32 = twoI(ints()[mdx], nextM());
+"#
+        ),
+        r#"$"{f1} {f2} {f3} {fk} {n1} freed {probe_freed()}""#,
+    );
+    assert_case("init-indexed-control", &source, true, "3 3 3 21 3 freed 2\n", 0);
 }
