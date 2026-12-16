@@ -114,6 +114,12 @@
 //! elements its literal names and releases each value once. These cases
 //! guard the debug verifier's acceptance of such returns; release builds
 //! already ran them clean.
+//!
+//! Loop steps (#335): a three-clause `for` runs its step whole after every
+//! iteration, `continue` included and `break` excepted, also when the step
+//! holds a conditional whose chosen arm reads an element of a fresh array,
+//! at a constant or a run-time index, in a nested loop, and at counted
+//! handles, where each step's temporaries are made and released once.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -3852,4 +3858,206 @@ fn an_initializer_conditional_arm_whose_index_is_an_element_read_reads_the_index
 #[test]
 fn an_initializer_conditional_arm_whose_index_is_an_element_read_does_not_fault_on_a_stale_entry() {
     assert_init_order("order-elem-far-init", "orderelemfarinit", r#"two(setk() ? three()[ixFar[k]] : stringOf("x"), next())"#, "35");
+}
+
+// ---------------------------------------------------------------------------
+// A loop step that reads an element of a fresh array in a conditional arm.
+// ---------------------------------------------------------------------------
+
+/// The declarations the loop-step cases share: `pairT` makes a fresh array
+/// whose second element carries 20, `lone` a single value carrying 90, and
+/// `useT` adds a lent value's number to its second argument. The counted
+/// versions carry a handle and count the handles they make.
+const STEPPED: &str = r#"struct T { a: String; n: i32; }
+struct TT { a: Tok; n: i32; }
+let cOn: bool = true;
+let idx: usize = 1;
+let made: i32 = 0;
+func pairT(): T[2] {
+    return [T { a: stringOf("p"), n: 10 }, T { a: stringOf("q"), n: 20 }];
+}
+func lone(): T {
+    return T { a: stringOf("z"), n: 90 };
+}
+func useT(t: T, k: i32): i32 {
+    return t.n + k;
+}
+func pairTT(): TT[2] {
+    made = made + 2;
+    return [TT { a: probe_tok_new(1), n: 10 }, TT { a: probe_tok_new(2), n: 20 }];
+}
+func loneTT(): TT {
+    made = made + 1;
+    return TT { a: probe_tok_new(9), n: 90 };
+}
+func useTT(t: TT, k: i32): i32 {
+    return t.n + k;
+}
+"#;
+
+/// A program over the loop-step declarations with `run` as its work.
+fn stepped_program(module: &str, run: &str) -> String {
+    format!(
+        "module {module};\nimport {{ println }} from std.io;\nimport {{ String, stringOf }} from std.text;\n{COUNTED}\n{STEPPED}func run(): void {{\n{run}}}\nfunc main(): i32 {{\n    run();\n    return 0;\n}}\n"
+    )
+}
+
+/// The loop step runs whole after every iteration: three iterations each
+/// add the chosen element's 20, 60 in all.
+#[test]
+fn a_for_step_reading_an_element_of_a_fresh_array_in_a_conditional_arm_runs_whole() {
+    let source = stepped_program(
+        "stepconst",
+        r#"    let s: i32 = 0;
+    for (let i: i32 = 0; i < 3; s = s + useT(cOn ? pairT()[1] : lone(), 0)) {
+        i = i + 1;
+    }
+    println($"{s}");
+"#,
+    );
+    assert_case("step-const", &source, true, "60\n", 0);
+}
+
+/// The same with an index read at run time: 3 * 20.
+#[test]
+fn a_for_step_reading_an_element_at_a_run_time_index_in_a_conditional_arm_runs_whole() {
+    let source = stepped_program(
+        "stepindex",
+        r#"    let s: i32 = 0;
+    for (let i: i32 = 0; i < 3; s = s + useT(cOn ? pairT()[idx] : lone(), 0)) {
+        i = i + 1;
+    }
+    println($"{s}");
+"#,
+    );
+    assert_case("step-index", &source, true, "60\n", 0);
+}
+
+/// A `continue` ends the iteration, and the step still runs whole after
+/// it: three steps add 60, while the body finishes only the two odd
+/// iterations.
+#[test]
+fn a_for_step_runs_whole_after_a_continue() {
+    let source = stepped_program(
+        "stepcontinue",
+        r#"    let s: i32 = 0;
+    let seen: i32 = 0;
+    for (let i: i32 = 0; i < 3; s = s + useT(cOn ? pairT()[1] : lone(), 0)) {
+        i = i + 1;
+        if (i % 2 == 0) {
+            continue;
+        }
+        seen = seen + 1;
+    }
+    println($"{s} {seen}");
+"#,
+    );
+    assert_case("step-continue", &source, true, "60 2\n", 0);
+}
+
+/// A `break` leaves the loop without the step, and a deferred block in the
+/// body runs at every exit of the body: two steps add 40 before the third
+/// iteration breaks, and the defer runs three times.
+#[test]
+fn a_for_step_runs_whole_until_a_break_and_a_body_defer_runs_on_every_exit() {
+    let source = stepped_program(
+        "stepbreak",
+        r#"    let s: i32 = 0;
+    let d: i32 = 0;
+    for (let i: i32 = 0; i < 5; s = s + useT(cOn ? pairT()[1] : lone(), 0)) {
+        defer {
+            d = d + 1;
+        }
+        i = i + 1;
+        if (i == 3) {
+            break;
+        }
+    }
+    println($"{s} {d}");
+"#,
+    );
+    assert_case("step-break", &source, true, "40 3\n", 0);
+}
+
+/// At counted handles each step makes the chosen array's two handles and
+/// releases both before the next body runs: the bodies see 0, 2 and 4
+/// releases, and after three steps six handles were made and six released.
+#[test]
+fn a_counted_for_step_makes_and_releases_its_temporaries_once_per_step() {
+    let source = stepped_program(
+        "stepcount",
+        r#"    let s: i32 = 0;
+    for (let i: i32 = 0; i < 3; s = s + useTT(cOn ? pairTT()[1] : loneTT(), 0)) {
+        println($"body {probe_freed()}");
+        i = i + 1;
+    }
+    println($"{s} made {made} freed {probe_freed()}");
+"#,
+    );
+    assert_case("step-count", &source, true, "body 0\nbody 2\nbody 4\n60 made 6 freed 6\n", 0);
+}
+
+/// An inner loop whose step has the shape runs it whole on every pass of
+/// the outer loop: 3 * (20 + 0) + 3 * (20 + 1).
+#[test]
+fn a_nested_for_step_reading_an_element_of_a_fresh_array_in_a_conditional_arm_runs_whole() {
+    let source = stepped_program(
+        "stepnested",
+        r#"    let s: i32 = 0;
+    for (let j: i32 = 0; j < 2; j = j + 1) {
+        for (let i: i32 = 0; i < 3; s = s + useT(cOn ? pairT()[1] : lone(), j)) {
+            i = i + 1;
+        }
+    }
+    println($"{s}");
+"#,
+    );
+    assert_case("step-nested", &source, true, "123\n", 0);
+}
+
+/// The control: a step whose conditional chooses between two calls runs
+/// whole, 3 * 90.
+#[test]
+fn a_for_step_choosing_between_calls_runs_whole() {
+    let source = stepped_program(
+        "steplone",
+        r#"    let s: i32 = 0;
+    for (let i: i32 = 0; i < 3; s = s + useT(cOn ? lone() : lone(), 0)) {
+        i = i + 1;
+    }
+    println($"{s}");
+"#,
+    );
+    assert_case("step-lone", &source, true, "270\n", 0);
+}
+
+/// The control: a step reading the element without a conditional runs
+/// whole, 3 * 20.
+#[test]
+fn a_for_step_reading_an_element_without_a_conditional_runs_whole() {
+    let source = stepped_program(
+        "stepplain",
+        r#"    let s: i32 = 0;
+    for (let i: i32 = 0; i < 3; s = s + useT(pairT()[1], 0)) {
+        i = i + 1;
+    }
+    println($"{s}");
+"#,
+    );
+    assert_case("step-plain", &source, true, "60\n", 0);
+}
+
+/// The control: the same work in the loop body, 3 * 20.
+#[test]
+fn the_same_conditional_element_read_in_a_for_body_runs_every_iteration() {
+    let source = stepped_program(
+        "stepbody",
+        r#"    let s: i32 = 0;
+    for (let i: i32 = 0; i < 3; i = i + 1) {
+        s = s + useT(cOn ? pairT()[1] : lone(), 0);
+    }
+    println($"{s}");
+"#,
+    );
+    assert_case("step-body", &source, true, "60\n", 0);
 }
