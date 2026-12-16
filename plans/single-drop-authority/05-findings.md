@@ -3339,7 +3339,7 @@ Known limitations: unchanged. The verifier runs in debug builds only, and
 
 ## Frozen comparison evidence before the switch (6.1.1)
 
-Debug `clc` built at `c84cfc85` (tree `d0b1e8f1`), every compile with
+Debug `clc` built at `c84cfc85` (tree `505b53fb`; compiler sources identical to `1f24f7f6`, tree `d0b1e8f1`), every compile with
 `CLORRAINE_SHADOW_CLEANUP=1` and the IR verifier active:
 
 | Run | Jobs | Result |
@@ -3355,7 +3355,7 @@ with its legacy sites in 6.2.6.
 Reference for the post-switch comparison (kept under `build/frozen-g2/`,
 which is ignored):
 
-- Commit `c84cfc85`, tree `d0b1e8f1fdfc18a1362ed1a2933b65b2392fd439`; debug
+- Commit `c84cfc85` (tree `505b53fb`; its parent `1f24f7f6` has tree `d0b1e8f1fdfc18a1362ed1a2933b65b2392fd439` and the same compiler sources); debug
   `clc` sha256 `3fa6395dccab89edec6756a1f83fd0439d89d67a64e250166611c0f9c6909d79` (`build/frozen-g2/clc-debug-c84cfc85`).
 - Replay from the repository root at that commit, with
   `CLORRAINE_SHADOW_CLEANUP=1` set by the scripts:
