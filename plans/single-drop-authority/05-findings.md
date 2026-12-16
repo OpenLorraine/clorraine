@@ -4792,3 +4792,100 @@ the `RecipeId` change gives the same C); debug `build/tmp/p9/ev/clc-debug`.
 
 Known limitations: unchanged. The #306 row stays, since the debug verifier
 still reports its plan defect; #333 had no row.
+
+### RV8-001: the function-body arm pin ran ahead of the condition
+
+Start: HEAD `2c25f756`; the spec author's cases `cfcb97e4`, and `27c8f445`
+cherry-picked as `a6a6cb36`. The correctness reviewer and the memory-safety
+auditor found the same regression.
+
+- **The defect.** `pin_arm_locations` stored an arm's index as a statement
+  ahead of the call, before the conditional's condition and before the
+  arm's own base had run. Spec 04 §3 runs the condition, then the chosen
+  arm, its base before its index.
+  - `two(setk() ? three()[k] : …, next())` read `k` before `setk()`.
+  - `fix() ? pair()[big]` trapped on the stale index.
+  - `true ? bump()[idx]` read `idx` before `bump()`.
+  - The loop form also changed.
+- **Fix: the first option, the arm's own path, as the initializer does.**
+  - For an operand evaluated as statements, a conditional whose arm reads
+    an element at a plain scalar index (`arm_reads_pinnable_index`) is
+    lowered by `pin_conditional_arm_locations`.
+  - The condition is stored first. Then, in an `if`/`else` on it, each
+    such arm is settled by `settle_arm_chain`: the chain's root runs first
+    (a deferred fill is filled, and a plain call is bound by
+    `hoist_ownerless_arm` to a temporary the statement releases). Only
+    then is each plain index stored, and only once its base has nothing
+    left to evaluate. Nested conditionals recurse under the parent
+    condition.
+  - Arms without such an index keep their form.
+  - A loop condition and a guarded operand (`&&`, `||`, `?:`) keep the arm
+    inline, as base did. Their C is identical to `c84cfc85`, and their
+    values are right in the probes.
+  - `pin_arm_locations` is gone.
+- **Probes** (`build/tmp/p10/probe3`), each in an initializer and a
+  function body, under ASan/UBSan, with the spec value:
+
+  | Case | Spec | Head (init, body) | Base `c84cfc85` | `5f69dc8e` |
+  |---|---|---|---|---|
+  | condition writes the index | 31 | 31 31 | 11 11 | 11 11 |
+  | nested condition writes it | 31 | 31 31 | 11 31 | 11 31 |
+  | both arms index | 21 | 21 21 | 11 21 | 11 21 |
+  | earlier-argument control (`tri`) | 31 | 31 31 | 11 11 | 11 11 |
+  | `fix()` shrinks the index | 21 | 21 21 | trap | trap |
+  | arm base call `bump()` changes the index | 11 | 11 11 | 21 11 | 21 11 |
+  | `flip() ? pairS()[idx]` | 11 | 11 11 | 21 21 | 21 21 |
+  | `c ? (flip() ? pairS()[idx] : …)` | 11 | 11 11 | 21 21 | 21 21 |
+  | loop condition (body only) | 2 | 2 | 2 | 2 |
+  | `&&`, `?:`, `\|\|` guarded calls (body only) | 1 31 1 | 1 31 1 | same C as base | |
+
+  The earlier #333 arm probes (`build/tmp/p10/p2b`) still print the body
+  form's value in both forms. Binding a call root on the arm's path also
+  ends the base leak of `mkR().ps[idx]` and `mkH().xs[k]` in a conditional
+  arm.
+- **C changes.**
+  - Embedded programs (both helper modes): against `c84cfc85` and against
+    `5f69dc8e`, only `concrete_actions_impl_test`'s
+    `two(pair()[idx], next())` initializer (#333).
+  - Emission-diff corpus: identical.
+  - The probe programs above: changed against both baselines, except the
+    loop-condition and guarded programs, which are identical.
+- **Body-side order check: feasible, added (`verify/body_order.rs`).**
+  - **The rule:** in every call of a body, an argument followed by an
+    argument that calls or updates must not read a module-level binding
+    inline. A read inside a nested call, or inside a value a temporary is
+    filled with ahead of the statement, doesn't count.
+  - **Evidence:** it reports nothing over the sweeps, the probes, and the
+    loop-condition and guarded forms. It found one real defect while this
+    fix was in progress: the else arm of
+    `two(cT ? pair()[i5] : box2().ps[i5], next5())` kept `i5` inline after
+    `box2()` was bound later. That led to binding call roots on the arm's
+    path.
+  - **Seed:** `a_body_argument_reading_a_module_binding_before_a_writing_argument_is_reported`
+    restores an inline read of `k` in place of the stored index. It is
+    reported with the check and verifies clean without it.
+  - **Limit:** the check sees reads left inline. It does not see a pin
+    stored too early, ahead of a condition or a base, which was RV8-001
+    itself. That ordering is covered by the spec author's runtime cases.
+
+Evidence (release and debug `build/tmp/p10/ev`):
+- `cdiff.py` against the frozen release and against `5f69dc8e`, both helper
+  modes: 10,664 jobs, 2 differ (the #333 program).
+- `make emission-diff BASE=c84cfc85`: 2,133 identical.
+- Sweeps (debug): embedded 10,664 (0: 6,438, 1: 4,226), 0 failing; corpus
+  2,133 (0: 587, 1: 1,537, 2: 9), 0 internal errors; fuzz 2,048
+  (0: 1,536, 1: 512), 0 internal errors.
+- `make drop-helpers`: all legs passed.
+- `--release` suites, all green:
+  - `approved_corrections_spec_test` 94/94;
+  - `drop_boundary_spec_test` 21/21;
+  - `concrete_actions_spec_test` 26/26, `concrete_actions_stores_spec_test`
+    18/18;
+  - the rest as before.
+- Forced helpers in debug and `--release`: `approved_corrections_spec_test`
+  94/94, `drop_boundary_spec_test` 21/21.
+- Workspace (debug): 6,159 passed, 3 failed (`vamos`), 11 ignored.
+- The ST-11 guard tests pass. This fix touches no `drop.rs` reader and
+  adds no caller of `recipe_type` or `releases_type`.
+
+Known limitations: unchanged.

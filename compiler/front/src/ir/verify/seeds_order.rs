@@ -103,3 +103,88 @@ fn a_row_release_naming_the_whole_result_is_reported() {
     let violation = result.expect_err("the change must fail verification");
     assert_eq!((violation.invariant, violation.function.as_str()), (Invariant::MissingDrop, "t::grid"));
 }
+
+const BODY_ARM: &str = r#"module t;
+import { String, stringOf } from std.text;
+let k: usize = 0;
+func setk(): bool { k = 2; return true; }
+func next(): i32 { k = 0; return 1; }
+func three(): String[3] { return [stringOf("a"), stringOf("bb"), stringOf("ccc")]; }
+func two(s: String, n: i32): i32 { return i32(len(s)) * 10 + n; }
+func f(): i32 { return two(setk() ? three()[k] : stringOf("x"), next()); }
+func main(): i32 { return f() - 31; }
+"#;
+
+/// Replaces, in the returned value of `f`, every read of the temporary
+/// that holds a stored module binding with the binding read itself.
+fn unpin(value: &mut crate::ir::Value, temp: crate::ir::TempId, read: &crate::ir::Value) -> usize {
+    use crate::ir::{PlaceBase, ValueKind};
+    let reads_temp = match &value.kind {
+        ValueKind::Temp(found) => *found == temp,
+        ValueKind::Place(place) => place.projections.is_empty() && place.base == PlaceBase::Temp(temp),
+        _ => false,
+    };
+    if reads_temp {
+        *value = read.clone();
+        return 1;
+    }
+    let mut found = 0;
+    match &mut value.kind {
+        ValueKind::Call { args, .. } => args.iter_mut().for_each(|arg| found += unpin(arg, temp, read)),
+        ValueKind::Index { base, index } => found += unpin(base, temp, read) + unpin(index, temp, read),
+        ValueKind::Member { base, .. } => found += unpin(base, temp, read),
+        ValueKind::Conditional { condition, then_value, else_value } => {
+            found += unpin(condition, temp, read) + unpin(then_value, temp, read) + unpin(else_value, temp, read)
+        }
+        ValueKind::Materialize { value: inner, .. } => found += unpin(inner, temp, read),
+        _ => {}
+    }
+    found
+}
+
+/// In a function body the index `k` of the chosen arm is stored on the
+/// arm's path before `next()` runs. A body that reads `k` inline instead,
+/// where C may read it after `next()`, is reported.
+#[test]
+fn a_body_argument_reading_a_module_binding_before_a_writing_argument_is_reported() {
+    use crate::ir::{PlaceBase, ValueKind};
+    clean(BODY_ARM);
+    let result = seeded(
+        BODY_ARM,
+        |ownership| {
+            let graph = ownership.functions.iter_mut().find(|function| function.name == "f").expect("f");
+            let (temp, read) = graph
+                .blocks
+                .iter()
+                .flat_map(|block| &block.statements)
+                .find_map(|instr| match &instr.statement {
+                    crate::ir::Statement::Assign { target, value }
+                        if matches!(value.kind, ValueKind::Place(ref place) if matches!(place.base, PlaceBase::Global(_)))
+                            && target.projections.is_empty() =>
+                    {
+                        match target.base {
+                            PlaceBase::Temp(temp) => Some((temp, value.clone())),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                })
+                .expect("the stored index");
+            let mut replaced = 0;
+            for block in &mut graph.blocks {
+                for instr in &mut block.statements {
+                    if let crate::ir::Statement::Assign { value, .. } = &mut instr.statement {
+                        replaced += unpin(value, temp, &read);
+                    }
+                }
+                if let crate::ir::Terminator::Return { value: Some(value), .. } = &mut block.terminator {
+                    replaced += unpin(value, temp, &read);
+                }
+            }
+            assert!(replaced > 0, "the arm reads the stored index");
+        },
+        |_, _| {},
+    );
+    let violation = result.expect_err("the change must fail verification");
+    assert_eq!((violation.invariant, violation.function.as_str()), (Invariant::ReadAfterMove, "t::f"));
+}

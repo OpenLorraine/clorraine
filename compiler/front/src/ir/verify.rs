@@ -30,6 +30,7 @@
 //! a pointer, a global, a closure environment or a `for borrow` alias is
 //! not tracked, and an array's elements are not split into places.
 
+mod body_order;
 mod built;
 mod changes;
 mod cleanup;
@@ -331,6 +332,7 @@ fn verify_body(
     let checker = flow::Checker::new(label(body), graph, body, plan, slots, context.types).with_sema(sema);
     checker.run(recipes)?;
     staged::check(&label(body), graph, plan, &body.slots(context, graph), context.types)?;
+    body_order::check(&label(body), graph)?;
     // The flow check reads the indexed parts through bounds-checked lookups,
     // so a defect in the operations themselves is reported as that defect;
     // an index that names the wrong operations is reported here.

@@ -3856,26 +3856,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 )
             }
             // The chosen arm of a conditional reads its element indices
-            // when the arm is evaluated, inside the expression: each index
-            // that is a plain scalar read is read here instead, before any
-            // later operand. Reading it cannot trap, so reading it on both
-            // paths is harmless; an arm's base keeps its spelling, so its
-            // calls still run only on the path that chooses the arm.
-            ValueKind::Conditional {
-                condition,
-                then_value,
-                else_value,
-            } => {
-                let then_value = self.pin_arm_locations(*then_value);
-                let else_value = self.pin_arm_locations(*else_value);
-                Value::new(
-                    ty,
-                    ValueKind::Conditional {
-                        condition,
-                        then_value: Box::new(then_value),
-                        else_value: Box::new(else_value),
-                    },
-                )
+            // when the arm is evaluated, inside the expression, so an index
+            // a later operand could change is read on the arm's own path:
+            // the condition is stored first, then, under it, the arm's
+            // projection base is filled and its index stored, before any
+            // later operand runs. A loop condition and a guarded operand
+            // keep the arm inline, where it is evaluated after the
+            // condition.
+            ValueKind::Conditional { .. }
+                if self.defer_move_outs == 0 && !self.in_loop_condition && arm_reads_pinnable_index(&value) =>
+            {
+                self.pin_conditional_arm_locations(value)
             }
             other => {
                 // A deferred base fill settles here too: the base runs before
@@ -3885,15 +3876,85 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
-    /// Pins each element index of a conditional arm's field and element
-    /// chain, and of its nested conditionals' arms, that is a plain scalar
-    /// read: see [`Self::pin_operand_location`].
-    fn pin_arm_locations(&mut self, value: Value) -> Value {
+    /// Stores a conditional's condition, then, under it, settles each arm
+    /// that reads an element at a plain scalar index: its projection base is
+    /// filled and its index stored on the arm's path, so the condition runs
+    /// first and the arm's base before its index, as the source evaluates
+    /// them (see [`Self::settle_arm_chain`]). An arm that reads no such index
+    /// keeps its form.
+    fn pin_conditional_arm_locations(&mut self, value: Value) -> Value {
+        let ValueKind::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } = value.kind
+        else {
+            return value;
+        };
+        let cond_ty = condition.ty.clone();
+        let cond_id = self.new_temp(cond_ty.clone());
+        let cond_place = Place {
+            base: ir::PlaceBase::Temp(cond_id),
+            projections: Vec::new(),
+            ty: cond_ty.clone(),
+        };
+        self.emit(Statement::Assign {
+            target: cond_place.clone(),
+            value: *condition,
+        });
+        let cond_value = || Value::new(cond_ty.clone(), ValueKind::Place(cond_place.clone()));
+        let then_block = self.new_block();
+        let else_block = self.new_block();
+        let join = self.new_block();
+        self.terminate(Terminator::Branch {
+            condition: cond_value(),
+            on_true: then_block,
+            on_false: else_block,
+            shape: BranchShape::If { join },
+        });
+        self.switch_to(then_block);
+        let then_value = self.settle_arm_location(*then_value);
+        self.terminate(Terminator::Goto(join));
+        self.switch_to(else_block);
+        let else_value = self.settle_arm_location(*else_value);
+        self.terminate(Terminator::Goto(join));
+        self.switch_to(join);
+        Value::new(
+            value.ty,
+            ValueKind::Conditional {
+                condition: Box::new(cond_value()),
+                then_value: Box::new(then_value),
+                else_value: Box::new(else_value),
+            },
+        )
+    }
+
+    /// Settles one arm at its branch position: an arm that reads an element
+    /// at a plain scalar index fills its projection base and stores the
+    /// index once the base has nothing left to evaluate; a nested
+    /// conditional stores its own condition under this one; every other arm
+    /// keeps its form.
+    fn settle_arm_location(&mut self, value: Value) -> Value {
+        if !arm_reads_pinnable_index(&value) {
+            return value;
+        }
+        if matches!(value.kind, ValueKind::Conditional { .. }) {
+            return self.pin_conditional_arm_locations(value);
+        }
+        self.settle_arm_chain(value)
+    }
+
+    /// Settles the field and element chain of an arm at its branch
+    /// position: the chain's root is filled or bound, then each plain scalar
+    /// index is stored, but only once everything its base evaluates has run.
+    /// An index read after a call or an update its base still makes in the
+    /// expression stays inline, where that base runs first.
+    fn settle_arm_chain(&mut self, value: Value) -> Value {
         let ty = value.ty.clone();
         match value.kind {
             ValueKind::Index { base, index } => {
-                let base = self.pin_arm_locations(*base);
-                let index = if reads_without_trap(&index) && !matches!(index.kind, ValueKind::Int(_)) {
+                let base = self.settle_arm_chain(*base);
+                let index = if is_pure_value(&base) && reads_without_trap(&index) && !matches!(index.kind, ValueKind::Int(_)) {
                     self.pin_update_value(*index)
                 } else {
                     *index
@@ -3907,7 +3968,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 )
             }
             ValueKind::Member { base, name } => {
-                let base = self.pin_arm_locations(*base);
+                let base = self.settle_arm_chain(*base);
                 Value::new(
                     ty,
                     ValueKind::Member {
@@ -3916,22 +3977,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     },
                 )
             }
-            ValueKind::Conditional {
-                condition,
-                then_value,
-                else_value,
-            } => {
-                let then_value = self.pin_arm_locations(*then_value);
-                let else_value = self.pin_arm_locations(*else_value);
-                Value::new(
-                    ty,
-                    ValueKind::Conditional {
-                        condition,
-                        then_value: Box::new(then_value),
-                        else_value: Box::new(else_value),
-                    },
-                )
-            }
+            // The chain's root runs first on the arm's path: a deferred fill
+            // is filled, and a call binds a temporary the statement
+            // releases, so nothing of the base is left for the expression.
+            ValueKind::Materialize { .. } => self.settle_projection_base(Value::new(ty, value.kind)),
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => self.hoist_ownerless_arm(Value::new(ty, value.kind)),
             other => Value::new(ty, other),
         }
     }
@@ -8001,6 +8051,21 @@ fn contains_template_placeholder(expr: &Expr) -> bool {
 /// not safe to re-evaluate; every other shape is a read of a place or a pure
 /// operator over pure operands. A discarded expression statement with a pure
 /// value has nothing to run and lowers to nothing.
+/// True when a conditional arm's field and element chain, or a nested
+/// conditional's arm, reads an element at a non-constant plain scalar index.
+fn arm_reads_pinnable_index(value: &Value) -> bool {
+    match &value.kind {
+        ValueKind::Member { base, .. } => arm_reads_pinnable_index(base),
+        ValueKind::Index { base, index } => {
+            (reads_without_trap(index) && !matches!(index.kind, ValueKind::Int(_))) || arm_reads_pinnable_index(base)
+        }
+        ValueKind::Conditional { then_value, else_value, .. } => {
+            arm_reads_pinnable_index(then_value) || arm_reads_pinnable_index(else_value)
+        }
+        _ => false,
+    }
+}
+
 /// True when evaluating a scalar value only reads variables and fields,
 /// and so can neither trap nor change anything: a constant, a variable or
 /// field read, a cast, or arithmetic other than division over such values.
