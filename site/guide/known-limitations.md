@@ -118,6 +118,12 @@ Examples include:
   pointer, such as an `openScreen` title or a `createPublicPort` name, lives
   only until the function that opened the screen or port returns. Keep the
   text in a named `String` that outlives the screen or port (issue #149).
+- An `Array<str>` of views reads freed memory if it outlives the `String`
+  behind a view: a view of a named local pushed into an array the function
+  returns is accepted (issue #338). A view of a temporary pushed into an array
+  that leaves the function, or inside a loop, leaks its text instead (issue
+  #119). Store owned `Array<String>` values when the array outlives the
+  function.
 - A field moved out of a temporary (`mk().a`) is accepted, as the language
   says, but in some shapes the rest of the temporary is released when the
   function returns rather than at the end of its statement (issue #157).
