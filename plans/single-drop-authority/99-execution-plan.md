@@ -164,6 +164,8 @@ a green gate. Keep #147 open.
 
 > **Reasoning**: high — reconcile tracked evidence with the actual shipping compiler
 
+> **Phase baseline tree**: dea95b175f69fb6c030405ae31097e8216bdc3c7
+
 - [ ] 7.1.1 Recheck ST-13 prerequisites and both proof baselines in `05-findings.md`; no new behavior in this phase.
 - [ ] 7.2.1 Reproduce and disposition every snapshot row, #291, #303, #304, #305 and #306; file the remaining move issue and link from #46 with evidence. Respect issue-close authority (AR-01).
 - [ ] 7.2.2 Update both limitations pages and affected guides; record paired target and compiler results, package layout and final emission evidence (03-04).
