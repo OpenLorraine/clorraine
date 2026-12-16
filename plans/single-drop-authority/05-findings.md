@@ -5368,3 +5368,209 @@ both helper modes); notes in `build/tmp/p7t/p7-triage.md`.
 - **Filed in phase 7:** #336 (file split), #337 (move authority), #338
   (named local's view in a returned array), #339 (unsafe callee route); all
   on the delivery project as Inbox / Later.
+
+## Acceptance measurements (7.2.2)
+
+Measured at HEAD `ee3d8207` (clean tree) on 2026-12-16 in the pinned SDK, one
+heavy job at a time. Scratch logs and scripts are in `build/tmp/p722/`. The
+earlier `build/perf/{base,head}.json` and the baseline `wrappers.c` are kept
+under `build/perf/pre-7.2.2/`.
+
+### Target guard (ST-01, 03-04)
+
+- Base: `build/perf/g2/target-base.json` copied to `build/perf/base.json`
+  (harness `014ab8a1`, compiler `e274d5bc`, debug `clc` sha256
+  `1813171409661f9f…`).
+- Head: `make bench` at `ee3d8207`, debug `clc` sha256
+  `c651107c3e37ba3bc192f8cb7fd3e28e1a543198a149121543e460aef51a30d1`. Kept
+  as `build/perf/g2/target-head-final.json` (sha256 `8bff74e3…cff9`).
+- Toolchain: `toolchain.vbcc` and `flags.vbcc_release` are byte-identical on
+  both sides (`vc=f44dd4fa…f074 vbccm68k=07b3ee8c…de37
+  vasmm68k_mot=1d0ef0c2…c67a vlink=880f3301…da05 aos68k=c7232326…c5cf`). The
+  host `cc`, m68k GCC (16.2.0b), `vamos` and the other flags are identical
+  too. No base regeneration was needed.
+- `make bench-compare` → **`compare: passed`**. Every instruction, GCC
+  `.text` and vbcc linked `.text` delta is +0.0%. Generated C bytes are
+  identical, every `output_sha256` is equal, and calibration is 2,928 on both
+  sides.
+
+| Program | Instructions base | head | GCC `.text` base | head | vbcc linked `.text` base | head |
+|---|---:|---:|---:|---:|---:|---:|
+| container | 64,825 | 64,825 | 7,188 | 7,188 | 85,048 | 85,048 |
+| local-table | 2,828 | 2,828 | 7,700 | 7,700 | 85,712 | 85,712 |
+| lookup | 8,684 | 8,684 | 23,016 | 23,016 | 99,980 | 99,980 |
+| matrix | 9,278 | 9,278 | 6,724 | 6,724 | 87,960 | 87,960 |
+| moves | 44,543 | 44,543 | 6,812 | 6,812 | 84,192 | 84,192 |
+| sieve | 1,040,000 | 1,040,000 | 6,944 | 6,944 | 92,044 | 92,044 |
+| strings | 995,912 | 995,912 | 7,104 | 7,104 | 84,076 | 84,076 |
+| text-scan | 375,406 | 375,406 | 7,284 | 7,284 | 84,776 | 84,776 |
+
+### Compiler cost (03-04, ST-13; no threshold)
+
+- Release `clc` built in the SDK at `ee3d8207`
+  (`cargo build --release --bin clc`): sha256
+  `6a0a2ec4bb0389e685804a3781adf0501a944e7625e4a90307c3339b1832485e`. It
+  is the same binary `make dist` stages.
+- Commands (SDK, repository root, script `build/tmp/p722/cost.sh`):
+  `python3 tools/perf/compile_time.py run --clc target/release/clc --label
+  g2-compile-head --out build/perf/g2/compile-head-final.json`, then
+  `compile_time.py compare build/perf/g2/compile-base.json
+  build/perf/g2/compile-head-final.json`, and the same with `--metric
+  median_cpu_ns`. Corpus: 19 compile and 118 compile-fail fixtures exit
+  nonzero as expected, the same as base.
+- **Same-day control.** The baseline was measured on 2026-12-13. Release
+  `clc` was rebuilt at `e274d5bc` in a scratch worktree (since removed) and
+  reproduced the baseline binary exactly (sha256 `70aac29f…38fd`). It was then
+  measured in the same session: `build/perf/g2/compile-base-control.json`
+  (script `build/tmp/p722/basectl.sh`). Against the Dec 13 document, the same
+  binary is about 7-12% slower in CPU on the large workloads today: host
+  drift. Peak RSS matches within 2%. The column "Δ CPU vs control" is the
+  like-for-like figure.
+- **Discarded run.** A first head run at 16:37 overlapped another project's
+  test suite (load ~10 on 4 CPUs). Its documents are in
+  `build/tmp/p722/loaded/` and are not used. The recorded head and control
+  runs started with no other-project test process and a 1-minute load ≤ 1.5.
+- Workloads under ~15 ms swing ±30% between runs of the same binary (for
+  example, matrix or local-table between base and control). Read the
+  benchmark rows as noise-level.
+
+| Workload | Base ms | Head ms | Δ wall | Δ CPU vs control | Base peak RSS KB | Head peak RSS KB | Δ RSS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| benchmark/calibration | 5.2 | 6.0 | +14.6% | +21.8% | 17,360 | 17,396 | +0.2% |
+| benchmark/container | 10.1 | 12.0 | +18.8% | +7.4% | 17,412 | 17,396 | -0.1% |
+| benchmark/local-table | 5.7 | 7.3 | +28.0% | -20.7% | 17,360 | 17,396 | +0.2% |
+| benchmark/lookup | 11.5 | 22.2 | +93.7% | +50.3% | 17,360 | 17,396 | +0.2% |
+| benchmark/matrix | 7.7 | 7.7 | -0.4% | -30.9% | 17,360 | 17,396 | +0.2% |
+| benchmark/moves | 7.3 | 10.1 | +39.1% | +23.8% | 17,360 | 17,396 | +0.2% |
+| benchmark/sieve | 11.9 | 17.8 | +48.9% | +33.3% | 17,360 | 17,396 | +0.2% |
+| benchmark/strings | 6.5 | 11.0 | +69.7% | +34.1% | 17,360 | 17,396 | +0.2% |
+| benchmark/text-scan | 7.5 | 11.3 | +49.8% | +31.2% | 17,360 | 17,396 | +0.2% |
+| corpus | 490.3 | 560.2 | +14.3% | +6.2% | 17,420 | 17,448 | +0.2% |
+| generated/calls-4000 | 181.7 | 203.8 | +12.2% | +21.6% | 29,916 | 37,092 | +24.0% |
+| generated/deep-chain-5000 | 217.3 | 257.8 | +18.6% | +7.5% | 37,020 | 36,860 | -0.4% |
+| generated/deep-chain-reversed-5000 | 214.0 | 298.8 | +39.6% | +14.0% | 37,208 | 36,988 | -0.6% |
+| generated/deep-diamond-20 | 7.2 | 6.6 | -7.6% | +1.1% | 18,156 | 18,268 | +0.6% |
+| generated/deep-ring-5000 | 252.5 | 348.8 | +38.1% | +33.1% | 51,392 | 57,268 | +11.4% |
+| generated/deep-tree-2 | 4.7 | 5.4 | +14.9% | +26.0% | 18,156 | 18,216 | +0.3% |
+| generated/deep-wrapped-64 | 638.7 | 514.6 | -19.4% | -25.6% | 18,156 | 20,844 | +14.8% |
+| generated/functions-1000 | 56.7 | 78.6 | +38.7% | +30.6% | 18,156 | 25,060 | +38.0% |
+| generated/functions-2000 | 110.3 | 153.4 | +39.1% | +27.4% | 28,036 | 42,028 | +49.9% |
+| generated/functions-4000 | 213.3 | 307.9 | +44.4% | +30.6% | 47,612 | 76,380 | +60.4% |
+| generated/functions-8000 | 428.9 | 620.8 | +44.8% | +33.3% | 87,296 | 144,992 | +66.1% |
+| generated/locals-4000 | 340.6 | 432.2 | +26.9% | +16.2% | 31,572 | 37,264 | +18.0% |
+| generated/mixed-4000 | 654.9 | 833.3 | +27.2% | +14.3% | 68,692 | 105,940 | +54.2% |
+| generated/statements-4000 | 69.7 | 90.1 | +29.3% | +27.6% | 20,388 | 25,112 | +23.2% |
+| real/boing | 26.2 | 32.3 | +23.2% | +9.5% | 17,360 | 17,396 | +0.2% |
+| real/exec-demo | 32.4 | 39.5 | +21.8% | +10.4% | 17,364 | 17,400 | +0.2% |
+| real/gui | 30.3 | 36.7 | +21.2% | +18.1% | 17,368 | 17,404 | +0.2% |
+| real/imageviewer | 67.1 | 76.9 | +14.6% | +7.0% | 17,368 | 17,404 | +0.2% |
+| real/services | 13.1 | 15.1 | +14.9% | +31.7% | 17,368 | 17,404 | +0.2% |
+| real/workbench | 30.0 | 33.8 | +12.6% | +22.6% | 17,368 | 17,404 | +0.2% |
+
+- **Wrapper workload.** `python3 build/perf/g2/g2cost.py target/release/clc
+  build/perf/g2/wrappers-head.json` was run in the SDK with five runs per
+  compiler. The source is unchanged (sha256 `ef9a7666…5e9f`), and so is the
+  emitted C: `ce97621b…a6c` from base, control and head alike. Every exit
+  code is `[0]`, and the program exits 0. This is the "equal output first"
+  check.
+
+| Wrappers | `clc` sha256 | Median ms (min-max) | CPU median ms | Peak RSS KB |
+|---|---|---:|---:|---:|
+| base, 2026-12-13 (`wrappers-base.json`) | `70aac29f…` | 2,695.9 (2,659.5-2,774.1) | 2,693.5 | 258,052 |
+| control, same day (`wrappers-base-control.json`) | `70aac29f…` | 2,847.8 (2,819.1-2,931.0) | 2,824.5 | 258,416 |
+| head (`wrappers-head.json`) | `6a0a2ec4…` | 3,304.1 (3,264.7-3,381.8) | 3,281.4 | 401,964 |
+
+  Head against base: wall +22.6%, CPU +21.8%, peak RSS +55.8%. Head against
+  the same-day control: CPU +16.2%, peak RSS +55.6%.
+- **Reading.** No threshold applies (AR-08). Excluding the noise-level
+  benchmark rows, the like-for-like CPU cost ranges from +1% to +33%; the
+  exception is `deep-wrapped-64`, which is 26% faster. Peak RSS grows
+  with function count: +38% at 1,000 generated functions, +66% at 8,000, and
+  +56% on the wrapper workload. The small workloads (the benchmarks, the
+  `real/*` programs and the corpus files, all near the ~17 MB process floor)
+  are unchanged in RSS.
+
+Document hashes (sha256): `compile-head-final.json` `ca6b17c2…7f22`,
+`compile-base-control.json` `aaac0892…67ca`, `wrappers-head.json`
+`476eb944…30c6`, `wrappers-base-control.json` `359ae79f…e2be`.
+
+### Warm workspace
+
+- In the SDK (script `build/tmp/p722/ws.sh`), `cargo test --workspace
+  --no-run` ran first. `cargo test --workspace --quiet` was then timed with
+  `date +%s.%N`, the same method as the baseline. The run started with a
+  1-minute load of 1.68 and no other-project test process. The load sampler
+  (`build/tmp/p722/ws-load.log`) saw no such process during the run. Load
+  was 4-10 throughout, consistent with the suite's own parallelism.
+- **993.3 s wall** (baseline 712.5 s, +39.4%), **6,190 passed, 0 failed, 11
+  ignored** (baseline 5,758 / 0 / 4). That is 432 more tests than the
+  baseline, from the spec suites added during G2.
+- Test binaries: 205 executables (`--no-run`), 207 result blocks including
+  doc-tests. The baseline recorded 196. The 3 `vamos` failures in
+  `editor_sources_spec_test` that this host sometimes shows did not occur
+  in this run.
+- Log: `build/tmp/p722/ws-test.log`.
+
+### Final emission evidence (03-03, 03-04)
+
+- `make emission-diff BASE=c84cfc85`: base `clc` sha256 `82acb59f…8930`, head
+  `c651107c…30d1`. **2,133 jobs (default 948, drop-helpers 948, json 237):
+  2,133 identical, 0 differing, 0 panics, 0 signal or timeout failures.** No
+  corpus program differs against the frozen corrected reference, so no
+  correction attribution is needed. The extracted embedded-program
+  comparison (`cdiff.py`) was not re-run here. At `7460ce55` it showed only
+  the #333 initializer.
+- `make emission-diff BASE=e274d5bc`: base `clc` sha256 `ace79a6d…c554`.
+  **2,133 jobs: 2,129 identical, 4 differing, 0 panics, 0 signal or
+  timeout failures.** The target exits 2, as it does for any difference.
+
+| File | Profile | Helper mode | Difference |
+|---|---|---|---|
+| `examples/amiga/message-drop.clo` | hosted-amiga | default | line 8919 `goto __cl_c2` → `goto __cl_c3` |
+| `examples/amiga/message-drop.clo` | hosted-amiga | drop-helpers | same line |
+| `examples/amiga/message-drop.clo` | hosted-amiga-13 | default | same line |
+| `examples/amiga/message-drop.clo` | hosted-amiga-13 | drop-helpers | same line |
+
+  A full `diff` of each job (`build/perf/g2/base-clc` against the head
+  debug `clc`; script `build/tmp/p722/md.sh`) shows this one line is the
+  whole difference. These are the same 4 jobs the phase 4 checkpoint and the
+  phase 6 audit classified as #303: the rung of the `pending` scope continues
+  at the function scope's rung instead of the sibling `freed` scope's.
+  Nothing else differs.
+
+### Package layout
+
+- `make dist` (`VERSION` 1.5.0, `cargo build --release --workspace` in the
+  SDK), then `make dist-verify` → `package: verified build/dist`. Nothing is
+  published. The previous local candidate (2026-12-12) is kept in
+  `build/tmp/p722/pre-dist/`.
+
+| Asset | Bytes | sha256 (`SHA256SUMS`) |
+|---|---:|---|
+| `clorraine-1.5.0-x86_64-linux.tar.gz` | 9,300,445 | `0034b350db0830833a4f17afa3e5dbcaa177eadb6ab6c77b081adfd817cef790` |
+| `clorraine-1.5.0-x86_64-windows.zip` | 12,791,916 | `487b54b2e62b707816925c46ec2566386fa7820143a6109e45705d0ac344a0a9` |
+| `install.sh` | 83,842 | `b7979793c403f28516f6198b4c67099e0e3570a9933c07ed1aee50909b5b7e9e` |
+| `install.ps1` | 123,693 | `9ea3b045bc20bcba3f3d0f679c947409f24e298a22a9ba495cd9ab5006b052fd` |
+
+- Layout: Linux `clorraine-1.5.0-x86_64-linux/{LICENSE, LICENSE-EXCEPTION.md,
+  NOTICE, THIRD_PARTY_NOTICES.md, README.md, bin/{clc, clorraine,
+  clorraine-lsp}}`. Windows: the same files with `bin/*.exe`.
+- Staged binaries (sha256, bytes):
+
+| Binary | Bytes | sha256 |
+|---|---:|---|
+| `clc` | 9,982,064 | `6a0a2ec4…485e` |
+| `clorraine` | 10,423,544 | `aba883b5…6c8f` |
+| `clorraine-lsp` | 6,782,768 | `f0ad7ccd…d64b` |
+| `clc.exe` | 13,431,878 | `7194485b…1dce` |
+| `clorraine.exe` | 13,433,599 | `81f02891…7ead` |
+| `clorraine-lsp.exe` | 13,431,383 | `dea55506…2e69` |
+
+- For reference, the 2026-12-12 local candidate (commit not recorded) had
+  `clc` 8,833,808 bytes and `clc.exe` 11,365,463 bytes. The archives are
+  10.7% (Linux) and 18.8% (Windows) larger now.
+
+Known limitations: unchanged (measurement only; no code or behaviour change).
+- Compiler cost has no threshold (AR-07/AR-08); the growth is filed as #340
+  with a known-limitations row. The phase 6 audit measured the wrapper
+  workload at about 405 MB at `c84cfc85` too, so it predates the switch.
