@@ -4033,3 +4033,104 @@ Evidence (head: release `cb65dfc0…`, debug `7f9b0870…`):
   (`ir::place_spelling`, `Lowered::with_shadow`).
 
 Known limitations: unchanged (no user-visible behavior changed).
+
+## Task 6.2.5: releases spelled from planned recipes
+
+Every release the emitter writes, inline or in a generated helper body, now
+spells the recipe the plan built for the released value's type: the helper
+call when the recipe names a helper, the handle's planned deleter, the box
+helper, the struct's planned owned fields in declaration order, the fixed
+array's extents and element recipe, and a growable array's element recipe
+then its buffer. `needs_drop` and every `duplicable` call are gone from the
+backend.
+
+### Emitter (`drop.rs`, `program.rs`, `codegen.rs`, `test_support.rs`)
+
+- **Recipe spelling.** `emit_drop_expr(c, ty)` takes the plan's recipe for
+  the concrete type (`ActionPlan::recipe_of`) and spells it; parts (fields,
+  elements, the buffer) are spelled from the parent recipe's own ids. Every
+  call site was already gated by planned operations (6.2.3/6.2.4), so the
+  lookup only chooses the spelling; a type the plan built no recipe for
+  writes nothing. The expression form follows `Recipe::expression`.
+- **Helper bodies.** The struct and fixed-array helper inventory, its
+  prototypes, the collision set (`generated_helper_symbols`) and the bodies
+  come from `ActionPlan::helpers()` and the recipe each helper names; the
+  forced variant is the plan's (`CLORRAINE_FORCE_DROP_HELPERS=1` is read
+  once, by the driver). Box helper bodies spell the boxed element's recipe.
+- **Removed:** `needs_drop`, the emitter's helper plan (`DropPlan`,
+  `compute_drop_plan`, the drop-root walk, `lifted_root_bodies`,
+  `plan_node`, `node_cost`, the force switch), `deleter_symbol` over
+  `deleter_identities` (now the recipe's `Deleter`), `first_function_by_name`,
+  `instance_subst`, and the body index (`body_index`, `Emitter::bodies`). The
+  parameter-name lookup it served (`param_c_names`) reads the prepared
+  bodies' graphs instead.
+- **Plan before collection.** `Emitter::new` takes the plan, so the helper
+  symbols are reserved when the program tables are collected; with the plan
+  attached after collection an `ffi` declaration spelling a drop helper was
+  no longer rejected (`deep_type_walks_impl_test` caught it).
+- **Shadow recorder.** Its `needs_drop` test is gone without changing the
+  recorder: an event is a release that wrote text, and every written release
+  now has a recipe. The recorder itself goes in 6.2.6.
+- **Test support.** `drop_expr_texts` and `planned_drop_helpers` plan the
+  program themselves (`Lowered::action_plan(forced)`) and spell from that
+  plan; the spec tests' call shapes are unchanged. `test_support::body_index`
+  and its two implementation tests in `codegen_internals_impl_test` are
+  removed with the index. Consequence: ST-06's "the plan's helper inventory
+  is the printer's" (`concrete_actions_spec_test`) now compares the plan with
+  the plan's own inventory through the emitter; it passes trivially and is
+  pre-switch evidence (03-02 Switch).
+
+### Planner
+
+- `RecipeKind::Growable` gains `buffer`, the recipe of the `data` field
+  (the old emitter hard-coded `Buffer`). The verifier's recipe coverage
+  checks it against the declared field.
+- After bodies and initializers the plan builds the recipes the helpers
+  spell: every helper type and every boxed element (an unnameable deleter
+  there is a planning error, where the emitter used to panic), then every
+  other type the helper plan sized (needed by test support's queries; a
+  deleter they cannot name decides nothing). They are appended, so the ids
+  operations name are unchanged.
+- `ActionPlan::recipe_of(ty)` (a nullable type shares its non-null form's
+  recipe) and the facade method `Lowered::action_plan(forced)`.
+
+Facade: removed `Types::duplicable`, `Ownership::deleter_identities`,
+`own::DeleterRef` with its three members and the three `drops` count lines,
+and the rows no backend code uses any more: `Ownership::instances`,
+`Types::struct_type_params`, `own::lifted_needs_specialization`,
+`types::instance_bindings`, `borrow::is_view`. Added `ir` rows
+`Lowered::action_plan`, `ActionPlan::recipe_of`,
+`RecipeKind::Growable::buffer`. The non-IR part shrank.
+
+### Evidence
+
+Head: release `76d9190c…`, debug `c1ae96a9…`.
+
+- `make emission-diff BASE=c84cfc85`: 2,133 jobs (default 948,
+  drop-helpers 948, json 237), 2,133 identical, 0 differing, 0 panics.
+- Embedded C vs `clc-release-c84cfc85` (`cdiff.py`, both helper modes):
+  10,662 jobs (5,331 programs x ordinary and forced), 0 differ.
+- Frozen sweeps with the debug head, both helper modes, comparison on:
+  embedded 10,662 (0: 6,436, 1: 4,226), 0 failing, 0 verifier reports;
+  corpus 2,133 (0: 587, 1: 1,537, 2: 9) and fuzz 0-255 2,048 (0: 1,536,
+  1: 512), 0 internal errors; all match the frozen rows (the 8 embedded jobs
+  over 10,654 are the implementation-test programs added in 6.2.4).
+- `make drop-helpers` (SDK container, forced helpers): ASan
+  `codegen_run_spec_test` 54/54, `corpus_spec_test` 6/6,
+  `array_value_integrity_spec_test` 42/42, `deep_type_walks_spec_test`
+  76/76, `run_fault_spec_test` 6/6, `fuzz-smoke` 30 cases 0 failures,
+  `corpus-amiga` all match, `run-fault-amiga` 16 + 15 faults match: all legs
+  passed.
+- Debug and `--release`: ST-05 15/15, ST-12 75/75, `ir_verifier_spec_test`
+  26/26, `cleanup_shapes_runtime_spec_test` 6/6 (1 ignored),
+  `backend_boundary_spec_test` 67/67, `codegen_run_spec_test` 54/54,
+  `corpus_spec_test` 6/6, `deep_type_walks_spec_test` 76/76,
+  `array_value_integrity_spec_test` 42/42; `drop_boundary_spec_test` 10/11.
+- `drop_boundary_spec_test` (ST-11): only
+  `every_record_row_has_a_backend_consumer` is red, on
+  `ir::place_spelling` and `Lowered::with_shadow` (6.2.6). The three
+  `drops` tests are green.
+- `cargo test --workspace --no-fail-fast` (debug): 6,131 passed, 4 failed,
+  11 ignored: `editor_sources_spec_test` 3 (`vamos`) and the ST-11 row above.
+
+Known limitations: unchanged (no user-visible behavior changed).

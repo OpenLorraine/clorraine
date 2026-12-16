@@ -5,8 +5,9 @@
 //! types and box contents, independently of how the plan built its recipes:
 //! a handle recipe must call the deleter the handle's declaration names, a
 //! struct recipe must release exactly the fields whose types own something,
-//! in declaration order, a fixed or growable array its owning element, and a
-//! box its owning content, each by a recipe of that child's own type. A
+//! in declaration order, a fixed or growable array its owning element, a
+//! growable array also its buffer field, and a box its owning content, each
+//! by a recipe of that child's own type. A
 //! recipe reached again (a recursive type through a box or a growable array)
 //! is checked once, and the rest of its siblings are still checked.
 
@@ -152,8 +153,16 @@ impl<'a> Coverage<'a> {
                 TyKind::Box(inner) => child(inner, *element),
                 _ => false,
             },
-            RecipeKind::Growable { element, .. } => match &ty.kind {
-                TyKind::Struct(name, args) if name == "Array" && args.len() == 1 => child(&args[0], *element),
+            // The elements, then the buffer field that holds them.
+            RecipeKind::Growable { element, buffer, .. } => match &ty.kind {
+                TyKind::Struct(name, args) if name == "Array" && args.len() == 1 => {
+                    let data = self
+                        .types
+                        .struct_fields(name)
+                        .and_then(|fields| fields.iter().find(|(field, _)| field == "data"))
+                        .map(|(_, declared)| declared.clone());
+                    child(&args[0], *element) && data.is_some_and(|data| child(&data, Some(*buffer)))
+                }
                 _ => false,
             },
             RecipeKind::FixedArray { extents, element, .. } => match &ty.kind {

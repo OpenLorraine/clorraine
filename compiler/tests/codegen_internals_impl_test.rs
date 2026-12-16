@@ -12,7 +12,6 @@ use clc::ast::ScalarType;
 use clc::backend::{Lowered, Reports, Types};
 use clc::codegen::test_support;
 use clc::diag::Diagnostics;
-use clc::ir::Builder;
 use clc::profile::Profile;
 use clc::types::{Ty, TyKind, TypeTable};
 
@@ -35,50 +34,7 @@ fn with_program<R: Send + 'static>(
     })
 }
 
-// The body index.
-
-#[test]
-fn the_body_index_keys_by_module_and_keeps_the_first_record() {
-    // A speculative loop pass can lower one body twice; the index must
-    // keep the first record, exactly like the linear scan it replaced.
-    let mut first = Builder::new("same", Vec::new(), Ty::void()).finish();
-    first.module = "a".to_owned();
-    let mut duplicate = Builder::new("same", Vec::new(), Ty::void()).finish();
-    duplicate.module = "a".to_owned();
-    let mut other_module = Builder::new("same", Vec::new(), Ty::void()).finish();
-    other_module.module = "b".to_owned();
-    let functions = vec![first, duplicate, other_module];
-
-    let index = test_support::body_index(&functions);
-
-    assert_eq!(
-        index,
-        vec![("a".to_owned(), "same".to_owned(), 0), ("b".to_owned(), "same".to_owned(), 2)],
-        "a duplicate record must not win"
-    );
-}
-
-#[test]
-fn a_lifted_lambda_body_never_shadows_a_declared_body() {
-    // Lifted lambdas carry the IR name `cl_lambda_<site>` and are emitted
-    // through their own path, so they must not claim a declaration slot.
-    let mut lifted = Builder::new("cl_lambda_0", Vec::new(), Ty::void()).finish();
-    lifted.module = "a".to_owned();
-    lifted.lambda_site = Some(0);
-    let mut declared = Builder::new("cl_lambda_0", Vec::new(), Ty::void()).finish();
-    declared.module = "a".to_owned();
-    let functions = vec![lifted, declared];
-
-    let index = test_support::body_index(&functions);
-
-    assert_eq!(
-        index,
-        vec![("a".to_owned(), "cl_lambda_0".to_owned(), 1)],
-        "the declared body must win even when the lifted body is first"
-    );
-}
-
-// The drop plan.
+// The release recipes.
 
 #[test]
 fn the_expression_form_is_absent_in_both_modes_where_the_inline_form_has_none() {

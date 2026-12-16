@@ -73,6 +73,15 @@ impl<'a> Lowered<'a> {
         Sources(self.sources)
     }
 
+    /// The program prepared and planned with the ordinary or, when `forced`
+    /// is set, the forced helper inventory, for the backend's test support,
+    /// which spells releases without the driver; `None` when preparation or
+    /// planning fails.
+    pub fn action_plan(&self, forced: bool) -> Option<ir::ActionPlan> {
+        let program = crate::ir::concrete::prepare(self.loaded, self.sema, self.ownership).ok()?;
+        crate::ir::actions::plan(self.loaded, self.sema, self.ownership, &program, forced).ok()
+    }
+
     /// A constant folder for declarations of `module`.
     pub fn consts(&self, module: &'a load::Module) -> Consts<'a> {
         let folder = crate::consts::ConstFolder::new(&self.sema.table, module, self.loaded);
@@ -141,11 +150,6 @@ impl<'a> Ownership<'a> {
         &self.0.functions
     }
 
-    /// The function instances to emit.
-    pub fn instances(&self) -> &'a [ir::Instance] {
-        self.0.monomorphization.instances()
-    }
-
     /// The struct instances to emit.
     pub fn struct_instances(&self) -> &'a [ir::StructInstance] {
         self.0.monomorphization.struct_instances()
@@ -170,11 +174,6 @@ impl<'a> Ownership<'a> {
     /// expression address.
     pub fn init_lambdas(&self) -> &'a BTreeMap<usize, usize> {
         &self.0.init_lambdas
-    }
-
-    /// The resolved deleter of each handle type, by handle name.
-    pub fn deleter_identities(&self) -> &'a BTreeMap<String, own::DeleterRef> {
-        &self.0.deleter_identities
     }
 }
 
@@ -226,19 +225,9 @@ impl<'a> Types<'a> {
         Self(table)
     }
 
-    /// Whether a value of `ty` is copied rather than moved.
-    pub fn duplicable(&self, ty: &types::Ty) -> bool {
-        self.0.duplicable(ty)
-    }
-
     /// The fields of struct `name`.
     pub fn struct_fields(&self, name: &str) -> Option<&'a [(String, types::Ty)]> {
         self.0.struct_fields(name)
-    }
-
-    /// The type parameters of struct `name`.
-    pub fn struct_type_params(&self, name: &str) -> Option<&'a [String]> {
-        self.0.struct_type_params(name)
     }
 
     /// The size of `ty` in bytes, when known.
@@ -405,7 +394,6 @@ pub mod types {
     pub use crate::types::Ty;
     pub use crate::types::TyKind;
     pub use crate::types::index_element;
-    pub use crate::types::instance_bindings;
     pub use crate::types::int_literal_value;
     pub use crate::types::is_float_scalar;
     pub use crate::types::is_integer_scalar;
@@ -470,21 +458,11 @@ pub mod load {
 pub mod own {
     pub use crate::own::HookCallback;
     pub use crate::own::HookWrapper;
-    pub use crate::own::program::DeleterRef;
     pub use crate::own::OperandClass;
 
     /// Which operands must be pinned to keep their order.
     pub fn pin_positions(classes: &[OperandClass]) -> Vec<bool> {
         crate::own::pin_positions(classes)
-    }
-
-    /// Whether a lifted lambda needs a specialization per instance.
-    pub fn lifted_needs_specialization(
-        function: &super::ir::Function,
-        decl: &super::ast::FuncDecl,
-        closures: &std::collections::BTreeMap<usize, super::sema::ClosureSite>,
-    ) -> bool {
-        crate::own::lifted_needs_specialization(function, decl, closures)
     }
 }
 
@@ -518,7 +496,6 @@ pub mod token {
 
 /// View and lend classification.
 pub mod borrow {
-    pub use crate::borrow::is_view;
     pub use crate::borrow::is_view_like;
 }
 

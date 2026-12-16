@@ -21,24 +21,21 @@
 # count view ir 4
 # count constructor printer 1
 # count constructor ir 2
-# count method drops 2
 # count method order 3
-# count method printer 17
+# count method printer 16
 # count method ir 12
-# count function order 2
-# count function printer 24
+# count function order 1
+# count function printer 22
 # count function ir 3
-# count raw drops 1
 # count raw order 5
 # count raw printer 52
 # count raw ir 87
 # count variant order 4
 # count variant printer 96
 # count variant ir 184
-# count member drops 3
 # count member order 17
 # count member printer 203
-# count member ir 383
+# count member ir 385
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -54,6 +51,7 @@ constructor printer backend::Types::new
 method printer backend::Consts::enum_member_values
 method printer backend::Lowered::consts
 method printer backend::Lowered::modules
+method ir backend::Lowered::action_plan
 method ir backend::Lowered::ownership
 method printer backend::Lowered::sema
 method ir backend::Lowered::sources
@@ -62,11 +60,9 @@ method printer backend::Modules::has_module
 method printer backend::Modules::module
 method printer backend::Modules::modules
 method ir backend::Ownership::boxes
-method drops backend::Ownership::deleter_identities
 method ir backend::Ownership::functions
 method order backend::Ownership::hook_wrappers
 method printer backend::Ownership::init_lambdas
-method ir backend::Ownership::instances
 method ir backend::Ownership::lifted_specializations
 method ir backend::Ownership::struct_instances
 method ir backend::Reports::push
@@ -78,13 +74,11 @@ method ir backend::Lowered::shadow
 method ir backend::Lowered::with_shadow
 method ir backend::Sources::location
 method ir backend::Sources::path
-method drops backend::Types::duplicable
 method printer backend::Types::enum_backing
 method printer backend::Types::instance_field
 method printer backend::Types::is_overlay
 method printer backend::Types::size_of
 method printer backend::Types::struct_fields
-method printer backend::Types::struct_type_params
 
 raw printer backend::ast::Arg
 raw printer backend::ast::AssignOp
@@ -437,7 +431,6 @@ member printer backend::ast::WhileStmt::body
 member printer backend::ast::WhileStmt::condition
 member printer backend::ast::WhileStmt::span
 
-function printer backend::borrow::is_view
 function printer backend::borrow::is_view_like
 
 raw ir backend::diag::Diagnostic
@@ -736,9 +729,7 @@ member printer backend::load::Module::imports
 member printer backend::load::Module::items
 member printer backend::load::Module::name
 
-function order backend::own::lifted_needs_specialization
 function order backend::own::pin_positions
-raw drops backend::own::DeleterRef
 raw order backend::own::HookCallback
 raw order backend::own::HookWrapper
 raw order backend::own::OperandClass
@@ -746,9 +737,6 @@ variant order backend::own::OperandClass::Effect
 variant order backend::own::OperandClass::Read
 variant order backend::own::OperandClass::Stable
 variant order backend::own::OperandClass::Trap
-member drops backend::own::DeleterRef::ffi
-member drops backend::own::DeleterRef::module
-member drops backend::own::DeleterRef::name
 member order backend::own::HookCallback::arg
 member order backend::own::HookCallback::closure
 member order backend::own::HookCallback::hook_id
@@ -796,7 +784,6 @@ variant printer backend::token::Radix::Hex
 
 function printer backend::types::contains_param
 function printer backend::types::index_element
-function printer backend::types::instance_bindings
 function printer backend::types::int_literal_value
 function printer backend::types::is_float_scalar
 function printer backend::types::is_integer_scalar
@@ -1113,6 +1100,8 @@ member ir backend::ir::ActionPlan::initializers_mut
 
 member ir backend::ir::ActionPlan::module_releases
 
+member ir backend::ir::ActionPlan::recipe_of
+
 member ir backend::ir::ActionPlan::recipes
 
 member ir backend::ir::ArmPlan::arm
@@ -1336,6 +1325,8 @@ member ir backend::ir::RecipeKind::FixedArray::element
 member ir backend::ir::RecipeKind::FixedArray::extents
 
 member ir backend::ir::RecipeKind::FixedArray::ty
+
+member ir backend::ir::RecipeKind::Growable::buffer
 
 member ir backend::ir::RecipeKind::Growable::element
 

@@ -26,7 +26,7 @@ mod recipes;
 mod stores;
 mod temps;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 pub use conditionals::{deepest_field, field_work_position, FieldRange};
@@ -453,6 +453,7 @@ pub struct ActionPlan {
     initializers: Vec<InitializerPlan>,
     module_releases: Vec<(String, Vec<SlotId>)>,
     recipes: Vec<Recipe>,
+    index: HashMap<Ty, RecipeId>,
     helpers: Vec<HelperKey>,
     forms: ParameterForms,
 }
@@ -527,6 +528,18 @@ impl ActionPlan {
     /// Every recipe, indexed by [`RecipeId`].
     pub fn recipes(&self) -> &[Recipe] {
         &self.recipes
+    }
+
+    /// The recipe the plan built for the concrete type `ty`, the one every
+    /// planned release of a value of that type names; a nullable type shares
+    /// its non-null form's recipe. `None` when the plan built none: the
+    /// program releases no value of the type.
+    pub fn recipe_of(&self, ty: &Ty) -> Option<RecipeId> {
+        self.index.get(ty).copied().or_else(|| {
+            ty.nullable
+                .then(|| Ty { kind: ty.kind.clone(), nullable: false })
+                .and_then(|plain| self.index.get(&plain).copied())
+        })
     }
 
     /// The generated release helpers: structs first, then fixed arrays, each
@@ -623,6 +636,7 @@ pub fn plan(
         bodies.push(planner.plan()?);
     }
     let planned = initializers::plan(loaded, sema, ownership, &builder, &mut table)?;
+    sized_recipes(ownership, &builder, &mut table)?;
     let forms = parameter_forms(types, loaded, ownership, program);
     for (body, plan) in program.bodies().iter().zip(&bodies) {
         let graph = &ownership.functions[body.function()];
@@ -641,9 +655,42 @@ pub fn plan(
         initializers: planned.initializers,
         module_releases: planned.modules,
         recipes: table.recipes,
+        index: table.index,
         helpers: table.helpers,
         forms,
     })
+}
+
+/// Builds, after every body and initializer, the recipes the generated
+/// helpers spell: every type released through a helper and every boxed
+/// element, whose helper bodies the unit writes whether or not a planned
+/// operation names them, then every other type the helper plan sized.
+///
+/// # Errors
+///
+/// A helper or boxed element that holds a handle whose deleter cannot be
+/// named is a planning error.
+fn sized_recipes(ownership: &OwnershipOutput, builder: &recipes::Builder<'_>, table: &mut recipes::RecipeTable) -> Result<(), PlanningError> {
+    let helpers: Vec<Ty> = table.sized.iter().filter(|(_, helper)| *helper).map(|(ty, _)| ty.clone()).collect();
+    let boxes = ownership.monomorphization.boxes().iter().filter(|ty| !types::contains_param(ty) && !ty.is_unknown());
+    for ty in helpers.iter().chain(boxes) {
+        builder.recipe(table, ty);
+        if let Some(handle) = table.missing_deleter.take() {
+            return Err(PlanningError {
+                function: format!("the release helper of {}", ty.display()),
+                site: None,
+                message: format!("the handle {handle} has no deleter to release it with"),
+            });
+        }
+    }
+    let rest: Vec<Ty> = table.sized.iter().filter(|(_, helper)| !*helper).map(|(ty, _)| ty.clone()).collect();
+    for ty in &rest {
+        builder.recipe(table, ty);
+        // A type no operation releases and no helper spells is never
+        // written: a deleter it cannot name decides nothing.
+        table.missing_deleter = None;
+    }
+    Ok(())
 }
 
 /// The passing-form table of a program: every struct type it declares or

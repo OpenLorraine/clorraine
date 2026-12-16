@@ -792,11 +792,12 @@ impl<'a> Emitter<'a> {
             self.push(&format!("static inline void *cl_box_alloc__{key}(void);"));
             self.push(&format!("static inline void cl_box_drop__{key}(void *__cl_box);"));
         }
-        for (key, ty) in &struct_helpers {
+        for (key, recipe) in &struct_helpers {
+            let ty = self.recipe_type(*recipe);
             self.push(&format!("static inline int cl_drop__{key}({} *__cl_p);", c_type(ty, self.types)));
         }
-        for (key, ty) in &array_helpers {
-            let parameter = decayed_array_parameter(ty, "__cl_p", self.types);
+        for (key, recipe) in &array_helpers {
+            let parameter = decayed_array_parameter(self.recipe_type(*recipe), "__cl_p", self.types);
             self.push(&format!("static inline int cl_drop_arr__{key}({parameter});"));
         }
         self.push("");
@@ -816,24 +817,22 @@ impl<'a> Emitter<'a> {
             self.push("}");
             self.push("");
         }
-        for (key, ty) in &struct_helpers {
-            let TyKind::Struct(name, args) = &ty.kind else {
-                continue;
-            };
+        for (key, recipe) in &struct_helpers {
+            let ty = self.recipe_type(*recipe);
             self.push(&format!("static inline int cl_drop__{key}({} *__cl_p)", c_type(ty, self.types)));
             self.push("{");
             let outer = std::mem::replace(&mut self.used_names, BTreeSet::from(["__cl_p".to_owned()]));
-            self.emit_struct_drop("(*__cl_p)", name, args);
+            self.emit_struct_helper_body("(*__cl_p)", *recipe);
             self.used_names = outer;
             self.push("    return 0;");
             self.push("}");
             self.push("");
         }
-        for (key, ty) in &array_helpers {
-            let TyKind::Array { element, extents } = &ty.kind else {
+        for (key, recipe) in &array_helpers {
+            let Some((element, extents)) = self.array_helper_parts(*recipe) else {
                 continue;
             };
-            let parameter = decayed_array_parameter(ty, "__cl_p", self.types);
+            let parameter = decayed_array_parameter(self.recipe_type(*recipe), "__cl_p", self.types);
             self.push(&format!("static inline int cl_drop_arr__{key}({parameter})"));
             self.push("{");
             let outer = std::mem::replace(&mut self.used_names, BTreeSet::from(["__cl_p".to_owned()]));
@@ -841,10 +840,10 @@ impl<'a> Emitter<'a> {
             for (level, (index, extent)) in indices.iter().zip(extents).enumerate() {
                 let indent = "    ".repeat(level + 1);
                 self.push(&format!("{indent}usize {index} = 0;"));
-                self.push(&format!("{indent}while ({index} < {}) {{", extent.unwrap_or(0)));
+                self.push(&format!("{indent}while ({index} < {extent}) {{"));
             }
             let place: String = std::iter::once("__cl_p".to_owned()).chain(indices.iter().map(|index| format!("[{index}]"))).collect();
-            self.emit_drop_expr(&place, element);
+            self.emit_element_release(&place, element);
             for (level, index) in indices.iter().enumerate().rev() {
                 let indent = "    ".repeat(level + 1);
                 self.push(&format!("{indent}    {index} = {index} + 1;"));

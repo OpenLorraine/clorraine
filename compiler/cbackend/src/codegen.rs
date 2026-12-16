@@ -112,12 +112,6 @@ pub(super) struct Emitter<'a> {
     out: String,
     /// User functions keyed by `(module, name)`.
     functions: BTreeMap<(String, String), FuncInfo<'a>>,
-    /// Lowered bodies keyed by module and function name.
-    ///
-    /// The drop plan looks a body up once per generic instance. A linear scan
-    /// of every body would make a program with many functions quadratic, so
-    /// the index is built once alongside the other program tables.
-    bodies: BTreeMap<String, BTreeMap<String, &'a ir::Function>>,
     /// C identifiers the profile runtime and generated helpers already use.
     ///
     /// A user declaration normally emits `cl_<module>_<name>`. When that
@@ -190,6 +184,9 @@ pub(super) struct Emitter<'a> {
     /// The position of each generic instance's prepared body, by declared
     /// name and symbol key.
     instance_bodies: BTreeMap<(String, String), usize>,
+    /// The lowered graph of each declared or generic function the prepared
+    /// program writes, by module and name: the first prepared body wins.
+    body_graphs: BTreeMap<(String, String), usize>,
     /// The plan of the prepared body last opened: its parameter forms and
     /// hidden result.
     pub(super) body_plan: Option<&'a BodyPlan>,
@@ -457,8 +454,6 @@ pub(super) struct Emitter<'a> {
     /// The struct definitions this unit emits, in definition order, built
     /// once on first use.
     struct_unit_cache: std::cell::OnceCell<Vec<program::StructUnit>>,
-    /// The drop helpers this unit emits, planned once on first use.
-    drop_plan_cache: std::cell::OnceCell<drop::DropPlan>,
 }
 
 /// The runtime alias record of one conditional store's saved destination.
@@ -498,8 +493,7 @@ pub fn emit(
     profile: Profile,
     reports: Reports<'_>,
 ) -> String {
-    let mut emitter = Emitter::new(program, concrete.bodies(), plan.bodies(), plan.forms(), profile, reports);
-    emitter.action = Some(plan);
+    let emitter = Emitter::new(program, concrete.bodies(), plan.bodies(), Some(plan), plan.forms(), profile, reports);
     emitter.run()
 }
 
@@ -520,8 +514,7 @@ pub fn emit_shadowed(
     let Some(expected) = program.shadow() else {
         return (emit(program, concrete, plan, profile, reports), Vec::new());
     };
-    let mut emitter = Emitter::new(program, concrete.bodies(), plan.bodies(), plan.forms(), profile, reports);
-    emitter.action = Some(plan);
+    let mut emitter = Emitter::new(program, concrete.bodies(), plan.bodies(), Some(plan), plan.forms(), profile, reports);
     emitter.shadow = Some(shadow::Recorder::new(omit));
     let (text, recorder) = emitter.run_recorded();
     let actual = recorder.map(shadow::Recorder::finish).unwrap_or_default();
@@ -529,18 +522,26 @@ pub fn emit_shadowed(
 }
 
 impl<'a> Emitter<'a> {
-    /// Collects the program facts the emitter reads repeatedly.
+    /// Collects the program facts the emitter reads repeatedly; the
+    /// program's plan names the release helpers whose symbols the unit
+    /// reserves.
     fn new(
         program: Lowered<'a>,
         concrete: &'a [ConcreteBody],
         plans: &'a [BodyPlan],
+        action: Option<&'a ActionPlan>,
         forms: &'a ParameterForms,
         profile: Profile,
         reports: Reports<'a>,
     ) -> Self {
         let mut declared_bodies = BTreeMap::new();
         let mut instance_bodies = BTreeMap::new();
+        let mut body_graphs = BTreeMap::new();
         for (position, body) in concrete.iter().enumerate() {
+            let graph = &program.ownership().functions()[body.function()];
+            if graph.lambda_site.is_none() {
+                body_graphs.entry((graph.module.clone(), graph.name.clone())).or_insert(body.function());
+            }
             match body.origin() {
                 ir::Origin::Declared { module, name } => {
                     declared_bodies.entry((module.clone(), name.clone())).or_insert(position);
@@ -566,7 +567,6 @@ impl<'a> Emitter<'a> {
             profile,
             out: String::new(),
             functions: BTreeMap::new(),
-            bodies: BTreeMap::new(),
             reserved_symbols: BTreeSet::new(),
             user_symbols: BTreeSet::new(),
             generic_prefixes: BTreeSet::new(),
@@ -585,13 +585,14 @@ impl<'a> Emitter<'a> {
             concrete,
             plans,
             declared_bodies,
+            body_graphs,
             instance_bodies,
             body_plan: None,
             sites: SiteIndex::default(),
             stmt_site: None,
             store_ops: None,
             return_site: None,
-            action: None,
+            action,
             init_plan: None,
             body: None,
             local_names: BTreeMap::new(),
@@ -645,7 +646,6 @@ impl<'a> Emitter<'a> {
             move_destination: None,
             reports,
             struct_unit_cache: std::cell::OnceCell::new(),
-            drop_plan_cache: std::cell::OnceCell::new(),
         };
         emitter.collect();
         emitter
@@ -711,7 +711,6 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        self.bodies = body_index(self.ownership.functions());
         self.collect_reserved_symbols();
         self.collect_generated_symbols();
         self.assign_instance_symbols();
@@ -1363,10 +1362,9 @@ impl<'a> Emitter<'a> {
     /// emitted body keeps its written names.
     fn param_c_names(&self, module: &str, decl: &FuncDecl) -> Vec<String> {
         let ir_function = self
-            .bodies
-            .get(module)
-            .and_then(|bodies| bodies.get(&decl.name))
-            .copied();
+            .body_graphs
+            .get(&(module.to_owned(), decl.name.clone()))
+            .map(|&at| &self.ownership.functions()[at]);
         match ir_function {
             Some(function) => {
                 let names = function.params.iter().map(|param| param.name.as_str());
@@ -1532,27 +1530,6 @@ impl<'a> Emitter<'a> {
             })
     }
 
-    /// The first declared function with a simple name.
-    ///
-    /// A generic instance records only the simple name, so this lookup keeps
-    /// the instance emission working; generic instances dedupe by name alone.
-    pub(super) fn first_function_by_name(&self, name: &str) -> Option<&FuncInfo<'a>> {
-        self.functions
-            .iter()
-            .find(|((_, simple), _)| simple == name)
-            .map(|(_, info)| info)
-    }
-
-    /// The substitution for a generic instantiation.
-    ///
-    /// The instance carries the checked type arguments, so the substitution
-    /// binds each declared parameter to its concrete type directly and a
-    /// function-typed argument keeps its exact signature.
-    fn instance_subst(&self, decl: &FuncDecl, args: &[Ty]) -> BTreeMap<String, Ty> {
-        let params: Vec<String> = decl.type_params.iter().map(|p| p.name.clone()).collect();
-        clc_front::backend::types::instance_bindings(&params, args)
-    }
-
     /// The symbol key of a function instance: its type arguments under the
     /// canonical key scheme, joined with `_`.
     ///
@@ -1624,29 +1601,6 @@ pub(crate) fn c_string_body(text: &str) -> String {
         after_question = ch == '?';
     }
     body
-}
-
-/// Indexes lowered bodies by module and declaration name.
-///
-/// A loop's speculative pass can lower one body twice, so the first record
-/// wins: that is the body the emitter used before the index existed. One
-/// lookup table replaces a scan per declaration, so emitting many functions
-/// no longer compares every body against every declaration.
-///
-/// Lifted lambda bodies are excluded. Their IR names are `cl_lambda_<site>`,
-/// which can equal a user declaration's name, but they are emitted through the
-/// lifted path with their own signature. Occupying a declaration slot would
-/// let a lambda lowered first hand its body to the same-named user function.
-fn body_index(functions: &[ir::Function]) -> BTreeMap<String, BTreeMap<String, &ir::Function>> {
-    let mut index: BTreeMap<String, BTreeMap<String, &ir::Function>> = BTreeMap::new();
-    for function in functions.iter().filter(|f| f.lambda_site.is_none()) {
-        index
-            .entry(function.module.clone())
-            .or_default()
-            .entry(function.name.clone())
-            .or_insert(function);
-    }
-    index
 }
 
 /// Applies a substitution to a type.

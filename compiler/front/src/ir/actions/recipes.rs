@@ -92,6 +92,8 @@ pub enum RecipeKind {
         ty: Ty,
         /// The element's recipe, or `None` when the elements need no release.
         element: Option<RecipeId>,
+        /// The recipe of the buffer field (`data`) that holds the elements.
+        buffer: RecipeId,
     },
 }
 
@@ -134,12 +136,15 @@ pub struct Recipe {
 #[derive(Clone, Debug, Default)]
 pub(super) struct RecipeTable {
     pub(super) recipes: Vec<Recipe>,
-    index: HashMap<Ty, RecipeId>,
+    pub(super) index: HashMap<Ty, RecipeId>,
     /// The helper decision of every struct and fixed-array type the helper
     /// plan sized: `(helper, no_expression)`.
     plan: HashMap<Ty, (bool, bool)>,
     /// The helpers, structs first, each family in key order.
     pub(super) helpers: Vec<HelperKey>,
+    /// Every struct and fixed-array type the helper plan sized, in key order,
+    /// each with whether it has a helper.
+    pub(super) sized: Vec<(Ty, bool)>,
     /// A handle whose release was asked for but whose deleter is unknown,
     /// reported by the planner as an unresolved decision.
     pub(super) missing_deleter: Option<String>,
@@ -211,6 +216,7 @@ impl Builder<'_> {
                     HelperFamily::Struct => structs.push(entry),
                 }
             }
+            table.sized.push((ty.clone(), helper));
             table.plan.insert(ty, (helper, no_expression));
         }
         table.helpers = structs.into_iter().chain(arrays).collect();
@@ -268,7 +274,7 @@ impl Builder<'_> {
         table.index.insert(ty.clone(), id);
         table.recipes.push(Recipe {
             ty: ty.clone(),
-            kind: RecipeKind::Growable { ty: ty.clone(), element: None },
+            kind: RecipeKind::Growable { ty: ty.clone(), element: None, buffer: id },
             helper: helper.then(|| HelperKey {
                 family: if ty.is_fixed_array() { HelperFamily::Array } else { HelperFamily::Struct },
                 key: types::type_key(ty),
@@ -278,7 +284,16 @@ impl Builder<'_> {
         let children = match &ty.kind {
             TyKind::Box(inner) => vec![(String::new(), (**inner).clone())],
             TyKind::Array { element, .. } => vec![(String::new(), (**element).clone())],
-            TyKind::Struct(name, args) if name == "Array" && args.len() == 1 => vec![(String::new(), args[0].clone())],
+            // A growable array releases its elements, then the buffer field
+            // that holds them.
+            TyKind::Struct(name, args) if name == "Array" && args.len() == 1 => {
+                let buffer = self
+                    .types
+                    .struct_fields(name)
+                    .and_then(|fields| fields.iter().find(|(field, _)| field == "data"))
+                    .map_or_else(|| Ty::handle("Buffer"), |(_, declared)| declared.clone());
+                vec![(String::new(), args[0].clone()), ("data".to_owned(), buffer)]
+            }
             TyKind::Struct(name, args) => {
                 let params = self.types.struct_type_params(name).unwrap_or(&[]).to_vec();
                 self.types
@@ -326,10 +341,11 @@ impl Builder<'_> {
                 extents: extents.iter().filter_map(|extent| *extent).collect(),
                 element: results[0].expect("a fixed array with a recipe has an element recipe"),
             },
-            TyKind::Struct(name, _) if name == "Array" && children.len() == 1 && results.len() == 1 => {
+            TyKind::Struct(name, _) if name == "Array" && children.len() == 2 && results.len() == 2 => {
                 RecipeKind::Growable {
                     ty: ty.clone(),
                     element: results[0],
+                    buffer: results[1].expect("a growable array's buffer has a recipe"),
                 }
             }
             _ => RecipeKind::Struct {
