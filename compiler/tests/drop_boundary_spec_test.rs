@@ -24,6 +24,11 @@
 //!   constructing trait impl, a derived `Default`, or enum variants), so
 //!   keys come only from the helper inventory or from a recipe; an
 //!   identifier's index is readable but cannot be written;
+//! - only the backend code that spells helpers and recipes into C reads a
+//!   helper's key or a recipe's type, and only a pinned set of emitters
+//!   receives what it hands on: the helper inventory must exist, but with
+//!   forced helpers it names every droppable aggregate, so a new comparison
+//!   of keys or recipe types with a type would rebuild the drop answer;
 //! - the non-IR part of the record only shrinks from what it was when the
 //!   drop decisions moved, so no replacement predicate arrives under a new
 //!   name or tag;
@@ -773,6 +778,202 @@ fn constructible_keys(tree: &Tree, index: &Index) -> Vec<String> {
     found
 }
 
+// ---------------------------------------------------------------------------
+// Who in the backend reads a helper's key or a recipe's type.
+// ---------------------------------------------------------------------------
+
+/// The backend functions, by file and name, that may read a helper's key
+/// (`HelperRef::key()`), a recipe's type (`RecipeView::ty()`) or the type a
+/// recipe kind carries. With forced helpers the helper inventory names every
+/// droppable aggregate, so comparing keys or recipe types with a type would
+/// rebuild the drop answer; only the code that spells helpers and recipes
+/// into C reads them. `recipe_type` hands a recipe's type to the helper
+/// emission, and `releases_type` lets emission pick, among the releases
+/// planned at one site, the one whose recipe releases a given type.
+const KEY_AND_TYPE_READERS: [(&str, &str); 6] = [
+    ("codegen/drop.rs", "box_helper"),
+    ("codegen/drop.rs", "emit_growable_array_release"),
+    ("codegen/drop.rs", "helper_call"),
+    ("codegen/drop.rs", "planned_drop_helpers"),
+    ("codegen/drop.rs", "recipe_type"),
+    ("codegen/drop.rs", "releases_type"),
+];
+
+/// The backend functions, by file and name, that may receive such a read
+/// from a reader that hands it on as anything but spelled C text, directly
+/// or through another such function: the helper emission, the symbol
+/// collection that keeps helper names unique, and the emitters that pick a
+/// planned release by the type it releases.
+const KEY_AND_TYPE_RECEIVERS: [(&str, &str); 19] = [
+    ("codegen.rs", "collect_generated_symbols"),
+    ("codegen/drop.rs", "conditional_save_recipe"),
+    ("codegen/drop.rs", "emit_planned_place_release"),
+    ("codegen/drop.rs", "emit_planned_release"),
+    ("codegen/drop.rs", "emit_typed_release"),
+    ("codegen/drop.rs", "planned_array_release_recipe"),
+    ("codegen/drop.rs", "planned_release_recipe"),
+    ("codegen/drop.rs", "planned_save_recipe"),
+    ("codegen/function.rs", "emit_assign"),
+    ("codegen/function.rs", "emit_call"),
+    ("codegen/function.rs", "emit_conditional_move_assign_for"),
+    ("codegen/function.rs", "emit_fixed_array_assign_to"),
+    ("codegen/function.rs", "emit_fixed_array_conditional_assign"),
+    ("codegen/function.rs", "emit_raw_alias_move"),
+    ("codegen/function.rs", "emit_statement_at"),
+    ("codegen/guards.rs", "guard_expressions"),
+    ("codegen/program.rs", "emit_box_helpers"),
+    ("codegen/program.rs", "generated_helper_symbols"),
+    ("codegen/test_support.rs", "planned_drop_helpers"),
+];
+
+/// One backend function: its file, its name, its result as written (empty
+/// for none) and its stripped body.
+struct BackendFn {
+    file: String,
+    name: String,
+    result: String,
+    body: String,
+}
+
+/// Every function with a body in the backend's non-test code, nested ones
+/// included.
+fn backend_fns(tree: &Tree) -> Vec<BackendFn> {
+    let mut out = Vec::new();
+    for (file, source) in &tree.backend {
+        let code = without_test_items(&strip(source));
+        let mut from = 0;
+        while let Some(at) = code[from..].find("fn") {
+            let start = from + at;
+            from = start + 2;
+            if code[..start].chars().next_back().is_some_and(ident_char) || !code[start + 2..].starts_with(char::is_whitespace) {
+                continue;
+            }
+            let rest = code[start + 2..].trim_start();
+            let name: String = rest.chars().take_while(|&c| ident_char(c)).collect();
+            if name.is_empty() {
+                continue;
+            }
+            let name_end = code.len() - rest.len() + name.len();
+            let Some(paren) = code[name_end..].find('(').map(|at| name_end + at) else { continue };
+            let Some(close) = matching_paren(&code, paren) else { continue };
+            let tail = &code[close + 1..];
+            let (brace, semi) = (tail.find('{'), tail.find(';'));
+            let Some(brace) = brace.filter(|&brace| semi.is_none_or(|semi| brace < semi)) else { continue };
+            let header = &tail[..brace];
+            let header = header.find(" where ").map_or(header, |at| &header[..at]);
+            let result = header.trim().strip_prefix("->").map(|ret| ret.trim().to_owned()).unwrap_or_default();
+            let open = close + 1 + brace;
+            if let Some(end) = matching_brace(&code, open) {
+                out.push(BackendFn { file: file.clone(), name, result, body: code[open + 1..end].to_owned() });
+                from = open + 1;
+            }
+        }
+    }
+    out
+}
+
+/// The reads of a helper's key, a recipe's type or a recipe kind's type in
+/// `body`. A `.key()` on a binding named `body` is the concrete body's
+/// instance key, not a helper's.
+fn key_and_type_reads(body: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (at, _) in body.match_indices(".key()") {
+        let receiver: String = body[..at].chars().rev().take_while(|&c| ident_char(c)).collect::<Vec<_>>().into_iter().rev().collect();
+        if receiver != "body" {
+            found.push(format!("{receiver}.key()"));
+        }
+    }
+    if body.contains(".ty()") {
+        found.push(".ty()".to_owned());
+    }
+    for (at, _) in body.match_indices("RecipeKind::") {
+        let rest = &body[at..];
+        let Some(open) = rest.find(['{', '(', ',', ';', '=']).filter(|&open| rest[open..].starts_with('{')) else { continue };
+        let close = rest[open..].find('}').map_or(rest.len(), |len| open + len);
+        if names_word(&rest[open..close], "ty") {
+            found.push(format!("{} {{ ty }}", rest[..open].trim()));
+        }
+    }
+    found
+}
+
+/// Whether `body` calls the function `name`.
+fn calls_fn(body: &str, name: &str) -> bool {
+    body.match_indices(name).any(|(at, _)| {
+        let before = body[..at].trim_end();
+        !body[..at].chars().next_back().is_some_and(ident_char)
+            && !before.ends_with("fn")
+            && body[at + name.len()..].trim_start().starts_with('(')
+    })
+}
+
+/// Whether a result type is spelled C text (or nothing), which hands on no
+/// key or type to compare.
+fn spelled_result(result: &str) -> bool {
+    let text: String = result.chars().filter(|c| !c.is_whitespace()).collect();
+    text.is_empty() || text == "String" || text == "Option<String>"
+}
+
+/// The backend functions that read a helper's key or a recipe's type, and
+/// those that receive such a read from a function that hands it on, each
+/// with what it reads or calls: ((file, name), detail).
+fn key_and_type_users(tree: &Tree) -> (Vec<((String, String), String)>, Vec<((String, String), String)>) {
+    let fns = backend_fns(tree);
+    let mut readers = Vec::new();
+    let mut exposers: BTreeSet<String> = BTreeSet::new();
+    for function in &fns {
+        let reads = key_and_type_reads(&function.body);
+        if !reads.is_empty() {
+            readers.push(((function.file.clone(), function.name.clone()), reads.join(", ")));
+            if !spelled_result(&function.result) {
+                exposers.insert(function.name.clone());
+            }
+        }
+    }
+    let reading: BTreeSet<(String, String)> = readers.iter().map(|(at, _)| at.clone()).collect();
+    let mut receivers: BTreeMap<(String, String), String> = BTreeMap::new();
+    loop {
+        let mut grown = false;
+        for function in &fns {
+            let at = (function.file.clone(), function.name.clone());
+            if reading.contains(&at) || receivers.contains_key(&at) {
+                continue;
+            }
+            let called: Vec<&String> = exposers.iter().filter(|name| **name != function.name && calls_fn(&function.body, name)).collect();
+            if let Some(first) = called.first() {
+                receivers.insert(at, format!("calls {first}"));
+                if !spelled_result(&function.result) {
+                    exposers.insert(function.name.clone());
+                }
+                grown = true;
+            }
+        }
+        if !grown {
+            break;
+        }
+    }
+    (readers, receivers.into_iter().collect())
+}
+
+/// Backend functions outside the pinned sets that read a helper's key or a
+/// recipe's type, or receive such a read.
+fn unpinned_key_and_type_users(tree: &Tree) -> Vec<String> {
+    let (readers, receivers) = key_and_type_users(tree);
+    let pinned = |set: &[(&str, &str)], (file, name): &(String, String)| set.iter().any(|(f, n)| f == file && n == name);
+    let mut found = Vec::new();
+    for (at, detail) in &readers {
+        if !pinned(&KEY_AND_TYPE_READERS, at) {
+            found.push(format!("{}::{} reads {detail} outside the helper and recipe spelling", at.0, at.1));
+        }
+    }
+    for (at, detail) in &receivers {
+        if !pinned(&KEY_AND_TYPE_RECEIVERS, at) {
+            found.push(format!("{}::{} {detail}, which hands on a helper's key or a recipe's type", at.0, at.1));
+        }
+    }
+    found
+}
+
 /// The authority check: every way the facade offers to decide a drop.
 fn authority_violations(tree: &Tree) -> Vec<String> {
     let index = index(&tree.front);
@@ -781,6 +982,7 @@ fn authority_violations(tree: &Tree) -> Vec<String> {
     found.extend(forwarders(tree, &index).into_iter().map(|line| format!("forwarder: {line}")));
     found.extend(recipe_listings(tree, &index).into_iter().map(|line| format!("recipes: {line}")));
     found.extend(constructible_keys(tree, &index).into_iter().map(|line| format!("keys: {line}")));
+    found.extend(unpinned_key_and_type_users(tree).into_iter().map(|line| format!("reads: {line}")));
     found
 }
 
@@ -1215,6 +1417,21 @@ fn no_facade_item_lists_recipes_or_looks_one_up_by_type() {
     assert!(data.iter().any(|(path, ty)| path.starts_with("backend::ir::RecipeKind") && names_word(ty, "RecipeId")), "the scan reads recipe payloads");
 }
 
+/// Only the pinned backend functions read a helper's key or a recipe's
+/// type, or receive such a read; the scan finds the spelling of helper
+/// calls, of box helpers and of the helper inventory among them.
+#[test]
+fn only_the_helper_and_recipe_spelling_reads_keys_and_recipe_types() {
+    let tree = real_tree();
+    let found = unpinned_key_and_type_users(&tree);
+    assert!(found.is_empty(), "backend functions that read a helper's key or a recipe's type outside the pinned set:\n{}", found.join("\n"));
+    let (readers, receivers) = key_and_type_users(&tree);
+    for name in ["helper_call", "box_helper", "planned_drop_helpers"] {
+        assert!(readers.iter().any(|((_, found), _)| found == name), "the scan finds {name} reading keys or types: {readers:?}");
+    }
+    assert!(receivers.iter().any(|((_, found), _)| found == "emit_box_helpers"), "the scan follows a read into the helper emission: {receivers:?}");
+}
+
 /// The non-IR part of the record only shrinks from its baseline: no entry
 /// is added to it or moved within it, and no non-IR count grows.
 #[test]
@@ -1336,6 +1553,73 @@ fn a_public_helper_key_field_passes_the_structural_check_but_not_the_authority_c
         assert!(!quiet.iter().any(|line| field_finding(line, field)), "private fields: {field} is not reported: {quiet:?}");
         assert!(caught.iter().any(|line| field_finding(line, field)), "public fields: the authority check rejects {field}: {caught:?}");
     }
+}
+
+/// The tree with one more backend file.
+fn with_backend_file(tree: &Tree, file: &str, source: &str) -> Tree {
+    let mut mutated = tree.clone();
+    mutated.backend.push((file.to_owned(), source.to_owned()));
+    mutated
+}
+
+/// Requires the backend file `source`, added as `file`, to be rejected by
+/// the authority check naming `name` and `what`, with nothing else new.
+fn assert_read_caught(tag: &str, file: &str, source: &str, name: &str, what: &str) {
+    let tree = real_tree();
+    let real = authority_violations(&tree);
+    let caught: Vec<String> = authority_violations(&with_backend_file(&tree, file, source)).into_iter().filter(|line| !real.contains(line)).collect();
+    assert!(
+        caught.iter().any(|line| line.starts_with("reads:") && line.contains(&format!("{file}::{name}")) && line.contains(what)),
+        "{tag}: the authority check rejects {name}; new findings: {caught:?}"
+    );
+}
+
+/// A backend function in another file that compares the helper keys with a
+/// type's key, the scan that would answer "does this type drop" with forced
+/// helpers, is rejected.
+#[test]
+fn a_backend_function_comparing_helper_keys_with_a_type_key_is_rejected() {
+    let source = "use clc_front::backend::ir::PlanView;
+use clc_front::backend::types::{type_key, Ty};
+
+/// Whether `ty` is released through a helper.
+pub(super) fn owns_value(plan: PlanView<'_>, ty: &Ty) -> bool {
+    plan.helpers().iter().any(|helper| helper.key() == type_key(ty))
+}
+";
+    assert_read_caught("key scan", "codegen/probe.rs", source, "owns_value", "helper.key()");
+}
+
+/// A backend function that walks the box-helper inventory and compares each
+/// recipe's type with a type is rejected.
+#[test]
+fn a_backend_function_walking_box_recipes_by_type_is_rejected() {
+    let source = "use clc_front::backend::ir::PlanView;
+use clc_front::backend::types::Ty;
+
+/// Whether a box of `ty` has a helper.
+pub(super) fn boxed_owner(plan: PlanView<'_>, ty: &Ty) -> bool {
+    plan.box_helpers().iter().any(|id| plan.recipe(*id).ty() == ty)
+}
+";
+    assert_read_caught("box walk", "codegen/scan.rs", source, "boxed_owner", ".ty()");
+}
+
+/// A backend function that launders the question through a pinned reader
+/// that hands on its answer is rejected as an unpinned receiver.
+#[test]
+fn a_backend_function_asking_through_a_pinned_reader_is_rejected() {
+    let source = "use clc_front::backend::ir::RecipeId;
+use clc_front::backend::types::Ty;
+
+impl<'a> super::Emitter<'a> {
+    /// Whether `recipe` releases a value of `ty`.
+    pub(super) fn same_kind(&self, recipe: RecipeId, ty: &Ty) -> bool {
+        self.releases_type(recipe, ty)
+    }
+}
+";
+    assert_read_caught("laundered", "codegen/relay.rs", source, "same_kind", "calls releases_type");
 }
 
 // ---------------------------------------------------------------------------

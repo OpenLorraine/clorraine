@@ -100,7 +100,11 @@
 //! The same holds when the read is inside the chosen arm of a conditional
 //! argument, in an initializer or a function body: as the then or the else
 //! arm, in a nested conditional, through the element's field, and when both
-//! arms index.
+//! arms index. A conditional runs its condition before its chosen arm, so
+//! a condition that sets the index is seen by the arm's read, also through
+//! a nested conditional, and the later argument's reset comes after both.
+//! The chosen arm's array is made before its index is read, so a write the
+//! array's call makes to the index is seen too.
 //!
 //! Nested fixed-array returns: a function returning a fixed array of fixed
 //! arrays of owning elements (rows from calls, a literal row, a row chosen
@@ -3508,4 +3512,194 @@ fn a_counted_returned_nested_fixed_array_releases_each_handle_once() {
     );
     let expected = "grid freed 4\nmixed freed 8\nthen freed 12\nelse freed 16\ncube freed 24\ngeneric freed 28\n";
     assert_case("grid-return-count", &source, true, expected, 0);
+}
+
+// ---------------------------------------------------------------------------
+// A conditional's condition before its chosen arm's index.
+// ---------------------------------------------------------------------------
+
+/// The callees the condition-order cases share: `setk` sets the index to 2
+/// and chooses the indexing arm, `next` resets it to 0 and adds 5, `three`
+/// and `mkH` make fresh arrays whose third string is the longest, `two`
+/// weighs a lent string's length by ten, and `tri` does the same after a
+/// condition argument.
+const ORDERED: &str = r#"struct H { xs: String[3]; }
+let k: usize = 0;
+let cOn: bool = true;
+func setk(): bool {
+    k = 2;
+    return true;
+}
+func next(): i32 {
+    k = 0;
+    return 5;
+}
+func three(): String[3] {
+    return [stringOf("a"), stringOf("bb"), stringOf("ccc")];
+}
+func mkH(): H {
+    return H { xs: three() };
+}
+func two(s: String, n: i32): i32 {
+    return i32(len(s)) * 10 + n;
+}
+func tri(b: bool, s: String, n: i32): i32 {
+    return i32(len(s)) * 10 + n;
+}
+"#;
+
+/// A program over the condition-order declarations with `items` at module
+/// level and `main` printing `report`.
+fn ordered_program(module: &str, items: &str, report: &str) -> String {
+    format!(
+        "module {module};\nimport {{ println }} from std.io;\nimport {{ String, stringOf }} from std.text;\n{ORDERED}{items}func main(): i32 {{\n    println({report});\n    return 0;\n}}\n"
+    )
+}
+
+/// In a function body the condition runs before the chosen arm reads its
+/// index: `setk` sets the index the arm then reads (the third string), and
+/// the next argument resets it only afterwards, 3 * 10 + 5.
+#[test]
+fn a_function_body_conditional_runs_its_condition_before_the_arm_reads_its_index() {
+    let source = ordered_program(
+        "condorderfn",
+        r#"func flat(): i32 {
+    k = 0;
+    return two(setk() ? three()[k] : stringOf("x"), next());
+}
+"#,
+        r#"$"{flat()}""#,
+    );
+    assert_case("cond-order-fn", &source, false, "35\n", 0);
+}
+
+/// The same through a nested conditional: the outer condition sets the
+/// index to 1 and the inner one to 2, and both run before the inner arm
+/// reads it, so the arm reads the third string, 3 * 10 + 5. A read between
+/// the two conditions would see the second string, and one before them or
+/// after the next argument the first.
+///
+/// The arm indexes a fresh array, not an array field of a fresh struct: a
+/// struct whose field a conditional arm projects leaks its other parts
+/// (issue #117), which would hide the value this case checks.
+#[test]
+fn a_nested_function_body_conditional_runs_both_conditions_before_the_arm_reads_its_index() {
+    let source = ordered_program(
+        "condordernested",
+        r#"func setOne(): bool {
+    k = 1;
+    return true;
+}
+func nested(): i32 {
+    k = 0;
+    return two(setOne() ? (setk() ? three()[k] : stringOf("y")) : stringOf("x"), next());
+}
+"#,
+        r#"$"{nested()}""#,
+    );
+    assert_case("cond-order-nested", &source, false, "35\n", 0);
+}
+
+/// The same arguments in module initializers: each condition sets the index
+/// before its arm reads it, and the next argument resets it afterwards, so
+/// the following initializer starts again from 0.
+#[test]
+fn an_initializer_conditional_runs_its_condition_before_the_arm_reads_its_index() {
+    let source = ordered_program(
+        "condorderinit",
+        r#"let g1: i32 = two(setk() ? three()[k] : stringOf("x"), next());
+let g2: i32 = two(setk() ? (setk() ? mkH().xs[k] : stringOf("y")) : stringOf("x"), next());
+"#,
+        r#"$"{g1} {g2}""#,
+    );
+    assert_case("cond-order-init", &source, false, "35 35\n", 0);
+}
+
+/// The control: the call that sets the index is an earlier argument, so the
+/// conditional's arm reads the index after it, in a function body and in an
+/// initializer.
+#[test]
+fn an_earlier_argument_setting_the_index_is_read_by_a_later_conditional_arm() {
+    let source = ordered_program(
+        "condordercontrol",
+        r#"let g1: i32 = tri(setk(), cOn ? three()[k] : stringOf("x"), next());
+func viaTri(): i32 {
+    k = 0;
+    return tri(setk(), cOn ? three()[k] : stringOf("x"), next());
+}
+"#,
+        r#"$"{g1} {viaTri()}""#,
+    );
+    assert_case("cond-order-control", &source, false, "35 35\n", 0);
+}
+
+/// The writers the base-before-index cases add to the indexed-array ones:
+/// `fix` moves an out-of-range index into range and chooses the indexing
+/// arm, and `bump` resets the index while it makes the array.
+const REBASED: &str = r#"let big: usize = 5;
+func fix(): bool {
+    big = 1;
+    return true;
+}
+func bump(): P[2] {
+    idx = 0;
+    return pair();
+}
+"#;
+
+/// In a module initializer a conditional argument runs its condition, then
+/// the chosen arm's array, then its index, then the later argument: `fix`
+/// brings the index into range before the read (the longer string, 2 + 1),
+/// and `bump` resets the index before it is read (the shorter string,
+/// 1 + 1).
+#[test]
+fn an_initializer_conditional_arm_reads_its_index_after_the_condition_and_the_base() {
+    let source = init_program(
+        "rebasedinit",
+        &format!(
+            r#"{INDEXED}{REBASED}let g1: i32 = two(fix() ? pair()[big] : P {{ a: stringOf("x") }}, nextJ());
+let g2: i32 = two(true ? bump()[idx] : P {{ a: stringOf("x") }}, next());
+"#
+        ),
+        r#"$"{g1} {g2}""#,
+    );
+    assert_case("rebased-init", &source, true, "3 2\n", 0);
+}
+
+/// In a function body the condition's write to the index is read by the
+/// chosen arm: `fix` brings the index into range first, so the arm reads
+/// the longer string, 2 + 1, and does not fault.
+#[test]
+fn a_function_body_conditional_arm_reads_the_index_its_condition_wrote() {
+    let source = init_program(
+        "rebasedfix",
+        &format!(
+            r#"{INDEXED}{REBASED}func viaFix(): i32 {{
+    big = 5;
+    return two(fix() ? pair()[big] : P {{ a: stringOf("x") }}, nextJ());
+}}
+"#
+        ),
+        r#"$"{viaFix()}""#,
+    );
+    assert_case("rebased-fix", &source, true, "3\n", 0);
+}
+
+/// In a function body the chosen arm's array is made before its index is
+/// read: `bump` resets the index while making the array, so the arm reads
+/// the shorter string, 1 + 1.
+#[test]
+fn a_function_body_conditional_arm_reads_its_index_after_making_the_array() {
+    let source = init_program(
+        "rebasedbump",
+        &format!(
+            r#"{INDEXED}{REBASED}func viaBump(): i32 {{
+    idx = 1;
+    return two(true ? bump()[idx] : P {{ a: stringOf("x") }}, next());
+}}
+"#
+        ),
+        r#"$"{viaBump()}""#,
+    );
+    assert_case("rebased-bump", &source, true, "2\n", 0);
 }
