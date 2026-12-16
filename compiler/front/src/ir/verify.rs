@@ -59,6 +59,8 @@ mod seeds_indexes;
 #[cfg(test)]
 mod seeds_staged;
 #[cfg(test)]
+mod seeds_order;
+#[cfg(test)]
 mod seeds_parts;
 #[cfg(test)]
 mod seeds_leaks;

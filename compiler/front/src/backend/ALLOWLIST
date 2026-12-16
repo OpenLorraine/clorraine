@@ -832,7 +832,7 @@ raw ir backend::ir::FieldRange
 
 raw ir backend::ir::HelperFamily
 
-raw ir backend::ir::HelperKey
+raw ir backend::ir::HelperRef
 
 raw ir backend::ir::InitCall
 
@@ -858,7 +858,7 @@ raw ir backend::ir::ParameterForm
 
 raw ir backend::ir::ProgramPoint
 
-raw ir backend::ir::Recipe
+raw ir backend::ir::RecipeView
 
 raw ir backend::ir::RecipeId
 
@@ -1129,9 +1129,11 @@ member ir backend::ir::FieldRange::path
 
 member ir backend::ir::FieldRange::start
 
-member ir backend::ir::HelperKey::family
+member ir backend::ir::HelperRef::family
 
-member ir backend::ir::HelperKey::key
+member ir backend::ir::HelperRef::key
+
+member ir backend::ir::HelperRef::recipe
 
 member ir backend::ir::InitCall::arguments
 
@@ -1261,15 +1263,15 @@ member ir backend::ir::ProgramPoint::block
 
 member ir backend::ir::ProgramPoint::index
 
-member ir backend::ir::Recipe::expression
+member ir backend::ir::RecipeView::expression
 
-member ir backend::ir::Recipe::helper
+member ir backend::ir::RecipeView::helper
 
-member ir backend::ir::Recipe::kind
+member ir backend::ir::RecipeView::kind
 
-member ir backend::ir::Recipe::ty
+member ir backend::ir::RecipeView::ty
 
-member ir backend::ir::RecipeId::0
+member ir backend::ir::RecipeId::index
 
 member ir backend::ir::RecipeKind::Box::element
 
@@ -1307,7 +1309,6 @@ member ir backend::ir::ParameterForms::new
 member ir backend::ir::PlanView::bodies
 member ir backend::ir::PlanView::box_helpers
 member ir backend::ir::PlanView::forms
-member ir backend::ir::PlanView::helper_recipe
 member ir backend::ir::PlanView::helpers
 member ir backend::ir::PlanView::initializers
 member ir backend::ir::PlanView::module_releases

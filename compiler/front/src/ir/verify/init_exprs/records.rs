@@ -103,7 +103,7 @@ impl Records<'_> {
             match self.init.release_at(occurrence) {
                 Some(id) => {
                     let ty = self.ty(expr);
-                    let same = self.plan.recipes().get(id.0 as usize).is_some_and(|recipe| same_type(&recipe.ty, &ty));
+                    let same = self.plan.recipes().get(id.index() as usize).is_some_and(|recipe| same_type(&recipe.ty, &ty));
                     if !owning {
                         return Err(self.violation(Invariant::DoubleRelease, occurrence));
                     }

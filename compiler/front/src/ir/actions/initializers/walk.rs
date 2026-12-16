@@ -37,6 +37,9 @@ pub(super) struct Walked {
     pub(super) pins: Vec<InitPin>,
     /// The owned operands the order rule leaves in place.
     pub(super) unpinned: Vec<Option<u32>>,
+    /// The expressions stored into a local at their own position for a
+    /// reason other than a pin.
+    pub(super) bound: Vec<u32>,
     /// Every emptied position, of owned slots and of the others.
     pub(super) emptyings: Vec<InitEmptying>,
 }
@@ -63,6 +66,7 @@ pub(super) fn walk(
         saves: Vec::new(),
         pins: Vec::new(),
         unpinned: std::cell::RefCell::new(BTreeSet::new()),
+        bound: BTreeSet::new(),
         emptyings: Vec::new(),
         locals: Vec::new(),
         next_id: 0,
@@ -80,6 +84,7 @@ pub(super) fn walk(
         saves: walker.saves,
         pins: walker.pins,
         unpinned: walker.unpinned.into_inner().into_iter().collect(),
+        bound: walker.bound.into_iter().collect(),
         emptyings: walker.emptyings,
     }
 }
@@ -103,6 +108,9 @@ struct Walker<'w> {
     /// The owned operands the order rule would pin but leaves in place,
     /// because a copy could not take over everything they hold.
     unpinned: std::cell::RefCell<BTreeSet<Option<u32>>>,
+    /// The expressions stored into a local at their own position for a
+    /// reason other than a pin.
+    bound: BTreeSet<u32>,
     emptyings: Vec<InitEmptying>,
     /// The slots of the init function the walk has made.
     locals: Vec<Local>,
@@ -125,6 +133,11 @@ impl Walker<'_> {
     /// the value's owner when it has one; the initializer takes it over
     /// unless the destination keeps it or a callee takes it.
     fn bind(&mut self, value: &V, origin: SlotOrigin) -> V {
+        if origin != SlotOrigin::Pin {
+            if let Some(at) = value.at {
+                self.bound.insert(at.occurrence);
+            }
+        }
         let call = matches!(value.kind, K::Call { .. });
         self.locals.push(Local {
             slot: value.slot,
@@ -596,6 +609,49 @@ impl Walker<'_> {
                 };
                 V { kind: K::Index { base, index }, ..value }
             }
+            K::Cond { condition, then_value, else_value } => V {
+                kind: K::Cond {
+                    condition,
+                    then_value: Box::new(self.pin_arm_reads(*then_value, later)),
+                    else_value: Box::new(self.pin_arm_reads(*else_value, later)),
+                },
+                ..value
+            },
+            kind => V { kind, ..value },
+        }
+    }
+
+    /// Stores each run-time index of a conditional arm's field and element
+    /// chain, and of its nested conditionals' arms, that only reads and that
+    /// a later operand could change. The arm reads it when it is evaluated,
+    /// inside the expression; reading it here instead cannot trap, so it is
+    /// read whichever arm is chosen, while the arm's own calls still run
+    /// only on its path.
+    fn pin_arm_reads(&mut self, value: V, later: &[OperandClass]) -> V {
+        match value.kind {
+            K::Member { base, name } => V {
+                kind: K::Member { base: Box::new(self.pin_arm_reads(*base, later)), name },
+                ..value
+            },
+            K::Index { base, index } => {
+                let base = Box::new(self.pin_arm_reads(*base, later));
+                let index = if self.classify(&index) == OperandClass::Read && pinned(OperandClass::Read, later) {
+                    let read = self.bind(&index, SlotOrigin::Pin);
+                    self.pins.push(InitPin { occurrence: index.at.map(|at| at.occurrence), slot: None });
+                    Box::new(read)
+                } else {
+                    index
+                };
+                V { kind: K::Index { base, index }, ..value }
+            }
+            K::Cond { condition, then_value, else_value } => V {
+                kind: K::Cond {
+                    condition,
+                    then_value: Box::new(self.pin_arm_reads(*then_value, later)),
+                    else_value: Box::new(self.pin_arm_reads(*else_value, later)),
+                },
+                ..value
+            },
             kind => V { kind, ..value },
         }
     }
@@ -624,11 +680,24 @@ impl Walker<'_> {
     }
 
     /// True when the field and element chain of a value reads a run-time
-    /// index that is not stable.
+    /// index that is not stable, or an arm of a conditional it is reads one
+    /// that only reads.
     fn reads_changeable_index(&self, value: &V) -> bool {
         match &value.kind {
             K::Member { base, .. } => self.reads_changeable_index(base),
             K::Index { base, index } => self.classify(index) != OperandClass::Stable || self.reads_changeable_index(base),
+            K::Cond { then_value, else_value, .. } => self.arm_reads_index(then_value) || self.arm_reads_index(else_value),
+            _ => false,
+        }
+    }
+
+    /// True when a conditional arm's field and element chain, or a nested
+    /// conditional's arm, reads a run-time index that only reads.
+    fn arm_reads_index(&self, value: &V) -> bool {
+        match &value.kind {
+            K::Member { base, .. } => self.arm_reads_index(base),
+            K::Index { base, index } => self.classify(index) == OperandClass::Read || self.arm_reads_index(base),
+            K::Cond { then_value, else_value, .. } => self.arm_reads_index(then_value) || self.arm_reads_index(else_value),
             _ => false,
         }
     }

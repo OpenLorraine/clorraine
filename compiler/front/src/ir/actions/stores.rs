@@ -456,14 +456,23 @@ impl Planner<'_, '_, '_> {
                 ops.push(Operation::Store { target: destination, transfer: false });
                 return Ok(());
             };
+            // A row of a returned array is stored into the result, but its
+            // old value, and a conditional row's chosen arm, are the row's
+            // own: they name the row, not the whole result.
+            let row = match (&place, whole) {
+                (None, Target::Pointee(whole)) if whole.position == Position::Terminator && whole.path.is_empty() => {
+                    Target::Pointee(element_site.clone())
+                }
+                _ => destination.clone(),
+            };
             match &value.kind {
                 ValueKind::Conditional { .. } => {
-                    ops.push(Operation::SaveOld { slot, target: destination.clone() });
+                    ops.push(Operation::SaveOld { slot, target: row.clone() });
                     self.plan_arms(
                         &element_site,
                         value,
                         ArmDestination {
-                            target: Some(&destination),
+                            target: Some(&row),
                             saved: true,
                             place: place.as_ref(),
                             element: false,
@@ -477,11 +486,11 @@ impl Planner<'_, '_, '_> {
                 }
                 ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {
                     ops.push(Operation::Stage { slot });
-                    ops.push(row_release(&destination, recipe));
+                    ops.push(row_release(&row, recipe));
                     ops.push(Operation::Store { target: destination, transfer: true });
                 }
                 _ => {
-                    ops.push(row_release(&destination, recipe));
+                    ops.push(row_release(&row, recipe));
                     ops.push(Operation::Store { target: destination, transfer: true });
                     self.source_clears(&element_site, value, ops);
                 }

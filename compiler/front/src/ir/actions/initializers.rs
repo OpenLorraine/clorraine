@@ -228,6 +228,7 @@ pub struct InitializerPlan {
     kept: Vec<InitClear>,
     pins: Vec<InitPin>,
     unpinned: Vec<Option<u32>>,
+    bound: Vec<u32>,
     emptyings: Vec<InitEmptying>,
     type_args: Vec<(Span, Vec<Ty>)>,
 }
@@ -355,6 +356,13 @@ impl InitializerPlan {
         &self.unpinned
     }
 
+    /// The expressions the walk stores into a local of the init function
+    /// at their own position for a reason other than the order rule's pin,
+    /// by their numbers in source pre-order: what they read is read there.
+    pub(crate) fn bound(&self) -> &[u32] {
+        &self.bound
+    }
+
     /// Every position of a slot of the init function a store empties because
     /// it moved the value there into other storage, in the order the stores
     /// run: those of owned slots (also among the [`Self::clears`]) and those
@@ -426,7 +434,7 @@ pub(super) fn plan(
                 occurrences.insert(expr as *const Expr as usize, Occurrence { ty, release, modes });
                 crate::own::for_each_child(expr, |child| stack.push(child));
             }
-            let walk::Walked { mut slots, registered, clears, saves, pins, unpinned, emptyings } = walk::walk(loaded, sema, module, &name, &global, value);
+            let walk::Walked { mut slots, registered, clears, saves, pins, unpinned, bound, emptyings } = walk::walk(loaded, sema, module, &name, &global, value);
             let calls = collect_calls(loaded, sema, module, value);
             for slot in &mut slots {
                 if slot.kind == SlotKind::Owned {
@@ -460,6 +468,7 @@ pub(super) fn plan(
                 kept,
                 pins,
                 unpinned,
+                bound,
                 emptyings,
                 type_args,
             });

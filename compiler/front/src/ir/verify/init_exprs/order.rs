@@ -8,10 +8,11 @@
 //! The read is found here from the expression itself: a mutable module-level
 //! binding read inline in an argument, while some later argument calls a
 //! function, assigns or updates. It is stored when the plan pins it or an
-//! expression around it inside the argument, or keeps such an expression in
-//! a slot made for another reason than a pin (a pin's slot alone, without
-//! its pin, stores nothing); a read inside a nested call runs when that call
-//! does, at the argument's own position.
+//! expression around it inside the argument, or stores such an expression
+//! at its own position for another reason than a pin (a condition evaluated
+//! once ahead of its arms, a result kept in a local, a value kept in a slot;
+//! a pin's slot alone, without its pin, stores nothing); a read inside a
+//! nested call runs when that call does, at the argument's own position.
 
 use std::collections::{HashMap, HashSet};
 
@@ -35,6 +36,7 @@ pub(super) fn check(loaded: &Loaded, module: &Module, plan: &ActionPlan, global:
         .iter()
         .filter_map(|pin| pin.occurrence)
         .chain(init.slots().iter().filter(|slot| slot.origin != SlotOrigin::Pin).map(|slot| slot.id.occurrence))
+        .chain(init.bound().iter().copied())
         .collect();
     for expr in &nodes {
         let ExprKind::Call { args, .. } = &expr.kind else {

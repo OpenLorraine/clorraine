@@ -333,7 +333,7 @@ fn shape_is_pointee_of(shape: &Shape, site: &OperandSite, operand: u32) -> bool 
 /// The shape of the recipe `id` of `plan`.
 fn copy_recipe(plan: &ActionPlan, id: RecipeId) -> Rec {
     let recipes = plan.recipes();
-    let index = id.0 as usize;
+    let index = id.index() as usize;
     assert!(index < recipes.len(), "a recipe identifier names a recipe of the plan: {index}");
     #[allow(unreachable_patterns)]
     match &recipes[index].kind {

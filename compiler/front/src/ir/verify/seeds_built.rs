@@ -74,7 +74,7 @@ fn a_built_field_released_after_its_store_is_read_released() {
             .iter()
             .position(|op| matches!(op, Operation::Store { target, .. } if *target == field))
             .expect("the field store");
-        arm.operations.insert(stored + 1, Operation::Release { target: field, recipe: RecipeId(at_recipe as u32) });
+        arm.operations.insert(stored + 1, Operation::Release { target: field, recipe: RecipeId::new(at_recipe as u32) });
     });
     assert_eq!(caught(result, "t::f"), Invariant::ReadAfterMove);
 }
@@ -111,7 +111,7 @@ fn a_built_element_field_released_with_the_wrong_recipe_is_reported() {
             for op in body.operations_mut(&site).expect("the site's work") {
                 if let Operation::Release { target: Target::Pointee(field), recipe } = op {
                     if field.path.len() == 3 {
-                        *recipe = RecipeId(string as u32);
+                        *recipe = RecipeId::new(string as u32);
                         changed += 1;
                     }
                 }
@@ -137,7 +137,7 @@ fn a_built_field_released_with_the_wrong_recipe_is_reported() {
         for op in &mut arm.operations {
             if let Operation::Release { target, recipe } = op {
                 if *target == field {
-                    *recipe = RecipeId(string as u32);
+                    *recipe = RecipeId::new(string as u32);
                 }
             }
         }

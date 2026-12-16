@@ -3855,11 +3855,84 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     },
                 )
             }
+            // The chosen arm of a conditional reads its element indices
+            // when the arm is evaluated, inside the expression: each index
+            // that is a plain scalar read is read here instead, before any
+            // later operand. Reading it cannot trap, so reading it on both
+            // paths is harmless; an arm's base keeps its spelling, so its
+            // calls still run only on the path that chooses the arm.
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                let then_value = self.pin_arm_locations(*then_value);
+                let else_value = self.pin_arm_locations(*else_value);
+                Value::new(
+                    ty,
+                    ValueKind::Conditional {
+                        condition,
+                        then_value: Box::new(then_value),
+                        else_value: Box::new(else_value),
+                    },
+                )
+            }
             other => {
                 // A deferred base fill settles here too: the base runs before
                 // its index and before any later operand.
                 self.settle_projection_base(Value::new(ty, other))
             }
+        }
+    }
+
+    /// Pins each element index of a conditional arm's field and element
+    /// chain, and of its nested conditionals' arms, that is a plain scalar
+    /// read: see [`Self::pin_operand_location`].
+    fn pin_arm_locations(&mut self, value: Value) -> Value {
+        let ty = value.ty.clone();
+        match value.kind {
+            ValueKind::Index { base, index } => {
+                let base = self.pin_arm_locations(*base);
+                let index = if reads_without_trap(&index) && !matches!(index.kind, ValueKind::Int(_)) {
+                    self.pin_update_value(*index)
+                } else {
+                    *index
+                };
+                Value::new(
+                    ty,
+                    ValueKind::Index {
+                        base: Box::new(base),
+                        index: Box::new(index),
+                    },
+                )
+            }
+            ValueKind::Member { base, name } => {
+                let base = self.pin_arm_locations(*base);
+                Value::new(
+                    ty,
+                    ValueKind::Member {
+                        base: Box::new(base),
+                        name,
+                    },
+                )
+            }
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                let then_value = self.pin_arm_locations(*then_value);
+                let else_value = self.pin_arm_locations(*else_value);
+                Value::new(
+                    ty,
+                    ValueKind::Conditional {
+                        condition,
+                        then_value: Box::new(then_value),
+                        else_value: Box::new(else_value),
+                    },
+                )
+            }
+            other => Value::new(ty, other),
         }
     }
 
@@ -7928,6 +8001,24 @@ fn contains_template_placeholder(expr: &Expr) -> bool {
 /// not safe to re-evaluate; every other shape is a read of a place or a pure
 /// operator over pure operands. A discarded expression statement with a pure
 /// value has nothing to run and lowers to nothing.
+/// True when evaluating a scalar value only reads variables and fields,
+/// and so can neither trap nor change anything: a constant, a variable or
+/// field read, a cast, or arithmetic other than division over such values.
+fn reads_without_trap(value: &Value) -> bool {
+    match &value.kind {
+        ValueKind::Int(_) | ValueKind::Bool(_) | ValueKind::Char(_) => true,
+        ValueKind::Place(place) => place.projections.iter().all(|projection| matches!(projection, ir::Projection::Field(_))),
+        ValueKind::Cast { value: inner, .. } => reads_without_trap(inner),
+        ValueKind::Unary { op, operand } => {
+            matches!(op, UnaryOp::Neg | UnaryOp::Not | UnaryOp::BitNot) && reads_without_trap(operand)
+        }
+        ValueKind::Binary { op, left, right } => {
+            !matches!(op, BinaryOp::Div | BinaryOp::Rem) && reads_without_trap(left) && reads_without_trap(right)
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn is_pure_value(value: &Value) -> bool {
     match &value.kind {
         ValueKind::Call { .. }

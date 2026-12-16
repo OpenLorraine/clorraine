@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use clc::analysis::{analyze, Mode, SourceFile};
 use clc::ast::ScalarType;
 use clc::backend::{Lowered, Reports, Types};
-use clc::ir::actions::{ActionPlan, RecipeId};
+use clc::ir::actions::ActionPlan;
 use clc::codegen::test_support;
 use clc::diag::Diagnostics;
 use clc::profile::Profile;
@@ -72,7 +72,7 @@ fn the_expression_form_is_absent_in_both_modes_where_the_inline_form_has_none() 
             // The test finds each type's recipe in the plan's own list; the
             // backend reads recipes only by the ids the plan names.
             let recipes = ["Node", "H", "P", "S0"]
-                .map(|name| plan.recipes().iter().position(|recipe| recipe.ty == Ty::struct_(name)).map(|at| RecipeId(at as u32)));
+                .map(|name| plan.recipe_ids().find(|(_, recipe)| recipe.ty == Ty::struct_(name)).map(|(id, _)| id));
             test_support::drop_expr_texts(program, plan.for_backend(), Profile::Host, reports, "x", &recipes)
         });
         for (name, text) in ["Node", "H", "P"].iter().zip(&texts) {

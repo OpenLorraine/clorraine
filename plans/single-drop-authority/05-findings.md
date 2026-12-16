@@ -4663,3 +4663,132 @@ Known limitations: one row added (docs §8 and the site summary) for the
 #329 array-element residual. No other row changes: #329 and #333 had none.
 Issue comments: #333 (fixed, left open), #329 (the residual, with a
 reproduction), #106 (the indexed array literal form).
+
+### Final AC3 items and the audit's follow-ups
+
+Start: HEAD `475769d3`. `drop_boundary_spec_test` has the spec author's full
+ST-11 diff (17 tests).
+
+- **`HelperKey` is opaque to the backend.** A spec test reads
+  `recipe.helper` and `helper.family` / `helper.key` as public fields, so
+  `HelperKey` and `Recipe` keep them on the front-end types. They leave
+  the facade instead:
+  - `PlanView::recipe(id)` returns a `RecipeView` (`ty`, `kind`,
+    `expression`, `helper`).
+  - `PlanView::helpers()` and `RecipeView::helper()` return a `HelperRef`
+    (`family()`, `key()` text, `recipe()`).
+  - `PlanView::helper_recipe(&HelperKey)` is gone.
+
+  No backend site built a key. The backend reaches a helper only through
+  the inventory or the recipe that names it. Facade: raw `Recipe` (4
+  members) and `HelperKey` (2) out; `RecipeView` (4) and `HelperRef` (3)
+  in; `PlanView::helper_recipe` out. ir 642 → 642, non-IR 424 → 424.
+- **`RecipeId` is opaque.** Its field is private, with
+  `pub fn index() -> u32` and a crate-private constructor. The impl test
+  gets ids from the new `ActionPlan::recipe_ids()`; `ActionPlan` is not on
+  the facade. ALLOWLIST: `RecipeId::0` replaced by `RecipeId::index`
+  (ir; counts unchanged). Three spec tests read `id.0` and won't compile
+  until the spec author changes them to `id.index()`:
+  - `concrete_actions_spec_test.rs:332`;
+  - `concrete_actions_stores_spec_test.rs:336`;
+  - `initializer_actions_spec_test.rs:902`.
+
+  `drop_boundary_spec_test`'s `no_lookup_key_can_be_built_by_the_backend`
+  now fails on the stale `OPEN_KEY_FIELDS` exception (`RecipeId::0`).
+- **Order check false reports (audit item 1).**
+  - **Cause:** the walk stores a condition ahead of its arms, and a
+    `len(...)` result, by a plain `bind` the plan did not record.
+  - **Fix:** the plan now records every expression the walk binds at its
+    own position for another reason than a pin
+    (`InitializerPlan::bound`, crate-private), and the check counts those
+    as stored.
+  - **Seed:** `reads_the_walk_stores_ahead_of_a_later_argument_verify_clean`
+    covers the four reported forms; it fails without the record. The three
+    real seeds and the new arm-pin seed stay red.
+- **#333, the index inside a conditional arm (audit item 2).** Covered in
+  initializers and function bodies:
+  - **Walk:** `pin_reads` descends into a conditional operand's arms,
+    including nested conditionals, and pins each run-time index there that
+    only reads (`OperandClass::Read`).
+  - **Emitter:** `pin_init_reads` mirrors it.
+  - **Function body:** `pin_operand_location` pins each plain scalar index
+    read in an arm (`reads_without_trap`) as a statement ahead of the
+    call. Arm bases are left alone, so arm calls still run only on their
+    path.
+
+  Both forms print `3`, as do the probes (`build/tmp/p9/p2`):
+  - the else arm;
+  - `idx + 0`;
+  - a nested conditional;
+  - `pair()[idx].a`;
+  - `String[2]` elements;
+  - `c ? pair()[idx] : pair()[1 - idx]`.
+
+  `mkR().ps[idx]` in an arm now prints `4` (it was `2`) but leaks a
+  `String` exactly as at base (the #117 class). A loop-condition form was
+  already correct at base; its C now pins too. The seed
+  `a_removed_pin_of_an_index_in_a_conditional_arm_is_reported` stays a
+  true detection.
+- **#306.** Its documented loop-condition example (`view<T>(run ? xs[k] : b,
+  k++)` at `T = String`) leaked under ASan at base and at `475769d3`, and
+  runs ASan-clean now; I probed element, parameter and nested arms and the
+  `||` and `?:` paths. The debug verifier still reports
+  `read after move in runA<String>` before and after, so the plan defect
+  the row describes remains. The row is left as is.
+- **The `P[2][2]` return (audit item 3).** The plan was wrong, not the
+  verifier.
+  - **Cause:** for a returned array, each row released and saved the
+    whole result with the row's recipe, a recipe for the wrong type
+    (`missing drop`). A conditional row's arms also stored into the whole
+    result (`live overwrite`).
+  - **Fix:** a returned row's release, save and arm stores now name the
+    row's own operand; the row's store still fills the result. The C is
+    unchanged, since the emitter picks releases by type.
+  - **Probes, all clean in debug with identical C:** call rows, a local
+    row, a mixed row, conditional rows, three levels deep, generic
+    `T[2][2]`, `let` and assignment.
+  - **Seeds:** `a_returned_array_of_rows_verifies_clean` fails before the
+    fix; `a_row_release_naming_the_whole_result_is_reported` keeps the
+    recipe check live.
+- **A regression found while probing, fixed.** A call row stored into an
+  array staged before its store (`let r: P[2][2] = [c ? pair() : pair(),
+  pair()]`) has been planned since the start as a `ReleaseSaved` of the
+  staging slot.
+  - **Effect:** removing `recipe_of` at the phase 6 review fixes lost the
+    type fallback, so release C dropped the slot row's no-op release and
+    debug stopped on the body assertion.
+  - **Fix:** the fixed-array store core reads that release
+    (`planned_array_release_recipe`).
+  - **Probe:** 64 accepted row shapes, in `let`, assignment and return
+    forms with call, conditional, local, literal and nested-conditional
+    rows, are now identical to `c84cfc85` in both helper modes with no
+    debug stop (`build/tmp/p9/rows`).
+
+Programs for runtime cases:
+- **Item 2:** `build/tmp/p9/i2/a.clo` and the probe programs in
+  `build/tmp/p9/p2`.
+- **Item 3:** `build/tmp/p9/i3/{g,ret,deep,deeplit,generic,retlocal,retmixed,retcond}.clo`.
+
+Evidence. Release `build/tmp/p9/ev/clc-release` (the final release after
+the `RecipeId` change gives the same C); debug `build/tmp/p9/ev/clc-debug`.
+- `cdiff.py` against the frozen release, both helper modes: 10,664 jobs,
+  2 differ (the known #333 program), before and after the `RecipeId`
+  change.
+- `make emission-diff BASE=c84cfc85`: 2,133 identical, before and after.
+- Sweeps (debug): embedded 10,664 (0: 6,438, 1: 4,226), 0 failing; corpus
+  2,133 (0: 587, 1: 1,537, 2: 9), 0 internal errors; fuzz 2,048
+  (0: 1,536, 1: 512), 0 internal errors.
+- `make drop-helpers`: all legs passed (before the `RecipeId` change,
+  which leaves the C unchanged).
+- `--release` suites: all green, including ST-11 17/17 and
+  `approved_corrections_spec_test` 81/81, also with forced helpers in
+  debug and `--release`.
+- Workspace (debug, before the `RecipeId` change): 6,141 passed, 3 failed
+  (`vamos`), 11 ignored.
+- After the `RecipeId` change: front unit tests 622/622,
+  `backend_boundary_spec_test` 67/67, the impl tests green; the three spec
+  tests listed above fail to compile, and ST-11 fails on the stale
+  exception, until the spec author's edit lands.
+
+Known limitations: unchanged. The #306 row stays, since the debug verifier
+still reports its plan defect; #333 had no row.

@@ -39,7 +39,7 @@ fn release_in_arm(text: &str, arm: usize) -> Invariant {
             matches!(statement, Statement::Assign { target, .. } if target.projections.is_empty() && target.base == PlaceBase::Local(name.clone()))
         });
         let s = Place { base: PlaceBase::Local("s".to_owned()), projections: Vec::new(), ty: Ty::handle("String") };
-        ops(fixture, plan, "t::f", &fill[0]).push(Operation::Release { target: Target::Place(s), recipe: RecipeId(at as u32) });
+        ops(fixture, plan, "t::f", &fill[0]).push(Operation::Release { target: Target::Place(s), recipe: RecipeId::new(at as u32) });
     });
     caught(result, "t::f")
 }

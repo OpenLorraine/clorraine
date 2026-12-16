@@ -899,7 +899,7 @@ impl InitView {
 
 /// Resolves a recipe one level.
 fn rec_view(plan: &ActionPlan, id: RecipeId) -> RecView {
-    let recipe = &plan.recipes()[id.0 as usize];
+    let recipe = &plan.recipes()[id.index() as usize];
     let rec = match &recipe.kind {
         RecipeKind::Handle { deleter } => Rec::Handle(match deleter {
             Deleter::Builtin(_) => Del::Builtin,

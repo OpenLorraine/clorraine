@@ -329,7 +329,7 @@ const RECIPE_DEPTH: usize = 24;
 /// Copies the recipe `id` of `plan` into a tree.
 fn copy_recipe(plan: &ActionPlan, id: RecipeId, depth: usize) -> Rec {
     let recipes = plan.recipes();
-    let index = id.0 as usize;
+    let index = id.index() as usize;
     assert!(index < recipes.len(), "a recipe identifier names a recipe of the plan: {index}");
     let recipe = &recipes[index];
     let helper = recipe.helper.as_ref().map(|helper| {

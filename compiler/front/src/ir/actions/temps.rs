@@ -55,7 +55,7 @@ impl Planner<'_, '_, '_> {
             // A fill inside an expression whose release has no expression
             // form releases the old value by a statement before the whole
             // expression.
-            if expression && !self.table.recipes.get(recipe.0 as usize).is_some_and(|found| found.expression) {
+            if expression && !self.table.recipes.get(recipe.index() as usize).is_some_and(|found| found.expression) {
                 self.hoisted.insert(site.clone());
             }
             ops.push(Operation::Release {

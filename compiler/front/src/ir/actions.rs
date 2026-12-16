@@ -33,7 +33,7 @@ use std::fmt;
 pub use conditionals::{deepest_field, field_work_position, FieldRange};
 pub use initializers::{CallKind, InitCall, InitClear, InitEmptying, InitPin, InitSave, InitSlot, InitializerPlan, Occurrence, SlotId, SlotKind, SlotOrigin};
 pub use recipes::{Deleter, HelperFamily, HelperKey, Recipe, RecipeId, RecipeKind};
-pub use view::{OwnedPlan, PlanView};
+pub use view::{HelperRef, OwnedPlan, PlanView, RecipeView};
 
 use crate::ast::Item;
 use crate::ir::concrete::{self, ConcreteBody, ConcreteProgram, OperandSite, Position, Slots};
@@ -604,6 +604,11 @@ impl ActionPlan {
             .unwrap_or_default()
     }
 
+    /// Every recipe with its id, in id order.
+    pub fn recipe_ids(&self) -> impl Iterator<Item = (RecipeId, &Recipe)> {
+        self.recipes.iter().enumerate().map(|(at, recipe)| (RecipeId::new(at as u32), recipe))
+    }
+
     /// Every recipe, indexed by [`RecipeId`].
     pub fn recipes(&self) -> &[Recipe] {
         &self.recipes
@@ -618,7 +623,7 @@ impl ActionPlan {
     /// The recipe the helper `key` spells.
     pub(crate) fn helper_recipe(&self, key: &HelperKey) -> Option<RecipeId> {
         let at = self.recipes.iter().position(|recipe| recipe.helper.as_ref() == Some(key))?;
-        Some(RecipeId(u32::try_from(at).ok()?))
+        Some(RecipeId::new(u32::try_from(at).ok()?))
     }
 
     /// The box recipe of every boxed element type the program names, whose

@@ -138,7 +138,7 @@ fn release_where_t_is_filled(text: &str) -> Invariant {
         let fill = sites(fixture.graph("t::f"), |statement| {
             matches!(statement, Statement::Assign { target, .. } if target.projections.is_empty() && target.base == PlaceBase::Local("t".to_owned()))
         });
-        ops(fixture, plan, "t::f", &fill[0]).push(Operation::Release { target: Target::Place(string_local("s")), recipe: RecipeId(at as u32) });
+        ops(fixture, plan, "t::f", &fill[0]).push(Operation::Release { target: Target::Place(string_local("s")), recipe: RecipeId::new(at as u32) });
     });
     caught(result, "t::f")
 }

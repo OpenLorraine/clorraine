@@ -331,7 +331,7 @@ pub mod ir {
     pub use crate::ir::actions::ExitCleanup;
     pub use crate::ir::actions::FieldRange;
     pub use crate::ir::actions::HelperFamily;
-    pub use crate::ir::actions::HelperKey;
+    pub use crate::ir::actions::HelperRef;
     pub use crate::ir::actions::InitCall;
     pub use crate::ir::actions::InitClear;
     pub use crate::ir::actions::InitEmptying;
@@ -345,7 +345,7 @@ pub mod ir {
     pub use crate::ir::actions::OwnedPlan;
     pub use crate::ir::actions::ParameterForms;
     pub use crate::ir::actions::PlanView;
-    pub use crate::ir::actions::Recipe;
+    pub use crate::ir::actions::RecipeView;
     pub use crate::ir::actions::RecipeId;
     pub use crate::ir::actions::RecipeKind;
     pub use crate::ir::actions::ResultContinuation;

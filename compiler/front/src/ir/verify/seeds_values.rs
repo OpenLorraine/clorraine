@@ -119,7 +119,7 @@ fn a_release_of_a_borrowed_parameter_is_reported() {
         plan.bodies_mut()[index]
             .operations_mut(&site)
             .expect("the return's entry")
-            .push(Operation::Release { target: Target::Place(s), recipe: crate::ir::actions::RecipeId(recipe as u32) });
+            .push(Operation::Release { target: Target::Place(s), recipe: crate::ir::actions::RecipeId::new(recipe as u32) });
     });
     assert_eq!(caught(result, "t::lend"), Invariant::DoubleRelease);
 }
@@ -151,7 +151,7 @@ fn a_release_of_a_lent_element_snapshot_is_reported() {
         let target = target.clone();
         let recipe = plan.recipes().iter().position(|recipe| recipe.ty == crate::types::Ty::handle("String")).expect("String");
         ops(fixture, plan, label, &snapshot[0])
-            .push(Operation::Release { target: Target::Place(target), recipe: crate::ir::actions::RecipeId(recipe as u32) });
+            .push(Operation::Release { target: Target::Place(target), recipe: crate::ir::actions::RecipeId::new(recipe as u32) });
     });
     assert_eq!(caught(result, "t::updated<String>"), Invariant::DoubleRelease);
 }
@@ -194,7 +194,7 @@ fn a_release_of_an_adopted_temporary_after_its_consumer_is_reported() {
             .recipes()
             .iter()
             .position(|found| matches!(&found.kind, RecipeKind::Struct { ty, .. } if ty.display() == "InnerA"))
-            .map(|at| crate::ir::actions::RecipeId(at as u32))
+            .map(|at| crate::ir::actions::RecipeId::new(at as u32))
             .unwrap_or(recipe);
         ops(fixture, plan, label, &consumer[0]).push(Operation::Release { target: Target::Place(target), recipe: inner });
     });
@@ -241,7 +241,7 @@ fn initializer_slots_follow_the_call_modes_not_their_recorded_kind() {
         let slot = init.slots_mut().iter_mut().find(|slot| slot.kind == SlotKind::Adopted).expect("the taken string");
         slot.kind = SlotKind::Owned;
         let id = slot.id.clone();
-        let recipe = Some(crate::ir::actions::RecipeId(0));
+        let recipe = Some(crate::ir::actions::RecipeId::new(0));
         slot.recipe = recipe;
         init.releases_mut().push(id);
     });
@@ -309,7 +309,7 @@ func main(): i32 { return pick(true); }
             .recipes()
             .iter()
             .position(|recipe| matches!(recipe.kind, RecipeKind::Struct { .. }))
-            .map(|at| crate::ir::actions::RecipeId(at as u32))
+            .map(|at| crate::ir::actions::RecipeId::new(at as u32))
             .expect("the Pair recipe");
         let graph = fixture.graph(label);
         let fills = sites(graph, |statement| matches!(statement, Statement::Assign { target, .. } if named(target, "s")));

@@ -32,9 +32,23 @@ pub const HELPER_LEAVES: u64 = 64;
 /// struct is released through a helper.
 pub const HELPER_DEPTH: usize = 32;
 
-/// The index of one recipe in a [`RecipeTable`].
+/// The index of one recipe in a [`RecipeTable`]. Only the planner makes
+/// one, so an id always names a recipe some operation, record or helper of
+/// the plan names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RecipeId(pub u32);
+pub struct RecipeId(u32);
+
+impl RecipeId {
+    /// The id of the recipe at `index` of the plan's recipe list.
+    pub(crate) fn new(index: u32) -> Self {
+        Self(index)
+    }
+
+    /// The position of the recipe in the plan's recipe list.
+    pub fn index(&self) -> u32 {
+        self.0
+    }
+}
 
 /// The function that releases a handle.
 #[derive(Clone, Debug, PartialEq, Eq)]

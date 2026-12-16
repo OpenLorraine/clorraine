@@ -58,7 +58,7 @@ fn at(site: &OperandSite, steps: &[u32]) -> OperandSite {
 
 /// The `String` recipe of the plan.
 fn string_recipe(plan: &ActionPlan) -> RecipeId {
-    RecipeId(plan.recipes().iter().position(|recipe| recipe.ty == Ty::handle("String")).expect("the String recipe") as u32)
+    RecipeId::new(plan.recipes().iter().position(|recipe| recipe.ty == Ty::handle("String")).expect("the String recipe") as u32)
 }
 
 /// Edits the then-arm of the assignment to `name`.

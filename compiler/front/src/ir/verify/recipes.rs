@@ -73,7 +73,7 @@ impl<'a> Coverage<'a> {
 
     /// The recipe with this id, when the plan has one.
     pub(super) fn recipe(&self, id: RecipeId) -> Option<&'a Recipe> {
-        self.recipes.get(id.0 as usize)
+        self.recipes.get(id.index() as usize)
     }
 
     /// True when the recipe releases every owned child of its type, and so
@@ -82,14 +82,14 @@ impl<'a> Coverage<'a> {
     /// again (a recursive type through a box or a growable array) is checked
     /// once.
     pub(super) fn covers(&mut self, id: RecipeId) -> bool {
-        if let Some(verdict) = self.verdicts.get(id.0 as usize).copied().flatten() {
+        if let Some(verdict) = self.verdicts.get(id.index() as usize).copied().flatten() {
             return verdict;
         }
         let mut seen = std::collections::BTreeSet::from([id]);
         let mut pending = vec![id];
         let mut covered = true;
         while let Some(next) = pending.pop() {
-            match self.verdicts.get(next.0 as usize).copied().flatten() {
+            match self.verdicts.get(next.index() as usize).copied().flatten() {
                 Some(true) => continue,
                 Some(false) => {
                     covered = false;
@@ -114,11 +114,11 @@ impl<'a> Coverage<'a> {
         if covered {
             // Everything the walk reached is covered as well.
             for reached in seen {
-                if let Some(slot) = self.verdicts.get_mut(reached.0 as usize) {
+                if let Some(slot) = self.verdicts.get_mut(reached.index() as usize) {
                     *slot = Some(true);
                 }
             }
-        } else if let Some(slot) = self.verdicts.get_mut(id.0 as usize) {
+        } else if let Some(slot) = self.verdicts.get_mut(id.index() as usize) {
             *slot = Some(false);
         }
         covered
@@ -128,7 +128,7 @@ impl<'a> Coverage<'a> {
     /// the owned children of its type, each by a recipe of that child's
     /// type; `None` otherwise.
     fn local(&self, id: RecipeId) -> Option<Vec<RecipeId>> {
-        let recipe = self.recipes.get(id.0 as usize)?;
+        let recipe = self.recipes.get(id.index() as usize)?;
         let ty = &recipe.ty;
         if !owns(self.types, ty) {
             return None;
@@ -139,7 +139,7 @@ impl<'a> Coverage<'a> {
                 None => !owns(self.types, ty),
                 Some(found) => {
                     let ok = owns(self.types, ty)
-                        && self.recipes.get(found.0 as usize).is_some_and(|child| same_type(&child.ty, ty));
+                        && self.recipes.get(found.index() as usize).is_some_and(|child| same_type(&child.ty, ty));
                     children.push(found);
                     ok
                 }

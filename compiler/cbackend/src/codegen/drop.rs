@@ -13,7 +13,7 @@
 //! The plan decides where a release runs and which types have helpers; this
 //! module only spells what it planned.
 
-use clc_front::backend::ir::{Deleter, HelperFamily, Place, Recipe, RecipeId, RecipeKind};
+use clc_front::backend::ir::{Deleter, HelperFamily, Place, RecipeId, RecipeKind, RecipeView};
 use clc_front::backend::types::{type_key, Ty, TyKind};
 
 use super::Emitter;
@@ -80,6 +80,26 @@ impl<'a> Emitter<'a> {
         })
     }
 
+    /// The recipe the planned release of the old value of a fixed-array
+    /// store's target names: a release of the target, or, for a row of an
+    /// array staged before its store, a release of the staging slot that no
+    /// save of the same operations filled.
+    pub(super) fn planned_array_release_recipe(&self, ty: &Ty) -> Option<RecipeId> {
+        use clc_front::backend::ir::{Operation, Target};
+        self.planned_release_recipe(|target| matches!(target, Target::Place(_) | Target::Pointee(_) | Target::Saved(_)), ty).or_else(|| {
+            let ops = self.store_ops.or_else(|| self.statement_plan())?;
+            ops.iter().find_map(|op| match op {
+                Operation::ReleaseSaved { slot, recipe }
+                    if !ops.iter().any(|other| matches!(other, Operation::SaveOld { slot: saved, .. } if saved == slot))
+                        && self.releases_type(*recipe, ty) =>
+                {
+                    Some(*recipe)
+                }
+                _ => None,
+            })
+        })
+    }
+
     /// The recipe the planned release of a save of the store or statement
     /// being written names for a saved value of `ty`.
     pub(super) fn planned_save_recipe(&self, ty: &Ty) -> Option<RecipeId> {
@@ -106,11 +126,11 @@ impl<'a> Emitter<'a> {
     /// True when the planned recipe `recipe` releases a value of `ty`.
     pub(super) fn releases_type(&self, recipe: RecipeId, ty: &Ty) -> bool {
         let plain = |ty: &Ty| Ty { kind: ty.kind.clone(), nullable: false };
-        plain(&self.recipe(recipe).ty) == plain(&self.substitute(ty))
+        plain(self.recipe(recipe).ty()) == plain(&self.substitute(ty))
     }
 
     /// The recipe `id` of the plan.
-    pub(super) fn recipe(&self, id: RecipeId) -> &'a Recipe {
+    pub(super) fn recipe(&self, id: RecipeId) -> RecipeView<'a> {
         self.action.expect("a release spells a planned recipe").recipe(id)
     }
 
@@ -121,7 +141,7 @@ impl<'a> Emitter<'a> {
             self.push(&format!("    {call};"));
             return;
         }
-        match &recipe.kind {
+        match recipe.kind() {
             RecipeKind::Handle { deleter } => {
                 let deleter = self.deleter_symbol(deleter);
                 let null = self.null_literal();
@@ -185,7 +205,7 @@ impl<'a> Emitter<'a> {
     /// not shadowed.
     fn emit_growable_array_release(&mut self, c_name: &str, element: RecipeId, buffer: RecipeId) {
         let data = format!("{c_name}.data");
-        let element_c = super::types::c_type(&self.recipe(element).ty, self.types);
+        let element_c = super::types::c_type(self.recipe(element).ty(), self.types);
         let elems = self.unique_local("__cl_elems");
         let index = self.unique_local("__cl_i");
         self.push(&format!("    if ({data}) {{"));
@@ -212,13 +232,13 @@ impl<'a> Emitter<'a> {
     /// element loop), so the caller leaves the value as it is.
     pub(super) fn release_expr_text(&self, c_name: &str, id: RecipeId) -> Option<String> {
         let recipe = self.recipe(id);
-        if !recipe.expression {
+        if !recipe.expression() {
             return None;
         }
         if let Some(call) = helper_call(c_name, recipe) {
             return Some(call);
         }
-        match &recipe.kind {
+        match recipe.kind() {
             RecipeKind::Handle { deleter } => {
                 let deleter = self.deleter_symbol(deleter);
                 let null = self.null_literal();
@@ -241,7 +261,7 @@ impl<'a> Emitter<'a> {
             // has no expression form.
             RecipeKind::Growable { element: Some(_), .. } => None,
             RecipeKind::Growable { element: None, buffer, .. } => {
-                let RecipeKind::Handle { deleter } = &self.recipe(*buffer).kind else {
+                let RecipeKind::Handle { deleter } = self.recipe(*buffer).kind() else {
                     return None;
                 };
                 let data = format!("{c_name}.data");
@@ -290,11 +310,8 @@ impl<'a> Emitter<'a> {
         let mut structs = Vec::new();
         let mut arrays = Vec::new();
         for helper in plan.helpers() {
-            let Some(recipe) = plan.helper_recipe(helper) else {
-                continue;
-            };
-            let entry = (helper.key.clone(), recipe);
-            match helper.family {
+            let entry = (helper.key().to_owned(), helper.recipe());
+            match helper.family() {
                 HelperFamily::Struct => structs.push(entry),
                 HelperFamily::Array => arrays.push(entry),
             }
@@ -304,20 +321,20 @@ impl<'a> Emitter<'a> {
 
     /// The type a planned recipe releases.
     pub(super) fn recipe_type(&self, recipe: RecipeId) -> &'a Ty {
-        &self.recipe(recipe).ty
+        self.recipe(recipe).ty()
     }
 
     /// Writes the body of a struct helper: its owned fields, released inline
     /// from the struct at `c_name`.
     pub(super) fn emit_struct_helper_body(&mut self, c_name: &str, recipe: RecipeId) {
-        if let RecipeKind::Struct { fields, .. } = &self.recipe(recipe).kind {
+        if let RecipeKind::Struct { fields, .. } = self.recipe(recipe).kind() {
             self.emit_struct_fields_release(c_name, fields);
         }
     }
 
     /// The element recipe and the extents of a fixed-array helper's recipe.
     pub(super) fn array_helper_parts(&self, recipe: RecipeId) -> Option<(RecipeId, &'a [usize])> {
-        match &self.recipe(recipe).kind {
+        match self.recipe(recipe).kind() {
             RecipeKind::FixedArray { extents, element, .. } => Some((*element, extents.as_slice())),
             _ => None,
         }
@@ -344,19 +361,19 @@ impl<'a> Emitter<'a> {
 /// whether it is an array object or an array parameter the C declaration has
 /// already turned into a pointer. Every helper returns 0, so the call is also
 /// a complete operand of a comma expression.
-fn helper_call(c_name: &str, recipe: &Recipe) -> Option<String> {
-    let helper = recipe.helper.as_ref()?;
-    Some(match helper.family {
-        HelperFamily::Array => format!("cl_drop_arr__{}({c_name})", helper.key),
-        HelperFamily::Struct => format!("cl_drop__{}(&({c_name}))", helper.key),
+fn helper_call(c_name: &str, recipe: RecipeView<'_>) -> Option<String> {
+    let helper = recipe.helper()?;
+    Some(match helper.family() {
+        HelperFamily::Array => format!("cl_drop_arr__{}({c_name})", helper.key()),
+        HelperFamily::Struct => format!("cl_drop__{}(&({c_name}))", helper.key()),
     })
 }
 
 /// The box helper that releases a box recipe's pointee.
-fn box_helper(recipe: &Recipe) -> String {
-    match &recipe.ty.kind {
+fn box_helper(recipe: RecipeView<'_>) -> String {
+    match &recipe.ty().kind {
         TyKind::Box(inner) => format!("cl_box_drop__{}", type_key(inner)),
-        _ => format!("cl_box_drop__{}", type_key(&recipe.ty)),
+        _ => format!("cl_box_drop__{}", type_key(recipe.ty())),
     }
 }
 

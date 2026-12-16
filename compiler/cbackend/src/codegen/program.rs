@@ -781,7 +781,7 @@ impl<'a> Emitter<'a> {
         // element.
         let mut elements: BTreeMap<String, (Ty, Option<RecipeId>)> = BTreeMap::new();
         for recipe in self.action.map(|plan| plan.box_helpers()).unwrap_or_default() {
-            let RecipeKind::Box { element: element_recipe } = &self.recipe(*recipe).kind else {
+            let RecipeKind::Box { element: element_recipe } = self.recipe(*recipe).kind() else {
                 continue;
             };
             let TyKind::Box(element) = &self.recipe_type(*recipe).kind else {
@@ -3992,8 +3992,9 @@ impl<'a> Emitter<'a> {
     }
 
     /// Stores each run-time index the plan pins in the field and element
-    /// chain of an owned operand left in place, as a function body stores
-    /// the index of an element it reads.
+    /// chain of an owned operand left in place, or of the arms of a
+    /// conditional it is, as a function body stores the index of an element
+    /// it reads.
     fn pin_init_reads(&mut self, value: Value, guard: Option<&str>) -> Value {
         match &value.kind {
             ValueKind::Member { base, name } => {
@@ -4009,6 +4010,15 @@ impl<'a> Emitter<'a> {
                     index.clone()
                 };
                 rebuilt(&value, ValueKind::Index { base, index })
+            }
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                let then_value = Box::new(self.pin_init_reads((**then_value).clone(), guard));
+                let else_value = Box::new(self.pin_init_reads((**else_value).clone(), guard));
+                rebuilt(&value, ValueKind::Conditional { condition: condition.clone(), then_value, else_value })
             }
             _ => value,
         }

@@ -109,7 +109,7 @@ fn release_on_the_flag_path(text: &str) -> Invariant {
     let result = seeded(text, |_| {}, |fixture, plan| {
         let at = plan.recipes().iter().position(|recipe| recipe.ty == Ty::handle("String")).expect("the String recipe");
         let fill = sites(fixture.graph("t::f"), |statement| matches!(statement, Statement::Assign { target, .. } if named(target, "t")));
-        ops(fixture, plan, "t::f", &fill[0]).push(Operation::Release { target: Target::Place(string_local("s")), recipe: RecipeId(at as u32) });
+        ops(fixture, plan, "t::f", &fill[0]).push(Operation::Release { target: Target::Place(string_local("s")), recipe: RecipeId::new(at as u32) });
     });
     caught(result, "t::f")
 }
