@@ -7,8 +7,9 @@
 //! change is evaluated into its own slot first, and a struct literal whose
 //! fields need statements is built in a slot of its own. The walk records
 //! which bound values the initializer releases (in the order it takes them
-//! over), which stay with the program, which belong to a callee, and which
-//! positions it empties because their value moved into another owner.
+//! over), which stay with the program, which belong to a callee, which
+//! operands it pins, and which positions it empties because their value
+//! moved into another owner.
 
 mod literals;
 mod lower;
@@ -19,7 +20,7 @@ mod value;
 use std::collections::{BTreeSet, HashMap};
 
 use self::value::{collect_fill_rows, fills_element_wise, pinned, pure, view_select, Local, Role, Select, K, V};
-use super::{InitClear, InitSave, InitSlot, SlotId, SlotKind, SlotOrigin};
+use super::{InitClear, InitEmptying, InitPin, InitSave, InitSlot, SlotId, SlotKind, SlotOrigin};
 use crate::ast::{BinaryOp, Expr, Mode};
 use crate::load::{Loaded, Module};
 use crate::own::OperandClass;
@@ -33,8 +34,11 @@ pub(super) struct Walked {
     pub(super) registered: Vec<SlotId>,
     pub(super) clears: Vec<InitClear>,
     pub(super) saves: Vec<InitSave>,
-    /// Every concrete type the walk asked whether it owns, with the answer.
-    pub(super) ownership: Vec<(Ty, bool)>,
+    pub(super) pins: Vec<InitPin>,
+    /// The owned operands the order rule leaves in place.
+    pub(super) unpinned: Vec<Option<u32>>,
+    /// Every emptied position, of owned slots and of the others.
+    pub(super) emptyings: Vec<InitEmptying>,
 }
 
 /// Walks the initializer `value` of binding `global` of `module`.
@@ -57,13 +61,15 @@ pub(super) fn walk(
         registered: Vec::new(),
         clears: Vec::new(),
         saves: Vec::new(),
+        pins: Vec::new(),
+        unpinned: std::cell::RefCell::new(BTreeSet::new()),
+        emptyings: Vec::new(),
         locals: Vec::new(),
         next_id: 0,
         retain: sema.table.stores_view_storage(declared),
         skip: false,
         select: Select::Whole,
         fill_rows: BTreeSet::new(),
-        ownership: std::cell::RefCell::new(Vec::new()),
     };
     let lowered = walker.lower(value, Role::Value);
     walker.binding(declared, lowered);
@@ -72,7 +78,9 @@ pub(super) fn walk(
         registered: walker.registered,
         clears: walker.clears,
         saves: walker.saves,
-        ownership: walker.ownership.into_inner(),
+        pins: walker.pins,
+        unpinned: walker.unpinned.into_inner().into_iter().collect(),
+        emptyings: walker.emptyings,
     }
 }
 
@@ -91,6 +99,11 @@ struct Walker<'w> {
     registered: Vec<SlotId>,
     clears: Vec<InitClear>,
     saves: Vec<InitSave>,
+    pins: Vec<InitPin>,
+    /// The owned operands the order rule would pin but leaves in place,
+    /// because a copy could not take over everything they hold.
+    unpinned: std::cell::RefCell<BTreeSet<Option<u32>>>,
+    emptyings: Vec<InitEmptying>,
     /// The slots of the init function the walk has made.
     locals: Vec<Local>,
     /// The identity the next lowered node takes.
@@ -103,8 +116,6 @@ struct Walker<'w> {
     select: Select,
     /// The array literals an array fill stores element by element.
     fill_rows: BTreeSet<usize>,
-    /// The ownership answers of the walk, by type, in the order first asked.
-    ownership: std::cell::RefCell<Vec<(Ty, bool)>>,
 }
 
 impl Walker<'_> {
@@ -126,6 +137,13 @@ impl Walker<'_> {
         let local = self.locals.len() - 1;
         if !self.retain && !self.skip && self.owns(&value.ty) {
             self.register(local, origin);
+        }
+        // A fixed array has no C assignment: an owned one read from a slot
+        // is copied in and the position it was read from emptied.
+        if value.ty.is_fixed_array() && self.owns(&value.ty) {
+            if let Some((source, path)) = self.local_path(value) {
+                self.moved_out_of(source, path, Vec::new());
+            }
         }
         let mut read = self.node(K::Local(local), value.ty.clone(), None);
         read.at = value.at;
@@ -159,6 +177,19 @@ impl Walker<'_> {
         self.clear_on(local, path, Vec::new());
     }
 
+    /// Records the emptying of `path` below `local` on the conditional arm
+    /// `guard` because a store moved the value there into other storage:
+    /// the init function empties it whether or not the initializer releases
+    /// the local.
+    fn moved_out_of(&mut self, local: usize, path: String, guard: Vec<u32>) {
+        self.emptyings.push(InitEmptying {
+            occurrence: self.locals[local].at.map(|at| at.occurrence),
+            path: path.clone(),
+            guard: guard.clone(),
+        });
+        self.clear_on(local, path, guard);
+    }
+
     /// [`Self::clear`] on the conditional arm `guard`.
     fn clear_on(&mut self, local: usize, path: String, guard: Vec<u32>) {
         if !self.locals[local].registered {
@@ -189,9 +220,15 @@ impl Walker<'_> {
             K::Local(_) | K::Member { .. } | K::Index { .. } => {
                 if let Some((local, path)) = self.local_path(value) {
                     if saved && (!path.is_empty() || value.ty.is_fixed_array()) {
-                        self.saves.push(InitSave { after: self.clears.len(), ty: value.ty.clone(), guard: guard.clone(), released: false });
+                        self.saves.push(InitSave {
+                            after: self.clears.len(),
+                            ty: value.ty.clone(),
+                            occurrence: value.at.map(|at| at.occurrence),
+                            guard: guard.clone(),
+                            released: false,
+                        });
                     }
-                    self.clear_on(local, path, guard);
+                    self.moved_out_of(local, path, guard);
                 }
             }
             K::Lit { fields, .. } => {
@@ -224,7 +261,13 @@ impl Walker<'_> {
     /// path, then the save is released.
     fn conditional_store_moves(&mut self, value: &V, guard: Vec<u32>) {
         self.arm_moves(value, guard.clone(), true);
-        self.saves.push(InitSave { after: self.clears.len(), ty: value.ty.clone(), guard, released: true });
+        self.saves.push(InitSave {
+            after: self.clears.len(),
+            ty: value.ty.clone(),
+            occurrence: value.at.map(|at| at.occurrence),
+            guard,
+            released: true,
+        });
     }
 
     // -- the binding -----------------------------------------------------------
@@ -516,17 +559,31 @@ impl Walker<'_> {
             return value;
         }
         let unregistered = self.retain || self.skip;
-        let local = self.bind(&value, SlotOrigin::Pin);
+        let read = self.bind(&value, SlotOrigin::Pin);
+        let slot = match read.kind {
+            K::Local(local) if self.locals[local].registered => self.locals[local].slot.map(|slot| self.slots[slot].id.clone()),
+            _ => None,
+        };
+        self.pins.push(InitPin { occurrence: value.at.map(|at| at.occurrence), slot });
         if !unregistered && self.owns(&value.ty) {
             self.pin_moves(&value);
         }
-        local
+        read
     }
 
+    /// True when the walk can store an operand the order rule pins: not a
+    /// fixed array or a value of unknown type, and, for an owned value the
+    /// initializer would take over, only when its copy can take over
+    /// everything it holds. An owned operand left in place is recorded.
     fn pin_applies(&self, value: &V) -> bool {
-        !value.ty.is_fixed_array()
-            && !value.ty.is_unknown()
-            && (!self.owns(&value.ty) || self.retain || self.skip || self.pin_takes_over(value))
+        if value.ty.is_fixed_array() || value.ty.is_unknown() {
+            return false;
+        }
+        if !self.owns(&value.ty) || self.retain || self.skip || self.pin_takes_over(value) {
+            return true;
+        }
+        self.unpinned.borrow_mut().insert(value.at.map(|at| at.occurrence));
+        false
     }
 
     /// True when a stored copy of an owned value can become the only owner
@@ -587,7 +644,7 @@ impl Walker<'_> {
         match &value.kind {
             K::Local(_) | K::Member { .. } | K::Index { .. } => {
                 if let Some((local, path)) = self.local_path(value) {
-                    self.clear(local, path);
+                    self.moved_out_of(local, path, Vec::new());
                 }
             }
             K::Lit { fields, .. } => {

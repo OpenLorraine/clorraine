@@ -239,6 +239,9 @@ pub(super) struct Emitter<'a> {
     pub(super) init_owners: Vec<(String, Ty)>,
     /// The init local and the position each move-out statement empties.
     pub(super) init_move_outs: BTreeMap<String, (String, String)>,
+    /// The initializer expression, by its number in source pre-order, whose
+    /// value each init local of the current init function holds.
+    pub(super) init_local_occurrences: BTreeMap<String, Option<u32>>,
     /// The position in `init_owners` of the binding being written's first
     /// owner.
     pub(super) init_slot_base: usize,
@@ -596,6 +599,7 @@ impl<'a> Emitter<'a> {
             init_templates: 0,
             init_owners: Vec::new(),
             init_move_outs: BTreeMap::new(),
+            init_local_occurrences: BTreeMap::new(),
             init_slot_base: 0,
             init_slot_owners: Vec::new(),
             init_literal_locals: BTreeSet::new(),

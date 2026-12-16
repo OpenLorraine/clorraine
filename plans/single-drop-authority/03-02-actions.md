@@ -304,3 +304,19 @@ indirect and closure argument modes in initializers (phase 4 comparison);
 capture registrations, borrow-element aliases and defer ranges as origin
 records (phase 5, from the phase 2 review); the `AfterDeferredStore` gate
 depends on the printer's emission order, which the phase 4 comparison pins.
+
+### Initializer value-shape questions (ruling at 6.2.4)
+
+The emitter's initializer pins, call modes, emptyings and conditional saves
+read the plan's per-occurrence records (`pins`, `unpinned`, `InitCall`
+modes, `emptyings`, released saves). About nineteen value-shape questions
+(whether a literal stays one C literal or is stored field by field, whether an
+early field store or view element binds a copy, whether a template binds,
+whether a literal field or arm moves on, the owned fixed-array store path,
+take captures, and the fixed-array conditional store's arms) read
+`InitializerPlan::release_at(occurrence)`: the release recipe the plan binds to
+that expression. This is accepted because it is bound to an occurrence the
+plan walked, not indexed by type, and the verifier checks it independently
+(a recipe exists exactly when the expression's type owns storage, and is of
+that type); the backend cannot ask about an expression the plan did not see.
+A per-type ownership table (`owns`) was removed at the same step.

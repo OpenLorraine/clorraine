@@ -17,9 +17,11 @@
 //! initialization, newest first across the module. A temporary lent to a call
 //! inside a consumed argument has no owner of its own and gets no slot.
 //!
-//! The plan also records the declared modes of every call's formals, and,
-//! per expression occurrence, its concrete type and how a value of it is
-//! released.
+//! The plan also records the declared modes of every call's formals, the
+//! operands it evaluates into slots of their own ahead of later operands,
+//! every position of a slot it empties because the value there moved on,
+//! and, per expression occurrence, its concrete type and how a value of it
+//! is released.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -119,6 +121,8 @@ pub enum CallKind {
 pub struct InitCall {
     /// The call expression.
     pub span: Span,
+    /// The call expression's number in the initializer's source pre-order.
+    pub occurrence: u32,
     /// How it reaches its callee.
     pub kind: CallKind,
     /// The leading formals a dot receiver fills: 0 or 1.
@@ -147,6 +151,36 @@ pub struct InitClear {
     pub guard: Vec<u32>,
 }
 
+/// An operand the initializer evaluates into a slot of its own before the
+/// later operands of its construct, which could observe or change it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InitPin {
+    /// The pinned expression, by its number in source pre-order; `None` for
+    /// an operand with no expression of its own (a receiver spelled as a
+    /// binding path).
+    pub occurrence: Option<u32>,
+    /// The owned slot the pinned copy holds: the copy takes over the storage
+    /// the operand read, whose positions are emptied. `None` when the
+    /// initializer releases nothing the copy holds.
+    pub slot: Option<SlotId>,
+}
+
+/// A position of a slot of the init function emptied because a store moved
+/// the value there into other storage, whether or not the initializer
+/// releases the slot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InitEmptying {
+    /// The expression whose value the slot holds, by its number in source
+    /// pre-order.
+    pub occurrence: Option<u32>,
+    /// The emptied position below the slot, spelled `.field` and `[index]`
+    /// (`[?]` for a run-time index); empty for the whole value.
+    pub path: String,
+    /// The conditional arm the emptying runs on, by its arm steps below the
+    /// conditional; empty when it always runs.
+    pub guard: Vec<u32>,
+}
+
 /// The end of the old value an owned conditional field or element store
 /// keeps in a save while its chosen arm moves in.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,6 +192,10 @@ pub struct InitSave {
     /// The conditional arm it runs on, by its arm steps below the
     /// conditional; empty when it always runs.
     pub guard: Vec<u32>,
+    /// The initializer expression stored through the save, by its number in
+    /// source pre-order, when it has one: the conditional a field or element
+    /// store moves in, or the arm read that may be the destination itself.
+    pub occurrence: Option<u32>,
     /// True when the save is released; false when it is emptied instead,
     /// where an arm reading a position of storage or a whole fixed array may
     /// be the destination itself and the save then repeats the value the
@@ -179,6 +217,8 @@ pub struct InitializerPlan {
     /// function rather than right after its own store.
     pub keeps_owners: bool,
     occurrences: BTreeMap<usize, Occurrence>,
+    numbers: HashMap<usize, u32>,
+    numbered: BTreeMap<u32, usize>,
     slots: Vec<InitSlot>,
     registered: Vec<SlotId>,
     releases: Vec<SlotId>,
@@ -186,11 +226,20 @@ pub struct InitializerPlan {
     clears: Vec<InitClear>,
     saves: Vec<InitSave>,
     kept: Vec<InitClear>,
-    ownership: Vec<(Ty, bool)>,
+    pins: Vec<InitPin>,
+    unpinned: Vec<Option<u32>>,
+    emptyings: Vec<InitEmptying>,
     type_args: Vec<(Span, Vec<Ty>)>,
 }
 
 impl InitializerPlan {
+    /// The source pre-order number, the `occurrence` of its slot ids, of the
+    /// initializer expression at the address `expression` (the identity the
+    /// checker keys its expression records by).
+    pub fn occurrence_number(&self, expression: usize) -> Option<u32> {
+        self.numbers.get(&expression).copied()
+    }
+
     /// The type arguments the call at `call` instantiates its generic callee
     /// with when it writes none; empty for any other call.
     pub fn call_type_args(&self, call: Span) -> &[Ty] {
@@ -201,16 +250,12 @@ impl InitializerPlan {
             .unwrap_or_default()
     }
 
-    /// Whether the initializer owns a value of the concrete type `ty`: the
-    /// answer its walk gave where it decided over a value of that type, or
-    /// the release its own expressions of that type record; `None` when the
-    /// initializer has no value of the type.
-    pub fn owns(&self, ty: &Ty) -> Option<bool> {
-        self.ownership
-            .iter()
-            .find(|(known, _)| known == ty)
-            .map(|(_, owns)| *owns)
-            .or_else(|| self.occurrences.values().find(|occurrence| occurrence.ty == *ty).map(|occurrence| occurrence.release.is_some()))
+    /// How the value of the expression numbered `occurrence` in source
+    /// pre-order is released: `None` when it owns nothing, or when the
+    /// initializer has no such expression.
+    pub fn release_at(&self, occurrence: u32) -> Option<RecipeId> {
+        let expression = self.numbered.get(&occurrence)?;
+        self.occurrences.get(expression)?.release
     }
 
     /// The decision for one expression of the initializer.
@@ -253,6 +298,19 @@ impl InitializerPlan {
         &mut self.clears
     }
 
+    /// The per-expression records, for a test that changes one.
+    #[cfg(test)]
+    pub(crate) fn records_mut(&mut self) -> Records<'_> {
+        Records {
+            occurrences: &mut self.occurrences,
+            calls: &mut self.calls,
+            pins: &mut self.pins,
+            unpinned: &mut self.unpinned,
+            emptyings: &mut self.emptyings,
+            saves: &mut self.saves,
+        }
+    }
+
     /// Every call whose callee has formals, in evaluation order.
     pub fn calls(&self) -> &[InitCall] {
         &self.calls
@@ -283,6 +341,41 @@ impl InitializerPlan {
     pub fn saves(&self) -> &[InitSave] {
         &self.saves
     }
+
+    /// The operands evaluated into slots of their own ahead of later
+    /// operands, in evaluation order.
+    pub fn pins(&self) -> &[InitPin] {
+        &self.pins
+    }
+
+    /// The owned operands the order rule would pin but leaves in place,
+    /// because a copy could not take over everything they hold, by their
+    /// numbers in source pre-order.
+    pub fn unpinned(&self) -> &[Option<u32>] {
+        &self.unpinned
+    }
+
+    /// Every position of a slot of the init function a store empties because
+    /// it moved the value there into other storage, in the order the stores
+    /// run: those of owned slots (also among the [`Self::clears`]) and those
+    /// of slots the initializer releases nothing of (inside an argument a
+    /// `take` formal consumes, storage a view binding keeps). The emptyings
+    /// of kept positions after the binding's store are not among them.
+    pub fn emptyings(&self) -> &[InitEmptying] {
+        &self.emptyings
+    }
+}
+
+/// The per-expression records of one initializer plan, for a test that
+/// changes one.
+#[cfg(test)]
+pub(crate) struct Records<'r> {
+    pub(crate) occurrences: &'r mut BTreeMap<usize, Occurrence>,
+    pub(crate) calls: &'r mut Vec<InitCall>,
+    pub(crate) pins: &'r mut Vec<InitPin>,
+    pub(crate) unpinned: &'r mut Vec<Option<u32>>,
+    pub(crate) emptyings: &'r mut Vec<InitEmptying>,
+    pub(crate) saves: &'r mut Vec<InitSave>,
 }
 
 /// The initializer plans of every module, in initialization order, and the
@@ -333,7 +426,7 @@ pub(super) fn plan(
                 occurrences.insert(expr as *const Expr as usize, Occurrence { ty, release, modes });
                 crate::own::for_each_child(expr, |child| stack.push(child));
             }
-            let walk::Walked { mut slots, registered, clears, saves, ownership } = walk::walk(loaded, sema, module, &name, &global, value);
+            let walk::Walked { mut slots, registered, clears, saves, pins, unpinned, emptyings } = walk::walk(loaded, sema, module, &name, &global, value);
             let calls = collect_calls(loaded, sema, module, value);
             for slot in &mut slots {
                 if slot.kind == SlotKind::Owned {
@@ -349,7 +442,10 @@ pub(super) fn plan(
             };
             let kept = kept::positions(sema, &module.name, &name, &global, value);
             let type_args = type_args::inferred(loaded, sema, module, value);
+            let numbers = preorder(value);
             initializers.push(InitializerPlan {
+                numbered: numbers.iter().map(|(expression, number)| (*number, *expression)).collect(),
+                numbers,
                 module: module.name.clone(),
                 global: name,
                 retains,
@@ -362,7 +458,9 @@ pub(super) fn plan(
                 clears,
                 saves,
                 kept,
-                ownership,
+                pins,
+                unpinned,
+                emptyings,
                 type_args,
             });
         }
@@ -425,7 +523,14 @@ fn preorder(value: &Expr) -> HashMap<usize, u32> {
 /// Every call of an initializer whose callee has formals, in source
 /// pre-order: a call is recorded before its arguments are evaluated.
 fn collect_calls(loaded: &Loaded, sema: &SemaOutput, module: &Module, value: &Expr) -> Vec<InitCall> {
-    fn visit(loaded: &Loaded, sema: &SemaOutput, module: &Module, expr: &Expr, calls: &mut Vec<InitCall>) {
+    fn visit(
+        loaded: &Loaded,
+        sema: &SemaOutput,
+        module: &Module,
+        numbers: &HashMap<usize, u32>,
+        expr: &Expr,
+        calls: &mut Vec<InitCall>,
+    ) {
         if let ExprKind::Call { callee, type_args, args } = &expr.kind {
             if !sema.type_casts.contains(&(expr as *const Expr as usize)) {
                 if let Some(target) = resolve_call(loaded, sema, module, callee, type_args) {
@@ -437,6 +542,7 @@ fn collect_calls(loaded: &Loaded, sema: &SemaOutput, module: &Module, value: &Ex
                         };
                         calls.push(InitCall {
                             span: expr.span,
+                            occurrence: numbers.get(&(expr as *const Expr as usize)).copied().unwrap_or_default(),
                             kind: target.kind,
                             receiver_offset: u32::from(!matches!(target.receiver, Receiver::None)),
                             modes: target.modes,
@@ -447,10 +553,11 @@ fn collect_calls(loaded: &Loaded, sema: &SemaOutput, module: &Module, value: &Ex
                 }
             }
         }
-        crate::own::for_each_child(expr, |child| visit(loaded, sema, module, child, calls));
+        crate::own::for_each_child(expr, |child| visit(loaded, sema, module, numbers, child, calls));
     }
+    let numbers = preorder(value);
     let mut calls = Vec::new();
-    visit(loaded, sema, module, value, &mut calls);
+    visit(loaded, sema, module, &numbers, value, &mut calls);
     calls
 }
 

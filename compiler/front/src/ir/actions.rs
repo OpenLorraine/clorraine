@@ -30,7 +30,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 pub use conditionals::{deepest_field, field_work_position, FieldRange};
-pub use initializers::{CallKind, InitCall, InitClear, InitSave, InitSlot, InitializerPlan, Occurrence, SlotId, SlotKind, SlotOrigin};
+pub use initializers::{CallKind, InitCall, InitClear, InitEmptying, InitPin, InitSave, InitSlot, InitializerPlan, Occurrence, SlotId, SlotKind, SlotOrigin};
 pub use recipes::{Deleter, HelperFamily, HelperKey, Recipe, RecipeId, RecipeKind};
 
 use crate::ast::Item;

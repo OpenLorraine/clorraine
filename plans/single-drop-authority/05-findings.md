@@ -3803,7 +3803,8 @@ decisions from the plan. `needs_drop` is left only in `drop.rs` (6.2.5).
   (the 20 predicate uses, the take captures and the hoisted release) and the
   initializer fallback of every `planned_or` helper read
   `InitializerPlan::owns`; a type the initializer makes no value of owns
-  nothing there.
+  nothing there. *Superseded below ("Initializer decisions by
+  occurrence"): `owns` is removed.*
 - **Retention and release schedule.** `retains` and `keeps_owners` come from
   the plan. The owners an initializer took over are matched, in
   registration order, with the plan's `registered` slots (a debug assertion
@@ -3835,7 +3836,7 @@ shrank.
   the plan answers from that record, then from its own expressions'
   releases. It is the predicate the walk's verified slots were decided
   with; it adds no operation and the verifier does not check it
-  separately.
+  separately. *Removed below by the owner's ruling.*
 - **Initializer call type arguments** (`InitializerPlan::call_type_args`,
   new `initializers/type_args.rs`). Inferred for every call that writes
   none, with the emitter's callee, receiver and parameter rules
@@ -3846,7 +3847,8 @@ shrank.
 
 ### Not translated, with the owner
 
-Initializer decisions that stay structural in the emitter, now answered
+*Resolved below ("Initializer decisions by occurrence").* Initializer
+decisions that stay structural in the emitter, now answered
 from the plan's ownership record: operand pins, call modes (read from the
 declaration or func type, as the plan's `InitCall` records them),
 emptyings other than move-out statements (moved literal fields, arm and pin
@@ -3897,5 +3899,137 @@ after the `ModifyFacts` removal), debug `7729524f…`.
   `no_facade_item_forwards_a_drop_deciding_predicate` (`Types::duplicable`),
   `every_record_row_has_a_backend_consumer` (`ir::place_spelling`,
   `Lowered::with_shadow`; the `ModifyFacts` rows are gone).
+
+Known limitations: unchanged (no user-visible behavior changed).
+
+### Initializer decisions by occurrence (owner ruling)
+
+The owner ruled that `InitializerPlan::owns` goes: a per-type "does this
+own" table is the alternative AR-04 rejected. The four remaining kinds of
+initializer decision are translated from the plan's per-occurrence records,
+and `owns` is gone from the plan, the walk and the facade.
+
+**Partial work kept.** An earlier, unreported attempt had left about 240
+uncommitted lines: `ir::Value::occurrence` (the initializer expression a
+value was lowered from, numbered in source pre-order, set by
+`lower_global` through `InitializerPlan::occurrence_number`, kept by every
+rebuilt value), registrations from the plan's registered slots at the
+value's occurrence (`init_takes_over`), call modes from
+`InitCall::occurrence`, and conditional field saves from
+`InitSave::occurrence`. Its release build gave 0 differences over the
+10,660 embedded jobs; it was kept and finished.
+
+Emitter (`codegen/plan.rs`, `program.rs`, `function.rs`, `guards.rs`,
+`array_arms.rs`):
+
+- **Pins.** An operand is pinned exactly where the plan's `pins` list one
+  at its occurrence; the copy's source emptyings run when the pin holds an
+  owned slot (`InitPin::slot`). The lazily evaluated "would a pin run here"
+  question reads `unpinned` (owned operands the order rule leaves in
+  place); `init_pin_takes_over`, `init_pin_field_moves` and the per-type
+  pin answer are removed.
+- **Call modes.** From the `InitCall` at the call's occurrence;
+  `call_param_modes` is removed.
+- **Emptyings.** Every zeroing of an init local's position in a store (a
+  moved arm, a moved literal field, a pin's sources, an arm or field source
+  in the shared store core) is written only where the plan's `emptyings`
+  name that local's occurrence and position. The store core's source-move
+  decisions for an element, a row, an arm and a field (`guards.rs` and the
+  element loop) read `init_moves_sources` (a planned emptying below the
+  value) instead of a type.
+- **Conditional saves.** A conditional field, a conditional element and a
+  projected conditional field (`(c ? a : b).p`) move through a save
+  exactly where the plan releases a save at that occurrence (`init_saves`).
+- **Value shape.** The remaining questions are about the value an
+  expression makes, before or without any operation the walk records at
+  that expression: whether a literal stays one compound literal or needs
+  field stores (an owned conditional or pointee field), whether an early
+  field store or a view element binds a non-owned copy, whether a template
+  binds, whether a literal field or arm moves on, whether a fixed-array
+  store (literal, call, conditional, prefix row) takes the owned path, and
+  the take captures. They read `InitializerPlan::release_at(occurrence)`,
+  the plan's release recipe of that expression (`Occurrence::release`, part
+  of the ST-05 interface), now checked against the expression by the
+  verifier. This is the part the operations do not express: recording each
+  of these shapes as an operation would need the walk to record an outcome
+  per expression for questions it asks hypothetically (needs-stores,
+  needs-materialization) or for values that move without any emptying (a
+  fresh call result, a compound literal's field).
+- `guards.rs`: the fallbacks of the `Materialize` fills (the hoisted
+  release, the re-filled drop, the fill stores and their move-outs) are
+  `planned_only`; an initializer value is never a `Materialize`, `Temp` or
+  fill (`lower_global` makes none, and the scan reached none).
+
+Planner (`ir/actions/initializers*`):
+
+- `InitializerPlan::release_at(occurrence)`, `pins()` (`InitPin {
+  occurrence, slot }`, the operands evaluated into slots of their own, in
+  evaluation order), `unpinned()`, `emptyings()` (`InitEmptying {
+  occurrence, path, guard }`: every position a store empties because it
+  moved the value on, of owned slots and of slots nothing releases, such as
+  inside a `take` argument; the move-outs of kept positions are not among
+  them). `owns()` and the walk's ownership record are removed.
+- Walk fidelity, found by the C comparison: a callable read from a
+  func-typed field path (`b.get(...)`) had no type in the walk, so it was
+  never pinned (the emitter pinned it), and `lower_callable` now takes the
+  binding's or field's declared type; an owned fixed array copied from a
+  slot into a new slot empties its source (the store core always did), so
+  `bind` records that emptying.
+
+Verifier (`verify/init_exprs/records.rs`, new; run after the lent-owner
+check of each binding), against the binding's expression and the checker's
+types:
+
+- every expression has a release recipe exactly when its type owns
+  storage, of its own type (`MissingDrop`, `DoubleRelease`);
+- every call record names a call expression of its span
+  (`InvalidCleanupContinuation`);
+- a pin's slot is a registered owned slot made for the pin at the pinned
+  expression, and a pinned owner holds one wherever the initializer
+  registers owners (`MissingDrop`, `InvalidCleanupContinuation`);
+- an unpinned operand owns storage where the initializer registers owners
+  (`DoubleRelease`, `InvalidCleanupContinuation`);
+- an emptying belongs to an expression whose value owns storage
+  (`LiveOverwrite`);
+- a released save is that of a conditional whose value owns storage
+  (`DoubleRelease`).
+
+Six seeded tests (`verify/seeds_records.rs`) remove or corrupt one record
+each and get the named report. `concrete_actions_impl_test`: the ownership
+test reads release recipes by call occurrence, and a new test checks a
+pinned literal's slot, the String it moved emptied, and an element read
+left unpinned.
+
+Facade: `InitializerPlan::owns` removed; added `ir` rows `InitPin`,
+`InitEmptying` (raw, with their members), `InitializerPlan::{release_at,
+pins, unpinned, emptyings, occurrence_number}`, `InitCall::occurrence`,
+`InitSave::occurrence`, `Value::occurrence`. The non-IR part is unchanged.
+
+Evidence (head: release `cb65dfc0…`, debug `7f9b0870…`):
+
+- `make emission-diff BASE=c84cfc85`: 2,133 jobs (default 948,
+  drop-helpers 948, json 237), 2,133 identical, 0 differing, 0 panics.
+- Embedded C vs `clc-release-c84cfc85` (`cdiff.py`): 10,662 jobs, 0
+  differ.
+- Frozen sweeps with the debug head: embedded 10,662 (0: 6,436, 1: 4,226),
+  0 failing jobs, 0 verifier reports; the 8 jobs over the frozen 10,654
+  are the new implementation-test programs (6 from `25c48ad9`, 2 here),
+  which all compile. Corpus 2,133 (0: 587, 1: 1,537, 2: 9) and fuzz 0-255
+  2,048 (0: 1,536, 1: 512), 0 internal errors; both match the frozen
+  rows.
+- Debug and `--release`: ST-05 `initializer_actions_spec_test` 15/15, ST-12
+  `approved_corrections_spec_test` 75/75,
+  `module_initializer_integrity_spec_test` 66/66, `ir_verifier_spec_test`
+  26/26, `cleanup_shapes_runtime_spec_test` 6/6 (1 ignored),
+  `backend_boundary_spec_test` 67/67, `concrete_actions_impl_test` 25/25.
+- `cargo test --workspace --no-fail-fast` (debug): 6,130 passed, 7 failed,
+  11 ignored. Failures: `editor_sources_spec_test` 3 (`vamos`) and ST-11 4,
+  unchanged: `no_record_entry_is_tagged_with_the_drop_decisions`
+  (`DeleterRef` and its 3 members, `Ownership::deleter_identities`,
+  `Types::duplicable`, the 3 count lines),
+  `no_facade_item_is_a_drop_deciding_predicate` and
+  `no_facade_item_forwards_a_drop_deciding_predicate`
+  (`Types::duplicable`), `every_record_row_has_a_backend_consumer`
+  (`ir::place_spelling`, `Lowered::with_shadow`).
 
 Known limitations: unchanged (no user-visible behavior changed).

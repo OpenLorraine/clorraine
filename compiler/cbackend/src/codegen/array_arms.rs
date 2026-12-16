@@ -134,7 +134,7 @@ impl Emitter<'_> {
             ));
             // A distinct arm is a move: the bytes travel to the destination
             // and the source is emptied, exactly as the general arm does.
-            self.emit_fixed_array_arm_source_move(arm, &arm_c, ty);
+            self.emit_fixed_array_arm_source_move(arm, &arm_c);
             self.push("                }");
             return;
         }
@@ -229,7 +229,7 @@ impl Emitter<'_> {
                 ));
                 // An owned arm is a move: the bytes travel to the destination
                 // and the source is emptied, so only the chosen arm is moved.
-                self.emit_fixed_array_arm_source_move(arm, &arm_c, ty);
+                self.emit_fixed_array_arm_source_move(arm, &arm_c);
             }
         }
     }
@@ -241,10 +241,10 @@ impl Emitter<'_> {
     /// keep the same handles. The rendered arm is emptied after the copy, and
     /// a place arm empties through its own storage so the spelled slot is the
     /// one that is cleared.
-    fn emit_fixed_array_arm_source_move(&mut self, arm: &Value, arm_c: &str, ty: &Ty) {
+    fn emit_fixed_array_arm_source_move(&mut self, arm: &Value, arm_c: &str) {
         let source_ty = self.substitute(&arm.ty);
         let planned = self.arm_plan(arm).map(|plan| super::plan::clears(&plan.operations));
-        if !self.planned_or(planned, || self.initializer_owns(ty) && self.initializer_owns(&source_ty)) {
+        if !self.planned_or(planned, || self.init_moves_sources(arm)) {
             return;
         }
         self.emit_take_alias(arm, &source_ty);

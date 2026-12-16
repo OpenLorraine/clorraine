@@ -51,6 +51,8 @@ mod seeds_review;
 #[cfg(test)]
 mod seeds_init;
 #[cfg(test)]
+mod seeds_records;
+#[cfg(test)]
 mod seeds_parts;
 #[cfg(test)]
 mod seeds_leaks;

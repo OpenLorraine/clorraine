@@ -132,18 +132,33 @@ pub enum LoanKind {
 ///
 /// The shape is a [`ValueKind`]; the wrapper keeps the type next to it so a
 /// caller reads `.ty` and `.kind` without a separate lookup.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Value {
     /// The checked type of the value.
     pub ty: Ty,
     /// The value's shape.
     pub kind: ValueKind,
+    /// The module initializer expression the value was lowered from,
+    /// numbered in source pre-order within its initializer; `None` for every
+    /// value of a function body.
+    pub occurrence: Option<u32>,
+}
+
+impl std::fmt::Debug for Value {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut out = formatter.debug_struct("Value");
+        out.field("ty", &self.ty).field("kind", &self.kind);
+        if let Some(occurrence) = self.occurrence {
+            out.field("occurrence", &occurrence);
+        }
+        out.finish()
+    }
 }
 
 impl Value {
     /// Builds a value from a type and a shape.
     pub fn new(ty: Ty, kind: ValueKind) -> Self {
-        Self { ty, kind }
+        Self { ty, kind, occurrence: None }
     }
 
     /// A boolean value of the given type.

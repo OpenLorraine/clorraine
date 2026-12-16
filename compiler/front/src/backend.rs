@@ -357,6 +357,8 @@ pub mod ir {
     pub use crate::ir::actions::HelperKey;
     pub use crate::ir::actions::InitCall;
     pub use crate::ir::actions::InitClear;
+    pub use crate::ir::actions::InitEmptying;
+    pub use crate::ir::actions::InitPin;
     pub use crate::ir::actions::InitSave;
     pub use crate::ir::actions::InitSlot;
     pub use crate::ir::actions::InitializerPlan;

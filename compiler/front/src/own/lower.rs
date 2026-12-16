@@ -113,6 +113,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 if let Some(extent) = self.qualified_structural_len(name) {
                     return Value {
                         ty: Ty::usize_ty(),
+                        occurrence: None,
                         kind: ValueKind::Int(extent as i128),
                     };
                 }
@@ -134,6 +135,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             let extent = extents.first().and_then(|size| *size).unwrap_or(0);
                             return Value {
                                 ty: Ty::usize_ty(),
+                                occurrence: None,
                                 kind: ValueKind::Int(extent as i128),
                             };
                         }
@@ -182,7 +184,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         // element stores run where the access reads it, after
                         // the index. Each copyable element is pinned here, in
                         // order, so the elements evaluate before the index.
-                        let Value { ty: base_ty, kind } = base;
+                        let Value { ty: base_ty, kind, .. } = base;
                         let ValueKind::ArrayLit { elements, fill } = kind else {
                             unreachable!("the base was matched as an array literal");
                         };
@@ -193,6 +195,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         let fill = fill.map(|fill| Box::new(self.pin_update_value(*fill)));
                         Value {
                             ty: base_ty,
+                            occurrence: None,
                             kind: ValueKind::ArrayLit { elements, fill },
                         }
                     } else {
@@ -471,6 +474,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.eager_conditional_arm = saved_eager_arm;
                 let value = Value {
                     ty,
+                    occurrence: None,
                     kind: ValueKind::Conditional {
                         condition: Box::new(condition),
                         then_value: Box::new(then_value),
@@ -824,6 +828,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             if super::is_pure_place(inner) {
                                 return Value {
                                     ty: Ty::usize_ty(),
+                                    occurrence: None,
                                     kind: ValueKind::Int(extent as i128),
                                 };
                             }
@@ -832,6 +837,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                                 let value = self.materialize_guard_operand(value);
                                 return Value {
                                     ty: Ty::usize_ty(),
+                                    occurrence: None,
                                     kind: ValueKind::Intrinsic {
                                         name: "len".to_owned(),
                                         args: vec![value],
@@ -843,6 +849,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                                 self.evaluate_len_operand_effects(inner);
                                 return Value {
                                     ty: Ty::usize_ty(),
+                                    occurrence: None,
                                     kind: ValueKind::Int(extent as i128),
                                 };
                             }
@@ -855,10 +862,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             let effects = self.lower_len_operand_effects_value(inner);
                             return Value {
                                 ty: Ty::usize_ty(),
+                                occurrence: None,
                                 kind: ValueKind::DiscardThen {
                                     effects: Box::new(effects),
                                     value: Box::new(Value {
                                         ty: Ty::usize_ty(),
+                                        occurrence: None,
                                         kind: ValueKind::Int(extent as i128),
                                     }),
                                 },
@@ -892,6 +901,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                                 if let ExprKind::Name(field) = &inner.kind {
                                     values.push(Value {
                                         ty: Ty::unknown(),
+                                        occurrence: None,
                                         kind: ValueKind::Path(vec![field.clone()]),
                                     });
                                     continue;
@@ -935,7 +945,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             _ => ValueKind::Aggregate,
         };
-        let value = Value { ty, kind };
+        let value = Value::new(ty, kind);
         // A duplicable projection whose chain roots at ownerless storage binds
         // the root, so the root's remaining storage releases at the statement
         // end: the copied value transfers nothing, so no owning gate covers
@@ -2383,6 +2393,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if super::is_pure_place(expr) {
             return Value {
                 ty: self.ty(expr),
+                occurrence: None,
                 kind: ValueKind::Aggregate,
             };
         }
@@ -2397,6 +2408,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let else_value = self.lower_len_operand_effects_value(else_value);
                 Value {
                     ty: Ty::usize_ty(),
+                    occurrence: None,
                     kind: ValueKind::Conditional {
                         condition: Box::new(condition),
                         then_value: Box::new(then_value),
@@ -2414,6 +2426,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     .map(|fill| Box::new(self.lower_len_operand_effects_value(fill)));
                 Value {
                     ty: self.ty(expr),
+                    occurrence: None,
                     kind: ValueKind::ArrayLit { elements, fill },
                 }
             }
@@ -2429,6 +2442,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     .collect();
                 Value {
                     ty: self.ty(expr),
+                    occurrence: None,
                     kind: ValueKind::StructLit {
                         name: name.segments.last().cloned().unwrap_or_default(),
                         fields,
@@ -2452,6 +2466,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     .collect();
                 Value {
                     ty: self.ty(expr),
+                    occurrence: None,
                     kind: ValueKind::Template(pieces),
                 }
             }
@@ -2481,7 +2496,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// statement temporary the statement's release frees, a leaf that projects
     /// fresh storage binds that root first, and a place leaf stays a read.
     fn materialize_discarded_literal(&mut self, value: Value) -> Value {
-        let Value { ty, kind } = value;
+        let Value { ty, kind, .. } = value;
         match kind {
             ValueKind::StructLit { name, fields } => {
                 let declared = self.instance_fields(&ty, &name);
@@ -5861,7 +5876,7 @@ fn pointer_capture_needed(&self, value: &Value) -> bool {
         // value's own recorded type is not consulted here: a position typed
         // `str` may hold an owner converted to a view, whose value type is the
         // owner.
-        let Value { ty, kind } = value;
+        let Value { ty, kind, .. } = value;
         match kind {
             ValueKind::StructLit { name, fields } => {
                 let declared = self.instance_fields(&ty, &name);
@@ -5917,7 +5932,7 @@ fn pointer_capture_needed(&self, value: &Value) -> bool {
     /// the frame rather than leaving the caller's view pointed at it. A call
     /// with no single lend source, or with a receiver, keeps its spelling.
     pub(super) fn bind_view_call_argument(&mut self, value: Value) -> Value {
-        let Value { ty, kind } = value;
+        let Value { ty, kind, .. } = value;
         let ValueKind::Call {
             callee,
             type_args,
@@ -6683,7 +6698,7 @@ fn pointer_capture_needed(&self, value: &Value) -> bool {
     /// its backing for the destination's lifetime while the root's remaining
     /// fields release at the scope's end.
     fn own_aggregate_view_positions(&mut self, value: Value) -> Value {
-        let Value { ty, kind } = value;
+        let Value { ty, kind, .. } = value;
         match kind {
             ValueKind::StructLit { name, fields } => {
                 let declared = self.instance_fields(&ty, &name);

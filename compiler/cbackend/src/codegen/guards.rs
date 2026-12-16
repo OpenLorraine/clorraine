@@ -203,7 +203,7 @@ impl<'a> Emitter<'a> {
                             else_value,
                             false,
                         );
-                    } else if self.planned_or(fill.map(|ops| ops.iter().any(|op| matches!(op, Operation::Store { transfer: true, .. }))), || self.initializer_owns(&ty)) {
+                    } else if self.planned_only(fill.map(|ops| ops.iter().any(|op| matches!(op, Operation::Store { transfer: true, .. })))) {
                         self.emit_conditional_move_assign(
                             &destination_c,
                             &ty,
@@ -331,7 +331,7 @@ impl<'a> Emitter<'a> {
                 // opaquely resolves through its own base and projections.
                 for place in move_outs {
                     let ty = self.resolved_place_ty(place);
-                    if !self.planned_or(self.fill_clears_place(fill, place), || self.initializer_owns(&ty)) {
+                    if !self.planned_only(self.fill_clears_place(fill, place)) {
                         continue;
                     }
                     let source = self.place(place);
@@ -350,7 +350,7 @@ impl<'a> Emitter<'a> {
                 for (index, value) in value_move_outs.iter().enumerate() {
                     let ty = self.resolved_value_ty(value);
                     let planned = self.fill_clears_value(fill, fill_site.as_ref(), index);
-                    if !self.planned_or(planned, || self.initializer_owns(&ty)) {
+                    if !self.planned_only(planned) {
                         continue;
                     }
                     self.emit_take_alias(value, &ty);
@@ -396,18 +396,12 @@ impl<'a> Emitter<'a> {
                 if self.is_prefilled_materialization(value) {
                     return;
                 }
-                let inner_ty = self.substitute(&inner.ty);
-                let destination_c = self.materialize_destination(*temp, destination);
                 let planned = self
                     .sites
                     .site(value)
                     .zip(self.body_plan)
                     .map(|(site, plan)| plan.hoisted_release(site));
-                if !*adopting
-                    && self.planned_or(planned, || {
-                        self.initializer_owns(&inner_ty) && self.drop_expr_text(&destination_c, &inner_ty).is_none()
-                    })
-                {
+                if !*adopting && self.planned_only(planned) {
                     // A guard temporary is re-filled on each evaluation, so
                     // its previous value must be released before the fill
                     // overwrites it. An adopting carrier's consumer owns the
@@ -519,7 +513,7 @@ impl<'a> Emitter<'a> {
         planned: Option<bool>,
     ) {
         let ty = self.substitute(ty);
-        if !self.planned_or(planned, || self.initializer_owns(&ty)) {
+        if !self.planned_only(planned) {
             return;
         }
         match destination {
@@ -1095,7 +1089,7 @@ impl<'a> Emitter<'a> {
         // Only an owning arm is emptied. A duplicable destination copies the
         // arm, so zeroing its source would corrupt a value the source still
         // owns.
-        if storage && self.planned_or(self.arm_plan(arm).map(|plan| super::plan::clears(&plan.operations)), || self.initializer_owns(ty)) {
+        if storage && self.planned_or(self.arm_plan(arm).map(|plan| super::plan::clears(&plan.operations)), || self.init_moves_sources(arm)) {
             let source = self.value(arm);
             // A storage arm is moved into the destination. When the arm is
             // the source of a taken conditional, the move-out records the
@@ -1204,7 +1198,7 @@ impl<'a> Emitter<'a> {
             &value.kind,
             ValueKind::Member { .. } | ValueKind::Index { .. }
         )) && arm_has_storage_root(value));
-        if storage && self.planned_or(self.part_plan(value).map(super::plan::clears), || self.initializer_owns(row_ty)) {
+        if storage && self.planned_or(self.part_plan(value).map(super::plan::clears), || self.init_moves_sources(value)) {
             let zero = self
                 .storage_move_zero_expr(value, row_ty)
                 .unwrap_or_else(|| {
@@ -1328,7 +1322,7 @@ impl<'a> Emitter<'a> {
             else_value,
         } = &value.kind
         {
-            if self.planned_or(self.body_plan.map(|_| self.conditional_plan(value).is_some()), || self.initializer_owns(element)) {
+            if self.planned_or(self.body_plan.map(|_| self.conditional_plan(value).is_some()), || self.init_saves(value)) {
                 return Some(self.conditional_move_expr(
                     sub,
                     element,
@@ -1344,7 +1338,7 @@ impl<'a> Emitter<'a> {
         let mut store = format!("{sub} = {lowered}");
         // An owned element source is a move: the store leaves the element
         // owning, so the source is emptied in the same comma expression.
-        if arm_has_storage_root(value) && self.planned_or(self.part_plan(value).map(super::plan::clears), || self.initializer_owns(element)) {
+        if arm_has_storage_root(value) && self.planned_or(self.part_plan(value).map(super::plan::clears), || self.init_moves_sources(value)) {
             let source = self.value(value);
             store = format!(
                 "({store}, {})",
@@ -1397,7 +1391,7 @@ impl<'a> Emitter<'a> {
                         ..
                     }
                 );
-            return counts && self.planned_or(self.part_plan(value).map(super::plan::clears), || self.initializer_owns(ty));
+            return counts && self.planned_or(self.part_plan(value).map(super::plan::clears), || self.init_moves_sources(value));
         }
         match &value.kind {
             ValueKind::StructLit { fields, .. } => fields.iter().any(|(field, value)| {
@@ -1633,7 +1627,7 @@ impl<'a> Emitter<'a> {
             // and empties that arm's source, exactly as an element store does.
             // A plain store would copy the handle and leave the chosen arm
             // owning the same value until its own cleanup released it again.
-            if matches!(value.kind, ValueKind::Conditional { .. }) && self.planned_or(self.body_plan.map(|_| self.conditional_plan(value).is_some()), || self.initializer_owns(&field_ty)) {
+            if matches!(value.kind, ValueKind::Conditional { .. }) && self.planned_or(self.body_plan.map(|_| self.conditional_plan(value).is_some()), || self.init_saves(value)) {
                 if let ValueKind::Conditional {
                     condition,
                     then_value,
@@ -1670,7 +1664,7 @@ impl<'a> Emitter<'a> {
             let mut store = format!("{sub} = {lowered}");
             // An owned field source is a move: the store leaves the field
             // owning, so the source is emptied in the same comma expression.
-            if arm_has_storage_root(value) && self.planned_or(self.part_plan(value).map(super::plan::clears), || self.initializer_owns(&field_ty)) {
+            if arm_has_storage_root(value) && self.planned_or(self.part_plan(value).map(super::plan::clears), || self.init_moves_sources(value)) {
                 let source = self.value(value);
                 store = format!(
                     "({store}, {})",
@@ -2029,7 +2023,7 @@ impl<'a> Emitter<'a> {
                 );
                 let stored_conditional = !inner_ty.is_fixed_array()
                     && matches!(inner.kind, ValueKind::Conditional { .. })
-                    && (self.planned_or(fill.map(|ops| ops.iter().any(|op| matches!(op, Operation::Store { transfer: true, .. }))), || self.initializer_owns(&inner_ty)) || conditional_needs_stores);
+                    && (self.planned_only(fill.map(|ops| ops.iter().any(|op| matches!(op, Operation::Store { transfer: true, .. })))) || conditional_needs_stores);
                 if let (
                     true,
                     ValueKind::Conditional {
@@ -2096,7 +2090,7 @@ impl<'a> Emitter<'a> {
                         self.guard_expressions(inner, out);
                     }
                     if !*adopting
-                        && self.planned_or(fill.map(|ops| super::plan::releases(ops, |_| true)), || self.initializer_owns(&inner_ty))
+                        && self.planned_only(fill.map(|ops| super::plan::releases(ops, |_| true)))
                     {
                         if let Some(drop) = self.drop_expr_text(&destination, &inner_ty) {
                             out.push(drop);
@@ -2165,8 +2159,7 @@ impl<'a> Emitter<'a> {
                 // owning place is emptied: a duplicable instance leaves the
                 // caller its copy.
                 for place in move_outs {
-                    let ty = self.resolved_place_ty(place);
-                    if !self.planned_or(self.fill_clears_place(fill, place), || self.initializer_owns(&ty)) {
+                    if !self.planned_only(self.fill_clears_place(fill, place)) {
                         continue;
                     }
                     out.push(self.place_move_zero_expr(place));
@@ -2176,7 +2169,7 @@ impl<'a> Emitter<'a> {
                 for (index, value) in value_move_outs.iter().enumerate() {
                     let ty = self.resolved_value_ty(value);
                     let planned = self.fill_clears_value(fill, fill_site.as_ref(), index);
-                    if !self.planned_or(planned, || self.initializer_owns(&ty)) {
+                    if !self.planned_only(planned) {
                         continue;
                     }
                     if let Some(move_out) = self.storage_move_zero_expr(value, &ty) {

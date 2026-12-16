@@ -20,12 +20,7 @@ impl Walker<'_> {
     }
 
     pub(super) fn owns(&self, ty: &Ty) -> bool {
-        let owns = super::super::owns(self.sema, ty);
-        let mut asked = self.ownership.borrow_mut();
-        if !asked.iter().any(|(known, _)| known == ty) {
-            asked.push((ty.clone(), owns));
-        }
-        owns
+        super::super::owns(self.sema, ty)
     }
 
     pub(super) fn node(&mut self, kind: K, ty: Ty, expr: Option<&Expr>) -> V {
@@ -246,16 +241,24 @@ impl Walker<'_> {
 
     /// The callable value a computed or named callee evaluates.
     pub(super) fn lower_callable(&mut self, callee: &Expr) -> V {
-        let ty = self.ty_of(callee);
+        let mut ty = self.ty_of(callee);
         match &callee.kind {
             ExprKind::Lambda { .. } | ExprKind::Name(_) | ExprKind::Qualified(_) => {
-                let class = match &callee.kind {
-                    ExprKind::Name(name) => crate::init_graph::resolve_name_global(self.loaded, self.module, name)
-                        .map(|global| self.global_class(&global.module, &global.name, false)),
-                    ExprKind::Qualified(name) => crate::init_graph::resolve_global(self.loaded, self.module, name)
-                        .map(|global| self.global_class(&global.module, &global.name, !global.fields.is_empty())),
+                let global = match &callee.kind {
+                    ExprKind::Name(name) => crate::init_graph::resolve_name_global(self.loaded, self.module, name),
+                    ExprKind::Qualified(name) => crate::init_graph::resolve_global(self.loaded, self.module, name),
                     _ => None,
                 };
+                let class = global.as_ref().map(|global| self.global_class(&global.module, &global.name, !global.fields.is_empty()));
+                // A func-typed binding, or a func-typed field of one, is the
+                // callable whatever type the checker gave the path.
+                if ty.is_unknown() {
+                    let declared = global.as_ref().and_then(|global| self.sema.table.global(&global.module, &global.name).cloned());
+                    let fields = global.as_ref().map(|global| global.fields.as_slice()).unwrap_or_default();
+                    if let Some(found) = fields.iter().try_fold(declared, |ty, field| ty.map(|ty| self.sema.table.instance_field(&ty, field))).flatten() {
+                        ty = found;
+                    }
+                }
                 let kind = class.map_or(K::Path, K::Global);
                 self.node(kind, ty, Some(callee))
             }

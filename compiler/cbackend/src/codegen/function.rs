@@ -2009,7 +2009,7 @@ impl<'a> Emitter<'a> {
         if let ValueKind::ArrayLit { elements, fill } = &value.kind {
             // An array literal has one initializer per element, so it is
             // stored element by element; a `memcpy` cannot name its braces.
-            if self.planned_or(self.store_owned(), || self.initializer_owns(ty)) {
+            if self.planned_or(self.store_owned(), || self.init_carries_owner(value)) {
                 if reads_target {
                     // The literal may read the destination, so its elements are
                     // evaluated into a zeroed temporary first: the reads see
@@ -2116,7 +2116,7 @@ impl<'a> Emitter<'a> {
                     &temp,
                 );
             self.push(&format!("        {call};"));
-            if self.planned_or(self.store_owned(), || self.initializer_owns(ty)) {
+            if self.planned_or(self.store_owned(), || self.init_carries_owner(value)) {
                 self.emit_drop_expr(&target.text, ty);
             }
             self.push(&format!(
@@ -2144,7 +2144,7 @@ impl<'a> Emitter<'a> {
             ));
             let call = self.closure_call_with_destination(callable, args, Some(&temp));
             self.push(&format!("        {call};"));
-            if self.planned_or(self.store_owned(), || self.initializer_owns(ty)) {
+            if self.planned_or(self.store_owned(), || self.init_carries_owner(value)) {
                 self.emit_drop_expr(&target.text, ty);
             }
             self.push(&format!(
@@ -2160,7 +2160,7 @@ impl<'a> Emitter<'a> {
             self.emit_guards(value);
             return;
         }
-        if !self.planned_or(self.store_owned(), || self.initializer_owns(ty)) {
+        if !self.planned_or(self.store_owned(), || self.init_carries_owner(value)) {
             self.emit_guards(value);
             let value_c = self.store_text(value, ty);
             let source = self.array_source_address(value, &value_c);
@@ -2258,7 +2258,7 @@ impl<'a> Emitter<'a> {
         else_value: &Value,
         literal_self_read: bool,
     ) {
-        if !self.planned_or(self.store_owned(), || self.initializer_owns(ty)) {
+        if !self.planned_or(self.store_owned(), || self.init_carries_owner(then_value) || self.init_carries_owner(else_value)) {
             if !self.init_fill_guards_emitted {
                 self.emit_guards(condition);
             }
@@ -2330,7 +2330,7 @@ impl<'a> Emitter<'a> {
         let capture = self.planned_or(planned_capture, || place_consumed
             || pointees
                 .iter()
-                .any(|pointee| self.initializer_owns(&self.resolved_value_ty(pointee))))
+                .any(|pointee| self.init_carries_owner(pointee)))
             .then(|| TakeCapture {
                 flag: self.unique_local("__cl_take_alias"),
                 address: target.address.clone(),
@@ -2790,7 +2790,7 @@ impl<'a> Emitter<'a> {
                 }
             });
             if field_ty.is_fixed_array()
-                || (shape && self.planned_or(planned, || self.initializer_owns(&field_ty)))
+                || (shape && self.planned_or(planned, || self.init_carries_owner(field)))
             {
                 return true;
             }
@@ -2903,7 +2903,7 @@ impl<'a> Emitter<'a> {
                     continue;
                 }
             }
-            let owned = self.planned_or(self.part_owned(field), || self.initializer_owns(&field_ty));
+            let owned = self.planned_or(self.part_owned(field), || self.init_carries_owner(field));
             // The per-arm copy form below owns nothing: a place arm would be
             // copied while its source still owns the value. An owning field
             // keeps the save/move branch further down.
@@ -3051,7 +3051,7 @@ impl<'a> Emitter<'a> {
             let owns = self.planned_or(planned_capture, || place_consumed
                 || pointees
                     .iter()
-                    .any(|pointee| self.initializer_owns(&self.resolved_value_ty(pointee))));
+                    .any(|pointee| self.init_carries_owner(pointee)));
             owns.then(|| TakeCapture {
                 flag: self.unique_local("__cl_take_alias"),
                 address: format!("&({target_c})"),
@@ -3512,8 +3512,11 @@ impl<'a> Emitter<'a> {
             }
             self.push("    } else {");
         }
+        // A module initializer empties only the positions of its own slots
+        // that its plan empties.
+        let planned_source = self.init_plan.is_none() || self.body_plan.is_some() || self.init_empties(arm);
         match &arm.kind {
-            ValueKind::Place(place) => {
+            ValueKind::Place(place) if planned_source => {
                 let source = self.value(arm);
                 self.emit_move_zero_place(place, &source, ty);
             }
@@ -3535,7 +3538,7 @@ impl<'a> Emitter<'a> {
             // caller owns; a field of a fresh call result has no caller
             // storage to empty.
             ValueKind::Member { .. } | ValueKind::Index { .. }
-                if arm_has_storage_root(arm) =>
+                if arm_has_storage_root(arm) && planned_source =>
             {
                 let source = self.value(arm);
                 self.emit_move_zero(&source, ty);
@@ -3543,7 +3546,7 @@ impl<'a> Emitter<'a> {
             ValueKind::StructLit { fields, .. } => {
                 for (_, field) in fields {
                     let field_ty = self.substitute(&field.ty);
-                    if self.planned_or(self.part_owned(field), || self.initializer_owns(&field_ty)) {
+                    if self.planned_or(self.part_owned(field), || self.init_carries_owner(field)) {
                         self.emit_arm_source_moves(field, &field_ty);
                     }
                 }
@@ -3858,7 +3861,7 @@ impl<'a> Emitter<'a> {
     /// evaluate the call once per leaf. An owning row falls back to the core;
     /// its volatile-copy class is a separate limitation.
     fn emit_prefix_row_assign_to(&mut self, target: &ArrayTarget, ty: &Ty, value: &Value) {
-        if target.is_volatile && !self.planned_or(self.store_owned(), || self.initializer_owns(ty)) {
+        if target.is_volatile && !self.planned_or(self.store_owned(), || self.init_carries_owner(value)) {
             if stable_storage_value(value) {
                 self.emit_guards(value);
                 let value_c = self.store_text(value, ty);
@@ -4087,7 +4090,7 @@ impl<'a> Emitter<'a> {
                     continue;
                 }
             }
-            let element_owned = self.planned_or(self.part_owned(value), || self.initializer_owns(element));
+            let element_owned = self.planned_or(self.part_owned(value), || self.init_saves(value) || self.init_moves_sources(value));
             // An owned conditional element moves the chosen arm into the
             // element per path; a plain copy would leave the chosen arm owning
             // the same storage, so the element and the arm would both release

@@ -1205,6 +1205,7 @@ impl<'a> Emitter<'a> {
             self.init_owners.clear();
             self.init_slot_owners.clear();
             self.init_move_outs.clear();
+            self.init_local_occurrences.clear();
             self.init_literal_locals.clear();
             // An initializer resolves its names in its own module: a
             // same-named function elsewhere must not supply the callee's
@@ -1393,6 +1394,7 @@ impl<'a> Emitter<'a> {
             Some(module) => self.lower_global(module, value),
             None => Value {
                 ty: self.expr_type(value).unwrap_or_else(Ty::unknown),
+                occurrence: None,
                 kind: ValueKind::Aggregate,
             },
         };
@@ -1647,7 +1649,7 @@ impl<'a> Emitter<'a> {
                     | ValueKind::StructLit { .. }
             ) || literal_root
                 || call_root)
-            || !self.initializer_owns(&cursor.ty)
+            || !self.init_takes_over(cursor)
             // The read position itself need not own storage: a view position
             // reads storage the root never owned, so the root still binds for
             // its remaining fields and the view position empties like the
@@ -1809,8 +1811,8 @@ impl<'a> Emitter<'a> {
             move_out,
         );
         (
-            Value::new(
-                value.ty.clone(),
+            rebuilt(
+                value,
                 ValueKind::Conditional {
                     condition: Box::new(condition),
                     then_value: Box::new(then_value),
@@ -1900,7 +1902,7 @@ impl<'a> Emitter<'a> {
             Box::new(fill)
         });
         (
-            Value::new(value.ty.clone(), ValueKind::ArrayLit { elements, fill }),
+            rebuilt(value, ValueKind::ArrayLit { elements, fill }),
             move_outs,
         )
     }
@@ -1912,15 +1914,15 @@ impl<'a> Emitter<'a> {
     /// bound owner.
     fn rebind_projection_root(value: &Value, root: Value) -> Value {
         match &value.kind {
-            ValueKind::Member { base, name } => Value::new(
-                value.ty.clone(),
+            ValueKind::Member { base, name } => rebuilt(
+                value,
                 ValueKind::Member {
                     base: Box::new(Self::rebind_projection_root(base, root)),
                     name: name.clone(),
                 },
             ),
-            ValueKind::Index { base, index } => Value::new(
-                value.ty.clone(),
+            ValueKind::Index { base, index } => rebuilt(
+                value,
                 ValueKind::Index {
                     base: Box::new(Self::rebind_projection_root(base, root)),
                     index: index.clone(),
@@ -2144,7 +2146,7 @@ impl<'a> Emitter<'a> {
     /// and a value that is not a projection over a fresh owning call keeps its
     /// form.
     fn retain_view_array_fill_root(&mut self, value: &Value) -> Value {
-        if !self.init_retain_owners || self.initializer_owns(&value.ty.iterated_element()) {
+        if !self.init_retain_owners {
             return value.clone();
         }
         let mut cursor = value;
@@ -2176,7 +2178,7 @@ impl<'a> Emitter<'a> {
         {
             return value.clone();
         }
-        if !self.initializer_owns(&cursor.ty) {
+        if !self.init_takes_over(cursor) {
             return value.clone();
         }
         if let Some(name) = prepared_root {
@@ -2277,8 +2279,8 @@ impl<'a> Emitter<'a> {
                 };
                 let then_value = self.prepare_walked_fill_value(then_value, Some(&then_guard));
                 let else_value = self.prepare_walked_fill_value(else_value, Some(&else_guard));
-                Value::new(
-                    value.ty.clone(),
+                rebuilt(
+                    value,
                     ValueKind::Conditional {
                         condition: Box::new(local),
                         then_value: Box::new(then_value),
@@ -2296,16 +2298,16 @@ impl<'a> Emitter<'a> {
                     let (_, local) = self.materialize_init_local(index, guard, "0");
                     local
                 };
-                Value::new(
-                    value.ty.clone(),
+                rebuilt(
+                    value,
                     ValueKind::Index {
                         base: Box::new(base),
                         index: Box::new(index),
                     },
                 )
             }
-            ValueKind::Member { base, name } => Value::new(
-                value.ty.clone(),
+            ValueKind::Member { base, name } => rebuilt(
+                value,
                 ValueKind::Member {
                     base: Box::new(self.prepare_walked_fill_value(base, guard)),
                     name: name.clone(),
@@ -2323,8 +2325,8 @@ impl<'a> Emitter<'a> {
             // An element of a literal is read once per element store, so a
             // condition or run-time index inside it is prepared under the same
             // guard the stores carry; a nested row recurses.
-            ValueKind::ArrayLit { elements, fill } => Value::new(
-                value.ty.clone(),
+            ValueKind::ArrayLit { elements, fill } => rebuilt(
+                value,
                 ValueKind::ArrayLit {
                     elements: elements
                         .iter()
@@ -2481,6 +2483,7 @@ impl<'a> Emitter<'a> {
         zero: &str,
     ) -> (String, Value) {
         let name = self.next_init_local();
+        self.init_local_occurrences.insert(name.clone(), value.occurrence);
         if matches!(
             &value.kind,
             ValueKind::Call { .. } | ValueKind::ClosureCall { .. }
@@ -2557,14 +2560,15 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        if !self.init_retain_owners && !self.init_skip_owner_binding && self.initializer_owns(&value.ty) {
+        if !self.init_retain_owners && !self.init_skip_owner_binding && self.init_takes_over(value) {
             // The local holds an owned value, so the release pass frees it at
             // the init function's end; a view destination retains it, and a
             // consumed argument's subtree records nothing.
             self.register_init_owner(name.clone(), value.ty.clone());
         }
-        let read = Value::new(
-            value.ty.clone(),
+        // The local holds the value of the expression it was bound from.
+        let read = rebuilt(
+            value,
             ValueKind::Place(Place {
                 base: PlaceBase::Local(name.clone()),
                 projections: Vec::new(),
@@ -2583,6 +2587,7 @@ impl<'a> Emitter<'a> {
     /// owning it.
     fn materialize_init_moved_conditional(&mut self, value: &Value, guard: &str, zero: &str) -> Value {
         let name = self.next_init_local();
+        self.init_local_occurrences.insert(name.clone(), value.occurrence);
         self.push(&format!(
             "    {} = {zero};",
             declarator(&value.ty, &name, self.types)
@@ -2597,8 +2602,8 @@ impl<'a> Emitter<'a> {
         if !self.init_retain_owners && !self.init_skip_owner_binding {
             self.register_init_owner(name.clone(), value.ty.clone());
         }
-        Value::new(
-            value.ty.clone(),
+        rebuilt(
+            value,
             ValueKind::Place(Place {
                 base: PlaceBase::Local(name),
                 projections: Vec::new(),
@@ -2632,7 +2637,9 @@ impl<'a> Emitter<'a> {
         let arm_c = self.guarded_value(arm);
         self.push(&format!("            {name} = {arm_c};"));
         if is_init_read(arm) {
-            self.emit_move_zero(&arm_c, ty);
+            if self.init_empties(arm) {
+                self.emit_move_zero(&arm_c, ty);
+            }
         } else {
             self.emit_init_moved_fields(arm);
         }
@@ -2649,7 +2656,7 @@ impl<'a> Emitter<'a> {
             ValueKind::StructLit { fields, .. } => fields
                 .iter()
                 .any(|(_, field)| {
-                    self.initializer_owns(&self.substitute(&field.ty))
+                    self.init_carries_owner(field)
                         && (is_init_read(field) || (matches!(field.kind, ValueKind::StructLit { .. }) && self.init_arm_moves(field)))
                 }),
             _ => is_init_read(value),
@@ -2664,12 +2671,14 @@ impl<'a> Emitter<'a> {
         };
         for (_, field) in fields {
             let field_ty = self.substitute(&field.ty);
-            if !self.initializer_owns(&field_ty) {
+            if !self.init_carries_owner(field) {
                 continue;
             }
             if is_init_read(field) {
-                let field_c = self.value(field);
-                self.emit_move_zero(&field_c, &field_ty);
+                if self.init_empties(field) {
+                    let field_c = self.value(field);
+                    self.emit_move_zero(&field_c, &field_ty);
+                }
             } else {
                 self.emit_init_moved_fields(field);
             }
@@ -2697,6 +2706,7 @@ impl<'a> Emitter<'a> {
             _ => return value.clone(),
         };
         let name = self.next_init_local();
+        self.init_local_occurrences.insert(name.clone(), value.occurrence);
         if !self.init_skip_owner_binding {
             self.init_literal_locals.insert(name.clone());
             self.init_global_literals.push((name.clone(), ty.clone()));
@@ -2758,13 +2768,13 @@ impl<'a> Emitter<'a> {
         }
         self.init_walked_guards = saved_walked_guards;
         self.init_fill_guards_emitted = saved_fill_guards;
-        if !self.init_retain_owners && !self.init_skip_owner_binding && self.initializer_owns(&ty) {
+        if !self.init_retain_owners && !self.init_skip_owner_binding && self.init_takes_over(value) {
             // The literal owns fields, so the release pass frees them at the
             // init function's end; a view destination registers the local
             // only when it moves the read member out.
             self.register_init_owner(name, ty.clone());
         }
-        Value::new(ty, ValueKind::Place(target))
+        rebuilt(value, ValueKind::Place(target))
     }
 
     /// Retains the fresh roots of a literal's fields before a guarded store
@@ -2805,7 +2815,7 @@ impl<'a> Emitter<'a> {
                 // run at its own position. Bind it here, before the array
                 // retention below, so a later fill cannot hoist above it.
                 let zero = self.empty_state(&field.ty);
-                let read = if matches!(field.kind, ValueKind::Conditional { .. }) && self.initializer_owns(&field.ty) && self.init_arm_moves(field) {
+                let read = if matches!(field.kind, ValueKind::Conditional { .. }) && self.init_carries_owner(field) && self.init_arm_moves(field) {
                     self.materialize_init_moved_conditional(field, guard, &zero)
                 } else {
                     self.materialize_init_local(field, Some(guard), &zero).1
@@ -2823,8 +2833,8 @@ impl<'a> Emitter<'a> {
                         self.retain_guarded_literal_fields(inner, field_select, guard);
                     stored_fields.push((
                         field_name.clone(),
-                        Value::new(
-                            field.ty.clone(),
+                        rebuilt(
+                            field,
                             ValueKind::StructLit {
                                 name: inner_name.clone(),
                                 fields: stored_inner,
@@ -2899,7 +2909,7 @@ impl<'a> Emitter<'a> {
                     );
                     (stored, Vec::new())
                 } else if bind_fills
-                    && !self.initializer_owns(&element_value.ty)
+                    && !self.init_carries_owner(element_value)
                     && !self.has_fresh_projection_root(element_value)
                     && !matches!(
                         &element_value.kind,
@@ -2960,8 +2970,8 @@ impl<'a> Emitter<'a> {
             }
         });
         (
-            Value::new(
-                field.ty.clone(),
+            rebuilt(
+                field,
                 ValueKind::ArrayLit {
                     elements: stored_elements,
                     fill,
@@ -3089,7 +3099,9 @@ impl<'a> Emitter<'a> {
                     continue;
                 }
             }
-            if self.initializer_owns(&field_ty) {
+            // The plan moves an owned conditional field in through a save of
+            // the field's old value.
+            if self.init_saves(field) {
                 if let ValueKind::Conditional {
                     condition,
                     then_value,
@@ -3108,8 +3120,8 @@ impl<'a> Emitter<'a> {
             }
             // A field of a conditional whose arms read init locals moves
             // that field out of the chosen arm, as an owned conditional
-            // field does (#329).
-            if self.initializer_owns(&field_ty) {
+            // field does (#329): the plan saves it at the conditional.
+            if projected_conditional_base(field).is_some_and(|base| self.init_saves(base)) {
                 if let Some(ValueKind::Conditional {
                     condition,
                     then_value,
@@ -3131,30 +3143,17 @@ impl<'a> Emitter<'a> {
             }
             let lowered = self.store_text(field, &field_ty);
             self.push(&format!("    {field_c} = {lowered};"));
-            if self.initializer_owns(&field_ty) {
+            if self.init_carries_owner(field) {
                 self.emit_arm_source_moves(field, &field_ty);
             }
         }
     }
 
-    /// The parameter modes a call applies, from the callee's own signature.
-    ///
-    /// A value callee (a func-typed global, field, or closure value) carries
-    /// its own signature, which is authoritative for its modes; a declared or
-    /// `ffi` name resolves by name as the fallback. `None` when neither
-    /// resolves: the arguments then keep their owned values here, which is
-    /// the lend convention.
-    fn call_param_modes(
-        &self,
-        callee: &str,
-        receiver: Option<&Value>,
-    ) -> Option<Vec<clc_front::backend::ast::Mode>> {
-        if let Some(ty) = self.callee_func_type(callee, receiver) {
-            if let TyKind::Func(signature) = &ty.kind {
-                return Some(signature.params.iter().map(|param| param.mode).collect());
-            }
-        }
-        self.callee_modes(callee)
+    /// The formal modes the initializer's plan records for the call `call`,
+    /// receiver first.
+    fn init_call_modes(&self, call: &Value) -> Option<Vec<clc_front::backend::ast::Mode>> {
+        let occurrence = call.occurrence?;
+        self.init_plan?.calls().iter().find(|known| known.occurrence == occurrence).map(|known| known.modes.clone())
     }
 
     /// Renders a call whose result lands in `destination`.
@@ -3225,7 +3224,10 @@ impl<'a> Emitter<'a> {
                 // callee frees the value. The parameter types let an owned
                 // argument at a view parameter bind first: its widening tests
                 // the value, so the guard has to read a place.
-                let modes = self.call_param_modes(callee, receiver.as_deref());
+                // The plan records each formal's mode; an argument a `take`
+                // formal consumes is the callee's, so its subtree registers
+                // no owner.
+                let modes = self.init_call_modes(&value);
                 let expected = self.call_expected_types(callee, receiver.as_deref());
                 // A declared callee's formals under the call's own type
                 // arguments decide whether a `take` argument widens to a view.
@@ -3274,8 +3276,8 @@ impl<'a> Emitter<'a> {
                     self.init_skip_owner_binding = restore;
                 }
                 let args = written;
-                let rewritten = Value::new(
-                    value.ty.clone(),
+                let rewritten = rebuilt(
+                    value,
                     ValueKind::Call {
                         callee: callee.clone(),
                         type_args: type_args.clone(),
@@ -3291,7 +3293,7 @@ impl<'a> Emitter<'a> {
                 // An owned result used by a larger expression binds into an
                 // init local too, so the release pass frees it; a view
                 // destination retains it instead.
-                if self.init_result_needs_binding(&value.ty) {
+                if self.init_result_needs_binding(&value) {
                     let zero = self.empty_state(&value.ty);
                     let (_, local) = self.materialize_init_local(&rewritten, guard, &zero);
                     return local;
@@ -3301,7 +3303,10 @@ impl<'a> Emitter<'a> {
             ValueKind::ClosureCall { callable, args } => {
                 // A closure value carries its own parameter modes, exactly as
                 // a func-typed global or field does.
-                let modes = self.call_param_modes("", Some(callable));
+                // The plan records each formal's mode; an argument a `take`
+                // formal consumes is the callee's, so its subtree registers
+                // no owner.
+                let modes = self.init_call_modes(&value);
                 let operands: Vec<&Value> = std::iter::once(&**callable).chain(args).collect();
                 let classes = self.init_operand_classes(&operands);
                 let walked = self.materialize_init_value(callable, guard);
@@ -3318,8 +3323,8 @@ impl<'a> Emitter<'a> {
                     written.push(self.pin_init_operand(walked, &classes[index + 2..], guard));
                     self.init_skip_owner_binding = restore;
                 }
-                let rewritten = Value::new(
-                    value.ty.clone(),
+                let rewritten = rebuilt(
+                    value,
                     ValueKind::ClosureCall {
                         callable,
                         args: written,
@@ -3330,7 +3335,7 @@ impl<'a> Emitter<'a> {
                     let (_, local) = self.materialize_init_local(&rewritten, guard, &zero);
                     return local;
                 }
-                if self.init_result_needs_binding(&value.ty) {
+                if self.init_result_needs_binding(&value) {
                     let zero = self.empty_state(&value.ty);
                     let (_, local) = self.materialize_init_local(&rewritten, guard, &zero);
                     return local;
@@ -3367,8 +3372,8 @@ impl<'a> Emitter<'a> {
                         self.emit_slice_guard(&args);
                     }
                 }
-                Value::new(
-                    value.ty.clone(),
+                rebuilt(
+                    value,
                     ValueKind::Intrinsic {
                         name: name.clone(),
                         args,
@@ -3397,24 +3402,24 @@ impl<'a> Emitter<'a> {
                 if guard.is_none() {
                     self.emit_bounds_guard(&base, &index);
                 }
-                Value::new(
-                    value.ty.clone(),
+                rebuilt(
+                    value,
                     ValueKind::Index {
                         base: Box::new(base),
                         index: Box::new(index),
                     },
                 )
             }
-            ValueKind::Member { base, name } => Value::new(
-                value.ty.clone(),
+            ValueKind::Member { base, name } => rebuilt(
+                value,
                 ValueKind::Member {
                     base: Box::new(self.materialize_init_value(base, guard)),
                     name: name.clone(),
                 },
             ),
             ValueKind::Unary { op, operand } => {
-                let walked = Value::new(
-                    value.ty.clone(),
+                let walked = rebuilt(
+                    value,
                     ValueKind::Unary {
                         op: *op,
                         operand: Box::new(self.materialize_init_value(operand, guard)),
@@ -3484,8 +3489,8 @@ impl<'a> Emitter<'a> {
                     let right = self.materialize_init_value(right, Some(&decision));
                     let rendered = self.guarded_value(&right);
                     self.push(&format!("    if ({decision}) {{ {name} = {rendered}; }}"));
-                    return Value::new(
-                        value.ty.clone(),
+                    return rebuilt(
+                        value,
                         ValueKind::Place(Place {
                             base: PlaceBase::Local(name),
                             projections: Vec::new(),
@@ -3529,8 +3534,8 @@ impl<'a> Emitter<'a> {
                     }
                     right
                 };
-                Value::new(
-                    value.ty.clone(),
+                rebuilt(
+                    value,
                     ValueKind::Binary {
                         op: *op,
                         left: Box::new(left),
@@ -3548,8 +3553,8 @@ impl<'a> Emitter<'a> {
                         self.emit_float_guard(&inner, &target);
                     }
                 }
-                Value::new(
-                    value.ty.clone(),
+                rebuilt(
+                    value,
                     ValueKind::Cast {
                         to: to.clone(),
                         value: Box::new(inner),
@@ -3571,8 +3576,8 @@ impl<'a> Emitter<'a> {
                 let arms_need = self.init_value_needs_materialization(then_value)
                     || self.init_value_needs_materialization(else_value);
                 if !arms_need {
-                    return Value::new(
-                        value.ty.clone(),
+                    return rebuilt(
+                        value,
                         ValueKind::Conditional {
                             condition: Box::new(condition),
                             then_value: then_value.clone(),
@@ -3607,8 +3612,8 @@ impl<'a> Emitter<'a> {
                 self.init_select = else_select;
                 let else_value = self.materialize_init_value(else_value, Some(&else_guard));
                 self.init_select = ViewSelect::Whole;
-                Value::new(
-                    value.ty.clone(),
+                rebuilt(
+                    value,
                     ValueKind::Conditional {
                         condition: Box::new(local),
                         then_value: Box::new(then_value),
@@ -3619,8 +3624,8 @@ impl<'a> Emitter<'a> {
             ValueKind::ArrayLit { .. } if self.is_fixed_literal(value) => {
                 self.materialize_init_fixed_literal(value, guard)
             }
-            ValueKind::ArrayLit { elements, fill } => Value::new(
-                value.ty.clone(),
+            ValueKind::ArrayLit { elements, fill } => rebuilt(
+                value,
                 ValueKind::ArrayLit {
                     elements: elements
                         .iter()
@@ -3699,7 +3704,7 @@ impl<'a> Emitter<'a> {
                     let walked = if later_effect
                         && !already_stored
                         && !constant
-                        && !self.initializer_owns(&walked.ty)
+                        && !self.init_carries_owner(&walked)
                     {
                         // A view-array field stored before a later effect can
                         // read fresh members (`names: [mk().v]`). Retain each
@@ -3732,8 +3737,8 @@ impl<'a> Emitter<'a> {
                     };
                     walked_fields.push((field_name.clone(), walked));
                 }
-                let walked = Value::new(
-                    value.ty.clone(),
+                let walked = rebuilt(
+                    value,
                     ValueKind::StructLit {
                         name: name.clone(),
                         fields: walked_fields,
@@ -3807,13 +3812,13 @@ impl<'a> Emitter<'a> {
                         }
                     })
                     .collect();
-                let walked = Value::new(
-                    value.ty.clone(),
+                let walked = rebuilt(
+                    value,
                     ValueKind::Template(walked_pieces),
                 );
                 // A formatted value owns its buffer; bind it so the release
                 // pass frees it, unless a view destination retains it.
-                if !self.init_retain_owners && self.initializer_owns(&value.ty) {
+                if !self.init_retain_owners && self.init_carries_owner(value) {
                     let zero = self.empty_state(&value.ty);
                     let (_, local) = self.materialize_init_local(&walked, guard, &zero);
                     return local;
@@ -3846,81 +3851,20 @@ impl<'a> Emitter<'a> {
             .collect()
     }
 
-    /// True when the walk can store an operand the order rule pins.
+    /// True when the walk could store an operand the order rule pins.
     ///
     /// A fixed-array value has no C assignment form, and its storage does not
-    /// move. A value that owns storage is stored when the store registers no
-    /// owner (a view destination retains it, or a consuming callee frees it),
-    /// or when its stored copy can take over everything it owns
-    /// ([`Self::init_pin_takes_over`]). A fresh owned result needs no pin
-    /// anyway, because the walk binds it where it stands. A value of unknown
-    /// type has no declarator.
+    /// move; a value of unknown type has no declarator. An owned operand the
+    /// initializer would take over stays in place where its plan leaves it
+    /// unpinned: a copy could not take over everything it holds. A lazily
+    /// evaluated position asks before anything is emitted; the pin itself is
+    /// the plan's.
     fn init_pin_applies(&self, value: &Value) -> bool {
         let ty = self.substitute(&value.ty);
         let unregistered = self.init_retain_owners || self.init_skip_owner_binding;
         !ty.is_fixed_array()
             && !ty.is_unknown()
-            && (!self.initializer_owns(&ty) || unregistered || self.init_pin_takes_over(value))
-    }
-
-    /// True when the stored copy of an owning value can become the only
-    /// owner of everything it holds.
-    ///
-    /// A struct literal holds its owned fields; each one is an init local or
-    /// a field of one, which the copy moves out of, a fresh result nothing
-    /// else owns, a null, or a nested literal of the same kind. A conditional
-    /// between such values moves only its chosen arm's sources, so its
-    /// condition must be a stored value when any arm has a source to move.
-    /// Any other owned part (storage the walk did not make) keeps the value
-    /// unpinned.
-    fn init_pin_takes_over(&self, value: &Value) -> bool {
-        match &value.kind {
-            ValueKind::StructLit { fields, .. } => fields.iter().all(|(_, field)| {
-                !self.initializer_owns(&self.substitute(&field.ty)) || self.init_pin_field_moves(field)
-            }),
-            ValueKind::Null => true,
-            ValueKind::Conditional {
-                condition,
-                then_value,
-                else_value,
-            } => {
-                self.init_pin_takes_over(then_value)
-                    && self.init_pin_takes_over(else_value)
-                    && (self.classify_value(condition) == OperandClass::Stable
-                        || (!self.init_pin_has_sources(then_value) && !self.init_pin_has_sources(else_value)))
-            }
-            _ => false,
-        }
-    }
-
-    /// True when an owned field of a struct literal can move into the
-    /// literal's stored copy.
-    fn init_pin_field_moves(&self, field: &Value) -> bool {
-        match &field.kind {
-            ValueKind::StructLit { .. } => self.init_pin_takes_over(field),
-            ValueKind::Null
-            | ValueKind::Call { .. }
-            | ValueKind::ClosureCall { .. }
-            | ValueKind::Template(_)
-            | ValueKind::Intrinsic { .. } => true,
-            _ => self.init_local_projection(field),
-        }
-    }
-
-    /// True when an owning value reads storage its stored copy must empty:
-    /// an init local or a field of one, here or in a nested literal or arm.
-    fn init_pin_has_sources(&self, value: &Value) -> bool {
-        match &value.kind {
-            ValueKind::StructLit { fields, .. } => fields.iter().any(|(_, field)| {
-                self.initializer_owns(&self.substitute(&field.ty)) && self.init_pin_has_sources(field)
-            }),
-            ValueKind::Conditional {
-                then_value,
-                else_value,
-                ..
-            } => self.init_pin_has_sources(then_value) || self.init_pin_has_sources(else_value),
-            _ => self.init_local_projection(value),
-        }
+            && (unregistered || !self.init_plan.is_some_and(|plan| plan.unpinned().contains(&value.occurrence)))
     }
 
     /// Empties the storage an owning value's stored copy took over.
@@ -3931,7 +3875,7 @@ impl<'a> Emitter<'a> {
     /// that later moves the copy then empties the only owner, and one that
     /// lends it leaves the copy's single release.
     fn emit_init_pin_moves(&mut self, value: &Value, guard: Option<&str>) {
-        if !self.init_pin_has_sources(value) {
+        if !self.init_moves_sources(value) {
             return;
         }
         if let ValueKind::Conditional {
@@ -3976,17 +3920,18 @@ impl<'a> Emitter<'a> {
         later: &[OperandClass],
         guard: Option<&str>,
     ) -> Value {
-        if !init_operand_pinned(self.classify_value(&value), later) || !self.init_pin_applies(&value) {
+        if !init_operand_pinned(self.classify_value(&value), later) {
             return value;
         }
+        let Some(pin) = self.init_pin(&value) else {
+            return value;
+        };
         let zero = self.empty_state(&value.ty);
         let (_, local) = self.materialize_init_local(&value, guard, &zero);
-        // An owning value's copy is registered as its owner (unless a view
-        // destination retains it or a consuming callee frees it), so the
-        // storage the value read moves into the copy and has one owner,
-        // whatever later consumes the copy.
-        let unregistered = self.init_retain_owners || self.init_skip_owner_binding;
-        if !unregistered && self.initializer_owns(&value.ty) {
+        // A copy that holds an owned slot of the plan is its value's owner,
+        // so the storage the value read moves into the copy and has one
+        // owner, whatever later consumes the copy.
+        if pin.slot.is_some() {
             self.emit_init_pin_moves(&value, guard);
         }
         local
@@ -4017,7 +3962,7 @@ impl<'a> Emitter<'a> {
         !fields.iter().any(|(_, field)| {
             let field_ty = self.substitute(&field.ty);
             field_ty.is_fixed_array()
-                || (self.initializer_owns(&field_ty)
+                || (self.init_carries_owner(field)
                     && (matches!(field.kind, ValueKind::Conditional { .. })
                         || super::function::value_moves_pointee(field)))
         })
@@ -4219,8 +4164,8 @@ impl<'a> Emitter<'a> {
         let fill = fill
             .as_deref()
             .map(|fill| Box::new(self.walk_fixed_literal_part(fill, guard, fill_row, binders, position)));
-        Value::new(
-            value.ty.clone(),
+        rebuilt(
+            value,
             ValueKind::ArrayLit {
                 elements: walked_elements,
                 fill,
@@ -4354,8 +4299,8 @@ impl<'a> Emitter<'a> {
                     .iter()
                     .map(|arg| self.prepare_walked_fill_value(arg, guard))
                     .collect();
-                Value::new(
-                    value.ty.clone(),
+                rebuilt(
+                    value,
                     ValueKind::Call {
                         callee: callee.clone(),
                         type_args: type_args.clone(),
@@ -4370,7 +4315,7 @@ impl<'a> Emitter<'a> {
                     .iter()
                     .map(|arg| self.prepare_walked_fill_value(arg, guard))
                     .collect();
-                Value::new(value.ty.clone(), ValueKind::ClosureCall { callable, args })
+                rebuilt(value, ValueKind::ClosureCall { callable, args })
             }
             _ => value.clone(),
         }
@@ -4391,7 +4336,7 @@ impl<'a> Emitter<'a> {
             ValueKind::Call { args, receiver, .. } => {
                 let operands: Vec<&Value> = receiver.as_deref().into_iter().chain(args).collect();
                 self.substitute(&value.ty).is_fixed_array()
-                    || self.init_result_needs_binding(&value.ty)
+                    || self.init_result_needs_binding(&value)
                     || receiver
                         .as_deref()
                         .is_some_and(|receiver| self.init_value_needs_materialization(receiver))
@@ -4401,7 +4346,7 @@ impl<'a> Emitter<'a> {
             ValueKind::ClosureCall { callable, args } => {
                 let operands: Vec<&Value> = std::iter::once(&**callable).chain(args).collect();
                 self.substitute(&value.ty).is_fixed_array()
-                    || self.init_result_needs_binding(&value.ty)
+                    || self.init_result_needs_binding(&value)
                     || self.init_value_needs_materialization(callable)
                     || args.iter().any(|arg| self.init_value_needs_materialization(arg))
                     || self.init_operands_need_pins(&operands)
@@ -4471,7 +4416,7 @@ impl<'a> Emitter<'a> {
                     || self.fixed_literal_needs_pins(value)
             }
             ValueKind::Template(pieces) => {
-                self.init_result_needs_binding(&value.ty)
+                self.init_result_needs_binding(&value)
                     || pieces.iter().any(|piece| match piece {
                         ValuePiece::Literal(_) => false,
                         ValuePiece::Placeholder { value: inner, .. } => {
@@ -4485,13 +4430,13 @@ impl<'a> Emitter<'a> {
 
     /// True when an owned call result must bind into an init local.
     ///
-    /// The walk binds an owned result so the release pass frees it, except
-    /// when the destination retains the storage (a view destination) or the
-    /// value moves into a consuming callee; a lazily evaluated position
-    /// prepares the same way, so this predicate gates the structured
-    /// conditional and logical paths too.
-    fn init_result_needs_binding(&self, ty: &Ty) -> bool {
-        !self.init_retain_owners && !self.init_skip_owner_binding && self.initializer_owns(ty)
+    /// The walk binds a result whose owner the plan takes over, so the
+    /// release pass frees it, except when the destination retains the
+    /// storage (a view destination) or the value moves into a consuming
+    /// callee; a lazily evaluated position prepares the same way, so this
+    /// predicate gates the structured conditional and logical paths too.
+    fn init_result_needs_binding(&self, value: &Value) -> bool {
+        !self.init_retain_owners && !self.init_skip_owner_binding && self.init_takes_over(value)
     }
 
     /// The C name of the next init-function local.
@@ -4617,6 +4562,22 @@ impl<'a> Emitter<'a> {
     /// place so the renderer spells its mangled symbol, and an enum member
     /// keeps its dotted path.
     fn lower_global(&mut self, module: &Module, expr: &Expr) -> Value {
+        let mut lowered = self.lower_global_node(module, expr);
+        if lowered.occurrence.is_none() {
+            lowered.occurrence = self.init_occurrence(expr);
+        }
+        lowered
+    }
+
+    /// The number in source pre-order of an expression of the module
+    /// initializer being written.
+    fn init_occurrence(&self, expr: &Expr) -> Option<u32> {
+        self.init_plan.and_then(|plan| plan.occurrence_number(expr as *const Expr as usize))
+    }
+
+    /// The value of one initializer expression, before its occurrence is
+    /// recorded.
+    fn lower_global_node(&mut self, module: &Module, expr: &Expr) -> Value {
         let ty = self.expr_type(expr).unwrap_or_else(Ty::unknown);
         let kind = match &expr.kind {
             ExprKind::Int(value, _) => ValueKind::Int(*value as i128),
@@ -4787,16 +4748,18 @@ impl<'a> Emitter<'a> {
                         .get(&(callee.as_ref() as *const Expr as usize))
                     {
                         let lambda_ty = self.expr_type(callee).unwrap_or_else(Ty::unknown);
+                        let mut callable = Value::new(
+                            lambda_ty,
+                            ValueKind::Closure {
+                                site,
+                                captures: Vec::new(),
+                            },
+                        );
+                        callable.occurrence = self.init_occurrence(callee);
                         return Value::new(
                             ty,
                             ValueKind::ClosureCall {
-                                callable: Box::new(Value::new(
-                                    lambda_ty,
-                                    ValueKind::Closure {
-                                        site,
-                                        captures: Vec::new(),
-                                    },
-                                )),
+                                callable: Box::new(callable),
                                 args: args
                                     .iter()
                                     .map(|arg| self.lower_global(module, &arg.value))
@@ -4952,7 +4915,7 @@ impl<'a> Emitter<'a> {
             }
             _ => ValueKind::Aggregate,
         };
-        Value { ty, kind }
+        Value::new(ty, kind)
     }
 
     /// The `std.fmt.text` ffi signature a module-initializer callee names.
@@ -5009,10 +4972,12 @@ impl<'a> Emitter<'a> {
             if let Some(info) = self.globals.get(&identity) {
                 let func_ty = self.substitute(&info.ty);
                 if matches!(func_ty.kind, TyKind::Func(_)) {
-                    return Some(Value::new(
+                    let mut callable = Value::new(
                         func_ty.clone(),
                         ValueKind::Place(Place::global(identity).with_type(func_ty)),
-                    ));
+                    );
+                    callable.occurrence = self.init_occurrence(callee);
+                    return Some(callable);
                 }
             }
         }
@@ -6618,4 +6583,51 @@ mod struct_order_tests {
             assert_dependencies_first(&format!("generated graph {case}"), units);
         }
     }
+}
+
+/// The init local a value reads and the position below it, spelled `.field`
+/// and `[index]` (`[?]` for a run-time index), when it reads one.
+pub(super) fn init_source_position(value: &Value) -> Option<(String, String)> {
+    match &value.kind {
+        ValueKind::Place(Place { base: PlaceBase::Local(name), projections, .. }) => {
+            let path = projections
+                .iter()
+                .map(|projection| match projection {
+                    Projection::Field(field) => format!(".{field}"),
+                    Projection::Element(Some(index)) => format!("[{index}]"),
+                    Projection::Element(None) | Projection::ElementTemp(_) => "[?]".to_owned(),
+                })
+                .collect();
+            Some((name.clone(), path))
+        }
+        ValueKind::Member { base, name } => init_source_position(base).map(|(local, path)| (local, format!("{path}.{name}"))),
+        ValueKind::Index { base, index } => {
+            let step = match index.kind {
+                ValueKind::Int(position) => format!("[{position}]"),
+                _ => "[?]".to_owned(),
+            };
+            init_source_position(base).map(|(local, path)| (local, format!("{path}{step}")))
+        }
+        _ => None,
+    }
+}
+
+/// A value rebuilt from `value` with a new shape: the same type and the
+/// same initializer occurrence.
+fn rebuilt(value: &Value, kind: ValueKind) -> Value {
+    let mut rebuilt = Value::new(value.ty.clone(), kind);
+    rebuilt.occurrence = value.occurrence;
+    rebuilt
+}
+
+/// The conditional a field chain reads its fields of: `(c ? a : b).p` reads
+/// `p` of the conditional `c ? a : b`.
+fn projected_conditional_base(value: &Value) -> Option<&Value> {
+    let mut node = value;
+    let mut steps = 0;
+    while let ValueKind::Member { base, .. } = &node.kind {
+        node = base;
+        steps += 1;
+    }
+    (steps > 0 && matches!(node.kind, ValueKind::Conditional { .. })).then_some(node)
 }

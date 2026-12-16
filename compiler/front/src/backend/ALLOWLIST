@@ -31,14 +31,14 @@
 # count raw drops 1
 # count raw order 5
 # count raw printer 52
-# count raw ir 85
+# count raw ir 87
 # count variant order 4
 # count variant printer 96
 # count variant ir 184
 # count member drops 3
 # count member order 17
 # count member printer 203
-# count member ir 371
+# count member ir 383
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -661,6 +661,7 @@ member ir backend::ir::Terminator::Switch::value
 member ir backend::ir::Value::bool
 member ir backend::ir::Value::kind
 member ir backend::ir::Value::new
+member ir backend::ir::Value::occurrence
 member ir backend::ir::Value::place
 member ir backend::ir::Value::selects_null
 member ir backend::ir::Value::ty
@@ -860,6 +861,10 @@ raw ir backend::ir::HelperKey
 raw ir backend::ir::InitCall
 
 raw ir backend::ir::InitClear
+
+raw ir backend::ir::InitEmptying
+
+raw ir backend::ir::InitPin
 
 raw ir backend::ir::InitSave
 
@@ -1195,6 +1200,8 @@ member ir backend::ir::InitCall::kind
 
 member ir backend::ir::InitCall::modes
 
+member ir backend::ir::InitCall::occurrence
+
 member ir backend::ir::InitCall::receiver_offset
 
 member ir backend::ir::InitCall::span
@@ -1205,9 +1212,21 @@ member ir backend::ir::InitClear::path
 
 member ir backend::ir::InitClear::slot
 
+member ir backend::ir::InitEmptying::guard
+
+member ir backend::ir::InitEmptying::occurrence
+
+member ir backend::ir::InitEmptying::path
+
+member ir backend::ir::InitPin::occurrence
+
+member ir backend::ir::InitPin::slot
+
 member ir backend::ir::InitSave::after
 
 member ir backend::ir::InitSave::guard
+
+member ir backend::ir::InitSave::occurrence
 
 member ir backend::ir::InitSave::released
 
@@ -1231,6 +1250,8 @@ member ir backend::ir::InitializerPlan::calls
 
 member ir backend::ir::InitializerPlan::clears
 
+member ir backend::ir::InitializerPlan::emptyings
+
 member ir backend::ir::InitializerPlan::global
 
 member ir backend::ir::InitializerPlan::keeps_owners
@@ -1240,11 +1261,15 @@ member ir backend::ir::InitializerPlan::kept
 member ir backend::ir::InitializerPlan::module
 
 
+member ir backend::ir::InitializerPlan::occurrence_number
+
 member ir backend::ir::InitializerPlan::occurrences
 
-member ir backend::ir::InitializerPlan::owns
+member ir backend::ir::InitializerPlan::pins
 
 member ir backend::ir::InitializerPlan::registered
+
+member ir backend::ir::InitializerPlan::release_at
 
 member ir backend::ir::InitializerPlan::releases
 
@@ -1257,6 +1282,8 @@ member ir backend::ir::InitializerPlan::saves
 member ir backend::ir::InitializerPlan::slots
 
 member ir backend::ir::InitializerPlan::slots_mut
+
+member ir backend::ir::InitializerPlan::unpinned
 
 member ir backend::ir::Occurrence::modes
 

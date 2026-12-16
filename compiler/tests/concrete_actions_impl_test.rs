@@ -333,10 +333,10 @@ func main(): i32 { return width - 4 + i32(len(shown)) - 4; }
 }
 
 /// An initializer's plan names the type arguments a call that writes none
-/// instantiates its generic callee with, and answers whether the
-/// initializer owns a value of each type it makes.
+/// instantiates its generic callee with, and the release recipe of each
+/// expression by its number in source pre-order.
 #[test]
-fn should_plan_initializer_call_type_arguments_and_ownership() {
+fn should_plan_initializer_call_type_arguments_and_release_recipes() {
     let views = clc::stack::run_on_compiler_stack(|| {
         let text = r#"
 module impl.inits;
@@ -357,17 +357,78 @@ func main(): i32 { return n - 3 + w - 1; }
             .filter(|init| init.module == "impl.inits")
             .map(|init| {
                 let args: Vec<Vec<Ty>> = init.calls().iter().map(|call| init.call_type_args(call.span).to_vec()).collect();
-                (init.global.clone(), args, init.owns(&Ty::handle("String")), init.owns(&Ty::i32_ty()))
+                let releases: Vec<bool> = init.calls().iter().map(|call| init.release_at(call.occurrence).is_some()).collect();
+                (init.global.clone(), args, releases, init.release_at(0).is_some())
             })
             .collect::<Vec<_>>()
     });
     let n = views.iter().find(|(global, ..)| global == "n").expect("n");
     assert_eq!(n.1, vec![vec![Ty::i32_ty()]], "the call infers its argument from the integers: {n:?}");
-    assert_eq!(n.2, None, "the initializer makes no String: {n:?}");
+    assert_eq!(n.2, vec![false], "an integer result owns nothing: {n:?}");
     let w = views.iter().find(|(global, ..)| global == "w").expect("w");
     assert!(w.1.contains(&vec![Ty::handle("String")]), "the call infers String: {w:?}");
-    assert_eq!(w.2, Some(true), "a String the initializer makes owns storage: {w:?}");
-    assert_eq!(w.3, Some(false), "an integer owns nothing: {w:?}");
+    assert!(w.2.contains(&true), "the String the call returns is released by a recipe: {w:?}");
+    assert!(!w.3, "the integer the binding stores owns nothing: {w:?}");
+}
+
+/// An initializer's plan names the operands it pins, the owned slot a pinned
+/// copy holds, the positions a store empties once their value moved into
+/// that copy, and the owned operands it leaves in place unpinned.
+#[test]
+fn should_plan_initializer_pins_emptyings_and_unpinned_operands() {
+    let views = clc::stack::run_on_compiler_stack(|| {
+        let text = r#"
+module impl.inits;
+import { String, stringOf } from std.text;
+struct P { a: String; }
+struct Q { a: String; n: i32; }
+func next(): i32 { return 1; }
+func two(p: P, n: i32): i32 { return i32(len(p.a)) + n; }
+func three(q: Q, n: i32): i32 { return i32(len(q.a)) + q.n + n; }
+func pair(): P[2] { return [P { a: stringOf("p") }, P { a: stringOf("qq") }]; }
+let idx: usize = 1;
+let count: i32 = 2;
+let g: i32 = three(Q { a: stringOf("x"), n: count }, next());
+let h: i32 = two(pair()[idx], next());
+func main(): i32 { return g + h - 7; }
+"#;
+        let analysis = analyze(Profile::Host, vec![SourceFile { path: "pins.clo".to_owned(), text: text.to_owned() }], Mode::Full, true);
+        let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let planned = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
+        planned
+            .initializers()
+            .iter()
+            .filter(|init| init.module == "impl.inits")
+            .map(|init| {
+                let pins: Vec<(Option<u32>, Option<u32>, bool)> = init
+                    .pins()
+                    .iter()
+                    .map(|pin| {
+                        let owned = pin.occurrence.and_then(|occurrence| init.release_at(occurrence)).is_some();
+                        (pin.occurrence, pin.slot.as_ref().map(|slot| slot.occurrence), owned)
+                    })
+                    .collect();
+                let emptied: Vec<bool> = init
+                    .emptyings()
+                    .iter()
+                    .map(|emptying| emptying.occurrence.and_then(|occurrence| init.release_at(occurrence)).is_some())
+                    .collect();
+                (init.global.clone(), pins, emptied, init.unpinned().to_vec())
+            })
+            .collect::<Vec<_>>()
+    });
+    let g = views.iter().find(|(global, ..)| global == "g").expect("g");
+    assert_eq!(g.1.len(), 1, "the literal is pinned ahead of the later call: {g:?}");
+    let (pinned, slot, owned) = g.1[0];
+    assert!(owned && slot.is_some() && slot == pinned, "the copy holds the owned slot made at the literal: {g:?}");
+    assert_eq!(g.2, vec![true], "the String the literal moved into the copy is emptied: {g:?}");
+    assert!(g.3.is_empty(), "nothing owned stays in place: {g:?}");
+    let h = views.iter().find(|(global, ..)| global == "h").expect("h");
+    assert!(h.1.is_empty(), "a copy of an element read at a run-time index could not take over it: {h:?}");
+    assert_eq!(h.3.len(), 1, "the element read stays in place unpinned: {h:?}");
+    assert!(h.3[0].is_some(), "the unpinned operand is an expression of the initializer: {h:?}");
 }
 
 /// The kind of every slot of each initializer of module `impl.inits`, by

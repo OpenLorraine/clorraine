@@ -76,6 +76,9 @@
 //! other part (an argument of a call the part is, the struct a non-owning
 //! field reads from) is owed on its own.
 //!
+//! The plan's records of single expressions (release recipes, calls, pins,
+//! emptyings and saves) are checked against the expression in `records`.
+//!
 //! A dot call resolves by its name to a module or imported function whose
 //! first formal is the receiver. A call the type table cannot name (a call through a
 //! function value or a function-typed field, a dot intrinsic) or a formal
@@ -84,6 +87,7 @@
 //! lambda.
 
 mod leaks;
+mod records;
 mod settle;
 
 use std::collections::HashMap;
@@ -151,6 +155,7 @@ pub(super) fn check(loaded: &Loaded, sema: &SemaOutput, plan: &ActionPlan) -> Re
                 unreleased_in: None,
             }
             .run(name, global, value, plan)?;
+            records::check(sema, plan, name, global, value)?;
         }
     }
     Ok(())
