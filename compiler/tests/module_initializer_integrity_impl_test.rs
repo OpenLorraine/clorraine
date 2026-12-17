@@ -1749,15 +1749,15 @@ func main(): i32 {
     assert_contains(
         "nullguardinitarg",
         &emitted,
-        "cl_spec_miiimpl_nullguardinitarg_n = cl_spec_miiimpl_nullguardinitarg_size(0, (__cl_itmp0 ? cl_string_view(__cl_itmp1) : cl_zero_ClStr()));",
+        "cl_spec_miiimpl_nullguardinitarg_n = cl_spec_miiimpl_nullguardinitarg_size(0, (__cl_owned0 ? cl_string_view(__cl_owned0) : cl_zero_ClStr()));",
     );
     assert_contains(
         "nullguardinitarg",
         &emitted,
-        "cl_spec_miiimpl_nullguardinitarg_g = cl_spec_miiimpl_nullguardinitarg_pick((__cl_itmp2 ? cl_string_view(__cl_itmp2) : cl_zero_ClStr()));",
+        "cl_spec_miiimpl_nullguardinitarg_g = cl_spec_miiimpl_nullguardinitarg_pick((__cl_owned1 ? cl_string_view(__cl_owned1) : cl_zero_ClStr()));",
     );
     assert!(
-        !emitted.contains("cl_string_view((__cl_itmp"),
+        !emitted.contains("cl_string_view((__cl_owned"),
         "nullguardinitarg: the conditional must not widen as a whole; emitted C:\n{emitted}"
     );
 }

@@ -138,10 +138,33 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 || matches!(&target.kind, TyKind::Handle(name) if name == "String");
             return view_target && self.simple_placeholder_template(expr);
         }
-        if matches!(target.kind, TyKind::Str | TyKind::StaticStr)
-            && self.simple_owned_call(expr, true)
-        {
-            return true;
+        if matches!(target.kind, TyKind::Str | TyKind::StaticStr) {
+            if self.simple_owned_call(expr, true) {
+                return true;
+            }
+            if let ExprKind::Call {
+                callee,
+                type_args,
+                args,
+            } = &expr.kind
+            {
+                if self.recorded_ty(expr).is_some_and(|ty| {
+                    matches!(ty.kind, TyKind::Str | TyKind::StaticStr | TyKind::CString)
+                        || self.is_lend_capable_ty(&ty)
+                })
+                    && self.simple_user_call(
+                        expr,
+                        callee,
+                        type_args,
+                        args,
+                        true,
+                        false,
+                        true,
+                    )
+                {
+                    return true;
+                }
+            }
         }
         self.simple_value(expr, true, true)
     }
@@ -897,6 +920,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// True for a copyable call argument with no nested call or projection
     /// that would emit a statement or temporary before the call.
     fn simple_call_argument(&self, expr: &Expr, allow_places: bool) -> bool {
+        if matches!(expr.kind, ExprKind::Conditional { .. }) {
+            return self.simple_value(expr, allow_places, true);
+        }
         self.simple_duplicable_result(expr) && self.simple_value(expr, allow_places, true)
     }
 }
