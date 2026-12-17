@@ -174,6 +174,9 @@ struct FunctionChecker<'a, 'd> {
     module: &'a crate::load::Module,
     /// The types the type stage computed.
     sema: &'a SemaOutput,
+    /// Lifted lambda sites of the current module initializer, keyed by the
+    /// lambda node's address.
+    initializer_lambdas: BTreeMap<usize, usize>,
     /// The function being checked.
     decl: &'a crate::ast::FuncDecl,
     /// The handle whose ordinary deleter this function is, when it is one.

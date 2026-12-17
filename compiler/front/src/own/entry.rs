@@ -202,6 +202,9 @@ pub fn check(
             }
         }
         let (sites, lifted) = checker.lift_initializer_lambdas(&values);
+        for (expression, site) in &sites {
+            checker.initializer_lambdas.insert(*expression, *site);
+        }
         init_lambdas.extend(sites);
         functions.extend(lifted);
         if let Some(function) = checker.lower_simple_initializers() {

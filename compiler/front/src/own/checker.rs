@@ -40,6 +40,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             loaded,
             module,
             sema,
+            initializer_lambdas: BTreeMap::new(),
             decl,
             deleter_handle,
             type_params,

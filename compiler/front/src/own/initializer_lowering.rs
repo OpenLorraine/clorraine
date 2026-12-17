@@ -211,6 +211,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ExprKind::Template(pieces) => pieces
                 .iter()
                 .all(|piece| matches!(piece, TemplatePiece::Literal(_))),
+            ExprKind::Lambda { captures, .. } => {
+                allow_places
+                    && captures.is_empty()
+                    && self
+                        .initializer_lambdas
+                        .contains_key(&(expr as *const Expr as usize))
+            }
             ExprKind::IntrinsicCall { name, args }
                 if name == "sizeof"
                     || name == "offsetof"
@@ -683,8 +690,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         && self.simple_duplicable_result(&arg.value))
             } else {
                 self.simple_call_argument(&arg.value, allow_places)
-                    || (param.mode == Mode::None
-                        && self.simple_owned_call_flat(&arg.value, allow_places))
             }
         }) {
             return false;

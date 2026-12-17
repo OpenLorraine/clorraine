@@ -1107,6 +1107,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
             }
             ExprKind::Lambda { params, body, .. } => {
+                if let Some(&site) = self
+                    .initializer_lambdas
+                    .get(&(expr as *const Expr as usize))
+                {
+                    return Value::new(
+                        ty,
+                        ValueKind::Closure {
+                            site,
+                            captures: Vec::new(),
+                        },
+                    );
+                }
                 return self.lower_lambda(expr, &ty, params, body);
             }
             _ => ValueKind::Aggregate,
