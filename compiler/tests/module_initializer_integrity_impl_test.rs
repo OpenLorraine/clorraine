@@ -640,12 +640,27 @@ func main(): i32 {
     assert_contains(
         "takearg",
         &emitted,
-        "cl_spec_mii_impl_takearg_g = cl_spec_mii_impl_takearg_consume(cl_std_text_stringOf(cl_str(\"abc\")));",
+        "__cl_tmp0 = cl_std_text_stringOf(cl_str(\"abc\"));",
     );
+    assert_contains(
+        "takearg",
+        &emitted,
+        "__cl_tmp1 = cl_spec_mii_impl_takearg_consume(__cl_tmp0);",
+    );
+    assert_contains("takearg", &emitted, "__cl_tmp0 = NULL;");
     assert_eq!(
         count(&emitted, "__cl_itmp"),
         0,
         "takearg: a consumed argument binds no init local, so nothing releases it"
+    );
+    let after_call = emitted
+        .split("__cl_tmp1 = cl_spec_mii_impl_takearg_consume(__cl_tmp0);")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}\n").next())
+        .expect("the take call is emitted inside the init function");
+    assert!(
+        !after_call.contains("FreeString("),
+        "takearg: the initializer does not release the consumed argument:\n{after_call}"
     );
 }
 

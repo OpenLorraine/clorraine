@@ -407,15 +407,28 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return false;
         };
         if !decl.type_params.is_empty()
-            || decl.params.iter().any(|param| param.mode != Mode::None)
+            || args.len() != decl.params.len()
+            || decl
+                .params
+                .iter()
+                .any(|param| !matches!(param.mode, Mode::None | Mode::Take))
         {
             return false;
         }
         if self.sema.hook_calls.contains_key(&(expr as *const Expr as usize)) {
             return false;
         }
-        if !args.iter().all(|arg| {
-            matches!(arg.marker, Mode::None) && self.simple_call_argument(&arg.value, allow_places)
+        if !args.iter().zip(&decl.params).all(|(arg, param)| {
+            if arg.marker != Mode::None {
+                return false;
+            }
+            if param.mode == Mode::Take {
+                self.simple_owned_call(&arg.value, allow_places)
+                    || (self.simple_value(&arg.value, allow_places, false)
+                        && self.simple_duplicable_result(&arg.value))
+            } else {
+                self.simple_call_argument(&arg.value, allow_places)
+            }
         }) {
             return false;
         }
