@@ -800,3 +800,58 @@ fn should_emit_one_trap_per_eager_check() {
         "each guard operand is evaluated once:\n{main}"
     );
 }
+
+/// Pure operator expressions and module-level reads lower into the same IR
+/// initializer body as literals, without side-effecting statements.
+#[test]
+fn should_lower_pure_operator_module_initializers_to_ir() {
+    let source = r#"module impl.anfinitops;
+let seed: i32 = 6;
+let doubled: i32 = seed * 2 + 1;
+let negated: i32 = -doubled;
+let flagged: bool = !(negated >= 0);
+func main(): i32 { return 0; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinitops")
+            .expect("the pure initializer lowers to an IR function");
+        let entry = &function.blocks[function.entry];
+        let names: Vec<&str> = entry
+            .statements
+            .iter()
+            .filter_map(|instr| match &instr.statement {
+                clc::ir::Statement::Assign {
+                    target:
+                        clc::ir::Place {
+                            base: clc::ir::PlaceBase::Global(id),
+                            ..
+                        },
+                    ..
+                } => Some(id.name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names, vec!["seed", "doubled", "negated", "flagged"]);
+        assert!(entry.statements.iter().any(|instr| matches!(
+            &instr.statement,
+            clc::ir::Statement::Assign { value, .. }
+                if matches!(value.kind, clc::ir::ValueKind::Binary { .. })
+        )));
+        assert!(matches!(
+            entry.terminator,
+            clc::ir::Terminator::Return { value: None, .. }
+        ));
+    });
+}

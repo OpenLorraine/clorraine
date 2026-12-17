@@ -82,16 +82,32 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         Some(function)
     }
 
-    /// True when an initializer is a literal that needs no expression walk.
+    /// True when an initializer lowers without side effects or planned checks.
+    ///
+    /// Literals, module-level reads, pure unary operators, and binary
+    /// operators other than division and remainder produce only a value in
+    /// the IR body, so the simple initializer renderer can emit them from a
+    /// single global store.
     fn simple_initializer(expr: &Expr) -> bool {
-        matches!(
-            expr.kind,
+        match &expr.kind {
             ExprKind::Int(_, _)
-                | ExprKind::Float(_)
-                | ExprKind::Char(_)
-                | ExprKind::Bool(_)
-                | ExprKind::Null
-                | ExprKind::Str(_)
-        )
+            | ExprKind::Float(_)
+            | ExprKind::Char(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Null
+            | ExprKind::Str(_)
+            | ExprKind::Name(_)
+            | ExprKind::Qualified(_) => true,
+            ExprKind::Unary { op, operand } => {
+                matches!(op, UnaryOp::Not | UnaryOp::BitNot | UnaryOp::Neg)
+                    && Self::simple_initializer(operand)
+            }
+            ExprKind::Binary { op, left, right } => {
+                !matches!(op, BinaryOp::Div | BinaryOp::Rem)
+                    && Self::simple_initializer(left)
+                    && Self::simple_initializer(right)
+            }
+            _ => false,
+        }
     }
 }
