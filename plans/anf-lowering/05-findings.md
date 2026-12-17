@@ -46,10 +46,36 @@ sequencing design. The plan keeps the 1% guard as a phase and acceptance check b
 G3 emission may add guards/template/closure statements beyond this pin model.
 
 **Decision recorded in the plan:** full sequencing proceeds as designed; `03-01` and `03-03` use the
-spike as the pre-plan budget, and Phase 6 re-measures the actual G3 compiler with `make bench` /
-`make bench-compare`.
+spike as the pre-plan budget (a lower bound: it models operand pinning only, not the added
+check/template/closure/intrinsic statements), Phase 3 records an early size signal/bench-shape
+check with a contingency to reduce temps/blocks/helpers if a benchmark approaches the 1% guard,
+and Phase 6 re-measures the actual G3 compiler with `make bench-base COMMIT=<plan baseline>`,
+`make bench` and `make bench-compare` using matched toolchain/flags. `bench.py compare` enforces
+the 1% guard per benchmark for output, instructions, GCC `.text` and vbcc `.text`; the totals in
+this table are recorded as advisory.
+
+## Preflight disposition notes (2026-12-17)
+
+- **#110 re-batched:** `initializer_actions_spec_test` pins the known initializer leak
+  (`an_unbound_borrow_inside_a_consumed_initializer_argument_keeps_its_known_leak` and
+  `should_neither_adopt_nor_release_an_unbound_borrow_inside_a_consumed_argument`). Fixing it
+  would require changing an immutable spec test under AR-12/AR-16, so G3 preserves the existing
+  behavior and test; reopen when the owner rules. If module-initializer IR lowering would change
+  this behavior, stop that change and record it for the owner.
+- **#331:** the spec-derived expected output is already stored in `cleanup_shapes_runtime_spec_test.rs`;
+  the fixed order is verified by the new ST-01 test. The existing `KNOWN_DEVIATIONS` marker and
+  `initializer_actions_spec_test` are left untouched (removing the marker needs an owner ruling;
+  no oracle expectation changes).
+- **Output/behavior exceptions:** the listed spec-breaking programs with observable behavior/order
+  corrections are #128, #129, #130, #132, #133, #134, #331 and the observable correction shapes of
+  #306/#325–#329/#334, each with a test; #110 stays re-batched/preserved. All other goldens and
+  spec-derived expectations are unchanged.
+- **Issue snapshot count:** the 21 G3-table rows of
+  `plans/single-drop-authority/05-findings.md` plus #128/#132/#133 from RD-03/known limitations =
+  24 issues (plus #337); see `02-current-state.md` for the one-owner-phase disposition table.
 
 ## Baseline and issue snapshot
 
 _(Recorded during Phase 1 execution; see `02-current-state.md` for the baseline snapshot and
-`99-execution-plan.md` for the checkpoint tasks.)_
+`99-execution-plan.md` for the checkpoint tasks. Record the plan baseline commit SHA here when
+Phase 1 starts; all phase `BASE=...` and `make bench-base COMMIT=...` commands use that commit.)_
