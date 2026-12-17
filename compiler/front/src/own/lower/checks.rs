@@ -7,7 +7,7 @@
 
 use crate::ast::{BinaryOp, ScalarType, UnaryOp};
 use crate::ir::{CheckCode, CheckOperands, Value, ValueKind};
-use crate::types::{is_integer_scalar, is_signed_scalar, scalar_bits, Ty, TyKind, TypeTable};
+use crate::types::{is_signed_scalar, scalar_bits, Ty, TyKind, TypeTable};
 
 fn bool_const(value: bool) -> Value {
     Value::new(Ty::boolean(), ValueKind::Bool(value))

@@ -1,0 +1,201 @@
+//! Implementation tests for the planned-check lowering.
+//!
+//! The specification suites pin the observable behavior and faults. These
+//! tests pin the IR contract behind the eager checks: each planned condition
+//! is present, the operands were settled so the condition carries no effects,
+//! and the emitted C keeps one trap per checked operation.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use clc::analysis::{analyze, Mode, SourceFile};
+use clc::ir::actions::{self, PlannedCheck};
+use clc::ir::concrete;
+use clc::ir::{Value, ValueKind, ValuePiece};
+use clc::profile::Profile;
+
+/// A program with a runtime index, an integer division, and a float cast.
+const CHECKED_PROGRAM: &str = r#"module impl.anfchecks;
+func say(n: i32): i32 {
+    return n;
+}
+func main(): i32 {
+    let xs: i32[4] = [1, 2, 3, 4];
+    let a: i32 = xs[say(1)];
+    let b: i32 = 8 / say(2);
+    let f: f64 = 3.0;
+    let c: i32 = i32(f);
+    return a + b + c;
+}
+"#;
+
+/// Temporary directory that removes itself when the test finishes.
+struct ScratchDir {
+    path: PathBuf,
+}
+
+impl ScratchDir {
+    /// Creates a unique directory for one test process and tag.
+    fn new(tag: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "clc-anfimpl-{}-{tag}-{sequence}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path)
+            .unwrap_or_else(|err| panic!("cannot create {}: {err}", path.display()));
+        Self { path }
+    }
+
+    /// Path of the scratch directory.
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// A detail that would make a planned check condition impure.
+fn has_effect(value: &Value) -> bool {
+    match &value.kind {
+        ValueKind::Call { .. }
+        | ValueKind::ClosureCall { .. }
+        | ValueKind::Materialize { .. }
+        | ValueKind::DiscardThen { .. } => true,
+        ValueKind::Binary { left, right, .. } => has_effect(left) || has_effect(right),
+        ValueKind::Index { base, index } => has_effect(base) || has_effect(index),
+        ValueKind::Cast { value, .. }
+        | ValueKind::Unary { operand: value, .. }
+        | ValueKind::Member { base: value, .. }
+        | ValueKind::IsNaN(value) => has_effect(value),
+        ValueKind::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } => has_effect(condition) || has_effect(then_value) || has_effect(else_value),
+        ValueKind::StructLit { fields, .. } => fields.iter().any(|(_, field)| has_effect(field)),
+        ValueKind::ArrayLit { elements, fill } => {
+            elements.iter().any(has_effect) || fill.as_deref().is_some_and(has_effect)
+        }
+        ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
+            ValuePiece::Literal(_) => false,
+            ValuePiece::Placeholder { value, .. } => has_effect(value),
+        }),
+        ValueKind::Intrinsic { args, .. } => args.iter().any(has_effect),
+        ValueKind::Closure { captures, .. } => captures.iter().any(has_effect),
+        ValueKind::Place(_)
+        | ValueKind::Int(_)
+        | ValueKind::Float(_)
+        | ValueKind::Char(_)
+        | ValueKind::Bool(_)
+        | ValueKind::Null
+        | ValueKind::Str(_)
+        | ValueKind::Path(_)
+        | ValueKind::Aggregate
+        | ValueKind::Temp(_) => false,
+    }
+}
+
+/// Every eager checked operation gets a planned condition with pure operands.
+#[test]
+fn should_plan_pure_conditions_for_eager_checks() {
+    clc::stack::run_on_compiler_stack(|| {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: CHECKED_PROGRAM.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let mut plan = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
+        let mut planned: Vec<PlannedCheck> = Vec::new();
+        for body in plan.bodies_mut() {
+            for check in body.checks_mut().values() {
+                planned.push(check.clone());
+            }
+        }
+        assert_eq!(planned.len(), 3, "the index, division and cast checks are planned");
+        for check in &planned {
+            let condition = check.condition.as_ref().expect("the eager check keeps a condition");
+            assert!(!has_effect(condition), "check condition must be pure: {condition:?}");
+        }
+    });
+}
+
+/// Extracts one C function body from the emitted translation unit.
+fn function_body(c: &str, signature: &str) -> String {
+    let mut search = 0usize;
+    let (start, open) = loop {
+        let Some(found) = c[search..].find(signature) else {
+            panic!("missing definition of {signature}");
+        };
+        let start = search + found;
+        let rest = &c[start + signature.len()..];
+        let next = rest.find(|ch: char| !ch.is_whitespace()).expect("the signature is followed by a body");
+        if rest[next..].starts_with('{') {
+            break (start, start + signature.len() + next);
+        }
+        search = start + signature.len();
+    };
+    let rest = &c[start..];
+    let mut depth = 0usize;
+    let open = open - start;
+    for (offset, ch) in rest[open..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return rest[open..=open + offset].to_owned();
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("the function body is unclosed");
+}
+
+/// The emitted C keeps one trap per eager check and evaluates each operand once.
+#[test]
+fn should_emit_one_trap_per_eager_check() {
+    let scratch = ScratchDir::new("emit");
+    let source = scratch.path().join("main.clo");
+    std::fs::write(&source, CHECKED_PROGRAM).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let main = function_body(&c, "static i32 cl_impl_anfchecks_main(void)");
+    assert_eq!(main.matches("E11211").count(), 1, "one bounds check in main:\n{main}");
+    assert_eq!(main.matches("E11210").count(), 1, "one division check in main:\n{main}");
+    assert_eq!(main.matches("E11212").count(), 1, "one float cast check in main:\n{main}");
+    assert_eq!(
+        main.matches("cl_impl_anfchecks_say(").count(),
+        2,
+        "each guard operand is evaluated once:\n{main}"
+    );
+}
