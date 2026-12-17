@@ -23,7 +23,7 @@
 # count constructor ir 2
 # count method order 3
 # count method printer 16
-# count method ir 10
+# count method ir 11
 # count function order 1
 # count function printer 22
 # count function ir 9
@@ -61,6 +61,7 @@ method printer backend::Modules::module
 method printer backend::Modules::modules
 method ir backend::Ownership::boxes
 method ir backend::Ownership::functions
+method ir backend::Ownership::initializer_function
 method order backend::Ownership::hook_wrappers
 method printer backend::Ownership::init_lambdas
 method ir backend::Ownership::lifted_specializations

@@ -139,6 +139,12 @@ impl<'a> Ownership<'a> {
         &self.0.functions
     }
 
+    /// The lowered IR initializer body for `module`, when its globals use the
+    /// migrated simple-literal lowering path.
+    pub fn initializer_function(&self, module: &str) -> Option<&'a ir::Function> {
+        self.0.initializer_functions.get(module)
+    }
+
     /// The struct instances to emit.
     pub fn struct_instances(&self) -> &'a [ir::StructInstance] {
         self.0.monomorphization.struct_instances()
