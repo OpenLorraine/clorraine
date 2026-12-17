@@ -3431,3 +3431,59 @@ func main(): i32 { return q.k; }
         .expect("the later bounds check is emitted");
     assert!(say < check, "the effect must run before the check:\n{init}");
 }
+
+/// Pointer-member reads and updates through a raw-pointer call lower through
+/// the IR initializer path and evaluate the pointer expression once.
+#[test]
+fn should_lower_pointer_member_and_update_module_initializers_to_ir() {
+    let source = r#"module impl.anfinitptrreview;
+struct G { a: i32; }
+let g: G = G { a: 1 };
+func getp(): raw G { return unsafe &g; }
+let r: i32 = unsafe getp().a;
+let w: i32 = unsafe (*getp()).a++;
+func main(): i32 { return r + w - 2; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        assert!(
+            ownership
+                .initializer_functions
+                .contains_key("impl.anfinitptrreview"),
+            "the pointer-member initializers lower to an IR function"
+        );
+    });
+    let scratch = ScratchDir::new("initptrreview");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitptrreview(void)");
+    assert!(init.contains("__cl_tmp0 = cl_impl_anfinitptrreview_getp();"), "{init}");
+    assert!(init.contains("cl_impl_anfinitptrreview_r = __cl_tmp0->a;"), "{init}");
+    assert!(init.contains("(*(__cl_tmp1)).a = (i32)((u32)__cl_tmp2 + (u32)1);"), "{init}");
+}

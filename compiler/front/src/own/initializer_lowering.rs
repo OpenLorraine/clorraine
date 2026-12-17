@@ -357,7 +357,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ExprKind::Unary { op, operand } => {
                 if op.is_update() {
                     return allow_places
-                        && self.simple_place_root(operand)
+                        && self.simple_update_place(operand)
                         && self.simple_duplicable_result(expr);
                 }
                 matches!(op, UnaryOp::Not | UnaryOp::BitNot | UnaryOp::Neg)
@@ -476,7 +476,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 allow_places
                     && self.simple_duplicable_result(expr)
                     && (self.simple_place_root(base)
-                        || (allow_calls && self.simple_owned_call(base, allow_places)))
+                        || (allow_calls
+                            && (self.simple_owned_call(base, allow_places)
+                                || self.simple_value(base, allow_places, allow_calls))))
             }
             ExprKind::Index { base, index } => {
                 allow_places
@@ -662,6 +664,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             order.push(remaining[pick].take().expect("each entry is taken once"));
         }
         order
+    }
+
+    /// True for an update target that names a simple place, including a
+    /// member or element reached through a simple raw-pointer expression.
+    fn simple_update_place(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Name(_) | ExprKind::Qualified(_) => true,
+            ExprKind::Member { base, .. } => self.simple_update_place(base),
+            ExprKind::Unary {
+                op: UnaryOp::Deref,
+                operand,
+            } => self.simple_value(operand, true, true),
+            _ => false,
+        }
     }
 
     /// True when a member or index base names module-level storage directly,

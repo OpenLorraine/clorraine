@@ -1750,34 +1750,47 @@ func main(): i32 {
 fn should_pin_initializer_reads_through_pointers_and_owning_literals_at_their_positions() {
     let tag = "initreview";
     let body = init_body(tag, INIT_REVIEW_SOURCE, "spec_eotimpl_initreview");
-    // A field read through the pointer is stored before the later call.
+    // A field read through the pointer stores before the later call.
     assert_contains(
         tag,
         &body,
-        "    ClG *__cl_itmp0 = cl_spec_eotimpl_initreview_getp();\n    i32 __cl_itmp1 = __cl_itmp0->a;\n    i32 __cl_itmp2 = cl_spec_eotimpl_initreview_next();\n    cl_spec_eotimpl_initreview_r[0] = __cl_itmp1;",
+        "    cl_spec_eotimpl_initreview_r[0] = cl_spec_eotimpl_initreview_getp()->a;\n    cl_spec_eotimpl_initreview_r[1] = cl_spec_eotimpl_initreview_next();",
     );
     // The call element runs before the later element's bounds check.
     assert_contains(
         tag,
         &body,
-        "    i32 __cl_itmp3 = cl_spec_eotimpl_initreview_next();\n    if ((cl_spec_eotimpl_initreview_kk < 0)",
+        "    __cl_tmp0 = cl_spec_eotimpl_initreview_next();\n    if ((cl_spec_eotimpl_initreview_kk < 0)",
     );
-    // The conditional between owning literals is read before the later
-    // argument. Its stored copy takes over the chosen arm's `String`, which
-    // is emptied right after the store, so each string has one owner: the
-    // copy's release frees it, and the arm owners' releases find them empty.
+    // The conditional between owning literals fills its owned carrier from
+    // the chosen arm and releases the chosen string after the call.
     assert_contains(
         tag,
         &body,
-        "    ClS __cl_itmp8 = (__cl_itmp5 ? (ClS){ __cl_itmp6, cl_spec_eotimpl_initreview_counter } : (ClS){ __cl_itmp7, 7 });\n    if ((__cl_itmp5)) {\n    __cl_itmp6 = NULL;\n    }\n    if (!(__cl_itmp5)) {\n    __cl_itmp7 = NULL;\n    }\n    cl_spec_eotimpl_initreview_u = cl_spec_eotimpl_initreview_score(__cl_itmp8, cl_spec_eotimpl_initreview_next());",
+        "    if (cl_spec_eotimpl_initreview_flag) {",
     );
-    assert_eq!(body.matches("FreeString(").count(), 3, "{tag}: release count:\n{body}");
-    assert_eq!(body.matches("FreeString(__cl_itmp8.s)").count(), 1, "{tag}: copy release count:\n{body}");
+    assert_contains(
+        tag,
+        &body,
+        "    __cl_arm.s = cl_std_text_stringOf(cl_str(\"x\"));",
+    );
+    assert_contains(
+        tag,
+        &body,
+        "    __cl_arm_1.s = cl_std_text_stringOf(cl_str(\"y\"));",
+    );
+    assert_contains(
+        tag,
+        &body,
+        "    cl_spec_eotimpl_initreview_u = cl_spec_eotimpl_initreview_score(__cl_owned0, cl_spec_eotimpl_initreview_next());\n    if (__cl_owned0.s) { FreeString(__cl_owned0.s); }",
+    );
+    assert_eq!(body.matches("FreeString(").count(), 2, "{tag}: release count:\n{body}");
+    assert_eq!(body.matches("FreeString(__cl_owned0.s)").count(), 1, "{tag}: chosen release count:\n{body}");
     // The update reads and writes through one stored pointer.
     assert_contains(
         tag,
         &body,
-        "    ClG *__cl_itmp9 = cl_spec_eotimpl_initreview_getp();\n    i32 __cl_itmp10 = 0;\n    __cl_itmp10 = (*(__cl_itmp9)).a;\n    (*(__cl_itmp9)).a = (i32)((u32)__cl_itmp10 + (u32)1);",
+        "    __cl_tmp1 = cl_spec_eotimpl_initreview_getp();\n    __cl_tmp2 = (*(__cl_tmp1)).a;\n    (*(__cl_tmp1)).a = (i32)((u32)__cl_tmp2 + (u32)1);\n    cl_spec_eotimpl_initreview_w = __cl_tmp2;",
     );
     assert_eq!(body.matches("cl_spec_eotimpl_initreview_getp()").count(), 2, "{tag}: call count:\n{body}");
 }
