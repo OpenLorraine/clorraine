@@ -470,7 +470,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return false;
         };
         if !allow_places
-            || !type_args.is_empty()
             || self.sema.type_casts.contains(&(expr as *const Expr as usize))
             || matches!(callee.kind, ExprKind::Member { .. })
             || self.is_dot_call(callee)
@@ -485,7 +484,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             Some(Callee::Ffi(signature)) => (&signature.type_params, &signature.params),
             _ => return false,
         };
-        if !type_params.is_empty()
+        if type_args.len() != type_params.len()
             || args.len() != params.len()
             || params.iter().any(|param| param.mode != Mode::None)
             || self.sema.hook_calls.contains_key(&(expr as *const Expr as usize))
@@ -593,7 +592,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         require_duplicable_result: bool,
         allow_owned_none_argument: bool,
     ) -> bool {
-        if !allow_places || !type_args.is_empty() {
+        if !allow_places {
             return false;
         }
         if matches!(callee.kind, ExprKind::Member { .. }) || self.is_dot_call(callee) {
@@ -607,7 +606,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             Some(Callee::Ffi(signature)) => (&signature.type_params, &signature.params),
             _ => return false,
         };
-        if !type_params.is_empty()
+        if type_args.len() != type_params.len()
             || args.len() != params.len()
             || params
                 .iter()

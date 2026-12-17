@@ -2059,3 +2059,35 @@ func main(): i32 { return v; }
     let init = function_body(&c, "static void cl_init_impl_anfinitffi(void)");
     assert!(init.contains("probe_abs("), "{init}");
 }
+
+/// An explicit generic direct call in a module initializer lowers through
+/// the IR initializer path.
+#[test]
+fn should_lower_generic_direct_call_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitgeneric;
+func id<T>(x: T): T { return x; }
+let v: i32 = id<i32>(3);
+func main(): i32 { return v; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinitgeneric")
+            .expect("the generic call initializer lowers to an IR function");
+        assert!(function.blocks[function.entry].statements.iter().any(|instr| matches!(
+            &instr.statement,
+            clc::ir::Statement::Assign { value, .. }
+                if matches!(value.kind, ValueKind::Call { .. })
+        )));
+    });
+}
