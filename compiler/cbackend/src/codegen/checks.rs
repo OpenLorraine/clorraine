@@ -102,8 +102,35 @@ impl<'a> super::Emitter<'a> {
         }
     }
 
+    /// Emits the deferred fills of every materialized operand in a planned
+    /// condition, including operands on the right of a logical operator.
+    fn emit_condition_fills(&mut self, condition: &Value) {
+        match &condition.kind {
+            ValueKind::Materialize { .. } => self.emit_guards(condition),
+            ValueKind::Binary { left, right, .. } => {
+                self.emit_condition_fills(left);
+                self.emit_condition_fills(right);
+            }
+            ValueKind::Unary { operand, .. }
+            | ValueKind::Cast { value: operand, .. }
+            | ValueKind::Member { base: operand, .. }
+            | ValueKind::IsNaN(operand) => self.emit_condition_fills(operand),
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                self.emit_condition_fills(condition);
+                self.emit_condition_fills(then_value);
+                self.emit_condition_fills(else_value);
+            }
+            _ => {}
+        }
+    }
+
     /// Emits one planned runtime check at its statement's source line.
     pub(in crate::codegen) fn emit_check(&mut self, span: Span, code: CheckCode, condition: &Value) {
+        self.emit_condition_fills(condition);
         self.emit_guards(condition);
         self.emit_line_directive(span);
         let condition_c = self.condition_text(condition);

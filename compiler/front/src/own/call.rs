@@ -1593,11 +1593,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // the two offsets, so a side-effecting one is stored once. A
             // projection of a fresh owning root binds the root first, so the
             // root's other fields release on the path that evaluates the slice.
-            for value in lowered.iter_mut() {
+            for (index, value) in lowered.iter_mut().enumerate() {
                 let pending = std::mem::replace(value, Value::new(Ty::unknown(), ValueKind::Aggregate));
                 let pending = self.bind_member_receiver(pending);
                 let pending = self.materialize_guard_operand(pending);
-                *value = self.settle_projection_base(pending);
+                // A view source keeps its deferred fill: settling it into a
+                // temporary would hide the backing owner from the view's loan
+                // walk. Scalar offsets settle so the planned condition and the
+                // slice builder read one pure value.
+                let keep_deferred = index == 0
+                    && (is_view_like(&pending.ty) || pending.ty.is_unknown());
+                *value = if keep_deferred {
+                    pending
+                } else {
+                    self.settle_projection_base(pending)
+                };
             }
         }
         // The view's element is one step of iteration over the source: whole

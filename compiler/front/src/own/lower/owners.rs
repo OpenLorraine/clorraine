@@ -59,9 +59,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // no temporary owner. The wrapped value may itself read
                 // through a temporary (a slice of an element of a call result),
                 // so the walk continues into it.
-                if destination.is_none()
-                    && (self.owns_drop(&value.ty) || self.maybe_owns(&value.ty))
-                {
+                if destination.is_none() {
                     if let Some(temp) = temp {
                         owners.insert(*temp);
                     }
