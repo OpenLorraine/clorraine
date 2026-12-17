@@ -805,9 +805,9 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("sti-impl14", cast_source);
-    assert_contains("sti-impl14", &emitted, "ClArray__i32 __cl_owned0 = {0};");
-    assert_contains("sti-impl14", &emitted, "__cl_owned0 = cl_spec_sti_impl14_spawn();");
-    assert_contains("sti-impl14", &emitted, "n = (i32)(__cl_owned0.count);");
+    assert_contains("sti-impl14", &emitted, "ClArray__i32 __cl_tmp0 = {0};");
+    assert_contains("sti-impl14", &emitted, "__cl_tmp0 = cl_spec_sti_impl14_spawn();");
+    assert_contains("sti-impl14", &emitted, "n = (i32)(__cl_tmp0.count);");
     let output = run_host("sti-impl14-run", cast_source);
     assert_exit("sti-impl14-run", &output, 5);
 

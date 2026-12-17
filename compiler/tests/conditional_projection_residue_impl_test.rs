@@ -13962,7 +13962,7 @@ fn should_emit_the_generic_compound_division_guards() {
         "p426genericimpl: expected three division guards; body:\n{body}"
     );
     assert_contains("p426genericimpl", body, "d == 0");
-    assert_contains("p426genericimpl", body, "&& (d == -1)");
+    assert_contains("p426genericimpl", body, "&& d == -1");
     assert_eq!(
         run_host_c("p426genericimpl", &scratch, &emitted),
         0,

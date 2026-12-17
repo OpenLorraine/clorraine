@@ -754,7 +754,7 @@ func main(): i32 {
 "#;
     let emitted = emit_host("expr-lend", source);
     assert_absent("expr-lend", &emitted, "__cl_owned1");
-    assert_contains("expr-lend", &emitted, "(cl_string_view(__cl_tmp0)).len");
+    assert_contains("expr-lend", &emitted, "(cl_string_view(__cl_tmp1)).len");
     let output = run_host("expr-lend-run", source);
     assert_eq!(
         output.status.code(),

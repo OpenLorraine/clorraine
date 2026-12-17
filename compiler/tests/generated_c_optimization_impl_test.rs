@@ -273,7 +273,7 @@ func main(): i32 {
     assert_contains(
         "guard-slice",
         &emitted,
-        "if ((usize)(1) >= (usize)((s).len)) cl_trap(\"E11211\", \"index out of range\");",
+        "if (((usize)(1) >= (usize)(s.len))) cl_trap(\"E11211\", \"index out of range\");",
     );
     assert_absent("guard-slice", &emitted, "(1 < 0)");
 }
@@ -1192,7 +1192,11 @@ func main(): i32 {
         "main.clo",
     );
     assert_absent("div-float-short-circuit", &emitted, "== -1)");
-    assert_contains("div-float-short-circuit", &emitted, "1 ||");
+    assert_contains(
+        "div-float-short-circuit",
+        &emitted,
+        "cl_trap(\"E11210\", \"integer division by zero\")",
+    );
 }
 
 #[test]

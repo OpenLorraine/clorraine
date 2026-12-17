@@ -450,7 +450,8 @@ impl<'a> Emitter<'a> {
             // reached; the expression itself must not spell `/ 0`, so it is a
             // typed zero placeholder of the result type.
             let ty = self.substitute(&whole.ty);
-            return format!("({})0", c_type(&ty, self.types));
+            let left_c = self.value(left);
+            return format!("((void)({left_c}), ({})0)", c_type(&ty, self.types));
         }
         if let Some(test) = self.view_null_test(op, left, right) {
             return test;

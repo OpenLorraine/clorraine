@@ -204,6 +204,27 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     }
                 }
             }
+            ValueKind::Materialize {
+                temp,
+                value: inner,
+                ..
+            } => {
+                if view_position {
+                    if let Some(temp) = temp {
+                        if self.owns_drop(&value.ty) || self.maybe_owns(&value.ty) {
+                            owners.insert(LoanOwner::Temp(*temp));
+                        }
+                    }
+                }
+                self.collect_carried_view_owners(inner, view_position, owners);
+            }
+            ValueKind::Temp(temp) => {
+                if view_position
+                    && (self.owns_drop(&value.ty) || self.maybe_owns(&value.ty))
+                {
+                    owners.insert(LoanOwner::Temp(*temp));
+                }
+            }
             ValueKind::Place(place) => {
                 if let ir::PlaceBase::Local(name) = &place.base {
                     if let Some(id) = self
@@ -216,6 +237,23 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             owners.insert(LoanOwner::Binding(id));
                         }
                         owners.extend(self.binding_carried_owners(id));
+                    }
+                }
+            }
+            ValueKind::Intrinsic { name, args, .. } => {
+                if view_position && is_view_like(&value.ty) {
+                    for temp in self.lowered_temp_owners(value) {
+                        owners.insert(LoanOwner::Temp(temp));
+                    }
+                    for id in self.lowered_owner_bindings(value) {
+                        owners.insert(LoanOwner::Binding(id));
+                    }
+                    if name == "slice" || name == "rawSlice" || name == "rawStr" {
+                        for arg in args {
+                            if self.may_carry_view(&arg.ty) {
+                                self.collect_carried_view_owners(arg, true, owners);
+                            }
+                        }
                     }
                 }
             }

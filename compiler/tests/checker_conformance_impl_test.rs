@@ -1265,7 +1265,7 @@ fn should_guard_a_runtime_row_index_in_the_instance() {
     assert_contains(
         "rowguard",
         &emitted,
-        "if ((usize)(i) >= (usize)(3)) cl_trap(\"E11211\", \"index out of range\");",
+        "if (((usize)(i) >= (usize)(3))) cl_trap(\"E11211\", \"index out of range\");",
     );
 
     let in_bounds = ROW_GUARD_SOURCE
@@ -1275,7 +1275,7 @@ fn should_guard_a_runtime_row_index_in_the_instance() {
     assert_contains(
         "rowguardok",
         &emitted,
-        "if ((usize)(i) >= (usize)(3)) cl_trap(\"E11211\", \"index out of range\");",
+        "if (((usize)(i) >= (usize)(3))) cl_trap(\"E11211\", \"index out of range\");",
     );
 
     let constant = r#"module spec.cc.impl.rowguardconst;
@@ -1320,7 +1320,7 @@ fn should_re_emit_the_element_and_row_programs_byte_identically() {
         (
             "rowguard",
             ROW_GUARD_SOURCE,
-            "if ((usize)(i) >= (usize)(3)) cl_trap(\"E11211\", \"index out of range\");",
+            "if (((usize)(i) >= (usize)(3))) cl_trap(\"E11211\", \"index out of range\");",
         ),
     ] {
         let (first, second) = emit_twice(tag, source);
@@ -3360,7 +3360,10 @@ fn should_keep_the_matching_element_control_instances() {
     let emitted = emit_host("convcond", CONDITIONAL_MEMBER_CONTROL_SOURCE);
     assert_contains("convcond", &emitted, "static ClS cl_id__S(ClS x);");
     assert_contains("convcond", &emitted, "static ClS cl_id__S(ClS x)\n{");
-    assert_contains("convcond", &emitted, "return cl_id__S((c ? ");
+    assert_contains("convcond", &emitted, "__cl_tmp0 = c;");
+    assert_contains("convcond", &emitted, "if (__cl_tmp0) {");
+    assert_contains("convcond", &emitted, "__cl_tmp2 = xs[i];");
+    assert_contains("convcond", &emitted, "return cl_id__S(__cl_tmp1).y;");
 
     let emitted = emit_host("convcondarg", CONDITIONAL_ARGUMENT_CONTROL_SOURCE);
     assert_keyed_instance(
@@ -4980,21 +4983,21 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("selfffibody", body);
-    assert_contains("selfffibody", &emitted, "probe_free_len2(__cl_owned0)");
-    assert_contains("selfffibody", &emitted, "m = cl_string_len(__cl_owned1);");
+    assert_contains("selfffibody", &emitted, "probe_free_len2(__cl_tmp0)");
+    assert_contains("selfffibody", &emitted, "m = cl_string_len(__cl_owned0);");
     assert_eq!(
         count(&emitted, "spec.cc.impl.selfffibody."),
         0,
         "selfffibody: the calls must spell the declarations' simple symbols; emitted C:\n{emitted}"
     );
     let call = emitted
-        .find("probe_free_len2(__cl_owned0)")
+        .find("probe_free_len2(__cl_tmp0)")
         .unwrap_or_else(|| panic!("selfffibody: the take call is missing; emitted C:\n{emitted}"));
     assert!(
         emitted[call..]
             .lines()
             .take(4)
-            .any(|line| line.contains("__cl_owned0 = NULL;")),
+            .any(|line| line.contains("__cl_tmp0 = NULL;")),
         "selfffibody: the taken argument is emptied after the call; emitted C:\n{emitted}"
     );
 }

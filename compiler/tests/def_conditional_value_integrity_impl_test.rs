@@ -432,19 +432,19 @@ func main(): i32 {
     let body = function_body(tag, &emitted, "cl_spec_condval_mixedbase475_main(void)\n{");
     // The first literal's first field is stored in a temporary before its
     // later sibling's call, so the arm's temporaries are numbered one higher.
-    assert_contains(tag, body, "__cl_tmp2.name = cl_std_text_stringOf(cl_str(\"aa\"));");
+    assert_contains(tag, body, "__cl_tmp3.name = cl_std_text_stringOf(cl_str(\"aa\"));");
     assert_contains(
         tag,
         body,
-        "memcpy(&(__cl_tmp3), &(other.row), sizeof(__cl_tmp3));",
+        "memcpy(&(__cl_tmp4), &(other.row), sizeof(__cl_tmp4));",
     );
     assert_contains(
         tag,
         body,
-        "memcpy(&(__cl_tmp3), &(__cl_tmp2.row), sizeof(__cl_tmp3));",
+        "memcpy(&(__cl_tmp4), &(__cl_tmp3.row), sizeof(__cl_tmp4));",
     );
-    assert_contains(tag, body, "if (__cl_tmp2.name) { FreeString(__cl_tmp2.name); }");
-    assert_contains(tag, body, "if (__cl_tmp2.tag) { FreeString(__cl_tmp2.tag); }");
+    assert_contains(tag, body, "if (__cl_tmp3.name) { FreeString(__cl_tmp3.name); }");
+    assert_contains(tag, body, "if (__cl_tmp3.tag) { FreeString(__cl_tmp3.tag); }");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 3);
 }
 

@@ -55,10 +55,59 @@ pub(crate) fn is_constant_zero_divisor(value: &Value) -> bool {
     }
 }
 
-fn constant_integer(value: &Value) -> Option<i128> {
+/// The constant integer value of a literal or folded integer expression,
+/// matching the C wrap and shift semantics the emitted expression uses.
+pub(super) fn constant_integer(value: &Value) -> Option<i128> {
+    fn wrap(number: i128, ty: &Ty) -> i128 {
+        let scalar = match &ty.kind {
+            TyKind::Scalar(scalar) => *scalar,
+            _ => ScalarType::I32,
+        };
+        let bits = scalar_bits(scalar).min(64);
+        let mask = if bits >= 128 { u128::MAX } else { (1u128 << bits) - 1 };
+        let unsigned = (number as u128) & mask;
+        if is_signed_scalar(scalar) && bits < 128 && (unsigned >> (bits - 1)) & 1 == 1 {
+            (unsigned | !mask) as i128
+        } else {
+            unsigned as i128
+        }
+    }
     match &value.kind {
-        ValueKind::Int(number) => Some(*number),
-        ValueKind::Unary { op: UnaryOp::Neg, operand } => constant_integer(operand).map(|n| -n),
+        ValueKind::Int(number) => Some(wrap(*number, &value.ty)),
+        ValueKind::Unary { op: UnaryOp::Neg, operand } => {
+            constant_integer(operand).map(|n| wrap(-n, &value.ty))
+        }
+        ValueKind::Unary { op: UnaryOp::BitNot, operand } => {
+            constant_integer(operand).map(|n| wrap(!n, &value.ty))
+        }
+        ValueKind::Cast { value: inner, .. } => constant_integer(inner).map(|n| wrap(n, &value.ty)),
+        ValueKind::Binary { op, left, right } => {
+            let left = constant_integer(left)?;
+            let right = constant_integer(right)?;
+            let ty = &value.ty;
+            let bits = match &ty.kind {
+                TyKind::Scalar(scalar) => scalar_bits(*scalar).min(64),
+                _ => 32,
+            };
+            let mask = if bits >= 128 { u128::MAX } else { (1u128 << bits) - 1 };
+            let count = ((right as u128) & ((bits - 1) as u128)) as u32;
+            let signed = matches!(&ty.kind, TyKind::Scalar(scalar) if is_signed_scalar(*scalar));
+            let number = match op {
+                BinaryOp::Add => wrap(left.wrapping_add(right), ty),
+                BinaryOp::Sub => wrap(left.wrapping_sub(right), ty),
+                BinaryOp::Mul => wrap(left.wrapping_mul(right), ty),
+                BinaryOp::Div if right != 0 => wrap(left / right, ty),
+                BinaryOp::Rem if right != 0 => wrap(left % right, ty),
+                BinaryOp::BitAnd => wrap(left & right, ty),
+                BinaryOp::BitOr => wrap(left | right, ty),
+                BinaryOp::BitXor => wrap(left ^ right, ty),
+                BinaryOp::Shl => wrap((((left as u128) & mask) << count) as i128, ty),
+                BinaryOp::Shr if signed => wrap(left >> count, ty),
+                BinaryOp::Shr => wrap(((left as u128 & mask) >> count) as i128, ty),
+                _ => return None,
+            };
+            Some(number)
+        }
         ValueKind::Materialize { value: inner, .. } => constant_integer(inner),
         _ => None,
     }
@@ -75,11 +124,12 @@ pub(crate) fn division_condition(
         return None;
     }
     let zero = int_const(0, ty);
-    if is_constant_zero_divisor(divisor) {
+    let constant = constant_integer(divisor);
+    if is_constant_zero_divisor(divisor) || constant == Some(0) {
         return Some(bool_const(true));
     }
     let signed = scalar_of(ty).filter(|scalar| is_signed_scalar(*scalar));
-    if let Some(constant) = constant_integer(divisor) {
+    if let Some(constant) = constant {
         if constant == -1 {
             if let Some(scalar) = signed {
                 if matches!(scalar, ScalarType::Bool) {
@@ -92,9 +142,35 @@ pub(crate) fn division_condition(
         }
         return None;
     }
-    let bool_divisor = matches!(scalar_of(ty), Some(ScalarType::Bool));
+    fn boolean_valued(value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Bool(_) | ValueKind::IsNaN(_) => true,
+            ValueKind::Unary {
+                op: UnaryOp::Not, ..
+            } => true,
+            ValueKind::Binary { op, .. } => matches!(
+                op,
+                BinaryOp::Eq
+                    | BinaryOp::Ne
+                    | BinaryOp::Lt
+                    | BinaryOp::Le
+                    | BinaryOp::Gt
+                    | BinaryOp::Ge
+                    | BinaryOp::LogicalAnd
+                    | BinaryOp::LogicalOr
+            ),
+            ValueKind::Cast { value, .. } => {
+                matches!(scalar_of(&value.ty), Some(ScalarType::Bool))
+                    || boolean_valued(value)
+            }
+            ValueKind::Materialize { value, .. } => boolean_valued(value),
+            _ => false,
+        }
+    }
+    let boolean_expression =
+        matches!(scalar_of(&divisor.ty), Some(ScalarType::Bool)) || boolean_valued(divisor);
     let zero_eq = binary(BinaryOp::Eq, divisor.clone(), zero, Ty::boolean());
-    if bool_divisor {
+    if boolean_expression || matches!(scalar_of(ty), Some(ScalarType::Bool)) {
         return Some(zero_eq);
     }
     match signed {

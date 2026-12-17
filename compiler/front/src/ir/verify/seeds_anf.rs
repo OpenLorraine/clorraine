@@ -383,11 +383,20 @@ fn a_retired_materialize_value_is_nested() {
         GUARDED_INDEX,
         |ownership| {
             let graph = named_function_mut(ownership, "main");
-            let mut found = false;
-            crate::ir::concrete::for_each_operand(graph, |_, value| {
-                found |= matches!(value.kind, ValueKind::Materialize { .. });
-            });
-            assert!(found, "the guarded index lowers a Materialize value");
+            let placeholder = Value::new(Ty::unknown(), ValueKind::Aggregate);
+            let old = std::mem::replace(named_assign_value_mut(graph, "y"), placeholder);
+            let ty = old.ty.clone();
+            *named_assign_value_mut(graph, "y") = Value::new(
+                ty,
+                ValueKind::Materialize {
+                    temp: Some(0),
+                    destination: None,
+                    value: Box::new(old),
+                    move_outs: Vec::new(),
+                    value_move_outs: Vec::new(),
+                    adopting: false,
+                },
+            );
         },
         |_, _| {},
     );
@@ -400,11 +409,16 @@ fn a_retired_discard_then_value_is_nested() {
         STRUCTURAL_LEN,
         |ownership| {
             let graph = named_function_mut(ownership, "main");
-            let mut found = false;
-            crate::ir::concrete::for_each_operand(graph, |_, value| {
-                found |= matches!(value.kind, ValueKind::DiscardThen { .. });
-            });
-            assert!(found, "a structural len over a conditional lowers a DiscardThen value");
+            let placeholder = Value::new(Ty::unknown(), ValueKind::Aggregate);
+            let old = std::mem::replace(named_assign_value_mut(graph, "c"), placeholder);
+            let ty = old.ty.clone();
+            *named_assign_value_mut(graph, "c") = Value::new(
+                ty,
+                ValueKind::DiscardThen {
+                    effects: Box::new(Value::new(Ty::usize_ty(), ValueKind::Int(0))),
+                    value: Box::new(old),
+                },
+            );
         },
         |_, _| {},
     );

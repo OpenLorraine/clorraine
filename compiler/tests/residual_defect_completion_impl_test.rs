@@ -709,9 +709,9 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("returnproj", source);
-    assert_contains("returnproj", &emitted, "__cl_owned0 = cl_impl_rdc_returnproj_mkv();");
-    assert_contains("returnproj", &emitted, "__cl_ret = __cl_owned0.a;");
-    assert_contains("returnproj", &emitted, "__cl_owned0.a = NULL;");
+    assert_contains("returnproj", &emitted, "__cl_tmp0 = cl_impl_rdc_returnproj_mkv();");
+    assert_contains("returnproj", &emitted, "__cl_return_1 = __cl_tmp0.a;");
+    assert_contains("returnproj", &emitted, "__cl_tmp0.a = NULL;");
     let output = run_memory("returnproj-run", source);
     assert_exit("returnproj-run", &output, 1);
 }
@@ -742,8 +742,8 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("boundproj", source);
-    assert_contains("boundproj", &emitted, "s = __cl_owned0.a;");
-    assert_contains("boundproj", &emitted, "__cl_owned0.a = NULL;");
+    assert_contains("boundproj", &emitted, "s = __cl_tmp0.a;");
+    assert_contains("boundproj", &emitted, "__cl_tmp0.a = NULL;");
     let output = run_memory("boundproj-run", source);
     assert_exit("boundproj-run", &output, 1);
 }
@@ -776,8 +776,8 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("takeproj", source);
-    assert_contains("takeproj", &emitted, "_sink(__cl_owned0.a)");
-    assert_contains("takeproj", &emitted, "__cl_owned0.a = NULL;");
+    assert_contains("takeproj", &emitted, "_sink(__cl_tmp0.a)");
+    assert_contains("takeproj", &emitted, "__cl_tmp0.a = NULL;");
     let output = run_memory("takeproj-run", source);
     assert_exit("takeproj-run", &output, 1);
 }

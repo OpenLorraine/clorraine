@@ -676,24 +676,24 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("temprec", source);
-    assert_contains("temprec", &emitted, "ClHolder __cl_owned0 = {0};");
-    assert_contains("temprec", &emitted, "ClHolder __cl_owned1 = {0};");
+    assert_contains("temprec", &emitted, "ClHolder __cl_tmp0 = {0};");
+    assert_contains("temprec", &emitted, "ClHolder __cl_tmp1 = {0};");
     assert_contains(
         "temprec",
         &emitted,
-        "__cl_owned0 = (ClHolder){ cl_spec_cri_impl_temprec_addOne",
+        "__cl_tmp0 = (ClHolder){ cl_spec_cri_impl_temprec_addOne",
     );
     assert_contains(
         "temprec",
         &emitted,
-        "__cl_owned1 = cl_spec_cri_impl_temprec_makeH();",
+        "__cl_tmp1 = cl_spec_cri_impl_temprec_makeH();",
     );
-    assert_contains("temprec", &emitted, "(__cl_owned0.call)(5)");
-    assert_contains("temprec", &emitted, "(__cl_owned1.call)(5)");
+    assert_contains("temprec", &emitted, "(__cl_tmp0.call)(5)");
+    assert_contains("temprec", &emitted, "(__cl_tmp1.call)(5)");
     assert_contains(
         "temprec",
         &emitted,
-        "if (__cl_owned1.s) { FreeString(__cl_owned1.s); }",
+        "if (__cl_tmp1.s) { FreeString(__cl_tmp1.s); }",
     );
 }
 

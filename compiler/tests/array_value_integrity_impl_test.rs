@@ -571,7 +571,7 @@ func main(): i32 {
         "ai12: the stored length should count rows"
     );
     assert!(
-        emitted.contains("(usize)(2) > (usize)2"),
+        emitted.contains("(usize)(2) > (usize)(2)"),
         "ai12: the guard bound should be the row count"
     );
     assert_exit("ai12", &output, 4);

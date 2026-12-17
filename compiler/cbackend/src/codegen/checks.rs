@@ -42,10 +42,45 @@ impl<'a> super::Emitter<'a> {
                 self.condition_operand_text(left),
                 self.condition_operand_text(right)
             ),
+            ValueKind::Binary {
+                op: op @ (BinaryOp::Eq
+                | BinaryOp::Ne
+                | BinaryOp::Lt
+                | BinaryOp::Le
+                | BinaryOp::Gt
+                | BinaryOp::Ge),
+                left,
+                right,
+            } => {
+                let token = match op {
+                    BinaryOp::Eq => "==",
+                    BinaryOp::Ne => "!=",
+                    BinaryOp::Lt => "<",
+                    BinaryOp::Le => "<=",
+                    BinaryOp::Gt => ">",
+                    BinaryOp::Ge => ">=",
+                    _ => unreachable!(),
+                };
+                let float = (left.ty.is_numeric() && !left.ty.is_integer())
+                    || (right.ty.is_numeric() && !right.ty.is_integer());
+                let text = format!(
+                    "{} {token} {}",
+                    self.condition_text(left),
+                    self.condition_text(right)
+                );
+                if matches!(op, BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge)
+                    && !float
+                {
+                    format!("({text})")
+                } else {
+                    text
+                }
+            }
             ValueKind::Unary {
                 op: UnaryOp::Not,
                 operand,
             } => format!("!({})", self.condition_text(operand)),
+            ValueKind::IsNaN(inner) => format!("cl_isnan({})", self.condition_text(inner)),
             _ => self.value(condition),
         }
     }

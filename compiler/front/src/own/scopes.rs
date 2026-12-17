@@ -345,6 +345,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let saved_releases = self.pending_releases.clone();
         let saved_created_owners = self.created_owners.clone();
         let saved_owned_temp = self.next_owned_temp;
+        let saved_next_registration = self.next_registration;
+        let saved_rolled_back_generated = self.rolled_back_generated.clone();
+        let saved_loan_ids = self.loan_ids.clone();
         let saved_report = self.report_diagnostics;
         let saved_speculative = self.speculative_lowering;
         self.report_diagnostics = false;
@@ -358,6 +361,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.defer_entries.truncate(saved_defers);
                 self.exits.truncate(saved_exits);
                 self.builder = saved_builder.clone();
+                // A speculative iteration is independent of the previous one:
+                // every temporary, owner and registration counter starts again
+                // so the state a pass produces is comparable across passes.
+                self.temps.truncate(saved_temps);
+                self.destination_temps.truncate(saved_temps);
+                self.lent_snapshot_temps.truncate(saved_temps);
+                self.pending_releases = saved_releases.clone();
+                self.created_owners = saved_created_owners.clone();
+                self.next_registration = saved_next_registration;
+                self.next_owned_temp = saved_owned_temp;
+                self.rolled_back_generated = saved_rolled_back_generated.clone();
+                self.loan_ids = saved_loan_ids.clone();
                 run_body(self);
                 let post = self.state.clone();
                 // A body whose current block is already terminated does not

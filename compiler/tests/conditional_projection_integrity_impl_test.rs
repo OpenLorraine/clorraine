@@ -1128,14 +1128,14 @@ fn should_keep_an_owning_fixed_array_root_byte_identical() {
     assert_contains(
         tag,
         &first,
-        "__cl_owned0 = cl_spec_cpiimpl_fixedarrayaddrcontrol_mk();",
+        "__cl_tmp0 = cl_spec_cpiimpl_fixedarrayaddrcontrol_mk();",
     );
     assert_contains(
         tag,
         &first,
-        "memcpy(__cl_ret, &(__cl_owned0.xs), (sizeof(__cl_ret[0]) * 4));",
+        "memcpy(__cl_ret, &(__cl_tmp0.xs), (sizeof(__cl_ret[0]) * 4));",
     );
-    assert_contains(tag, &first, "if (__cl_owned0.v) { FreeString(__cl_owned0.v); }");
+    assert_contains(tag, &first, "if (__cl_tmp0.v) { FreeString(__cl_tmp0.v); }");
 }
 
 /// The untouched update and conditional spellings.

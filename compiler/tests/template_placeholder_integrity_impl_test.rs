@@ -441,11 +441,14 @@ func main(): i32 {
         .iter()
         .position(|line| line.contains("= cl_spec_tpii_adoptguard_mk("))
         .expect("pinned call");
-    assert!(call > 0, "the pinned call has no preceding line");
+    let guard = lines[..call]
+        .iter()
+        .rev()
+        .find(|line| !line.trim_start().starts_with("#line"))
+        .expect("the pinned call has a preceding emitted line");
     assert!(
-        lines[call - 1].contains("cl_trap(\"E11211\", \"index out of range\")"),
-        "the guard must be the line before the pinned call:\n{}",
-        lines[call - 1]
+        guard.contains("cl_trap(\"E11211\", \"index out of range\")"),
+        "the guard must be the emitted line before the pinned call:\n{guard}"
     );
     let name = lines[call].split('=').next().unwrap_or_default().trim();
     assert!(

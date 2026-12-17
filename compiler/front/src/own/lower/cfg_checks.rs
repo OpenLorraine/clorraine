@@ -655,25 +655,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             && !self.sema.table.can_hold_view(ty)
     }
 
-    /// The constant integer value of a literal or signed literal expression.
-    fn constant_integer(value: &Value) -> Option<i128> {
-        match &value.kind {
-            ValueKind::Int(number) => Some(*number),
-            ValueKind::Unary {
-                op: UnaryOp::Neg,
-                operand,
-            } => Self::constant_integer(operand).map(|number| -number),
-            ValueKind::Materialize { value: inner, .. } => Self::constant_integer(inner),
-            _ => None,
-        }
-    }
-
     /// True when an index operation can still trip its bounds check.
     fn index_check_needed(base: &Value, index: &Value) -> bool {
         match &base.ty.kind {
             TyKind::Array { extents, .. } if extents.iter().all(Option::is_some) => {
                 let extent = extents.first().and_then(|extent| *extent).unwrap_or(0);
-                match Self::constant_integer(index) {
+                match super::checks::constant_integer(index) {
                     Some(value) if value >= 0 && (value as u128) < extent as u128 => false,
                     _ => true,
                 }
@@ -691,7 +678,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if right.ty.is_numeric() && !right.ty.is_integer() {
             return false;
         }
-        match Self::constant_integer(right) {
+        match super::checks::constant_integer(right) {
             Some(0) | Some(-1) => true,
             Some(_) => false,
             None => true,
@@ -733,8 +720,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Intrinsic { name, args, .. } => {
                 let slice_check = name == "slice"
                     && args.len() >= 3
-                    && !(Self::constant_integer(&args[1]) == Some(0)
-                        && Self::constant_integer(&args[2]) == Some(0));
+                    && !(super::checks::constant_integer(&args[1]) == Some(0)
+                        && super::checks::constant_integer(&args[2]) == Some(0));
                 slice_check || args.iter().any(|arg| self.split_safe_check_work(arg))
             }
             ValueKind::DiscardThen { .. } => true,
