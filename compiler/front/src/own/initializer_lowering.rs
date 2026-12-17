@@ -61,7 +61,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
                 _ => false,
             };
-            let view_carrying = !matches!(value.kind, ExprKind::Template(_))
+            let mut view_carrying = !matches!(value.kind, ExprKind::Template(_))
                 && !func_global_call
                 && (self.is_lend_capable_ty(&ty)
                     || self.is_lend_capable_ty(&value_ty)
@@ -85,11 +85,34 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             } else {
                 lowered
             };
+            let member_move_out = if self.sema.table.stores_view_storage(&ty) {
+                match &lowered.kind {
+                    ValueKind::Member { base, name }
+                        if matches!(base.kind, ValueKind::Temp(_)) =>
+                    {
+                        let ValueKind::Temp(temp) = base.kind else {
+                            unreachable!();
+                        };
+                        Some(Place {
+                            base: ir::PlaceBase::Temp(temp),
+                            projections: vec![ir::Projection::Field(name.clone())],
+                            ty: lowered.ty.clone(),
+                        })
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
             let target = Place::global(ir::GlobalId::new(&module.name, &name)).with_type(ty);
             self.emit(Statement::Assign {
                 target,
                 value: lowered,
             });
+            if let Some(place) = member_move_out {
+                self.emit(Statement::MoveOut { place });
+                view_carrying = false;
+            }
             self.drain_full_expression(owner_floor, view_carrying);
         }
         self.pop_scope();
@@ -137,6 +160,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             let view_target = matches!(target.kind, TyKind::Str | TyKind::StaticStr)
                 || matches!(&target.kind, TyKind::Handle(name) if name == "String");
             return view_target && self.simple_placeholder_template(expr);
+        }
+        if self.sema.table.stores_view_storage(target) {
+            if let ExprKind::Member { base, .. } = &expr.kind {
+                if self.simple_owned_call(base, true)
+                    && self.recorded_ty(expr).is_some()
+                {
+                    return true;
+                }
+            }
         }
         if matches!(target.kind, TyKind::Str | TyKind::StaticStr) {
             if self.simple_owned_call(expr, true) {

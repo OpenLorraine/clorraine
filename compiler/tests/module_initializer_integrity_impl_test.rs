@@ -1423,23 +1423,27 @@ fn should_widen_a_nullable_conditional_argument_under_its_guard() {
 #[test]
 fn should_widen_a_nullable_member_projection_under_its_guard() {
     let emitted = emit_host("nullguardmember", NULLGUARD_MEMBER);
-    let store = "cl_spec_miiimpl_nullguardmember_t = (__cl_itmp1.name ? cl_string_view(__cl_itmp1.name) : cl_zero_ClStr());";
+    let store = "cl_spec_miiimpl_nullguardmember_t = (__cl_tmp1.name ? cl_string_view(__cl_tmp1.name) : cl_zero_ClStr());";
     assert_contains(
         "nullguardmember",
         &emitted,
-        "cl_spec_miiimpl_nullguardmember_s = (__cl_itmp0.name ? cl_string_view(__cl_itmp0.name) : cl_zero_ClStr());",
+        "cl_spec_miiimpl_nullguardmember_s = (__cl_tmp0.name ? cl_string_view(__cl_tmp0.name) : cl_zero_ClStr());",
     );
     assert_contains("nullguardmember", &emitted, store);
     assert!(
-        !emitted.contains("= cl_string_view(__cl_itmp1.name)"),
+        !emitted.contains("= cl_string_view(__cl_tmp1.name)"),
         "nullguardmember: the member must widen through the guard; emitted C:\n{emitted}"
     );
     let store_at = emitted
         .find(store)
         .expect("nullguardmember: the guarded store is missing");
-    let move_out_at = emitted
-        .find("__cl_itmp1.name = NULL;")
-        .expect("nullguardmember: the member move-out is missing");
+    let after_store = emitted
+        .get(store_at..)
+        .expect("the guarded store offset is inside the emitted C");
+    let move_out_at = after_store
+        .find("__cl_tmp1.name = NULL;")
+        .map(|offset| store_at + offset)
+        .expect("nullguardmember: the member move-out is missing after its store");
     assert!(
         move_out_at > store_at,
         "nullguardmember: the member move-out must follow its store; emitted C:\n{emitted}"
@@ -1524,7 +1528,7 @@ fn should_re_emit_the_guarded_view_stores_identically() {
     assert_contains(
         "reemitnullguardmember",
         &first,
-        "(__cl_itmp0.name ? cl_string_view(__cl_itmp0.name) : cl_zero_ClStr())",
+        "(__cl_tmp0.name ? cl_string_view(__cl_tmp0.name) : cl_zero_ClStr())",
     );
 }
 
