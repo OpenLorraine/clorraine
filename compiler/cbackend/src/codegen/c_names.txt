@@ -7346,6 +7346,7 @@ cl_asl_open
 cl_asl_path
 cl_asl_request
 cl_asl_split
+cl_assert_fail
 cl_attempt_semaphore
 cl_audio
 cl_audio_block
@@ -7979,6 +7980,12 @@ cl_video_free_user_copper
 cl_video_plot_plane
 cl_video_rect_inside
 cl_video_wait_vblank
+cl_volatile_read16
+cl_volatile_read32
+cl_volatile_read8
+cl_volatile_write16
+cl_volatile_write32
+cl_volatile_write8
 cl_wait_app_message
 cl_wait_io_or_break
 cl_wait_or_break

@@ -8030,6 +8030,12 @@ bpf_read	hosted-amiga
 bpf_set_interrupt_mask	hosted-amiga
 bpf_set_notify_mask	hosted-amiga
 bpf_write	hosted-amiga
+cl_volatile_read16	host hosted-amiga hosted-amiga-13 freestanding
+cl_volatile_read32	host hosted-amiga hosted-amiga-13 freestanding
+cl_volatile_read8	host hosted-amiga hosted-amiga-13 freestanding
+cl_volatile_write16	host hosted-amiga hosted-amiga-13 freestanding
+cl_volatile_write32	host hosted-amiga hosted-amiga-13 freestanding
+cl_volatile_write8	host hosted-amiga hosted-amiga-13 freestanding
 cl_zero	host hosted-amiga hosted-amiga-13 freestanding
 clearerr	hosted-amiga
 cmpByteRun1	hosted-amiga
