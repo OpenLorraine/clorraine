@@ -36,14 +36,22 @@ impl<'a> Emitter<'a> {
                 self.emit_guards(left);
                 self.emit_guards(right);
                 if matches!(op, BinaryOp::Div | BinaryOp::Rem) && !self.eager_guards {
-                    self.emit_division_guard(left, right);
+                    if self.planned_value_check(value).is_some() {
+                        self.emit_planned_value_guard(value);
+                    } else {
+                        self.emit_division_guard(left, right);
+                    }
                 }
             }
             ValueKind::Index { base, index } => {
                 self.emit_guards(base);
                 self.emit_guards(index);
                 if !self.eager_guards {
+                    if self.planned_value_check(value).is_some() {
+                    self.emit_planned_value_guard(value);
+                } else {
                     self.emit_bounds_guard(base, index);
+                }
                 }
             }
             ValueKind::Cast { value: inner, .. } => {
@@ -55,7 +63,11 @@ impl<'a> Emitter<'a> {
                     && !source.is_integer()
                     && !self.eager_guards
                 {
-                    self.emit_float_guard(inner, &target);
+                    if self.planned_value_check(value).is_some() {
+                        self.emit_planned_value_guard(value);
+                    } else {
+                        self.emit_float_guard(inner, &target);
+                    }
                 }
             }
             ValueKind::Call {
@@ -105,7 +117,11 @@ impl<'a> Emitter<'a> {
                     self.emit_guards(arg);
                 }
                 if name == "slice" && !self.eager_guards {
-                    self.emit_slice_guard(args);
+                    if self.planned_value_check(value).is_some() {
+                        self.emit_planned_value_guard(value);
+                    } else {
+                        self.emit_slice_guard(args);
+                    }
                 }
             }
             // The carried effects run on this path and yield the constant.

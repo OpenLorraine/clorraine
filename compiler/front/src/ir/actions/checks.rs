@@ -6,9 +6,10 @@
 //! decided here, once per `ConcreteBody`, and stored in the body plan. A
 //! `None` condition records an omitted check explicitly.
 
-use crate::ir::concrete::Slots;
-use crate::ir::{CheckCode, CheckOperands};
-use crate::types::TypeTable;
+use crate::ast::BinaryOp;
+use crate::ir::concrete::{OperandSite, Slots};
+use crate::ir::{CheckCode, CheckOperands, Value, ValueKind};
+use crate::types::{TyKind, TypeTable};
 
 /// The concrete decision for one `check` statement site.
 #[derive(Clone, Debug)]
@@ -38,4 +39,71 @@ pub(super) fn plan(
     };
     let condition = crate::own::lower::checks::check_condition(code, operands, &values, types);
     PlannedCheck { code, condition }
+}
+
+/// Plans the concrete runtime-check decision of one value operand site.
+///
+/// Returns `None` when the value is not a guarded operation. A checkable
+/// value always records a decision, with `condition: None` when the concrete
+/// types show that no runtime check is needed.
+pub(super) fn plan_value(
+    _site: &OperandSite,
+    value: &Value,
+    slots: &Slots<'_, '_>,
+    types: &TypeTable,
+) -> Option<PlannedCheck> {
+    match &value.kind {
+        ValueKind::Binary { op, left, right }
+            if matches!(op, BinaryOp::Div | BinaryOp::Rem) =>
+        {
+            let mut ty = slots.value_type(left);
+            if ty.is_unknown() {
+                ty = slots.value_type(value);
+            }
+            if !ty.is_integer() {
+                // Float division is IEEE-defined and needs no integer trap;
+                // record the explicit omission for integer only.
+                if slots.value_type(right).is_unknown() && !ty.is_unknown() {
+                    return Some(PlannedCheck { code: CheckCode::Division, condition: None });
+                }
+                return None;
+            }
+            let condition = crate::own::lower::checks::division_condition(
+                left, right, &ty, types,
+            );
+            Some(PlannedCheck { code: CheckCode::Division, condition })
+        }
+        ValueKind::Index { base, index } => {
+            let base_ty = slots.value_type(base);
+            let index_ty = slots.value_type(index);
+            if !matches!(
+                base_ty.kind,
+                TyKind::Array { .. } | TyKind::Str | TyKind::StaticStr
+            ) {
+                return None;
+            }
+            let condition = crate::own::lower::checks::bounds_condition(
+                base, index, &base_ty, &index_ty, types,
+            );
+            Some(PlannedCheck { code: CheckCode::Bounds, condition })
+        }
+        ValueKind::Cast { value: inner, .. } => {
+            let target = slots.substitute(&value.ty);
+            let source = slots.value_type(inner);
+            if !(target.is_integer() && source.is_numeric() && !source.is_integer()) {
+                return None;
+            }
+            let condition = crate::own::lower::checks::float_range_condition(
+                inner, &source, &target, types,
+            );
+            Some(PlannedCheck { code: CheckCode::FloatRange, condition })
+        }
+        ValueKind::Intrinsic { name, args, .. } if name == "slice" && args.len() >= 3 => {
+            let condition = crate::own::lower::checks::slice_condition(
+                &args[0], &args[1], &args[2], types,
+            );
+            Some(PlannedCheck { code: CheckCode::Bounds, condition })
+        }
+        _ => None,
+    }
 }

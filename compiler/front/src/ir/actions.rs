@@ -268,6 +268,7 @@ pub struct ResultContinuation {
 pub struct BodyPlan {
     sites: BTreeMap<OperandSite, Vec<Operation>>,
     checks: BTreeMap<OperandSite, PlannedCheck>,
+    value_checks: BTreeMap<OperandSite, PlannedCheck>,
     results: BTreeMap<OperandSite, ResultContinuation>,
     conditionals: BTreeMap<OperandSite, ConditionalPlan>,
     drops: std::collections::BTreeSet<OperandSite>,
@@ -518,6 +519,11 @@ impl BodyPlan {
         &mut self.checks
     }
 
+    /// The concrete check decision of one value operand site.
+    pub fn value_check(&self, site: &OperandSite) -> Option<&PlannedCheck> {
+        self.value_checks.get(site)
+    }
+
     /// The superseded-result releases, for a test that removes one.
     #[cfg(test)]
     pub(crate) fn results_mut(&mut self) -> &mut BTreeMap<OperandSite, ResultContinuation> {
@@ -728,6 +734,7 @@ pub fn plan(
             label: body_label(body, graph),
             sites: BTreeMap::new(),
             checks: BTreeMap::new(),
+            value_checks: BTreeMap::new(),
             results: BTreeMap::new(),
             conditionals: BTreeMap::new(),
             drops: std::collections::BTreeSet::new(),
@@ -994,6 +1001,7 @@ struct Planner<'p, 'a, 'b> {
     label: String,
     sites: BTreeMap<OperandSite, Vec<Operation>>,
     checks: BTreeMap<OperandSite, PlannedCheck>,
+    value_checks: BTreeMap<OperandSite, PlannedCheck>,
     results: BTreeMap<OperandSite, ResultContinuation>,
     conditionals: BTreeMap<OperandSite, ConditionalPlan>,
     drops: std::collections::BTreeSet<OperandSite>,
@@ -1039,6 +1047,13 @@ impl Planner<'_, '_, '_> {
     fn plan(mut self) -> Result<BodyPlan, PlanningError> {
         let graph = self.graph;
         self.expression_fills = self.expression_fills();
+        let mut value_checks: Vec<(OperandSite, PlannedCheck)> = Vec::new();
+        crate::ir::concrete::for_each_operand(graph, |site, value| {
+            if let Some(check) = checks::plan_value(site, value, &self.slots, self.types) {
+                value_checks.push((site.clone(), check));
+            }
+        });
+        self.value_checks.extend(value_checks);
         let defers = exits::DeferRanges::of(graph);
         let mut first_drops: BTreeMap<(usize, u32), OperandSite> = BTreeMap::new();
         for (block_id, block) in graph.blocks.iter().enumerate() {
@@ -1121,6 +1136,7 @@ impl Planner<'_, '_, '_> {
         Ok(BodyPlan {
             sites: self.sites,
             checks: self.checks,
+            value_checks: self.value_checks,
             results: self.results,
             conditionals: self.conditionals,
             drops: self.drops,

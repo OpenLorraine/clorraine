@@ -35,7 +35,7 @@
 # count variant ir 184
 # count member order 17
 # count member printer 203
-# count member ir 388
+# count member ir 389
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -1329,6 +1329,7 @@ member ir backend::ir::SiteIndex::statement
 
 member ir backend::ir::BodyPlan::check
 member ir backend::ir::BodyPlan::checks_mut
+member ir backend::ir::BodyPlan::value_check
 member ir backend::ir::BodyPlan::forget_check
 member ir backend::ir::CheckCode::diagnostic
 member ir backend::ir::CheckCode::message

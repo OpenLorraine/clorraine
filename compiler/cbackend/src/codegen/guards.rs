@@ -58,7 +58,11 @@ impl<'a> Emitter<'a> {
                 self.guard_expressions(left, out);
                 self.guard_expressions(right, out);
                 if matches!(op, BinaryOp::Div | BinaryOp::Rem) {
-                    if let Some(condition) = self.division_guard_condition(left, right) {
+                    if self.planned_value_check(value).is_some() {
+                        if let Some(expression) = self.planned_trap_expression(value) {
+                            out.push(expression);
+                        }
+                    } else if let Some(condition) = self.division_guard_condition(left, right) {
                         out.push(trap_expression(&condition, "E11210", "integer division by zero"));
                     }
                 }
@@ -66,7 +70,11 @@ impl<'a> Emitter<'a> {
             ValueKind::Index { base, index } => {
                 self.guard_expressions(base, out);
                 self.guard_expressions(index, out);
-                if let Some(condition) = self.bounds_guard_condition(base, index) {
+                if self.planned_value_check(value).is_some() {
+                    if let Some(expression) = self.planned_trap_expression(value) {
+                        out.push(expression);
+                    }
+                } else if let Some(condition) = self.bounds_guard_condition(base, index) {
                     out.push(trap_expression(&condition, "E11211", "index out of range"));
                 }
             }
@@ -75,7 +83,11 @@ impl<'a> Emitter<'a> {
                 let target = self.substitute(&value.ty);
                 let source = self.substitute(&inner.ty);
                 if target.is_integer() && source.is_numeric() && !source.is_integer() {
-                    if let Some(condition) = self.float_guard_condition(inner, &target) {
+                    if self.planned_value_check(value).is_some() {
+                        if let Some(expression) = self.planned_trap_expression(value) {
+                            out.push(expression);
+                        }
+                    } else if let Some(condition) = self.float_guard_condition(inner, &target) {
                         out.push(trap_expression(
                             &condition,
                             "E11212",
@@ -121,7 +133,11 @@ impl<'a> Emitter<'a> {
                     self.guard_expressions(arg, out);
                 }
                 if name == "slice" {
-                    if let Some(condition) = self.slice_guard_condition(args) {
+                    if self.planned_value_check(value).is_some() {
+                        if let Some(expression) = self.planned_trap_expression(value) {
+                            out.push(expression);
+                        }
+                    } else if let Some(condition) = self.slice_guard_condition(args) {
                         out.push(trap_expression(&condition, "E11211", "index out of range"));
                     }
                 }

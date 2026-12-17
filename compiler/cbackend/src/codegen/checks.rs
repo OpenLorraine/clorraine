@@ -1,22 +1,86 @@
 //! Planned runtime-check rendering.
 //!
-//! A check statement carries no formula decision in the backend: the concrete
-//! planner stores a pure condition (or an explicit omission) in the body plan,
-//! and this module prints the standalone trap statement for that condition.
+//! A check carries no formula decision in the backend: the concrete planner
+//! stores a pure condition (or an explicit omission) in the body plan, and
+//! this module renders that condition for a standalone check statement or for
+//! a guard embedded in a conditionally evaluated expression.
 
-use clc_front::backend::ir::{CheckCode, Value};
+use clc_front::backend::ast::{BinaryOp, UnaryOp};
+use clc_front::backend::ir::{CheckCode, PlannedCheck, Value, ValueKind};
 use clc_front::backend::span::Span;
 
 impl<'a> super::Emitter<'a> {
+    /// The planned check decision of one checkable value operand.
+    pub(in crate::codegen) fn planned_value_check(&self, value: &Value) -> Option<&PlannedCheck> {
+        let plan = self.body_plan?;
+        let site = self.sites.site(value)?;
+        plan.value_check(site)
+    }
+
+    /// Renders a pure planned fault condition.
+    ///
+    /// Logical operators are printed directly so a condition never re-enters
+    /// the value path that embeds deferred operand fills; every other node is
+    /// a pure operand reference rendered by the ordinary value printer.
+    pub(in crate::codegen) fn condition_text(&self, condition: &Value) -> String {
+        match &condition.kind {
+            ValueKind::Binary {
+                op: BinaryOp::LogicalAnd,
+                left,
+                right,
+            } => format!("({} && {})", self.condition_text(left), self.condition_text(right)),
+            ValueKind::Binary {
+                op: BinaryOp::LogicalOr,
+                left,
+                right,
+            } => format!("({} || {})", self.condition_text(left), self.condition_text(right)),
+            ValueKind::Unary {
+                op: UnaryOp::Not,
+                operand,
+            } => format!("!({})", self.condition_text(operand)),
+            _ => self.value(condition),
+        }
+    }
+
     /// Emits one planned runtime check at its statement's source line.
     pub(in crate::codegen) fn emit_check(&mut self, span: Span, code: CheckCode, condition: &Value) {
         self.emit_guards(condition);
         self.emit_line_directive(span);
-        let condition_c = self.value(condition);
+        let condition_c = self.condition_text(condition);
         self.push(&format!(
             "    if ({condition_c}) cl_trap(\"{}\", \"{}\");",
             code.diagnostic(),
             code.message()
         ));
+    }
+
+    /// Emits the planned statement guard of one checkable value operand.
+    pub(in crate::codegen) fn emit_planned_value_guard(&mut self, value: &Value) {
+        let Some(planned) = self.planned_value_check(value) else {
+            return;
+        };
+        let code = planned.code;
+        let Some(condition) = planned.condition.as_ref() else {
+            return;
+        };
+        let condition_c = self.condition_text(condition);
+        self.push(&format!(
+            "    if ({condition_c}) cl_trap(\"{}\", \"{}\");",
+            code.diagnostic(),
+            code.message()
+        ));
+    }
+
+    /// The inline trap expression of one checkable value operand, when the
+    /// concrete plan keeps a nonzero fault condition.
+    pub(in crate::codegen) fn planned_trap_expression(&self, value: &Value) -> Option<String> {
+        let planned = self.planned_value_check(value)?;
+        let condition = planned.condition.as_ref()?;
+        let condition_c = self.condition_text(condition);
+        Some(format!(
+            "(({condition_c}) ? (cl_trap(\"{}\", \"{}\"), 0) : 1)",
+            planned.code.diagnostic(),
+            planned.code.message()
+        ))
     }
 }

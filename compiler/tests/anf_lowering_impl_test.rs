@@ -133,6 +133,62 @@ fn should_plan_pure_conditions_for_eager_checks() {
     });
 }
 
+
+/// Deferred short-circuit, conditional and loop guard operands get planned
+/// concrete conditions without backend formula classification.
+#[test]
+fn should_plan_deferred_value_checks_for_conditional_and_loop_guards() {
+    let source = r#"module impl.anfdeferred;
+func get(n: i32): i32 { return n; }
+func main(): i32 {
+    let xs: i32[3] = [1, 2, 3];
+    let ok: bool = get(1) > 0;
+    let a: i32 = ok ? xs[get(1)] : 0;
+    let b: i32 = (ok && (8 / get(2)) > 0) ? 1 : 0;
+    let i: i32 = 0;
+    while (i < 1 && xs[get(i)] > 0) {
+        i = i + 1;
+    }
+    return a + b;
+}
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let plan = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
+        let mut planned: Vec<PlannedCheck> = Vec::new();
+        for (concrete_body, body) in program.bodies().iter().zip(plan.bodies()) {
+            let graph = &ownership.functions[concrete_body.function()];
+            clc::ir::concrete::for_each_operand(graph, |site, _| {
+                if let Some(check) = body.value_check(site) {
+                    planned.push(check.clone());
+                }
+            });
+        }
+        assert!(
+            planned.len() >= 3,
+            "the deferred index and division guards are planned, got {}",
+            planned.len()
+        );
+        for check in &planned {
+            assert!(
+                check.condition.is_some(),
+                "the deferred guarded operation keeps a concrete condition: {check:?}"
+            );
+        }
+    });
+}
+
 /// Extracts one C function body from the emitted translation unit.
 fn function_body(c: &str, signature: &str) -> String {
     let mut search = 0usize;
