@@ -248,6 +248,11 @@ impl Slots<'_, '_> {
                 self.collect_materialized(pointer);
                 self.collect_materialized(length);
             }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                self.collect_materialized(source);
+                self.collect_materialized(lo);
+                self.collect_materialized(hi);
+            }
             ValueKind::IsNaN(inner) => self.collect_materialized(inner),
             ValueKind::Materialize { value: inner, .. } => self.collect_materialized(inner),
             ValueKind::SizeOf(_)

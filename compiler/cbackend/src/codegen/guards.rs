@@ -133,6 +133,25 @@ impl<'a> Emitter<'a> {
                 self.guard_expressions(pointer, out);
                 self.guard_expressions(length, out);
             }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                self.guard_expressions(source, out);
+                self.guard_expressions(lo, out);
+                self.guard_expressions(hi, out);
+                if self.body_plan.is_some() {
+                    if let Some(expression) = self.planned_trap_expression(value) {
+                        out.push(expression);
+                    }
+                } else {
+                    let args = [
+                        source.as_ref().clone(),
+                        lo.as_ref().clone(),
+                        hi.as_ref().clone(),
+                    ];
+                    if let Some(condition) = self.slice_guard_condition_text(&args) {
+                        out.push(trap_expression(&condition, "E11211", "index out of range"));
+                    }
+                }
+            }
             ValueKind::Intrinsic { name, args, .. } => {
                 for arg in args {
                     self.guard_expressions(arg, out);

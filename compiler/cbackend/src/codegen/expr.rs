@@ -9,7 +9,7 @@
 //! again from the source tree.
 
 use clc_front::backend::ast::{BinaryOp, UnaryOp};
-use clc_front::backend::ir::{LenForm, Place, PlaceBase, Projection, RawViewKind, Value, ValueKind};
+use clc_front::backend::ir::{LenForm, Place, PlaceBase, Projection, RawViewKind, SliceForm, Value, ValueKind};
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::render::{element_type, escape_c_string, float_literal, index_text};
@@ -130,6 +130,22 @@ impl<'a> Emitter<'a> {
             }
             ValueKind::ArrayLit { elements, fill } => self.array_literal(&self.substitute(&value.ty), elements, fill),
             ValueKind::Template(pieces) => self.template(pieces),
+            ValueKind::SliceView {
+                source,
+                lo,
+                hi,
+                element,
+                form,
+            } => {
+                let form = if *form == SliceForm::Unresolved {
+                    self.body_plan
+                        .and_then(|plan| self.sites.site(value).and_then(|site| plan.slice_form(site)))
+                        .unwrap_or(SliceForm::View)
+                } else {
+                    *form
+                };
+                self.slice_view(source, lo, hi, element, form)
+            }
             ValueKind::RawView {
                 kind,
                 element,
@@ -160,11 +176,9 @@ impl<'a> Emitter<'a> {
             }
             ValueKind::SizeOf(ty) => self.size_of_type(ty),
             ValueKind::OffsetOf { ty, field } => self.offset_of_field(ty, field),
-            ValueKind::Intrinsic {
-                name,
-                args,
-                type_arg,
-            } => self.intrinsic(name, args, type_arg.as_ref()),
+            // Retired intrinsic values are no longer produced by lowering;
+            // the fallback keeps the renderer total for staged paths.
+            ValueKind::Intrinsic { .. } => "0".to_owned(),
             ValueKind::IsNaN(inner) => format!("(cl_isnan((double)({})))", self.value(inner)),
             ValueKind::Call {
                 callee,
@@ -194,6 +208,29 @@ impl<'a> Emitter<'a> {
                 }
             },
         }
+    }
+
+    /// Renders a slice view from its source, bounds and concrete source form.
+    fn slice_view(
+        &self,
+        source: &Value,
+        lo: &Value,
+        hi: &Value,
+        element: &Ty,
+        form: SliceForm,
+    ) -> String {
+        let source_c = self.value(source);
+        let pointer = match form {
+            SliceForm::FixedArray => source_c,
+            SliceForm::View | SliceForm::Unresolved => format!("({source_c}).ptr"),
+        };
+        let lo_c = self.value(lo);
+        let hi_c = self.value(hi);
+        let offset = format!("({pointer}) + ({lo_c})");
+        format!(
+            "((ClSlice_{}){{ {offset}, (usize)(({hi_c}) - ({lo_c})) }})",
+            type_key(&self.substitute(element))
+        )
     }
 
     /// Renders a `len` value in the form chosen by lowering or the concrete

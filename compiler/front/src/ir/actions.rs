@@ -270,6 +270,7 @@ pub struct BodyPlan {
     checks: BTreeMap<OperandSite, PlannedCheck>,
     value_checks: BTreeMap<OperandSite, PlannedCheck>,
     len_forms: BTreeMap<OperandSite, crate::ir::LenForm>,
+    slice_forms: BTreeMap<OperandSite, crate::ir::SliceForm>,
     results: BTreeMap<OperandSite, ResultContinuation>,
     conditionals: BTreeMap<OperandSite, ConditionalPlan>,
     drops: std::collections::BTreeSet<OperandSite>,
@@ -534,6 +535,17 @@ impl BodyPlan {
     /// Records the concrete form of a `len` value at `site`.
     pub(crate) fn set_len_form(&mut self, site: OperandSite, form: crate::ir::LenForm) {
         self.len_forms.insert(site, form);
+    }
+
+    /// The concrete source form of a `slice` value at `site`, when the shared
+    /// graph left it unresolved for a generic instance.
+    pub fn slice_form(&self, site: &OperandSite) -> Option<crate::ir::SliceForm> {
+        self.slice_forms.get(site).copied()
+    }
+
+    /// Records the concrete source form of a `slice` value at `site`.
+    pub(crate) fn set_slice_form(&mut self, site: OperandSite, form: crate::ir::SliceForm) {
+        self.slice_forms.insert(site, form);
     }
 
     /// The superseded-result releases, for a test that removes one.
@@ -1150,6 +1162,7 @@ impl Planner<'_, '_, '_> {
             checks: self.checks,
             value_checks: self.value_checks,
             len_forms: BTreeMap::new(),
+            slice_forms: BTreeMap::new(),
             results: self.results,
             conditionals: self.conditionals,
             drops: self.drops,
@@ -1380,6 +1393,12 @@ impl Planner<'_, '_, '_> {
                 types::contains_param(element)
                     || self.value_param_origin(pointer)
                     || self.value_param_origin(length)
+            }
+            ValueKind::SliceView { source, lo, hi, element, .. } => {
+                types::contains_param(element)
+                    || self.value_param_origin(source)
+                    || self.value_param_origin(lo)
+                    || self.value_param_origin(hi)
             }
             _ => false,
         }

@@ -166,6 +166,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::RawView { pointer, length, .. } => {
                 Self::contains_discard_then(pointer) || Self::contains_discard_then(length)
             }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                Self::contains_discard_then(source)
+                    || Self::contains_discard_then(lo)
+                    || Self::contains_discard_then(hi)
+            }
             ValueKind::StructLit { fields, .. } => fields
                 .iter()
                 .any(|(_, field)| Self::contains_discard_then(field)),

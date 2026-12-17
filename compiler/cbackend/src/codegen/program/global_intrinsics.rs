@@ -298,6 +298,24 @@ impl<'a> Emitter<'a> {
                 },
             ));
         }
+        if name == "slice" {
+            let mut args = lowered.into_iter();
+            let source = args.next().unwrap_or_else(|| Value::new(Ty::unknown(), ValueKind::Aggregate));
+            let lo = args.next().unwrap_or_else(|| Value::new(Ty::usize_ty(), ValueKind::Int(0)));
+            let hi = args.next().unwrap_or_else(|| Value::new(Ty::usize_ty(), ValueKind::Int(0)));
+            let form = clc_front::backend::ir::slice_form(&self.resolved_value_ty(&source));
+            let element = type_arg.unwrap_or_else(Ty::unknown);
+            return Some(Value::new(
+                result,
+                ValueKind::SliceView {
+                    source: Box::new(source),
+                    lo: Box::new(lo),
+                    hi: Box::new(hi),
+                    element,
+                    form,
+                },
+            ));
+        }
         Some(Value::new(
             result,
             ValueKind::Intrinsic {

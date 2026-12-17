@@ -105,6 +105,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.collect_lowered_temp_owners(source, owners);
                 }
             }
+            ValueKind::SliceView { source, .. } => {
+                self.collect_lowered_temp_owners(source, owners);
+            }
             // An array literal's elements and fill value are the value's
             // storage, so a view element of a temporary contributes the
             // temporary like any other projection.
@@ -247,6 +250,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         owners.insert(LoanOwner::Binding(id));
                     }
                     for arg in [pointer.as_ref(), length.as_ref()] {
+                        if self.may_carry_view(&arg.ty) {
+                            self.collect_carried_view_owners(arg, true, owners);
+                        }
+                    }
+                }
+            }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                if view_position && is_view_like(&value.ty) {
+                    for temp in self.lowered_temp_owners(value) {
+                        owners.insert(LoanOwner::Temp(temp));
+                    }
+                    for id in self.lowered_owner_bindings(value) {
+                        owners.insert(LoanOwner::Binding(id));
+                    }
+                    for arg in [source.as_ref(), lo.as_ref(), hi.as_ref()] {
                         if self.may_carry_view(&arg.ty) {
                             self.collect_carried_view_owners(arg, true, owners);
                         }
@@ -402,6 +420,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 if let Some(source) = args.first() {
                     self.collect_lowered_owner_bindings(source, owners);
                 }
+            }
+            ValueKind::SliceView { source, .. } => {
+                self.collect_lowered_owner_bindings(source, owners);
             }
             // An array literal's elements and fill value are the value's
             // storage, so a view element read through a generated owner

@@ -1789,6 +1789,11 @@ fn check_value_fills(
             check_value_fills(pointer, params, args, sema, span, diagnostics);
             check_value_fills(length, params, args, sema, span, diagnostics);
         }
+        ValueKind::SliceView { source, lo, hi, .. } => {
+            check_value_fills(source, params, args, sema, span, diagnostics);
+            check_value_fills(lo, params, args, sema, span, diagnostics);
+            check_value_fills(hi, params, args, sema, span, diagnostics);
+        }
         ValueKind::IsNaN(inner) => {
             check_value_fills(inner, params, args, sema, span, diagnostics);
         }

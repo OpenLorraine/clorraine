@@ -117,6 +117,7 @@ impl<'a> Emitter<'a> {
                 .iter()
                 .fold(Stable, |class, capture| class.join(self.classify_value(capture))),
             ValueKind::RawView { .. }
+            | ValueKind::SliceView { .. }
             | ValueKind::Call { .. }
             | ValueKind::ClosureCall { .. }
             | ValueKind::Template(_)
@@ -224,6 +225,7 @@ impl<'a> Emitter<'a> {
             ValueKind::RawView { pointer, length, .. } => {
                 self.init_value_emits_check(pointer) || self.init_value_emits_check(length)
             }
+            ValueKind::SliceView { .. } => true,
             ValueKind::Conditional { condition, .. } => self.init_value_emits_check(condition),
             ValueKind::Call { args, receiver, .. } => receiver
                 .as_deref()

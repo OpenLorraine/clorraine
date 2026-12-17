@@ -188,6 +188,51 @@ impl<'a> Emitter<'a> {
                 }
                 rewritten
             }
+            ValueKind::SliceView {
+                source,
+                lo,
+                hi,
+                element,
+                form,
+            } => {
+                let mut args = vec![
+                    source.as_ref().clone(),
+                    lo.as_ref().clone(),
+                    hi.as_ref().clone(),
+                ];
+                let operands: Vec<&Value> = args.iter().collect();
+                let classes = self.init_operand_classes(&operands);
+                let mut walked_args: Vec<Value> = Vec::with_capacity(args.len());
+                for (index, arg) in args.iter().enumerate() {
+                    let walked = self.materialize_init_value(arg, guard);
+                    let walked = if self.init_retain_owners {
+                        let (retained, moves) = self.retain_view_member_root(&walked, true, guard);
+                        self.init_pending_move_outs.extend(moves);
+                        retained
+                    } else {
+                        walked
+                    };
+                    walked_args.push(self.pin_init_operand(walked, &classes[index + 1..], guard));
+                }
+                args = walked_args;
+                if guard.is_none() {
+                    self.emit_slice_guard_condition(&args);
+                }
+                let mut args = args.into_iter();
+                let source = args.next().unwrap_or_else(|| Value::new(Ty::unknown(), ValueKind::Aggregate));
+                let lo = args.next().unwrap_or_else(|| Value::new(Ty::usize_ty(), ValueKind::Int(0)));
+                let hi = args.next().unwrap_or_else(|| Value::new(Ty::usize_ty(), ValueKind::Int(0)));
+                rebuilt(
+                    value,
+                    ValueKind::SliceView {
+                        source: Box::new(source),
+                        lo: Box::new(lo),
+                        hi: Box::new(hi),
+                        element: element.clone(),
+                        form: *form,
+                    },
+                )
+            }
             ValueKind::RawView {
                 kind,
                 element,

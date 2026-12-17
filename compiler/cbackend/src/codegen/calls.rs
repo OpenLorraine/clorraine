@@ -14,26 +14,6 @@ use super::types::{c_type, is_struct_view, type_key};
 use super::Emitter;
 
 impl Emitter<'_> {
-    /// The pointer and element count of the storage a `slice` selects from.
-    ///
-    /// A growable view carries its own `ptr` and `len` fields; a fixed array
-    /// decays to a pointer to its first element. The view's element is one
-    /// iteration step, so a view of rows stores a row pointer. This lets
-    /// `slice` accept a fixed array without emitting `(arr).ptr`, which is
-    /// not C.
-    fn slice_source(&self, view: &Value) -> SliceSource {
-        let ty = self.substitute(&view.ty);
-        let value = self.value(view);
-        match &ty.kind {
-            TyKind::Array { extents, .. } if extents.iter().all(Option::is_some) => {
-                SliceSource { pointer: value }
-            }
-            _ => SliceSource {
-                pointer: format!("({value}).ptr"),
-            },
-        }
-    }
-
     /// Renders a call's argument list, taking the address of pointer-lowered
     /// writable lends and widening a `String` to a `str` view where required.
     ///
@@ -372,61 +352,4 @@ impl Emitter<'_> {
         }
         text
     }
-
-    /// Renders a reserved built-in call or a compiler-known view builder.
-    pub(super) fn intrinsic(&self, name: &str, args: &[Value], type_arg: Option<&Ty>) -> String {
-        match name {
-            "slice" => {
-                let source = match args.first() {
-                    Some(view) => self.slice_source(view),
-                    None => SliceSource {
-                        pointer: "0".to_owned(),
-                    },
-                };
-                let low = self.intrinsic_arg(args, 1);
-                let high = self.intrinsic_arg(args, 2);
-                let element = self.intrinsic_element(type_arg, args.first());
-                let offset = format!("({}) + ({low})", source.pointer);
-                format!(
-                    "((ClSlice_{}){{ {offset}, (usize)(({high}) - ({low})) }})",
-                    type_key(&element)
-                )
-            }
-            _ => "0".to_owned(),
-        }
-    }
-
-    /// The rendered C of an intrinsic argument, or `0` when it is absent.
-    fn intrinsic_arg(&self, args: &[Value], index: usize) -> String {
-        args.get(index)
-            .map(|arg| self.value(arg))
-            .unwrap_or_else(|| "0".to_owned())
-    }
-
-    /// The element type of a view-builder intrinsic.
-    ///
-    /// An explicit type argument wins; otherwise the element is one step of
-    /// iteration over the source view, so a multi-extent source yields whole
-    /// rows, or the pointee of a first `raw` argument.
-    fn intrinsic_element(&self, type_arg: Option<&Ty>, first: Option<&Value>) -> Ty {
-        if let Some(ty) = type_arg {
-            return self.substitute(ty);
-        }
-        let Some(first) = first else {
-            return Ty::unknown();
-        };
-        let ty = self.substitute(&first.ty);
-        match &ty.kind {
-            TyKind::Array { .. } => ty.iterated_element(),
-            TyKind::Raw(inner) => (**inner).clone(),
-            _ => Ty::unknown(),
-        }
-    }
-}
-
-/// The pointer of a slice source.
-struct SliceSource {
-    /// The pointer the slice offsets advance in elements; for a view of rows
-    /// it advances a whole row at a time.
-    pointer: String,
 }

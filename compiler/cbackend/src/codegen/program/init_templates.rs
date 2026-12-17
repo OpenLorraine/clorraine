@@ -170,6 +170,16 @@ impl<'a> Emitter<'a> {
                     || self.init_value_needs_materialization(length)
                     || self.init_operands_need_pins(&operands)
             }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                let operands = [source.as_ref(), lo.as_ref(), hi.as_ref()];
+                operands
+                    .iter()
+                    .any(|arg| self.init_value_needs_materialization(arg))
+                    || operands
+                        .iter()
+                        .any(|arg| !init_operand_is_pure(arg) && !arg.ty.is_fixed_array())
+                    || self.init_operands_need_pins(&operands)
+            }
             ValueKind::Index { base, index } => {
                 self.init_value_needs_materialization(base)
                     || self.init_value_needs_materialization(index)

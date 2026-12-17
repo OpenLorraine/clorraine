@@ -72,6 +72,11 @@ impl<'a> Emitter<'a> {
                 self.needs_statement_discard(pointer)
                     || self.needs_statement_discard(length)
             }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                self.needs_statement_discard(source)
+                    || self.needs_statement_discard(lo)
+                    || self.needs_statement_discard(hi)
+            }
             ValueKind::StructLit { fields, .. } => fields
                 .iter()
                 .any(|(_, field)| self.needs_statement_discard(field)),

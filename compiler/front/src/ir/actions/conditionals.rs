@@ -298,6 +298,11 @@ impl Planner<'_, '_, '_> {
                 self.consumes_saved(pointer, saved, materialized)
                     || self.consumes_saved(length, saved, materialized)
             }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                self.consumes_saved(source, saved, materialized)
+                    || self.consumes_saved(lo, saved, materialized)
+                    || self.consumes_saved(hi, saved, materialized)
+            }
             ValueKind::IsNaN(inner) => self.consumes_saved(inner, saved, materialized),
             ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
                 crate::ir::ValuePiece::Literal(_) => false,

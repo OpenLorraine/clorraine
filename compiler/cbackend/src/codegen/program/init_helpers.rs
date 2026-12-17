@@ -291,6 +291,7 @@ pub(in crate::codegen) fn init_operand_is_pure(value: &Value) -> bool {
         ValueKind::Call { .. }
         | ValueKind::Intrinsic { .. }
         | ValueKind::RawView { .. }
+        | ValueKind::SliceView { .. }
         | ValueKind::Template(_)
         | ValueKind::ClosureCall { .. }
         | ValueKind::Materialize { .. } => false,

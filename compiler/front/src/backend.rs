@@ -338,6 +338,11 @@ pub fn len_form(ty: &crate::types::Ty) -> crate::ir::LenForm {
     crate::ir::LenForm::for_type(ty)
 }
 
+/// The concrete source form for a `slice` source of `ty`.
+pub fn slice_form(ty: &crate::types::Ty) -> crate::ir::SliceForm {
+    crate::ir::SliceForm::for_type(ty)
+}
+
     pub use crate::ir::BasicBlock;
     pub use crate::ir::BlockId;
     pub use crate::ir::BranchShape;
@@ -357,6 +362,7 @@ pub fn len_form(ty: &crate::types::Ty) -> crate::ir::LenForm {
     pub use crate::ir::PlaceBase;
     pub use crate::ir::Projection;
     pub use crate::ir::RawViewKind;
+    pub use crate::ir::SliceForm;
     pub use crate::ir::Release;
     pub use crate::ir::ReleaseTarget;
     pub use crate::ir::ScopeId;

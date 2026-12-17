@@ -359,6 +359,9 @@ fn a_guarded_read_of_a_moved_place_is_reported() {
                     ValueKind::RawView { pointer, length, .. } => {
                         rename(pointer) || rename(length)
                     }
+                    ValueKind::SliceView { source, lo, hi, .. } => {
+                        rename(source) || rename(lo) || rename(hi)
+                    }
                     ValueKind::Cast { value, .. } => rename(value),
                     _ => false,
                 }

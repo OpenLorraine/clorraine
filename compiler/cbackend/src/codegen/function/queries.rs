@@ -134,6 +134,11 @@ pub(in crate::codegen) fn value_reads_raw_deref(value: &Value) -> bool {
         ValueKind::RawView { pointer, length, .. } => {
             value_reads_raw_deref(pointer) || value_reads_raw_deref(length)
         }
+        ValueKind::SliceView { source, lo, hi, .. } => {
+            value_reads_raw_deref(source)
+                || value_reads_raw_deref(lo)
+                || value_reads_raw_deref(hi)
+        }
         ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
             ValuePiece::Literal(_) => false,
             ValuePiece::Placeholder { value: inner, .. } => value_reads_raw_deref(inner),

@@ -92,6 +92,9 @@ fn has_effect(value: &Value) -> bool {
         ValueKind::RawView { pointer, length, .. } => {
             has_effect(pointer) || has_effect(length)
         }
+        ValueKind::SliceView { source, lo, hi, .. } => {
+            has_effect(source) || has_effect(lo) || has_effect(hi)
+        }
         ValueKind::Closure { captures, .. } => captures.iter().any(has_effect),
         ValueKind::SizeOf(_)
         | ValueKind::OffsetOf { .. }
@@ -420,6 +423,64 @@ func main(): i32 {
         assert_eq!(intrinsic_lens, 0, "no generic len intrinsic node remains");
         assert!(forms.contains(&clc::ir::LenForm::ViewLen), "the str instance uses ViewLen: {forms:?}");
         assert!(forms.contains(&clc::ir::LenForm::StringLen), "the String instance uses StringLen: {forms:?}");
+    });
+}
+
+/// `slice` lowers to an explicit `SliceView` IR value and its generic source
+/// form is planned per concrete instance.
+#[test]
+fn should_lower_slice_and_resolve_its_generic_source_form() {
+    let source = r#"module impl.anfslice;
+func cut<T>(a: T[], lo: usize, hi: usize): T[] {
+    return std.mem.slice<T>(a, lo, hi);
+}
+func main(): i32 {
+    let arr: i32[3] = [1, 2, 3];
+    let s: i32[] = cut<i32>(std.mem.slice<i32>(arr, 0, 3), 0, 2);
+    return i32(len(s));
+}
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let plan = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
+        let mut fixed = 0usize;
+        let mut views = 0usize;
+        let mut legacy = 0usize;
+        for (body, body_plan) in program.bodies().iter().zip(plan.bodies()) {
+            let graph = &ownership.functions[body.function()];
+            if graph.module != "impl.anfslice" {
+                continue;
+            }
+            clc::ir::concrete::for_each_operand(graph, |site, value| match &value.kind {
+                clc::ir::ValueKind::SliceView { form, .. } => match form {
+                    clc::ir::SliceForm::FixedArray => fixed += 1,
+                    clc::ir::SliceForm::Unresolved => {
+                        assert_eq!(
+                            body_plan.slice_form(site),
+                            Some(clc::ir::SliceForm::View),
+                            "an unresolved source form is planned per instance",
+                        );
+                    }
+                    clc::ir::SliceForm::View => views += 1,
+                },
+                clc::ir::ValueKind::Intrinsic { name, .. } if name == "slice" => legacy += 1,
+                _ => {}
+            });
+        }
+        assert!(fixed >= 1, "the fixed-array slice uses FixedArray");
+        assert!(views >= 1, "the view-sourced slice uses View");
+        assert_eq!(legacy, 0, "no slice intrinsic node remains");
     });
 }
 

@@ -179,6 +179,11 @@ pub(in crate::codegen) fn value_reads_with(
         ValueKind::RawView { pointer, length, .. } => {
             value_reads_with(pointer, matches, temps) || value_reads_with(length, matches, temps)
         }
+        ValueKind::SliceView { source, lo, hi, .. } => {
+            value_reads_with(source, matches, temps)
+                || value_reads_with(lo, matches, temps)
+                || value_reads_with(hi, matches, temps)
+        }
         ValueKind::IsNaN(inner) => value_reads_with(inner, matches, temps),
         ValueKind::Materialize { value: inner, .. } => value_reads_with(inner, matches, temps),
         ValueKind::Closure { captures, .. } => {
@@ -338,6 +343,11 @@ pub(in crate::codegen) fn note_value(value: &Value, read: &mut BTreeSet<String>,
         ValueKind::RawView { pointer, length, .. } => {
             note_value(pointer, read, null_shape);
             note_value(length, read, null_shape);
+        }
+        ValueKind::SliceView { source, lo, hi, .. } => {
+            note_value(source, read, null_shape);
+            note_value(lo, read, null_shape);
+            note_value(hi, read, null_shape);
         }
         ValueKind::IsNaN(inner) => note_value(inner, read, null_shape),
         ValueKind::Materialize { value: inner, .. } => note_value(inner, read, null_shape),

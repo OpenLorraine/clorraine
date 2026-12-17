@@ -171,6 +171,11 @@ fn check_pure(function: &str, at: &dyn Fn() -> String, value: &Value) -> Result<
             check_pure(function, at, pointer)?;
             check_pure(function, at, length)
         }
+        ValueKind::SliceView { source, lo, hi, .. } => {
+            check_pure(function, at, source)?;
+            check_pure(function, at, lo)?;
+            check_pure(function, at, hi)
+        }
         ValueKind::IsNaN(inner) => check_pure(function, at, inner),
         ValueKind::Unary { op, operand } => {
             if op.is_update() {

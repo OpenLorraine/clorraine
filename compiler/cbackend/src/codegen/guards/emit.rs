@@ -117,6 +117,23 @@ impl<'a> Emitter<'a> {
                 self.emit_guards(pointer);
                 self.emit_guards(length);
             }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                self.emit_guards(source);
+                self.emit_guards(lo);
+                self.emit_guards(hi);
+                if !self.eager_guards {
+                    if self.body_plan.is_some() {
+                        self.emit_planned_value_guard(value);
+                    } else {
+                        let args = [
+                            source.as_ref().clone(),
+                            lo.as_ref().clone(),
+                            hi.as_ref().clone(),
+                        ];
+                        self.emit_slice_guard_condition(&args);
+                    }
+                }
+            }
             ValueKind::Intrinsic { name, args, .. } => {
                 for arg in args {
                     self.emit_guards(arg);
@@ -464,6 +481,11 @@ impl<'a> Emitter<'a> {
                 self.emit_conditional_drop_hoists(pointer);
                 self.emit_conditional_drop_hoists(length);
             }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                self.emit_conditional_drop_hoists(source);
+                self.emit_conditional_drop_hoists(lo);
+                self.emit_conditional_drop_hoists(hi);
+            }
             ValueKind::Intrinsic { args, .. } => {
                 for arg in args {
                     self.emit_conditional_drop_hoists(arg);
@@ -683,6 +705,11 @@ impl<'a> Emitter<'a> {
             ValueKind::RawView { pointer, length, .. } => {
                 self.prefill_loop_condition_materializations(pointer);
                 self.prefill_loop_condition_materializations(length);
+            }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                self.prefill_loop_condition_materializations(source);
+                self.prefill_loop_condition_materializations(lo);
+                self.prefill_loop_condition_materializations(hi);
             }
             ValueKind::Intrinsic { args, .. } => {
                 for arg in args {

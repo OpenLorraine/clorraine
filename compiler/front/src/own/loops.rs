@@ -602,6 +602,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.materialize_owned_calls(pointer);
                 self.materialize_owned_calls(length);
             }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                self.materialize_owned_calls(source);
+                self.materialize_owned_calls(lo);
+                self.materialize_owned_calls(hi);
+            }
             ValueKind::IsNaN(inner) => {
                 self.materialize_owned_calls(inner);
             }

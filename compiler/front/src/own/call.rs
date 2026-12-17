@@ -1715,6 +1715,30 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 },
             ));
         }
+        if name == "slice" {
+            let mut args = lowered.into_iter();
+            let source = args
+                .next()
+                .unwrap_or_else(|| Value::new(Ty::unknown(), ValueKind::Aggregate));
+            let lo = args
+                .next()
+                .unwrap_or_else(|| Value::new(Ty::usize_ty(), ValueKind::Int(0)));
+            let hi = args
+                .next()
+                .unwrap_or_else(|| Value::new(Ty::usize_ty(), ValueKind::Int(0)));
+            let form = crate::ir::SliceForm::for_type(&source.ty);
+            let element = type_arg.unwrap_or_else(Ty::unknown);
+            return Some((
+                result,
+                ValueKind::SliceView {
+                    source: Box::new(source),
+                    lo: Box::new(lo),
+                    hi: Box::new(hi),
+                    element,
+                    form,
+                },
+            ));
+        }
         Some((
             result,
             ValueKind::Intrinsic {

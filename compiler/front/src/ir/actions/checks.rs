@@ -104,6 +104,10 @@ pub(super) fn plan_value(
             );
             Some(PlannedCheck { code: CheckCode::Bounds, condition })
         }
+        ValueKind::SliceView { source, lo, hi, .. } => {
+            let condition = crate::own::lower::checks::slice_condition(source, lo, hi);
+            Some(PlannedCheck { code: CheckCode::Bounds, condition })
+        }
         _ => None,
     }
 }

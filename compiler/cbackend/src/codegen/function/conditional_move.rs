@@ -221,6 +221,11 @@ impl<'a> Emitter<'a> {
                 self.arm_consumes_target_in(pointer, target_c, materialized)
                     || self.arm_consumes_target_in(length, target_c, materialized)
             }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                self.arm_consumes_target_in(source, target_c, materialized)
+                    || self.arm_consumes_target_in(lo, target_c, materialized)
+                    || self.arm_consumes_target_in(hi, target_c, materialized)
+            }
             ValueKind::StructLit { fields, .. } => fields
                 .iter()
                 .any(|(_, field)| self.arm_consumes_target_in(field, target_c, materialized)),
@@ -316,6 +321,11 @@ impl<'a> Emitter<'a> {
             ValueKind::RawView { pointer, length, .. } => {
                 self.consumed_pointees(pointer, out);
                 self.consumed_pointees(length, out);
+            }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                self.consumed_pointees(source, out);
+                self.consumed_pointees(lo, out);
+                self.consumed_pointees(hi, out);
             }
             ValueKind::StructLit { fields, .. } => {
                 for (_, field) in fields {

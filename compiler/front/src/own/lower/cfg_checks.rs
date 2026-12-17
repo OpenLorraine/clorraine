@@ -359,6 +359,36 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     },
                 )
             }
+            ValueKind::SliceView {
+                source,
+                lo,
+                hi,
+                element,
+                form,
+            } => {
+                let source = self.settle_check_operand(*source);
+                let lo = self.settle_check_operand(*lo);
+                let hi = self.settle_check_operand(*hi);
+                self.emit(Statement::Check {
+                    code: crate::ir::CheckCode::Bounds,
+                    operands: crate::ir::CheckOperands::SliceRange {
+                        source: source.clone(),
+                        lo: lo.clone(),
+                        hi: hi.clone(),
+                    },
+                });
+                let operation = Value::new(
+                    ty.clone(),
+                    ValueKind::SliceView {
+                        source: Box::new(source),
+                        lo: Box::new(lo),
+                        hi: Box::new(hi),
+                        element,
+                        form,
+                    },
+                );
+                self.materialize_check_result(operation)
+            }
             ValueKind::RawView {
                 kind,
                 element,
@@ -657,6 +687,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::RawView { pointer, length, .. } => {
                 self.check_work_needs_branch(pointer) || self.check_work_needs_branch(length)
             }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                self.check_work_needs_branch(source)
+                    || self.check_work_needs_branch(lo)
+                    || self.check_work_needs_branch(hi)
+            }
             ValueKind::DiscardThen { effects, value } => {
                 self.check_work_needs_branch(effects) || self.check_work_needs_branch(value)
             }
@@ -760,6 +795,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Len { value: inner, .. } => self.split_safe_check_work(inner),
             ValueKind::RawView { pointer, length, .. } => {
                 self.split_safe_check_work(pointer) || self.split_safe_check_work(length)
+            }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                let slice_check = !(super::checks::constant_integer(lo) == Some(0)
+                    && super::checks::constant_integer(hi) == Some(0));
+                slice_check
+                    || self.split_safe_check_work(source)
+                    || self.split_safe_check_work(lo)
+                    || self.split_safe_check_work(hi)
             }
             ValueKind::DiscardThen { .. } => true,
             ValueKind::Conditional {

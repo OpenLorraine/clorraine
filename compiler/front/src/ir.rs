@@ -191,6 +191,30 @@ impl Value {
     }
 }
 
+/// How a `slice` view reads its source storage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SliceForm {
+    /// A generic source whose concrete storage shape is resolved per instance.
+    Unresolved,
+    /// A fixed array source; the view advances the array expression itself.
+    FixedArray,
+    /// A view source; the view advances the source's `.ptr` field.
+    View,
+}
+
+impl SliceForm {
+    /// The concrete source form for a source of type `ty`.
+    pub fn for_type(ty: &Ty) -> Self {
+        match &ty.kind {
+            TyKind::Array { extents, .. } if extents.iter().all(Option::is_some) => {
+                Self::FixedArray
+            }
+            TyKind::Param(_) | TyKind::Unknown => Self::Unresolved,
+            _ => Self::View,
+        }
+    }
+}
+
 /// Which view a raw view-construction value builds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RawViewKind {
@@ -376,6 +400,19 @@ pub enum ValueKind {
         pointer: Box<Value>,
         /// The element count argument, evaluated once.
         length: Box<Value>,
+    },
+    /// A slice view built from a source, low and high bounds.
+    SliceView {
+        /// The source array or view expression.
+        source: Box<Value>,
+        /// The low bound.
+        lo: Box<Value>,
+        /// The high bound.
+        hi: Box<Value>,
+        /// The slice element type.
+        element: Ty,
+        /// How the source storage is read, or unresolved for a generic source.
+        form: SliceForm,
     },
     /// A reserved built-in call such as `len`, `sizeof`, `assert`, or `panic`.
     Intrinsic {

@@ -440,6 +440,18 @@ impl<'a> Emitter<'a> {
             ValueKind::Len { value: inner, .. } => {
                 self.collect_value_slice_types(inner, subst, found);
             }
+            ValueKind::SliceView {
+                source,
+                lo,
+                hi,
+                element,
+                ..
+            } => {
+                collect_slice_types(&super::super::substitute_in(element, subst), found);
+                self.collect_value_slice_types(source, subst, found);
+                self.collect_value_slice_types(lo, subst, found);
+                self.collect_value_slice_types(hi, subst, found);
+            }
             ValueKind::RawView {
                 kind,
                 element,
