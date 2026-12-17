@@ -564,7 +564,7 @@ func main(): i32 {
         "main.clo",
     );
     assert_eq!(
-        count(&emitted, "= (*(volatile u8 *)"),
+        count(&emitted, "= cl_volatile_read8("),
         1,
         "fill-intrinsic: the volatile read happens once before the stores"
     );

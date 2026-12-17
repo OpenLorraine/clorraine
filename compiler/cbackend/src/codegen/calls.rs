@@ -554,15 +554,15 @@ impl Emitter<'_> {
             // the intrinsic's native width. The qualifier is what forbids
             // folding, caching, and reordering; no byte swap is emitted.
             "readVolatile8" | "readVolatile16" | "readVolatile32" => {
-                let width = volatile_width(name);
+                let bits = volatile_bits(name);
                 let addr = self.intrinsic_arg(args, 0);
-                format!("(*(volatile {width} *)({addr}))")
+                format!("cl_volatile_read{bits}({addr})")
             }
             "writeVolatile8" | "writeVolatile16" | "writeVolatile32" => {
-                let width = volatile_width(name);
+                let bits = volatile_bits(name);
                 let addr = self.intrinsic_arg(args, 0);
                 let value = self.intrinsic_arg(args, 1);
-                format!("(*(volatile {width} *)({addr}) = ({value}))")
+                format!("cl_volatile_write{bits}({addr}, {value})")
             }
             _ => "0".to_owned(),
         }
@@ -621,15 +621,12 @@ struct SliceSource {
     length: String,
 }
 
-/// The C scalar name a volatile intrinsic accesses, keyed by its name.
-///
-/// The suffix of `readVolatileN`/`writeVolatileN` is the access width, so the
-/// qualifier is applied to the matching unsigned C type.
-fn volatile_width(name: &str) -> &'static str {
+/// The access width in bits of a volatile intrinsic, keyed by its name.
+fn volatile_bits(name: &str) -> u32 {
     match name {
-        "readVolatile8" | "writeVolatile8" => "u8",
-        "readVolatile16" | "writeVolatile16" => "u16",
-        "readVolatile32" | "writeVolatile32" => "u32",
-        _ => "u8",
+        "readVolatile8" | "writeVolatile8" => 8,
+        "readVolatile16" | "writeVolatile16" => 16,
+        "readVolatile32" | "writeVolatile32" => 32,
+        _ => 8,
     }
 }

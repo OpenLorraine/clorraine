@@ -54,6 +54,16 @@ static inline void cl_assert_fail(void)
     cl_trap("E11213", "assertion failed");
 }
 
+/* Hardware volatile accesses. The macros expand after the generated typedefs
+ * define the u8/u16/u32 scalar names, and keep each access a single
+ * volatile-qualified read or write. */
+#define cl_volatile_read8(address) (*(volatile u8 *)(address))
+#define cl_volatile_read16(address) (*(volatile u16 *)(address))
+#define cl_volatile_read32(address) (*(volatile u32 *)(address))
+#define cl_volatile_write8(address, value) (*(volatile u8 *)(address) = (u8)(value))
+#define cl_volatile_write16(address, value) (*(volatile u16 *)(address) = (u16)(value))
+#define cl_volatile_write32(address, value) (*(volatile u32 *)(address) = (u32)(value))
+
 /* The byte length of a NUL-terminated C string. The pointer forms of a panic
  * message keep printing their text through the length-based runtime. */
 static inline size_t cl_cstring_len(const char *text)
