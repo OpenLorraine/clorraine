@@ -2099,9 +2099,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // element store; a compound store's old-value read checks it
                 // there already.
                 if compound.is_none() && (pin || self.may_emit_statements(value)) {
-                    self.emit(Statement::Guards {
-                        checks: vec![pointer.clone()],
-                    });
+                    self.emit_guard_checks(&pointer);
                 }
                 // The right side is read after the pointer and the target's
                 // indexes, with the move, initialization, loan, null and
@@ -2541,9 +2539,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let lowered = if has_runtime_element(&projections) {
                     self.emit_indexed_store(target, value, compound, skip_transfer)
                 } else {
-                    if let Some(guards) = self.guard_statement_for_store_target(target) {
-                        self.emit(guards);
-                    }
+                    self.emit_store_target_guard(target);
                     if skip_transfer {
                         self.check_value_into(value, &target_ty, value.span);
                         return;
@@ -2814,9 +2810,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     if has_runtime_element(&projections) {
                         self.emit_indexed_store(target, value, compound, skip_transfer);
                     } else {
-                        if let Some(guards) = self.guard_statement_for_store_target(target) {
-                            self.emit(guards);
-                        }
+                        self.emit_store_target_guard(target);
                         if skip_transfer {
                             self.check_value_into(value, &target_ty, value.span);
                             return;
@@ -5082,9 +5076,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 if has_runtime_element(&projections) {
                     self.emit_indexed_update(operand, binary, one);
                 } else {
-                    if let Some(guards) = self.guard_statement_for_store_target(operand) {
-                        self.emit(guards);
-                    }
+                    self.emit_store_target_guard(operand);
                     let place = self.target_place(&PlaceTarget::Local(id, projections));
                     let left = Value::place(place.clone());
                     self.emit_compound_store(binary, place, &ty, left, one);
@@ -5117,9 +5109,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 if has_runtime_element(&projections) {
                     self.emit_indexed_update(operand, binary, one);
                 } else {
-                    if let Some(guards) = self.guard_statement_for_store_target(operand) {
-                        self.emit(guards);
-                    }
+                    self.emit_store_target_guard(operand);
                     let place = self.target_place(&PlaceTarget::Global(id, projections));
                     let left = Value::place(place.clone());
                     self.emit_compound_store(binary, place, &ty, left, one);
@@ -5261,14 +5251,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// arrays needs no runtime check — the semantic layer validated the
     /// constant indices — so it builds no statement and its emission stays
     /// unchanged.
-    fn guard_statement_for_store_target(&mut self, target: &'a Expr) -> Option<Statement> {
+    fn emit_store_target_guard(&mut self, target: &'a Expr) {
         if !self.store_target_has_dynamic_element(target) {
-            return None;
+            return;
         }
         let check = self.lower_value(target);
-        Some(Statement::Guards {
-            checks: vec![check],
-        })
+        self.emit_guard_checks(&check);
     }
 
     /// True when any element selection of a store target sits on a
@@ -5574,9 +5562,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         let lowered = self.lower_value(expr);
         let lowered = self.pin_store_target(lowered);
-        self.emit(Statement::Guards {
-            checks: vec![lowered.clone()],
-        });
+        self.emit_guard_checks(&lowered);
         let ty = self.ty(expr);
         let place = self.store_target_place(&lowered, ty.clone());
         Some((place, ty))
@@ -5734,9 +5720,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let pin = super::lower::contains_update(value);
         if self.is_member_store_target(target) {
             let (element, place, element_ty) = self.indexed_member_target(target);
-            self.emit(Statement::Guards {
-                checks: vec![element],
-            });
+            self.emit_guard_checks(&element);
             if skip_transfer {
                 return None;
             }
@@ -5754,9 +5738,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if skip_transfer {
             // The no-op transfer still evaluates the target's base and index
             // and runs the bounds guard.
-            self.emit(Statement::Guards {
-                checks: vec![pointer],
-            });
+            self.emit_guard_checks(&pointer);
             return None;
         }
         // The target's bounds check belongs to the target's position: when
@@ -5766,9 +5748,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // right-hand side with no statements keeps the single check at the
         // store, which already precedes every effect of the value.
         if pin || self.may_emit_statements(value) {
-            self.emit(Statement::Guards {
-                checks: vec![pointer.clone()],
-            });
+            self.emit_guard_checks(&pointer);
         }
         let mut prepared_view = None;
         let stored = match compound {
@@ -5851,9 +5831,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     fn emit_indexed_update(&mut self, target: &'a Expr, binary: BinaryOp, one: Value) {
         if self.is_member_store_target(target) {
             let (element, place, element_ty) = self.indexed_member_target(target);
-            self.emit(Statement::Guards {
-                checks: vec![element],
-            });
+            self.emit_guard_checks(&element);
             let left = Value::place(place.clone());
             self.emit_compound_store(binary, place, &element_ty, left, one);
             return;

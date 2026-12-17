@@ -13,6 +13,79 @@ use super::*;
 use crate::ir::ValuePiece;
 
 impl<'a, 'd> FunctionChecker<'a, 'd> {
+    /// Emits explicit planned checks for every checked operation inside a
+    /// store-target guard value, in the same order the legacy guard walk used.
+    pub(in crate::own) fn emit_guard_checks(&mut self, value: &Value) {
+        match &value.kind {
+            ValueKind::Index { base, index } => {
+                self.emit_guard_checks(base);
+                self.emit_guard_checks(index);
+                self.emit(Statement::Check {
+                    code: crate::ir::CheckCode::Bounds,
+                    operands: crate::ir::CheckOperands::Bounds {
+                        base: (**base).clone(),
+                        index: (**index).clone(),
+                    },
+                });
+            }
+            ValueKind::Binary {
+                op: op @ (BinaryOp::Div | BinaryOp::Rem),
+                left,
+                right,
+            } => {
+                self.emit_guard_checks(left);
+                self.emit_guard_checks(right);
+                self.emit(Statement::Check {
+                    code: crate::ir::CheckCode::Division,
+                    operands: crate::ir::CheckOperands::Division {
+                        dividend: (**left).clone(),
+                        divisor: (**right).clone(),
+                    },
+                });
+                let _ = op;
+            }
+            ValueKind::Binary {
+                op: BinaryOp::LogicalAnd | BinaryOp::LogicalOr,
+                left,
+                ..
+            } => self.emit_guard_checks(left),
+            ValueKind::Binary { left, right, .. } => {
+                self.emit_guard_checks(left);
+                self.emit_guard_checks(right);
+            }
+            ValueKind::Cast { value: inner, .. } => {
+                self.emit_guard_checks(inner);
+                let target = value.ty.clone();
+                let source = inner.ty.clone();
+                if target.is_integer() && source.is_numeric() && !source.is_integer() {
+                    self.emit(Statement::Check {
+                        code: crate::ir::CheckCode::FloatRange,
+                        operands: crate::ir::CheckOperands::FloatRange {
+                            value: (**inner).clone(),
+                            target,
+                        },
+                    });
+                }
+            }
+            ValueKind::Unary { operand, .. } => self.emit_guard_checks(operand),
+            ValueKind::Member { base, .. } => self.emit_guard_checks(base),
+            ValueKind::Materialize { .. } => {
+                let _ = self.settle_deferred_value(value.clone());
+            }
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                self.emit_guard_checks(condition);
+                self.emit_guard_checks(then_value);
+                self.emit_guard_checks(else_value);
+            }
+            _ => {}
+        }
+    }
+
+
     /// Splits an eagerly lowered conditional or short-circuit whose deferred
     /// branches carry runtime checks or effects into explicit blocks.
     pub(in crate::own) fn split_eager_check_value(&mut self, value: Value) -> Value {
