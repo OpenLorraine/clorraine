@@ -528,25 +528,26 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("elementrelease", source);
+    assert_contains("elementrelease", &emitted, "ClString __cl_tmp0[2] = {0};");
     assert_contains(
         "elementrelease",
         &emitted,
-        "ClString __cl_itmp0[2] = {0};",
+        "cl_spec_mii_impl_elementrelease_two(__cl_tmp0);",
     );
     assert_contains(
         "elementrelease",
         &emitted,
-        "cl_spec_mii_impl_elementrelease_two(__cl_itmp0);",
+        "cl_spec_mii_impl_elementrelease_g = (cl_string_view(__cl_tmp0[0])).len;",
     );
-    assert_contains(
-        "elementrelease",
-        &emitted,
-        "if (__cl_itmp0[0]) { FreeString(__cl_itmp0[0]); }",
-    );
-    assert_contains(
-        "elementrelease",
-        &emitted,
-        "if (__cl_itmp0[1]) { FreeString(__cl_itmp0[1]); }",
+    let after_store = emitted
+        .split("cl_spec_mii_impl_elementrelease_g = (cl_string_view(__cl_tmp0[0])).len;")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}\n").next())
+        .expect("the element store is emitted inside the init function");
+    assert!(
+        after_store.contains("if (__cl_tmp0[0]) { FreeString(__cl_tmp0[0]); }")
+            && after_store.contains("if (__cl_tmp0[1]) { FreeString(__cl_tmp0[1]); }"),
+        "elementrelease: both element owners release after the store:\n{after_store}"
     );
 }
 

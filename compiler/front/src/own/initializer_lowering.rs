@@ -344,6 +344,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// True for a simple direct call returning a copyable fixed array.
     fn simple_fixed_array_call(&self, expr: &Expr, allow_places: bool) -> bool {
+        self.simple_fixed_array_call_mode(expr, allow_places, true)
+    }
+
+    /// True for a simple direct call returning a fixed array, optionally
+    /// requiring the array's elements to be copyable.
+    fn simple_fixed_array_call_mode(
+        &self,
+        expr: &Expr,
+        allow_places: bool,
+        copyable: bool,
+    ) -> bool {
         let ExprKind::Call {
             callee,
             type_args,
@@ -381,7 +392,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return false;
         }
         self.recorded_ty(expr).is_some_and(|ty| {
-            ty.is_fixed_array() && self.sema.table.duplicable(&ty)
+            ty.is_fixed_array() && (!copyable || self.sema.table.duplicable(&ty))
         })
     }
 
@@ -832,7 +843,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if allow_calls && self.simple_placeholder_template(expr) {
             return true;
         }
+        if allow_calls && self.simple_fixed_array_call_index(expr, allow_places) {
+            return true;
+        }
         allow_calls && self.simple_owned_call(expr, allow_places)
+    }
+
+    /// True for an indexed read of a fixed-array call result, whose root
+    /// binds into an initializer temporary and releases after the store.
+    fn simple_fixed_array_call_index(&self, expr: &Expr, allow_places: bool) -> bool {
+        let ExprKind::Index { base, index } = &expr.kind else {
+            return false;
+        };
+        self.simple_fixed_array_call_mode(base, allow_places, false)
+            && self.simple_value(index, allow_places, false)
     }
 
     /// True for a copyable call argument with no nested call or projection
