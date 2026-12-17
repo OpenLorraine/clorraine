@@ -1065,7 +1065,7 @@ impl Planner<'_, '_, '_> {
                     Statement::Call { result, .. } => self.plan_call(&site, result.as_ref())?,
                     Statement::Discard { value } => Some(self.plan_discard(&site, value)?),
                     Statement::Check { code, operands } => {
-                        self.checks.insert(site.clone(), checks::plan(*code, operands));
+                        self.checks.insert(site.clone(), checks::plan(*code, operands, &self.slots, self.types));
                         None
                     }
                     Statement::Guards { .. }

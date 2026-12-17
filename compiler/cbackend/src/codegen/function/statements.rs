@@ -489,7 +489,15 @@ impl<'a> Emitter<'a> {
             | Statement::Defer { .. }
             | Statement::ScopeEnd { .. }
             | Statement::ScopeExit { .. } => {}
-            Statement::Check { .. } => {}
+            Statement::Check { .. } => {
+                if let (Some(plan), Some(site)) = (self.body_plan, self.stmt_site.as_ref()) {
+                    if let Some(planned) = plan.check(site) {
+                        if let Some(condition) = &planned.condition {
+                            self.emit_check(span, planned.code, condition);
+                        }
+                    }
+                }
+            }
             Statement::Nop => self.emit_line_directive(span),
         }
     }

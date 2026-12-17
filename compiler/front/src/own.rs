@@ -55,7 +55,7 @@ pub(crate) use generics::lifted_needs_specialization;
 mod instance_check;
 mod liveness;
 mod flow_state;
-mod lower;
+pub(crate) mod lower;
 mod loops;
 mod place;
 mod sequencing;

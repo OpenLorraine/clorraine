@@ -35,6 +35,9 @@ impl<'a> Emitter<'a> {
         // placeholder so no C `/ 0` is formed. The divisor's own operand
         // guards (such as an out-of-range float cast) run before this check.
         if super::super::expr::constant_zero_value(right) {
+            if matches!(right.kind, ValueKind::Int(0)) {
+                return None;
+            }
             return Some("1".to_owned());
         }
         // A non-zero constant divisor has no zero hazard; only -1 can

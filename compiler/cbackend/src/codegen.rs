@@ -26,6 +26,7 @@ use types::Spelling;
 mod arms;
 mod array_arms;
 mod calls;
+mod checks;
 mod cleanup;
 mod control;
 mod drop;

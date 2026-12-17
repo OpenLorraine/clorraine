@@ -443,6 +443,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 } else {
                     (left, right)
                 };
+                if matches!(op, BinaryOp::Div | BinaryOp::Rem)
+                    && super::checks::is_constant_zero_divisor(&right)
+                {
+                    self.emit(Statement::Check {
+                        code: crate::ir::CheckCode::Division,
+                        operands: crate::ir::CheckOperands::Division {
+                            dividend: left.clone(),
+                            divisor: right.clone(),
+                        },
+                    });
+                }
                 ValueKind::Binary {
                     op: *op,
                     left: Box::new(left),

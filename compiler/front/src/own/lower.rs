@@ -23,6 +23,7 @@ mod pins;
 mod reads;
 mod roots;
 mod stability;
+pub(crate) mod checks;
 mod value;
 mod view_arms;
 
