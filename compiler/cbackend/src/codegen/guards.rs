@@ -58,7 +58,7 @@ impl<'a> Emitter<'a> {
                 self.guard_expressions(left, out);
                 self.guard_expressions(right, out);
                 if matches!(op, BinaryOp::Div | BinaryOp::Rem) {
-                    if self.planned_value_check(value).is_some() {
+                    if self.body_plan.is_some() {
                         if let Some(expression) = self.planned_trap_expression(value) {
                             out.push(expression);
                         }
@@ -70,7 +70,7 @@ impl<'a> Emitter<'a> {
             ValueKind::Index { base, index } => {
                 self.guard_expressions(base, out);
                 self.guard_expressions(index, out);
-                if self.planned_value_check(value).is_some() {
+                if self.body_plan.is_some() {
                     if let Some(expression) = self.planned_trap_expression(value) {
                         out.push(expression);
                     }
@@ -83,7 +83,7 @@ impl<'a> Emitter<'a> {
                 let target = self.substitute(&value.ty);
                 let source = self.substitute(&inner.ty);
                 if target.is_integer() && source.is_numeric() && !source.is_integer() {
-                    if self.planned_value_check(value).is_some() {
+                    if self.body_plan.is_some() {
                         if let Some(expression) = self.planned_trap_expression(value) {
                             out.push(expression);
                         }
@@ -133,7 +133,7 @@ impl<'a> Emitter<'a> {
                     self.guard_expressions(arg, out);
                 }
                 if name == "slice" {
-                    if self.planned_value_check(value).is_some() {
+                    if self.body_plan.is_some() {
                         if let Some(expression) = self.planned_trap_expression(value) {
                             out.push(expression);
                         }
