@@ -1036,10 +1036,28 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         IntrinsicArg::Type(written) => type_arg = Some(self.resolve(written)),
                     }
                 }
-                ValueKind::Intrinsic {
-                    name: name.clone(),
-                    args: values,
-                    type_arg,
+                if crate::ffi::is_volatile_intrinsic(name) {
+                    let callee = match name.as_str() {
+                        "readVolatile8" => "cl_volatile_read8",
+                        "readVolatile16" => "cl_volatile_read16",
+                        "readVolatile32" => "cl_volatile_read32",
+                        "writeVolatile8" => "cl_volatile_write8",
+                        "writeVolatile16" => "cl_volatile_write16",
+                        "writeVolatile32" => "cl_volatile_write32",
+                        _ => name.as_str(),
+                    };
+                    ValueKind::Call {
+                        callee: callee.to_owned(),
+                        type_args: Vec::new(),
+                        args: values,
+                        receiver: None,
+                    }
+                } else {
+                    ValueKind::Intrinsic {
+                        name: name.clone(),
+                        args: values,
+                        type_arg,
+                    }
                 }
             }
             ExprKind::Template(pieces) => {

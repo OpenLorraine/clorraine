@@ -122,14 +122,30 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             values.push(value);
         }
         let ty = self.ty(call);
-        Some((
-            ty,
+        let kind = if crate::ffi::is_volatile_intrinsic(&name) {
+            let callee = match name.as_str() {
+                "readVolatile8" => "cl_volatile_read8",
+                "readVolatile16" => "cl_volatile_read16",
+                "readVolatile32" => "cl_volatile_read32",
+                "writeVolatile8" => "cl_volatile_write8",
+                "writeVolatile16" => "cl_volatile_write16",
+                "writeVolatile32" => "cl_volatile_write32",
+                _ => name.as_str(),
+            };
+            ValueKind::Call {
+                callee: callee.to_owned(),
+                type_args: Vec::new(),
+                args: values,
+                receiver: None,
+            }
+        } else {
             ValueKind::Intrinsic {
                 name,
                 args: values,
                 type_arg: None,
-            },
-        ))
+            }
+        };
+        Some((ty, kind))
     }
 
     /// Lowers the receiver of a dot-call to a place value, when it has one.

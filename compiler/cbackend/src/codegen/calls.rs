@@ -502,20 +502,6 @@ impl Emitter<'_> {
                 }
                 None => "0".to_owned(),
             },
-            // The hardware intrinsics become a `volatile`-qualified access at
-            // the intrinsic's native width. The qualifier is what forbids
-            // folding, caching, and reordering; no byte swap is emitted.
-            "readVolatile8" | "readVolatile16" | "readVolatile32" => {
-                let bits = volatile_bits(name);
-                let addr = self.intrinsic_arg(args, 0);
-                format!("cl_volatile_read{bits}({addr})")
-            }
-            "writeVolatile8" | "writeVolatile16" | "writeVolatile32" => {
-                let bits = volatile_bits(name);
-                let addr = self.intrinsic_arg(args, 0);
-                let value = self.intrinsic_arg(args, 1);
-                format!("cl_volatile_write{bits}({addr}, {value})")
-            }
             _ => "0".to_owned(),
         }
     }
@@ -569,14 +555,4 @@ struct SliceSource {
     /// The pointer the slice offsets advance in elements; for a view of rows
     /// it advances a whole row at a time.
     pointer: String,
-}
-
-/// The access width in bits of a volatile intrinsic, keyed by its name.
-fn volatile_bits(name: &str) -> u32 {
-    match name {
-        "readVolatile8" | "writeVolatile8" => 8,
-        "readVolatile16" | "writeVolatile16" => 16,
-        "readVolatile32" | "writeVolatile32" => 32,
-        _ => 8,
-    }
 }
