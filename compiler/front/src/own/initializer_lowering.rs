@@ -145,6 +145,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ExprKind::IntrinsicCall { name, args }
                 if name == "sizeof"
                     || name == "offsetof"
+                    || name == "len"
                     || matches!(
                         name.as_str(),
                         "readVolatile8"

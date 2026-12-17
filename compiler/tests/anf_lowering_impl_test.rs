@@ -1282,3 +1282,70 @@ func main(): i32 { return x; }
         "the unchosen arm stores its value through the branch:\n{init}"
     );
 }
+
+/// Free `len` calls in a module initializer lower to constant extents or
+/// concrete view-length IR values.
+#[test]
+fn should_lower_len_intrinsic_module_initializers_to_ir() {
+    let source = r#"module impl.anfinitlen;
+let table: i32[4] = [1, 2, 3, 4];
+let count: usize = len(table);
+let text: str = "hello";
+let width: usize = len(text);
+func main(): i32 { return i32(count + width); }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinitlen")
+            .expect("the len initializer lowers to an IR function");
+        let entry = &function.blocks[function.entry];
+        let assigns: Vec<&Value> = entry
+            .statements
+            .iter()
+            .filter_map(|instr| match &instr.statement {
+                clc::ir::Statement::Assign { value, .. } => Some(value),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(assigns.len(), 4);
+        assert!(matches!(assigns[1].kind, ValueKind::Int(4)));
+        assert!(matches!(assigns[3].kind, ValueKind::Len { .. }));
+    });
+    let scratch = ScratchDir::new("initlen");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitlen(void)");
+    assert!(init.contains("cl_impl_anfinitlen_count = 4u;"), "{init}");
+    assert!(
+        init.contains("cl_impl_anfinitlen_width = (cl_impl_anfinitlen_text).len;"),
+        "{init}"
+    );
+}
