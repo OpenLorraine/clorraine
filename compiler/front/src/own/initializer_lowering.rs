@@ -51,12 +51,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let scope = self.push_scope(module.decl_span);
         for (name, value, ty) in entries {
             self.current_span = value.span;
+            let owner_floor = self.owner_floor();
+            let value_ty = self.recorded_ty(value).unwrap_or_else(Ty::unknown);
+            let view_carrying = self.is_lend_capable_ty(&ty)
+                || self.is_lend_capable_ty(&value_ty)
+                || self.full_expression_carries_view(value);
             let lowered = self.lower_value(value);
             let target = Place::global(ir::GlobalId::new(&module.name, &name)).with_type(ty);
             self.emit(Statement::Assign {
                 target,
                 value: lowered,
             });
+            self.drain_full_expression(owner_floor, view_carrying);
         }
         self.pop_scope();
         let _ = scope;
@@ -191,7 +197,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     ) =>
             {
                 args.iter().all(|arg| match arg {
-                    IntrinsicArg::Expr(inner) => self.simple_value(inner, allow_places, allow_calls),
+                    IntrinsicArg::Expr(inner) if name == "len" => {
+                        self.simple_len_argument(inner, allow_places, allow_calls)
+                    }
+                    IntrinsicArg::Expr(inner) => {
+                        self.simple_value(inner, allow_places, allow_calls)
+                    }
                     IntrinsicArg::Type(_) => true,
                 })
             }
@@ -341,6 +352,45 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         args: &[Arg],
         allow_places: bool,
     ) -> bool {
+        self.simple_user_call(expr, callee, type_args, args, allow_places, true)
+    }
+
+    /// True for a simple direct call whose result is an owned value that the
+    /// enclosing construct binds and releases at the statement end.
+    fn simple_owned_call(&self, expr: &Expr, allow_places: bool) -> bool {
+        let ExprKind::Call {
+            callee,
+            type_args,
+            args,
+        } = &expr.kind
+        else {
+            return false;
+        };
+        if self
+            .sema
+            .type_casts
+            .contains(&(expr as *const Expr as usize))
+        {
+            return false;
+        }
+        if !self.simple_user_call(expr, callee, type_args, args, allow_places, false) {
+            return false;
+        }
+        self.recorded_ty(expr)
+            .is_some_and(|ty| !ty.is_unknown() && self.owns_drop(&ty))
+    }
+
+    /// Shared user-call predicate: a non-generic `.User` callee with
+    /// unmarked parameters, simple arguments, and a concrete result type.
+    fn simple_user_call(
+        &self,
+        expr: &Expr,
+        callee: &Expr,
+        type_args: &[crate::ast::Type],
+        args: &[Arg],
+        allow_places: bool,
+        require_duplicable_result: bool,
+    ) -> bool {
         if !allow_places || !type_args.is_empty() {
             return false;
         }
@@ -358,9 +408,27 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if self.sema.hook_calls.contains_key(&(expr as *const Expr as usize)) {
             return false;
         }
-        args.iter().all(|arg| {
+        if !args.iter().all(|arg| {
             matches!(arg.marker, Mode::None) && self.simple_call_argument(&arg.value, allow_places)
-        }) && self.simple_duplicable_result(expr)
+        }) {
+            return false;
+        }
+        if require_duplicable_result {
+            self.simple_duplicable_result(expr)
+        } else {
+            self.recorded_ty(expr).is_some_and(|ty| {
+                !ty.is_unknown() && !ty.is_void() && !ty.is_fixed_array()
+            })
+        }
+    }
+
+    /// True for a `len` argument that is either a simple value or a simple
+    /// owned call whose bound temporary is released after the store.
+    fn simple_len_argument(&self, expr: &Expr, allow_places: bool, allow_calls: bool) -> bool {
+        if self.simple_value(expr, allow_places, allow_calls) {
+            return true;
+        }
+        allow_calls && self.simple_owned_call(expr, allow_places)
     }
 
     /// True for a copyable call argument with no nested call or projection

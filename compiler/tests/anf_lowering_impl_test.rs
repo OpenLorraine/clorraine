@@ -1463,3 +1463,66 @@ func main(): i32 { return i32(len(view)) - 2; }
     let init = function_body(&c, "static void cl_init_impl_anfinitview(void)");
     assert!(init.contains("cl_impl_anfinitview_view"), "{init}");
 }
+
+/// An owned call result passed to `len` in a module initializer binds a
+/// temporary owner and releases it through the IR initializer statements.
+#[test]
+fn should_lower_owned_len_operand_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitowned;
+import { String, stringOf } from std.text;
+let width: i32 = i32(len(stringOf("abc")));
+func main(): i32 { return width; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinitowned")
+            .expect("the owned len initializer lowers to an IR function");
+        assert!(!function.locals.is_empty(), "the owned temporary is declared");
+        let all: Vec<&clc::ir::Statement> = function
+            .blocks
+            .iter()
+            .flat_map(|block| block.statements.iter().map(|instr| &instr.statement))
+            .collect();
+        assert!(all.iter().any(|statement| matches!(
+            statement,
+            clc::ir::Statement::ReleaseTemp(_)
+        )), "the owned temporary is released");
+    });
+    let scratch = ScratchDir::new("initowned");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitowned(void)");
+    assert!(
+        init.contains("cl_impl_anfinitowned_width = (i32)((cl_string_view(__cl_owned0)).len);"),
+        "{init}"
+    );
+    assert!(init.contains("FreeString("), "the owned temporary is freed:\n{init}");
+}
