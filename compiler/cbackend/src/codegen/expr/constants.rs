@@ -65,7 +65,7 @@ pub(in crate::codegen) fn guard_constant_shape(value: &Value) -> bool {
 }
 
 /// The constant value a guard may use.
-pub(in crate::codegen) fn constant_guard_integer(value: &Value) -> Option<i128> {
+fn constant_guard_integer(value: &Value) -> Option<i128> {
     if guard_constant_shape(value) {
         constant_integer(value)
     } else {

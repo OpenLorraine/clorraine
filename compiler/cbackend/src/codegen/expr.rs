@@ -20,9 +20,7 @@ mod calls;
 mod constants;
 mod operators;
 
-pub(in crate::codegen) use constants::{
-    constant_fill_integer, constant_guard_integer, constant_integer, constant_zero_value,
-};
+pub(in crate::codegen) use constants::{constant_fill_integer, constant_integer};
 
 impl<'a> Emitter<'a> {
     // -- values --------------------------------------------------------------
