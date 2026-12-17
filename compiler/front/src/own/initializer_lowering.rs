@@ -434,6 +434,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if self.simple_value(expr, allow_places, allow_calls) {
             return true;
         }
+        if allow_calls && self.simple_placeholder_template(expr) {
+            return true;
+        }
         allow_calls && self.simple_owned_call(expr, allow_places)
     }
 

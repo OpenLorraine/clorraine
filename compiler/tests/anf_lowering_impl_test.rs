@@ -1591,3 +1591,63 @@ func main(): i32 { return i32(len(label)); }
     assert!(init.contains("cl_string_concat("), "{init}");
     assert!(init.contains("FreeString("), "the placeholder source is freed:\n{init}");
 }
+
+/// An owned placeholder template used only for its length in a module
+/// initializer binds and releases its concatenated result through IR.
+#[test]
+fn should_lower_owned_template_len_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitownerlen;
+import { String, stringOf } from std.text;
+func nameOf(n: i32): String { return stringOf("v"); }
+let width: i32 = i32(len($"w {nameOf(22)}"));
+func main(): i32 { return width; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinitownerlen")
+            .expect("the template len initializer lowers to an IR function");
+        let all: Vec<&clc::ir::Statement> = function
+            .blocks
+            .iter()
+            .flat_map(|block| block.statements.iter().map(|instr| &instr.statement))
+            .collect();
+        assert!(all.iter().any(|statement| matches!(
+            statement,
+            clc::ir::Statement::ReleaseTemp(_)
+        )));
+    });
+    let scratch = ScratchDir::new("initownerlen");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitownerlen(void)");
+    assert!(init.contains("cl_string_concat("), "{init}");
+    assert!(init.contains("FreeString("), "the template result is freed:\n{init}");
+}
