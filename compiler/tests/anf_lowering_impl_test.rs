@@ -367,6 +367,57 @@ func main(): i32 {
     });
 }
 
+/// `assert` lowers to an explicit branch whose failure block calls the shim
+/// helper, without a backend `assert` special case.
+#[test]
+fn should_lower_assert_to_a_branch_calling_the_shim_helper() {
+    let source = r#"module impl.anfassert;
+func main(): i32 {
+    assert(1 > 0);
+    return 0;
+}
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .functions
+            .iter()
+            .find(|function| function.name == "main")
+            .expect("main is lowered");
+        let branches = function
+            .blocks
+            .iter()
+            .filter(|block| matches!(block.terminator, clc::ir::Terminator::Branch { .. }))
+            .count();
+        assert_eq!(branches, 1, "the assertion lowers to one branch");
+        let mut helpers = 0usize;
+        let mut legacy = 0usize;
+        for block in &function.blocks {
+            for instr in &block.statements {
+                if let clc::ir::Statement::Call { callee, .. } = &instr.statement {
+                    if callee == "cl_assert_fail" {
+                        helpers += 1;
+                    }
+                    if callee == "assert" {
+                        legacy += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(helpers, 1, "the failure block calls cl_assert_fail");
+        assert_eq!(legacy, 0, "no legacy assert intrinsic call remains");
+    });
+}
+
 /// A volatile intrinsic in a module initializer lowers to the shim helper,
 /// not to an unresolved backend intrinsic value.
 #[test]
