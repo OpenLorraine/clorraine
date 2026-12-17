@@ -236,7 +236,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// allowed when their fields and elements use those same pure forms
     /// without place reads, so their stores cannot move an existing owner.
     fn simple_initializer_for(&self, expr: &Expr, target: &Ty) -> bool {
-        if initializer_ordering_needs_legacy(expr) {
+        if initializer_ordering_needs_legacy(expr, false) {
             return false;
         }
         if target.is_fixed_array()
@@ -1308,11 +1308,14 @@ fn folded_len_literal(expr: &Expr) -> bool {
 /// later sibling is lowered, before the earlier sibling's store, so such
 /// initializers stay on the source-ordered legacy path until the shared
 /// sequencing pass lowers them.
-fn initializer_ordering_needs_legacy(expr: &Expr) -> bool {
-    fn sibling_list_needs_legacy(children: &[&Expr]) -> bool {
+fn initializer_ordering_needs_legacy(expr: &Expr, deferred: bool) -> bool {
+    if deferred {
+        return false;
+    }
+    fn sibling_list_needs_legacy(children: &[&Expr], deferred: bool) -> bool {
         let mut seen_effect = false;
         for child in children {
-            if initializer_ordering_needs_legacy(child) {
+            if initializer_ordering_needs_legacy(child, deferred) {
                 return true;
             }
             if seen_effect && expr_has_runtime_check(child) {
@@ -1326,42 +1329,45 @@ fn initializer_ordering_needs_legacy(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::StructLiteral { fields, .. } => {
             let children: Vec<&Expr> = fields.iter().map(|field| &field.value).collect();
-            sibling_list_needs_legacy(&children)
+            sibling_list_needs_legacy(&children, deferred)
         }
         ExprKind::ArrayLiteral { elements, fill } => {
             let mut children: Vec<&Expr> = elements.iter().collect();
             if let Some(fill) = fill.as_deref() {
                 children.push(fill);
             }
-            sibling_list_needs_legacy(&children)
+            sibling_list_needs_legacy(&children, deferred)
         }
         ExprKind::Unary { operand, .. }
         | ExprKind::Cast { value: operand, .. }
         | ExprKind::RawCast { value: operand, .. }
-        | ExprKind::Unsafe(operand) => initializer_ordering_needs_legacy(operand),
+        | ExprKind::Unsafe(operand) => initializer_ordering_needs_legacy(operand, deferred),
         ExprKind::Binary {
             op: BinaryOp::LogicalAnd | BinaryOp::LogicalOr,
             left,
             right,
-        } => initializer_ordering_needs_legacy(left) || initializer_ordering_needs_legacy(right),
+        } => {
+            initializer_ordering_needs_legacy(left, deferred)
+                || initializer_ordering_needs_legacy(right, true)
+        }
         ExprKind::Binary { left, right, .. } => {
-            sibling_list_needs_legacy(&[left, right])
+            sibling_list_needs_legacy(&[left, right], deferred)
         }
         ExprKind::Conditional {
             condition,
             then_value,
             else_value,
         } => {
-            initializer_ordering_needs_legacy(condition)
-                || initializer_ordering_needs_legacy(then_value)
-                || initializer_ordering_needs_legacy(else_value)
+            initializer_ordering_needs_legacy(condition, deferred)
+                || initializer_ordering_needs_legacy(then_value, true)
+                || initializer_ordering_needs_legacy(else_value, true)
         }
-        ExprKind::Member { base, .. } => initializer_ordering_needs_legacy(base),
-        ExprKind::Index { base, index } => sibling_list_needs_legacy(&[base, index]),
+        ExprKind::Member { base, .. } => initializer_ordering_needs_legacy(base, deferred),
+        ExprKind::Index { base, index } => sibling_list_needs_legacy(&[base, index], deferred),
         ExprKind::Call { callee, args, .. } => {
             let mut children: Vec<&Expr> = vec![callee];
             children.extend(args.iter().map(|arg| &arg.value));
-            sibling_list_needs_legacy(&children)
+            sibling_list_needs_legacy(&children, deferred)
         }
         ExprKind::IntrinsicCall { args, .. } => {
             let children: Vec<&Expr> = args
@@ -1371,7 +1377,7 @@ fn initializer_ordering_needs_legacy(expr: &Expr) -> bool {
                     IntrinsicArg::Type(_) => None,
                 })
                 .collect();
-            sibling_list_needs_legacy(&children)
+            sibling_list_needs_legacy(&children, deferred)
         }
         ExprKind::Template(pieces) => {
             let children: Vec<&Expr> = pieces
@@ -1381,7 +1387,7 @@ fn initializer_ordering_needs_legacy(expr: &Expr) -> bool {
                     TemplatePiece::Literal(_) => None,
                 })
                 .collect();
-            sibling_list_needs_legacy(&children)
+            sibling_list_needs_legacy(&children, deferred)
         }
         _ => false,
     }

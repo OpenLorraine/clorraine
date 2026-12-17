@@ -2080,14 +2080,14 @@ fn should_check_a_field_inside_its_branch_when_an_initializer_arm_stores_a_liter
     assert_contains(
         tag,
         &body,
-        &format!("    if (__cl_itmp0) {{\n{check}\n    __cl_itmp1.b = cl_spec_eotimpl_initarms_arr[cl_spec_eotimpl_initarms_kk];"),
+        &format!("    if (__cl_tmp0) {{\n{check}\n    __cl_tmp2 = cl_spec_eotimpl_initarms_arr[cl_spec_eotimpl_initarms_kk];\n    __cl_tmp1.b = __cl_tmp2;"),
     );
     // A conditional array field checks its element on the chosen branch,
     // after the earlier element's call.
     assert_contains(
         tag,
         &body,
-        &format!("    if (cl_spec_eotimpl_initarms_flag) {{\n    __cl_itmp2.xs[0] = cl_spec_eotimpl_initarms_say(1);\n{check}\n    __cl_itmp2.xs[1] = cl_spec_eotimpl_initarms_arr[cl_spec_eotimpl_initarms_kk];"),
+        &format!("    if (cl_spec_eotimpl_initarms_flag) {{\n    cl_spec_eotimpl_initarms_q.xs[0] = cl_spec_eotimpl_initarms_say(1);\n{check}\n    cl_spec_eotimpl_initarms_q.xs[1] = cl_spec_eotimpl_initarms_arr[cl_spec_eotimpl_initarms_kk];"),
     );
     assert_eq!(body.matches("cl_trap(\"E11211\"").count(), 2, "{tag}: check count:\n{body}");
 }
