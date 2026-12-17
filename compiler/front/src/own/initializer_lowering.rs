@@ -183,9 +183,23 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 then_value,
                 else_value,
             } => {
+                let owned_branches = allow_calls
+                    && self
+                        .recorded_ty(expr)
+                        .is_some_and(|ty| !ty.nullable);
                 self.simple_value(condition, allow_places, allow_calls)
-                    && self.simple_value(then_value, allow_places, allow_calls)
-                    && self.simple_value(else_value, allow_places, allow_calls)
+                    && self.simple_branch_value(
+                        then_value,
+                        allow_places,
+                        allow_calls,
+                        owned_branches,
+                    )
+                    && self.simple_branch_value(
+                        else_value,
+                        allow_places,
+                        allow_calls,
+                        owned_branches,
+                    )
             }
             ExprKind::Unsafe(inner) => self.simple_value(inner, allow_places, allow_calls),
             ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => {
@@ -269,6 +283,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             _ => false,
         }
+    }
+
+    /// True for a conditional arm: a simple value or, for a non-nullable
+    /// conditional, a simple owned call whose temporary the enclosing full
+    /// expression releases.
+    fn simple_branch_value(
+        &self,
+        expr: &Expr,
+        allow_places: bool,
+        allow_calls: bool,
+        allow_owned: bool,
+    ) -> bool {
+        self.simple_value(expr, allow_places, allow_calls)
+            || (allow_owned && self.simple_owned_call(expr, allow_places))
     }
 
     /// True for an aggregate field or element: a side-effect-free value that

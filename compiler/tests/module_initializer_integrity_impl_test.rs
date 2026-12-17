@@ -563,21 +563,30 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("armrelease", source);
-    let then_store = "if (__cl_itmp0) { __cl_itmp1 = cl_std_text_stringOf(cl_str(\"a\")); }";
-    let else_store = "if (!__cl_itmp0) { __cl_itmp2 = cl_std_text_stringOf(cl_str(\"bb\")); }";
-    assert_contains("armrelease", &emitted, then_store);
-    assert_contains("armrelease", &emitted, else_store);
-    let else_release = "    if (__cl_itmp2) { FreeString(__cl_itmp2); }";
-    let then_release = "    if (__cl_itmp1) { FreeString(__cl_itmp1); }";
-    let else_at = emitted
-        .find(else_release)
-        .unwrap_or_else(|| panic!("armrelease: the second arm's release is missing"));
-    let then_at = emitted
-        .find(then_release)
-        .unwrap_or_else(|| panic!("armrelease: the first arm's release is missing"));
+    assert_contains(
+        "armrelease",
+        &emitted,
+        "if (cl_spec_mii_impl_armrelease_c) {",
+    );
+    assert_contains(
+        "armrelease",
+        &emitted,
+        "__cl_owned0 = cl_std_text_stringOf(cl_str(\"a\"));",
+    );
+    assert_contains(
+        "armrelease",
+        &emitted,
+        "__cl_owned0 = cl_std_text_stringOf(cl_str(\"bb\"));",
+    );
+    let after_store = emitted
+        .split("cl_spec_mii_impl_armrelease_g = (i32)((cl_string_view(__cl_owned0)).len);")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}\n").next())
+        .expect("the arm store is emitted inside the init function");
     assert!(
-        else_at < then_at,
-        "armrelease: the releases do not run in reverse creation order"
+        after_store.contains("if (__cl_owned0) { FreeString(__cl_owned0); }")
+            && after_store.contains("__cl_owned0 = NULL;"),
+        "armrelease: the chosen arm's owner releases once after the store:\n{after_store}"
     );
 }
 
