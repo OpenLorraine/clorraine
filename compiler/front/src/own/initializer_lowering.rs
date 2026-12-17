@@ -67,6 +67,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     || self.is_lend_capable_ty(&value_ty)
                     || self.full_expression_carries_view(value));
             let lowered = self.lower_value(value);
+            let mut consume_conditional_view = false;
+            let lowered = if self.sema.table.stores_view_storage(&ty)
+                && matches!(lowered.kind, ValueKind::Conditional { .. })
+                && self.conditional_has_ownerless_projection_arm(&lowered)
+                && self.conditional_projection_root_owns_residual(&lowered)
+            {
+                consume_conditional_view = true;
+                self.consume_conditional_projection(lowered)
+            } else {
+                lowered
+            };
             let lowered = self.bind_member_receiver(lowered);
             let lowered = self.ensure_projection_lvalue(lowered);
             let lowered = if matches!(lowered.kind, ValueKind::Conditional { .. })
@@ -112,6 +123,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             });
             if let Some(place) = member_move_out {
                 self.emit(Statement::MoveOut { place });
+                view_carrying = false;
+            }
+            if consume_conditional_view {
                 view_carrying = false;
             }
             self.drain_full_expression(owner_floor, view_carrying);
@@ -452,6 +466,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     ) -> bool {
         self.simple_value(expr, allow_places, allow_calls)
             || (allow_owned && self.simple_owned_call(expr, allow_places))
+            || (allow_owned
+                && matches!(&expr.kind, ExprKind::Member { base, .. }
+                    if self.simple_owned_call(base, true)))
     }
 
     /// True for an aggregate field or element: a side-effect-free value that

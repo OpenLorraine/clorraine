@@ -2500,3 +2500,67 @@ func main(): i32 { return i32(len(s)) - 2; }
     assert!(init.contains("__cl_tmp0 = cl_impl_anfinittmplcall_next();"), "{init}");
     assert!(init.contains("cl_str_part_i32((i32)(__cl_tmp0))"), "{init}");
 }
+
+/// A nullable member projection in one conditional arm lowers through the IR
+/// initializer path, binding the fresh root under the arm guard and moving the
+/// selected member into a retained view temporary.
+#[test]
+fn should_lower_fresh_member_arm_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitmemberarm;
+import { String, stringOf } from std.text;
+struct Box { name: String?; other: String?; }
+func mkBox(has: bool): Box {
+    if (has) { return Box { name: stringOf("ab"), other: stringOf("zz") }; }
+    return Box { name: null, other: stringOf("cd") };
+}
+let c: bool = true;
+let s: str? = c ? mkBox(true).name : stringOf("xy");
+func main(): i32 {
+    if (s == null) { return 9; }
+    return i32(len(s)) - 2;
+}
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        assert!(
+            ownership
+                .initializer_functions
+                .contains_key("impl.anfinitmemberarm"),
+            "the fresh member-arm initializer lowers to an IR function"
+        );
+    });
+    let scratch = ScratchDir::new("initmemberarm");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitmemberarm(void)");
+    assert!(init.contains("__cl_tmp1 = cl_impl_anfinitmemberarm_mkBox(1);"), "{init}");
+    assert!(init.contains("__cl_tmp2 = __cl_tmp1.name;"), "{init}");
+    assert!(init.contains("__cl_tmp1.name = NULL;"), "{init}");
+    assert!(init.contains("if (__cl_tmp1.other) { FreeString(__cl_tmp1.other); }"), "{init}");
+}

@@ -1573,26 +1573,54 @@ func main(): i32 {
     assert_contains(
         "nullguardmemberarm",
         &emitted,
-        "bool __cl_itmp0 = cl_spec_miiimpl_nullguardmemberarm_c;",
+        "bool __cl_tmp0 = 0;",
     );
     assert_contains(
         "nullguardmemberarm",
         &emitted,
-        "if (__cl_itmp0) { __cl_itmp1 = cl_spec_miiimpl_nullguardmemberarm_mkBox(1); }",
+        "__cl_tmp0 = cl_spec_miiimpl_nullguardmemberarm_c;",
     );
     assert_contains(
         "nullguardmemberarm",
         &emitted,
-        "cl_spec_miiimpl_nullguardmemberarm_s = (__cl_itmp0 ? (__cl_itmp1.name ? cl_string_view(__cl_itmp1.name) : cl_zero_ClStr()) : cl_string_view(cl_std_text_stringOf(cl_str(\"xy\"))));",
+        "if (__cl_tmp0) {",
     );
     assert_contains(
         "nullguardmemberarm",
         &emitted,
-        "__cl_itmp1.name = NULL;",
+        "__cl_tmp1 = cl_spec_miiimpl_nullguardmemberarm_mkBox(1);",
+    );
+    assert_contains(
+        "nullguardmemberarm",
+        &emitted,
+        "__cl_tmp2 = __cl_tmp1.name;",
+    );
+    assert_contains(
+        "nullguardmemberarm",
+        &emitted,
+        "__cl_tmp1.name = NULL;",
+    );
+    assert_contains(
+        "nullguardmemberarm",
+        &emitted,
+        "cl_spec_miiimpl_nullguardmemberarm_s = (__cl_tmp3 ? cl_string_view(__cl_tmp3) : cl_zero_ClStr());",
     );
     assert!(
         !emitted.contains("cl_string_view(cl_spec_miiimpl_nullguardmemberarm_mkBox(1).name)"),
         "nullguardmemberarm: the arm must not re-call the root; emitted C:\n{emitted}"
+    );
+    let after_store = emitted
+        .split("cl_spec_miiimpl_nullguardmemberarm_s = (__cl_tmp3 ? cl_string_view(__cl_tmp3) : cl_zero_ClStr());")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}\n").next())
+        .expect("the member-arm store is emitted inside the init function");
+    assert!(
+        after_store.contains("if (__cl_tmp1.other) { FreeString(__cl_tmp1.other); }"),
+        "nullguardmemberarm: the root's un-moved fields release after the store:\n{after_store}"
+    );
+    assert!(
+        !after_store.contains("FreeString(__cl_tmp2)") && !after_store.contains("FreeString(__cl_tmp3)"),
+        "nullguardmemberarm: the retained view backing is not released:\n{after_store}"
     );
 }
 
