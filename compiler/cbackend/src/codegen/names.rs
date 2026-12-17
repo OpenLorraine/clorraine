@@ -502,6 +502,7 @@ fn is_listed_c_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     #[test]
     fn the_reserved_word_tables_are_sorted_unique_and_disjoint() {

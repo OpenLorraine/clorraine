@@ -373,6 +373,7 @@ pub(super) fn projected_conditional_base(value: &Value) -> Option<&Value> {
 #[cfg(test)]
 mod guard_free_constant_tests {
     use super::*;
+    use clc_front::backend::ast::BinaryOp;
 
     fn int() -> Value {
         Value::new(Ty::i32_ty(), ValueKind::Int(1))

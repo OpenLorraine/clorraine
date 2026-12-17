@@ -118,4 +118,6 @@ enum ProjectionAccessor {
 
 
 pub(in crate::codegen) use struct_units::StructUnit;
+#[cfg(feature = "test-support")]
+pub(in crate::codegen) use struct_units::order_struct_units;
 pub(in crate::codegen) use init_helpers::{init_operand_is_pure, init_source_position};

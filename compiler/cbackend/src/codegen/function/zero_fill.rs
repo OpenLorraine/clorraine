@@ -99,7 +99,7 @@ pub(super) fn nested_zero_fill(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clc_front::backend::ast::ScalarType;
+    use clc_front::backend::ast::{ScalarType, UnaryOp};
     use clc_front::backend::ir::Value;
 
     /// An `i32` literal value.
