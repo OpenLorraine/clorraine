@@ -1607,11 +1607,11 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("voidassert", source);
-    assert_contains("voidassert", &emitted, "if (!(0)) cl_trap(\"E11213\", \"assertion failed\");");
+    assert_contains("voidassert", &emitted, "if (!(0)) cl_assert_fail();");
     // The lifted body's own tail carries the bare return: the first trap is
     // followed by the void function's `return;`, not `return 0;`.
     let trap_at = emitted
-        .find("if (!(0)) cl_trap(\"E11213\", \"assertion failed\");")
+        .find("if (!(0)) cl_assert_fail();")
         .expect("voidassert: the trap is missing");
     assert!(
         emitted[trap_at..].contains("    return;"),
@@ -1629,9 +1629,9 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("voidblock", block);
-    assert_contains("voidblock", &emitted, "if (!(0)) cl_trap(\"E11213\", \"assertion failed\");");
+    assert_contains("voidblock", &emitted, "if (!(0)) cl_assert_fail();");
     let trap_at = emitted
-        .find("if (!(0)) cl_trap(\"E11213\", \"assertion failed\");")
+        .find("if (!(0)) cl_assert_fail();")
         .expect("voidblock: the trap is missing");
     assert!(
         emitted[trap_at..].contains("    return;"),
@@ -1655,7 +1655,7 @@ func main(): i32 {
         first, second,
         "reemitvoidlambda: the program re-emitted differently"
     );
-    assert_contains("reemitvoidlambda", &first, "if (!(0)) cl_trap(\"E11213\", \"assertion failed\");");
+    assert_contains("reemitvoidlambda", &first, "if (!(0)) cl_assert_fail();");
 }
 
 /// A void lambda's expression body releases the owned temporary it made.

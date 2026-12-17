@@ -770,7 +770,7 @@ fn should_test_the_condition_after_evaluating_the_message_when_lowering_assert()
     let body = order_body(&emitted, "assertOrder");
     let condition = body.find("__cl_tmp0 = (cl_spec_eotimpl_order_counter == 0);").expect("the pinned condition");
     let message = body.find("cl_spec_eotimpl_order_next();").expect("the message's call");
-    let test = body.find("if (!(__cl_tmp0)) cl_trap(\"E11213\"").expect("the assertion test");
+    let test = body.find("if (!(__cl_tmp0)) cl_assert_fail();").expect("the assertion test");
     assert!(condition < message && message < test, "{tag}: condition, message, then test:\n{body}");
     // The message's owned text is released on the passing path too.
     assert!(body.matches("if (__cl_tmp2) { FreeString(__cl_tmp2); }").count() >= 2, "{tag}:\n{body}");

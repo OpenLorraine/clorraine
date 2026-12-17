@@ -283,7 +283,7 @@ Statement::StorePointer { pointer, value } => {
                     self.emit_guards(condition);
                     let condition_c = self.value(condition);
                     self.push(&format!(
-                        "    if (!({condition_c})) cl_trap(\"E11213\", \"assertion failed\");"
+                        "    if (!({condition_c})) cl_assert_fail();"
                     ));
                 }
             }

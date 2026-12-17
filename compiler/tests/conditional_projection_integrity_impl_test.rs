@@ -939,7 +939,7 @@ fn should_keep_the_untouched_discard_shapes_byte_identical() {
     );
     assert_contains(tag, &first, "if (__cl_tmp0) { FreeString(__cl_tmp0); }");
     assert_contains(tag, &first, "(void)((cl_string_view(s)).len);");
-    assert_contains(tag, &first, "cl_trap(\"E11213\", \"assertion failed\");");
+    assert_contains(tag, &first, "cl_assert_fail();");
 }
 
 /// A view-typed conditional over an owned `String` member.

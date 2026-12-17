@@ -1249,6 +1249,15 @@ static inline void cl_trap(const char *code, const char *message)
     exit(20);
 }
 
+/* Abort on a failed source assertion.
+ *
+ * The assertion condition is evaluated at its call site; this helper only
+ * reports the fixed runtime fault, matching the other trap helpers. */
+static inline void cl_assert_fail(void)
+{
+    cl_trap("E11213", "assertion failed");
+}
+
 /* The byte length of a NUL-terminated C string. The pointer forms of a panic
  * message keep printing their text through the length-based runtime. */
 static inline unsigned long cl_cstring_len(const char *text)
