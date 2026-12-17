@@ -1,7 +1,7 @@
 # RD-03: A-normal-form lowering and runtime checks in the IR (G3)
 
 > **Document**: RD-03-anf-lowering.md
-> **Status**: Draft (revised after preflight iterations 1–3) — the AR-04 ruling and the AR-23 size spike come before this RD's plan
+> **Status**: Draft (revised after preflight iterations 1–3) — AR-04 ruled by the owner 2026-12-17; the AR-23 size spike remains before this RD's plan
 > **Created**: 2026-12-12
 > **Project**: Clorraine — IR as the backend contract (#147)
 > **Depends On**: RD-02
@@ -13,7 +13,7 @@
 
 IR expressions are still trees (`Call`, `Binary`, `Conditional`, `Template`, `Closure`, `ClosureCall`, `Intrinsic`), and the backend still decides the runtime guards (index, division, float conversion; `codegen/guards.rs`), so evaluation order, guards and the C shape of effectful expressions are settled in the backend. G3 sequences every effectful subexpression into an IR temporary in source order (spec 04 §3), lowers templates, closures and intrinsics in the IR, and makes the runtime checks IR statements (AR-18). Unlike G1 and G2, G3 may change emitted C where it sequences effects (AR-05), and fixes the order defects deferred to it.
 
-> **⏸ Open owner ruling (AR-04, widened by AR-18):** how spec/17-codegen.md §2 states the A-normal-form statement set (a runtime-check statement; temporaries as `assign`) and how §11's "one source statement maps to one emitted statement" applies to sequenced temporaries. Ruled before this RD's `make-plan`.
+> **§2/§11 ruling (AR-04, resolved by the owner 2026-12-17):** `spec/17-codegen.md` §2 adds a `check` runtime-check statement (E11210–E11212; abort before the guarded operation without the cleanup ladder) and states that A-normal-form temporaries are ordinary IR places written with `assign` and released by explicit `drop`. §11 maps one source statement to one source line: the sequenced temporaries and checks are attributed to that line.
 
 ---
 
@@ -22,7 +22,7 @@ IR expressions are still trees (`Call`, `Binary`, `Conditional`, `Template`, `Cl
 ### Must Have
 - [ ] After lowering, no IR expression contains a call, an update (`++`/`--`), an assignment or another effect except as the whole right-hand side of a statement; effects appear in source order (spec 04 §3, including compound assignment's single target evaluation, §4). (L)
 - [ ] Templates, closures (with captures) and intrinsics are lowered to plain IR statements and values; the backend has no template, closure or intrinsic lowering of its own. (L)
-- [ ] **Runtime checks** (AR-18): index, division and conversion guards (E11210–E11212) are IR statements (form per AR-04); the backend makes no guard decision. (L)
+- [ ] **Runtime checks** (AR-18, AR-04): index, division and conversion guards (E11210–E11212) are `check` IR statements; the backend makes no guard decision. (L)
 - [ ] The IR verifier (RD-02) gains the invariant "effects only at statement level". (S)
 - [ ] **Output** (AR-05, AR-18): corpus goldens, run-test outputs, `make differential`, fuzzer seed goldens and FS-UAE gate lines are unchanged; program output changes only for listed programs that break spec 04 §3 or §9 today — at least #128 (struct-literal field order), #132 (raw-dereference argument order) and #133 (a discarded index skips its bounds fault) — each with a test. (M)
 - [ ] Emitted C may change where effects are sequenced; affected implementation-test pins are rewritten in G3 only, each with the reason; spec-test C fragments are preserved, and any spec-test change needs the owner's ruling per case, listed in the plan before execution (AR-16). (M)
@@ -31,7 +31,7 @@ IR expressions are still trees (`Call`, `Binary`, `Conditional`, `Template`, `Cl
 - [ ] The facade loses the accessors tagged RD-03 (order and lowering decisions). (S)
 - [ ] **Batch triage** (like AR-06): the G3 plan snapshots the G3-batch issues at its baseline (at least #128, #132, #133) and closes each with a test or re-batches it with a reason. (S)
 
-- [ ] **Size spike** (AR-23): before the plan, a spike measures m68k GCC and vbcc text size of full sequencing on the benchmarks (today `own/sequencing.rs` pins operands only where order is observable); the result feeds the plan and the AR-04 ruling. (S)
+- [ ] **Size spike** (AR-23): before the plan, a spike measures m68k GCC and vbcc text size of full sequencing on the benchmarks (today `own/sequencing.rs` pins operands only where order is observable); the result feeds the plan. (S)
 
 ### Should Have
 - [ ] None beyond the Must list.
@@ -66,7 +66,7 @@ IR expressions are still trees (`Call`, `Binary`, `Conditional`, `Template`, `Cl
 | Emitted C | Byte-identical until G4; may change under guards | May change under guards | Temporaries are the point of ANF | AR-05 |
 | Output rule | Every output unchanged; goldens unchanged with listed fixes | Goldens unchanged, listed fixes | #128/#132/#133 must change | AR-18 |
 | Runtime checks | Leave in backend; IR statements | IR statements | #147 boundary | AR-18 |
-| §2/§11 ruling | Rule now; defer | Defer to this RD's plan | Only G3 needs it | AR-04 |
+| §2/§11 ruling | Rule now; defer | Ruled 2026-12-17: `check` statement, temporaries as `assign`, one source statement → one source line | Spec 17 §2/§11 updated before the plan | AR-04 |
 | Spec-test C | Rewrite; preserve with rulings | Preserve; per-case ruling | Spec tests are the oracle | AR-16 |
 
 ---

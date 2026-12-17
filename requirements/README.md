@@ -1,7 +1,7 @@
 # Clorraine compiler — Requirements Documents
 
 > **Project**: Clorraine — the IR as the C backend's only contract (#147, gate batches G1–G4)
-> **Status**: Complete — [preflight passed with notes](00-preflight-report.md); owner subsequently resolved AR-14 for RD-02. Remaining decisions: AR-04 after the AR-23 spike (before RD-03's plan), AR-19 a/b (before RD-04's plan).
+> **Status**: Complete — [preflight passed with notes](00-preflight-report.md); owner subsequently resolved AR-14 for RD-02 and AR-04 for RD-03. Remaining decisions: AR-19 a/b (before RD-04's plan); the AR-23 size spike remains before RD-03's plan.
 > **Created**: 2026-12-12
 > **Architecture**: std-only Rust workspace (`clc`, `clc-front`, `clc-cbackend`), emitting one C99 translation unit per program for four profiles
 > **CodeOps Artifact Schema**: 1
@@ -74,7 +74,7 @@ RD-01 (G1 boundary) → RD-02 (G2 drops) → RD-03 (G3 ANF) → RD-04 (G4 printe
 | Generic instances | Lower once, specialize in the IR and share immutable structure where practical (AR-14) | The verifier and emitter consume the same concrete cleanup actions |
 | Verifier | Debug assertions; internal error on violation; spec 17 "zero is empty" model (AR-10, AR-21) | No release cost; in debug and test builds a broken invariant never becomes C |
 | G3 emitted C | May change under the 1% guard and unchanged program output (AR-05) | Temporaries are the point of ANF |
-| §2/§11 ruling | Deferred to RD-03's plan (AR-04) | Only G3 adds statements |
+| §2/§11 ruling | Ruled 2026-12-17: `check` runtime-check statement, temporaries as `assign`, one source statement maps to one source line (AR-04) | G3's ANF contract; spec 17 §2/§11 updated before the plan |
 | Spec-test C fragments | Preserved; per-case owner ruling (AR-16) | Spec tests are the oracle |
 | vbcc | Size metric in the 1% guard from G2 (AR-17) | AR-05 relies on it |
 

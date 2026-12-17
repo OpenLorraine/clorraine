@@ -39,16 +39,26 @@ the two passes cannot disagree about ownership. The statements are:
 | `move` | Transfer an owned value: copy plus zero the source (section 5) |
 | `borrow` | Begin a loan over a place (checker only; no runtime code) |
 | `call` | Invoke a func or an intrinsic |
+| `check` | Abort with the registered runtime error (E11210–E11212) when its fault condition holds, before the guarded operation; no cleanup ladder runs |
 | `drop` | Release an owned place |
 | `return` | Leave the func with a value or a view |
 | `branch` | Conditional control flow |
 | `switch` | C-exact multi-way branch with fallthrough |
 | `defer` | A registered cleanup entry that joins the ladder in the scope that registered it |
 
+Every effectful subexpression is sequenced in source order before lowering
+ends ([Ch 04](04-expressions.md) section 3): calls, updates, templates,
+closures and intrinsics are the whole right-hand side of a statement, and no
+effect remains nested inside another expression. A sequenced result is a
+compiler temporary: an ordinary IR place written with `assign` (or `move` when
+ownership transfers) and released by an explicit `drop`; there is no separate
+temporary-declaration statement. Temporaries drop at the end of their source
+statement in reverse creation order (D5).
+
 Every owned place carries an explicit `drop` on **every path that leaves its
-scope**. The IR makes drops and defers explicit; the emitter translates them and
-never re-discovers them, so an ownership decision cannot silently become a leak
-or a double release.
+scope**. The IR makes drops, defers and runtime checks explicit; the emitter
+translates them and never re-discovers them, so an ownership or check decision
+cannot silently become a leak, a double release or a skipped trap.
 
 ## 3. Mapping
 
@@ -348,10 +358,14 @@ ladder, like `panic` (E4); no profile disables these checks (T12). Codes:
 
 * `#line N "file.clo"` precedes each emitted statement, mapping it to its
   Clorraine source line.
-* One source statement maps to one emitted statement. The emitter never splits or
-  merges statements across mapped lines.
-* Inserted cleanup (drops, defers, trap checks) is attributed to the scope's
-  closing line, or to the guarded statement for a trap check, so stepping does
+* One source statement maps to **one source line**. A-normal-form lowering may
+  expand it into a sequence of emitted statements (temporary stores, runtime
+  checks, and the operation itself); every one of them is attributed to that
+  source line, so `#line N` may repeat before them. The emitter never spreads
+  one source statement over several source lines or merges distinct source
+  statements onto one line.
+* Generated cleanup (drops and defers) is attributed to the scope's closing
+  line, and a runtime check to the guarded statement's line, so stepping does
   not enter generated code.
 * Same source, same profile, same flags produce **byte-identical C**: stable
   symbol names, stable temporary numbering, stable drop order, no timestamps and
