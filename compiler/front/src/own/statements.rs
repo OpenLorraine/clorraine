@@ -373,7 +373,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// checks run before the assertion statement, and the condition's must
     /// run before them). Each message then runs as a discarded expression
     /// (its runtime checks, its effects, and the release of an owned result),
-    /// and the assertion tests the condition last.
+    /// and the assertion tests the condition last. The test is an explicit
+    /// branch whose failure block calls the `cl_assert_fail` shim helper, so
+    /// the backend renders an ordinary call instead of a special intrinsic.
     fn emit_assert(&mut self, condition: Option<Value>, pin: bool, messages: &[&'a Expr]) {
         let condition = condition.map(|value| {
             let pin = pin || (!messages.is_empty() && crate::ir::value_needs_guards(&value));
@@ -386,13 +388,35 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         for message in messages {
             self.lower_discarded_with(message, true);
         }
+        let Some(condition) = condition else {
+            return;
+        };
+        let ty = condition.ty.clone();
+        let failed = Value::new(
+            ty,
+            ValueKind::Unary {
+                op: UnaryOp::Not,
+                operand: Box::new(condition),
+            },
+        );
+        let fail_block = self.new_block();
+        let join = self.new_block();
+        self.terminate(Terminator::Branch {
+            condition: failed,
+            on_true: fail_block,
+            on_false: join,
+            shape: BranchShape::If { join },
+        });
+        self.switch_to(fail_block);
         self.emit(Statement::Call {
-            callee: "assert".to_owned(),
+            callee: "cl_assert_fail".to_owned(),
             type_args: Vec::new(),
-            args: condition.into_iter().collect(),
+            args: Vec::new(),
             receiver: None,
             result: None,
         });
+        self.terminate(Terminator::Goto(join));
+        self.switch_to(join);
     }
 
     /// Emits `panic` with its already lowered arguments.

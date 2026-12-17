@@ -274,19 +274,9 @@ Statement::StorePointer { pointer, value } => {
         receiver: Option<&ir::Value>,
         result: Option<&Place>,
     ) {
-        // `assert` and `panic` are the intrinsics only as free calls; a call
-        // with a receiver is a callable field of that name.
+        // `panic` is the intrinsic only as a free call; a call with a
+        // receiver is a callable field of that name.
         match callee {
-            "assert" if receiver.is_none() => {
-                self.emit_line_directive(span);
-                if let Some(condition) = args.first() {
-                    self.emit_guards(condition);
-                    let condition_c = self.value(condition);
-                    self.push(&format!(
-                        "    if (!({condition_c})) cl_assert_fail();"
-                    ));
-                }
-            }
             "panic" if receiver.is_none() => {
                 self.emit_line_directive(span);
                 self.emit_panic(args.first());

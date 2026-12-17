@@ -201,6 +201,15 @@ fn assert_contains(tag: &str, text: &str, needle: &str) {
     );
 }
 
+/// Removes `#line` directives so tests can match multi-line C statements.
+fn without_line_directives(emitted: &str) -> String {
+    emitted
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("#line"))
+        .collect::<Vec<&str>>()
+        .join("\n")
+}
+
 /// Asserts the text does not contain a superseded fragment.
 fn assert_absent(tag: &str, text: &str, needle: &str) {
     assert!(
@@ -1606,12 +1615,16 @@ func main(): i32 {
     return 0;
 }
 "#;
-    let emitted = emit_host("voidassert", source);
-    assert_contains("voidassert", &emitted, "if (!(0)) cl_assert_fail();");
+    let emitted = without_line_directives(&emit_host("voidassert", source));
+    assert_contains(
+        "voidassert",
+        &emitted,
+        "if (!(0)) {\n    cl_assert_fail();\n    }",
+    );
     // The lifted body's own tail carries the bare return: the first trap is
     // followed by the void function's `return;`, not `return 0;`.
     let trap_at = emitted
-        .find("if (!(0)) cl_assert_fail();")
+        .find("if (!(0)) {\n    cl_assert_fail();\n    }")
         .expect("voidassert: the trap is missing");
     assert!(
         emitted[trap_at..].contains("    return;"),
@@ -1628,10 +1641,14 @@ func main(): i32 {
     return 0;
 }
 "#;
-    let emitted = emit_host("voidblock", block);
-    assert_contains("voidblock", &emitted, "if (!(0)) cl_assert_fail();");
+    let emitted = without_line_directives(&emit_host("voidblock", block));
+    assert_contains(
+        "voidblock",
+        &emitted,
+        "if (!(0)) {\n    cl_assert_fail();\n    }",
+    );
     let trap_at = emitted
-        .find("if (!(0)) cl_assert_fail();")
+        .find("if (!(0)) {\n    cl_assert_fail();\n    }")
         .expect("voidblock: the trap is missing");
     assert!(
         emitted[trap_at..].contains("    return;"),
@@ -1655,7 +1672,12 @@ func main(): i32 {
         first, second,
         "reemitvoidlambda: the program re-emitted differently"
     );
-    assert_contains("reemitvoidlambda", &first, "if (!(0)) cl_assert_fail();");
+    let first = without_line_directives(&first);
+    assert_contains(
+        "reemitvoidlambda",
+        &first,
+        "if (!(0)) {\n    cl_assert_fail();\n    }",
+    );
 }
 
 /// A void lambda's expression body releases the owned temporary it made.

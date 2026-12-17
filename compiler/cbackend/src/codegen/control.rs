@@ -493,8 +493,10 @@ impl<'a> Emitter<'a> {
         let mut inner = stop.clone();
         inner.insert(join);
         self.emit_flow(function, on_true, &inner, ctx);
-        self.push("    } else {");
-        self.emit_flow(function, on_false, &inner, ctx);
+        if on_false != join {
+            self.push("    } else {");
+            self.emit_flow(function, on_false, &inner, ctx);
+        }
         self.push("    }");
     }
 
