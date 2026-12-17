@@ -5,26 +5,29 @@
 
 | Path | Verdict | Reason | Lines | Date |
 |------|---------|--------|-------|------|
-| compiler/front/src/backend/ALLOWLIST | keep-whole | one exact facade inventory compared as a whole by the boundary and drop-authority audits | 1316 | 2026-12-16 |
-| compiler/front/src/ir.rs | keep-whole | core graph schema and builder enforce one block/terminator contract; specialization records live in focused child modules | 976 | 2026-12-15 |
-| compiler/front/src/ir/actions.rs | keep-whole | the planner's public operation, recipe, arm and field-range types plus the entry walk; each decision family already lives in ir/actions/ submodules | 1220 | 2026-12-16 |
-| compiler/front/src/ir/actions/conditionals.rs | keep-whole | one conditional planner: arm plans, consumed ranges and saves share the same arm walk | 721 | 2026-12-16 |
+| compiler/front/src/backend/ALLOWLIST | keep-whole | one exact facade inventory compared as a whole by the boundary and drop-authority audits | 1349 | 2026-12-17 |
+| compiler/front/src/ir.rs | keep-whole | core graph schema and builder enforce one block/terminator contract; specialization records live in focused child modules | 1089 | 2026-12-17 |
+| compiler/front/src/ir/actions.rs | keep-whole | the planner's public operation, recipe, arm and field-range types plus the entry walk; each decision family already lives in ir/actions/ submodules | 1370 | 2026-12-17 |
+| compiler/front/src/ir/actions/conditionals.rs | keep-whole | one conditional planner: arm plans, consumed ranges and saves share the same arm walk | 722 | 2026-12-17 |
 | compiler/front/src/ir/actions/initializers.rs | keep-whole | the initializer plan's public records and slot registry; the walk, literals and type arguments already live in child modules | 823 | 2026-12-16 |
 | compiler/front/src/ir/actions/initializers/walk.rs | keep-whole | one initializer evaluation walk in source order; literal and lowering helpers already live in walk/ children | 793 | 2026-12-16 |
 | compiler/front/src/ir/verify/init_exprs.rs | keep-whole | the independent initializer obligation walk; settle and leak exemptions already live in init_exprs/ submodules | 729 | 2026-12-15 |
+| compiler/front/src/own/generics.rs | keep-whole | pre-existing legacy generic walker; G3 changes only the new Check/IsNaN arm; split follow-up is deferred per the recorded plan scope | 1666 | 2026-12-17 |
+| compiler/front/src/own/instance_check.rs | keep-whole | pre-existing legacy instance checker; G3 edits only the new Check/IsNaN arm; split follow-up is deferred per the recorded plan scope | 5356 | 2026-12-17 |
 | compiler/front/src/own/lower/value.rs | keep-whole | one expression-lowering dispatch method plus its cast, box allocation and global const fold helpers; splitting it would extract match arms from a single function body | 1054 | 2026-12-17 |
 | compiler/runtime/shim_host.c | keep-whole | One host runtime unit embedded whole into emitted C; static inline helpers the emitter includes as a single file | 740 | 2026-12-11 |
-| compiler/tests/anf_lowering_spec_test.rs | keep-whole | one complementary host behavior-oracle suite sharing its own compile/run helper; splitting would export private harness state | 332 | 2026-12-17 |
+| compiler/tests/anf_lowering_spec_test.rs | keep-whole | one complementary host behavior-oracle suite sharing its own compile/run helper; splitting would export private harness state | 356 | 2026-12-17 |
 | compiler/tests/approved_corrections_spec_test.rs | keep-whole | one runtime oracle per approved correction sharing the counted-handle fixture and both-helper-mode runner | 4063 | 2026-12-16 |
 | compiler/tests/cleanup_shapes_runtime_spec_test.rs | keep-whole | one runtime-control oracle for the cleanup shapes sharing the compile, strict-build, sanitizer and expectation harness across profiles | 2906 | 2026-12-15 |
 | compiler/tests/concrete_actions_impl_test.rs | keep-whole | implementation checks of the planner's records against one shared program-planning harness | 1333 | 2026-12-16 |
 | compiler/tests/concrete_actions_spec_test.rs | keep-whole | one planner oracle: copied plan model, invariants and the helper inventory read from emitted C | 2186 | 2026-12-16 |
 | compiler/tests/concrete_actions_stores_spec_test.rs | keep-whole | one store-planning oracle sharing the copied plan model and invariant checks | 1796 | 2026-12-16 |
 | compiler/tests/concrete_instances_impl_test.rs | keep-whole | implementation checks of the prepared concrete program sharing one analysis harness | 465 | 2026-12-16 |
+| compiler/tests/determinism_spec_test.rs | keep-whole | one determinism oracle suite sharing one compile-matrix helper; splitting would duplicate private harness state | 354 | 2026-12-17 |
 | compiler/tests/drop_boundary_spec_test.rs | keep-whole | one authority check over the facade: scanner, rules and their mutation controls share the in-memory tree | 1776 | 2026-12-16 |
 | compiler/tests/eval_emission_integrity_spec_test.rs | keep-whole | one shared strict-C/run harness across many spec cases has no small-interface seam; splitting would export private harness state and touch an immutable spec oracle during the plan | 5511 | 2026-12-17 |
 | compiler/tests/evaluation_order_and_temporaries_spec_test.rs | keep-whole | one shared multi-profile compile-matrix harness across order cases has no small-interface seam; splitting would export private harness state and touch an immutable spec oracle during the plan | 4707 | 2026-12-17 |
 | compiler/tests/initializer_actions_spec_test.rs | keep-whole | one independently written oracle for initializer plans with a shared runtime and plan harness | 1440 | 2026-12-14 |
-| compiler/tests/ir_verifier_impl_test.rs | keep-whole | determinism, bounded-work and entry-point controls sharing one program builder | 399 | 2026-12-15 |
-| compiler/tests/ir_verifier_spec_test.rs | keep-whole | one independently written verifier oracle sharing the seeded-plan harness and the driver forcing controls | 1690 | 2026-12-15 |
+| compiler/tests/ir_verifier_impl_test.rs | keep-whole | determinism, bounded-work and entry-point controls sharing one program builder | 477 | 2026-12-17 |
+| compiler/tests/ir_verifier_spec_test.rs | keep-whole | one independently written verifier oracle sharing the seeded-plan harness and driver controls; splitting would export private harness state | 2067 | 2026-12-17 |
 | tools/perf/tests/test_vbcc.py | keep-whole | One specification suite for the linked vbcc text guard; its builders and measure test serve that single requirement | 410 | 2026-12-13 |

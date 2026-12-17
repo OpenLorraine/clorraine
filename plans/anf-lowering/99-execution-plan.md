@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-17 13:56
-> **Progress**: 9/38 tasks (24%)
+> **Last Updated**: 2026-12-17 15:12
+> **Progress**: 10/38 tasks (26%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `9fcd32eb` on `develop` (post-G2, #336 split, AR-04 ruling)
 > **Plan baseline**: `5061c447bb643a17543190554a93dbbb32bab568` on `develop` (recorded in `02-current-state.md`/`05-findings.md`); use it for `BASE=<plan baseline>` and `make bench-base COMMIT=<plan baseline>`
@@ -90,7 +90,7 @@ Phase 6 (acceptance/close)
 - [x] 2.2.1 Add `CheckCode`, `CheckOperands`, `Statement::Check { code, operands }`, pure `ValueKind::IsNaN` and target-expression pure values (`SizeOf`/`OffsetOf` if needed), plus `PlannedCheck`/move-fact scaffold types in `ir/actions`/new modules; update exhaustive matches/operand traversal in `ir/concrete/{sites,slots}.rs`, `ir/actions.rs`, `ir/actions/*`, `ir/verify/*`, `ir/modifies.rs`, `own/generics.rs`, `own/instance_check.rs`, `own/loops/shape.rs`, `own/lower/discards.rs`, `own/statements.rs`, `backend.rs`/`ALLOWLIST` rows/counts; keep `ir/actions`/facade compiling. ✅ (completed: 2026-12-17 13:56; Implemented and targeted tests/boundary suites pass)
 - [x] 2.2.2 Add `Invariant::NestedEffect` (including `Closure`/update/Guards/retired forms and pure check operands/planned Check decision checks) and seeds in `ir/verify/seeds_anf.rs`; update `ir/verify/tests.rs`, existing seed matches/tests and `compiler/tests/ir_verifier_*` invariant registry. **Gate default enforcement off** for ordinary compiles until the Phase-5 enable task; direct verifier/seed tests run in debug. Add the gating switch/check matching the existing `CLORRAINE_FORCE_IR_VERIFIER` debug pattern. ✅ (completed: 2026-12-17 13:56; Implemented and targeted tests/boundary suites pass)
 - [x] 2.2.3 Extend `determinism_spec_test.rs` for per-profile byte identity and add temp/CFG numbering checks; add concrete-instance planning surface (`ir/actions/checks.rs`/`lower.rs` interfaces and `BodyPlan` records) so Phase 3 can populate them; verify ST-07–ST-10 green where applicable (final invariant-enable test remains a red/gated control until Phase 5). ✅ (completed: 2026-12-17 13:56; Implemented and targeted tests/boundary suites pass)
-- [ ] 2.3.1 Add implementation tests in `ir_verifier_impl_test.rs` and run the Phase-2 checkpoint (`make gate BASE=<phase 2 baseline>`); update `05-findings.md`.
+- [x] 2.3.1 Add implementation tests in `ir_verifier_impl_test.rs` and run the Phase-2 checkpoint (`make gate BASE=<phase 2 baseline>`); update `05-findings.md`. ✅ (completed: 2026-12-17 15:12; Phase 2 gate (check, ubsan, asan, corpus-amiga, differential) and emission diff passed)
 
 **Verify (gate)**: `make gate BASE=<phase 2 baseline>`
 **Emission check**: `make emission-diff BASE=<plan baseline>` (no C change expected in Phase 2; record)
