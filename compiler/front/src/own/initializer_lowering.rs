@@ -111,6 +111,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 || matches!(&target.kind, TyKind::Handle(name) if name == "String");
             return view_target && self.simple_placeholder_template(expr);
         }
+        if matches!(target.kind, TyKind::Str | TyKind::StaticStr)
+            && self.simple_owned_call(expr, true)
+        {
+            return true;
+        }
         self.simple_value(expr, true, true)
     }
 

@@ -1715,3 +1715,60 @@ func main(): i32 { return width; }
         "a consumed fresh argument is not released by the initializer:\n{init}"
     );
 }
+
+/// An owned call result stored at a module-level `str` view lowers through
+/// the IR initializer path, retaining the backing for the view.
+#[test]
+fn should_lower_view_direct_call_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitstrcall;
+import { String, stringOf } from std.text;
+let text: str = stringOf("abc");
+func main(): i32 { return i32(len(text)); }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinitstrcall")
+            .expect("the view call initializer lowers to an IR function");
+        assert!(function.blocks[function.entry].statements.iter().any(|instr| matches!(
+            &instr.statement,
+            clc::ir::Statement::Assign { value, .. }
+                if matches!(value.kind, ValueKind::Call { .. })
+        )));
+    });
+    let scratch = ScratchDir::new("initstrcall");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitstrcall(void)");
+    assert!(
+        init.contains("cl_impl_anfinitstrcall_text = cl_string_view(cl_std_text_stringOf(cl_str(\"abc\")));"),
+        "{init}"
+    );
+}
