@@ -338,18 +338,19 @@ func main(): i32 {
     assert_contains(
         "structstorecall",
         &emitted,
-        "cl_spec_mii_impl_structstorecall_dup(__cl_itmp0);",
+        "i32 __cl_call[2] = {0};",
     );
     assert_contains(
         "structstorecall",
         &emitted,
-        "memcpy(&(__cl_itmp1.arr), &(__cl_itmp0), sizeof(__cl_itmp1.arr));",
+        "cl_spec_mii_impl_structstorecall_dup(__cl_call);",
     );
     assert_contains(
         "structstorecall",
         &emitted,
-        "cl_spec_mii_impl_structstorecall_boxed = __cl_itmp1;",
+        "memcpy(&(cl_spec_mii_impl_structstorecall_boxed.arr), &(__cl_call), sizeof(cl_spec_mii_impl_structstorecall_boxed.arr));",
     );
+    assert_contains("structstorecall", &emitted, "cl_zero(&__cl_call);");
 }
 
 /// A template at a `str` global reaches it through the view constructor.

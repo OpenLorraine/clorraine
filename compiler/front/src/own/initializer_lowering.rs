@@ -274,14 +274,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             ExprKind::StructLiteral { fields, .. } => fields
                 .iter()
-                .all(|field| self.simple_aggregate_element(&field.value, allow_calls)),
+                .all(|field| self.simple_aggregate_element(&field.value, allow_places, allow_calls)),
             ExprKind::ArrayLiteral { elements, fill } => {
                 elements
                     .iter()
-                    .all(|element| self.simple_aggregate_element(element, allow_calls))
+                    .all(|element| self.simple_aggregate_element(element, allow_places, allow_calls))
                     && fill
                         .as_deref()
-                        .is_none_or(|fill| self.simple_aggregate_element(fill, allow_calls))
+                        .is_none_or(|fill| self.simple_aggregate_element(fill, allow_places, allow_calls))
             }
             _ => false,
         }
@@ -303,8 +303,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// True for an aggregate field or element: a side-effect-free value that
     /// either reads no places or reads only copyable, non-callable storage.
-    fn simple_aggregate_element(&self, expr: &Expr, allow_calls: bool) -> bool {
+    fn simple_aggregate_element(
+        &self,
+        expr: &Expr,
+        allow_places: bool,
+        allow_calls: bool,
+    ) -> bool {
         if self.simple_value(expr, false, allow_calls) {
+            return true;
+        }
+        if allow_calls && self.simple_fixed_array_call(expr, allow_places) {
             return true;
         }
         if !self.simple_value(expr, true, allow_calls) {
@@ -320,6 +328,49 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             && self.recorded_ty(expr).is_some_and(|ty| {
                 ty.is_fixed_array() && self.sema.table.duplicable(&ty)
             })
+    }
+
+    /// True for a simple direct call returning a copyable fixed array.
+    fn simple_fixed_array_call(&self, expr: &Expr, allow_places: bool) -> bool {
+        let ExprKind::Call {
+            callee,
+            type_args,
+            args,
+        } = &expr.kind
+        else {
+            return false;
+        };
+        if !allow_places
+            || self.sema.type_casts.contains(&(expr as *const Expr as usize))
+            || matches!(callee.kind, ExprKind::Member { .. })
+            || self.is_dot_call(callee)
+        {
+            return false;
+        }
+        let Some(name) = self.callee_name(callee) else {
+            return false;
+        };
+        let (type_params, params) = match self.resolved_callee(&name) {
+            Some(Callee::User(decl)) => (&decl.type_params, &decl.params),
+            Some(Callee::Ffi(signature)) => (&signature.type_params, &signature.params),
+            _ => return false,
+        };
+        if type_args.len() != type_params.len()
+            || args.len() != params.len()
+            || params.iter().any(|param| param.mode != Mode::None)
+            || self.sema.hook_calls.contains_key(&(expr as *const Expr as usize))
+        {
+            return false;
+        }
+        if !args.iter().all(|arg| {
+            matches!(arg.marker, Mode::None)
+                && self.simple_call_argument(&arg.value, allow_places)
+        }) {
+            return false;
+        }
+        self.recorded_ty(expr).is_some_and(|ty| {
+            ty.is_fixed_array() && self.sema.table.duplicable(&ty)
+        })
     }
 
     /// Orders the module's initializer entries the way the emitter's
