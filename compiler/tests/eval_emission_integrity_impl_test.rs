@@ -199,9 +199,9 @@ func main(): i32 {
         "pin-element",
         &emitted,
         &[
-            "i32 __cl_itmp0[2] = {0};",
-            "cl_spec_eei_initelement_mk(__cl_itmp0);",
-            "cl_spec_eei_initelement_b = __cl_itmp0[1];",
+            "i32 __cl_tmp0[2] = {0};",
+            "cl_spec_eei_initelement_mk(__cl_tmp0);",
+            "cl_spec_eei_initelement_b = __cl_tmp0[1];",
         ],
     );
 }
@@ -437,11 +437,8 @@ func main(): i32 {
         "pin-shortcircuit",
         &emitted,
         &[
-            "bool __cl_itmp0 = 0;",
-            "bool __cl_itmp1 = cl_spec_eei_shortcircuit_f();",
-            "if (__cl_itmp1) {\n        cl_spec_eei_shortcircuit_mk(__cl_itmp2);",
-            "if (__cl_itmp1) { __cl_itmp0 = (__cl_itmp2[0] == 1); }",
-            "cl_spec_eei_shortcircuit_x = __cl_itmp0;",
+            "i32 __cl_tmp0[2] = {0};",
+            "cl_spec_eei_shortcircuit_x = (cl_spec_eei_shortcircuit_f() && ((cl_spec_eei_shortcircuit_mk(__cl_tmp0)), (__cl_tmp0[0] == 1)));",
         ],
     );
     let output = run_host("pin-shortcircuit-run", skipped);
@@ -495,8 +492,10 @@ func main(): i32 {
 "#;
     let emitted = emit_host("pin-or-result", source);
     assert!(
-        emitted.contains("bool __cl_itmp0 = 1;"),
-        "pin-or-result: a true left operand needs the left-decided `true` result"
+        emitted.contains(
+            "cl_spec_eei_orresult_x = (cl_spec_eei_orresult_f() || ((cl_spec_eei_orresult_mk(__cl_tmp0)), (__cl_tmp0[0] == 1)));"
+        ),
+        "pin-or-result: the left-decided result preserves the short-circuit form"
     );
     assert_run_exit("pin-or-result-run", source, 1);
 }

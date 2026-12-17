@@ -378,7 +378,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 allow_places
                     && (self.simple_place_root(base)
                         || (allow_calls
-                            && self.simple_value(base, allow_places, allow_calls)))
+                            && (self.simple_value(base, allow_places, allow_calls)
+                                || self.simple_fixed_array_call_mode(base, allow_places, false))))
                     && self.simple_value(index, allow_places, allow_calls)
                     && self.simple_duplicable_result(expr)
             }

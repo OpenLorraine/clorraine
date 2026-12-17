@@ -2342,3 +2342,55 @@ func main(): i32 { return i32(a[0][0]) + i32(s.cells[0][0]) - 194; }
     assert!(init.contains("cl_string_view(cl_std_text_stringOf("), "{init}");
     assert!(!init.contains("__cl_itmp"), "{init}");
 }
+
+/// A scalar element read from a fixed-array call result lowers through the
+/// IR initializer path.
+#[test]
+fn should_lower_fixed_array_call_element_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitcallindex;
+func mkArr(): i32[2] { return [10, 20]; }
+let v: i32 = mkArr()[1];
+func main(): i32 { return v; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        assert!(
+            ownership
+                .initializer_functions
+                .contains_key("impl.anfinitcallindex"),
+            "the indexed call initializer lowers to an IR function"
+        );
+    });
+    let scratch = ScratchDir::new("initcallindex");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitcallindex(void)");
+    assert!(init.contains("cl_impl_anfinitcallindex_mkArr("), "{init}");
+    assert!(init.contains("cl_impl_anfinitcallindex_v ="), "{init}");
+}
