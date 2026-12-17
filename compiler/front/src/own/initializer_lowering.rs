@@ -295,7 +295,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             ExprKind::Index { base, index } => {
                 allow_places
-                    && self.simple_place_root(base)
+                    && (self.simple_place_root(base)
+                        || (allow_calls
+                            && self.simple_value(base, allow_places, allow_calls)))
                     && self.simple_value(index, allow_places, allow_calls)
                     && self.simple_duplicable_result(expr)
             }
@@ -544,7 +546,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         args.iter().all(|arg| {
             matches!(arg.marker, Mode::None)
-                && self.simple_value(&arg.value, allow_places, false)
+                && (self.simple_value(&arg.value, allow_places, true)
+                    || self.simple_fixed_array_call_mode(&arg.value, allow_places, false))
         })
     }
 

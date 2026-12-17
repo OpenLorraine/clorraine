@@ -887,15 +887,16 @@ func main(): i32 {
         &emitted,
         "static ClSlice_i32 cl_viewOf__i32(ClSlice_i32 v);",
     );
+    assert_contains("inferview", &emitted, "ClSlice_i32 __cl_tmp1 = {0};");
     assert_contains(
         "inferview",
         &emitted,
-        "ClSlice_i32 __cl_itmp1 = cl_viewOf__i32(((ClSlice_i32){",
+        "cl_spec_mii_impl_inferview_mkXs(__cl_call);",
     );
     assert_contains(
         "inferview",
         &emitted,
-        "cl_spec_mii_impl_inferview_mkXs(__cl_itmp0)",
+        "__cl_tmp1 = cl_viewOf__i32(((ClSlice_i32){",
     );
     assert_eq!(
         count(&emitted, "cl_spec_mii_impl_inferview_viewOf("),
