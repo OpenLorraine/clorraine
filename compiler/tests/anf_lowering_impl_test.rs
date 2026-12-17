@@ -276,6 +276,49 @@ func main(): i32 { return count(10, 2); }
     assert!(!count.contains("goto "), "the loop keeps its structured form:\n{count}");
 }
 
+
+/// A short-circuit loop condition's deferred check lowers to an explicit
+/// branch block inside the loop test rather than an inline arm expression.
+#[test]
+fn should_lower_short_circuit_loop_checks_into_branch_blocks() {
+    let source = r#"module impl.anfloopbranch;
+func get(n: i32): i32 { return n; }
+func main(): i32 {
+    let xs: i32[3] = [1, 2, 3];
+    let i: i32 = 0;
+    while (i < 1 && xs[get(i)] > 0) {
+        i = i + 1;
+    }
+    return i;
+}
+"#;
+    let scratch = ScratchDir::new("loopbranch");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let main = function_body(&c, "static i32 cl_impl_anfloopbranch_main(void)");
+    assert!(!main.contains("? (cl_trap"), "no inline arm trap expression:\n{main}");
+    let else_at = main.find("} else {").expect("the right operand emits an else branch");
+    let trap = main.find("cl_trap(\"E11211\"").expect("the bounds trap is emitted");
+    assert!(trap > 0 && trap < else_at, "the bounds trap sits in its test branch:\n{main}");
+}
+
 /// Extracts one C function body from the emitted translation unit.
 fn function_body(c: &str, signature: &str) -> String {
     let mut search = 0usize;

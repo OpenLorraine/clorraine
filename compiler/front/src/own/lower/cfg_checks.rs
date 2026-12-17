@@ -547,14 +547,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if !self.split_safe_check_work(value) {
             return false;
         }
-        if self.check_work_needs_branch(value) {
-            return false;
-        }
+        let branched = self.check_work_needs_branch(value);
         let pending = std::mem::replace(
             value,
             Value::new(Ty::unknown(), ValueKind::Aggregate),
         );
         *value = self.settle_deferred_value(pending);
+        if branched {
+            // The condition's test moved to a later join block; the loop
+            // keeps the flat block form so the condition branches stay in
+            // source order on every iteration.
+            self.arm_settles += 1;
+        }
         true
     }
 
