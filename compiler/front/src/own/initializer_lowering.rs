@@ -1010,6 +1010,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if matches!(expr.kind, ExprKind::Conditional { .. }) {
             return self.simple_value(expr, allow_places, true);
         }
+        if self.simple_fixed_array_call(expr, allow_places) {
+            return true;
+        }
         self.simple_duplicable_result(expr) && self.simple_value(expr, allow_places, true)
     }
 }

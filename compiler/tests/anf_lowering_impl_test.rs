@@ -2394,3 +2394,57 @@ func main(): i32 { return v; }
     assert!(init.contains("cl_impl_anfinitcallindex_mkArr("), "{init}");
     assert!(init.contains("cl_impl_anfinitcallindex_v ="), "{init}");
 }
+
+/// A copyable fixed-array call result passed as a call argument lowers through
+/// the IR initializer path, binding one destination for the argument call.
+#[test]
+fn should_lower_fixed_array_call_argument_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitfixedarg;
+func mk(): i32[2] { return [3, 4]; }
+func sum(a: i32[2]): i32 { return a[0] + a[1]; }
+let g: i32 = sum(mk());
+func main(): i32 { return g - 7; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        assert!(
+            ownership
+                .initializer_functions
+                .contains_key("impl.anfinitfixedarg"),
+            "the fixed-array argument initializer lowers to an IR function"
+        );
+    });
+    let scratch = ScratchDir::new("initfixedarg");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitfixedarg(void)");
+    assert!(init.contains("i32 __cl_owned0[2] = {0};"), "{init}");
+    assert!(init.contains("memcpy(&(__cl_owned0), &(__cl_call), sizeof(__cl_owned0));"), "{init}");
+    assert!(init.contains("cl_impl_anfinitfixedarg_sum(__cl_owned0)"), "{init}");
+}

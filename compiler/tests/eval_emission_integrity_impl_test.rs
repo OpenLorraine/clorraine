@@ -266,15 +266,25 @@ func main(): i32 {
         "pin-args",
         &emitted,
         &[
-            "cl_spec_eei_initargs_eat(__cl_itmp0)",
+            "i32 __cl_owned0[2] = {0};",
+            "i32 __cl_tmp0[2] = {0};",
+            "cl_spec_eei_initargs_d = cl_spec_eei_initargs_eat(__cl_owned0);",
             "ClSlice_i32",
-            "cl_spec_eei_initargs_d = cl_spec_eei_initargs_eat(__cl_itmp0);",
+            "(ClSlice_i32){ (__cl_tmp0) + (0), (usize)((2) - (0)) }",
         ],
     );
     assert_eq!(
-        count_occurrences(&emitted, "cl_spec_eei_initargs_mk(__cl_itmp"),
+        count_occurrences(&emitted, "cl_spec_eei_initargs_mk(__cl_call"),
         2,
         "pin-args: both call results must bind through their own destination"
+    );
+    assert_contains_all(
+        "pin-args",
+        &emitted,
+        &[
+            "memcpy(&(__cl_owned0), &(__cl_call), sizeof(__cl_owned0));",
+            "memcpy(&(__cl_tmp0), &(__cl_call_1), sizeof(__cl_tmp0));",
+        ],
     );
 }
 
