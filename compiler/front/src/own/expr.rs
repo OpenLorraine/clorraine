@@ -5632,12 +5632,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let element_ty = self.ty(target);
         let pin_base = self.operand_pins(&[(base, None), (index, None)])[0];
         let base_value = self.lower_value(base);
+        // A view descriptor is copied before an index that could reassign the
+        // view, so the store still addresses the old backing.
+        let pin_view_base = pin_base && is_view_like(&base_value.ty) && !base_value.ty.is_fixed_array();
         // The base's location evaluates before the index: a nested element
         // (`grid[idx(0)][idx(1)]`) settles its own index here when the index
         // could reorder it, and a read-modify-write settles any deferred part
         // of the base so the address and the read evaluate it once.
         let base_value = if pin_base || (shared && !super::lower::is_pure_value(&base_value)) {
             self.pin_operand_location(base_value)
+        } else {
+            base_value
+        };
+        let base_value = if pin_view_base {
+            self.pin_update_value(base_value)
         } else {
             base_value
         };

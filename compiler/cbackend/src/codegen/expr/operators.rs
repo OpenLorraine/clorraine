@@ -446,17 +446,11 @@ impl<'a> Emitter<'a> {
             && self.substitute(&whole.ty).is_integer()
             && constant_zero_value(right)
         {
-            // The dividend still evaluates first: a call in it must run once
-            // before the fault. The comma expression keeps that order and
-            // never spells the division the strict build rejects.
-            // The divisor still evaluates after the dividend; its own guard
-            // (an out-of-range float cast, for example) must run first so the
-            // reported fault is E11212, not E11210.
-            return format!(
-                "((void)({}), (void)({}), cl_trap(\"E11210\", \"integer division by zero\"), 0)",
-                self.value(left),
-                self.guarded_value(right)
-            );
+            // The standalone division check traps before this expression is
+            // reached; the expression itself must not spell `/ 0`, so it is a
+            // typed zero placeholder of the result type.
+            let ty = self.substitute(&whole.ty);
+            return format!("({})0", c_type(&ty, self.types));
         }
         if let Some(test) = self.view_null_test(op, left, right) {
             return test;

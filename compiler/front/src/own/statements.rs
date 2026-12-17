@@ -755,6 +755,25 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // emptied.
         let owning = !self.sema.table.duplicable(ty) || self.maybe_owns(ty) || ty.is_unknown();
         if owning {
+            // A global raw pointer (or raw pointer alias) may reach the
+            // destination while the right side runs, so an effectful right
+            // side is evaluated before the store releases the old value.
+            let raw_alias = self.program.globals.values().any(|global| match &global.ty.kind {
+                TyKind::Raw(inner) => inner.as_ref().kind == ty.kind,
+                _ => false,
+            });
+            if raw_alias
+                && !self.in_loop_condition
+                && matches!(
+                    value.kind,
+                    ExprKind::Call { .. } | ExprKind::Conditional { .. }
+                )
+            {
+                let lowered = self.lower_value(value);
+                let lowered = self.materialize_owning_deref(lowered);
+                let temp = self.materialize_value(lowered);
+                return PreparedStore::Assign { value: temp };
+            }
             // A source element read keeps its run-time index and its bounds
             // guard: the move must empty the slot the read selected, not
             // element zero.

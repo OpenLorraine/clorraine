@@ -124,19 +124,10 @@ Examples include:
   that leaves the function, or inside a loop, leaks its text instead (issue
   #119). Store owned `Array<String>` values when the array outlives the
   function.
-- A field moved out of a temporary (`mk().a`) is accepted, as the language
-  says, but in some shapes the rest of the temporary is released when the
-  function returns rather than at the end of its statement (issue #157).
-- A struct temporary lent to a call whose result is stored
-  (`let r = f(S { … });`) is released when the function returns, not at the
-  end of its statement (issue #328).
 - Compile time doubles with each nested loop, so about 20 nested loops stall
   the compiler and the language server (issue #156). A long run of statements
   that each wrap the previous binding's inferred type grows compile time and
   output size faster than the source (issue #159).
-- A dot call on the result of a generic call with a `borrow` argument
-  (`one<i32>(kids).len()`) leaks the result; bind it to a local first
-  (issue #202).
 - A local or zero literal of a chain of a few thousand nested structs is
   slow for GCC to build and fails the strict build (issue #190); the chain's
   definitions alone build in close to linear time.
@@ -247,8 +238,6 @@ Examples include:
   owning path at `T = String`: it can empty and leak the caller's element or
   free the caller's value; a debug compiler stops with an internal verifier
   error. Bind the conditional to a local first (issue #306).
-- A template stored as a view through a raw dereference
-  (`*pv = $"t{n}"`) leaks its text (issue #289).
 - A generic nested element loop instantiated at a type whose element is not
   an array (`T = String[2]`) stops with an internal compiler error instead of
   `E10043` (issue #308).

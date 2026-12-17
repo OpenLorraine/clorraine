@@ -101,6 +101,7 @@ impl<'a> Emitter<'a> {
             init_templates: 0,
             init_owners: Vec::new(),
             init_move_outs: BTreeMap::new(),
+            init_pending_move_outs: Vec::new(),
             init_local_occurrences: BTreeMap::new(),
             init_slot_base: 0,
             init_slot_owners: Vec::new(),

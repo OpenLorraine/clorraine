@@ -658,3 +658,49 @@ func main(): i32 {
         String::from_utf8_lossy(&built.stderr)
     );
 }
+
+/// A fixed-array out-of-range index traps with E11211 on the freestanding
+/// host leg.
+#[test]
+fn bounds_fault_traps_with_e11211_on_the_host_leg() {
+    let source = r#"module spec.freestanding.bounds;
+
+func main(): i32 {
+    let xs: i32[2] = [1, 2];
+    let i: i32 = 2;
+    return xs[i];
+}
+"#;
+    let output = emit_build_run_host("bounds_trap", source);
+    assert!(
+        !output.status.success(),
+        "bounds: a runtime fault must exit nonzero"
+    );
+    assert_eq!(
+        first_stderr_line(&output),
+        "error E11211: index out of range"
+    );
+}
+
+/// A float-to-integer conversion out of range traps with E11212 on the
+/// freestanding host leg.
+#[test]
+fn float_range_fault_traps_with_e11212_on_the_host_leg() {
+    let source = r#"module spec.freestanding.float_range;
+
+func main(): i32 {
+    let f: f32 = 1.0e30;
+    let x: i8 = i8(f);
+    return i32(x);
+}
+"#;
+    let output = emit_build_run_host("float_range_trap", source);
+    assert!(
+        !output.status.success(),
+        "float_range: a runtime fault must exit nonzero"
+    );
+    assert_eq!(
+        first_stderr_line(&output),
+        "error E11212: float-to-integer conversion out of range"
+    );
+}

@@ -30,16 +30,12 @@ impl<'a> Emitter<'a> {
         if !ty.is_integer() {
             return None;
         }
-        // The value renderer replaces a constant-zero divisor with the trap
-        // expression, so a separate `if` guard would be dead (and a boolean
-        // divisor would trip `-Werror=bool-compare`).
+        // A constant-zero divisor is always a fault; the guard prints as a
+        // standalone check and the value renderer yields a typed zero
+        // placeholder so no C `/ 0` is formed. The divisor's own operand
+        // guards (such as an out-of-range float cast) run before this check.
         if super::super::expr::constant_zero_value(right) {
-            return None;
-        }
-        // The value renderer turns a literal zero divisor into the trap
-        // expression, so a second guard would only repeat the trap.
-        if matches!(right.kind, ValueKind::Int(0)) {
-            return None;
+            return Some("1".to_owned());
         }
         // A non-zero constant divisor has no zero hazard; only -1 can
         // overflow a signed division at the minimum value. The constant is

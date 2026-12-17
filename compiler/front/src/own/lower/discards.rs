@@ -17,7 +17,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// result materializes into a statement temporary the guard fills on that
     /// arm's path, so the statement's release frees exactly the arm that ran.
     pub(in crate::own) fn lower_discarded(&mut self, expr: &'a Expr) {
-        self.lower_discarded_with(expr, false);
+        // A discarded pure expression statement still carries its runtime
+        // checks (an out-of-range index must fault before later output).
+        self.lower_discarded_with(expr, true);
     }
 
     /// Lowers a discarded expression, keeping a pure value's runtime checks

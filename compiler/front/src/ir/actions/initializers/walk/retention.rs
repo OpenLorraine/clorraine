@@ -270,14 +270,21 @@ impl Walker<'_> {
         if !self.retain || self.skip {
             return Vec::new();
         }
-        let K::Arr { elements, fill } = &value.kind else {
-            return Vec::new();
-        };
-        let mut move_outs = Vec::new();
-        for element in elements.iter().chain(fill.as_deref()) {
-            let (_, move_out) = self.retain_fresh_root(element, true);
-            move_outs.extend(move_out);
+        match &value.kind {
+            K::Arr { elements, fill } => {
+                let mut move_outs = Vec::new();
+                for element in elements.iter().chain(fill.as_deref()) {
+                    let (_, move_out) = self.retain_fresh_root(element, true);
+                    move_outs.extend(move_out);
+                }
+                move_outs
+            }
+            K::Cond { then_value, else_value, .. } => {
+                let mut move_outs = self.retain_view_array_roots(then_value);
+                move_outs.extend(self.retain_view_array_roots(else_value));
+                move_outs
+            }
+            _ => Vec::new(),
         }
-        move_outs
     }
 }

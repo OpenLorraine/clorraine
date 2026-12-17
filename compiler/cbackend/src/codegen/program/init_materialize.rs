@@ -95,6 +95,13 @@ impl<'a> Emitter<'a> {
                         self.init_skip_owner_binding = true;
                     }
                     let walked = self.materialize_init_value(arg, guard);
+                    let walked = if self.init_retain_owners && !consumed {
+                        let (retained, moves) = self.retain_view_member_root(&walked, true, guard);
+                        self.init_pending_move_outs.extend(moves);
+                        retained
+                    } else {
+                        walked
+                    };
                     let prepared = match expected.as_ref().and_then(|types| types.get(index)) {
                         Some(expected)
                             if self.nullable_view_argument_needs_binding(&walked, expected) =>
@@ -152,6 +159,13 @@ impl<'a> Emitter<'a> {
                         self.init_skip_owner_binding = true;
                     }
                     let walked = self.materialize_init_value(arg, guard);
+                    let walked = if self.init_retain_owners && !consumed {
+                        let (retained, moves) = self.retain_view_member_root(&walked, true, guard);
+                        self.init_pending_move_outs.extend(moves);
+                        retained
+                    } else {
+                        walked
+                    };
                     written.push(self.pin_init_operand(walked, &classes[index + 2..], guard));
                     self.init_skip_owner_binding = restore;
                 }
@@ -184,6 +198,13 @@ impl<'a> Emitter<'a> {
                 let mut walked_args: Vec<Value> = Vec::with_capacity(args.len());
                 for (index, arg) in args.iter().enumerate() {
                     let walked = self.materialize_init_value(arg, guard);
+                    let walked = if self.init_retain_owners {
+                        let (retained, moves) = self.retain_view_member_root(&walked, true, guard);
+                        self.init_pending_move_outs.extend(moves);
+                        retained
+                    } else {
+                        walked
+                    };
                     walked_args.push(self.pin_init_operand(walked, &classes[index + 1..], guard));
                 }
                 let mut args = walked_args;

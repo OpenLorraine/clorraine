@@ -354,3 +354,84 @@ func main(): i32 {
     let run = run_host("generic-run", source);
     assert_output("generic-run", &run, "99 6 3 2\n");
 }
+
+/// Compound assignment evaluates its target and index once before the right
+/// side, and value/statement updates wrap at the concrete width.
+#[test]
+fn should_evaluate_a_compound_target_once_and_wrap_updates() {
+    let source = r#"module spec.anf.updates;
+
+import { println } from std.io;
+
+func idx(): i32 {
+    println("idx");
+    return 1;
+}
+
+func next(): i32 {
+    println("next");
+    return 1;
+}
+
+func main(): i32 {
+    let xs: i32[3] = [10, 20, 30];
+    xs[idx()] += next();
+    let i: i32 = 0;
+    let old: i32 = i++;
+    let cur: i32 = ++i;
+    let a: i8 = 127;
+    a += 1;
+    let f: f64 = 1.5;
+    let before: f64 = f++;
+    println($"{xs[1]} {old} {cur} {i} {a} {i32(before)} {i32(f)}");
+    return 0;
+}
+"#;
+    let run = run_host("updates-wrap", source);
+    assert_output("updates-wrap", &run, "idx\nnext\n21 0 2 2 -128 1 2\n");
+}
+
+/// A float-to-integer divisor check precedes the integer division trap.
+#[test]
+fn should_check_a_float_conversion_before_an_integer_division_trap() {
+    let source = r#"module spec.anf.divprecedence;
+
+import { println } from std.io;
+
+func main(): i32 {
+    let d: i32 = i32(1.0e30);
+    let q: i32 = 10 / d;
+    println($"{q}");
+    return 0;
+}
+"#;
+    let run = run_host("division-precedence", source);
+    assert_fault("division-precedence", &run, "E11212", "");
+}
+
+/// `assert(false, message)` traps with E11213 after evaluating its operands.
+#[test]
+fn should_evaluate_assert_operands_and_trap_e11213() {
+    let source = r#"module spec.anf.assertfault;
+
+import { println } from std.io;
+
+func check(n: i32): bool {
+    println($"check {n}");
+    return false;
+}
+
+func message(n: i32): str {
+    println($"message {n}");
+    return "bad";
+}
+
+func main(): i32 {
+    assert(check(1), message(2));
+    println("after");
+    return 0;
+}
+"#;
+    let run = run_host("assert-fault", source);
+    assert_fault("assert-fault", &run, "E11213", "check 1\nmessage 2\n");
+}

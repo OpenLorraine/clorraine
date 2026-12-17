@@ -35,6 +35,7 @@ impl<'a> Emitter<'a> {
         // values rather than releasing them; every other destination copies
         // its bytes.
         self.init_retain_owners = self.planned_only(self.init_plan.map(|plan| plan.retains));
+        self.init_pending_move_outs.clear();
         self.init_global_literals.clear();
         self.init_call_locals.clear();
         self.init_select = ViewSelect::Whole;
@@ -144,6 +145,10 @@ impl<'a> Emitter<'a> {
         };
         self.push(&format!("    {target} = {rendered};"));
         for move_out in &member_move_out {
+            self.push_init_move_out(move_out);
+        }
+        let pending = std::mem::take(&mut self.init_pending_move_outs);
+        for move_out in &pending {
             self.push_init_move_out(move_out);
         }
     }
@@ -532,27 +537,48 @@ impl<'a> Emitter<'a> {
         if !self.init_retain_owners || self.init_skip_owner_binding {
             return (value.clone(), Vec::new());
         }
-        let ValueKind::ArrayLit { elements, fill } = &value.kind else {
-            return (value.clone(), Vec::new());
-        };
-        let mut move_outs = Vec::new();
-        let elements = elements
-            .iter()
-            .map(|element| {
-                let (element, move_out) = self.retain_fresh_projection_root(element, true, None);
-                move_outs.extend(move_out);
-                element
-            })
-            .collect();
-        let fill = fill.as_ref().map(|fill| {
-            let (fill, move_out) = self.retain_fresh_projection_root(fill, true, None);
-            move_outs.extend(move_out);
-            Box::new(fill)
-        });
-        (
-            rebuilt(value, ValueKind::ArrayLit { elements, fill }),
-            move_outs,
-        )
+        match &value.kind {
+            ValueKind::ArrayLit { elements, fill } => {
+                let mut move_outs = Vec::new();
+                let elements = elements
+                    .iter()
+                    .map(|element| {
+                        let (element, move_out) = self.retain_fresh_projection_root(element, true, None);
+                        move_outs.extend(move_out);
+                        element
+                    })
+                    .collect();
+                let fill = fill.as_ref().map(|fill| {
+                    let (fill, move_out) = self.retain_fresh_projection_root(fill, true, None);
+                    move_outs.extend(move_out);
+                    Box::new(fill)
+                });
+                (
+                    rebuilt(value, ValueKind::ArrayLit { elements, fill }),
+                    move_outs,
+                )
+            }
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                let (then_value, then_moves) = self.retain_view_array_roots(then_value);
+                let (else_value, else_moves) = self.retain_view_array_roots(else_value);
+                (
+                    rebuilt(
+                        value,
+                        ValueKind::Conditional {
+                            condition: condition.clone(),
+                            then_value: Box::new(then_value),
+                            else_value: Box::new(else_value),
+                        },
+                    ),
+                    then_moves.into_iter().chain(else_moves).collect(),
+                )
+            }
+            _ => (value.clone(), Vec::new()),
+        }
     }
 
     /// Rebuilds a projection chain over a rebound root.

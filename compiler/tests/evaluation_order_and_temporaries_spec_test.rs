@@ -4489,7 +4489,6 @@ let fz: f32 = 1.0e30;
 /// A value-position struct literal runs its fixed-array field before a later
 /// field's runtime check faults.
 #[test]
-#[ignore = "field order fix lands in the lowering phase"]
 fn should_run_a_fixed_array_literal_field_before_a_later_check() {
     let program = sequence_program(
         &[Helper::Say],
@@ -4516,7 +4515,6 @@ struct Q {
 /// A statement struct literal runs an array field's calls before a later
 /// struct field's calls.
 #[test]
-#[ignore = "array-field order fix lands in the lowering phase"]
 fn should_run_an_array_field_call_before_a_later_struct_field_call() {
     let program = sequence_program(
         &[],
@@ -4559,7 +4557,6 @@ func note(t: str): String {
 /// A read-lent owned dereference passed as an argument runs its impure
 /// pointer before a later effectful argument.
 #[test]
-#[ignore = "read-lent order fix lands in the lowering phase"]
 fn should_run_a_read_lent_dereference_before_a_later_argument() {
     let program = sequence_program(
         &[],
@@ -4603,7 +4600,6 @@ func useS(s: S, n: i32): i32 {
 /// A discarded out-of-range index still faults with E11211 before later
 /// output.
 #[test]
-#[ignore = "discarded-index check lands in the lowering phase"]
 fn should_fault_on_a_discarded_out_of_range_index() {
     let program = sequence_program(
         &[],
@@ -4704,4 +4700,124 @@ func divAt<T>(a: T, b: T): T {
 "#,
     );
     assert_probe_program("generic-division-fault", &program, &[], Expect::Fault { stdout: "", code: "E11210" });
+}
+
+/// An owned reassignment reads its old value through a global raw pointer
+/// before releasing the destination.
+#[test]
+fn should_read_the_old_string_through_a_global_pointer_before_releasing_it() {
+    let program = r#"module Probe.Main;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+let gp: raw String = null;
+func peek(): String {
+    unsafe { return stringOf(*gp); }
+}
+func main(): i32 {
+    let s: String = stringOf("abc");
+    unsafe { gp = &s; }
+    s = peek();
+    println($"[{s}]");
+    return 0;
+}
+"#;
+    assert_program("global-pointer-reassign", program, "[abc]\n");
+}
+
+/// A store through a view whose index reassigns the view writes through the
+/// view as it was before the index ran.
+#[test]
+fn should_store_through_the_view_before_an_index_reassignment() {
+    let program = r#"module Probe.Main;
+import { println } from std.io;
+import { String, stringOf, bytes } from std.text;
+func main(): i32 {
+    let a: String = stringOf("aaa");
+    let b: String = stringOf("bbb");
+    let v: u8[] = bytes(a);
+    let w: u8[] = bytes(b);
+    v[([borrow v, w] () => { v = w; return 1; })()] = 50;
+    println($"{a} {b}");
+    return 0;
+}
+"#;
+    assert_program("view-index-reassign-store", program, "a2a bbb\n");
+}
+
+/// A C-style `for` loop init whose view reads a statement temporary keeps
+/// the temporary alive across `continue`.
+#[test]
+fn should_keep_a_for_initializer_temporary_alive_across_continue() {
+    let program = r#"module Probe.Main;
+import { println } from std.io;
+import { String, stringOf, bytes } from std.text;
+func two(): String[2] { return [stringOf("ab"), stringOf("cd")]; }
+func main(): i32 {
+    let i: i32 = 0;
+    for (let d: u8[] = bytes(two()[1]); i < 2; i = i + 1) {
+        if (i == 0) {
+            continue;
+        }
+        println($"{d[0]}");
+    }
+    return 0;
+}
+"#;
+    assert_program("for-init-temporary", program, "99\n");
+}
+
+/// The rest of a temporary whose field moved out is released at the end of
+/// its statement, not at function exit.
+#[test]
+fn should_release_a_field_moved_temporary_at_the_end_of_its_statement() {
+    let program = sequence_program(
+        &[],
+        r#"
+import { Tok, tok, idOf } from Probe.Tok;
+struct PairTok { a: Tok; b: Tok; }
+func mkPairTok(): PairTok { return PairTok { a: tok(1), b: tok(2) }; }
+"#,
+        r#"
+    let kept: Tok = mkPairTok().a;
+    println($"kept {idOf(kept)}");
+    println("end");
+"#,
+    );
+    assert_tok_program(
+        "field-moved-temporary",
+        &program,
+        Expect::Output("drop 2\nkept 1\nend\ndrop 1\n"),
+    );
+}
+
+/// A struct temporary lent to a plain parameter is released at the end of
+/// the statement that made it, not at function exit.
+#[test]
+fn should_release_a_struct_temporary_lent_to_a_plain_parameter_at_statement_end() {
+    let program = r#"module Probe.Main;
+
+import { println } from std.io;
+import { Tok, tok, idOf } from Probe.Tok;
+
+struct TP {
+    a: Tok;
+    b: Tok;
+}
+
+func lookT(q: TP): Tok {
+    return tok(7);
+}
+
+func main(): i32 {
+    let r: Tok = lookT(TP { a: tok(8), b: tok(3) });
+    println($"{idOf(r)}");
+    println("end");
+    return 0;
+}
+"#;
+    assert_tok_program(
+        "lent-struct-temporary",
+        program,
+        Expect::Output("drop 8\ndrop 3\n7\nend\ndrop 7\n"),
+    );
 }

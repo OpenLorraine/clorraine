@@ -5318,7 +5318,6 @@ func main(): i32 {
 /// A constant-zero division emits a standalone check statement rather than an
 /// inline trap expression in a value.
 #[test]
-#[ignore = "standalone check rendering lands in the lowering phase"]
 fn should_emit_a_standalone_check_for_a_constant_zero_divisor() {
     let source = r#"module spec.eei.zeroshape;
 
@@ -5508,4 +5507,230 @@ func main(): i32 {
             .any(|line| line.contains("#line 6 ") && line.contains("main.clo")),
         "line-map: no generated statement may be attributed to continuation line 6:\n{emitted}"
     );
+}
+
+/// A module initializer view reading one field of a fresh struct releases
+/// the struct's other fields.
+#[test]
+fn should_release_every_field_of_a_module_initializer_view_source() {
+    let source = r#"module spec.eei.initviewleak;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+
+struct S {
+    a: String;
+    b: String;
+}
+
+let counter: i32 = 0;
+
+func next(): i32 {
+    counter = counter + 1;
+    return counter;
+}
+
+func pick(a: str, n: i32): str {
+    return a;
+}
+
+func mkS(n: i32): S {
+    return S { a: stringOf($"a{n}"), b: stringOf("b") };
+}
+
+let chosen: str = pick(mkS(5).a, next());
+let flag: bool = true;
+let arms: str[2] = flag ? [mkS(11).a, mkS(12).a] : ["p", "q"];
+
+func main(): i32 {
+    println($"{chosen} {arms[0]} {arms[1]}");
+    return 0;
+}
+"#;
+    let output = run_memory("init-view-leak", source);
+    assert_no_asan("init-view-leak", &output);
+    assert_exit("init-view-leak", &output, 0);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "a5 a11 a12\n");
+}
+
+/// A fresh struct sliced on a short-circuit right side is released on the
+/// evaluated path.
+#[test]
+fn should_release_a_fresh_struct_sliced_in_a_short_circuit() {
+    let source = r#"module spec.eei.sliceleak;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+import { slice } from std.mem;
+
+struct AH {
+    s: String;
+    xs: u8[4];
+}
+
+func mkAH(): AH {
+    return AH { s: stringOf("leak me 11"), xs: [1, 2, 3, 4] };
+}
+
+func first(v: u8[]): u8 {
+    return v[0];
+}
+
+func main(): i32 {
+    let c: bool = true;
+    if (c && first(slice<u8>(mkAH().xs, 0, 2)) > 0) {
+        println("yes");
+    }
+    return 0;
+}
+"#;
+    let output = run_memory("short-circuit-slice-leak", source);
+    assert_no_asan("short-circuit-slice-leak", &output);
+    assert_exit("short-circuit-slice-leak", &output, 0);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "yes\n");
+}
+
+/// A conditional argument projecting one field of a fresh struct releases
+/// the struct's other fields.
+#[test]
+fn should_release_a_fresh_struct_projected_in_a_conditional_argument() {
+    let source = r#"module spec.eei.conditionalargleak;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+
+struct Q2 {
+    a: String;
+    b: String;
+}
+
+func mkQ2(): Q2 {
+    return Q2 { a: stringOf("aaaa"), b: stringOf("bbbb") };
+}
+
+func useS(s: String, n: i32): i32 {
+    return i32(len(s)) + n;
+}
+
+func main(): i32 {
+    let flag: bool = true;
+    println($"{useS(flag ? mkQ2().a : stringOf("zz"), 1)}");
+    return 0;
+}
+"#;
+    let output = run_memory("conditional-arg-leak", source);
+    assert_no_asan("conditional-arg-leak", &output);
+    assert_exit("conditional-arg-leak", &output, 0);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "5\n");
+}
+
+/// A `?:` arm struct literal reading a field of a fresh owning call result
+/// releases the call result at the end of the statement.
+#[test]
+fn should_release_a_fresh_call_read_by_a_conditional_struct_literal_field() {
+    let source = r#"module spec.eei.conditionalarmleak;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+
+struct P {
+    a: i32;
+}
+
+struct K {
+    b: String;
+    n: i32;
+}
+
+func mkK(n: i32): K {
+    return K { b: stringOf("leak"), n: n };
+}
+
+func pick(c: bool): P {
+    return c ? P { a: 1 } : P { a: mkK(7).n };
+}
+
+func main(): i32 {
+    println($"{pick(false).a}");
+    return 0;
+}
+"#;
+    let output = run_memory("conditional-arm-leak", source);
+    assert_no_asan("conditional-arm-leak", &output);
+    assert_exit("conditional-arm-leak", &output, 0);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "7\n");
+}
+
+/// An owning call result compared with null is released after the condition.
+#[test]
+fn should_release_an_owning_call_result_compared_with_null() {
+    let source = r#"module spec.eei.nullcompareleak;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+
+func maybe(n: i32): String? {
+    if (n > 0) {
+        return stringOf("hello");
+    }
+    return null;
+}
+
+func main(): i32 {
+    if (maybe(5) != null) {
+        println("yes");
+    }
+    return 0;
+}
+"#;
+    let output = run_memory("null-compare-leak", source);
+    assert_no_asan("null-compare-leak", &output);
+    assert_exit("null-compare-leak", &output, 0);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "yes\n");
+}
+
+/// A dot call on a generic call result with a borrow argument releases the
+/// result at the end of the statement.
+#[test]
+fn should_release_a_generic_call_result_receiver_of_a_dot_call() {
+    let source = r#"module spec.eei.genericdotleak;
+
+import { Array, arrayNew } from std.mem;
+
+func one<E>(borrow xs: Array<E>): Array<E> {
+    let out: Array<E> = arrayNew<E>();
+    return out;
+}
+
+func main(): i32 {
+    let kids: Array<i32> = arrayNew<i32>();
+    let n: usize = one<i32>(kids).len();
+    return i32(n);
+}
+"#;
+    let output = run_memory("generic-dot-leak", source);
+    assert_no_asan("generic-dot-leak", &output);
+    assert_exit("generic-dot-leak", &output, 0);
+}
+
+/// A template stored through a raw dereference into a view target releases
+/// its backing once the target is done.
+#[test]
+fn should_release_a_template_stored_through_a_raw_view_target() {
+    let source = r#"module spec.eei.rawviewtemplate;
+
+func put(n: i32): void {
+    let v: str = "x";
+    let pv: raw str = unsafe &v;
+    unsafe { *pv = $"t{n}"; }
+}
+
+func main(): i32 {
+    put(3);
+    return 0;
+}
+"#;
+    let output = run_memory("raw-view-template", source);
+    assert_no_asan("raw-view-template", &output);
+    assert_exit("raw-view-template", &output, 0);
 }

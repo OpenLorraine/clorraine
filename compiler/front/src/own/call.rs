@@ -1590,9 +1590,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         if name == "slice" {
             // The slice guard and the slice builder both read the source and
-            // the two offsets, so a side-effecting one is stored once.
+            // the two offsets, so a side-effecting one is stored once. A
+            // projection of a fresh owning root binds the root first, so the
+            // root's other fields release on the path that evaluates the slice.
             for value in lowered.iter_mut() {
                 let pending = std::mem::replace(value, Value::new(Ty::unknown(), ValueKind::Aggregate));
+                let pending = self.bind_member_receiver(pending);
                 *value = self.materialize_guard_operand(pending);
             }
         }

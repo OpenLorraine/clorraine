@@ -26,6 +26,25 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// scope's cleanup outlives every such view. A loop still assigns the one
     /// owner each iteration, and the assignment releases the previous value,
     /// so the wider scope does not accumulate storage.
+    /// Binds an owned value to a statement-scoped temporary that is released
+    /// when the current statement ends.
+    pub(super) fn materialize_statement_owner(&mut self, mut value: Value) -> Value {
+        if value.selects_null() {
+            value.ty.nullable = true;
+        }
+        let ty = self.materialized_ty(&value);
+        let temp = self.new_temp(ty.clone());
+        self.mark_destination_temp(temp);
+        self.register_pending_release(temp, &ty);
+        let target = Place {
+            base: ir::PlaceBase::Temp(temp),
+            projections: Vec::new(),
+            ty: ty.clone(),
+        };
+        self.emit(Statement::Assign { target, value });
+        Value::new(ty, ValueKind::Temp(temp))
+    }
+
     pub(in crate::own) fn materialize_owned_argument(&mut self, mut value: Value, take: bool) -> Value {
         // A raw-deref read's pointer expression is read again when the
         // pointee is emptied after the call, so an impure pointer is bound
@@ -187,8 +206,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // evaluated operand keeps the expression form, because it has no
         // statement position of its own.
         if matches!(value.kind, ValueKind::Conditional { .. })
-            && self.conditional_borrows_place(&value)
-            && self.conditional_needs_arm_fill(&value)
+            && ((self.conditional_borrows_place(&value)
+                && self.conditional_needs_arm_fill(&value))
+                || self.conditional_has_ownerless_projection_arm(&value))
             && self.materialize_owned_temporaries
             && !value.ty.is_unknown()
         {
@@ -312,6 +332,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     adopting: false,
                 },
             );
+        }
+        // A plain owned argument temporary needs to live only until the call
+        // returns, so it is released when the enclosing statement ends rather
+        // than at function exit. A value that may carry a view keeps the body
+        // owner its view loan needs.
+        if matches!(
+            value.kind,
+            ValueKind::Call { .. }
+                | ValueKind::ClosureCall { .. }
+                | ValueKind::StructLit { .. }
+        ) && !self.may_carry_view(&value.ty)
+            && !self.sema.table.viewable(&value.ty)
+            && !self.sema.table.reaches_storage(&value.ty, true)
+        {
+            return self.materialize_statement_owner(value);
         }
         // A conditional that can select the null literal keeps its nullness in
         // the owner's type, exactly as the view store's owner does: the

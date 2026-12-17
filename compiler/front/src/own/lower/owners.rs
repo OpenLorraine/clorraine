@@ -394,10 +394,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // A generic reborrow returns its type parameter, which is the
                 // view at the call site; only a call whose result is a view
                 // reaches this collector, so the parameter return qualifies.
-                if !is_elided_view(&returns)
-                    && !returns.is_param()
-                    && !mentions_type_param(&returns)
-                {
+                if !is_elided_view(&returns) && !returns.is_param() {
                     return None;
                 }
                 let candidates: Vec<usize> = decl

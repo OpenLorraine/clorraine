@@ -241,6 +241,9 @@ pub(super) struct Emitter<'a> {
     pub(super) init_owners: Vec<(String, Option<u32>, Ty)>,
     /// The init local and the position each move-out statement empties.
     pub(super) init_move_outs: BTreeMap<String, (String, String)>,
+    /// Move-out statements for retained view projections discovered while
+    /// walking a nested initializer operand; they run after the global store.
+    pub(super) init_pending_move_outs: Vec<String>,
     /// The initializer expression, by its number in source pre-order, whose
     /// value each init local of the current init function holds.
     pub(super) init_local_occurrences: BTreeMap<String, Option<u32>>,

@@ -101,6 +101,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             return value;
         }
+        // A lent dereference of an impure pointer expression pins the
+        // pointer at its own position, so the dereference does not run after
+        // a later sibling argument.
+        let value = if self.pin_lends && self.defer_move_outs == 0 && !self.in_loop_condition {
+            self.pin_deref_projection(value, false)
+        } else {
+            value
+        };
         if !(self.sema.table.duplicable(&value.ty)
             || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update()))
             || matches!(
@@ -225,6 +233,53 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// or loop context only a copyable, non-owning operand is pinned: an owned
     /// operand there would be released by the deferred fill while the literal
     /// also owns it.
+    /// Pins the effectful leaves inside a literal field in source order.
+    ///
+    /// A fixed-array field keeps its element-wise store and cannot be pinned
+    /// as one value, but an effectful element still has to run before a later
+    /// field's check or effect. Each leaf effect becomes a statement at its
+    /// source position while the literal is lowered, so the enclosing
+    /// statement's guards run after the leaf effects.
+    pub(super) fn pin_literal_effect_leaves(&mut self, value: Value) -> Value {
+        let ty = value.ty.clone();
+        match value.kind {
+            ValueKind::ArrayLit { elements, fill } => {
+                let elements = elements
+                    .into_iter()
+                    .map(|element| self.pin_literal_effect_leaves(element))
+                    .collect();
+                let fill = fill.map(|fill| Box::new(self.pin_literal_effect_leaves(*fill)));
+                Value::new(ty, ValueKind::ArrayLit { elements, fill })
+            }
+            ValueKind::StructLit { name, fields } => {
+                let fields = fields
+                    .into_iter()
+                    .map(|(name, field)| (name, self.pin_literal_effect_leaves(field)))
+                    .collect();
+                Value::new(ty, ValueKind::StructLit { name, fields })
+            }
+            ValueKind::Member { base, name } => {
+                let base = self.pin_literal_effect_leaves(*base);
+                Value::new(ty, ValueKind::Member { base: Box::new(base), name })
+            }
+            ValueKind::Index { base, index } => {
+                let base = self.pin_literal_effect_leaves(*base);
+                let index = self.pin_literal_effect_leaves(*index);
+                Value::new(ty, ValueKind::Index { base: Box::new(base), index: Box::new(index) })
+            }
+            other => {
+                let value = Value::new(ty, other);
+                if matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. })
+                    || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update())
+                {
+                    self.pin_literal_operand(value)
+                } else {
+                    value
+                }
+            }
+        }
+    }
+
     pub(super) fn literal_operand_pinnable(&self, value: &Value) -> bool {
         if value.ty.is_fixed_array() {
             return false;
@@ -397,8 +452,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             && self.maybe_owns(&value.ty)
             && !value.ty.is_unknown()
             && !value.ty.is_fixed_array()
-            && self.conditional_borrows_place(&value)
-            && self.conditional_needs_arm_fill(&value)
+            && ((self.conditional_borrows_place(&value)
+                && self.conditional_needs_arm_fill(&value))
+                || self.conditional_has_ownerless_projection_arm(&value))
             && self.materialize_owned_temporaries
         {
             self.hoist_ownerless_conditional_arms(value)

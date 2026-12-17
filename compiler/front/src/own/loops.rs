@@ -319,13 +319,23 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let init_floor = self.owner_floor();
                 self.check_let(binding);
                 let carries = self.let_carries_view(binding);
-                self.drain_full_expression(init_floor, carries);
+                if carries {
+                    self.settle_full_expression(init_floor, true);
+                    self.move_releases_to_scope(init_floor, floor);
+                } else {
+                    self.drain_full_expression(init_floor, false);
+                }
             }
             Some(ForInit::Const(binding)) => {
                 let init_floor = self.owner_floor();
                 self.check_const(binding);
                 let carries = self.const_carries_view(binding);
-                self.drain_full_expression(init_floor, carries);
+                if carries {
+                    self.settle_full_expression(init_floor, true);
+                    self.move_releases_to_scope(init_floor, floor);
+                } else {
+                    self.drain_full_expression(init_floor, false);
+                }
             }
             Some(ForInit::Expr(expressions)) => {
                 // Each written expression is a statement, so a template, call,

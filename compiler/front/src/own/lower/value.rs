@@ -382,11 +382,24 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // first).
                 let pin_left = !matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr)
                     && self.operand_pins(&[(left, None), (right, None)])[0];
+                let null_right = matches!(op, BinaryOp::Eq | BinaryOp::Ne)
+                    && matches!(right.kind, ExprKind::Null);
+                let null_left = matches!(op, BinaryOp::Eq | BinaryOp::Ne)
+                    && matches!(left.kind, ExprKind::Null);
                 // A division guard re-reads both operands, so a
                 // side-effecting one is stored once and the guard and the
                 // operation share it.
                 let left = self.lower_value(left);
                 let left = self.own_conditional_operand_root(left);
+                let left = if !self.in_loop_condition
+                    && null_right
+                    && matches!(left.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. })
+                    && (!self.sema.table.duplicable(&left.ty) || self.maybe_owns(&left.ty))
+                {
+                    self.materialize_owned_argument(left, false)
+                } else {
+                    left
+                };
                 // The pin runs at the operand's own position: a nested
                 // update or read inside the right operand must not reorder
                 // the left one, so the temporary is emitted here rather than
@@ -408,6 +421,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.lower_value(right)
                 };
                 let right = self.own_conditional_operand_root(right);
+                let right = if !self.in_loop_condition
+                    && null_left
+                    && matches!(right.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. })
+                    && (!self.sema.table.duplicable(&right.ty) || self.maybe_owns(&right.ty))
+                {
+                    self.materialize_owned_argument(right, false)
+                } else {
+                    right
+                };
                 let right = if pin_updates {
                     self.pin_update_value(right)
                 } else {
@@ -609,12 +631,29 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         // into the arms and each ownerless arm's root binds,
                         // exactly as the whole-array store spelling does.
                         self.bind_fixed_array_root(value)
+                    } else if deferred
+                        && !self.projects_from_place(&value)
+                        && matches!(
+                            value.kind,
+                            ValueKind::Member { .. } | ValueKind::Index { .. }
+                        )
+                        && self.conditional_projection_root_owns_residual(&value)
+                    {
+                        self.bind_guarded_projection_root(value)
                     } else {
                         self.consume_place(value)
                     };
                     let order_pin = field_pins[position] && self.literal_operand_pinnable(&value);
                     let value = if pin_fields || order_pin {
                         self.pin_literal_operand(value)
+                    } else if field_pins[position]
+                        && value.ty.is_fixed_array()
+                        && matches!(
+                            value.kind,
+                            ValueKind::ArrayLit { .. } | ValueKind::StructLit { .. }
+                        )
+                    {
+                        self.pin_literal_effect_leaves(value)
                     } else {
                         value
                     };

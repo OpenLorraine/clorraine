@@ -49,7 +49,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {
                 let owning = !self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty);
                 if owning && !is_view(&value.ty) && !value.ty.is_unknown() {
-                    self.materialize_owned_argument(value, false)
+                    if self.defer_move_outs == 0 && (!self.in_loop_condition || self.loop_condition_statements) {
+                        self.materialize_statement_owner(value)
+                    } else {
+                        self.materialize_owned_argument(value, false)
+                    }
                 } else {
                     value
                 }
@@ -61,7 +65,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::StructLit { .. } => {
                 let owning = !self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty);
                 if owning && !is_view(&value.ty) && !value.ty.is_unknown() {
-                    self.materialize_owned_argument(value, false)
+                    if self.defer_move_outs == 0 && (!self.in_loop_condition || self.loop_condition_statements) {
+                        self.materialize_statement_owner(value)
+                    } else {
+                        self.materialize_owned_argument(value, false)
+                    }
                 } else {
                     value
                 }

@@ -346,6 +346,15 @@ impl Walker<'_> {
                     let restore = self.skip;
                     self.skip |= consumed;
                     let walked = self.materialize(arg, guarded);
+                    let walked = if self.retain && !self.skip {
+                        let (retained, moves) = self.retain_view_member_root(&walked, true, guarded);
+                        for (local, path) in moves {
+                            self.clear(local, path);
+                        }
+                        retained
+                    } else {
+                        walked
+                    };
                     written.push(self.pin(walked, &classes[first + index + 1..]));
                     self.skip = restore;
                 }
@@ -368,6 +377,15 @@ impl Walker<'_> {
                 let mut walked_args = Vec::new();
                 for (index, arg) in args.iter().enumerate() {
                     let walked = self.materialize(arg, guarded);
+                    let walked = if self.retain && !self.skip {
+                        let (retained, moves) = self.retain_view_member_root(&walked, true, guarded);
+                        for (local, path) in moves {
+                            self.clear(local, path);
+                        }
+                        retained
+                    } else {
+                        walked
+                    };
                     walked_args.push(self.pin(walked, &classes[index + 1..]));
                 }
                 if name == "slice" {
