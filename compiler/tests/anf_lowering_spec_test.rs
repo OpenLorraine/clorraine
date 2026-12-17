@@ -1,10 +1,10 @@
-//! Specification tests for strict source-order lowering, runtime checks and
-//! module-initializer behavior.
+//! Complementary host specification tests for strict source-order lowering,
+//! runtime checks and module-initializer behavior.
 //!
-//! Each case compiles a small program with the built `clc` binary on the host
-//! profile, builds the emitted C with the strict C99 warning set, and checks
-//! the observed output or fault. Faults are reported by the host runtime as
-//! the first line of standard error, `error CODE: message`.
+//! The multi-profile behavior oracle lives in
+//! `evaluation_order_and_temporaries_spec_test.rs`; this suite holds host-only
+//! cases that exercise fault ordering, generic instances and C-shape details
+//! without duplicating that matrix.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -75,10 +75,7 @@ fn emit_host(tag: &str, source: &str) -> (ScratchDir, String) {
     );
     let emitted = std::fs::read_to_string(&c_path)
         .unwrap_or_else(|error| panic!("{tag}: cannot read emitted C: {error}"));
-    assert!(
-        !emitted.trim().is_empty(),
-        "{tag}: the emitted C is empty"
-    );
+    assert!(!emitted.trim().is_empty(), "{tag}: the emitted C is empty");
     (scratch, emitted)
 }
 
@@ -165,212 +162,111 @@ fn assert_fault(tag: &str, run: &Output, code: &str, expected_stdout: &str) {
     );
 }
 
-/// A struct literal read as a value evaluates its fixed-array field before a
-/// later field's runtime check.
+/// Untaken conditional and short-circuit operands do not run their checks.
 #[test]
-#[ignore = "field order fix lands in the lowering phase"]
-fn should_run_a_struct_literal_field_before_a_later_division_check() {
-    let source = r#"module spec.anf.literalorder;
+fn should_keep_guarded_checks_lazy_for_conditional_and_logical() {
+    let source = r#"module spec.anf.lazy;
 
 import { println } from std.io;
 
-struct Q {
-    xs: i32[2];
-    c: i32;
+func main(): i32 {
+    let xs: i32[2] = [1, 2];
+    let k: i32 = 9;
+    let c: bool = false;
+    let a: i32 = c ? xs[k] : 0;
+    let b: bool = c && xs[k] > 0;
+    let d: bool = true || xs[k] > 0;
+    println($"{a} {b} {d}");
+    return 0;
+}
+"#;
+    let run = run_host("lazy-guarded", source);
+    assert_output("lazy-guarded", &run, "0 false true\n");
 }
 
-func say(n: i32): i32 {
-    println($"say {n}");
-    return n;
-}
+/// A loop-condition bounds check faults before the body runs.
+#[test]
+fn should_fault_on_a_loop_condition_bounds_check() {
+    let source = r#"module spec.anf.loopcheck;
+
+import { println } from std.io;
 
 func main(): i32 {
-    let d: i32 = 0;
-    let c: i32 = Q { xs: [say(2), 1], c: 10 / d }.c;
+    let xs: i32[2] = [1, 2];
+    let k: i32 = 9;
+    let n: i32 = 0;
+    while (n == 0 && xs[k] > 0) {
+        n = n + 1;
+    }
+    println("after");
+    return 0;
+}
+"#;
+    let run = run_host("loop-check", source);
+    assert_fault("loop-check", &run, "E11211", "");
+}
+
+/// Dividing the minimum signed value by -1 faults with E11210.
+#[test]
+fn should_fault_on_min_divided_by_minus_one() {
+    let source = r#"module spec.anf.mindiv;
+
+import { println } from std.io;
+
+func main(): i32 {
+    let a: i32 = -2147483647 - 1;
+    let b: i32 = -1;
+    let c: i32 = a / b;
     println($"{c}");
     return 0;
 }
 "#;
-    let run = run_host("literal-order", source);
-    assert_fault("literal-order", &run, "E11210", "say 2\n");
+    let run = run_host("min-div", source);
+    assert_fault("min-div", &run, "E11210", "");
 }
 
-/// A statement struct literal evaluates an array-literal field's calls before
-/// a later struct-literal field's calls.
+/// A float-to-integer conversion out of range faults with E11212 and does not
+/// run a defer registered before the guarded operation.
 #[test]
-#[ignore = "array-field order fix lands in the lowering phase"]
-fn should_run_an_array_field_before_a_later_struct_field_call() {
-    let source = r#"module spec.anf.fieldorder;
-
-import { println } from std.io;
-import { String, stringOf } from std.text;
-
-struct Inner {
-    x: String;
-    y: String;
-}
-
-struct G {
-    grid: String[2];
-    inners: Inner[1];
-    s: String;
-}
-
-func note(t: str): String {
-    println($"note {t}");
-    return stringOf(t);
-}
-
-func main(): i32 {
-    let g: G = G {
-        grid: [note("g0"), note("g1")],
-        inners: [Inner { x: note("i"), y: stringOf("p") }],
-        s: note("s")
-    };
-    println($"{g.grid[0]}{g.inners[0].x}{g.s}");
-    return 0;
-}
-"#;
-    let run = run_host("field-order", source);
-    assert_output("field-order", &run, "note g0\nnote g1\nnote i\nnote s\ng0is\n");
-}
-
-/// An impure pointer dereference passed before an effectful later argument
-/// runs before that later argument.
-#[test]
-#[ignore = "read-lent order fix lands in the lowering phase"]
-fn should_run_a_read_lent_dereference_before_a_later_argument() {
-    let source = r#"module spec.anf.derefarg;
-
-import { println } from std.io;
-import { String, stringOf } from std.text;
-
-struct S {
-    v: i32;
-    s: String;
-}
-
-func pickP(q: raw S): raw S {
-    println("pick");
-    return q;
-}
-
-func nextv(): i32 {
-    println("next");
-    return 5;
-}
-
-func useS(s: S, n: i32): i32 {
-    return s.v + n;
-}
-
-func main(): i32 {
-    let s: S = S { v: 7, s: stringOf("x") };
-    let p: raw S = unsafe &s;
-    let r: i32 = unsafe useS(*(pickP(p)), nextv());
-    println($"{r}");
-    return 0;
-}
-"#;
-    let run = run_host("deref-arg", source);
-    assert_output("deref-arg", &run, "pick\nnext\n12\n");
-}
-
-/// A discarded indexing expression still performs its bounds check.
-#[test]
-#[ignore = "discarded-index check lands in the lowering phase"]
-fn should_fault_on_a_discarded_out_of_range_index() {
-    let source = r#"module spec.anf.discardidx;
+fn should_fault_on_float_conversion_without_running_defer() {
+    let source = r#"module spec.anf.floatfault;
 
 import { println } from std.io;
 
 func main(): i32 {
-    let names: i32[2] = [1, 2];
-    let j: i32 = 2;
-    names[j];
-    println("after");
-    return 0;
-}
-"#;
-    let run = run_host("discard-index", source);
-    assert_fault("discard-index", &run, "E11211", "");
-}
-
-/// An untaken slice in a short-circuit right side does not fault; the taken
-/// slice faults with E11211.
-#[test]
-fn should_keep_an_untaken_slice_check_lazy() {
-    let source = r#"module spec.anf.lazyslice;
-
-import { println } from std.io;
-import { slice } from std.mem;
-
-func main(): i32 {
-    let xs: i32[2] = [1, 2];
-    let r: bool = false && len(slice(xs, 0, 3)) > 0;
-    println($"{r}");
-    return 0;
-}
-"#;
-    let run = run_host("lazy-slice", source);
-    assert_output("lazy-slice", &run, "false\n");
-}
-
-/// A taken slice outside its source bounds faults with E11211.
-#[test]
-fn should_fault_on_a_taken_slice_range() {
-    let source = r#"module spec.anf.takenslice;
-
-import { println } from std.io;
-import { slice } from std.mem;
-
-func main(): i32 {
-    let xs: i32[2] = [1, 2];
-    let v: i32[] = slice(xs, 0, 3);
-    println("after");
-    return 0;
-}
-"#;
-    let run = run_host("taken-slice", source);
-    assert_fault("taken-slice", &run, "E11211", "");
-}
-
-/// A module initializer runs its bounds check before `main`.
-#[test]
-fn should_fault_in_a_module_initializer_before_main() {
-    let source = r#"module spec.anf.initfault;
-
-import { println } from std.io;
-
-let xs: i32[2] = [1, 2];
-let i: i32 = 2;
-let v: i32 = xs[i];
-
-func main(): i32 {
-    println("after");
-    return 0;
-}
-"#;
-    let run = run_host("init-fault", source);
-    assert_fault("init-fault", &run, "E11211", "");
-}
-
-/// A constant-zero divisor faults with E11210; a generic division instantiated
-/// at a float type does not fault.
-#[test]
-fn should_fault_on_a_constant_zero_divisor_and_keep_generic_float_division() {
-    let integer = r#"module spec.anf.zerodiv;
-
-import { println } from std.io;
-
-func main(): i32 {
-    let x: i32 = 10 / 0;
+    println("start");
+    defer { println("defer"); }
+    let f: f32 = 1.0e30;
+    let x: i8 = i8(f);
     println($"{x}");
     return 0;
 }
 "#;
-    let run = run_host("zero-div", integer);
-    assert_fault("zero-div", &run, "E11210", "");
+    let run = run_host("float-fault", source);
+    assert_fault("float-fault", &run, "E11212", "start\n");
+}
+
+/// A generic division instantiated at u32 faults on zero; a generic f64
+/// division does not fault; a generic fixed-array index at bool faults on an
+/// out-of-range runtime index.
+#[test]
+fn should_check_generic_instances_at_u32_f64_and_bool() {
+    let unsigned = r#"module spec.anf.genu32;
+
+import { println } from std.io;
+
+func divAt<T>(a: T, b: T): T {
+    return a / b;
+}
+
+func main(): i32 {
+    let r: u32 = divAt<u32>(7, 0);
+    println($"{r}");
+    return 0;
+}
+"#;
+    let run = run_host("generic-u32", unsigned);
+    assert_fault("generic-u32", &run, "E11210", "");
 
     let float = r#"module spec.anf.genfloat;
 
@@ -388,68 +284,49 @@ func main(): i32 {
 "#;
     let run = run_host("generic-float", float);
     assert_output("generic-float", &run, "ok\n");
-}
 
-/// A constant-zero divisor emits a standalone check, not an inline trap
-/// expression in a value.
-#[test]
-#[ignore = "standalone check rendering lands in the lowering phase"]
-fn should_emit_a_standalone_check_for_a_constant_zero_divisor() {
-    let source = r#"module spec.anf.zeroc;
+    let boolean = r#"module spec.anf.genbool;
+
+import { println } from std.io;
+
+func at<T>(xs: T[2], i: i32): T {
+    return xs[i];
+}
 
 func main(): i32 {
-    let x: i32 = 10 / 0;
-    return x;
+    let bs: bool[2] = [true, false];
+    let i: i32 = 2;
+    let b: bool = at<bool>(bs, i);
+    println($"{b}");
+    return 0;
 }
 "#;
-    let (_scratch, emitted) = emit_host("zero-shape", source);
-    let has_standalone = emitted.lines().any(|line| {
+    let run = run_host("generic-bool", boolean);
+    assert_fault("generic-bool", &run, "E11211", "");
+}
+
+/// A guarded bounds check still emits a standalone check whose condition is a
+/// pure value, not an inline trap inside an expression.
+#[test]
+fn should_emit_a_standalone_check_for_a_runtime_bounds_fault() {
+    let source = r#"module spec.anf.boundsshape;
+
+func main(): i32 {
+    let xs: i32[2] = [1, 2];
+    let i: i32 = 1;
+    let y: i32 = xs[i];
+    return y;
+}
+"#;
+    let (_scratch, emitted) = emit_host("bounds-shape", source);
+    let standalone = emitted.lines().any(|line| {
         let text = line.trim();
-        text.starts_with("if (") && text.contains("cl_trap(\"E11210\"")
+        text.starts_with("if (")
+            && text.contains("cl_trap(\"E11211\", \"index out of range\");")
+            && text.ends_with(");")
     });
     assert!(
-        has_standalone,
-        "zero-shape: expected a standalone E11210 check statement:\n{emitted}"
-    );
-    assert!(
-        !emitted.contains("cl_trap(\"E11210\", \"integer division by zero\"), 0)"),
-        "zero-shape: the trap must not be embedded in an inline comma expression:\n{emitted}"
-    );
-}
-
-/// Every generated statement of a multi-line source statement is attributed
-/// to the statement's line.
-#[test]
-fn should_attribute_a_multiline_statement_to_one_source_line() {
-    let source = r#"module spec.anf.line;
-
-func main(): i32 {
-    let z: i32 = 0;
-    let x: i32 = 10 /
-        z;
-    return x;
-}
-"#;
-    let (_scratch, emitted) = emit_host("line-map", source);
-    let lines: Vec<&str> = emitted.lines().collect();
-    let check = lines
-        .iter()
-        .position(|line| line.trim().starts_with("if (") && line.contains("cl_trap(\"E11210\""))
-        .unwrap_or_else(|| panic!("line-map: no standalone division check:\n{emitted}"));
-    let directive = lines[..check]
-        .iter()
-        .rev()
-        .find(|line| line.contains("#line "))
-        .copied()
-        .unwrap_or_default();
-    assert!(
-        directive.contains("#line 5 "),
-        "line-map: the check must be attributed to the statement line 5, got {directive:?}"
-    );
-    assert!(
-        !emitted
-            .lines()
-            .any(|line| line.contains("#line 6 ") && line.contains("main.clo")),
-        "line-map: no generated statement may be attributed to continuation line 6:\n{emitted}"
+        standalone,
+        "bounds-shape: expected a standalone E11211 check:\n{emitted}"
     );
 }

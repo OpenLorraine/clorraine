@@ -74,8 +74,6 @@ this table are recorded as advisory.
   `plans/single-drop-authority/05-findings.md` plus #128/#132/#133 from RD-03/known limitations =
   24 issues (plus #337); see `02-current-state.md` for the one-owner-phase disposition table.
 
-## Baseline and issue snapshot
-
 ## Phase 1 baseline and issue snapshot
 
 - **Plan baseline commit:** `5061c447bb643a17543190554a93dbbb32bab568` on `develop` (recorded 2026-12-17).
@@ -89,19 +87,18 @@ this table are recorded as advisory.
 Spec cases written in `compiler/tests/evaluation_order_and_temporaries_spec_test.rs`,
 `compiler/tests/eval_emission_integrity_spec_test.rs` and new
 `compiler/tests/anf_lowering_spec_test.rs` (strict source order, checked slices and
-constant-zero/division faults, per-profile faults, module-initializer faults, generic instances,
-standalone-check C shape and statement-line mapping).
-
-Red run on the plan baseline (host profile; the ordinary test legs skip m68k tools when absent):
-
-| Case group | Result |
-|---|---|
-| `anf_lowering_spec_test` | 5 passed, 5 failed: fixed-array literal field order (#128), array-field call order (#331), read-lent dereference order (#132), discarded index fault (#133), standalone check C shape fail before Phase 3; lazy/taken slice, module-initializer fault, constant-zero fault, generic float division, multi-line line mapping pass as controls |
-| New `evaluation_order_and_temporaries_spec_test` cases | 4 failed (#128, #331, #132, #133); 5 passed controls (lazy/taken slice bounds, module-initializer bounds fault, constant-zero fault, generic integer division fault) |
-| New `eval_emission_integrity_spec_test` cases | standalone E11210 check shape failed; multi-line statement-line mapping passed as a control |
-
-The failing cases are the intended red oracle for Phase 3 lowering/checking; the controls stay
-green.
+constant-zero/division faults, multi-profile fault helpers, module-initializer faults, generic
+instances, standalone-check C shape and statement-line mapping). The initial host red run recorded
+fixed-array literal field order (#128), array-field call order (#331), read-lent dereference order
+(#132), discarded index fault (#133) and the standalone E11210 C shape failing, while the slice,
+module-initializer, constant-zero, generic-division, float and line-map controls passed. After
+review, duplicate cases in `anf_lowering_spec_test.rs` were removed; it now holds complementary
+host cases (lazy guarded checks, loop-condition bounds, `MIN/-1`, E11212 + defer,
+u32/f64/bool generic instances, bounds-check C shape) and is fully green. The SDK-container replay
+with `--ignored` ran the hosted-amiga/13 legs and confirmed the 5 held red cases (4 in
+`evaluation_order_and_temporaries_spec_test.rs`, 1 in `eval_emission_integrity_spec_test.rs`) fail
+as intended. The freestanding host fault leg and remaining ST-04–ST-06 edge combinations are
+explicitly assigned to Phase-3 task 3.1.1; no spec expectation changed.
 
 ### Phase 1 measurements and baseline (task 1.2.1)
 
@@ -112,12 +109,13 @@ green.
 - **Shape/target baseline:** `make bench-shape` passed (GCC, GCC nix13, vbcc, and freestanding builds warning-free).
 - **Emission baseline:** `make emission-diff BASE=5061c447bb643a17543190554a93dbbb32bab568` compared base/head compilers over 2,133 jobs (default 948, drop-helpers 948, json 237): 2,133 identical, 0 differing, 0 panics, 0 timeouts.
 - **Future compare commands:** `make bench-base COMMIT=5061c447bb643a17543190554a93dbbb32bab568` (already written), `make bench` (head.json with trace), `make bench-compare` (reads `build/perf/base.json` and `build/perf/head.json`; per-benchmark 1% guard, totals advisory). Phase 4/5 emission proof uses `make emission-diff BASE=<Phase 3 baseline>`.
-- **File-size:** `codeops_file_size.py changed --baseline 7c3d6dbf…` reports the new `compiler/tests/anf_lowering_spec_test.rs` and the two extended spec-test files as `assess` at phase end (spec-test split rule applies; no existing registry row changed). Existing `codeops/file-size-decisions.md` verdicts for touched production files are unchanged.
+- **File-size:** `codeops_file_size.py changed --baseline 7c3d6dbf…` reported the new `compiler/tests/anf_lowering_spec_test.rs` and the two extended spec-test files as `assess`; after review all three are recorded `keep-whole` in `codeops/file-size-decisions.md` (single-concern complementary suite; pre-existing immutable spec oracles with shared harnesses and no safe split during the plan). Existing touched production-file verdicts are unchanged.
 - **Issue snapshot:** verified 21 G3-table rows plus #128/#132/#133 = 24 issues, all open at baseline; #110 re-batched/preserved.
 
 
 ### Runtime note: Phase-1 red holds (AR-15)
 
-The 10 failing Phase-1 oracle cases are held with `#[ignore = "…"]` in the live suite so the
-Phase-1/Phase-2 gates stay green; their red run is recorded above and can be replayed with
-`--ignored`. Phase 3 removes each hold with its fix. No spec expectation changed.
+The 5 held Phase-1 red cases (4 multi-profile order/check cases and 1 C-shape case) carry
+`#[ignore = "…"]` in the live suite so the Phase-1/Phase-2 gates stay green; their red run is
+recorded above and replays with `--ignored`. Phase 3 removes each hold with its fix. No spec
+expectation changed. The duplicate host copies were removed after review.

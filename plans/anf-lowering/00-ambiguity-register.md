@@ -95,6 +95,6 @@
 - **Decision**: hold red spec cases in the live suite with `#[ignore = "<reason>"]` until the Phase-3 lowering/checking implementation lands; record their red run with `--ignored` and remove each ignore in the implementing task. No spec expectation changes. This follows the repository precedent for out-of-phase red cases (`candidate_fixes_spec_test.rs`).
 - **Eligibility**: testing/execution sequencing within existing test files; no product/behavior change.
 - **Objective**: keep Phase-1/2 `make gate` green while preserving specification-first red evidence.
-- **Evidence**: Phase-1 red run on `7c3d6dbf`/`5061c447` shows exactly the 10 held cases failing; existing suite controls green.
+- **Evidence**: Phase-1 red run on `7c3d6dbf`/`5061c447` shows the held order/check cases failing; after duplicate cleanup 5 holds remain (4 multi-profile + 1 C-shape) and the complementary host suite is green.
 - **Rejected alternatives**: committing failing tests into the live gate (breaks Phase 1/2 gates); dropping red tests (loses oracle); editing expectations (forbidden). Counterargument: ignored tests can be forgotten; each carries an explicit ignored reason and the implementing Phase-3 tasks remove the hold.
 - **Confidence**: High; **Hardening**: standard execution-rule correction, no new machinery; **Policy version**: 1; **Root invocation ID**: `exec-anf-lowering-20261217`; **Reopen triggers**: an ignored test cannot be made green in Phase 3 or a new red test is added without a hold.

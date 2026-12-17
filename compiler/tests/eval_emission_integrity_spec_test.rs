@@ -5330,7 +5330,9 @@ func main(): i32 {
     let emitted = emit_host("zero-shape", source);
     let has_standalone = emitted.lines().any(|line| {
         let text = line.trim();
-        text.starts_with("if (") && text.contains("cl_trap(\"E11210\"")
+        text.starts_with("if (")
+            && text.contains("cl_trap(\"E11210\", \"integer division by zero\");")
+            && text.ends_with(");")
     });
     assert!(
         has_standalone,
@@ -5339,6 +5341,135 @@ func main(): i32 {
     assert!(
         !emitted.contains("cl_trap(\"E11210\", \"integer division by zero\"), 0)"),
         "zero-shape: the trap must not be embedded in an inline comma expression:\n{emitted}"
+    );
+}
+
+/// Standalone checks are emitted for bounds and float-conversion faults, and
+/// safe constant indices omit the bounds check while runtime and view indices
+/// keep it; a constant out-of-range fixed-array index is rejected at compile
+/// time.
+#[test]
+fn should_emit_standalone_bounds_and_float_checks() {
+    let bounds = r#"module spec.eei.boundsshape;
+
+func main(): i32 {
+    let xs: i32[2] = [1, 2];
+    let i: i32 = 1;
+    let y: i32 = xs[i];
+    return y;
+}
+"#;
+    let emitted = emit_host("bounds-shape", bounds);
+    assert!(
+        emitted.lines().any(|line| {
+            let text = line.trim();
+            text.starts_with("if (")
+                && text.contains("cl_trap(\"E11211\", \"index out of range\");")
+                && text.ends_with(");")
+        }),
+        "bounds-shape: expected a standalone E11211 check:\n{emitted}"
+    );
+
+    let float = r#"module spec.eei.floatshape;
+
+func main(): i32 {
+    let f: f32 = 1.0e30;
+    let x: i32 = i32(f);
+    return x;
+}
+"#;
+    let emitted = emit_host("float-shape", float);
+    assert!(
+        emitted.lines().any(|line| {
+            let text = line.trim();
+            text.starts_with("if (")
+                && text.contains("cl_trap(\"E11212\", \"float-to-integer conversion out of range\");")
+                && text.ends_with(");")
+        }),
+        "float-shape: expected a standalone E11212 check:\n{emitted}"
+    );
+
+    let safe = r#"module spec.eei.safeindex;
+
+func main(): i32 {
+    let xs: i32[4] = [1, 2, 3, 4];
+    let y: i32 = xs[2];
+    return y;
+}
+"#;
+    let safe_emitted = emit_host("safe-index", safe);
+    let safe_traps = safe_emitted.matches("cl_trap(\"E11211\", \"index out of range\")").count();
+    let runtime = r#"module spec.eei.runtimeindex;
+
+func main(): i32 {
+    let xs: i32[4] = [1, 2, 3, 4];
+    let n: i32 = 4;
+    let y: i32 = xs[n];
+    return y;
+}
+"#;
+    let runtime_emitted = emit_host("runtime-index", runtime);
+    let runtime_traps = runtime_emitted.matches("cl_trap(\"E11211\", \"index out of range\")").count();
+    assert!(
+        runtime_traps > safe_traps,
+        "runtime-index: runtime local index must emit a bounds check\nsafe count {safe_traps}, runtime count {runtime_traps}"
+    );
+
+    let view = r#"module spec.eei.viewindex;
+
+func main(): i32 {
+    let s: str = "abc";
+    let c: u8 = s[1];
+    return i32(c) - 98;
+}
+"#;
+    let view_emitted = emit_host("view-index", view);
+    let view_traps = view_emitted.matches("cl_trap(\"E11211\", \"index out of range\")").count();
+    assert!(
+        view_traps > safe_traps,
+        "view-index: a view index must emit a bounds check\nsafe count {safe_traps}, view count {view_traps}"
+    );
+
+    let out_of_range = r#"module spec.eei.constoutofrange;
+
+func main(): i32 {
+    let xs: i32[4] = [1, 2, 3, 4];
+    let y: i32 = xs[5];
+    return y;
+}
+"#;
+    assert_rejected_once("const-out-of-range", out_of_range, "E10216", &[], &[]);
+
+    let constant_divisor = r#"module spec.eei.constdivisor;
+
+func main(): i32 {
+    let y: i32 = 10 / 2;
+    return y;
+}
+"#;
+    let emitted = emit_host("const-divisor", constant_divisor);
+    assert!(
+        !emitted.contains("cl_trap(\"E11210\""),
+        "const-divisor: a safe constant divisor must not emit a division check:\n{emitted}"
+    );
+
+    let minus_one = r#"module spec.eei.minusone;
+
+func main(): i32 {
+    let a: i32 = 5;
+    let y: i32 = a / -1;
+    return y;
+}
+"#;
+    let emitted = emit_host("minus-one", minus_one);
+    assert!(
+        emitted.lines().any(|line| {
+            let text = line.trim();
+            text.starts_with("if (")
+                && text.contains("cl_trap(\"E11210\", \"integer division by zero\");")
+                && text.ends_with(");")
+        }),
+        "minus-one: signed division by -1 needs the MIN guard:\n{emitted}"
     );
 }
 
