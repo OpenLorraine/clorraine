@@ -795,7 +795,7 @@ fn should_call_an_expression_callee_in_an_initializer() {
     assert_contains(
         "exprcallee",
         &emitted,
-        "cl_spec_mii_impl_exprcallee_k = (cl_spec_mii_impl_exprcallee_f)(5);",
+        "cl_spec_mii_impl_exprcallee_k = cl_spec_mii_impl_exprcallee_f(5);",
     );
     assert_eq!(
         count(&emitted, " = (5);"),

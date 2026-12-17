@@ -264,6 +264,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 {
                     return true;
                 }
+                if allow_calls
+                    && self.simple_expression_callee_call(expr, callee, type_args, args, allow_places)
+                {
+                    return true;
+                }
                 allow_calls
                     && self.simple_direct_call(expr, callee, type_args, args, allow_places)
             }
@@ -571,6 +576,56 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         self.recorded_ty(expr)
             .is_some_and(|ty| !ty.is_unknown() && self.owns_drop(&ty))
+    }
+
+    /// True for a call whose callee is a simple expression producing a
+    /// function value (a call result or a function-valued conditional).
+    fn simple_expression_callee_call(
+        &self,
+        expr: &Expr,
+        callee: &Expr,
+        type_args: &[crate::ast::Type],
+        args: &[Arg],
+        allow_places: bool,
+    ) -> bool {
+        if !allow_places || !type_args.is_empty() || self.callee_name(callee).is_some() {
+            return false;
+        }
+        let Some(callee_ty) = self.recorded_ty(callee) else {
+            return false;
+        };
+        let TyKind::Func(signature) = &callee_ty.kind else {
+            return false;
+        };
+        if signature.params.len() != args.len()
+            || signature
+                .params
+                .iter()
+                .any(|param| !matches!(param.mode, Mode::None | Mode::Take))
+            || self.sema.hook_calls.contains_key(&(expr as *const Expr as usize))
+        {
+            return false;
+        }
+        if !self.simple_value(callee, allow_places, true) {
+            return false;
+        }
+        if !args.iter().zip(&signature.params).all(|(arg, param)| {
+            if arg.marker != Mode::None {
+                return false;
+            }
+            if param.mode == Mode::Take {
+                self.simple_owned_call(&arg.value, allow_places)
+                    || (self.simple_value(&arg.value, allow_places, false)
+                        && self.simple_duplicable_result(&arg.value))
+            } else {
+                self.simple_call_argument(&arg.value, allow_places)
+                    || (param.mode == Mode::None
+                        && self.simple_owned_call_flat(&arg.value, allow_places))
+            }
+        }) {
+            return false;
+        }
+        self.simple_duplicable_result(expr)
     }
 
     /// True for a call through a module-level func-typed binding (a global
