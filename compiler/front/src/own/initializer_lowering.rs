@@ -1212,6 +1212,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if allow_places && self.simple_placeholder_template(expr) {
             return true;
         }
+        if allow_places
+            && matches!(
+                expr.kind,
+                ExprKind::StructLiteral { .. } | ExprKind::ArrayLiteral { .. }
+            )
+            && self.simple_value(expr, allow_places, true)
+        {
+            return true;
+        }
         self.simple_duplicable_result(expr) && self.simple_value(expr, allow_places, true)
     }
 }

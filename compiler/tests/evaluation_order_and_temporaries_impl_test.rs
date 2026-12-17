@@ -1985,24 +1985,36 @@ func main(): i32 {
 fn should_make_an_early_read_owning_literal_the_owner_of_its_fields() {
     let tag = "inittake";
     let body = init_body(tag, INIT_TAKEOVER_SOURCE, "spec_eotimpl_inittake");
-    // The stored copy takes over its field's string, which is emptied right
-    // after the store; the element store then moves the copy out.
+    // The stored literal keeps its field's string in its owned temporary;
+    // the element store moves that temporary's struct out and zeroes it.
     assert_contains(
         tag,
         &body,
-        "    ClPS __cl_itmp1 = (ClPS){ __cl_itmp0, cl_spec_eotimpl_inittake_next() };\n    __cl_itmp0 = NULL;",
+        "    __cl_tmp0 = cl_std_text_stringOf(cl_str(\"a\"));\n    __cl_tmp1 = (ClPS){ __cl_tmp0, cl_spec_eotimpl_inittake_next() };",
     );
-    assert_contains(tag, &body, "    __cl_itmp3.ps[0] = __cl_itmp1;\n    cl_zero(&__cl_itmp1);");
-    // A conditional's copy takes over only the chosen arm's string.
+    assert_contains(tag, &body, "    __cl_owned0.ps[0] = __cl_tmp1;\n    cl_zero(&__cl_tmp1);");
+    // A conditional argument fills its owned carrier from only the chosen arm.
+    assert_contains(tag, &body, "    if (cl_spec_eotimpl_inittake_flag) {");
     assert_contains(
         tag,
         &body,
-        "    ClPS __cl_itmp7 = (__cl_itmp4 ? (ClPS){ __cl_itmp5, cl_spec_eotimpl_inittake_counter } : (ClPS){ __cl_itmp6, 9 });\n    if ((__cl_itmp4)) {\n    __cl_itmp5 = NULL;\n    }\n    if (!(__cl_itmp4)) {\n    __cl_itmp6 = NULL;\n    }",
+        "    __cl_arm.s = cl_std_text_stringOf(cl_str(\"c\"));",
     );
-    // Every owner keeps its one null-guarded release; the copies are among
-    // them.
-    assert_contains(tag, &body, "    if (__cl_itmp1.s) { FreeString(__cl_itmp1.s); }");
-    assert_contains(tag, &body, "    if (__cl_itmp7.s) { FreeString(__cl_itmp7.s); }");
+    assert_contains(
+        tag,
+        &body,
+        "    __cl_arm_1.s = cl_std_text_stringOf(cl_str(\"d\"));",
+    );
+    assert_contains(
+        tag,
+        &body,
+        "    cl_spec_eotimpl_inittake_y = cl_spec_eotimpl_inittake_psLen(__cl_owned1, cl_spec_eotimpl_inittake_next());\n    if (__cl_owned1.s) { FreeString(__cl_owned1.s); }",
+    );
+    // Every owner keeps its one null-guarded release; the moved copies are
+    // zeroed instead.
+    assert_contains(tag, &body, "    if (__cl_owned0.ps[0].s) { FreeString(__cl_owned0.ps[0].s); }");
+    assert_contains(tag, &body, "    if (__cl_owned0.ps[1].s) { FreeString(__cl_owned0.ps[1].s); }");
+    assert_contains(tag, &body, "    if (__cl_owned1.s) { FreeString(__cl_owned1.s); }");
 }
 
 /// Literals in a conditional's branches whose fields need runtime checks: a
