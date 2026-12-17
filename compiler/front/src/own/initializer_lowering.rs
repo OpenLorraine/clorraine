@@ -452,12 +452,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let Some(name) = self.callee_name(callee) else {
             return false;
         };
-        let Some(Callee::User(decl)) = self.resolved_callee(&name) else {
-            return false;
+        let (type_params, params) = match self.resolved_callee(&name) {
+            Some(Callee::User(decl)) => (&decl.type_params, &decl.params),
+            Some(Callee::Ffi(signature)) => (&signature.type_params, &signature.params),
+            _ => return false,
         };
-        if !decl.type_params.is_empty()
-            || args.len() != decl.params.len()
-            || decl.params.iter().any(|param| param.mode != Mode::None)
+        if !type_params.is_empty()
+            || args.len() != params.len()
+            || params.iter().any(|param| param.mode != Mode::None)
             || self.sema.hook_calls.contains_key(&(expr as *const Expr as usize))
         {
             return false;
@@ -572,13 +574,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let Some(name) = self.callee_name(callee) else {
             return false;
         };
-        let Some(Callee::User(decl)) = self.resolved_callee(&name) else {
-            return false;
+        let (type_params, params) = match self.resolved_callee(&name) {
+            Some(Callee::User(decl)) => (&decl.type_params, &decl.params),
+            Some(Callee::Ffi(signature)) => (&signature.type_params, &signature.params),
+            _ => return false,
         };
-        if !decl.type_params.is_empty()
-            || args.len() != decl.params.len()
-            || decl
-                .params
+        if !type_params.is_empty()
+            || args.len() != params.len()
+            || params
                 .iter()
                 .any(|param| !matches!(param.mode, Mode::None | Mode::Take))
         {
@@ -587,7 +590,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if self.sema.hook_calls.contains_key(&(expr as *const Expr as usize)) {
             return false;
         }
-        if !args.iter().zip(&decl.params).all(|(arg, param)| {
+        if !args.iter().zip(params).all(|(arg, param)| {
             if arg.marker != Mode::None {
                 return false;
             }
