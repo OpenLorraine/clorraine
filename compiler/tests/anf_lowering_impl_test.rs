@@ -3370,3 +3370,64 @@ func main(): i32 { return log; }
     assert!(init.contains("cl_impl_anfinitarithorder_x = "), "{init}");
     assert!(!init.contains("__cl_itmp"), "{init}");
 }
+
+/// An eager aggregate initializer with an earlier effect before a later check
+/// lowers through the IR path, pinning the earlier effect ahead of the check.
+#[test]
+fn should_lower_eager_effect_check_aggregate_initializer_to_ir() {
+    let source = r#"module impl.anfiniteagercheck;
+import { println } from std.io;
+struct Q { xs: i32[2]; k: i32; }
+func say(n: i32): i32 { println($"say {n}"); return n; }
+let arr: i32[2] = [1, 2];
+let kk: i32 = 5;
+let q: Q = Q { xs: [say(1), arr[kk]], k: 1 };
+func main(): i32 { return q.k; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        assert!(
+            ownership
+                .initializer_functions
+                .contains_key("impl.anfiniteagercheck"),
+            "the eager effect-check aggregate initializer lowers to IR"
+        );
+    });
+    let scratch = ScratchDir::new("initeagercheck");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfiniteagercheck(void)");
+    let say = init
+        .find("__cl_tmp0 = cl_impl_anfiniteagercheck_say(1);")
+        .expect("the earlier effect is pinned");
+    let check = init
+        .find("cl_trap(\"E11211\", \"index out of range\")")
+        .expect("the later bounds check is emitted");
+    assert!(say < check, "the effect must run before the check:\n{init}");
+}

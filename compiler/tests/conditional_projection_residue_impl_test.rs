@@ -2770,7 +2770,12 @@ fn should_materialize_a_discarded_literal_field_per_fresh_owner() {
     assert_contains(
         tag,
         body,
-        "__cl_ret = (i32)((u32)(i32)((u32)(i32)((cl_string_view(t)).len)",
+        "    __cl_tmp2 = (i32)((cl_string_view(t)).len);",
+    );
+    assert_contains(
+        tag,
+        body,
+        "__cl_ret = (i32)((u32)(i32)((u32)__cl_tmp2 + (u32)(i32)((cl_string_view(u)).len)) - (u32)4);",
     );
 }
 

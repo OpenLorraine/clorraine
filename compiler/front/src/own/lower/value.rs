@@ -404,6 +404,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     && matches!(right.kind, ExprKind::Null);
                 let null_left = matches!(op, BinaryOp::Eq | BinaryOp::Ne)
                     && matches!(left.kind, ExprKind::Null);
+                let left_effect_before_check = self.defer_move_outs == 0
+                    && !self.in_loop_condition
+                    && !matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr)
+                    && crate::own::initializer_lowering::expr_has_runtime_check(right)
+                    && crate::own::initializer_lowering::expr_may_have_effect(left);
                 // A division guard re-reads both operands, so a
                 // side-effecting one is stored once and the guard and the
                 // operation share it.
@@ -423,6 +428,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // the left one, so the temporary is emitted here rather than
                 // after both operands are lowered.
                 let left = if pin_updates || pin_left {
+                    self.pin_update_value(left)
+                } else if left_effect_before_check
+                    && self.sema.table.duplicable(&left.ty)
+                    && !left.ty.is_fixed_array()
+                {
                     self.pin_update_value(left)
                 } else {
                     left
@@ -715,7 +725,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         self.consume_place(value)
                     };
                     let order_pin = field_pins[position] && self.literal_operand_pinnable(&value);
-                    let value = if pin_fields || order_pin {
+                    let mut value = if pin_fields || order_pin {
                         self.pin_literal_operand(value)
                     } else if field_pins[position]
                         && value.ty.is_fixed_array()
@@ -728,6 +738,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     } else {
                         value
                     };
+                    if self.defer_move_outs == 0
+                        && !self.in_loop_condition
+                        && fields[position + 1..]
+                            .iter()
+                            .any(|later| crate::own::initializer_lowering::expr_has_runtime_check(&later.value))
+                        && crate::own::initializer_lowering::expr_may_have_effect(&field.value)
+                        && self.sema.table.duplicable(&value.ty)
+                        && !value.ty.is_fixed_array()
+                    {
+                        value = self.pin_update_value(value);
+                    }
                     lowered.push((field.name.clone(), value));
                 }
                 let literal = Value::new(
@@ -878,11 +899,25 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             };
                             let order_pin = (leaf_pin || element_pins.get(position).copied().unwrap_or(false))
                                 && self.literal_operand_pinnable(&value);
-                            if pin_elements || order_pin {
+                            let mut value = if pin_elements || order_pin {
                                 self.pin_literal_operand(value)
                             } else {
                                 value
+                            };
+                            let later_check = elements[position + 1..]
+                                .iter()
+                                .chain(fill.as_deref())
+                                .any(crate::own::initializer_lowering::expr_has_runtime_check);
+                            if self.defer_move_outs == 0
+                                && !self.in_loop_condition
+                                && later_check
+                                && crate::own::initializer_lowering::expr_may_have_effect(element)
+                                && self.sema.table.duplicable(&value.ty)
+                                && !value.ty.is_fixed_array()
+                            {
+                                value = self.pin_update_value(value);
                             }
+                            value
                         })
                         .collect(),
                     fill: fill.as_ref().map(|fill| {
