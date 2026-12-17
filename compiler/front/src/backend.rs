@@ -238,6 +238,16 @@ impl<'a> Types<'a> {
     pub fn enum_backing(&self, name: &str) -> Option<&'a types::Ty> {
         self.0.enum_backing(name)
     }
+
+    /// The pure fault condition for a concrete slice range check.
+    pub fn slice_check_condition(
+        &self,
+        source: &crate::ir::Value,
+        lo: &crate::ir::Value,
+        hi: &crate::ir::Value,
+    ) -> Option<crate::ir::Value> {
+        crate::own::lower::checks::slice_condition(source, lo, hi, self.0)
+    }
 }
 
 /// Syntax the backend reads from declarations and initializers.
@@ -323,6 +333,7 @@ pub mod ir {
     pub use crate::ir::ValuePiece;
     pub use crate::ir::value_has_materialize;
     pub use crate::ir::value_needs_guards;
+
     pub use crate::ir::actions::ArmEntry;
     pub use crate::ir::actions::ArmPlan;
     pub use crate::ir::actions::BodyPlan;

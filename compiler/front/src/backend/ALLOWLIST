@@ -22,7 +22,7 @@
 # count constructor printer 1
 # count constructor ir 2
 # count method order 3
-# count method printer 16
+# count method printer 17
 # count method ir 10
 # count function order 1
 # count function printer 22
@@ -76,6 +76,7 @@ method printer backend::Types::enum_backing
 method printer backend::Types::instance_field
 method printer backend::Types::is_overlay
 method printer backend::Types::size_of
+method printer backend::Types::slice_check_condition
 method printer backend::Types::struct_fields
 
 raw printer backend::ast::Arg

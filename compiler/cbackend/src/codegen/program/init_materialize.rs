@@ -222,7 +222,7 @@ impl<'a> Emitter<'a> {
                     // emits it, and a lazily evaluated construction embeds it
                     // through the guarded renderer instead.
                     if guard.is_none() {
-                        self.emit_slice_guard(&args);
+                        self.emit_slice_guard_condition(&args);
                     }
                 }
                 rebuilt(

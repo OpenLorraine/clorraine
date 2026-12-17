@@ -120,7 +120,7 @@ impl<'a> Emitter<'a> {
                     if self.body_plan.is_some() {
                         self.emit_planned_value_guard(value);
                     } else {
-                        self.emit_slice_guard(args);
+                        self.emit_slice_guard_condition(args);
                     }
                 }
             }

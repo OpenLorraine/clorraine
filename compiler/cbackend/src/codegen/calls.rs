@@ -14,48 +14,6 @@ use super::types::{c_type, declarator, is_struct_view, type_key};
 use super::Emitter;
 
 impl Emitter<'_> {
-    /// Emits the bounds guard of the `slice` intrinsic.
-    ///
-    /// A slice is legal only when `lo <= hi` and `hi` lies inside the source
-    /// view. The guard runs before the view is built, so an out-of-range
-    /// request traps with E11211 instead of reading past the storage.
-    pub(super) fn emit_slice_guard(&mut self, args: &[Value]) {
-        if let Some(condition) = self.slice_guard_condition(args) {
-            self.push(&format!(
-                "    if ({condition}) cl_trap(\"E11211\", \"index out of range\");"
-            ));
-        }
-    }
-
-    /// The condition under which a `slice` request is out of range.
-    ///
-    /// A slice is illegal when `lo > hi` or `hi` lies past the source view.
-    /// The same condition drives the statement guard and the inline guard a
-    /// short-circuit operand embeds.
-    pub(super) fn slice_guard_condition(&self, args: &[Value]) -> Option<String> {
-        let view = args.first()?;
-        let lo = args.get(1)?;
-        let hi = args.get(2)?;
-        let source = self.slice_source(view);
-        let lo_c = self.value(lo);
-        let hi_c = self.value(hi);
-        // A zero low bound and a zero high bound are both satisfiable for
-        // every unsigned length: `0 > 0` and `0 > len` are false. Emitting
-        // the upper comparison would be dead code, and GCC reports the
-        // unsigned form under `-Werror=type-limits`.
-        if matches!(lo.kind, ValueKind::Int(0)) && matches!(hi.kind, ValueKind::Int(0)) {
-            return None;
-        }
-        let upper = format!("(usize)({hi_c}) > {}", source.length);
-        // A constant zero low bound can never exceed an unsigned high bound,
-        // so the lower clause is skipped; emitting `0 > x` would be dead code
-        // and trips `-Wtype-limits` on an unsigned high bound.
-        Some(match &lo.kind {
-            ValueKind::Int(0) => upper,
-            _ => format!("(usize)({lo_c}) > (usize)({hi_c}) || {upper}"),
-        })
-    }
-
     /// The pointer and element count of the storage a `slice` selects from.
     ///
     /// A growable view carries its own `ptr` and `len` fields; a fixed array

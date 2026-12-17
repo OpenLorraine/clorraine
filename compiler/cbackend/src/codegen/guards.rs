@@ -137,7 +137,7 @@ impl<'a> Emitter<'a> {
                         if let Some(expression) = self.planned_trap_expression(value) {
                             out.push(expression);
                         }
-                    } else if let Some(condition) = self.slice_guard_condition(args) {
+                    } else if let Some(condition) = self.slice_guard_condition_text(args) {
                         out.push(trap_expression(&condition, "E11211", "index out of range"));
                     }
                 }
