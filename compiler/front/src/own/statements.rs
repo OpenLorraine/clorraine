@@ -263,6 +263,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // fixed-array result already releases through the discard
                 // path's own destination and a duplicable or empty result
                 // owns nothing.
+                if self.is_builtin_text_call(callee) {
+                    let value = self.lower_value(expr);
+                    let ty = value.ty.clone();
+                    if self.discard_binds_owner(&ty) {
+                        self.bind_discarded_owner(value);
+                    } else {
+                        self.emit(Statement::Discard { value });
+                    }
+                    return;
+                }
                 if self.is_closure_callee(callee) {
                     let value = self.lower_value(expr);
                     let ty = value.ty.clone();

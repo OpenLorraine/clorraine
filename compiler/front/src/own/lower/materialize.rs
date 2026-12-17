@@ -473,7 +473,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         Value::new(
             Ty::handle("String"),
             ValueKind::Call {
-                callee: "$text".to_owned(),
+                callee: "cl_text".to_owned(),
                 type_args: Vec::new(),
                 args: vec![value],
                 receiver: None,

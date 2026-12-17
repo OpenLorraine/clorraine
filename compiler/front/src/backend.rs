@@ -343,6 +343,11 @@ pub fn slice_form(ty: &crate::types::Ty) -> crate::ir::SliceForm {
     crate::ir::SliceForm::for_type(ty)
 }
 
+/// The concrete text conversion form for a value of `ty`.
+pub fn text_form(ty: &crate::types::Ty) -> crate::ir::TextForm {
+    crate::ir::TextForm::for_type(ty)
+}
+
     pub use crate::ir::BasicBlock;
     pub use crate::ir::BlockId;
     pub use crate::ir::BranchShape;
@@ -363,6 +368,7 @@ pub fn slice_form(ty: &crate::types::Ty) -> crate::ir::SliceForm {
     pub use crate::ir::Projection;
     pub use crate::ir::RawViewKind;
     pub use crate::ir::SliceForm;
+    pub use crate::ir::TextForm;
     pub use crate::ir::Release;
     pub use crate::ir::ReleaseTarget;
     pub use crate::ir::ScopeId;

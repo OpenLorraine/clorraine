@@ -14,8 +14,7 @@ impl<'a> Emitter<'a> {
     /// A call whose callee is a `func`-typed field renders the field as the
     /// callable expression and passes no receiver argument; every other call
     /// resolves the callee name to a C symbol. An unresolved callee name is
-    /// spelled as-is; the `text` intrinsic never reaches this path because
-    /// every spelling lowers through the `$text` sentinel.
+    /// spelled as-is.
     pub(in crate::codegen) fn call(
         &self,
         callee: &str,
@@ -51,14 +50,6 @@ impl<'a> Emitter<'a> {
         receiver: Option<&Value>,
         destination: Option<&str>,
     ) -> String {
-        // An internal template copy renders through the same converter as the
-        // explicit `text` helper. The sentinel never reaches the C output.
-        if callee == "$text" {
-            return self.text_call(
-                args.first()
-                    .expect("internal error: the `$text` sentinel has no argument"),
-            );
-        }
         // A `boxAlloc<T>()` call is lowered to a fixed helper name carrying the
         // element key. In a generic body that key still names the parameter, so
         // the concrete instance substitutes it here.
@@ -164,8 +155,7 @@ impl<'a> Emitter<'a> {
         // A func-typed local is called through its own C spelling, so the
         // compiler's local names map resolves it. An `ffi` call, qualified or
         // not, names the declaration's own C symbol. Every other unresolved
-        // name is a compiler-known helper spelled as-is. The `text` intrinsic
-        // never reaches here: every spelling lowers through `$text`.
+        // name is a compiler-known helper spelled as-is.
         let spelled = self
             .local_names
             .get(callee)
@@ -428,64 +418,6 @@ impl<'a> Emitter<'a> {
         format!("{{ {} }}", parts.join(", "))
     }
 
-    /// Renders a call to the compiler-known `text` conversion.
-    ///
-    /// The compiler chooses the shim conversion from the argument type. A `str`
-    /// or `static str` passes its pointer and length, because a view is a
-    /// pointer-and-length struct that the shim cannot receive by value; a
-    /// `String` is copied so the caller owns a fresh handle; a scalar passes
-    /// its value directly. This is the same conversion a template placeholder
-    /// lowers to, so both spellings agree. Sema enforces the one-argument form,
-    /// so the argument is mandatory here.
-    pub(super) fn text_call(&self, arg: &Value) -> String {
-        let ty = self.substitute(&arg.ty);
-        let value = self.value(arg);
-        match &ty.kind {
-            TyKind::Str | TyKind::StaticStr => {
-                format!("cl_text_str(({value}).ptr, ({value}).len)")
-            }
-            TyKind::Handle(name) if name == "String" => format!("cl_string_copy({value})"),
-            // The shim defines one converter per distinct C integer width it
-            // can format. A narrower or wider scalar is normalized to the
-            // converter that preserves its value: a 32-bit signed or unsigned
-            // conversion covers every machine-word integer, and a `float` is
-            // promoted to `double`, matching how C already passes it to a
-            // variadic formatter.
-            TyKind::Scalar(scalar) => self.scalar_text(*scalar, &value),
-            _ => {
-                // The shim defines one converter per value type; a nullable
-                // value formats through the same converter, so the helper
-                // spelling must not carry the nullability marker.
-                let value_ty = Ty {
-                    kind: ty.kind.clone(),
-                    nullable: false,
-                };
-                format!("cl_text_{}({value})", type_key(&value_ty))
-            }
-        }
-    }
-
-    /// The shim call that formats a scalar, normalizing to the converters the
-    /// shim defines.
-    ///
-    /// A 16-bit or 8-bit integer and the pointer-sized signed integer fit the
-    /// `i32` converter; `usize` on the 32-bit target fits the `u32` converter;
-    /// an `f32` promotes to the `f64` converter. The decimal value is unchanged
-    /// by the widening cast, so the printed text is the same.
-    pub(super) fn scalar_text(&self, scalar: ScalarType, value: &str) -> String {
-        match scalar {
-            ScalarType::I8
-            | ScalarType::I16
-            | ScalarType::I32
-            | ScalarType::Isize => format!("cl_text_i32((i32)({value}))"),
-            ScalarType::U8 | ScalarType::U16 | ScalarType::U32 | ScalarType::Usize => {
-                format!("cl_text_u32((u32)({value}))")
-            }
-            ScalarType::Bool => format!("cl_text_bool((int)({value}))"),
-            ScalarType::F32 | ScalarType::F64 => format!("cl_text_f64((double)({value}))"),
-        }
-    }
-
     /// Renders a template as a string builder call, or a plain literal.
     ///
     /// A template with no placeholder is a `str` view of its literal bytes and
@@ -556,7 +488,10 @@ impl<'a> Emitter<'a> {
                                 format!("cl_str_part_f64((double)({value}))")
                             }
                         },
-                        _ => format!("cl_str_part_owned({})", self.text_call(inner)),
+                        _ => {
+                            let form = clc_front::backend::ir::text_form(&self.substitute(&inner.ty));
+                            format!("cl_str_part_owned({})", self.text_form_value(inner, &form))
+                        }
                     };
                     parts.push(part);
                 }

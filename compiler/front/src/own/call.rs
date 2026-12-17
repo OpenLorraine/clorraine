@@ -468,7 +468,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // `ffi` declaration of the spelling is not the intrinsic and keeps its
         // own name.
         let name = if self.is_builtin_text_call(callee) {
-            "$text".to_owned()
+            "cl_text".to_owned()
         } else {
             name
         };

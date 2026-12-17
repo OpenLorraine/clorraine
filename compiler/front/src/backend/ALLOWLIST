@@ -26,16 +26,16 @@
 # count method ir 10
 # count function order 1
 # count function printer 22
-# count function ir 8
+# count function ir 9
 # count raw order 5
 # count raw printer 52
-# count raw ir 87
+# count raw ir 88
 # count variant order 4
 # count variant printer 96
-# count variant ir 201
+# count variant ir 209
 # count member order 17
 # count member printer 203
-# count member ir 406
+# count member ir 408
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -460,6 +460,7 @@ function ir backend::ir::division_check_condition
 function ir backend::ir::float_range_check_condition
 function ir backend::ir::len_form
 function ir backend::ir::slice_form
+function ir backend::ir::text_form
 function ir backend::ir::slice_check_condition
 function ir backend::ir::value_has_materialize
 function ir backend::ir::value_needs_guards
@@ -491,6 +492,7 @@ raw ir backend::ir::Statement
 raw ir backend::ir::StructInstance
 raw ir backend::ir::TempId
 raw ir backend::ir::Terminator
+raw ir backend::ir::TextForm
 raw ir backend::ir::Value
 raw ir backend::ir::ValueKind
 raw ir backend::ir::ValuePiece
@@ -549,6 +551,14 @@ variant ir backend::ir::Statement::ReleaseTemp
 variant ir backend::ir::Statement::ScopeEnd
 variant ir backend::ir::Statement::ScopeExit
 variant ir backend::ir::Statement::StorePointer
+variant ir backend::ir::TextForm::Bool
+variant ir backend::ir::TextForm::F64
+variant ir backend::ir::TextForm::I32
+variant ir backend::ir::TextForm::Other
+variant ir backend::ir::TextForm::Str
+variant ir backend::ir::TextForm::StringCopy
+variant ir backend::ir::TextForm::U32
+variant ir backend::ir::TextForm::Unresolved
 variant ir backend::ir::Terminator::Branch
 variant ir backend::ir::Terminator::Goto
 variant ir backend::ir::Terminator::Return
@@ -715,6 +725,7 @@ member ir backend::ir::ValueKind::DiscardThen::value
 member ir backend::ir::ValueKind::Index::base
 member ir backend::ir::ValueKind::Index::index
 member ir backend::ir::LenForm::for_type
+member ir backend::ir::TextForm::for_type
 member ir backend::ir::SliceForm::for_type
 member ir backend::ir::ValueKind::Intrinsic::args
 member ir backend::ir::ValueKind::Intrinsic::name
@@ -1140,6 +1151,7 @@ member ir backend::ir::BodyPlan::hidden_result
 member ir backend::ir::BodyPlan::is_drop
 member ir backend::ir::BodyPlan::len_form
 member ir backend::ir::BodyPlan::slice_form
+member ir backend::ir::BodyPlan::text_form
 
 member ir backend::ir::BodyPlan::operations
 

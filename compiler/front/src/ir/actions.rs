@@ -271,6 +271,7 @@ pub struct BodyPlan {
     value_checks: BTreeMap<OperandSite, PlannedCheck>,
     len_forms: BTreeMap<OperandSite, crate::ir::LenForm>,
     slice_forms: BTreeMap<OperandSite, crate::ir::SliceForm>,
+    text_forms: BTreeMap<OperandSite, crate::ir::TextForm>,
     results: BTreeMap<OperandSite, ResultContinuation>,
     conditionals: BTreeMap<OperandSite, ConditionalPlan>,
     drops: std::collections::BTreeSet<OperandSite>,
@@ -546,6 +547,16 @@ impl BodyPlan {
     /// Records the concrete source form of a `slice` value at `site`.
     pub(crate) fn set_slice_form(&mut self, site: OperandSite, form: crate::ir::SliceForm) {
         self.slice_forms.insert(site, form);
+    }
+
+    /// The concrete conversion form of a text conversion call at `site`.
+    pub fn text_form(&self, site: &OperandSite) -> Option<&crate::ir::TextForm> {
+        self.text_forms.get(site)
+    }
+
+    /// Records the concrete conversion form of a text call at `site`.
+    pub(crate) fn set_text_form(&mut self, site: OperandSite, form: crate::ir::TextForm) {
+        self.text_forms.insert(site, form);
     }
 
     /// The superseded-result releases, for a test that removes one.
@@ -1163,6 +1174,7 @@ impl Planner<'_, '_, '_> {
             value_checks: self.value_checks,
             len_forms: BTreeMap::new(),
             slice_forms: BTreeMap::new(),
+            text_forms: BTreeMap::new(),
             results: self.results,
             conditionals: self.conditionals,
             drops: self.drops,

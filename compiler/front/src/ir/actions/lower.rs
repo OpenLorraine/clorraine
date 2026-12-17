@@ -9,7 +9,7 @@
 
 use super::{BodyPlan, PlanningError};
 use crate::ir::concrete::{for_each_operand, ConcreteBody, OperandSite};
-use crate::ir::{Function, LenForm, SliceForm, ValueKind};
+use crate::ir::{Function, LenForm, SliceForm, TextForm, ValueKind};
 
 /// Resolves the concrete-instance descriptors of one prepared body into its
 /// plan.
@@ -66,6 +66,27 @@ pub(super) fn lower_body(
     });
     for (site, form) in slice_forms {
         plan.set_slice_form(site, form);
+    }
+    let mut text_forms: Vec<(OperandSite, TextForm)> = Vec::new();
+    for_each_operand(graph, |site, value| {
+        let ValueKind::Call { callee, args, .. } = &value.kind else {
+            return;
+        };
+        if callee != "cl_text" {
+            return;
+        }
+        let arg = args.first();
+        let mut arg_site = site.clone();
+        arg_site.path.push(0);
+        let ty = body
+            .operand_type(&arg_site)
+            .cloned()
+            .or_else(|| arg.map(|arg| crate::types::substitute(&arg.ty, body.substitution())))
+            .unwrap_or_else(crate::types::Ty::unknown);
+        text_forms.push((site.clone(), TextForm::for_type(&ty)));
+    });
+    for (site, form) in text_forms {
+        plan.set_text_form(site, form);
     }
     Ok(())
 }

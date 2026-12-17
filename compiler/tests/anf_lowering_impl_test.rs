@@ -484,6 +484,61 @@ func main(): i32 {
     });
 }
 
+/// Explicit `text` calls lower to a normal call whose conversion form is
+/// planned per concrete instance, with no `$text` sentinel left in the IR.
+#[test]
+fn should_plan_the_text_conversion_form_per_instance() {
+    let source = r#"module impl.anftext;
+import { text } from std.fmt;
+func describe<T>(x: T): String { return text(x); }
+func main(): i32 {
+    let a: String = text(7);
+    let b: String = describe<i32>(9);
+    return i32(len(a)) - i32(len(b));
+}
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let plan = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
+        let mut planned = 0usize;
+        let mut sentinels = 0usize;
+        for (body, body_plan) in program.bodies().iter().zip(plan.bodies()) {
+            let graph = &ownership.functions[body.function()];
+            clc::ir::concrete::for_each_operand(graph, |site, value| {
+                let clc::ir::ValueKind::Call { callee, .. } = &value.kind else {
+                    return;
+                };
+                if callee == "$text" {
+                    sentinels += 1;
+                }
+                if callee == "cl_text" {
+                    if graph.module == "impl.anftext" {
+                        assert_eq!(
+                            body_plan.text_form(site),
+                            Some(&clc::ir::TextForm::I32),
+                            "the concrete text form is planned",
+                        );
+                        planned += 1;
+                    }
+                }
+            });
+        }
+        assert_eq!(sentinels, 0, "the $text sentinel is removed from IR");
+        assert!(planned >= 2, "the direct and generic text calls are planned");
+    });
+}
+
 /// `rawSlice` and `rawStr` lower to explicit view-construction IR values, not
 /// generic intrinsic nodes classified by the backend.
 #[test]

@@ -28,7 +28,7 @@
 //! is also the unit-test surface: a test can build a small function and pin
 //! its block and statement shape without involving the C emitter.
 
-use crate::ast::{BinaryOp, Mode, UnaryOp};
+use crate::ast::{BinaryOp, Mode, ScalarType, UnaryOp};
 use crate::span::Span;
 use crate::types::{Ty, TyKind};
 
@@ -211,6 +211,53 @@ impl SliceForm {
             }
             TyKind::Param(_) | TyKind::Unknown => Self::Unresolved,
             _ => Self::View,
+        }
+    }
+}
+
+/// How an explicit `text(value)` or internal template copy converts its value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TextForm {
+    /// A generic argument whose concrete conversion is resolved per instance.
+    Unresolved,
+    /// A `str`/static-string view passed by pointer and length.
+    Str,
+    /// An owned `String` copied with `cl_string_copy`.
+    StringCopy,
+    /// A signed 8/16/32/pointer-width integer normalized to `cl_text_i32`.
+    I32,
+    /// An unsigned 8/16/32/pointer-width integer normalized to `cl_text_u32`.
+    U32,
+    /// A boolean passed to `cl_text_bool`.
+    Bool,
+    /// A 32/64-bit float promoted to `cl_text_f64`.
+    F64,
+    /// Any other concrete type, using its type-keyed `cl_text_<key>` helper.
+    Other(String),
+}
+
+impl TextForm {
+    /// The concrete text conversion form for a value of `ty`.
+    pub fn for_type(ty: &Ty) -> Self {
+        match &ty.kind {
+            TyKind::Str | TyKind::StaticStr => Self::Str,
+            TyKind::Handle(name) if name == "String" => Self::StringCopy,
+            TyKind::Scalar(ScalarType::I8 | ScalarType::I16 | ScalarType::I32 | ScalarType::Isize) => {
+                Self::I32
+            }
+            TyKind::Scalar(ScalarType::U8 | ScalarType::U16 | ScalarType::U32 | ScalarType::Usize) => {
+                Self::U32
+            }
+            TyKind::Scalar(ScalarType::Bool) => Self::Bool,
+            TyKind::Scalar(ScalarType::F32 | ScalarType::F64) => Self::F64,
+            TyKind::Param(_) => Self::Unresolved,
+            _ => {
+                let value_ty = Ty {
+                    kind: ty.kind.clone(),
+                    nullable: false,
+                };
+                Self::Other(crate::types::type_key(&value_ty))
+            }
         }
     }
 }

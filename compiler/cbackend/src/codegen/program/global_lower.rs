@@ -55,7 +55,7 @@ impl<'a> Emitter<'a> {
                         if Self::declares_text(target) {
                             return None;
                         }
-                        return Some("$text".to_owned());
+                        return Some("cl_text".to_owned());
                     }
                     return None;
                 }
@@ -75,7 +75,7 @@ impl<'a> Emitter<'a> {
         if Self::declares_text(target) {
             return None;
         }
-        Some("$text".to_owned())
+        Some("cl_text".to_owned())
     }
 
     /// True when a module declares `text` in any form.

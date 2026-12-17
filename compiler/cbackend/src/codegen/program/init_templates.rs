@@ -40,7 +40,7 @@ impl<'a> Emitter<'a> {
         Value::new(
             Ty::handle("String"),
             ValueKind::Call {
-                callee: "$text".to_owned(),
+                callee: "cl_text".to_owned(),
                 type_args: Vec::new(),
                 args: vec![value],
                 receiver: None,

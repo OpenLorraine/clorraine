@@ -9,7 +9,7 @@
 //! again from the source tree.
 
 use clc_front::backend::ast::{BinaryOp, UnaryOp};
-use clc_front::backend::ir::{LenForm, Place, PlaceBase, Projection, RawViewKind, SliceForm, Value, ValueKind};
+use clc_front::backend::ir::{LenForm, Place, PlaceBase, Projection, RawViewKind, SliceForm, TextForm, Value, ValueKind};
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::render::{element_type, escape_c_string, float_literal, index_text};
@@ -185,7 +185,25 @@ impl<'a> Emitter<'a> {
                 type_args,
                 args,
                 receiver,
-            } => self.call(callee, &self.value_call_type_args(value, type_args), args, receiver.as_deref()),
+            } => {
+                let planned = self.body_plan
+                    .and_then(|plan| self.sites.site(value).and_then(|site| plan.text_form(site)))
+                    .cloned();
+                if let Some(form) = planned {
+                    if form != TextForm::Unresolved {
+                        if let Some(arg) = args.first() {
+                            return self.text_form_value(arg, &form);
+                        }
+                    }
+                }
+                if callee == "cl_text" {
+                    if let Some(arg) = args.first() {
+                        let form = clc_front::backend::ir::text_form(&self.resolved_value_ty(arg));
+                        return self.text_form_value(arg, &form);
+                    }
+                }
+                self.call(callee, &self.value_call_type_args(value, type_args), args, receiver.as_deref())
+            }
             ValueKind::Closure { site, captures } => self.closure_value(*site, captures),
             ValueKind::ClosureCall { callable, args } => self.closure_call(callable, args),
             // A staged-out form never reaches a valid compile; the fallback
@@ -207,6 +225,21 @@ impl<'a> Emitter<'a> {
                     unreachable!("a materialization names a temporary or a destination")
                 }
             },
+        }
+    }
+
+    /// Renders a planned `text` conversion call for `arg`.
+    pub(super) fn text_form_value(&self, arg: &Value, form: &TextForm) -> String {
+        let value = self.value(arg);
+        match form {
+            TextForm::Str => format!("cl_text_str(({value}).ptr, ({value}).len)"),
+            TextForm::StringCopy => format!("cl_string_copy({value})"),
+            TextForm::I32 => format!("cl_text_i32((i32)({value}))"),
+            TextForm::U32 => format!("cl_text_u32((u32)({value}))"),
+            TextForm::Bool => format!("cl_text_bool((int)({value}))"),
+            TextForm::F64 => format!("cl_text_f64((double)({value}))"),
+            TextForm::Other(key) => format!("cl_text_{key}({value})"),
+            TextForm::Unresolved => "0".to_owned(),
         }
     }
 
