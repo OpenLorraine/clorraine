@@ -27,14 +27,11 @@ impl Emitter<'_> {
         match &ty.kind {
             TyKind::Array { extents, .. } if extents.iter().all(Option::is_some) => {
                 let count = extents.first().and_then(|size| *size).unwrap_or(0);
-                SliceSource {
-                    pointer: value,
-                    length: format!("(usize){count}"),
-                }
+                let _ = count;
+                SliceSource { pointer: value }
             }
             _ => SliceSource {
                 pointer: format!("({value}).ptr"),
-                length: format!("(usize)(({value}).len)"),
             },
         }
     }
@@ -440,7 +437,6 @@ impl Emitter<'_> {
                     Some(view) => self.slice_source(view),
                     None => SliceSource {
                         pointer: "0".to_owned(),
-                        length: "0".to_owned(),
                     },
                 };
                 let low = self.intrinsic_arg(args, 1);
