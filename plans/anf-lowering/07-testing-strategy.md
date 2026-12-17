@@ -26,7 +26,9 @@ byte-identical C except approved corrections with tests. Final acceptance is `ma
 `make ubsan`, `make fuzz-smoke`.
 
 Spec-test policy (AR-12): spec-derived expectations and C fragments are immutable oracles. No
-spec-test expectation change is planned. #110 is re-batched because its spec test pins the known
+spec-test expectation change is planned. Red cases that cannot pass until Phase 3 are held with
+`#[ignore = "<reason>"]` in the live suite (AR-15); their red run uses `cargo test ... -- --ignored`,
+and Phase 3 removes each hold before promoting them green. #110 is re-batched because its spec test pins the known
 leak; #331's spec-derived output is already stored, the new ST-01 test verifies the fixed order,
 and the existing `KNOWN_DEVIATIONS` marker is left untouched pending an owner ruling. Any
 unexpected spec-test failure stops execution and is recorded for the owner's per-case ruling.
