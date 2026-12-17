@@ -31,6 +31,11 @@ impl<'a> PlanView<'a> {
         self.0.initializers()
     }
 
+    /// The body plan of the IR-lowered initializer of `module`, when present.
+    pub fn initializer_body(&self, module: &str) -> Option<&'a BodyPlan> {
+        self.0.initializer_body(module)
+    }
+
     /// The owners the initialization of `module` releases when it ends.
     pub fn module_releases(&self, module: &str) -> &'a [SlotId] {
         self.0.module_releases(module)

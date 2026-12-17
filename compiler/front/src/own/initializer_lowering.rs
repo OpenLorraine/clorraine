@@ -124,6 +124,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     && Self::simple_value(else_value, allow_places)
             }
             ExprKind::Unsafe(inner) => Self::simple_value(inner, allow_places),
+            ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => {
+                Self::simple_value(value, allow_places)
+            }
             ExprKind::Template(pieces) => pieces
                 .iter()
                 .all(|piece| matches!(piece, TemplatePiece::Literal(_))),

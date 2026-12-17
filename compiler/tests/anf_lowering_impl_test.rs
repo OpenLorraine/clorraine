@@ -941,3 +941,64 @@ func main(): i32 { return 0; }
         assert!(matches!(assigns[1].kind, ValueKind::ArrayLit { .. }));
     });
 }
+
+/// Checked scalar casts in a module initializer keep their explicit check
+/// statement and planned float-range condition in the IR initializer body.
+#[test]
+fn should_lower_checked_cast_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitcast;
+let f: f64 = 3.9;
+let n: i32 = i32(f);
+func main(): i32 { return n; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinitcast")
+            .expect("the cast initializer lowers to an IR function");
+        let entry = &function.blocks[function.entry];
+        let check_index = entry
+            .statements
+            .iter()
+            .position(|instr| {
+                matches!(
+                    &instr.statement,
+                    clc::ir::Statement::Check {
+                        code: clc::ir::CheckCode::FloatRange,
+                        ..
+                    }
+                )
+            })
+            .expect("the float-to-integer cast keeps its check statement");
+        assert!(entry.statements.iter().any(|instr| matches!(
+            &instr.statement,
+            clc::ir::Statement::Assign { value, .. }
+                if matches!(value.kind, ValueKind::Cast { .. })
+        )));
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let plan = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
+        let body_plan = plan
+            .initializer_body("impl.anfinitcast")
+            .expect("the IR initializer has a body plan");
+        let site = clc::ir::concrete::OperandSite {
+            block: function.entry,
+            position: clc::ir::concrete::Position::Statement(check_index),
+            path: Vec::new(),
+        };
+        let check = body_plan.check(&site).expect("the cast check is planned");
+        assert!(matches!(check.code, clc::ir::CheckCode::FloatRange));
+        let condition = check.condition.as_ref().expect("the float-range condition is kept");
+        assert!(!has_effect(condition), "the check condition must be pure");
+    });
+}

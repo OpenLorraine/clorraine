@@ -622,6 +622,7 @@ impl BodyPlan {
 #[derive(Clone, Debug, Default)]
 pub struct ActionPlan {
     bodies: Vec<BodyPlan>,
+    initializer_bodies: BTreeMap<String, BodyPlan>,
     initializers: Vec<InitializerPlan>,
     module_releases: Vec<(String, Vec<SlotId>)>,
     recipes: Vec<Recipe>,
@@ -678,6 +679,12 @@ impl ActionPlan {
     /// its initializer runs them.
     pub fn initializers(&self) -> &[InitializerPlan] {
         &self.initializers
+    }
+
+    /// The body plan of the IR-lowered initializer of `module`, when the
+    /// module has one.
+    pub fn initializer_body(&self, module: &str) -> Option<&BodyPlan> {
+        self.initializer_bodies.get(module)
     }
 
     /// The `Owned` slots of the module's initializers that survive their own
@@ -827,8 +834,52 @@ pub fn plan(
             }
         }
     }
+    let mut initializer_bodies = BTreeMap::new();
+    for (module, graph) in &ownership.initializer_functions {
+        let body = concrete::prepare_body(types, graph, &BTreeMap::new(), None).map_err(|error| PlanningError {
+            function: error.function,
+            site: None,
+            message: error.message,
+        })?;
+        let context = concrete::Context {
+            types,
+            lifted: mono.lifted_specializations(),
+        };
+        let planner = Planner {
+            types,
+            loaded,
+            closures: &sema.closures,
+            builder: &builder,
+            table: &mut table,
+            graph,
+            slots: body.slots(&context, graph),
+            label: format!("{}::__cl_init", module),
+            sites: BTreeMap::new(),
+            checks: BTreeMap::new(),
+            value_checks: BTreeMap::new(),
+            results: BTreeMap::new(),
+            conditionals: BTreeMap::new(),
+            drops: std::collections::BTreeSet::new(),
+            registrations: BTreeMap::new(),
+            address_taken: concrete::address_taken_roots(graph),
+            clear_temps: true,
+            expression_fills: std::collections::BTreeSet::new(),
+            deferred_error: None,
+            hoisted: std::collections::BTreeSet::new(),
+            unwritten_fills: std::collections::BTreeSet::new(),
+            field_ranges: Some(Vec::new()),
+            site_field_ranges: BTreeMap::new(),
+            parts: Vec::new(),
+            part_ranges: BTreeMap::new(),
+            part_regions: BTreeMap::new(),
+        };
+        let mut body_plan = planner.plan()?;
+        lower::lower_body(graph, &body, &mut body_plan)?;
+        initializer_bodies.insert(module.clone(), body_plan);
+    }
     Ok(ActionPlan {
         bodies,
+        initializer_bodies,
         initializers: planned.initializers,
         module_releases: planned.modules,
         recipes: table.recipes,

@@ -35,7 +35,7 @@
 # count variant ir 209
 # count member order 17
 # count member printer 203
-# count member ir 410
+# count member ir 411
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -1380,6 +1380,7 @@ member ir backend::ir::PlanView::box_helpers
 member ir backend::ir::PlanView::forms
 member ir backend::ir::PlanView::helpers
 member ir backend::ir::PlanView::initializers
+member ir backend::ir::PlanView::initializer_body
 member ir backend::ir::PlanView::module_releases
 member ir backend::ir::PlanView::recipe
 member ir backend::ir::SiteIndex::statement

@@ -116,7 +116,7 @@ impl<'a> Emitter<'a> {
         self.pointer_params.clear();
         self.function = Some(function);
         self.body = None;
-        self.body_plan = None;
+        self.body_plan = self.action.and_then(|plan| plan.initializer_body(module_name));
         self.sites = clc_front::backend::ir::SiteIndex::of(function);
         self.current_module = module_name.to_owned();
         self.return_ty = clc_front::backend::types::Ty::void();
