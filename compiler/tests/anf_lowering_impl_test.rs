@@ -1002,3 +1002,78 @@ func main(): i32 { return n; }
         assert!(!has_effect(condition), "the check condition must be pure");
     });
 }
+
+/// Member and index reads of module storage lower into the IR initializer
+/// body, with the bounds check planned from its indexed base and index.
+#[test]
+fn should_lower_member_and_index_module_initializers_to_ir() {
+    let source = r#"module impl.anfinitaccess;
+struct P { x: i32; y: i32; }
+let table: i32[3] = [10, 20, 30];
+let idx: i32 = 1;
+let picked: i32 = table[idx];
+let origin: P = P { x: 4, y: 5 };
+let fx: i32 = origin.x;
+func main(): i32 { return picked + fx; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinitaccess")
+            .expect("the access initializer lowers to an IR function");
+        let entry = &function.blocks[function.entry];
+        let check_index = entry
+            .statements
+            .iter()
+            .position(|instr| {
+                matches!(
+                    &instr.statement,
+                    clc::ir::Statement::Check {
+                        code: clc::ir::CheckCode::Bounds,
+                        ..
+                    }
+                )
+            })
+            .expect("the indexed read keeps its bounds check");
+        assert!(entry.statements.iter().any(|instr| matches!(
+            &instr.statement,
+            clc::ir::Statement::Assign { value, .. }
+                if matches!(value.kind, ValueKind::Index { .. })
+        )));
+        assert!(entry.statements.iter().any(|instr| match &instr.statement {
+            clc::ir::Statement::Assign { value, .. } => {
+                matches!(value.kind, ValueKind::Member { .. })
+                    || matches!(
+                        &value.kind,
+                        ValueKind::Place(place) if !place.projections.is_empty()
+                    )
+            }
+            _ => false,
+        }));
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let plan = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
+        let body_plan = plan
+            .initializer_body("impl.anfinitaccess")
+            .expect("the IR initializer has a body plan");
+        let site = clc::ir::concrete::OperandSite {
+            block: function.entry,
+            position: clc::ir::concrete::Position::Statement(check_index),
+            path: Vec::new(),
+        };
+        let check = body_plan.check(&site).expect("the bounds check is planned");
+        assert!(matches!(check.code, clc::ir::CheckCode::Bounds));
+        let condition = check.condition.as_ref().expect("the bounds condition is kept");
+        assert!(!has_effect(condition), "the check condition must be pure");
+    });
+}

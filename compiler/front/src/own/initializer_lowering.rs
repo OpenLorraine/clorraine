@@ -19,7 +19,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         for item in &module.items {
             match item {
                 Item::GlobalLet(decl) => {
-                    if !Self::simple_initializer(&decl.value) {
+                    if !self.simple_initializer(&decl.value) {
                         return None;
                     }
                     let ty = self
@@ -34,7 +34,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     entries.push((decl.name.clone(), &decl.value, ty));
                 }
                 Item::GlobalConst(decl) => {
-                    if !Self::simple_initializer(&decl.value) {
+                    if !self.simple_initializer(&decl.value) {
                         return None;
                     }
                     let ty = self
@@ -90,13 +90,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// body. Struct and array literals are allowed when their fields and
     /// elements use those same pure forms without place reads, so their
     /// stores cannot move an existing owner.
-    fn simple_initializer(expr: &Expr) -> bool {
-        Self::simple_value(expr, true)
+    fn simple_initializer(&self, expr: &Expr) -> bool {
+        self.simple_value(expr, true)
     }
 
     /// Whether `expr` is a simple initializer, optionally rejecting place
     /// reads inside aggregate literals.
-    fn simple_value(expr: &Expr, allow_places: bool) -> bool {
+    fn simple_value(&self, expr: &Expr, allow_places: bool) -> bool {
         match &expr.kind {
             ExprKind::Int(_, _)
             | ExprKind::Float(_)
@@ -107,25 +107,25 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ExprKind::Name(_) | ExprKind::Qualified(_) => allow_places,
             ExprKind::Unary { op, operand } => {
                 matches!(op, UnaryOp::Not | UnaryOp::BitNot | UnaryOp::Neg)
-                    && Self::simple_value(operand, allow_places)
+                    && self.simple_value(operand, allow_places)
             }
             ExprKind::Binary { op, left, right } => {
                 !matches!(op, BinaryOp::Div | BinaryOp::Rem)
-                    && Self::simple_value(left, allow_places)
-                    && Self::simple_value(right, allow_places)
+                    && self.simple_value(left, allow_places)
+                    && self.simple_value(right, allow_places)
             }
             ExprKind::Conditional {
                 condition,
                 then_value,
                 else_value,
             } => {
-                Self::simple_value(condition, allow_places)
-                    && Self::simple_value(then_value, allow_places)
-                    && Self::simple_value(else_value, allow_places)
+                self.simple_value(condition, allow_places)
+                    && self.simple_value(then_value, allow_places)
+                    && self.simple_value(else_value, allow_places)
             }
-            ExprKind::Unsafe(inner) => Self::simple_value(inner, allow_places),
+            ExprKind::Unsafe(inner) => self.simple_value(inner, allow_places),
             ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => {
-                Self::simple_value(value, allow_places)
+                self.simple_value(value, allow_places)
             }
             ExprKind::Template(pieces) => pieces
                 .iter()
@@ -134,22 +134,50 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 if name == "sizeof" || name == "offsetof" =>
             {
                 args.iter().all(|arg| match arg {
-                    IntrinsicArg::Expr(inner) => Self::simple_value(inner, allow_places),
+                    IntrinsicArg::Expr(inner) => self.simple_value(inner, allow_places),
                     IntrinsicArg::Type(_) => true,
                 })
             }
+            ExprKind::Member { base, .. } => {
+                allow_places
+                    && self.simple_place_root(base)
+                    && self.simple_duplicable_result(expr)
+            }
+            ExprKind::Index { base, index } => {
+                allow_places
+                    && self.simple_place_root(base)
+                    && self.simple_value(index, allow_places)
+                    && self.simple_duplicable_result(expr)
+            }
             ExprKind::StructLiteral { fields, .. } => fields
                 .iter()
-                .all(|field| Self::simple_value(&field.value, false)),
+                .all(|field| self.simple_value(&field.value, false)),
             ExprKind::ArrayLiteral { elements, fill } => {
                 elements
                     .iter()
-                    .all(|element| Self::simple_value(element, false))
+                    .all(|element| self.simple_value(element, false))
                     && fill
                         .as_deref()
-                        .is_none_or(|fill| Self::simple_value(fill, false))
+                        .is_none_or(|fill| self.simple_value(fill, false))
             }
             _ => false,
         }
+    }
+
+    /// True when a member or index base names module-level storage directly,
+    /// so its read does not materialize an intermediate value.
+    fn simple_place_root(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Name(_) | ExprKind::Qualified(_) => true,
+            ExprKind::Member { base, .. } => self.simple_place_root(base),
+            _ => false,
+        }
+    }
+
+    /// True when a member or index read produces a copyable value, so the
+    /// store copies it instead of moving an owned field or element.
+    fn simple_duplicable_result(&self, expr: &Expr) -> bool {
+        self.recorded_ty(expr)
+            .is_some_and(|ty| !ty.is_unknown() && self.sema.table.duplicable(&ty))
     }
 }
