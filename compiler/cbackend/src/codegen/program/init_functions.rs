@@ -24,6 +24,11 @@ impl<'a> Emitter<'a> {
                 self.emit_ir_init_function(&module_name, function);
                 continue;
             }
+            // A legacy initializer has no prepared body plan, so it must not
+            // inherit the body plan and sites of a preceding IR initializer.
+            self.body = None;
+            self.body_plan = None;
+            self.sites = clc_front::backend::ir::SiteIndex::default();
             // The initializer belongs to the module's declaration line, so its
             // header and any statement before the first mapped one point there.
             if let Some(span) = self.modules.module(&module_name).map(|module| module.decl_span) {
@@ -150,27 +155,27 @@ impl<'a> Emitter<'a> {
         }
         self.stmt_site = None;
         self.store_ops = None;
-        if function.blocks.len() > 1 {
-            self.scope_actions.clear();
-            self.deferred_at.clear();
-            self.cleanup_at = None;
-            self.rungs.clear();
-            self.labels.clear();
-            self.used_rung_labels.clear();
-            self.deferred_result_store = false;
-            self.result_var = None;
-            self.reachable.clear();
-            self.emitted.clear();
-            self.pending_labels.clear();
-            self.defer_copies.clear();
-            self.active_defers.clear();
-            self.cleanup_frames.clear();
-            self.label_copy = 0;
-            self.copy_region = None;
-            self.loop_entry.clear();
-            self.suppress_output = false;
-            self.collect_cleanup(function);
-            let has_cleanup = self.scope_actions.values().any(|actions| !actions.is_empty());
+        self.scope_actions.clear();
+        self.deferred_at.clear();
+        self.cleanup_at = None;
+        self.rungs.clear();
+        self.labels.clear();
+        self.used_rung_labels.clear();
+        self.deferred_result_store = false;
+        self.result_var = None;
+        self.reachable.clear();
+        self.emitted.clear();
+        self.pending_labels.clear();
+        self.defer_copies.clear();
+        self.active_defers.clear();
+        self.cleanup_frames.clear();
+        self.label_copy = 0;
+        self.copy_region = None;
+        self.loop_entry.clear();
+        self.suppress_output = false;
+        self.collect_cleanup(function);
+        let has_cleanup = self.scope_actions.values().any(|actions| !actions.is_empty());
+        if function.blocks.len() > 1 || has_cleanup {
             self.emit_structured_body(function, has_cleanup);
         } else {
             for instr in &function.blocks[function.entry].statements {

@@ -3901,20 +3901,20 @@ fn should_retain_a_module_views_member_while_the_root_releases() {
     assert_follows(
         tag,
         init,
-        "ClBox __cl_itmp0 = cl_spec_cprimpl_implmodfresh_mk();",
-        "cl_spec_cprimpl_implmodfresh_g = cl_string_view(__cl_itmp0.v);",
+        "__cl_tmp0 = cl_spec_cprimpl_implmodfresh_mk();",
+        "cl_spec_cprimpl_implmodfresh_g = cl_string_view(__cl_tmp0.v);",
     );
     assert_follows(
         tag,
         init,
-        "cl_spec_cprimpl_implmodfresh_g = cl_string_view(__cl_itmp0.v);",
-        "__cl_itmp0.v = NULL;",
+        "cl_spec_cprimpl_implmodfresh_g = cl_string_view(__cl_tmp0.v);",
+        "__cl_tmp0.v = NULL;",
     );
     assert_release_after(
         tag,
         init,
-        "__cl_itmp0.v = NULL;",
-        "if (__cl_itmp0.w) { FreeString(__cl_itmp0.w); }",
+        "__cl_tmp0.v = NULL;",
+        "if (__cl_tmp0.w) { FreeString(__cl_tmp0.w); }",
     );
     let source_path = scratch.path().join("main.clo");
     let second = emit_at(tag, &source_path, &scratch.path().join("out2.c"));

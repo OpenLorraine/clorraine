@@ -53,6 +53,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         for (name, value, ty) in entries {
             self.current_span = value.span;
             let owner_floor = self.owner_floor();
+            let binding_floor = self.bindings.len();
+            let view_destination = self.sema.table.stores_view_storage(&ty);
             let value_ty = self.recorded_ty(value).unwrap_or_else(Ty::unknown);
             let func_global_call = match &value.kind {
                 ExprKind::Call { callee, .. } => {
@@ -128,6 +130,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             if consume_conditional_view {
                 view_carrying = false;
             }
+            if view_destination && view_carrying {
+                let retained: Vec<usize> = (binding_floor..self.bindings.len()).collect();
+                for id in retained {
+                    let place = self.binding_place(id);
+                    self.emit(Statement::MoveOut { place });
+                }
+            }
             self.drain_full_expression(owner_floor, view_carrying);
         }
         self.pop_scope();
@@ -195,6 +204,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// allowed when their fields and elements use those same pure forms
     /// without place reads, so their stores cannot move an existing owner.
     fn simple_initializer_for(&self, expr: &Expr, target: &Ty) -> bool {
+        if initializer_ordering_needs_legacy(expr) {
+            return false;
+        }
+        if target.is_fixed_array()
+            && matches!(&expr.kind, ExprKind::ArrayLiteral { elements, fill: None } if elements.len() >= 16)
+        {
+            return false;
+        }
         if matches!(&expr.kind, ExprKind::Template(pieces)
             if pieces.iter().any(|piece| matches!(piece, TemplatePiece::Placeholder(_))))
         {
@@ -1031,5 +1048,181 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return true;
         }
         self.simple_duplicable_result(expr) && self.simple_value(expr, allow_places, true)
+    }
+}
+
+
+/// True when an aggregate literal runs an effect before a later sibling's
+/// runtime check. The IR value lowering emits index/division checks where the
+/// later sibling is lowered, before the earlier sibling's store, so such
+/// initializers stay on the source-ordered legacy path until the shared
+/// sequencing pass lowers them.
+fn initializer_ordering_needs_legacy(expr: &Expr) -> bool {
+    fn sibling_list_needs_legacy(children: &[&Expr]) -> bool {
+        let mut seen_effect = false;
+        for child in children {
+            if initializer_ordering_needs_legacy(child) {
+                return true;
+            }
+            if seen_effect && expr_has_runtime_check(child) {
+                return true;
+            }
+            seen_effect |= expr_may_have_effect(child);
+        }
+        false
+    }
+
+    match &expr.kind {
+        ExprKind::StructLiteral { fields, .. } => {
+            let children: Vec<&Expr> = fields.iter().map(|field| &field.value).collect();
+            sibling_list_needs_legacy(&children)
+        }
+        ExprKind::ArrayLiteral { elements, fill } => {
+            let mut children: Vec<&Expr> = elements.iter().collect();
+            if let Some(fill) = fill.as_deref() {
+                children.push(fill);
+            }
+            sibling_list_needs_legacy(&children)
+        }
+        ExprKind::Unary { operand, .. }
+        | ExprKind::Cast { value: operand, .. }
+        | ExprKind::RawCast { value: operand, .. }
+        | ExprKind::Unsafe(operand) => initializer_ordering_needs_legacy(operand),
+        ExprKind::Binary {
+            op: BinaryOp::LogicalAnd | BinaryOp::LogicalOr,
+            left,
+            right,
+        } => initializer_ordering_needs_legacy(left) || initializer_ordering_needs_legacy(right),
+        ExprKind::Binary { left, right, .. } => {
+            sibling_list_needs_legacy(&[left, right])
+        }
+        ExprKind::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } => {
+            initializer_ordering_needs_legacy(condition)
+                || initializer_ordering_needs_legacy(then_value)
+                || initializer_ordering_needs_legacy(else_value)
+        }
+        ExprKind::Member { base, .. } => initializer_ordering_needs_legacy(base),
+        ExprKind::Index { base, index } => sibling_list_needs_legacy(&[base, index]),
+        ExprKind::Call { callee, args, .. } => {
+            let mut children: Vec<&Expr> = vec![callee];
+            children.extend(args.iter().map(|arg| &arg.value));
+            sibling_list_needs_legacy(&children)
+        }
+        ExprKind::IntrinsicCall { args, .. } => {
+            let children: Vec<&Expr> = args
+                .iter()
+                .filter_map(|arg| match arg {
+                    IntrinsicArg::Expr(inner) => Some(inner),
+                    IntrinsicArg::Type(_) => None,
+                })
+                .collect();
+            sibling_list_needs_legacy(&children)
+        }
+        ExprKind::Template(pieces) => {
+            let children: Vec<&Expr> = pieces
+                .iter()
+                .filter_map(|piece| match piece {
+                    TemplatePiece::Placeholder(inner) => Some(inner),
+                    TemplatePiece::Literal(_) => None,
+                })
+                .collect();
+            sibling_list_needs_legacy(&children)
+        }
+        _ => false,
+    }
+}
+
+/// True when an initializer expression contains a runtime-checked operation.
+fn expr_has_runtime_check(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Index { .. } => true,
+        ExprKind::Binary {
+            op: BinaryOp::Div | BinaryOp::Rem,
+            ..
+        } => true,
+        ExprKind::Cast { .. } | ExprKind::RawCast { .. } => true,
+        ExprKind::Unary { operand, .. } | ExprKind::Unsafe(operand) => {
+            expr_has_runtime_check(operand)
+        }
+        ExprKind::Binary { left, right, .. } => {
+            expr_has_runtime_check(left) || expr_has_runtime_check(right)
+        }
+        ExprKind::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } => {
+            expr_has_runtime_check(condition)
+                || expr_has_runtime_check(then_value)
+                || expr_has_runtime_check(else_value)
+        }
+        ExprKind::Member { base, .. } => expr_has_runtime_check(base),
+        ExprKind::Call { callee, args, .. } => {
+            expr_has_runtime_check(callee)
+                || args.iter().any(|arg| expr_has_runtime_check(&arg.value))
+        }
+        ExprKind::StructLiteral { fields, .. } => {
+            fields.iter().any(|field| expr_has_runtime_check(&field.value))
+        }
+        ExprKind::ArrayLiteral { elements, fill } => {
+            elements.iter().any(expr_has_runtime_check)
+                || fill.as_deref().is_some_and(expr_has_runtime_check)
+        }
+        ExprKind::IntrinsicCall { args, .. } => args.iter().any(|arg| match arg {
+            IntrinsicArg::Expr(inner) => expr_has_runtime_check(inner),
+            IntrinsicArg::Type(_) => false,
+        }),
+        ExprKind::Template(pieces) => pieces.iter().any(|piece| match piece {
+            TemplatePiece::Placeholder(inner) => expr_has_runtime_check(inner),
+            TemplatePiece::Literal(_) => false,
+        }),
+        _ => false,
+    }
+}
+
+/// True when an initializer expression may run a user-visible effect.
+fn expr_may_have_effect(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Call { .. } => true,
+        ExprKind::IntrinsicCall { .. } => true,
+        ExprKind::Lambda { .. } => false,
+        ExprKind::Unary { op, operand } => {
+            op.is_update() || expr_may_have_effect(operand)
+        }
+        ExprKind::Cast { value, .. }
+        | ExprKind::RawCast { value, .. }
+        | ExprKind::Unsafe(value) => expr_may_have_effect(value),
+        ExprKind::Binary { left, right, .. } => {
+            expr_may_have_effect(left) || expr_may_have_effect(right)
+        }
+        ExprKind::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } => {
+            expr_may_have_effect(condition)
+                || expr_may_have_effect(then_value)
+                || expr_may_have_effect(else_value)
+        }
+        ExprKind::Member { base, .. } => expr_may_have_effect(base),
+        ExprKind::Index { base, index } => {
+            expr_may_have_effect(base) || expr_may_have_effect(index)
+        }
+        ExprKind::StructLiteral { fields, .. } => {
+            fields.iter().any(|field| expr_may_have_effect(&field.value))
+        }
+        ExprKind::ArrayLiteral { elements, fill } => {
+            elements.iter().any(expr_may_have_effect)
+                || fill.as_deref().is_some_and(expr_may_have_effect)
+        }
+        ExprKind::Template(pieces) => pieces.iter().any(|piece| match piece {
+            TemplatePiece::Placeholder(inner) => expr_may_have_effect(inner),
+            TemplatePiece::Literal(_) => false,
+        }),
+        _ => false,
     }
 }

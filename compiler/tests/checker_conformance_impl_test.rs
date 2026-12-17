@@ -420,13 +420,18 @@ func main(): i32 {
     assert_contains(
         "initbase",
         &emitted,
-        "ClStr __cl_itmp0 = cl_spec_cc_impl_initbase_v(cl_str(\"abcd\"));",
+        "ClStr __cl_tmp0 = {0};",
     );
-    assert_contains("initbase", &emitted, "((usize)(1) >= (usize)(__cl_itmp0.len))");
     assert_contains(
         "initbase",
         &emitted,
-        "cl_spec_cc_impl_initbase_e = (i32)((__cl_itmp0).ptr[1]);",
+        "__cl_tmp0 = cl_spec_cc_impl_initbase_v(cl_str(\"abcd\"));",
+    );
+    assert_contains("initbase", &emitted, "((usize)(1) >= (usize)(__cl_tmp0.len))");
+    assert_contains(
+        "initbase",
+        &emitted,
+        "cl_spec_cc_impl_initbase_e = (i32)((__cl_tmp0).ptr[1]);",
     );
     assert_eq!(
         count(
@@ -559,11 +564,11 @@ func main(): i32 {
 "#;
     let emitted = emit_host("initownbase", source);
     assert_eq!(
-        count(&emitted, "cl_spec_cc_impl_initownbase_mk(__cl_itmp0)"),
+        count(&emitted, "cl_spec_cc_impl_initownbase_mk(__cl_tmp0)"),
         1
     );
-    assert_contains("initownbase", &emitted, "FreeString(__cl_itmp0[0])");
-    assert_contains("initownbase", &emitted, "FreeString(__cl_itmp0[1])");
+    assert_contains("initownbase", &emitted, "FreeString(__cl_tmp0[0])");
+    assert_contains("initownbase", &emitted, "FreeString(__cl_tmp0[1])");
 }
 
 /// A changed initializer shape re-emits byte-identically.
@@ -595,7 +600,7 @@ func main(): i32 {
     assert_contains(
         "reemit",
         &first,
-        "ClStr __cl_itmp0 = cl_spec_cc_impl_reemit_v(cl_str(\"abcd\"));",
+        "__cl_tmp0 = cl_spec_cc_impl_reemit_v(cl_str(\"abcd\"));",
     );
 }
 
@@ -4953,11 +4958,20 @@ func main(): i32 {
     assert_contains(
         "selfffitake",
         &emitted,
-        "cl_spec_cc_impl_selfffitake_g = probe_free_len(cl_std_text_stringOf(cl_str(\"abc\")));",
+        "__cl_tmp0 = cl_std_text_stringOf(cl_str(\"abc\"));",
     );
-    assert_eq!(
-        count(&emitted, "FreeString(__cl_itmp0)"),
-        0,
+    assert_contains(
+        "selfffitake",
+        &emitted,
+        "__cl_tmp1 = probe_free_len(__cl_tmp0);",
+    );
+    let after_call = emitted
+        .split("__cl_tmp1 = probe_free_len(__cl_tmp0);")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}\n").next())
+        .expect("selfffitake: the initializer call is emitted");
+    assert!(
+        !after_call.contains("FreeString(__cl_tmp0)"),
         "selfffitake: the callee owns a taken value, so the initializer must not \
          release it; emitted C:\n{emitted}"
     );

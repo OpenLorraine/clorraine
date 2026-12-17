@@ -1654,19 +1654,23 @@ func main(): i32 {
 fn should_store_an_earlier_array_element_before_a_later_element_is_bound() {
     let tag = "initfill";
     let body = init_body(tag, INIT_FILL_SOURCE, "spec_eotimpl_initfill");
-    // The fill binds each element at its own position, the global read
-    // included, before any element is stored.
+    // The scalar array elements evaluate and store in source order.
     assert_contains(
         tag,
         &body,
-        "    i32 __cl_itmp0 = cl_spec_eotimpl_initfill_next();\n    i32 __cl_itmp1 = cl_spec_eotimpl_initfill_counter;\n    i32 __cl_itmp2 = cl_spec_eotimpl_initfill_next();\n    cl_spec_eotimpl_initfill_g[0] = __cl_itmp0;\n    cl_spec_eotimpl_initfill_g[1] = __cl_itmp1;\n    cl_spec_eotimpl_initfill_g[2] = __cl_itmp2;",
+        "    cl_spec_eotimpl_initfill_g[0] = cl_spec_eotimpl_initfill_next();\n    cl_spec_eotimpl_initfill_g[1] = cl_spec_eotimpl_initfill_counter;\n    cl_spec_eotimpl_initfill_g[2] = cl_spec_eotimpl_initfill_next();",
     );
     // A struct element whose fields are pinned stores before the next
     // element's pin; the last element stays in its store.
     assert_contains(
         tag,
         &body,
-        "    i32 __cl_itmp3 = cl_spec_eotimpl_initfill_next();\n    ClP __cl_itmp4 = (ClP){ __cl_itmp3, cl_spec_eotimpl_initfill_counter };\n    i32 __cl_itmp5 = cl_spec_eotimpl_initfill_next();\n    cl_spec_eotimpl_initfill_ps[0] = __cl_itmp4;\n    cl_spec_eotimpl_initfill_ps[1] = (ClP){ __cl_itmp5, cl_spec_eotimpl_initfill_counter };",
+        "    i32 __cl_tmp0 = 0;\n    if (sizeof(__cl_tmp0)) { }\n    ClP __cl_tmp1 = {0};\n    if (sizeof(__cl_tmp1)) { }\n    i32 __cl_tmp2 = 0;\n    if (sizeof(__cl_tmp2)) { }",
+    );
+    assert_contains(
+        tag,
+        &body,
+        "    __cl_tmp0 = cl_spec_eotimpl_initfill_next();\n    __cl_tmp1 = (ClP){ __cl_tmp0, cl_spec_eotimpl_initfill_counter };\n    __cl_tmp2 = cl_spec_eotimpl_initfill_next();\n    cl_spec_eotimpl_initfill_ps[0] = __cl_tmp1;\n    cl_spec_eotimpl_initfill_ps[1] = (ClP){ __cl_tmp2, cl_spec_eotimpl_initfill_counter };",
     );
 }
 
@@ -1801,10 +1805,20 @@ fn should_keep_every_initializer_owner_to_the_end_when_the_program_keeps_view_po
     assert_contains(
         tag,
         &body,
-        "    cl_spec_eotimpl_initkept_n = cl_spec_eotimpl_initkept_stash(cl_spec_eotimpl_initkept_view(__cl_itmp0));\n    ClString __cl_itmp1 = ",
+        "    ClString __cl_owned0 = NULL;\n    if (sizeof(__cl_owned0)) { }\n    ClString __cl_owned1 = NULL;\n    if (sizeof(__cl_owned1)) { }",
+    );
+    assert_contains(
+        tag,
+        &body,
+        "    cl_spec_eotimpl_initkept_n = cl_spec_eotimpl_initkept_stash(cl_spec_eotimpl_initkept_view(__cl_owned0));",
+    );
+    assert_contains(
+        tag,
+        &body,
+        "    cl_spec_eotimpl_initkept_k = cl_spec_eotimpl_initkept_size(__cl_owned1);",
     );
     assert!(
-        body.ends_with("    if (__cl_itmp1) { FreeString(__cl_itmp1); }\n    __cl_itmp1 = NULL;\n    if (__cl_itmp0) { FreeString(__cl_itmp0); }\n    __cl_itmp0 = NULL;"),
+        body.ends_with("    if (__cl_owned1) { FreeString(__cl_owned1); }\n    __cl_owned1 = NULL;\n    if (__cl_owned0) { FreeString(__cl_owned0); }\n    __cl_owned0 = NULL;\n    return;"),
         "{tag}: both owners must be released at the end, newest first:\n{body}"
     );
 }
@@ -1840,13 +1854,18 @@ func main(): i32 {
 fn should_release_a_short_circuit_temporary_after_the_initializer_store() {
     let tag = "initshort";
     let body = init_body(tag, INIT_SHORT_SOURCE, "spec_eotimpl_initshort");
-    // The decision is stored once; the right side runs under it, and its
-    // owner is released after the global is stored, before the next
-    // initializer.
+    // The short-circuit operator stays lazy; its owned right-side argument
+    // binds once, and its owner is released after the global is stored,
+    // before the next initializer.
     assert_contains(
         tag,
         &body,
-        "    bool __cl_itmp1 = !(cl_spec_eotimpl_initshort_off);\n    ClString __cl_itmp2 = NULL;\n    if (__cl_itmp1) { __cl_itmp2 = cl_std_text_stringOf(cl_str(\"ab\")); }\n    if (__cl_itmp1) { __cl_itmp0 = (cl_spec_eotimpl_initshort_size(__cl_itmp2) == 2); }\n    cl_spec_eotimpl_initshort_q = (__cl_itmp0 ? cl_spec_eotimpl_initshort_next() : 0);\n    if (__cl_itmp2) { FreeString(__cl_itmp2); }\n    __cl_itmp2 = NULL;\n    cl_spec_eotimpl_initshort_after = ",
+        "    ClString __cl_owned0 = NULL;\n    if (sizeof(__cl_owned0)) { }",
+    );
+    assert_contains(
+        tag,
+        &body,
+        "    cl_spec_eotimpl_initshort_q = ((cl_spec_eotimpl_initshort_off || (((__cl_owned0 ? (FreeString(__cl_owned0), __cl_owned0 = NULL) : 0), (__cl_owned0 = cl_std_text_stringOf(cl_str(\"ab\")))), (cl_spec_eotimpl_initshort_size(__cl_owned0) == 2))) ? cl_spec_eotimpl_initshort_next() : 0);\n    if (__cl_owned0) { FreeString(__cl_owned0); }\n    __cl_owned0 = NULL;\n    cl_spec_eotimpl_initshort_after = ",
     );
 }
 
