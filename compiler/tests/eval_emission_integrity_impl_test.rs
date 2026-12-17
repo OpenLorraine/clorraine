@@ -1045,9 +1045,17 @@ func main(): i32 {
 "#;
     let emitted = emit_host("pin-fill-element", source);
     assert_eq!(
-        count_occurrences(&emitted, "if ((__cl_itmp0 < 0)"),
+        count_occurrences(&emitted, "if ((__cl_tmp0 < 0)"),
         1,
         "pin-fill-element: the initializer walk guards the element once; the element store must not repeat it"
+    );
+    assert_contains_all(
+        "pin-fill-element",
+        &emitted,
+        &[
+            "i32 __cl_tmp0 = 0;",
+            "__cl_tmp0 = cl_spec_eei_fillelem_idx();",
+        ],
     );
     assert_run_exit("pin-fill-element-run", source, 17);
 }

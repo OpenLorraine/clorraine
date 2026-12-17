@@ -277,7 +277,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if self.simple_value(expr, false, allow_calls) {
             return true;
         }
-        self.simple_value(expr, true, false) && self.simple_duplicable_result(expr)
+        self.simple_value(expr, true, allow_calls) && self.simple_duplicable_result(expr)
     }
 
     /// Orders the module's initializer entries the way the emitter's
