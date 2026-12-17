@@ -86,17 +86,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     ///
     /// Literals, module-level reads, pure unary operators, binary operators
     /// other than division and remainder, pure conditionals, target
-    /// expressions, and literal templates produce only a value in the IR
-    /// body. Struct and array literals are allowed when their fields and
-    /// elements use those same pure forms without place reads, so their
-    /// stores cannot move an existing owner.
+    /// expressions, literal templates, and simple top-level direct calls
+    /// produce only a value in the IR body. Struct and array literals are
+    /// allowed when their fields and elements use those same pure forms
+    /// without place reads, so their stores cannot move an existing owner.
     fn simple_initializer(&self, expr: &Expr) -> bool {
-        self.simple_value(expr, true)
+        self.simple_value(expr, true, true)
     }
 
     /// Whether `expr` is a simple initializer, optionally rejecting place
-    /// reads inside aggregate literals.
-    fn simple_value(&self, expr: &Expr, allow_places: bool) -> bool {
+    /// reads inside aggregate literals and nested direct calls.
+    fn simple_value(&self, expr: &Expr, allow_places: bool, allow_calls: bool) -> bool {
         match &expr.kind {
             ExprKind::Int(_, _)
             | ExprKind::Float(_)
@@ -107,25 +107,25 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ExprKind::Name(_) | ExprKind::Qualified(_) => allow_places,
             ExprKind::Unary { op, operand } => {
                 matches!(op, UnaryOp::Not | UnaryOp::BitNot | UnaryOp::Neg)
-                    && self.simple_value(operand, allow_places)
+                    && self.simple_value(operand, allow_places, false)
             }
             ExprKind::Binary { op, left, right } => {
                 !matches!(op, BinaryOp::Div | BinaryOp::Rem)
-                    && self.simple_value(left, allow_places)
-                    && self.simple_value(right, allow_places)
+                    && self.simple_value(left, allow_places, false)
+                    && self.simple_value(right, allow_places, false)
             }
             ExprKind::Conditional {
                 condition,
                 then_value,
                 else_value,
             } => {
-                self.simple_value(condition, allow_places)
-                    && self.simple_value(then_value, allow_places)
-                    && self.simple_value(else_value, allow_places)
+                self.simple_value(condition, allow_places, false)
+                    && self.simple_value(then_value, allow_places, false)
+                    && self.simple_value(else_value, allow_places, false)
             }
-            ExprKind::Unsafe(inner) => self.simple_value(inner, allow_places),
+            ExprKind::Unsafe(inner) => self.simple_value(inner, allow_places, allow_calls),
             ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => {
-                self.simple_value(value, allow_places)
+                self.simple_value(value, allow_places, false)
             }
             ExprKind::Template(pieces) => pieces
                 .iter()
@@ -144,7 +144,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     ) =>
             {
                 args.iter().all(|arg| match arg {
-                    IntrinsicArg::Expr(inner) => self.simple_value(inner, allow_places),
+                    IntrinsicArg::Expr(inner) => self.simple_value(inner, allow_places, false),
                     IntrinsicArg::Type(_) => true,
                 })
             }
@@ -157,7 +157,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             {
                 type_args.is_empty()
                     && args.len() == 1
-                    && self.simple_value(&args[0].value, allow_places)
+                    && self.simple_value(&args[0].value, allow_places, false)
+            }
+            ExprKind::Call {
+                callee,
+                type_args,
+                args,
+            } => {
+                allow_calls
+                    && self.simple_direct_call(expr, callee, type_args, args, allow_places)
             }
             ExprKind::Member { base, .. } => {
                 allow_places
@@ -167,19 +175,19 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ExprKind::Index { base, index } => {
                 allow_places
                     && self.simple_place_root(base)
-                    && self.simple_value(index, allow_places)
+                    && self.simple_value(index, allow_places, false)
                     && self.simple_duplicable_result(expr)
             }
             ExprKind::StructLiteral { fields, .. } => fields
                 .iter()
-                .all(|field| self.simple_value(&field.value, false)),
+                .all(|field| self.simple_value(&field.value, false, false)),
             ExprKind::ArrayLiteral { elements, fill } => {
                 elements
                     .iter()
-                    .all(|element| self.simple_value(element, false))
+                    .all(|element| self.simple_value(element, false, false))
                     && fill
                         .as_deref()
-                        .is_none_or(|fill| self.simple_value(fill, false))
+                        .is_none_or(|fill| self.simple_value(fill, false, false))
             }
             _ => false,
         }
@@ -195,10 +203,56 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
-    /// True when a member or index read produces a copyable value, so the
-    /// store copies it instead of moving an owned field or element.
+    /// True when a value is copyable and has a form the initializer and call
+    /// stores can copy without moving an owner or copying a fixed array.
     fn simple_duplicable_result(&self, expr: &Expr) -> bool {
-        self.recorded_ty(expr)
-            .is_some_and(|ty| !ty.is_unknown() && self.sema.table.duplicable(&ty))
+        self.recorded_ty(expr).is_some_and(|ty| {
+            !ty.is_unknown()
+                && !ty.is_void()
+                && !ty.is_fixed_array()
+                && self.sema.table.duplicable(&ty)
+        })
+    }
+
+    /// True for a direct call to a non-generic user function whose
+    /// parameters are unmarked and whose arguments and result are copyable,
+    /// so lowering builds an ordinary call value without moves or releases.
+    fn simple_direct_call(
+        &self,
+        expr: &Expr,
+        callee: &Expr,
+        type_args: &[crate::ast::Type],
+        args: &[Arg],
+        allow_places: bool,
+    ) -> bool {
+        if !allow_places || !type_args.is_empty() {
+            return false;
+        }
+        let Some(name) = self.callee_name(callee) else {
+            return false;
+        };
+        let Some(Callee::User(decl)) = self.resolved_callee(&name) else {
+            return false;
+        };
+        if !decl.type_params.is_empty()
+            || decl.params.iter().any(|param| param.mode != Mode::None)
+        {
+            return false;
+        }
+        if self.sema.hook_calls.contains_key(&(expr as *const Expr as usize)) {
+            return false;
+        }
+        args.iter().all(|arg| {
+            matches!(arg.marker, Mode::None) && self.simple_call_argument(&arg.value, allow_places)
+        }) && self.simple_duplicable_result(expr)
+    }
+
+    /// True for a copyable call argument with no nested call or projection
+    /// that would emit a statement or temporary before the call.
+    fn simple_call_argument(&self, expr: &Expr, allow_places: bool) -> bool {
+        if matches!(expr.kind, ExprKind::Index { .. } | ExprKind::Member { .. }) {
+            return false;
+        }
+        self.simple_duplicable_result(expr) && self.simple_value(expr, allow_places, false)
     }
 }

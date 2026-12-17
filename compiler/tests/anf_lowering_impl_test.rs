@@ -1110,3 +1110,36 @@ func main(): i32 { return i32(d); }
         )));
     });
 }
+
+/// A direct call to a simple user function in a module initializer lowers
+/// into the IR initializer body as an ordinary call value.
+#[test]
+fn should_lower_simple_direct_call_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitdirectcall;
+func twice(n: i32): i32 { return n * 2; }
+let v: i32 = twice(3);
+func main(): i32 { return v; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinitdirectcall")
+            .expect("the direct-call initializer lowers to an IR function");
+        let entry = &function.blocks[function.entry];
+        assert!(entry.statements.iter().any(|instr| matches!(
+            &instr.statement,
+            clc::ir::Statement::Assign { value, .. }
+                if matches!(value.kind, ValueKind::Call { .. })
+        )));
+    });
+}
