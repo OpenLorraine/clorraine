@@ -362,7 +362,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             Some(Callee::Ffi(signature)) => (&signature.type_params, &signature.params),
             _ => return false,
         };
-        if type_args.len() != type_params.len()
+        if (!type_args.is_empty() && type_args.len() != type_params.len())
             || args.len() != params.len()
             || params.iter().any(|param| param.mode != Mode::None)
             || self.sema.hook_calls.contains_key(&(expr as *const Expr as usize))
@@ -556,7 +556,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             Some(Callee::Ffi(signature)) => (&signature.type_params, &signature.params),
             _ => return false,
         };
-        if type_args.len() != type_params.len()
+        if (!type_args.is_empty() && type_args.len() != type_params.len())
             || args.len() != params.len()
             || params.iter().any(|param| param.mode != Mode::None)
             || self.sema.hook_calls.contains_key(&(expr as *const Expr as usize))
@@ -731,7 +731,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             Some(Callee::Ffi(signature)) => (&signature.type_params, &signature.params),
             _ => return false,
         };
-        if type_args.len() != type_params.len()
+        if (!type_args.is_empty() && type_args.len() != type_params.len())
             || args.len() != params.len()
             || params
                 .iter()
