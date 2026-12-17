@@ -161,6 +161,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 || matches!(&target.kind, TyKind::Handle(name) if name == "String");
             return view_target && self.simple_placeholder_template(expr);
         }
+        if target.is_fixed_array() && self.simple_fixed_array_call(expr, true) {
+            return true;
+        }
         if self.sema.table.stores_view_storage(target) {
             if let ExprKind::Member { base, .. } = &expr.kind {
                 if self.simple_owned_call(base, true)

@@ -166,10 +166,10 @@ func main(): i32 {
         "pin-whole",
         &emitted,
         &[
-            "i32 __cl_itmp0[2] = {0};",
-            "cl_spec_eei_initwhole_mk(__cl_itmp0);",
-            "cl_spec_eei_initwhole_a[0] = __cl_itmp0[0u];",
-            "cl_spec_eei_initwhole_a[1] = __cl_itmp0[1u];",
+            "i32 __cl_call[2] = {0};",
+            "cl_spec_eei_initwhole_mk(__cl_call);",
+            "memcpy(&(cl_spec_eei_initwhole_a), &(__cl_call), sizeof(cl_spec_eei_initwhole_a));",
+            "cl_zero(&__cl_call);",
         ],
     );
     assert!(
