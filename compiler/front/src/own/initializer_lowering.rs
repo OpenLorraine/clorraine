@@ -920,32 +920,54 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             Some(Callee::Ffi(signature)) => (&signature.type_params, &signature.params),
             _ => return false,
         };
-        if !type_params.is_empty()
+        if (!type_args.is_empty() && type_args.len() != type_params.len())
             || args.len() + 1 != params.len()
-            || params.iter().any(|param| param.mode != Mode::None)
+            || params
+                .iter()
+                .any(|param| !matches!(param.mode, Mode::None | Mode::Take))
             || self.sema.hook_calls.contains_key(&(expr as *const Expr as usize))
         {
             return false;
         }
-        let receiver_ok = match &callee.kind {
-            ExprKind::Member { base, .. } => {
-                self.simple_value(base, true, false)
-                    && self
-                        .recorded_ty(base)
-                        .is_some_and(|ty| {
-                            !ty.is_unknown() && self.sema.table.duplicable(&ty)
-                        })
+        let receiver = match params[0].mode {
+            Mode::Take => {
+                match &callee.kind {
+                    ExprKind::Member { base, .. } => {
+                        self.simple_call_argument(base, allow_places)
+                            || self.simple_owned_call(base, allow_places)
+                    }
+                    ExprKind::Qualified(_) => {
+                        let ty = self.dot_receiver_type(callee);
+                        !ty.is_unknown() && self.sema.table.duplicable(&ty)
+                    }
+                    _ => false,
+                }
             }
-            ExprKind::Qualified(_) => {
-                let ty = self.dot_receiver_type(callee);
-                !ty.is_unknown() && self.sema.table.duplicable(&ty)
-            }
+            Mode::None => match &callee.kind {
+                ExprKind::Member { base, .. } => {
+                    self.simple_value(base, true, false)
+                        && self
+                            .recorded_ty(base)
+                            .is_some_and(|ty| {
+                                !ty.is_unknown() && self.sema.table.duplicable(&ty)
+                            })
+                }
+                ExprKind::Qualified(_) => {
+                    let ty = self.dot_receiver_type(callee);
+                    !ty.is_unknown() && self.sema.table.duplicable(&ty)
+                }
+                _ => false,
+            },
             _ => false,
         };
-        receiver_ok
-            && args.iter().all(|arg| {
-                matches!(arg.marker, Mode::None)
-                    && self.simple_call_argument(&arg.value, allow_places)
+        receiver
+            && args.iter().zip(&params[1..]).all(|(arg, param)| {
+                if arg.marker != Mode::None {
+                    return false;
+                }
+                self.simple_call_argument(&arg.value, allow_places)
+                    || (param.mode == Mode::Take
+                        && self.simple_owned_call(&arg.value, allow_places))
             })
             && self.simple_duplicable_result(expr)
     }

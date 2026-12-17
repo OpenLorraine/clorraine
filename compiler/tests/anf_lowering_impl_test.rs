@@ -2732,3 +2732,63 @@ func main(): i32 { return i32(dot + free) - 4; }
     assert!(!init.contains(" / "), "the discarded division must not be emitted:\n{init}");
     assert!(!init.contains("E11210"), "no division trap may run:\n{init}");
 }
+
+/// A receiver-bound generic dot call with simple copyable take arguments
+/// lowers through the IR initializer path.
+#[test]
+fn should_lower_generic_dot_call_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitrecvdot;
+struct Box<T> { tag: i32; }
+func mergeBox<A, B>(take self: Box<A>, take x: Box<B>, take y: Box<B>): i32 {
+    return x.tag + y.tag;
+}
+let xs: Box<str> = Box<str> { tag: 1 };
+let yi: Box<i32> = Box<i32> { tag: 2 };
+let zj: Box<i32> = Box<i32> { tag: 3 };
+let r: i32 = xs.mergeBox(yi, zj);
+func main(): i32 { return r - 5; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        assert!(
+            ownership
+                .initializer_functions
+                .contains_key("impl.anfinitrecvdot"),
+            "the receiver-bound generic dot call lowers to an IR function"
+        );
+    });
+    let scratch = ScratchDir::new("initrecvdot");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitrecvdot(void)");
+    assert!(
+        init.contains("cl_impl_anfinitrecvdot_r = cl_mergeBox__str_i32("),
+        "{init}"
+    );
+}
