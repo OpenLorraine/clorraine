@@ -259,6 +259,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 {
                     return true;
                 }
+                if allow_calls
+                    && self.simple_func_global_call(expr, callee, type_args, args, allow_places)
+                {
+                    return true;
+                }
                 allow_calls
                     && self.simple_direct_call(expr, callee, type_args, args, allow_places)
             }
@@ -566,6 +571,59 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         self.recorded_ty(expr)
             .is_some_and(|ty| !ty.is_unknown() && self.owns_drop(&ty))
+    }
+
+    /// True for a call through a module-level func-typed binding (a global
+    /// function value) with simple arguments and a copyable result.
+    fn simple_func_global_call(
+        &self,
+        expr: &Expr,
+        callee: &Expr,
+        type_args: &[crate::ast::Type],
+        args: &[Arg],
+        allow_places: bool,
+    ) -> bool {
+        if !allow_places || !type_args.is_empty() {
+            return false;
+        }
+        if !matches!(callee.kind, ExprKind::Name(_) | ExprKind::Qualified(_))
+            || self.is_dot_call(callee)
+            || self.func_binding_callee(callee).is_some()
+        {
+            return false;
+        }
+        let Some(field_ty) = self.value_callee_global_type(callee) else {
+            return false;
+        };
+        let TyKind::Func(signature) = &field_ty.kind else {
+            return false;
+        };
+        if signature.params.len() != args.len()
+            || signature
+                .params
+                .iter()
+                .any(|param| !matches!(param.mode, Mode::None | Mode::Take))
+            || self.sema.hook_calls.contains_key(&(expr as *const Expr as usize))
+        {
+            return false;
+        }
+        if !args.iter().zip(&signature.params).all(|(arg, param)| {
+            if arg.marker != Mode::None {
+                return false;
+            }
+            if param.mode == Mode::Take {
+                self.simple_owned_call(&arg.value, allow_places)
+                    || (self.simple_value(&arg.value, allow_places, false)
+                        && self.simple_duplicable_result(&arg.value))
+            } else {
+                self.simple_call_argument(&arg.value, allow_places)
+                    || (param.mode == Mode::None
+                        && self.simple_owned_call_flat(&arg.value, allow_places))
+            }
+        }) {
+            return false;
+        }
+        self.simple_duplicable_result(expr)
     }
 
     /// True for a call through a `func`-typed struct/global field with a

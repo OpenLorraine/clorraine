@@ -173,7 +173,7 @@ func main(): i32 {
     assert_contains(
         "funcglobal",
         &emitted,
-        "cl_spec_mii_impl_funcglobal_g = (cl_spec_mii_impl_funcglobal_f)();",
+        "cl_spec_mii_impl_funcglobal_g = cl_spec_mii_impl_funcglobal_f();",
     );
 }
 
