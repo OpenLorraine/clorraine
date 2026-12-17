@@ -532,11 +532,26 @@ impl<'a> Emitter<'a> {
         match kind {
             LoopKind::While => {
                 self.emit_line_directive(span);
-                // The printed header is the branch block's terminator.
-                self.emit_while_header(condition);
-                let inner = ctx.in_loop(branch, exit);
-                self.emit_flow(function, body, &body_stop, inner);
-                self.push("    }");
+                let head_statements = !function.blocks[branch].statements.is_empty();
+                if head_statements {
+                    // A check-test condition stores its temporaries and emits
+                    // its planned checks before every test, so the test moves
+                    // into the structured loop body.
+                    self.push("    while (1) {");
+                    let _ = self.emit_block_body(function, branch, false, ctx);
+                    self.emit_guards(condition);
+                    let condition_c = self.value(condition);
+                    self.push(&format!("    if (!({condition_c})) break;"));
+                    let inner = ctx.in_loop(branch, exit);
+                    self.emit_flow(function, body, &body_stop, inner);
+                    self.push("    }");
+                } else {
+                    // The printed header is the branch block's terminator.
+                    self.emit_while_header(condition);
+                    let inner = ctx.in_loop(branch, exit);
+                    self.emit_flow(function, body, &body_stop, inner);
+                    self.push("    }");
+                }
             }
             LoopKind::DoWhile => {
                 self.emit_line_directive(span);
@@ -546,8 +561,9 @@ impl<'a> Emitter<'a> {
                 // edge reaches the same block, so both are handled by the loop
                 // context and the block is never printed on its own.
                 inner_stop.insert(branch);
-                if ir::value_needs_guards(condition) {
-                    // The guards are statements, so they must run before every
+                let head_statements = !function.blocks[branch].statements.is_empty();
+                if ir::value_needs_guards(condition) || head_statements {
+                    // The guards and check-test statements must run before every
                     // test. A `do`/`while` test would sit after a `continue`
                     // and read stale temporaries, so the loop is flag-first:
                     // the first iteration skips the guards and the test, and
@@ -558,6 +574,9 @@ impl<'a> Emitter<'a> {
                     self.push(&format!("        i32 {first} = 0;"));
                     self.push("        for (;;) {");
                     self.push(&format!("            if ({first}) {{"));
+                    if head_statements {
+                        let _ = self.emit_block_body(function, branch, false, ctx);
+                    }
                     self.emit_guards(condition);
                     let condition_c = self.value(condition);
                     self.push(&format!("                if (!({condition_c})) break;"));
@@ -580,10 +599,15 @@ impl<'a> Emitter<'a> {
                     Some(step) => self.for_step_text(function, step),
                     None => String::new(),
                 };
-                if ir::value_needs_guards(condition) {
-                    // As with `while`, a guarded test moves into the body; the
-                    // step still runs before each test in the C `for` header.
+                let head_statements = !function.blocks[branch].statements.is_empty();
+                if ir::value_needs_guards(condition) || head_statements {
+                    // As with `while`, a guarded or check-test condition moves
+                    // into the body; the step still runs before each test in
+                    // the C `for` header.
                     self.push(&format!("    for (; ; {step_c}) {{"));
+                    if head_statements {
+                        let _ = self.emit_block_body(function, branch, false, ctx);
+                    }
                     self.emit_guards(condition);
                     let condition_c = self.value(condition);
                     self.push(&format!("    if (!({condition_c})) break;"));

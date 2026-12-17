@@ -101,6 +101,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             arm_settles: 0,
             lambda_depth: 0,
             loop_condition_statements: false,
+            loop_check_test_statements: false,
             literal_leaf_pins: None,
             in_loop_condition: false,
             in_loop_condition_check: false,

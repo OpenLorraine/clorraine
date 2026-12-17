@@ -44,9 +44,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// The shape of a loop whose test ends the block `test`: a condition
     /// that branched on its own way to the test spans several blocks, which
     /// a C loop header cannot hold, so the loop keeps the flat form.
-    pub(super) fn loop_test_shape(&self, kind: LoopKind, body: BlockId, exit: BlockId, header: BlockId, test: BlockId) -> BranchShape {
+    pub(super) fn loop_test_shape(
+        &self,
+        kind: LoopKind,
+        body: BlockId,
+        exit: BlockId,
+        header: BlockId,
+        test: BlockId,
+        check_test_statements: bool,
+    ) -> BranchShape {
         if test == header {
-            self.loop_shape(kind, body, exit, header)
+            self.loop_shape(kind, body, exit, header, check_test_statements)
         } else {
             BranchShape::Plain
         }
@@ -64,8 +72,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         body: BlockId,
         exit: BlockId,
         header: BlockId,
+        check_test_statements: bool,
     ) -> BranchShape {
-        if self.block_has_statements(header) {
+        if self.block_has_statements(header) && !check_test_statements {
             BranchShape::Plain
         } else {
             BranchShape::Loop {

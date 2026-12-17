@@ -5352,6 +5352,28 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         } else {
             (left, right)
         };
+        if matches!(op, BinaryOp::Div | BinaryOp::Rem)
+            && self.defer_move_outs == 0
+            && !self.in_loop_condition
+        {
+            let left = self.settle_projection_base(left);
+            let right = self.settle_projection_base(right);
+            self.emit(Statement::Check {
+                code: crate::ir::CheckCode::Division,
+                operands: crate::ir::CheckOperands::Division {
+                    dividend: left.clone(),
+                    divisor: right.clone(),
+                },
+            });
+            return Value::new(
+                ty.clone(),
+                ValueKind::Binary {
+                    op,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                },
+            );
+        }
         Value::new(
             ty.clone(),
             ValueKind::Binary {

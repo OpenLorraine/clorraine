@@ -233,6 +233,49 @@ func main(): i32 {
     assert!(division > 0 && main[..division].contains("if ("), "the division trap sits in its branch:\n{main}");
 }
 
+
+/// A check-bearing loop condition emits branch-local checks inside a
+/// structured loop body before the condition test, without a flat goto loop.
+#[test]
+fn should_lower_loop_condition_checks_into_structured_test_statements() {
+    let source = r#"module impl.anfloop;
+func count(n: i32, d: i32): i32 {
+    let i: i32 = 0;
+    while (i < n / d) {
+        i = i + 1;
+    }
+    return i;
+}
+func main(): i32 { return count(10, 2); }
+"#;
+    let scratch = ScratchDir::new("loop");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let count = function_body(&c, "static i32 cl_impl_anfloop_count(i32 n, i32 d)");
+    assert!(count.contains("while (1) {"), "structured loop body expected:\n{count}");
+    let trap = count.find("cl_trap(\"E11210\"").expect("the loop check is emitted");
+    let test = count.find("if (!(").expect("the condition test");
+    assert!(trap < test, "the check runs before the loop test:\n{count}");
+    assert!(!count.contains("goto "), "the loop keeps its structured form:\n{count}");
+}
+
 /// Extracts one C function body from the emitted translation unit.
 fn function_body(c: &str, signature: &str) -> String {
     let mut search = 0usize;

@@ -538,6 +538,109 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         Value::new(ty, ValueKind::Temp(result_id))
     }
 
+
+    /// Settles check work in a loop condition into statements in the loop
+    /// head when no branch structure is needed. Returns `None` when the
+    /// condition carries no check work or needs branch lowering (which stays
+    /// on the planned-guard path for now).
+    pub(in crate::own) fn settle_loop_condition_checks(&mut self, value: &mut Value) -> bool {
+        if !self.split_safe_check_work(value) {
+            return false;
+        }
+        if self.check_work_needs_branch(value) {
+            return false;
+        }
+        let pending = std::mem::replace(
+            value,
+            Value::new(Ty::unknown(), ValueKind::Aggregate),
+        );
+        *value = self.settle_deferred_value(pending);
+        true
+    }
+
+    /// True when settling `value` would need branch blocks rather than only
+    /// head statements.
+    fn check_work_needs_branch(&self, value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                self.check_work_needs_branch(condition)
+                    || self.split_safe_check_work(then_value)
+                    || self.split_safe_check_work(else_value)
+                    || self.check_work_needs_branch(then_value)
+                    || self.check_work_needs_branch(else_value)
+            }
+            ValueKind::Binary {
+                op: BinaryOp::LogicalAnd | BinaryOp::LogicalOr,
+                left,
+                right,
+            } => {
+                self.check_work_needs_branch(left)
+                    || self.split_safe_check_work(right)
+                    || self.check_work_needs_branch(right)
+            }
+            ValueKind::Binary { left, right, .. } => {
+                self.check_work_needs_branch(left) || self.check_work_needs_branch(right)
+            }
+            ValueKind::Index { base, index } => {
+                self.check_work_needs_branch(base) || self.check_work_needs_branch(index)
+            }
+            ValueKind::Cast { value: inner, .. }
+            | ValueKind::Unary { operand: inner, .. }
+            | ValueKind::Member { base: inner, .. }
+            | ValueKind::IsNaN(inner) => self.check_work_needs_branch(inner),
+            ValueKind::Call {
+                args, receiver, ..
+            } => {
+                receiver
+                    .as_deref()
+                    .is_some_and(|receiver| self.check_work_needs_branch(receiver))
+                    || args.iter().any(|arg| self.check_work_needs_branch(arg))
+            }
+            ValueKind::ClosureCall { callable, args } => {
+                self.check_work_needs_branch(callable)
+                    || args.iter().any(|arg| self.check_work_needs_branch(arg))
+            }
+            ValueKind::Closure { captures, .. } => {
+                captures.iter().any(|capture| self.check_work_needs_branch(capture))
+            }
+            ValueKind::StructLit { fields, .. } => {
+                fields.iter().any(|(_, field)| self.check_work_needs_branch(field))
+            }
+            ValueKind::ArrayLit { elements, fill } => {
+                elements.iter().any(|element| self.check_work_needs_branch(element))
+                    || fill.as_deref().is_some_and(|fill| self.check_work_needs_branch(fill))
+            }
+            ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
+                ValuePiece::Literal(_) => false,
+                ValuePiece::Placeholder { value, .. } => self.check_work_needs_branch(value),
+            }),
+            ValueKind::Intrinsic { args, .. } => {
+                args.iter().any(|arg| self.check_work_needs_branch(arg))
+            }
+            ValueKind::DiscardThen { effects, value } => {
+                self.check_work_needs_branch(effects) || self.check_work_needs_branch(value)
+            }
+            ValueKind::Materialize { value, value_move_outs, .. } => {
+                self.check_work_needs_branch(value)
+                    || value_move_outs.iter().any(|value| self.check_work_needs_branch(value))
+            }
+            ValueKind::Place(_)
+            | ValueKind::Int(_)
+            | ValueKind::Float(_)
+            | ValueKind::Char(_)
+            | ValueKind::Bool(_)
+            | ValueKind::Null
+            | ValueKind::Str(_)
+            | ValueKind::Path(_)
+            | ValueKind::Aggregate
+            | ValueKind::Temp(_) => false,
+        }
+    }
+
     /// True when a result type can be held in the branch result temporary
     /// without ownership or view lifetimes to merge.
     fn can_split_type(&self, ty: &Ty) -> bool {
@@ -546,6 +649,49 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             && !self.maybe_owns(ty)
             && !is_view_like(ty)
             && !self.sema.table.can_hold_view(ty)
+    }
+
+    /// The constant integer value of a literal or signed literal expression.
+    fn constant_integer(value: &Value) -> Option<i128> {
+        match &value.kind {
+            ValueKind::Int(number) => Some(*number),
+            ValueKind::Unary {
+                op: UnaryOp::Neg,
+                operand,
+            } => Self::constant_integer(operand).map(|number| -number),
+            ValueKind::Materialize { value: inner, .. } => Self::constant_integer(inner),
+            _ => None,
+        }
+    }
+
+    /// True when an index operation can still trip its bounds check.
+    fn index_check_needed(base: &Value, index: &Value) -> bool {
+        match &base.ty.kind {
+            TyKind::Array { extents, .. } if extents.iter().all(Option::is_some) => {
+                let extent = extents.first().and_then(|extent| *extent).unwrap_or(0);
+                match Self::constant_integer(index) {
+                    Some(value) if value >= 0 && (value as u128) < extent as u128 => false,
+                    _ => true,
+                }
+            }
+            TyKind::Raw(_) => false,
+            _ => true,
+        }
+    }
+
+    /// True when a division or remainder operation can still trip its check.
+    fn division_check_needed(left: &Value, right: &Value) -> bool {
+        if left.ty.is_numeric() && !left.ty.is_integer() {
+            return false;
+        }
+        if right.ty.is_numeric() && !right.ty.is_integer() {
+            return false;
+        }
+        match Self::constant_integer(right) {
+            Some(0) | Some(-1) => true,
+            Some(_) => false,
+            None => true,
+        }
     }
 
     /// True when a deferred value carries check work that can be lowered into
@@ -560,20 +706,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 left,
                 right,
             } => {
-                let division = !(left.ty.is_numeric() && !left.ty.is_integer());
-                division
-                    || (self.can_split_type(&left.ty) && self.split_safe_check_work(left))
-                    || (self.can_split_type(&right.ty) && self.split_safe_check_work(right))
+                Self::division_check_needed(left, right)
+                    || self.split_safe_check_work(left)
+                    || self.split_safe_check_work(right)
             }
             ValueKind::Binary { left, right, .. } => {
                 self.split_safe_check_work(left) || self.split_safe_check_work(right)
             }
             ValueKind::Index { base, index } => {
-                if !self.can_split_type(&value.ty) {
-                    return false;
-                }
-                let bounds = !matches!(base.ty.kind, TyKind::Raw(_));
-                bounds
+                Self::index_check_needed(base, index)
                     || self.split_safe_check_work(base)
                     || self.split_safe_check_work(index)
             }
@@ -586,8 +727,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 range || self.split_safe_check_work(inner)
             }
             ValueKind::Intrinsic { name, args, .. } => {
-                (name == "slice" && args.len() >= 3)
-                    || args.iter().any(|arg| self.split_safe_check_work(arg))
+                let slice_check = name == "slice"
+                    && args.len() >= 3
+                    && !(Self::constant_integer(&args[1]) == Some(0)
+                        && Self::constant_integer(&args[2]) == Some(0));
+                slice_check || args.iter().any(|arg| self.split_safe_check_work(arg))
             }
             ValueKind::DiscardThen { .. } => true,
             ValueKind::Conditional {

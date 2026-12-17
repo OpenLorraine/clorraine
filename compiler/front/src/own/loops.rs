@@ -65,7 +65,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // The condition may move an owner, so the state after evaluating it is
         // the exit state on the false path, not the head state.
         let condition_state = self.state.clone();
-        let shape = self.loop_test_shape(LoopKind::While, body_block, exit, head, test);
+        let shape = self.loop_test_shape(
+            LoopKind::While,
+            body_block,
+            exit,
+            head,
+            test,
+            self.loop_check_test_statements,
+        );
         self.terminate(Terminator::Branch {
             condition,
             on_true: body_block,
@@ -168,7 +175,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // returns to copy.
         self.append_condition_releases(body_block, body_floor, release_floor);
         let test = self.loop_test(condition_block, settles);
-        let shape = self.loop_test_shape(LoopKind::DoWhile, body_block, exit, condition_block, test);
+        let shape = self.loop_test_shape(
+            LoopKind::DoWhile,
+            body_block,
+            exit,
+            condition_block,
+            test,
+            self.loop_check_test_statements,
+        );
         self.terminate(Terminator::Branch {
             condition,
             on_true: body_block,
@@ -207,6 +221,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if Self::contains_discard_then(&lowered) {
             lowered = self.materialize_loop_condition_operand(lowered);
         }
+        self.loop_check_test_statements = self.settle_loop_condition_checks(&mut lowered);
         self.drain_condition(floor, condition, lowered)
     }
 
@@ -418,7 +433,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // the exit state on the false path, not the head state.
         let condition_state = self.state.clone();
         let test = self.loop_test(head, settles);
-        let condition_ok = test == head && !self.block_has_statements(head);
+        let condition_ok = test == head
+            && (!self.block_has_statements(head) || self.loop_check_test_statements);
         self.terminate(Terminator::Branch {
             condition,
             on_true: body_block,

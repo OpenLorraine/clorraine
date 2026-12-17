@@ -397,6 +397,9 @@ struct FunctionChecker<'a, 'd> {
     /// statements too: every operand then settles in source order, instead of
     /// a deferred per-iteration fill running after a later head statement.
     loop_condition_statements: bool,
+    /// True when the last lowered loop condition emitted check-test
+    /// statements that the structured loop body prints before the test.
+    loop_check_test_statements: bool,
     /// The order pins of a fixed-array literal's leaf elements, in source
     /// order, while the literal and its nested rows are lowered.
     ///
