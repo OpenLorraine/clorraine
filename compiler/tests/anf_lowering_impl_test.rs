@@ -2852,3 +2852,59 @@ func main(): i32 { return g - 1; }
         "{init}"
     );
 }
+
+/// A template with a simple placeholder passed as a call argument lowers
+/// through the IR initializer path and releases its owned temp.
+#[test]
+fn should_lower_template_call_argument_module_initializer_to_ir() {
+    let source = r#"module impl.anfinittmplarg;
+func mk(): i32[2] { return [3, 9]; }
+func use(s: str): i32 { return i32(len(s)); }
+let n: i32 = use($"{i32(mk()[0])}");
+func main(): i32 { return n; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        assert!(
+            ownership
+                .initializer_functions
+                .contains_key("impl.anfinittmplarg"),
+            "the template argument initializer lowers to an IR function"
+        );
+    });
+    let scratch = ScratchDir::new("inittmplarg");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinittmplarg(void)");
+    assert!(init.contains("cl_string_concat("), "{init}");
+    assert!(
+        init.contains("cl_impl_anfinittmplarg_n = cl_impl_anfinittmplarg_use(cl_string_view("),
+        "{init}"
+    );
+}

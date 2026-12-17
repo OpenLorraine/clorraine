@@ -1209,6 +1209,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if self.simple_fixed_array_call(expr, allow_places) {
             return true;
         }
+        if allow_places && self.simple_placeholder_template(expr) {
+            return true;
+        }
         self.simple_duplicable_result(expr) && self.simple_value(expr, allow_places, true)
     }
 }
