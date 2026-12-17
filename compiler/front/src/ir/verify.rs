@@ -225,6 +225,19 @@ fn verify_in(
     for (body, body_plan) in program.bodies().iter().zip(plan.bodies()) {
         verify_body(ownership, body_plan, &context, &mut recipes, body, sema, enforce_nested_effect)?;
     }
+    for (module, function) in &ownership.initializer_functions {
+        let Some(body_plan) = plan.initializer_body(module) else {
+            return Err(Violation {
+                invariant: Invariant::InvalidCleanupContinuation,
+                function: format!("{module}::__cl_init"),
+                position: "missing initializer plan".to_owned(),
+            });
+        };
+        let body = crate::ir::concrete::prepare_body(types, function, &std::collections::BTreeMap::new(), None)
+            .expect("internal error: the IR initializer body prepares");
+        let init_label = format!("{module}::__cl_init");
+        verify_graph(&init_label, function, body_plan, &context, &mut recipes, &body, sema, enforce_nested_effect)?;
+    }
     Ok(())
 }
 
@@ -365,18 +378,32 @@ fn verify_body(
     enforce_nested_effect: bool,
 ) -> Result<(), Violation> {
     let graph = &ownership.functions[body.function()];
+    verify_graph(&label(body), graph, plan, context, recipes, body, sema, enforce_nested_effect)
+}
+
+/// Verifies one planned graph and its prepared body under an explicit label.
+fn verify_graph(
+    label: &str,
+    graph: &crate::ir::Function,
+    plan: &BodyPlan,
+    context: &crate::ir::concrete::Context<'_>,
+    recipes: &mut recipes::Coverage<'_>,
+    body: &ConcreteBody,
+    sema: Option<&crate::sema::SemaOutput>,
+    enforce_nested_effect: bool,
+) -> Result<(), Violation> {
     if enforce_nested_effect {
-        anf::check(&label(body), graph, plan)?;
+        anf::check(label, graph, plan)?;
     }
     let slots = body.slots(context, graph);
-    let checker = flow::Checker::new(label(body), graph, body, plan, slots, context.types).with_sema(sema);
+    let checker = flow::Checker::new(label.to_owned(), graph, body, plan, slots, context.types).with_sema(sema);
     checker.run(recipes)?;
-    staged::check(&label(body), graph, plan, &body.slots(context, graph), context.types)?;
-    body_order::check(&label(body), graph)?;
+    staged::check(label, graph, plan, &body.slots(context, graph), context.types)?;
+    body_order::check(label, graph)?;
     // The flow check reads the indexed parts through bounds-checked lookups,
     // so a defect in the operations themselves is reported as that defect;
     // an index that names the wrong operations is reported here.
-    indexes::check(&label(body), plan)
+    indexes::check(label, plan)
 }
 
 /// The name a report gives a body.
