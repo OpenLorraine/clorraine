@@ -71,6 +71,9 @@ pub(super) fn value_reads_raw_deref(value: &Value) -> bool {
         }
         ValueKind::Intrinsic { args, .. } => args.iter().any(value_reads_raw_deref),
         ValueKind::Len { value: inner, .. } => value_reads_raw_deref(inner),
+        ValueKind::RawView { pointer, length, .. } => {
+            value_reads_raw_deref(pointer) || value_reads_raw_deref(length)
+        }
         ValueKind::IsNaN(inner) => value_reads_raw_deref(inner),
         ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
             ValuePiece::Literal(_) => false,
@@ -249,6 +252,9 @@ pub(super) fn value_reads_with(
         }
         ValueKind::Intrinsic { args, .. } => args.iter().any(|arg| value_reads_with(arg, matches, temps)),
         ValueKind::Len { value: inner, .. } => value_reads_with(inner, matches, temps),
+        ValueKind::RawView { pointer, length, .. } => {
+            value_reads_with(pointer, matches, temps) || value_reads_with(length, matches, temps)
+        }
         ValueKind::IsNaN(inner) => value_reads_with(inner, matches, temps),
         ValueKind::Materialize { value: inner, .. } => value_reads_with(inner, matches, temps),
         ValueKind::Closure { captures, .. } => captures.iter().any(|capture| value_reads_with(capture, matches, temps)),

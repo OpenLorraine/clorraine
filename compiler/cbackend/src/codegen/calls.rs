@@ -376,22 +376,6 @@ impl Emitter<'_> {
     /// Renders a reserved built-in call or a compiler-known view builder.
     pub(super) fn intrinsic(&self, name: &str, args: &[Value], type_arg: Option<&Ty>) -> String {
         match name {
-            "rawSlice" => {
-                let pointer = self.intrinsic_arg(args, 0);
-                let count = self.intrinsic_arg(args, 1);
-                let element = self.intrinsic_element(type_arg, args.first());
-                format!(
-                    "((ClSlice_{}){{ {}, (usize)({}) }})",
-                    type_key(&element),
-                    pointer,
-                    count
-                )
-            }
-            "rawStr" => {
-                let pointer = self.intrinsic_arg(args, 0);
-                let count = self.intrinsic_arg(args, 1);
-                format!("((ClStr){{ {}, (usize)({}) }})", pointer, count)
-            }
             "slice" => {
                 let source = match args.first() {
                     Some(view) => self.slice_source(view),

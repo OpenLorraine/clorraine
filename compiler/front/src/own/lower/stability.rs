@@ -234,6 +234,7 @@ pub(in crate::own) fn is_pure_value(value: &Value) -> bool {
         ValueKind::Call { .. }
         | ValueKind::Intrinsic { .. }
         | ValueKind::Len { .. }
+        | ValueKind::RawView { .. }
         | ValueKind::Template(_)
         | ValueKind::ClosureCall { .. }
         | ValueKind::Materialize { .. } => false,

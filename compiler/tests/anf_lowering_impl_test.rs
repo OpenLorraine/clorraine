@@ -89,6 +89,9 @@ fn has_effect(value: &Value) -> bool {
         }),
         ValueKind::Intrinsic { args, .. } => args.iter().any(has_effect),
         ValueKind::Len { value, .. } => has_effect(value),
+        ValueKind::RawView { pointer, length, .. } => {
+            has_effect(pointer) || has_effect(length)
+        }
         ValueKind::Closure { captures, .. } => captures.iter().any(has_effect),
         ValueKind::SizeOf(_)
         | ValueKind::OffsetOf { .. }
@@ -417,6 +420,60 @@ func main(): i32 {
         assert_eq!(intrinsic_lens, 0, "no generic len intrinsic node remains");
         assert!(forms.contains(&clc::ir::LenForm::ViewLen), "the str instance uses ViewLen: {forms:?}");
         assert!(forms.contains(&clc::ir::LenForm::StringLen), "the String instance uses StringLen: {forms:?}");
+    });
+}
+
+/// `rawSlice` and `rawStr` lower to explicit view-construction IR values, not
+/// generic intrinsic nodes classified by the backend.
+#[test]
+fn should_lower_raw_slice_and_raw_str_to_explicit_view_values() {
+    let source = r#"module impl.anfrawview;
+func main(): i32 {
+    let a: u8[2] = [1, 2];
+    unsafe {
+        let v: u8[] = std.mem.rawSlice<u8>(raw u8(&a[0]), 2);
+        let s: str = std.mem.rawStr(raw u8(&a[0]), 2);
+        return i32(len(v)) + i32(len(s));
+    }
+}
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let mut slices = 0usize;
+        let mut strings = 0usize;
+        let mut legacy = 0usize;
+        for body in program.bodies() {
+            let graph = &ownership.functions[body.function()];
+            if graph.name != "main" || graph.module != "impl.anfrawview" {
+                continue;
+            }
+            clc::ir::concrete::for_each_operand(graph, |_, value| match &value.kind {
+                clc::ir::ValueKind::RawView { kind, .. } => match kind {
+                    clc::ir::RawViewKind::Slice => slices += 1,
+                    clc::ir::RawViewKind::Str => strings += 1,
+                },
+                clc::ir::ValueKind::Intrinsic { name, .. }
+                    if name == "rawSlice" || name == "rawStr" =>
+                {
+                    legacy += 1;
+                }
+                _ => {}
+            });
+        }
+        assert_eq!(slices, 1, "one rawSlice view value");
+        assert_eq!(strings, 1, "one rawStr view value");
+        assert_eq!(legacy, 0, "no view-builder intrinsic node remains");
     });
 }
 

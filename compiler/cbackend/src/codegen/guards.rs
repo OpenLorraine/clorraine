@@ -129,6 +129,10 @@ impl<'a> Emitter<'a> {
                 }
             }
             ValueKind::Len { value: inner, .. } => self.guard_expressions(inner, out),
+            ValueKind::RawView { pointer, length, .. } => {
+                self.guard_expressions(pointer, out);
+                self.guard_expressions(length, out);
+            }
             ValueKind::Intrinsic { name, args, .. } => {
                 for arg in args {
                     self.guard_expressions(arg, out);

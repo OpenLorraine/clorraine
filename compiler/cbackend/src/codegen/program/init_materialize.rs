@@ -188,6 +188,35 @@ impl<'a> Emitter<'a> {
                 }
                 rewritten
             }
+            ValueKind::RawView {
+                kind,
+                element,
+                pointer,
+                length,
+            } => {
+                let operands = [pointer.as_ref(), length.as_ref()];
+                let classes = self.init_operand_classes(&operands);
+                let pointer = self.materialize_init_value(pointer, guard);
+                let pointer = if self.init_retain_owners {
+                    let (retained, moves) = self.retain_view_member_root(&pointer, true, guard);
+                    self.init_pending_move_outs.extend(moves);
+                    retained
+                } else {
+                    pointer
+                };
+                let pointer = self.pin_init_operand(pointer, &classes[1..], guard);
+                let length = self.materialize_init_value(length, guard);
+                let length = self.pin_init_operand(length, &[], guard);
+                rebuilt(
+                    value,
+                    ValueKind::RawView {
+                        kind: *kind,
+                        element: element.clone(),
+                        pointer: Box::new(pointer),
+                        length: Box::new(length),
+                    },
+                )
+            }
             ValueKind::Len { value: inner, form } => {
                 let operands = [inner.as_ref()];
                 let classes = self.init_operand_classes(&operands);

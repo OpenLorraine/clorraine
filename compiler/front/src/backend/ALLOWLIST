@@ -29,13 +29,13 @@
 # count function ir 7
 # count raw order 5
 # count raw printer 52
-# count raw ir 85
+# count raw ir 86
 # count variant order 4
 # count variant printer 96
-# count variant ir 194
+# count variant ir 197
 # count member order 17
 # count member printer 203
-# count member ir 395
+# count member ir 399
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -480,6 +480,7 @@ raw ir backend::ir::Param
 raw ir backend::ir::Place
 raw ir backend::ir::PlaceBase
 raw ir backend::ir::Projection
+raw ir backend::ir::RawViewKind
 raw ir backend::ir::Release
 raw ir backend::ir::ReleaseTarget
 raw ir backend::ir::ScopeId
@@ -522,6 +523,8 @@ variant ir backend::ir::PlaceBase::Temp
 variant ir backend::ir::Projection::Element
 variant ir backend::ir::Projection::ElementTemp
 variant ir backend::ir::Projection::Field
+variant ir backend::ir::RawViewKind::Slice
+variant ir backend::ir::RawViewKind::Str
 variant ir backend::ir::ReleaseTarget::Owner
 variant ir backend::ir::ReleaseTarget::Temp
 variant ir backend::ir::Statement::Adopt
@@ -568,6 +571,7 @@ variant ir backend::ir::ValueKind::Member
 variant ir backend::ir::ValueKind::Null
 variant ir backend::ir::ValueKind::OffsetOf
 variant ir backend::ir::ValueKind::Path
+variant ir backend::ir::ValueKind::RawView
 variant ir backend::ir::ValueKind::Place
 variant ir backend::ir::ValueKind::SizeOf
 variant ir backend::ir::ValueKind::Str
@@ -720,6 +724,10 @@ member ir backend::ir::ValueKind::Member::base
 member ir backend::ir::ValueKind::Member::name
 member ir backend::ir::ValueKind::OffsetOf::field
 member ir backend::ir::ValueKind::OffsetOf::ty
+member ir backend::ir::ValueKind::RawView::element
+member ir backend::ir::ValueKind::RawView::kind
+member ir backend::ir::ValueKind::RawView::length
+member ir backend::ir::ValueKind::RawView::pointer
 member ir backend::ir::ValueKind::StructLit::fields
 member ir backend::ir::ValueKind::StructLit::name
 member ir backend::ir::ValueKind::Unary::op

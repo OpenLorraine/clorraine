@@ -49,6 +49,9 @@ pub fn value_has_materialize(value: &Value) -> bool {
         }
         ValueKind::Intrinsic { args, .. } => args.iter().any(value_has_materialize),
         ValueKind::Len { value: inner, .. } => value_has_materialize(inner),
+        ValueKind::RawView { pointer, length, .. } => {
+            value_has_materialize(pointer) || value_has_materialize(length)
+        }
         ValueKind::IsNaN(inner) => value_has_materialize(inner),
         ValueKind::StructLit { fields, .. } => {
             fields.iter().any(|(_, field)| value_has_materialize(field))
@@ -119,6 +122,9 @@ pub fn value_needs_guards(value: &Value) -> bool {
         }
         ValueKind::Intrinsic { args, .. } => args.iter().any(value_needs_guards),
         ValueKind::Len { value, .. } => value_needs_guards(value),
+        ValueKind::RawView { pointer, length, .. } => {
+            value_needs_guards(pointer) || value_needs_guards(length)
+        }
         ValueKind::IsNaN(inner) => value_needs_guards(inner),
         ValueKind::StructLit { fields, .. } => {
             fields.iter().any(|(_, field)| value_needs_guards(field))

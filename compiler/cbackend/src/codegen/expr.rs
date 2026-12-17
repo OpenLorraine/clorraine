@@ -9,11 +9,11 @@
 //! again from the source tree.
 
 use clc_front::backend::ast::{BinaryOp, UnaryOp};
-use clc_front::backend::ir::{LenForm, Place, PlaceBase, Projection, Value, ValueKind};
+use clc_front::backend::ir::{LenForm, Place, PlaceBase, Projection, RawViewKind, Value, ValueKind};
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::render::{element_type, escape_c_string, float_literal, index_text};
-use super::types::{c_type, declarator};
+use super::types::{c_type, declarator, type_key};
 use super::Emitter;
 
 mod calls;
@@ -130,6 +130,24 @@ impl<'a> Emitter<'a> {
             }
             ValueKind::ArrayLit { elements, fill } => self.array_literal(&self.substitute(&value.ty), elements, fill),
             ValueKind::Template(pieces) => self.template(pieces),
+            ValueKind::RawView {
+                kind,
+                element,
+                pointer,
+                length,
+            } => {
+                let pointer = self.value(pointer);
+                let length = self.value(length);
+                match kind {
+                    RawViewKind::Str => {
+                        format!("((ClStr){{ {pointer}, (usize)({length}) }})")
+                    }
+                    RawViewKind::Slice => format!(
+                        "((ClSlice_{}){{ {pointer}, (usize)({length}) }})",
+                        type_key(&self.substitute(element))
+                    ),
+                }
+            }
             ValueKind::Len { value: inner, form } => {
                 let form = if *form == LenForm::Unresolved {
                     self.body_plan

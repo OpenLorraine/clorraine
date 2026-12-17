@@ -191,6 +191,15 @@ impl Value {
     }
 }
 
+/// Which view a raw view-construction value builds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RawViewKind {
+    /// The zero-terminated/measured string view `ClStr`.
+    Str,
+    /// A typed slice view `ClSlice_T`.
+    Slice,
+}
+
 /// How a lowered `len` value reads its operand's length.
 ///
 /// A generic operand's concrete form is not known until the body is
@@ -356,6 +365,17 @@ pub enum ValueKind {
         ty: Ty,
         /// The field name.
         field: String,
+    },
+    /// A raw string or slice view built from a pointer and element count.
+    RawView {
+        /// Whether the result is a string view or a typed slice view.
+        kind: RawViewKind,
+        /// The slice element type; ignored for a string view.
+        element: Ty,
+        /// The pointer argument, evaluated once.
+        pointer: Box<Value>,
+        /// The element count argument, evaluated once.
+        length: Box<Value>,
     },
     /// A reserved built-in call such as `len`, `sizeof`, `assert`, or `panic`.
     Intrinsic {

@@ -113,6 +113,10 @@ impl<'a> Emitter<'a> {
                 }
             }
             ValueKind::Len { value: inner, .. } => self.emit_guards(inner),
+            ValueKind::RawView { pointer, length, .. } => {
+                self.emit_guards(pointer);
+                self.emit_guards(length);
+            }
             ValueKind::Intrinsic { name, args, .. } => {
                 for arg in args {
                     self.emit_guards(arg);
@@ -456,6 +460,10 @@ impl<'a> Emitter<'a> {
             ValueKind::Len { value: inner, .. } => {
                 self.emit_conditional_drop_hoists(inner);
             }
+            ValueKind::RawView { pointer, length, .. } => {
+                self.emit_conditional_drop_hoists(pointer);
+                self.emit_conditional_drop_hoists(length);
+            }
             ValueKind::Intrinsic { args, .. } => {
                 for arg in args {
                     self.emit_conditional_drop_hoists(arg);
@@ -671,6 +679,10 @@ impl<'a> Emitter<'a> {
             }
             ValueKind::Len { value: inner, .. } => {
                 self.prefill_loop_condition_materializations(inner);
+            }
+            ValueKind::RawView { pointer, length, .. } => {
+                self.prefill_loop_condition_materializations(pointer);
+                self.prefill_loop_condition_materializations(length);
             }
             ValueKind::Intrinsic { args, .. } => {
                 for arg in args {

@@ -68,6 +68,10 @@ impl<'a> Emitter<'a> {
                 args.iter().any(|arg| self.needs_statement_discard(arg))
             }
             ValueKind::Len { value: inner, .. } => self.needs_statement_discard(inner),
+            ValueKind::RawView { pointer, length, .. } => {
+                self.needs_statement_discard(pointer)
+                    || self.needs_statement_discard(length)
+            }
             ValueKind::StructLit { fields, .. } => fields
                 .iter()
                 .any(|(_, field)| self.needs_statement_discard(field)),

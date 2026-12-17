@@ -294,6 +294,10 @@ impl Planner<'_, '_, '_> {
             }
             ValueKind::Intrinsic { args, .. } => args.iter().any(|arg| self.consumes_saved(arg, saved, materialized)),
             ValueKind::Len { value: inner, .. } => self.consumes_saved(inner, saved, materialized),
+            ValueKind::RawView { pointer, length, .. } => {
+                self.consumes_saved(pointer, saved, materialized)
+                    || self.consumes_saved(length, saved, materialized)
+            }
             ValueKind::IsNaN(inner) => self.consumes_saved(inner, saved, materialized),
             ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
                 crate::ir::ValuePiece::Literal(_) => false,

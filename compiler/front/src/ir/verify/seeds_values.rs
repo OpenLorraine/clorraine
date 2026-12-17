@@ -356,6 +356,9 @@ fn a_guarded_read_of_a_moved_place_is_reported() {
                     ValueKind::Conditional { then_value, .. } => rename(then_value),
                     ValueKind::Intrinsic { args, .. } | ValueKind::Call { args, .. } => args.iter_mut().any(rename),
                     ValueKind::Len { value, .. } => rename(value),
+                    ValueKind::RawView { pointer, length, .. } => {
+                        rename(pointer) || rename(length)
+                    }
                     ValueKind::Cast { value, .. } => rename(value),
                     _ => false,
                 }

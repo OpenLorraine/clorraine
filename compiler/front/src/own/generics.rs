@@ -1014,6 +1014,11 @@ fn value_mentions_type_param(value: &Value) -> bool {
         ValueKind::Len { value, form } => {
             *form == crate::ir::LenForm::Unresolved || value_mentions_type_param(value)
         }
+        ValueKind::RawView { element, pointer, length, .. } => {
+            super::lower::mentions_type_param(element)
+                || value_mentions_type_param(pointer)
+                || value_mentions_type_param(length)
+        }
         ValueKind::SizeOf(ty) | ValueKind::OffsetOf { ty, .. } => {
             super::lower::mentions_type_param(ty)
         }
@@ -1492,7 +1497,8 @@ fn walk_value(
             type_arg: Some(ty), ..
         }
         | ValueKind::SizeOf(ty)
-        | ValueKind::OffsetOf { ty, .. } => {
+        | ValueKind::OffsetOf { ty, .. }
+        | ValueKind::RawView { element: ty, .. } => {
             record_struct_type(&substitute(ty, bindings), sema, mono);
             record_box_type(&substitute(ty, bindings), mono);
         }
@@ -1569,6 +1575,10 @@ fn walk_value(
         }
         ValueKind::Len { value: inner, .. } => {
             walk_value(inner, bindings, function, program, sema, mono, enclosing)
+        }
+        ValueKind::RawView { pointer, length, .. } => {
+            walk_value(pointer, bindings, function, program, sema, mono, enclosing);
+            walk_value(length, bindings, function, program, sema, mono, enclosing);
         }
         ValueKind::IsNaN(inner) => walk_value(inner, bindings, function, program, sema, mono, enclosing),
         ValueKind::Materialize { value, .. } => walk_value(value, bindings, function, program, sema, mono, enclosing),

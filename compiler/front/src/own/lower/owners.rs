@@ -238,6 +238,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     }
                 }
             }
+            ValueKind::RawView { pointer, length, .. } => {
+                if view_position && is_view_like(&value.ty) {
+                    for temp in self.lowered_temp_owners(value) {
+                        owners.insert(LoanOwner::Temp(temp));
+                    }
+                    for id in self.lowered_owner_bindings(value) {
+                        owners.insert(LoanOwner::Binding(id));
+                    }
+                    for arg in [pointer.as_ref(), length.as_ref()] {
+                        if self.may_carry_view(&arg.ty) {
+                            self.collect_carried_view_owners(arg, true, owners);
+                        }
+                    }
+                }
+            }
             ValueKind::Intrinsic { name, args, .. } => {
                 if view_position && is_view_like(&value.ty) {
                     for temp in self.lowered_temp_owners(value) {

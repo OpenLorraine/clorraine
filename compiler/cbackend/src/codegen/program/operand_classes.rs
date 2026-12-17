@@ -116,7 +116,8 @@ impl<'a> Emitter<'a> {
             ValueKind::Closure { captures, .. } => captures
                 .iter()
                 .fold(Stable, |class, capture| class.join(self.classify_value(capture))),
-            ValueKind::Call { .. }
+            ValueKind::RawView { .. }
+            | ValueKind::Call { .. }
             | ValueKind::ClosureCall { .. }
             | ValueKind::Template(_)
             | ValueKind::Materialize { .. }
@@ -220,6 +221,9 @@ impl<'a> Emitter<'a> {
                 name == "slice" || args.iter().any(|arg| self.init_value_emits_check(arg))
             }
             ValueKind::Len { value: inner, .. } => self.init_value_emits_check(inner),
+            ValueKind::RawView { pointer, length, .. } => {
+                self.init_value_emits_check(pointer) || self.init_value_emits_check(length)
+            }
             ValueKind::Conditional { condition, .. } => self.init_value_emits_check(condition),
             ValueKind::Call { args, receiver, .. } => receiver
                 .as_deref()

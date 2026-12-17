@@ -359,6 +359,24 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     },
                 )
             }
+            ValueKind::RawView {
+                kind,
+                element,
+                pointer,
+                length,
+            } => {
+                let pointer = self.settle_deferred_value(*pointer);
+                let length = self.settle_deferred_value(*length);
+                Value::new(
+                    ty,
+                    ValueKind::RawView {
+                        kind,
+                        element,
+                        pointer: Box::new(pointer),
+                        length: Box::new(length),
+                    },
+                )
+            }
             ValueKind::Len { value: inner, form } => {
                 let inner = self.settle_deferred_value(*inner);
                 Value::new(
@@ -636,6 +654,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 args.iter().any(|arg| self.check_work_needs_branch(arg))
             }
             ValueKind::Len { value: inner, .. } => self.check_work_needs_branch(inner),
+            ValueKind::RawView { pointer, length, .. } => {
+                self.check_work_needs_branch(pointer) || self.check_work_needs_branch(length)
+            }
             ValueKind::DiscardThen { effects, value } => {
                 self.check_work_needs_branch(effects) || self.check_work_needs_branch(value)
             }
@@ -737,6 +758,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 slice_check || args.iter().any(|arg| self.split_safe_check_work(arg))
             }
             ValueKind::Len { value: inner, .. } => self.split_safe_check_work(inner),
+            ValueKind::RawView { pointer, length, .. } => {
+                self.split_safe_check_work(pointer) || self.split_safe_check_work(length)
+            }
             ValueKind::DiscardThen { .. } => true,
             ValueKind::Conditional {
                 condition,

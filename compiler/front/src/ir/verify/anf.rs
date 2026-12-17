@@ -167,6 +167,10 @@ fn check_pure(function: &str, at: &dyn Fn() -> String, value: &Value) -> Result<
         | ValueKind::Temp(_) => Ok(()),
         ValueKind::Member { base, .. } => check_pure(function, at, base),
         ValueKind::Len { value, .. } => check_pure(function, at, value),
+        ValueKind::RawView { pointer, length, .. } => {
+            check_pure(function, at, pointer)?;
+            check_pure(function, at, length)
+        }
         ValueKind::IsNaN(inner) => check_pure(function, at, inner),
         ValueKind::Unary { op, operand } => {
             if op.is_update() {

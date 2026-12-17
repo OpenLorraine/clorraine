@@ -1686,12 +1686,41 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         } else {
             view_type(type_arg.clone().unwrap_or_else(Ty::unknown))
         };
+        if is_raw_str || name == "rawSlice" {
+            let pointer = lowered
+                .first()
+                .cloned()
+                .unwrap_or_else(|| Value::new(Ty::unknown(), ValueKind::Aggregate));
+            let length = lowered
+                .get(1)
+                .cloned()
+                .unwrap_or_else(|| Value::new(Ty::usize_ty(), ValueKind::Int(0)));
+            let kind = if is_raw_str {
+                crate::ir::RawViewKind::Str
+            } else {
+                crate::ir::RawViewKind::Slice
+            };
+            let element = if is_raw_str {
+                Ty::unknown()
+            } else {
+                type_arg.unwrap_or_else(Ty::unknown)
+            };
+            return Some((
+                result,
+                ValueKind::RawView {
+                    kind,
+                    element,
+                    pointer: Box::new(pointer),
+                    length: Box::new(length),
+                },
+            ));
+        }
         Some((
             result,
             ValueKind::Intrinsic {
                 name,
                 args: lowered,
-                type_arg: if is_raw_str { None } else { type_arg },
+                type_arg,
             },
         ))
     }

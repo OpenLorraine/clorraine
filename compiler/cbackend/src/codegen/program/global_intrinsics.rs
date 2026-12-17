@@ -5,7 +5,7 @@ use clc_front::backend::ast::{
     Expr, ExprKind,
 };
 use clc_front::backend::ir::{
-    GlobalId, Place, PlaceBase, Projection, Value, ValueKind,
+    GlobalId, Place, PlaceBase, Projection, RawViewKind, Value, ValueKind,
 };
 use clc_front::backend::load::Module;
 use clc_front::backend::types::{view_type, Ty, TyKind};
@@ -269,12 +269,41 @@ impl<'a> Emitter<'a> {
         } else {
             view_type(type_arg.clone().unwrap_or_else(Ty::unknown))
         };
+        if is_raw_str || name == "rawSlice" {
+            let pointer = lowered
+                .first()
+                .cloned()
+                .unwrap_or_else(|| Value::new(Ty::unknown(), ValueKind::Aggregate));
+            let length = lowered
+                .get(1)
+                .cloned()
+                .unwrap_or_else(|| Value::new(Ty::usize_ty(), ValueKind::Int(0)));
+            let kind = if is_raw_str {
+                RawViewKind::Str
+            } else {
+                RawViewKind::Slice
+            };
+            let element = if is_raw_str {
+                Ty::unknown()
+            } else {
+                type_arg.unwrap_or_else(Ty::unknown)
+            };
+            return Some(Value::new(
+                result,
+                ValueKind::RawView {
+                    kind,
+                    element,
+                    pointer: Box::new(pointer),
+                    length: Box::new(length),
+                },
+            ));
+        }
         Some(Value::new(
             result,
             ValueKind::Intrinsic {
                 name,
                 args: lowered,
-                type_arg: if is_raw_str { None } else { type_arg },
+                type_arg,
             },
         ))
     }

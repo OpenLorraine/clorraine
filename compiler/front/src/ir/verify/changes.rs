@@ -217,6 +217,7 @@ fn parts_of(value: &Value) -> Vec<&Value> {
         ValueKind::Cast { value: inner, .. } => vec![inner],
         ValueKind::Intrinsic { args, .. } => args.iter().collect(),
         ValueKind::Len { value: inner, .. } => vec![inner],
+        ValueKind::RawView { pointer, length, .. } => vec![pointer, length],
         ValueKind::IsNaN(inner) => vec![inner],
         ValueKind::DiscardThen { effects, value: inner } => vec![effects, inner],
         ValueKind::Template(pieces) => pieces

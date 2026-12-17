@@ -440,6 +440,18 @@ impl<'a> Emitter<'a> {
             ValueKind::Len { value: inner, .. } => {
                 self.collect_value_slice_types(inner, subst, found);
             }
+            ValueKind::RawView {
+                kind,
+                element,
+                pointer,
+                length,
+            } => {
+                if matches!(kind, clc_front::backend::ir::RawViewKind::Slice) {
+                    collect_slice_types(&super::super::substitute_in(element, subst), found);
+                }
+                self.collect_value_slice_types(pointer, subst, found);
+                self.collect_value_slice_types(length, subst, found);
+            }
             ValueKind::Intrinsic { args, type_arg, .. } => {
                 if let Some(ty) = type_arg {
                     collect_slice_types(&super::super::substitute_in(ty, subst), found);

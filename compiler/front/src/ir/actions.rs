@@ -1376,6 +1376,11 @@ impl Planner<'_, '_, '_> {
                 types::contains_param(&value.ty)
             }
             ValueKind::Len { value: inner, .. } => self.value_param_origin(inner),
+            ValueKind::RawView { element, pointer, length, .. } => {
+                types::contains_param(element)
+                    || self.value_param_origin(pointer)
+                    || self.value_param_origin(length)
+            }
             _ => false,
         }
     }

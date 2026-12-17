@@ -356,6 +356,7 @@ pub fn len_form(ty: &crate::types::Ty) -> crate::ir::LenForm {
     pub use crate::ir::Place;
     pub use crate::ir::PlaceBase;
     pub use crate::ir::Projection;
+    pub use crate::ir::RawViewKind;
     pub use crate::ir::Release;
     pub use crate::ir::ReleaseTarget;
     pub use crate::ir::ScopeId;

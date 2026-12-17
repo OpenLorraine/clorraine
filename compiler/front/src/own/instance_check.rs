@@ -1785,6 +1785,10 @@ fn check_value_fills(
         ValueKind::Len { value: inner, .. } => {
             check_value_fills(inner, params, args, sema, span, diagnostics);
         }
+        ValueKind::RawView { pointer, length, .. } => {
+            check_value_fills(pointer, params, args, sema, span, diagnostics);
+            check_value_fills(length, params, args, sema, span, diagnostics);
+        }
         ValueKind::IsNaN(inner) => {
             check_value_fills(inner, params, args, sema, span, diagnostics);
         }

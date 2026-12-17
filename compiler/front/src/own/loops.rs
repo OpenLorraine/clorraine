@@ -598,6 +598,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Len { value: inner, .. } => {
                 self.materialize_owned_calls(inner);
             }
+            ValueKind::RawView { pointer, length, .. } => {
+                self.materialize_owned_calls(pointer);
+                self.materialize_owned_calls(length);
+            }
             ValueKind::IsNaN(inner) => {
                 self.materialize_owned_calls(inner);
             }

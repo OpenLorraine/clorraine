@@ -244,6 +244,10 @@ impl Slots<'_, '_> {
                 }
             }
             ValueKind::Len { value: inner, .. } => self.collect_materialized(inner),
+            ValueKind::RawView { pointer, length, .. } => {
+                self.collect_materialized(pointer);
+                self.collect_materialized(length);
+            }
             ValueKind::IsNaN(inner) => self.collect_materialized(inner),
             ValueKind::Materialize { value: inner, .. } => self.collect_materialized(inner),
             ValueKind::SizeOf(_)

@@ -164,6 +164,12 @@ impl<'a> Emitter<'a> {
                 self.init_value_needs_materialization(inner)
                     || self.init_operands_need_pins(&[inner])
             }
+            ValueKind::RawView { pointer, length, .. } => {
+                let operands = [pointer.as_ref(), length.as_ref()];
+                self.init_value_needs_materialization(pointer)
+                    || self.init_value_needs_materialization(length)
+                    || self.init_operands_need_pins(&operands)
+            }
             ValueKind::Index { base, index } => {
                 self.init_value_needs_materialization(base)
                     || self.init_value_needs_materialization(index)
