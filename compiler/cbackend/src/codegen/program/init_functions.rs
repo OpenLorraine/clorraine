@@ -121,17 +121,13 @@ impl<'a> Emitter<'a> {
         self.current_module = module_name.to_owned();
         self.return_ty = clc_front::backend::types::Ty::void();
         self.subst.clear();
+        self.stmt_site = None;
+        self.store_ops = None;
         for instr in &function.blocks[function.entry].statements {
             match &instr.statement {
-                clc_front::backend::ir::Statement::Assign { target, value } => {
-                    self.emit_line_directive(instr.span);
-                    let target_c = self.place(target);
-                    let value_c = self.value(value);
-                    self.push(&format!("    {target_c} = {value_c};"));
-                }
                 clc_front::backend::ir::Statement::Nop
                 | clc_front::backend::ir::Statement::ScopeEnd { .. } => {}
-                other => debug_assert!(false, "unexpected simple initializer statement: {other:?}"),
+                statement => self.emit_statement(instr.span, statement),
             }
         }
         self.function = None;
