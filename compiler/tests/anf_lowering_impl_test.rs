@@ -2792,3 +2792,63 @@ func main(): i32 { return r - 5; }
         "{init}"
     );
 }
+
+/// A conditional owned-call argument to a `take` parameter lowers through
+/// the IR initializer path without the caller releasing the consumed arm.
+#[test]
+fn should_lower_take_conditional_argument_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitaketcond;
+import { String, stringOf } from std.text;
+func consume(take xs: String): i32 { return i32(len(xs)); }
+let c: bool = true;
+let g: i32 = consume(c ? stringOf("a") : stringOf("bb"));
+func main(): i32 { return g - 1; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        assert!(
+            ownership
+                .initializer_functions
+                .contains_key("impl.anfinitaketcond"),
+            "the conditional take argument lowers to an IR function"
+        );
+    });
+    let scratch = ScratchDir::new("inittaketcond");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitaketcond(void)");
+    assert!(
+        init.contains("__cl_tmp0 = cl_impl_anfinitaketcond_consume(__cl_owned0);"),
+        "{init}"
+    );
+    assert!(
+        init.contains("cl_impl_anfinitaketcond_g = __cl_tmp0;"),
+        "{init}"
+    );
+}

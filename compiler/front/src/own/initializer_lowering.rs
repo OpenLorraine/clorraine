@@ -885,9 +885,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 return false;
             }
             if param.mode == Mode::Take {
-                self.simple_owned_call(&arg.value, allow_places)
-                    || (self.simple_value(&arg.value, allow_places, false)
-                        && self.simple_duplicable_result(&arg.value))
+                self.simple_take_argument(&arg.value, allow_places)
             } else {
                 self.simple_call_argument(&arg.value, allow_places)
                     || (param.mode == Mode::None
@@ -965,9 +963,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 if arg.marker != Mode::None {
                     return false;
                 }
-                self.simple_call_argument(&arg.value, allow_places)
-                    || (param.mode == Mode::Take
-                        && self.simple_owned_call(&arg.value, allow_places))
+                if param.mode == Mode::Take {
+                    self.simple_take_argument(&arg.value, allow_places)
+                } else {
+                    self.simple_call_argument(&arg.value, allow_places)
+                }
             })
             && self.simple_duplicable_result(expr)
     }
@@ -1011,9 +1011,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 return false;
             }
             if param.mode == Mode::Take {
-                self.simple_owned_call(&arg.value, allow_places)
-                    || (self.simple_value(&arg.value, allow_places, false)
-                        && self.simple_duplicable_result(&arg.value))
+                self.simple_take_argument(&arg.value, allow_places)
             } else {
                 self.simple_call_argument(&arg.value, allow_places)
                     || (param.mode == Mode::None
@@ -1065,9 +1063,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 return false;
             }
             if param.mode == Mode::Take {
-                self.simple_owned_call(&arg.value, allow_places)
-                    || (self.simple_value(&arg.value, allow_places, false)
-                        && self.simple_duplicable_result(&arg.value))
+                self.simple_take_argument(&arg.value, allow_places)
             } else {
                 self.simple_call_argument(&arg.value, allow_places)
                     || (param.mode == Mode::None
@@ -1077,6 +1073,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return false;
         }
         self.simple_duplicable_result(expr)
+    }
+
+    /// True for a `take` call argument: a simple owned call, a conditional
+    /// whose arms the call lowering settles on the chosen path, or a simple
+    /// duplicable value.
+    fn simple_take_argument(&self, expr: &Expr, allow_places: bool) -> bool {
+        self.simple_owned_call(expr, allow_places)
+            || (self.simple_value(expr, allow_places, false)
+                && self.simple_duplicable_result(expr))
+            || (matches!(expr.kind, ExprKind::Conditional { .. })
+                && self.simple_value(expr, allow_places, true))
     }
 
     /// True for a simple direct call whose result is an owned value that the
@@ -1146,9 +1153,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 return false;
             }
             if param.mode == Mode::Take {
-                self.simple_owned_call(&arg.value, allow_places)
-                    || (self.simple_value(&arg.value, allow_places, false)
-                        && self.simple_duplicable_result(&arg.value))
+                self.simple_take_argument(&arg.value, allow_places)
             } else {
                 self.simple_call_argument(&arg.value, allow_places)
                     || (param.mode == Mode::None
