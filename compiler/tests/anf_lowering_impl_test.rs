@@ -1077,3 +1077,36 @@ func main(): i32 { return picked + fx; }
         assert!(!has_effect(condition), "the check condition must be pure");
     });
 }
+
+/// Type-name casts in a module initializer lower through the IR initializer
+/// path as explicit cast values.
+#[test]
+fn should_lower_type_name_cast_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitcastcall;
+enum Direction: u8 { UP, DOWN, LEFT = 10, RIGHT }
+let d: Direction = Direction(2);
+func main(): i32 { return i32(d); }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinitcastcall")
+            .expect("the type-name cast initializer lowers to an IR function");
+        let entry = &function.blocks[function.entry];
+        assert!(entry.statements.iter().any(|instr| matches!(
+            &instr.statement,
+            clc::ir::Statement::Assign { value, .. }
+                if matches!(value.kind, ValueKind::Cast { .. })
+        )));
+    });
+}

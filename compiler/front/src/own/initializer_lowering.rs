@@ -131,12 +131,33 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 .iter()
                 .all(|piece| matches!(piece, TemplatePiece::Literal(_))),
             ExprKind::IntrinsicCall { name, args }
-                if name == "sizeof" || name == "offsetof" =>
+                if name == "sizeof"
+                    || name == "offsetof"
+                    || matches!(
+                        name.as_str(),
+                        "readVolatile8"
+                            | "readVolatile16"
+                            | "readVolatile32"
+                            | "writeVolatile8"
+                            | "writeVolatile16"
+                            | "writeVolatile32"
+                    ) =>
             {
                 args.iter().all(|arg| match arg {
                     IntrinsicArg::Expr(inner) => self.simple_value(inner, allow_places),
                     IntrinsicArg::Type(_) => true,
                 })
+            }
+            ExprKind::Call {
+                type_args, args, ..
+            } if self
+                .sema
+                .type_casts
+                .contains(&(expr as *const Expr as usize)) =>
+            {
+                type_args.is_empty()
+                    && args.len() == 1
+                    && self.simple_value(&args[0].value, allow_places)
             }
             ExprKind::Member { base, .. } => {
                 allow_places
