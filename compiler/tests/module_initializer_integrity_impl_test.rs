@@ -988,7 +988,12 @@ func main(): i32 {
     assert_contains(
         "viewarm",
         &module_emitted,
-        "cl_spec_mii_impl_viewarm_s = (cl_spec_mii_impl_viewarm_c ? cl_string_view(cl_std_text_stringOf(cl_str(\"abc\"))) : cl_zero_ClStr());",
+        "__cl_tmp0 = cl_std_text_stringOf(cl_str(\"abc\"));",
+    );
+    assert_contains(
+        "viewarm",
+        &module_emitted,
+        "cl_spec_mii_impl_viewarm_s = (__cl_tmp0 ? cl_string_view(__cl_tmp0) : cl_zero_ClStr());",
     );
     assert_eq!(
         count(&module_emitted, "cl_string_view(("),
@@ -1314,12 +1319,17 @@ func main(): i32 {
     assert_contains(
         "nullguardcall",
         &emitted,
-        "ClString __cl_itmp0 = (cl_spec_miiimpl_nullguardcall_c ? cl_spec_miiimpl_nullguardcall_maybe() : cl_std_text_stringOf(cl_str(\"xy\")));",
+        "__cl_tmp0 = cl_spec_miiimpl_nullguardcall_maybe();",
     );
     assert_contains(
         "nullguardcall",
         &emitted,
-        "cl_spec_miiimpl_nullguardcall_s = (__cl_itmp0 ? cl_string_view(__cl_itmp0) : cl_zero_ClStr());",
+        "__cl_tmp0 = cl_std_text_stringOf(cl_str(\"xy\"));",
+    );
+    assert_contains(
+        "nullguardcall",
+        &emitted,
+        "cl_spec_miiimpl_nullguardcall_s = (__cl_tmp0 ? cl_string_view(__cl_tmp0) : cl_zero_ClStr());",
     );
     assert!(
         !emitted.contains("cl_string_view(cl_spec_miiimpl_nullguardcall_maybe())"),
@@ -1603,12 +1613,17 @@ func main(): i32 {
     assert_contains(
         "nullguardelsearm",
         &emitted,
-        "ClString __cl_itmp0 = (cl_spec_miiimpl_nullguardelsearm_c ? cl_std_text_stringOf(cl_str(\"xy\")) : cl_spec_miiimpl_nullguardelsearm_maybe(0));",
+        "__cl_tmp0 = cl_std_text_stringOf(cl_str(\"xy\"));",
     );
     assert_contains(
         "nullguardelsearm",
         &emitted,
-        "cl_spec_miiimpl_nullguardelsearm_s = (__cl_itmp0 ? cl_string_view(__cl_itmp0) : cl_zero_ClStr());",
+        "__cl_tmp0 = cl_spec_miiimpl_nullguardelsearm_maybe(0);",
+    );
+    assert_contains(
+        "nullguardelsearm",
+        &emitted,
+        "cl_spec_miiimpl_nullguardelsearm_s = (__cl_tmp0 ? cl_string_view(__cl_tmp0) : cl_zero_ClStr());",
     );
     assert!(
         !emitted.contains("cl_spec_miiimpl_nullguardelsearm_s = cl_string_view(__cl_itmp0);"),

@@ -68,6 +68,23 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     || self.full_expression_carries_view(value));
             let lowered = self.lower_value(value);
             let lowered = self.bind_member_receiver(lowered);
+            let lowered = if matches!(lowered.kind, ValueKind::Conditional { .. })
+                && self.sema.table.stores_view_storage(&ty)
+            {
+                let temp = self.new_temp(lowered.ty.clone());
+                let place = Place {
+                    base: ir::PlaceBase::Temp(temp),
+                    projections: Vec::new(),
+                    ty: lowered.ty.clone(),
+                };
+                self.emit(Statement::Assign {
+                    target: place.clone(),
+                    value: lowered,
+                });
+                Value::new(place.ty.clone(), ValueKind::Temp(temp))
+            } else {
+                lowered
+            };
             let target = Place::global(ir::GlobalId::new(&module.name, &name)).with_type(ty);
             self.emit(Statement::Assign {
                 target,
@@ -194,10 +211,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 then_value,
                 else_value,
             } => {
-                let owned_branches = allow_calls
-                    && self
-                        .recorded_ty(expr)
-                        .is_some_and(|ty| !ty.nullable);
+                let owned_branches = allow_calls && self.recorded_ty(expr).is_some();
                 self.simple_value(condition, allow_places, allow_calls)
                     && self.simple_branch_value(
                         then_value,
