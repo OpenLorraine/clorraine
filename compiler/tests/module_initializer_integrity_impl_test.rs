@@ -301,17 +301,15 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("structstore", source);
-    assert_contains("structstore", &emitted, "ClBoxA __cl_itmp0 = {0};");
     assert_contains(
         "structstore",
         &emitted,
-        "memcpy(&(__cl_itmp0.arr), &(cl_spec_mii_impl_structstore_garr), sizeof(__cl_itmp0.arr));",
+        "memcpy(&(cl_spec_mii_impl_structstore_boxed.arr), &(cl_spec_mii_impl_structstore_garr), sizeof(cl_spec_mii_impl_structstore_boxed.arr));",
     );
-    assert_contains("structstore", &emitted, "__cl_itmp0.tag = 3;");
     assert_contains(
         "structstore",
         &emitted,
-        "cl_spec_mii_impl_structstore_boxed = __cl_itmp0;",
+        "cl_spec_mii_impl_structstore_boxed.tag = 3;",
     );
 }
 

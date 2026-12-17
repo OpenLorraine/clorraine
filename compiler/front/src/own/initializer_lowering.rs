@@ -307,7 +307,19 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if self.simple_value(expr, false, allow_calls) {
             return true;
         }
-        self.simple_value(expr, true, allow_calls) && self.simple_duplicable_result(expr)
+        if !self.simple_value(expr, true, allow_calls) {
+            return false;
+        }
+        self.simple_duplicable_result(expr) || self.simple_fixed_array_place(expr)
+    }
+
+    /// True for a copyable fixed-array place read, which aggregate fields
+    /// copy through their statement-form field stores.
+    fn simple_fixed_array_place(&self, expr: &Expr) -> bool {
+        self.simple_place_root(expr)
+            && self.recorded_ty(expr).is_some_and(|ty| {
+                ty.is_fixed_array() && self.sema.table.duplicable(&ty)
+            })
     }
 
     /// Orders the module's initializer entries the way the emitter's
