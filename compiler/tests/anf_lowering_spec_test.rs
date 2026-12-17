@@ -306,3 +306,51 @@ func main(): i32 {
 }
 
 
+
+/// An A-normal-form-heavy generic program instantiated at integer, float,
+/// boolean, string and fixed-array types compiles, runs and prints the same
+/// values on the host profile.
+#[test]
+fn should_run_an_anf_heavy_generic_program_on_every_type_instance() {
+    let source = r#"module spec.anf.genericrun;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+
+struct Pair<T> {
+    first: T;
+    second: T;
+}
+
+func choose<T>(cond: bool, a: T, b: T): T {
+    return cond ? a : b;
+}
+
+func divi<T>(a: T, b: T): T {
+    return a / b;
+}
+
+func show<T>(x: T): T {
+    return x;
+}
+
+func main(): i32 {
+    let xs: i32[3] = [10, 12, 14];
+    let i: i32 = 1;
+    let a: i32 = xs[i] / 2;
+    let b: u32 = divi<u32>(u32(9), u32(3));
+    let c: i8 = divi<i8>(i8(12), i8(4));
+    let d: f64 = choose<f64>(true, 2.5, 4.0);
+    let e: bool = choose<bool>(false, true, false);
+    let f: Pair<i32> = Pair<i32> { first: choose<i32>(e, a, 99), second: i32(b) + i32(c) };
+    let s: String = stringOf("xy");
+    let t: str = "z";
+    let n: i32 = i32(len(s)) + i32(len(t));
+    let r: Pair<i32> = Pair<i32> { first: show<i32>(f.first), second: f.second };
+    println($"{r.first} {r.second} {n} {i32(d)}");
+    return 0;
+}
+"#;
+    let run = run_host("generic-run", source);
+    assert_output("generic-run", &run, "99 6 3 2\n");
+}

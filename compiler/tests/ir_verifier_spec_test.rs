@@ -17,6 +17,11 @@
 //! * a live occupant is never replaced without being released or transferred;
 //! * every exit runs exactly the reached `defer` blocks, newest first,
 //!   interleaved with the drops, and resumes the right continuation.
+//! * an A-normal-form body keeps every effect at statement level: a call is
+//!   only the whole right-hand side of an assignment, adoption, pointer
+//!   store or discard, update operators and retired effect forms are not
+//!   nested in values, statement guards are gone, check operands and planned
+//!   conditions are pure, and every check site has a planned decision.
 //!
 //! Paths that abort without the ladder (`panic`, a failed `assert`, a runtime
 //! trap) are exempt, but only the abort edge itself: the side of a possible
@@ -50,12 +55,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use clc::analysis::{analyze, Mode, SourceFile};
-use clc::ast::Mode as ParamMode;
+use clc::ast::{Mode as ParamMode, UnaryOp};
 use clc::diag::Severity;
 use clc::ir::actions::{self, ActionPlan, Operation, RecipeId, Target};
 use clc::ir::concrete::{self, ConcreteBody, OperandSite, Origin, Position};
 use clc::ir::verify::{self, Invariant, Violation};
-use clc::ir::{Builder, Function, Param, Place, PlaceBase, Projection, Release, ReleaseTarget, Statement, Terminator, Value, ValueKind};
+use clc::ir::{Builder, CheckCode, CheckOperands, Function, Instr, Param, Place, PlaceBase, Projection, Release, ReleaseTarget, Statement, Terminator, Value, ValueKind};
 use clc::own::OwnershipOutput;
 use clc::profile::Profile;
 use clc::span::Span;
@@ -65,7 +70,7 @@ use clc::types::{Ty, TyKind};
 // The verdict, copied out of the compiler thread.
 // ---------------------------------------------------------------------------
 
-/// The six invariants the verifier names.
+/// The seven invariants the verifier names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     MissingDrop,
@@ -74,6 +79,7 @@ enum Kind {
     MissingSourceEmptying,
     LiveOverwrite,
     InvalidCleanupContinuation,
+    NestedEffect,
 }
 
 impl Kind {
@@ -86,11 +92,12 @@ impl Kind {
             Kind::MissingSourceEmptying => "missing source emptying",
             Kind::LiveOverwrite => "live overwrite",
             Kind::InvalidCleanupContinuation => "invalid cleanup continuation",
+            Kind::NestedEffect => "nested effect",
         }
     }
 
     /// Every invariant.
-    fn all() -> [Kind; 6] {
+    fn all() -> [Kind; 7] {
         [
             Kind::MissingDrop,
             Kind::ReadAfterMove,
@@ -98,6 +105,7 @@ impl Kind {
             Kind::MissingSourceEmptying,
             Kind::LiveOverwrite,
             Kind::InvalidCleanupContinuation,
+            Kind::NestedEffect,
         ]
     }
 }
@@ -134,7 +142,8 @@ fn copy_verdict(result: Result<(), Violation>) -> Verdict {
                 Invariant::MissingSourceEmptying => Kind::MissingSourceEmptying,
                 Invariant::LiveOverwrite => Kind::LiveOverwrite,
                 Invariant::InvalidCleanupContinuation => Kind::InvalidCleanupContinuation,
-                _ => panic!("the verifier reported an invariant outside the documented six: {violation}"),
+                Invariant::NestedEffect => Kind::NestedEffect,
+                _ => panic!("the verifier reported an invariant outside the documented seven: {violation}"),
             };
             Verdict::Violation(Report {
                 kind,
@@ -305,6 +314,18 @@ fn verify_with(
     graph_edit: impl FnOnce(&mut OwnershipOutput) + Send + 'static,
     plan_edit: impl FnOnce(&Prepared, &mut ActionPlan) + Send + 'static,
 ) -> Verdict {
+    verify_rule(tag, files, forced, false, graph_edit, plan_edit)
+}
+
+/// [`verify_with`], choosing whether the direct verifier enforces nested effects.
+fn verify_rule(
+    tag: &str,
+    files: &[(&str, &str)],
+    forced: bool,
+    enforce_nested: bool,
+    graph_edit: impl FnOnce(&mut OwnershipOutput) + Send + 'static,
+    plan_edit: impl FnOnce(&Prepared, &mut ActionPlan) + Send + 'static,
+) -> Verdict {
     let tag = tag.to_owned();
     let files: Vec<SourceFile> =
         files.iter().map(|(path, text)| SourceFile { path: (*path).to_owned(), text: (*text).to_owned() }).collect();
@@ -334,8 +355,15 @@ fn verify_with(
         };
         assert_eq!(plan.bodies().len(), prepared.bodies.len(), "{tag}: one body plan per prepared body");
         plan_edit(&prepared, &mut plan);
-        let first = copy_verdict(verify::verify(&ownership, &program, &plan, &sema.table));
-        let second = copy_verdict(verify::verify(&ownership, &program, &plan, &sema.table));
+        let run = |ownership: &OwnershipOutput, program: &concrete::ConcreteProgram, plan: &ActionPlan| {
+            if enforce_nested {
+                verify::verify_anf(ownership, program, plan, &sema.table)
+            } else {
+                verify::verify(ownership, program, plan, &sema.table)
+            }
+        };
+        let first = copy_verdict(run(&ownership, &program, &plan));
+        let second = copy_verdict(run(&ownership, &program, &plan));
         assert_eq!(first, second, "{tag}: the same input gives the same verdict and report text");
         if let Verdict::Violation(report) = &first {
             check_report(&tag, report);
@@ -357,6 +385,38 @@ fn verify_plan_edit(tag: &str, text: &str, plan_edit: impl FnOnce(&Prepared, &mu
 /// Verifies one host program after `graph_edit` changes its lowered graphs.
 fn verify_graph_edit(tag: &str, text: &str, graph_edit: impl FnOnce(&mut OwnershipOutput) + Send + 'static) -> Verdict {
     verify_with(tag, &[(&format!("{tag}.clo"), text)], false, graph_edit, |_, _| {})
+}
+
+/// Like [`verify_with`], choosing whether the direct A-normal-form verifier
+/// enforces the nested-effect invariant.
+fn verify_with_rule(
+    tag: &str,
+    text: &str,
+    enforce_nested: bool,
+    graph_edit: impl FnOnce(&mut OwnershipOutput) + Send + 'static,
+    plan_edit: impl FnOnce(&Prepared, &mut ActionPlan) + Send + 'static,
+) -> Verdict {
+    verify_rule(tag, &[(&format!("{tag}.clo"), text)], false, enforce_nested, graph_edit, plan_edit)
+}
+
+/// Verifies one unchanged host program with the direct nested-effect rule on.
+fn verify_anf_program(tag: &str, text: &str) -> Verdict {
+    verify_with_rule(tag, text, true, |_| {}, |_, _| {})
+}
+
+/// Verifies one host program after `graph_edit` with the nested-effect rule on.
+fn verify_anf_graph_edit(tag: &str, text: &str, graph_edit: impl FnOnce(&mut OwnershipOutput) + Send + 'static) -> Verdict {
+    verify_with_rule(tag, text, true, graph_edit, |_, _| {})
+}
+
+/// Verifies one host program after graph and plan edits with the nested-effect rule on.
+fn verify_anf_edit(
+    tag: &str,
+    text: &str,
+    graph_edit: impl FnOnce(&mut OwnershipOutput) + Send + 'static,
+    plan_edit: impl FnOnce(&Prepared, &mut ActionPlan) + Send + 'static,
+) -> Verdict {
+    verify_with_rule(tag, text, true, graph_edit, plan_edit)
 }
 
 // ---------------------------------------------------------------------------
@@ -1490,6 +1550,323 @@ fn should_stop_planning_at_an_untyped_source_reached_through_a_type_parameter() 
     let error = plan_with_graph(true).expect("a member of T with an unknown type is an obligation that stops planning");
     assert!(error.contains("g<String>"), "the error names the instance: {error}");
     assert_eq!(plan_with_graph(false), None, "the same untyped move with no type-parameter origin plans");
+}
+
+// ---------------------------------------------------------------------------
+// A-normal-form nested effects.
+// ---------------------------------------------------------------------------
+
+const ANF: &str = r#"module spec.verify.anf;
+
+func helper(): i32 { return 7; }
+
+func clean(a: i32, b: i32, c: bool): i32 {
+    let sum: i32 = a + b;
+    let pick: i32 = c ? a : b;
+    let call: i32 = helper();
+    let result: i32 = sum + pick + call;
+    return result;
+}
+
+func main(): i32 {
+    let r: i32 = clean(1, 2, true);
+    return r;
+}
+"#;
+
+const ANF_CHECK: &str = r#"module spec.verify.anfcheck;
+
+func helper(): i32 { return 7; }
+
+func indexed(xs: i32[4], i: i32): i32 {
+    let y: i32 = xs[i];
+    return y;
+}
+
+func main(): i32 { return 0; }
+"#;
+
+/// A call to `helper` returning `ty`.
+fn nested_call(ty: Ty) -> Value {
+    Value::new(
+        ty,
+        ValueKind::Call {
+            callee: "helper".to_owned(),
+            type_args: Vec::new(),
+            args: Vec::new(),
+            receiver: None,
+        },
+    )
+}
+
+/// The lowered declared function `name` of the test program, mutably.
+fn named_function_mut<'a>(tag: &str, ownership: &'a mut OwnershipOutput, name: &str) -> &'a mut Function {
+    ownership
+        .functions
+        .iter_mut()
+        .find(|function| function.name == name && function.lambda_site.is_none())
+        .unwrap_or_else(|| panic!("{tag}: no lowered function {name}"))
+}
+
+/// The value assigned to the local `name` in `graph`.
+fn named_assign_value_mut<'g>(tag: &str, graph: &'g mut Function, name: &str) -> &'g mut Value {
+    for block in &mut graph.blocks {
+        for instr in &mut block.statements {
+            if let Statement::Assign { target, value } = &mut instr.statement {
+                if is_named(target, name) {
+                    return value;
+                }
+            }
+        }
+    }
+    panic!("{tag}: no assignment to {name}");
+}
+
+/// Inserts a bounds check over the pure operands of the first indexed read;
+/// when `nested`, the index operand is a call instead.
+fn inject_bounds_check(tag: &str, graph: &mut Function, nested: bool) {
+    let entry = graph.entry;
+    let mut found = None;
+    for block in &graph.blocks {
+        for instr in &block.statements {
+            if let Statement::Assign {
+                value: Value { kind: ValueKind::Index { base, index }, .. },
+                ..
+            } = &instr.statement
+            {
+                found = Some((base.as_ref().clone(), index.as_ref().clone(), instr.span.clone()));
+                break;
+            }
+        }
+        if found.is_some() {
+            break;
+        }
+    }
+    let (base, index, span) = found.unwrap_or_else(|| panic!("{tag}: an indexed read"));
+    let index = if nested {
+        let ty = index.ty.clone();
+        nested_call(ty)
+    } else {
+        index
+    };
+    let statement = Statement::Check {
+        code: CheckCode::Bounds,
+        operands: CheckOperands::Bounds { base, index },
+    };
+    graph.blocks[entry].statements.insert(0, Instr { span, statement });
+}
+
+/// Inserts an obsolete statement-level guard at the entry of `graph`.
+fn inject_guards(tag: &str, graph: &mut Function) {
+    let entry = graph.entry;
+    let span = graph.blocks[entry]
+        .statements
+        .first()
+        .map(|instr| instr.span.clone())
+        .unwrap_or_else(|| panic!("{tag}: an entry statement"));
+    graph.blocks[entry].statements.insert(
+        0,
+        Instr {
+            span,
+            statement: Statement::Guards { checks: Vec::new() },
+        },
+    );
+}
+
+/// A clean A-normal-form graph passes the direct nested-effect verifier.
+#[test]
+fn should_verify_a_clean_anf_graph_with_the_nested_effect_rule_enabled() {
+    let tag = "anf-clean";
+    expect_clean(tag, &verify_anf_program(tag, ANF));
+}
+
+/// A call injected into a binary operand is reported at the assignment.
+#[test]
+fn should_report_a_nested_effect_for_a_call_in_a_binary_operand() {
+    let tag = "anf-binary-call";
+    let function = "spec.verify.anf::clean";
+    let at = lowered(tag, ANF, "clean", move |graph| {
+        let site = site_where(tag, "sum fill", graph, |statement| {
+            matches!(statement, Statement::Assign { target, .. } if is_named(target, "sum"))
+        });
+        position_of(&site)
+    });
+    let verdict = verify_anf_graph_edit(tag, ANF, move |ownership| {
+        let graph = named_function_mut(tag, ownership, "clean");
+        let value = named_assign_value_mut(tag, graph, "sum");
+        let ValueKind::Binary { left, .. } = &mut value.kind else {
+            panic!("{tag}: sum is a binary expression");
+        };
+        let ty = left.ty.clone();
+        **left = nested_call(ty);
+    });
+    expect_violation(tag, &verdict, Kind::NestedEffect, function, At::Exactly(at));
+}
+
+/// A call injected into a conditional arm is reported at the assignment.
+#[test]
+fn should_report_a_nested_effect_for_a_call_in_a_conditional_arm() {
+    let tag = "anf-conditional-call";
+    let function = "spec.verify.anf::clean";
+    let at = lowered(tag, ANF, "clean", move |graph| {
+        let site = site_where(tag, "pick fill", graph, |statement| {
+            matches!(statement, Statement::Assign { target, .. } if is_named(target, "pick"))
+        });
+        position_of(&site)
+    });
+    let verdict = verify_anf_graph_edit(tag, ANF, move |ownership| {
+        let graph = named_function_mut(tag, ownership, "clean");
+        let value = named_assign_value_mut(tag, graph, "pick");
+        let ValueKind::Conditional { then_value, .. } = &mut value.kind else {
+            panic!("{tag}: pick is a conditional expression");
+        };
+        let ty = then_value.ty.clone();
+        **then_value = nested_call(ty);
+    });
+    expect_violation(tag, &verdict, Kind::NestedEffect, function, At::Exactly(at));
+}
+
+/// Pure check operands with a planned decision verify clean.
+#[test]
+fn should_accept_a_check_statement_with_pure_operands() {
+    let tag = "anf-check-clean";
+    let verdict = verify_anf_graph_edit(tag, ANF_CHECK, move |ownership| {
+        let graph = named_function_mut(tag, ownership, "indexed");
+        inject_bounds_check(tag, graph, false);
+    });
+    expect_clean(tag, &verdict);
+}
+
+/// A call injected into a check operand is reported at the check statement.
+#[test]
+fn should_report_a_nested_effect_for_a_call_in_a_check_operand() {
+    let tag = "anf-check-call";
+    let function = "spec.verify.anfcheck::indexed";
+    let at = lowered(tag, ANF_CHECK, "indexed", move |graph| {
+        format!("block {} statement 0", graph.entry)
+    });
+    let verdict = verify_anf_graph_edit(tag, ANF_CHECK, move |ownership| {
+        let graph = named_function_mut(tag, ownership, "indexed");
+        inject_bounds_check(tag, graph, true);
+    });
+    expect_violation(tag, &verdict, Kind::NestedEffect, function, At::Exactly(at));
+}
+
+/// A check statement with no planned decision is reported at the check site.
+#[test]
+fn should_report_a_nested_effect_for_a_check_without_a_planned_decision() {
+    let tag = "anf-check-decision";
+    let function = "spec.verify.anfcheck::indexed";
+    let at = lowered(tag, ANF_CHECK, "indexed", move |graph| {
+        format!("block {} statement 0", graph.entry)
+    });
+    let expected = at.clone();
+    let verdict = verify_anf_edit(
+        tag,
+        ANF_CHECK,
+        move |ownership| {
+            let graph = named_function_mut(tag, ownership, "indexed");
+            inject_bounds_check(tag, graph, false);
+        },
+        move |prepared, plan| {
+            let index = prepared.index(tag, function);
+            plan.bodies_mut()[index].forget_check(&root(0, Position::Statement(0)));
+        },
+    );
+    expect_violation(tag, &verdict, Kind::NestedEffect, function, At::Exactly(expected));
+}
+
+/// An update operator or an obsolete guard statement is a nested effect.
+#[test]
+fn should_report_a_nested_effect_for_an_update_value_and_statement_guards() {
+    let function = "spec.verify.anf::clean";
+    let update_tag = "anf-update";
+    let at = lowered(update_tag, ANF, "clean", move |graph| {
+        let site = site_where(update_tag, "sum fill", graph, |statement| {
+            matches!(statement, Statement::Assign { target, .. } if is_named(target, "sum"))
+        });
+        position_of(&site)
+    });
+    let verdict = verify_anf_graph_edit(update_tag, ANF, move |ownership| {
+        let graph = named_function_mut(update_tag, ownership, "clean");
+        let value = named_assign_value_mut(update_tag, graph, "sum");
+        let ValueKind::Binary { left, .. } = &mut value.kind else {
+            panic!("{update_tag}: sum is a binary expression");
+        };
+        let ty = left.ty.clone();
+        let operand = left.clone();
+        **left = Value::new(
+            ty,
+            ValueKind::Unary {
+                op: UnaryOp::PostIncrement,
+                operand,
+            },
+        );
+    });
+    expect_violation(update_tag, &verdict, Kind::NestedEffect, function, At::Exactly(at));
+
+    let guard_tag = "anf-guards";
+    let guard_at = lowered(guard_tag, ANF, "clean", move |graph| {
+        format!("block {} statement 0", graph.entry)
+    });
+    let verdict = verify_anf_graph_edit(guard_tag, ANF, move |ownership| {
+        let graph = named_function_mut(guard_tag, ownership, "clean");
+        inject_guards(guard_tag, graph);
+    });
+    expect_violation(guard_tag, &verdict, Kind::NestedEffect, function, At::Exactly(guard_at));
+}
+
+/// A call injected into a return value is reported at the terminator.
+#[test]
+fn should_report_a_nested_effect_for_a_call_in_a_terminator_value() {
+    let tag = "anf-return-call";
+    let function = "spec.verify.anf::clean";
+    let at = lowered(tag, ANF, "clean", move |graph| {
+        let block = graph
+            .blocks
+            .iter()
+            .position(|block| matches!(block.terminator, Terminator::Return { .. }))
+            .unwrap_or_else(|| panic!("{tag}: a return terminator"));
+        format!("block {block} terminator")
+    });
+    let verdict = verify_anf_graph_edit(tag, ANF, move |ownership| {
+        let graph = named_function_mut(tag, ownership, "clean");
+        let block = graph
+            .blocks
+            .iter_mut()
+            .find(|block| matches!(block.terminator, Terminator::Return { value: Some(_), .. }))
+            .unwrap_or_else(|| panic!("{tag}: a value return"));
+        let Terminator::Return { value: Some(value), .. } = &mut block.terminator else {
+            unreachable!()
+        };
+        let ty = value.ty.clone();
+        *value = nested_call(ty);
+    });
+    expect_violation(tag, &verdict, Kind::NestedEffect, function, At::Exactly(at));
+}
+
+/// Default enforcement stays off until the lowering is A-normal form.
+#[test]
+#[ignore = "nested effect default enforcement is enabled once lowering is A-normal form"]
+fn should_enforce_nested_effect_by_default_once_lowering_is_anf() {
+    let tag = "anf-default";
+    let function = "spec.verify.anf::clean";
+    let at = lowered(tag, ANF, "clean", move |graph| {
+        let site = site_where(tag, "sum fill", graph, |statement| {
+            matches!(statement, Statement::Assign { target, .. } if is_named(target, "sum"))
+        });
+        position_of(&site)
+    });
+    let verdict = verify_graph_edit(tag, ANF, move |ownership| {
+        let graph = named_function_mut(tag, ownership, "clean");
+        let value = named_assign_value_mut(tag, graph, "sum");
+        let ValueKind::Binary { left, .. } = &mut value.kind else {
+            panic!("{tag}: sum is a binary expression");
+        };
+        let ty = left.ty.clone();
+        **left = nested_call(ty);
+    });
+    expect_violation(tag, &verdict, Kind::NestedEffect, function, At::Exactly(at));
 }
 
 // ---------------------------------------------------------------------------

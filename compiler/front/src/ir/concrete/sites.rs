@@ -43,6 +43,7 @@ pub fn statement_operands(statement: &Statement) -> Vec<&Value> {
         | Statement::Discard { value } => vec![value],
         Statement::StorePointer { pointer, value } => vec![pointer, value],
         Statement::Guards { checks } => checks.iter().collect(),
+        Statement::Check { operands, .. } => operands.values(),
         Statement::Call { args, receiver, .. } => {
             args.iter().chain(receiver.as_deref()).collect()
         }
@@ -94,6 +95,7 @@ pub fn value_children(value: &Value) -> Vec<&Value> {
             })
             .collect(),
         ValueKind::Intrinsic { args, .. } => args.iter().collect(),
+        ValueKind::IsNaN(inner) => vec![inner],
         ValueKind::Closure { captures, .. } => captures.iter().collect(),
         ValueKind::ClosureCall { callable, args } => {
             std::iter::once(&**callable).chain(args.iter()).collect()

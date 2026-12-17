@@ -10,7 +10,8 @@
 use std::time::{Duration, Instant};
 
 use clc::analysis::{analyze, Mode, SourceFile};
-use clc::ir::{actions, concrete, verify};
+use clc::ir::verify::Invariant;
+use clc::ir::{actions, concrete, verify, PlaceBase, Statement, Value, ValueKind};
 use clc::profile::Profile;
 
 /// Analyzes, prepares and plans `text`, then runs `check` on the result.
@@ -397,3 +398,80 @@ fn should_verify_a_long_if_chain_in_bounded_work() {
     assert!(long <= (short.max(floor)) * 8, "twenty-four arms ({long:?}) cost at most eight times twelve ({short:?})");
 }
 
+/// A call nested in a binary operand is reported deterministically by the
+/// direct A-normal-form verifier, at the assignment's IR position.
+const ANF_IMPL: &str = r#"module impl.anf;
+
+func helper(): i32 { return 7; }
+
+func clean(a: i32, b: i32): i32 {
+    let sum: i32 = a + b;
+    return sum;
+}
+
+func main(): i32 {
+    let r: i32 = clean(1, 2);
+    return r;
+}
+"#;
+
+#[test]
+fn should_report_nested_effect_deterministically_under_the_direct_anf_verifier() {
+    let outcomes = clc::stack::run_on_compiler_stack(|| {
+        let mut analysis = analyze(
+            Profile::Host,
+            vec![SourceFile { path: "main.clo".to_owned(), text: ANF_IMPL.to_owned() }],
+            Mode::Full,
+            true,
+        );
+        let loaded = analysis.loaded.take().expect("a loaded program");
+        let (sema, mut ownership) = analysis.typed.take().expect("the program type-checks");
+        let graph = ownership
+            .functions
+            .iter_mut()
+            .find(|function| function.name == "clean" && function.lambda_site.is_none())
+            .expect("clean");
+        let mut edited = false;
+        for block in &mut graph.blocks {
+            for instr in &mut block.statements {
+                if let Statement::Assign { target, value } = &mut instr.statement {
+                    if target.projections.is_empty()
+                        && matches!(target.base, PlaceBase::Local(ref name) if name == "sum")
+                    {
+                        let ValueKind::Binary { left, .. } = &mut value.kind else {
+                            panic!("sum is a binary");
+                        };
+                        let ty = left.ty.clone();
+                        **left = Value::new(
+                            ty,
+                            ValueKind::Call {
+                                callee: "helper".to_owned(),
+                                type_args: Vec::new(),
+                                args: Vec::new(),
+                                receiver: None,
+                            },
+                        );
+                        edited = true;
+                    }
+                }
+            }
+        }
+        assert!(edited, "the sum fill is edited");
+        let program = concrete::prepare(&loaded, &sema, &ownership).expect("prepared");
+        let plan = actions::plan(&loaded, &sema, &ownership, &program, false).expect("planned");
+        let first = verify::verify_anf(&ownership, &program, &plan, &sema.table);
+        let second = verify::verify_anf(&ownership, &program, &plan, &sema.table);
+        (first, second)
+    });
+    let (first, second) = outcomes;
+    assert_eq!(first, second, "the verifier answers deterministically");
+    let violation = first.expect_err("the nested call is reported by the direct verifier");
+    assert_eq!(violation.invariant, Invariant::NestedEffect);
+    assert_eq!(violation.function, "impl.anf::clean");
+    assert!(violation.position.starts_with("block "), "the position is an IR position: {violation}");
+}
+
+#[test]
+fn should_name_the_nested_effect_invariant() {
+    assert_eq!(Invariant::NestedEffect.name(), "nested effect");
+}

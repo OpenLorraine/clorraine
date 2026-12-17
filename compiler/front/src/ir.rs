@@ -341,6 +341,8 @@ pub enum ValueKind {
         /// The value produced after the effects.
         value: Box<Value>,
     },
+    /// True when the float operand is NaN.
+    IsNaN(Box<Value>),
     /// A struct or array literal the checker did not need to name explicitly.
     Aggregate,
     /// A reference to a compiler-created temporary.
@@ -412,6 +414,96 @@ pub enum ValuePiece {
         /// value; a raw `String`/`str` piece keeps the defensive copy.
         owned: bool,
     },
+}
+
+/// The runtime-fault class a `check` statement guards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckCode {
+    /// Integer division or remainder by zero, or minimum value divided by
+    /// minus one (E11210).
+    Division,
+    /// Fixed-array, view, string or slice index/range bounds (E11211).
+    Bounds,
+    /// Float-to-integer conversion out of range or NaN (E11212).
+    FloatRange,
+}
+
+impl CheckCode {
+    /// The registered diagnostic code the check reports.
+    pub fn diagnostic(self) -> &'static str {
+        match self {
+            CheckCode::Division => "E11210",
+            CheckCode::Bounds => "E11211",
+            CheckCode::FloatRange => "E11212",
+        }
+    }
+
+    /// The fixed runtime message the check reports.
+    pub fn message(self) -> &'static str {
+        match self {
+            CheckCode::Division => "integer division by zero",
+            CheckCode::Bounds => "index out of range",
+            CheckCode::FloatRange => "float-to-integer conversion out of range",
+        }
+    }
+}
+
+/// The pure operands a concrete-instance check planner resolves into a fault
+/// condition.
+#[derive(Clone, Debug)]
+pub enum CheckOperands {
+    /// Integer division or remainder operands.
+    Division {
+        /// The dividend.
+        dividend: Value,
+        /// The divisor.
+        divisor: Value,
+    },
+    /// Fixed-array, view or string index bounds operands.
+    Bounds {
+        /// The indexed base value.
+        base: Value,
+        /// The index value.
+        index: Value,
+    },
+    /// Float-to-integer conversion operands.
+    FloatRange {
+        /// The float operand.
+        value: Value,
+        /// The concrete integer target type.
+        target: Ty,
+    },
+    /// Slice range operands.
+    SliceRange {
+        /// The slice source value.
+        source: Value,
+        /// The low bound.
+        lo: Value,
+        /// The high bound.
+        hi: Value,
+    },
+}
+
+impl CheckOperands {
+    /// The operands in their fixed numbering order.
+    pub fn values(&self) -> Vec<&Value> {
+        match self {
+            CheckOperands::Division { dividend, divisor } => vec![dividend, divisor],
+            CheckOperands::Bounds { base, index } => vec![base, index],
+            CheckOperands::FloatRange { value, .. } => vec![value],
+            CheckOperands::SliceRange { source, lo, hi } => vec![source, lo, hi],
+        }
+    }
+
+    /// The operands in their fixed numbering order, mutably.
+    pub fn values_mut(&mut self) -> Vec<&mut Value> {
+        match self {
+            CheckOperands::Division { dividend, divisor } => vec![dividend, divisor],
+            CheckOperands::Bounds { base, index } => vec![base, index],
+            CheckOperands::FloatRange { value, .. } => vec![value],
+            CheckOperands::SliceRange { source, lo, hi } => vec![source, lo, hi],
+        }
+    }
 }
 
 /// One statement of the typed control-flow IR.
@@ -583,6 +675,13 @@ pub enum Statement {
     ScopeExit {
         /// The scope the edge leaves.
         scope: ScopeId,
+    },
+    /// A runtime check whose pure operands are resolved per concrete instance.
+    Check {
+        /// The runtime-fault class.
+        code: CheckCode,
+        /// The pure, source-ordered operands.
+        operands: CheckOperands,
     },
     /// A placeholder with no effect, used where a statement was elided.
     Nop,

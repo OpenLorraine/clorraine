@@ -156,6 +156,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     .is_some_and(Self::contains_discard_then)
                     || args.iter().any(Self::contains_discard_then)
             }
+            ValueKind::IsNaN(inner) => Self::contains_discard_then(inner),
             ValueKind::Intrinsic { args, .. } => {
                 args.iter().any(Self::contains_discard_then)
             }

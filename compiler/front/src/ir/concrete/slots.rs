@@ -120,6 +120,11 @@ impl Slots<'_, '_> {
                             self.collect_materialized(check);
                         }
                     }
+                    Statement::Check { operands, .. } => {
+                        for operand in operands.values() {
+                            self.collect_materialized(operand);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -238,6 +243,7 @@ impl Slots<'_, '_> {
                     self.collect_materialized(arg);
                 }
             }
+            ValueKind::IsNaN(inner) => self.collect_materialized(inner),
             ValueKind::Materialize { value: inner, .. } => self.collect_materialized(inner),
             ValueKind::Place(_)
             | ValueKind::Int(_)

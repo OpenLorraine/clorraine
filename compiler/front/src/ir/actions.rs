@@ -17,10 +17,13 @@
 //! is still unresolved — is a [`PlanningError`] in every build mode.
 
 mod analysis;
+mod checks;
 mod conditionals;
 mod discards;
 mod exits;
 mod initializers;
+mod lower;
+mod moves;
 mod pointer_stores;
 mod recipes;
 mod stores;
@@ -30,7 +33,9 @@ mod view;
 use std::collections::BTreeMap;
 use std::fmt;
 
+pub use checks::PlannedCheck;
 pub use conditionals::{deepest_field, field_work_position, FieldRange};
+pub use moves::{AliasCapture, ConditionalForm, DiscardForm, InitMove, MovePlan, MoveSource, MoveStrategy};
 pub use initializers::{CallKind, InitCall, InitClear, InitEmptying, InitPin, InitSave, InitSlot, InitializerPlan, Occurrence, SlotId, SlotKind, SlotOrigin};
 pub use recipes::{Deleter, HelperFamily, HelperKey, Recipe, RecipeId, RecipeKind};
 pub use view::{HelperRef, OwnedPlan, PlanView, RecipeView};
@@ -262,6 +267,7 @@ pub struct ResultContinuation {
 #[derive(Clone, Debug, Default)]
 pub struct BodyPlan {
     sites: BTreeMap<OperandSite, Vec<Operation>>,
+    checks: BTreeMap<OperandSite, PlannedCheck>,
     results: BTreeMap<OperandSite, ResultContinuation>,
     conditionals: BTreeMap<OperandSite, ConditionalPlan>,
     drops: std::collections::BTreeSet<OperandSite>,
@@ -494,6 +500,24 @@ impl BodyPlan {
         self.sites.get(site).map(Vec::as_slice)
     }
 
+    /// The concrete check decision at a `check` statement site, or `None`
+    /// when no check is recorded there.
+    pub fn check(&self, site: &OperandSite) -> Option<&PlannedCheck> {
+        self.checks.get(site)
+    }
+
+    /// Removes a planned check decision, for a test that corrupts the plan.
+    #[doc(hidden)]
+    pub fn forget_check(&mut self, site: &OperandSite) -> Option<PlannedCheck> {
+        self.checks.remove(site)
+    }
+
+    /// The planned check decisions, for a test that changes one.
+    #[doc(hidden)]
+    pub fn checks_mut(&mut self) -> &mut BTreeMap<OperandSite, PlannedCheck> {
+        &mut self.checks
+    }
+
     /// The superseded-result releases, for a test that removes one.
     #[cfg(test)]
     pub(crate) fn results_mut(&mut self) -> &mut BTreeMap<OperandSite, ResultContinuation> {
@@ -703,6 +727,7 @@ pub fn plan(
             slots: body.slots(&context, graph),
             label: body_label(body, graph),
             sites: BTreeMap::new(),
+            checks: BTreeMap::new(),
             results: BTreeMap::new(),
             conditionals: BTreeMap::new(),
             drops: std::collections::BTreeSet::new(),
@@ -719,7 +744,9 @@ pub fn plan(
             part_ranges: BTreeMap::new(),
             part_regions: BTreeMap::new(),
         };
-        bodies.push(planner.plan()?);
+        let mut body_plan = planner.plan()?;
+        lower::lower_body(graph, body, &mut body_plan)?;
+        bodies.push(body_plan);
     }
     let planned = initializers::plan(loaded, sema, ownership, &builder, &mut table)?;
     let boxes = sized_recipes(ownership, &builder, &mut table)?;
@@ -966,6 +993,7 @@ struct Planner<'p, 'a, 'b> {
     slots: Slots<'a, 'b>,
     label: String,
     sites: BTreeMap<OperandSite, Vec<Operation>>,
+    checks: BTreeMap<OperandSite, PlannedCheck>,
     results: BTreeMap<OperandSite, ResultContinuation>,
     conditionals: BTreeMap<OperandSite, ConditionalPlan>,
     drops: std::collections::BTreeSet<OperandSite>,
@@ -1036,6 +1064,10 @@ impl Planner<'_, '_, '_> {
                     Statement::StorePointer { pointer, value } => Some(self.plan_store_pointer(&site, pointer, value)?),
                     Statement::Call { result, .. } => self.plan_call(&site, result.as_ref())?,
                     Statement::Discard { value } => Some(self.plan_discard(&site, value)?),
+                    Statement::Check { code, operands } => {
+                        self.checks.insert(site.clone(), checks::plan(*code, operands));
+                        None
+                    }
                     Statement::Guards { .. }
                     | Statement::Borrow { .. }
                     | Statement::Defer { .. }
@@ -1088,6 +1120,7 @@ impl Planner<'_, '_, '_> {
         let cleanups = self.plan_cleanups();
         Ok(BodyPlan {
             sites: self.sites,
+            checks: self.checks,
             results: self.results,
             conditionals: self.conditionals,
             drops: self.drops,

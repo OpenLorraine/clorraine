@@ -270,6 +270,7 @@ fn children(value: &Value) -> Vec<&Value> {
             })
             .collect(),
         ValueKind::Intrinsic { args, .. } => args.iter().collect(),
+        ValueKind::IsNaN(inner) => vec![inner],
         ValueKind::DiscardThen { effects, value: inner } => vec![effects, inner],
         ValueKind::Materialize { value: inner, .. } => vec![inner],
         _ => Vec::new(),

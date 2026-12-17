@@ -296,6 +296,8 @@ pub mod ir {
     pub use crate::ir::BasicBlock;
     pub use crate::ir::BlockId;
     pub use crate::ir::BranchShape;
+    pub use crate::ir::CheckCode;
+    pub use crate::ir::CheckOperands;
     pub use crate::ir::Function;
     pub use crate::ir::GlobalId;
     pub use crate::ir::Instance;
@@ -344,6 +346,7 @@ pub mod ir {
     pub use crate::ir::actions::ParameterForm;
     pub use crate::ir::actions::OwnedPlan;
     pub use crate::ir::actions::ParameterForms;
+    pub use crate::ir::actions::PlannedCheck;
     pub use crate::ir::actions::PlanView;
     pub use crate::ir::actions::RecipeView;
     pub use crate::ir::actions::RecipeId;

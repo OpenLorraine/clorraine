@@ -1782,6 +1782,9 @@ fn check_value_fills(
                 check_value_fills(arg, params, args, sema, span, diagnostics);
             }
         }
+        ValueKind::IsNaN(inner) => {
+            check_value_fills(inner, params, args, sema, span, diagnostics);
+        }
         ValueKind::Materialize { value, .. } => {
             check_value_fills(value, params, args, sema, span, diagnostics);
         }

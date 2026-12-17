@@ -1088,6 +1088,11 @@ fn walk_function(
                         walk_value(check, bindings, function, program, sema, mono, enclosing);
                     }
                 }
+                Statement::Check { operands, .. } => {
+                    for operand in operands.values() {
+                        walk_value(operand, bindings, function, program, sema, mono, enclosing);
+                    }
+                }
                 Statement::MoveOutValue { value } => {
                     walk_value(value, bindings, function, program, sema, mono, enclosing)
                 }
@@ -1552,6 +1557,7 @@ fn walk_value(
                 walk_value(arg, bindings, function, program, sema, mono, enclosing);
             }
         }
+        ValueKind::IsNaN(inner) => walk_value(inner, bindings, function, program, sema, mono, enclosing),
         ValueKind::Materialize { value, .. } => walk_value(value, bindings, function, program, sema, mono, enclosing),
         ValueKind::Closure { captures, .. } => {
             for capture in captures {

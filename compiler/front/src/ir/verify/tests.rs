@@ -58,11 +58,32 @@ pub(super) fn seeded(
     seeded_files(&[("t.clo", text)], graph_edit, plan_edit)
 }
 
+/// Like `seeded`, with the direct A-normal-form rule forced on.
+#[cfg(test)]
+pub(super) fn seeded_anf(
+    text: &str,
+    graph_edit: impl FnOnce(&mut OwnershipOutput) + Send + 'static,
+    plan_edit: impl FnOnce(&Fixture, &mut ActionPlan) + Send + 'static,
+) -> Result<(), Violation> {
+    seeded_files_rule(&[("t.clo", text)], graph_edit, plan_edit, true)
+}
+
 /// Like `seeded`, for a program of several files, each with its path.
 pub(super) fn seeded_files(
     files: &[(&str, &str)],
     graph_edit: impl FnOnce(&mut OwnershipOutput) + Send + 'static,
     plan_edit: impl FnOnce(&Fixture, &mut ActionPlan) + Send + 'static,
+) -> Result<(), Violation> {
+    seeded_files_rule(files, graph_edit, plan_edit, false)
+}
+
+/// The shared seeding harness; `enforce_nested` chooses the direct
+/// A-normal-form verifier.
+fn seeded_files_rule(
+    files: &[(&str, &str)],
+    graph_edit: impl FnOnce(&mut OwnershipOutput) + Send + 'static,
+    plan_edit: impl FnOnce(&Fixture, &mut ActionPlan) + Send + 'static,
+    enforce_nested: bool,
 ) -> Result<(), Violation> {
     let files: Vec<SourceFile> =
         files.iter().map(|(path, text)| SourceFile { path: (*path).to_owned(), text: (*text).to_owned() }).collect();
@@ -81,7 +102,11 @@ pub(super) fn seeded_files(
                 .collect(),
         };
         plan_edit(&fixture, &mut plan);
-        super::verify_program(&loaded, &sema, &ownership, &program, &plan)
+        if enforce_nested {
+            super::verify_in(&ownership, &program, &plan, &sema.table, Some(&sema), true)
+        } else {
+            super::verify_program(&loaded, &sema, &ownership, &program, &plan)
+        }
     })
     .expect("the test thread starts")
 }

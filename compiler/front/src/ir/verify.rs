@@ -30,6 +30,7 @@
 //! a pointer, a global, a closure environment or a `for borrow` alias is
 //! not tracked, and an array's elements are not split into places.
 
+mod anf;
 mod body_order;
 mod built;
 mod changes;
@@ -47,6 +48,8 @@ mod state;
 mod work;
 #[cfg(test)]
 mod seeds;
+#[cfg(test)]
+mod seeds_anf;
 #[cfg(test)]
 mod seeds_more;
 #[cfg(test)]
@@ -109,6 +112,9 @@ pub enum Invariant {
     /// An exit runs the wrong `defer` blocks, in the wrong order, or resumes
     /// the wrong continuation.
     InvalidCleanupContinuation,
+    /// An effect is nested in a value, a check has no planned decision, or a
+    /// planned check condition is not pure.
+    NestedEffect,
 }
 
 impl Invariant {
@@ -121,6 +127,7 @@ impl Invariant {
             Invariant::MissingSourceEmptying => "missing source emptying",
             Invariant::LiveOverwrite => "live overwrite",
             Invariant::InvalidCleanupContinuation => "invalid cleanup continuation",
+            Invariant::NestedEffect => "nested effect",
         }
     }
 }
@@ -167,7 +174,35 @@ pub fn verify(
     plan: &ActionPlan,
     types: &TypeTable,
 ) -> Result<(), Violation> {
-    verify_in(ownership, program, plan, types, None)
+    verify_in(ownership, program, plan, types, None, nested_effect_enabled())
+}
+
+/// The direct A-normal-form check used by the verifier tests: everything
+/// [`verify`] checks with [`Invariant::NestedEffect`] forced on.
+///
+/// # Errors
+///
+/// Returns the first violation, the same one for the same input.
+#[doc(hidden)]
+pub fn verify_anf(
+    ownership: &OwnershipOutput,
+    program: &ConcreteProgram,
+    plan: &ActionPlan,
+    types: &TypeTable,
+) -> Result<(), Violation> {
+    verify_in(ownership, program, plan, types, None, true)
+}
+
+/// Whether the ordinary verifier enforces the A-normal-form rule.
+///
+/// The invariant stays off for ordinary compiles until lowering emits
+/// A-normal-form bodies; `CLORRAINE_FORCE_ANF_VERIFIER=1` forces it in debug
+/// builds so the switch can be exercised before the default is enabled.
+fn nested_effect_enabled() -> bool {
+    const DEFAULT_ENFORCE: bool = false;
+    DEFAULT_ENFORCE
+        || (cfg!(debug_assertions)
+            && std::env::var_os("CLORRAINE_FORCE_ANF_VERIFIER").is_some_and(|value| value == "1"))
 }
 
 /// [`verify`], reading lambda captures from the checker's records when they
@@ -178,6 +213,7 @@ fn verify_in(
     plan: &ActionPlan,
     types: &TypeTable,
     sema: Option<&crate::sema::SemaOutput>,
+    enforce_nested_effect: bool,
 ) -> Result<(), Violation> {
     let mut recipes = recipes::Coverage::new(plan.recipes(), types, &ownership.deleter_identities);
     init::check(plan, types, &mut recipes)?;
@@ -187,7 +223,7 @@ fn verify_in(
     };
     check_counts(program, plan)?;
     for (body, body_plan) in program.bodies().iter().zip(plan.bodies()) {
-        verify_body(ownership, body_plan, &context, &mut recipes, body, sema)?;
+        verify_body(ownership, body_plan, &context, &mut recipes, body, sema, enforce_nested_effect)?;
     }
     Ok(())
 }
@@ -215,7 +251,7 @@ pub fn verify_program(
     plan: &ActionPlan,
 ) -> Result<(), Violation> {
     init_exprs::check(loaded, sema, plan)?;
-    verify_in(ownership, program, plan, &sema.table, Some(sema))
+    verify_in(ownership, program, plan, &sema.table, Some(sema), nested_effect_enabled())
 }
 
 /// [`verify_program`] with the deterministic fault of [`verify_with_fault`]
@@ -287,7 +323,7 @@ pub fn verify_with_fault(
             if let Some(ops) = faulty.operations_mut(&site) {
                 *ops = vec![crate::ir::actions::Operation::NoWork];
             }
-            verify_body(ownership, &faulty, &context, &mut recipes, body, None)?;
+            verify_body(ownership, &faulty, &context, &mut recipes, body, None, nested_effect_enabled())?;
         }
     }
     // A program with no release to remove still fails, so the switch always
@@ -326,8 +362,12 @@ fn verify_body(
     recipes: &mut recipes::Coverage<'_>,
     body: &ConcreteBody,
     sema: Option<&crate::sema::SemaOutput>,
+    enforce_nested_effect: bool,
 ) -> Result<(), Violation> {
     let graph = &ownership.functions[body.function()];
+    if enforce_nested_effect {
+        anf::check(&label(body), graph, plan)?;
+    }
     let slots = body.slots(context, graph);
     let checker = flow::Checker::new(label(body), graph, body, plan, slots, context.types).with_sema(sema);
     checker.run(recipes)?;
