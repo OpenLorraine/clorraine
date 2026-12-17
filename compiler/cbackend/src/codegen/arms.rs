@@ -34,6 +34,21 @@ impl Emitter<'_> {
         save: Option<&str>,
         element_target: bool,
     ) {
+        let saved = self.eager_guards;
+        self.eager_guards = false;
+        self.emit_conditional_move_arm_inner(target_c, ty, arm, save, element_target);
+        self.eager_guards = saved;
+    }
+
+    /// The arm store behind [`Self::emit_conditional_move_arm`].
+    fn emit_conditional_move_arm_inner(
+        &mut self,
+        target_c: &str,
+        ty: &Ty,
+        arm: &Value,
+        save: Option<&str>,
+        element_target: bool,
+    ) {
         if let ValueKind::Conditional {
             condition,
             then_value,

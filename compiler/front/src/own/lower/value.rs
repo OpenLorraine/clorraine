@@ -202,6 +202,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let base = self.materialize_guard_operand(base);
                 let base = self.materialize_read_place(base);
                 let index = self.materialize_guard_operand(index);
+                let base = self.settle_projection_base(base);
+                let index = self.settle_projection_base(index);
                 if self.defer_move_outs == 0 && !self.in_loop_condition {
                     self.emit(Statement::Check {
                         code: crate::ir::CheckCode::Bounds,
@@ -452,6 +454,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 } else {
                     (left, right)
                 };
+                let (left, right) = if matches!(op, BinaryOp::Div | BinaryOp::Rem) {
+                    (
+                        self.settle_projection_base(left),
+                        self.settle_projection_base(right),
+                    )
+                } else {
+                    (left, right)
+                };
                 if matches!(op, BinaryOp::Div | BinaryOp::Rem)
                     && self.defer_move_outs == 0
                     && !self.in_loop_condition
@@ -478,6 +488,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let inner_ty = self.ty(value);
                 let inner = if ty.is_integer() && inner_ty.is_numeric() && !inner_ty.is_integer() {
                     self.materialize_guard_operand(inner)
+                } else {
+                    inner
+                };
+                let inner = if matches!(expr.kind, ExprKind::Cast { .. }) {
+                    self.settle_projection_base(inner)
                 } else {
                     inner
                 };

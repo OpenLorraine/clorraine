@@ -423,9 +423,12 @@ impl<'a> Emitter<'a> {
                 self.emit_guards(condition);
                 let condition_c = self.value(condition);
                 self.push(&format!("    if ({condition_c}) {{"));
+                let saved = self.eager_guards;
+                self.eager_guards = false;
                 self.emit_fixed_array_return_arm(then_value);
                 self.push("    } else {");
                 self.emit_fixed_array_return_arm(else_value);
+                self.eager_guards = saved;
                 self.push("    }");
             }
             ValueKind::ArrayLit { elements, fill } => {

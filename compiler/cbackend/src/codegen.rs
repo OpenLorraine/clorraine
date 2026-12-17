@@ -202,6 +202,11 @@ pub(super) struct Emitter<'a> {
     /// The site of the statement or terminator being written, whose planned
     /// operations decide its ownership work.
     pub(super) stmt_site: Option<clc_front::backend::ir::OperandSite>,
+    /// True while emitting a statement or terminator value whose eager checks
+    /// the front end already lowered to `Statement::Check`. The guard walk
+    /// then keeps only the checks in conditionally evaluated arms, whose
+    /// lowering stays deferred until the branch lowering handles them.
+    pub(super) eager_guards: bool,
     /// The planned operations of the store being written: the statement's,
     /// or a fill's while its value is stored. A nested field, element or arm
     /// store has its own and clears this one.

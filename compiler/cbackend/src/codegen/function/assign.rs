@@ -112,6 +112,14 @@ impl<'a> Emitter<'a> {
 
     /// Emits one scalar arm, recursing through a nested conditional.
     pub(in crate::codegen) fn emit_scalar_conditional_arm(&mut self, target_c: &str, ty: &Ty, arm: &Value) {
+        let saved = self.eager_guards;
+        self.eager_guards = false;
+        self.emit_scalar_conditional_arm_inner(target_c, ty, arm);
+        self.eager_guards = saved;
+    }
+
+    /// One scalar arm behind [`Self::emit_scalar_conditional_arm`].
+    fn emit_scalar_conditional_arm_inner(&mut self, target_c: &str, ty: &Ty, arm: &Value) {
         if let ValueKind::Conditional {
             condition,
             then_value,

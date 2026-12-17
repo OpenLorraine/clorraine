@@ -554,6 +554,19 @@ impl<'a> Emitter<'a> {
         arm: &Value,
         target: Option<&ArrayTarget>,
     ) {
+        let saved = self.eager_guards;
+        self.eager_guards = false;
+        self.emit_fixed_array_discard_arm_inner(ty, arm, target);
+        self.eager_guards = saved;
+    }
+
+    /// One arm behind [`Self::emit_fixed_array_discard_arm`].
+    fn emit_fixed_array_discard_arm_inner(
+        &mut self,
+        ty: &Ty,
+        arm: &Value,
+        target: Option<&ArrayTarget>,
+    ) {
         if let ValueKind::Conditional {
             condition,
             then_value,

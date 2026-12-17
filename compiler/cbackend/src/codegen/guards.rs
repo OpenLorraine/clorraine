@@ -20,6 +20,19 @@ impl<'a> Emitter<'a> {
     /// expression a caller may read again. A null guard's test reads the
     /// rendering twice, so separating the two keeps the guards from running
     /// twice.
+    /// Emits the checks of a value evaluated only on a conditional path.
+    ///
+    /// A conditional arm is lowered in deferred mode, so the front end has not
+    /// emitted `Statement::Check` statements for its checks; the guard walk
+    /// keeps classifying them.
+    pub(in crate::codegen) fn emit_deferred_guards(&mut self, value: &Value) {
+        let saved = self.eager_guards;
+        self.eager_guards = false;
+        self.emit_guards(value);
+        self.eager_guards = saved;
+    }
+
+    /// The plain rendering of a value and its always-evaluated operand guards.
     pub(super) fn guarded_parts(&self, value: &Value) -> (String, Vec<String>) {
         let mut guards: Vec<String> = Vec::new();
         self.guard_expressions(value, &mut guards);

@@ -31,7 +31,10 @@ impl Emitter<'_> {
         literal_self_read: bool,
     ) {
         let outer = self.store_ops.take();
+        let saved = self.eager_guards;
+        self.eager_guards = false;
         self.emit_fixed_array_assign_arm_at(target, ty, arm, save, literal_self_read);
+        self.eager_guards = saved;
         self.store_ops = outer;
     }
 

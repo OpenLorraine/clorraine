@@ -18,7 +18,13 @@ impl<'a> Emitter<'a> {
         let outer = std::mem::replace(&mut self.stmt_site, site);
         let ops = self.statement_plan();
         let outer_ops = std::mem::replace(&mut self.store_ops, ops);
+        // The legacy guard statement is the front end's explicit request to
+        // classify its operands in the backend; the new planned checks are the
+        // only statements whose eager checks the front end already lowered.
+        let eager = !matches!(statement, Statement::Guards { .. });
+        let saved_eager = std::mem::replace(&mut self.eager_guards, eager);
         self.emit_statement_at(span, statement);
+        self.eager_guards = saved_eager;
         self.store_ops = outer_ops;
         self.stmt_site = outer;
     }

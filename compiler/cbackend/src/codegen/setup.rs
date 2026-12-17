@@ -91,6 +91,7 @@ impl<'a> Emitter<'a> {
             body_plan: None,
             sites: SiteIndex::default(),
             stmt_site: None,
+            eager_guards: false,
             store_ops: None,
             return_site: None,
             action,

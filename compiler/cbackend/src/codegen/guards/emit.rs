@@ -35,20 +35,26 @@ impl<'a> Emitter<'a> {
             ValueKind::Binary { op, left, right } => {
                 self.emit_guards(left);
                 self.emit_guards(right);
-                if matches!(op, BinaryOp::Div | BinaryOp::Rem) {
+                if matches!(op, BinaryOp::Div | BinaryOp::Rem) && !self.eager_guards {
                     self.emit_division_guard(left, right);
                 }
             }
             ValueKind::Index { base, index } => {
                 self.emit_guards(base);
                 self.emit_guards(index);
-                self.emit_bounds_guard(base, index);
+                if !self.eager_guards {
+                    self.emit_bounds_guard(base, index);
+                }
             }
             ValueKind::Cast { value: inner, .. } => {
                 self.emit_guards(inner);
                 let target = self.substitute(&value.ty);
                 let source = self.substitute(&inner.ty);
-                if target.is_integer() && source.is_numeric() && !source.is_integer() {
+                if target.is_integer()
+                    && source.is_numeric()
+                    && !source.is_integer()
+                    && !self.eager_guards
+                {
                     self.emit_float_guard(inner, &target);
                 }
             }
@@ -98,7 +104,7 @@ impl<'a> Emitter<'a> {
                 for arg in args {
                     self.emit_guards(arg);
                 }
-                if name == "slice" {
+                if name == "slice" && !self.eager_guards {
                     self.emit_slice_guard(args);
                 }
             }

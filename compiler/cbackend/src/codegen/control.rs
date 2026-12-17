@@ -363,6 +363,7 @@ impl<'a> Emitter<'a> {
                         path: Vec::new(),
                     };
                     let outer = self.return_site.replace(site);
+                    let saved_eager = std::mem::replace(&mut self.eager_guards, true);
                     self.emit_return(
                         span,
                         value.as_ref(),
@@ -371,6 +372,7 @@ impl<'a> Emitter<'a> {
                         &deferred_inline,
                         ctx,
                     );
+                    self.eager_guards = saved_eager;
                     self.return_site = outer;
                     return;
                 }
@@ -454,8 +456,10 @@ impl<'a> Emitter<'a> {
         on_false: BlockId,
     ) {
         self.emit_line_directive(span);
+        let saved_eager = std::mem::replace(&mut self.eager_guards, true);
         self.emit_guards(condition);
         let condition_c = self.value(condition);
+        self.eager_guards = saved_eager;
         self.pending_labels
             .insert((on_true, self.label_namespace(on_true)));
         self.pending_labels
@@ -481,8 +485,10 @@ impl<'a> Emitter<'a> {
         ctx: FlowContext,
     ) {
         self.emit_line_directive(span);
+        let saved_eager = std::mem::replace(&mut self.eager_guards, true);
         self.emit_guards(condition);
         let condition_c = self.value(condition);
+        self.eager_guards = saved_eager;
         self.push(&format!("    if ({condition_c}) {{"));
         let mut inner = stop.clone();
         inner.insert(join);
@@ -520,6 +526,7 @@ impl<'a> Emitter<'a> {
         // The branch block is the printed loop header, so it is never printed
         // as a separate labelled block.
         self.emitted.insert(branch);
+        let saved_eager = std::mem::replace(&mut self.eager_guards, false);
         let mut body_stop = BTreeSet::new();
         body_stop.insert(exit);
         match kind {
@@ -594,6 +601,7 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
+        self.eager_guards = saved_eager;
         exit
     }
 
@@ -627,8 +635,10 @@ impl<'a> Emitter<'a> {
         ctx: FlowContext,
     ) {
         self.emit_line_directive(span);
+        let saved_eager = std::mem::replace(&mut self.eager_guards, true);
         self.emit_guards(value);
         let value_c = self.value(value);
+        self.eager_guards = saved_eager;
         self.push(&format!("    switch ({value_c})"));
         self.push("    {");
         let mut clauses: Vec<(Option<&Value>, BlockId)> =

@@ -80,6 +80,14 @@ impl<'a> Emitter<'a> {
     /// a field that reads the target still sees the old value. Every other arm
     /// is a plain struct assignment.
     pub(in crate::codegen) fn emit_struct_value_store_arm(&mut self, target_c: &str, ty: &Ty, arm: &Value) {
+        let saved = self.eager_guards;
+        self.eager_guards = false;
+        self.emit_struct_value_store_arm_inner(target_c, ty, arm);
+        self.eager_guards = saved;
+    }
+
+    /// One arm behind [`Self::emit_struct_value_store_arm`].
+    fn emit_struct_value_store_arm_inner(&mut self, target_c: &str, ty: &Ty, arm: &Value) {
         // A nested conditional selects its own arm; emit the same branch and
         // per-arm store recursively, so a call-filled fixed-array field keeps
         // its hidden destination on the evaluated path.

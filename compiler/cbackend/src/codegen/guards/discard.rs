@@ -68,6 +68,14 @@ impl<'a> Emitter<'a> {
     /// arm's value is copied to the destination. A nested conditional recurses
     /// so its condition is evaluated only on the selected path.
     pub(super) fn emit_statement_discard_arm(&mut self, destination_c: &str, arm: &Value) {
+        let saved = self.eager_guards;
+        self.eager_guards = false;
+        self.emit_statement_discard_arm_inner(destination_c, arm);
+        self.eager_guards = saved;
+    }
+
+    /// The arm walk behind [`Self::emit_statement_discard_arm`].
+    fn emit_statement_discard_arm_inner(&mut self, destination_c: &str, arm: &Value) {
         if let ValueKind::Conditional {
             condition,
             then_value,
@@ -127,7 +135,7 @@ impl<'a> Emitter<'a> {
             let left_c = self.value(left);
             self.push(&format!("    if ({left_c}) {{"));
             if and {
-                self.emit_guards(right);
+                self.emit_deferred_guards(right);
                 self.push(&format!("        {destination_c} = {};", self.value(right)));
             } else {
                 self.push(&format!("        {destination_c} = 1;"));
@@ -136,7 +144,7 @@ impl<'a> Emitter<'a> {
             if and {
                 self.push(&format!("        {destination_c} = 0;"));
             } else {
-                self.emit_guards(right);
+                self.emit_deferred_guards(right);
                 self.push(&format!("        {destination_c} = {};", self.value(right)));
             }
             self.push("    }");

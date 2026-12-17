@@ -39,7 +39,7 @@ impl<'a> Emitter<'a> {
             ValueKind::DiscardThen { value, .. } => self.value(value),
             ValueKind::Int(number) => {
                 if *number < 0 {
-                    format!("({number})")
+                    format!("{number}")
                 } else {
                     self.int_literal(*number as u64, &self.substitute(&value.ty))
                 }

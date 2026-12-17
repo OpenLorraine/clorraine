@@ -1596,7 +1596,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             for value in lowered.iter_mut() {
                 let pending = std::mem::replace(value, Value::new(Ty::unknown(), ValueKind::Aggregate));
                 let pending = self.bind_member_receiver(pending);
-                *value = self.materialize_guard_operand(pending);
+                let pending = self.materialize_guard_operand(pending);
+                *value = self.settle_projection_base(pending);
             }
         }
         // The view's element is one step of iteration over the source: whole
