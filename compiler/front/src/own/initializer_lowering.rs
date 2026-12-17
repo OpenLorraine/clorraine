@@ -434,6 +434,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     return true;
                 }
                 if allow_calls
+                    && self.simple_module_dot_call(expr, callee, type_args, args, allow_places)
+                {
+                    return true;
+                }
+                if allow_calls
                     && self.simple_func_global_call(expr, callee, type_args, args, allow_places)
                 {
                     return true;
@@ -710,9 +715,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         match &expr.kind {
             ExprKind::Name(_) | ExprKind::Qualified(_) => true,
             ExprKind::Member { base, .. } => {
-                self.simple_place_root(base) || self.simple_value(base, true, false)
+                self.simple_place_root(base)
+                    || self.simple_value(base, true, false)
+                    || folded_len_literal(base)
             }
-            _ => self.simple_value(expr, true, false),
+            _ => self.simple_value(expr, true, false) || folded_len_literal(expr),
         }
     }
 
@@ -890,6 +897,57 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return false;
         }
         self.simple_duplicable_result(expr)
+    }
+
+    /// True for a non-generic dot call to a module function whose receiver
+    /// and written arguments are simple copyable values.
+    fn simple_module_dot_call(
+        &self,
+        expr: &Expr,
+        callee: &Expr,
+        type_args: &[crate::ast::Type],
+        args: &[Arg],
+        allow_places: bool,
+    ) -> bool {
+        if !allow_places || !type_args.is_empty() || !self.is_dot_call(callee) {
+            return false;
+        }
+        let Some(name) = self.callee_name(callee) else {
+            return false;
+        };
+        let (type_params, params) = match self.resolved_callee(&name) {
+            Some(Callee::User(decl)) => (&decl.type_params, &decl.params),
+            Some(Callee::Ffi(signature)) => (&signature.type_params, &signature.params),
+            _ => return false,
+        };
+        if !type_params.is_empty()
+            || args.len() + 1 != params.len()
+            || params.iter().any(|param| param.mode != Mode::None)
+            || self.sema.hook_calls.contains_key(&(expr as *const Expr as usize))
+        {
+            return false;
+        }
+        let receiver_ok = match &callee.kind {
+            ExprKind::Member { base, .. } => {
+                self.simple_value(base, true, false)
+                    && self
+                        .recorded_ty(base)
+                        .is_some_and(|ty| {
+                            !ty.is_unknown() && self.sema.table.duplicable(&ty)
+                        })
+            }
+            ExprKind::Qualified(_) => {
+                let ty = self.dot_receiver_type(callee);
+                !ty.is_unknown() && self.sema.table.duplicable(&ty)
+            }
+            _ => false,
+        };
+        receiver_ok
+            && args.iter().all(|arg| {
+                matches!(arg.marker, Mode::None)
+                    && self.simple_call_argument(&arg.value, allow_places)
+            })
+            && self.simple_duplicable_result(expr)
     }
 
     /// True for a call through a module-level func-typed binding (a global
@@ -1128,6 +1186,36 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     }
 }
 
+
+/// True when a literal receiver's fields are constant-like expressions that a
+/// structural `len` fold reads without running a runtime check.
+fn folded_len_literal(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Int(_, _)
+        | ExprKind::Float(_)
+        | ExprKind::Char(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Null
+        | ExprKind::Str(_)
+        | ExprKind::Name(_)
+        | ExprKind::Qualified(_) => true,
+        ExprKind::Unary { op, operand } => !op.is_update() && folded_len_literal(operand),
+        ExprKind::Binary { left, right, .. } => {
+            folded_len_literal(left) && folded_len_literal(right)
+        }
+        ExprKind::Cast { value, .. }
+        | ExprKind::RawCast { value, .. }
+        | ExprKind::Unsafe(value) => folded_len_literal(value),
+        ExprKind::StructLiteral { fields, .. } => fields
+            .iter()
+            .all(|field| folded_len_literal(&field.value)),
+        ExprKind::ArrayLiteral { elements, fill } => {
+            elements.iter().all(folded_len_literal)
+                && fill.as_deref().is_none_or(folded_len_literal)
+        }
+        _ => false,
+    }
+}
 
 /// True when an aggregate literal runs an effect before a later sibling's
 /// runtime check. The IR value lowering emits index/division checks where the

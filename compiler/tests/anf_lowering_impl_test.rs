@@ -2621,3 +2621,114 @@ func main(): i32 { return i32(dot_place + dot_literal + free_literal) - 6; }
     assert!(init.contains("cl_impl_anfinitstructlen_free_literal = 2u;"), "{init}");
     assert!(!init.contains("__cl_itmp"), "{init}");
 }
+
+/// A simple module-function dot call initializer passes its receiver through
+/// the IR initializer path.
+#[test]
+fn should_lower_module_dot_call_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitdotcall;
+func add1(a: i32): i32 { return a + 1; }
+const a: i32 = 5;
+let g: i32 = a.add1();
+func main(): i32 { return g - 6; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        assert!(
+            ownership
+                .initializer_functions
+                .contains_key("impl.anfinitdotcall"),
+            "the dot-call initializer lowers to an IR function"
+        );
+    });
+    let scratch = ScratchDir::new("initdotcall");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitdotcall(void)");
+    assert!(
+        init.contains("cl_impl_anfinitdotcall_g = cl_impl_anfinitdotcall_add1(cl_impl_anfinitdotcall_a);"),
+        "{init}"
+    );
+}
+
+/// A folded structural `len` does not evaluate a discarded literal receiver's
+/// division, and still lowers through the IR initializer path.
+#[test]
+fn should_lower_folded_discard_len_module_initializers_to_ir() {
+    let source = r#"module impl.anfinitfolddiscard;
+struct BoxA { arr: i32[2]; tag: i32; }
+let d: i32 = 0;
+let dot: usize = BoxA { arr: [4 / d, 2], tag: 1 }.arr.len();
+let free: usize = len(BoxA { arr: [4 / d, 2], tag: 1 }.arr);
+func main(): i32 { return i32(dot + free) - 4; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        assert!(
+            ownership
+                .initializer_functions
+                .contains_key("impl.anfinitfolddiscard"),
+            "the folded-discard len initializers lower to an IR function"
+        );
+    });
+    let scratch = ScratchDir::new("initfolddiscard");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitfolddiscard(void)");
+    assert!(init.contains("cl_impl_anfinitfolddiscard_dot = 2u;"), "{init}");
+    assert!(init.contains("cl_impl_anfinitfolddiscard_free = 2u;"), "{init}");
+    assert!(!init.contains(" / "), "the discarded division must not be emitted:\n{init}");
+    assert!(!init.contains("E11210"), "no division trap may run:\n{init}");
+}
