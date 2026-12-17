@@ -328,22 +328,37 @@ impl<'a> Emitter<'a> {
                 };
                 kind
             }
-            ExprKind::Template(pieces) => ValueKind::Template(
-                pieces
-                    .iter()
-                    .map(|piece| match piece {
-                        TemplatePiece::Literal(bytes) => {
-                            ValuePiece::Literal(String::from_utf8_lossy(bytes).into_owned())
-                        }
-                        TemplatePiece::Placeholder(inner) => {
-                            ValuePiece::Placeholder {
-                                value: self.lower_global(module, inner),
-                                owned: false,
+            ExprKind::Template(pieces) => {
+                if pieces.iter().all(|piece| matches!(piece, TemplatePiece::Literal(_))) {
+                    let text: String = pieces
+                        .iter()
+                        .filter_map(|piece| match piece {
+                            TemplatePiece::Literal(bytes) => {
+                                Some(String::from_utf8_lossy(bytes).into_owned())
                             }
-                        }
-                    })
-                    .collect(),
-            ),
+                            TemplatePiece::Placeholder(_) => None,
+                        })
+                        .collect();
+                    ValueKind::Str(text)
+                } else {
+                    ValueKind::Template(
+                        pieces
+                            .iter()
+                            .map(|piece| match piece {
+                                TemplatePiece::Literal(bytes) => {
+                                    ValuePiece::Literal(String::from_utf8_lossy(bytes).into_owned())
+                                }
+                                TemplatePiece::Placeholder(inner) => {
+                                    ValuePiece::Placeholder {
+                                        value: self.lower_global(module, inner),
+                                        owned: false,
+                                    }
+                                }
+                            })
+                            .collect(),
+                    )
+                }
+            }
             ExprKind::Call {
                 callee,
                 type_args,

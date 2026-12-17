@@ -416,18 +416,6 @@ impl<'a> Emitter<'a> {
     /// its one temporary. Any other formattable type falls back to the
     /// explicit converter.
     pub(super) fn template(&self, pieces: &[ValuePiece]) -> String {
-        let has_placeholder = pieces
-            .iter()
-            .any(|piece| matches!(piece, ValuePiece::Placeholder { .. }));
-        if !has_placeholder {
-            let mut literal = Vec::new();
-            for piece in pieces {
-                if let ValuePiece::Literal(text) = piece {
-                    literal.extend_from_slice(text.as_bytes());
-                }
-            }
-            return format!("cl_str({})", escape_c_string(&literal));
-        }
         let mut parts: Vec<String> = Vec::new();
         for piece in pieces {
             match piece {

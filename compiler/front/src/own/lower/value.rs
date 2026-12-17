@@ -1091,7 +1091,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 kind
             }
             ExprKind::Template(pieces) => {
-                ValueKind::Template(self.lower_template_pieces(pieces))
+                if pieces.iter().all(|piece| matches!(piece, crate::ast::TemplatePiece::Literal(_))) {
+                    let text: String = pieces
+                        .iter()
+                        .filter_map(|piece| match piece {
+                            crate::ast::TemplatePiece::Literal(bytes) => {
+                                Some(String::from_utf8_lossy(bytes).into_owned())
+                            }
+                            crate::ast::TemplatePiece::Placeholder(_) => None,
+                        })
+                        .collect();
+                    ValueKind::Str(text)
+                } else {
+                    ValueKind::Template(self.lower_template_pieces(pieces))
+                }
             }
             ExprKind::Lambda { params, body, .. } => {
                 return self.lower_lambda(expr, &ty, params, body);
