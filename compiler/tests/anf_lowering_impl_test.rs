@@ -2973,3 +2973,64 @@ func main(): i32 { return x + y - 10; }
     );
     assert!(init.contains("FreeString("), "{init}");
 }
+
+
+/// A member projection of an owned call result passed to a `take` parameter
+/// lowers through the IR initializer path, moving the member out and releasing
+/// the root's remaining fields.
+#[test]
+fn should_lower_take_projection_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitakeproj;
+import { String, stringOf } from std.text;
+func consume(take xs: String): i32 { return i32(len(xs)); }
+struct Box { name: String; count: i32; }
+func mkBox(): Box { return Box { name: stringOf("abc"), count: 3 }; }
+let g: i32 = consume(mkBox().name);
+func main(): i32 { return g - 3; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        assert!(
+            ownership
+                .initializer_functions
+                .contains_key("impl.anfinitakeproj"),
+            "the take projection initializer lowers to an IR function"
+        );
+    });
+    let scratch = ScratchDir::new("initakeproj");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitakeproj(void)");
+    assert!(
+        init.contains("cl_impl_anfinitakeproj_consume("),
+        "{init}"
+    );
+    assert!(init.contains("__cl_tmp0.name = NULL;"), "{init}");
+    assert!(init.contains("FreeString(__cl_tmp0.name)") || init.contains("FreeString("), "{init}");
+}

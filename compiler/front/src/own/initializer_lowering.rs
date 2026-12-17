@@ -68,6 +68,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 && (self.is_lend_capable_ty(&ty)
                     || self.is_lend_capable_ty(&value_ty)
                     || self.full_expression_carries_view(value));
+            if self.initializer_has_take_projection(value) {
+                view_carrying = false;
+            }
             let lowered = self.lower_value(value);
             let mut consume_conditional_view = false;
             let lowered = if self.sema.table.stores_view_storage(&ty)
@@ -193,6 +196,34 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             other => Value::new(value.ty, other),
         }
+    }
+
+    /// True when an initializer call passes a projection of an owned call
+    /// result to a `take` parameter, so the root's remaining fields must
+    /// release at the end of the expression.
+    fn initializer_has_take_projection(&self, expr: &Expr) -> bool {
+        if let ExprKind::Call { callee, args, .. } = &expr.kind {
+            let modes = self.call_parameter_modes(callee);
+            let offset = usize::from(
+                self.is_dot_call(callee) && self.callee_field_type(callee).is_none(),
+            );
+            if args.iter().enumerate().any(|(index, arg)| {
+                modes
+                    .as_ref()
+                    .and_then(|modes| modes.get(index + offset))
+                    .is_some_and(|mode| *mode == Mode::Take)
+                    && matches!(arg.value.kind, ExprKind::Member { .. } | ExprKind::Index { .. })
+            }) {
+                return true;
+            }
+        }
+        let mut found = false;
+        crate::own::sequencing::for_each_child(expr, |child| {
+            if !found && self.initializer_has_take_projection(child) {
+                found = true;
+            }
+        });
+        found
     }
 
     /// True when an initializer lowers without side effects or planned checks.
@@ -1076,14 +1107,25 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     }
 
     /// True for a `take` call argument: a simple owned call, a conditional
-    /// whose arms the call lowering settles on the chosen path, or a simple
-    /// duplicable value.
+    /// whose arms the call lowering settles on the chosen path, a simple
+    /// duplicable value, or a member projection of a simple call result.
     fn simple_take_argument(&self, expr: &Expr, allow_places: bool) -> bool {
         self.simple_owned_call(expr, allow_places)
             || (self.simple_value(expr, allow_places, false)
                 && self.simple_duplicable_result(expr))
             || (matches!(expr.kind, ExprKind::Conditional { .. })
                 && self.simple_value(expr, allow_places, true))
+            || self.simple_owned_projection(expr, allow_places)
+    }
+
+    /// True for a member projection of a simple owned call result.
+    fn simple_owned_projection(&self, expr: &Expr, allow_places: bool) -> bool {
+        let ExprKind::Member { base, .. } = &expr.kind else {
+            return false;
+        };
+        allow_places
+            && self.simple_owned_call(base, allow_places)
+            && self.recorded_ty(expr).is_some_and(|ty| !ty.is_unknown())
     }
 
     /// True for a simple direct call whose result is an owned value that the
