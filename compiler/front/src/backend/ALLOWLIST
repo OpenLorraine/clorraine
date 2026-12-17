@@ -35,7 +35,7 @@
 # count variant ir 209
 # count member order 17
 # count member printer 203
-# count member ir 408
+# count member ir 409
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -1151,6 +1151,7 @@ member ir backend::ir::BodyPlan::hidden_result
 member ir backend::ir::BodyPlan::is_drop
 member ir backend::ir::BodyPlan::len_form
 member ir backend::ir::BodyPlan::slice_form
+member ir backend::ir::BodyPlan::template_form
 member ir backend::ir::BodyPlan::text_form
 
 member ir backend::ir::BodyPlan::operations

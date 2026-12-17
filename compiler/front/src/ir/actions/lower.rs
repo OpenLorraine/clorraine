@@ -9,7 +9,7 @@
 
 use super::{BodyPlan, PlanningError};
 use crate::ir::concrete::{for_each_operand, ConcreteBody, OperandSite};
-use crate::ir::{Function, LenForm, SliceForm, TextForm, ValueKind};
+use crate::ir::{Function, LenForm, SliceForm, TextForm, ValueKind, ValuePiece};
 
 /// Resolves the concrete-instance descriptors of one prepared body into its
 /// plan.
@@ -68,25 +68,43 @@ pub(super) fn lower_body(
         plan.set_slice_form(site, form);
     }
     let mut text_forms: Vec<(OperandSite, TextForm)> = Vec::new();
+    let mut template_forms: Vec<(OperandSite, TextForm)> = Vec::new();
     for_each_operand(graph, |site, value| {
-        let ValueKind::Call { callee, args, .. } = &value.kind else {
-            return;
-        };
-        if callee != "cl_text" {
-            return;
+        if let ValueKind::Call { callee, args, .. } = &value.kind {
+            if callee == "cl_text" {
+                let arg = args.first();
+                let mut arg_site = site.clone();
+                arg_site.path.push(0);
+                let ty = body
+                    .operand_type(&arg_site)
+                    .cloned()
+                    .or_else(|| arg.map(|arg| crate::types::substitute(&arg.ty, body.substitution())))
+                    .unwrap_or_else(crate::types::Ty::unknown);
+                text_forms.push((site.clone(), TextForm::for_type(&ty)));
+            }
         }
-        let arg = args.first();
-        let mut arg_site = site.clone();
-        arg_site.path.push(0);
-        let ty = body
-            .operand_type(&arg_site)
-            .cloned()
-            .or_else(|| arg.map(|arg| crate::types::substitute(&arg.ty, body.substitution())))
-            .unwrap_or_else(crate::types::Ty::unknown);
-        text_forms.push((site.clone(), TextForm::for_type(&ty)));
+        if let ValueKind::Template(pieces) = &value.kind {
+            let mut placeholder = 0u32;
+            for piece in pieces {
+                let ValuePiece::Placeholder { value: inner, .. } = piece else {
+                    continue;
+                };
+                let mut inner_site = site.clone();
+                inner_site.path.push(placeholder);
+                placeholder += 1;
+                let ty = body
+                    .operand_type(&inner_site)
+                    .cloned()
+                    .unwrap_or_else(|| crate::types::substitute(&inner.ty, body.substitution()));
+                template_forms.push((inner_site, TextForm::for_type(&ty)));
+            }
+        }
     });
     for (site, form) in text_forms {
         plan.set_text_form(site, form);
+    }
+    for (site, form) in template_forms {
+        plan.set_template_form(site, form);
     }
     Ok(())
 }

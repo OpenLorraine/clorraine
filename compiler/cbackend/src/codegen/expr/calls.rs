@@ -1,7 +1,6 @@
 //! Calls, closures, templates, and array and struct literal rendering.
 
-use clc_front::backend::ast::ScalarType;
-use clc_front::backend::ir::{OperandSite, Place, Statement, Value, ValueKind, ValuePiece};
+use clc_front::backend::ir::{OperandSite, Place, Statement, TextForm, Value, ValueKind, ValuePiece};
 use clc_front::backend::types::{CaptureMode, FuncParam, FuncTy, Ty, TyKind};
 
 use super::super::render::escape_c_string;
@@ -453,43 +452,32 @@ impl<'a> Emitter<'a> {
                     text.len()
                 )),
                 ValuePiece::Placeholder { value: inner, owned } => {
-                    let ty = self.substitute(&inner.ty);
+                    let form = self
+                        .body_plan
+                        .and_then(|plan| {
+                            let site = self.sites.site(inner)?;
+                            plan.template_form(site).cloned()
+                        })
+                        .unwrap_or_else(|| {
+                            clc_front::backend::ir::text_form(&self.substitute(&inner.ty))
+                        });
                     let value = self.value(inner);
-                    let part = match &ty.kind {
-                        TyKind::Str | TyKind::StaticStr => format!(
+                    let part = match form {
+                        TextForm::Str => format!(
                             "cl_str_part_owned(cl_text_str(({value}).ptr, ({value}).len))"
                         ),
-                        TyKind::Handle(name) if name == "String" => {
-                            // An ordered placeholder already owns its copy at
-                            // this position; a raw String piece (a producer
-                            // that bypassed the ordering walk) keeps the
-                            // defensive copy.
+                        TextForm::StringCopy => {
                             if *owned {
                                 format!("cl_str_part_owned({value})")
                             } else {
                                 format!("cl_str_part_owned(cl_string_copy({value}))")
                             }
                         }
-                        TyKind::Scalar(scalar) => match scalar {
-                            ScalarType::I8
-                            | ScalarType::I16
-                            | ScalarType::I32
-                            | ScalarType::Isize => {
-                                format!("cl_str_part_i32((i32)({value}))")
-                            }
-                            ScalarType::U8
-                            | ScalarType::U16
-                            | ScalarType::U32
-                            | ScalarType::Usize => {
-                                format!("cl_str_part_u32((u32)({value}))")
-                            }
-                            ScalarType::Bool => format!("cl_str_part_bool((int)({value}))"),
-                            ScalarType::F32 | ScalarType::F64 => {
-                                format!("cl_str_part_f64((double)({value}))")
-                            }
-                        },
-                        _ => {
-                            let form = clc_front::backend::ir::text_form(&self.substitute(&inner.ty));
+                        TextForm::I32 => format!("cl_str_part_i32((i32)({value}))"),
+                        TextForm::U32 => format!("cl_str_part_u32((u32)({value}))"),
+                        TextForm::Bool => format!("cl_str_part_bool((int)({value}))"),
+                        TextForm::F64 => format!("cl_str_part_f64((double)({value}))"),
+                        TextForm::Other(_) | TextForm::Unresolved => {
                             format!("cl_str_part_owned({})", self.text_form_value(inner, &form))
                         }
                     };
