@@ -1143,3 +1143,75 @@ func main(): i32 { return v; }
         )));
     });
 }
+
+/// A nested call in an indexed module initializer keeps its pinning
+/// temporary in the IR function, and the emitter declares and initializes it.
+#[test]
+fn should_declare_pinning_temporaries_in_ir_module_initializers() {
+    let source = r#"module impl.anfinitneedtemp;
+let calls: i32 = 0;
+func idx(): i32 {
+    calls = calls + 1;
+    return 0;
+}
+let s: u8[2] = [1, 2];
+let v: u8 = s[idx()];
+func main(): i32 { return calls; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinitneedtemp")
+            .expect("the nested-call initializer lowers to an IR function");
+        assert!(
+            !function.temps.is_empty(),
+            "the impure index pins into an IR temporary"
+        );
+        assert!(function.blocks[function.entry].statements.iter().any(|instr| matches!(
+            &instr.statement,
+            clc::ir::Statement::Assign {
+                target: clc::ir::Place {
+                    base: clc::ir::PlaceBase::Temp(_),
+                    ..
+                },
+                ..
+            }
+        )));
+    });
+    let scratch = ScratchDir::new("needtemp");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitneedtemp(void)");
+    assert!(init.contains("i32 __cl_tmp0 = 0;"), "the temporary is declared:\n{init}");
+    assert!(
+        init.contains("__cl_tmp0 = cl_impl_anfinitneedtemp_idx();"),
+        "the impure index fills the declared temporary:\n{init}"
+    );
+}

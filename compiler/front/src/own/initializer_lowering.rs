@@ -79,6 +79,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         .finish();
         function.name = format!("__cl_init_{}", module.name);
         function.module = module.name.clone();
+        Self::sync_param_names(&mut function, &self.bindings);
+        function.locals = self
+            .bindings
+            .iter()
+            .filter(|binding| binding.kind == BindingKind::Local && binding.base.is_none())
+            .map(|binding| ir::Local {
+                name: binding.ir_name.clone(),
+                ty: binding.ty.clone(),
+                generated: binding.generated,
+            })
+            .collect();
+        function.temps = self.temps.clone();
         Some(function)
     }
 
@@ -175,7 +187,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ExprKind::Index { base, index } => {
                 allow_places
                     && self.simple_place_root(base)
-                    && self.simple_value(index, allow_places, false)
+                    && self.simple_value(index, allow_places, allow_calls)
                     && self.simple_duplicable_result(expr)
             }
             ExprKind::StructLiteral { fields, .. } => fields
@@ -250,9 +262,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// True for a copyable call argument with no nested call or projection
     /// that would emit a statement or temporary before the call.
     fn simple_call_argument(&self, expr: &Expr, allow_places: bool) -> bool {
-        if matches!(expr.kind, ExprKind::Index { .. } | ExprKind::Member { .. }) {
-            return false;
-        }
-        self.simple_duplicable_result(expr) && self.simple_value(expr, allow_places, false)
+        self.simple_duplicable_result(expr) && self.simple_value(expr, allow_places, true)
     }
 }

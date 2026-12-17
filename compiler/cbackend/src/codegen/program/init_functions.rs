@@ -6,8 +6,8 @@ use clc_front::backend::ir::{
 };
 use clc_front::backend::types::Ty;
 
-use super::super::types::mangle_module;
-use super::super::Emitter;
+use super::super::types::{declarator, mangle_module};
+use super::super::{sanitize_identifier, Emitter};
 
 use super::{InitStep, ViewSelect};
 
@@ -115,12 +115,39 @@ impl<'a> Emitter<'a> {
         self.local_names.clear();
         self.pointer_params.clear();
         self.function = Some(function);
+        self.seed_generated_names(function.temps.len());
+        self.name_locals(function);
         self.body = None;
         self.body_plan = self.action.and_then(|plan| plan.initializer_body(module_name));
         self.sites = clc_front::backend::ir::SiteIndex::of(function);
         self.current_module = module_name.to_owned();
         self.return_ty = clc_front::backend::types::Ty::void();
         self.subst.clear();
+        let mut written = std::collections::BTreeSet::new();
+        for local in &function.locals {
+            if !written.insert(local.name.clone()) {
+                continue;
+            }
+            let ty = self.substitute(&local.ty);
+            let c_name = self
+                .local_names
+                .get(&local.name)
+                .cloned()
+                .unwrap_or_else(|| sanitize_identifier(&local.name));
+            let empty = self.empty_state(&ty);
+            self.push(&format!("    {} = {};", declarator(&ty, &c_name, self.types), empty));
+            self.push(&format!("    if (sizeof({c_name})) {{ }}"));
+        }
+        for (index, ty) in function.temps.iter().enumerate() {
+            let ty = self.substitute(ty);
+            let empty = self.empty_state(&ty);
+            self.push(&format!(
+                "    {} = {};",
+                declarator(&ty, &format!("__cl_tmp{index}"), self.types),
+                empty
+            ));
+            self.push(&format!("    if (sizeof(__cl_tmp{index})) {{ }}"));
+        }
         self.stmt_site = None;
         self.store_ops = None;
         for instr in &function.blocks[function.entry].statements {

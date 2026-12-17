@@ -350,8 +350,9 @@ func main(): i32 {
         "pin-guard",
         &emitted,
         &[
-            "i32 __cl_itmp0 = cl_spec_eei_guardonce_idx();",
-            "cl_spec_eei_guardonce_v = cl_spec_eei_guardonce_s[__cl_itmp0];",
+            "i32 __cl_tmp0 = 0;",
+            "__cl_tmp0 = cl_spec_eei_guardonce_idx();",
+            "cl_spec_eei_guardonce_v = cl_spec_eei_guardonce_s[__cl_tmp0];",
         ],
     );
 }
