@@ -342,6 +342,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if allow_calls && self.simple_fixed_array_call(expr, allow_places) {
             return true;
         }
+        if allow_calls && self.simple_owned_call(expr, true) {
+            return true;
+        }
         if !self.simple_value(expr, true, allow_calls) {
             return false;
         }
