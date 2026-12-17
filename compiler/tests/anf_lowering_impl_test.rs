@@ -2448,3 +2448,55 @@ func main(): i32 { return g - 7; }
     assert!(init.contains("memcpy(&(__cl_owned0), &(__cl_call), sizeof(__cl_owned0));"), "{init}");
     assert!(init.contains("cl_impl_anfinitfixedarg_sum(__cl_owned0)"), "{init}");
 }
+
+/// A scalar call placeholder inside a module-level template lowers through the
+/// IR initializer path, binding the call once before the template build.
+#[test]
+fn should_lower_call_placeholder_template_module_initializer_to_ir() {
+    let source = r#"module impl.anfinittmplcall;
+func next(): i32 { return 3; }
+let s: str = $"x{next()}";
+func main(): i32 { return i32(len(s)) - 2; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        assert!(
+            ownership
+                .initializer_functions
+                .contains_key("impl.anfinittmplcall"),
+            "the call-placeholder template initializer lowers to an IR function"
+        );
+    });
+    let scratch = ScratchDir::new("inittmplcall");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinittmplcall(void)");
+    assert!(init.contains("__cl_tmp0 = cl_impl_anfinittmplcall_next();"), "{init}");
+    assert!(init.contains("cl_str_part_i32((i32)(__cl_tmp0))"), "{init}");
+}

@@ -272,7 +272,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             if ty.is_fixed_array()
                 || !self.sema.table.duplicable(&ty)
-                || !self.simple_value(inner, true, false)
+                || !self.simple_value(inner, true, true)
             {
                 return false;
             }
