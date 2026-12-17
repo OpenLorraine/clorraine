@@ -53,9 +53,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             self.current_span = value.span;
             let owner_floor = self.owner_floor();
             let value_ty = self.recorded_ty(value).unwrap_or_else(Ty::unknown);
-            let view_carrying = self.is_lend_capable_ty(&ty)
-                || self.is_lend_capable_ty(&value_ty)
-                || self.full_expression_carries_view(value);
+            let view_carrying = !matches!(value.kind, ExprKind::Template(_))
+                && (self.is_lend_capable_ty(&ty)
+                    || self.is_lend_capable_ty(&value_ty)
+                    || self.full_expression_carries_view(value));
             let lowered = self.lower_value(value);
             let target = Place::global(ir::GlobalId::new(&module.name, &name)).with_type(ty);
             self.emit(Statement::Assign {
@@ -132,8 +133,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 || ty.is_unknown()
                 || matches!(ty.kind, TyKind::Str | TyKind::StaticStr)
                 || matches!(&ty.kind, TyKind::Handle(name) if name == "String");
-            if string_like
-                || ty.is_fixed_array()
+            if string_like {
+                if !self.simple_owned_call(inner, true) {
+                    return false;
+                }
+                continue;
+            }
+            if ty.is_fixed_array()
                 || !self.sema.table.duplicable(&ty)
                 || !self.simple_value(inner, true, false)
             {

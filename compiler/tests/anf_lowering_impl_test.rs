@@ -1526,3 +1526,68 @@ func main(): i32 { return width; }
     );
     assert!(init.contains("FreeString("), "the owned temporary is freed:\n{init}");
 }
+
+/// An owned template placeholder in a module initializer binds and releases
+/// its source temporary while storing the view of the concatenated result.
+#[test]
+fn should_lower_owned_placeholder_template_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitownedtmpl;
+import { String, stringOf } from std.text;
+func nameOf(n: i32): String { return stringOf("v"); }
+let label: str = $"v {nameOf(1)}";
+func main(): i32 { return i32(len(label)); }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinitownedtmpl")
+            .expect("the owned placeholder initializer lowers to an IR function");
+        let all: Vec<&clc::ir::Statement> = function
+            .blocks
+            .iter()
+            .flat_map(|block| block.statements.iter().map(|instr| &instr.statement))
+            .collect();
+        assert!(all.iter().any(|statement| matches!(
+            statement,
+            clc::ir::Statement::Assign { value, .. }
+                if matches!(value.kind, ValueKind::Template(_))
+        )));
+        assert!(all.iter().any(|statement| matches!(
+            statement,
+            clc::ir::Statement::ReleaseTemp(_)
+        )));
+    });
+    let scratch = ScratchDir::new("initownedtmpl");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitownedtmpl(void)");
+    assert!(init.contains("cl_string_concat("), "{init}");
+    assert!(init.contains("FreeString("), "the placeholder source is freed:\n{init}");
+}
