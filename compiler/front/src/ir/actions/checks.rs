@@ -26,12 +26,16 @@ pub(super) fn plan(
     slots: &Slots<'_, '_>,
     types: &TypeTable,
 ) -> PlannedCheck {
-    let ty = match operands {
-        CheckOperands::Division { dividend, .. } => slots.value_type(dividend),
-        CheckOperands::Bounds { base, .. } => slots.value_type(base),
-        CheckOperands::FloatRange { value, .. } => slots.value_type(value),
-        CheckOperands::SliceRange { source, .. } => slots.value_type(source),
+    let values: Vec<crate::types::Ty> = match operands {
+        CheckOperands::Division { dividend, .. } => vec![slots.value_type(dividend)],
+        CheckOperands::Bounds { base, index } => {
+            vec![slots.value_type(base), slots.value_type(index)]
+        }
+        CheckOperands::FloatRange { value, target } => {
+            vec![slots.value_type(value), slots.substitute(target)]
+        }
+        CheckOperands::SliceRange { source, .. } => vec![slots.value_type(source)],
     };
-    let condition = crate::own::lower::checks::check_condition(code, operands, &ty, types);
+    let condition = crate::own::lower::checks::check_condition(code, operands, &values, types);
     PlannedCheck { code, condition }
 }

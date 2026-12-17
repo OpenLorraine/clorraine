@@ -37,7 +37,13 @@ impl<'a> Emitter<'a> {
             // The effects run where this value is evaluated; the yielded value
             // is the one the enclosing expression reads.
             ValueKind::DiscardThen { value, .. } => self.value(value),
-            ValueKind::Int(number) => self.int_literal(*number as u64, &self.substitute(&value.ty)),
+            ValueKind::Int(number) => {
+                if *number < 0 {
+                    format!("({number})")
+                } else {
+                    self.int_literal(*number as u64, &self.substitute(&value.ty))
+                }
+            }
             ValueKind::Float(number) => float_literal(*number),
             ValueKind::Char(byte) => format!("{byte}"),
             ValueKind::Bool(flag) => if *flag { "1" } else { "0" }.to_owned(),

@@ -1630,6 +1630,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
             }
         }
+        if name == "slice"
+            && lowered.len() >= 3
+            && self.defer_move_outs == 0
+            && !self.in_loop_condition
+        {
+            self.emit(Statement::Check {
+                code: crate::ir::CheckCode::Bounds,
+                operands: crate::ir::CheckOperands::SliceRange {
+                    source: lowered[0].clone(),
+                    lo: lowered[1].clone(),
+                    hi: lowered[2].clone(),
+                },
+            });
+        }
         let type_arg = explicit
             .first()
             .cloned()

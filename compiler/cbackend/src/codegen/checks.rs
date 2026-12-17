@@ -10,6 +10,7 @@ use clc_front::backend::span::Span;
 impl<'a> super::Emitter<'a> {
     /// Emits one planned runtime check at its statement's source line.
     pub(in crate::codegen) fn emit_check(&mut self, span: Span, code: CheckCode, condition: &Value) {
+        self.emit_guards(condition);
         self.emit_line_directive(span);
         let condition_c = self.value(condition);
         self.push(&format!(

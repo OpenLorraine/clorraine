@@ -202,6 +202,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let base = self.materialize_guard_operand(base);
                 let base = self.materialize_read_place(base);
                 let index = self.materialize_guard_operand(index);
+                if self.defer_move_outs == 0 && !self.in_loop_condition {
+                    self.emit(Statement::Check {
+                        code: crate::ir::CheckCode::Bounds,
+                        operands: crate::ir::CheckOperands::Bounds {
+                            base: base.clone(),
+                            index: index.clone(),
+                        },
+                    });
+                }
                 // The type stage does not type the element of a direct
                 // `slice(...)` call, so the access type can still be unknown.
                 // The settled base knows its element type, and the element one
@@ -444,7 +453,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     (left, right)
                 };
                 if matches!(op, BinaryOp::Div | BinaryOp::Rem)
-                    && super::checks::is_constant_zero_divisor(&right)
+                    && self.defer_move_outs == 0
+                    && !self.in_loop_condition
                 {
                     self.emit(Statement::Check {
                         code: crate::ir::CheckCode::Division,
@@ -471,6 +481,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 } else {
                     inner
                 };
+                if matches!(expr.kind, ExprKind::Cast { .. })
+                    && self.defer_move_outs == 0
+                    && !self.in_loop_condition
+                {
+                    self.emit(Statement::Check {
+                        code: crate::ir::CheckCode::FloatRange,
+                        operands: crate::ir::CheckOperands::FloatRange {
+                            value: inner.clone(),
+                            target: ty.clone(),
+                        },
+                    });
+                }
                 ValueKind::Cast {
                     to: ty.display(),
                     value: Box::new(inner),
