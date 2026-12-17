@@ -6,11 +6,11 @@
 //! `slice` here so the view struct and its bounds guard live in one place.
 
 use clc_front::backend::ast::Mode;
-use clc_front::backend::ir::{ParameterForm, PlaceBase, Value, ValueKind};
+use clc_front::backend::ir::{ParameterForm, Value, ValueKind};
 use clc_front::backend::types::{contains_param, Ty, TyKind};
 
 use super::render::escape_c_string;
-use super::types::{c_type, declarator, is_struct_view, type_key};
+use super::types::{c_type, is_struct_view, type_key};
 use super::Emitter;
 
 impl Emitter<'_> {
@@ -446,62 +446,6 @@ impl Emitter<'_> {
                     type_key(&element)
                 )
             }
-            // The second argument is the field spelling the parser recorded
-            // as a path. The C `offsetof` macro carries the same spelling and
-            // measures the real padded layout, so the value position and the
-            // constant position agree.
-            "offsetof" => match type_arg {
-                Some(ty) => {
-                    let ty = self.substitute(ty);
-                    // A deferred type parameter can instantiate with a type
-                    // that has no struct members; the pre-fix spelling was the
-                    // zero fallback, which keeps the translation unit valid.
-                    if !matches!(ty.kind, TyKind::Struct(..)) {
-                        return "0".to_owned();
-                    }
-                    let field = args
-                        .first()
-                        .and_then(offsetof_field_name)
-                        .unwrap_or_default();
-                    format!(
-                        "offsetof({}, {})",
-                        c_type(&ty, self.types),
-                        super::member_c_name(&field)
-                    )
-                }
-                None => "0".to_owned(),
-            },
-            "sizeof" => match type_arg {
-                Some(ty) => {
-                    let ty = self.substitute(ty);
-                    // A fixed array measures the whole type, spelled through
-                    // the declarator so a function-pointer element keeps its
-                    // extents inside the pointer's parentheses. The declarator
-                    // folds a fixed array to its element for a variable
-                    // declaration, which would measure one element instead.
-                    match &ty.kind {
-                        TyKind::Array { element, extents }
-                            if extents.iter().all(Option::is_some) =>
-                        {
-                            // A function-pointer element keeps its extents
-                            // inside the pointer's parentheses; every other
-                            // fixed array spells its element's C type with the
-                            // extents appended.
-                            if matches!(element.kind, TyKind::Func(_)) {
-                                format!("sizeof({})", declarator(&ty, "", self.types))
-                            } else {
-                                let mut text = c_type(element, self.types);
-                                for extent in extents.iter().flatten() {
-                                    text.push_str(&format!("[{extent}]"));
-                                }
-                                format!("sizeof({text})")
-                            }
-                        }
-                        _ => format!("sizeof({})", c_type(&ty, self.types)),
-                    }
-                }
-                None => "0".to_owned(),
-            },
             _ => "0".to_owned(),
         }
     }
@@ -531,22 +475,6 @@ impl Emitter<'_> {
             TyKind::Raw(inner) => (**inner).clone(),
             _ => Ty::unknown(),
         }
-    }
-}
-
-/// The field spelling of an `offsetof` argument.
-///
-/// The parser records the field as a simple name; lowering keeps it as a path
-/// so it names no storage. A place spelling is accepted too, which keeps the
-/// renderer total for a lowered form that resolved the name early.
-fn offsetof_field_name(value: &Value) -> Option<String> {
-    match &value.kind {
-        ValueKind::Path(path) => path.last().cloned(),
-        ValueKind::Place(place) => match &place.base {
-            PlaceBase::Local(name) | PlaceBase::Param(name) => Some(name.clone()),
-            _ => None,
-        },
-        _ => None,
     }
 }
 

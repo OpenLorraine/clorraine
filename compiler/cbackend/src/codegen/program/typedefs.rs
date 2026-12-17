@@ -434,6 +434,9 @@ impl<'a> Emitter<'a> {
         // exist even though no written type argument names it.
         collect_slice_types(&super::super::substitute_in(&value.ty, subst), found);
         match &value.kind {
+            ValueKind::SizeOf(ty) | ValueKind::OffsetOf { ty, .. } => {
+                collect_slice_types(&super::super::substitute_in(ty, subst), found);
+            }
             ValueKind::Intrinsic { args, type_arg, .. } => {
                 if let Some(ty) = type_arg {
                     collect_slice_types(&super::super::substitute_in(ty, subst), found);

@@ -1799,7 +1799,9 @@ fn check_value_fills(
                 check_value_fills(arg, params, args, sema, span, diagnostics);
             }
         }
-        ValueKind::Place(_)
+        ValueKind::SizeOf(_)
+        | ValueKind::OffsetOf { .. }
+        | ValueKind::Place(_)
         | ValueKind::Int(_)
         | ValueKind::Float(_)
         | ValueKind::Char(_)

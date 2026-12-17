@@ -32,10 +32,10 @@
 # count raw ir 84
 # count variant order 4
 # count variant printer 96
-# count variant ir 184
+# count variant ir 186
 # count member order 17
 # count member printer 203
-# count member ir 389
+# count member ir 391
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -556,8 +556,10 @@ variant ir backend::ir::ValueKind::IsNaN
 variant ir backend::ir::ValueKind::Materialize
 variant ir backend::ir::ValueKind::Member
 variant ir backend::ir::ValueKind::Null
+variant ir backend::ir::ValueKind::OffsetOf
 variant ir backend::ir::ValueKind::Path
 variant ir backend::ir::ValueKind::Place
+variant ir backend::ir::ValueKind::SizeOf
 variant ir backend::ir::ValueKind::Str
 variant ir backend::ir::ValueKind::StructLit
 variant ir backend::ir::ValueKind::Temp
@@ -703,6 +705,8 @@ member ir backend::ir::ValueKind::Materialize::value
 member ir backend::ir::ValueKind::Materialize::value_move_outs
 member ir backend::ir::ValueKind::Member::base
 member ir backend::ir::ValueKind::Member::name
+member ir backend::ir::ValueKind::OffsetOf::field
+member ir backend::ir::ValueKind::OffsetOf::ty
 member ir backend::ir::ValueKind::StructLit::fields
 member ir backend::ir::ValueKind::StructLit::name
 member ir backend::ir::ValueKind::Unary::op

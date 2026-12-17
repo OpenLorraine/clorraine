@@ -632,7 +632,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.check_work_needs_branch(value)
                     || value_move_outs.iter().any(|value| self.check_work_needs_branch(value))
             }
-            ValueKind::Place(_)
+            ValueKind::SizeOf(_)
+            | ValueKind::OffsetOf { .. }
+            | ValueKind::Place(_)
             | ValueKind::Int(_)
             | ValueKind::Float(_)
             | ValueKind::Char(_)
@@ -762,7 +764,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.split_safe_check_work(value)
                     || value_move_outs.iter().any(|value| self.split_safe_check_work(value))
             }
-            ValueKind::Place(_)
+            ValueKind::SizeOf(_)
+            | ValueKind::OffsetOf { .. }
+            | ValueKind::Place(_)
             | ValueKind::Int(_)
             | ValueKind::Float(_)
             | ValueKind::Char(_)

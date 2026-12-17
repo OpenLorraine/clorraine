@@ -38,7 +38,9 @@ impl<'a> Emitter<'a> {
     pub(super) fn classify_value(&self, value: &Value) -> OperandClass {
         use OperandClass::*;
         match &value.kind {
-            ValueKind::Int(_)
+            ValueKind::SizeOf(_)
+            | ValueKind::OffsetOf { .. }
+            | ValueKind::Int(_)
             | ValueKind::Float(_)
             | ValueKind::Char(_)
             | ValueKind::Bool(_)

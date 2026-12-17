@@ -106,7 +106,9 @@ pub fn value_children(value: &Value) -> Vec<&Value> {
             value_move_outs,
             ..
         } => std::iter::once(&**value).chain(value_move_outs.iter()).collect(),
-        ValueKind::Place(_)
+        ValueKind::SizeOf(_)
+        | ValueKind::OffsetOf { .. }
+        | ValueKind::Place(_)
         | ValueKind::Int(_)
         | ValueKind::Float(_)
         | ValueKind::Char(_)

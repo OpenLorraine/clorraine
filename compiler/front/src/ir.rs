@@ -291,6 +291,16 @@ pub enum ValueKind {
     },
     /// A template string with its literal and placeholder pieces.
     Template(Vec<ValuePiece>),
+    /// The byte size of the named concrete type, spelled as a C `sizeof`.
+    SizeOf(Ty),
+    /// The byte offset of a field in the named concrete struct, spelled as a
+    /// C `offsetof`.
+    OffsetOf {
+        /// The struct type, after any generic substitution.
+        ty: Ty,
+        /// The field name.
+        field: String,
+    },
     /// A reserved built-in call such as `len`, `sizeof`, `assert`, or `panic`.
     Intrinsic {
         /// The intrinsic name.

@@ -263,7 +263,32 @@ impl<'a> Emitter<'a> {
                         }
                     }
                 }
-                if matches!(
+                let kind = if name == "sizeof" {
+                    match type_arg.clone() {
+                        Some(ty) => ValueKind::SizeOf(ty),
+                        None => ValueKind::Int(0),
+                    }
+                } else if name == "offsetof" {
+                    match type_arg.clone() {
+                        Some(ty) => ValueKind::OffsetOf {
+                            ty,
+                            field: values
+                                .first()
+                                .and_then(|value| match &value.kind {
+                                    ValueKind::Path(path) => path.last().cloned(),
+                                    ValueKind::Place(place) => match &place.base {
+                                        PlaceBase::Local(name) | PlaceBase::Param(name) => {
+                                            Some(name.clone())
+                                        }
+                                        _ => None,
+                                    },
+                                    _ => None,
+                                })
+                                .unwrap_or_default(),
+                        },
+                        None => ValueKind::Int(0),
+                    }
+                } else if matches!(
                     name.as_str(),
                     "readVolatile8"
                         | "readVolatile16"
@@ -293,7 +318,8 @@ impl<'a> Emitter<'a> {
                         args: values,
                         type_arg,
                     }
-                }
+                };
+                kind
             }
             ExprKind::Template(pieces) => ValueKind::Template(
                 pieces

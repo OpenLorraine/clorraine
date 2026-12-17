@@ -89,7 +89,9 @@ fn has_effect(value: &Value) -> bool {
         }),
         ValueKind::Intrinsic { args, .. } => args.iter().any(has_effect),
         ValueKind::Closure { captures, .. } => captures.iter().any(has_effect),
-        ValueKind::Place(_)
+        ValueKind::SizeOf(_)
+        | ValueKind::OffsetOf { .. }
+        | ValueKind::Place(_)
         | ValueKind::Int(_)
         | ValueKind::Float(_)
         | ValueKind::Char(_)
@@ -317,6 +319,52 @@ func main(): i32 {
     let else_at = main.find("} else {").expect("the right operand emits an else branch");
     let trap = main.find("cl_trap(\"E11211\"").expect("the bounds trap is emitted");
     assert!(trap > 0 && trap < else_at, "the bounds trap sits in its test branch:\n{main}");
+}
+
+/// `sizeof` and `offsetof` lower to explicit IR values, not generic intrinsic
+/// nodes that the backend has to classify by name.
+#[test]
+fn should_lower_sizeof_and_offsetof_to_explicit_ir_values() {
+    let source = r#"module impl.anfsize;
+struct S { a: u8; b: u32; }
+func main(): i32 {
+    let n: usize = sizeof(S);
+    let o: usize = offsetof(S, b);
+    return i32(n + o);
+}
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let mut sizes = 0usize;
+        let mut offsets = 0usize;
+        let mut names = Vec::new();
+        for body in program.bodies() {
+            let graph = &ownership.functions[body.function()];
+            clc::ir::concrete::for_each_operand(graph, |_, value| match &value.kind {
+                ValueKind::SizeOf(_) => sizes += 1,
+                ValueKind::OffsetOf { .. } => offsets += 1,
+                ValueKind::Intrinsic { name, .. } => names.push(name.clone()),
+                _ => {}
+            });
+        }
+        assert_eq!(sizes, 1, "the sizeof value lowers explicitly");
+        assert_eq!(offsets, 1, "the offsetof value lowers explicitly");
+        assert!(
+            !names.iter().any(|name| name == "sizeof" || name == "offsetof"),
+            "no generic intrinsic node remains: {names:?}"
+        );
+    });
 }
 
 /// A volatile intrinsic in a module initializer lowers to the shim helper,

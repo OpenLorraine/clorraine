@@ -153,7 +153,9 @@ fn check_no_effects(function: &str, at: &dyn Fn() -> String, value: &Value) -> R
 /// index or division/remainder, or float-to-integer conversion.
 fn check_pure(function: &str, at: &dyn Fn() -> String, value: &Value) -> Result<(), Violation> {
     match &value.kind {
-        ValueKind::Place(_)
+        ValueKind::SizeOf(_)
+        | ValueKind::OffsetOf { .. }
+        | ValueKind::Place(_)
         | ValueKind::Int(_)
         | ValueKind::Float(_)
         | ValueKind::Char(_)

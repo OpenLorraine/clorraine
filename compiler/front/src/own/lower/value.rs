@@ -1036,7 +1036,31 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         IntrinsicArg::Type(written) => type_arg = Some(self.resolve(written)),
                     }
                 }
-                if crate::ffi::is_volatile_intrinsic(name) {
+                let kind = if name == "sizeof" {
+                    match type_arg.clone() {
+                        Some(ty) => ValueKind::SizeOf(ty),
+                        None => ValueKind::Int(0),
+                    }
+                } else if name == "offsetof" {
+                    match type_arg.clone() {
+                        Some(ty) => ValueKind::OffsetOf {
+                            ty,
+                            field: values
+                                .first()
+                                .and_then(|value| match &value.kind {
+                                    ValueKind::Path(path) => path.last().cloned(),
+                                    ValueKind::Place(place) => match &place.base {
+                                        crate::ir::PlaceBase::Local(name)
+                                        | crate::ir::PlaceBase::Param(name) => Some(name.clone()),
+                                        _ => None,
+                                    },
+                                    _ => None,
+                                })
+                                .unwrap_or_default(),
+                        },
+                        None => ValueKind::Int(0),
+                    }
+                } else if crate::ffi::is_volatile_intrinsic(name) {
                     let callee = match name.as_str() {
                         "readVolatile8" => "cl_volatile_read8",
                         "readVolatile16" => "cl_volatile_read16",
@@ -1058,7 +1082,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         args: values,
                         type_arg,
                     }
-                }
+                };
+                kind
             }
             ExprKind::Template(pieces) => {
                 ValueKind::Template(self.lower_template_pieces(pieces))

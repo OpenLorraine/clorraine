@@ -245,7 +245,9 @@ impl Slots<'_, '_> {
             }
             ValueKind::IsNaN(inner) => self.collect_materialized(inner),
             ValueKind::Materialize { value: inner, .. } => self.collect_materialized(inner),
-            ValueKind::Place(_)
+            ValueKind::SizeOf(_)
+            | ValueKind::OffsetOf { .. }
+            | ValueKind::Place(_)
             | ValueKind::Int(_)
             | ValueKind::Float(_)
             | ValueKind::Char(_)

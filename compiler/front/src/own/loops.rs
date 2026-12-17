@@ -639,7 +639,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.materialize_owned_calls(arg);
                 }
             }
-            ValueKind::Place(_)
+            ValueKind::SizeOf(_)
+            | ValueKind::OffsetOf { .. }
+            | ValueKind::Place(_)
             | ValueKind::Int(_)
             | ValueKind::Float(_)
             | ValueKind::Char(_)

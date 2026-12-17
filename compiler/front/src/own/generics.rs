@@ -1011,6 +1011,9 @@ fn value_mentions_type_param(value: &Value) -> bool {
             ValuePiece::Literal(_) => false,
             ValuePiece::Placeholder { value, .. } => value_mentions_type_param(value),
         }),
+        ValueKind::SizeOf(ty) | ValueKind::OffsetOf { ty, .. } => {
+            super::lower::mentions_type_param(ty)
+        }
         ValueKind::Intrinsic { args, type_arg, .. } => {
             type_arg.iter().any(super::lower::mentions_type_param)
                 || args.iter().any(value_mentions_type_param)
@@ -1481,12 +1484,16 @@ fn walk_value(
     // A written type argument names concrete types of its own: `sizeof(T[])`
     // at a `Wrap<i32>` instance names the struct inside the view, so the
     // instance is recorded even when no local or parameter spells it.
-    if let ValueKind::Intrinsic {
-        type_arg: Some(ty), ..
-    } = &value.kind
-    {
-        record_struct_type(&substitute(ty, bindings), sema, mono);
-        record_box_type(&substitute(ty, bindings), mono);
+    match &value.kind {
+        ValueKind::Intrinsic {
+            type_arg: Some(ty), ..
+        }
+        | ValueKind::SizeOf(ty)
+        | ValueKind::OffsetOf { ty, .. } => {
+            record_struct_type(&substitute(ty, bindings), sema, mono);
+            record_box_type(&substitute(ty, bindings), mono);
+        }
+        _ => {}
     }
     match &value.kind {
         ValueKind::DiscardThen { effects, value } => {
@@ -1570,7 +1577,9 @@ fn walk_value(
                 walk_value(arg, bindings, function, program, sema, mono, enclosing);
             }
         }
-        ValueKind::Place(_)
+        ValueKind::SizeOf(_)
+        | ValueKind::OffsetOf { .. }
+        | ValueKind::Place(_)
         | ValueKind::Int(_)
         | ValueKind::Float(_)
         | ValueKind::Char(_)

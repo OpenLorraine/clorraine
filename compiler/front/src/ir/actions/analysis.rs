@@ -253,7 +253,9 @@ pub(super) fn value_reads_with(
         ValueKind::ClosureCall { callable, args } => {
             value_reads_with(callable, matches, temps) || args.iter().any(|arg| value_reads_with(arg, matches, temps))
         }
-        ValueKind::Int(_)
+        ValueKind::SizeOf(_)
+        | ValueKind::OffsetOf { .. }
+        | ValueKind::Int(_)
         | ValueKind::Float(_)
         | ValueKind::Char(_)
         | ValueKind::Bool(_)

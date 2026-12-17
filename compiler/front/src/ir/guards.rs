@@ -140,7 +140,9 @@ pub fn value_needs_guards(value: &Value) -> bool {
         ValueKind::ClosureCall { callable, args } => {
             value_needs_guards(callable) || args.iter().any(value_needs_guards)
         }
-        ValueKind::Place(_)
+        ValueKind::SizeOf(_)
+        | ValueKind::OffsetOf { .. }
+        | ValueKind::Place(_)
         | ValueKind::Int(_)
         | ValueKind::Float(_)
         | ValueKind::Char(_)
