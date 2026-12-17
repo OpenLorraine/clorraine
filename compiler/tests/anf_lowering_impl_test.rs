@@ -1835,3 +1835,75 @@ func main(): i32 { return p.x + xs[1]; }
     let init = function_body(&c, "static void cl_init_impl_anfinitaggplace(void)");
     assert!(init.contains("cl_impl_anfinitaggplace_p = (ClP){ cl_impl_anfinitaggplace_a, (i32)((u32)cl_impl_anfinitaggplace_b + (u32)1) };"), "{init}");
 }
+
+/// A module initializer that reads a later-declared global is ordered after
+/// that provider in the IR initializer function.
+#[test]
+fn should_order_ir_module_initializers_by_dependency() {
+    let source = r#"module impl.anfinitorder;
+let a: i32 = b + 1;
+let b: i32 = 4;
+struct Holder { g: func(i32): i32; }
+func qf(x: i32): i32 { return x + 30; }
+let holder: Holder = Holder { g: qf };
+func main(): i32 { return a + holder.g(5); }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinitorder")
+            .expect("the dependency-ordered initializer lowers to an IR function");
+        let entry = &function.blocks[function.entry];
+        let names: Vec<&str> = entry
+            .statements
+            .iter()
+            .filter_map(|instr| match &instr.statement {
+                clc::ir::Statement::Assign {
+                    target:
+                        clc::ir::Place {
+                            base: clc::ir::PlaceBase::Global(id),
+                            ..
+                        },
+                    ..
+                } => Some(id.name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names, vec!["b", "a", "holder"]);
+    });
+    let scratch = ScratchDir::new("initorder");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitorder(void)");
+    let b_at = init.find("cl_impl_anfinitorder_b = 4;").expect("b store");
+    let a_at = init.find("cl_impl_anfinitorder_a = ").expect("a store");
+    assert!(b_at < a_at, "the provider initializes before its reader:\n{init}");
+    assert!(init.contains("cl_impl_anfinitorder_qf"), "the function value names its symbol:\n{init}");
+}

@@ -48,6 +48,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if entries.is_empty() {
             return None;
         }
+        let entries = self.order_initializer_entries(entries);
         let scope = self.push_scope(module.decl_span);
         for (name, value, ty) in entries {
             self.current_span = value.span;
@@ -271,12 +272,54 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if self.simple_value(expr, false, allow_calls) {
             return true;
         }
-        if !self.simple_value(expr, true, false) || !self.simple_duplicable_result(expr) {
-            return false;
+        self.simple_value(expr, true, false) && self.simple_duplicable_result(expr)
+    }
+
+    /// Orders the module's initializer entries the way the emitter's
+    /// dependency walk does: a binding that reads a later-declared binding
+    /// runs after it, with declaration order breaking ties and a legal
+    /// `const`-only cycle falling back to the remaining declaration order.
+    fn order_initializer_entries(
+        &self,
+        entries: Vec<(String, &'a Expr, Ty)>,
+    ) -> Vec<(String, &'a Expr, Ty)> {
+        let module = self.module;
+        if entries.len() < 2 {
+            return entries;
         }
-        !self.recorded_ty(expr).is_some_and(|ty| {
-            matches!(ty.kind, TyKind::Func(_) | TyKind::Closure(_))
-        })
+        let index: std::collections::BTreeMap<&str, usize> = entries
+            .iter()
+            .enumerate()
+            .map(|(position, (name, _, _))| (name.as_str(), position))
+            .collect();
+        let mut reads: Vec<std::collections::BTreeSet<usize>> =
+            vec![std::collections::BTreeSet::new(); entries.len()];
+        for (position, (_, value, _)) in entries.iter().enumerate() {
+            for (read_module, name) in crate::init_graph::global_reads(self.loaded, module, value) {
+                if read_module != module.name {
+                    continue;
+                }
+                if let Some(&source) = index.get(name.as_str()) {
+                    if source != position {
+                        reads[position].insert(source);
+                    }
+                }
+            }
+        }
+        let mut done = vec![false; entries.len()];
+        let mut remaining: Vec<Option<(String, &'a Expr, Ty)>> =
+            entries.into_iter().map(Some).collect();
+        let mut order = Vec::with_capacity(remaining.len());
+        for _ in 0..remaining.len() {
+            let pick = (0..remaining.len())
+                .filter(|position| !done[*position])
+                .find(|position| reads[*position].iter().all(|source| done[*source]))
+                .or_else(|| (0..remaining.len()).find(|position| !done[*position]))
+                .expect("an unfinished entry is either ready or part of a cycle");
+            done[pick] = true;
+            order.push(remaining[pick].take().expect("each entry is taken once"));
+        }
+        order
     }
 
     /// True when a member or index base names module-level storage directly,
