@@ -2091,3 +2091,45 @@ func main(): i32 { return v; }
         )));
     });
 }
+
+/// Move statements created in an IR initializer body are recorded as
+/// `InitMove` facts on the initializer plan with a stable lookup key.
+#[test]
+fn should_record_initializer_move_facts_for_ir_moves() {
+    let source = r#"module impl.anfinitmovefacts;
+import { String, stringOf } from std.text;
+func consume(take xs: String): i32 { return i32(len(xs)); }
+let width: i32 = consume(stringOf("abc"));
+func main(): i32 { return width; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let plan = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
+        let init_plan = plan
+            .initializers()
+            .iter()
+            .find(|plan| plan.module == "impl.anfinitmovefacts" && plan.global == "width")
+            .expect("the initializer plan exists");
+        let facts: Vec<&actions::InitMove> = init_plan.moves().collect();
+        assert!(!facts.is_empty(), "the IR move records an InitMove fact");
+        let fact = facts[0];
+        assert!(fact.slot.is_some(), "the move has a slot identity");
+        assert_eq!(init_plan.move_at(fact.occurrence, fact.slot.as_ref()), Some(fact));
+        assert!(matches!(
+            fact.source,
+            actions::MoveSource::Temp(_) | actions::MoveSource::Place(_)
+        ));
+        assert!(matches!(fact.strategy, actions::MoveStrategy::Direct));
+    });
+}

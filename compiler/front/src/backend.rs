@@ -407,6 +407,11 @@ pub fn text_form(ty: &crate::types::Ty) -> crate::ir::TextForm {
     pub use crate::ir::actions::InitSave;
     pub use crate::ir::actions::InitSlot;
     pub use crate::ir::actions::InitializerPlan;
+    pub use crate::ir::actions::MoveStrategy;
+    pub use crate::ir::actions::MoveSource;
+    pub use crate::ir::actions::InitMove;
+    pub use crate::ir::actions::ConditionalForm;
+    pub use crate::ir::actions::AliasCapture;
     pub use crate::ir::actions::Occurrence;
     pub use crate::ir::actions::Operation;
     pub use crate::ir::actions::ParameterForm;

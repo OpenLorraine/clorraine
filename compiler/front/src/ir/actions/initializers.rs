@@ -29,6 +29,7 @@ mod kept;
 mod type_args;
 mod walk;
 
+use super::moves::{InitMove, MoveSource, MoveStrategy};
 use super::recipes::{self, RecipeId, RecipeTable};
 use crate::ast::{Expr, ExprKind, Item, Mode};
 use crate::load::{Loaded, Module};
@@ -231,6 +232,7 @@ pub struct InitializerPlan {
     bound: Vec<u32>,
     emptyings: Vec<InitEmptying>,
     type_args: Vec<(Span, Vec<Ty>)>,
+    moves: BTreeMap<(u32, Option<SlotId>), InitMove>,
 }
 
 impl InitializerPlan {
@@ -239,6 +241,17 @@ impl InitializerPlan {
     /// checker keys its expression records by).
     pub fn occurrence_number(&self, expression: usize) -> Option<u32> {
         self.numbers.get(&expression).copied()
+    }
+
+    /// The move fact recorded for an initializer occurrence or owner slot,
+    /// when the initializer lowering emitted a move for it.
+    pub fn move_at(&self, occurrence: u32, slot: Option<&SlotId>) -> Option<&InitMove> {
+        self.moves.get(&(occurrence, slot.cloned()))
+    }
+
+    /// Every move fact the initializer plan holds, in key order.
+    pub fn moves(&self) -> std::collections::btree_map::Values<'_, (u32, Option<SlotId>), InitMove> {
+        self.moves.values()
     }
 
     /// The type arguments the call at `call` instantiates its generic callee
@@ -403,6 +416,7 @@ pub(super) fn plan(
 ) -> Result<Planned, super::PlanningError> {
     let mut initializers = Vec::new();
     let mut modules = Vec::new();
+    let ir_moves = initializer_ir_moves(ownership);
     for module_name in module_order(loaded) {
         let Some(module) = loaded.module(&module_name) else {
             continue;
@@ -445,6 +459,10 @@ pub(super) fn plan(
             let kept = kept::positions(sema, &module.name, &name, &global, value);
             let type_args = type_args::inferred(loaded, sema, module, value);
             let numbers = preorder(value);
+            let moves = ir_moves
+                .get(&(module.name.clone(), name.clone()))
+                .cloned()
+                .unwrap_or_default();
             initializers.push(InitializerPlan {
                 numbered: numbers.iter().map(|(expression, number)| (*number, *expression)).collect(),
                 numbers,
@@ -465,12 +483,93 @@ pub(super) fn plan(
                 bound,
                 emptyings,
                 type_args,
+                moves,
             });
         }
         survivors.reverse();
         modules.push((module.name.clone(), survivors));
     }
     Ok(Planned { initializers, modules })
+}
+
+/// Collects move facts from the IR initializer bodies that were lowered
+/// for migrated modules. Each move statement before a global store belongs
+/// to that global's initializer plan and is keyed by the root occurrence
+/// (zero) and a synthetic slot numbered in move order.
+fn initializer_ir_moves(
+    ownership: &OwnershipOutput,
+) -> BTreeMap<(String, String), BTreeMap<(u32, Option<SlotId>), InitMove>> {
+    use crate::ir::{PlaceBase, Statement, Value, ValueKind};
+
+    fn source_of_value(value: &Value) -> Option<MoveSource> {
+        match &value.kind {
+            ValueKind::Place(place) => Some(MoveSource::Place(place.clone())),
+            ValueKind::Temp(temp) => Some(MoveSource::Temp(*temp)),
+            _ => None,
+        }
+    }
+
+    let mut result: BTreeMap<(String, String), BTreeMap<(u32, Option<SlotId>), InitMove>> =
+        BTreeMap::new();
+    for (module, function) in &ownership.initializer_functions {
+        let mut pending: Vec<(MoveSource, Vec<MoveSource>, MoveStrategy)> = Vec::new();
+        let mut per_global: BTreeMap<String, Vec<(MoveSource, Vec<MoveSource>, MoveStrategy)>> =
+            BTreeMap::new();
+        for block in &function.blocks {
+            for instr in &block.statements {
+                match &instr.statement {
+                    Statement::MoveOut { place } => {
+                        let source = MoveSource::Place(place.clone());
+                        pending.push((source.clone(), vec![source], MoveStrategy::Direct));
+                    }
+                    Statement::MoveOutValue { value } => {
+                        if let Some(source) = source_of_value(value) {
+                            pending.push((source.clone(), vec![source], MoveStrategy::Direct));
+                        }
+                    }
+                    Statement::Move { source, .. } => {
+                        let source = MoveSource::Place(source.clone());
+                        pending.push((source.clone(), vec![source], MoveStrategy::CopyThenEmpty));
+                    }
+                    Statement::Assign { target, .. }
+                        if matches!(&target.base, PlaceBase::Global(id) if id.module == *module) =>
+                    {
+                        if let PlaceBase::Global(id) = &target.base {
+                            if !pending.is_empty() {
+                                per_global
+                                    .entry(id.name.clone())
+                                    .or_default()
+                                    .append(&mut pending);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for (global, moves) in per_global {
+            let mut facts = BTreeMap::new();
+            for (index, (source, empties, strategy)) in moves.into_iter().enumerate() {
+                let slot = SlotId {
+                    module: module.clone(),
+                    global: global.clone(),
+                    occurrence: 0,
+                    slot: index as u32,
+                };
+                let fact = InitMove {
+                    occurrence: 0,
+                    slot: Some(slot.clone()),
+                    source,
+                    empties,
+                    alias: None,
+                    strategy,
+                };
+                facts.insert((0, Some(slot)), fact);
+            }
+            result.insert((module.clone(), global), facts);
+        }
+    }
+    result
 }
 
 /// The type sema gave an expression, unknown when it gave none.
