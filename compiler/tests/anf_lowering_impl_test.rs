@@ -1772,3 +1772,66 @@ func main(): i32 { return i32(len(text)); }
         "{init}"
     );
 }
+
+/// Copyable place reads and computed values inside struct and array literal
+/// module initializers lower through the IR initializer path.
+#[test]
+fn should_lower_aggregate_place_reads_in_module_initializers_to_ir() {
+    let source = r#"module impl.anfinitaggplace;
+struct P { x: i32; y: i32; }
+let a: i32 = 3;
+let b: i32 = 4;
+let p: P = P { x: a, y: b + 1 };
+let xs: i32[2] = [a, b + 1];
+func main(): i32 { return p.x + xs[1]; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinitaggplace")
+            .expect("the aggregate place initializer lowers to an IR function");
+        let entry = &function.blocks[function.entry];
+        assert!(entry.statements.iter().any(|instr| matches!(
+            &instr.statement,
+            clc::ir::Statement::Assign { value, .. }
+                if matches!(value.kind, ValueKind::StructLit { .. })
+        )));
+        assert!(entry.statements.iter().any(|instr| matches!(
+            &instr.statement,
+            clc::ir::Statement::Assign { value, .. }
+                if matches!(value.kind, ValueKind::ArrayLit { .. })
+        )));
+    });
+    let scratch = ScratchDir::new("initaggplace");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitaggplace(void)");
+    assert!(init.contains("cl_impl_anfinitaggplace_p = (ClP){ cl_impl_anfinitaggplace_a, (i32)((u32)cl_impl_anfinitaggplace_b + (u32)1) };"), "{init}");
+}

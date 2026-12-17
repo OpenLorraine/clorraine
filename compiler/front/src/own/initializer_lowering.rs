@@ -252,17 +252,31 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             ExprKind::StructLiteral { fields, .. } => fields
                 .iter()
-                .all(|field| self.simple_value(&field.value, false, allow_calls)),
+                .all(|field| self.simple_aggregate_element(&field.value, allow_calls)),
             ExprKind::ArrayLiteral { elements, fill } => {
                 elements
                     .iter()
-                    .all(|element| self.simple_value(element, false, allow_calls))
+                    .all(|element| self.simple_aggregate_element(element, allow_calls))
                     && fill
                         .as_deref()
-                        .is_none_or(|fill| self.simple_value(fill, false, allow_calls))
+                        .is_none_or(|fill| self.simple_aggregate_element(fill, allow_calls))
             }
             _ => false,
         }
+    }
+
+    /// True for an aggregate field or element: a side-effect-free value that
+    /// either reads no places or reads only copyable, non-callable storage.
+    fn simple_aggregate_element(&self, expr: &Expr, allow_calls: bool) -> bool {
+        if self.simple_value(expr, false, allow_calls) {
+            return true;
+        }
+        if !self.simple_value(expr, true, false) || !self.simple_duplicable_result(expr) {
+            return false;
+        }
+        !self.recorded_ty(expr).is_some_and(|ty| {
+            matches!(ty.kind, TyKind::Func(_) | TyKind::Closure(_))
+        })
     }
 
     /// True when a member or index base names module-level storage directly,
