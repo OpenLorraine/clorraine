@@ -19,31 +19,25 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         for item in &module.items {
             match item {
                 Item::GlobalLet(decl) => {
-                    if !self.simple_initializer(&decl.value) {
-                        return None;
-                    }
                     let ty = self
                         .sema
                         .table
                         .global(&module.name, &decl.name)
                         .cloned()
                         .unwrap_or_else(Ty::unknown);
-                    if ty.is_unknown() {
+                    if ty.is_unknown() || !self.simple_initializer_for(&decl.value, &ty) {
                         return None;
                     }
                     entries.push((decl.name.clone(), &decl.value, ty));
                 }
                 Item::GlobalConst(decl) => {
-                    if !self.simple_initializer(&decl.value) {
-                        return None;
-                    }
                     let ty = self
                         .sema
                         .table
                         .global(&module.name, &decl.name)
                         .cloned()
                         .unwrap_or_else(Ty::unknown);
-                    if ty.is_unknown() {
+                    if ty.is_unknown() || !self.simple_initializer_for(&decl.value, &ty) {
                         return None;
                     }
                     entries.push((decl.name.clone(), &decl.value, ty));
@@ -102,8 +96,48 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// produce only a value in the IR body. Struct and array literals are
     /// allowed when their fields and elements use those same pure forms
     /// without place reads, so their stores cannot move an existing owner.
-    fn simple_initializer(&self, expr: &Expr) -> bool {
+    fn simple_initializer_for(&self, expr: &Expr, target: &Ty) -> bool {
+        if matches!(&expr.kind, ExprKind::Template(pieces)
+            if pieces.iter().any(|piece| matches!(piece, TemplatePiece::Placeholder(_))))
+        {
+            let view_target = matches!(target.kind, TyKind::Str | TyKind::StaticStr)
+                || matches!(&target.kind, TyKind::Handle(name) if name == "String");
+            return view_target && self.simple_placeholder_template(expr);
+        }
         self.simple_value(expr, true, true)
+    }
+
+    /// True when a template with placeholders uses only copyable scalar
+    /// placeholders that need no owned part copy or intermediate statement.
+    fn simple_placeholder_template(&self, expr: &Expr) -> bool {
+        let ExprKind::Template(pieces) = &expr.kind else {
+            return false;
+        };
+        let mut placeholders = 0usize;
+        for piece in pieces {
+            let TemplatePiece::Placeholder(inner) = piece else {
+                continue;
+            };
+            placeholders += 1;
+            let Some(ty) = self.recorded_ty(inner) else {
+                return false;
+            };
+            let string_like = ty.is_param()
+                || ty.is_unknown()
+                || matches!(ty.kind, TyKind::Str | TyKind::StaticStr)
+                || matches!(&ty.kind, TyKind::Handle(name) if name == "String");
+            if string_like
+                || ty.is_fixed_array()
+                || !self.sema.table.duplicable(&ty)
+                || !self.simple_value(inner, true, false)
+            {
+                return false;
+            }
+        }
+        placeholders > 0
+            && self
+                .recorded_ty(expr)
+                .is_some_and(|ty| matches!(&ty.kind, TyKind::Handle(name) if name == "String"))
     }
 
     /// Whether `expr` is a simple initializer, optionally rejecting place

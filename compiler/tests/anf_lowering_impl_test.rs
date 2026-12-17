@@ -1349,3 +1349,59 @@ func main(): i32 { return i32(count + width); }
         "{init}"
     );
 }
+
+/// A module initializer template with simple scalar placeholders lowers to
+/// the IR template value with its planned placeholder forms.
+#[test]
+fn should_lower_scalar_placeholder_template_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitplaceholder;
+let n: i32 = 7;
+let text: str = $"value {n}";
+func main(): i32 { return i32(len(text)); }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinitplaceholder")
+            .expect("the placeholder template initializer lowers to an IR function");
+        let entry = &function.blocks[function.entry];
+        assert!(entry.statements.iter().any(|instr| matches!(
+            &instr.statement,
+            clc::ir::Statement::Assign { value, .. }
+                if matches!(value.kind, ValueKind::Template(_))
+        )));
+    });
+    let scratch = ScratchDir::new("initplaceholder");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitplaceholder(void)");
+    assert!(init.contains("cl_str_part_i32((i32)(cl_impl_anfinitplaceholder_n))"), "{init}");
+    assert!(init.contains("cl_string_concat("), "{init}");
+}
