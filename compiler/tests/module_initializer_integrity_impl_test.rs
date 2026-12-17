@@ -488,20 +488,26 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("memberrelease", source);
+    assert_contains("memberrelease", &emitted, "ClBox __cl_tmp0 = {0};");
     assert_contains(
         "memberrelease",
         &emitted,
-        "ClBox __cl_itmp0 = cl_spec_mii_impl_memberrelease_mkBox();",
+        "__cl_tmp0 = cl_spec_mii_impl_memberrelease_mkBox();",
     );
     assert_contains(
         "memberrelease",
         &emitted,
-        "cl_spec_mii_impl_memberrelease_g = __cl_itmp0.count;",
+        "cl_spec_mii_impl_memberrelease_g = __cl_tmp0.count;",
     );
-    assert_contains(
-        "memberrelease",
-        &emitted,
-        "if (__cl_itmp0.name) { FreeString(__cl_itmp0.name); }",
+    let after_store = emitted
+        .split("cl_spec_mii_impl_memberrelease_g = __cl_tmp0.count;")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}\n").next())
+        .expect("the member store is emitted inside the init function");
+    assert!(
+        after_store.contains("if (__cl_tmp0.name) { FreeString(__cl_tmp0.name); }")
+            && after_store.contains("__cl_tmp0.name = NULL;"),
+        "memberrelease: the projected root's owned field is freed after the store:\n{after_store}"
     );
 }
 

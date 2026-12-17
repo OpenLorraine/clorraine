@@ -59,6 +59,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     || self.is_lend_capable_ty(&value_ty)
                     || self.full_expression_carries_view(value));
             let lowered = self.lower_value(value);
+            let lowered = self.bind_member_receiver(lowered);
             let target = Place::global(ir::GlobalId::new(&module.name, &name)).with_type(ty);
             self.emit(Statement::Assign {
                 target,
@@ -261,8 +262,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             ExprKind::Member { base, .. } => {
                 allow_places
-                    && self.simple_place_root(base)
                     && self.simple_duplicable_result(expr)
+                    && (self.simple_place_root(base)
+                        || (allow_calls && self.simple_owned_call(base, allow_places)))
             }
             ExprKind::Index { base, index } => {
                 allow_places
