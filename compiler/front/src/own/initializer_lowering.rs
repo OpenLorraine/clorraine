@@ -211,6 +211,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 type_args,
                 args,
             } => {
+                if self.simple_view_intrinsic_call(callee, type_args, args, allow_places) {
+                    return true;
+                }
                 allow_calls
                     && self.simple_direct_call(expr, callee, type_args, args, allow_places)
             }
@@ -258,6 +261,72 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 && !ty.is_void()
                 && !ty.is_fixed_array()
                 && self.sema.table.duplicable(&ty)
+        })
+    }
+
+    /// True when a call resolves to the `slice`, `rawSlice`, or `rawStr`
+    /// compiler intrinsic with simple value arguments and no shadowing user
+    /// declaration.
+    fn simple_view_intrinsic_call(
+        &self,
+        callee: &Expr,
+        type_args: &[crate::ast::Type],
+        args: &[Arg],
+        allow_places: bool,
+    ) -> bool {
+        let _ = type_args;
+        let Some(written) = self.callee_name(callee) else {
+            return false;
+        };
+        let resolved = if written.contains('.') {
+            written.clone()
+        } else {
+            self.module
+                .import(&written)
+                .filter(|binding| !binding.poisoned)
+                .map(|binding| binding.original.clone())
+                .unwrap_or_else(|| written.clone())
+        };
+        let name = resolved
+            .rsplit_once('.')
+            .map(|(_, simple)| simple.to_owned())
+            .unwrap_or_else(|| resolved.clone());
+        if !matches!(name.as_str(), "slice" | "rawSlice" | "rawStr") {
+            return false;
+        }
+        for candidate in [&written, &resolved] {
+            if matches!(
+                self.resolved_callee(candidate),
+                Some(Callee::User(_)) | Some(Callee::Ffi(_))
+            ) {
+                return false;
+            }
+        }
+        if let Some(field_ty) = self.callee_field_type(callee) {
+            if matches!(field_ty.kind, TyKind::Func(_) | TyKind::Param(_)) {
+                return false;
+            }
+        }
+        if self.func_binding_callee(callee).is_some_and(|id| {
+            matches!(self.bindings[id].ty.kind, TyKind::Func(_) | TyKind::Param(_))
+        }) {
+            return false;
+        }
+        if self
+            .value_callee_global_type(callee)
+            .is_some_and(|ty| matches!(ty.kind, TyKind::Func(_) | TyKind::Param(_)))
+        {
+            return false;
+        }
+        if self
+            .recorded_ty(callee)
+            .is_some_and(|ty| matches!(ty.kind, TyKind::Func(_) | TyKind::Param(_)))
+        {
+            return false;
+        }
+        args.iter().all(|arg| {
+            matches!(arg.marker, Mode::None)
+                && self.simple_value(&arg.value, allow_places, false)
         })
     }
 

@@ -1405,3 +1405,61 @@ func main(): i32 { return i32(len(text)); }
     assert!(init.contains("cl_str_part_i32((i32)(cl_impl_anfinitplaceholder_n))"), "{init}");
     assert!(init.contains("cl_string_concat("), "{init}");
 }
+
+/// A simple `rawSlice` view-builder module initializer lowers into the IR
+/// initializer body.
+#[test]
+fn should_lower_slice_view_intrinsic_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitview;
+let view: u8[] = unsafe std.mem.rawSlice(raw u8(0), 2);
+func main(): i32 { return i32(len(view)) - 2; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinitview")
+            .expect("the slice initializer lowers to an IR function");
+        let entry = &function.blocks[function.entry];
+        assert!(entry.statements.iter().any(|instr| matches!(
+            &instr.statement,
+            clc::ir::Statement::Assign { value, .. }
+                if matches!(value.kind, ValueKind::RawView { .. })
+        )));
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let plan = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
+        assert!(plan.initializer_body("impl.anfinitview").is_some());
+    });
+    let scratch = ScratchDir::new("initview");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitview(void)");
+    assert!(init.contains("cl_impl_anfinitview_view"), "{init}");
+}
