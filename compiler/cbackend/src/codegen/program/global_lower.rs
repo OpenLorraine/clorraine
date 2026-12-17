@@ -263,10 +263,36 @@ impl<'a> Emitter<'a> {
                         }
                     }
                 }
-                ValueKind::Intrinsic {
-                    name: name.clone(),
-                    args: values,
-                    type_arg,
+                if matches!(
+                    name.as_str(),
+                    "readVolatile8"
+                        | "readVolatile16"
+                        | "readVolatile32"
+                        | "writeVolatile8"
+                        | "writeVolatile16"
+                        | "writeVolatile32"
+                ) {
+                    let callee = match name.as_str() {
+                        "readVolatile8" => "cl_volatile_read8",
+                        "readVolatile16" => "cl_volatile_read16",
+                        "readVolatile32" => "cl_volatile_read32",
+                        "writeVolatile8" => "cl_volatile_write8",
+                        "writeVolatile16" => "cl_volatile_write16",
+                        "writeVolatile32" => "cl_volatile_write32",
+                        _ => name.as_str(),
+                    };
+                    ValueKind::Call {
+                        callee: callee.to_owned(),
+                        type_args: Vec::new(),
+                        args: values,
+                        receiver: None,
+                    }
+                } else {
+                    ValueKind::Intrinsic {
+                        name: name.clone(),
+                        args: values,
+                        type_arg,
+                    }
                 }
             }
             ExprKind::Template(pieces) => ValueKind::Template(

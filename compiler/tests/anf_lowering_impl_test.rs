@@ -319,6 +319,45 @@ func main(): i32 {
     assert!(trap > 0 && trap < else_at, "the bounds trap sits in its test branch:\n{main}");
 }
 
+/// A volatile intrinsic in a module initializer lowers to the shim helper,
+/// not to an unresolved backend intrinsic value.
+#[test]
+fn should_lower_a_volatile_read_in_a_module_initializer_to_the_shim_helper() {
+    let source = r#"module impl.anfvolinit;
+const R8: raw u8 = raw u8(0x00DFF006);
+let g: u8 = unsafe readVolatile8(R8);
+func main(): i32 {
+    if (false) { return i32(g); }
+    return 0;
+}
+"#;
+    let scratch = ScratchDir::new("volinit");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfvolinit(void)");
+    assert!(
+        init.contains("cl_volatile_read8("),
+        "the initializer calls the volatile shim helper:\n{init}"
+    );
+}
+
 /// Extracts one C function body from the emitted translation unit.
 fn function_body(c: &str, signature: &str) -> String {
     let mut search = 0usize;
