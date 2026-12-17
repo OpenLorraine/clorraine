@@ -175,8 +175,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             ExprKind::Binary { op, left, right } => {
                 !matches!(op, BinaryOp::Div | BinaryOp::Rem)
-                    && self.simple_value(left, allow_places, allow_calls)
-                    && self.simple_value(right, allow_places, allow_calls)
+                    && self.simple_value(left, allow_places, false)
+                    && self.simple_value(right, allow_places, false)
             }
             ExprKind::Conditional {
                 condition,
@@ -425,7 +425,51 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         args: &[Arg],
         allow_places: bool,
     ) -> bool {
-        self.simple_user_call(expr, callee, type_args, args, allow_places, true)
+        self.simple_user_call(expr, callee, type_args, args, allow_places, true, true)
+    }
+
+    /// True for a flat owned user call: a non-generic function whose
+    /// parameters are unmarked and whose arguments are themselves simple
+    /// non-owned values. Used for top-level lend arguments so nested owned
+    /// chains stay on the legacy path and keep #110's recorded leak.
+    fn simple_owned_call_flat(&self, expr: &Expr, allow_places: bool) -> bool {
+        let ExprKind::Call {
+            callee,
+            type_args,
+            args,
+        } = &expr.kind
+        else {
+            return false;
+        };
+        if !allow_places
+            || !type_args.is_empty()
+            || self.sema.type_casts.contains(&(expr as *const Expr as usize))
+            || matches!(callee.kind, ExprKind::Member { .. })
+            || self.is_dot_call(callee)
+        {
+            return false;
+        }
+        let Some(name) = self.callee_name(callee) else {
+            return false;
+        };
+        let Some(Callee::User(decl)) = self.resolved_callee(&name) else {
+            return false;
+        };
+        if !decl.type_params.is_empty()
+            || args.len() != decl.params.len()
+            || decl.params.iter().any(|param| param.mode != Mode::None)
+            || self.sema.hook_calls.contains_key(&(expr as *const Expr as usize))
+        {
+            return false;
+        }
+        if !args.iter().all(|arg| {
+            matches!(arg.marker, Mode::None)
+                && self.simple_call_argument(&arg.value, allow_places)
+        }) {
+            return false;
+        }
+        self.recorded_ty(expr)
+            .is_some_and(|ty| !ty.is_unknown() && self.owns_drop(&ty))
     }
 
     /// True for a call through a `func`-typed struct/global field with a
@@ -473,6 +517,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         && self.simple_duplicable_result(&arg.value))
             } else {
                 self.simple_call_argument(&arg.value, allow_places)
+                    || (param.mode == Mode::None
+                        && self.simple_owned_call_flat(&arg.value, allow_places))
             }
         }) {
             return false;
@@ -498,7 +544,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         {
             return false;
         }
-        if !self.simple_user_call(expr, callee, type_args, args, allow_places, false) {
+        if !self.simple_user_call(expr, callee, type_args, args, allow_places, false, false) {
             return false;
         }
         self.recorded_ty(expr)
@@ -515,6 +561,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         args: &[Arg],
         allow_places: bool,
         require_duplicable_result: bool,
+        allow_owned_none_argument: bool,
     ) -> bool {
         if !allow_places || !type_args.is_empty() {
             return false;
@@ -550,6 +597,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         && self.simple_duplicable_result(&arg.value))
             } else {
                 self.simple_call_argument(&arg.value, allow_places)
+                    || (param.mode == Mode::None
+                        && allow_owned_none_argument
+                        && self.simple_owned_call_flat(&arg.value, allow_places))
             }
         }) {
             return false;

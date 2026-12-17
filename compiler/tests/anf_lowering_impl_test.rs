@@ -1966,3 +1966,40 @@ func main(): i32 { return g; }
     assert!(init.contains("cl_std_text_stringOf(cl_str(\"abc\"))"), "{init}");
     assert!(init.contains("cl_impl_anfinitfieldcall_h"), "{init}");
 }
+
+/// A lend argument's owned temporary in a module initializer binds to an
+/// owner local and releases after the call on the IR path.
+#[test]
+fn should_lower_lend_argument_call_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitlend;
+import { String, stringOf } from std.text;
+func first(xs: String): i32 { return i32(len(xs)); }
+let width: i32 = first(stringOf("abc"));
+func main(): i32 { return width; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinitlend")
+            .expect("the lend-call initializer lowers to an IR function");
+        let all: Vec<&clc::ir::Statement> = function
+            .blocks
+            .iter()
+            .flat_map(|block| block.statements.iter().map(|instr| &instr.statement))
+            .collect();
+        assert!(all.iter().any(|statement| matches!(
+            statement,
+            clc::ir::Statement::ReleaseTemp(_)
+        )));
+    });
+}

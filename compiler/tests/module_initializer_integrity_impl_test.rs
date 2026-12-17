@@ -602,17 +602,27 @@ func main(): i32 {
     assert_contains(
         "argrelease",
         &emitted,
-        "ClString __cl_itmp0 = cl_std_text_stringOf(cl_str(\"abc\"));",
+        "ClString __cl_owned0 = NULL;",
     );
     assert_contains(
         "argrelease",
         &emitted,
-        "cl_spec_mii_impl_argrelease_g = cl_spec_mii_impl_argrelease_first(__cl_itmp0);",
+        "__cl_owned0 = cl_std_text_stringOf(cl_str(\"abc\"));",
     );
     assert_contains(
         "argrelease",
         &emitted,
-        "if (__cl_itmp0) { FreeString(__cl_itmp0); }",
+        "cl_spec_mii_impl_argrelease_g = cl_spec_mii_impl_argrelease_first(__cl_owned0);",
+    );
+    let after_call = emitted
+        .split("cl_spec_mii_impl_argrelease_g = cl_spec_mii_impl_argrelease_first(__cl_owned0);")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}\n").next())
+        .expect("the lend call is emitted inside the init function");
+    assert!(
+        after_call.contains("if (__cl_owned0) { FreeString(__cl_owned0); }")
+            && after_call.contains("__cl_owned0 = NULL;"),
+        "argrelease: the owned temporary is released after the call:\n{after_call}"
     );
 }
 
