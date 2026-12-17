@@ -3203,3 +3203,56 @@ func main(): i32 { return x - 3; }
     assert!(init.contains("cl_impl_anfinitownedarith_x = "), "{init}");
     assert!(init.contains("FreeString("), "{init}");
 }
+
+/// A division with a call divisor at module level lowers through the IR
+/// initializer path with a single planned trap and one evaluation.
+#[test]
+fn should_lower_division_call_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitdivcall;
+let counter: i32 = 0;
+func next(): i32 { counter = counter + 1; return counter; }
+let d: i32 = 100 / next();
+func main(): i32 { return d - 100; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        assert!(
+            ownership
+                .initializer_functions
+                .contains_key("impl.anfinitdivcall"),
+            "the division call initializer lowers to an IR function"
+        );
+    });
+    let scratch = ScratchDir::new("initdivcall");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitdivcall(void)");
+    assert_eq!(init.matches("cl_trap(\"E11210\"").count(), 1, "{init}");
+    assert!(init.contains("cl_impl_anfinitdivcall_d = (100 / __cl_tmp0);"), "{init}");
+}

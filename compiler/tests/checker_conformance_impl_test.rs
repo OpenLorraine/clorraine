@@ -379,17 +379,21 @@ func main(): i32 {
     let emitted = emit_host("initdividend", source);
     assert_contains("initdividend",
         &emitted,
-        "i32 __cl_itmp0 = cl_spec_cc_impl_initdividend_d();",
+        "i32 __cl_tmp0 = 0;",
+    );
+    assert_contains("initdividend",
+        &emitted,
+        "__cl_tmp0 = cl_spec_cc_impl_initdividend_d();",
     );
     // A constant non-zero divisor has no zero or overflow hazard, so the
     // guard is omitted; the impure dividend is still stored once.
     assert!(
-        !emitted.contains("__cl_itmp0 == -2147483648"),
+        !emitted.contains("__cl_tmp0 == -2147483648"),
         "initdividend: a constant divisor must not emit the MIN guard"
     );
     assert_contains("initdividend",
         &emitted,
-        "cl_spec_cc_impl_initdividend_g = (__cl_itmp0 / 1);",
+        "cl_spec_cc_impl_initdividend_g = (__cl_tmp0 / 1);",
     );
     assert_eq!(count(&emitted, "cl_spec_cc_impl_initdividend_d();"), 1);
 }

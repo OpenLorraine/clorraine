@@ -1591,17 +1591,22 @@ fn should_add_no_pin_when_an_initializer_literal_is_stored_element_by_element() 
     assert_contains(
         tag,
         &body,
-        "    i32 __cl_itmp0 = cl_spec_eotimpl_initliterals_next();\n    i32 __cl_itmp1 = cl_spec_eotimpl_initliterals_next();\n    cl_spec_eotimpl_initliterals_arr[0] = __cl_itmp0;\n    cl_spec_eotimpl_initliterals_arr[1] = __cl_itmp1;\n    cl_spec_eotimpl_initliterals_arr[2] = 3;",
+        "    i32 __cl_tmp0 = 0;\n    if (sizeof(__cl_tmp0)) { }\n    i32 __cl_tmp1 = 0;\n    if (sizeof(__cl_tmp1)) { }",
     );
     assert_contains(
         tag,
         &body,
-        "    i32 __cl_itmp2[2] = {0};\n    __cl_itmp2[0] = cl_spec_eotimpl_initliterals_next();\n    __cl_itmp2[1] = 2;\n    ClQ __cl_itmp3 = {0};",
+        "    cl_spec_eotimpl_initliterals_arr[0] = cl_spec_eotimpl_initliterals_next();\n    cl_spec_eotimpl_initliterals_arr[1] = cl_spec_eotimpl_initliterals_next();\n    cl_spec_eotimpl_initliterals_arr[2] = 3;",
     );
-    assert_contains(tag, &body, "    __cl_itmp3.k = cl_spec_eotimpl_initliterals_next();\n    cl_spec_eotimpl_initliterals_lit = __cl_itmp3;");
-    assert_contains(tag, &body, "    i32 __cl_itmp4 = cl_spec_eotimpl_initliterals_next();\n    if (__cl_itmp4 == 0");
-    assert_contains(tag, &body, "    cl_spec_eotimpl_initliterals_d = (100 / __cl_itmp4);");
-    assert_absent(tag, &body, "__cl_itmp5");
+    assert_contains(
+        tag,
+        &body,
+        "    __cl_tmp0 = cl_spec_eotimpl_initliterals_next();\n    cl_spec_eotimpl_initliterals_lit.xs[0] = __cl_tmp0;\n    cl_spec_eotimpl_initliterals_lit.xs[1] = 2;",
+    );
+    assert_contains(tag, &body, "    cl_spec_eotimpl_initliterals_lit.k = cl_spec_eotimpl_initliterals_next();");
+    assert_contains(tag, &body, "    __cl_tmp1 = cl_spec_eotimpl_initliterals_next();\n    if (__cl_tmp1 == 0 || (100 == -2147483648 && __cl_tmp1 == -1)) cl_trap(\"E11210\", \"integer division by zero\");");
+    assert_contains(tag, &body, "    cl_spec_eotimpl_initliterals_d = (100 / __cl_tmp1);");
+    assert_absent(tag, &body, "__cl_itmp");
 }
 
 #[test]

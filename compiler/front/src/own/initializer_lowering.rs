@@ -361,9 +361,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 matches!(op, UnaryOp::Not | UnaryOp::BitNot | UnaryOp::Neg)
                     && self.simple_value(operand, allow_places, allow_calls)
             }
-            ExprKind::Binary { op, left, right } => {
-                !matches!(op, BinaryOp::Div | BinaryOp::Rem)
-                    && self.simple_value(left, allow_places, allow_calls)
+            ExprKind::Binary { left, right, .. } => {
+                self.simple_value(left, allow_places, allow_calls)
                     && self.simple_value(right, allow_places, allow_calls)
             }
             ExprKind::Conditional {
