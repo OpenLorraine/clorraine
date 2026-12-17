@@ -376,12 +376,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// The `index < len(iterable)` condition of an element loop.
     fn for_in_condition(&self, iterable: &Value, index: &Value) -> Value {
+        let form = crate::ir::LenForm::for_type(&iterable.ty);
         let length = Value::new(
             Ty::usize_ty(),
-            ValueKind::Intrinsic {
-                name: "len".to_owned(),
-                args: vec![iterable.clone()],
-                type_arg: None,
+            ValueKind::Len {
+                value: Box::new(iterable.clone()),
+                form,
             },
         );
         Value::new(

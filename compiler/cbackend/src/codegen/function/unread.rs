@@ -175,6 +175,7 @@ pub(in crate::codegen) fn value_reads_with(
                 || args.iter().any(|arg| value_reads_with(arg, matches, temps))
         }
         ValueKind::Intrinsic { args, .. } => args.iter().any(|arg| value_reads_with(arg, matches, temps)),
+        ValueKind::Len { value: inner, .. } => value_reads_with(inner, matches, temps),
         ValueKind::IsNaN(inner) => value_reads_with(inner, matches, temps),
         ValueKind::Materialize { value: inner, .. } => value_reads_with(inner, matches, temps),
         ValueKind::Closure { captures, .. } => {
@@ -330,6 +331,7 @@ pub(in crate::codegen) fn note_value(value: &Value, read: &mut BTreeSet<String>,
                 note_value(arg, read, null_shape);
             }
         }
+        ValueKind::Len { value: inner, .. } => note_value(inner, read, null_shape),
         ValueKind::IsNaN(inner) => note_value(inner, read, null_shape),
         ValueKind::Materialize { value: inner, .. } => note_value(inner, read, null_shape),
         ValueKind::Closure { captures, .. } => {

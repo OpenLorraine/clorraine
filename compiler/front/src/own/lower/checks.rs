@@ -118,7 +118,6 @@ pub(crate) fn division_condition(
     dividend: &Value,
     divisor: &Value,
     ty: &Ty,
-    _table: &TypeTable,
 ) -> Option<Value> {
     if !ty.is_integer() {
         return None;
@@ -190,7 +189,6 @@ pub(crate) fn bounds_condition(
     index: &Value,
     base_ty: &Ty,
     index_ty: &Ty,
-    _table: &TypeTable,
 ) -> Option<Value> {
     let bound = match &base_ty.kind {
         TyKind::Array { extents, .. } if extents.iter().all(Option::is_some) => {
@@ -236,7 +234,6 @@ pub(crate) fn float_range_condition(
     value: &Value,
     source_ty: &Ty,
     target: &Ty,
-    _table: &TypeTable,
 ) -> Option<Value> {
     if !target.is_integer() || !source_ty.is_numeric() || source_ty.is_integer() {
         return None;
@@ -266,7 +263,6 @@ pub(crate) fn slice_condition(
     source: &Value,
     lo: &Value,
     hi: &Value,
-    _table: &TypeTable,
 ) -> Option<Value> {
     let zero_lo = constant_integer(lo) == Some(0);
     let zero_hi = constant_integer(hi) == Some(0);
@@ -293,20 +289,20 @@ pub(crate) fn check_condition(
     code: CheckCode,
     operands: &CheckOperands,
     values: &[Ty],
-    table: &TypeTable,
+    _table: &TypeTable,
 ) -> Option<Value> {
     match (code, operands) {
         (CheckCode::Division, CheckOperands::Division { dividend, divisor }) => {
-            division_condition(dividend, divisor, &values[0], table)
+            division_condition(dividend, divisor, &values[0])
         }
         (CheckCode::Bounds, CheckOperands::Bounds { base, index }) => {
-            bounds_condition(base, index, &values[0], &values[1], table)
+            bounds_condition(base, index, &values[0], &values[1])
         }
         (CheckCode::FloatRange, CheckOperands::FloatRange { value, .. }) => {
-            float_range_condition(value, &values[0], &values[1], table)
+            float_range_condition(value, &values[0], &values[1])
         }
         (CheckCode::Bounds, CheckOperands::SliceRange { source, lo, hi }) => {
-            slice_condition(source, lo, hi, table)
+            slice_condition(source, lo, hi)
         }
         _ => None,
     }

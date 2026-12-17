@@ -309,6 +309,7 @@ pub(in crate::codegen) fn init_operand_is_pure(value: &Value) -> bool {
                 && init_operand_is_pure(else_value)
         }
         ValueKind::Member { base, .. } => init_operand_is_pure(base),
+        ValueKind::Len { value: inner, .. } => init_operand_is_pure(inner),
         ValueKind::Index { base, index } => {
             init_operand_is_pure(base) && init_operand_is_pure(index)
         }

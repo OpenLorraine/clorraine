@@ -160,6 +160,10 @@ impl<'a> Emitter<'a> {
                             .any(|arg| !init_operand_is_pure(arg) && !arg.ty.is_fixed_array()))
                     || self.init_operands_need_pins(&operands)
             }
+            ValueKind::Len { value: inner, .. } => {
+                self.init_value_needs_materialization(inner)
+                    || self.init_operands_need_pins(&[inner])
+            }
             ValueKind::Index { base, index } => {
                 self.init_value_needs_materialization(base)
                     || self.init_value_needs_materialization(index)

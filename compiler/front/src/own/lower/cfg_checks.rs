@@ -359,6 +359,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     },
                 )
             }
+            ValueKind::Len { value: inner, form } => {
+                let inner = self.settle_deferred_value(*inner);
+                Value::new(
+                    ty,
+                    ValueKind::Len {
+                        value: Box::new(inner),
+                        form,
+                    },
+                )
+            }
             ValueKind::IsNaN(inner) => {
                 let inner = self.settle_deferred_value(*inner);
                 Value::new(ty, ValueKind::IsNaN(Box::new(inner)))
@@ -625,6 +635,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Intrinsic { args, .. } => {
                 args.iter().any(|arg| self.check_work_needs_branch(arg))
             }
+            ValueKind::Len { value: inner, .. } => self.check_work_needs_branch(inner),
             ValueKind::DiscardThen { effects, value } => {
                 self.check_work_needs_branch(effects) || self.check_work_needs_branch(value)
             }
@@ -725,6 +736,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         && super::checks::constant_integer(&args[2]) == Some(0));
                 slice_check || args.iter().any(|arg| self.split_safe_check_work(arg))
             }
+            ValueKind::Len { value: inner, .. } => self.split_safe_check_work(inner),
             ValueKind::DiscardThen { .. } => true,
             ValueKind::Conditional {
                 condition,

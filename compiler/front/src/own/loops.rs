@@ -595,6 +595,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.materialize_owned_calls(arg);
                 }
             }
+            ValueKind::Len { value: inner, .. } => {
+                self.materialize_owned_calls(inner);
+            }
             ValueKind::IsNaN(inner) => {
                 self.materialize_owned_calls(inner);
             }

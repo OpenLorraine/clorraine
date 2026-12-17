@@ -321,14 +321,6 @@ func main(): i32 {
 }
 "#;
 
-const INTRINSIC: &str = r#"module t;
-func main(): i32 {
-    let s: str = "abc";
-    let n: usize = len(s);
-    return 0;
-}
-"#;
-
 #[test]
 fn a_retired_template_value_is_nested() {
     assert!(!expect_nested(seeded_anf(TEMPLATE, |_| {}, |_, _| {}), "t::main").is_empty());
@@ -341,7 +333,24 @@ fn a_retired_closure_value_is_nested() {
 
 #[test]
 fn a_retired_intrinsic_value_is_nested() {
-    assert!(!expect_nested(seeded_anf(INTRINSIC, |_| {}, |_, _| {}), "t::main").is_empty());
+    let result = seeded_anf(
+        ANF,
+        |ownership| {
+            let graph = named_function_mut(ownership, "clean");
+            let value = named_assign_value_mut(graph, "call");
+            let ty = value.ty.clone();
+            *value = Value::new(
+                ty,
+                ValueKind::Intrinsic {
+                    name: "slice".to_owned(),
+                    args: Vec::new(),
+                    type_arg: None,
+                },
+            );
+        },
+        |_, _| {},
+    );
+    assert!(!expect_nested(result, "t::clean").is_empty());
 }
 
 const DIRECT_CLOSURE_CALL: &str = r#"module t;

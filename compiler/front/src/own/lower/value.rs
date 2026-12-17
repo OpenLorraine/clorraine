@@ -943,10 +943,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                                 return Value {
                                     ty: Ty::usize_ty(),
                                     occurrence: None,
-                                    kind: ValueKind::Intrinsic {
-                                        name: "len".to_owned(),
-                                        args: vec![value],
-                                        type_arg: None,
+                                    kind: ValueKind::Len {
+                                        value: Box::new(value),
+                                        form: crate::ir::LenForm::Extent(extent),
                                     },
                                 };
                             }
@@ -1036,7 +1035,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         IntrinsicArg::Type(written) => type_arg = Some(self.resolve(written)),
                     }
                 }
-                let kind = if name == "sizeof" {
+                let kind = if name == "len" && type_arg.is_none() && values.len() == 1 {
+                    let value = values.pop().expect("the len operand");
+                    let form = crate::ir::LenForm::for_type(&value.ty);
+                    ValueKind::Len {
+                        value: Box::new(value),
+                        form,
+                    }
+                } else if name == "sizeof" {
                     match type_arg.clone() {
                         Some(ty) => ValueKind::SizeOf(ty),
                         None => ValueKind::Int(0),

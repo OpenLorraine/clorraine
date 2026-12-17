@@ -128,6 +128,7 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
+            ValueKind::Len { value: inner, .. } => self.guard_expressions(inner, out),
             ValueKind::Intrinsic { name, args, .. } => {
                 for arg in args {
                     self.guard_expressions(arg, out);

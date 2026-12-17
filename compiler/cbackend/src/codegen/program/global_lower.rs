@@ -263,7 +263,14 @@ impl<'a> Emitter<'a> {
                         }
                     }
                 }
-                let kind = if name == "sizeof" {
+                let kind = if name == "len" && type_arg.is_none() && values.len() == 1 {
+                    let operand = values.pop().expect("the len operand");
+                    let form = clc_front::backend::ir::len_form(&self.resolved_value_ty(&operand));
+                    ValueKind::Len {
+                        value: Box::new(operand),
+                        form,
+                    }
+                } else if name == "sizeof" {
                     match type_arg.clone() {
                         Some(ty) => ValueKind::SizeOf(ty),
                         None => ValueKind::Int(0),

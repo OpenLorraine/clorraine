@@ -25,7 +25,7 @@ impl<'a> Emitter<'a> {
         if !ty.is_integer() {
             return None;
         }
-        let condition = self.types.table.division_check_condition(left, right, &ty)?;
+        let condition = clc_front::backend::ir::division_check_condition(left, right, &ty)?;
         Some(self.condition_text(&condition))
     }
 
@@ -50,7 +50,7 @@ impl<'a> Emitter<'a> {
             return None;
         }
         let index_ty = self.resolved_value_ty(index);
-        let condition = self.types.table.bounds_check_condition(base, index, &ty, &index_ty)?;
+        let condition = clc_front::backend::ir::bounds_check_condition(base, index, &ty, &index_ty)?;
         Some(self.condition_text(&condition))
     }
 
@@ -69,10 +69,11 @@ impl<'a> Emitter<'a> {
         if !(target.is_integer() && source_ty.is_numeric() && !source_ty.is_integer()) {
             return None;
         }
-        let condition = self
-            .types
-            .table
-            .float_range_check_condition(value, &source_ty, target)?;
+        let condition = clc_front::backend::ir::float_range_check_condition(
+            value,
+            &source_ty,
+            target,
+        )?;
         Some(self.condition_text(&condition))
     }
 }

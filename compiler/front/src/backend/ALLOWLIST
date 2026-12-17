@@ -22,20 +22,20 @@
 # count constructor printer 1
 # count constructor ir 2
 # count method order 3
-# count method printer 20
+# count method printer 16
 # count method ir 10
 # count function order 1
 # count function printer 22
-# count function ir 2
+# count function ir 7
 # count raw order 5
 # count raw printer 52
-# count raw ir 84
+# count raw ir 85
 # count variant order 4
 # count variant printer 96
-# count variant ir 186
+# count variant ir 194
 # count member order 17
 # count member printer 203
-# count member ir 391
+# count member ir 395
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -76,10 +76,6 @@ method printer backend::Types::enum_backing
 method printer backend::Types::instance_field
 method printer backend::Types::is_overlay
 method printer backend::Types::size_of
-method printer backend::Types::slice_check_condition
-method printer backend::Types::division_check_condition
-method printer backend::Types::bounds_check_condition
-method printer backend::Types::float_range_check_condition
 method printer backend::Types::struct_fields
 
 raw printer backend::ast::Arg
@@ -459,6 +455,11 @@ member printer backend::init_graph::GlobalRef::fields
 member printer backend::init_graph::GlobalRef::module
 member printer backend::init_graph::GlobalRef::name
 
+function ir backend::ir::bounds_check_condition
+function ir backend::ir::division_check_condition
+function ir backend::ir::float_range_check_condition
+function ir backend::ir::len_form
+function ir backend::ir::slice_check_condition
 function ir backend::ir::value_has_materialize
 function ir backend::ir::value_needs_guards
 raw ir backend::ir::BasicBlock
@@ -470,6 +471,7 @@ raw ir backend::ir::Function
 raw ir backend::ir::GlobalId
 raw ir backend::ir::Instance
 raw ir backend::ir::Instr
+raw ir backend::ir::LenForm
 raw ir backend::ir::LiftedSpecialization
 raw ir backend::ir::LoanKind
 raw ir backend::ir::Local
@@ -499,6 +501,13 @@ variant ir backend::ir::CheckOperands::FloatRange
 variant ir backend::ir::CheckOperands::SliceRange
 variant ir backend::ir::BranchShape::Loop
 variant ir backend::ir::BranchShape::Plain
+variant ir backend::ir::LenForm::ArrayCount
+variant ir backend::ir::LenForm::CStringLen
+variant ir backend::ir::LenForm::Extent
+variant ir backend::ir::LenForm::StringLen
+variant ir backend::ir::LenForm::Unresolved
+variant ir backend::ir::LenForm::ViewLen
+variant ir backend::ir::LenForm::Zero
 variant ir backend::ir::LoanKind::Exclusive
 variant ir backend::ir::LoanKind::Shared
 variant ir backend::ir::LoopKind::DoWhile
@@ -553,6 +562,7 @@ variant ir backend::ir::ValueKind::Index
 variant ir backend::ir::ValueKind::Int
 variant ir backend::ir::ValueKind::Intrinsic
 variant ir backend::ir::ValueKind::IsNaN
+variant ir backend::ir::ValueKind::Len
 variant ir backend::ir::ValueKind::Materialize
 variant ir backend::ir::ValueKind::Member
 variant ir backend::ir::ValueKind::Null
@@ -694,9 +704,12 @@ member ir backend::ir::ValueKind::DiscardThen::effects
 member ir backend::ir::ValueKind::DiscardThen::value
 member ir backend::ir::ValueKind::Index::base
 member ir backend::ir::ValueKind::Index::index
+member ir backend::ir::LenForm::for_type
 member ir backend::ir::ValueKind::Intrinsic::args
 member ir backend::ir::ValueKind::Intrinsic::name
 member ir backend::ir::ValueKind::Intrinsic::type_arg
+member ir backend::ir::ValueKind::Len::form
+member ir backend::ir::ValueKind::Len::value
 member ir backend::ir::ValueKind::Materialize::adopting
 member ir backend::ir::ValueKind::Materialize::destination
 member ir backend::ir::ValueKind::Materialize::move_outs
@@ -1105,6 +1118,7 @@ member ir backend::ir::BodyPlan::field_ranges
 member ir backend::ir::BodyPlan::hidden_result
 
 member ir backend::ir::BodyPlan::is_drop
+member ir backend::ir::BodyPlan::len_form
 
 member ir backend::ir::BodyPlan::operations
 
@@ -1356,3 +1370,4 @@ member ir backend::ir::PlannedCheck::code
 member ir backend::ir::PlannedCheck::condition
 member ir backend::ir::Statement::Check::code
 member ir backend::ir::Statement::Check::operands
+

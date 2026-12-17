@@ -105,6 +105,7 @@ impl<'a> Emitter<'a> {
                 .chain(fill.as_deref())
                 .fold(Stable, |class, element| class.join(self.classify_value(element))),
             ValueKind::IsNaN(inner) => self.classify_value(inner),
+            ValueKind::Len { value: inner, .. } => self.classify_value(inner),
             ValueKind::Intrinsic { name, args, .. } => match name.as_str() {
                 "sizeof" | "offsetof" | "embed" => Stable,
                 "len" => args.first().map_or(Stable, |arg| self.classify_value(arg)),
@@ -218,6 +219,7 @@ impl<'a> Emitter<'a> {
             ValueKind::Intrinsic { name, args, .. } => {
                 name == "slice" || args.iter().any(|arg| self.init_value_emits_check(arg))
             }
+            ValueKind::Len { value: inner, .. } => self.init_value_emits_check(inner),
             ValueKind::Conditional { condition, .. } => self.init_value_emits_check(condition),
             ValueKind::Call { args, receiver, .. } => receiver
                 .as_deref()

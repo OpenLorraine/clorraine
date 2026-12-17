@@ -8,8 +8,8 @@
 //! extends this pass with the remaining concrete forms.
 
 use super::{BodyPlan, PlanningError};
-use crate::ir::concrete::ConcreteBody;
-use crate::ir::Function;
+use crate::ir::concrete::{for_each_operand, ConcreteBody, OperandSite};
+use crate::ir::{Function, LenForm, ValueKind};
 
 /// Resolves the concrete-instance descriptors of one prepared body into its
 /// plan.
@@ -22,9 +22,29 @@ use crate::ir::Function;
 /// Returns an unresolved-type planning error when a descriptor needs a
 /// concrete fact the instance cannot supply.
 pub(super) fn lower_body(
-    _graph: &Function,
-    _body: &ConcreteBody,
-    _plan: &mut BodyPlan,
+    graph: &Function,
+    body: &ConcreteBody,
+    plan: &mut BodyPlan,
 ) -> Result<(), PlanningError> {
+    let mut len_forms: Vec<(OperandSite, LenForm)> = Vec::new();
+    for_each_operand(graph, |site, value| {
+        let ValueKind::Len {
+            value: inner,
+            form: LenForm::Unresolved,
+        } = &value.kind
+        else {
+            return;
+        };
+        let mut inner_site = site.clone();
+        inner_site.path.push(0);
+        let ty = body
+            .operand_type(&inner_site)
+            .cloned()
+            .unwrap_or_else(|| crate::types::substitute(&inner.ty, body.substitution()));
+        len_forms.push((site.clone(), LenForm::for_type(&ty)));
+    });
+    for (site, form) in len_forms {
+        plan.set_len_form(site, form);
+    }
     Ok(())
 }

@@ -243,6 +243,7 @@ impl Slots<'_, '_> {
                     self.collect_materialized(arg);
                 }
             }
+            ValueKind::Len { value: inner, .. } => self.collect_materialized(inner),
             ValueKind::IsNaN(inner) => self.collect_materialized(inner),
             ValueKind::Materialize { value: inner, .. } => self.collect_materialized(inner),
             ValueKind::SizeOf(_)

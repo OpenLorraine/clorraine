@@ -422,7 +422,7 @@ func main(): i32 {
         &emitted,
         "ClStr __cl_itmp0 = cl_spec_cc_impl_initbase_v(cl_str(\"abcd\"));",
     );
-    assert_contains("initbase", &emitted, "((usize)(1) >= (usize)((__cl_itmp0).len))");
+    assert_contains("initbase", &emitted, "((usize)(1) >= (usize)(__cl_itmp0.len))");
     assert_contains(
         "initbase",
         &emitted,

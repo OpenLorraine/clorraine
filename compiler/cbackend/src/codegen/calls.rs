@@ -376,44 +376,6 @@ impl Emitter<'_> {
     /// Renders a reserved built-in call or a compiler-known view builder.
     pub(super) fn intrinsic(&self, name: &str, args: &[Value], type_arg: Option<&Ty>) -> String {
         match name {
-            "len" => {
-                if let Some(inner) = args.first() {
-                    let ty = self.resolved_value_ty(inner);
-                    let inner_c = self.value(inner);
-                    return match &ty.kind {
-                        TyKind::Str | TyKind::StaticStr => format!("({inner_c}).len"),
-                        // An owned `String` is a handle, not a view: its byte
-                        // count comes from the view the implicit `String` to
-                        // `str` widening builds.
-                        TyKind::Handle(name) if name == "String" => {
-                            format!("(cl_string_view({inner_c})).len")
-                        }
-                        // The zero-terminated view keeps no length field; the
-                        // runtime helper walks to the terminator.
-                        TyKind::CString => {
-                            format!("cl_cstring_len({inner_c})")
-                        }
-                        // The growable array keeps its element count in a
-                        // `count` field, so `len` reads that field.
-                        TyKind::Struct(struct_name, _) if struct_name == "Array" => {
-                            format!("({inner_c}).count")
-                        }
-                        TyKind::Array { extents, .. } if extents.iter().any(Option::is_none) => {
-                            format!("({inner_c}).len")
-                        }
-                        // The elements of a fixed array are its
-                        // first-dimension values; every later extent belongs
-                        // to the element type, so `len` reports the outermost
-                        // count.
-                        TyKind::Array { extents, .. } => {
-                            let extent = extents.first().and_then(|size| *size).unwrap_or(0);
-                            format!("{extent}")
-                        }
-                        _ => "0".to_owned(),
-                    };
-                }
-                "0".to_owned()
-            }
             "rawSlice" => {
                 let pointer = self.intrinsic_arg(args, 0);
                 let count = self.intrinsic_arg(args, 1);

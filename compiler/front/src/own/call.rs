@@ -1435,10 +1435,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             let value = self.materialize_guard_operand(value);
                             return Some((
                                 Ty::usize_ty(),
-                                ValueKind::Intrinsic {
-                                    name: "len".to_owned(),
-                                    args: vec![value],
-                                    type_arg: None,
+                                ValueKind::Len {
+                                    value: Box::new(value),
+                                    form: crate::ir::LenForm::Extent(extent),
                                 },
                             ));
                         }
@@ -1482,10 +1481,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             let value = self.materialize_guard_operand(value);
                             return Some((
                                 Ty::usize_ty(),
-                                ValueKind::Intrinsic {
-                                    name: "len".to_owned(),
-                                    args: vec![value],
-                                    type_arg: None,
+                                ValueKind::Len {
+                                    value: Box::new(value),
+                                    form: crate::ir::LenForm::Extent(extent),
                                 },
                             ));
                         }
@@ -1518,12 +1516,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.record_len_operand(&value_ty, arg.value.span, narrowed, base);
                 }
                 let value = self.bind_intrinsic_argument(value);
+                let form = crate::ir::LenForm::for_type(&value.ty);
                 return Some((
                     Ty::usize_ty(),
-                    ValueKind::Intrinsic {
-                        name: "len".to_owned(),
-                        args: vec![value],
-                        type_arg: None,
+                    ValueKind::Len {
+                        value: Box::new(value),
+                        form,
                     },
                 ));
             }
@@ -1570,12 +1568,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             self.record_len_operand(&receiver_ty, callee.span, narrowed, base);
             let receiver = self.bind_intrinsic_argument(receiver);
+            let form = crate::ir::LenForm::for_type(&receiver.ty);
             return Some((
                 Ty::usize_ty(),
-                ValueKind::Intrinsic {
-                    name: "len".to_owned(),
-                    args: vec![receiver],
-                    type_arg: None,
+                ValueKind::Len {
+                    value: Box::new(receiver),
+                    form,
                 },
             ));
         }

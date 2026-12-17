@@ -162,6 +162,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Intrinsic { args, .. } => {
                 args.iter().any(Self::contains_discard_then)
             }
+            ValueKind::Len { value: inner, .. } => Self::contains_discard_then(inner),
             ValueKind::StructLit { fields, .. } => fields
                 .iter()
                 .any(|(_, field)| Self::contains_discard_then(field)),

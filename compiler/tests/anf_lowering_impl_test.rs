@@ -88,6 +88,7 @@ fn has_effect(value: &Value) -> bool {
             ValuePiece::Placeholder { value, .. } => has_effect(value),
         }),
         ValueKind::Intrinsic { args, .. } => args.iter().any(has_effect),
+        ValueKind::Len { value, .. } => has_effect(value),
         ValueKind::Closure { captures, .. } => captures.iter().any(has_effect),
         ValueKind::SizeOf(_)
         | ValueKind::OffsetOf { .. }
@@ -364,6 +365,58 @@ func main(): i32 {
             !names.iter().any(|name| name == "sizeof" || name == "offsetof"),
             "no generic intrinsic node remains: {names:?}"
         );
+    });
+}
+
+/// `len` lowers to an explicit `Len` IR value, and a generic operand gets its
+/// concrete form recorded per instance in the body plan.
+#[test]
+fn should_lower_len_and_resolve_its_generic_forms() {
+    let source = r#"module impl.anflen;
+import { String, stringOf } from std.text;
+func measure<T>(x: T): usize { return len(x); }
+func main(): i32 {
+    return i32(measure<str>("ab") + measure<String>(stringOf("abc")));
+}
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let plan = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
+        let mut forms = Vec::new();
+        let mut intrinsic_lens = 0usize;
+        for (body, body_plan) in program.bodies().iter().zip(plan.bodies()) {
+            let graph = &ownership.functions[body.function()];
+            clc::ir::concrete::for_each_operand(graph, |site, value| match &value.kind {
+                clc::ir::ValueKind::Len { form, .. } => {
+                    if graph.name == "measure" {
+                        assert_eq!(*form, clc::ir::LenForm::Unresolved);
+                        let resolved = body_plan
+                            .len_form(site)
+                            .expect("the generic len form is planned per instance");
+                        assert_ne!(resolved, clc::ir::LenForm::Unresolved);
+                        forms.push(resolved);
+                    }
+                }
+                clc::ir::ValueKind::Intrinsic { name, .. } if name == "len" => {
+                    intrinsic_lens += 1;
+                }
+                _ => {}
+            });
+        }
+        assert_eq!(intrinsic_lens, 0, "no generic len intrinsic node remains");
+        assert!(forms.contains(&clc::ir::LenForm::ViewLen), "the str instance uses ViewLen: {forms:?}");
+        assert!(forms.contains(&clc::ir::LenForm::StringLen), "the String instance uses StringLen: {forms:?}");
     });
 }
 

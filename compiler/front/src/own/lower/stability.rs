@@ -233,6 +233,7 @@ pub(in crate::own) fn is_pure_value(value: &Value) -> bool {
     match &value.kind {
         ValueKind::Call { .. }
         | ValueKind::Intrinsic { .. }
+        | ValueKind::Len { .. }
         | ValueKind::Template(_)
         | ValueKind::ClosureCall { .. }
         | ValueKind::Materialize { .. } => false,

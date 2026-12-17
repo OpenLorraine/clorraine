@@ -67,6 +67,7 @@ impl<'a> Emitter<'a> {
             ValueKind::Intrinsic { args, .. } => {
                 args.iter().any(|arg| self.needs_statement_discard(arg))
             }
+            ValueKind::Len { value: inner, .. } => self.needs_statement_discard(inner),
             ValueKind::StructLit { fields, .. } => fields
                 .iter()
                 .any(|(_, field)| self.needs_statement_discard(field)),

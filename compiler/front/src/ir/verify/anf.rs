@@ -166,6 +166,7 @@ fn check_pure(function: &str, at: &dyn Fn() -> String, value: &Value) -> Result<
         | ValueKind::Aggregate
         | ValueKind::Temp(_) => Ok(()),
         ValueKind::Member { base, .. } => check_pure(function, at, base),
+        ValueKind::Len { value, .. } => check_pure(function, at, value),
         ValueKind::IsNaN(inner) => check_pure(function, at, inner),
         ValueKind::Unary { op, operand } => {
             if op.is_update() {

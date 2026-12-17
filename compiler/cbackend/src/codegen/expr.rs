@@ -9,7 +9,7 @@
 //! again from the source tree.
 
 use clc_front::backend::ast::{BinaryOp, UnaryOp};
-use clc_front::backend::ir::{Place, PlaceBase, Projection, Value, ValueKind};
+use clc_front::backend::ir::{LenForm, Place, PlaceBase, Projection, Value, ValueKind};
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::render::{element_type, escape_c_string, float_literal, index_text};
@@ -130,6 +130,16 @@ impl<'a> Emitter<'a> {
             }
             ValueKind::ArrayLit { elements, fill } => self.array_literal(&self.substitute(&value.ty), elements, fill),
             ValueKind::Template(pieces) => self.template(pieces),
+            ValueKind::Len { value: inner, form } => {
+                let form = if *form == LenForm::Unresolved {
+                    self.body_plan
+                        .and_then(|plan| self.sites.site(value).and_then(|site| plan.len_form(site)))
+                        .unwrap_or(LenForm::Zero)
+                } else {
+                    *form
+                };
+                self.len_value(inner, form)
+            }
             ValueKind::SizeOf(ty) => self.size_of_type(ty),
             ValueKind::OffsetOf { ty, field } => self.offset_of_field(ty, field),
             ValueKind::Intrinsic {
@@ -165,6 +175,20 @@ impl<'a> Emitter<'a> {
                     unreachable!("a materialization names a temporary or a destination")
                 }
             },
+        }
+    }
+
+    /// Renders a `len` value in the form chosen by lowering or the concrete
+    /// body plan.
+    fn len_value(&self, inner: &Value, form: LenForm) -> String {
+        let inner_c = self.value(inner);
+        match form {
+            LenForm::ViewLen => format!("({inner_c}).len"),
+            LenForm::StringLen => format!("(cl_string_view({inner_c})).len"),
+            LenForm::CStringLen => format!("cl_cstring_len({inner_c})"),
+            LenForm::ArrayCount => format!("({inner_c}).count"),
+            LenForm::Extent(extent) => format!("{extent}"),
+            LenForm::Zero | LenForm::Unresolved => "0".to_owned(),
         }
     }
 

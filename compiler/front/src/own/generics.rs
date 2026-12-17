@@ -1011,6 +1011,9 @@ fn value_mentions_type_param(value: &Value) -> bool {
             ValuePiece::Literal(_) => false,
             ValuePiece::Placeholder { value, .. } => value_mentions_type_param(value),
         }),
+        ValueKind::Len { value, form } => {
+            *form == crate::ir::LenForm::Unresolved || value_mentions_type_param(value)
+        }
         ValueKind::SizeOf(ty) | ValueKind::OffsetOf { ty, .. } => {
             super::lower::mentions_type_param(ty)
         }
@@ -1563,6 +1566,9 @@ fn walk_value(
             for arg in args {
                 walk_value(arg, bindings, function, program, sema, mono, enclosing);
             }
+        }
+        ValueKind::Len { value: inner, .. } => {
+            walk_value(inner, bindings, function, program, sema, mono, enclosing)
         }
         ValueKind::IsNaN(inner) => walk_value(inner, bindings, function, program, sema, mono, enclosing),
         ValueKind::Materialize { value, .. } => walk_value(value, bindings, function, program, sema, mono, enclosing),

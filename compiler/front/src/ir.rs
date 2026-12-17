@@ -30,7 +30,7 @@
 
 use crate::ast::{BinaryOp, Mode, UnaryOp};
 use crate::span::Span;
-use crate::types::Ty;
+use crate::types::{Ty, TyKind};
 
 pub mod actions;
 pub mod concrete;
@@ -191,6 +191,54 @@ impl Value {
     }
 }
 
+/// How a lowered `len` value reads its operand's length.
+///
+/// A generic operand's concrete form is not known until the body is
+/// instantiated, so lowering records `Unresolved` and the concrete-instance
+/// pass records the resolved form in the body plan. Module initializers are
+/// concrete and carry their form directly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LenForm {
+    /// A generic operand whose concrete form is resolved per instance.
+    Unresolved,
+    /// A view's `.len` field (`str`, static string, slice or growable array).
+    ViewLen,
+    /// An owned `String` handle measured through `cl_string_view(...).len`.
+    StringLen,
+    /// A `cstring` or raw pointer measured through `cl_cstring_len(...)`.
+    CStringLen,
+    /// The built-in growable `Array<T>` struct's `.count` field.
+    ArrayCount,
+    /// A fixed array's compile-time extent.
+    Extent(usize),
+    /// The zero fallback for a type with no length.
+    Zero,
+}
+
+impl LenForm {
+    /// The concrete length form for a value of `ty`.
+    ///
+    /// A type parameter or unknown type stays [`LenForm::Unresolved`] so the
+    /// concrete-instance pass chooses the form for each instance.
+    pub fn for_type(ty: &Ty) -> Self {
+        match &ty.kind {
+            TyKind::Str | TyKind::StaticStr => Self::ViewLen,
+            TyKind::Handle(name) if name == "String" => Self::StringLen,
+            TyKind::CString => Self::CStringLen,
+            TyKind::Struct(name, _) if name == "Array" => Self::ArrayCount,
+            TyKind::Array { extents, .. } => {
+                if extents.iter().all(Option::is_some) {
+                    Self::Extent(extents.first().and_then(|extent| *extent).unwrap_or(0))
+                } else {
+                    Self::ViewLen
+                }
+            }
+            TyKind::Param(_) | TyKind::Unknown => Self::Unresolved,
+            _ => Self::Zero,
+        }
+    }
+}
+
 /// The value shapes the checker names in the graph.
 ///
 /// The emitter renders each shape straight to a C expression, so every form
@@ -291,6 +339,14 @@ pub enum ValueKind {
     },
     /// A template string with its literal and placeholder pieces.
     Template(Vec<ValuePiece>),
+    /// The length of a value, with the concrete C spelling decided by its form.
+    Len {
+        /// The operand whose length is read.
+        value: Box<Value>,
+        /// How the length is read; `Unresolved` for a generic operand until
+        /// the concrete-instance pass records the form in the body plan.
+        form: LenForm,
+    },
     /// The byte size of the named concrete type, spelled as a C `sizeof`.
     SizeOf(Ty),
     /// The byte offset of a field in the named concrete struct, spelled as a

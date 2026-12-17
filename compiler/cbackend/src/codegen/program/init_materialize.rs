@@ -188,6 +188,26 @@ impl<'a> Emitter<'a> {
                 }
                 rewritten
             }
+            ValueKind::Len { value: inner, form } => {
+                let operands = [inner.as_ref()];
+                let classes = self.init_operand_classes(&operands);
+                let walked = self.materialize_init_value(inner, guard);
+                let walked = if self.init_retain_owners {
+                    let (retained, moves) = self.retain_view_member_root(&walked, true, guard);
+                    self.init_pending_move_outs.extend(moves);
+                    retained
+                } else {
+                    walked
+                };
+                let inner = self.pin_init_operand(walked, &classes[1..], guard);
+                rebuilt(
+                    value,
+                    ValueKind::Len {
+                        value: Box::new(inner),
+                        form: *form,
+                    },
+                )
+            }
             ValueKind::Intrinsic {
                 name,
                 args,

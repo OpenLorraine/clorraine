@@ -112,6 +112,7 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
+            ValueKind::Len { value: inner, .. } => self.emit_guards(inner),
             ValueKind::Intrinsic { name, args, .. } => {
                 for arg in args {
                     self.emit_guards(arg);
@@ -452,6 +453,9 @@ impl<'a> Emitter<'a> {
                     self.emit_conditional_drop_hoists(arg);
                 }
             }
+            ValueKind::Len { value: inner, .. } => {
+                self.emit_conditional_drop_hoists(inner);
+            }
             ValueKind::Intrinsic { args, .. } => {
                 for arg in args {
                     self.emit_conditional_drop_hoists(arg);
@@ -664,6 +668,9 @@ impl<'a> Emitter<'a> {
                 for arg in args {
                     self.prefill_loop_condition_materializations(arg);
                 }
+            }
+            ValueKind::Len { value: inner, .. } => {
+                self.prefill_loop_condition_materializations(inner);
             }
             ValueKind::Intrinsic { args, .. } => {
                 for arg in args {

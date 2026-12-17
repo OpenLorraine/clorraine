@@ -110,7 +110,7 @@ impl<'a> super::Emitter<'a> {
         let source = args.first()?;
         let lo = args.get(1)?;
         let hi = args.get(2)?;
-        let condition = self.types.table.slice_check_condition(source, lo, hi)?;
+        let condition = clc_front::backend::ir::slice_check_condition(source, lo, hi)?;
         Some(self.condition_text(&condition))
     }
 

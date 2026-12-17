@@ -95,6 +95,7 @@ pub fn value_children(value: &Value) -> Vec<&Value> {
             })
             .collect(),
         ValueKind::Intrinsic { args, .. } => args.iter().collect(),
+        ValueKind::Len { value, .. } => vec![value],
         ValueKind::IsNaN(inner) => vec![inner],
         ValueKind::Closure { captures, .. } => captures.iter().collect(),
         ValueKind::ClosureCall { callable, args } => {

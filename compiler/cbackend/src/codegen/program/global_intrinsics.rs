@@ -213,12 +213,12 @@ impl<'a> Emitter<'a> {
                     return Some(Value::new(Ty::usize_ty(), ValueKind::Int(extent as i128)));
                 }
             }
+            let form = clc_front::backend::ir::len_form(&self.resolved_value_ty(&operand));
             return Some(Value::new(
                 Ty::usize_ty(),
-                ValueKind::Intrinsic {
-                    name: "len".to_owned(),
-                    args: vec![operand],
-                    type_arg: None,
+                ValueKind::Len {
+                    value: Box::new(operand),
+                    form,
                 },
             ));
         }

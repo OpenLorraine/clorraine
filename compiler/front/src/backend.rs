@@ -239,46 +239,7 @@ impl<'a> Types<'a> {
         self.0.enum_backing(name)
     }
 
-    /// The pure fault condition for a concrete slice range check.
-    pub fn slice_check_condition(
-        &self,
-        source: &crate::ir::Value,
-        lo: &crate::ir::Value,
-        hi: &crate::ir::Value,
-    ) -> Option<crate::ir::Value> {
-        crate::own::lower::checks::slice_condition(source, lo, hi, self.0)
-    }
 
-    /// The pure fault condition for a concrete integer division check.
-    pub fn division_check_condition(
-        &self,
-        dividend: &crate::ir::Value,
-        divisor: &crate::ir::Value,
-        ty: &types::Ty,
-    ) -> Option<crate::ir::Value> {
-        crate::own::lower::checks::division_condition(dividend, divisor, ty, self.0)
-    }
-
-    /// The pure fault condition for a concrete bounds check.
-    pub fn bounds_check_condition(
-        &self,
-        base: &crate::ir::Value,
-        index: &crate::ir::Value,
-        base_ty: &types::Ty,
-        index_ty: &types::Ty,
-    ) -> Option<crate::ir::Value> {
-        crate::own::lower::checks::bounds_condition(base, index, base_ty, index_ty, self.0)
-    }
-
-    /// The pure fault condition for a concrete float-to-integer conversion.
-    pub fn float_range_check_condition(
-        &self,
-        value: &crate::ir::Value,
-        source_ty: &types::Ty,
-        target: &types::Ty,
-    ) -> Option<crate::ir::Value> {
-        crate::own::lower::checks::float_range_condition(value, source_ty, target, self.0)
-    }
 }
 
 /// Syntax the backend reads from declarations and initializers.
@@ -334,6 +295,49 @@ pub mod ast {
 
 /// The lowered IR.
 pub mod ir {
+/// The pure fault condition for a concrete slice range check.
+pub fn slice_check_condition(
+    source: &crate::ir::Value,
+    lo: &crate::ir::Value,
+    hi: &crate::ir::Value,
+) -> Option<crate::ir::Value> {
+    crate::own::lower::checks::slice_condition(source, lo, hi)
+}
+
+/// The pure fault condition for a concrete integer division check.
+pub fn division_check_condition(
+    dividend: &crate::ir::Value,
+    divisor: &crate::ir::Value,
+    ty: &crate::types::Ty,
+) -> Option<crate::ir::Value> {
+    crate::own::lower::checks::division_condition(dividend, divisor, ty)
+}
+
+/// The pure fault condition for a concrete bounds check.
+pub fn bounds_check_condition(
+    base: &crate::ir::Value,
+    index: &crate::ir::Value,
+    base_ty: &crate::types::Ty,
+    index_ty: &crate::types::Ty,
+) -> Option<crate::ir::Value> {
+    crate::own::lower::checks::bounds_condition(base, index, base_ty, index_ty)
+}
+
+/// The pure fault condition for a concrete float-to-integer conversion.
+pub fn float_range_check_condition(
+    value: &crate::ir::Value,
+    source_ty: &crate::types::Ty,
+    target: &crate::types::Ty,
+) -> Option<crate::ir::Value> {
+    crate::own::lower::checks::float_range_condition(value, source_ty, target)
+}
+
+/// The concrete length form for a value of `ty`, resolved without backend
+/// type classification.
+pub fn len_form(ty: &crate::types::Ty) -> crate::ir::LenForm {
+    crate::ir::LenForm::for_type(ty)
+}
+
     pub use crate::ir::BasicBlock;
     pub use crate::ir::BlockId;
     pub use crate::ir::BranchShape;
@@ -343,6 +347,7 @@ pub mod ir {
     pub use crate::ir::GlobalId;
     pub use crate::ir::Instance;
     pub use crate::ir::Instr;
+    pub use crate::ir::LenForm;
     pub use crate::ir::LiftedSpecialization;
     pub use crate::ir::LoanKind;
     pub use crate::ir::Local;

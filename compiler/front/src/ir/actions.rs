@@ -269,6 +269,7 @@ pub struct BodyPlan {
     sites: BTreeMap<OperandSite, Vec<Operation>>,
     checks: BTreeMap<OperandSite, PlannedCheck>,
     value_checks: BTreeMap<OperandSite, PlannedCheck>,
+    len_forms: BTreeMap<OperandSite, crate::ir::LenForm>,
     results: BTreeMap<OperandSite, ResultContinuation>,
     conditionals: BTreeMap<OperandSite, ConditionalPlan>,
     drops: std::collections::BTreeSet<OperandSite>,
@@ -522,6 +523,17 @@ impl BodyPlan {
     /// The concrete check decision of one value operand site.
     pub fn value_check(&self, site: &OperandSite) -> Option<&PlannedCheck> {
         self.value_checks.get(site)
+    }
+
+    /// The concrete form of a `len` value at `site`, when the shared graph
+    /// left it unresolved for a generic instance.
+    pub fn len_form(&self, site: &OperandSite) -> Option<crate::ir::LenForm> {
+        self.len_forms.get(site).copied()
+    }
+
+    /// Records the concrete form of a `len` value at `site`.
+    pub(crate) fn set_len_form(&mut self, site: OperandSite, form: crate::ir::LenForm) {
+        self.len_forms.insert(site, form);
     }
 
     /// The superseded-result releases, for a test that removes one.
@@ -1137,6 +1149,7 @@ impl Planner<'_, '_, '_> {
             sites: self.sites,
             checks: self.checks,
             value_checks: self.value_checks,
+            len_forms: BTreeMap::new(),
             results: self.results,
             conditionals: self.conditionals,
             drops: self.drops,
@@ -1362,6 +1375,7 @@ impl Planner<'_, '_, '_> {
             ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Intrinsic { .. } => {
                 types::contains_param(&value.ty)
             }
+            ValueKind::Len { value: inner, .. } => self.value_param_origin(inner),
             _ => false,
         }
     }

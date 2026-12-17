@@ -50,7 +50,7 @@ pub(super) fn plan_value(
     _site: &OperandSite,
     value: &Value,
     slots: &Slots<'_, '_>,
-    types: &TypeTable,
+    _types: &TypeTable,
 ) -> Option<PlannedCheck> {
     match &value.kind {
         ValueKind::Binary { op, left, right }
@@ -69,7 +69,7 @@ pub(super) fn plan_value(
                 return None;
             }
             let condition = crate::own::lower::checks::division_condition(
-                left, right, &ty, types,
+                left, right, &ty,
             );
             Some(PlannedCheck { code: CheckCode::Division, condition })
         }
@@ -83,7 +83,7 @@ pub(super) fn plan_value(
                 return None;
             }
             let condition = crate::own::lower::checks::bounds_condition(
-                base, index, &base_ty, &index_ty, types,
+                base, index, &base_ty, &index_ty,
             );
             Some(PlannedCheck { code: CheckCode::Bounds, condition })
         }
@@ -94,13 +94,13 @@ pub(super) fn plan_value(
                 return None;
             }
             let condition = crate::own::lower::checks::float_range_condition(
-                inner, &source, &target, types,
+                inner, &source, &target,
             );
             Some(PlannedCheck { code: CheckCode::FloatRange, condition })
         }
         ValueKind::Intrinsic { name, args, .. } if name == "slice" && args.len() >= 3 => {
             let condition = crate::own::lower::checks::slice_condition(
-                &args[0], &args[1], &args[2], types,
+                &args[0], &args[1], &args[2],
             );
             Some(PlannedCheck { code: CheckCode::Bounds, condition })
         }
