@@ -848,27 +848,27 @@ fn should_bind_the_receiver_fields_root_inside_the_guard() {
     assert_on_line_of(
         tag,
         body,
-        "__cl_tmp3 = (g && ((",
+        "__cl_tmp2 = (g && ((",
         "(__cl_tmp0 = cl_spec_cpr_fieldroot_mkBox())",
     );
-    assert_contains(tag, body, "(__cl_tmp1 = __cl_tmp0.v), (__cl_tmp0.v = NULL)");
+    assert_contains(tag, body, "__cl_tmp1.s = __cl_tmp0.v, (__cl_tmp0.v = NULL)");
     assert_contains(
         tag,
         body,
-        "(ClH){ cl_spec_cpr_fieldroot_addOne, __cl_tmp1 }",
+        "__cl_tmp1.call = cl_spec_cpr_fieldroot_addOne",
     );
     assert_contains(
         tag,
         body,
-        "(__cl_tmp2.s ? (FreeString(__cl_tmp2.s), __cl_tmp2.s = NULL) : 0)",
+        "(__cl_tmp1.s ? (FreeString(__cl_tmp1.s), __cl_tmp1.s = NULL) : 0)",
     );
     assert_absent(tag, body, "__cl_tmp1 ?");
     assert_released_between(
         tag,
         body,
-        "__cl_tmp3 = (g && ((",
+        "__cl_tmp2 = (g && ((",
         "if (__cl_tmp0.w) { FreeString(__cl_tmp0.w); }",
-        "if (__cl_tmp3) {",
+        "if (__cl_tmp2) {",
     );
 }
 
@@ -881,9 +881,9 @@ fn should_keep_the_direct_arm_spellings() {
     let (_scratch, emitted) = emit_host(tag, ARM_CONTROLS_SOURCE);
     let body = function_body(tag, &emitted, "cl_spec_cpr_armcontrols_use(bool c, ClBox a)\n{");
     assert_follows(tag, body, "s = a.v;", "a.v = NULL;");
-    assert_contains(tag, body, "__cl_owned0 = cl_spec_cpr_armcontrols_mkBox();");
-    assert_follows(tag, body, "u = __cl_owned0.v;", "__cl_owned0.v = NULL;");
-    assert_contains(tag, body, "if (__cl_owned0.w) { FreeString(__cl_owned0.w); }");
+    assert_contains(tag, body, "__cl_tmp0 = cl_spec_cpr_armcontrols_mkBox();");
+    assert_follows(tag, body, "u = __cl_tmp0.v;", "__cl_tmp0.v = NULL;");
+    assert_contains(tag, body, "if (__cl_tmp0.w) { FreeString(__cl_tmp0.w); }");
 }
 
 /// Every pinned program re-emits byte-identically: two emissions of one file
@@ -952,8 +952,14 @@ fn should_not_hoist_the_adopting_carriers_statement_form_drop() {
     let tag = "statereuse";
     let (_scratch, emitted) = emit_host(tag, GUARDED_ARRAY_FIELD_SOURCE);
     let body = function_body(tag, &emitted, "cl_spec_cpr_statereuse_use(bool g, i32 k)\n{");
-    assert_contains(tag, body, "ClArray__String __cl_tmp1 = {0};");
-    assert_on_line_of(tag, body, "__cl_tmp3 = (g && ((", "(__cl_tmp1 = __cl_tmp0.data)");
+    assert_contains(tag, body, "ClHolder __cl_tmp0 = {0};");
+    assert_contains(tag, body, "ClH __cl_tmp1 = {0};");
+    assert_on_line_of(
+        tag,
+        body,
+        "__cl_tmp2 = (g && ((",
+        "__cl_tmp1.s = __cl_tmp0.data, (cl_zero(&__cl_tmp0.data))",
+    );
     assert_absent(tag, body, "if (__cl_tmp1.data) {");
     assert_absent(tag, body, "cl_buffer_ptr(__cl_tmp1.data)");
 }
@@ -1225,8 +1231,8 @@ fn should_move_a_conditional_projection_into_a_receiver_field() {
     );
     assert_follows(tag, body, "__cl_tmp1 = a.v;", "a.v = NULL;");
     assert_follows(tag, body, "__cl_tmp3 = __cl_tmp2.v;", "__cl_tmp2.v = NULL;");
-    assert_follows(tag, body, "__cl_owned0.s = __cl_tmp1;", "__cl_tmp1 = NULL;");
-    assert_follows(tag, body, "__cl_owned0.s = __cl_tmp3;", "__cl_tmp3 = NULL;");
+    assert_follows(tag, body, "__cl_tmp4.s = __cl_tmp1;", "__cl_tmp1 = NULL;");
+    assert_follows(tag, body, "__cl_tmp4.s = __cl_tmp3;", "__cl_tmp3 = NULL;");
 }
 
 /// A conditional of projections in a plain literal field, an array element, an
@@ -3401,26 +3407,26 @@ fn should_bind_an_owning_argument_before_a_later_update() {
     assert_follows(
         tag,
         body,
-        "__cl_owned0 = cl_spec_cprimpl_implowningarg_g();",
-        "__cl_tmp0 = cl_spec_cprimpl_implowningarg_i;",
+        "__cl_tmp0 = cl_spec_cprimpl_implowningarg_g();",
+        "__cl_tmp1 = cl_spec_cprimpl_implowningarg_i;",
     );
     assert_follows(
         tag,
         body,
-        "__cl_tmp0 = cl_spec_cprimpl_implowningarg_i;",
-        "cl_spec_cprimpl_implowningarg_i = (i32)((u32)__cl_tmp0 + (u32)1);",
+        "__cl_tmp1 = cl_spec_cprimpl_implowningarg_i;",
+        "cl_spec_cprimpl_implowningarg_i = (i32)((u32)__cl_tmp1 + (u32)1);",
     );
     assert_follows(
         tag,
         body,
-        "cl_spec_cprimpl_implowningarg_i = (i32)((u32)__cl_tmp0 + (u32)1);",
-        "__cl_tmp1 = cl_spec_cprimpl_implowningarg_f(__cl_owned0, __cl_tmp0);",
+        "cl_spec_cprimpl_implowningarg_i = (i32)((u32)__cl_tmp1 + (u32)1);",
+        "__cl_tmp2 = cl_spec_cprimpl_implowningarg_f(__cl_tmp0, __cl_tmp1);",
     );
     assert_follows(
         tag,
         body,
-        "__cl_tmp1 = cl_spec_cprimpl_implowningarg_f(__cl_owned0, __cl_tmp0);",
-        "cl_zero(&__cl_owned0);",
+        "__cl_tmp2 = cl_spec_cprimpl_implowningarg_f(__cl_tmp0, __cl_tmp1);",
+        "cl_zero(&__cl_tmp0);",
     );
 }
 
@@ -3535,14 +3541,14 @@ fn should_bind_the_residual_root_of_a_duplicable_projection() {
     assert_follows(
         tag,
         direct,
-        "__cl_owned0 = cl_spec_cprimpl_impldupresread_mk();",
-        "s = (i32)((u32)s + (u32)(i32)(__cl_owned0.ys[2]));",
+        "__cl_tmp0 = cl_spec_cprimpl_impldupresread_mk();",
+        "s = (i32)((u32)s + (u32)(i32)(__cl_tmp0.ys[2]));",
     );
     assert_release_after(
         tag,
         direct,
-        "__cl_owned0.ys[2]",
-        "if (__cl_owned0.tag) { FreeString(__cl_owned0.tag); }",
+        "__cl_tmp0.ys[2]",
+        "if (__cl_tmp0.tag) { FreeString(__cl_tmp0.tag); }",
     );
     assert_absent(tag, direct, "mk().ys[2]");
     let cond = function_body(
@@ -6676,7 +6682,7 @@ fn should_pin_the_indexed_element_field_store_sequence() {
     assert_follows(
         tag,
         body,
-        "cl_trap(\"E11211\", \"index out of range\");",
+        "if ((__cl_tmp0 < 0) || ((usize)(__cl_tmp0) >= (usize)(3))) cl_trap(\"E11211\", \"index out of range\");",
         "a[__cl_tmp0].y = cl_spec_cprimpl_implindexedfield_bump();",
     );
     assert_eq!(
@@ -6812,7 +6818,7 @@ fn should_pin_the_target_location_ahead_of_the_stored_value() {
     assert_follows(
         tag,
         body,
-        "cl_trap(\"E11211\", \"index out of range\");",
+        "if ((__cl_tmp0 < 0) || ((usize)(__cl_tmp0) >= (usize)(3))) cl_trap(\"E11211\", \"index out of range\");",
         "a[__cl_tmp0].y = cl_spec_cprimpl_implindexedorder_set_index();",
     );
     assert_absent(tag, body, "a[idx].y = ");
@@ -7081,12 +7087,12 @@ fn should_pin_the_indexed_slice_store_emission() {
         tag,
         body,
         "__cl_tmp0 = i;",
-        "if ((__cl_tmp0 < 0) || ((usize)(__cl_tmp0) >= (usize)((ps).len))) cl_trap(\"E11211\", \"index out of range\");",
+        "if ((__cl_tmp0 < 0) || ((usize)(__cl_tmp0) >= (usize)(ps.len))) cl_trap(\"E11211\", \"index out of range\");",
     );
     assert_follows(
         tag,
         body,
-        "cl_trap(\"E11211\", \"index out of range\");",
+        "if ((__cl_tmp0 < 0) || ((usize)(__cl_tmp0) >= (usize)(ps.len))) cl_trap(\"E11211\", \"index out of range\");",
         "(ps).ptr[__cl_tmp0].y = cl_spec_cprimpl_implindexedslice_bump();",
     );
     assert_eq!(
@@ -7256,6 +7262,12 @@ func main(): i32 {
     assert_follows(
         tag,
         body,
+        "__cl_tmp1 = j;",
+        "if ((__cl_tmp1 < 0) || ((usize)(__cl_tmp1) >= (usize)(2))) cl_trap(\"E11211\", \"index out of range\");",
+    );
+    assert_follows(
+        tag,
+        body,
         "if ((__cl_tmp1 < 0) || ((usize)(__cl_tmp1) >= (usize)(2))) cl_trap(\"E11211\", \"index out of range\");",
         "w.items[__cl_tmp0].y = w.items[__cl_tmp1].y;",
     );
@@ -7268,11 +7280,19 @@ func main(): i32 {
         "__cl_tmp1 = cl_spec_cprimpl_implrhsindexpin_next_index();",
         "if ((__cl_tmp1 < 0) || ((usize)(__cl_tmp1) >= (usize)(2))) cl_trap(\"E11211\", \"index out of range\");",
     );
-    assert_follows(
-        tag,
-        body,
-        "if ((__cl_tmp1 < 0) || ((usize)(__cl_tmp1) >= (usize)(2))) cl_trap(\"E11211\", \"index out of range\");",
-        "w.items[__cl_tmp0].y = w.items[__cl_tmp1].y;",
+    let source_index = body
+        .find("__cl_tmp1 = cl_spec_cprimpl_implrhsindexpin_next_index();")
+        .expect("the source index assignment");
+    let trap_after = body[source_index..]
+        .find("if ((__cl_tmp1 < 0) || ((usize)(__cl_tmp1) >= (usize)(2))) cl_trap(\"E11211\", \"index out of range\");")
+        .map(|offset| source_index + offset)
+        .expect("the source index bounds trap");
+    let store_at = body
+        .find("w.items[__cl_tmp0].y = w.items[__cl_tmp1].y;")
+        .expect("the pinned store");
+    assert!(
+        trap_after < store_at,
+        "{tag}: the source index trap must run before the store; body:\n{body}"
     );
     assert_eq!(
         emitted.matches("implrhsindexpin_next_index()").count(),
@@ -9905,23 +9925,30 @@ fn should_pin_the_hidden_view_destination_at_every_read_shape() {
         &emitted,
         "cl_spec_cprimpl_hiddengrid_use(bool g, bool o)\n{",
     );
-    assert_on_line_of(
+    assert_contains(grid, body, "__cl_tmp2 = g;");
+    assert_follows(
         grid,
         body,
-        "if ((g &&",
-        "cl_spec_cprimpl_hiddengrid_r1(__cl_tmp0.rows[0])",
+        "if (__cl_tmp2) {",
+        "if (o) {",
     );
-    assert_on_line_of(
+    assert_contains(grid, body, "cl_spec_cprimpl_hiddengrid_r1(__cl_arm_2);");
+    assert_contains(
         grid,
         body,
-        "if ((g &&",
-        "cl_spec_cprimpl_hiddengrid_r2(__cl_tmp0.rows[0])",
+        "memcpy(&(__cl_tmp0.rows[0]), &(__cl_arm_2), sizeof(__cl_tmp0.rows[0]));",
     );
-    assert_on_line_of(
+    assert_contains(grid, body, "cl_spec_cprimpl_hiddengrid_r2(__cl_arm_3);");
+    assert_contains(
         grid,
         body,
-        "if ((g &&",
-        "cl_spec_cprimpl_hiddengrid_r1(__cl_tmp0.rows[1])",
+        "memcpy(&(__cl_tmp0.rows[0]), &(__cl_arm_3), sizeof(__cl_tmp0.rows[0]));",
+    );
+    assert_contains(grid, body, "cl_spec_cprimpl_hiddengrid_r1(__cl_call_1);");
+    assert_contains(
+        grid,
+        body,
+        "memcpy(&(__cl_tmp0.rows[1]), &(__cl_call_1), sizeof(__cl_tmp0.rows[1]));",
     );
     assert_absent(grid, body, "cl_spec_cprimpl_hiddengrid_r1()");
 
@@ -9932,37 +9959,31 @@ fn should_pin_the_hidden_view_destination_at_every_read_shape() {
         &emitted,
         "cl_spec_cprimpl_hiddenguardrow_use(bool g, bool ok)\n{",
     );
-    assert_on_line_of(
-        guard,
-        body,
-        "if ((g &&",
-        "cl_spec_cprimpl_hiddenguardrow_n1(__cl_tmp0.row)",
-    );
-    assert_on_line_of(
-        guard,
-        body,
-        "if ((g &&",
-        "cl_spec_cprimpl_hiddenguardrow_n2(__cl_tmp0.row)",
-    );
+    assert_contains(guard, body, "__cl_tmp2 = g;");
+    assert_contains(guard, body, "if (__cl_tmp2) {");
+    assert_contains(guard, body, "cl_spec_cprimpl_hiddenguardrow_n1(__cl_arm_4);");
     assert_contains(
         guard,
         body,
-        "cl_spec_cprimpl_hiddenguardrow_n1(__cl_arm_2);",
+        "memcpy(&(__cl_tmp0.row), &(__cl_arm_4), sizeof(__cl_tmp0.row));",
     );
+    assert_contains(guard, body, "cl_spec_cprimpl_hiddenguardrow_n2(__cl_arm_5);");
     assert_contains(
         guard,
         body,
-        "memcpy(&(__cl_tmp2.row), &(__cl_arm_2), sizeof(__cl_tmp2.row));",
+        "memcpy(&(__cl_tmp0.row), &(__cl_arm_5), sizeof(__cl_tmp0.row));",
     );
+    assert_contains(guard, body, "cl_spec_cprimpl_hiddenguardrow_n1(__cl_arm_6);");
     assert_contains(
         guard,
         body,
-        "cl_spec_cprimpl_hiddenguardrow_n2(__cl_arm_3);",
+        "memcpy(&(__cl_tmp7.row), &(__cl_arm_6), sizeof(__cl_tmp7.row));",
     );
+    assert_contains(guard, body, "cl_spec_cprimpl_hiddenguardrow_n2(__cl_arm_7);");
     assert_contains(
         guard,
         body,
-        "memcpy(&(__cl_tmp2.row), &(__cl_arm_3), sizeof(__cl_tmp2.row));",
+        "memcpy(&(__cl_tmp7.row), &(__cl_arm_7), sizeof(__cl_tmp7.row));",
     );
     assert_absent(guard, body, "cl_spec_cprimpl_hiddenguardrow_n1()");
 }
@@ -10003,12 +10024,12 @@ fn should_re_emit_the_hidden_view_destination_programs_byte_identically() {
         (
             "hiddengrid",
             HIDDEN_GRID_SOURCE,
-            "cl_spec_cprimpl_hiddengrid_r1(__cl_tmp0.rows[1])",
+            "memcpy(&(__cl_tmp0.rows[1]), &(__cl_call_1), sizeof(__cl_tmp0.rows[1]))",
         ),
         (
             "hiddenguardrow",
             HIDDEN_GUARD_ROW_SOURCE,
-            "cl_spec_cprimpl_hiddenguardrow_n1(__cl_tmp0.row)",
+            "cl_spec_cprimpl_hiddenguardrow_n1(__cl_arm_4);",
         ),
     ] {
         let (first, second) = emit_twice(tag, source);
@@ -13941,7 +13962,7 @@ fn should_emit_the_generic_compound_division_guards() {
         "p426genericimpl: expected three division guards; body:\n{body}"
     );
     assert_contains("p426genericimpl", body, "d == 0");
-    assert_contains("p426genericimpl", body, "&& d == -1");
+    assert_contains("p426genericimpl", body, "&& (d == -1)");
     assert_eq!(
         run_host_c("p426genericimpl", &scratch, &emitted),
         0,
@@ -14357,7 +14378,7 @@ func main(): i32 {
     // The declaration must sit at the function body's own scope, not in a
     // nested block: a view derived from the literal outlives the read.
     assert!(
-        body.trim_start().starts_with("ClG __cl_owned0 = {0};"),
+        body.trim_start().starts_with("ClString __cl_tmp0 = NULL;"),
         "{tag}: the literal must bind at body scope; body:\n{body}"
     );
     // The first field's call is stored before the second field's call runs,
@@ -14366,17 +14387,17 @@ func main(): i32 {
     assert_contains(
         tag,
         body,
-        "__cl_owned0 = (ClG){ __cl_tmp0, cl_std_text_stringOf(cl_str(\"x\")) };",
+        "__cl_tmp1 = (ClG){ __cl_tmp0, cl_std_text_stringOf(cl_str(\"x\")) };",
     );
-    let read = "i32 __cl_return_1 = (i32)((cl_string_view(__cl_owned0.s)).len);";
+    let read = "i32 __cl_return_1 = (i32)((cl_string_view(__cl_tmp1.s)).len);";
     assert_contains(tag, body, read);
     let released = &body[body.find(read).unwrap() + read.len()..];
     let released = &released[..released.find("return __cl_return_1;").unwrap_or_else(|| {
         panic!("{tag}: the read value must be returned; body:\n{body}")
     })];
     for field in [
-        "if (__cl_owned0.s) { FreeString(__cl_owned0.s); }",
-        "if (__cl_owned0.tag) { FreeString(__cl_owned0.tag); }",
+        "if (__cl_tmp1.s) { FreeString(__cl_tmp1.s); }",
+        "if (__cl_tmp1.tag) { FreeString(__cl_tmp1.tag); }",
     ] {
         assert_eq!(
             released.matches(field).count(),
