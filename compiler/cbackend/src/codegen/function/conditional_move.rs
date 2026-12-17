@@ -5,7 +5,6 @@ use clc_front::backend::ir::{Value, ValueKind, ValuePiece};
 use clc_front::backend::ast::UnaryOp;
 use clc_front::backend::types::Ty;
 
-use super::super::types::declarator;
 use super::super::{Emitter, TakeCapture};
 use super::queries::place_may_overlap;
 impl<'a> Emitter<'a> {
@@ -34,42 +33,6 @@ impl<'a> Emitter<'a> {
         );
     }
 
-    /// Emits an owned conditional store whose destination is an element.
-    ///
-    /// A destination reached through an element projection may be named by an
-    /// arm through a different index spelling (`a[i].f` while the target pins
-    /// its index in a temporary). The arm is therefore matched by its storage
-    /// address, so an arm that resolves to the destination restores the saved
-    /// value instead of copying it onto itself and then emptying the slot.
-    pub(in crate::codegen) fn emit_conditional_move_assign_for(
-        &mut self,
-        target_c: &str,
-        ty: &Ty,
-        condition: &Value,
-        then_value: &Value,
-        else_value: &Value,
-        element_target: bool,
-    ) {
-        let save = self.unique_local("__cl_save");
-        self.push("    {");
-        self.push(&format!(
-            "        {} = {};",
-            declarator(ty, &save, self.types),
-            target_c
-        ));
-        self.emit_conditional_move_store(
-            target_c,
-            ty,
-            condition,
-            then_value,
-            else_value,
-            Some(&save),
-            element_target,
-        );
-        let recipe = self.conditional_save_recipe(then_value, ty).or_else(|| self.planned_save_recipe(ty));
-        self.emit_planned_release(&save, recipe, ty);
-        self.push("    }");
-    }
 
     /// Emits the branch of an owned conditional store into a rendered lvalue.
     ///

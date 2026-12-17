@@ -339,19 +339,6 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Records the emitter's own symbols for this program, before emission.
-    ///
-    /// The instance families come from every declared generic function; the
-    /// exact helper set comes from what the program will emit.
-    pub(super) fn collect_generated_symbols(&mut self) {
-        self.generic_prefixes = self
-            .functions
-            .values()
-            .filter(|info| !info.decl.type_params.is_empty())
-            .map(|info| format!("cl_{}__", info.decl.name))
-            .collect();
-        self.generated_symbols = self.generated_helper_symbols();
-    }
 
     /// Assigns every generic instance its C symbol, in monomorphization order.
     ///

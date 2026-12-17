@@ -3,13 +3,12 @@
 use std::collections::BTreeSet;
 
 use clc_front::backend::ir::{self, Operation, Target, Statement, Value, ValueKind};
-use clc_front::backend::ast::UnaryOp;
 use clc_front::backend::types::TyKind;
 
 use super::super::types::declarator;
 use super::super::Emitter;
 use super::{ArrayTarget};
-use super::queries::{pointer_root_place, releases_place, target_object_text, value_is_stable_alias_source, value_names_storage, value_reads_alias, value_reads_base, value_reads_named_binding, value_reads_raw_deref};
+use super::queries::{releases_place, target_object_text, value_reads_alias, value_reads_base, value_reads_named_binding, value_reads_raw_deref};
 impl<'a> Emitter<'a> {
     // -- statements -----------------------------------------------------------
 
@@ -32,7 +31,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// Emits one IR statement whose site is already the current one.
-    pub(in crate::codegen) fn emit_statement_at(&mut self, span: clc_front::backend::span::Span, statement: &Statement) {
+    pub(in crate::codegen) fn emit_other_statement_at(&mut self, span: clc_front::backend::span::Span, statement: &Statement) {
         match statement {
             Statement::Adopt { target, value } => {
                 self.emit_line_directive(span);
@@ -285,207 +284,7 @@ impl<'a> Emitter<'a> {
                     self.emit_arm_source_moves(value, &ty);
                 }
             }
-            Statement::StorePointer { pointer, value } => {
-                self.emit_line_directive(span);
-                // The pointer expression carries the element's run-time index,
-                // so its guards (including the bounds check) must run first.
-                self.emit_guards(pointer);
-                let pointer_c = self.value(pointer);
-                // The pointer records the pointee type; a target recorded in a
-                // generic body resolves it through the address operand, so the
-                // owning and fixed-array branches see the instance's shape.
-                let pointer_ty = self.resolved_value_ty(pointer);
-                // The source literal may read the element array it overwrites
-                // through another projection. Compare its reads with the
-                // pointer's root storage before choosing the direct store.
-                let literal_self_read = match &pointer.kind {
-                    ValueKind::Unary {
-                        op: UnaryOp::AddressOf,
-                        operand,
-                    } => pointer_root_place(operand)
-                        .is_some_and(|base| value_reads_base(value, base)),
-                    // A raw pointer names its pointee storage; a literal that
-                    // reads through the same pointer root must use the
-                    // temporary, not the partly written destination.
-                    _ => pointer_root_place(pointer)
-                        .is_some_and(|base| value_reads_base(value, base)),
-                } || value_reads_alias(value)
-                    || value_reads_raw_deref(value);
-                if pointer_ty.is_fixed_array() {
-                    // A fixed-array element is not assignable in C, so the
-                    // store goes through the byte-copy/branch-store core
-                    // against the dereferenced pointer. The pointer may alias
-                    // the value, so the old bytes are always saved. An
-                    // identical source and target is a self-copy: the value's
-                    // guards still run, but the aliasing copy and the clear
-                    // are skipped.
-                    let target_c = format!("(*({pointer_c}))");
-                    // A run-time element target arrives as an address-of
-                    // expression, not a `Place`; derive its storage qualifier
-                    // from the addressed value so a volatile element still
-                    // copies leaf by leaf.
-                    let storage_volatile = matches!(
-                        &pointer.kind,
-                        ValueKind::Unary {
-                            op: UnaryOp::AddressOf,
-                            operand,
-                        } if self.value_storage_volatile(operand)
-                    );
-                    // An arm may lend the addressed place writably while the
-                    // save holds its old value.
-                    let outer = std::mem::replace(&mut self.move_destination, Some(target_c.clone()));
-                    if value_names_storage(value) && value_is_stable_alias_source(value) {
-                        let value_c = self.value(value);
-                        if target_object_text(&target_c) == target_object_text(&value_c) {
-                            self.emit_guards(value);
-                        } else {
-                            // The source and target may name the same array
-                            // through different pointer expressions. Compare
-                            // the addresses first; a stable source has no
-                            // guard to run twice, so the inner assignment can
-                            // keep its own value handling.
-                            self.emit_guards(value);
-                            self.push(&format!(
-                                "    if (((void *)&({target_c})) != ((void *)&({value_c}))) {{"
-                            ));
-                            let mut target = ArrayTarget::object(&target_c);
-                            target.is_volatile = storage_volatile;
-                            self.emit_fixed_array_assign_to(
-                                &target,
-                                &pointer_ty,
-                                value,
-                                true,
-                                literal_self_read,
-                            );
-                            self.push("    }");
-                        }
-                    } else {
-                        let mut target = ArrayTarget::object(&target_c);
-                        target.is_volatile = storage_volatile;
-                        self.emit_fixed_array_assign_to(&target, &pointer_ty, value, true, literal_self_read);
-                    }
-                    self.move_destination = outer;
-                } else if self.value_needs_struct_stores(value) {
-                    // A struct literal with a fixed-array call field (or a
-                    // source-order/owned-field shape) has no C initializer
-                    // form: the call needs its hidden fixed-array destination.
-                    // Build the literal in a statement temporary, then store
-                    // the temporary and empty it so the destination owns it.
-                    let ValueKind::StructLit { fields, .. } = &value.kind else {
-                        unreachable!("value_needs_struct_stores accepted a non-literal");
-                    };
-                    let ty = self.substitute(&value.ty);
-                    let dest = self.unique_local("__cl_store");
-                    self.push("    {");
-                    self.push(&format!(
-                        "        {} = {};",
-                        declarator(&ty, &dest, self.types),
-                        self.empty_state(&ty)
-                    ));
-                    self.emit_struct_literal_fields(&dest, &ty, fields);
-                    let owned = self.statement_plan().map(super::super::plan::transfers);
-                    if self.planned_only(owned) {
-                        self.emit_planned_release(&format!("*({pointer_c})"), self.planned_release_recipe(|target| matches!(target, Target::Pointee(_)), &pointer_ty), &pointer_ty);
-                    }
-                    self.push(&format!("        *({pointer_c}) = {dest};"));
-                    if self.planned_only(owned) {
-                        self.emit_move_zero(&dest, &ty);
-                    }
-                    self.push("    }");
-                } else if self.planned_only(self.statement_plan().map(super::super::plan::transfers)) {
-                    // An owned conditional moves the chosen arm into the
-                    // element per path, exactly as it does for a named
-                    // destination; a value expression would copy the handle and
-                    // leave the arm owning the same storage.
-                    if let ValueKind::Conditional {
-                        condition,
-                        then_value,
-                        else_value,
-                    } = &value.kind
-                    {
-                        let target_c = format!("*({pointer_c})");
-                        // An arm may lend the addressed place writably while
-                        // the save holds its old value.
-                        let outer = std::mem::replace(&mut self.move_destination, Some(target_c.clone()));
-                        self.emit_conditional_move_assign_for(
-                            &target_c,
-                            &pointer_ty,
-                            condition,
-                            then_value,
-                            else_value,
-                            true,
-                        );
-                        self.move_destination = outer;
-                    } else if self.planned_only(self.statement_plan().map(|ops| ops.iter().any(|op| matches!(op, Operation::SaveOld { .. })))) {
-                        // The plan saves the old value when the right-hand
-                        // side may read it: the pointer addresses the
-                        // container the element belongs to, so a right-hand
-                        // side can read the element itself through a
-                        // different base, and the replaced value must survive
-                        // until it has been evaluated. Save it, store the new
-                        // value, then release the saved value. A projected
-                        // source may name the destination slot itself
-                        // (`w.items[i] = w.items[i]`), so the object texts
-                        // are compared first and an identical pair is a
-                        // self-copy.
-                        let target_c = format!("*({pointer_c})");
-                        let aliasable = value_names_storage(value);
-                        let value_c = if aliasable {
-                            Some(self.value(value))
-                        } else {
-                            None
-                        };
-                        let identical = value_c.as_deref().is_some_and(|value_c| {
-                            target_object_text(&target_c)
-                                == target_object_text(value_c)
-                        });
-                        if !identical {
-                            if let Some(value_c) = &value_c {
-                                // The address comparison reads the source index,
-                                // so its bounds check runs first.
-                                self.emit_guards(value);
-                                self.push(&format!(
-                                    "    if (&({target_c}) != &({value_c})) {{"
-                                ));
-                            }
-                            let save = self.unique_local("__cl_save");
-                            self.push("    {");
-                            self.push(&format!(
-                                "        {} = {target_c};",
-                                declarator(&pointer_ty, &save, self.types)
-                            ));
-                            if !aliasable {
-                                self.emit_guards(value);
-                            }
-                            let lowered = self.store_text(value, &pointer_ty);
-                            self.emit_saved_store(&target_c, &pointer_ty, &lowered, &save);
-                            self.emit_arm_source_moves(value, &pointer_ty);
-                            self.emit_planned_release(&save, self.planned_save_recipe(&pointer_ty), &pointer_ty);
-                            self.push("    }");
-                            if aliasable {
-                                self.push("    }");
-                            }
-                        }
-                    } else {
-                        // The replaced element owns a value, so it is released
-                        // (and its storage cleared) before the value is
-                        // evaluated, exactly as a named destination is: a value
-                        // that reads the element — including the element itself
-                        // — then reads the emptied storage instead of the freed
-                        // one. The value's own source is emptied once the
-                        // element holds it.
-                        self.emit_planned_release(&format!("*({pointer_c})"), self.planned_release_recipe(|target| matches!(target, Target::Pointee(_)), &pointer_ty), &pointer_ty);
-                        self.emit_guards(value);
-                        let lowered = self.store_text(value, &pointer_ty);
-                        self.push(&format!("    *({pointer_c}) = {lowered};"));
-                        self.emit_arm_source_moves(value, &pointer_ty);
-                    }
-                } else {
-                    self.emit_guards(value);
-                    let value_c = self.store_text(value, &pointer_ty);
-                    self.push(&format!("    *({pointer_c}) = {value_c};"));
-                }
-            }
+                        Statement::StorePointer { .. } => unreachable!("the pointer store stays in `emit_statement_at`"),
             Statement::Call {
                 callee,
                 type_args,

@@ -63,13 +63,15 @@ impl<'a> Emitter<'a> {
     /// stores, because an unrelated named source needs no temporary. The
     /// rendered form lets a run-time element target, a struct-literal field,
     /// and a plain place share one core.
-    pub(in crate::codegen) fn emit_fixed_array_assign_to(
+    pub(super) fn emit_fixed_array_assign_to_with_recipes(
         &mut self,
         target: &ArrayTarget,
         ty: &Ty,
         value: &Value,
         reads_target: bool,
         literal_self_read: bool,
+        save_recipe: Option<clc_front::backend::ir::RecipeId>,
+        array_recipe: Option<clc_front::backend::ir::RecipeId>,
     ) {
         // Only the direct store that asked for it uses the compare-first
         // order; a nested store keeps its own form.
@@ -132,7 +134,7 @@ impl<'a> Emitter<'a> {
                         "        memset(&({rhs}), 0, {});",
                         target.bytes
                     ));
-                    self.emit_planned_release(&save, self.planned_save_recipe(ty), ty);
+                    self.emit_planned_release(&save, save_recipe, ty);
                     self.push("    }");
                 } else {
                     // An owned array literal stored element by element first
@@ -140,7 +142,7 @@ impl<'a> Emitter<'a> {
                     // says; a field of a literal staged before the store
                     // releases the staging slot's field, which is still
                     // empty.
-                    let recipe = self.planned_array_release_recipe(ty);
+                    let recipe = array_recipe;
                     self.emit_planned_release(&target.text, recipe, ty);
                     self.emit_array_assign_to(target, ty, elements, fill, false);
                 }
@@ -206,7 +208,7 @@ impl<'a> Emitter<'a> {
                 );
             self.push(&format!("        {call};"));
             if self.planned_or(self.store_owned(), || self.init_carries_owner(value)) {
-                self.emit_planned_release(&target.text, self.planned_array_release_recipe(ty), ty);
+                self.emit_planned_release(&target.text, array_recipe, ty);
             }
             self.push(&format!(
                 "        memcpy({}, &({temp}), {});",
@@ -234,7 +236,7 @@ impl<'a> Emitter<'a> {
             let call = self.closure_call_with_destination(callable, args, Some(&temp));
             self.push(&format!("        {call};"));
             if self.planned_or(self.store_owned(), || self.init_carries_owner(value)) {
-                self.emit_planned_release(&target.text, self.planned_array_release_recipe(ty), ty);
+                self.emit_planned_release(&target.text, array_recipe, ty);
             }
             self.push(&format!(
                 "        memcpy({}, &({temp}), {});",
@@ -262,7 +264,7 @@ impl<'a> Emitter<'a> {
         if !reads_target {
             // The value does not read the target, so the old value is released
             // before the value is evaluated.
-            self.emit_planned_release(&target.text, self.planned_array_release_recipe(ty), ty);
+            self.emit_planned_release(&target.text, array_recipe, ty);
             self.emit_guards(value);
             let value_c = self.store_text(value, ty);
             let source = self.array_source_address(value, &value_c);
@@ -324,7 +326,7 @@ impl<'a> Emitter<'a> {
         if raw_source {
             self.emit_arm_source_moves(value, ty);
         }
-        self.emit_planned_release(&save, self.planned_save_recipe(ty), ty);
+        self.emit_planned_release(&save, save_recipe, ty);
         self.push("        }");
         self.push("    }");
     }
@@ -337,7 +339,7 @@ impl<'a> Emitter<'a> {
     /// destination saves its old value first: it stays alive while the chosen
     /// arm is stored, an arm that names the target copies the saved value
     /// back, and the saved value is released once afterwards.
-    pub(in crate::codegen) fn emit_fixed_array_conditional_assign(
+    pub(super) fn emit_fixed_array_conditional_assign_with_recipe(
         &mut self,
         target: &ArrayTarget,
         ty: &Ty,
@@ -345,6 +347,7 @@ impl<'a> Emitter<'a> {
         then_value: &Value,
         else_value: &Value,
         literal_self_read: bool,
+        save_recipe: Option<clc_front::backend::ir::RecipeId>,
     ) {
         if !self.planned_or(self.store_owned(), || self.init_carries_owner(then_value) || self.init_carries_owner(else_value)) {
             if !self.init_fill_guards_emitted {
@@ -492,7 +495,7 @@ impl<'a> Emitter<'a> {
             self.push("        }");
         }
         self.take_capture = saved_capture;
-        self.emit_planned_release(&save, self.planned_save_recipe(ty), ty);
+        self.emit_planned_release(&save, save_recipe, ty);
         self.push("    }");
     }
 

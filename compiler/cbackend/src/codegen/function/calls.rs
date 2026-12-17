@@ -1,7 +1,7 @@
 //! Calls, panic and callee type queries.
 
 
-use clc_front::backend::ir::{self, Place, Target, Value, ValueKind};
+use clc_front::backend::ir::{self, Value, ValueKind};
 use clc_front::backend::types::{resolve_ty, substitute_instance, Ty, TyKind};
 
 use super::super::render::escape_c_string;
@@ -9,97 +9,6 @@ use super::super::types::declarator;
 use super::super::{substitute_in, type_param_names, Emitter};
 
 impl<'a> Emitter<'a> {
-    /// Emits a call, a discarded expression statement, or a trap intrinsic.
-    pub(in crate::codegen) fn emit_call(
-        &mut self,
-        span: clc_front::backend::span::Span,
-        callee: &str,
-        type_args: &[Ty],
-        args: &[ir::Value],
-        receiver: Option<&ir::Value>,
-        result: Option<&Place>,
-    ) {
-        // `assert` and `panic` are the intrinsics only as free calls; a call
-        // with a receiver is a callable field of that name.
-        match callee {
-            "assert" if receiver.is_none() => {
-                self.emit_line_directive(span);
-                if let Some(condition) = args.first() {
-                    self.emit_guards(condition);
-                    let condition_c = self.value(condition);
-                    self.push(&format!(
-                        "    if (!({condition_c})) cl_trap(\"E11213\", \"assertion failed\");"
-                    ));
-                }
-            }
-            "panic" if receiver.is_none() => {
-                self.emit_line_directive(span);
-                self.emit_panic(args.first());
-            }
-            _ => {
-                self.emit_line_directive(span);
-                // A callable field's receiver may carry a runtime index, so
-                // its guards run before the call exactly like an argument's.
-                if let Some(receiver) = receiver {
-                    self.emit_guards(receiver);
-                }
-                for arg in args {
-                    self.emit_guards(arg);
-                }
-                // A by-value fixed-array result is C's hidden out-parameter:
-                // the call writes through the caller's destination instead of
-                // assigning the (unassignable) array result. A discarded result
-                // still needs storage, so it writes into a statement-local
-                // destination that the cleanup releases.
-                let array_result = match result {
-                    Some(place) => self.substitute(&place.ty).is_fixed_array(),
-                    None => self
-                        .callee_result_type(callee, receiver)
-                        .is_some_and(|ty| ty.is_fixed_array()),
-                };
-                if array_result {
-                    if let Some(place) = result {
-                        let destination = self.place(place);
-                        let call = self.call_with_destination(
-                            callee,
-                            type_args,
-                            args,
-                            receiver,
-                            &destination,
-                        );
-                        self.push(&format!("    {call};"));
-                    } else if let Some(ty) = self.callee_result_type(callee, receiver) {
-                        let dest = self.unique_local("__cl_discard");
-                        self.push("    {");
-                        self.push(&format!(
-                            "        {} = {};",
-                            declarator(&ty, &dest, self.types),
-                            self.empty_state(&ty)
-                        ));
-                        let call = self.call_with_destination(
-                            callee,
-                            type_args,
-                            args,
-                            receiver,
-                            &dest,
-                        );
-                        self.push(&format!("        {call};"));
-                        if self.statement_plan().is_some_and(super::super::plan::transfers) {
-                            self.emit_planned_release(&dest, self.planned_release_recipe(|target| matches!(target, Target::Pointee(_)), &ty), &ty);
-                        }
-                        self.push("    }");
-                    }
-                    return;
-                }
-                let call = self.call(callee, type_args, args, receiver);
-                let prefix = match result {
-                    Some(place) => format!("{} = ", self.place(place)),
-                    None => String::new(),
-                };
-                self.push(&format!("    {prefix}{call};"));
-            }
-        }
-    }
 
     /// Renders a `panic` message for the C runtime.
     ///

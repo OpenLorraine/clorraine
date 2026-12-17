@@ -132,8 +132,7 @@ impl<'a> Emitter<'a> {
         self.push(&format!("        {target_c} = {lowered};"));
     }
 
-    pub(in crate::codegen) fn emit_assign(&mut self, span: clc_front::backend::span::Span, target: &Place, value: &Value) {
-        let ty = self.resolved_place_ty(target);
+    pub(super) fn emit_assign_with_recipe(&mut self, span: clc_front::backend::span::Span, target: &Place, value: &Value, ty: Ty, save_recipe: Option<clc_front::backend::ir::RecipeId>) {
         self.emit_line_directive(span);
         if ty.is_fixed_array() {
             self.emit_fixed_array_assign(target, &ty, value);
@@ -316,7 +315,7 @@ impl<'a> Emitter<'a> {
                     Some(&save),
                 );
             }
-            self.emit_planned_release(&save, self.planned_save_recipe(&ty), &ty);
+            self.emit_planned_release(&save, save_recipe, &ty);
             self.push("    }");
         }
         if moves_pointee && !reads_target {
@@ -409,31 +408,4 @@ impl<'a> Emitter<'a> {
     }
 
 
-    /// Moves `source` into `target` when the source, read through a raw
-    /// pointer, may be the target itself: the old value is saved, the source
-    /// is copied in, and the addresses decide whether the source is emptied
-    /// and the save released, or the duplicate save emptied.
-    pub(in crate::codegen) fn emit_raw_alias_move(&mut self, target: &Place, source: &Place, target_c: &str, source_c: &str) {
-        let ty = self.resolved_place_ty(target);
-        let save = self.unique_local("__cl_save");
-        self.push("    {");
-        if ty.is_fixed_array() {
-            self.push(&format!("        {} = {};", declarator(&ty, &save, self.types), self.empty_state(&ty)));
-            self.push(&format!("        memcpy(&({save}), &({target_c}), sizeof({save}));"));
-            self.push(&format!("        memcpy(&({target_c}), &({source_c}), sizeof({save}));"));
-        } else {
-            self.push(&format!("        {} = {target_c};", declarator(&ty, &save, self.types)));
-            self.push(&format!("        {target_c} = {source_c};"));
-        }
-        self.push(&format!(
-            "        if (((void *)(&({source_c}))) == ((void *)(&({target_c})))) {{"
-        ));
-        self.emit_move_zero(&save, &ty);
-        self.push("        } else {");
-        let source_ty = self.resolved_place_ty(source);
-        self.emit_move_zero_place(source, source_c, &source_ty);
-        self.emit_planned_release(&save, self.planned_save_recipe(&ty), &ty);
-        self.push("        }");
-        self.push("    }");
-    }
 }

@@ -6,7 +6,7 @@ use clc_front::backend::ast::{
     EnumDecl, Item, StructDecl,
 };
 use clc_front::backend::ir::{
-    BodyPlan, Origin, RecipeId, RecipeKind,
+    BodyPlan, Origin,
 };
 use clc_front::backend::types::{resolve_ty, substitute_instance, CaptureMode, Ty, TyKind};
 
@@ -15,7 +15,7 @@ use super::super::types::{
 };
 use super::super::Emitter;
 
-use super::struct_units::{StructUnit, collect_value_deps, decayed_array_parameter, order_struct_units};
+use super::struct_units::{StructUnit, collect_value_deps, order_struct_units};
 
 impl<'a> Emitter<'a> {
     /// Writes the environment and two-word callable structs of every capturing
@@ -98,105 +98,6 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Writes the allocation and recursive drop helpers for `Box<T>`.
-    ///
-    /// One pair per concrete element type, sorted by the element key so the
-    /// output is deterministic. The prototypes precede every definition, so
-    /// two helpers that drop each other (an `A`/`B` boxed pair) are valid C99.
-    /// `static inline` keeps an unused pair warning-free. The drop helper's
-    /// parameter has the reserved spelling `__cl_box`, so a user or `ffi`
-    /// function named `box` (a handle's deleter) stays callable in its body.
-    pub(in crate::codegen) fn emit_box_helpers(&mut self) {
-        // Each boxed element's box recipe names how its helper releases the
-        // element.
-        let mut elements: BTreeMap<String, (Ty, Option<RecipeId>)> = BTreeMap::new();
-        for recipe in self.action.map(|plan| plan.box_helpers()).unwrap_or_default() {
-            let RecipeKind::Box { element: element_recipe } = self.recipe(*recipe).kind() else {
-                continue;
-            };
-            let TyKind::Box(element) = &self.recipe_type(*recipe).kind else {
-                continue;
-            };
-            elements
-                .entry(type_key(element))
-                .or_insert_with(|| ((**element).clone(), *element_recipe));
-        }
-        let (struct_helpers, array_helpers) = self.planned_drop_helpers();
-        if elements.is_empty() && struct_helpers.is_empty() && array_helpers.is_empty() {
-            return;
-        }
-        // Every prototype comes first, so helpers that call each other (a
-        // box helper, the struct helper of its element, and the box helper
-        // that struct holds) are valid in any order.
-        for key in elements.keys() {
-            self.push(&format!("static inline void *cl_box_alloc__{key}(void);"));
-            self.push(&format!("static inline void cl_box_drop__{key}(void *__cl_box);"));
-        }
-        for (key, recipe) in &struct_helpers {
-            let ty = self.recipe_type(*recipe);
-            self.push(&format!("static inline int cl_drop__{key}({} *__cl_p);", c_type(ty, self.types)));
-        }
-        for (key, recipe) in &array_helpers {
-            let parameter = decayed_array_parameter(self.recipe_type(*recipe), "__cl_p", self.types);
-            self.push(&format!("static inline int cl_drop_arr__{key}({parameter});"));
-        }
-        self.push("");
-        for (key, (element, element_recipe)) in &elements {
-            let pointer = c_type(&Ty::raw(element.clone()), self.types);
-            let element_c = declarator(element, "", self.types).trim().to_owned();
-            self.push(&format!("static inline void *cl_box_alloc__{key}(void)"));
-            self.push("{");
-            self.push(&format!("    return cl_box_alloc(sizeof({element_c}));"));
-            self.push("}");
-            self.push(&format!("static inline void cl_box_drop__{key}(void *__cl_box)"));
-            self.push("{");
-            self.push("    if (!__cl_box) { return; }");
-            let place = format!("(*({pointer})__cl_box)");
-            if let Some(recipe) = element_recipe {
-                self.emit_release(&place, *recipe);
-            }
-            self.push("    cl_box_free(__cl_box);");
-            self.push("}");
-            self.push("");
-        }
-        for (key, recipe) in &struct_helpers {
-            let ty = self.recipe_type(*recipe);
-            self.push(&format!("static inline int cl_drop__{key}({} *__cl_p)", c_type(ty, self.types)));
-            self.push("{");
-            let outer = std::mem::replace(&mut self.used_names, BTreeSet::from(["__cl_p".to_owned()]));
-            self.emit_struct_helper_body("(*__cl_p)", *recipe);
-            self.used_names = outer;
-            self.push("    return 0;");
-            self.push("}");
-            self.push("");
-        }
-        for (key, recipe) in &array_helpers {
-            let Some((element, extents)) = self.array_helper_parts(*recipe) else {
-                continue;
-            };
-            let parameter = decayed_array_parameter(self.recipe_type(*recipe), "__cl_p", self.types);
-            self.push(&format!("static inline int cl_drop_arr__{key}({parameter})"));
-            self.push("{");
-            let outer = std::mem::replace(&mut self.used_names, BTreeSet::from(["__cl_p".to_owned()]));
-            let indices: Vec<String> = extents.iter().map(|_| self.unique_local("__cl_i")).collect();
-            for (level, (index, extent)) in indices.iter().zip(extents).enumerate() {
-                let indent = "    ".repeat(level + 1);
-                self.push(&format!("{indent}usize {index} = 0;"));
-                self.push(&format!("{indent}while ({index} < {extent}) {{"));
-            }
-            let place: String = std::iter::once("__cl_p".to_owned()).chain(indices.iter().map(|index| format!("[{index}]"))).collect();
-            self.emit_release(&place, element);
-            for (level, index) in indices.iter().enumerate().rev() {
-                let indent = "    ".repeat(level + 1);
-                self.push(&format!("{indent}    {index} = {index} + 1;"));
-                self.push(&format!("{indent}}}"));
-            }
-            self.used_names = outer;
-            self.push("    return 0;");
-            self.push("}");
-            self.push("");
-        }
-    }
 
     /// Writes an opaque typedef for each user handle with no contract type.
     pub(in crate::codegen) fn emit_handle_typedefs(&mut self) {

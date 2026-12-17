@@ -61,7 +61,7 @@ pub fn planned_drop_helpers(program: Lowered<'_>, profile: Profile, reports: Rep
 /// with the structs it must follow.
 pub fn ordered_struct_units(program: Lowered<'_>, profile: Profile, reports: Reports<'_>) -> Vec<(String, Vec<String>)> {
     let emitter = Emitter::new(program, &[], &[], None, &NO_FORMS, profile, reports);
-    super::program::order_struct_units(emitter.unordered_struct_units())
+    super::program::struct_units::order_struct_units(emitter.unordered_struct_units())
         .into_iter()
         .map(|unit| (unit.symbol, unit.deps))
         .collect()

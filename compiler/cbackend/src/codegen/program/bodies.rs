@@ -9,7 +9,7 @@ use clc_front::backend::own::{HookCallback, HookWrapper};
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::super::types::{
-    c_type, mangle_module, type_key,
+    c_type, mangle_module,
 };
 use super::super::{Emitter, FuncInfo};
 
@@ -355,49 +355,6 @@ impl<'a> Emitter<'a> {
         symbols
     }
 
-    /// Every helper symbol this program's unit will define, computed before
-    /// emission from the same sources the emission phases read: the Box helper
-    /// pair of each boxed element key, the zero helper of every struct unit
-    /// and slice element, every lifted lambda and specialization, and, when
-    /// any hook wrapper exists, the environment-stack support, each
-    /// trampoline, and each wrapper.
-    pub(in crate::codegen) fn generated_helper_symbols(&self) -> BTreeSet<String> {
-        let mut symbols: BTreeSet<String> = BTreeSet::new();
-        for element in self.ownership.boxes() {
-            let key = type_key(element);
-            symbols.insert(format!("cl_box_alloc__{key}"));
-            symbols.insert(format!("cl_box_drop__{key}"));
-        }
-        for unit in self.struct_units() {
-            symbols.insert(format!("cl_zero_{}", unit.symbol));
-        }
-        let (struct_helpers, array_helpers) = self.planned_drop_helpers();
-        for (key, _) in struct_helpers {
-            symbols.insert(format!("cl_drop__{key}"));
-        }
-        for (key, _) in array_helpers {
-            symbols.insert(format!("cl_drop_arr__{key}"));
-        }
-        for (key, _) in self.slice_element_types() {
-            symbols.insert(format!("cl_zero_ClSlice_{key}"));
-        }
-        for emission in self.lifted_emissions() {
-            symbols.insert(emission.symbol());
-        }
-        let wrappers = self.ownership.hook_wrappers();
-        if !wrappers.is_empty() {
-            for name in ["cl_hook_env_top", "cl_hook_env_push", "cl_hook_env_pop", "cl_hook_env_find"] {
-                symbols.insert(name.to_owned());
-            }
-            for wrapper in wrappers {
-                symbols.insert(wrapper.name.clone());
-                for callback in &wrapper.callbacks {
-                    symbols.insert(self.hook_trampoline_symbol(callback));
-                }
-            }
-        }
-        symbols
-    }
 
     /// The lifted lambda emissions this program needs, in the front end's
     /// order.
