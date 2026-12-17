@@ -2133,3 +2133,55 @@ func main(): i32 { return width; }
         assert!(matches!(fact.strategy, actions::MoveStrategy::Direct));
     });
 }
+
+/// A template interpolating a module-level `str` value lowers through the
+/// IR initializer path and copies the view into an owned template part.
+#[test]
+fn should_lower_string_placeholder_template_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitstrph;
+let base: str = "hi";
+let label: str = $"v {base}";
+func main(): i32 { return i32(len(label)) - 4; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        assert!(
+            ownership
+                .initializer_functions
+                .contains_key("impl.anfinitstrph"),
+            "the string placeholder initializer lowers to an IR function"
+        );
+    });
+    let scratch = ScratchDir::new("initstrph");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitstrph(void)");
+    assert!(init.contains("cl_text_str("), "{init}");
+    assert!(init.contains("cl_str_part_owned(__cl_tmp0)"), "{init}");
+}

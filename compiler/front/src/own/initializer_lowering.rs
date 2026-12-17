@@ -141,7 +141,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 || matches!(ty.kind, TyKind::Str | TyKind::StaticStr)
                 || matches!(&ty.kind, TyKind::Handle(name) if name == "String");
             if string_like {
-                if !self.simple_owned_call(inner, true) {
+                if !self.simple_owned_call(inner, true)
+                    && !self.simple_call_argument(inner, true)
+                {
                     return false;
                 }
                 continue;
