@@ -49,20 +49,6 @@ impl<'a> Emitter<'a> {
         receiver: Option<&Value>,
         destination: Option<&str>,
     ) -> String {
-        // A `boxAlloc<T>()` call is lowered to a fixed helper name carrying the
-        // element key. In a generic body that key still names the parameter, so
-        // the concrete instance substitutes it here.
-        let resolved_callee = if callee.starts_with("cl_box_alloc__") {
-            type_args.first().map(|element| {
-                format!(
-                    "cl_box_alloc__{}",
-                    type_key(&self.substitute(element))
-                )
-            })
-        } else {
-            None
-        };
-        let callee = resolved_callee.as_deref().unwrap_or(callee);
         // A synchronous hook call goes through its generated wrapper. The
         // wrapper's own parameters are the original `ffi` declaration's, so
         // the original arguments cross by the `ffi` ABI, and each appended

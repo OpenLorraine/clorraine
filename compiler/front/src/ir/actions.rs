@@ -273,6 +273,7 @@ pub struct BodyPlan {
     slice_forms: BTreeMap<OperandSite, crate::ir::SliceForm>,
     text_forms: BTreeMap<OperandSite, crate::ir::TextForm>,
     template_forms: BTreeMap<OperandSite, crate::ir::TextForm>,
+    box_allocs: BTreeMap<OperandSite, String>,
     results: BTreeMap<OperandSite, ResultContinuation>,
     conditionals: BTreeMap<OperandSite, ConditionalPlan>,
     drops: std::collections::BTreeSet<OperandSite>,
@@ -568,6 +569,16 @@ impl BodyPlan {
     /// Records the concrete part conversion form of a template placeholder.
     pub(crate) fn set_template_form(&mut self, site: OperandSite, form: crate::ir::TextForm) {
         self.template_forms.insert(site, form);
+    }
+
+    /// The concrete helper symbol of a `boxAlloc` call at `site`.
+    pub fn box_alloc_callee(&self, site: &OperandSite) -> Option<&str> {
+        self.box_allocs.get(site).map(String::as_str)
+    }
+
+    /// Records the concrete helper symbol of a `boxAlloc` call at `site`.
+    pub(crate) fn set_box_alloc_callee(&mut self, site: OperandSite, callee: String) {
+        self.box_allocs.insert(site, callee);
     }
 
     /// The superseded-result releases, for a test that removes one.
@@ -1187,6 +1198,7 @@ impl Planner<'_, '_, '_> {
             slice_forms: BTreeMap::new(),
             text_forms: BTreeMap::new(),
             template_forms: BTreeMap::new(),
+            box_allocs: BTreeMap::new(),
             results: self.results,
             conditionals: self.conditionals,
             drops: self.drops,

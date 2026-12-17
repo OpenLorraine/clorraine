@@ -68,9 +68,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let TyKind::Box(element) = &ty.kind else {
             return None;
         };
-        let key = crate::types::type_key(element);
         Some(ValueKind::Call {
-            callee: format!("cl_box_alloc__{key}"),
+            callee: "cl_box_alloc__".to_owned(),
             type_args: vec![(**element).clone()],
             args: Vec::new(),
             receiver: None,

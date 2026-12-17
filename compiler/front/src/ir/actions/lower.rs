@@ -69,8 +69,19 @@ pub(super) fn lower_body(
     }
     let mut text_forms: Vec<(OperandSite, TextForm)> = Vec::new();
     let mut template_forms: Vec<(OperandSite, TextForm)> = Vec::new();
+    let mut box_allocs: Vec<(OperandSite, String)> = Vec::new();
     for_each_operand(graph, |site, value| {
-        if let ValueKind::Call { callee, args, .. } = &value.kind {
+        if let ValueKind::Call { callee, type_args, args, .. } = &value.kind {
+            if callee == "cl_box_alloc__" {
+                let element = type_args
+                    .first()
+                    .map(|ty| crate::types::substitute(ty, body.substitution()))
+                    .unwrap_or_else(crate::types::Ty::unknown);
+                box_allocs.push((
+                    site.clone(),
+                    format!("cl_box_alloc__{}", crate::types::type_key(&element)),
+                ));
+            }
             if callee == "cl_text" {
                 let arg = args.first();
                 let mut arg_site = site.clone();
@@ -105,6 +116,9 @@ pub(super) fn lower_body(
     }
     for (site, form) in template_forms {
         plan.set_template_form(site, form);
+    }
+    for (site, callee) in box_allocs {
+        plan.set_box_alloc_callee(site, callee);
     }
     Ok(())
 }
