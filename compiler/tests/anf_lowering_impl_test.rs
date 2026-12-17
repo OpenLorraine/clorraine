@@ -1907,3 +1907,62 @@ func main(): i32 { return a + holder.g(5); }
     assert!(b_at < a_at, "the provider initializes before its reader:\n{init}");
     assert!(init.contains("cl_impl_anfinitorder_qf"), "the function value names its symbol:\n{init}");
 }
+
+/// A call through a func-typed global field uses the field signature's
+/// `take` mode in the IR module initializer path.
+#[test]
+fn should_lower_callable_field_call_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitfieldcall;
+import { String, stringOf } from std.text;
+func consume(take xs: String): i32 { return i32(len(xs)); }
+func go(xs: String): i32 { return i32(len(xs)) + 100; }
+struct H { go: func(take String): i32; }
+let h: H = H { go: consume };
+let g: i32 = h.go(stringOf("abc"));
+func main(): i32 { return g; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinitfieldcall")
+            .expect("the callable-field initializer lowers to an IR function");
+        assert!(function.blocks[function.entry].statements.iter().any(|instr| matches!(
+            &instr.statement,
+            clc::ir::Statement::Assign { value, .. }
+                if matches!(value.kind, ValueKind::Call { .. })
+        )));
+    });
+    let scratch = ScratchDir::new("initfieldcall");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitfieldcall(void)");
+    assert!(init.contains("cl_std_text_stringOf(cl_str(\"abc\"))"), "{init}");
+    assert!(init.contains("cl_impl_anfinitfieldcall_h"), "{init}");
+}

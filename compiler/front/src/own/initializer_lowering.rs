@@ -237,6 +237,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 if self.simple_view_intrinsic_call(callee, type_args, args, allow_places) {
                     return true;
                 }
+                if allow_calls
+                    && self.simple_callable_field_call(expr, callee, type_args, args, allow_places)
+                {
+                    return true;
+                }
                 allow_calls
                     && self.simple_direct_call(expr, callee, type_args, args, allow_places)
             }
@@ -423,6 +428,58 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.simple_user_call(expr, callee, type_args, args, allow_places, true)
     }
 
+    /// True for a call through a `func`-typed struct/global field with a
+    /// simple receiver, unmarked call arguments, and copyable result.
+    fn simple_callable_field_call(
+        &self,
+        expr: &Expr,
+        callee: &Expr,
+        type_args: &[crate::ast::Type],
+        args: &[Arg],
+        allow_places: bool,
+    ) -> bool {
+        if !allow_places || !type_args.is_empty() {
+            return false;
+        }
+        match &callee.kind {
+            ExprKind::Member { base, .. } if self.simple_place_root(base) => {}
+            ExprKind::Qualified(_) if self.is_dot_call(callee) => {}
+            _ => return false,
+        }
+        let Some(field_ty) = self.callee_field_type(callee) else {
+            return false;
+        };
+        let TyKind::Func(signature) = &field_ty.kind else {
+            return false;
+        };
+        if signature.params.len() != args.len()
+            || signature
+                .params
+                .iter()
+                .any(|param| !matches!(param.mode, Mode::None | Mode::Take))
+        {
+            return false;
+        }
+        if self.sema.hook_calls.contains_key(&(expr as *const Expr as usize)) {
+            return false;
+        }
+        if !args.iter().zip(&signature.params).all(|(arg, param)| {
+            if arg.marker != Mode::None {
+                return false;
+            }
+            if param.mode == Mode::Take {
+                self.simple_owned_call(&arg.value, allow_places)
+                    || (self.simple_value(&arg.value, allow_places, false)
+                        && self.simple_duplicable_result(&arg.value))
+            } else {
+                self.simple_call_argument(&arg.value, allow_places)
+            }
+        }) {
+            return false;
+        }
+        self.simple_duplicable_result(expr)
+    }
+
     /// True for a simple direct call whose result is an owned value that the
     /// enclosing construct binds and releases at the statement end.
     fn simple_owned_call(&self, expr: &Expr, allow_places: bool) -> bool {
@@ -460,6 +517,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         require_duplicable_result: bool,
     ) -> bool {
         if !allow_places || !type_args.is_empty() {
+            return false;
+        }
+        if matches!(callee.kind, ExprKind::Member { .. }) || self.is_dot_call(callee) {
             return false;
         }
         let Some(name) = self.callee_name(callee) else {
