@@ -1,0 +1,635 @@
+//! Discarded expression lowering and its statement-owned results.
+
+use super::*;
+use super::stability::is_pure_value;
+
+impl<'a, 'd> FunctionChecker<'a, 'd> {
+    /// Lowers a discarded expression statement, keeping any side effect it has.
+    ///
+    /// An expression statement is normally written for its side effect (Ch 05
+    /// §4), so a call or update embedded in a wider expression must still run
+    /// even though the result is dropped (`f() + 1;` calls `f`). The whole value
+    /// is lowered and emitted as a discard, which preserves the short-circuit
+    /// behavior of `&&`, `||`, and `?:` instead of running an embedded effect
+    /// ahead of its guard. A value with no side effect lowers to nothing.
+    ///
+    /// A conditional lowers with discard-aware arms: either arm's fresh owning
+    /// result materializes into a statement temporary the guard fills on that
+    /// arm's path, so the statement's release frees exactly the arm that ran.
+    pub(in crate::own) fn lower_discarded(&mut self, expr: &'a Expr) {
+        self.lower_discarded_with(expr, false);
+    }
+
+    /// Lowers a discarded expression, keeping a pure value's runtime checks
+    /// when `keep_checks` is set.
+    ///
+    /// An `assert` message is evaluated on every path, so an index or a
+    /// division in a message that has no other effect still traps there.
+    pub(in crate::own) fn lower_discarded_with(&mut self, expr: &'a Expr, keep_checks: bool) {
+        let conditional = matches!(&expr.kind, ExprKind::Conditional { .. });
+        if conditional {
+            self.discard_conditional_depth += 1;
+        }
+        let value = self.lower_value(expr);
+        if conditional {
+            self.discard_conditional_depth -= 1;
+        }
+        if is_pure_value(&value) {
+            if keep_checks && crate::ir::value_needs_guards(&value) {
+                self.emit(Statement::Discard { value });
+            }
+            return;
+        }
+        // A bare call or template result has no literal field to materialize,
+        // so bind an owning result to a statement temporary the pending
+        // release frees. The expression-statement route handles its own calls;
+        // this covers a call reached through a discard-only position such as a
+        // structural `len` operand, and a discarded template result.
+        if matches!(
+            &value.kind,
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Template(_)
+        ) && self.discard_binds_owner(&value.ty)
+        {
+            self.bind_discarded_owner(value);
+            return;
+        }
+        // A bare literal statement has no conditional arm to defer, so its
+        // fresh leaves materialize here: every leaf with an effect binds to its
+        // own statement temporary and releases when the statement ends, while
+        // a place leaf stays a read.
+        let value = self.materialize_discarded_literal(value);
+        // A projection of a fresh call result names no storage that outlives
+        // the statement. Bind its ownerless root so the root's remaining
+        // fields release; a chain that already roots in storage stays a read.
+        let value = if matches!(&value.kind, ValueKind::Member { .. } | ValueKind::Index { .. }) {
+            self.bind_ownerless_projection_root(value)
+        } else {
+            value
+        };
+        self.emit(Statement::Discard { value });
+    }
+
+    /// Evaluates the side effects of a fixed-array `len` operand.
+    ///
+    /// The extent is structural, so the operand's value is not needed. This
+    /// evaluates only what the language would run: a call's side effects, an
+    /// index's bounds guard and index expression, and a conditional's
+    /// condition. A conditional with a caller-backed arm never discards the
+    /// whole value; that would move the place arm and free the caller's
+    /// storage. A conditional whose arms are all fresh discards the selected
+    /// arm path-aware.
+    pub(in crate::own) fn evaluate_len_operand_effects(&mut self, expr: &'a Expr) {
+        if super::super::is_pure_place(expr) {
+            return;
+        }
+        match &expr.kind {
+            ExprKind::Call { .. } => self.lower_discarded(expr),
+            // A discarded conditional evaluates the selected arm. The discard
+            // emitter keeps a place-rooted arm a read and releases only a fresh
+            // arm, so a mixed conditional runs the fresh path without moving
+            // the caller's storage.
+            ExprKind::Conditional { .. } => self.lower_discarded(expr),
+            ExprKind::ArrayLiteral { elements, fill } => {
+                for element in elements {
+                    self.evaluate_len_operand_effects(element);
+                }
+                if let Some(fill) = fill {
+                    self.evaluate_len_operand_effects(fill);
+                }
+            }
+            ExprKind::StructLiteral { fields, .. } => {
+                for field in fields {
+                    self.evaluate_len_operand_effects(&field.value);
+                }
+            }
+            ExprKind::Template(pieces) => {
+                for piece in pieces {
+                    if let crate::ast::TemplatePiece::Placeholder(inner) = piece {
+                        self.evaluate_len_operand_effects(inner);
+                    }
+                }
+            }
+            ExprKind::Index { .. } => {
+                // The read evaluates the base and index and runs the bounds
+                // guard; it moves no storage.
+                self.lower_discarded(expr);
+            }
+            ExprKind::Member { base, .. } => self.evaluate_len_operand_effects(base),
+            ExprKind::Cast { .. } | ExprKind::RawCast { .. } => self.lower_discarded(expr),
+            ExprKind::Unsafe(inner) => self.evaluate_len_operand_effects(inner),
+            ExprKind::IntrinsicCall { .. } => self.lower_discarded(expr),
+            // Literals and lambda values have no run-time effect; a pure
+            // name/member was handled by the first check.
+            _ => {}
+        }
+    }
+
+    /// True when a value carries a deferred discard effect.
+    ///
+    /// A loop test re-evaluates its condition every iteration, so a deferred
+    /// `len` effect must fill a per-test temporary. The walk follows the same
+    /// shapes the effect lowering produces.
+    pub(in crate::own) fn contains_discard_then(value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::DiscardThen { .. } => true,
+            ValueKind::Binary { left, right, .. } => {
+                Self::contains_discard_then(left) || Self::contains_discard_then(right)
+            }
+            ValueKind::Unary { operand, .. } => Self::contains_discard_then(operand),
+            ValueKind::Cast { value: inner, .. } => Self::contains_discard_then(inner),
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                Self::contains_discard_then(condition)
+                    || Self::contains_discard_then(then_value)
+                    || Self::contains_discard_then(else_value)
+            }
+            ValueKind::Member { base, .. } => Self::contains_discard_then(base),
+            ValueKind::Index { base, index } => {
+                Self::contains_discard_then(base) || Self::contains_discard_then(index)
+            }
+            ValueKind::Call { args, receiver, .. } => {
+                receiver
+                    .as_deref()
+                    .is_some_and(Self::contains_discard_then)
+                    || args.iter().any(Self::contains_discard_then)
+            }
+            ValueKind::Intrinsic { args, .. } => {
+                args.iter().any(Self::contains_discard_then)
+            }
+            ValueKind::StructLit { fields, .. } => fields
+                .iter()
+                .any(|(_, field)| Self::contains_discard_then(field)),
+            ValueKind::ArrayLit { elements, fill } => {
+                elements.iter().any(Self::contains_discard_then)
+                    || fill
+                        .as_deref()
+                        .is_some_and(Self::contains_discard_then)
+            }
+            ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
+                ValuePiece::Literal(_) => false,
+                ValuePiece::Placeholder { value: inner, .. } => Self::contains_discard_then(inner),
+            }),
+            ValueKind::Materialize { value: inner, .. } => {
+                Self::contains_discard_then(inner)
+            }
+            _ => false,
+        }
+    }
+
+    /// Binds a fresh projection root to a statement temporary.
+    ///
+    /// A `len` operand such as `(S { keep: grow(), arr: [1, 2] }).arr` reads
+    /// the member but must release the literal's other fields. Binding the
+    /// root to a temporary makes the ordinary guarded fill release the
+    /// previous value on every evaluation, including a growable field whose
+    /// drop has no C expression form. A place root stays a read.
+    pub(super) fn materialize_discard_projection_root(&mut self, value: Value) -> Value {
+        match value.kind {
+            ValueKind::Member { base, name } => {
+                let base = self.materialize_discard_root(*base);
+                Value::new(
+                    value.ty,
+                    ValueKind::Member {
+                        base: Box::new(base),
+                        name,
+                    },
+                )
+            }
+            ValueKind::Index { base, index } => {
+                let base = self.materialize_discard_root(*base);
+                Value::new(
+                    value.ty,
+                    ValueKind::Index {
+                        base: Box::new(base),
+                        index,
+                    },
+                )
+            }
+            _ => value,
+        }
+    }
+
+    /// Materializes one fresh root, leaving a place or temporary alone.
+    pub(super) fn materialize_discard_root(&mut self, value: Value) -> Value {
+        match &value.kind {
+            ValueKind::Member { .. } | ValueKind::Index { .. } => {
+                self.materialize_discard_projection_root(value)
+            }
+            ValueKind::Call { .. }
+            | ValueKind::ClosureCall { .. }
+            | ValueKind::StructLit { .. }
+            | ValueKind::ArrayLit { .. }
+            | ValueKind::Conditional { .. } => self.materialize_guard_operand(value),
+            _ => value,
+        }
+    }
+
+    /// Lowers a fixed-array `len` operand's effects to a value.
+    ///
+    /// The structural extent needs no storage, but the operand's own effects
+    /// still run on the path that evaluates it. A conditional becomes a
+    /// conditional of effect values, a literal or template recurses into its
+    /// elements or fields, and a call or other fresh value binds through the
+    /// ordinary guarded materialization so its result is released. A place
+    /// projection stays a read; only its index and bounds checks run.
+    pub(super) fn lower_len_operand_effects_value(&mut self, expr: &'a Expr) -> Value {
+        if super::super::is_pure_place(expr) {
+            return Value {
+                ty: self.ty(expr),
+                occurrence: None,
+                kind: ValueKind::Aggregate,
+            };
+        }
+        match &expr.kind {
+            ExprKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                let condition = self.lower_value(condition);
+                let then_value = self.lower_len_operand_effects_value(then_value);
+                let else_value = self.lower_len_operand_effects_value(else_value);
+                Value {
+                    ty: Ty::usize_ty(),
+                    occurrence: None,
+                    kind: ValueKind::Conditional {
+                        condition: Box::new(condition),
+                        then_value: Box::new(then_value),
+                        else_value: Box::new(else_value),
+                    },
+                }
+            }
+            ExprKind::ArrayLiteral { elements, fill } => {
+                let elements = elements
+                    .iter()
+                    .map(|element| self.lower_len_operand_effects_value(element))
+                    .collect();
+                let fill = fill
+                    .as_ref()
+                    .map(|fill| Box::new(self.lower_len_operand_effects_value(fill)));
+                Value {
+                    ty: self.ty(expr),
+                    occurrence: None,
+                    kind: ValueKind::ArrayLit { elements, fill },
+                }
+            }
+            ExprKind::StructLiteral { name, fields, .. } => {
+                let fields = fields
+                    .iter()
+                    .map(|field| {
+                        (
+                            field.name.clone(),
+                            self.lower_len_operand_effects_value(&field.value),
+                        )
+                    })
+                    .collect();
+                Value {
+                    ty: self.ty(expr),
+                    occurrence: None,
+                    kind: ValueKind::StructLit {
+                        name: name.segments.last().cloned().unwrap_or_default(),
+                        fields,
+                    },
+                }
+            }
+            ExprKind::Template(pieces) => {
+                let pieces = pieces
+                    .iter()
+                    .map(|piece| match piece {
+                        crate::ast::TemplatePiece::Literal(bytes) => {
+                            ValuePiece::Literal(String::from_utf8_lossy(bytes).into_owned())
+                        }
+                        crate::ast::TemplatePiece::Placeholder(inner) => {
+                            ValuePiece::Placeholder {
+                                value: self.lower_len_operand_effects_value(inner),
+                                owned: false,
+                            }
+                        }
+                    })
+                    .collect();
+                Value {
+                    ty: self.ty(expr),
+                    occurrence: None,
+                    kind: ValueKind::Template(pieces),
+                }
+            }
+            ExprKind::Member { .. } | ExprKind::Index { .. } => {
+                let value = self.lower_value(expr);
+                if matches!(value.kind, ValueKind::Member { .. } | ValueKind::Index { .. }) {
+                    self.materialize_discard_projection_root(value)
+                } else {
+                    value
+                }
+            }
+            ExprKind::Unsafe(inner) => self.lower_len_operand_effects_value(inner),
+            _ => {
+                let value = self.lower_value(expr);
+                self.materialize_guard_operand(value)
+            }
+        }
+    }
+
+    /// Gives a discarded literal's fresh leaves their own released temporaries.
+    ///
+    /// The bare statement spelling has no conditional arm to defer through, so
+    /// each leaf of a literal binds through the same recursion the conditional
+    /// discard uses: a leaf that already travels through a temporary registers
+    /// its release, a leaf with an effect (a call, a closure call, or an
+    /// update, whether or not it owns storage) materializes into its own
+    /// statement temporary the statement's release frees, a leaf that projects
+    /// fresh storage binds that root first, and a place leaf stays a read.
+    pub(super) fn materialize_discarded_literal(&mut self, value: Value) -> Value {
+        let Value { ty, kind, .. } = value;
+        match kind {
+            ValueKind::StructLit { name, fields } => {
+                let declared = self.instance_fields(&ty, &name);
+                let fields = fields
+                    .into_iter()
+                    .map(|(field_name, field)| {
+                        let position = declared
+                            .iter()
+                            .find(|(declared, _)| declared == &field_name)
+                            .map(|(_, field_ty)| field_ty.clone())
+                            .unwrap_or_else(|| field.ty.clone());
+                        (field_name, self.materialize_discarded_field(field, &position))
+                    })
+                    .collect();
+                Value::new(ty, ValueKind::StructLit { name, fields })
+            }
+            ValueKind::ArrayLit { elements, fill } => {
+                let element = ty.iterated_element();
+                let elements = elements
+                    .into_iter()
+                    .map(|element_value| {
+                        self.materialize_discarded_field(element_value, &element)
+                    })
+                    .collect();
+                let fill =
+                    fill.map(|fill| Box::new(self.materialize_discarded_field(*fill, &element)));
+                Value::new(ty, ValueKind::ArrayLit { elements, fill })
+            }
+            other => Value::new(ty, other),
+        }
+    }
+
+    /// Defers a discarded conditional arm's fresh owning result.
+    ///
+    /// A conditional statement discards whichever arm it selects, so a fresh
+    /// result the arm allocated must bind to a statement temporary the guard
+    /// fills on that arm's path; the temporary joins the statement's release
+    /// set and is freed exactly once. A place-derived or already bound arm
+    /// keeps reading its storage instead of moving it, because the discard
+    /// never takes ownership of the arm's value.
+    ///
+    /// A fixed-array projection arm (a field or element of a fresh call result)
+    /// binds its root even when the array itself owns nothing: the per-arm
+    /// store copies from the arm, and C has no lvalue for a member of an
+    /// rvalue.
+    pub(super) fn defer_discarded_arm(&mut self, value: Value) -> Value {
+        if self.discard_conditional_depth == 0 {
+            return value;
+        }
+        if value.ty.is_fixed_array()
+            && matches!(
+                &value.kind,
+                ValueKind::Member { .. } | ValueKind::Index { .. }
+            )
+        {
+            return self.bind_guarded_fixed_array_root(value);
+        }
+        if !self.discard_binds_owner(&value.ty)
+            || !matches!(
+                &value.kind,
+                ValueKind::Call { .. }
+                    | ValueKind::ClosureCall { .. }
+                    | ValueKind::StructLit { .. }
+                    | ValueKind::Member { .. }
+                    | ValueKind::Index { .. }
+            )
+        {
+            return value;
+        }
+        // A projection arm binds its ownerless root through the deferred fill:
+        // the root's storage materializes on the arm's own path and releases
+        // when the statement ends, while the projected member stays a read. A
+        // chain that already roots in storage keeps its spelling.
+        if matches!(&value.kind, ValueKind::Member { .. } | ValueKind::Index { .. }) {
+            return self.bind_guarded_projection_root(value);
+        }
+        // A struct literal whose fields all name fresh results materializes as
+        // one value. A field that reads a place, an already bound temporary,
+        // or an aggregate built from either is a read the discard never
+        // stores: that field stays inline, and only the fresh owning fields
+        // materialize, each into its own statement temporary. The literal
+        // itself stays inline too, because nothing consumes it and a release
+        // of it would free storage the place fields still own.
+        let value = match value.kind {
+            ValueKind::StructLit { name, fields } => {
+                let aliases = fields
+                    .iter()
+                    .any(|(_, field)| self.field_aliases_owned_storage(field));
+                if aliases {
+                    let declared = self.instance_fields(&value.ty, &name);
+                    let fields = fields
+                        .into_iter()
+                        .map(|(field_name, field)| {
+                            let position = declared
+                                .iter()
+                                .find(|(declared, _)| declared == &field_name)
+                                .map(|(_, field_ty)| field_ty.clone())
+                                .unwrap_or_else(|| field.ty.clone());
+                            (field_name, self.materialize_discarded_field(field, &position))
+                        })
+                        .collect();
+                    return Value::new(value.ty, ValueKind::StructLit { name, fields });
+                }
+                Value::new(value.ty, ValueKind::StructLit { name, fields })
+            }
+            other => Value::new(value.ty, other),
+        };
+        let ty = value.ty.clone();
+        let temp = self.new_temp(ty.clone());
+        self.register_pending_release(temp, &ty);
+        Value::new(
+            ty,
+            ValueKind::Materialize {
+                temp: Some(temp),
+                destination: None,
+                value: Box::new(value),
+                move_outs: Vec::new(),
+                value_move_outs: Vec::new(),
+                adopting: false,
+            },
+        )
+    }
+
+    /// Gives one discarded literal field the owner its value needs.
+    ///
+    /// A field that already names an owner — a place read or a bound
+    /// temporary — stays inline, because the discard reads it while that
+    /// owner's own cleanup frees it. A field with an effect materializes into
+    /// its own statement temporary, whether or not it owns storage, so the
+    /// effect runs and the statement's release frees exactly what the field
+    /// allocated. A view position that projects fresh storage binds its root
+    /// first, so the root's remaining fields release with the statement while
+    /// an owning position keeps its consuming path.
+    pub(super) fn materialize_discarded_field(&mut self, field: Value, position: &Ty) -> Value {
+        // A field that already travels through a materialized temporary keeps
+        // that single owner. The temporary may have been prepared for the
+        // literal store the discard never performs, so a missing release is
+        // registered here: the statement then frees the storage exactly once.
+        match &field.kind {
+            ValueKind::Materialize {
+                destination: Some(_), ..
+            } => return field,
+            ValueKind::Materialize {
+                temp: Some(temp),
+                ..
+            }
+            | ValueKind::Temp(temp) => {
+                if !self.has_pending_release(*temp, &field.ty) {
+                    self.register_pending_release(*temp, &field.ty);
+                }
+                return field;
+            }
+            _ => {}
+        }
+        // A view position that projects fresh storage binds its root through
+        // the statement's deferred fill, so the root's remaining fields release
+        // when the statement ends even though the projected value is dropped.
+        // A chain that already roots in storage keeps its spelling.
+        if (is_view_like(position) || is_view(&field.ty))
+            && !self.projects_from_place(&field)
+            && matches!(field.kind, ValueKind::Member { .. } | ValueKind::Index { .. })
+        {
+            return self.bind_guarded_projection_root(field);
+        }
+        // An aggregate recurses: a nested literal's or an array literal's
+        // fresh leaves each bind through this rule, so every one of them gets
+        // its own released temporary while the place leaves stay reads. The
+        // aggregate itself stays inline, because nothing consumes it and its
+        // place leaves still own their storage.
+        let ty = field.ty.clone();
+        match field.kind {
+            ValueKind::StructLit { name, fields } => {
+                let declared = self.instance_fields(&ty, &name);
+                let fields = fields
+                    .into_iter()
+                    .map(|(field_name, field)| {
+                        let position = declared
+                            .iter()
+                            .find(|(declared, _)| declared == &field_name)
+                            .map(|(_, field_ty)| field_ty.clone())
+                            .unwrap_or_else(|| field.ty.clone());
+                        (field_name, self.materialize_discarded_field(field, &position))
+                    })
+                    .collect();
+                Value::new(ty, ValueKind::StructLit { name, fields })
+            }
+            ValueKind::ArrayLit { elements, fill } => {
+                let element = ty.iterated_element();
+                let elements = elements
+                    .into_iter()
+                    .map(|element_value| {
+                        self.materialize_discarded_field(element_value, &element)
+                    })
+                    .collect();
+                let fill =
+                    fill.map(|fill| Box::new(self.materialize_discarded_field(*fill, &element)));
+                Value::new(ty, ValueKind::ArrayLit { elements, fill })
+            }
+            other => {
+                let field = Value::new(ty, other);
+                // A field whose chain reads storage another owner holds stays
+                // a read: materializing it would give a second owner the same
+                // storage, and the owner's cleanup frees it once.
+                if self.field_aliases_owned_storage(&field) {
+                    return field;
+                }
+                if !is_pure_value(&field) {
+                    return self.materialize_guard_operand(field);
+                }
+                if !(self.owns_drop(&field.ty) || self.maybe_owns(&field.ty)) {
+                    return field;
+                }
+                self.materialize_guard_operand(field)
+            }
+        }
+    }
+
+    /// True when a guard-materialized field reads storage another owner holds.
+    ///
+    /// A field that reads a place, an already bound temporary, or a projection
+    /// of either is copied by the aggregate store, so releasing the
+    /// materialized aggregate would free storage the source still owns. An
+    /// aggregate built from such fields is covered too, because the same copy
+    /// reaches them through the field's own store; a conditional field counts
+    /// when either arm does, because the chosen arm supplies its value; a
+    /// fresh call or a literal of fresh results aliases nothing. A duplicable
+    /// field carries no storage, so it never counts.
+    pub(super) fn field_aliases_owned_storage(&self, value: &Value) -> bool {
+        if !(self.owns_drop(&value.ty) || self.maybe_owns(&value.ty)) {
+            return false;
+        }
+        if self.projects_from_place(value) {
+            return true;
+        }
+        match &value.kind {
+            ValueKind::StructLit { fields, .. } => fields
+                .iter()
+                .any(|(_, field)| self.field_aliases_owned_storage(field)),
+            ValueKind::ArrayLit { elements, fill } => {
+                elements
+                    .iter()
+                    .any(|element| self.field_aliases_owned_storage(element))
+                    || fill
+                        .as_deref()
+                        .is_some_and(|fill| self.field_aliases_owned_storage(fill))
+            }
+            // Whichever arm the condition selects supplies the field's value,
+            // so an aliasing arm aliases it on that path; the aggregate stays
+            // inline when either arm reads owned storage.
+            ValueKind::Conditional {
+                then_value,
+                else_value,
+                ..
+            } => {
+                self.field_aliases_owned_storage(then_value)
+                    || self.field_aliases_owned_storage(else_value)
+            }
+            _ => false,
+        }
+    }
+
+    /// True when a discarded result needs a statement temporary to release.
+    ///
+    /// An owned or maybe-owning result keeps storage alive past its
+    /// expression, so the statement needs a destination the pending release
+    /// can free; a duplicable result owns nothing, and a fixed-array result
+    /// already releases through the discard path's own destination.
+    pub(in crate::own) fn discard_binds_owner(&self, ty: &Ty) -> bool {
+        !ty.is_unknown()
+            && !ty.is_fixed_array()
+            && (self.owns_drop(ty) || self.maybe_owns(ty))
+    }
+
+    /// Binds a discarded owning result to a declared statement temporary.
+    ///
+    /// The result assigns into the temporary and the pending release runs at
+    /// the statement's end, so a discarded expression's storage is freed
+    /// exactly once on every path the statement reaches.
+    pub(in crate::own) fn bind_discarded_owner(&mut self, value: Value) {
+        let ty = value.ty.clone();
+        let temp = self.new_temp(ty.clone());
+        self.register_pending_release(temp, &ty);
+        let target = Place {
+            base: ir::PlaceBase::Temp(temp),
+            projections: Vec::new(),
+            ty,
+        };
+        self.emit(Statement::Assign { target, value });
+    }
+}

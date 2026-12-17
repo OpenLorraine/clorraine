@@ -1,0 +1,1054 @@
+//! Expression lowering entry, casts, box allocation, global const folding and projection roots.
+
+use super::*;
+use super::stability::{contains_template_placeholder, contains_update, fixed_array_extent, value_initializer_is_stable};
+
+impl<'a, 'd> FunctionChecker<'a, 'd> {
+    /// Lowers a call the checker resolved as an enum or handle conversion.
+    ///
+    /// The checker records the exact call nodes it typed as a cast after
+    /// applying its value-shadow rule, so a local, module function, global, or
+    /// import with the same written name keeps the call path. The argument
+    /// takes the same float-guard materialization a scalar cast uses, so a
+    /// later `E11212` check reads a stored operand once.
+    pub(super) fn lower_type_name_cast(
+        &mut self,
+        site: usize,
+        args: &'a [crate::ast::Arg],
+        ty: &Ty,
+    ) -> Option<ValueKind> {
+        if !self.sema.type_casts.contains(&site) || ty.is_unknown() {
+            return None;
+        }
+        if args.len() != 1 {
+            return None;
+        }
+        let inner = self.lower_value(&args[0].value);
+        let inner_ty = self.ty(&args[0].value);
+        let inner = if ty.is_integer() && inner_ty.is_numeric() && !inner_ty.is_integer() {
+            self.materialize_guard_operand(inner)
+        } else {
+            inner
+        };
+        Some(ValueKind::Cast {
+            to: ty.display(),
+            value: Box::new(inner),
+        })
+    }
+
+    /// Lowers a `boxAlloc<T>()` call to the generated allocation helper.
+    ///
+    /// The helper is emitted per concrete element type; its name carries the
+    /// element key, and the call carries the element in its type arguments so
+    /// the emitter's Box-element walk records it.
+    pub(super) fn lower_box_alloc(&self, callee: &Expr, ty: &Ty) -> Option<ValueKind> {
+        let ExprKind::Name(name) = &callee.kind else {
+            return None;
+        };
+        if name != "boxAlloc" {
+            return None;
+        }
+        // A local, parameter, module binding, or import alias may shadow the
+        // intrinsic spelling; only the intrinsic declaration lowers to the
+        // generated helper. The declaration itself is an `Intrinsic`, so it is
+        // the one module binding that stays allowed.
+        if self.lookup("boxAlloc").is_some() || self.module.import("boxAlloc").is_some() {
+            return None;
+        }
+        if let Some(decl) = self.module.decl("boxAlloc") {
+            if !matches!(decl.kind, crate::load::DeclKind::Intrinsic) {
+                return None;
+            }
+        }
+        if self.program.user_function("boxAlloc").is_some()
+            || self.program.ffi_function("boxAlloc").is_some()
+        {
+            return None;
+        }
+        let TyKind::Box(element) = &ty.kind else {
+            return None;
+        };
+        let key = crate::types::type_key(element);
+        Some(ValueKind::Call {
+            callee: format!("cl_box_alloc__{key}"),
+            type_args: vec![(**element).clone()],
+            args: Vec::new(),
+            receiver: None,
+        })
+    }
+
+    /// Lowers an expression to a typed IR value.
+    ///
+    /// Every value records the type the type stage computed for its expression,
+    /// and a form the checker does not need to name explicitly becomes a fresh
+    /// temporary whose type joins the function's temporary list.
+    pub(in crate::own) fn lower_value(&mut self, expr: &'a Expr) -> Value {
+        let mut ty = self.ty(expr);
+        let kind = match &expr.kind {
+            ExprKind::Int(value, _) => ValueKind::Int(*value as i128),
+            ExprKind::Float(value) => ValueKind::Float(*value),
+            ExprKind::Char(byte) => ValueKind::Char(*byte),
+            ExprKind::Bool(value) => ValueKind::Bool(*value),
+            ExprKind::Null => ValueKind::Null,
+            ExprKind::Str(bytes) => ValueKind::Str(String::from_utf8_lossy(bytes).into_owned()),
+            ExprKind::Name(name) => {
+                if let Some(folded) = self.fold_global_const_read(expr, &ty) {
+                    return folded;
+                }
+                match self.place_target(expr) {
+                    Some(target) => ValueKind::Place(self.target_place(&target)),
+                    None => ValueKind::Path(vec![name.clone()]),
+                }
+            }
+            ExprKind::Qualified(name) => {
+                // A fixed array's `.len` is its structural extent: the length
+                // is a compile-time constant and the base reads no storage,
+                // exactly as the `len` intrinsic folds it.
+                if let Some(extent) = self.qualified_structural_len(name) {
+                    return Value {
+                        ty: Ty::usize_ty(),
+                        occurrence: None,
+                        kind: ValueKind::Int(extent as i128),
+                    };
+                }
+                if let Some(folded) = self.fold_global_const_read(expr, &ty) {
+                    return folded;
+                }
+                match self.place_target(expr) {
+                    Some(target) => ValueKind::Place(self.target_place(&target)),
+                    None => ValueKind::Path(name.segments.clone()),
+                }
+            }
+            ExprKind::Member { base, name } => {
+                // A fixed array's `.len` is its structural extent: the length
+                // is a compile-time constant and the base reads no storage,
+                // exactly as the `len` intrinsic folds it.
+                if name == "len" {
+                    if let TyKind::Array { extents, .. } = &self.ty(base).kind {
+                        if extents.iter().all(Option::is_some) {
+                            let extent = extents.first().and_then(|size| *size).unwrap_or(0);
+                            return Value {
+                                ty: Ty::usize_ty(),
+                                occurrence: None,
+                                kind: ValueKind::Int(extent as i128),
+                            };
+                        }
+                    }
+                }
+                let base = self.lower_value(base);
+                let base = self.materialize_literal_read_base(base);
+                ValueKind::Member {
+                    base: Box::new(base),
+                    name: name.clone(),
+                }
+            }
+            ExprKind::Index { base, index } => {
+                // The guard and the access both read these operands. A
+                // side-effecting operand (a call such as `a[next()]`) is
+                // stored once so the guard and the access inspect the same
+                // value instead of re-running the call.
+                // A conditional base is materialized into a temporary by the
+                // read path, and that store moves the chosen owned arm.
+                self.mark_read_conditional_move(base);
+                let pin_base = self.operand_pins(&[(base, None), (index, None)])[0];
+                let base = self.lower_value(base);
+                let base = self.materialize_literal_read_base(base);
+                // The base evaluates before the index. When the index could
+                // change it, the base pins only its location — a store or a
+                // move through the element must still name the base's storage —
+                // a view descriptor is copied, and a call result with copyable
+                // elements is evaluated once, here, instead of with the
+                // consuming statement's guards.
+                let base = if pin_base {
+                    if matches!(base.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. })
+                        && self.sema.table.duplicable(&ty)
+                    {
+                        let base = self.materialize_guard_operand(base);
+                        self.settle_projection_base(base)
+                    } else if is_view_like(&base.ty) && !base.ty.is_fixed_array() {
+                        // A view base is a copyable descriptor: the copy still
+                        // names the same storage, so a store or read through
+                        // the element is unchanged, and an index that
+                        // reassigns the view no longer redirects the access.
+                        self.pin_update_value(base)
+                    } else if matches!(base.kind, ValueKind::ArrayLit { .. })
+                        && self.sema.table.duplicable(&ty)
+                    {
+                        // A fixed-array literal has no location to keep: its
+                        // element stores run where the access reads it, after
+                        // the index. Each copyable element is pinned here, in
+                        // order, so the elements evaluate before the index.
+                        let Value { ty: base_ty, kind, .. } = base;
+                        let ValueKind::ArrayLit { elements, fill } = kind else {
+                            unreachable!("the base was matched as an array literal");
+                        };
+                        let elements = elements
+                            .into_iter()
+                            .map(|element| self.pin_update_value(element))
+                            .collect();
+                        let fill = fill.map(|fill| Box::new(self.pin_update_value(*fill)));
+                        Value {
+                            ty: base_ty,
+                            occurrence: None,
+                            kind: ValueKind::ArrayLit { elements, fill },
+                        }
+                    } else {
+                        self.pin_operand_location(base)
+                    }
+                } else {
+                    base
+                };
+                let index = self.lower_value(index);
+                let base = self.materialize_guard_operand(base);
+                let base = self.materialize_read_place(base);
+                let index = self.materialize_guard_operand(index);
+                // The type stage does not type the element of a direct
+                // `slice(...)` call, so the access type can still be unknown.
+                // The settled base knows its element type, and the element one
+                // step yields is the accessed type; recovering it lets the
+                // move-out path see the element's drop need instead of skipping
+                // it as unknown. A view's element is the same step the emitted
+                // access yields, so the recovery always agrees with the view.
+                if ty.is_unknown() {
+                    let element = self.materialized_ty(&base).iterated_element();
+                    if !element.is_unknown() {
+                        ty = element;
+                    }
+                }
+                ValueKind::Index {
+                    base: Box::new(base),
+                    index: Box::new(index),
+                }
+            }
+            ExprKind::Call {
+                callee,
+                type_args,
+                args,
+            } => {
+                // A callee that names a type is a conversion, not a function
+                // call. The sema stage typed it as a cast; the lowering spells
+                // the same C cast a scalar conversion uses. A local or
+                // parameter with the same name shadows the type and keeps the
+                // call path.
+                if let Some(cast) =
+                    self.lower_type_name_cast(expr as *const Expr as usize, args, &ty)
+                {
+                    cast
+                } else if self.is_closure_callee(callee) {
+                    let callable = self.lower_value(callee);
+                    // The arguments run left to right: an argument that a
+                    // later one could observe or change is pinned where it
+                    // stands. The callable itself is a closure value, which
+                    // has no copyable C form, so it keeps its spelling.
+                    let operands: Vec<(&Expr, Option<Mode>)> = std::iter::once((callee.as_ref(), None))
+                        .chain(args.iter().map(|arg| (&arg.value, None)))
+                        .collect();
+                    let pins = self.operand_pins(&operands);
+                    // A closure's parameters are unmarked, so they are
+                    // read-only lends exactly like a module function's: an
+                    // owned temporary argument binds to a scope owner the
+                    // cleanup releases, since the lifted function never does.
+                    let values: Vec<Value> = args
+                        .iter()
+                        .zip(&pins[1..])
+                        .map(|(arg, pin)| {
+                            let value = self.lower_value(&arg.value);
+                            let value = if *pin {
+                                let value = self.pin_operand_location(value);
+                                self.pin_update_value(value)
+                            } else {
+                                value
+                            };
+                            self.materialize_owned_argument(value, false)
+                        })
+                        .collect();
+                    ty = self.ty(expr);
+                    ValueKind::ClosureCall {
+                        callable: Box::new(callable),
+                        args: values,
+                    }
+                } else if let Some((intrinsic_ty, intrinsic_kind)) = self
+                    .lower_volatile_dot_call(expr, callee, args)
+                    .or_else(|| self.lower_intrinsic_call(callee, type_args, args))
+                {
+                    ty = intrinsic_ty;
+                    intrinsic_kind
+                } else if let Some(alloc) = self.lower_box_alloc(callee, &ty) {
+                    alloc
+                } else {
+                    let sema = self.sema;
+                    let hook = sema.hook_calls.get(&(expr as *const Expr as usize));
+                    let lowered = self.lower_call(callee, type_args, args, hook);
+                    // A capturing callback call is forwarded through one
+                    // generated wrapper per call site. The wrapper receives
+                    // the original arguments plus one environment pointer per
+                    // callback; the language-level call keeps the original
+                    // modes, so a `take` argument still moves once.
+                    let call = self.wrap_hook_call(lowered);
+                    // A call consumes the places its callee's own signature
+                    // marks `take`, whether the callee is a declared function,
+                    // a func-typed binding, field, or global, or a call result.
+                    let move_outs = self.take_move_out_places(
+                        call.modes.as_deref(),
+                        &call.instance_moves,
+                        &call.args,
+                    );
+                    // A pointee move-out is a statement after the call. An
+                    // eagerly evaluated operand empties it at once; a guarded
+                    // operand carries it on the deferred record so the
+                    // emitter empties it only on the evaluated path.
+                    let value_move_outs =
+                        self.take_pointee_move_outs(
+                            call.modes.as_deref(),
+                            &call.instance_moves,
+                            &call.args,
+                        );
+                    let kind = ValueKind::Call {
+                        callee: call.name,
+                        type_args: call.type_args,
+                        args: call.args,
+                        receiver: call.receiver.map(Box::new),
+                    };
+                    if move_outs.is_empty() && value_move_outs.is_empty() {
+                        kind
+                    } else if self.defer_move_outs > 0 {
+                        // The operand is evaluated only on its guard's path,
+                        // so the consumed places must not be emptied now: the
+                        // move-outs travel on the materialized value and the
+                        // guard emitter runs them after the call, on the
+                        // evaluated path only. The temporary joins the
+                        // statement's release set, so a path that discards the
+                        // value releases it exactly once; an adopting
+                        // destination moves the value out and empties the
+                        // temporary, which makes that release a no-op.
+                        let temp = self.new_temp(ty.clone());
+                        self.register_pending_release(temp, &ty);
+                        let value = Value::new(ty.clone(), kind);
+                        return Value::new(
+                            ty,
+                            ValueKind::Materialize {
+                                temp: Some(temp),
+                                destination: None,
+                                value: Box::new(value),
+                                move_outs,
+                                value_move_outs,
+                                adopting: false,
+                            },
+                        );
+                    } else {
+                        // The call consumes a `take` argument before the
+                        // enclosing statement continues, so the result is
+                        // stored in a destination temporary the statement end
+                        // releases, and the consumed places and pointees are
+                        // emptied immediately afterward. An adopting store
+                        // moves the whole value out of the temporary (emptying
+                        // it, so the release is a no-op); a projection of the
+                        // temporary reads it and the release drops the fields
+                        // the take did not move out.
+                        let temp =
+                            self.materialize_value_type(Value::new(ty.clone(), kind), ty.clone());
+                        for place in move_outs {
+                            self.emit(Statement::MoveOut { place });
+                        }
+                        for value in value_move_outs {
+                            self.emit(Statement::MoveOutValue { value });
+                        }
+                        return temp;
+                    }
+                }
+            }
+            // A generic body's update has a type parameter's type; it takes the
+            // same path, and the emitter picks the instance's width (or keeps
+            // the C operator for a float instance).
+            ExprKind::Unary { op, operand } if op.is_update() && (ty.is_integer() || ty.is_param()) => {
+                return self.lower_integer_update(*op, operand, ty);
+            }
+            ExprKind::Unary { op, operand } => ValueKind::Unary {
+                op: *op,
+                operand: Box::new(self.lower_value(operand)),
+            },
+            ExprKind::Binary { op, left, right } => {
+                // An update inside either operand runs at its own position:
+                // evaluation is strictly left-to-right, and C leaves the order
+                // of a binary's operands unspecified. Both operands bind to
+                // statement temporaries where they are lowered, so the
+                // rendered operation reads values whose order is fixed.
+                // `&&` and `||` already sequence their operands, so they keep
+                // their spelling and their deferred move-outs.
+                let pin_updates = !matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr)
+                    && (contains_update(left) || contains_update(right));
+                // The left operand also pins where the right one could
+                // observe or change it (`counter + next()` reads `counter`
+                // first).
+                let pin_left = !matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr)
+                    && self.operand_pins(&[(left, None), (right, None)])[0];
+                // A division guard re-reads both operands, so a
+                // side-effecting one is stored once and the guard and the
+                // operation share it.
+                let left = self.lower_value(left);
+                let left = self.own_conditional_operand_root(left);
+                // The pin runs at the operand's own position: a nested
+                // update or read inside the right operand must not reorder
+                // the left one, so the temporary is emitted here rather than
+                // after both operands are lowered.
+                let left = if pin_updates || pin_left {
+                    self.pin_update_value(left)
+                } else {
+                    left
+                };
+                // The right operand of `&&`/`||` runs only when the left
+                // decides to evaluate it, so a `take` move-out inside it must
+                // wait for that path.
+                let right = if matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr) {
+                    self.defer_move_outs += 1;
+                    let right = self.lower_value(right);
+                    self.defer_move_outs -= 1;
+                    right
+                } else {
+                    self.lower_value(right)
+                };
+                let right = self.own_conditional_operand_root(right);
+                let right = if pin_updates {
+                    self.pin_update_value(right)
+                } else {
+                    right
+                };
+                let (left, right) = if !pin_updates && matches!(op, BinaryOp::Div | BinaryOp::Rem) {
+                    (
+                        self.materialize_guard_operand(left),
+                        self.materialize_guard_operand(right),
+                    )
+                } else {
+                    (left, right)
+                };
+                ValueKind::Binary {
+                    op: *op,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                }
+            }
+            ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => {
+                // A float-to-integer cast guard re-reads its operand, so a
+                // side-effecting one is stored once.
+                let inner = self.lower_value(value);
+                let inner = self.bind_member_receiver(inner);
+                let inner_ty = self.ty(value);
+                let inner = if ty.is_integer() && inner_ty.is_numeric() && !inner_ty.is_integer() {
+                    self.materialize_guard_operand(inner)
+                } else {
+                    inner
+                };
+                ValueKind::Cast {
+                    to: ty.display(),
+                    value: Box::new(inner),
+                }
+            }
+            ExprKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                let condition = self.lower_value(condition);
+                // Each arm runs only when the condition selects it, so a
+                // `take` move-out inside an arm must wait for that path. An
+                // arm reached from an eager context keeps that context: the
+                // enclosing store emits the arm's fields, so a literal inside
+                // the arm is not materialized on its own.
+                let eager_arm = self.defer_move_outs == 0 || self.eager_conditional_arm;
+                let saved_eager_arm = self.eager_conditional_arm;
+                self.eager_conditional_arm = eager_arm;
+                self.defer_move_outs += 1;
+                let then_value = self.lower_value(then_value);
+                let then_value = self.defer_discarded_arm(then_value);
+                let then_value = self.materialize_owning_deref(then_value);
+                let else_value = self.lower_value(else_value);
+                let else_value = self.defer_discarded_arm(else_value);
+                let else_value = self.materialize_owning_deref(else_value);
+                self.defer_move_outs -= 1;
+                self.eager_conditional_arm = saved_eager_arm;
+                let value = Value {
+                    ty,
+                    occurrence: None,
+                    kind: ValueKind::Conditional {
+                        condition: Box::new(condition),
+                        then_value: Box::new(then_value),
+                        else_value: Box::new(else_value),
+                    },
+                };
+                // A conditional carrying a deferred discard effect is
+                // materialized once, so an enclosing arithmetic step or a
+                // repeated expression re-fills a temporary whose previous
+                // value the statement-form fill releases.
+                if self.materialize_owned_temporaries
+                    && !self.speculative_lowering
+                    && Self::contains_discard_then(&value)
+                    && self.sema.table.duplicable(&value.ty)
+                    && !self.maybe_owns(&value.ty)
+                    && !is_view_like(&value.ty)
+                {
+                    return self.materialize_guard_operand(value);
+                }
+                return value;
+            }
+            ExprKind::StructLiteral { name, fields, .. } => {
+                // A literal inside a conditionally evaluated operand must not
+                // move its field sources while the enclosing expression is
+                // lowered: only the chosen arm runs, and the arm's store empties
+                // the source it moves. An eagerly emitted move would leave the
+                // skipped arm's value in an unreleased temporary.
+                let deferred = self.defer_move_outs > 0;
+                // A field that contains an update pins at its source position:
+                // C leaves an initializer list's order unspecified, while the
+                // language evaluates fields in source order, so the update and
+                // every later field's read of the same place must travel
+                // through temporaries.
+                let pin_fields = fields.iter().any(|field| contains_update(&field.value))
+                    || fields
+                        .iter()
+                        .any(|field| contains_template_placeholder(&field.value));
+                // A field also pins where a later field could observe or
+                // change it: a C compound literal leaves its initializers'
+                // order unspecified.
+                let field_operands: Vec<(&Expr, Option<Mode>)> =
+                    fields.iter().map(|field| (&field.value, None)).collect();
+                let field_pins = self.operand_pins(&field_operands);
+                let mut lowered = Vec::with_capacity(fields.len());
+                for (position, field) in fields.iter().enumerate() {
+                    let value = self.lower_value(&field.value);
+                    // An owning raw-deref field moves its pointee: the pointer
+                    // fill defers to this field's own store, so an earlier
+                    // sibling's read still runs first. A field inside a
+                    // conditionally evaluated operand fills on the arm's path.
+                    let value = self.defer_owning_deref(value);
+                    // A field that projects a conditional moves the chosen
+                    // member out of each arm's root, so the field owns the
+                    // value and the chosen root releases only its un-moved
+                    // fields. An eagerly evaluated field consumes through
+                    // branch statements; a conditionally evaluated operand
+                    // defers the fill to the guarded expression and adopts the
+                    // carried value, because the field's own cleanup is the
+                    // sole release.
+                    let value = if !deferred
+                        && matches!(value.kind, ValueKind::ArrayLit { .. })
+                        && is_view_like(&value.ty)
+                        && self.view_destination_adopts
+                    {
+                        self.adopt_view_backings(value)
+                    } else if self.consume_needs_conditional_arms(&value)
+                        && (!self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty))
+                        && !is_view(&value.ty)
+                        && !value.ty.is_unknown()
+                        && !value.ty.is_fixed_array()
+                    {
+                        if self.discard_conditional_depth > 0 {
+                            // A discarded literal's field is never stored, so
+                            // the projection stays a read: the place arms keep
+                            // their storage while each ownerless root binds for
+                            // release. The store-oriented carriers below would
+                            // move the selected member out of its root and
+                            // leave a later read of it null.
+                            self.bind_guarded_projection_root(value)
+                        } else if deferred {
+                            self.materialize_guarded_conditional_projection(value, true)
+                        } else {
+                            self.consume_conditional_projection(value)
+                        }
+                    } else if deferred
+                        && matches!(value.kind, ValueKind::Conditional { .. })
+                        && (!self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty))
+                        && !is_view(&value.ty)
+                        && !value.ty.is_unknown()
+                        && !value.ty.is_fixed_array()
+                        && self.conditional_projection_root_owns_residual(&value)
+                    {
+                        // A deferred bare conditional of projections fills one
+                        // carrier on the evaluated path: the chosen member
+                        // moves into the carrier and the fresh arm's root
+                        // releases only its un-moved fields, while the literal
+                        // store copies the carrier the field now owns. A
+                        // discarded literal stores nothing, so its field keeps
+                        // the same read: only the ownerless roots bind.
+                        if self.discard_conditional_depth > 0 {
+                            self.bind_guarded_projection_root(value)
+                        } else {
+                            self.materialize_guarded_conditional_projection(value, true)
+                        }
+                    } else if deferred && !self.arm_has_ownerless_projection(&value) {
+                        // A field that projects out of a fresh ownerless root
+                        // binds that root even inside a conditionally evaluated
+                        // operand: the field's own store moves the selected
+                        // member and the root releases only its un-moved
+                        // fields. A place-derived field stays in place, so a
+                        // skipped arm's value is not stranded in an unreleased
+                        // temporary.
+                        value
+                    } else if !deferred
+                        && matches!(value.kind, ValueKind::Conditional { .. })
+                        && (!self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty))
+                        && !is_view(&value.ty)
+                        && !value.ty.is_unknown()
+                        && !value.ty.is_fixed_array()
+                        && self.conditional_projection_root_owns_residual(&value)
+                    {
+                        // A conditional of projections binds each fresh arm's
+                        // root before the literal is built, so the root's
+                        // un-moved fields release while the statement-form
+                        // store still moves the chosen member into the field.
+                        self.hoist_ownerless_conditional_arms(value)
+                    } else if value.ty.is_fixed_array()
+                        && self.roots_in_conditional(&value)
+                        && (matches!(
+                            value.kind,
+                            ValueKind::Member { .. } | ValueKind::Index { .. }
+                        ) || self.arms_project_through_conditional(&value)
+                            || self.conditional_has_ownerless_projection_arm(&value))
+                    {
+                        // A chain that roots at a conditional has no C lvalue
+                        // to copy from, and an arm that projects out of a fresh
+                        // result has none either: the projection distributes
+                        // into the arms and each ownerless arm's root binds,
+                        // exactly as the whole-array store spelling does.
+                        self.bind_fixed_array_root(value)
+                    } else {
+                        self.consume_place(value)
+                    };
+                    let order_pin = field_pins[position] && self.literal_operand_pinnable(&value);
+                    let value = if pin_fields || order_pin {
+                        self.pin_literal_operand(value)
+                    } else {
+                        value
+                    };
+                    lowered.push((field.name.clone(), value));
+                }
+                let literal = Value::new(
+                    ty.clone(),
+                    ValueKind::StructLit {
+                        name: name.segments.last().cloned().unwrap_or_default(),
+                        fields: lowered,
+                    },
+                );
+                // A conditionally evaluated literal whose field only a store
+                // can fill materializes into a destination the guard emitter
+                // fills where the operand is actually evaluated: the C
+                // compound literal has no form for such a field, and the
+                // fill's release frees the fresh roots the fields bound.
+                if deferred
+                    && !self.eager_conditional_arm
+                    && self.literal_fields_need_stores(&literal)
+                {
+                    return self.materialize_guard_literal(literal);
+                }
+                return literal;
+            }
+            ExprKind::ArrayLiteral { elements, fill } => {
+                let pin_elements = elements.iter().any(contains_update)
+                    || elements.iter().any(contains_template_placeholder)
+                    || fill.as_deref().is_some_and(contains_template_placeholder);
+                // A view-array literal is one C initializer list, whose order C
+                // leaves unspecified, so an element pins where a later element
+                // (or the fill) could observe or change it. A fixed-array
+                // literal is stored element by element once all its elements
+                // are lowered, so the outermost one decides the pins over every
+                // leaf element of it and its nested rows at once: a leaf is
+                // evaluated whole, here, when a later leaf would emit statements
+                // of its own while it is lowered.
+                let fixed = ty.is_fixed_array();
+                let eager = self.defer_move_outs == 0
+                    && (!self.in_loop_condition || self.loop_condition_statements);
+                let element_pins = if fixed {
+                    Vec::new()
+                } else {
+                    let element_operands: Vec<(&Expr, Option<Mode>)> = elements
+                        .iter()
+                        .chain(fill.as_deref())
+                        .map(|element| (element, None))
+                        .collect();
+                    self.operand_pins(&element_operands)
+                };
+                // A nested row keeps consuming its outer literal's queue; any
+                // other literal installs its own (or none) and restores the
+                // enclosing state once it is built.
+                let row_context = fixed && self.literal_leaf_pins.is_some();
+                let saved_leaf_pins = if row_context {
+                    None
+                } else {
+                    self.literal_leaf_pins.take()
+                };
+                if !row_context && fixed && eager {
+                    let mut leaves = Vec::new();
+                    self.collect_fixed_literal_leaves(elements, fill.as_deref(), &mut leaves);
+                    self.literal_leaf_pins = Some(self.literal_leaf_pins(&leaves).into_iter().collect());
+                }
+                let kind = ValueKind::ArrayLit {
+                    // As for a struct literal, a deferred operand leaves its
+                    // element sources in place; the arm's store moves the
+                    // chosen source and empties it. A view-element array keeps
+                    // its sources in place too: an element is a view of its
+                    // source, so the binding loans or adopts the backing rather
+                    // than moving it out of the source. An element list whose
+                    // own type is view-like is such an array in every position,
+                    // so the element sources stay in place here too. An
+                    // update-containing element pins at its source position,
+                    // because a C brace list's element order is unspecified.
+                    elements: elements
+                        .iter()
+                        .enumerate()
+                        .map(|(position, element)| {
+                            let row = fixed && self.is_fixed_array_literal(element);
+                            // A nested row consumes the leaf pins itself; a
+                            // leaf lowers without them, so a literal inside it
+                            // decides its own.
+                            let leaf_pin = if fixed && !row {
+                                self.next_literal_leaf_pin()
+                            } else {
+                                false
+                            };
+                            let held = if row { None } else { self.literal_leaf_pins.take() };
+                            let value = self.lower_value(element);
+                            if !row {
+                                self.literal_leaf_pins = held;
+                            }
+                            // An owning raw-deref element moves its pointee:
+                            // the pointer fill defers to this element's own
+                            // store, so an earlier sibling's read still runs
+                            // first. A conditionally evaluated element fills
+                            // on the path that reaches it.
+                            let value = self.defer_owning_deref(value);
+                            let value = if self.view_array_literal_depth > 0 {
+                                value
+                            } else if is_view_like(&ty) {
+                                // A view array's element stays a view of its
+                                // source. Inside a conditionally evaluated
+                                // operand an element that reads fresh storage
+                                // binds its root through the deferred fill: the
+                                // fill runs only where the operand is
+                                // evaluated, the element store spells the
+                                // widening, and the statement's release frees
+                                // the root a skipped path never ran.
+                                if self.defer_move_outs > 0
+                                    && self.view_element_needs_binding(&value)
+                                {
+                                    self.bind_guarded_projection_root(value)
+                                } else {
+                                    value
+                                }
+                            } else if self.defer_move_outs > 0
+                                && matches!(value.kind, ValueKind::Conditional { .. })
+                                && (!self.sema.table.duplicable(&value.ty)
+                                    || self.maybe_owns(&value.ty))
+                                && !is_view(&value.ty)
+                                && !value.ty.is_unknown()
+                                && !value.ty.is_fixed_array()
+                                && self.conditional_projection_root_owns_residual(&value)
+                            {
+                                // A deferred element's bare conditional fills one
+                                // carrier on the evaluated path: the chosen member
+                                // moves into the carrier and the fresh arm's root
+                                // releases only its un-moved fields, while the
+                                // element store copies the carrier the array owns.
+                                self.materialize_guarded_conditional_projection(value, true)
+                            } else if self.defer_move_outs > 0 {
+                                value
+                            } else if matches!(value.kind, ValueKind::Conditional { .. })
+                                && (!self.sema.table.duplicable(&value.ty)
+                                    || self.maybe_owns(&value.ty))
+                                && !is_view(&value.ty)
+                                && !value.ty.is_unknown()
+                                && !value.ty.is_fixed_array()
+                                && self.conditional_projection_root_owns_residual(&value)
+                            {
+                                // A conditional of projections binds each fresh
+                                // arm's root before the literal is built, so the
+                                // root's un-moved fields release while the element
+                                // store still moves the chosen member into the
+                                // array.
+                                self.hoist_ownerless_conditional_arms(value)
+                            } else {
+                                self.consume_place(value)
+                            };
+                            let order_pin = (leaf_pin || element_pins.get(position).copied().unwrap_or(false))
+                                && self.literal_operand_pinnable(&value);
+                            if pin_elements || order_pin {
+                                self.pin_literal_operand(value)
+                            } else {
+                                value
+                            }
+                        })
+                        .collect(),
+                    fill: fill.as_ref().map(|fill| {
+                        let row = fixed && self.is_fixed_array_literal(fill);
+                        let leaf_pin = if fixed && !row {
+                            self.next_literal_leaf_pin()
+                        } else {
+                            false
+                        };
+                        let held = if row { None } else { self.literal_leaf_pins.take() };
+                        let lowered = self.lower_value(fill);
+                        if !row {
+                            self.literal_leaf_pins = held;
+                        }
+                        // The fill's value copies to every remaining element, so
+                        // a fill whose evaluation must happen once — an
+                        // updating fill, or a view element that reads fresh
+                        // storage whose root would otherwise be re-created for
+                        // every element — pins at its own position: the
+                        // element stores then read one temporary. Under a
+                        // deferred guard the pin settles into the
+                        // per-evaluation fill, so it never becomes a statement
+                        // on a path the guard skips.
+                        let needs_pin = contains_update(fill)
+                            || (is_view_like(&ty) && self.view_element_needs_binding(&lowered))
+                            || (leaf_pin && self.literal_operand_pinnable(&lowered));
+                        if needs_pin {
+                            Box::new(self.pin_update_value(lowered))
+                        } else {
+                            Box::new(lowered)
+                        }
+                    }),
+                };
+                if !row_context {
+                    self.literal_leaf_pins = saved_leaf_pins;
+                }
+                kind
+            }
+            ExprKind::Unsafe(inner) => return self.lower_value(inner),
+            ExprKind::IntrinsicCall { name, args } => {
+                // A fixed array's `len` is its structural extent: the length is
+                // a compile-time constant, so nothing is bound and the
+                // argument reads no storage.
+                if name == "len" {
+                    if let Some(IntrinsicArg::Expr(inner)) = args.first() {
+                        if let Some(extent) = fixed_array_extent(&self.ty(inner)) {
+                            if super::super::is_pure_place(inner) {
+                                return Value {
+                                    ty: Ty::usize_ty(),
+                                    occurrence: None,
+                                    kind: ValueKind::Int(extent as i128),
+                                };
+                            }
+                            if matches!(inner.kind, ExprKind::Call { .. }) {
+                                let value = self.lower_value(inner);
+                                let value = self.materialize_guard_operand(value);
+                                return Value {
+                                    ty: Ty::usize_ty(),
+                                    occurrence: None,
+                                    kind: ValueKind::Intrinsic {
+                                        name: "len".to_owned(),
+                                        args: vec![value],
+                                        type_arg: None,
+                                    },
+                                };
+                            }
+                            if self.defer_move_outs == 0 && !self.in_loop_condition {
+                                self.evaluate_len_operand_effects(inner);
+                                return Value {
+                                    ty: Ty::usize_ty(),
+                                    occurrence: None,
+                                    kind: ValueKind::Int(extent as i128),
+                                };
+                            }
+                            // The operand is evaluated only on the path that
+                            // reaches this `len` (a `?:` arm, a short-circuit
+                            // right side, or a loop test). A statement emitted
+                            // here would run even when that path is skipped,
+                            // so carry the effects in the value and run them
+                            // where the value is evaluated.
+                            let effects = self.lower_len_operand_effects_value(inner);
+                            return Value {
+                                ty: Ty::usize_ty(),
+                                occurrence: None,
+                                kind: ValueKind::DiscardThen {
+                                    effects: Box::new(effects),
+                                    value: Box::new(Value {
+                                        ty: Ty::usize_ty(),
+                                        occurrence: None,
+                                        kind: ValueKind::Int(extent as i128),
+                                    }),
+                                },
+                            };
+                        }
+                    }
+                }
+                let mut values = Vec::new();
+                let mut type_arg = None;
+                // The expression arguments run left to right, exactly as a
+                // call's do: one that a later argument could observe or change
+                // is pinned where it stands (`assert`'s condition before an
+                // effectful message, for example).
+                let operands: Vec<(&Expr, Option<Mode>)> = args
+                    .iter()
+                    .filter_map(|arg| match arg {
+                        IntrinsicArg::Expr(inner) => Some((inner, None)),
+                        IntrinsicArg::Type(_) => None,
+                    })
+                    .collect();
+                let mut pins = self.operand_pins(&operands).into_iter();
+                for arg in args {
+                    match arg {
+                        IntrinsicArg::Expr(inner) => {
+                            let pin = pins.next().unwrap_or(false);
+                            // `offsetof`'s second argument is a field spelling,
+                            // not a value read. Keeping it as a path avoids
+                            // asking the place walk for a binding of the same
+                            // name and lets the emitter spell the C macro.
+                            if name == "offsetof" {
+                                if let ExprKind::Name(field) = &inner.kind {
+                                    values.push(Value {
+                                        ty: Ty::unknown(),
+                                        occurrence: None,
+                                        kind: ValueKind::Path(vec![field.clone()]),
+                                    });
+                                    continue;
+                                }
+                            }
+                            // An intrinsic only borrows its expression
+                            // arguments, so an unnamed owned result passed here
+                            // needs the caller-side binding its cleanup uses.
+                            // A fixed array's `len` is structural: the length
+                            // needs no storage, so the argument keeps its form
+                            // and nothing runs for it.
+                            let value = self.lower_value(inner);
+                            let value = self.bind_member_receiver(value);
+                            let value = if name == "len" && value.ty.is_fixed_array() {
+                                value
+                            } else {
+                                self.bind_intrinsic_argument(value)
+                            };
+                            let value = if pin {
+                                let value = self.pin_operand_location(value);
+                                self.pin_update_value(value)
+                            } else {
+                                value
+                            };
+                            values.push(value);
+                        }
+                        IntrinsicArg::Type(written) => type_arg = Some(self.resolve(written)),
+                    }
+                }
+                ValueKind::Intrinsic {
+                    name: name.clone(),
+                    args: values,
+                    type_arg,
+                }
+            }
+            ExprKind::Template(pieces) => {
+                ValueKind::Template(self.lower_template_pieces(pieces))
+            }
+            ExprKind::Lambda { params, body, .. } => {
+                return self.lower_lambda(expr, &ty, params, body);
+            }
+            _ => ValueKind::Aggregate,
+        };
+        let value = Value::new(ty, kind);
+        // A duplicable projection whose chain roots at ownerless storage binds
+        // the root, so the root's remaining storage releases at the statement
+        // end: the copied value transfers nothing, so no owning gate covers
+        // this read. A chain that runs through a conditional distributes over
+        // its arms first, so each arm's root binds at its own branch. A view
+        // keeps its own binder, and a guarded or loop-condition operand keeps
+        // its deferred form.
+        if self.defer_move_outs == 0
+            && !self.in_loop_condition
+            && self.materialize_owned_temporaries
+            && !is_view_like(&value.ty)
+            && self.sema.table.duplicable(&value.ty)
+            && !self.maybe_owns(&value.ty)
+            && matches!(value.kind, ValueKind::Member { .. } | ValueKind::Index { .. })
+            && !self.projects_from_place(&value)
+            && self.projection_chain_needs_root_fill(&value)
+        {
+            let value = self
+                .distribute_conditional_projection(&value)
+                .unwrap_or(value);
+            return if matches!(value.kind, ValueKind::Conditional { .. }) {
+                self.hoist_ownerless_conditional_arms(value)
+            } else {
+                self.bind_ownerless_projection_root(value)
+            };
+        }
+        value
+    }
+
+    /// Folds a read of a module-level scalar `const` to a typed literal.
+    ///
+    /// Only a bare global-const place is eligible. The constant is evaluated
+    /// in its declaring module, at its declared integer width, and is skipped
+    /// entirely when the program takes its address: an accepted raw write can
+    /// change the storage between reads, so a literal would be wrong.
+    pub(in crate::own) fn fold_global_const_read(&self, expr: &Expr, ty: &Ty) -> Option<Value> {
+        let PlaceTarget::Global(id, projections) = self.place_target(expr)? else {
+            return None;
+        };
+        if !projections.is_empty() {
+            return None;
+        }
+        let global = self.program.globals.get(&id)?;
+        if !global.is_const || self.program.address_taken_consts.contains(&id) {
+            return None;
+        }
+        let initializer = global.const_init?;
+        let declaring = self.loaded.modules.get(&id.module)?;
+        if !value_initializer_is_stable(initializer, self, self.program, self.loaded, declaring) {
+            return None;
+        }
+        // The folder shares the compilation's constant results, so a read of
+        // the last constant of a long chain finds the chain already folded.
+        let mut folder = crate::consts::ConstFolder::new(&self.sema.table, declaring, self.loaded)
+            .sharing(std::rc::Rc::clone(&self.sema.const_results));
+        let scalar = match &ty.kind {
+            TyKind::Scalar(scalar) => *scalar,
+            _ => return None,
+        };
+        match scalar {
+            // A folded float read may differ from its stored value in the last
+            // bit, and materializing floats is a separate storage decision.
+            // Float constants stay places; the folder rounds at the declared
+            // width for the constant contexts that consume them.
+            ScalarType::F32 | ScalarType::F64 => None,
+            ScalarType::Bool => match folder.fold(initializer).ok()? {
+                crate::consts::ConstValue::Bool(value) => {
+                    Some(Value::new(ty.clone(), ValueKind::Bool(value)))
+                }
+                _ => None,
+            },
+            _ => {
+                let value = folder.integer_in(initializer, ty)?;
+                if value >= 0 {
+                    Some(Value::new(ty.clone(), ValueKind::Int(value)))
+                } else {
+                    let operand = Value::new(ty.clone(), ValueKind::Int(-value));
+                    Some(Value::new(
+                        ty.clone(),
+                        ValueKind::Unary {
+                            op: UnaryOp::Neg,
+                            operand: Box::new(operand),
+                        },
+                    ))
+                }
+            }
+        }
+    }
+
+    /// True when a projection chain roots at storage that needs a scope owner.
+    ///
+    /// The chain is walked to its root: an ownerless root that owns storage —
+    /// a fresh call result or a struct literal with owning fields — needs a
+    /// fill, while a place, a temporary, and a root that owns nothing do not.
+    /// A conditional in the chain is distributed over its arms first, so each
+    /// arm's root is judged on its own; a conditional whose arms all root at
+    /// places needs no fill.
+    pub(super) fn projection_chain_needs_root_fill(&self, value: &Value) -> bool {
+        let mut cursor = value;
+        loop {
+            match &cursor.kind {
+                ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => cursor = base,
+                ValueKind::Conditional { .. } => {
+                    return self.distribute_conditional_projection(value).is_some_and(
+                        |distributed| self.conditional_needs_arm_fill(&distributed),
+                    );
+                }
+                _ => return self.arm_needs_fill(cursor),
+            }
+        }
+    }
+}

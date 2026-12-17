@@ -1,0 +1,442 @@
+//! Owned argument and scoped-owner materialization.
+
+use super::*;
+
+impl<'a, 'd> FunctionChecker<'a, 'd> {
+    /// Binds an unnamed owned call result so it can be released.
+    ///
+    /// A call result the callee only borrows is owned by the caller, but an
+    /// unnamed temporary has no binding to drop, so it leaks. The value is
+    /// bound to a compiler-created local, a generated owner. A `take` argument
+    /// is skipped because the callee owns it, and a duplicable or view value
+    /// owns nothing to release. A deferred block is skipped: its bindings do
+    /// not survive into the function's local list. A speculative loop pass
+    /// declares the owner too, so every pass over the body numbers its
+    /// bindings alike: a view owner bound after this one (the scoped owner of
+    /// the call that reads it) then names the same binding in the loop's
+    /// entry state as in the real pass, and its loan reaches a use after the
+    /// loop.
+    ///
+    /// The owner is released at the end of the full expression that made it,
+    /// unless that full expression hands a lend onward (see
+    /// `statement_owners`). In that case the binding stays in the function body
+    /// scope rather than the scope of the statement that produced it: a view
+    /// derived from the value (for example a slice or byte view stored in an
+    /// outer struct) can outlive the block that produced it, and the body
+    /// scope's cleanup outlives every such view. A loop still assigns the one
+    /// owner each iteration, and the assignment releases the previous value,
+    /// so the wider scope does not accumulate storage.
+    pub(in crate::own) fn materialize_owned_argument(&mut self, mut value: Value, take: bool) -> Value {
+        // A raw-deref read's pointer expression is read again when the
+        // pointee is emptied after the call, so an impure pointer is bound
+        // once for a `take` argument whose pointee may own. A guarded operand
+        // defers that bind to the evaluated path: an eager statement here
+        // would run the pointer even when `&&`/`||`/`?:` skips the call.
+        if take && self.owning_deref_read(&value.ty) {
+            value = self.pin_deref_projection(value, self.defer_move_outs > 0);
+        }
+        if take {
+            // A `take` projection of a mixed conditional moves the selected
+            // member out of the chosen arm's root before the call runs: the
+            // caller's place is emptied, the fresh arm's root releases only
+            // its un-moved fields, and the callee owns the argument exactly
+            // once. Every arm fills one shared carrier the post-call move-out
+            // empties, so a re-executed statement never frees the transferred
+            // value twice. An eagerly evaluated argument fills the carrier
+            // through branch statements; a guarded one defers the fill to the
+            // path that evaluates it, keeping the short circuit.
+            if (!self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty))
+                && !is_view(&value.ty)
+                && !value.ty.is_unknown()
+                && self.consume_needs_conditional_arms(&value)
+            {
+                return if self.defer_move_outs == 0 {
+                    self.materialize_take_conditional_projection(value)
+                } else {
+                    self.materialize_guarded_conditional_projection(value, false)
+                };
+            }
+            // A conditional of projections whose arm roots own residual
+            // storage binds each fresh root, so the chosen member transfers to
+            // the callee while the root releases only its un-moved fields. The
+            // same binding covers a duplicable selected member — a fixed-array
+            // member included, whose elements copy — so the root releases its
+            // remaining fields at the statement end.
+            let value = if self.defer_move_outs == 0
+                && matches!(value.kind, ValueKind::Conditional { .. })
+                && !is_view(&value.ty)
+                && !value.ty.is_unknown()
+                && self.conditional_projection_root_owns_residual(&value)
+                && ((!self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty))
+                    || self.conditional_needs_arm_fill(&value))
+            {
+                self.hoist_ownerless_conditional_arms(value)
+            } else {
+                value
+            };
+            // The base expression evaluates before the index (`m()[i]` runs
+            // `m()` first and it may change the index), so an eager base is
+            // filled before the index is pinned. A guarded operand keeps its
+            // deferred form and pins the index inside the guard instead. A
+            // guarded call root is bound to the deferred guard temporary, which
+            // keeps the call on the evaluated path while the take's move-out
+            // still empties the selected member.
+            let value = if self.defer_move_outs == 0 {
+                self.bind_ownerless_projection_root(value)
+            } else {
+                self.bind_guarded_projection_root(value)
+            };
+            let value = self.settle_projection_base(value);
+            let value = self.materialize_index_chain(value);
+            // A `take` argument that reads a projection of a fresh call result
+            // has no caller storage to empty: the root is bound to an owned
+            // temporary and the projection re-roots there, so the ordinary
+            // move-out after the call empties the selected part and the
+            // temporary releases the remaining fields. A conditionally
+            // evaluated operand is left inline: the root call must run only on
+            // the path that evaluates the operand.
+            let value = if self.defer_move_outs == 0
+                && !self.projects_from_place(&value)
+                && matches!(
+                    value.kind,
+                    ValueKind::Member { .. } | ValueKind::Index { .. }
+                )
+                && (!self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty))
+                && !is_view(&value.ty)
+                && !value.ty.is_unknown()
+            {
+                self.bind_ownerless_projection_root(value)
+            } else {
+                value
+            };
+            // A `take` argument must reach the callee with a C place. A value
+            // that has none — a fixed-array literal, a fixed-array
+            // conditional, a by-value fixed-array call, or a struct literal
+            // whose field is a fixed array — is stored into an argument
+            // temporary. A guarded operand defers that fill to the evaluated
+            // path, so the conditional's calls run only when the operand does.
+            if self.value_needs_place(&value) && !value.ty.is_unknown() {
+                return self.materialize_take_place(value);
+            }
+            // A `take` argument transfers ownership to the callee, so an owned
+            // conditional must not pass one arm directly: the chosen arm has to
+            // move into an argument temporary and the caller's arm be emptied.
+            // The temporary is not released by the caller; the callee's
+            // parameter cleanup owns the value.
+            if matches!(value.kind, ValueKind::Conditional { .. })
+                && !value.ty.is_fixed_array()
+                && (!self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty))
+                && !is_view(&value.ty)
+                && !value.ty.is_unknown()
+            {
+                return self.materialize_take_place(value);
+            }
+            // An unresolved conditional whose arms project out of owned
+            // storage moves the selected member out per instance: the carrier
+            // branch copies the chosen member and empties its root once the
+            // substituted type owns, and a duplicable instance keeps its copy.
+            // The carrier's own type is resolved at the instance from the value
+            // that fills it.
+            // An unresolved conditional whose arms project out of owned
+            // storage moves the selected member out per instance: the carrier
+            // branch copies the chosen member and empties its root once the
+            // substituted type owns, and a duplicable instance keeps its copy.
+            // The carrier's own type is resolved at the instance from the value
+            // that fills it. An operand inside a guard defers the carrier fill
+            // to the evaluated path, exactly as an owned conditional does.
+            if value.ty.is_unknown()
+                && matches!(value.kind, ValueKind::Conditional { .. })
+                && self.conditional_take_needs_carrier(&value)
+            {
+                return self.materialize_take_place(value);
+            }
+            return value;
+        }
+        // A raw-deref read names the caller's own pointee. A non-owning
+        // position only reads it, so no binding is made: the store that would
+        // hold the value moves an owned deref read's pointee, and only a
+        // `take` parameter owns the argument. The read passes as it stands,
+        // and the pointee stays readable after the call. The same rule covers
+        // a projection chain rooted at the dereference (`(*alt(p, q)).s`):
+        // binding the projection would release storage the callee only read.
+        if deref_rooted(&value) {
+            return value;
+        }
+        // An order-pin snapshot of a lent read names a value its place still
+        // owns, so a non-owning position passes it as it stands.
+        if matches!(
+            value.kind,
+            ValueKind::Temp(temp)
+                | ValueKind::Materialize {
+                    temp: Some(temp),
+                    ..
+                } if self.is_lent_snapshot_temp(temp)
+        ) {
+            return value;
+        }
+        // A conditional lend argument may mix a place-rooted arm with an
+        // ownerless one. Binding the whole conditional would adopt the chosen
+        // arm — the store empties a place the callee only borrows — while
+        // leaving it entirely inline leaks the ownerless arm's storage. Each
+        // ownerless arm is evaluated under a branch instead: the fill runs
+        // only on the path that evaluates that arm, and the statement's
+        // registered release frees it there, so the place stays readable and
+        // the fresh value releases. A normal argument position evaluates the
+        // fills in branches at this statement position, so a later argument's
+        // evaluation still follows this one; a genuinely conditionally
+        // evaluated operand keeps the expression form, because it has no
+        // statement position of its own.
+        if matches!(value.kind, ValueKind::Conditional { .. })
+            && self.conditional_borrows_place(&value)
+            && self.conditional_needs_arm_fill(&value)
+            && self.materialize_owned_temporaries
+            && !value.ty.is_unknown()
+        {
+            return if self.defer_move_outs == 0 {
+                self.hoist_ownerless_conditional_arms(value)
+            } else {
+                self.own_ownerless_conditional_arms(value)
+            };
+        }
+        if value.ty.is_closure()
+            || (self.sema.table.duplicable(&value.ty)
+                && !self.maybe_owns(&value.ty)
+                && !self.value_needs_place(&value))
+            || is_view(&value.ty)
+            || self.projects_from_place(&value)
+            || self.projects_from_conditional_borrow(&value)
+            || !self.materialize_owned_temporaries
+            || value.ty.is_unknown()
+        {
+            return value;
+        }
+        // A lend argument that projects one member out of a fresh owning root
+        // binds the root, not the selected member: the member stays in the root
+        // while the call reads it, and the root's cleanup releases the sibling
+        // fields after the call. A `take` argument keeps its root-and-move-out
+        // path above.
+        if !take
+            && !self.projects_from_place(&value)
+            && matches!(&value.kind, ValueKind::Member { .. } | ValueKind::Index { .. })
+            && self.conditional_projection_root_owns_residual(&value)
+            && self.materialize_owned_temporaries
+        {
+            if self.in_loop_condition {
+                // A loop condition re-evaluates every iteration. Its root is a
+                // per-evaluation materialization with a pending release, not a
+                // block owner that would only release after the loop.
+                return self.bind_loop_condition_projection_root(value);
+            }
+            if self.defer_move_outs == 0 {
+                // A lend argument's backing only has to outlive the call. The
+                // scoped binder declares the root in the current block, so a
+                // loop body releases each iteration's root instead of
+                // overwriting one function-body local and leaking every earlier
+                // value.
+                return self.bind_view_projection_root(value);
+            }
+        }
+        // A projection over a fresh root inside a conditionally evaluated
+        // operand binds its root through the deferred materialization: the
+        // root's call runs only where the operand is evaluated, the projected
+        // value stays a read, and the statement's release frees the root's
+        // remaining fields. A projection that already roots in storage keeps
+        // its spelling.
+        if self.defer_move_outs > 0
+            && !self.projects_from_place(&value)
+            && matches!(value.kind, ValueKind::Member { .. } | ValueKind::Index { .. })
+        {
+            return self.bind_guarded_projection_root(value);
+        }
+        // A guarded view-carrying aggregate argument keeps its fill and each
+        // view-like position's call on the evaluated path: a named temporary
+        // assigned here would run them on the path the guard skips. Each
+        // ownerless root binds through the deferred materialization, so the
+        // statement's release frees the backing on the path that evaluated it.
+        if self.defer_move_outs > 0
+            && self.may_carry_view(&value.ty)
+            && matches!(
+                value.kind,
+                ValueKind::ArrayLit { .. } | ValueKind::StructLit { .. }
+            )
+        {
+            let value = self.adopt_guarded_view_backings(value);
+            let ty = self.materialized_ty(&value);
+            let temp = self.new_temp(ty.clone());
+            self.mark_destination_temp(temp);
+            self.register_pending_release(temp, &ty);
+            return Value::new(
+                ty,
+                ValueKind::Materialize {
+                    temp: Some(temp),
+                    destination: None,
+                    value: Box::new(value),
+                    move_outs: Vec::new(),
+                    value_move_outs: Vec::new(),
+                    adopting: false,
+                },
+            );
+        }
+        // An argument inside a conditionally evaluated operand fills its
+        // carrier only on the path that evaluates the call: an eager binding
+        // statement here would run the argument's calls even when `&&`/`||`
+        // short-circuits. The carrier stays the named binding a re-executed
+        // guard re-fills — its scope releases the last value and each
+        // evaluated fill releases the previous one — while the fill itself
+        // travels on the deferred materialization the guard emitter runs where
+        // the operand stands.
+        if self.defer_move_outs > 0 {
+            let value = self.materialize_deferred_conditional_arms(value);
+            let ty = self.materialized_ty(&value);
+            let name = format!("__cl_owned{}", self.next_owned_temp);
+            self.next_owned_temp += 1;
+            let id = self.declare_generated_local(&name, ty.clone(), self.current_span);
+            self.move_binding_to_body_scope(id);
+            self.set_place(
+                id,
+                PlaceState {
+                    initialized: true,
+                    ..PlaceState::default()
+                },
+            );
+            self.bindings[id].used = true;
+            let place = self.binding_place(id);
+            return Value::new(
+                ty,
+                ValueKind::Materialize {
+                    temp: None,
+                    destination: Some(place),
+                    value: Box::new(value),
+                    move_outs: Vec::new(),
+                    value_move_outs: Vec::new(),
+                    adopting: false,
+                },
+            );
+        }
+        // A conditional that can select the null literal keeps its nullness in
+        // the owner's type, exactly as the view store's owner does: the
+        // destination's widening then guards the view construction instead of
+        // building a view over the null handle.
+        let mut value = value;
+        if value.selects_null() {
+            value.ty.nullable = true;
+        }
+        let name = format!("__cl_owned{}", self.next_owned_temp);
+        self.next_owned_temp += 1;
+        let decl_ty = self.materialized_ty(&value);
+        let id = self.declare_generated_local(&name, decl_ty, self.current_span);
+        self.move_binding_to_body_scope(id);
+        self.set_place(
+            id,
+            PlaceState {
+                initialized: true,
+                ..PlaceState::default()
+            },
+        );
+        self.bindings[id].used = true;
+        let place = self.binding_place(id);
+        // The argument value's view positions read storage owned by another
+        // generated binding (`mk().v` inside the array names `mk()`'s owner).
+        // Record those owners on this carrier before the value moves into the
+        // assignment, so a view later returned through the call names the leaf
+        // owner rather than stopping at the carrier.
+        let owners = if self.may_carry_view(&value.ty) {
+            self.carried_view_owners(&value, false)
+        } else {
+            BTreeSet::new()
+        };
+        self.emit(Statement::Assign {
+            target: place.clone(),
+            value,
+        });
+        let mut loans = BTreeSet::new();
+        for owner in owners {
+            if let Some(loan) = self.record_view_loan(owner, LoanKind::Shared, self.current_span) {
+                loans.insert(loan);
+            }
+        }
+        if !loans.is_empty() {
+            self.replace_element_loans(id, &[], loans);
+        }
+        Value::new(place.ty.clone(), ValueKind::Place(place))
+    }
+
+    /// Binds an owned view backing to a local in the declaring scope.
+    ///
+    /// The storage must outlive the view binding that reads it and no longer:
+    /// the local stays in the current scope instead of moving to the function
+    /// body, so the scope's cleanup releases the backing after the binding's
+    /// last use and the liveness pass rejects a view that escapes the scope
+    /// (`E10030`), exactly as it rejects an escaped view of a named local.
+    ///
+    /// The binding is declared even in a speculative pass that reports no
+    /// diagnostics, as an argument owner is: the view's owner and provenance
+    /// must be the same in every pass over the body, or the loan a loop's
+    /// entry state carries would name a different owner than the real pass
+    /// creates. A body retained for a deferred registration and
+    /// an unknown type are returned unchanged.
+    pub(in crate::own) fn materialize_scoped_owner(&mut self, value: Value) -> Value {
+        if self.projects_from_place(&value)
+            || !self.materialize_owned_temporaries
+            || value.ty.is_unknown()
+        {
+            return value;
+        }
+        let name = format!("__cl_owned{}", self.next_owned_temp);
+        self.next_owned_temp += 1;
+        let decl_ty = self.materialized_ty(&value);
+        let id = self.declare_generated_local(&name, decl_ty, self.current_span);
+        self.set_place(
+            id,
+            PlaceState {
+                initialized: true,
+                ..PlaceState::default()
+            },
+        );
+        self.bindings[id].used = true;
+        let place = self.binding_place(id);
+        self.emit(Statement::Assign {
+            target: place.clone(),
+            value,
+        });
+        Value::new(place.ty.clone(), ValueKind::Place(place))
+    }
+
+    /// Moves a just-declared generated local into the function body scope.
+    ///
+    /// The binding is removed from the innermost scope's drop order and
+    /// recorded in the body scope instead, so its cleanup runs at the end of
+    /// the function rather than at the end of the block that declared it. The
+    /// body scope is the first scope and has depth one; a binding already
+    /// declared there is left alone. The generated binding has no name-map
+    /// entry to move: it is referenced by id only.
+    pub(super) fn move_binding_to_body_scope(&mut self, id: usize) {
+        // A defer body's owner keeps the block's own cleanup: the deferred
+        // copy runs from every cleanup edge, so a body-scope release would run
+        // once for the whole program instead of once per execution.
+        if self.defer_body {
+            return;
+        }
+        // A loop iteration replaces the owner on the next pass, and a
+        // deferred block's replay on an exit edge releases it with the block,
+        // so only an owner made outside both lives until the function returns.
+        let in_loop = self.scopes.iter().any(|scope| scope.in_loop);
+        self.bindings[id].kept_owner = !in_loop && self.active_defer_checks.is_empty();
+        if self.scopes.len() <= 1 {
+            return;
+        }
+        let innermost = self.scopes.len() - 1;
+        if let Some(scope) = self.scopes.get_mut(innermost) {
+            scope.order.retain(|entry| *entry != id);
+        }
+        self.bindings[id].scope = 1;
+        if let Some(scope) = self.scopes.get_mut(0) {
+            scope.order.push(id);
+        }
+        let (owner, body) = (
+            ir::origins::Owner::Binding(self.bindings[id].ir_name.clone()),
+            self.scopes.first().map(|scope| scope.id).unwrap_or(0),
+        );
+        self.record_lifetime(owner, ir::origins::Lifetime::Scope(body));
+    }
+}

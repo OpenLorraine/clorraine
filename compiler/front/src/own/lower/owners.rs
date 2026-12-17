@@ -1,0 +1,430 @@
+//! View provenance and lowered owner lookups.
+
+use super::*;
+use super::stability::mentions_type_param;
+
+impl<'a, 'd> FunctionChecker<'a, 'd> {
+    pub(in crate::own) fn lowered_view_provenance(&self, value: &Value) -> Provenance {
+        match &value.kind {
+            // A named destination is a generated binding whose own scope owns
+            // the value; a view never projects out of a carrier, so the view
+            // provenance of this form names no temporary.
+            ValueKind::Materialize {
+                destination: Some(_),
+                ..
+            } => Provenance::None,
+            ValueKind::Materialize {
+                temp: Some(temp),
+                ..
+            }
+            | ValueKind::Temp(temp) => Provenance::Temp(*temp),
+            ValueKind::Index { base, .. } | ValueKind::Member { base, .. } => {
+                self.lowered_view_provenance(base)
+            }
+            _ => Provenance::None,
+        }
+    }
+
+    /// The compiler temporaries a lowered view value reads its storage from.
+    ///
+    /// A view may derive from a statement temporary directly (a projection of
+    /// a materialized value), through a reborrow call whose single lend source
+    /// is such a value, or through a conditional whose arms derive from
+    /// different temporaries. Every such temporary is an owner: the view
+    /// carries a loan of it, so a use after the temporary's statement release
+    /// reports `E10030`.
+    pub(in crate::own) fn lowered_temp_owners(&self, value: &Value) -> BTreeSet<ir::TempId> {
+        let mut owners = BTreeSet::new();
+        self.collect_lowered_temp_owners(value, &mut owners);
+        owners
+    }
+
+    /// Collects the statement temporaries a lowered value reads through.
+    pub(super) fn collect_lowered_temp_owners(&self, value: &Value, owners: &mut BTreeSet<ir::TempId>) {
+        match &value.kind {
+            ValueKind::Materialize {
+                temp,
+                destination,
+                value: inner,
+                move_outs: _,
+                value_move_outs: _,
+                adopting: _,
+            } => {
+                // A view-typed temporary owns no storage and is never released,
+                // so only an owning temporary is a loan owner; a type that may
+                // own once substituted is one too, because an owning instance
+                // releases the temporary and every view derived from it must
+                // not outlive that release. A named destination is owned by
+                // its binding, whose own scope carries the loan, so it names
+                // no temporary owner. The wrapped value may itself read
+                // through a temporary (a slice of an element of a call result),
+                // so the walk continues into it.
+                if destination.is_none()
+                    && (self.owns_drop(&value.ty) || self.maybe_owns(&value.ty))
+                {
+                    if let Some(temp) = temp {
+                        owners.insert(*temp);
+                    }
+                }
+                self.collect_lowered_temp_owners(inner, owners);
+            }
+            ValueKind::Temp(temp) => {
+                // A transfer temporary's value travels to a binding that owns
+                // it, so only a destination temporary is a loan owner.
+                if self.is_destination_temp(*temp) {
+                    owners.insert(*temp);
+                }
+            }
+            ValueKind::Index { base, .. } | ValueKind::Member { base, .. } => {
+                self.collect_lowered_temp_owners(base, owners);
+            }
+            ValueKind::Cast { value: inner, .. } => {
+                self.collect_lowered_temp_owners(inner, owners);
+            }
+            ValueKind::Conditional {
+                then_value,
+                else_value,
+                ..
+            } => {
+                self.collect_lowered_temp_owners(then_value, owners);
+                self.collect_lowered_temp_owners(else_value, owners);
+            }
+            ValueKind::Call {
+                callee,
+                args,
+                receiver: None,
+                ..
+            } => {
+                if let Some(source) = self
+                    .lowered_lend_source(callee)
+                    .and_then(|index| args.get(index))
+                {
+                    self.collect_lowered_temp_owners(source, owners);
+                }
+            }
+            ValueKind::Intrinsic { name, args, .. } if name == "slice" => {
+                if let Some(source) = args.first() {
+                    self.collect_lowered_temp_owners(source, owners);
+                }
+            }
+            // An array literal's elements and fill value are the value's
+            // storage, so a view element of a temporary contributes the
+            // temporary like any other projection.
+            ValueKind::ArrayLit { elements, fill } => {
+                for element in elements {
+                    self.collect_lowered_temp_owners(element, owners);
+                }
+                if let Some(fill) = fill {
+                    self.collect_lowered_temp_owners(fill, owners);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The compiler-generated owner bindings a lowered view reads through.
+    ///
+    /// A generated owner (`__cl_ownedN`) lives in the checker's scope, so a
+    /// view returned through it dies with the function exactly like a view of
+    /// a named local: the caller's use lies after the owner's release. The
+    /// walk mirrors [`Self::collect_lowered_temp_owners`] and reports the
+    /// bindings so the return can record their loans and the liveness rule
+    /// reports the escape once.
+    pub(in crate::own) fn lowered_owner_bindings(&self, value: &Value) -> BTreeSet<usize> {
+        let mut owners = BTreeSet::new();
+        self.collect_lowered_owner_bindings(value, &mut owners);
+        owners
+    }
+
+    /// The adopted view backings a value's view-like positions read.
+    ///
+    /// `view_position` marks whether the value itself is a position a view
+    /// reads: the declared view type of a return, or a field the aggregate
+    /// gates below admitted. A projection, a cast, or a conditional keeps the
+    /// mark, so a chain that roots at an owner counts that owner, while an
+    /// owning position's projection of the same owner does not. An aggregate
+    /// gates each of its positions by the declared field or element type, and
+    /// a place contributes its generated-owner identity together with the
+    /// backings its binding carries.
+    pub(in crate::own) fn carried_view_owners(
+        &self,
+        value: &Value,
+        view_position: bool,
+    ) -> BTreeSet<LoanOwner> {
+        let mut owners = BTreeSet::new();
+        self.collect_carried_view_owners(value, view_position, &mut owners);
+        owners
+    }
+
+    /// Collects one value's carried view backings into `owners`.
+    pub(super) fn collect_carried_view_owners(
+        &self,
+        value: &Value,
+        view_position: bool,
+        owners: &mut BTreeSet<LoanOwner>,
+    ) {
+        match &value.kind {
+            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
+                self.collect_carried_view_owners(base, view_position, owners);
+            }
+            ValueKind::Cast { value: inner, .. } => {
+                self.collect_carried_view_owners(inner, view_position, owners);
+            }
+            ValueKind::Conditional {
+                then_value,
+                else_value,
+                ..
+            } => {
+                self.collect_carried_view_owners(then_value, view_position, owners);
+                self.collect_carried_view_owners(else_value, view_position, owners);
+            }
+            ValueKind::StructLit { name, fields } => {
+                let declared = self.instance_fields(&value.ty, name);
+                for (field_name, field_value) in fields {
+                    let position = declared
+                        .iter()
+                        .find(|(declared, _)| declared == field_name)
+                        .map(|(_, ty)| ty.clone())
+                        .unwrap_or_else(|| field_value.ty.clone());
+                    if self.may_carry_view(&position) {
+                        self.collect_carried_view_owners(field_value, true, owners);
+                    }
+                }
+            }
+            ValueKind::ArrayLit { elements, fill } => {
+                // The declared element type decides whether the position can
+                // carry a view: an element whose own recorded type is an owner
+                // converted to a view still reads the position's storage.
+                if self.may_carry_view(&value.ty.iterated_element()) {
+                    for element in elements {
+                        self.collect_carried_view_owners(element, true, owners);
+                    }
+                    if let Some(fill) = fill {
+                        self.collect_carried_view_owners(fill, true, owners);
+                    }
+                }
+            }
+            ValueKind::Place(place) => {
+                if let ir::PlaceBase::Local(name) = &place.base {
+                    if let Some(id) = self
+                        .bindings
+                        .iter()
+                        .position(|binding| binding.ir_name == *name)
+                    {
+                        if view_position && self.bindings[id].generated && self.bindings[id].needs_drop
+                        {
+                            owners.insert(LoanOwner::Binding(id));
+                        }
+                        owners.extend(self.binding_carried_owners(id));
+                    }
+                }
+            }
+            ValueKind::Call { callee, args, .. } => {
+                // An aggregate call result may copy any argument's view-like
+                // positions into its result — a pass-through or borrowing
+                // callee hands back views of its arguments' storage — so every
+                // argument that can carry a view contributes its backings.
+                if !is_view_like(&value.ty) && self.may_carry_view(&value.ty) {
+                    for arg in args {
+                        if self.may_carry_view(&arg.ty) {
+                            self.collect_carried_view_owners(arg, true, owners);
+                        }
+                    }
+                } else if view_position && is_view_like(&value.ty) {
+                    // A view-like result reads the storage of the call's
+                    // single lend source, so that source is walked directly:
+                    // the lowered collectors below stop at a struct literal,
+                    // while the walk reaches the adopted owner a view-element
+                    // field holds. The collectors still cover a derivation
+                    // with no single source, such as an intrinsic.
+                    if let Some(source) = self
+                        .lowered_lend_source(callee)
+                        .and_then(|index| args.get(index))
+                    {
+                        self.collect_carried_view_owners(source, true, owners);
+                    }
+                    for temp in self.lowered_temp_owners(value) {
+                        owners.insert(LoanOwner::Temp(temp));
+                    }
+                    for id in self.lowered_owner_bindings(value) {
+                        owners.insert(LoanOwner::Binding(id));
+                    }
+                }
+            }
+            _ => {
+                if view_position && is_view_like(&value.ty) {
+                    for temp in self.lowered_temp_owners(value) {
+                        owners.insert(LoanOwner::Temp(temp));
+                    }
+                    for id in self.lowered_owner_bindings(value) {
+                        owners.insert(LoanOwner::Binding(id));
+                    }
+                }
+            }
+        }
+    }
+
+    /// True when a type can hold a view in one of its positions.
+    ///
+    /// A view-like type holds storage a view reads directly; a struct or array
+    /// holds views when any field or element can. Every other type — a scalar,
+    /// a handle, or a raw pointer — owns or reaches its value without carrying
+    /// a view into frame storage.
+    pub(in crate::own) fn may_carry_view(&self, ty: &Ty) -> bool {
+        self.sema.table.may_carry_view(ty)
+    }
+
+    /// The declared fields of a struct type with the instance's type arguments
+    /// substituted.
+    ///
+    /// The list is empty when the type is not a known struct, so a caller can
+    /// treat an unresolvable type as carrying nothing.
+    pub(in crate::own) fn instance_fields(&self, ty: &Ty, name: &str) -> Vec<(String, Ty)> {
+        let TyKind::Struct(_, args) = &ty.kind else {
+            return Vec::new();
+        };
+        let Some(fields) = self.sema.table.struct_fields(name) else {
+            return Vec::new();
+        };
+        let params = self.sema.table.struct_type_params(name).unwrap_or(&[]);
+        fields
+            .iter()
+            .map(|(field, field_ty)| {
+                (
+                    field.clone(),
+                    crate::types::substitute_instance(field_ty, params, args),
+                )
+            })
+            .collect()
+    }
+
+    /// The binding id whose IR spelling names a generated owner.
+    ///
+    /// A place names its base by IR spelling, so the generated-owner check
+    /// maps the spelling back to the binding table entry.
+    pub(super) fn generated_owner_id(&self, name: &str) -> Option<usize> {
+        self.bindings
+            .iter()
+            .position(|binding| binding.generated && binding.ir_name == name)
+    }
+
+    /// Collects the generated owner bindings a value reads through.
+    pub(super) fn collect_lowered_owner_bindings(&self, value: &Value, owners: &mut BTreeSet<usize>) {
+        match &value.kind {
+            ValueKind::Place(place) => {
+                if let ir::PlaceBase::Local(name) = &place.base {
+                    if let Some(id) = self.generated_owner_id(name) {
+                        if self.bindings[id].needs_drop {
+                            owners.insert(id);
+                        }
+                    }
+                }
+            }
+            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
+                self.collect_lowered_owner_bindings(base, owners);
+            }
+            ValueKind::Cast { value: inner, .. } => {
+                self.collect_lowered_owner_bindings(inner, owners);
+            }
+            ValueKind::Conditional {
+                then_value,
+                else_value,
+                ..
+            } => {
+                self.collect_lowered_owner_bindings(then_value, owners);
+                self.collect_lowered_owner_bindings(else_value, owners);
+            }
+            ValueKind::Call {
+                callee,
+                args,
+                receiver: None,
+                ..
+            } => {
+                if let Some(source) = self
+                    .lowered_lend_source(callee)
+                    .and_then(|index| args.get(index))
+                {
+                    self.collect_lowered_owner_bindings(source, owners);
+                }
+            }
+            ValueKind::Intrinsic { name, args, .. } if name == "slice" => {
+                if let Some(source) = args.first() {
+                    self.collect_lowered_owner_bindings(source, owners);
+                }
+            }
+            // An array literal's elements and fill value are the value's
+            // storage, so a view element read through a generated owner
+            // contributes that owner like any other projection.
+            ValueKind::ArrayLit { elements, fill } => {
+                for element in elements {
+                    self.collect_lowered_owner_bindings(element, owners);
+                }
+                if let Some(fill) = fill {
+                    self.collect_lowered_owner_bindings(fill, owners);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The argument a view-returning call reborrows, when it elides one.
+    ///
+    /// Mirrors the source-level provenance rule on the lowered call: a user
+    /// callee that returns an elided view and has exactly one lend parameter
+    /// reborrows that argument; a standard-library `ViewOf` effect names its
+    /// source argument directly. The lowered argument list already carries a
+    /// dot call's receiver first, so the parameter index is the argument
+    /// index.
+    pub(in crate::own) fn lowered_lend_source(&self, callee: &str) -> Option<usize> {
+        // A callee that names a local binding is a call through its func
+        // value, so the value's own type decides any reborrow; a same-named
+        // module function must not claim the call, or its declared lend would
+        // suppress the result's binding and leak the owned result.
+        if self.lookup(callee).is_some() {
+            return None;
+        }
+        match self.program.callee(callee) {
+            Some(Callee::User(decl)) => {
+                let type_params: Vec<String> = decl
+                    .type_params
+                    .iter()
+                    .map(|param| param.name.clone())
+                    .collect();
+                let returns = self.resolve_with(&decl.returns, &type_params);
+                // A generic reborrow returns its type parameter, which is the
+                // view at the call site; only a call whose result is a view
+                // reaches this collector, so the parameter return qualifies.
+                if !is_elided_view(&returns)
+                    && !returns.is_param()
+                    && !mentions_type_param(&returns)
+                {
+                    return None;
+                }
+                let candidates: Vec<usize> = decl
+                    .params
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, param)| {
+                        param.mode != Mode::Take
+                            && (is_lend_candidate(&self.resolve_with(&param.ty, &type_params))
+                                || mentions_type_param(&self.resolve_with(
+                                    &param.ty,
+                                    &type_params,
+                                )))
+                    })
+                    .map(|(index, _)| index)
+                    .collect();
+                if candidates.len() == 1 {
+                    Some(candidates[0])
+                } else {
+                    None
+                }
+            }
+            Some(Callee::Stdlib {
+                effect: StdlibEffect::ViewOf { arg, .. },
+                ..
+            }) => Some(arg),
+            _ => None,
+        }
+    }
+}
