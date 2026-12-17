@@ -153,6 +153,7 @@ pub fn check(
     // it spells are lifted here through a synthetic function context; the
     // emitter resolves each one by the lambda node's address.
     let mut init_lambdas: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut initializer_functions: BTreeMap<String, ir::Function> = BTreeMap::new();
     for module in loaded.modules.values() {
         let values: Vec<&Expr> = module
             .items
@@ -203,6 +204,9 @@ pub fn check(
         let (sites, lifted) = checker.lift_initializer_lambdas(&values);
         init_lambdas.extend(sites);
         functions.extend(lifted);
+        if let Some(function) = checker.lower_simple_initializers() {
+            initializer_functions.insert(module.name.clone(), function);
+        }
         hook_wrappers.extend(checker.hook_wrappers);
     }
     let mut monomorphization = generics::collect(loaded, &program, sema);
@@ -266,6 +270,7 @@ pub fn check(
         return OwnershipOutput {
             functions,
             monomorphization,
+            initializer_functions,
             init_lambdas,
             deleter_identities,
             hook_wrappers,
@@ -346,6 +351,7 @@ pub fn check(
     OwnershipOutput {
         functions,
         monomorphization,
+        initializer_functions,
         init_lambdas,
         deleter_identities,
         hook_wrappers,

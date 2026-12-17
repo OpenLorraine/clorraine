@@ -484,6 +484,57 @@ func main(): i32 {
     });
 }
 
+/// A module whose globals are simple literals gets an IR initializer body
+/// with one global store per binding and a void return.
+#[test]
+fn should_lower_simple_literal_module_initializers_to_an_ir_function() {
+    let source = r#"module impl.anfinit;
+let a: i32 = 7;
+const b: bool = true;
+let s: str = "hi";
+func main(): i32 { return 0; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinit")
+            .expect("the simple initializer lowers to an IR function");
+        assert_eq!(function.params.len(), 0);
+        assert!(function.ret.is_void());
+        let entry = &function.blocks[function.entry];
+        let names: Vec<&str> = entry
+            .statements
+            .iter()
+            .filter_map(|instr| match &instr.statement {
+                clc::ir::Statement::Assign {
+                    target:
+                        clc::ir::Place {
+                            base: clc::ir::PlaceBase::Global(id),
+                            ..
+                        },
+                    ..
+                } => Some(id.name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names, vec!["a", "b", "s"]);
+        assert!(matches!(
+            entry.terminator,
+            clc::ir::Terminator::Return { value: None, .. }
+        ));
+    });
+}
+
 /// Explicit `text` calls lower to a normal call whose conversion form is
 /// planned per concrete instance, with no `$text` sentinel left in the IR.
 #[test]

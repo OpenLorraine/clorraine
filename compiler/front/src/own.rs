@@ -52,6 +52,7 @@ mod flow;
 mod generics;
 mod global_uses;
 pub(crate) use generics::lifted_needs_specialization;
+mod initializer_lowering;
 mod instance_check;
 mod liveness;
 mod flow_state;
@@ -94,6 +95,10 @@ pub struct OwnershipOutput {
     pub functions: Vec<ir::Function>,
     /// The generic instantiation set and copy obligations.
     pub monomorphization: ir::Monomorphization,
+    /// Lowered IR bodies for module initializers whose globals are simple
+    /// literals, keyed by module name. Other modules still use the legacy
+    /// backend initializer lowering.
+    pub initializer_functions: BTreeMap<String, ir::Function>,
     /// The lifted site of each module-initializer lambda, keyed by the lambda
     /// node's address.
     ///
