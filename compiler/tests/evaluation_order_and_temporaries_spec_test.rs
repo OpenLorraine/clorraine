@@ -4485,3 +4485,219 @@ let fz: f32 = 1.0e30;
     }
     assert_no_failed_parts("init-branch-field-checks", &failed);
 }
+
+/// A value-position struct literal runs its fixed-array field before a later
+/// field's runtime check faults.
+#[test]
+fn should_run_a_fixed_array_literal_field_before_a_later_check() {
+    let program = sequence_program(
+        &[Helper::Say],
+        r#"
+struct Q {
+    xs: i32[2];
+    c: i32;
+}
+"#,
+        r#"
+    let d: i32 = 0;
+    let c: i32 = Q { xs: [say(2), 1], c: 10 / d }.c;
+    println($"{c}");
+"#,
+    );
+    assert_probe_program(
+        "literal-fixed-array-order",
+        &program,
+        &[],
+        Expect::Fault { stdout: "say 2\n", code: "E11210" },
+    );
+}
+
+/// A statement struct literal runs an array field's calls before a later
+/// struct field's calls.
+#[test]
+fn should_run_an_array_field_call_before_a_later_struct_field_call() {
+    let program = sequence_program(
+        &[],
+        r#"
+import { String, stringOf } from std.text;
+
+struct Inner {
+    x: String;
+    y: String;
+}
+
+struct G {
+    grid: String[2];
+    inners: Inner[1];
+    s: String;
+}
+
+func note(t: str): String {
+    println($"note {t}");
+    return stringOf(t);
+}
+"#,
+        r#"
+    let g: G = G {
+        grid: [note("g0"), note("g1")],
+        inners: [Inner { x: note("i"), y: stringOf("p") }],
+        s: note("s")
+    };
+    println($"{g.grid[0]}{g.inners[0].x}{g.s}");
+"#,
+    );
+    assert_probe_program(
+        "literal-field-call-order",
+        &program,
+        &[],
+        Expect::Output("note g0\nnote g1\nnote i\nnote s\ng0is\n"),
+    );
+}
+
+/// A read-lent owned dereference passed as an argument runs its impure
+/// pointer before a later effectful argument.
+#[test]
+fn should_run_a_read_lent_dereference_before_a_later_argument() {
+    let program = sequence_program(
+        &[],
+        r#"
+import { String, stringOf } from std.text;
+
+struct S {
+    v: i32;
+    s: String;
+}
+
+func pickP(q: raw S): raw S {
+    println("pick");
+    return q;
+}
+
+func nextv(): i32 {
+    println("next");
+    return 5;
+}
+
+func useS(s: S, n: i32): i32 {
+    return s.v + n;
+}
+"#,
+        r#"
+    let s: S = S { v: 7, s: stringOf("x") };
+    let p: raw S = unsafe &s;
+    let r: i32 = unsafe useS(*(pickP(p)), nextv());
+    println($"{r}");
+"#,
+    );
+    assert_probe_program(
+        "deref-argument-order",
+        &program,
+        &[],
+        Expect::Output("pick\nnext\n12\n"),
+    );
+}
+
+/// A discarded out-of-range index still faults with E11211 before later
+/// output.
+#[test]
+fn should_fault_on_a_discarded_out_of_range_index() {
+    let program = sequence_program(
+        &[],
+        "",
+        r#"
+    let names: i32[2] = [1, 2];
+    let j: i32 = 2;
+    names[j];
+    println("after");
+"#,
+    );
+    assert_probe_program(
+        "discarded-index-fault",
+        &program,
+        &[],
+        Expect::Fault { stdout: "", code: "E11211" },
+    );
+}
+
+/// A slice bounds check is skipped on an untaken short-circuit path.
+#[test]
+fn should_keep_an_untaken_slice_check_lazy() {
+    let program = sequence_program(
+        &[],
+        r#"
+import { slice } from std.mem;
+"#,
+        r#"
+    let xs: i32[2] = [1, 2];
+    let r: bool = false && len(slice(xs, 0, 3)) > 0;
+    println($"{r}");
+"#,
+    );
+    assert_probe_program("untaken-slice-check", &program, &[], Expect::Output("false\n"));
+}
+
+/// A taken slice outside its source bounds faults with E11211.
+#[test]
+fn should_fault_on_a_taken_slice_range() {
+    let program = sequence_program(
+        &[],
+        r#"
+import { slice } from std.mem;
+"#,
+        r#"
+    let xs: i32[2] = [1, 2];
+    let v: i32[] = slice(xs, 0, 3);
+    println("after");
+"#,
+    );
+    assert_probe_program("taken-slice-check", &program, &[], Expect::Fault { stdout: "", code: "E11211" });
+}
+
+/// A module initializer bounds check runs before `main`.
+#[test]
+fn should_fault_in_a_module_initializer_bounds_check() {
+    let program = sequence_program(
+        &[],
+        r#"
+let xs: i32[2] = [1, 2];
+let i: i32 = 2;
+let v: i32 = xs[i];
+"#,
+        r#"
+    println("after");
+"#,
+    );
+    assert_probe_program("module-init-bounds-fault", &program, &[], Expect::Fault { stdout: "", code: "E11211" });
+}
+
+/// A constant-zero divisor faults with E11210 on every profile.
+#[test]
+fn should_fault_on_a_constant_zero_divisor() {
+    let program = sequence_program(
+        &[],
+        "",
+        r#"
+    let x: i32 = 10 / 0;
+    println($"{x}");
+"#,
+    );
+    assert_probe_program("constant-zero-divisor", &program, &[], Expect::Fault { stdout: "", code: "E11210" });
+}
+
+/// An integer generic division instance faults with E11210.
+#[test]
+fn should_fault_on_a_generic_integer_division_by_zero() {
+    let program = sequence_program(
+        &[],
+        r#"
+func divAt<T>(a: T, b: T): T {
+    return a / b;
+}
+"#,
+        r#"
+    let r: i32 = divAt<i32>(7, 0);
+    println($"{r}");
+"#,
+    );
+    assert_probe_program("generic-division-fault", &program, &[], Expect::Fault { stdout: "", code: "E11210" });
+}

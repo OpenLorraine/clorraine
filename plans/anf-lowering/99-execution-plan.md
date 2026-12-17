@@ -2,11 +2,11 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-17 15:30
-> **Progress**: 0/38 tasks (0%)
+> **Last Updated**: 2026-12-17 11:49
+> **Progress**: 2/38 tasks (5%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `9fcd32eb` on `develop` (post-G2, #336 split, AR-04 ruling)
-> **Plan baseline**: commit the plan after preflight and record that commit SHA in `02-current-state.md`/`05-findings.md`; use it for `BASE=<plan baseline>` and `make bench-base COMMIT=<plan baseline>`
+> **Plan baseline**: `5061c447bb643a17543190554a93dbbb32bab568` on `develop` (recorded in `02-current-state.md`/`05-findings.md`); use it for `BASE=<plan baseline>` and `make bench-base COMMIT=<plan baseline>`
 > **Pre-plan evidence**: AR-23 spike in [05-findings.md](05-findings.md) (m68k GCC +0.08%, vbcc +0.22% total; lower-bound model, all programs within 1%); preflight report [00-preflight-report.md](00-preflight-report.md)
 
 ## Overview
@@ -70,11 +70,11 @@ Phase 6 (acceptance/close)
 
 ## Phase 1: Baselines, issue snapshot and behavior oracle
 
-> **Phase baseline tree**: _recorded by exec-plan at phase start (plan commit SHA)_
+> **Phase baseline tree**: `7c3d6dbf03a51575e031aba81a4b7f2900d1a53e` (recorded 2026-12-17 at phase start; strict scope)
 > **Expected modifications**: `compiler/tests/{evaluation_order_and_temporaries,eval_emission_integrity,initializer_actions,module_initializer_integrity}_spec_test.rs`, new `compiler/tests/anf_lowering_spec_test.rs`, `plans/anf-lowering/{02-current-state,05-findings}.md`, `codeops/file-size-decisions.md` · **Reasoning**: high — freeze the baseline, benchmarks and issue set before changing behavior
 
-- [ ] 1.1.1 [spec-author] Write the behavior-oracle cases ST-01–ST-06 from `07-testing-strategy.md` into `evaluation_order_and_temporaries_spec_test.rs`, `eval_emission_integrity_spec_test.rs` and `anf_lowering_spec_test.rs`; include #128, #132, #133, #331 shapes, per-profile fault contracts, slice/constant-zero/module-initializer cases and generic instances. Do not edit existing spec expectations/#110 markers.
-- [ ] 1.1.2 Run the new spec tests and record the red result (which cases fail before Phase 3; green controls stay green) in `05-findings.md`.
+- [x] 1.1.1 [spec-author] Write the behavior-oracle cases ST-01–ST-06 from `07-testing-strategy.md` into `evaluation_order_and_temporaries_spec_test.rs`, `eval_emission_integrity_spec_test.rs` and `anf_lowering_spec_test.rs`; include #128, #132, #133, #331 shapes, per-profile fault contracts, slice/constant-zero/module-initializer cases and generic instances. Do not edit existing spec expectations/#110 markers. ✅ (completed: 2026-12-17 11:49; behavior-oracle cases written and red run recorded)
+- [x] 1.1.2 Run the new spec tests and record the red result (which cases fail before Phase 3; green controls stay green) in `05-findings.md`. ✅ (completed: 2026-12-17 11:49)
 - [ ] 1.2.1 Record Phase-1 measurements and baseline: plan commit SHA; `make bench-base COMMIT=<plan baseline>` to write `build/perf/base.json` (matched toolchain/flags), `make bench-fast` for iteration only, target/compile baselines, emission baseline, issue snapshot verification in `02-current-state.md` (21 G3-table + #128/#132/#133 =24; #110 re-batched), verify `codeops/file-size-decisions.md` verdicts/refresh touched rows; record exact future `make bench`/`make bench-compare` commands.
 - [ ] 1.3.1 Run the Phase-1 checkpoint (`make gate BASE=<phase 1 baseline>` plus review); update `05-findings.md`.
 

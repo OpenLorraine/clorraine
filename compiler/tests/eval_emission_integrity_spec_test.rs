@@ -5312,4 +5312,68 @@ func main(): i32 {
         "E10034",
         &["cannot release or store borrowed parameter 's'"],
         &["E10030"],
-    );}
+    );
+}
+
+/// A constant-zero division emits a standalone check statement rather than an
+/// inline trap expression in a value.
+#[test]
+fn should_emit_a_standalone_check_for_a_constant_zero_divisor() {
+    let source = r#"module spec.eei.zeroshape;
+
+func main(): i32 {
+    let x: i32 = 10 / 0;
+    return x;
+}
+"#;
+    let emitted = emit_host("zero-shape", source);
+    let has_standalone = emitted.lines().any(|line| {
+        let text = line.trim();
+        text.starts_with("if (") && text.contains("cl_trap(\"E11210\"")
+    });
+    assert!(
+        has_standalone,
+        "zero-shape: expected a standalone E11210 check statement:\n{emitted}"
+    );
+    assert!(
+        !emitted.contains("cl_trap(\"E11210\", \"integer division by zero\"), 0)"),
+        "zero-shape: the trap must not be embedded in an inline comma expression:\n{emitted}"
+    );
+}
+
+/// Generated statements of one multi-line source statement keep that
+/// statement's source line.
+#[test]
+fn should_attribute_a_multiline_statement_to_one_source_line() {
+    let source = r#"module spec.eei.linemap;
+
+func main(): i32 {
+    let z: i32 = 0;
+    let x: i32 = 10 /
+        z;
+    return x;
+}
+"#;
+    let emitted = emit_host("line-map", source);
+    let lines: Vec<&str> = emitted.lines().collect();
+    let check = lines
+        .iter()
+        .position(|line| line.trim().starts_with("if (") && line.contains("cl_trap(\"E11210\""))
+        .unwrap_or_else(|| panic!("line-map: no standalone division check:\n{emitted}"));
+    let directive = lines[..check]
+        .iter()
+        .rev()
+        .find(|line| line.contains("#line "))
+        .copied()
+        .unwrap_or_default();
+    assert!(
+        directive.contains("#line 5 "),
+        "line-map: the check must be attributed to the statement line 5, got {directive:?}"
+    );
+    assert!(
+        !emitted
+            .lines()
+            .any(|line| line.contains("#line 6 ") && line.contains("main.clo")),
+        "line-map: no generated statement may be attributed to continuation line 6:\n{emitted}"
+    );
+}

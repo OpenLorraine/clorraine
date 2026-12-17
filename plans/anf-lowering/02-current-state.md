@@ -3,6 +3,8 @@
 > **Document**: 02-current-state.md
 > **Parent**: [Index](00-index.md)
 > **Baseline**: `9fcd32eb` on `develop` (after G2, #336 split and the AR-04 spec ruling)
+> **Plan baseline commit**: `5061c447bb643a17543190554a93dbbb32bab568` on `develop` (plan commit after preflight)
+> **Phase 1 baseline tree**: `7c3d6dbf03a51575e031aba81a4b7f2900d1a53e`
 > **CodeOps Artifact Schema**: 1
 
 ## Existing Implementation

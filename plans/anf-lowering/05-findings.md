@@ -76,6 +76,29 @@ this table are recorded as advisory.
 
 ## Baseline and issue snapshot
 
-_(Recorded during Phase 1 execution; see `02-current-state.md` for the baseline snapshot and
-`99-execution-plan.md` for the checkpoint tasks. Record the plan baseline commit SHA here when
-Phase 1 starts; all phase `BASE=...` and `make bench-base COMMIT=...` commands use that commit.)_
+## Phase 1 baseline and issue snapshot
+
+- **Plan baseline commit:** `5061c447bb643a17543190554a93dbbb32bab568` on `develop` (recorded 2026-12-17).
+- **Phase 1 baseline tree:** `7c3d6dbf03a51575e031aba81a4b7f2900d1a53e` (recorded 2026-12-17 at phase start, strict scope).
+- **Discovery baseline:** `9fcd32eb` (post-G2, #336 split, AR-04 ruling).
+- **Issue snapshot verified:** 21 G3 rows in `plans/single-drop-authority/05-findings.md` plus #128/#132/#133 named by RD-03/known limitations = 24 issues (plus #337, #46, #147); all open at baseline; #110 is re-batched and preserved.
+- **Benchmark/emission commands:** plan baseline commit above; `make bench-base COMMIT=5061c447bb643a17543190554a93dbbb32bab568`, `make bench`, `make bench-compare` (per-benchmark 1% guard; totals advisory).
+
+### Phase 1 task 1.1.1/1.1.2 — behavior oracle written and red result
+
+Spec cases written in `compiler/tests/evaluation_order_and_temporaries_spec_test.rs`,
+`compiler/tests/eval_emission_integrity_spec_test.rs` and new
+`compiler/tests/anf_lowering_spec_test.rs` (strict source order, checked slices and
+constant-zero/division faults, per-profile faults, module-initializer faults, generic instances,
+standalone-check C shape and statement-line mapping).
+
+Red run on the plan baseline (host profile; the ordinary test legs skip m68k tools when absent):
+
+| Case group | Result |
+|---|---|
+| `anf_lowering_spec_test` | 5 passed, 5 failed: fixed-array literal field order (#128), array-field call order (#331), read-lent dereference order (#132), discarded index fault (#133), standalone check C shape fail before Phase 3; lazy/taken slice, module-initializer fault, constant-zero fault, generic float division, multi-line line mapping pass as controls |
+| New `evaluation_order_and_temporaries_spec_test` cases | 4 failed (#128, #331, #132, #133); 5 passed controls (lazy/taken slice bounds, module-initializer bounds fault, constant-zero fault, generic integer division fault) |
+| New `eval_emission_integrity_spec_test` cases | standalone E11210 check shape failed; multi-line statement-line mapping passed as a control |
+
+The failing cases are the intended red oracle for Phase 3 lowering/checking; the controls stay
+green.
