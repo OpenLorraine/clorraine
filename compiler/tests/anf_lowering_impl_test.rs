@@ -1215,3 +1215,70 @@ func main(): i32 { return calls; }
         "the impure index fills the declared temporary:\n{init}"
     );
 }
+
+/// A conditional module initializer with calls lowers to a multi-block IR
+/// function and is emitted through the structured body renderer.
+#[test]
+fn should_emit_multi_block_ir_module_initializers() {
+    let source = r#"module impl.anfinitbranch;
+let calls: i32 = 0;
+func t(): bool { return false; }
+func idx(): i32 {
+    calls = calls + 1;
+    return 0;
+}
+let s: i32[2] = [1, 2];
+let x: i32 = t() ? s[idx()] : 7;
+func main(): i32 { return x; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinitbranch")
+            .expect("the conditional initializer lowers to an IR function");
+        assert!(
+            function.blocks.len() > 1,
+            "the conditional initializer keeps its branch blocks"
+        );
+        assert!(function.blocks.iter().any(|block| matches!(
+            block.terminator,
+            clc::ir::Terminator::Branch { .. }
+        )));
+    });
+    let scratch = ScratchDir::new("initbranch");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitbranch(void)");
+    assert!(init.contains("if ("), "the initializer emits its branch:\n{init}");
+    assert!(
+        init.contains("__cl_tmp2 = 7;") && init.contains("cl_impl_anfinitbranch_x = __cl_tmp2;"),
+        "the unchosen arm stores its value through the branch:\n{init}"
+    );
+}

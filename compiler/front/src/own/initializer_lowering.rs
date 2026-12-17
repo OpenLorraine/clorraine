@@ -119,25 +119,25 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ExprKind::Name(_) | ExprKind::Qualified(_) => allow_places,
             ExprKind::Unary { op, operand } => {
                 matches!(op, UnaryOp::Not | UnaryOp::BitNot | UnaryOp::Neg)
-                    && self.simple_value(operand, allow_places, false)
+                    && self.simple_value(operand, allow_places, allow_calls)
             }
             ExprKind::Binary { op, left, right } => {
                 !matches!(op, BinaryOp::Div | BinaryOp::Rem)
-                    && self.simple_value(left, allow_places, false)
-                    && self.simple_value(right, allow_places, false)
+                    && self.simple_value(left, allow_places, allow_calls)
+                    && self.simple_value(right, allow_places, allow_calls)
             }
             ExprKind::Conditional {
                 condition,
                 then_value,
                 else_value,
             } => {
-                self.simple_value(condition, allow_places, false)
-                    && self.simple_value(then_value, allow_places, false)
-                    && self.simple_value(else_value, allow_places, false)
+                self.simple_value(condition, allow_places, allow_calls)
+                    && self.simple_value(then_value, allow_places, allow_calls)
+                    && self.simple_value(else_value, allow_places, allow_calls)
             }
             ExprKind::Unsafe(inner) => self.simple_value(inner, allow_places, allow_calls),
             ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => {
-                self.simple_value(value, allow_places, false)
+                self.simple_value(value, allow_places, allow_calls)
             }
             ExprKind::Template(pieces) => pieces
                 .iter()
@@ -156,7 +156,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     ) =>
             {
                 args.iter().all(|arg| match arg {
-                    IntrinsicArg::Expr(inner) => self.simple_value(inner, allow_places, false),
+                    IntrinsicArg::Expr(inner) => self.simple_value(inner, allow_places, allow_calls),
                     IntrinsicArg::Type(_) => true,
                 })
             }
@@ -169,7 +169,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             {
                 type_args.is_empty()
                     && args.len() == 1
-                    && self.simple_value(&args[0].value, allow_places, false)
+                    && self.simple_value(&args[0].value, allow_places, allow_calls)
             }
             ExprKind::Call {
                 callee,
@@ -192,14 +192,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             ExprKind::StructLiteral { fields, .. } => fields
                 .iter()
-                .all(|field| self.simple_value(&field.value, false, false)),
+                .all(|field| self.simple_value(&field.value, false, allow_calls)),
             ExprKind::ArrayLiteral { elements, fill } => {
                 elements
                     .iter()
-                    .all(|element| self.simple_value(element, false, false))
+                    .all(|element| self.simple_value(element, false, allow_calls))
                     && fill
                         .as_deref()
-                        .is_none_or(|fill| self.simple_value(fill, false, false))
+                        .is_none_or(|fill| self.simple_value(fill, false, allow_calls))
             }
             _ => false,
         }

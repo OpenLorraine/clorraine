@@ -150,11 +150,35 @@ impl<'a> Emitter<'a> {
         }
         self.stmt_site = None;
         self.store_ops = None;
-        for instr in &function.blocks[function.entry].statements {
-            match &instr.statement {
-                clc_front::backend::ir::Statement::Nop
-                | clc_front::backend::ir::Statement::ScopeEnd { .. } => {}
-                statement => self.emit_statement(instr.span, statement),
+        if function.blocks.len() > 1 {
+            self.scope_actions.clear();
+            self.deferred_at.clear();
+            self.cleanup_at = None;
+            self.rungs.clear();
+            self.labels.clear();
+            self.used_rung_labels.clear();
+            self.deferred_result_store = false;
+            self.result_var = None;
+            self.reachable.clear();
+            self.emitted.clear();
+            self.pending_labels.clear();
+            self.defer_copies.clear();
+            self.active_defers.clear();
+            self.cleanup_frames.clear();
+            self.label_copy = 0;
+            self.copy_region = None;
+            self.loop_entry.clear();
+            self.suppress_output = false;
+            self.collect_cleanup(function);
+            let has_cleanup = self.scope_actions.values().any(|actions| !actions.is_empty());
+            self.emit_structured_body(function, has_cleanup);
+        } else {
+            for instr in &function.blocks[function.entry].statements {
+                match &instr.statement {
+                    clc_front::backend::ir::Statement::Nop
+                    | clc_front::backend::ir::Statement::ScopeEnd { .. } => {}
+                    statement => self.emit_statement(instr.span, statement),
+                }
             }
         }
         self.function = None;
