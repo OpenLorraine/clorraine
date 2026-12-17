@@ -3313,3 +3313,60 @@ func main(): i32 { return b - 5 + counter - 6; }
     assert!(init.contains("cl_impl_anfinitupdate_b = __cl_tmp0;"), "{init}");
     assert!(!init.contains(")++"), "{init}");
 }
+
+/// An arithmetic initializer whose left operand carries a scheduled index
+/// check and call still lowers through the IR path in evaluation order.
+#[test]
+fn should_lower_order_sensitive_arithmetic_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitarithorder;
+let log: i32 = 0;
+func idx(): i32 { log = log * 10 + 1; return 1; }
+func mk(): i32[2] { log = log * 10 + 2; return [3, 0]; }
+let s: u8[2] = [1, 2];
+let x: i32 = i32(s[idx()]) + mk()[0];
+func main(): i32 { return log; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        assert!(
+            ownership
+                .initializer_functions
+                .contains_key("impl.anfinitarithorder"),
+            "the order-sensitive arithmetic initializer lowers to an IR function"
+        );
+    });
+    let scratch = ScratchDir::new("initarithorder");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitarithorder(void)");
+    assert!(init.contains("__cl_tmp0 = cl_impl_anfinitarithorder_idx();"), "{init}");
+    assert!(init.contains("cl_impl_anfinitarithorder_mk(__cl_tmp2);"), "{init}");
+    assert!(init.contains("cl_impl_anfinitarithorder_x = "), "{init}");
+    assert!(!init.contains("__cl_itmp"), "{init}");
+}

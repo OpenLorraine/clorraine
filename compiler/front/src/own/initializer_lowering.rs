@@ -1318,7 +1318,7 @@ fn initializer_ordering_needs_legacy(expr: &Expr) -> bool {
             if seen_effect && expr_has_runtime_check(child) {
                 return true;
             }
-            seen_effect |= expr_may_have_effect(child);
+            seen_effect |= expr_may_have_effect(child) && !expr_has_runtime_check(child);
         }
         false
     }
