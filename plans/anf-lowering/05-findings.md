@@ -102,3 +102,15 @@ Red run on the plan baseline (host profile; the ordinary test legs skip m68k too
 
 The failing cases are the intended red oracle for Phase 3 lowering/checking; the controls stay
 green.
+
+### Phase 1 measurements and baseline (task 1.2.1)
+
+- **Plan baseline commit:** `5061c447bb643a17543190554a93dbbb32bab568` on `develop`; **Phase 1 baseline tree:** `7c3d6dbf03a51575e031aba81a4b7f2900d1a53e`.
+- **Benchmark base:** `make bench-base COMMIT=5061c447bb643a17543190554a93dbbb32bab568` wrote `build/perf/base.json` and retained `build/perf/base-clc` (base compiler `04dfeb48f665294d…`, debug `clc`; toolchain vbcc `vc=f44dd4faf144e5128…`). Totals: m68k GCC `.text` 72,772 bytes; vbcc `.text` 703,788 bytes; per-benchmark instructions recorded in `base.json` (same values as the AR-23 baseline table).
+- **Iteration benchmark:** `make bench-fast` wrote `build/perf/head-fast.json` for head `609bc836` (compiler `5de6e21c9b32cee0…`; source identical to the plan baseline; `--no-trace`, iteration only, not a compare base). GCC/vbcc totals match base exactly (72,772 / 703,788 bytes).
+- **Compile baseline:** `make bench-compile` wrote `build/perf/compile-head.json` for the same source compiler (`c28ee2fb965c3c39…`, release `clc`, host corpus/benchmark/generated/real workloads, 30 workloads total; medians recorded in the JSON). This is the Phase-1 compile baseline because no compiler source changed after the plan baseline.
+- **Shape/target baseline:** `make bench-shape` passed (GCC, GCC nix13, vbcc, and freestanding builds warning-free).
+- **Emission baseline:** `make emission-diff BASE=5061c447bb643a17543190554a93dbbb32bab568` compared base/head compilers over 2,133 jobs (default 948, drop-helpers 948, json 237): 2,133 identical, 0 differing, 0 panics, 0 timeouts.
+- **Future compare commands:** `make bench-base COMMIT=5061c447bb643a17543190554a93dbbb32bab568` (already written), `make bench` (head.json with trace), `make bench-compare` (reads `build/perf/base.json` and `build/perf/head.json`; per-benchmark 1% guard, totals advisory). Phase 4/5 emission proof uses `make emission-diff BASE=<Phase 3 baseline>`.
+- **File-size:** `codeops_file_size.py changed --baseline 7c3d6dbf…` reports the new `compiler/tests/anf_lowering_spec_test.rs` and the two extended spec-test files as `assess` at phase end (spec-test split rule applies; no existing registry row changed). Existing `codeops/file-size-decisions.md` verdicts for touched production files are unchanged.
+- **Issue snapshot:** verified 21 G3-table rows plus #128/#132/#133 = 24 issues, all open at baseline; #110 re-batched/preserved.
