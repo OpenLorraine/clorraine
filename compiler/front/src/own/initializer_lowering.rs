@@ -142,6 +142,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             self.drain_full_expression(owner_floor, view_carrying);
         }
+        self.drain_kept_pending_releases();
         self.pop_scope();
         let _ = scope;
         if !self.is_terminated() {
@@ -196,26 +197,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             other => Value::new(value.ty, other),
         }
-    }
-
-    /// True when an expression contains a call whose result owns storage.
-    /// Arithmetic binary expressions with owned call operands stay on the
-    /// legacy mixed-owner path until those temporaries have plan facts.
-    fn expression_has_owned_result_call(&self, expr: &Expr) -> bool {
-        if matches!(expr.kind, ExprKind::Call { .. })
-            && self
-                .recorded_ty(expr)
-                .is_some_and(|ty| !ty.is_unknown() && self.owns_drop(&ty))
-        {
-            return true;
-        }
-        let mut found = false;
-        crate::own::sequencing::for_each_child(expr, |child| {
-            if !found && self.expression_has_owned_result_call(child) {
-                found = true;
-            }
-        });
-        found
     }
 
     /// True when an initializer call passes a projection of an owned call
@@ -381,21 +362,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     && self.simple_value(operand, allow_places, allow_calls)
             }
             ExprKind::Binary { op, left, right } => {
-                let calls = allow_calls
-                    && (matches!(
-                        op,
-                        BinaryOp::Eq
-                            | BinaryOp::Ne
-                            | BinaryOp::Lt
-                            | BinaryOp::Le
-                            | BinaryOp::Gt
-                            | BinaryOp::Ge
-                            | BinaryOp::LogicalAnd
-                            | BinaryOp::LogicalOr
-                    ) || !self.expression_has_owned_result_call(expr));
                 !matches!(op, BinaryOp::Div | BinaryOp::Rem)
-                    && self.simple_value(left, allow_places, calls)
-                    && self.simple_value(right, allow_places, calls)
+                    && self.simple_value(left, allow_places, allow_calls)
+                    && self.simple_value(right, allow_places, allow_calls)
             }
             ExprKind::Conditional {
                 condition,

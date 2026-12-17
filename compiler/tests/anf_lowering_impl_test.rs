@@ -3148,3 +3148,58 @@ func main(): i32 { return g[0] + row[0][0] - 7; }
     assert!(init.contains("memcpy(&(cl_impl_anfinitarrcond_g), &(__cl_arm), sizeof(cl_impl_anfinitarrcond_g));"), "{init}");
     assert!(init.contains("cl_impl_anfinitarrcond_row[0][0] = 1;"), "{init}");
 }
+
+
+/// Arithmetic binary initializers with owned-result calls lower through the
+/// IR initializer path and release both temporaries after the store.
+#[test]
+fn should_lower_owned_arithmetic_call_module_initializers_to_ir() {
+    let source = r#"module impl.anfinitownedarith;
+import { String, stringOf } from std.text;
+func size(s: str): i32 { return i32(len(s)); }
+let x: i32 = size(stringOf("a")) + size(stringOf("bb"));
+func main(): i32 { return x - 3; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        assert!(
+            ownership
+                .initializer_functions
+                .contains_key("impl.anfinitownedarith"),
+            "the owned-result arithmetic initializer lowers to an IR function"
+        );
+    });
+    let scratch = ScratchDir::new("initownedarith");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitownedarith(void)");
+    assert_eq!(init.matches("cl_std_text_stringOf(").count(), 2, "{init}");
+    assert!(init.contains("cl_impl_anfinitownedarith_x = "), "{init}");
+    assert!(init.contains("FreeString("), "{init}");
+}

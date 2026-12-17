@@ -1124,6 +1124,23 @@ impl Builder {
         self.current = id;
     }
 
+    /// True when a whole temporary has already been moved out by a
+    /// `MoveOut` statement, so releasing it later would be a no-op.
+    pub(crate) fn whole_temp_moved_out(&self, temp: TempId) -> bool {
+        self.function
+            .blocks
+            .iter()
+            .flat_map(|block| block.statements.iter())
+            .any(|instr| {
+                matches!(
+                    &instr.statement,
+                    Statement::MoveOut { place }
+                        if place.projections.is_empty()
+                            && place.base == PlaceBase::Temp(temp)
+                )
+            })
+    }
+
     /// Ends the current block with a terminator.
     pub fn terminate(&mut self, terminator: Terminator) {
         let span = self.span;
