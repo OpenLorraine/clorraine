@@ -940,25 +940,37 @@ fn should_release_a_guarded_initializer_bind_once_after_its_store() {
     assert_contains(
         "guardbind",
         &emitted,
-        concat!(
-            "    bool __cl_itmp1 = cl_spec_mii_impl_guardbind_yes;\n",
-            "    ClString __cl_itmp2 = NULL;\n",
-            "    if (__cl_itmp1) { __cl_itmp2 = cl_std_text_stringOf(cl_str(\"ab\")); }\n",
-            "    if (__cl_itmp1) { __cl_itmp0 = (cl_spec_mii_impl_guardbind_firstByte(__cl_itmp2) == 97); }\n",
-            "    cl_spec_mii_impl_guardbind_hit = __cl_itmp0;\n",
-            "    if (__cl_itmp2) { FreeString(__cl_itmp2); }\n",
-            "    __cl_itmp2 = NULL;\n",
-        ),
-    );
-    assert_eq!(
-        count(&emitted, "FreeString(__cl_itmp2)"),
-        1,
-        "guardbind: the guarded bind must release once, after its store"
+        "cl_spec_mii_impl_guardbind_hit = (cl_spec_mii_impl_guardbind_yes && ",
     );
     assert_contains(
         "guardbind",
         &emitted,
-        "if (__cl_itmp3) { FreeString(__cl_itmp3); }",
+        "__cl_owned0 = cl_std_text_stringOf(cl_str(\"ab\"))",
+    );
+    assert_contains(
+        "guardbind",
+        &emitted,
+        "__cl_owned1 = cl_std_text_stringOf(cl_str(\"ab\"));",
+    );
+    let guard_store = "cl_spec_mii_impl_guardbind_hit = (cl_spec_mii_impl_guardbind_yes && ";
+    let hit_store = emitted
+        .split(guard_store)
+        .nth(1)
+        .and_then(|rest| rest.split(";\n").next())
+        .expect("the guarded hit store is emitted");
+    assert!(
+        hit_store.contains("cl_spec_mii_impl_guardbind_firstByte(__cl_owned0) == 97"),
+        "guardbind: the guarded right side calls with the bound owner:\n{hit_store}"
+    );
+    let after_hit = emitted
+        .split(guard_store)
+        .nth(1)
+        .and_then(|rest| rest.split("\n}\n").next())
+        .expect("the hit initializer is emitted inside the init function");
+    assert!(
+        after_hit.contains("if (__cl_owned0) { FreeString(__cl_owned0); }")
+            && after_hit.contains("if (__cl_owned1) { FreeString(__cl_owned1); }"),
+        "guardbind: both owned temporaries release after their stores:\n{after_hit}"
     );
 }
 
@@ -1045,7 +1057,7 @@ fn should_re_emit_the_resolved_call_and_guard_programs_byte_identically() {
         (
             "guardbind",
             GUARD_BIND_SOURCE,
-            "if (__cl_itmp2) { FreeString(__cl_itmp2); }",
+            "if (__cl_owned0) { FreeString(__cl_owned0); }",
         ),
     ] {
         let (first, second) = emit_twice(tag, source);

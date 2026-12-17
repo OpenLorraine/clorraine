@@ -225,9 +225,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     && self.simple_value(operand, allow_places, allow_calls)
             }
             ExprKind::Binary { op, left, right } => {
+                let calls = allow_calls
+                    && matches!(
+                        op,
+                        BinaryOp::Eq
+                            | BinaryOp::Ne
+                            | BinaryOp::Lt
+                            | BinaryOp::Le
+                            | BinaryOp::Gt
+                            | BinaryOp::Ge
+                            | BinaryOp::LogicalAnd
+                            | BinaryOp::LogicalOr
+                    );
                 !matches!(op, BinaryOp::Div | BinaryOp::Rem)
-                    && self.simple_value(left, allow_places, false)
-                    && self.simple_value(right, allow_places, false)
+                    && self.simple_value(left, allow_places, calls)
+                    && self.simple_value(right, allow_places, calls)
             }
             ExprKind::Conditional {
                 condition,
