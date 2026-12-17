@@ -358,6 +358,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             | ExprKind::Str(_) => true,
             ExprKind::Name(_) | ExprKind::Qualified(_) => allow_places,
             ExprKind::Unary { op, operand } => {
+                if op.is_update() {
+                    return allow_places
+                        && self.simple_place_root(operand)
+                        && self.simple_duplicable_result(expr);
+                }
                 matches!(op, UnaryOp::Not | UnaryOp::BitNot | UnaryOp::Neg)
                     && self.simple_value(operand, allow_places, allow_calls)
             }

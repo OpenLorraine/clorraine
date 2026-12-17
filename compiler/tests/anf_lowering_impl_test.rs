@@ -3256,3 +3256,60 @@ func main(): i32 { return d - 100; }
     assert_eq!(init.matches("cl_trap(\"E11210\"").count(), 1, "{init}");
     assert!(init.contains("cl_impl_anfinitdivcall_d = (100 / __cl_tmp0);"), "{init}");
 }
+
+/// A module initializer postfix update lowers through the IR path with an
+/// unsigned-fill temporary and no emitted `++` operator.
+#[test]
+fn should_lower_update_module_initializer_to_ir() {
+    let source = r#"module impl.anfinitupdate;
+let counter: i32 = 5;
+let b: i32 = counter++;
+func main(): i32 { return b - 5 + counter - 6; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        assert!(
+            ownership
+                .initializer_functions
+                .contains_key("impl.anfinitupdate"),
+            "the update initializer lowers to an IR function"
+        );
+    });
+    let scratch = ScratchDir::new("initupdate");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitupdate(void)");
+    assert!(init.contains("__cl_tmp0 = cl_impl_anfinitupdate_counter;"), "{init}");
+    assert!(
+        init.contains("cl_impl_anfinitupdate_counter = (i32)((u32)__cl_tmp0 + (u32)1);"),
+        "{init}"
+    );
+    assert!(init.contains("cl_impl_anfinitupdate_b = __cl_tmp0;"), "{init}");
+    assert!(!init.contains(")++"), "{init}");
+}

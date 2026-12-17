@@ -1479,18 +1479,18 @@ fn should_read_each_initializer_operand_at_its_position_when_a_later_operand_has
     assert_contains(
         tag,
         &body,
-        "    i32 __cl_itmp0 = cl_spec_eotimpl_init_next();\n    cl_spec_eotimpl_init_g = cl_spec_eotimpl_init_three(__cl_itmp0, cl_spec_eotimpl_init_next(), 0);",
+        "    __cl_tmp0 = cl_spec_eotimpl_init_next();\n    cl_spec_eotimpl_init_g = cl_spec_eotimpl_init_three(__cl_tmp0, cl_spec_eotimpl_init_next(), 0);",
     );
     assert_contains(
         tag,
         &body,
-        "    i32 __cl_itmp1 = (i32)((u32)cl_spec_eotimpl_init_counter + (u32)0);\n    cl_spec_eotimpl_init_h = cl_spec_eotimpl_init_three(__cl_itmp1, cl_spec_eotimpl_init_next(), 0);",
+        "    __cl_tmp1 = (i32)((u32)cl_spec_eotimpl_init_counter + (u32)0);\n    cl_spec_eotimpl_init_h = cl_spec_eotimpl_init_three(__cl_tmp1, cl_spec_eotimpl_init_next(), 0);",
     );
     // Under a conditional the pin runs only on the chosen arm's path.
     assert_contains(
         tag,
         &body,
-        "    bool __cl_itmp2 = cl_spec_eotimpl_init_flag;\n    i32 __cl_itmp3 = 0;\n    if (__cl_itmp2) { __cl_itmp3 = cl_spec_eotimpl_init_next(); }\n    cl_spec_eotimpl_init_q = (__cl_itmp2 ? cl_spec_eotimpl_init_three(__cl_itmp3, cl_spec_eotimpl_init_next(), 0) : 0);",
+        "    cl_spec_eotimpl_init_q = (cl_spec_eotimpl_init_flag ? (((__cl_tmp2 = cl_spec_eotimpl_init_next())), cl_spec_eotimpl_init_three(__cl_tmp2, cl_spec_eotimpl_init_next(), 0)) : 0);",
     );
 }
 
@@ -1505,33 +1505,45 @@ fn should_release_a_scalar_initializer_temporary_right_after_its_store() {
         tag,
         &body,
         &format!(
-            "    cl_spec_eotimpl_init_n = cl_spec_eotimpl_init_size({owner});\n    if ({owner}) {{ FreeString({owner}); }}\n    {owner} = NULL;\n    cl_spec_eotimpl_init_v = "
+            "    cl_spec_eotimpl_init_n = cl_spec_eotimpl_init_size({owner});\n    if ({owner}) {{ FreeString({owner}); }}\n    {owner} = NULL;"
         ),
     );
-    assert_eq!(body.matches(&format!("FreeString({owner})")).count(), 1, "{tag}: release count:\n{body}");
+    assert_eq!(
+        body.matches(&format!("FreeString({owner})")).count(),
+        2,
+        "{tag}: one pre-assignment clear and one post-store release:\n{body}"
+    );
 }
 
 #[test]
 fn should_keep_the_view_and_pointer_initializer_owners_as_before() {
     let tag = "initkept";
     let body = init_body(tag, INIT_SOURCE, "spec_eotimpl_init");
-    // A view global retains its temporary for the program: the call stays
-    // inline and nothing releases it.
+    // A view global retains its backing: the owned temporary is moved out
+    // after the view store so its cleanup cannot free it.
     assert_contains(
         tag,
         &body,
-        "    cl_spec_eotimpl_init_v = cl_spec_eotimpl_init_view(cl_std_text_stringOf(cl_str(\"kept\")));",
+        "    __cl_owned1 = cl_std_text_stringOf(cl_str(\"kept\"));\n    cl_spec_eotimpl_init_v = cl_spec_eotimpl_init_view(__cl_owned1);\n    __cl_owned1 = NULL;",
     );
-    // A `raw` global may point into its temporary, so the owner is released
-    // once, at the end of the init function, after every later initializer.
+    // A `raw` global's owner is released at the end of the init function,
+    // after every later initializer.
     let owner = bound_local(tag, &body, "cl_std_text_stringOf(cl_str(\"held\"))");
     let release = format!("    if ({owner}) {{ FreeString({owner}); }}\n    {owner} = NULL;");
+    let tail = format!(
+        "{release}\n    if (__cl_owned1) {{ FreeString(__cl_owned1); }}\n    __cl_owned1 = NULL;\n    return;"
+    );
     assert!(
-        body.ends_with(&release),
+        body.ends_with(&tail),
         "{tag}: the pointer global's owner must be released last:\n{body}"
     );
-    assert_eq!(body.matches(&format!("FreeString({owner})")).count(), 1, "{tag}: release count:\n{body}");
-    assert_eq!(body.matches("FreeString(").count(), 2, "{tag}: release count:\n{body}");
+    let buffer_store = body
+        .find("cl_spec_eotimpl_init_b = ")
+        .expect("the update store");
+    let release_at = body
+        .rfind(&release)
+        .expect("the pointer owner's release");
+    assert!(release_at > buffer_store, "{tag}: release follows the last initializer:\n{body}");
 }
 
 #[test]
@@ -1547,12 +1559,13 @@ fn should_store_an_initializer_update_through_the_unsigned_fill() {
         .next()
         .unwrap_or_default()
         .to_owned();
-    assert!(temp.starts_with("__cl_itmp"), "{tag}: b must read an init local, not {temp:?}:\n{body}");
+    assert!(temp.starts_with("__cl_tmp"), "{tag}: b must read an init temp, not {temp:?}:\n{body}");
+    assert_contains(tag, &body, &format!("    i32 {temp} = 0;"));
     assert_contains(
         tag,
         &body,
         &format!(
-            "    i32 {temp} = 0;\n    {temp} = cl_spec_eotimpl_init_counter;\n    cl_spec_eotimpl_init_counter = (i32)((u32){temp} + (u32)1);\n    cl_spec_eotimpl_init_b = {temp};"
+            "    {temp} = cl_spec_eotimpl_init_counter;\n    cl_spec_eotimpl_init_counter = (i32)((u32){temp} + (u32)1);\n    cl_spec_eotimpl_init_b = {temp};"
         ),
     );
     assert_absent(tag, &body, ")++");
