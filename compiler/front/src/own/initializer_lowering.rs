@@ -68,6 +68,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     || self.full_expression_carries_view(value));
             let lowered = self.lower_value(value);
             let lowered = self.bind_member_receiver(lowered);
+            let lowered = self.ensure_projection_lvalue(lowered);
             let lowered = if matches!(lowered.kind, ValueKind::Conditional { .. })
                 && self.sema.table.stores_view_storage(&ty)
             {
@@ -145,6 +146,32 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         Some(function)
     }
 
+    /// Materializes a fresh call base of a member projection into a
+    /// temporary so the projection names an lvalue for the C store.
+    fn ensure_projection_lvalue(&mut self, value: Value) -> Value {
+        match value.kind {
+            ValueKind::Member { base, name } => {
+                let base = self.ensure_projection_lvalue(*base);
+                let base = if matches!(
+                    base.kind,
+                    ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::StructLit { .. }
+                ) {
+                    self.materialize_value(base)
+                } else {
+                    base
+                };
+                Value::new(
+                    value.ty,
+                    ValueKind::Member {
+                        base: Box::new(base),
+                        name,
+                    },
+                )
+            }
+            other => Value::new(value.ty, other),
+        }
+    }
+
     /// True when an initializer lowers without side effects or planned checks.
     ///
     /// Literals, module-level reads, pure unary operators, binary operators
@@ -161,8 +188,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 || matches!(&target.kind, TyKind::Handle(name) if name == "String");
             return view_target && self.simple_placeholder_template(expr);
         }
-        if target.is_fixed_array() && self.simple_fixed_array_call(expr, true) {
-            return true;
+        if target.is_fixed_array() {
+            if self.simple_fixed_array_call(expr, true) {
+                return true;
+            }
+            if let ExprKind::Member { base, .. } = &expr.kind {
+                if (self.simple_owned_call(base, true)
+                        || self.simple_value(base, true, true))
+                    && self.recorded_ty(expr).is_some_and(|ty| {
+                        ty.is_fixed_array() && self.sema.table.duplicable(&ty)
+                    })
+                {
+                    return true;
+                }
+            }
         }
         if self.sema.table.stores_view_storage(target) {
             if let ExprKind::Member { base, .. } = &expr.kind {

@@ -231,9 +231,9 @@ func main(): i32 {
         "pin-member",
         &emitted,
         &[
-            "ClBox __cl_itmp0 = cl_spec_eei_initmember_mkBox();",
-            "cl_spec_eei_initmember_c[0] = __cl_itmp0.arr[0u];",
-            "cl_spec_eei_initmember_c[1] = __cl_itmp0.arr[1u];",
+            "ClBox __cl_tmp0 = {0};",
+            "__cl_tmp0 = cl_spec_eei_initmember_mkBox();",
+            "memcpy(&(cl_spec_eei_initmember_c), &(__cl_tmp0.arr), sizeof(cl_spec_eei_initmember_c));",
         ],
     );
 }
