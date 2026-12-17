@@ -84,39 +84,46 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// True when an initializer lowers without side effects or planned checks.
     ///
-    /// Literals, module-level reads, pure unary operators, and binary
-    /// operators other than division and remainder produce only a value in
-    /// the IR body, so the simple initializer renderer can emit them from a
-    /// single global store.
+    /// Literals, module-level reads, pure unary operators, binary operators
+    /// other than division and remainder, pure conditionals, target
+    /// expressions, and literal templates produce only a value in the IR
+    /// body. Struct and array literals are allowed when their fields and
+    /// elements use those same pure forms without place reads, so their
+    /// stores cannot move an existing owner.
     fn simple_initializer(expr: &Expr) -> bool {
+        Self::simple_value(expr, true)
+    }
+
+    /// Whether `expr` is a simple initializer, optionally rejecting place
+    /// reads inside aggregate literals.
+    fn simple_value(expr: &Expr, allow_places: bool) -> bool {
         match &expr.kind {
             ExprKind::Int(_, _)
             | ExprKind::Float(_)
             | ExprKind::Char(_)
             | ExprKind::Bool(_)
             | ExprKind::Null
-            | ExprKind::Str(_)
-            | ExprKind::Name(_)
-            | ExprKind::Qualified(_) => true,
+            | ExprKind::Str(_) => true,
+            ExprKind::Name(_) | ExprKind::Qualified(_) => allow_places,
             ExprKind::Unary { op, operand } => {
                 matches!(op, UnaryOp::Not | UnaryOp::BitNot | UnaryOp::Neg)
-                    && Self::simple_initializer(operand)
+                    && Self::simple_value(operand, allow_places)
             }
             ExprKind::Binary { op, left, right } => {
                 !matches!(op, BinaryOp::Div | BinaryOp::Rem)
-                    && Self::simple_initializer(left)
-                    && Self::simple_initializer(right)
+                    && Self::simple_value(left, allow_places)
+                    && Self::simple_value(right, allow_places)
             }
             ExprKind::Conditional {
                 condition,
                 then_value,
                 else_value,
             } => {
-                Self::simple_initializer(condition)
-                    && Self::simple_initializer(then_value)
-                    && Self::simple_initializer(else_value)
+                Self::simple_value(condition, allow_places)
+                    && Self::simple_value(then_value, allow_places)
+                    && Self::simple_value(else_value, allow_places)
             }
-            ExprKind::Unsafe(inner) => Self::simple_initializer(inner),
+            ExprKind::Unsafe(inner) => Self::simple_value(inner, allow_places),
             ExprKind::Template(pieces) => pieces
                 .iter()
                 .all(|piece| matches!(piece, TemplatePiece::Literal(_))),
@@ -124,9 +131,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 if name == "sizeof" || name == "offsetof" =>
             {
                 args.iter().all(|arg| match arg {
-                    IntrinsicArg::Expr(inner) => Self::simple_initializer(inner),
+                    IntrinsicArg::Expr(inner) => Self::simple_value(inner, allow_places),
                     IntrinsicArg::Type(_) => true,
                 })
+            }
+            ExprKind::StructLiteral { fields, .. } => fields
+                .iter()
+                .all(|field| Self::simple_value(&field.value, false)),
+            ExprKind::ArrayLiteral { elements, fill } => {
+                elements
+                    .iter()
+                    .all(|element| Self::simple_value(element, false))
+                    && fill
+                        .as_deref()
+                        .is_none_or(|fill| Self::simple_value(fill, false))
             }
             _ => false,
         }

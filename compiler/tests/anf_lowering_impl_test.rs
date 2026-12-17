@@ -901,3 +901,43 @@ func main(): i32 { return 0; }
         assert!(matches!(assigns[4].kind, ValueKind::Str(_)));
     });
 }
+
+/// Pure struct and array literals lower into the IR initializer body and are
+/// rendered by the shared statement emitter.
+#[test]
+fn should_lower_aggregate_literal_module_initializers_to_ir() {
+    let source = r#"module impl.anfinitagg;
+struct P { x: i32; y: i32; }
+let p: P = P { x: 1, y: 2 };
+let xs: i32[3] = [3, 4, 5];
+func main(): i32 { return 0; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinitagg")
+            .expect("the aggregate initializer lowers to an IR function");
+        let entry = &function.blocks[function.entry];
+        let assigns: Vec<&Value> = entry
+            .statements
+            .iter()
+            .filter_map(|instr| match &instr.statement {
+                clc::ir::Statement::Assign { value, .. } => Some(value),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(assigns.len(), 2);
+        assert!(matches!(assigns[0].kind, ValueKind::StructLit { .. }));
+        assert!(matches!(assigns[1].kind, ValueKind::ArrayLit { .. }));
+    });
+}
