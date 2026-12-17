@@ -107,6 +107,27 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     && Self::simple_initializer(left)
                     && Self::simple_initializer(right)
             }
+            ExprKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                Self::simple_initializer(condition)
+                    && Self::simple_initializer(then_value)
+                    && Self::simple_initializer(else_value)
+            }
+            ExprKind::Unsafe(inner) => Self::simple_initializer(inner),
+            ExprKind::Template(pieces) => pieces
+                .iter()
+                .all(|piece| matches!(piece, TemplatePiece::Literal(_))),
+            ExprKind::IntrinsicCall { name, args }
+                if name == "sizeof" || name == "offsetof" =>
+            {
+                args.iter().all(|arg| match arg {
+                    IntrinsicArg::Expr(inner) => Self::simple_initializer(inner),
+                    IntrinsicArg::Type(_) => true,
+                })
+            }
             _ => false,
         }
     }

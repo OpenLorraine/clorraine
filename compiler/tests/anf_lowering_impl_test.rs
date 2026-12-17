@@ -855,3 +855,49 @@ func main(): i32 { return 0; }
         ));
     });
 }
+
+/// Pure conditionals, target expressions, unsafe wrappers, and literal-only
+/// templates lower into the IR initializer body alongside pure operators.
+#[test]
+fn should_lower_pure_conditional_and_target_module_initializers_to_ir() {
+    let source = r#"module impl.anfinitmore;
+struct S { a: i32; b: i32; }
+let pick: i32 = 2 > 1 ? 10 : 20;
+let size: usize = sizeof(S);
+let offset: usize = offsetof(S, b);
+let wrapped: i32 = unsafe pick + 1;
+let text: str = $"plain";
+func main(): i32 { return 0; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let function = ownership
+            .initializer_functions
+            .get("impl.anfinitmore")
+            .expect("the extended pure initializer lowers to an IR function");
+        let entry = &function.blocks[function.entry];
+        let assigns: Vec<&Value> = entry
+            .statements
+            .iter()
+            .filter_map(|instr| match &instr.statement {
+                clc::ir::Statement::Assign { value, .. } => Some(value),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(assigns.len(), 5);
+        assert!(matches!(assigns[0].kind, ValueKind::Conditional { .. }));
+        assert!(matches!(assigns[1].kind, ValueKind::SizeOf(_)));
+        assert!(matches!(assigns[2].kind, ValueKind::OffsetOf { .. }));
+        assert!(matches!(assigns[3].kind, ValueKind::Binary { .. }));
+        assert!(matches!(assigns[4].kind, ValueKind::Str(_)));
+    });
+}
