@@ -11,6 +11,7 @@ use super::*;
 
 
 mod arguments;
+mod cfg_checks;
 mod conditionals;
 mod consume;
 mod discards;

@@ -1,0 +1,643 @@
+//! Explicit control-flow lowering for checks in deferred operands.
+//!
+//! A short-circuit right operand or a conditional arm is lowered in deferred
+//! mode, so its runtime checks cannot be emitted as statements while the arm
+//! is lowered. When the enclosing value reaches an eager position, this module
+//! lowers the branch structure into explicit blocks: the condition is stored
+//! once, each arm runs only in its own block, its checked operations become
+//! planned `Statement::Check` statements followed by an assignment into a
+//! result temporary, and the join selects the temporary. Pure conditionals
+//! without checkable operations keep their compact expression form.
+
+use super::*;
+use crate::ir::ValuePiece;
+
+impl<'a, 'd> FunctionChecker<'a, 'd> {
+    /// Splits an eagerly lowered conditional or short-circuit whose deferred
+    /// branches carry runtime checks or effects into explicit blocks.
+    pub(in crate::own) fn split_eager_check_value(&mut self, value: Value) -> Value {
+        match &value.kind {
+            ValueKind::Conditional { .. } => {
+                let ValueKind::Conditional {
+                    condition,
+                    then_value,
+                    else_value,
+                } = value.kind
+                else {
+                    unreachable!()
+                };
+                if !self.split_safe_check_work(&then_value) && !self.split_safe_check_work(&else_value) {
+                    return Value::new(
+                        value.ty,
+                        ValueKind::Conditional {
+                            condition,
+                            then_value,
+                            else_value,
+                        },
+                    );
+                }
+                self.build_conditional_check_cfg(
+                    value.ty,
+                    *condition,
+                    *then_value,
+                    *else_value,
+                    false,
+                )
+            }
+            ValueKind::Binary {
+                op: op @ (BinaryOp::LogicalAnd | BinaryOp::LogicalOr),
+                ..
+            } => {
+                let op = *op;
+                let ValueKind::Binary { left, right, .. } = value.kind else {
+                    unreachable!()
+                };
+                if !self.split_safe_check_work(&right) {
+                    return Value::new(
+                        value.ty,
+                        ValueKind::Binary { op, left, right },
+                    );
+                }
+                self.build_logical_check_cfg(value.ty, op, *left, *right, false)
+            }
+            _ => value,
+        }
+    }
+
+    /// Settles a deferred value in the current block so every check it carries
+    /// is emitted as a planned statement on the path that evaluates it.
+    fn settle_deferred_value(&mut self, value: Value) -> Value {
+        let ty = value.ty.clone();
+        match value.kind {
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                let condition = self.settle_deferred_value(*condition);
+                if self.split_safe_check_work(&then_value) || self.split_safe_check_work(&else_value) {
+                    return self.build_conditional_check_cfg(
+                        ty,
+                        condition,
+                        *then_value,
+                        *else_value,
+                        true,
+                    );
+                }
+                Value::new(
+                    ty,
+                    ValueKind::Conditional {
+                        condition: Box::new(condition),
+                        then_value,
+                        else_value,
+                    },
+                )
+            }
+            ValueKind::Binary {
+                op: op @ (BinaryOp::LogicalAnd | BinaryOp::LogicalOr),
+                left,
+                right,
+            } => {
+                let left = self.settle_deferred_value(*left);
+                if self.split_safe_check_work(&right) {
+                    return self.build_logical_check_cfg(ty, op, left, *right, true);
+                }
+                Value::new(
+                    ty,
+                    ValueKind::Binary {
+                        op,
+                        left: Box::new(left),
+                        right,
+                    },
+                )
+            }
+            ValueKind::Binary { op, left, right }
+                if matches!(op, BinaryOp::Div | BinaryOp::Rem) =>
+            {
+                let left = self.settle_check_operand(*left);
+                let right = self.settle_check_operand(*right);
+                self.emit(Statement::Check {
+                    code: crate::ir::CheckCode::Division,
+                    operands: crate::ir::CheckOperands::Division {
+                        dividend: left.clone(),
+                        divisor: right.clone(),
+                    },
+                });
+                let operation = Value::new(
+                    ty.clone(),
+                    ValueKind::Binary {
+                        op,
+                        left: Box::new(left),
+                        right: Box::new(right),
+                    },
+                );
+                self.materialize_check_result(operation)
+            }
+            ValueKind::Index { base, index } => {
+                let base = self.settle_check_operand(*base);
+                let index = self.settle_check_operand(*index);
+                self.emit(Statement::Check {
+                    code: crate::ir::CheckCode::Bounds,
+                    operands: crate::ir::CheckOperands::Bounds {
+                        base: base.clone(),
+                        index: index.clone(),
+                    },
+                });
+                let operation = Value::new(
+                    ty.clone(),
+                    ValueKind::Index {
+                        base: Box::new(base),
+                        index: Box::new(index),
+                    },
+                );
+                self.materialize_check_result(operation)
+            }
+            ValueKind::Cast { to, value: inner } => {
+                let inner = self.settle_check_operand(*inner);
+                self.emit(Statement::Check {
+                    code: crate::ir::CheckCode::FloatRange,
+                    operands: crate::ir::CheckOperands::FloatRange {
+                        value: inner.clone(),
+                        target: ty.clone(),
+                    },
+                });
+                let operation = Value::new(
+                    ty.clone(),
+                    ValueKind::Cast {
+                        to,
+                        value: Box::new(inner),
+                    },
+                );
+                self.materialize_check_result(operation)
+            }
+            ValueKind::Intrinsic {
+                name,
+                args,
+                type_arg,
+            } if name == "slice" && args.len() >= 3 => {
+                let mut settled = Vec::with_capacity(args.len());
+                for arg in args {
+                    settled.push(self.settle_check_operand(arg));
+                }
+                self.emit(Statement::Check {
+                    code: crate::ir::CheckCode::Bounds,
+                    operands: crate::ir::CheckOperands::SliceRange {
+                        source: settled[0].clone(),
+                        lo: settled[1].clone(),
+                        hi: settled[2].clone(),
+                    },
+                });
+                let operation = Value::new(
+                    ty.clone(),
+                    ValueKind::Intrinsic {
+                        name,
+                        args: settled,
+                        type_arg,
+                    },
+                );
+                self.materialize_check_result(operation)
+            }
+            ValueKind::Materialize {
+                temp,
+                destination,
+                value: inner,
+                move_outs,
+                value_move_outs,
+                adopting,
+            } => {
+                let inner = self.settle_deferred_value(*inner);
+                let target = match (temp, destination) {
+                    (Some(temp), None) => Place {
+                        base: ir::PlaceBase::Temp(temp),
+                        projections: Vec::new(),
+                        ty: inner.ty.clone(),
+                    },
+                    (_, Some(place)) => place,
+                    (None, None) => unreachable!("a materialization names a temporary or a destination"),
+                };
+                let result = match (&target.base, target.projections.is_empty()) {
+                    (ir::PlaceBase::Temp(temp), true) => Value::new(ty, ValueKind::Temp(*temp)),
+                    _ => Value::new(ty, ValueKind::Place(target.clone())),
+                };
+                self.emit(Statement::Assign {
+                    target,
+                    value: inner,
+                });
+                for place in move_outs {
+                    self.emit(Statement::MoveOut { place });
+                }
+                for value in value_move_outs {
+                    self.emit(Statement::MoveOutValue { value });
+                }
+                let _ = adopting;
+                result
+            }
+            ValueKind::DiscardThen { effects, value } => {
+                let effects = self.settle_deferred_value(*effects);
+                if !matches!(effects.kind, ValueKind::Aggregate) {
+                    self.emit(Statement::Discard { value: effects });
+                }
+                self.settle_deferred_value(*value)
+            }
+            ValueKind::Binary { op, left, right } => {
+                let left = self.settle_deferred_value(*left);
+                let right = self.settle_deferred_value(*right);
+                Value::new(
+                    ty,
+                    ValueKind::Binary {
+                        op,
+                        left: Box::new(left),
+                        right: Box::new(right),
+                    },
+                )
+            }
+            ValueKind::Unary { op, operand } => {
+                let operand = self.settle_deferred_value(*operand);
+                Value::new(
+                    ty,
+                    ValueKind::Unary {
+                        op,
+                        operand: Box::new(operand),
+                    },
+                )
+            }
+            ValueKind::Member { base, name } => {
+                let base = self.settle_deferred_value(*base);
+                Value::new(
+                    ty,
+                    ValueKind::Member {
+                        base: Box::new(base),
+                        name,
+                    },
+                )
+            }
+            ValueKind::Call {
+                callee,
+                type_args,
+                args,
+                receiver,
+            } => {
+                let receiver = receiver.map(|receiver| Box::new(self.settle_deferred_value(*receiver)));
+                let args = args
+                    .into_iter()
+                    .map(|arg| self.settle_deferred_value(arg))
+                    .collect();
+                Value::new(
+                    ty,
+                    ValueKind::Call {
+                        callee,
+                        type_args,
+                        args,
+                        receiver,
+                    },
+                )
+            }
+            ValueKind::ClosureCall { callable, args } => {
+                let callable = self.settle_deferred_value(*callable);
+                let args = args
+                    .into_iter()
+                    .map(|arg| self.settle_deferred_value(arg))
+                    .collect();
+                Value::new(
+                    ty,
+                    ValueKind::ClosureCall {
+                        callable: Box::new(callable),
+                        args,
+                    },
+                )
+            }
+            ValueKind::Closure { site, captures } => {
+                let captures = captures
+                    .into_iter()
+                    .map(|capture| self.settle_deferred_value(capture))
+                    .collect();
+                Value::new(ty, ValueKind::Closure { site, captures })
+            }
+            ValueKind::StructLit { name, fields } => {
+                let fields = fields
+                    .into_iter()
+                    .map(|(field, value)| (field, self.settle_deferred_value(value)))
+                    .collect();
+                Value::new(ty, ValueKind::StructLit { name, fields })
+            }
+            ValueKind::ArrayLit { elements, fill } => {
+                let elements = elements
+                    .into_iter()
+                    .map(|element| self.settle_deferred_value(element))
+                    .collect();
+                let fill = fill.map(|fill| Box::new(self.settle_deferred_value(*fill)));
+                Value::new(ty, ValueKind::ArrayLit { elements, fill })
+            }
+            ValueKind::Template(pieces) => {
+                let pieces = pieces
+                    .into_iter()
+                    .map(|piece| match piece {
+                        ValuePiece::Literal(text) => ValuePiece::Literal(text),
+                        ValuePiece::Placeholder { value, owned } => ValuePiece::Placeholder {
+                            value: self.settle_deferred_value(value),
+                            owned,
+                        },
+                    })
+                    .collect();
+                Value::new(ty, ValueKind::Template(pieces))
+            }
+            ValueKind::Intrinsic {
+                name,
+                args,
+                type_arg,
+            } => {
+                let args = args
+                    .into_iter()
+                    .map(|arg| self.settle_deferred_value(arg))
+                    .collect();
+                Value::new(
+                    ty,
+                    ValueKind::Intrinsic {
+                        name,
+                        args,
+                        type_arg,
+                    },
+                )
+            }
+            ValueKind::IsNaN(inner) => {
+                let inner = self.settle_deferred_value(*inner);
+                Value::new(ty, ValueKind::IsNaN(Box::new(inner)))
+            }
+            other => Value::new(ty, other),
+        }
+    }
+
+    /// Settles one operand of a checked operation and ensures it is a pure
+    /// value the check condition and the operation may both read.
+    fn settle_check_operand(&mut self, value: Value) -> Value {
+        let value = self.settle_deferred_value(value);
+        if Self::is_pure_check_operand(&value) {
+            return value;
+        }
+        self.materialize_check_result(value)
+    }
+
+    /// True when a check operand is a pure reference that reads no effect.
+    fn is_pure_check_operand(value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Place(_)
+            | ValueKind::Temp(_)
+            | ValueKind::Int(_)
+            | ValueKind::Float(_)
+            | ValueKind::Char(_)
+            | ValueKind::Bool(_)
+            | ValueKind::Null
+            | ValueKind::Str(_)
+            | ValueKind::Path(_) => true,
+            ValueKind::Member { base, .. } => Self::is_pure_check_operand(base),
+            _ => false,
+        }
+    }
+
+    /// Stores one check result in a statement temporary and returns it.
+    fn materialize_check_result(&mut self, value: Value) -> Value {
+        let ty = self.materialized_ty(&value);
+        let temp = self.new_temp(ty.clone());
+        self.mark_destination_temp(temp);
+        self.register_pending_release(temp, &ty);
+        let place = Place {
+            base: ir::PlaceBase::Temp(temp),
+            projections: Vec::new(),
+            ty: ty.clone(),
+        };
+        self.emit(Statement::Assign {
+            target: place,
+            value,
+        });
+        Value::new(ty, ValueKind::Temp(temp))
+    }
+
+    /// Allocates the result temporary shared by both branches of a check CFG.
+    fn result_temp(&mut self, ty: &Ty) -> (ir::TempId, Place) {
+        let temp = self.new_temp(ty.clone());
+        self.mark_destination_temp(temp);
+        self.register_pending_release(temp, ty);
+        let place = Place {
+            base: ir::PlaceBase::Temp(temp),
+            projections: Vec::new(),
+            ty: ty.clone(),
+        };
+        (temp, place)
+    }
+
+    /// Lowers a check-bearing conditional into explicit branch blocks.
+    fn build_conditional_check_cfg(
+        &mut self,
+        ty: Ty,
+        condition: Value,
+        then_value: Value,
+        else_value: Value,
+        settle_condition: bool,
+    ) -> Value {
+        let condition = if settle_condition {
+            self.settle_deferred_value(condition)
+        } else {
+            condition
+        };
+        let cond_ty = condition.ty.clone();
+        let cond_temp = self.new_temp(cond_ty.clone());
+        let cond_place = Place {
+            base: ir::PlaceBase::Temp(cond_temp),
+            projections: Vec::new(),
+            ty: cond_ty.clone(),
+        };
+        self.emit(Statement::Assign {
+            target: cond_place.clone(),
+            value: condition,
+        });
+        let cond_value = Value::new(cond_ty, ValueKind::Temp(cond_temp));
+        let (result_id, result_place) = self.result_temp(&ty);
+        let then_block = self.new_block();
+        let else_block = self.new_block();
+        let join = self.new_block();
+        self.terminate(Terminator::Branch {
+            condition: cond_value,
+            on_true: then_block,
+            on_false: else_block,
+            shape: BranchShape::If { join },
+        });
+        self.switch_to(then_block);
+        let then_value = self.settle_deferred_value(then_value);
+        self.emit(Statement::Assign {
+            target: result_place.clone(),
+            value: then_value,
+        });
+        self.terminate(Terminator::Goto(join));
+        self.switch_to(else_block);
+        let else_value = self.settle_deferred_value(else_value);
+        self.emit(Statement::Assign {
+            target: result_place,
+            value: else_value,
+        });
+        self.terminate(Terminator::Goto(join));
+        self.switch_to(join);
+        Value::new(ty, ValueKind::Temp(result_id))
+    }
+
+    /// Lowers a check-bearing short-circuit operator into explicit blocks.
+    fn build_logical_check_cfg(
+        &mut self,
+        ty: Ty,
+        op: BinaryOp,
+        left: Value,
+        right: Value,
+        settle_left: bool,
+    ) -> Value {
+        let left = if settle_left {
+            self.settle_deferred_value(left)
+        } else {
+            left
+        };
+        let cond_ty = left.ty.clone();
+        let cond_temp = self.new_temp(cond_ty.clone());
+        let cond_place = Place {
+            base: ir::PlaceBase::Temp(cond_temp),
+            projections: Vec::new(),
+            ty: cond_ty.clone(),
+        };
+        self.emit(Statement::Assign {
+            target: cond_place.clone(),
+            value: left,
+        });
+        let cond_value = Value::new(cond_ty, ValueKind::Temp(cond_temp));
+        let (result_id, result_place) = self.result_temp(&ty);
+        let right_block = self.new_block();
+        let short_block = self.new_block();
+        let join = self.new_block();
+        let and = matches!(op, BinaryOp::LogicalAnd);
+        let (on_true, on_false) = if and {
+            (right_block, short_block)
+        } else {
+            (short_block, right_block)
+        };
+        self.terminate(Terminator::Branch {
+            condition: cond_value,
+            on_true,
+            on_false,
+            shape: BranchShape::If { join },
+        });
+        self.switch_to(right_block);
+        let right = self.settle_deferred_value(right);
+        self.emit(Statement::Assign {
+            target: result_place.clone(),
+            value: right,
+        });
+        self.terminate(Terminator::Goto(join));
+        self.switch_to(short_block);
+        self.emit(Statement::Assign {
+            target: result_place,
+            value: Value::new(ty.clone(), ValueKind::Bool(!and)),
+        });
+        self.terminate(Terminator::Goto(join));
+        self.switch_to(join);
+        Value::new(ty, ValueKind::Temp(result_id))
+    }
+
+    /// True when a result type can be held in the branch result temporary
+    /// without ownership or view lifetimes to merge.
+    fn can_split_type(&self, ty: &Ty) -> bool {
+        !ty.is_fixed_array()
+            && !self.owns_drop(ty)
+            && !self.maybe_owns(ty)
+            && !is_view_like(ty)
+            && !self.sema.table.can_hold_view(ty)
+    }
+
+    /// True when a deferred value carries check work that can be lowered into
+    /// explicit branch statements with no ownership or view transfer.
+    fn split_safe_check_work(&self, value: &Value) -> bool {
+        if !self.can_split_type(&value.ty) {
+            return false;
+        }
+        match &value.kind {
+            ValueKind::Binary {
+                op: BinaryOp::Div | BinaryOp::Rem,
+                left,
+                right,
+            } => {
+                let division = !(left.ty.is_numeric() && !left.ty.is_integer());
+                division
+                    || (self.can_split_type(&left.ty) && self.split_safe_check_work(left))
+                    || (self.can_split_type(&right.ty) && self.split_safe_check_work(right))
+            }
+            ValueKind::Binary { left, right, .. } => {
+                self.split_safe_check_work(left) || self.split_safe_check_work(right)
+            }
+            ValueKind::Index { base, index } => {
+                if !self.can_split_type(&value.ty) {
+                    return false;
+                }
+                let bounds = !matches!(base.ty.kind, TyKind::Raw(_));
+                bounds
+                    || self.split_safe_check_work(base)
+                    || self.split_safe_check_work(index)
+            }
+            ValueKind::Cast { value: inner, .. } => {
+                let target = &value.ty;
+                let source = &inner.ty;
+                let range = (target.is_integer() || target.is_unknown())
+                    && source.is_numeric()
+                    && !source.is_integer();
+                range || self.split_safe_check_work(inner)
+            }
+            ValueKind::Intrinsic { name, args, .. } => {
+                (name == "slice" && args.len() >= 3)
+                    || args.iter().any(|arg| self.split_safe_check_work(arg))
+            }
+            ValueKind::DiscardThen { .. } => true,
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                self.split_safe_check_work(condition)
+                    || self.split_safe_check_work(then_value)
+                    || self.split_safe_check_work(else_value)
+            }
+            ValueKind::Member { base, .. } => self.split_safe_check_work(base),
+            ValueKind::Unary { operand, .. } => self.split_safe_check_work(operand),
+            ValueKind::Call { args, receiver, .. } => {
+                receiver.as_deref().is_some_and(|receiver| self.split_safe_check_work(receiver))
+                    || args.iter().any(|arg| self.split_safe_check_work(arg))
+            }
+            ValueKind::ClosureCall { callable, args } => {
+                self.split_safe_check_work(callable)
+                    || args.iter().any(|arg| self.split_safe_check_work(arg))
+            }
+            ValueKind::Closure { captures, .. } => {
+                captures.iter().any(|capture| self.split_safe_check_work(capture))
+            }
+            ValueKind::StructLit { fields, .. } => {
+                fields.iter().any(|(_, field)| self.split_safe_check_work(field))
+            }
+            ValueKind::ArrayLit { elements, fill } => {
+                elements.iter().any(|element| self.split_safe_check_work(element))
+                    || fill.as_deref().is_some_and(|fill| self.split_safe_check_work(fill))
+            }
+            ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
+                ValuePiece::Literal(_) => false,
+                ValuePiece::Placeholder { value, .. } => self.split_safe_check_work(value),
+            }),
+            ValueKind::IsNaN(inner) => self.split_safe_check_work(inner),
+            ValueKind::Materialize { value, value_move_outs, .. } => {
+                self.split_safe_check_work(value)
+                    || value_move_outs.iter().any(|value| self.split_safe_check_work(value))
+            }
+            ValueKind::Place(_)
+            | ValueKind::Int(_)
+            | ValueKind::Float(_)
+            | ValueKind::Char(_)
+            | ValueKind::Bool(_)
+            | ValueKind::Null
+            | ValueKind::Str(_)
+            | ValueKind::Path(_)
+            | ValueKind::Aggregate
+            | ValueKind::Temp(_) => false,
+        }
+    }
+}

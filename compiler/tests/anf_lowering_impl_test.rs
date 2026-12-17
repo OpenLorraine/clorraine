@@ -189,6 +189,50 @@ func main(): i32 {
     });
 }
 
+
+/// Check-bearing conditional and short-circuit arms lower to explicit branch
+/// blocks with standalone trap statements, not inline comma guards.
+#[test]
+fn should_lower_deferred_checks_into_explicit_branch_blocks() {
+    let source = r#"module impl.anfbranch;
+func get(n: i32): i32 { return n; }
+func main(): i32 {
+    let xs: i32[3] = [1, 2, 3];
+    let ok: bool = get(1) > 0;
+    let a: i32 = ok ? xs[get(1)] : 0;
+    let b: i32 = (ok && (8 / get(2)) > 0) ? 1 : 0;
+    return a + b;
+}
+"#;
+    let scratch = ScratchDir::new("branch");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let main = function_body(&c, "static i32 cl_impl_anfbranch_main(void)");
+    assert!(!main.contains("? (cl_trap"), "no inline arm trap expression:\n{main}");
+    let else_at = main.find("} else {").expect("the conditional emits an else branch");
+    let bounds = main.find("cl_trap(\"E11211\"").expect("the bounds trap is emitted");
+    let division = main.find("cl_trap(\"E11210\"").expect("the division trap is emitted");
+    assert!(bounds > 0 && bounds < else_at, "the bounds trap sits in its branch:\n{main}");
+    assert!(division > 0 && main[..division].contains("if ("), "the division trap sits in its branch:\n{main}");
+}
+
 /// Extracts one C function body from the emitted translation unit.
 fn function_body(c: &str, signature: &str) -> String {
     let mut search = 0usize;

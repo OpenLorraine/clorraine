@@ -150,6 +150,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // A conditional base is materialized into a temporary by the
                 // read path, and that store moves the chosen owned arm.
                 self.mark_read_conditional_move(base);
+                let fixed_array_base = matches!(
+                    &self.ty(base).kind,
+                    TyKind::Array { extents, .. } if extents.iter().all(Option::is_some)
+                );
                 let pin_base = self.operand_pins(&[(base, None), (index, None)])[0];
                 let base = self.lower_value(base);
                 let base = self.materialize_literal_read_base(base);
@@ -202,7 +206,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let base = self.materialize_guard_operand(base);
                 let base = self.materialize_read_place(base);
                 let index = self.materialize_guard_operand(index);
-                let base = self.settle_projection_base(base);
+                let base = if fixed_array_base {
+                    base
+                } else {
+                    self.settle_projection_base(base)
+                };
                 let index = self.settle_projection_base(index);
                 if self.defer_move_outs == 0 && !self.in_loop_condition {
                     self.emit(Statement::Check {
@@ -545,10 +553,26 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         else_value: Box::new(else_value),
                     },
                 };
-                // A conditional carrying a deferred discard effect is
-                // materialized once, so an enclosing arithmetic step or a
-                // repeated expression re-fills a temporary whose previous
-                // value the statement-form fill releases.
+                if self.defer_move_outs == 0
+                    && !self.in_loop_condition
+                    && !self.speculative_lowering
+                {
+                    let value = self.split_eager_check_value(value);
+                    if matches!(value.kind, ValueKind::Temp(_)) {
+                        return value;
+                    }
+                    // A compact pure conditional still carries the deferred
+                    // effect materialization check below.
+                    if self.materialize_owned_temporaries
+                        && Self::contains_discard_then(&value)
+                        && self.sema.table.duplicable(&value.ty)
+                        && !self.maybe_owns(&value.ty)
+                        && !is_view_like(&value.ty)
+                    {
+                        return self.materialize_guard_operand(value);
+                    }
+                    return value;
+                }
                 if self.materialize_owned_temporaries
                     && !self.speculative_lowering
                     && Self::contains_discard_then(&value)
@@ -1027,6 +1051,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             _ => ValueKind::Aggregate,
         };
         let value = Value::new(ty, kind);
+        let value = if self.defer_move_outs == 0
+            && !self.in_loop_condition
+            && !self.speculative_lowering
+        {
+            self.split_eager_check_value(value)
+        } else {
+            value
+        };
         // A duplicable projection whose chain roots at ownerless storage binds
         // the root, so the root's remaining storage releases at the statement
         // end: the copied value transfers nothing, so no owning gate covers

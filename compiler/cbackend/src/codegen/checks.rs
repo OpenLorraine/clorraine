@@ -28,17 +28,42 @@ impl<'a> super::Emitter<'a> {
                 op: BinaryOp::LogicalAnd,
                 left,
                 right,
-            } => format!("({} && {})", self.condition_text(left), self.condition_text(right)),
+            } => format!(
+                "{} && {}",
+                self.condition_operand_text(left),
+                self.condition_operand_text(right)
+            ),
             ValueKind::Binary {
                 op: BinaryOp::LogicalOr,
                 left,
                 right,
-            } => format!("({} || {})", self.condition_text(left), self.condition_text(right)),
+            } => format!(
+                "{} || {}",
+                self.condition_operand_text(left),
+                self.condition_operand_text(right)
+            ),
             ValueKind::Unary {
                 op: UnaryOp::Not,
                 operand,
             } => format!("!({})", self.condition_text(operand)),
             _ => self.value(condition),
+        }
+    }
+
+
+    /// Renders one operand of a logical condition, grouping a nested logical
+    /// expression so operator precedence cannot change the condition.
+    fn condition_operand_text(&self, condition: &Value) -> String {
+        if matches!(
+            &condition.kind,
+            ValueKind::Binary {
+                op: BinaryOp::LogicalAnd | BinaryOp::LogicalOr,
+                ..
+            }
+        ) {
+            format!("({})", self.condition_text(condition))
+        } else {
+            self.condition_text(condition)
         }
     }
 

@@ -124,7 +124,7 @@ pub(crate) fn bounds_condition(
                     return None;
                 }
             }
-            int_const(extent as i128, &Ty::usize_ty())
+            int_const(extent as i128, &Ty::i32_ty())
         }
         TyKind::Array { extents, .. } if extents.iter().any(Option::is_none) => Value::new(
             Ty::usize_ty(),
@@ -192,15 +192,23 @@ pub(crate) fn slice_condition(
     hi: &Value,
     _table: &TypeTable,
 ) -> Option<Value> {
+    let zero_lo = constant_integer(lo) == Some(0);
+    let zero_hi = constant_integer(hi) == Some(0);
+    if zero_lo && zero_hi {
+        return None;
+    }
     let len = Value::new(
         Ty::usize_ty(),
         ValueKind::Member { base: Box::new(source.clone()), name: "len".to_owned() },
     );
-    let lo_c = cast_usize(lo.clone());
     let hi_c = cast_usize(hi.clone());
     let len_c = cast_usize(len);
-    let low_high = binary(BinaryOp::Gt, lo_c, hi_c.clone(), Ty::boolean());
-    let high_len = binary(BinaryOp::Gt, hi_c, len_c, Ty::boolean());
+    let high_len = binary(BinaryOp::Gt, hi_c.clone(), len_c, Ty::boolean());
+    if zero_lo {
+        return Some(high_len);
+    }
+    let lo_c = cast_usize(lo.clone());
+    let low_high = binary(BinaryOp::Gt, lo_c, hi_c, Ty::boolean());
     Some(binary(BinaryOp::LogicalOr, low_high, high_len, Ty::boolean()))
 }
 

@@ -61,8 +61,9 @@ impl<'a> Emitter<'a> {
 Statement::StorePointer { pointer, value } => {
                 self.emit_line_directive(span);
                 // The pointer expression carries the element's run-time index,
-                // so its guards (including the bounds check) must run first.
-                self.emit_guards(pointer);
+                // so its guards (including the bounds check) must run first;
+                // the target index is not a separately lowered check statement.
+                self.emit_deferred_guards(pointer);
                 let pointer_c = self.value(pointer);
                 // The pointer records the pointee type; a target recorded in a
                 // generic body resolves it through the address operand, so the
