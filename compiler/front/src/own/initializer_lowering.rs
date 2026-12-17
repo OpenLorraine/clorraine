@@ -544,6 +544,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     ) -> bool {
         self.simple_value(expr, allow_places, allow_calls)
             || (allow_owned && self.simple_owned_call(expr, allow_places))
+            || (allow_owned && self.simple_fixed_array_call(expr, allow_places))
             || (allow_owned
                 && matches!(&expr.kind, ExprKind::Member { base, .. }
                     if self.simple_owned_call(base, true)))
@@ -564,6 +565,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return true;
         }
         if allow_calls && self.simple_owned_call(expr, true) {
+            return true;
+        }
+        if allow_calls
+            && matches!(expr.kind, ExprKind::Conditional { .. })
+            && self
+                .recorded_ty(expr)
+                .is_some_and(|ty| {
+                    ty.is_fixed_array() && self.sema.table.duplicable(&ty)
+                })
+            && self.simple_value(expr, allow_places, allow_calls)
+        {
             return true;
         }
         if !self.simple_value(expr, true, allow_calls) {

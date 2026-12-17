@@ -3088,3 +3088,63 @@ func main(): i32 { return x - 1; }
     assert!(init.contains("__cl_tmp"), "{init}");
     assert!(init.contains("cl_impl_anfinitarith_x = "), "{init}");
 }
+
+/// Fixed-array conditional initializers and conditional fixed-array rows
+/// lower through the IR initializer path, evaluating the condition once.
+#[test]
+fn should_lower_fixed_array_conditional_module_initializers_to_ir() {
+    let source = r#"module impl.anfinitarrcond;
+func mk(): i32[2] { return [6, 1]; }
+func pick(): bool { return true; }
+let y: i32[2] = [8, 8];
+let g: i32[2] = pick() ? mk() : y;
+let row: i32[2][2] = [pick() ? [1, 2] : [3, 4], [5, 6]];
+func main(): i32 { return g[0] + row[0][0] - 7; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        assert!(
+            ownership
+                .initializer_functions
+                .contains_key("impl.anfinitarrcond"),
+            "the fixed-array conditionals lower to an IR function"
+        );
+    });
+    let scratch = ScratchDir::new("initarrcond");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitarrcond(void)");
+    assert_eq!(
+        init.matches("if (cl_impl_anfinitarrcond_pick()) {").count(),
+        2,
+        "{init}"
+    );
+    assert!(init.contains("memcpy(&(cl_impl_anfinitarrcond_g), &(__cl_arm), sizeof(cl_impl_anfinitarrcond_g));"), "{init}");
+    assert!(init.contains("cl_impl_anfinitarrcond_row[0][0] = 1;"), "{init}");
+}

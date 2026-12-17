@@ -314,10 +314,11 @@ func main(): i32 {
         "pin-cond",
         &emitted,
         &[
-            "bool __cl_itmp0 = cl_spec_eei_initcond_pick();",
-            "if (__cl_itmp0) {",
-            "cl_spec_eei_initcond_mk(__cl_itmp1);",
-            "cl_spec_eei_initcond_g[0] = (__cl_itmp0 ? __cl_itmp1[0u] : cl_spec_eei_initcond_y[0u]);",
+            "if (cl_spec_eei_initcond_pick()) {",
+            "cl_spec_eei_initcond_mk(__cl_arm);",
+            "memcpy(&(cl_spec_eei_initcond_g), &(__cl_arm), sizeof(cl_spec_eei_initcond_g));",
+            "cl_zero(&__cl_arm);",
+            "memcpy(&(cl_spec_eei_initcond_g), &(cl_spec_eei_initcond_y), sizeof(cl_spec_eei_initcond_g));",
         ],
     );
     assert_eq!(
