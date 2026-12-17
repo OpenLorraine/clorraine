@@ -102,6 +102,7 @@ impl<'a> Emitter<'a> {
                 .iter()
                 .chain(fill.as_deref())
                 .fold(Stable, |class, element| class.join(self.classify_value(element))),
+            ValueKind::IsNaN(inner) => self.classify_value(inner),
             ValueKind::Intrinsic { name, args, .. } => match name.as_str() {
                 "sizeof" | "offsetof" | "embed" => Stable,
                 "len" => args.first().map_or(Stable, |arg| self.classify_value(arg)),

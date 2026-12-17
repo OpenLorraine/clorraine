@@ -489,6 +489,7 @@ impl<'a> Emitter<'a> {
             | Statement::Defer { .. }
             | Statement::ScopeEnd { .. }
             | Statement::ScopeExit { .. } => {}
+            Statement::Check { .. } => {}
             Statement::Nop => self.emit_line_directive(span),
         }
     }

@@ -131,6 +131,7 @@ impl<'a> Emitter<'a> {
                 args,
                 type_arg,
             } => self.intrinsic(name, args, type_arg.as_ref()),
+            ValueKind::IsNaN(inner) => format!("(cl_isnan((double)({})))", self.value(inner)),
             ValueKind::Call {
                 callee,
                 type_args,

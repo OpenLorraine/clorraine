@@ -367,6 +367,11 @@ impl<'a> Emitter<'a> {
                             self.collect_value_slice_types(check, subst, found);
                         }
                     }
+                    Statement::Check { operands, .. } => {
+                        for operand in operands.values() {
+                            self.collect_value_slice_types(operand, subst, found);
+                        }
+                    }
                     Statement::Call { args, receiver, .. } => {
                         for arg in args {
                             self.collect_value_slice_types(arg, subst, found);
