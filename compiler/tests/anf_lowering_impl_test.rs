@@ -2564,3 +2564,60 @@ func main(): i32 {
     assert!(init.contains("__cl_tmp1.name = NULL;"), "{init}");
     assert!(init.contains("if (__cl_tmp1.other) { FreeString(__cl_tmp1.other); }"), "{init}");
 }
+
+/// Dot and free structural `len` initializers fold through IR without
+/// materializing their fixed-array receivers.
+#[test]
+fn should_lower_structural_len_module_initializers_to_ir() {
+    let source = r#"module impl.anfinitstructlen;
+struct BoxA { arr: i32[2]; tag: i32; }
+let b: BoxA = BoxA { arr: [1, 2], tag: 3 };
+let dot_place: usize = b.arr.len();
+let dot_literal: usize = BoxA { arr: [1, 2], tag: 3 }.arr.len();
+let free_literal: usize = len(BoxA { arr: [1, 2], tag: 3 }.arr);
+func main(): i32 { return i32(dot_place + dot_literal + free_literal) - 6; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        assert!(
+            ownership
+                .initializer_functions
+                .contains_key("impl.anfinitstructlen"),
+            "the structural len initializers lower to an IR function"
+        );
+    });
+    let scratch = ScratchDir::new("initstructlen");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitstructlen(void)");
+    assert!(init.contains("cl_impl_anfinitstructlen_dot_place = 2u;"), "{init}");
+    assert!(init.contains("cl_impl_anfinitstructlen_dot_literal = 2u;"), "{init}");
+    assert!(init.contains("cl_impl_anfinitstructlen_free_literal = 2u;"), "{init}");
+    assert!(!init.contains("__cl_itmp"), "{init}");
+}

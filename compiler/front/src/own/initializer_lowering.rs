@@ -420,6 +420,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 type_args,
                 args,
             } => {
+                if allow_calls
+                    && self.simple_len_call(callee, type_args, args, allow_places)
+                {
+                    return true;
+                }
                 if self.simple_view_intrinsic_call(callee, type_args, args, allow_places) {
                     return true;
                 }
@@ -640,6 +645,75 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 && !ty.is_fixed_array()
                 && self.sema.table.duplicable(&ty)
         })
+    }
+
+    /// True when a dot `len()` call folds a fixed-array extent without
+    /// binding storage or running a runtime effect.
+    fn simple_len_call(
+        &self,
+        callee: &Expr,
+        type_args: &[crate::ast::Type],
+        args: &[Arg],
+        allow_places: bool,
+    ) -> bool {
+        if !allow_places || !type_args.is_empty() || !args.is_empty() {
+            return false;
+        }
+        if self.callee_name(callee).as_deref() != Some("len") || !self.is_dot_call(callee) {
+            return false;
+        }
+        if matches!(
+            self.resolved_callee("len"),
+            Some(Callee::User(_)) | Some(Callee::Ffi(_))
+        ) {
+            return false;
+        }
+        if self
+            .callee_field_type(callee)
+            .is_some_and(|ty| matches!(ty.kind, TyKind::Func(_) | TyKind::Param(_)))
+        {
+            return false;
+        }
+        if self.func_binding_callee(callee).is_some_and(|id| {
+            matches!(self.bindings[id].ty.kind, TyKind::Func(_) | TyKind::Param(_))
+        }) {
+            return false;
+        }
+        if self
+            .value_callee_global_type(callee)
+            .is_some_and(|ty| matches!(ty.kind, TyKind::Func(_) | TyKind::Param(_)))
+        {
+            return false;
+        }
+        if self
+            .recorded_ty(callee)
+            .is_some_and(|ty| matches!(ty.kind, TyKind::Func(_) | TyKind::Param(_)))
+        {
+            return false;
+        }
+        match &callee.kind {
+            ExprKind::Member { base, .. } => self.simple_structural_len_operand(base),
+            ExprKind::Qualified(name) => self.qualified_structural_len(name).is_some(),
+            _ => false,
+        }
+    }
+
+    /// True for a fixed-array operand whose structural extent folds without
+    /// reading storage or evaluating a call.
+    fn simple_structural_len_operand(&self, expr: &Expr) -> bool {
+        if !self
+            .recorded_ty(expr)
+            .is_some_and(|ty| ty.is_fixed_array())
+        {
+            return false;
+        }
+        match &expr.kind {
+            ExprKind::Name(_) | ExprKind::Qualified(_) => true,
+            ExprKind::Member { base, .. } => {
+                self.simple_place_root(base) || self.simple_value(base, true, false)
+            }
+            _ => self.simple_value(expr, true, false),
+        }
     }
 
     /// True when a call resolves to the `slice`, `rawSlice`, or `rawStr`
@@ -1017,6 +1091,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// owned call whose bound temporary is released after the store.
     fn simple_len_argument(&self, expr: &Expr, allow_places: bool, allow_calls: bool) -> bool {
         if self.simple_value(expr, allow_places, allow_calls) {
+            return true;
+        }
+        if allow_calls && self.simple_structural_len_operand(expr) {
             return true;
         }
         if allow_calls && self.simple_placeholder_template(expr) {
