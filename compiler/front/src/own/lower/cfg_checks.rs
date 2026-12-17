@@ -651,7 +651,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         !ty.is_fixed_array()
             && !self.owns_drop(ty)
             && !self.maybe_owns(ty)
-            && !is_view_like(ty)
             && !self.sema.table.can_hold_view(ty)
     }
 
