@@ -248,6 +248,37 @@ impl<'a> Types<'a> {
     ) -> Option<crate::ir::Value> {
         crate::own::lower::checks::slice_condition(source, lo, hi, self.0)
     }
+
+    /// The pure fault condition for a concrete integer division check.
+    pub fn division_check_condition(
+        &self,
+        dividend: &crate::ir::Value,
+        divisor: &crate::ir::Value,
+        ty: &types::Ty,
+    ) -> Option<crate::ir::Value> {
+        crate::own::lower::checks::division_condition(dividend, divisor, ty, self.0)
+    }
+
+    /// The pure fault condition for a concrete bounds check.
+    pub fn bounds_check_condition(
+        &self,
+        base: &crate::ir::Value,
+        index: &crate::ir::Value,
+        base_ty: &types::Ty,
+        index_ty: &types::Ty,
+    ) -> Option<crate::ir::Value> {
+        crate::own::lower::checks::bounds_condition(base, index, base_ty, index_ty, self.0)
+    }
+
+    /// The pure fault condition for a concrete float-to-integer conversion.
+    pub fn float_range_check_condition(
+        &self,
+        value: &crate::ir::Value,
+        source_ty: &types::Ty,
+        target: &types::Ty,
+    ) -> Option<crate::ir::Value> {
+        crate::own::lower::checks::float_range_condition(value, source_ty, target, self.0)
+    }
 }
 
 /// Syntax the backend reads from declarations and initializers.

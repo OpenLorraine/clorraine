@@ -1,7 +1,7 @@
 //! Pure C rendering helpers for the expression emitter.
 //!
 //! These functions turn small pieces of the typed IR into C text and carry no
-//! emitter state: index spellings, bounds conditions, the wrapping of signed
+//! emitter state: index spellings, the wrapping of signed
 //! arithmetic, operator tokens, float literals, and C string escaping. They are
 //! split from the expression emitter so each file stays focused and within the
 //! project size limit.
@@ -10,20 +10,6 @@ use clc_front::backend::ast::{BinaryOp, ScalarType};
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::types::scalar_c_type;
-
-/// The C condition of an index bounds guard.
-///
-/// A signed index is first checked against zero so a negative value never
-/// reaches the unsigned comparison. Both sides are cast to `usize`, the type
-/// of a view's length, so a signed index does not raise a sign-compare
-/// warning under `-Werror`.
-pub(super) fn bounds_condition(index_c: &str, signed: bool, bound: &str) -> String {
-    if signed {
-        format!("({index_c} < 0) || ((usize)({index_c}) >= (usize)({bound}))")
-    } else {
-        format!("(usize)({index_c}) >= (usize)({bound})")
-    }
-}
 
 /// The C text of an indexed access, spelling the pointer of a view.
 ///
@@ -64,16 +50,6 @@ pub(super) fn unsigned_scalar(scalar: ScalarType) -> ScalarType {
 /// The C typedef of an unsigned scalar.
 pub(super) fn unsigned_c(scalar: ScalarType) -> &'static str {
     scalar_c_type(scalar)
-}
-
-/// The most negative value of a signed scalar, as a C literal.
-pub(super) fn signed_min(scalar: ScalarType) -> &'static str {
-    match scalar {
-        ScalarType::I8 => "-128",
-        ScalarType::I16 => "-32768",
-        ScalarType::I32 | ScalarType::Isize => "-2147483648",
-        _ => "0",
-    }
 }
 
 /// The C token of a binary operator.
