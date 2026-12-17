@@ -18,16 +18,14 @@ impl Emitter<'_> {
     ///
     /// A growable view carries its own `ptr` and `len` fields; a fixed array
     /// decays to a pointer to its first element. The view's element is one
-    /// iteration step, so a view of rows stores a row pointer and both the
-    /// length and the guard bound count rows. This lets `slice` accept a fixed
-    /// array without emitting `(arr).ptr`, which is not C.
+    /// iteration step, so a view of rows stores a row pointer. This lets
+    /// `slice` accept a fixed array without emitting `(arr).ptr`, which is
+    /// not C.
     fn slice_source(&self, view: &Value) -> SliceSource {
         let ty = self.substitute(&view.ty);
         let value = self.value(view);
         match &ty.kind {
             TyKind::Array { extents, .. } if extents.iter().all(Option::is_some) => {
-                let count = extents.first().and_then(|size| *size).unwrap_or(0);
-                let _ = count;
                 SliceSource { pointer: value }
             }
             _ => SliceSource {
@@ -566,13 +564,11 @@ fn offsetof_field_name(value: &Value) -> Option<String> {
     }
 }
 
-/// The pointer and element count of a slice source.
+/// The pointer of a slice source.
 struct SliceSource {
     /// The pointer the slice offsets advance in elements; for a view of rows
     /// it advances a whole row at a time.
     pointer: String,
-    /// The number of elements the source holds.
-    length: String,
 }
 
 /// The access width in bits of a volatile intrinsic, keyed by its name.
