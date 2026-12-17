@@ -198,6 +198,26 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
+    /// True when an expression contains a call whose result owns storage.
+    /// Arithmetic binary expressions with owned call operands stay on the
+    /// legacy mixed-owner path until those temporaries have plan facts.
+    fn expression_has_owned_result_call(&self, expr: &Expr) -> bool {
+        if matches!(expr.kind, ExprKind::Call { .. })
+            && self
+                .recorded_ty(expr)
+                .is_some_and(|ty| !ty.is_unknown() && self.owns_drop(&ty))
+        {
+            return true;
+        }
+        let mut found = false;
+        crate::own::sequencing::for_each_child(expr, |child| {
+            if !found && self.expression_has_owned_result_call(child) {
+                found = true;
+            }
+        });
+        found
+    }
+
     /// True when an initializer call passes a projection of an owned call
     /// result to a `take` parameter, so the root's remaining fields must
     /// release at the end of the expression.
@@ -362,7 +382,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             ExprKind::Binary { op, left, right } => {
                 let calls = allow_calls
-                    && matches!(
+                    && (matches!(
                         op,
                         BinaryOp::Eq
                             | BinaryOp::Ne
@@ -372,7 +392,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             | BinaryOp::Ge
                             | BinaryOp::LogicalAnd
                             | BinaryOp::LogicalOr
-                    );
+                    ) || !self.expression_has_owned_result_call(expr));
                 !matches!(op, BinaryOp::Div | BinaryOp::Rem)
                     && self.simple_value(left, allow_places, calls)
                     && self.simple_value(right, allow_places, calls)

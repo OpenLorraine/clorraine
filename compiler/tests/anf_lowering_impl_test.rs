@@ -3034,3 +3034,57 @@ func main(): i32 { return g - 3; }
     assert!(init.contains("__cl_tmp0.name = NULL;"), "{init}");
     assert!(init.contains("FreeString(__cl_tmp0.name)") || init.contains("FreeString("), "{init}");
 }
+
+
+/// Arithmetic binary expressions with non-owning calls lower through the IR
+/// initializer path and keep left-to-right evaluation.
+#[test]
+fn should_lower_arithmetic_call_module_initializers_to_ir() {
+    let source = r#"module impl.anfinitarith;
+let counter: i32 = 0;
+func next(): i32 { counter = counter + 1; return counter; }
+let x: i32 = counter + next();
+func main(): i32 { return x - 1; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        assert!(
+            ownership
+                .initializer_functions
+                .contains_key("impl.anfinitarith"),
+            "the arithmetic call initializer lowers to an IR function"
+        );
+    });
+    let scratch = ScratchDir::new("initarith");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitarith(void)");
+    assert!(init.contains("__cl_tmp"), "{init}");
+    assert!(init.contains("cl_impl_anfinitarith_x = "), "{init}");
+}
