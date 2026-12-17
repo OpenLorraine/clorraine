@@ -260,25 +260,26 @@ func main(): i32 {
         &emitted,
         "cl_spec_mii_impl_lambdavalue_f = cl_lambda_0;",
     );
+    assert_contains("lambdavalue", &emitted, "ClString __cl_owned0 = NULL;");
     assert_contains(
         "lambdavalue",
         &emitted,
-        "i32 (*__cl_itmp0)(ClString) = cl_spec_mii_impl_lambdavalue_f;",
+        "__cl_owned0 = cl_std_text_stringOf(cl_str(\"abc\"));",
     );
     assert_contains(
         "lambdavalue",
         &emitted,
-        "ClString __cl_itmp1 = cl_std_text_stringOf(cl_str(\"abc\"));",
+        "cl_spec_mii_impl_lambdavalue_g = cl_spec_mii_impl_lambdavalue_f(__cl_owned0);",
     );
-    assert_contains(
-        "lambdavalue",
-        &emitted,
-        "cl_spec_mii_impl_lambdavalue_g = (__cl_itmp0)(__cl_itmp1);",
-    );
-    assert_contains(
-        "lambdavalue",
-        &emitted,
-        "if (__cl_itmp1) { FreeString(__cl_itmp1); }",
+    let after_call = emitted
+        .split("cl_spec_mii_impl_lambdavalue_g = cl_spec_mii_impl_lambdavalue_f(__cl_owned0);")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}\n").next())
+        .expect("the lambda call is emitted inside the init function");
+    assert!(
+        after_call.contains("if (__cl_owned0) { FreeString(__cl_owned0); }")
+            && after_call.contains("__cl_owned0 = NULL;"),
+        "lambdavalue: the owned argument temporary releases after the call:\n{after_call}"
     );
 }
 

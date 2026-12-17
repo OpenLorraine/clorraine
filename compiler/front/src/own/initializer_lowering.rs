@@ -54,7 +54,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             self.current_span = value.span;
             let owner_floor = self.owner_floor();
             let value_ty = self.recorded_ty(value).unwrap_or_else(Ty::unknown);
+            let func_global_call = match &value.kind {
+                ExprKind::Call { callee, .. } => {
+                    !self.is_dot_call(callee)
+                        && self.value_callee_global_type(callee).is_some()
+                }
+                _ => false,
+            };
             let view_carrying = !matches!(value.kind, ExprKind::Template(_))
+                && !func_global_call
                 && (self.is_lend_capable_ty(&ty)
                     || self.is_lend_capable_ty(&value_ty)
                     || self.full_expression_carries_view(value));
@@ -690,6 +698,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         && self.simple_duplicable_result(&arg.value))
             } else {
                 self.simple_call_argument(&arg.value, allow_places)
+                    || (param.mode == Mode::None
+                        && self.simple_owned_call_flat(&arg.value, allow_places))
             }
         }) {
             return false;
