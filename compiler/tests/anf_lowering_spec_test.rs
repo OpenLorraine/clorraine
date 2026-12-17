@@ -305,28 +305,4 @@ func main(): i32 {
     assert_fault("generic-bool", &run, "E11211", "");
 }
 
-/// A guarded bounds check still emits a standalone check whose condition is a
-/// pure value, not an inline trap inside an expression.
-#[test]
-fn should_emit_a_standalone_check_for_a_runtime_bounds_fault() {
-    let source = r#"module spec.anf.boundsshape;
 
-func main(): i32 {
-    let xs: i32[2] = [1, 2];
-    let i: i32 = 1;
-    let y: i32 = xs[i];
-    return y;
-}
-"#;
-    let (_scratch, emitted) = emit_host("bounds-shape", source);
-    let standalone = emitted.lines().any(|line| {
-        let text = line.trim();
-        text.starts_with("if (")
-            && text.contains("cl_trap(\"E11211\", \"index out of range\");")
-            && text.ends_with(");")
-    });
-    assert!(
-        standalone,
-        "bounds-shape: expected a standalone E11211 check:\n{emitted}"
-    );
-}

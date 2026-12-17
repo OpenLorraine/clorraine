@@ -119,3 +119,17 @@ The 5 held Phase-1 red cases (4 multi-profile order/check cases and 1 C-shape ca
 `#[ignore = "…"]` in the live suite so the Phase-1/Phase-2 gates stay green; their red run is
 recorded above and replays with `--ignored`. Phase 3 removes each hold with its fix. No spec
 expectation changed. The duplicate host copies were removed after review.
+
+## Review findings
+
+| Finding | Phase | Severity | Area | Ruling |
+|---|---|---|---|---|
+| RV-001 | 1 | MAJOR | test coverage | fixed |
+| RV-002 | 1 | MINOR | duplicate oracle cases | fixed |
+| RV-003 | 1 | MINOR | bookkeeping | fixed |
+| RV-004 | 1 | MINOR | file-size registry | fixed |
+| RV-005 | 1 | MINOR | check-shape assertion | fixed |
+| RV-006 | 1 | MINOR | bounds-shape duplicate | fixed |
+| RV-007 | 1 | MINOR | progress/registry wording | fixed |
+
+Phase 1 gate: `make gate BASE=7c3d6dbf03a51575e031aba81a4b7f2900d1a53e` passed (`check`, `ubsan`); held red replay 5 failures (`--ignored`); file-size verdicts recorded keep-whole for the three spec-test files; phase review and scoped fix re-review clean after two minor residuals were fixed. Known limitations: unchanged (plan/tests only).

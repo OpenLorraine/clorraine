@@ -22,8 +22,8 @@
 | compiler/tests/concrete_actions_stores_spec_test.rs | keep-whole | one store-planning oracle sharing the copied plan model and invariant checks | 1796 | 2026-12-16 |
 | compiler/tests/concrete_instances_impl_test.rs | keep-whole | implementation checks of the prepared concrete program sharing one analysis harness | 465 | 2026-12-16 |
 | compiler/tests/drop_boundary_spec_test.rs | keep-whole | one authority check over the facade: scanner, rules and their mutation controls share the in-memory tree | 1776 | 2026-12-16 |
-| compiler/tests/eval_emission_integrity_spec_test.rs | keep-whole | pre-existing multi-concern spec oracle with shared strict-C/run harness; spec tests are immutable during the plan and a split is deferred post-G3 | 5511 | 2026-12-17 |
-| compiler/tests/evaluation_order_and_temporaries_spec_test.rs | keep-whole | pre-existing multi-profile evaluation-order oracle with shared compile-matrix harness; spec tests are immutable during the plan and a split is deferred post-G3 | 4707 | 2026-12-17 |
+| compiler/tests/eval_emission_integrity_spec_test.rs | keep-whole | one shared strict-C/run harness across many spec cases has no small-interface seam; splitting would export private harness state and touch an immutable spec oracle during the plan | 5511 | 2026-12-17 |
+| compiler/tests/evaluation_order_and_temporaries_spec_test.rs | keep-whole | one shared multi-profile compile-matrix harness across order cases has no small-interface seam; splitting would export private harness state and touch an immutable spec oracle during the plan | 4707 | 2026-12-17 |
 | compiler/tests/initializer_actions_spec_test.rs | keep-whole | one independently written oracle for initializer plans with a shared runtime and plan harness | 1440 | 2026-12-14 |
 | compiler/tests/ir_verifier_impl_test.rs | keep-whole | determinism, bounded-work and entry-point controls sharing one program builder | 399 | 2026-12-15 |
 | compiler/tests/ir_verifier_spec_test.rs | keep-whole | one independently written verifier oracle sharing the seeded-plan harness and the driver forcing controls | 1690 | 2026-12-15 |

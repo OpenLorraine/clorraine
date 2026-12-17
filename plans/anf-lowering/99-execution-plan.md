@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-17 12:01
-> **Progress**: 3/38 tasks (8%)
+> **Last Updated**: 2026-12-17 13:32
+> **Progress**: 4/38 tasks (11%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `9fcd32eb` on `develop` (post-G2, #336 split, AR-04 ruling)
 > **Plan baseline**: `5061c447bb643a17543190554a93dbbb32bab568` on `develop` (recorded in `02-current-state.md`/`05-findings.md`); use it for `BASE=<plan baseline>` and `make bench-base COMMIT=<plan baseline>`
@@ -76,7 +76,7 @@ Phase 6 (acceptance/close)
 - [x] 1.1.1 [spec-author] Write the behavior-oracle cases ST-01–ST-06 from `07-testing-strategy.md` into `evaluation_order_and_temporaries_spec_test.rs`, `eval_emission_integrity_spec_test.rs` and `anf_lowering_spec_test.rs`; include #128, #132, #133, #331 shapes, per-profile fault contracts, slice/constant-zero/module-initializer cases and generic instances. Do not edit existing spec expectations/#110 markers. ✅ (completed: 2026-12-17 11:49; behavior-oracle cases written and red run recorded)
 - [x] 1.1.2 Run the new spec tests and record the red result (which cases fail before Phase 3; green controls stay green) in `05-findings.md`. ✅ (completed: 2026-12-17 11:49)
 - [x] 1.2.1 Record Phase-1 measurements and baseline: plan commit SHA; `make bench-base COMMIT=<plan baseline>` to write `build/perf/base.json` (matched toolchain/flags), `make bench-fast` for iteration only, target/compile baselines, emission baseline, issue snapshot verification in `02-current-state.md` (21 G3-table + #128/#132/#133 =24; #110 re-batched), verify `codeops/file-size-decisions.md` verdicts/refresh touched rows; record exact future `make bench`/`make bench-compare` commands. ✅ (completed: 2026-12-17 12:01; baseline commit, bench-base/head-fast/compile/shape, emission baseline and issue snapshot recorded)
-- [ ] 1.3.1 Run the Phase-1 checkpoint (`make gate BASE=<phase 1 baseline>` plus review); verify the held red cases with `--ignored` and confirm the live gate is green; update `05-findings.md`.
+- [x] 1.3.1 Run the Phase-1 checkpoint (`make gate BASE=<phase 1 baseline>` plus review); verify the held red cases with `--ignored` and confirm the live gate is green; update `05-findings.md`. ✅ (completed: 2026-12-17 13:32; Phase 1 gate (check, ubsan) passed; red replay recorded; review findings fixed)
 
 **Verify (gate)**: `make gate BASE=<phase 1 baseline>`
 
