@@ -495,7 +495,7 @@ impl<'a> Emitter<'a> {
                 for arg in args {
                     self.emit_guards(arg);
                 }
-                let call = self.closure_call_with_destination(callable, args, Some("__cl_ret"));
+                let call = self.closure_call_with_destination(value, callable, args, Some("__cl_ret"));
                 self.push(&format!("    {call};"));
             }
             _ => {

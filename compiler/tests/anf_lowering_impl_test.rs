@@ -3757,6 +3757,77 @@ func main(): i32 { return demo() - 2; }
     });
 }
 
+/// Call forms and closure C names are planned per concrete body for named,
+/// function-pointer, closure-parameter, and closure-literal calls.
+#[test]
+fn should_plan_call_forms_and_closure_symbols() {
+    let source = r#"module impl.anfcallform;
+func addOne(x: i32): i32 { return x + 1; }
+func apply<T, F: func(T): T>(x: T, f: F): T { return f(x); }
+func outer<T>(x: T): T { return apply(x, [x] (y: T) => y); }
+func main(): i32 {
+    let f: func(i32): i32 = addOne;
+    let a: i32 = ((y: i32) => y + 1)(1);
+    let b: i32 = f(2);
+    let c: i32 = outer<i32>(3);
+    return a + b + c - 9;
+}
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let plan = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
+        let mut named = 0usize;
+        let mut func_value = 0usize;
+        let mut closure_param = 0usize;
+        let mut closure_literal = 0usize;
+        let mut closure_symbols = 0usize;
+        let mut capturing_form = false;
+        for (concrete_body, body_plan) in program.bodies().iter().zip(plan.bodies()) {
+            let graph = &ownership.functions[concrete_body.function()];
+            clc::ir::concrete::for_each_operand(graph, |site, value| {
+                if matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. }) {
+                    match body_plan.call_form(site) {
+                        Some(clc::ir::actions::CallForm::Named) => named += 1,
+                        Some(clc::ir::actions::CallForm::FuncValue) => func_value += 1,
+                        Some(clc::ir::actions::CallForm::ClosureParam) => closure_param += 1,
+                        Some(clc::ir::actions::CallForm::ClosureLiteral) => closure_literal += 1,
+                        Some(clc::ir::actions::CallForm::ClosureValue) => {}
+                        None => panic!("the call at {site:?} has no planned form"),
+                    }
+                }
+                if let ValueKind::Closure { .. } = &value.kind {
+                    let form = body_plan
+                        .closure_form(site)
+                        .expect("the closure value has a planned form");
+                    assert!(form.symbol.starts_with("cl_lambda_"), "{form:?}");
+                    if form.closure_type.is_some() {
+                        assert!(form.environment_type.is_some());
+                        capturing_form = true;
+                    }
+                    closure_symbols += 1;
+                }
+            });
+        }
+        assert!(named > 0, "named calls are planned");
+        assert!(func_value > 0, "func-pointer calls are planned");
+        assert!(closure_param > 0, "closure-parameter calls are planned");
+        assert!(closure_literal > 0, "closure-literal calls are planned");
+        assert!(closure_symbols > 0, "closure symbols are planned");
+        assert!(capturing_form, "a capturing closure plans its environment type");
+    });
+}
+
 /// Planned synchronous hook wrappers carry the wrapper, callback and closure
 /// facts the backend emits without reading ownership records.
 #[test]

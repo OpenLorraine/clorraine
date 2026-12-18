@@ -208,7 +208,7 @@ impl Emitter<'_> {
                 for arg in args {
                     self.emit_guards(arg);
                 }
-                let call = self.closure_call_with_destination(callable, args, Some(&temp));
+                let call = self.closure_call_with_destination(arm, callable, args, Some(&temp));
                 self.push(&format!("                {call};"));
                 self.refresh_array_save(arm, target, save);
                 self.push(&format!(

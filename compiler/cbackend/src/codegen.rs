@@ -515,6 +515,18 @@ impl<'a> Emitter<'a> {
         self.action.and_then(|plan| plan.closure(site))
     }
 
+    /// The planned invocation form of the call `value`.
+    pub(super) fn call_form(&self, value: &ir::Value) -> Option<&'a ir::CallForm> {
+        let site = self.sites.site(value)?;
+        self.body_plan?.call_form(site)
+    }
+
+    /// The planned C names of the closure value `value`.
+    pub(super) fn closure_form(&self, value: &ir::Value) -> Option<&'a ir::ClosureForm> {
+        let site = self.sites.site(value)?;
+        self.body_plan?.closure_form(site)
+    }
+
     /// Records the emitter's own symbols for this program, before emission.
     ///
     /// The instance families come from every declared generic function; the

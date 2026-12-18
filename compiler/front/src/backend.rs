@@ -399,7 +399,9 @@ pub fn text_form(ty: &crate::types::Ty) -> crate::ir::TextForm {
     pub use crate::ir::actions::InitSave;
     pub use crate::ir::actions::InitSlot;
     pub use crate::ir::actions::InitializerPlan;
+    pub use crate::ir::actions::CallForm;
     pub use crate::ir::actions::CallbackPlan;
+    pub use crate::ir::actions::ClosureForm;
     pub use crate::ir::actions::CaptureKind;
     pub use crate::ir::actions::CapturePlan;
     pub use crate::ir::actions::ClosurePlan;

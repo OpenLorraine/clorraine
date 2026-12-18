@@ -209,8 +209,8 @@ impl<'a> Emitter<'a> {
                 let callee = box_callee.as_deref().unwrap_or(callee);
                 self.call(callee, &self.value_call_type_args(value, type_args), args, receiver.as_deref())
             }
-            ValueKind::Closure { site, captures } => self.closure_value(*site, captures),
-            ValueKind::ClosureCall { callable, args } => self.closure_call(callable, args),
+            ValueKind::Closure { site, captures } => self.closure_value(value, *site, captures),
+            ValueKind::ClosureCall { callable, args } => self.closure_call(value, callable, args),
             // A staged-out form never reaches a valid compile; the fallback
             // keeps the renderer total.
             ValueKind::Aggregate => "0".to_owned(),

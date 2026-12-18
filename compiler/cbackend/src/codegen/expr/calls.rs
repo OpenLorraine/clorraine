@@ -1,6 +1,6 @@
 //! Calls, closures, templates, and array and struct literal rendering.
 
-use clc_front::backend::ir::{CaptureKind, OperandSite, Place, Statement, TextForm, Value, ValueKind, TemplatePart};
+use clc_front::backend::ir::{CallForm, CaptureKind, ClosureForm, OperandSite, Place, Statement, TextForm, Value, ValueKind, TemplatePart};
 use clc_front::backend::types::{FuncParam, FuncTy, Ty, TyKind};
 
 use super::super::render::escape_c_string;
@@ -265,13 +265,20 @@ impl<'a> Emitter<'a> {
     /// function pointer and the address of a stack environment built inline; the
     /// environment is valid for the synchronous call that receives it. A lambda
     /// in a generic body names the active instance's specialization.
-    pub(super) fn closure_value(&self, site: usize, captures: &[Value]) -> String {
-        let suffix = self.closure_instance_suffix(site);
+    pub(super) fn closure_value(&self, value: &Value, site: usize, captures: &[Value]) -> String {
+        let planned = self.closure_form(value);
+        let suffix = || self.closure_instance_suffix(site);
+        let symbol = planned
+            .map(|form| form.symbol.clone())
+            .unwrap_or_else(|| format!("cl_lambda_{site}{}", suffix()));
         if captures.is_empty() {
-            return format!("cl_lambda_{site}{suffix}");
+            return symbol;
         }
-        let environment = self.environment_literal(site, captures);
-        format!("((ClClosure_{site}{suffix}){{ cl_lambda_{site}{suffix}, &({environment}) }})")
+        let closure_type = planned
+            .and_then(|form| form.closure_type.clone())
+            .unwrap_or_else(|| format!("ClClosure_{site}{}", suffix()));
+        let environment = self.environment_literal(site, captures, planned);
+        format!("(({closure_type}){{ {symbol}, &({environment}) }})")
     }
 
     /// The instance suffix of a lifted lambda's C names.
@@ -292,8 +299,8 @@ impl<'a> Emitter<'a> {
     /// environment expression is evaluated once. Any other callable renders its
     /// two-word value once into a C temporary expression and calls through the
     /// pointer with the environment as the first argument.
-    pub(super) fn closure_call(&self, callable: &Value, args: &[Value]) -> String {
-        self.closure_call_with_destination(callable, args, None)
+    pub(super) fn closure_call(&self, call: &Value, callable: &Value, args: &[Value]) -> String {
+        self.closure_call_with_destination(call, callable, args, None)
     }
 
     /// Renders a closure call, optionally passing a fixed-array destination.
@@ -304,6 +311,7 @@ impl<'a> Emitter<'a> {
     /// out-parameter.
     pub(in crate::codegen) fn closure_call_with_destination(
         &self,
+        call: &Value,
         callable: &Value,
         args: &[Value],
         destination: Option<&str>,
@@ -335,17 +343,28 @@ impl<'a> Emitter<'a> {
             rendered.push(destination.to_owned());
         }
         let argument_list = rendered.join(", ");
-        if let ValueKind::Closure { site, captures } = &callable.kind {
-            let suffix = self.closure_instance_suffix(*site);
-            if captures.is_empty() {
-                return format!("cl_lambda_{site}{suffix}({argument_list})");
+        let literal = match self.call_form(call) {
+            Some(CallForm::ClosureLiteral) => true,
+            Some(_) => false,
+            None => matches!(callable.kind, ValueKind::Closure { .. }),
+        };
+        if literal {
+            if let ValueKind::Closure { site, captures } = &callable.kind {
+                let planned = self.closure_form(callable);
+                let suffix = || self.closure_instance_suffix(*site);
+                let symbol = planned
+                    .map(|form| form.symbol.clone())
+                    .unwrap_or_else(|| format!("cl_lambda_{site}{}", suffix()));
+                if captures.is_empty() {
+                    return format!("{symbol}({argument_list})");
+                }
+                let environment = self.environment_literal(*site, captures, planned);
+                return if argument_list.is_empty() {
+                    format!("{symbol}(&({environment}))")
+                } else {
+                    format!("{symbol}(&({environment}), {argument_list})")
+                };
             }
-            let environment = self.environment_literal(*site, captures);
-            return if argument_list.is_empty() {
-                format!("cl_lambda_{site}{suffix}(&({environment}))")
-            } else {
-                format!("cl_lambda_{site}{suffix}(&({environment}), {argument_list})")
-            };
         }
         let callable_c = self.value(callable);
         if argument_list.is_empty() {
@@ -361,13 +380,20 @@ impl<'a> Emitter<'a> {
     /// whole-array expression — C has no array assignment — so the field is
     /// initialized element by element from the captured place. Every other
     /// capture renders as one expression.
-    pub(super) fn environment_literal(&self, site: usize, captures: &[Value]) -> String {
+    pub(super) fn environment_literal(
+        &self,
+        site: usize,
+        captures: &[Value],
+        planned: Option<&ClosureForm>,
+    ) -> String {
         let fields: Vec<String> = captures
             .iter()
             .map(|capture| self.capture_initializer(capture))
             .collect();
-        let suffix = self.closure_instance_suffix(site);
-        format!("((struct ClEnv_{site}{suffix}){{ {} }})", fields.join(", "))
+        let environment_type = planned
+            .and_then(|form| form.environment_type.clone())
+            .unwrap_or_else(|| format!("ClEnv_{site}{}", self.closure_instance_suffix(site)));
+        format!("((struct {environment_type}){{ {} }})", fields.join(", "))
     }
 
     /// Renders one capture value for the environment literal.

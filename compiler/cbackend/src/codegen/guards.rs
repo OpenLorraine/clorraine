@@ -310,6 +310,7 @@ impl<'a> Emitter<'a> {
                                 if inner_ty.is_fixed_array() =>
                             {
                                 self.closure_call_with_destination(
+                                    inner,
                                     callable,
                                     args,
                                     Some(&destination),

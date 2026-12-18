@@ -17,6 +17,7 @@
 //! is still unresolved — is a [`PlanningError`] in every build mode.
 
 mod analysis;
+mod calls;
 mod checks;
 mod closures;
 mod conditionals;
@@ -38,6 +39,7 @@ use std::fmt;
 pub use checks::PlannedCheck;
 pub use conditionals::{deepest_field, field_work_position, FieldRange};
 pub use moves::{AliasCapture, ConditionalForm, DiscardForm, InitMove, MovePlan, MoveSource, MoveStrategy};
+pub use calls::{CallForm, ClosureForm};
 pub use closures::{CaptureKind, CapturePlan, ClosurePlan};
 pub use hooks::{CallbackPlan, HookPlan};
 pub use initializers::{CallKind, InitCall, InitClear, InitEmptying, InitPin, InitSave, InitSlot, InitializerPlan, Occurrence, SlotId, SlotKind, SlotOrigin};
@@ -278,6 +280,8 @@ pub struct BodyPlan {
     text_forms: BTreeMap<OperandSite, crate::ir::TextForm>,
     template_forms: BTreeMap<OperandSite, crate::ir::TextForm>,
     box_allocs: BTreeMap<OperandSite, String>,
+    call_forms: BTreeMap<OperandSite, CallForm>,
+    closure_forms: BTreeMap<OperandSite, ClosureForm>,
     results: BTreeMap<OperandSite, ResultContinuation>,
     conditionals: BTreeMap<OperandSite, ConditionalPlan>,
     drops: std::collections::BTreeSet<OperandSite>,
@@ -585,6 +589,26 @@ impl BodyPlan {
         self.box_allocs.insert(site, callee);
     }
 
+    /// The planned invocation form of the call at `site`.
+    pub fn call_form(&self, site: &OperandSite) -> Option<&CallForm> {
+        self.call_forms.get(site)
+    }
+
+    /// Records the invocation form of the call at `site`.
+    pub(crate) fn set_call_form(&mut self, site: OperandSite, form: CallForm) {
+        self.call_forms.insert(site, form);
+    }
+
+    /// The planned C names of the closure value at `site`.
+    pub fn closure_form(&self, site: &OperandSite) -> Option<&ClosureForm> {
+        self.closure_forms.get(site)
+    }
+
+    /// Records the concrete C names of the closure value at `site`.
+    pub(crate) fn set_closure_form(&mut self, site: OperandSite, form: ClosureForm) {
+        self.closure_forms.insert(site, form);
+    }
+
     /// The superseded-result releases, for a test that removes one.
     #[cfg(test)]
     pub(crate) fn results_mut(&mut self) -> &mut BTreeMap<OperandSite, ResultContinuation> {
@@ -832,7 +856,7 @@ pub fn plan(
             part_regions: BTreeMap::new(),
         };
         let mut body_plan = planner.plan()?;
-        lower::lower_body(graph, body, &mut body_plan)?;
+        lower::lower_body(graph, body, &mut body_plan, mono.lifted_specializations())?;
         bodies.push(body_plan);
     }
     let planned = initializers::plan(loaded, sema, ownership, &builder, &mut table)?;
@@ -890,7 +914,7 @@ pub fn plan(
             part_regions: BTreeMap::new(),
         };
         let mut body_plan = planner.plan()?;
-        lower::lower_body(graph, &body, &mut body_plan)?;
+        lower::lower_body(graph, &body, &mut body_plan, mono.lifted_specializations())?;
         initializer_bodies.insert(module.clone(), body_plan);
     }
     let hooks: Vec<HookPlan> = ownership
@@ -1316,6 +1340,8 @@ impl Planner<'_, '_, '_> {
             text_forms: BTreeMap::new(),
             template_forms: BTreeMap::new(),
             box_allocs: BTreeMap::new(),
+            call_forms: BTreeMap::new(),
+            closure_forms: BTreeMap::new(),
             results: self.results,
             conditionals: self.conditionals,
             drops: self.drops,

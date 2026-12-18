@@ -384,7 +384,7 @@ impl<'a> Emitter<'a> {
                             self.empty_state(&ty)
                         ));
                         let call =
-                            self.closure_call_with_destination(callable, args, Some(&dest));
+                            self.closure_call_with_destination(value, callable, args, Some(&dest));
                         self.push(&format!("        {call};"));
                         if let Some(recipe) = self.discard_release_recipe() {
                             self.emit_typed_release(&dest, recipe, &ty);

@@ -9,7 +9,7 @@
 
 use super::{BodyPlan, PlanningError};
 use crate::ir::concrete::{for_each_operand, ConcreteBody, OperandSite};
-use crate::ir::{Function, LenForm, SliceForm, TextForm, ValueKind, TemplatePart};
+use crate::ir::{Function, LenForm, LiftedSpecialization, SliceForm, TextForm, ValueKind, TemplatePart};
 
 /// Resolves the concrete-instance descriptors of one prepared body into its
 /// plan.
@@ -25,6 +25,7 @@ pub(super) fn lower_body(
     graph: &Function,
     body: &ConcreteBody,
     plan: &mut BodyPlan,
+    lifted: &[LiftedSpecialization],
 ) -> Result<(), PlanningError> {
     let mut len_forms: Vec<(OperandSite, LenForm)> = Vec::new();
     for_each_operand(graph, |site, value| {
@@ -119,6 +120,103 @@ pub(super) fn lower_body(
     }
     for (site, callee) in box_allocs {
         plan.set_box_alloc_callee(site, callee);
+    }
+    let closure_suffix = |site: usize| -> String {
+        let Some(key) = body.key() else {
+            return String::new();
+        };
+        let specialized = lifted.iter().any(|specialization| {
+            specialization.site == site
+                && specialization
+                    .args
+                    .iter()
+                    .map(crate::types::type_key)
+                    .collect::<Vec<_>>()
+                    .join("_")
+                    == key
+        });
+        if specialized {
+            format!("__{key}")
+        } else {
+            String::new()
+        }
+    };
+    let mut call_forms: Vec<(OperandSite, crate::ir::actions::CallForm)> = Vec::new();
+    let mut closure_forms: Vec<(OperandSite, crate::ir::actions::ClosureForm)> = Vec::new();
+    let param_is_closure = |name: &str| {
+        graph
+            .params
+            .iter()
+            .position(|param| param.name == name)
+            .and_then(|index| body.param_types().get(index))
+            .is_some_and(|ty| matches!(ty.kind, crate::types::TyKind::Closure(_)))
+    };
+    let binding_is_func = |name: &str| {
+        graph
+            .locals
+            .iter()
+            .position(|local| local.name == name)
+            .and_then(|index| body.local_types().get(index))
+            .is_some_and(|ty| matches!(ty.kind, crate::types::TyKind::Func(_)))
+            || graph
+                .params
+                .iter()
+                .position(|param| param.name == name)
+                .and_then(|index| body.param_types().get(index))
+                .is_some_and(|ty| matches!(ty.kind, crate::types::TyKind::Func(_)))
+    };
+    for_each_operand(graph, |site, value| {
+        match &value.kind {
+            ValueKind::Call {
+                callee, receiver, ..
+            } => {
+                let form = if receiver.is_some() {
+                    crate::ir::actions::CallForm::FuncValue
+                } else if param_is_closure(callee) {
+                    crate::ir::actions::CallForm::ClosureParam
+                } else if binding_is_func(callee) {
+                    crate::ir::actions::CallForm::FuncValue
+                } else {
+                    crate::ir::actions::CallForm::Named
+                };
+                call_forms.push((site.clone(), form));
+            }
+            ValueKind::ClosureCall { callable, .. } => {
+                let form = if matches!(callable.kind, ValueKind::Closure { .. }) {
+                    crate::ir::actions::CallForm::ClosureLiteral
+                } else {
+                    crate::ir::actions::CallForm::ClosureValue
+                };
+                call_forms.push((site.clone(), form));
+            }
+            ValueKind::Closure { site: lambda, captures } => {
+                let suffix = closure_suffix(*lambda);
+                let symbol = format!("cl_lambda_{lambda}{suffix}");
+                let (closure_type, environment_type) = if captures.is_empty() {
+                    (None, None)
+                } else {
+                    (
+                        Some(format!("ClClosure_{lambda}{suffix}")),
+                        Some(format!("ClEnv_{lambda}{suffix}")),
+                    )
+                };
+                closure_forms.push((
+                    site.clone(),
+                    crate::ir::actions::ClosureForm {
+                        symbol,
+                        closure_type,
+                        environment_type,
+                    },
+                ));
+            }
+            _ => {}
+        }
+    });
+    for (site, form) in call_forms {
+        plan.set_call_form(site, form);
+    }
+    for (site, form) in closure_forms {
+        plan.set_closure_form(site, form);
     }
     Ok(())
 }

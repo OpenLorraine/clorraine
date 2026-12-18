@@ -260,7 +260,7 @@ impl<'a> Emitter<'a> {
                 destination,
             ),
             ValueKind::ClosureCall { callable, args } => {
-                self.closure_call_with_destination(callable, args, Some(destination))
+                self.closure_call_with_destination(value, callable, args, Some(destination))
             }
             _ => destination.to_owned(),
         }

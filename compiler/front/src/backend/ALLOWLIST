@@ -29,13 +29,13 @@
 # count function ir 9
 # count raw order 3
 # count raw printer 51
-# count raw ir 98
+# count raw ir 100
 # count variant order 4
 # count variant printer 93
-# count variant ir 225
+# count variant ir 230
 # count member order 10
 # count member printer 203
-# count member ir 447
+# count member ir 452
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -612,6 +612,11 @@ variant ir backend::ir::TemplatePart::Placeholder
 variant ir backend::ir::CaptureKind::Copy
 variant ir backend::ir::CaptureKind::ReadOnlyBorrow
 variant ir backend::ir::CaptureKind::WriteBorrow
+variant ir backend::ir::CallForm::Named
+variant ir backend::ir::CallForm::FuncValue
+variant ir backend::ir::CallForm::ClosureParam
+variant ir backend::ir::CallForm::ClosureLiteral
+variant ir backend::ir::CallForm::ClosureValue
 member ir backend::ir::BasicBlock::id
 member ir backend::ir::BasicBlock::statements
 member ir backend::ir::BasicBlock::terminator
@@ -965,6 +970,8 @@ raw ir backend::ir::HookPlan
 raw ir backend::ir::CallbackPlan
 raw ir backend::ir::ClosurePlan
 raw ir backend::ir::CapturePlan
+raw ir backend::ir::CallForm
+raw ir backend::ir::ClosureForm
 raw ir backend::ir::CaptureKind
 
 variant ir backend::ir::Origin::Declared
@@ -1435,6 +1442,11 @@ member ir backend::ir::ClosurePlan::span
 member ir backend::ir::CapturePlan::name
 member ir backend::ir::CapturePlan::ty
 member ir backend::ir::CapturePlan::mode
+member ir backend::ir::ClosureForm::symbol
+member ir backend::ir::ClosureForm::closure_type
+member ir backend::ir::ClosureForm::environment_type
+member ir backend::ir::BodyPlan::call_form
+member ir backend::ir::BodyPlan::closure_form
 member ir backend::ir::SiteIndex::statement
 
 member ir backend::ir::BodyPlan::box_alloc_callee

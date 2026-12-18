@@ -233,7 +233,7 @@ impl<'a> Emitter<'a> {
                 declarator(ty, &temp, self.types),
                 self.empty_state(ty)
             ));
-            let call = self.closure_call_with_destination(callable, args, Some(&temp));
+            let call = self.closure_call_with_destination(value, callable, args, Some(&temp));
             self.push(&format!("        {call};"));
             if self.planned_or(self.store_owned(), || self.init_carries_owner(value)) {
                 self.emit_planned_release(&target.text, array_recipe, ty);

@@ -131,7 +131,7 @@ impl<'a> Emitter<'a> {
                 Some(self.row_call_expr(value, &call))
             }
             ValueKind::ClosureCall { callable, args } => {
-                let call = self.closure_call_with_destination(callable, args, Some(target_c));
+                let call = self.closure_call_with_destination(value, callable, args, Some(target_c));
                 Some(self.row_call_expr(value, &call))
             }
             // A place, temporary, or otherwise rendered value with storage is
