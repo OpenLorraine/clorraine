@@ -3487,3 +3487,61 @@ func main(): i32 { return r + w - 2; }
     assert!(init.contains("cl_impl_anfinitptrreview_r = __cl_tmp0->a;"), "{init}");
     assert!(init.contains("(*(__cl_tmp1)).a = (i32)((u32)__cl_tmp2 + (u32)1);"), "{init}");
 }
+
+/// Nested owned-call arguments to a func-typed global and owned-call dot
+/// receivers lower through the IR initializer path with their temporaries
+/// released.
+#[test]
+fn should_lower_nested_owned_argument_and_owned_dot_receiver_to_ir() {
+    let source = r#"module impl.anfinitnestedowned;
+import { String, stringOf } from std.text;
+func adopt(take s: String): String { return s; }
+func size(s: String): i32 { return i32(len(s)); }
+let f: func(String): i32 = size;
+let x: i32 = f(adopt(stringOf("a")));
+let y: i32 = stringOf("bb").size();
+func main(): i32 { return x + y - 3; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        assert!(
+            ownership
+                .initializer_functions
+                .contains_key("impl.anfinitnestedowned"),
+            "the nested owned-argument initializers lower to an IR function"
+        );
+    });
+    let scratch = ScratchDir::new("initnestedowned");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfinitnestedowned(void)");
+    assert!(init.contains("cl_impl_anfinitnestedowned_f("), "{init}");
+    assert!(init.contains("cl_impl_anfinitnestedowned_size("), "{init}");
+    assert!(init.contains("FreeString("), "{init}");
+}

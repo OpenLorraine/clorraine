@@ -56,18 +56,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             let binding_floor = self.bindings.len();
             let view_destination = self.sema.table.stores_view_storage(&ty);
             let value_ty = self.recorded_ty(value).unwrap_or_else(Ty::unknown);
-            let func_global_call = match &value.kind {
-                ExprKind::Call { callee, .. } => {
-                    !self.is_dot_call(callee)
-                        && self.value_callee_global_type(callee).is_some()
-                }
-                _ => false,
-            };
             let mut view_carrying = !matches!(value.kind, ExprKind::Template(_))
-                && !func_global_call
-                && (self.is_lend_capable_ty(&ty)
+                && (self.sema.table.stores_view_storage(&ty)
+                    || self.is_lend_capable_ty(&ty)
                     || self.is_lend_capable_ty(&value_ty)
-                    || self.full_expression_carries_view(value));
+                    || self.program.launders_view_pointers);
             if self.initializer_has_take_projection(value) {
                 view_carrying = false;
             }
@@ -140,9 +133,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.emit(Statement::MoveOut { place });
                 }
             }
-            self.drain_full_expression(owner_floor, view_carrying);
+            self.settle_full_expression(owner_floor, view_carrying);
+            if !view_carrying {
+                self.drain_unmoved_pending_releases(owner_floor.releases);
+            }
         }
-        self.drain_kept_pending_releases();
+        self.drain_unmoved_pending_releases(0);
         self.pop_scope();
         let _ = scope;
         if !self.is_terminated() {
@@ -938,7 +934,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             } else {
                 self.simple_call_argument(&arg.value, allow_places)
                     || (param.mode == Mode::None
-                        && self.simple_owned_call_flat(&arg.value, allow_places))
+                        && (self.simple_owned_call_flat(&arg.value, allow_places)
+                            || self.simple_owned_call(&arg.value, allow_places)))
             }
         }) {
             return false;
@@ -992,12 +989,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             Mode::None => match &callee.kind {
                 ExprKind::Member { base, .. } => {
-                    self.simple_value(base, true, false)
+                    (self.simple_value(base, true, false)
                         && self
                             .recorded_ty(base)
                             .is_some_and(|ty| {
                                 !ty.is_unknown() && self.sema.table.duplicable(&ty)
-                            })
+                            }))
+                        || self.simple_owned_call(base, allow_places)
                 }
                 ExprKind::Qualified(_) => {
                     let ty = self.dot_receiver_type(callee);
@@ -1016,6 +1014,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.simple_take_argument(&arg.value, allow_places)
                 } else {
                     self.simple_call_argument(&arg.value, allow_places)
+                        || self.simple_owned_call_flat(&arg.value, allow_places)
                 }
             })
             && self.simple_duplicable_result(expr)
@@ -1064,7 +1063,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             } else {
                 self.simple_call_argument(&arg.value, allow_places)
                     || (param.mode == Mode::None
-                        && self.simple_owned_call_flat(&arg.value, allow_places))
+                        && (self.simple_owned_call_flat(&arg.value, allow_places)
+                            || self.simple_owned_call(&arg.value, allow_places)))
             }
         }) {
             return false;
@@ -1116,7 +1116,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             } else {
                 self.simple_call_argument(&arg.value, allow_places)
                     || (param.mode == Mode::None
-                        && self.simple_owned_call_flat(&arg.value, allow_places))
+                        && (self.simple_owned_call_flat(&arg.value, allow_places)
+                            || self.simple_owned_call(&arg.value, allow_places)))
             }
         }) {
             return false;

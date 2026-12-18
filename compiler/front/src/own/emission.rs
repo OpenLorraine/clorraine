@@ -210,15 +210,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
-    /// Releases pending owners kept for the module's lifetime, skipping
-    /// temporaries whose whole value a take already moved out.
-    pub(super) fn drain_kept_pending_releases(&mut self) {
+    /// Releases pending owners above `floor`, skipping temporaries whose
+    /// whole value a `take` already moved out.
+    pub(super) fn drain_unmoved_pending_releases(&mut self, floor: usize) {
         if self.is_terminated() {
             return;
         }
-        let pending = std::mem::take(&mut self.pending_releases);
+        let above: Vec<PendingRelease> = self
+            .pending_releases
+            .drain(floor.min(self.pending_releases.len())..)
+            .collect();
         let mut kept = Vec::new();
-        for entry in pending {
+        for entry in above {
             if let ir::ReleaseTarget::Temp(temp) = entry.release.target {
                 if self.builder.whole_temp_moved_out(temp) {
                     continue;
@@ -227,7 +230,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             kept.push(entry);
         }
         let drained: Vec<Release> = kept.iter().rev().map(|entry| entry.release.clone()).collect();
-        self.record_drain(ir::origins::DrainKind::StatementEnd, 0, drained);
+        self.record_drain(ir::origins::DrainKind::StatementEnd, floor, drained);
         for entry in kept.into_iter().rev() {
             self.release_temp(entry);
         }
