@@ -1941,14 +1941,23 @@ func main(): i32 {
         1,
         "nullguardflatindex: the call index must fill exactly once; emitted C:\n{emitted}"
     );
+    // The explicit update statements each carry a `#line` directive, so the
+    // read and store are counted separately and checked in source order.
     assert_eq!(
-        count(
-            emitted,
-            "__cl_tmp0 = i;\n    i = (i32)((u32)__cl_tmp0 + (u32)1);"
-        ),
+        count(emitted, "__cl_tmp0 = i;"),
         1,
-        "nullguardflatindex: the update index must fill exactly once; emitted C:\n{emitted}"
+        "nullguardflatindex: the update index must be read once; emitted C:\n{emitted}"
     );
+    assert_eq!(
+        count(emitted, "i = (i32)((u32)__cl_tmp0 + (u32)1);"),
+        1,
+        "nullguardflatindex: the update index must store once; emitted C:\n{emitted}"
+    );
+    let read = emitted.find("__cl_tmp0 = i;").expect("the update read");
+    let store = emitted
+        .find("i = (i32)((u32)__cl_tmp0 + (u32)1);")
+        .expect("the update store");
+    assert!(read < store, "nullguardflatindex: the read precedes the store");
     assert_eq!(
         count(
             emitted,

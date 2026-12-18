@@ -387,11 +387,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     }
                 }
             }
-            // A generic body's update has a type parameter's type; it takes the
-            // same path, and the emitter picks the instance's width (or keeps
-            // the C operator for a float instance).
-            ExprKind::Unary { op, operand } if op.is_update() && (ty.is_integer() || ty.is_param()) => {
-                return self.lower_integer_update(*op, operand, ty);
+            // An integer, float or generic-type update lowers through the
+            // statement path; a generic body's update has a type parameter's
+            // type and the emitter picks the concrete instance's arithmetic.
+            ExprKind::Unary { op, operand }
+                if op.is_update() && (ty.is_numeric() || ty.is_param()) =>
+            {
+                return self.lower_update_value(*op, operand, ty);
             }
             ExprKind::Unary { op, operand } => ValueKind::Unary {
                 op: *op,

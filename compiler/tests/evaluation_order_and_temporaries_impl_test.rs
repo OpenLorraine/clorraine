@@ -15,8 +15,10 @@
 //!   source order;
 //! - a `for` step keeps the comma form inside the C header.
 //!
-//! A float update keeps the C operator, which is defined in C. Each test
-//! compiles a program for one profile and inspects the C text only.
+//! An eagerly evaluated float update also uses explicit read/compute/store
+//! statements; a deferred float update keeps the C operator on its evaluated
+//! path. Each test compiles a program for one profile and inspects the C text
+//! only.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -162,17 +164,26 @@ fn should_store_through_the_unsigned_form_of_every_width_when_an_update_is_read_
     let emitted = without_line_directives(&emit(tag, "host", &widths_program()));
     for (ty, suffix, unsigned) in WIDTHS {
         let post = function_body(tag, &emitted, &format!("_post{suffix}({ty} x)\n{{"));
-        assert_contains(
-            tag,
-            post,
-            &format!("    __cl_tmp0 = a;\n    a = ({ty})(({unsigned})__cl_tmp0 + ({unsigned})1);\n    b = __cl_tmp0;"),
-        );
+        // A 32-bit unsigned update is now an explicit read/modify/write
+        // statement whose arithmetic carries its own casts; signed and narrow
+        // unsigned widths still use the binary emitter's wrapping form.
+        let postfix = if unsigned == ty {
+            format!(
+                "    __cl_tmp0 = a;\n    a = ({ty})((({unsigned})(__cl_tmp0) + ({unsigned})(1)));\n    b = __cl_tmp0;"
+            )
+        } else {
+            format!("    __cl_tmp0 = a;\n    a = ({ty})(({unsigned})__cl_tmp0 + ({unsigned})1);\n    b = __cl_tmp0;")
+        };
+        assert_contains(tag, post, &postfix);
         let pre = function_body(tag, &emitted, &format!("_pre{suffix}({ty} x)\n{{"));
-        assert_contains(
-            tag,
-            pre,
-            &format!("    __cl_tmp0 = ({ty})(({unsigned})a - ({unsigned})1);\n    a = __cl_tmp0;\n    b = __cl_tmp0;"),
-        );
+        let prefix = if unsigned == ty {
+            format!(
+                "    __cl_tmp0 = ({ty})((({unsigned})(a) - ({unsigned})(1)));\n    a = __cl_tmp0;\n    b = __cl_tmp0;"
+            )
+        } else {
+            format!("    __cl_tmp0 = ({ty})(({unsigned})a - ({unsigned})1);\n    a = __cl_tmp0;\n    b = __cl_tmp0;")
+        };
+        assert_contains(tag, pre, &prefix);
         assert_absent(tag, post, "++");
         assert_absent(tag, pre, "--");
     }
@@ -269,7 +280,7 @@ fn should_keep_the_comma_form_in_the_header_when_a_for_step_reads_an_update() {
     assert_contains(
         tag,
         step,
-        "; (__cl_tmp0 = s, s = (i32)((u32)__cl_tmp0 + (u32)1)), j = __cl_tmp0) {",
+        "; __cl_tmp0 = s, s = (i32)((u32)__cl_tmp0 + (u32)1), j = __cl_tmp0) {",
     );
 }
 
@@ -330,11 +341,16 @@ fn should_pin_the_pointer_once_when_an_update_goes_through_a_dereferenced_call()
 }
 
 #[test]
-fn should_keep_the_c_operator_when_the_updated_place_is_a_float() {
+fn should_lower_a_float_update_to_explicit_statements() {
     let tag = "floatupdate";
-    let emitted = emit(tag, "host", PLACES_SOURCE);
+    let emitted = without_line_directives(&emit(tag, "host", PLACES_SOURCE));
     let body = function_body(tag, &emitted, "_floatUpdate(void)\n{");
-    assert_contains(tag, body, "(f)++");
+    assert_contains(
+        tag,
+        body,
+        "    __cl_tmp0 = f;\n    f = (__cl_tmp0 + 1);\n    g = __cl_tmp0;",
+    );
+    assert_absent(tag, body, "(f)++");
 }
 
 /// A value-position update of two volatile overlay fields.
@@ -552,7 +568,7 @@ fn should_wrap_at_the_instance_width_when_a_generic_body_reads_an_update() {
         "    __cl_tmp0 = (u8)((unsigned int)y - (unsigned int)1);\n    y = __cl_tmp0;",
     );
     let float = function_body(tag, &emitted, "cl_post__f64(double x)\n{");
-    assert_contains(tag, float, "__cl_tmp0 = (y)++;");
+    assert_contains(tag, float, "    __cl_tmp0 = y;\n    y = (__cl_tmp0 + 1);");
 }
 
 /// A loop condition without any update keeps its argument order: the
@@ -1791,7 +1807,7 @@ fn should_pin_initializer_reads_through_pointers_and_owning_literals_at_their_po
     assert_contains(
         tag,
         &body,
-        "    __cl_tmp1 = cl_spec_eotimpl_initreview_getp();\n    __cl_tmp2 = (*(__cl_tmp1)).a;\n    (*(__cl_tmp1)).a = (i32)((u32)__cl_tmp2 + (u32)1);\n    cl_spec_eotimpl_initreview_w = __cl_tmp2;",
+        "    __cl_tmp1 = cl_spec_eotimpl_initreview_getp();\n    __cl_tmp2 = (*(__cl_tmp1)).a;\n    *(&((*(__cl_tmp1)).a)) = (i32)((u32)__cl_tmp2 + (u32)1);\n    cl_spec_eotimpl_initreview_w = __cl_tmp2;",
     );
     assert_eq!(body.matches("cl_spec_eotimpl_initreview_getp()").count(), 2, "{tag}: call count:\n{body}");
 }

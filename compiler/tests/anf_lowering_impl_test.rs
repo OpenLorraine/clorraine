@@ -3636,7 +3636,7 @@ func main(): i32 { return r + w - 2; }
     let init = function_body(&c, "static void cl_init_impl_anfinitptrreview(void)");
     assert!(init.contains("__cl_tmp0 = cl_impl_anfinitptrreview_getp();"), "{init}");
     assert!(init.contains("cl_impl_anfinitptrreview_r = __cl_tmp0->a;"), "{init}");
-    assert!(init.contains("(*(__cl_tmp1)).a = (i32)((u32)__cl_tmp2 + (u32)1);"), "{init}");
+    assert!(init.contains("*(&((*(__cl_tmp1)).a)) = (i32)((u32)__cl_tmp2 + (u32)1);"), "{init}");
 }
 
 /// Nested owned-call arguments to a func-typed global and owned-call dot
@@ -3987,5 +3987,64 @@ func main(): i32 { return i32(len(g)) + h - 3; }
         for fact in g.moves().chain(h.moves()) {
             assert_eq!(find(if fact.slot.as_ref().is_some_and(|slot| slot.global == "g") { "g" } else { "h" }).move_at(fact.occurrence, fact.slot.as_ref()), Some(fact));
         }
+    });
+}
+
+/// An eagerly evaluated value-position update lowers to explicit read,
+/// arithmetic and store statements, leaving no update operator in the IR.
+#[test]
+fn should_lower_eager_value_updates_to_explicit_statements() {
+    let source = r#"module impl.anfupdate;
+func bump(): i32 {
+    let i: i32 = 0;
+    let old: i32 = i++;
+    let fresh: i32 = ++i;
+    return old + fresh + i;
+}
+func main(): i32 { return bump(); }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let bump = ownership
+            .functions
+            .iter()
+            .find(|function| function.name == "bump")
+            .expect("the bump body");
+        let mut update_nodes = 0usize;
+        let mut binary_stores = 0usize;
+        let mut reads = 0usize;
+        for block in &bump.blocks {
+            for instr in &block.statements {
+                if let clc::ir::Statement::Assign { target, value } = &instr.statement {
+                    if matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update()) {
+                        update_nodes += 1;
+                    }
+                    if matches!(
+                        *target,
+                        clc::ir::Place { base: clc::ir::PlaceBase::Temp(_), .. }
+                    ) && matches!(&value.kind, ValueKind::Index { .. } | ValueKind::Place(_)) {
+                        reads += 1;
+                    }
+                    if matches!(
+                        &value.kind,
+                        ValueKind::Binary { op: clc::ast::BinaryOp::Add | clc::ast::BinaryOp::Sub, .. }
+                    ) {
+                        binary_stores += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(update_nodes, 0, "no update value node remains in the eager body");
+        assert!(reads >= 1, "the postfix update reads its old value into a temporary: {reads}");
+        assert!(binary_stores >= 2, "the wrapped arithmetic is explicit: {binary_stores}");
     });
 }

@@ -23,6 +23,7 @@ mod ownership;
 mod pins;
 mod reads;
 mod roots;
+mod sequence;
 mod stability;
 pub(crate) mod checks;
 mod value;

@@ -153,45 +153,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         Value::new(ty, ValueKind::Temp(temp))
     }
 
-    /// Lowers a `++`/`--` on an integer place whose result is read.
-    ///
-    /// In a generic body the place's type is a type parameter; the update is
-    /// lowered the same way, and the emitter renders each instance with its
-    /// own width, or with the C operator for a float instance.
-    ///
-    /// The update always stores its result into a fresh statement temporary,
-    /// and the consumer reads the temporary, so the emitter can spell the
-    /// update through the unsigned form (signed overflow is undefined in C,
-    /// while the language wraps `++` at the limit). The temporary is never the
-    /// enclosing assignment's target: `y = y++` must store the old value, not
-    /// read back the one the update wrote.
-    ///
-    /// The emitter renders the place once as a read and once as a write, so
-    /// a pointer that is not a stable local (`(*pick(q))++`) is pinned first
-    /// and evaluated once. An element index needs no pin: a side-effecting
-    /// index already fills its own temporary once, through the guards of the
-    /// statement that performs the update.
-    ///
-    /// The pin follows the context, as [`Self::pin_update_value`] chooses it:
-    /// an eagerly evaluated update is a statement at its own position, so
-    /// later operands' pins run after it; inside a short-circuit right side, a
-    /// `?:` arm, or a loop condition it is a deferred fill on the path that
-    /// evaluates it, and the pointer pin defers with it.
-    pub(super) fn lower_integer_update(&mut self, op: UnaryOp, operand: &'a Expr, ty: Ty) -> Value {
-        let place = self.lower_value(operand);
-        let deferred = self.defer_move_outs > 0
-            || (self.in_loop_condition && !self.loop_condition_statements);
-        let place = self.pin_deref_projection(place, deferred);
-        let update = Value::new(
-            ty,
-            ValueKind::Unary {
-                op,
-                operand: Box::new(place),
-            },
-        );
-        self.pin_update_value(update)
-    }
-
     /// Collects the leaf elements of a fixed-array literal in source order:
     /// a nested fixed-array literal (a row) contributes its own leaves, and a
     /// fill comes after the elements it follows.
