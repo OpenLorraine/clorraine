@@ -3545,3 +3545,53 @@ func main(): i32 { return x + y - 3; }
     assert!(init.contains("cl_impl_anfinitnestedowned_size("), "{init}");
     assert!(init.contains("FreeString("), "{init}");
 }
+
+/// IR initializer move facts stay attached to the binding whose expression
+/// spans the move, including branch-local and post-store moves.
+#[test]
+fn should_attach_span_matched_initializer_move_facts() {
+    let source = r#"module impl.anfinitmovefacts2;
+import { String, stringOf } from std.text;
+struct Box { v: String; }
+func mkBox(): Box { return Box { v: stringOf("x") }; }
+func consume(take xs: String): i32 { return i32(len(xs)); }
+let c: bool = true;
+let g: str = mkBox().v;
+let h: i32 = consume(c ? stringOf("a") : stringOf("bb"));
+func main(): i32 { return i32(len(g)) + h - 3; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let plan = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
+        let find = |global: &str| {
+            plan.initializers()
+                .iter()
+                .find(|plan| plan.module == "impl.anfinitmovefacts2" && plan.global == global)
+                .expect("the initializer plan exists")
+        };
+        let g = find("g");
+        assert!(
+            g.moves().next().is_some(),
+            "the post-store member move stays attached to g"
+        );
+        let h = find("h");
+        assert!(
+            h.moves().next().is_some(),
+            "the branch-local take moves stay attached to h"
+        );
+        for fact in g.moves().chain(h.moves()) {
+            assert_eq!(find(if fact.slot.as_ref().is_some_and(|slot| slot.global == "g") { "g" } else { "h" }).move_at(fact.occurrence, fact.slot.as_ref()), Some(fact));
+        }
+    });
+}

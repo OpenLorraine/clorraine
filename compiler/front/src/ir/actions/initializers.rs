@@ -493,13 +493,18 @@ pub(super) fn plan(
 }
 
 /// Collects move facts from the IR initializer bodies that were lowered
-/// for migrated modules. Each move statement before a global store belongs
-/// to that global's initializer plan and is keyed by the root occurrence
-/// (zero) and a synthetic slot numbered in move order.
+/// for migrated modules. Each move statement belongs to the global binding
+/// whose initializer expression shares its source span, so branch-local and
+/// post-store moves stay attached to the right binding; facts are keyed by
+/// the root occurrence (zero) and a synthetic slot numbered in move order.
 fn initializer_ir_moves(
     ownership: &OwnershipOutput,
 ) -> BTreeMap<(String, String), BTreeMap<(u32, Option<SlotId>), InitMove>> {
     use crate::ir::{PlaceBase, Statement, Value, ValueKind};
+    use crate::span::FileId;
+
+    type SpanKey = (FileId, u32, u32);
+    type MoveParts = (MoveSource, Vec<MoveSource>, MoveStrategy);
 
     fn source_of_value(value: &Value) -> Option<MoveSource> {
         match &value.kind {
@@ -509,45 +514,55 @@ fn initializer_ir_moves(
         }
     }
 
+    fn span_key(span: Span) -> SpanKey {
+        (span.file, span.start, span.end)
+    }
+
     let mut result: BTreeMap<(String, String), BTreeMap<(u32, Option<SlotId>), InitMove>> =
         BTreeMap::new();
     for (module, function) in &ownership.initializer_functions {
-        let mut pending: Vec<(MoveSource, Vec<MoveSource>, MoveStrategy)> = Vec::new();
-        let mut per_global: BTreeMap<String, Vec<(MoveSource, Vec<MoveSource>, MoveStrategy)>> =
-            BTreeMap::new();
+        let mut moves_by_span: Vec<(SpanKey, Vec<MoveParts>)> = Vec::new();
+        let mut stores: Vec<(String, SpanKey)> = Vec::new();
         for block in &function.blocks {
             for instr in &block.statements {
+                let key = span_key(instr.span);
+                let push_move = |parts: MoveParts, moves_by_span: &mut Vec<(SpanKey, Vec<MoveParts>)>| {
+                    if let Some((_, list)) = moves_by_span.iter_mut().find(|(known, _)| *known == key) {
+                        list.push(parts);
+                    } else {
+                        moves_by_span.push((key, vec![parts]));
+                    }
+                };
                 match &instr.statement {
                     Statement::MoveOut { place } => {
                         let source = MoveSource::Place(place.clone());
-                        pending.push((source.clone(), vec![source], MoveStrategy::Direct));
+                        push_move((source.clone(), vec![source], MoveStrategy::Direct), &mut moves_by_span);
                     }
                     Statement::MoveOutValue { value } => {
                         if let Some(source) = source_of_value(value) {
-                            pending.push((source.clone(), vec![source], MoveStrategy::Direct));
+                            push_move((source.clone(), vec![source], MoveStrategy::Direct), &mut moves_by_span);
                         }
                     }
                     Statement::Move { source, .. } => {
                         let source = MoveSource::Place(source.clone());
-                        pending.push((source.clone(), vec![source], MoveStrategy::CopyThenEmpty));
+                        push_move((source.clone(), vec![source], MoveStrategy::CopyThenEmpty), &mut moves_by_span);
                     }
                     Statement::Assign { target, .. }
                         if matches!(&target.base, PlaceBase::Global(id) if id.module == *module) =>
                     {
                         if let PlaceBase::Global(id) = &target.base {
-                            if !pending.is_empty() {
-                                per_global
-                                    .entry(id.name.clone())
-                                    .or_default()
-                                    .append(&mut pending);
-                            }
+                            stores.push((id.name.clone(), key));
                         }
                     }
                     _ => {}
                 }
             }
         }
-        for (global, moves) in per_global {
+        for (global, key) in stores {
+            let Some(position) = moves_by_span.iter().position(|(known, _)| *known == key) else {
+                continue;
+            };
+            let (_, moves) = moves_by_span.remove(position);
             let mut facts = BTreeMap::new();
             for (index, (source, empties, strategy)) in moves.into_iter().enumerate() {
                 let slot = SlotId {
