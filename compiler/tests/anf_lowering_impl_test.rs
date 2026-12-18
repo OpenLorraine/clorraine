@@ -3609,6 +3609,53 @@ func main(): i32 { return 0; }
     });
 }
 
+/// Planned synchronous hook wrappers carry the wrapper, callback and closure
+/// facts the backend emits without reading ownership records.
+#[test]
+fn should_plan_synchronous_hook_wrappers_and_callbacks() {
+    let source = r#"module impl.anfhookplan;
+ffi lib { func apply(borrow cb: func(i32): i32, value: i32): i32; }
+func demo(): i32 {
+    let n: i32 = 1;
+    return apply([n] (x: i32) => x + n, 1);
+}
+func main(): i32 { return demo() - 2; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let plan = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
+        assert_eq!(ownership.hook_wrappers.len(), 1, "one capturing hook wrapper");
+        let wrapper = &ownership.hook_wrappers[0];
+        assert_eq!(plan.hooks().len(), 1, "the plan carries the hook wrapper");
+        let hook = &plan.hooks()[0];
+        assert_eq!(hook.name, wrapper.name);
+        assert_eq!(hook.callee, wrapper.callee);
+        assert_eq!(hook.params, wrapper.params);
+        assert_eq!(hook.modes, wrapper.modes);
+        assert_eq!(hook.returns, wrapper.returns);
+        assert_eq!(hook.callbacks.len(), 1);
+        assert_eq!(hook.callbacks[0].arg, wrapper.callbacks[0].arg);
+        assert_eq!(hook.callbacks[0].hook_id, wrapper.callbacks[0].hook_id);
+        assert_eq!(hook.callbacks[0].closure, wrapper.callbacks[0].closure);
+        assert_eq!(
+            plan.for_backend().hooks().len(),
+            1,
+            "the backend view exposes the planned hooks"
+        );
+    });
+}
+
 /// IR initializer move facts stay attached to the binding whose expression
 /// spans the move, including branch-local and post-store moves.
 #[test]

@@ -305,7 +305,7 @@ impl<'a> Emitter<'a> {
         // A synchronous hook's trampoline and wrapper are used from the body
         // that writes the call, so both need a prototype before the bodies.
         let mut hook_trampolines = BTreeSet::new();
-        for wrapper in self.ownership.hook_wrappers() {
+        for wrapper in self.hooks() {
             for callback in &wrapper.callbacks {
                 if hook_trampolines.insert(callback.hook_id) {
                     lines.push(format!(
@@ -315,7 +315,7 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        for wrapper in self.ownership.hook_wrappers() {
+        for wrapper in self.hooks() {
             let signature = self.ffi_function_declarator(
                 &wrapper.returns,
                 self.hook_wrapper_params(wrapper),

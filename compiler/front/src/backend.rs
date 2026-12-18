@@ -160,7 +160,8 @@ impl<'a> Ownership<'a> {
         self.0.monomorphization.lifted_specializations()
     }
 
-    /// The hook wrappers to emit.
+    /// The lowered hook wrappers the action planner copies into its hook
+    /// plans.
     pub fn hook_wrappers(&self) -> &'a [own::HookWrapper] {
         &self.0.hook_wrappers
     }
@@ -407,6 +408,8 @@ pub fn text_form(ty: &crate::types::Ty) -> crate::ir::TextForm {
     pub use crate::ir::actions::InitSave;
     pub use crate::ir::actions::InitSlot;
     pub use crate::ir::actions::InitializerPlan;
+    pub use crate::ir::actions::CallbackPlan;
+    pub use crate::ir::actions::HookPlan;
     pub use crate::ir::actions::MoveStrategy;
     pub use crate::ir::actions::MoveSource;
     pub use crate::ir::actions::InitMove;

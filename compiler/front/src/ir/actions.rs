@@ -21,6 +21,7 @@ mod checks;
 mod conditionals;
 mod discards;
 mod exits;
+mod hooks;
 mod initializers;
 mod lower;
 mod moves;
@@ -36,6 +37,7 @@ use std::fmt;
 pub use checks::PlannedCheck;
 pub use conditionals::{deepest_field, field_work_position, FieldRange};
 pub use moves::{AliasCapture, ConditionalForm, DiscardForm, InitMove, MovePlan, MoveSource, MoveStrategy};
+pub use hooks::{CallbackPlan, HookPlan};
 pub use initializers::{CallKind, InitCall, InitClear, InitEmptying, InitPin, InitSave, InitSlot, InitializerPlan, Occurrence, SlotId, SlotKind, SlotOrigin};
 pub use recipes::{Deleter, HelperFamily, HelperKey, Recipe, RecipeId, RecipeKind};
 pub use view::{HelperRef, OwnedPlan, PlanView, RecipeView};
@@ -629,6 +631,7 @@ pub struct ActionPlan {
     helpers: Vec<HelperKey>,
     boxes: Vec<RecipeId>,
     forms: ParameterForms,
+    hooks: Vec<HookPlan>,
 }
 
 impl ActionPlan {
@@ -725,6 +728,11 @@ impl ActionPlan {
     /// element by the box recipe's element recipe.
     pub fn box_helpers(&self) -> &[RecipeId] {
         &self.boxes
+    }
+
+    /// The planned synchronous FFI hook wrappers, in lowering order.
+    pub fn hooks(&self) -> &[HookPlan] {
+        &self.hooks
     }
 }
 
@@ -877,6 +885,26 @@ pub fn plan(
         lower::lower_body(graph, &body, &mut body_plan)?;
         initializer_bodies.insert(module.clone(), body_plan);
     }
+    let hooks: Vec<HookPlan> = ownership
+        .hook_wrappers
+        .iter()
+        .map(|wrapper| HookPlan {
+            name: wrapper.name.clone(),
+            callee: wrapper.callee.clone(),
+            params: wrapper.params.clone(),
+            modes: wrapper.modes.clone(),
+            returns: wrapper.returns.clone(),
+            callbacks: wrapper
+                .callbacks
+                .iter()
+                .map(|callback| CallbackPlan {
+                    arg: callback.arg,
+                    closure: callback.closure.clone(),
+                    hook_id: callback.hook_id,
+                })
+                .collect(),
+        })
+        .collect();
     Ok(ActionPlan {
         bodies,
         initializer_bodies,
@@ -886,6 +914,7 @@ pub fn plan(
         helpers: table.helpers,
         boxes,
         forms,
+        hooks,
     })
 }
 

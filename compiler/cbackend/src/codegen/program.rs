@@ -261,7 +261,7 @@ impl<'a> Emitter<'a> {
         for emission in self.lifted_emissions() {
             symbols.insert(emission.symbol());
         }
-        let wrappers = self.ownership.hook_wrappers();
+        let wrappers = self.hooks();
         if !wrappers.is_empty() {
             for name in ["cl_hook_env_top", "cl_hook_env_push", "cl_hook_env_pop", "cl_hook_env_find"] {
                 symbols.insert(name.to_owned());

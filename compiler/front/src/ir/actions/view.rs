@@ -8,7 +8,7 @@
 //! up how, or whether, a type is released: it spells only what the plan
 //! names.
 
-use super::{ActionPlan, BodyPlan, HelperFamily, HelperKey, InitializerPlan, ParameterForms, Recipe, RecipeId, RecipeKind, SlotId};
+use super::{ActionPlan, BodyPlan, HelperFamily, HelperKey, HookPlan, InitializerPlan, ParameterForms, Recipe, RecipeId, RecipeKind, SlotId};
 use crate::types::Ty;
 
 /// A program's plan as the backend reads it.
@@ -61,6 +61,11 @@ impl<'a> PlanView<'a> {
     /// The box recipe of every boxed element type the program names.
     pub fn box_helpers(&self) -> &'a [RecipeId] {
         self.0.box_helpers()
+    }
+
+    /// The planned synchronous FFI hook wrappers, in lowering order.
+    pub fn hooks(&self) -> &'a [HookPlan] {
+        self.0.hooks()
     }
 }
 

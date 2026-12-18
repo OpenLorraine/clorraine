@@ -3,9 +3,8 @@
 use std::collections::BTreeSet;
 
 use clc_front::backend::ir::{
-    ConcreteBody, Origin,
+    CallbackPlan, ConcreteBody, HookPlan, Origin,
 };
-use clc_front::backend::own::{HookCallback, HookWrapper};
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::super::types::{
@@ -39,7 +38,7 @@ impl<'a> Emitter<'a> {
     /// wrapper per hook call site. Both are `static`: they are reached only
     /// through the generated call, never by name from another unit.
     pub(in crate::codegen) fn emit_hook_support(&mut self) {
-        let wrappers = self.ownership.hook_wrappers();
+        let wrappers = self.hooks();
         if wrappers.is_empty() {
             return;
         }
@@ -103,7 +102,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// The C symbol of one callback trampoline.
-    pub(super) fn hook_trampoline_symbol(&self, callback: &HookCallback) -> String {
+    pub(super) fn hook_trampoline_symbol(&self, callback: &CallbackPlan) -> String {
         format!("cl_hooktramp_{}", callback.hook_id)
     }
 
@@ -115,7 +114,7 @@ impl<'a> Emitter<'a> {
     /// ABI-compatible; on m68k `LONG` and `i32` are distinct C spellings of
     /// the same width, and only the ABI spelling converts to the hook's
     /// function-pointer type without a warning.
-    pub(super) fn hook_trampoline_signature(&self, callback: &HookCallback) -> String {
+    pub(super) fn hook_trampoline_signature(&self, callback: &CallbackPlan) -> String {
         let closure = &callback.closure;
         let params: Vec<String> = closure
             .params
@@ -131,7 +130,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// Writes the trampoline that finds its environment and calls the lambda.
-    pub(super) fn emit_hook_trampoline(&mut self, callback: &HookCallback) {
+    pub(super) fn emit_hook_trampoline(&mut self, callback: &CallbackPlan) {
         let signature = self.hook_trampoline_signature(callback);
         self.emit_lambda_line_directive(callback.closure.id);
         self.push(&format!("static {signature}"));
@@ -198,7 +197,7 @@ impl<'a> Emitter<'a> {
     /// The original `ffi` parameters keep their ABI spelling, so the wrapper
     /// forwards exactly what the C prototype expects. Each callback adds one
     /// pointer to its generated environment struct.
-    pub(super) fn hook_wrapper_params(&self, wrapper: &HookWrapper) -> Vec<String> {
+    pub(super) fn hook_wrapper_params(&self, wrapper: &HookPlan) -> Vec<String> {
         let mut params: Vec<String> = wrapper
             .params
             .iter()
@@ -215,7 +214,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// Writes one wrapper that installs the callback environments and forwards.
-    pub(super) fn emit_hook_wrapper(&mut self, wrapper: &HookWrapper) {
+    pub(super) fn emit_hook_wrapper(&mut self, wrapper: &HookPlan) {
         let signature =
             self.ffi_function_declarator(&wrapper.returns, self.hook_wrapper_params(wrapper), &wrapper.name);
         if let Some(callback) = wrapper.callbacks.first() {

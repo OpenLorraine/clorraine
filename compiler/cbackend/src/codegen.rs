@@ -505,6 +505,11 @@ pub fn emit(
 }
 
 impl<'a> Emitter<'a> {
+    /// The planned synchronous FFI hook wrappers, in lowering order.
+    pub(super) fn hooks(&self) -> &'a [ir::HookPlan] {
+        self.action.map(|plan| plan.hooks()).unwrap_or(&[])
+    }
+
     /// Records the emitter's own symbols for this program, before emission.
     ///
     /// The instance families come from every declared generic function; the

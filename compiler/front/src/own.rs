@@ -115,8 +115,10 @@ pub struct OwnershipOutput {
     /// The generated wrappers that install callback environments around a
     /// synchronous C hook call.
     ///
-    /// Each wrapper is emitted once and called from the hook call site; the
-    /// emitter also uses the record to render the environment extras.
+    /// Each wrapper is emitted once and called from the hook call site. The
+    /// action planner copies these records into its hook plans, which the
+    /// emitter reads to render the declarations, wrapper bodies, and
+    /// environment extras.
     pub hook_wrappers: Vec<HookWrapper>,
     /// True when the program's own code handles a pointer to storage that
     /// can hold a view or a pointer, so unsafe code may keep a lent view
