@@ -15,7 +15,7 @@
 //! longer the one the source reads.
 
 use super::{Invariant, Violation};
-use crate::ir::{Function, PlaceBase, Statement, Terminator, Value, ValueKind, ValuePiece};
+use crate::ir::{Function, PlaceBase, Statement, Terminator, Value, ValueKind, TemplatePart};
 
 /// Checks the argument order of every call in one body.
 pub(super) fn check(function: &str, graph: &Function) -> Result<(), Violation> {
@@ -109,11 +109,11 @@ fn children(value: &Value) -> Vec<&Value> {
         ValueKind::Conditional { condition, then_value, else_value } => vec![condition, then_value, else_value],
         ValueKind::StructLit { fields, .. } => fields.iter().map(|(_, field)| field).collect(),
         ValueKind::ArrayLit { elements, fill } => elements.iter().chain(fill.as_deref()).collect(),
-        ValueKind::Template(pieces) => pieces
+        ValueKind::TemplateBuild(pieces) => pieces
             .iter()
             .filter_map(|piece| match piece {
-                ValuePiece::Literal(_) => None,
-                ValuePiece::Placeholder { value: inner, .. } => Some(inner),
+                TemplatePart::Literal(_) => None,
+                TemplatePart::Placeholder { value: inner, .. } => Some(inner),
             })
             .collect(),
         ValueKind::Intrinsic { args, .. } => args.iter().collect(),

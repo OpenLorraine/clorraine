@@ -7,7 +7,7 @@ use clc_front::backend::ast::{
     TemplatePiece,
 };
 use clc_front::backend::ir::{
-    Origin, Statement, Terminator, Value, ValueKind, ValuePiece,
+    Origin, Statement, Terminator, Value, ValueKind, TemplatePart,
 };
 use clc_front::backend::profile::Profile;
 use clc_front::backend::types::{resolve_ty_folded, Ty};
@@ -521,9 +521,9 @@ impl<'a> Emitter<'a> {
                     self.collect_value_slice_types(fill, subst, found);
                 }
             }
-            ValueKind::Template(pieces) => {
+            ValueKind::TemplateBuild(pieces) => {
                 for piece in pieces {
-                    if let ValuePiece::Placeholder { value: inner, .. } = piece {
+                    if let TemplatePart::Placeholder { value: inner, .. } = piece {
                         self.collect_value_slice_types(inner, subst, found);
                     }
                 }

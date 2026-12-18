@@ -1,7 +1,7 @@
 //! Storage, move, and projected-place queries shared across emission.
 
 
-use clc_front::backend::ir::{Place, Target, PlaceBase, Value, ValueKind, ValuePiece};
+use clc_front::backend::ir::{Place, Target, PlaceBase, Value, ValueKind, TemplatePart};
 use clc_front::backend::ast::UnaryOp;
 
 use super::unread::value_reads_place;
@@ -139,9 +139,9 @@ pub(in crate::codegen) fn value_reads_raw_deref(value: &Value) -> bool {
                 || value_reads_raw_deref(lo)
                 || value_reads_raw_deref(hi)
         }
-        ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
-            ValuePiece::Literal(_) => false,
-            ValuePiece::Placeholder { value: inner, .. } => value_reads_raw_deref(inner),
+        ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
+            TemplatePart::Literal(_) => false,
+            TemplatePart::Placeholder { value: inner, .. } => value_reads_raw_deref(inner),
         }),
         ValueKind::Materialize { value, .. } => value_reads_raw_deref(value),
         ValueKind::ClosureCall { callable, args } => {

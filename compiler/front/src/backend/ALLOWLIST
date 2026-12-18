@@ -35,7 +35,7 @@
 # count variant ir 225
 # count member order 10
 # count member printer 203
-# count member ir 446
+# count member ir 447
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -494,7 +494,7 @@ raw ir backend::ir::Terminator
 raw ir backend::ir::TextForm
 raw ir backend::ir::Value
 raw ir backend::ir::ValueKind
-raw ir backend::ir::ValuePiece
+raw ir backend::ir::TemplatePart
 variant ir backend::ir::MoveStrategy::Saved
 variant ir backend::ir::MoveStrategy::Direct
 variant ir backend::ir::MoveStrategy::CopyThenEmpty
@@ -605,10 +605,10 @@ variant ir backend::ir::ValueKind::SliceView
 variant ir backend::ir::ValueKind::Str
 variant ir backend::ir::ValueKind::StructLit
 variant ir backend::ir::ValueKind::Temp
-variant ir backend::ir::ValueKind::Template
+variant ir backend::ir::ValueKind::TemplateBuild
 variant ir backend::ir::ValueKind::Unary
-variant ir backend::ir::ValuePiece::Literal
-variant ir backend::ir::ValuePiece::Placeholder
+variant ir backend::ir::TemplatePart::Literal
+variant ir backend::ir::TemplatePart::Placeholder
 variant ir backend::ir::CaptureKind::Copy
 variant ir backend::ir::CaptureKind::ReadOnlyBorrow
 variant ir backend::ir::CaptureKind::WriteBorrow
@@ -770,8 +770,9 @@ member ir backend::ir::ValueKind::StructLit::fields
 member ir backend::ir::ValueKind::StructLit::name
 member ir backend::ir::ValueKind::Unary::op
 member ir backend::ir::ValueKind::Unary::operand
-member ir backend::ir::ValuePiece::Placeholder::owned
-member ir backend::ir::ValuePiece::Placeholder::value
+member ir backend::ir::TemplatePart::Placeholder::owned
+member ir backend::ir::TemplatePart::Placeholder::value
+member ir backend::ir::TemplatePart::Placeholder::form
 
 raw printer backend::load::Decl
 raw printer backend::load::DeclKind

@@ -129,7 +129,7 @@ impl<'a> Emitter<'a> {
                 self.struct_literal(&self.substitute(&value.ty), name, fields)
             }
             ValueKind::ArrayLit { elements, fill } => self.array_literal(&self.substitute(&value.ty), elements, fill),
-            ValueKind::Template(pieces) => self.template(pieces),
+            ValueKind::TemplateBuild(pieces) => self.template(pieces),
             ValueKind::SliceView {
                 source,
                 lo,

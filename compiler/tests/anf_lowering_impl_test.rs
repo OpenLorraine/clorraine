@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use clc::analysis::{analyze, Mode, SourceFile};
 use clc::ir::actions::{self, PlannedCheck};
 use clc::ir::concrete;
-use clc::ir::{Value, ValueKind, ValuePiece};
+use clc::ir::{Value, ValueKind, TemplatePart};
 use clc::profile::Profile;
 
 /// A program with a runtime index, an integer division, and a float cast.
@@ -83,9 +83,9 @@ fn has_effect(value: &Value) -> bool {
         ValueKind::ArrayLit { elements, fill } => {
             elements.iter().any(has_effect) || fill.as_deref().is_some_and(has_effect)
         }
-        ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
-            ValuePiece::Literal(_) => false,
-            ValuePiece::Placeholder { value, .. } => has_effect(value),
+        ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
+            TemplatePart::Literal(_) => false,
+            TemplatePart::Placeholder { value, .. } => has_effect(value),
         }),
         ValueKind::Intrinsic { args, .. } => args.iter().any(has_effect),
         ValueKind::Len { value, .. } => has_effect(value),
@@ -587,6 +587,109 @@ func main(): i32 {
         }
         assert_eq!(sentinels, 0, "the $text sentinel is removed from IR");
         assert!(planned >= 2, "the direct and generic text calls are planned");
+    });
+}
+
+/// Templates lower to explicit `TemplateBuild` parts whose placeholder
+/// conversion forms are planned per concrete instance.
+#[test]
+fn should_lower_templates_to_planned_template_build_parts() {
+    let source = r#"module impl.anftemplatebuild;
+import { String } from std.text;
+func describe<T>(x: T): String { return $"{x}"; }
+func plain(n: i32): String { return $"n={n}"; }
+func main(): i32 {
+    let a: String = describe<i32>(1);
+    let b: String = plain(2);
+    return i32(len(a)) + i32(len(b));
+}
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let plan = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
+        let describe = ownership
+            .functions
+            .iter()
+            .find(|function| function.name == "describe")
+            .expect("the generic body is lowered");
+        let mut generic_form = None;
+        clc::ir::concrete::for_each_operand(describe, |_, value| {
+            if let ValueKind::TemplateBuild(parts) = &value.kind {
+                for part in parts {
+                    if let clc::ir::TemplatePart::Placeholder { form, .. } = part {
+                        generic_form = Some(form.clone());
+                    }
+                }
+            }
+        });
+        assert_eq!(
+            generic_form,
+            Some(clc::ir::TextForm::Unresolved),
+            "the shared generic body keeps the placeholder unresolved"
+        );
+        let plain = ownership
+            .functions
+            .iter()
+            .find(|function| function.name == "plain")
+            .expect("the plain body is lowered");
+        let mut plain_parts = Vec::new();
+        clc::ir::concrete::for_each_operand(plain, |site, value| {
+            if let ValueKind::TemplateBuild(parts) = &value.kind {
+                assert_eq!(parts.len(), 2, "literal and placeholder parts");
+                assert!(matches!(&parts[0], clc::ir::TemplatePart::Literal(text) if text == "n="));
+                match &parts[1] {
+                    clc::ir::TemplatePart::Placeholder { form, .. } => {
+                        assert_eq!(*form, clc::ir::TextForm::I32);
+                    }
+                    other => panic!("expected a placeholder, got {other:?}"),
+                }
+                let mut placeholder_site = site.clone();
+                placeholder_site.path.push(0);
+                plain_parts.push(placeholder_site);
+            }
+        });
+        assert_eq!(plain_parts.len(), 1, "one template in plain");
+        let body = program
+            .bodies()
+            .iter()
+            .position(|body| matches!(body.origin(), clc::ir::concrete::Origin::Declared { name, .. } if name == "plain"))
+            .expect("the plain body is emitted");
+        assert_eq!(
+            plan.bodies()[body].template_form(&plain_parts[0]),
+            Some(&clc::ir::TextForm::I32),
+            "the body plan records the concrete placeholder form"
+        );
+        let instance = program
+            .bodies()
+            .iter()
+            .position(|body| matches!(body.origin(), clc::ir::concrete::Origin::Instance { name, .. } if name == "describe"))
+            .expect("the generic instance is emitted");
+        let mut instance_forms = 0usize;
+        clc::ir::concrete::for_each_operand(describe, |site, value| {
+            if let ValueKind::TemplateBuild(parts) = &value.kind {
+                let mut placeholder_site = site.clone();
+                placeholder_site.path.push(0);
+                assert!(parts.iter().any(|part| matches!(part, clc::ir::TemplatePart::Placeholder { .. })));
+                assert_eq!(
+                    plan.bodies()[instance].template_form(&placeholder_site),
+                    Some(&clc::ir::TextForm::StringCopy),
+                    "the generic placeholder copies its text conversion"
+                );
+                instance_forms += 1;
+            }
+        });
+        assert_eq!(instance_forms, 1, "one generic template body");
     });
 }
 
@@ -1378,7 +1481,7 @@ func main(): i32 { return i32(len(text)); }
         assert!(entry.statements.iter().any(|instr| matches!(
             &instr.statement,
             clc::ir::Statement::Assign { value, .. }
-                if matches!(value.kind, ValueKind::Template(_))
+                if matches!(value.kind, ValueKind::TemplateBuild(_))
         )));
     });
     let scratch = ScratchDir::new("initplaceholder");
@@ -1560,7 +1663,7 @@ func main(): i32 { return i32(len(label)); }
         assert!(all.iter().any(|statement| matches!(
             statement,
             clc::ir::Statement::Assign { value, .. }
-                if matches!(value.kind, ValueKind::Template(_))
+                if matches!(value.kind, ValueKind::TemplateBuild(_))
         )));
         assert!(all.iter().any(|statement| matches!(
             statement,

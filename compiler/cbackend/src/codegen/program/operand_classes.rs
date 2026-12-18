@@ -5,7 +5,7 @@ use clc_front::backend::ast::{
     BinaryOp, UnaryOp,
 };
 use clc_front::backend::ir::{
-    Place, PlaceBase, Projection, Value, ValueKind, ValuePiece,
+    Place, PlaceBase, Projection, Value, ValueKind, TemplatePart,
 };
 use clc_front::backend::own::OperandClass;
 use clc_front::backend::types::{Ty, TyKind};
@@ -120,7 +120,7 @@ impl<'a> Emitter<'a> {
             | ValueKind::SliceView { .. }
             | ValueKind::Call { .. }
             | ValueKind::ClosureCall { .. }
-            | ValueKind::Template(_)
+            | ValueKind::TemplateBuild(_)
             | ValueKind::Materialize { .. }
             | ValueKind::DiscardThen { .. } => Effect,
             ValueKind::Temp(_) | ValueKind::Aggregate => Read,
@@ -242,9 +242,9 @@ impl<'a> Emitter<'a> {
                 .iter()
                 .chain(fill.as_deref())
                 .any(|element| self.init_value_emits_check(element)),
-            ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
-                ValuePiece::Placeholder { value, .. } => self.init_value_emits_check(value),
-                ValuePiece::Literal(_) => false,
+            ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
+                TemplatePart::Placeholder { value, .. } => self.init_value_emits_check(value),
+                TemplatePart::Literal(_) => false,
             }),
             _ => false,
         }

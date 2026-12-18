@@ -6,7 +6,7 @@ use clc_front::backend::ast::{
     TemplatePiece,
 };
 use clc_front::backend::ir::{
-    GlobalId, Place, PlaceBase, Projection, Value, ValueKind, ValuePiece,
+    GlobalId, Place, PlaceBase, Projection, Value, ValueKind, TemplatePart,
 };
 use clc_front::backend::load::Module;
 use clc_front::backend::types::Ty;
@@ -341,17 +341,20 @@ impl<'a> Emitter<'a> {
                         .collect();
                     ValueKind::Str(text)
                 } else {
-                    ValueKind::Template(
+                    ValueKind::TemplateBuild(
                         pieces
                             .iter()
                             .map(|piece| match piece {
                                 TemplatePiece::Literal(bytes) => {
-                                    ValuePiece::Literal(String::from_utf8_lossy(bytes).into_owned())
+                                    TemplatePart::Literal(String::from_utf8_lossy(bytes).into_owned())
                                 }
                                 TemplatePiece::Placeholder(inner) => {
-                                    ValuePiece::Placeholder {
-                                        value: self.lower_global(module, inner),
+                                    let value = self.lower_global(module, inner);
+                                    let form = clc_front::backend::ir::TextForm::for_type(&value.ty);
+                                    TemplatePart::Placeholder {
+                                        value,
                                         owned: false,
+                                        form,
                                     }
                                 }
                             })

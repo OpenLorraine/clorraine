@@ -12,7 +12,7 @@
 use crate::ast::{Mode, UnaryOp};
 use crate::types::TyKind;
 
-use super::{Place, Projection, Value, ValueKind, ValuePiece};
+use super::{Place, Projection, Value, ValueKind, TemplatePart};
 
 /// The facts [`arm_may_modify`] reads from its caller.
 pub struct ModifyFacts<'f> {
@@ -262,11 +262,11 @@ fn children(value: &Value) -> Vec<&Value> {
         } => vec![condition, then_value, else_value],
         ValueKind::StructLit { fields, .. } => fields.iter().map(|(_, field)| field).collect(),
         ValueKind::ArrayLit { elements, fill } => elements.iter().chain(fill.as_deref()).collect(),
-        ValueKind::Template(pieces) => pieces
+        ValueKind::TemplateBuild(pieces) => pieces
             .iter()
             .filter_map(|piece| match piece {
-                ValuePiece::Literal(_) => None,
-                ValuePiece::Placeholder { value: inner, .. } => Some(inner),
+                TemplatePart::Literal(_) => None,
+                TemplatePart::Placeholder { value: inner, .. } => Some(inner),
             })
             .collect(),
         ValueKind::Intrinsic { args, .. } => args.iter().collect(),

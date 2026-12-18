@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use crate::ast::{Arg, Block, Expr, ExprKind, Item, Mode, Stmt, StructDecl, Type, TypeParam};
 use crate::ir::{
     CopyObligation, Function, Instance, LiftedSpecialization, Monomorphization, Projection,
-    Statement, StructInstance, Terminator, Value, ValueKind, ValuePiece,
+    Statement, StructInstance, Terminator, Value, ValueKind, TemplatePart,
 };
 use crate::load::Loaded;
 use crate::sema::SemaOutput;
@@ -1007,9 +1007,9 @@ fn value_mentions_type_param(value: &Value) -> bool {
                     .as_deref()
                     .is_some_and(value_mentions_type_param)
         }
-        ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
-            ValuePiece::Literal(_) => false,
-            ValuePiece::Placeholder { value, .. } => value_mentions_type_param(value),
+        ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
+            TemplatePart::Literal(_) => false,
+            TemplatePart::Placeholder { value, .. } => value_mentions_type_param(value),
         }),
         ValueKind::Len { value, form } => {
             *form == crate::ir::LenForm::Unresolved || value_mentions_type_param(value)
@@ -1568,9 +1568,9 @@ fn walk_value(
                 walk_value(fill, bindings, function, program, sema, mono, enclosing);
             }
         }
-        ValueKind::Template(pieces) => {
+        ValueKind::TemplateBuild(pieces) => {
             for piece in pieces {
-                if let crate::ir::ValuePiece::Placeholder { value: inner, .. } = piece {
+                if let crate::ir::TemplatePart::Placeholder { value: inner, .. } = piece {
                     walk_value(inner, bindings, function, program, sema, mono, enclosing);
                 }
             }

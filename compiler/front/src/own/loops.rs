@@ -6,7 +6,7 @@
 //! walk lowers the loop into the typed control-flow IR.
 
 use super::*;
-use crate::ir::ValuePiece;
+use crate::ir::TemplatePart;
 
 mod for_in;
 mod shape;
@@ -623,9 +623,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.materialize_owned_calls(fill);
                 }
             }
-            ValueKind::Template(pieces) => {
+            ValueKind::TemplateBuild(pieces) => {
                 for piece in pieces {
-                    if let ValuePiece::Placeholder { value: inner, .. } = piece {
+                    if let TemplatePart::Placeholder { value: inner, .. } = piece {
                         self.materialize_owned_calls(inner);
                     }
                 }

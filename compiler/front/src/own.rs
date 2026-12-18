@@ -29,7 +29,7 @@ use crate::diag::{Diagnostic, Diagnostics};
 use crate::ffi::{self, UnsafeOp};
 use crate::ir::{
     self, BlockId, BranchShape, Builder, LoopKind, Place, Release, Statement, Terminator, Value,
-    ValueKind, ValuePiece,
+    ValueKind, TemplatePart,
 };
 use crate::load::Loaded;
 use crate::sema::SemaOutput;

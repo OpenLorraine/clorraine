@@ -1770,9 +1770,9 @@ fn check_value_fills(
                 check_value_fills(fill, params, args, sema, span, diagnostics);
             }
         }
-        ValueKind::Template(pieces) => {
+        ValueKind::TemplateBuild(pieces) => {
             for piece in pieces {
-                if let crate::ir::ValuePiece::Placeholder { value: inner, .. } = piece {
+                if let crate::ir::TemplatePart::Placeholder { value: inner, .. } = piece {
                     check_value_fills(inner, params, args, sema, span, diagnostics);
                 }
             }

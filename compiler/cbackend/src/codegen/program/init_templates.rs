@@ -3,7 +3,7 @@
 
 use clc_front::backend::ast::BinaryOp;
 use clc_front::backend::ir::{
-    Value, ValueKind, ValuePiece,
+    Value, ValueKind, TemplatePart,
 };
 use clc_front::backend::types::{Ty, TyKind};
 
@@ -232,11 +232,11 @@ impl<'a> Emitter<'a> {
                         .is_some_and(|fill| self.init_value_needs_materialization(fill))
                     || self.fixed_literal_needs_pins(value)
             }
-            ValueKind::Template(pieces) => {
+            ValueKind::TemplateBuild(pieces) => {
                 self.init_result_needs_binding(&value)
                     || pieces.iter().any(|piece| match piece {
-                        ValuePiece::Literal(_) => false,
-                        ValuePiece::Placeholder { value: inner, .. } => {
+                        TemplatePart::Literal(_) => false,
+                        TemplatePart::Placeholder { value: inner, .. } => {
                             self.init_value_needs_materialization(inner)
                         }
                     })

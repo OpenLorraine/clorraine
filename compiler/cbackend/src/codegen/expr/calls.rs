@@ -1,6 +1,6 @@
 //! Calls, closures, templates, and array and struct literal rendering.
 
-use clc_front::backend::ir::{CaptureKind, OperandSite, Place, Statement, TextForm, Value, ValueKind, ValuePiece};
+use clc_front::backend::ir::{CaptureKind, OperandSite, Place, Statement, TextForm, Value, ValueKind, TemplatePart};
 use clc_front::backend::types::{FuncParam, FuncTy, Ty, TyKind};
 
 use super::super::render::escape_c_string;
@@ -417,26 +417,24 @@ impl<'a> Emitter<'a> {
     /// previous lowering. A `float` keeps the documented `%g` conversion and
     /// its one temporary. Any other formattable type falls back to the
     /// explicit converter.
-    pub(super) fn template(&self, pieces: &[ValuePiece]) -> String {
+    pub(super) fn template(&self, pieces: &[TemplatePart]) -> String {
         let mut parts: Vec<String> = Vec::new();
         for piece in pieces {
             match piece {
-                ValuePiece::Literal(text) if text.is_empty() => {}
-                ValuePiece::Literal(text) => parts.push(format!(
+                TemplatePart::Literal(text) if text.is_empty() => {}
+                TemplatePart::Literal(text) => parts.push(format!(
                     "cl_str_part_bytes((const u8 *){}, {}u)",
                     escape_c_string(text.as_bytes()),
                     text.len()
                 )),
-                ValuePiece::Placeholder { value: inner, owned } => {
+                TemplatePart::Placeholder { value: inner, owned, form } => {
                     let form = self
                         .body_plan
                         .and_then(|plan| {
                             let site = self.sites.site(inner)?;
                             plan.template_form(site).cloned()
                         })
-                        .unwrap_or_else(|| {
-                            clc_front::backend::ir::text_form(&self.substitute(&inner.ty))
-                        });
+                        .unwrap_or_else(|| form.clone());
                     let value = self.value(inner);
                     let part = match form {
                         TextForm::Str => format!(

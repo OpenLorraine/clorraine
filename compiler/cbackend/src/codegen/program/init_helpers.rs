@@ -292,7 +292,7 @@ pub(in crate::codegen) fn init_operand_is_pure(value: &Value) -> bool {
         | ValueKind::Intrinsic { .. }
         | ValueKind::RawView { .. }
         | ValueKind::SliceView { .. }
-        | ValueKind::Template(_)
+        | ValueKind::TemplateBuild(_)
         | ValueKind::ClosureCall { .. }
         | ValueKind::Materialize { .. } => false,
         ValueKind::Closure { captures, .. } => captures.iter().all(init_operand_is_pure),

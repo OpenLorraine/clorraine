@@ -417,8 +417,8 @@ pub enum ValueKind {
         /// The value every remaining element takes, when a fill is written.
         fill: Option<Box<Value>>,
     },
-    /// A template string with its literal and placeholder pieces.
-    Template(Vec<ValuePiece>),
+    /// A planned template build with its literal and placeholder parts.
+    TemplateBuild(Vec<TemplatePart>),
     /// The length of a value, with the concrete C spelling decided by its form.
     Len {
         /// The operand whose length is read.
@@ -570,12 +570,12 @@ pub enum ValueKind {
     },
 }
 
-/// One piece of a template string.
+/// One part of a planned template build.
 #[derive(Clone, Debug)]
-pub enum ValuePiece {
+pub enum TemplatePart {
     /// Literal text between placeholders.
     Literal(String),
-    /// A `{...}` placeholder and its lowered value.
+    /// A `{...}` placeholder, its value, and its planned text conversion.
     Placeholder {
         /// The lowered placeholder value.
         value: Value,
@@ -583,6 +583,8 @@ pub enum ValuePiece {
         /// placeholder's source position. The part builder adopts such a
         /// value; a raw `String`/`str` piece keeps the defensive copy.
         owned: bool,
+        /// The concrete conversion form chosen for the placeholder.
+        form: TextForm,
     },
 }
 

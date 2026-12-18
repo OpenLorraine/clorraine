@@ -6,7 +6,7 @@
 //! They read the graph only, never a concrete type.
 
 use crate::ast::UnaryOp;
-use crate::ir::{Place, PlaceBase, Value, ValueKind, ValuePiece};
+use crate::ir::{Place, PlaceBase, Value, ValueKind, TemplatePart};
 use crate::types::TyKind;
 
 /// True when a value is a projection chain rooted at a raw dereference, so a
@@ -80,9 +80,9 @@ pub(super) fn value_reads_raw_deref(value: &Value) -> bool {
                 || value_reads_raw_deref(hi)
         }
         ValueKind::IsNaN(inner) => value_reads_raw_deref(inner),
-        ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
-            ValuePiece::Literal(_) => false,
-            ValuePiece::Placeholder { value: inner, .. } => value_reads_raw_deref(inner),
+        ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
+            TemplatePart::Literal(_) => false,
+            TemplatePart::Placeholder { value: inner, .. } => value_reads_raw_deref(inner),
         }),
         ValueKind::Materialize { value, .. } => value_reads_raw_deref(value),
         ValueKind::ClosureCall { callable, args } => {
@@ -245,9 +245,9 @@ pub(super) fn value_reads_with(
             elements.iter().any(|element| value_reads_with(element, matches, temps))
                 || fill.as_deref().is_some_and(|fill| value_reads_with(fill, matches, temps))
         }
-        ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
-            ValuePiece::Literal(_) => false,
-            ValuePiece::Placeholder { value: inner, .. } => value_reads_with(inner, matches, temps),
+        ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
+            TemplatePart::Literal(_) => false,
+            TemplatePart::Placeholder { value: inner, .. } => value_reads_with(inner, matches, temps),
         }),
         ValueKind::Call { args, receiver, .. } => {
             receiver

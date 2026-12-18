@@ -314,7 +314,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// scalar keeps its direct part unless it has effects or precedes a later
     /// effect, in which case it is stored at its position. The `owned` flag on
     /// the piece tells the emitter to adopt the copy instead of copying again.
-    pub(super) fn lower_template_pieces(&mut self, pieces: &'a [TemplatePiece]) -> Vec<ValuePiece> {
+    pub(super) fn lower_template_pieces(&mut self, pieces: &'a [TemplatePiece]) -> Vec<TemplatePart> {
         let effectful: Vec<bool> = pieces
             .iter()
             .map(|piece| match piece {
@@ -329,7 +329,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         for (index, piece) in pieces.iter().enumerate() {
             let lowered_piece = match piece {
                 TemplatePiece::Literal(bytes) => {
-                    ValuePiece::Literal(String::from_utf8_lossy(bytes).into_owned())
+                    TemplatePart::Literal(String::from_utf8_lossy(bytes).into_owned())
                 }
                 TemplatePiece::Placeholder(inner) => {
                     let value = self.lower_value(inner);
@@ -337,10 +337,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     // A projection over a fresh root reads through a stable
                     // temporary, so a field or view is not re-evaluated.
                     let value = self.bind_member_receiver(value);
+                    let form = crate::ir::TextForm::for_type(&self.ty(inner));
                     if self.speculative_lowering {
-                        ValuePiece::Placeholder {
+                        TemplatePart::Placeholder {
                             value,
                             owned: false,
+                            form,
                         }
                     } else {
                         let ty = self.ty(inner);
@@ -358,20 +360,23 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             // does not pre-drop a value the builder freed. A
                             // guarded position uses the adopting fill.
                             let copy = self.materialize_adopted_copy(copy);
-                            ValuePiece::Placeholder {
+                            TemplatePart::Placeholder {
                                 value: copy,
                                 owned: true,
+                                form: form.clone(),
                             }
                         } else if effectful[index] || last_effect.is_some_and(|last| index < last)
                         {
-                            ValuePiece::Placeholder {
+                            TemplatePart::Placeholder {
                                 value: self.materialize_scalar_at_position(value),
                                 owned: false,
+                                form: form.clone(),
                             }
                         } else {
-                            ValuePiece::Placeholder {
+                            TemplatePart::Placeholder {
                                 value,
                                 owned: false,
+                                form,
                             }
                         }
                     }

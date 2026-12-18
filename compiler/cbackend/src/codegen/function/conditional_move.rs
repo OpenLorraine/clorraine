@@ -1,7 +1,7 @@
 //! Expression-form conditional moves and consumed arm stores.
 
 
-use clc_front::backend::ir::{Value, ValueKind, ValuePiece};
+use clc_front::backend::ir::{Value, ValueKind, TemplatePart};
 use clc_front::backend::ast::UnaryOp;
 use clc_front::backend::types::Ty;
 
@@ -237,9 +237,9 @@ impl<'a> Emitter<'a> {
                         self.arm_consumes_target_in(fill, target_c, materialized)
                     })
             }
-            ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
-                ValuePiece::Literal(_) => false,
-                ValuePiece::Placeholder { value: inner, .. } => {
+            ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
+                TemplatePart::Literal(_) => false,
+                TemplatePart::Placeholder { value: inner, .. } => {
                     self.arm_consumes_target_in(inner, target_c, materialized)
                 }
             }),
@@ -340,9 +340,9 @@ impl<'a> Emitter<'a> {
                     self.consumed_pointees(fill, out);
                 }
             }
-            ValueKind::Template(pieces) => {
+            ValueKind::TemplateBuild(pieces) => {
                 for piece in pieces {
-                    if let ValuePiece::Placeholder { value: inner, .. } = piece {
+                    if let TemplatePart::Placeholder { value: inner, .. } = piece {
                         self.consumed_pointees(inner, out);
                     }
                 }

@@ -1138,7 +1138,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .collect();
                     ValueKind::Str(text)
                 } else {
-                    ValueKind::Template(self.lower_template_pieces(pieces))
+                    ValueKind::TemplateBuild(self.lower_template_pieces(pieces))
                 }
             }
             ExprKind::Lambda { params, body, .. } => {

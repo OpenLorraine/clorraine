@@ -3,7 +3,7 @@
 
 use clc_front::backend::ast::BinaryOp;
 use clc_front::backend::ir::{
-    Place, PlaceBase, Value, ValueKind, ValuePiece,
+    Place, PlaceBase, Value, ValueKind, TemplatePart,
 };
 use clc_front::backend::own::OperandClass;
 use clc_front::backend::types::Ty;
@@ -705,7 +705,7 @@ impl<'a> Emitter<'a> {
                     _ => walked,
                 }
             }
-            ValueKind::Template(pieces) => {
+            ValueKind::TemplateBuild(pieces) => {
                 // The source-order walk must decide later effects before it
                 // stores an earlier value, so the flags come from the raw
                 // lowered pieces. A String/str placeholder is copied at its own
@@ -714,26 +714,28 @@ impl<'a> Emitter<'a> {
                 let effectful: Vec<bool> = pieces
                     .iter()
                     .map(|piece| match piece {
-                        ValuePiece::Placeholder { value, .. } => !init_operand_is_pure(value),
-                        ValuePiece::Literal(_) => false,
+                        TemplatePart::Placeholder { value, .. } => !init_operand_is_pure(value),
+                        TemplatePart::Literal(_) => false,
                     })
                     .collect();
                 let last_effect = effectful.iter().rposition(|&effect| effect);
-                let walked_pieces: Vec<ValuePiece> = pieces
+                let walked_pieces: Vec<TemplatePart> = pieces
                     .iter()
                     .enumerate()
                     .map(|(index, piece)| match piece {
-                        ValuePiece::Literal(text) => ValuePiece::Literal(text.clone()),
-                        ValuePiece::Placeholder { value: inner, .. } => {
+                        TemplatePart::Literal(text) => TemplatePart::Literal(text.clone()),
+                        TemplatePart::Placeholder { value: inner, .. } => {
                             let walked = self.materialize_init_value(inner, guard);
                             let ty = self.substitute(&walked.ty);
+                            let form = clc_front::backend::ir::TextForm::for_type(&ty);
                             if Self::init_template_is_string_like(&ty) {
                                 let source = self.store_init_template_source(&walked, guard);
                                 let copy = self.init_template_text_copy(source);
                                 let copy = self.materialize_init_template_copy(&copy, guard);
-                                ValuePiece::Placeholder {
+                                TemplatePart::Placeholder {
                                     value: copy,
                                     owned: true,
+                                    form: form.clone(),
                                 }
                             } else if effectful[index]
                                 || last_effect.is_some_and(|last| index < last)
@@ -746,14 +748,16 @@ impl<'a> Emitter<'a> {
                                 } else {
                                     self.store_impure_init_operand(&walked, guard)
                                 };
-                                ValuePiece::Placeholder {
+                                TemplatePart::Placeholder {
                                     value,
                                     owned: false,
+                                    form: form.clone(),
                                 }
                             } else {
-                                ValuePiece::Placeholder {
+                                TemplatePart::Placeholder {
                                     value: walked,
                                     owned: false,
+                                    form,
                                 }
                             }
                         }
@@ -761,7 +765,7 @@ impl<'a> Emitter<'a> {
                     .collect();
                 let walked = rebuilt(
                     value,
-                    ValueKind::Template(walked_pieces),
+                    ValueKind::TemplateBuild(walked_pieces),
                 );
                 // A formatted value owns its buffer; bind it so the release
                 // pass frees it, unless a view destination retains it.

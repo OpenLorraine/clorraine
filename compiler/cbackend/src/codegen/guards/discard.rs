@@ -1,7 +1,7 @@
 //! Guarded value rendering and discarded statement expressions.
 
 use clc_front::backend::ast::BinaryOp;
-use clc_front::backend::ir::{Value, ValueKind, ValuePiece};
+use clc_front::backend::ir::{Value, ValueKind, TemplatePart};
 
 use super::super::Emitter;
 
@@ -190,9 +190,9 @@ impl<'a> Emitter<'a> {
                     self.emit_discard_effects(field);
                 }
             }
-            ValueKind::Template(pieces) => {
+            ValueKind::TemplateBuild(pieces) => {
                 for piece in pieces {
-                    if let ValuePiece::Placeholder { value: inner, .. } = piece {
+                    if let TemplatePart::Placeholder { value: inner, .. } = piece {
                         self.emit_discard_effects(inner);
                     }
                 }
@@ -282,12 +282,12 @@ impl<'a> Emitter<'a> {
                     format!("({})", parts.into_iter().map(|part| format!("(void)({part})")).collect::<Vec<_>>().join(", "))
                 }
             }
-            ValueKind::Template(pieces) => {
+            ValueKind::TemplateBuild(pieces) => {
                 let parts: Vec<String> = pieces
                     .iter()
                     .filter_map(|piece| match piece {
-                        ValuePiece::Literal(_) => None,
-                        ValuePiece::Placeholder { value: inner, .. } => {
+                        TemplatePart::Literal(_) => None,
+                        TemplatePart::Placeholder { value: inner, .. } => {
                             let part = self.discard_expression(inner);
                             (part != "0").then_some(part)
                         }

@@ -1,7 +1,7 @@
 //! Assignment, reassigned-target drops and raw-alias moves.
 
 
-use clc_front::backend::ir::{self, Operation, Place, Target, PlaceBase, Value, ValueKind, ValuePiece};
+use clc_front::backend::ir::{self, Operation, Place, Target, PlaceBase, Value, ValueKind, TemplatePart};
 use clc_front::backend::types::Ty;
 
 use super::super::types::declarator;
@@ -86,9 +86,9 @@ impl<'a> Emitter<'a> {
                         .as_deref()
                         .is_some_and(|fill| self.needs_statement_discard(fill))
             }
-            ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
-                ValuePiece::Literal(_) => false,
-                ValuePiece::Placeholder { value: inner, .. } => self.needs_statement_discard(inner),
+            ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
+                TemplatePart::Literal(_) => false,
+                TemplatePart::Placeholder { value: inner, .. } => self.needs_statement_discard(inner),
             }),
             ValueKind::Materialize { value: inner, .. } => {
                 self.needs_statement_discard(inner)

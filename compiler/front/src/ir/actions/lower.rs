@@ -9,7 +9,7 @@
 
 use super::{BodyPlan, PlanningError};
 use crate::ir::concrete::{for_each_operand, ConcreteBody, OperandSite};
-use crate::ir::{Function, LenForm, SliceForm, TextForm, ValueKind, ValuePiece};
+use crate::ir::{Function, LenForm, SliceForm, TextForm, ValueKind, TemplatePart};
 
 /// Resolves the concrete-instance descriptors of one prepared body into its
 /// plan.
@@ -94,10 +94,10 @@ pub(super) fn lower_body(
                 text_forms.push((site.clone(), TextForm::for_type(&ty)));
             }
         }
-        if let ValueKind::Template(pieces) = &value.kind {
+        if let ValueKind::TemplateBuild(pieces) = &value.kind {
             let mut placeholder = 0u32;
             for piece in pieces {
-                let ValuePiece::Placeholder { value: inner, .. } = piece else {
+                let TemplatePart::Placeholder { value: inner, .. } = piece else {
                     continue;
                 };
                 let mut inner_site = site.clone();

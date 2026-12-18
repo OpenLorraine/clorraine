@@ -7,7 +7,7 @@
 //! owns both spellings and the conditions they share.
 
 use clc_front::backend::ast::BinaryOp;
-use clc_front::backend::ir::{OperandSite, Operation, Target, Value, ValueKind, ValuePiece};
+use clc_front::backend::ir::{OperandSite, Operation, Target, Value, ValueKind, TemplatePart};
 use clc_front::backend::types::Ty;
 
 use super::super::function::ArrayTarget;
@@ -105,9 +105,9 @@ impl<'a> Emitter<'a> {
                     self.emit_guards(fill);
                 }
             }
-            ValueKind::Template(pieces) => {
+            ValueKind::TemplateBuild(pieces) => {
                 for piece in pieces {
-                    if let ValuePiece::Placeholder { value: inner, .. } = piece {
+                    if let TemplatePart::Placeholder { value: inner, .. } = piece {
                         self.emit_guards(inner);
                     }
                 }
@@ -504,9 +504,9 @@ impl<'a> Emitter<'a> {
                     self.emit_conditional_drop_hoists(fill);
                 }
             }
-            ValueKind::Template(pieces) => {
+            ValueKind::TemplateBuild(pieces) => {
                 for piece in pieces {
-                    if let ValuePiece::Placeholder { value: inner, .. } = piece {
+                    if let TemplatePart::Placeholder { value: inner, .. } = piece {
                         self.emit_conditional_drop_hoists(inner);
                     }
                 }
@@ -729,9 +729,9 @@ impl<'a> Emitter<'a> {
                     self.prefill_loop_condition_materializations(fill);
                 }
             }
-            ValueKind::Template(pieces) => {
+            ValueKind::TemplateBuild(pieces) => {
                 for piece in pieces {
-                    if let ValuePiece::Placeholder { value: inner, .. } = piece {
+                    if let TemplatePart::Placeholder { value: inner, .. } = piece {
                         self.prefill_loop_condition_materializations(inner);
                     }
                 }

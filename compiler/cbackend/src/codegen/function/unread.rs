@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use clc_front::backend::ir::{self, Place, Statement, Terminator, Value, ValueKind, ValuePiece};
+use clc_front::backend::ir::{self, Place, Statement, Terminator, Value, ValueKind, TemplatePart};
 use clc_front::backend::types::Ty;
 
 
@@ -162,9 +162,9 @@ pub(in crate::codegen) fn value_reads_with(
                     .as_deref()
                     .is_some_and(|fill| value_reads_with(fill, matches, temps))
         }
-        ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
-            ValuePiece::Literal(_) => false,
-            ValuePiece::Placeholder { value: inner, .. } => value_reads_with(inner, matches, temps),
+        ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
+            TemplatePart::Literal(_) => false,
+            TemplatePart::Placeholder { value: inner, .. } => value_reads_with(inner, matches, temps),
         }),
         ValueKind::Call {
             args, receiver, ..
@@ -306,9 +306,9 @@ pub(in crate::codegen) fn note_value(value: &Value, read: &mut BTreeSet<String>,
                 }
             }
         }
-        ValueKind::Template(pieces) => {
+        ValueKind::TemplateBuild(pieces) => {
             for piece in pieces {
-                if let ValuePiece::Placeholder { value: inner, .. } = piece {
+                if let TemplatePart::Placeholder { value: inner, .. } = piece {
                     note_value(inner, read, null_shape);
                 }
             }

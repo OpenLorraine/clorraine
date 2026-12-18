@@ -10,7 +10,7 @@
 //! without checkable operations keep their compact expression form.
 
 use super::*;
-use crate::ir::ValuePiece;
+use crate::ir::TemplatePart;
 
 impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// Emits explicit planned checks for every checked operation inside a
@@ -401,18 +401,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let fill = fill.map(|fill| Box::new(self.settle_deferred_value(*fill)));
                 Value::new(ty, ValueKind::ArrayLit { elements, fill })
             }
-            ValueKind::Template(pieces) => {
+            ValueKind::TemplateBuild(pieces) => {
                 let pieces = pieces
                     .into_iter()
                     .map(|piece| match piece {
-                        ValuePiece::Literal(text) => ValuePiece::Literal(text),
-                        ValuePiece::Placeholder { value, owned } => ValuePiece::Placeholder {
-                            value: self.settle_deferred_value(value),
-                            owned,
-                        },
+                        TemplatePart::Literal(text) => TemplatePart::Literal(text),
+                        TemplatePart::Placeholder { value, owned, form } => {
+                            TemplatePart::Placeholder {
+                                value: self.settle_deferred_value(value),
+                                owned,
+                                form,
+                            }
+                        }
                     })
                     .collect();
-                Value::new(ty, ValueKind::Template(pieces))
+                Value::new(ty, ValueKind::TemplateBuild(pieces))
             }
             ValueKind::Intrinsic {
                 name,
@@ -749,9 +752,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 elements.iter().any(|element| self.check_work_needs_branch(element))
                     || fill.as_deref().is_some_and(|fill| self.check_work_needs_branch(fill))
             }
-            ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
-                ValuePiece::Literal(_) => false,
-                ValuePiece::Placeholder { value, .. } => self.check_work_needs_branch(value),
+            ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
+                TemplatePart::Literal(_) => false,
+                TemplatePart::Placeholder { value, .. } => self.check_work_needs_branch(value),
             }),
             ValueKind::Intrinsic { args, .. } => {
                 args.iter().any(|arg| self.check_work_needs_branch(arg))
@@ -907,9 +910,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 elements.iter().any(|element| self.split_safe_check_work(element))
                     || fill.as_deref().is_some_and(|fill| self.split_safe_check_work(fill))
             }
-            ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
-                ValuePiece::Literal(_) => false,
-                ValuePiece::Placeholder { value, .. } => self.split_safe_check_work(value),
+            ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
+                TemplatePart::Literal(_) => false,
+                TemplatePart::Placeholder { value, .. } => self.split_safe_check_work(value),
             }),
             ValueKind::IsNaN(inner) => self.split_safe_check_work(inner),
             ValueKind::Materialize { value, value_move_outs, .. } => {

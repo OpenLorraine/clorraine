@@ -377,7 +377,7 @@ pub fn text_form(ty: &crate::types::Ty) -> crate::ir::TextForm {
     pub use crate::ir::Terminator;
     pub use crate::ir::Value;
     pub use crate::ir::ValueKind;
-    pub use crate::ir::ValuePiece;
+    pub use crate::ir::TemplatePart;
     pub use crate::ir::value_has_materialize;
     pub use crate::ir::value_needs_guards;
 

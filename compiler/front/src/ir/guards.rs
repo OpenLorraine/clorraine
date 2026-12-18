@@ -9,7 +9,7 @@
 use crate::ast::BinaryOp;
 use crate::types::TyKind;
 
-use super::{Value, ValueKind, ValuePiece};
+use super::{Value, ValueKind, TemplatePart};
 
 /// True when a value contains a materialized operand.
 ///
@@ -65,9 +65,9 @@ pub fn value_has_materialize(value: &Value) -> bool {
             elements.iter().any(value_has_materialize)
                 || fill.as_deref().is_some_and(value_has_materialize)
         }
-        ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
-            ValuePiece::Literal(_) => false,
-            ValuePiece::Placeholder { value: inner, .. } => value_has_materialize(inner),
+        ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
+            TemplatePart::Literal(_) => false,
+            TemplatePart::Placeholder { value: inner, .. } => value_has_materialize(inner),
         }),
         ValueKind::Closure { captures, .. } => captures.iter().any(value_has_materialize),
         ValueKind::ClosureCall { callable, args } => {
@@ -141,9 +141,9 @@ pub fn value_needs_guards(value: &Value) -> bool {
             elements.iter().any(value_needs_guards)
                 || fill.as_deref().is_some_and(value_needs_guards)
         }
-        ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
-            ValuePiece::Literal(_) => false,
-            ValuePiece::Placeholder { value: inner, .. } => value_needs_guards(inner),
+        ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
+            TemplatePart::Literal(_) => false,
+            TemplatePart::Placeholder { value: inner, .. } => value_needs_guards(inner),
         }),
         // A materialized operand is always evaluated where it stands, so it is
         // filled by a statement before the construct; a loop header cannot

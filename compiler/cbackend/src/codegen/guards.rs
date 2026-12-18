@@ -1,7 +1,7 @@
 //! Plain value parts and their always-evaluated guard expressions.
 
 use clc_front::backend::ast::BinaryOp;
-use clc_front::backend::ir::{Operation, Value, ValueKind, ValuePiece};
+use clc_front::backend::ir::{Operation, Value, ValueKind, TemplatePart};
 
 use super::Emitter;
 use self::checks::trap_expression;
@@ -121,9 +121,9 @@ impl<'a> Emitter<'a> {
                     self.guard_expressions(fill, out);
                 }
             }
-            ValueKind::Template(pieces) => {
+            ValueKind::TemplateBuild(pieces) => {
                 for piece in pieces {
-                    if let ValuePiece::Placeholder { value: inner, .. } = piece {
+                    if let TemplatePart::Placeholder { value: inner, .. } = piece {
                         self.guard_expressions(inner, out);
                     }
                 }

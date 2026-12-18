@@ -372,8 +372,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .as_deref()
                         .is_some_and(|fill| self.arm_roots_in_storage(fill))
             }
-            ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
-                ValuePiece::Placeholder { value: inner, .. } => self.arm_roots_in_storage(inner),
+            ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
+                TemplatePart::Placeholder { value: inner, .. } => self.arm_roots_in_storage(inner),
                 _ => false,
             }),
             _ => false,

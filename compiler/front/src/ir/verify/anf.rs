@@ -109,7 +109,7 @@ fn effect_form(kind: &ValueKind) -> bool {
         kind,
         ValueKind::Call { .. }
             | ValueKind::ClosureCall { .. }
-            | ValueKind::Template(_)
+            | ValueKind::TemplateBuild(_)
             | ValueKind::Closure { .. }
             | ValueKind::Intrinsic { .. }
             | ValueKind::Materialize { .. }
@@ -223,7 +223,7 @@ fn check_pure(function: &str, at: &dyn Fn() -> String, value: &Value) -> Result<
         ValueKind::Index { .. }
         | ValueKind::Call { .. }
         | ValueKind::ClosureCall { .. }
-        | ValueKind::Template(_)
+        | ValueKind::TemplateBuild(_)
         | ValueKind::Closure { .. }
         | ValueKind::Intrinsic { .. }
         | ValueKind::Materialize { .. }

@@ -18,7 +18,7 @@
 use super::flow::Checker;
 use super::recipes::owns;
 use crate::ast::{Mode, UnaryOp};
-use crate::ir::{Place, Projection, Value, ValueKind, ValuePiece};
+use crate::ir::{Place, Projection, Value, ValueKind, TemplatePart};
 use crate::types::{CaptureMode, TyKind};
 
 impl Checker<'_> {
@@ -221,11 +221,11 @@ fn parts_of(value: &Value) -> Vec<&Value> {
         ValueKind::SliceView { source, lo, hi, .. } => vec![source, lo, hi],
         ValueKind::IsNaN(inner) => vec![inner],
         ValueKind::DiscardThen { effects, value: inner } => vec![effects, inner],
-        ValueKind::Template(pieces) => pieces
+        ValueKind::TemplateBuild(pieces) => pieces
             .iter()
             .filter_map(|piece| match piece {
-                ValuePiece::Literal(_) => None,
-                ValuePiece::Placeholder { value: inner, .. } => Some(inner),
+                TemplatePart::Literal(_) => None,
+                TemplatePart::Placeholder { value: inner, .. } => Some(inner),
             })
             .collect(),
         _ => Vec::new(),

@@ -304,9 +304,9 @@ impl Planner<'_, '_, '_> {
                     || self.consumes_saved(hi, saved, materialized)
             }
             ValueKind::IsNaN(inner) => self.consumes_saved(inner, saved, materialized),
-            ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
-                crate::ir::ValuePiece::Literal(_) => false,
-                crate::ir::ValuePiece::Placeholder { value: inner, .. } => self.consumes_saved(inner, saved, materialized),
+            ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
+                crate::ir::TemplatePart::Literal(_) => false,
+                crate::ir::TemplatePart::Placeholder { value: inner, .. } => self.consumes_saved(inner, saved, materialized),
             }),
             ValueKind::Closure { captures, .. } => {
                 captures.iter().any(|capture| self.consumes_saved(capture, saved, materialized))

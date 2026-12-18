@@ -49,7 +49,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // structural `len` operand, and a discarded template result.
         if matches!(
             &value.kind,
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Template(_)
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::TemplateBuild(_)
         ) && self.discard_binds_owner(&value.ty)
         {
             self.bind_discarded_owner(value);
@@ -180,9 +180,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .as_deref()
                         .is_some_and(Self::contains_discard_then)
             }
-            ValueKind::Template(pieces) => pieces.iter().any(|piece| match piece {
-                ValuePiece::Literal(_) => false,
-                ValuePiece::Placeholder { value: inner, .. } => Self::contains_discard_then(inner),
+            ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
+                TemplatePart::Literal(_) => false,
+                TemplatePart::Placeholder { value: inner, .. } => Self::contains_discard_then(inner),
             }),
             ValueKind::Materialize { value: inner, .. } => {
                 Self::contains_discard_then(inner)
@@ -312,12 +312,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     .iter()
                     .map(|piece| match piece {
                         crate::ast::TemplatePiece::Literal(bytes) => {
-                            ValuePiece::Literal(String::from_utf8_lossy(bytes).into_owned())
+                            TemplatePart::Literal(String::from_utf8_lossy(bytes).into_owned())
                         }
                         crate::ast::TemplatePiece::Placeholder(inner) => {
-                            ValuePiece::Placeholder {
+                            TemplatePart::Placeholder {
                                 value: self.lower_len_operand_effects_value(inner),
                                 owned: false,
+                                form: crate::ir::TextForm::for_type(&self.ty(inner)),
                             }
                         }
                     })
@@ -325,7 +326,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 Value {
                     ty: self.ty(expr),
                     occurrence: None,
-                    kind: ValueKind::Template(pieces),
+                    kind: ValueKind::TemplateBuild(pieces),
                 }
             }
             ExprKind::Member { .. } | ExprKind::Index { .. } => {
