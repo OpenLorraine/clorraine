@@ -722,7 +722,12 @@ func main(): i32 {
     assert_contains(
         "rviimpl-paniclit",
         &emitted,
-        "cl_panic((const unsigned char *)\"boom\", (usize)4);",
+        "__cl_tmp0 = cl_str(\"boom\");",
+    );
+    assert_contains(
+        "rviimpl-paniclit",
+        &emitted,
+        "cl_panic(__cl_tmp0.ptr, __cl_tmp0.len);",
     );
 }
 
@@ -740,12 +745,12 @@ func main(): i32 {
     assert_contains(
         "rviimpl-panicstr",
         &emitted,
-        "ClStr __cl_panic_msg_1 = cl_impl_rvi_panicstr_viewOf(cl_str(\"boom\"));",
+        "__cl_tmp0 = cl_impl_rvi_panicstr_viewOf(cl_str(\"boom\"));",
     );
     assert_contains(
         "rviimpl-panicstr",
         &emitted,
-        "cl_panic((const unsigned char *)(__cl_panic_msg_1).ptr, (usize)((__cl_panic_msg_1).len));",
+        "cl_panic(__cl_tmp0.ptr, __cl_tmp0.len);",
     );
 }
 
@@ -763,12 +768,22 @@ func main(): i32 {
     assert_contains(
         "rviimpl-panicown",
         &emitted,
-        "ClString __cl_panic_msg_1 = cl_std_text_stringOf(cl_str(\"owned\"));",
+        "__cl_tmp0 = cl_std_text_stringOf(cl_str(\"owned\"));",
     );
     assert_contains(
         "rviimpl-panicown",
         &emitted,
-        "cl_panic((const unsigned char *)cl_string_ptr(__cl_panic_msg_1), (usize)cl_string_len(__cl_panic_msg_1));",
+        "__cl_tmp1 = cl_string_ptr(__cl_tmp0);",
+    );
+    assert_contains(
+        "rviimpl-panicown",
+        &emitted,
+        "__cl_tmp2 = cl_string_len(__cl_tmp0);",
+    );
+    assert_contains(
+        "rviimpl-panicown",
+        &emitted,
+        "cl_panic(__cl_tmp1, __cl_tmp2);",
     );
     assert_eq!(
         emitted.matches("cl_std_text_stringOf(cl_str(").count(),
@@ -834,7 +849,12 @@ func main(): i32 {
     assert_contains(
         "rviimpl-panicguard",
         &emitted,
-        "ClString __cl_panic_msg_1 = __cl_tmp0[1];",
+        "__cl_tmp1 = __cl_tmp0[1];",
+    );
+    assert_contains(
+        "rviimpl-panicguard",
+        &emitted,
+        "cl_panic(__cl_tmp2, __cl_tmp3);",
     );
 }
 
@@ -854,7 +874,7 @@ func main(): i32 {
         .find("if ((i < 0) || ((usize)(i) >= (usize)(2))) cl_trap(\"E11211\", \"index out of range\");")
         .unwrap_or_else(|| panic!("rviimpl-panicindex: no bounds trap"));
     let panic = emitted
-        .find("ClStr __cl_panic_msg_1 = xs[i];")
+        .find("__cl_tmp0 = xs[i];")
         .unwrap_or_else(|| panic!("rviimpl-panicindex: no hoisted message"));
     assert!(
         trap < panic,
@@ -896,7 +916,17 @@ func main(): i32 {
     assert_contains(
         "rviimpl-paniccstr",
         &emitted,
-        "cl_panic((const unsigned char *)(__cl_panic_msg_1), (usize)cl_cstring_len((const char *)(__cl_panic_msg_1)));",
+        "__cl_tmp0 = cl_impl_rvi_paniccstr_passes(\"boom\");",
+    );
+    assert_contains(
+        "rviimpl-paniccstr",
+        &emitted,
+        "__cl_tmp1 = cl_cstring_len((char *)(__cl_tmp0));",
+    );
+    assert_contains(
+        "rviimpl-paniccstr",
+        &emitted,
+        "cl_panic((u8 *)(__cl_tmp0), __cl_tmp1);",
     );
 }
 

@@ -429,15 +429,118 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.switch_to(join);
     }
 
-    /// Emits `panic` with its already lowered arguments.
+    /// Emits `panic` as an ordinary call to the runtime helper.
+    ///
+    /// The runtime helper takes a pointer and a byte length, so the message is
+    /// evaluated once into a temporary and its pointer and length are read
+    /// from that temporary. A `String` or `cstring` length comes from a helper
+    /// call; that call is bound to its own statement so every call argument
+    /// stays a pure value in the A-normal-form body.
     fn emit_panic(&mut self, args: Vec<Value>) {
+        let static_str = Ty {
+            kind: TyKind::StaticStr,
+            nullable: false,
+        };
+        let message = args.into_iter().next().unwrap_or_else(|| {
+            Value::new(static_str.clone(), ValueKind::Str("panic".to_owned()))
+        });
+        let ty = message.ty.clone();
+        let message = self.bind_panic_value(message);
+        let raw_u8 = Ty::raw(Ty::scalar(ScalarType::U8));
+        let (pointer, length) = match &ty.kind {
+            TyKind::Handle(name) if name == "String" => {
+                let pointer = self.bind_panic_value(Value::new(
+                    raw_u8.clone(),
+                    ValueKind::Call {
+                        callee: "cl_string_ptr".to_owned(),
+                        type_args: Vec::new(),
+                        args: vec![message.clone()],
+                        receiver: None,
+                    },
+                ));
+                let length = self.bind_panic_value(Value::new(
+                    Ty::usize_ty(),
+                    ValueKind::Call {
+                        callee: "cl_string_len".to_owned(),
+                        type_args: Vec::new(),
+                        args: vec![message],
+                        receiver: None,
+                    },
+                ));
+                (pointer, length)
+            }
+            TyKind::Str | TyKind::StaticStr => (
+                Value::new(
+                    raw_u8,
+                    ValueKind::Member {
+                        base: Box::new(message.clone()),
+                        name: "ptr".to_owned(),
+                    },
+                ),
+                Value::new(
+                    Ty::usize_ty(),
+                    ValueKind::Member {
+                        base: Box::new(message),
+                        name: "len".to_owned(),
+                    },
+                ),
+            ),
+            TyKind::CString | TyKind::Raw(_) => {
+                let pointer = Value::new(
+                    raw_u8,
+                    ValueKind::Cast {
+                        to: "u8".to_owned(),
+                        value: Box::new(message.clone()),
+                    },
+                );
+                let cstring = Ty {
+                    kind: TyKind::CString,
+                    nullable: false,
+                };
+                let text = Value::new(
+                    cstring,
+                    ValueKind::Cast {
+                        to: "cstring".to_owned(),
+                        value: Box::new(message),
+                    },
+                );
+                let length = self.bind_panic_value(Value::new(
+                    Ty::usize_ty(),
+                    ValueKind::Call {
+                        callee: "cl_cstring_len".to_owned(),
+                        type_args: Vec::new(),
+                        args: vec![text],
+                        receiver: None,
+                    },
+                ));
+                (pointer, length)
+            }
+            _ => (
+                Value::new(Ty::raw(Ty::scalar(ScalarType::U8)), ValueKind::Int(0)),
+                Value::new(Ty::usize_ty(), ValueKind::Int(0)),
+            ),
+        };
         self.emit(Statement::Call {
             callee: "panic".to_owned(),
             type_args: Vec::new(),
-            args,
+            args: vec![pointer, length],
             receiver: None,
             result: None,
         });
+    }
+
+    /// Stores one panic-preparation value in a fresh temporary and returns the
+    /// temporary as a pure value.
+    fn bind_panic_value(&mut self, value: Value) -> Value {
+        let ty = value.ty.clone();
+        let temp = self.new_temp(ty.clone());
+        let target = Place {
+            base: ir::PlaceBase::Temp(temp),
+            projections: Vec::new(),
+            ty: ty.clone(),
+        };
+        self.emit(Statement::Assign { target, value });
+        Value::new(ty, ValueKind::Temp(temp))
     }
 
     /// Lowers a dot-call `assert` or `panic` the checker recorded as its

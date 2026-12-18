@@ -3546,6 +3546,69 @@ func main(): i32 { return x + y - 3; }
     assert!(init.contains("FreeString("), "{init}");
 }
 
+/// `panic` lowers to an ordinary call with pure pointer and length arguments;
+/// the string-accessor and C-length calls are bound to their own statements
+/// so no call is nested in a call argument.
+#[test]
+fn should_lower_panic_to_a_normal_call_with_pure_pointer_and_length_arguments() {
+    let source = r#"module impl.anfpanic;
+import { String, stringOf } from std.text;
+func pass(s: cstring): cstring { return s; }
+func lit(): i32 { panic("boom"); return 0; }
+func own(): i32 { panic(stringOf("x")); return 0; }
+func cstr(): i32 { panic(pass("z")); return 0; }
+func main(): i32 { return 0; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (_, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let calls_of = |function: &clc::ir::Function| -> (usize, usize, bool) {
+            let mut panics = 0usize;
+            let mut nested = 0usize;
+            let mut has_length = false;
+            for block in &function.blocks {
+                for instr in &block.statements {
+                    match &instr.statement {
+                        clc::ir::Statement::Call { callee, args, receiver, .. } if callee == "panic" => {
+                            panics += 1;
+                            assert!(receiver.is_none(), "panic is a free call");
+                            assert_eq!(args.len(), 2, "panic takes pointer and length");
+                            for arg in args {
+                                if has_effect(arg) {
+                                    nested += 1;
+                                }
+                            }
+                        }
+                        clc::ir::Statement::Assign { value, .. } => {
+                            if let ValueKind::Call { callee, .. } = &value.kind {
+                                if callee == "cl_string_len" || callee == "cl_cstring_len" {
+                                    has_length = true;
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            (panics, nested, has_length)
+        };
+        let lit = ownership.functions.iter().find(|f| f.name == "lit").expect("lit lowered");
+        assert_eq!(calls_of(lit), (1, 0, false), "literal panic needs no length helper");
+        let own = ownership.functions.iter().find(|f| f.name == "own").expect("own lowered");
+        assert_eq!(calls_of(own), (1, 0, true), "owned String panic binds its length call");
+        let cstr = ownership.functions.iter().find(|f| f.name == "cstr").expect("cstr lowered");
+        assert_eq!(calls_of(cstr), (1, 0, true), "cstring panic binds its length call");
+    });
+}
+
 /// IR initializer move facts stay attached to the binding whose expression
 /// spans the move, including branch-local and post-store moves.
 #[test]

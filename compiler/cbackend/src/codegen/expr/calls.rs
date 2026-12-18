@@ -139,8 +139,9 @@ impl<'a> Emitter<'a> {
         }
         // A func-typed local is called through its own C spelling, so the
         // compiler's local names map resolves it. An `ffi` call, qualified or
-        // not, names the declaration's own C symbol. Every other unresolved
-        // name is a compiler-known helper spelled as-is.
+        // not, names the declaration's own C symbol. The free `panic` call is
+        // the runtime helper; every other unresolved name is a compiler-known
+        // helper spelled as-is.
         let spelled = self
             .local_names
             .get(callee)
@@ -149,7 +150,10 @@ impl<'a> Emitter<'a> {
                 self.ffi_callee_signature(callee)
                     .map(|signature| signature.name.clone())
             })
-            .unwrap_or_else(|| callee.to_owned());
+            .unwrap_or_else(|| match callee {
+                "panic" if receiver.is_none() => "cl_panic".to_owned(),
+                _ => callee.to_owned(),
+            });
         format!("{spelled}({argument_list})")
     }
 

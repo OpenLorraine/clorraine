@@ -274,76 +274,66 @@ Statement::StorePointer { pointer, value } => {
         receiver: Option<&ir::Value>,
         result: Option<&Place>,
     ) {
-        // `panic` is the intrinsic only as a free call; a call with a
-        // receiver is a callable field of that name.
-        match callee {
-            "panic" if receiver.is_none() => {
-                self.emit_line_directive(span);
-                self.emit_panic(args.first());
-            }
-            _ => {
-                self.emit_line_directive(span);
-                // A callable field's receiver may carry a runtime index, so
-                // its guards run before the call exactly like an argument's.
-                if let Some(receiver) = receiver {
-                    self.emit_guards(receiver);
-                }
-                for arg in args {
-                    self.emit_guards(arg);
-                }
-                // A by-value fixed-array result is C's hidden out-parameter:
-                // the call writes through the caller's destination instead of
-                // assigning the (unassignable) array result. A discarded result
-                // still needs storage, so it writes into a statement-local
-                // destination that the cleanup releases.
-                let array_result = match result {
-                    Some(place) => self.substitute(&place.ty).is_fixed_array(),
-                    None => self
-                        .callee_result_type(callee, receiver)
-                        .is_some_and(|ty| ty.is_fixed_array()),
-                };
-                if array_result {
-                    if let Some(place) = result {
-                        let destination = self.place(place);
-                        let call = self.call_with_destination(
-                            callee,
-                            type_args,
-                            args,
-                            receiver,
-                            &destination,
-                        );
-                        self.push(&format!("    {call};"));
-                    } else if let Some(ty) = self.callee_result_type(callee, receiver) {
-                        let dest = self.unique_local("__cl_discard");
-                        self.push("    {");
-                        self.push(&format!(
-                            "        {} = {};",
-                            declarator(&ty, &dest, self.types),
-                            self.empty_state(&ty)
-                        ));
-                        let call = self.call_with_destination(
-                            callee,
-                            type_args,
-                            args,
-                            receiver,
-                            &dest,
-                        );
-                        self.push(&format!("        {call};"));
-                        if self.statement_plan().is_some_and(super::plan::transfers) {
-                            self.emit_planned_release(&dest, self.planned_release_recipe(|target| matches!(target, Target::Pointee(_)), &ty), &ty);
-                        }
-                        self.push("    }");
-                    }
-                    return;
-                }
-                let call = self.call(callee, type_args, args, receiver);
-                let prefix = match result {
-                    Some(place) => format!("{} = ", self.place(place)),
-                    None => String::new(),
-                };
-                self.push(&format!("    {prefix}{call};"));
-            }
+        self.emit_line_directive(span);
+        // A callable field's receiver may carry a runtime index, so its
+        // guards run before the call exactly like an argument's.
+        if let Some(receiver) = receiver {
+            self.emit_guards(receiver);
         }
+        for arg in args {
+            self.emit_guards(arg);
+        }
+        // A by-value fixed-array result is C's hidden out-parameter:
+        // the call writes through the caller's destination instead of
+        // assigning the (unassignable) array result. A discarded result
+        // still needs storage, so it writes into a statement-local
+        // destination that the cleanup releases.
+        let array_result = match result {
+            Some(place) => self.substitute(&place.ty).is_fixed_array(),
+            None => self
+                .callee_result_type(callee, receiver)
+                .is_some_and(|ty| ty.is_fixed_array()),
+        };
+        if array_result {
+            if let Some(place) = result {
+                let destination = self.place(place);
+                let call = self.call_with_destination(
+                    callee,
+                    type_args,
+                    args,
+                    receiver,
+                    &destination,
+                );
+                self.push(&format!("    {call};"));
+            } else if let Some(ty) = self.callee_result_type(callee, receiver) {
+                let dest = self.unique_local("__cl_discard");
+                self.push("    {");
+                self.push(&format!(
+                    "        {} = {};",
+                    declarator(&ty, &dest, self.types),
+                    self.empty_state(&ty)
+                ));
+                let call = self.call_with_destination(
+                    callee,
+                    type_args,
+                    args,
+                    receiver,
+                    &dest,
+                );
+                self.push(&format!("        {call};"));
+                if self.statement_plan().is_some_and(super::plan::transfers) {
+                    self.emit_planned_release(&dest, self.planned_release_recipe(|target| matches!(target, Target::Pointee(_)), &ty), &ty);
+                }
+                self.push("    }");
+            }
+            return;
+        }
+        let call = self.call(callee, type_args, args, receiver);
+        let prefix = match result {
+            Some(place) => format!("{} = ", self.place(place)),
+            None => String::new(),
+        };
+        self.push(&format!("    {prefix}{call};"));
     }
 
     /// Emits an assignment, with the save recipe looked up at the pinned
