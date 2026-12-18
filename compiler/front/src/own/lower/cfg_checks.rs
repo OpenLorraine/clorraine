@@ -843,36 +843,141 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// effect that can be lowered into explicit branch statements.
     fn split_safe_branch_work(&self, value: &Value) -> bool {
         self.split_safe_check_work(value)
-            || (self.can_split_type(&value.ty) && Self::simple_effect_call(value))
+            || (self.can_split_type(&value.ty)
+                && self.effect_without_owners(value)
+                && self.has_effect_value(value))
     }
 
-    /// True for a scalar call-like value whose arguments are already pure, so
-    /// moving the call into a branch assignment cannot disturb its operands.
-    fn simple_effect_call(value: &Value) -> bool {
-        fn pure(value: &Value) -> bool {
-            match &value.kind {
-                ValueKind::Int(_)
-                | ValueKind::Float(_)
-                | ValueKind::Char(_)
-                | ValueKind::Bool(_)
-                | ValueKind::Null
-                | ValueKind::Str(_)
-                | ValueKind::Path(_)
-                | ValueKind::Place(_)
-                | ValueKind::Temp(_)
-                | ValueKind::Aggregate => true,
-                ValueKind::Member { base, .. } | ValueKind::Cast { value: base, .. } => pure(base),
-                ValueKind::Unary { op, operand } => !op.is_update() && pure(operand),
-                ValueKind::Binary { left, right, .. } => pure(left) && pure(right),
-                _ => false,
-            }
+    /// True when moving `value` into a branch assignment cannot disturb an
+    /// owner, a view, or a deferred move.
+    fn effect_without_owners(&self, value: &Value) -> bool {
+        if self.owns_drop(&value.ty)
+            || self.maybe_owns(&value.ty)
+            || self.sema.table.can_hold_view(&value.ty)
+            || value.ty.is_unknown()
+            || value.ty.is_fixed_array()
+        {
+            return false;
         }
         match &value.kind {
-            ValueKind::Call { args, receiver, .. } => {
-                receiver.as_deref().is_none_or(pure) && args.iter().all(pure)
+            ValueKind::Materialize {
+                value: inner,
+                move_outs,
+                value_move_outs,
+                adopting: false,
+                ..
+            } => {
+                move_outs.is_empty()
+                    && value_move_outs.is_empty()
+                    && self.effect_without_owners(inner)
             }
-            ValueKind::ClosureCall { callable, args } => pure(callable) && args.iter().all(pure),
-            ValueKind::Text { value: inner, .. } => pure(inner),
+            ValueKind::Materialize { .. } | ValueKind::DiscardThen { .. } => false,
+            ValueKind::Call { args, receiver, .. } => {
+                receiver.as_deref().is_none_or(|r| self.effect_without_owners(r))
+                    && args.iter().all(|arg| self.effect_without_owners(arg))
+            }
+            ValueKind::ClosureCall { callable, args } => {
+                self.effect_without_owners(callable)
+                    && args.iter().all(|arg| self.effect_without_owners(arg))
+            }
+            ValueKind::Text { value: inner, .. } | ValueKind::Len { value: inner, .. } => {
+                self.effect_without_owners(inner)
+            }
+            ValueKind::Unary { op, operand } => {
+                !op.is_update() && self.effect_without_owners(operand)
+            }
+            ValueKind::Binary { left, right, .. } => {
+                self.effect_without_owners(left) && self.effect_without_owners(right)
+            }
+            ValueKind::Cast { value: inner, .. }
+            | ValueKind::Member { base: inner, .. } => self.effect_without_owners(inner),
+            ValueKind::Index { base, index } => {
+                self.effect_without_owners(base) && self.effect_without_owners(index)
+            }
+            ValueKind::Conditional { condition, then_value, else_value } => {
+                self.effect_without_owners(condition)
+                    && self.effect_without_owners(then_value)
+                    && self.effect_without_owners(else_value)
+            }
+            ValueKind::RawView { pointer, length, .. } => {
+                self.effect_without_owners(pointer) && self.effect_without_owners(length)
+            }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                self.effect_without_owners(source)
+                    && self.effect_without_owners(lo)
+                    && self.effect_without_owners(hi)
+            }
+            ValueKind::StructLit { fields, .. } => fields
+                .iter()
+                .all(|(_, field)| self.effect_without_owners(field)),
+            ValueKind::ArrayLit { elements, fill } => {
+                elements.iter().all(|element| self.effect_without_owners(element))
+                    && fill.as_deref().is_none_or(|fill| self.effect_without_owners(fill))
+            }
+            ValueKind::TemplateBuild(pieces) => pieces.iter().all(|piece| match piece {
+                TemplatePart::Literal(_) => true,
+                TemplatePart::Placeholder { value: inner, .. } => self.effect_without_owners(inner),
+            }),
+            ValueKind::IsNaN(inner) => self.effect_without_owners(inner),
+            ValueKind::SizeOf(_)
+            | ValueKind::OffsetOf { .. }
+            | ValueKind::Place(_)
+            | ValueKind::Int(_)
+            | ValueKind::Float(_)
+            | ValueKind::Char(_)
+            | ValueKind::Bool(_)
+            | ValueKind::Null
+            | ValueKind::Str(_)
+            | ValueKind::Path(_)
+            | ValueKind::Aggregate
+            | ValueKind::Temp(_) => true,
+            ValueKind::Closure { .. } | ValueKind::Intrinsic { .. } => false,
+        }
+    }
+
+    /// True when evaluating `value` can run an effect.
+    fn has_effect_value(&self, value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Call { .. }
+            | ValueKind::ClosureCall { .. }
+            | ValueKind::Text { .. }
+            | ValueKind::Materialize { .. }
+            | ValueKind::DiscardThen { .. } => true,
+            ValueKind::Unary { op, operand } => op.is_update() || self.has_effect_value(operand),
+            ValueKind::Binary { left, right, .. } => {
+                self.has_effect_value(left) || self.has_effect_value(right)
+            }
+            ValueKind::Cast { value: inner, .. }
+            | ValueKind::Member { base: inner, .. }
+            | ValueKind::IsNaN(inner) => self.has_effect_value(inner),
+            ValueKind::Index { base, index } => {
+                self.has_effect_value(base) || self.has_effect_value(index)
+            }
+            ValueKind::Conditional { condition, then_value, else_value } => {
+                self.has_effect_value(condition)
+                    || self.has_effect_value(then_value)
+                    || self.has_effect_value(else_value)
+            }
+            ValueKind::Len { value: inner, .. } => self.has_effect_value(inner),
+            ValueKind::RawView { pointer, length, .. } => {
+                self.has_effect_value(pointer) || self.has_effect_value(length)
+            }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                self.has_effect_value(source)
+                    || self.has_effect_value(lo)
+                    || self.has_effect_value(hi)
+            }
+            ValueKind::StructLit { fields, .. } => {
+                fields.iter().any(|(_, field)| self.has_effect_value(field))
+            }
+            ValueKind::ArrayLit { elements, fill } => {
+                elements.iter().any(|element| self.has_effect_value(element))
+                    || fill.as_deref().is_some_and(|fill| self.has_effect_value(fill))
+            }
+            ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
+                TemplatePart::Literal(_) => false,
+                TemplatePart::Placeholder { value: inner, .. } => self.has_effect_value(inner),
+            }),
             _ => false,
         }
     }

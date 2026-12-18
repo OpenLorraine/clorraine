@@ -1486,11 +1486,12 @@ fn should_read_each_initializer_operand_at_its_position_when_a_later_operand_has
         &body,
         "    __cl_tmp1 = (i32)((u32)cl_spec_eotimpl_init_counter + (u32)0);\n    cl_spec_eotimpl_init_h = cl_spec_eotimpl_init_three(__cl_tmp1, cl_spec_eotimpl_init_next(), 0);",
     );
-    // Under a conditional the pin runs only on the chosen arm's path.
+    // Under a conditional the pin and call run only on the chosen arm's path,
+    // in explicit branch blocks.
     assert_contains(
         tag,
         &body,
-        "    cl_spec_eotimpl_init_q = (cl_spec_eotimpl_init_flag ? (((__cl_tmp2 = cl_spec_eotimpl_init_next())), cl_spec_eotimpl_init_three(__cl_tmp2, cl_spec_eotimpl_init_next(), 0)) : 0);",
+        "    __cl_tmp3 = cl_spec_eotimpl_init_flag;\n    if (__cl_tmp3) {\n    __cl_tmp2 = cl_spec_eotimpl_init_next();\n    __cl_tmp4 = cl_spec_eotimpl_init_three(__cl_tmp2, cl_spec_eotimpl_init_next(), 0);\n    } else {\n    __cl_tmp4 = 0;\n    }\n    cl_spec_eotimpl_init_q = __cl_tmp4;",
     );
 }
 
