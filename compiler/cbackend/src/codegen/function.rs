@@ -288,6 +288,7 @@ Statement::StorePointer { pointer, value } => {
         // assigning the (unassignable) array result. A discarded result
         // still needs storage, so it writes into a statement-local
         // destination that the cleanup releases.
+        let call_form = self.statement_call_form();
         let array_result = match result {
             Some(place) => self.substitute(&place.ty).is_fixed_array(),
             None => self
@@ -297,7 +298,8 @@ Statement::StorePointer { pointer, value } => {
         if array_result {
             if let Some(place) = result {
                 let destination = self.place(place);
-                let call = self.call_with_destination(
+                let call = self.call_with_destination_form(
+                    call_form,
                     callee,
                     type_args,
                     args,
@@ -313,7 +315,8 @@ Statement::StorePointer { pointer, value } => {
                     declarator(&ty, &dest, self.types),
                     self.empty_state(&ty)
                 ));
-                let call = self.call_with_destination(
+                let call = self.call_with_destination_form(
+                    call_form,
                     callee,
                     type_args,
                     args,
@@ -328,7 +331,7 @@ Statement::StorePointer { pointer, value } => {
             }
             return;
         }
-        let call = self.call(callee, type_args, args, receiver);
+        let call = self.call_with_form(call_form, callee, type_args, args, receiver);
         let prefix = match result {
             Some(place) => format!("{} = ", self.place(place)),
             None => String::new(),

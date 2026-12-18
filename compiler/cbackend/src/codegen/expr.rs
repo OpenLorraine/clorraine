@@ -207,7 +207,13 @@ impl<'a> Emitter<'a> {
                     .and_then(|plan| self.sites.site(value).and_then(|site| plan.box_alloc_callee(site)))
                     .map(str::to_owned);
                 let callee = box_callee.as_deref().unwrap_or(callee);
-                self.call(callee, &self.value_call_type_args(value, type_args), args, receiver.as_deref())
+                self.call_with_form(
+                    self.call_form(value),
+                    callee,
+                    &self.value_call_type_args(value, type_args),
+                    args,
+                    receiver.as_deref(),
+                )
             }
             ValueKind::Closure { site, captures } => self.closure_value(value, *site, captures),
             ValueKind::ClosureCall { callable, args } => self.closure_call(value, callable, args),

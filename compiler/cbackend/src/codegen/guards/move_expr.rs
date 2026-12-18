@@ -121,7 +121,7 @@ impl<'a> Emitter<'a> {
                 args,
                 receiver,
             } => {
-                let call = self.call_with_destination(
+                let call = self.call_with_destination_form(self.call_form(value), 
                     callee,
                     &self.value_call_type_args(value, type_args),
                     args,

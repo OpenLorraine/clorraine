@@ -294,7 +294,8 @@ impl<'a> Emitter<'a> {
                             args,
                             receiver,
                         } if inner_ty.is_fixed_array() => {
-                            let call = self.call_with_destination(
+                            let call = self.call_with_destination_form(
+                                self.call_form(inner),
                                 callee,
                                 &self.value_call_type_args(inner, type_args),
                                 args,

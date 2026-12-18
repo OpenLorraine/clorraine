@@ -527,6 +527,11 @@ impl<'a> Emitter<'a> {
         self.body_plan?.closure_form(site)
     }
 
+    /// The planned invocation form of the call statement being written.
+    pub(super) fn statement_call_form(&self) -> Option<&'a ir::CallForm> {
+        self.body_plan?.call_form(self.stmt_site.as_ref()?)
+    }
+
     /// Records the emitter's own symbols for this program, before emission.
     ///
     /// The instance families come from every declared generic function; the

@@ -3770,6 +3770,7 @@ func main(): i32 {
     let a: i32 = ((y: i32) => y + 1)(1);
     let b: i32 = f(2);
     let c: i32 = outer<i32>(3);
+    addOne(c);
     return a + b + c - 9;
 }
 "#;
@@ -3795,6 +3796,21 @@ func main(): i32 {
         let mut capturing_form = false;
         for (concrete_body, body_plan) in program.bodies().iter().zip(plan.bodies()) {
             let graph = &ownership.functions[concrete_body.function()];
+            for (block_id, block) in graph.blocks.iter().enumerate() {
+                for (index, instr) in block.statements.iter().enumerate() {
+                    if let clc::ir::Statement::Call { .. } = &instr.statement {
+                        let site = clc::ir::concrete::OperandSite {
+                            block: block_id,
+                            position: clc::ir::concrete::Position::Statement(index),
+                            path: Vec::new(),
+                        };
+                        assert!(
+                            body_plan.call_form(&site).is_some(),
+                            "the call statement at {site:?} has no planned form"
+                        );
+                    }
+                }
+            }
             clc::ir::concrete::for_each_operand(graph, |site, value| {
                 if matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. }) {
                     match body_plan.call_form(site) {

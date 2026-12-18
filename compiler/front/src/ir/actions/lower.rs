@@ -8,8 +8,8 @@
 //! extends this pass with the remaining concrete forms.
 
 use super::{BodyPlan, PlanningError};
-use crate::ir::concrete::{for_each_operand, ConcreteBody, OperandSite};
-use crate::ir::{Function, LenForm, LiftedSpecialization, SliceForm, TextForm, ValueKind, TemplatePart};
+use crate::ir::concrete::{for_each_operand, ConcreteBody, OperandSite, Position};
+use crate::ir::{Function, LenForm, LiftedSpecialization, SliceForm, Statement, TextForm, ValueKind, TemplatePart};
 
 /// Resolves the concrete-instance descriptors of one prepared body into its
 /// plan.
@@ -165,21 +165,37 @@ pub(super) fn lower_body(
                 .and_then(|index| body.param_types().get(index))
                 .is_some_and(|ty| matches!(ty.kind, crate::types::TyKind::Func(_)))
     };
+    let call_form = |callee: &str, has_receiver: bool| {
+        if has_receiver {
+            crate::ir::actions::CallForm::FuncValue
+        } else if param_is_closure(callee) {
+            crate::ir::actions::CallForm::ClosureParam
+        } else if binding_is_func(callee) {
+            crate::ir::actions::CallForm::FuncValue
+        } else {
+            crate::ir::actions::CallForm::Named
+        }
+    };
+    for (block_id, block) in graph.blocks.iter().enumerate() {
+        for (index, instr) in block.statements.iter().enumerate() {
+            if let Statement::Call { callee, receiver, .. } = &instr.statement {
+                call_forms.push((
+                    OperandSite {
+                        block: block_id,
+                        position: Position::Statement(index),
+                        path: Vec::new(),
+                    },
+                    call_form(callee, receiver.is_some()),
+                ));
+            }
+        }
+    }
     for_each_operand(graph, |site, value| {
         match &value.kind {
             ValueKind::Call {
                 callee, receiver, ..
             } => {
-                let form = if receiver.is_some() {
-                    crate::ir::actions::CallForm::FuncValue
-                } else if param_is_closure(callee) {
-                    crate::ir::actions::CallForm::ClosureParam
-                } else if binding_is_func(callee) {
-                    crate::ir::actions::CallForm::FuncValue
-                } else {
-                    crate::ir::actions::CallForm::Named
-                };
-                call_forms.push((site.clone(), form));
+                call_forms.push((site.clone(), call_form(callee, receiver.is_some())));
             }
             ValueKind::ClosureCall { callable, .. } => {
                 let form = if matches!(callable.kind, ValueKind::Closure { .. }) {

@@ -14,14 +14,16 @@ impl<'a> Emitter<'a> {
     /// callable expression and passes no receiver argument; every other call
     /// resolves the callee name to a C symbol. An unresolved callee name is
     /// spelled as-is.
-    pub(in crate::codegen) fn call(
+    /// Renders a call using its planned invocation form when known.
+    pub(in crate::codegen) fn call_with_form(
         &self,
+        form: Option<&CallForm>,
         callee: &str,
         type_args: &[Ty],
         args: &[Value],
         receiver: Option<&Value>,
     ) -> String {
-        self.render_call(callee, type_args, args, receiver, None)
+        self.render_call(callee, type_args, args, receiver, None, form)
     }
 
     /// Renders a call whose by-value fixed-array result goes to a destination.
@@ -37,7 +39,20 @@ impl<'a> Emitter<'a> {
         receiver: Option<&Value>,
         destination: &str,
     ) -> String {
-        self.render_call(callee, type_args, args, receiver, Some(destination))
+        self.render_call(callee, type_args, args, receiver, Some(destination), None)
+    }
+
+    /// Renders a destination call using its planned invocation form when known.
+    pub(in crate::codegen) fn call_with_destination_form(
+        &self,
+        form: Option<&CallForm>,
+        callee: &str,
+        type_args: &[Ty],
+        args: &[Value],
+        receiver: Option<&Value>,
+        destination: &str,
+    ) -> String {
+        self.render_call(callee, type_args, args, receiver, Some(destination), form)
     }
 
     /// Renders a call, optionally appending one trailing destination argument.
@@ -48,6 +63,7 @@ impl<'a> Emitter<'a> {
         args: &[Value],
         receiver: Option<&Value>,
         destination: Option<&str>,
+        form: Option<&CallForm>,
     ) -> String {
         // A synchronous hook call goes through its generated wrapper. The
         // wrapper's own parameters are the original `ffi` declaration's, so
@@ -110,8 +126,13 @@ impl<'a> Emitter<'a> {
         // generic body such a call goes through the two-word value; testing it
         // before the named-function lookup keeps the callee and the result
         // type consistent.
-        if let Some(closure) = self.closure_param_type(callee) {
-            let callable = self.place(&Place::param(callee).with_type(closure));
+        let closure_param = match form {
+            Some(CallForm::ClosureParam) => true,
+            Some(_) => false,
+            None => self.closure_param_type(callee).is_some(),
+        };
+        if closure_param {
+            let callable = self.place(&Place::param(callee));
             return if argument_list.is_empty() {
                 format!("(({callable}).fn(({callable}).env))")
             } else {

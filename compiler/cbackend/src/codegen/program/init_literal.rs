@@ -252,7 +252,7 @@ impl<'a> Emitter<'a> {
                 type_args,
                 args,
                 receiver,
-            } => self.call_with_destination(
+            } => self.call_with_destination_form(self.call_form(value), 
                 callee,
                 &self.value_call_type_args(value, type_args),
                 args,

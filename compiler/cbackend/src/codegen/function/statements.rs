@@ -358,7 +358,7 @@ impl<'a> Emitter<'a> {
                             declarator(&ty, &dest, self.types),
                             self.empty_state(&ty)
                         ));
-                        let call = self.call_with_destination(
+                        let call = self.call_with_destination_form(self.call_form(value), 
                             callee,
                             &self.value_call_type_args(value, type_args),
                             args,

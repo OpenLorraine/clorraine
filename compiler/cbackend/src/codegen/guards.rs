@@ -295,7 +295,8 @@ impl<'a> Emitter<'a> {
                                 type_args,
                                 args,
                                 receiver,
-                            } if inner_ty.is_fixed_array() => self.call_with_destination(
+                            } if inner_ty.is_fixed_array() => self.call_with_destination_form(
+                                self.call_form(inner),
                                 callee,
                                 &self.value_call_type_args(inner, type_args),
                                 args,
