@@ -5089,13 +5089,12 @@ fn should_settle_the_guarded_operands_updating_parts() {
         "cl_spec_cprimpl_implguardsettle_guardAnd(bool g)\n{",
     );
     for (first, second) in [
-        ("    if (__cl_tmp3) {", "    __cl_tmp5 = i;"),
-        ("    __cl_tmp5 = i;", "    i = (i32)((u32)__cl_tmp5 + (u32)1);"),
+        ("    if (__cl_tmp3) {", "    __cl_tmp0 = i;"),
+        ("    __cl_tmp0 = i;", "    i = (i32)((u32)__cl_tmp0 + (u32)1);"),
         (
-            "    i = (i32)((u32)__cl_tmp5 + (u32)1);",
-            "    __cl_tmp0 = __cl_tmp5;",
+            "    i = (i32)((u32)__cl_tmp0 + (u32)1);",
+            "    __cl_tmp1 = i;",
         ),
-        ("    __cl_tmp0 = __cl_tmp5;", "    __cl_tmp1 = i;"),
         (
             "    __cl_tmp1 = i;",
             "    __cl_tmp2 = cl_spec_cprimpl_implguardsettle_f(__cl_tmp0, __cl_tmp1);",
@@ -5116,13 +5115,12 @@ fn should_settle_the_guarded_operands_updating_parts() {
         "cl_spec_cprimpl_implguardsettle_ternary(bool c)\n{",
     );
     for (first, second) in [
-        ("    if (__cl_tmp2) {", "    __cl_tmp4 = i;"),
-        ("    __cl_tmp4 = i;", "    i = (i32)((u32)__cl_tmp4 + (u32)1);"),
+        ("    if (__cl_tmp2) {", "    __cl_tmp0 = i;"),
+        ("    __cl_tmp0 = i;", "    i = (i32)((u32)__cl_tmp0 + (u32)1);"),
         (
-            "    i = (i32)((u32)__cl_tmp4 + (u32)1);",
-            "    __cl_tmp0 = __cl_tmp4;",
+            "    i = (i32)((u32)__cl_tmp0 + (u32)1);",
+            "    __cl_tmp1 = i;",
         ),
-        ("    __cl_tmp0 = __cl_tmp4;", "    __cl_tmp1 = i;"),
         (
             "    __cl_tmp1 = i;",
             "    __cl_tmp3 = cl_spec_cprimpl_implguardsettle_f(__cl_tmp0, __cl_tmp1);",

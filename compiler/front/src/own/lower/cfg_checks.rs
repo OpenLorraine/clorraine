@@ -271,6 +271,29 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.materialize_check_result(operation)
             }
             ValueKind::Materialize {
+                temp: Some(temp),
+                destination: None,
+                value: inner,
+                move_outs,
+                value_move_outs,
+                adopting: false,
+            } if matches!(&inner.kind, ValueKind::Unary { op, .. } if op.is_update()) => {
+                let ValueKind::Unary { op, operand } = &inner.kind else {
+                    unreachable!("the guard matched an update");
+                };
+                let (op, operand) = (*op, (**operand).clone());
+                let place = self.settle_update_lvalue(operand);
+                let result = self.emit_update_into(temp, op, place, inner.ty.clone());
+                for place in move_outs {
+                    self.emit(Statement::MoveOut { place });
+                }
+                for value in value_move_outs {
+                    let value = self.settle_deferred_value(value);
+                    self.emit(Statement::MoveOutValue { value });
+                }
+                result
+            }
+            ValueKind::Materialize {
                 temp,
                 destination,
                 value: inner,
@@ -292,17 +315,23 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     (ir::PlaceBase::Temp(temp), true) => Value::new(ty, ValueKind::Temp(*temp)),
                     _ => Value::new(ty, ValueKind::Place(target.clone())),
                 };
-                self.emit(Statement::Assign {
-                    target,
-                    value: inner,
-                });
+                if adopting {
+                    self.emit(Statement::Adopt {
+                        target,
+                        value: inner,
+                    });
+                } else {
+                    self.emit(Statement::Assign {
+                        target,
+                        value: inner,
+                    });
+                }
                 for place in move_outs {
                     self.emit(Statement::MoveOut { place });
                 }
                 for value in value_move_outs {
                     self.emit(Statement::MoveOutValue { value });
                 }
-                let _ = adopting;
                 result
             }
             ValueKind::DiscardThen { effects, value } => {
@@ -692,16 +721,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// condition carries no check work or needs branch lowering (which stays
     /// on the planned-guard path for now).
     pub(in crate::own) fn settle_loop_condition_checks(&mut self, value: &mut Value) -> bool {
-        if !self.split_safe_check_work(value) {
+        if !self.split_safe_check_work(value) && !Self::value_contains_update(value) {
             return false;
         }
         let branched = self.check_work_needs_branch(value);
+        let before_block = self.builder.current();
         let pending = std::mem::replace(
             value,
             Value::new(Ty::unknown(), ValueKind::Aggregate),
         );
         *value = self.settle_deferred_value(pending);
-        if branched {
+        if branched || self.builder.current() != before_block {
             // The condition's test moved to a later join block; the loop
             // keeps the flat block form so the condition branches stay in
             // source order on every iteration.

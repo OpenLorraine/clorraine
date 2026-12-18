@@ -243,13 +243,13 @@ fn should_lower_conditionally_evaluated_updates_into_branch_blocks() {
     assert_contains(
         tag,
         guarded,
-        "    if (__cl_tmp1) {\n    __cl_tmp3 = i;\n    i = (i32)((u32)__cl_tmp3 + (u32)1);\n    __cl_tmp0 = __cl_tmp3;\n    __cl_tmp2 = (__cl_tmp0 > 0);\n    } else {\n    __cl_tmp2 = 0;\n    }",
+        "    if (__cl_tmp1) {\n    __cl_tmp0 = i;\n    i = (i32)((u32)__cl_tmp0 + (u32)1);\n    __cl_tmp2 = (__cl_tmp0 > 0);\n    } else {\n    __cl_tmp2 = 0;\n    }",
     );
     let arm = function_body(tag, &emitted, "_arm(bool c)\n{");
     assert_contains(
         tag,
         arm,
-        "    if (__cl_tmp1) {\n    __cl_tmp3 = h;\n    h = (i32)((u32)__cl_tmp3 + (u32)1);\n    __cl_tmp0 = __cl_tmp3;\n    __cl_tmp2 = __cl_tmp0;\n    } else {\n    __cl_tmp2 = 0;\n    }",
+        "    if (__cl_tmp1) {\n    __cl_tmp0 = h;\n    h = (i32)((u32)__cl_tmp0 + (u32)1);\n    __cl_tmp2 = __cl_tmp0;\n    } else {\n    __cl_tmp2 = 0;\n    }",
     );
 }
 
@@ -799,7 +799,7 @@ fn should_fill_a_direct_read_first_when_a_guarded_operand_updates_it() {
     assert_contains(
         tag,
         &body,
-        "    if (__cl_tmp3) {\n    __cl_tmp0 = i;\n    __cl_tmp5 = i;\n    i = (i32)((u32)__cl_tmp5 + (u32)1);\n    __cl_tmp1 = __cl_tmp5;\n    __cl_tmp2 = (i32)((u32)__cl_tmp0 + (u32)__cl_tmp1);\n    __cl_tmp4 = (__cl_tmp2 == 2);\n    } else {\n    __cl_tmp4 = 0;\n    }",
+        "    if (__cl_tmp3) {\n    __cl_tmp0 = i;\n    __cl_tmp1 = i;\n    i = (i32)((u32)__cl_tmp1 + (u32)1);\n    __cl_tmp2 = (i32)((u32)__cl_tmp0 + (u32)__cl_tmp1);\n    __cl_tmp4 = (__cl_tmp2 == 2);\n    } else {\n    __cl_tmp4 = 0;\n    }",
     );
 }
 

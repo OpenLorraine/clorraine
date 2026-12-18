@@ -91,6 +91,19 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// Emits the read-modify-write statements of one eager update and returns
     /// its result temporary.
     pub(super) fn emit_update_statements(&mut self, op: UnaryOp, place: Value, ty: Ty) -> Value {
+        let result = self.new_temp(ty.clone());
+        self.emit_update_into(result, op, place, ty)
+    }
+
+    /// Emits the read-modify-write statements of one update into an existing
+    /// result temporary.
+    pub(super) fn emit_update_into(
+        &mut self,
+        result: ir::TempId,
+        op: UnaryOp,
+        place: Value,
+        ty: Ty,
+    ) -> Value {
         let increment = matches!(op, UnaryOp::PreIncrement | UnaryOp::PostIncrement);
         let prefix = matches!(op, UnaryOp::PreIncrement | UnaryOp::PreDecrement);
         let binary = if increment {
@@ -101,7 +114,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // The step is an unsuffixed C `1`, matching the update operator's
         // existing arithmetic spelling for every width.
         let one = Value::new(Ty::i32_ty(), ValueKind::Int(1));
-        let result = self.new_temp(ty.clone());
         let result_place = Place {
             base: ir::PlaceBase::Temp(result),
             projections: Vec::new(),
@@ -194,6 +206,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ),
         };
         self.emit(Statement::StorePointer { pointer, value });
+    }
+
+    /// True when a lowered value still contains a deferred update node.
+    pub(super) fn value_contains_update(value: &Value) -> bool {
+        if matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update()) {
+            return true;
+        }
+        crate::ir::concrete::value_children(value)
+            .into_iter()
+            .any(Self::value_contains_update)
     }
 
     /// The IR place of an lvalue rooted in a named or temporary place.

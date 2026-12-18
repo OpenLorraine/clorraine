@@ -4006,7 +4006,13 @@ func guarded(c: bool): i32 {
     let r: bool = c && i++ > 0;
     return r ? i : 0;
 }
-func main(): i32 { return bump() + guarded(true); }
+func looped(): i32 {
+    let n: i32 = 0;
+    let count: i32 = 0;
+    while (n++ < 3) { count = count + 1; }
+    return count;
+}
+func main(): i32 { return bump() + guarded(true) + looped(); }
 "#;
     clc::stack::run_on_compiler_stack(move || {
         let analysis = analyze(
@@ -4072,6 +4078,27 @@ func main(): i32 { return bump() + guarded(true); }
         assert_eq!(
             guarded_updates, 0,
             "a guarded branch lowers its read-modify-write to statements"
+        );
+        let looped = ownership
+            .functions
+            .iter()
+            .find(|function| function.name == "looped")
+            .expect("the looped body");
+        let loop_updates = looped
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .filter(|instr| {
+                matches!(
+                    &instr.statement,
+                    clc::ir::Statement::Assign { value: Value { kind: ValueKind::Unary { op, .. }, .. }, .. }
+                        if op.is_update()
+                )
+            })
+            .count();
+        assert_eq!(
+            loop_updates, 0,
+            "a loop condition settles its read-modify-write into head statements"
         );
     });
 }
