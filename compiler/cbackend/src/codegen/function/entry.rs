@@ -125,9 +125,7 @@ impl<'a> Emitter<'a> {
             return;
         };
         let capturing = self
-            .sema
-            .closures()
-            .get(&site)
+            .closure(site)
             .is_some_and(|closure| !closure.captures.is_empty());
 
         // The shared emission has neither a substitution nor an instance key;

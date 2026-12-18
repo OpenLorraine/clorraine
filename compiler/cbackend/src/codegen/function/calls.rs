@@ -171,7 +171,7 @@ impl<'a> Emitter<'a> {
             }
         }
         let site = self.function?.lambda_site?;
-        let closure = self.sema.closures().get(&site)?;
+        let closure = self.closure(site)?;
         let capture = closure
             .captures
             .iter()

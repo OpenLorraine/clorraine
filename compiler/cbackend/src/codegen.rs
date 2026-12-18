@@ -510,6 +510,11 @@ impl<'a> Emitter<'a> {
         self.action.map(|plan| plan.hooks()).unwrap_or(&[])
     }
 
+    /// The planned capturing closure site `site`, when the program has one.
+    pub(super) fn closure(&self, site: usize) -> Option<&'a ir::ClosurePlan> {
+        self.action.and_then(|plan| plan.closure(site))
+    }
+
     /// Records the emitter's own symbols for this program, before emission.
     ///
     /// The instance families come from every declared generic function; the

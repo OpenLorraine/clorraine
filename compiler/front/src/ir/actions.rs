@@ -18,6 +18,7 @@
 
 mod analysis;
 mod checks;
+mod closures;
 mod conditionals;
 mod discards;
 mod exits;
@@ -37,6 +38,7 @@ use std::fmt;
 pub use checks::PlannedCheck;
 pub use conditionals::{deepest_field, field_work_position, FieldRange};
 pub use moves::{AliasCapture, ConditionalForm, DiscardForm, InitMove, MovePlan, MoveSource, MoveStrategy};
+pub use closures::{CaptureKind, CapturePlan, ClosurePlan};
 pub use hooks::{CallbackPlan, HookPlan};
 pub use initializers::{CallKind, InitCall, InitClear, InitEmptying, InitPin, InitSave, InitSlot, InitializerPlan, Occurrence, SlotId, SlotKind, SlotOrigin};
 pub use recipes::{Deleter, HelperFamily, HelperKey, Recipe, RecipeId, RecipeKind};
@@ -632,6 +634,7 @@ pub struct ActionPlan {
     boxes: Vec<RecipeId>,
     forms: ParameterForms,
     hooks: Vec<HookPlan>,
+    closures: BTreeMap<usize, ClosurePlan>,
 }
 
 impl ActionPlan {
@@ -733,6 +736,11 @@ impl ActionPlan {
     /// The planned synchronous FFI hook wrappers, in lowering order.
     pub fn hooks(&self) -> &[HookPlan] {
         &self.hooks
+    }
+
+    /// The planned capturing closure site `site`, when the program has one.
+    pub fn closure(&self, site: usize) -> Option<&ClosurePlan> {
+        self.closures.get(&site)
     }
 }
 
@@ -905,6 +913,34 @@ pub fn plan(
                 .collect(),
         })
         .collect();
+    let closures: BTreeMap<usize, ClosurePlan> = sema
+        .closures
+        .iter()
+        .map(|(site, closure)| {
+            (
+                *site,
+                ClosurePlan {
+                    id: closure.id,
+                    params: closure.params.clone(),
+                    returns: closure.returns.clone(),
+                    captures: closure
+                        .captures
+                        .iter()
+                        .map(|capture| CapturePlan {
+                            name: capture.name.clone(),
+                            ty: capture.ty.clone(),
+                            mode: match capture.mode {
+                                crate::types::CaptureMode::Copy => CaptureKind::Copy,
+                                crate::types::CaptureMode::ReadOnlyBorrow => CaptureKind::ReadOnlyBorrow,
+                                crate::types::CaptureMode::WriteBorrow => CaptureKind::WriteBorrow,
+                            },
+                        })
+                        .collect(),
+                    span: sema.lambda_spans.get(site).copied(),
+                },
+            )
+        })
+        .collect();
     Ok(ActionPlan {
         bodies,
         initializer_bodies,
@@ -915,6 +951,7 @@ pub fn plan(
         boxes,
         forms,
         hooks,
+        closures,
     })
 }
 

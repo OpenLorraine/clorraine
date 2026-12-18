@@ -1,7 +1,7 @@
 //! Calls, closures, templates, and array and struct literal rendering.
 
-use clc_front::backend::ir::{OperandSite, Place, Statement, TextForm, Value, ValueKind, ValuePiece};
-use clc_front::backend::types::{CaptureMode, FuncParam, FuncTy, Ty, TyKind};
+use clc_front::backend::ir::{CaptureKind, OperandSite, Place, Statement, TextForm, Value, ValueKind, ValuePiece};
+use clc_front::backend::types::{FuncParam, FuncTy, Ty, TyKind};
 
 use super::super::render::escape_c_string;
 use super::super::types::{c_type, type_key};
@@ -233,7 +233,7 @@ impl<'a> Emitter<'a> {
             }
         }
         if let Some(site) = function.lambda_site {
-            if let Some(closure) = self.sema.closures().get(&site) {
+            if let Some(closure) = self.closure(site) {
                 if let Some(capture) = closure.captures.iter().find(|cap| cap.name == callee) {
                     if matches!(self.substitute(&capture.ty).kind, TyKind::Func(_)) {
                         // A copied capture is the field itself; a borrow
@@ -241,8 +241,8 @@ impl<'a> Emitter<'a> {
                         // call dereferences the field first.
                         let member = super::super::member_c_name(callee);
                         return Some(match capture.mode {
-                            CaptureMode::Copy => format!("(__env->{member})"),
-                            CaptureMode::ReadOnlyBorrow | CaptureMode::WriteBorrow => {
+                            CaptureKind::Copy => format!("(__env->{member})"),
+                            CaptureKind::ReadOnlyBorrow | CaptureKind::WriteBorrow => {
                                 format!("(*__env->{member})")
                             }
                         });
@@ -324,9 +324,7 @@ impl<'a> Emitter<'a> {
             _ => None,
         };
         let params: Option<Vec<Ty>> = if let ValueKind::Closure { site, .. } = &callable.kind {
-            self.sema
-                .closures()
-                .get(site)
+            self.closure(*site)
                 .map(|closure| closure.params.clone())
                 .or_else(params_from_ty)
         } else {

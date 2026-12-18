@@ -21,21 +21,21 @@
 # count view ir 4
 # count constructor printer 1
 # count constructor ir 2
-# count method order 3
+# count method order 1
 # count method printer 16
 # count method ir 11
 # count function order 1
 # count function printer 22
 # count function ir 9
-# count raw order 5
-# count raw printer 52
-# count raw ir 95
+# count raw order 3
+# count raw printer 51
+# count raw ir 98
 # count variant order 4
-# count variant printer 96
-# count variant ir 222
-# count member order 17
+# count variant printer 93
+# count variant ir 225
+# count member order 10
 # count member printer 203
-# count member ir 437
+# count member ir 446
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -67,9 +67,7 @@ method printer backend::Ownership::init_lambdas
 method ir backend::Ownership::lifted_specializations
 method ir backend::Ownership::struct_instances
 method ir backend::Reports::push
-method order backend::Sema::closures
 method printer backend::Sema::expr_types
-method order backend::Sema::lambda_spans
 method printer backend::Sema::type_casts
 method ir backend::Sources::location
 method ir backend::Sources::path
@@ -611,6 +609,9 @@ variant ir backend::ir::ValueKind::Template
 variant ir backend::ir::ValueKind::Unary
 variant ir backend::ir::ValuePiece::Literal
 variant ir backend::ir::ValuePiece::Placeholder
+variant ir backend::ir::CaptureKind::Copy
+variant ir backend::ir::CaptureKind::ReadOnlyBorrow
+variant ir backend::ir::CaptureKind::WriteBorrow
 member ir backend::ir::BasicBlock::id
 member ir backend::ir::BasicBlock::statements
 member ir backend::ir::BasicBlock::terminator
@@ -833,11 +834,6 @@ member ir backend::profile::Profile::parse
 member ir backend::profile::Profile::stack_frame_limit
 member ir backend::profile::Profile::supports_module
 
-raw order backend::sema::ClosureSite
-member order backend::sema::ClosureSite::captures
-member order backend::sema::ClosureSite::id
-member order backend::sema::ClosureSite::params
-member order backend::sema::ClosureSite::returns
 
 raw ir backend::span::FileId
 raw ir backend::span::Location
@@ -874,8 +870,6 @@ function printer backend::types::view_element
 function printer backend::types::view_member_ty
 function printer backend::types::view_type
 
-raw order backend::types::CaptureInfo
-raw printer backend::types::CaptureMode
 raw ir backend::types::ClosureTy
 raw ir backend::types::FuncParam
 raw ir backend::types::FuncTy
@@ -968,10 +962,10 @@ raw ir backend::ir::PlannedCheck
 raw ir backend::ir::PlanView
 raw ir backend::ir::HookPlan
 raw ir backend::ir::CallbackPlan
+raw ir backend::ir::ClosurePlan
+raw ir backend::ir::CapturePlan
+raw ir backend::ir::CaptureKind
 
-variant printer backend::types::CaptureMode::Copy
-variant printer backend::types::CaptureMode::ReadOnlyBorrow
-variant printer backend::types::CaptureMode::WriteBorrow
 variant ir backend::ir::Origin::Declared
 variant ir backend::ir::Origin::Instance
 variant ir backend::ir::Origin::Lifted
@@ -1072,9 +1066,6 @@ variant ir backend::ir::Target::Saved
 
 variant ir backend::ir::Target::Temp
 
-member order backend::types::CaptureInfo::mode
-member order backend::types::CaptureInfo::name
-member order backend::types::CaptureInfo::ty
 member ir backend::types::ClosureTy::id
 member ir backend::types::ClosureTy::instance
 member ir backend::types::ClosureTy::params
@@ -1434,6 +1425,15 @@ member ir backend::ir::HookPlan::callbacks
 member ir backend::ir::CallbackPlan::arg
 member ir backend::ir::CallbackPlan::closure
 member ir backend::ir::CallbackPlan::hook_id
+member ir backend::ir::PlanView::closure
+member ir backend::ir::ClosurePlan::id
+member ir backend::ir::ClosurePlan::params
+member ir backend::ir::ClosurePlan::returns
+member ir backend::ir::ClosurePlan::captures
+member ir backend::ir::ClosurePlan::span
+member ir backend::ir::CapturePlan::name
+member ir backend::ir::CapturePlan::ty
+member ir backend::ir::CapturePlan::mode
 member ir backend::ir::SiteIndex::statement
 
 member ir backend::ir::BodyPlan::box_alloc_callee

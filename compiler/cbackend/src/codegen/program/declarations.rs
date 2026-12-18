@@ -8,7 +8,8 @@ use clc_front::backend::ast::{
 use clc_front::backend::ir::{
     BodyPlan, Origin,
 };
-use clc_front::backend::types::{resolve_ty, substitute_instance, CaptureMode, Ty, TyKind};
+use clc_front::backend::ir::CaptureKind;
+use clc_front::backend::types::{resolve_ty, substitute_instance, Ty, TyKind};
 
 use super::super::types::{
     c_type, declarator, function_declarator, scalar_of, type_key,
@@ -42,7 +43,7 @@ impl<'a> Emitter<'a> {
             units.push((emission.site, key.map(|key| (emission.body.substitution().clone(), key))));
         }
         for (site, instance) in units {
-            let Some(info) = self.sema.closures().get(&site) else {
+            let Some(info) = self.closure(site) else {
                 continue;
             };
             let subst = instance
@@ -62,8 +63,8 @@ impl<'a> Emitter<'a> {
                 let field = &capture.name;
                 let captured = super::super::substitute_in(&capture.ty, &subst);
                 let ty = match capture.mode {
-                    CaptureMode::Copy => captured,
-                    CaptureMode::ReadOnlyBorrow | CaptureMode::WriteBorrow => Ty::raw(captured),
+                    CaptureKind::Copy => captured,
+                    CaptureKind::ReadOnlyBorrow | CaptureKind::WriteBorrow => Ty::raw(captured),
                 };
                 let member = super::super::member_c_name(field);
                 self.push(&format!("    {};", declarator(&ty, &member, self.types)));

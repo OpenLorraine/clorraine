@@ -8,7 +8,7 @@
 //! up how, or whether, a type is released: it spells only what the plan
 //! names.
 
-use super::{ActionPlan, BodyPlan, HelperFamily, HelperKey, HookPlan, InitializerPlan, ParameterForms, Recipe, RecipeId, RecipeKind, SlotId};
+use super::{ActionPlan, BodyPlan, ClosurePlan, HelperFamily, HelperKey, HookPlan, InitializerPlan, ParameterForms, Recipe, RecipeId, RecipeKind, SlotId};
 use crate::types::Ty;
 
 /// A program's plan as the backend reads it.
@@ -66,6 +66,11 @@ impl<'a> PlanView<'a> {
     /// The planned synchronous FFI hook wrappers, in lowering order.
     pub fn hooks(&self) -> &'a [HookPlan] {
         self.0.hooks()
+    }
+
+    /// The planned capturing closure site `site`, when the program has one.
+    pub fn closure(&self, site: usize) -> Option<&'a ClosurePlan> {
+        self.0.closure(site)
     }
 }
 

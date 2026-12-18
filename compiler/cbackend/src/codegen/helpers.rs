@@ -155,7 +155,7 @@ impl<'a> Emitter<'a> {
     /// `site` is the semantic lambda site a hook callback's closure carries;
     /// every such site records its span.
     pub(crate) fn emit_lambda_line_directive(&mut self, site: usize) {
-        if let Some(span) = self.sema.lambda_spans().get(&site).copied() {
+        if let Some(span) = self.closure(site).and_then(|closure| closure.span) {
             self.emit_line_directive(span);
         }
     }

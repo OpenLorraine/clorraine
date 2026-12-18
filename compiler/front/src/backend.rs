@@ -179,20 +179,11 @@ impl<'a> Sema<'a> {
         &self.0.expr_types
     }
 
-    /// The capture list of each capturing lambda, by expression address.
-    pub fn closures(&self) -> &'a BTreeMap<usize, sema::ClosureSite> {
-        &self.0.closures
-    }
-
     /// The expression addresses of type conversions written as calls.
     pub fn type_casts(&self) -> &'a BTreeSet<usize> {
         &self.0.type_casts
     }
 
-    /// The span of each lambda, by expression address.
-    pub fn lambda_spans(&self) -> &'a BTreeMap<usize, span::Span> {
-        &self.0.lambda_spans
-    }
 }
 
 impl<'a> Sources<'a> {
@@ -409,6 +400,9 @@ pub fn text_form(ty: &crate::types::Ty) -> crate::ir::TextForm {
     pub use crate::ir::actions::InitSlot;
     pub use crate::ir::actions::InitializerPlan;
     pub use crate::ir::actions::CallbackPlan;
+    pub use crate::ir::actions::CaptureKind;
+    pub use crate::ir::actions::CapturePlan;
+    pub use crate::ir::actions::ClosurePlan;
     pub use crate::ir::actions::HookPlan;
     pub use crate::ir::actions::MoveStrategy;
     pub use crate::ir::actions::MoveSource;
@@ -444,8 +438,6 @@ pub fn text_form(ty: &crate::types::Ty) -> crate::ir::TextForm {
 pub mod types {
     use super::Types;
 
-    pub use crate::types::CaptureInfo;
-    pub use crate::types::CaptureMode;
     pub use crate::types::ClosureTy;
     pub use crate::types::FuncParam;
     pub use crate::types::FuncTy;
@@ -523,11 +515,6 @@ pub mod own {
     pub fn pin_positions(classes: &[OperandClass]) -> Vec<bool> {
         crate::own::pin_positions(classes)
     }
-}
-
-/// Records of the checker.
-pub mod sema {
-    pub use crate::types::ClosureSite;
 }
 
 /// Source positions.

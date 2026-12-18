@@ -3609,6 +3609,51 @@ func main(): i32 { return 0; }
     });
 }
 
+/// Capturing lambda sites plan their signature, captures, capture modes and
+/// source span for the backend's environment and call rendering.
+#[test]
+fn should_plan_capturing_closure_sites_and_captures() {
+    let source = r#"module impl.anfclosureplan;
+ffi lib { func apply(borrow cb: func(i32): i32, value: i32): i32; }
+func demo(): i32 {
+    let n: i32 = 1;
+    return apply([n] (x: i32) => x + n, 1);
+}
+func main(): i32 { return demo() - 2; }
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let plan = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
+        assert_eq!(ownership.hook_wrappers.len(), 1);
+        let site = ownership.hook_wrappers[0].callbacks[0].closure.id;
+        let closure = plan.closure(site).expect("the capturing lambda site is planned");
+        assert_eq!(closure.id, site);
+        assert_eq!(closure.params, vec![clc::types::Ty::i32_ty()]);
+        assert_eq!(closure.returns, clc::types::Ty::i32_ty());
+        assert_eq!(closure.captures.len(), 1);
+        assert_eq!(closure.captures[0].name, "n");
+        assert_eq!(closure.captures[0].ty, clc::types::Ty::i32_ty());
+        assert_eq!(closure.captures[0].mode, clc::ir::actions::CaptureKind::Copy);
+        assert!(closure.span.is_some(), "the lambda source span is planned");
+        assert_eq!(
+            plan.for_backend().closure(site).map(|closure| closure.id),
+            Some(site),
+            "the backend view exposes the planned closure"
+        );
+    });
+}
+
 /// Planned synchronous hook wrappers carry the wrapper, callback and closure
 /// facts the backend emits without reading ownership records.
 #[test]

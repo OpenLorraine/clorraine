@@ -211,7 +211,8 @@ func main(): i32 {
     assert!(c.contains("cl_string_copy(s)"), "{c}");
 }
 
-/// IT-4: a user `ffi __cl_itmp0` makes the init local `__cl_itmp1`.
+/// IT-4: a user `ffi __cl_itmp0` keeps its symbol while the initializer's
+/// hidden fixed-array call destination uses its own local name.
 #[test]
 fn it4_init_local_skips_a_taken_symbol() {
     let source = r#"module spec.gcr.it4;
@@ -222,12 +223,15 @@ let y: i32 = __cl_itmp0();
 func main(): i32 { return call[0] + y; }
 "#;
     let c = emitted_profile("itmp", "host", source);
-    assert!(c.contains("__cl_itmp1[32]"), "{c}");
+    assert!(c.contains("i32 __cl_call[32] = {0};"), "{c}");
+    assert!(c.contains("cl_spec_gcr_it4_mk(__cl_call);"), "{c}");
+    assert!(c.contains("cl_spec_gcr_it4_y = __cl_itmp0();"), "{c}");
     assert!(!c.contains("__cl_itmp0[32]"), "{c}");
     build_object_strict("itmp", &c);
 }
 
-/// IT-5: an ordinary initializer keeps `__cl_itmp0`.
+/// IT-5: an ordinary fixed-array call initializer uses the hidden call
+/// destination rather than a shared `__cl_itmp` name.
 #[test]
 fn it5_ordinary_init_keeps_itmp0() {
     let source = r#"module spec.gcr.it5;
@@ -236,7 +240,8 @@ let call: i32[32] = mk();
 func main(): i32 { return call[0]; }
 "#;
     let c = emitted_profile("normalitmp", "host", source);
-    assert!(c.contains("__cl_itmp0[32]"), "{c}");
+    assert!(c.contains("i32 __cl_call[32] = {0};"), "{c}");
+    assert!(c.contains("cl_spec_gcr_it5_mk(__cl_call);"), "{c}");
 }
 
 /// IT-6: an initializer text call with a module-level `std` uses the module

@@ -374,9 +374,7 @@ impl<'a> Emitter<'a> {
                     return None;
                 };
                 let capturing = self
-                    .sema
-                    .closures()
-                    .get(site)
+                    .closure(*site)
                     .is_some_and(|closure| !closure.captures.is_empty());
                 Some(LiftedEmission {
                     function: &self.ownership.functions()[body.function()],
