@@ -1896,7 +1896,7 @@ fn should_release_a_short_circuit_temporary_after_the_initializer_store() {
     assert_contains(
         tag,
         &body,
-        "    cl_spec_eotimpl_initshort_q = ((cl_spec_eotimpl_initshort_off || (((__cl_owned0 ? (FreeString(__cl_owned0), __cl_owned0 = NULL) : 0), (__cl_owned0 = cl_std_text_stringOf(cl_str(\"ab\")))), (cl_spec_eotimpl_initshort_size(__cl_owned0) == 2))) ? cl_spec_eotimpl_initshort_next() : 0);\n    if (__cl_owned0) { FreeString(__cl_owned0); }\n    __cl_owned0 = NULL;\n    cl_spec_eotimpl_initshort_after = ",
+        "    __cl_tmp0 = (cl_spec_eotimpl_initshort_off || (((__cl_owned0 ? (FreeString(__cl_owned0), __cl_owned0 = NULL) : 0), (__cl_owned0 = cl_std_text_stringOf(cl_str(\"ab\")))), (cl_spec_eotimpl_initshort_size(__cl_owned0) == 2)));\n    if (__cl_tmp0) {\n    __cl_tmp1 = cl_spec_eotimpl_initshort_next();\n    } else {\n    __cl_tmp1 = 0;\n    }\n    cl_spec_eotimpl_initshort_q = __cl_tmp1;\n    if (__cl_owned0) { FreeString(__cl_owned0); }\n    __cl_owned0 = NULL;\n    cl_spec_eotimpl_initshort_after = ",
     );
 }
 

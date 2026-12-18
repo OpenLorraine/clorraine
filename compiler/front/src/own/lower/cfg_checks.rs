@@ -99,7 +99,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 else {
                     unreachable!()
                 };
-                if !self.split_safe_check_work(&then_value) && !self.split_safe_check_work(&else_value) {
+                if !self.split_safe_branch_work(&then_value) && !self.split_safe_branch_work(&else_value) {
                     return Value::new(
                         value.ty,
                         ValueKind::Conditional {
@@ -125,7 +125,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let ValueKind::Binary { left, right, .. } = value.kind else {
                     unreachable!()
                 };
-                if !self.split_safe_check_work(&right) {
+                if !self.split_safe_branch_work(&right) {
                     return Value::new(
                         value.ty,
                         ValueKind::Binary { op, left, right },
@@ -148,7 +148,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 else_value,
             } => {
                 let condition = self.settle_deferred_value(*condition);
-                if self.split_safe_check_work(&then_value) || self.split_safe_check_work(&else_value) {
+                if self.split_safe_branch_work(&then_value) || self.split_safe_branch_work(&else_value) {
                     return self.build_conditional_check_cfg(
                         ty,
                         condition,
@@ -172,7 +172,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 right,
             } => {
                 let left = self.settle_deferred_value(*left);
-                if self.split_safe_check_work(&right) {
+                if self.split_safe_branch_work(&right) {
                     return self.build_logical_check_cfg(ty, op, left, *right, true);
                 }
                 Value::new(
@@ -836,6 +836,44 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             Some(0) | Some(-1) => true,
             Some(_) => false,
             None => true,
+        }
+    }
+
+    /// True when a deferred branch carries check work or a simple scalar call
+    /// effect that can be lowered into explicit branch statements.
+    fn split_safe_branch_work(&self, value: &Value) -> bool {
+        self.split_safe_check_work(value)
+            || (self.can_split_type(&value.ty) && Self::simple_effect_call(value))
+    }
+
+    /// True for a scalar call-like value whose arguments are already pure, so
+    /// moving the call into a branch assignment cannot disturb its operands.
+    fn simple_effect_call(value: &Value) -> bool {
+        fn pure(value: &Value) -> bool {
+            match &value.kind {
+                ValueKind::Int(_)
+                | ValueKind::Float(_)
+                | ValueKind::Char(_)
+                | ValueKind::Bool(_)
+                | ValueKind::Null
+                | ValueKind::Str(_)
+                | ValueKind::Path(_)
+                | ValueKind::Place(_)
+                | ValueKind::Temp(_)
+                | ValueKind::Aggregate => true,
+                ValueKind::Member { base, .. } | ValueKind::Cast { value: base, .. } => pure(base),
+                ValueKind::Unary { op, operand } => !op.is_update() && pure(operand),
+                ValueKind::Binary { left, right, .. } => pure(left) && pure(right),
+                _ => false,
+            }
+        }
+        match &value.kind {
+            ValueKind::Call { args, receiver, .. } => {
+                receiver.as_deref().is_none_or(pure) && args.iter().all(pure)
+            }
+            ValueKind::ClosureCall { callable, args } => pure(callable) && args.iter().all(pure),
+            ValueKind::Text { value: inner, .. } => pure(inner),
+            _ => false,
         }
     }
 
