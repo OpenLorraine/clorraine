@@ -1,9 +1,8 @@
-//! Call-argument rendering and the compiler-known intrinsic helpers.
+//! Call-argument rendering and compiler-known argument conversions.
 //!
 //! The emitter renders a call's argument list here so a pointer-lowered
-//! writable lend can take its place's address, and it renders the reserved
-//! built-ins and the compiler-known view builders `rawSlice`, `rawStr`, and
-//! `slice` here so the view struct and its bounds guard live in one place.
+//! writable lend can take its place's address and a `String` widens to the
+//! `str` view a parameter expects.
 
 use clc_front::backend::ast::Mode;
 use clc_front::backend::ir::{ParameterForm, Value, ValueKind};
