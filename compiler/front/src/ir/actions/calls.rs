@@ -31,4 +31,6 @@ pub struct ClosureForm {
     pub closure_type: Option<String>,
     /// The environment struct name, or `None` for a capture-less lambda.
     pub environment_type: Option<String>,
+    /// The concrete parameter types of the lifted callable in order.
+    pub params: Vec<crate::types::Ty>,
 }

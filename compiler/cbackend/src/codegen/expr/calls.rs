@@ -352,13 +352,10 @@ impl<'a> Emitter<'a> {
             ),
             _ => None,
         };
-        let params: Option<Vec<Ty>> = if let ValueKind::Closure { site, .. } = &callable.kind {
-            self.closure(*site)
-                .map(|closure| closure.params.clone())
-                .or_else(params_from_ty)
-        } else {
-            params_from_ty()
-        };
+        let params: Option<Vec<Ty>> = self
+            .closure_form(callable)
+            .map(|form| form.params.clone())
+            .or_else(params_from_ty);
         let mut rendered: Vec<String> = self.closure_arguments(args, params.as_deref());
         if let Some(destination) = destination {
             rendered.push(destination.to_owned());

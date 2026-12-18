@@ -35,7 +35,7 @@
 # count variant ir 230
 # count member order 10
 # count member printer 203
-# count member ir 453
+# count member ir 454
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -1446,6 +1446,7 @@ member ir backend::ir::CapturePlan::mode
 member ir backend::ir::ClosureForm::symbol
 member ir backend::ir::ClosureForm::closure_type
 member ir backend::ir::ClosureForm::environment_type
+member ir backend::ir::ClosureForm::params
 member ir backend::ir::BodyPlan::call_form
 member ir backend::ir::BodyPlan::closure_form
 member ir backend::ir::SiteIndex::statement

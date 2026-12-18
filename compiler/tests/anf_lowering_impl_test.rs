@@ -3874,6 +3874,7 @@ func main(): i32 {
                         .closure_form(site)
                         .expect("the closure value has a planned form");
                     assert!(form.symbol.starts_with("cl_lambda_"), "{form:?}");
+                    assert!(!form.params.is_empty(), "the closure parameter types are planned");
                     if form.closure_type.is_some() {
                         assert!(form.environment_type.is_some());
                         capturing_form = true;

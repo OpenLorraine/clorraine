@@ -216,12 +216,21 @@ pub(super) fn lower_body(
                         Some(format!("ClEnv_{lambda}{suffix}")),
                     )
                 };
+                let resolved_ty = crate::types::substitute(&value.ty, body.substitution());
+                let params = match &resolved_ty.kind {
+                    crate::types::TyKind::Closure(closure) => closure.params.clone(),
+                    crate::types::TyKind::Func(signature) => {
+                        signature.params.iter().map(|param| param.ty.clone()).collect()
+                    }
+                    _ => Vec::new(),
+                };
                 closure_forms.push((
                     site.clone(),
                     crate::ir::actions::ClosureForm {
                         symbol,
                         closure_type,
                         environment_type,
+                        params,
                     },
                 ));
             }
