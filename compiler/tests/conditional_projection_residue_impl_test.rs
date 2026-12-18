@@ -5075,8 +5075,8 @@ func main(): i32 {
 }
 "#;
 
-/// The guarded operand's updating part fills a deferred temporary inside the
-/// guard, and the call reads that temporary beside the settled `i`, so the
+/// The guarded operand's updating part lowers into explicit statements inside
+/// the guard's branch, and the call reads the settled temporaries, so the
 /// argument values stay left-to-right on the evaluated path only. The plain
 /// loop condition keeps its per-iteration argument fills.
 #[test]
@@ -5088,39 +5088,53 @@ fn should_settle_the_guarded_operands_updating_parts() {
         &emitted,
         "cl_spec_cprimpl_implguardsettle_guardAnd(bool g)\n{",
     );
-    assert_on_line_of(
-        tag,
-        guard_and,
-        "(g &&",
-        "(__cl_tmp0 = i, i = (i32)((u32)__cl_tmp0 + (u32)1))",
-    );
-    // The later `i` read is pinned too: inside the guard it becomes a deferred
-    // fill placed after the update, and the call reads both temporaries.
-    assert_on_line_of(
-        tag,
-        guard_and,
-        "(g &&",
-        "(__cl_tmp1 = i), (__cl_tmp2 = cl_spec_cprimpl_implguardsettle_f(__cl_tmp0, __cl_tmp1))",
-    );
+    for (first, second) in [
+        ("    if (__cl_tmp3) {", "    __cl_tmp5 = i;"),
+        ("    __cl_tmp5 = i;", "    i = (i32)((u32)__cl_tmp5 + (u32)1);"),
+        (
+            "    i = (i32)((u32)__cl_tmp5 + (u32)1);",
+            "    __cl_tmp0 = __cl_tmp5;",
+        ),
+        ("    __cl_tmp0 = __cl_tmp5;", "    __cl_tmp1 = i;"),
+        (
+            "    __cl_tmp1 = i;",
+            "    __cl_tmp2 = cl_spec_cprimpl_implguardsettle_f(__cl_tmp0, __cl_tmp1);",
+        ),
+        (
+            "    __cl_tmp2 = cl_spec_cprimpl_implguardsettle_f(__cl_tmp0, __cl_tmp1);",
+            "    __cl_tmp4 = (__cl_tmp2 == 34);",
+        ),
+        ("    __cl_tmp4 = (__cl_tmp2 == 34);", "    } else {"),
+        ("    } else {", "    __cl_tmp4 = 0;"),
+    ] {
+        assert_follows(tag, guard_and, first, second);
+    }
     assert_absent(tag, guard_and, "_f((i)++, i)");
     let ternary = function_body(
         tag,
         &emitted,
         "cl_spec_cprimpl_implguardsettle_ternary(bool c)\n{",
     );
-    assert_on_line_of(
-        tag,
-        ternary,
-        "(c ?",
-        "(__cl_tmp0 = i, i = (i32)((u32)__cl_tmp0 + (u32)1))",
-    );
-    // Inside the arm the later `i` read is a deferred fill after the update.
-    assert_on_line_of(
-        tag,
-        ternary,
-        "(c ?",
-        "(__cl_tmp1 = i)), cl_spec_cprimpl_implguardsettle_f(__cl_tmp0, __cl_tmp1)",
-    );
+    for (first, second) in [
+        ("    if (__cl_tmp2) {", "    __cl_tmp4 = i;"),
+        ("    __cl_tmp4 = i;", "    i = (i32)((u32)__cl_tmp4 + (u32)1);"),
+        (
+            "    i = (i32)((u32)__cl_tmp4 + (u32)1);",
+            "    __cl_tmp0 = __cl_tmp4;",
+        ),
+        ("    __cl_tmp0 = __cl_tmp4;", "    __cl_tmp1 = i;"),
+        (
+            "    __cl_tmp1 = i;",
+            "    __cl_tmp3 = cl_spec_cprimpl_implguardsettle_f(__cl_tmp0, __cl_tmp1);",
+        ),
+        (
+            "    __cl_tmp3 = cl_spec_cprimpl_implguardsettle_f(__cl_tmp0, __cl_tmp1);",
+            "    } else {",
+        ),
+        ("    } else {", "    __cl_tmp3 = 0;"),
+    ] {
+        assert_follows(tag, ternary, first, second);
+    }
     assert_absent(tag, ternary, "_f((i)++, i)");
     let plain = function_body(
         tag,

@@ -4001,7 +4001,12 @@ func bump(): i32 {
     let fresh: i32 = ++i;
     return old + fresh + i;
 }
-func main(): i32 { return bump(); }
+func guarded(c: bool): i32 {
+    let i: i32 = 0;
+    let r: bool = c && i++ > 0;
+    return r ? i : 0;
+}
+func main(): i32 { return bump() + guarded(true); }
 "#;
     clc::stack::run_on_compiler_stack(move || {
         let analysis = analyze(
@@ -4046,5 +4051,27 @@ func main(): i32 { return bump(); }
         assert_eq!(update_nodes, 0, "no update value node remains in the eager body");
         assert!(reads >= 1, "the postfix update reads its old value into a temporary: {reads}");
         assert!(binary_stores >= 2, "the wrapped arithmetic is explicit: {binary_stores}");
+
+        let guarded = ownership
+            .functions
+            .iter()
+            .find(|function| function.name == "guarded")
+            .expect("the guarded body");
+        let guarded_updates = guarded
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .filter(|instr| {
+                matches!(
+                    &instr.statement,
+                    clc::ir::Statement::Assign { value: Value { kind: ValueKind::Unary { op, .. }, .. }, .. }
+                        if op.is_update()
+                )
+            })
+            .count();
+        assert_eq!(
+            guarded_updates, 0,
+            "a guarded branch lowers its read-modify-write to statements"
+        );
     });
 }

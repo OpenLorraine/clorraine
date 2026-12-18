@@ -10,7 +10,7 @@
 //!
 //! - an eagerly evaluated update is two statements at its own position;
 //! - a conditionally evaluated one (a short-circuit right side or a `?:` arm)
-//!   is one comma expression on the path that evaluates it;
+//!   lowers into explicit branch statements on the path that evaluates it;
 //! - a loop condition's update fills before every test, in the condition's
 //!   source order;
 //! - a `for` step keeps the comma form inside the C header.
@@ -236,23 +236,20 @@ func main(): i32 {
 "#;
 
 #[test]
-fn should_fill_the_update_as_one_comma_expression_when_it_is_conditionally_evaluated() {
+fn should_lower_conditionally_evaluated_updates_into_branch_blocks() {
     let tag = "guarded";
-    let emitted = emit(tag, "host", CONTEXTS_SOURCE);
+    let emitted = without_line_directives(&emit(tag, "host", CONTEXTS_SOURCE));
     let guarded = function_body(tag, &emitted, "_guarded(bool c)\n{");
     assert_contains(
         tag,
         guarded,
-        "r = (c && (((__cl_tmp0 = i, i = (i32)((u32)__cl_tmp0 + (u32)1))), (__cl_tmp0 > 0)));",
+        "    if (__cl_tmp1) {\n    __cl_tmp3 = i;\n    i = (i32)((u32)__cl_tmp3 + (u32)1);\n    __cl_tmp0 = __cl_tmp3;\n    __cl_tmp2 = (__cl_tmp0 > 0);\n    } else {\n    __cl_tmp2 = 0;\n    }",
     );
-    // The binary's own pin keeps the update's deferred fill instead of copying
-    // it into a second temporary.
-    assert_absent(tag, guarded, "__cl_tmp1");
     let arm = function_body(tag, &emitted, "_arm(bool c)\n{");
     assert_contains(
         tag,
         arm,
-        "v = (c ? (((__cl_tmp0 = h, h = (i32)((u32)__cl_tmp0 + (u32)1))), __cl_tmp0) : 0);",
+        "    if (__cl_tmp1) {\n    __cl_tmp3 = h;\n    h = (i32)((u32)__cl_tmp3 + (u32)1);\n    __cl_tmp0 = __cl_tmp3;\n    __cl_tmp2 = __cl_tmp0;\n    } else {\n    __cl_tmp2 = 0;\n    }",
     );
 }
 
@@ -802,7 +799,7 @@ fn should_fill_a_direct_read_first_when_a_guarded_operand_updates_it() {
     assert_contains(
         tag,
         &body,
-        "(c && (((__cl_tmp0 = i), (__cl_tmp1 = i, i = (i32)((u32)__cl_tmp1 + (u32)1)), (__cl_tmp2 = (i32)((u32)__cl_tmp0 + (u32)__cl_tmp1))), (__cl_tmp2 == 2)))",
+        "    if (__cl_tmp3) {\n    __cl_tmp0 = i;\n    __cl_tmp5 = i;\n    i = (i32)((u32)__cl_tmp5 + (u32)1);\n    __cl_tmp1 = __cl_tmp5;\n    __cl_tmp2 = (i32)((u32)__cl_tmp0 + (u32)__cl_tmp1);\n    __cl_tmp4 = (__cl_tmp2 == 2);\n    } else {\n    __cl_tmp4 = 0;\n    }",
     );
 }
 

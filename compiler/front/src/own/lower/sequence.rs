@@ -35,9 +35,62 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.emit_update_statements(op, place, ty)
     }
 
+    /// Settles an update target in a deferred branch or loop path.
+    ///
+    /// The lvalue shape is preserved while its base and index expressions are
+    /// lowered to pure values and every element selection records its bounds
+    /// check at its own position.
+    pub(super) fn settle_update_lvalue(&mut self, value: Value) -> Value {
+        let ty = value.ty.clone();
+        match value.kind {
+            ValueKind::Member { base, name } => {
+                let base = self.settle_update_lvalue(*base);
+                Value::new(
+                    ty,
+                    ValueKind::Member {
+                        base: Box::new(base),
+                        name,
+                    },
+                )
+            }
+            ValueKind::Index { base, index } => {
+                let base = self.settle_update_lvalue(*base);
+                let index = self.settle_deferred_value(*index);
+                self.emit(Statement::Check {
+                    code: crate::ir::CheckCode::Bounds,
+                    operands: crate::ir::CheckOperands::Bounds {
+                        base: base.clone(),
+                        index: index.clone(),
+                    },
+                });
+                Value::new(
+                    ty,
+                    ValueKind::Index {
+                        base: Box::new(base),
+                        index: Box::new(index),
+                    },
+                )
+            }
+            ValueKind::Unary {
+                op: UnaryOp::Deref,
+                operand,
+            } => {
+                let operand = self.settle_deferred_value(*operand);
+                Value::new(
+                    ty,
+                    ValueKind::Unary {
+                        op: UnaryOp::Deref,
+                        operand: Box::new(operand),
+                    },
+                )
+            }
+            other => self.settle_deferred_value(Value::new(ty, other)),
+        }
+    }
+
     /// Emits the read-modify-write statements of one eager update and returns
     /// its result temporary.
-    fn emit_update_statements(&mut self, op: UnaryOp, place: Value, ty: Ty) -> Value {
+    pub(super) fn emit_update_statements(&mut self, op: UnaryOp, place: Value, ty: Ty) -> Value {
         let increment = matches!(op, UnaryOp::PreIncrement | UnaryOp::PostIncrement);
         let prefix = matches!(op, UnaryOp::PreIncrement | UnaryOp::PreDecrement);
         let binary = if increment {

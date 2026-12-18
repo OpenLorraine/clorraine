@@ -139,7 +139,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// Settles a deferred value in the current block so every check it carries
     /// is emitted as a planned statement on the path that evaluates it.
-    fn settle_deferred_value(&mut self, value: Value) -> Value {
+    pub(super) fn settle_deferred_value(&mut self, value: Value) -> Value {
         let ty = value.ty.clone();
         match value.kind {
             ValueKind::Conditional {
@@ -323,6 +323,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         right: Box::new(right),
                     },
                 )
+            }
+            ValueKind::Unary { op, operand } if op.is_update() => {
+                let place = self.settle_update_lvalue(*operand);
+                self.emit_update_statements(op, place, ty)
             }
             ValueKind::Unary { op, operand } => {
                 let operand = self.settle_deferred_value(*operand);
@@ -884,7 +888,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.effect_without_owners(inner)
             }
             ValueKind::Unary { op, operand } => {
-                !op.is_update() && self.effect_without_owners(operand)
+                let _ = op;
+                self.effect_without_owners(operand)
             }
             ValueKind::Binary { left, right, .. } => {
                 self.effect_without_owners(left) && self.effect_without_owners(right)
