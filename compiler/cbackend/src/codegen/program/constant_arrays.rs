@@ -205,7 +205,7 @@ impl<'a> Emitter<'a> {
             _ => None,
         };
         if prepared_root.is_none()
-            && !matches!(cursor.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. })
+            && !matches!(cursor.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. })
         {
             return value.clone();
         }
@@ -347,7 +347,7 @@ impl<'a> Emitter<'a> {
             // A call has no place form, so the fill binds it into an init
             // local: a fixed-array result writes through the local as its
             // hidden destination, and any other result assigns into it.
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => {
                 let value = self.prepare_call_arguments(value, guard);
                 let zero = self.empty_state(&value.ty);
                 let (_, local) = self.materialize_init_local(&value, guard, &zero);

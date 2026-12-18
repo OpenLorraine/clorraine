@@ -143,8 +143,7 @@ impl<'a> Emitter<'a> {
             if field_ty.is_fixed_array()
                 && matches!(
                     field.kind,
-                    ValueKind::Call { .. }
-                        | ValueKind::ClosureCall { .. }
+                    ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
                         | ValueKind::Conditional { .. }
                 )
             {

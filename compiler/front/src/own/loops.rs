@@ -514,8 +514,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// its root still needs its own owner and the walk descends it.
     fn materialize_stores_wholesale(value: &Value) -> bool {
         match &value.kind {
-            ValueKind::Call { .. }
-            | ValueKind::ClosureCall { .. }
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
             | ValueKind::StructLit { .. }
             | ValueKind::ArrayLit { .. } => true,
             ValueKind::Conditional {
@@ -544,7 +543,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     pub(super) fn materialize_owned_calls(&mut self, value: &mut Value) {
         if matches!(
             value.kind,
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. }
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
         ) && (self.owns_drop(&value.ty) || self.maybe_owns(&value.ty))
         {
             let call = value.clone();
@@ -595,7 +594,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.materialize_owned_calls(arg);
                 }
             }
-            ValueKind::Len { value: inner, .. } => {
+            ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => {
                 self.materialize_owned_calls(inner);
             }
             ValueKind::RawView { pointer, length, .. } => {

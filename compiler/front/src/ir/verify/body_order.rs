@@ -78,7 +78,7 @@ fn arguments(operands: &[&Value], function: &str, at: &dyn Fn() -> String) -> Re
 /// fills a temporary with a value that does.
 fn writes(value: &Value) -> bool {
     let here = match &value.kind {
-        ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => true,
+        ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => true,
         ValueKind::Unary { op, .. } => op.is_update(),
         _ => false,
     };
@@ -90,7 +90,7 @@ fn writes(value: &Value) -> bool {
 /// statement.
 fn reads_global_inline(value: &Value) -> bool {
     match &value.kind {
-        ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Materialize { .. } => false,
+        ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } | ValueKind::Materialize { .. } => false,
         ValueKind::Place(place) => matches!(place.base, PlaceBase::Global(_)),
         _ => children(value).into_iter().any(reads_global_inline),
     }

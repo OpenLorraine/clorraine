@@ -201,7 +201,7 @@ impl Planner<'_, '_, '_> {
                         );
                     }
                 }
-                ValueKind::Conditional { .. } | ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {}
+                ValueKind::Conditional { .. } | ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => {}
                 _ => {
                     if self.owns(&self.value_type(element)) {
                         let saved = std::mem::replace(&mut self.clear_temps, true);

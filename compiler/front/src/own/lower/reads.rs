@@ -81,8 +81,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         match &value.kind {
             ValueKind::Place(_) | ValueKind::Temp(_) | ValueKind::Materialize { .. } => false,
             ValueKind::ArrayLit { .. }
-            | ValueKind::Call { .. }
-            | ValueKind::ClosureCall { .. } => value.ty.is_fixed_array(),
+            | ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => value.ty.is_fixed_array(),
             // A fixed-array conditional has no C value form. A struct
             // conditional does not either when an arm stores its fields,
             // because a C `?:` copies bytes and cannot name a fixed-array
@@ -421,7 +420,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             TyKind::Array { extents, .. } if extents.iter().all(Option::is_some)
         ) && !matches!(
             value.kind,
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. }
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
         )
         {
             return value;
@@ -543,8 +542,7 @@ pub(super) fn pointer_capture_needed(&self, value: &Value) -> bool {
     match &value.kind {
         ValueKind::Index { .. }
         | ValueKind::Member { .. }
-        | ValueKind::Call { .. }
-        | ValueKind::ClosureCall { .. }
+        | ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
         | ValueKind::Binary { .. }
         | ValueKind::Cast { .. }
         | ValueKind::Conditional { .. } => true,

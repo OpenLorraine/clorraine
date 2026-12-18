@@ -78,7 +78,7 @@ pub(super) fn guard_free_constant(value: &Value) -> bool {
 pub(super) fn fills_element_wise(value: &Value) -> bool {
     match &value.kind {
         ValueKind::ArrayLit { .. } | ValueKind::Place(_) => true,
-        ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => true,
+        ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => true,
         ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => fills_element_wise(base),
         ValueKind::Conditional {
             then_value,
@@ -195,6 +195,7 @@ pub(super) fn collect_fill_rows(value: &Value, rows: &mut BTreeSet<usize>) {
                 collect_fill_rows(part, rows);
             }
         }
+        ValueKind::Text { value: inner, .. } => collect_fill_rows(inner, rows),
         _ => {}
     }
 }
@@ -205,7 +206,7 @@ pub(super) fn collect_fill_rows(value: &Value, rows: &mut BTreeSet<usize>) {
 /// base or nested row.
 pub(super) fn init_fill_binds(value: &Value) -> bool {
     match &value.kind {
-        ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Conditional { .. } => true,
+        ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } | ValueKind::Conditional { .. } => true,
         ValueKind::Index { base, index } => init_fill_binds(base) || !init_operand_is_pure(index),
         ValueKind::Member { base, .. } => init_fill_binds(base),
         ValueKind::ArrayLit { elements, fill } => elements.iter().chain(fill.as_deref()).any(init_fill_binds),
@@ -289,6 +290,7 @@ pub(super) fn safe_init_divisor(divisor: &Value) -> bool {
 pub(in crate::codegen) fn init_operand_is_pure(value: &Value) -> bool {
     match &value.kind {
         ValueKind::Call { .. }
+        | ValueKind::Text { .. }
         | ValueKind::Intrinsic { .. }
         | ValueKind::RawView { .. }
         | ValueKind::SliceView { .. }

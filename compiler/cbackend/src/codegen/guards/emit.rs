@@ -80,6 +80,7 @@ impl<'a> Emitter<'a> {
                     self.emit_guards(arg);
                 }
             }
+            ValueKind::Text { value: inner, .. } => self.emit_guards(inner),
             ValueKind::Unary { operand, .. } => self.emit_guards(operand),
             // Only the condition always runs; the arms' guards are embedded.
             ValueKind::Conditional {
@@ -476,6 +477,9 @@ impl<'a> Emitter<'a> {
                     self.emit_conditional_drop_hoists(arg);
                 }
             }
+            ValueKind::Text { value: inner, .. } => {
+                self.emit_conditional_drop_hoists(inner);
+            }
             ValueKind::Len { value: inner, .. } => {
                 self.emit_conditional_drop_hoists(inner);
             }
@@ -700,6 +704,9 @@ impl<'a> Emitter<'a> {
                 for arg in args {
                     self.prefill_loop_condition_materializations(arg);
                 }
+            }
+            ValueKind::Text { value: inner, .. } => {
+                self.prefill_loop_condition_materializations(inner);
             }
             ValueKind::Len { value: inner, .. } => {
                 self.prefill_loop_condition_materializations(inner);

@@ -294,7 +294,7 @@ impl<'r, 'c> SiteRun<'r, 'c> {
     fn literal_has_destination(&self, fields: &[(String, Value)]) -> bool {
         fields.iter().any(|(_, field)| {
             if self.checker.slots.value_type(field).is_fixed_array()
-                && matches!(field.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Conditional { .. })
+                && matches!(field.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } | ValueKind::Conditional { .. })
             {
                 return true;
             }
@@ -660,7 +660,7 @@ impl<'r, 'c> SiteRun<'r, 'c> {
         self.checker
             .value_at(self.root.block, self.root.position, &value_path)
             .is_some_and(|value| {
-                matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. })
+                matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. })
                     && self.checker.changes(value, &place)
             })
     }

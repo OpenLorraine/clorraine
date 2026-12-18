@@ -427,6 +427,14 @@ pub enum ValueKind {
         /// the concrete-instance pass records the form in the body plan.
         form: LenForm,
     },
+    /// A text conversion of one value, with its concrete converter form.
+    Text {
+        /// The value converted to an owned `String`.
+        value: Box<Value>,
+        /// How the value is converted, or `Unresolved` until the concrete
+        /// instance chooses its converter.
+        form: TextForm,
+    },
     /// The byte size of the named concrete type, spelled as a C `sizeof`.
     SizeOf(Ty),
     /// The byte offset of a field in the named concrete struct, spelled as a

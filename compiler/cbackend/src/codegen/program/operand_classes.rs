@@ -118,8 +118,7 @@ impl<'a> Emitter<'a> {
                 .fold(Stable, |class, capture| class.join(self.classify_value(capture))),
             ValueKind::RawView { .. }
             | ValueKind::SliceView { .. }
-            | ValueKind::Call { .. }
-            | ValueKind::ClosureCall { .. }
+            | ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
             | ValueKind::TemplateBuild(_)
             | ValueKind::Materialize { .. }
             | ValueKind::DiscardThen { .. } => Effect,
@@ -232,6 +231,7 @@ impl<'a> Emitter<'a> {
                 .into_iter()
                 .chain(args)
                 .any(|part| self.init_value_emits_check(part)),
+            ValueKind::Text { value: inner, .. } => self.init_value_emits_check(inner),
             ValueKind::ClosureCall { callable, args } => std::iter::once(&**callable)
                 .chain(args)
                 .any(|part| self.init_value_emits_check(part)),

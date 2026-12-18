@@ -70,7 +70,7 @@ pub(super) fn value_reads_raw_deref(value: &Value) -> bool {
             receiver.as_deref().is_some_and(value_reads_raw_deref) || args.iter().any(value_reads_raw_deref)
         }
         ValueKind::Intrinsic { args, .. } => args.iter().any(value_reads_raw_deref),
-        ValueKind::Len { value: inner, .. } => value_reads_raw_deref(inner),
+        ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => value_reads_raw_deref(inner),
         ValueKind::RawView { pointer, length, .. } => {
             value_reads_raw_deref(pointer) || value_reads_raw_deref(length)
         }
@@ -256,7 +256,7 @@ pub(super) fn value_reads_with(
                 || args.iter().any(|arg| value_reads_with(arg, matches, temps))
         }
         ValueKind::Intrinsic { args, .. } => args.iter().any(|arg| value_reads_with(arg, matches, temps)),
-        ValueKind::Len { value: inner, .. } => value_reads_with(inner, matches, temps),
+        ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => value_reads_with(inner, matches, temps),
         ValueKind::RawView { pointer, length, .. } => {
             value_reads_with(pointer, matches, temps) || value_reads_with(length, matches, temps)
         }

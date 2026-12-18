@@ -2,8 +2,7 @@
 
 
 use clc_front::backend::ast::{
-    Expr, ExprKind, IntrinsicArg, Item,
-    TemplatePiece,
+    Expr, ExprKind, IntrinsicArg, TemplatePiece,
 };
 use clc_front::backend::ir::{
     GlobalId, Place, PlaceBase, Projection, Value, ValueKind, TemplatePart,
@@ -16,7 +15,8 @@ use super::super::Emitter;
 use super::init_helpers::{callee_name, qualified_callee_name};
 
 impl<'a> Emitter<'a> {
-    /// The lowered spelling of a module-initializer `text` call.
+    /// Whether a module-initializer call names the compiler-known `text`
+    /// conversion.
     ///
     /// A module initializer has its own AST walk, so it cannot rely on the
     /// body lowering's `$text` canonicalization. This mirrors the type stage:
@@ -24,58 +24,42 @@ impl<'a> Emitter<'a> {
     /// declaration of the spelling wins; the exact `std.fmt.text` path is the
     /// intrinsic unless a real declaration wins. A module-level/imported value
     /// head does not shadow the module path (MOD-13).
-    pub(super) fn init_text_intrinsic_name(&self, module: &Module, callee: &Expr) -> Option<String> {
+    pub(super) fn init_text_intrinsic(&self, module: &Module, callee: &Expr) -> bool {
         let path: Vec<String> = match &callee.kind {
             ExprKind::Name(name) => {
                 if module.decl(name).is_some_and(|decl| {
-                    matches!(
-                        decl.kind,
-                        clc_front::backend::load::DeclKind::Global
-                            | clc_front::backend::load::DeclKind::Const
-                            | clc_front::backend::load::DeclKind::Func
-                    )
+                    decl.kind != clc_front::backend::load::DeclKind::Intrinsic
                 }) {
-                    return None;
-                }
-                if module.items.iter().any(|item| {
-                    matches!(
-                        item,
-                        Item::Ffi(block)
-                            if block.decls.iter().any(|signature| signature.name == *name)
-                    )
-                }) {
-                    return None;
+                    return false;
                 }
                 if let Some(binding) = module.import(name) {
                     if !binding.poisoned
                         && binding.module == "std.fmt"
                         && binding.original == "text"
                     {
-                        let target = self.modules.module("std.fmt")?;
-                        if Self::declares_text(target) {
-                            return None;
-                        }
-                        return Some("cl_text".to_owned());
+                        let Some(target) = self.modules.module("std.fmt") else {
+                            return false;
+                        };
+                        return !Self::declares_text(target);
                     }
-                    return None;
+                    return false;
                 }
                 if name == "text" {
                     vec!["std".to_owned(), "fmt".to_owned(), "text".to_owned()]
                 } else {
-                    return None;
+                    return false;
                 }
             }
             ExprKind::Qualified(path) => path.segments.clone(),
-            _ => return None,
+            _ => return false,
         };
         if path.len() != 3 || path[0] != "std" || path[1] != "fmt" || path[2] != "text" {
-            return None;
+            return false;
         }
-        let target = self.modules.module("std.fmt")?;
-        if Self::declares_text(target) {
-            return None;
-        }
-        Some("cl_text".to_owned())
+        let Some(target) = self.modules.module("std.fmt") else {
+            return false;
+        };
+        !Self::declares_text(target)
     }
 
     /// True when a module declares `text` in any form.
@@ -439,18 +423,19 @@ impl<'a> Emitter<'a> {
                 // the module path into a field call (MOD-13). A real
                 // std.fmt.text function/ffi/global makes the helper return
                 // None and keeps the ordinary callable path.
-                if let Some(text_name) = self.init_text_intrinsic_name(module, callee) {
-                    let values: Vec<Value> = args
+                if self.init_text_intrinsic(module, callee) {
+                    let mut values = args
                         .iter()
-                        .map(|arg| self.lower_global(module, &arg.value))
-                        .collect();
+                        .map(|arg| self.lower_global(module, &arg.value));
+                    let value = values.next().unwrap_or_else(|| {
+                        Value::new(Ty::unknown(), ValueKind::Aggregate)
+                    });
+                    let form = clc_front::backend::ir::TextForm::for_type(&value.ty);
                     return Value::new(
                         ty,
-                        ValueKind::Call {
-                            callee: text_name,
-                            type_args: Vec::new(),
-                            args: values,
-                            receiver: None,
+                        ValueKind::Text {
+                            value: Box::new(value),
+                            form,
                         },
                     );
                 }

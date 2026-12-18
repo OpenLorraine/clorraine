@@ -162,14 +162,14 @@ impl<'a> Emitter<'a> {
         self.init_local_occurrences.insert(name.clone(), value.occurrence);
         if matches!(
             &value.kind,
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. }
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
         ) {
             self.init_call_locals.insert(name.clone());
         }
         if self.substitute(&value.ty).is_fixed_array()
             && matches!(
                 value.kind,
-                ValueKind::Call { .. } | ValueKind::ClosureCall { .. }
+                ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
             )
         {
             let empty = self.empty_state(&value.ty);
@@ -479,8 +479,7 @@ impl<'a> Emitter<'a> {
             }
             if matches!(
                 &field.kind,
-                ValueKind::Call { .. }
-                    | ValueKind::ClosureCall { .. }
+                ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
                     | ValueKind::Conditional { .. }
             ) {
                 // A field call or conditional before a fixed-array field must
@@ -567,7 +566,7 @@ impl<'a> Emitter<'a> {
                 } else if bind_fills
                     && matches!(
                         &element_value.kind,
-                        ValueKind::Call { .. } | ValueKind::ClosureCall { .. }
+                        ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
                     )
                 {
                     // A bare call element has no projection to bind later. It

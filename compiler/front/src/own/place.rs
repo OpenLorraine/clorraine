@@ -2755,7 +2755,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     }
                 }
             }
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {}
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => {}
             ValueKind::Conditional {
                 then_value,
                 else_value,

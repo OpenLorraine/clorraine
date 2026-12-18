@@ -486,6 +486,9 @@ impl<'a> Emitter<'a> {
                     self.collect_value_slice_types(arg, subst, found);
                 }
             }
+            ValueKind::Text { value: inner, .. } => {
+                self.collect_value_slice_types(inner, subst, found);
+            }
             ValueKind::Member { base, .. } => self.collect_value_slice_types(base, subst, found),
             ValueKind::Index { base, index } => {
                 self.collect_value_slice_types(base, subst, found);

@@ -297,8 +297,7 @@ impl<'a> Emitter<'a> {
         if accessors.is_empty()
             || !(matches!(
                 cursor.kind,
-                ValueKind::Call { .. }
-                    | ValueKind::ClosureCall { .. }
+                ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
                     | ValueKind::StructLit { .. }
             ) || literal_root
                 || call_root)

@@ -1564,7 +1564,7 @@ impl Planner<'_, '_, '_> {
                 else_value,
                 ..
             } => self.value_param_origin(then_value) || self.value_param_origin(else_value),
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Intrinsic { .. } => {
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } | ValueKind::Intrinsic { .. } => {
                 types::contains_param(&value.ty)
             }
             ValueKind::Len { value: inner, .. } => self.value_param_origin(inner),

@@ -49,7 +49,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // structural `len` operand, and a discarded template result.
         if matches!(
             &value.kind,
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::TemplateBuild(_)
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } | ValueKind::TemplateBuild(_)
         ) && self.discard_binds_owner(&value.ty)
         {
             self.bind_discarded_owner(value);
@@ -158,6 +158,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     .is_some_and(Self::contains_discard_then)
                     || args.iter().any(Self::contains_discard_then)
             }
+            ValueKind::Text { value: inner, .. } => Self::contains_discard_then(inner),
             ValueKind::IsNaN(inner) => Self::contains_discard_then(inner),
             ValueKind::Intrinsic { args, .. } => {
                 args.iter().any(Self::contains_discard_then)
@@ -230,8 +231,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Member { .. } | ValueKind::Index { .. } => {
                 self.materialize_discard_projection_root(value)
             }
-            ValueKind::Call { .. }
-            | ValueKind::ClosureCall { .. }
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
             | ValueKind::StructLit { .. }
             | ValueKind::ArrayLit { .. }
             | ValueKind::Conditional { .. } => self.materialize_guard_operand(value),
@@ -416,8 +416,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if !self.discard_binds_owner(&value.ty)
             || !matches!(
                 &value.kind,
-                ValueKind::Call { .. }
-                    | ValueKind::ClosureCall { .. }
+                ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
                     | ValueKind::StructLit { .. }
                     | ValueKind::Member { .. }
                     | ValueKind::Index { .. }

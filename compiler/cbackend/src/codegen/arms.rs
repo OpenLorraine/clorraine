@@ -113,7 +113,7 @@ impl Emitter<'_> {
             return;
         }
         match &arm.kind {
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => {
                 self.emit_guards(arm);
                 let call = self.value(arm);
                 // A call that may change the destination runs before the

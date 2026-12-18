@@ -32,10 +32,10 @@
 # count raw ir 100
 # count variant order 4
 # count variant printer 93
-# count variant ir 230
+# count variant ir 231
 # count member order 10
 # count member printer 203
-# count member ir 454
+# count member ir 456
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -606,6 +606,7 @@ variant ir backend::ir::ValueKind::Str
 variant ir backend::ir::ValueKind::StructLit
 variant ir backend::ir::ValueKind::Temp
 variant ir backend::ir::ValueKind::TemplateBuild
+variant ir backend::ir::ValueKind::Text
 variant ir backend::ir::ValueKind::Unary
 variant ir backend::ir::TemplatePart::Literal
 variant ir backend::ir::TemplatePart::Placeholder
@@ -772,6 +773,8 @@ member ir backend::ir::ValueKind::SliceView::form
 member ir backend::ir::ValueKind::SliceView::hi
 member ir backend::ir::ValueKind::SliceView::lo
 member ir backend::ir::ValueKind::SliceView::source
+member ir backend::ir::ValueKind::Text::value
+member ir backend::ir::ValueKind::Text::form
 member ir backend::ir::ValueKind::StructLit::fields
 member ir backend::ir::ValueKind::StructLit::name
 member ir backend::ir::ValueKind::Unary::op

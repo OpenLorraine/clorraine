@@ -1782,7 +1782,7 @@ fn check_value_fills(
                 check_value_fills(arg, params, args, sema, span, diagnostics);
             }
         }
-        ValueKind::Len { value: inner, .. } => {
+        ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => {
             check_value_fills(inner, params, args, sema, span, diagnostics);
         }
         ValueKind::RawView { pointer, length, .. } => {

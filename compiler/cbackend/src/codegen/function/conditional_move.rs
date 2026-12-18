@@ -211,6 +211,9 @@ impl<'a> Emitter<'a> {
                     .iter()
                     .any(|arg| self.arm_consumes_target_in(arg, target_c, materialized))
             }
+            ValueKind::Text { value: inner, .. } => {
+                self.arm_consumes_target_in(inner, target_c, materialized)
+            }
             ValueKind::Intrinsic { args, .. } => args
                 .iter()
                 .any(|arg| self.arm_consumes_target_in(arg, target_c, materialized)),
@@ -312,6 +315,7 @@ impl<'a> Emitter<'a> {
                     self.consumed_pointees(arg, out);
                 }
             }
+            ValueKind::Text { value: inner, .. } => self.consumed_pointees(inner, out),
             ValueKind::Intrinsic { args, .. } => {
                 for arg in args {
                     self.consumed_pointees(arg, out);

@@ -139,6 +139,32 @@ impl<'a> Emitter<'a> {
                 }
                 rewritten
             }
+            ValueKind::Text { value: inner, form } => {
+                let inner = self.materialize_init_value(inner, guard);
+                let inner = if self.init_retain_owners {
+                    let (retained, moves) = self.retain_view_member_root(&inner, true, guard);
+                    self.init_pending_move_outs.extend(moves);
+                    retained
+                } else {
+                    inner
+                };
+                let operands = [&inner];
+                let classes = self.init_operand_classes(&operands);
+                let inner = self.pin_init_operand(inner, &classes[1..], guard);
+                let rewritten = rebuilt(
+                    value,
+                    ValueKind::Text {
+                        value: Box::new(inner),
+                        form: form.clone(),
+                    },
+                );
+                if self.init_result_needs_binding(&value) {
+                    let zero = self.empty_state(&value.ty);
+                    let (_, local) = self.materialize_init_local(&rewritten, guard, &zero);
+                    return local;
+                }
+                rewritten
+            }
             ValueKind::ClosureCall { callable, args } => {
                 // A closure value carries its own parameter modes, exactly as
                 // a func-typed global or field does.

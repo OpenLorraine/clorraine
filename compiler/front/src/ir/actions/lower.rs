@@ -72,7 +72,7 @@ pub(super) fn lower_body(
     let mut template_forms: Vec<(OperandSite, TextForm)> = Vec::new();
     let mut box_allocs: Vec<(OperandSite, String)> = Vec::new();
     for_each_operand(graph, |site, value| {
-        if let ValueKind::Call { callee, type_args, args, .. } = &value.kind {
+        if let ValueKind::Call { callee, type_args, .. } = &value.kind {
             if callee == "cl_box_alloc__" {
                 let element = type_args
                     .first()
@@ -83,17 +83,15 @@ pub(super) fn lower_body(
                     format!("cl_box_alloc__{}", crate::types::type_key(&element)),
                 ));
             }
-            if callee == "cl_text" {
-                let arg = args.first();
-                let mut arg_site = site.clone();
-                arg_site.path.push(0);
-                let ty = body
-                    .operand_type(&arg_site)
-                    .cloned()
-                    .or_else(|| arg.map(|arg| crate::types::substitute(&arg.ty, body.substitution())))
-                    .unwrap_or_else(crate::types::Ty::unknown);
-                text_forms.push((site.clone(), TextForm::for_type(&ty)));
-            }
+        }
+        if let ValueKind::Text { value: inner, .. } = &value.kind {
+            let mut arg_site = site.clone();
+            arg_site.path.push(0);
+            let ty = body
+                .operand_type(&arg_site)
+                .cloned()
+                .unwrap_or_else(|| crate::types::substitute(&inner.ty, body.substitution()));
+            text_forms.push((site.clone(), TextForm::for_type(&ty)));
         }
         if let ValueKind::TemplateBuild(pieces) = &value.kind {
             let mut placeholder = 0u32;

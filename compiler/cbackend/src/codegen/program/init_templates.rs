@@ -37,13 +37,12 @@ impl<'a> Emitter<'a> {
 
     /// Builds the internal text-conversion call a module copy uses.
     pub(super) fn init_template_text_copy(&self, value: Value) -> Value {
+        let form = clc_front::backend::ir::TextForm::for_type(&value.ty);
         Value::new(
             Ty::handle("String"),
-            ValueKind::Call {
-                callee: "cl_text".to_owned(),
-                type_args: Vec::new(),
-                args: vec![value],
-                receiver: None,
+            ValueKind::Text {
+                value: Box::new(value),
+                form,
             },
         )
     }
@@ -114,6 +113,13 @@ impl<'a> Emitter<'a> {
                     .collect();
                 rebuilt(value, ValueKind::ClosureCall { callable, args })
             }
+            ValueKind::Text { value: inner, form } => rebuilt(
+                value,
+                ValueKind::Text {
+                    value: Box::new(self.prepare_walked_fill_value(inner, guard)),
+                    form: form.clone(),
+                },
+            ),
             _ => value.clone(),
         }
     }
@@ -147,6 +153,11 @@ impl<'a> Emitter<'a> {
                     || self.init_value_needs_materialization(callable)
                     || args.iter().any(|arg| self.init_value_needs_materialization(arg))
                     || self.init_operands_need_pins(&operands)
+            }
+            ValueKind::Text { value: inner, .. } => {
+                self.init_result_needs_binding(&value)
+                    || self.init_value_needs_materialization(inner)
+                    || self.init_operands_need_pins(&[inner])
             }
             ValueKind::Intrinsic { name, args, .. } => {
                 // The walk stores an impure slice operand at the construction

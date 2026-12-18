@@ -89,7 +89,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // spelling.
         let constructor = matches!(
             value.kind,
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. }
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
         ) || (matches!(value.kind, ValueKind::Conditional { .. })
             && (self.arms_project_through_conditional(&value)
                 || self.conditional_has_ownerless_projection_arm(&value)
@@ -286,8 +286,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         || value.ty.is_unknown()
                 }
                 ValueKind::ArrayLit { .. }
-                | ValueKind::Call { .. }
-                | ValueKind::ClosureCall { .. } => true,
+                | ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => true,
                 _ => false,
             };
         if deferred {
@@ -405,8 +404,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     pub(super) fn template_source_needs_evaluation(value: &Value) -> bool {
         matches!(
             value.kind,
-            ValueKind::Call { .. }
-                | ValueKind::ClosureCall { .. }
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
                 | ValueKind::Intrinsic { .. }
         ) || (is_view_like(&value.ty) && !is_pure_value(value))
     }
@@ -475,13 +473,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// so the concrete type decides the copy spelling at instantiation. The
     /// sentinel never appears in the emitted C.
     pub(super) fn internal_text_copy(&self, value: Value) -> Value {
+        let form = crate::ir::TextForm::for_type(&value.ty);
         Value::new(
             Ty::handle("String"),
-            ValueKind::Call {
-                callee: "cl_text".to_owned(),
-                type_args: Vec::new(),
-                args: vec![value],
-                receiver: None,
+            ValueKind::Text {
+                value: Box::new(value),
+                form,
             },
         )
     }

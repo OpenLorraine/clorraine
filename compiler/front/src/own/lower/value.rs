@@ -163,7 +163,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // elements is evaluated once, here, instead of with the
                 // consuming statement's guards.
                 let base = if pin_base {
-                    if matches!(base.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. })
+                    if matches!(base.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. })
                         && self.sema.table.duplicable(&ty)
                     {
                         let base = self.materialize_guard_operand(base);
@@ -294,6 +294,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 } else if let Some(alloc) = self.lower_box_alloc(callee, &ty) {
                     alloc
                 } else {
+                    let builtin_text = self.is_builtin_text_call(callee);
                     let sema = self.sema;
                     let hook = sema.hook_calls.get(&(expr as *const Expr as usize));
                     let lowered = self.lower_call(callee, type_args, args, hook);
@@ -321,11 +322,22 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             &call.instance_moves,
                             &call.args,
                         );
-                    let kind = ValueKind::Call {
-                        callee: call.name,
-                        type_args: call.type_args,
-                        args: call.args,
-                        receiver: call.receiver.map(Box::new),
+                    let kind = if builtin_text {
+                        let value = call.args.into_iter().next().unwrap_or_else(|| {
+                            Value::new(Ty::unknown(), ValueKind::Aggregate)
+                        });
+                        let form = crate::ir::TextForm::for_type(&value.ty);
+                        ValueKind::Text {
+                            value: Box::new(value),
+                            form,
+                        }
+                    } else {
+                        ValueKind::Call {
+                            callee: call.name,
+                            type_args: call.type_args,
+                            args: call.args,
+                            receiver: call.receiver.map(Box::new),
+                        }
                     };
                     if move_outs.is_empty() && value_move_outs.is_empty() {
                         kind
@@ -416,7 +428,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let left = self.own_conditional_operand_root(left);
                 let left = if !self.in_loop_condition
                     && null_right
-                    && matches!(left.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. })
+                    && matches!(left.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. })
                     && (!self.sema.table.duplicable(&left.ty) || self.maybe_owns(&left.ty))
                 {
                     self.materialize_owned_argument(left, false)
@@ -451,7 +463,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let right = self.own_conditional_operand_root(right);
                 let right = if !self.in_loop_condition
                     && null_left
-                    && matches!(right.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. })
+                    && matches!(right.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. })
                     && (!self.sema.table.duplicable(&right.ty) || self.maybe_owns(&right.ty))
                 {
                     self.materialize_owned_argument(right, false)

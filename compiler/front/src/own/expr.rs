@@ -4115,7 +4115,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             // An owning call result in a view position has no owner at all:
             // nothing releases it, and the view must not outlive it.
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. }
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
                 if is_view_like(position_ty) && self.owns_drop(&value.ty) =>
             {
                 *temporary = true;
@@ -4163,7 +4163,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.collect_nested_view_backings(inner, owners, temporary);
             }
             ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
-                if matches!(base.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. })
+                if matches!(base.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. })
                     && self.owns_drop(&base.ty)
                 {
                     *temporary = true;
@@ -4186,6 +4186,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     if self.sema.table.can_hold_view(&arg.ty) || self.owns_drop(&arg.ty) {
                         self.collect_nested_view_backings(arg, owners, temporary);
                     }
+                }
+            }
+            ValueKind::Text { value: inner, .. } => {
+                if self.sema.table.can_hold_view(&inner.ty) || self.owns_drop(&inner.ty) {
+                    self.collect_nested_view_backings(inner, owners, temporary);
                 }
             }
             ValueKind::ArrayLit { elements, fill } => {

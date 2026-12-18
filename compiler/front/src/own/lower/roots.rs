@@ -46,7 +46,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // The root of the chain: a fresh call result owns its storage only
             // until the statement ends, so it is bound to a scope local. A
             // result that owns nothing to release is left inline.
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => {
                 let owning = !self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty);
                 if owning && !is_view(&value.ty) && !value.ty.is_unknown() {
                     if self.defer_move_outs == 0 && (!self.in_loop_condition || self.loop_condition_statements) {
@@ -151,7 +151,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     },
                 )
             }
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::StructLit { .. } => {
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } | ValueKind::StructLit { .. } => {
                 let owning = !self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty);
                 if owning && !is_view(&value.ty) {
                     if loop_condition {
@@ -402,7 +402,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // until the statement ends. The deferred materialization fills the
             // temporary where the operand is evaluated and releases it with the
             // statement, so a skipped path never runs the call.
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => {
                 let owning = !self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty);
                 if owning && !is_view(&value.ty) && !value.ty.is_unknown() {
                     self.materialize_guard_operand(value)
@@ -499,7 +499,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     },
                 )
             }
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => {
                 self.materialize_guard_operand(value)
             }
             ValueKind::StructLit { .. } => self.materialize_guard_literal(value),

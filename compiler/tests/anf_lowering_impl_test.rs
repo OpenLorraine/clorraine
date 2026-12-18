@@ -66,6 +66,7 @@ fn has_effect(value: &Value) -> bool {
     match &value.kind {
         ValueKind::Call { .. }
         | ValueKind::ClosureCall { .. }
+        | ValueKind::Text { .. }
         | ValueKind::Materialize { .. }
         | ValueKind::DiscardThen { .. } => true,
         ValueKind::Binary { left, right, .. } => has_effect(left) || has_effect(right),
@@ -614,21 +615,21 @@ func main(): i32 {
         for (body, body_plan) in program.bodies().iter().zip(plan.bodies()) {
             let graph = &ownership.functions[body.function()];
             clc::ir::concrete::for_each_operand(graph, |site, value| {
-                let clc::ir::ValueKind::Call { callee, .. } = &value.kind else {
-                    return;
-                };
-                if callee == "$text" {
-                    sentinels += 1;
-                }
-                if callee == "cl_text" {
-                    if graph.module == "impl.anftext" {
-                        assert_eq!(
-                            body_plan.text_form(site),
-                            Some(&clc::ir::TextForm::I32),
-                            "the concrete text form is planned",
-                        );
-                        planned += 1;
+                match &value.kind {
+                    clc::ir::ValueKind::Call { callee, .. } if callee == "$text" => {
+                        sentinels += 1;
                     }
+                    clc::ir::ValueKind::Text { .. } => {
+                        if graph.module == "impl.anftext" {
+                            assert_eq!(
+                                body_plan.text_form(site),
+                                Some(&clc::ir::TextForm::I32),
+                                "the concrete text form is planned",
+                            );
+                            planned += 1;
+                        }
+                    }
+                    _ => {}
                 }
             });
         }

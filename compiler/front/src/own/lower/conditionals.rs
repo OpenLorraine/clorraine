@@ -57,7 +57,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     },
                 )
             }
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::StructLit { .. } => {
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } | ValueKind::StructLit { .. } => {
                 let owning = !self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty);
                 if owning && !is_view(&value.ty) && !value.ty.is_unknown() {
                     self.materialize_owned_argument(value, false)
@@ -574,7 +574,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 Value::new(ty, ValueKind::Temp(temp))
             }
             ValueKind::Materialize { .. } => self.settle_projection_base(Value::new(ty, value.kind)),
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => self.hoist_ownerless_arm(Value::new(ty, value.kind)),
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => self.hoist_ownerless_arm(Value::new(ty, value.kind)),
             other => Value::new(ty, other),
         }
     }

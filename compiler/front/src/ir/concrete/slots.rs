@@ -243,7 +243,7 @@ impl Slots<'_, '_> {
                     self.collect_materialized(arg);
                 }
             }
-            ValueKind::Len { value: inner, .. } => self.collect_materialized(inner),
+            ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => self.collect_materialized(inner),
             ValueKind::RawView { pointer, length, .. } => {
                 self.collect_materialized(pointer);
                 self.collect_materialized(length);

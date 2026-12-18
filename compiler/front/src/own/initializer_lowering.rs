@@ -177,7 +177,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let base = self.ensure_projection_lvalue(*base);
                 let base = if matches!(
                     base.kind,
-                    ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::StructLit { .. }
+                    ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } | ValueKind::StructLit { .. }
                 ) {
                     self.materialize_value(base)
                 } else {

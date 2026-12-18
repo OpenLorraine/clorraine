@@ -172,7 +172,7 @@ impl Planner<'_, '_, '_> {
             && (built
                 || matches!(
                     arm.kind,
-                    ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Materialize { .. }
+                    ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } | ValueKind::Materialize { .. }
                 )
                 || (destination.fixed_array && matches!(arm.kind, ValueKind::ArrayLit { .. })))
             && destination.refresh.is_some_and(|place| self.arm_may_modify(arm, place));
@@ -193,7 +193,7 @@ impl Planner<'_, '_, '_> {
         let saved = std::mem::replace(&mut self.clear_temps, true);
         match &arm.kind {
             // A fresh call result has no source to empty.
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {}
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => {}
             // Each field is stored into the arm local as a literal statement
             // stores it; an owned conditional field keeps the field's old
             // value in a save as every owned conditional store does.
@@ -252,7 +252,7 @@ impl Planner<'_, '_, '_> {
     /// the destination before it is stored (it lends the destination
     /// writably): the call runs before the save is taken anew (#325).
     pub(super) fn whole_call_may_modify(&self, value: &Value, destination: Option<&Place>) -> bool {
-        matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. })
+        matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. })
             && destination.is_some_and(|place| self.arm_may_modify(value, place))
     }
 

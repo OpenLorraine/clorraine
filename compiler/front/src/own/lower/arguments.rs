@@ -339,8 +339,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // owner its view loan needs.
         if matches!(
             value.kind,
-            ValueKind::Call { .. }
-                | ValueKind::ClosureCall { .. }
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
                 | ValueKind::StructLit { .. }
         ) && !self.may_carry_view(&value.ty)
             && !self.sema.table.viewable(&value.ty)

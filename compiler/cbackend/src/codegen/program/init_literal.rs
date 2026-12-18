@@ -47,7 +47,7 @@ impl<'a> Emitter<'a> {
         // source position instead of being hoisted below a later fill.
         let fresh = matches!(
             &fill.kind,
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. }
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
         ) && !self.reads_stable_storage(fill);
         if !fresh {
             return fill.clone();

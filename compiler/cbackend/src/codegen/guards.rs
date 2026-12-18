@@ -128,6 +128,7 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
+            ValueKind::Text { value: inner, .. } => self.guard_expressions(inner, out),
             ValueKind::Len { value: inner, .. } => self.guard_expressions(inner, out),
             ValueKind::RawView { pointer, length, .. } => {
                 self.guard_expressions(pointer, out);
@@ -267,7 +268,7 @@ impl<'a> Emitter<'a> {
                     let literal_stores = inner_ty.is_fixed_array()
                         && !matches!(
                             &inner.kind,
-                            ValueKind::Call { .. } | ValueKind::ClosureCall { .. }
+                            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
                         );
                     let struct_store = match &inner.kind {
                         ValueKind::StructLit { name, fields }

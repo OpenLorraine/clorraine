@@ -175,7 +175,7 @@ pub(in crate::codegen) fn value_reads_with(
                 || args.iter().any(|arg| value_reads_with(arg, matches, temps))
         }
         ValueKind::Intrinsic { args, .. } => args.iter().any(|arg| value_reads_with(arg, matches, temps)),
-        ValueKind::Len { value: inner, .. } => value_reads_with(inner, matches, temps),
+        ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => value_reads_with(inner, matches, temps),
         ValueKind::RawView { pointer, length, .. } => {
             value_reads_with(pointer, matches, temps) || value_reads_with(length, matches, temps)
         }
@@ -339,7 +339,7 @@ pub(in crate::codegen) fn note_value(value: &Value, read: &mut BTreeSet<String>,
                 note_value(arg, read, null_shape);
             }
         }
-        ValueKind::Len { value: inner, .. } => note_value(inner, read, null_shape),
+        ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => note_value(inner, read, null_shape),
         ValueKind::RawView { pointer, length, .. } => {
             note_value(pointer, read, null_shape);
             note_value(length, read, null_shape);

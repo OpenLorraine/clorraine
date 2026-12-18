@@ -186,22 +186,6 @@ impl<'a> Emitter<'a> {
                 args,
                 receiver,
             } => {
-                let planned = self.body_plan
-                    .and_then(|plan| self.sites.site(value).and_then(|site| plan.text_form(site)))
-                    .cloned();
-                if let Some(form) = planned {
-                    if form != TextForm::Unresolved {
-                        if let Some(arg) = args.first() {
-                            return self.text_form_value(arg, &form);
-                        }
-                    }
-                }
-                if callee == "cl_text" {
-                    if let Some(arg) = args.first() {
-                        let form = clc_front::backend::ir::text_form(&self.resolved_value_ty(arg));
-                        return self.text_form_value(arg, &form);
-                    }
-                }
                 let box_callee = self
                     .body_plan
                     .and_then(|plan| self.sites.site(value).and_then(|site| plan.box_alloc_callee(site)))
@@ -214,6 +198,17 @@ impl<'a> Emitter<'a> {
                     args,
                     receiver.as_deref(),
                 )
+            }
+            ValueKind::Text { value: inner, form } => {
+                let planned = self
+                    .body_plan
+                    .and_then(|plan| self.sites.site(value).and_then(|site| plan.text_form(site)))
+                    .cloned();
+                let form = match planned {
+                    Some(form) if form != TextForm::Unresolved => form,
+                    _ => form.clone(),
+                };
+                self.text_form_value(inner, &form)
             }
             ValueKind::Closure { site, captures } => self.closure_value(value, *site, captures),
             ValueKind::ClosureCall { callable, args } => self.closure_call(value, callable, args),

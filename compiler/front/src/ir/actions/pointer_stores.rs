@@ -85,7 +85,7 @@ impl Planner<'_, '_, '_> {
             match &value.kind {
                 // A call fills a staged array before the old elements are
                 // released.
-                ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {
+                ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => {
                     ops.push(Operation::Stage { slot: 0 });
                     ops.push(Operation::Release { target: pointee.clone(), recipe });
                     ops.push(Operation::Store { target: pointee, transfer: true });

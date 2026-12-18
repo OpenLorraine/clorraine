@@ -1580,7 +1580,7 @@ fn walk_value(
                 walk_value(arg, bindings, function, program, sema, mono, enclosing);
             }
         }
-        ValueKind::Len { value: inner, .. } => {
+        ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => {
             walk_value(inner, bindings, function, program, sema, mono, enclosing)
         }
         ValueKind::RawView { pointer, length, .. } => {

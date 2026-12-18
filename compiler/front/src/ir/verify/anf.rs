@@ -107,8 +107,7 @@ fn nested(function: &str, at: &dyn Fn() -> String) -> Violation {
 fn effect_form(kind: &ValueKind) -> bool {
     matches!(
         kind,
-        ValueKind::Call { .. }
-            | ValueKind::ClosureCall { .. }
+        ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
             | ValueKind::TemplateBuild(_)
             | ValueKind::Closure { .. }
             | ValueKind::Intrinsic { .. }
@@ -130,6 +129,7 @@ fn check_rhs(function: &str, at: &dyn Fn() -> String, value: &Value) -> Result<(
             }
             Ok(())
         }
+        ValueKind::Text { value, .. } => check_no_effects(function, at, value),
         _ => check_no_effects(function, at, value),
     }
 }
@@ -221,8 +221,7 @@ fn check_pure(function: &str, at: &dyn Fn() -> String, value: &Value) -> Result<
             Ok(())
         }
         ValueKind::Index { .. }
-        | ValueKind::Call { .. }
-        | ValueKind::ClosureCall { .. }
+        | ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
         | ValueKind::TemplateBuild(_)
         | ValueKind::Closure { .. }
         | ValueKind::Intrinsic { .. }

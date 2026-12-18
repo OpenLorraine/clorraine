@@ -67,7 +67,7 @@ impl<'a> Emitter<'a> {
             ValueKind::Intrinsic { args, .. } => {
                 args.iter().any(|arg| self.needs_statement_discard(arg))
             }
-            ValueKind::Len { value: inner, .. } => self.needs_statement_discard(inner),
+            ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => self.needs_statement_discard(inner),
             ValueKind::RawView { pointer, length, .. } => {
                 self.needs_statement_discard(pointer)
                     || self.needs_statement_discard(length)

@@ -269,7 +269,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             other => {
                 let value = Value::new(ty, other);
-                if matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. })
+                if matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. })
                     || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update())
                 {
                     self.pin_literal_operand(value)
@@ -314,8 +314,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if value.ty.is_unknown()
             || !matches!(
                 value.kind,
-                ValueKind::Call { .. }
-                    | ValueKind::ClosureCall { .. }
+                ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
                     | ValueKind::StructLit { .. }
                     | ValueKind::ArrayLit { .. }
             )
@@ -329,7 +328,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // its inline value.
         if value.ty.is_fixed_array() {
             self.materialize_value(value)
-        } else if matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. })
+        } else if matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. })
             && (self.owns_drop(&value.ty) || self.maybe_owns(&value.ty))
         {
             self.materialize_adopted_operand(value)
