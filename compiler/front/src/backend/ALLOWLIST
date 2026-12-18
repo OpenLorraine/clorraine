@@ -35,7 +35,7 @@
 # count variant ir 230
 # count member order 10
 # count member printer 203
-# count member ir 452
+# count member ir 453
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -623,6 +623,7 @@ member ir backend::ir::BasicBlock::terminator
 member ir backend::ir::BasicBlock::terminator_span
 member ir backend::ir::BranchShape::If::join
 member ir backend::ir::BranchShape::Loop::body
+member ir backend::ir::BranchShape::Loop::header
 member ir backend::ir::BranchShape::Loop::exit
 member ir backend::ir::BranchShape::Loop::kind
 member ir backend::ir::BranchShape::Loop::step

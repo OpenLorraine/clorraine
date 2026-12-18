@@ -433,8 +433,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // the exit state on the false path, not the head state.
         let condition_state = self.state.clone();
         let test = self.loop_test(head, settles);
-        let condition_ok = test == head
-            && (!self.block_has_statements(head) || self.loop_check_test_statements);
+        let condition_ok = !self.block_has_statements(head) || self.loop_check_test_statements;
         self.terminate(Terminator::Branch {
             condition,
             on_true: body_block,
@@ -478,6 +477,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let shape = if condition_ok && step_in_one_block && self.for_step_is_structured(step_block) {
             BranchShape::Loop {
                 kind: LoopKind::For,
+                header: head,
                 body: body_block,
                 exit,
                 step: Some(step_block),

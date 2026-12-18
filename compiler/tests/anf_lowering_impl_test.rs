@@ -326,6 +326,53 @@ func main(): i32 {
     let else_at = main.find("} else {").expect("the right operand emits an else branch");
     let trap = main.find("cl_trap(\"E11211\"").expect("the bounds trap is emitted");
     assert!(trap > 0 && trap < else_at, "the bounds trap sits in its test branch:\n{main}");
+    assert!(main.contains("while (1) {"), "structured loop body expected:\n{main}");
+    assert!(!main.contains("goto "), "the loop keeps its structured form:\n{main}");
+}
+
+/// Do-while and for conditions with branch-lowered checks stay structured
+/// and put their checks in the per-iteration test block.
+#[test]
+fn should_lower_do_and_for_condition_checks_into_structured_loops() {
+    let source = r#"module impl.anfloopforms;
+func get(n: i32): i32 { return n; }
+func main(): i32 {
+    let xs: i32[3] = [1, 2, 3];
+    let i: i32 = 0;
+    do {
+        i = i + 1;
+    } while (i < 2 && xs[get(i)] > 0);
+    for (let j: i32 = 0; j < 2 && xs[get(j)] > 0; j = j + 1) {
+        i = i + 1;
+    }
+    return i;
+}
+"#;
+    let scratch = ScratchDir::new("loopforms");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let main = function_body(&c, "static i32 cl_impl_anfloopforms_main(void)");
+    assert_eq!(main.matches("for (;;)").count(), 1, "structured do-while body:\n{main}");
+    assert_eq!(main.matches("for (; ;").count(), 1, "structured for loop:\n{main}");
+    assert_eq!(main.matches("cl_trap(\"E11211\"").count(), 2, "both loop checks are emitted:\n{main}");
+    assert!(!main.contains("goto "), "both loops keep their structured forms:\n{main}");
 }
 
 /// `sizeof` and `offsetof` lower to explicit IR values, not generic intrinsic

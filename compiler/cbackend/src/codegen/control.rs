@@ -111,16 +111,16 @@ impl<'a> Emitter<'a> {
         self.loop_entry.clear();
         for block in &function.blocks {
             if let Terminator::Branch {
-                shape: BranchShape::Loop { kind, body, .. },
+                shape: BranchShape::Loop { kind, header, body, .. },
                 ..
             } = &block.terminator
             {
-                // A `while`/`for` is entered at its test; a `do ... while` is
-                // entered at its body, because its test runs after the body.
+                // A `while`/`for` is entered at its test header; a `do ... while`
+                // is entered at its body, because its test runs after the body.
                 let entry = if *kind == LoopKind::DoWhile {
                     *body
                 } else {
-                    block.id
+                    *header
                 };
                 self.loop_entry.insert(entry, block.id);
             }
@@ -511,6 +511,7 @@ impl<'a> Emitter<'a> {
             condition,
             shape: BranchShape::Loop {
                 kind,
+                header,
                 body,
                 exit,
                 step,
@@ -522,7 +523,7 @@ impl<'a> Emitter<'a> {
             // emitter total without inventing a form.
             return branch;
         };
-        let (kind, body, exit) = (*kind, *body, *exit);
+        let (kind, header, body, exit) = (*kind, *header, *body, *exit);
         let step = *step;
         let span = function.blocks[branch].terminator_span;
         // The branch block is the printed loop header, so it is never printed
@@ -535,36 +536,46 @@ impl<'a> Emitter<'a> {
             LoopKind::While => {
                 self.emit_line_directive(span);
                 let head_statements = !function.blocks[branch].statements.is_empty();
-                if head_statements {
+                let multi_block = header != branch;
+                if head_statements || multi_block {
                     // A check-test condition stores its temporaries and emits
                     // its planned checks before every test, so the test moves
-                    // into the structured loop body.
+                    // into the structured loop body. A condition lowered into
+                    // explicit check blocks starts at `header` and joins at the
+                    // shaped branch block before testing.
                     self.push("    while (1) {");
+                    let inner = ctx.in_loop(header, exit);
+                    if multi_block {
+                        let mut cond_stop = BTreeSet::new();
+                        cond_stop.insert(branch);
+                        self.emit_flow(function, header, &cond_stop, inner);
+                    }
                     let _ = self.emit_block_body(function, branch, false, ctx);
                     self.emit_guards(condition);
                     let condition_c = self.value(condition);
                     self.push(&format!("    if (!({condition_c})) break;"));
-                    let inner = ctx.in_loop(branch, exit);
                     self.emit_flow(function, body, &body_stop, inner);
                     self.push("    }");
                 } else {
                     // The printed header is the branch block's terminator.
                     self.emit_while_header(condition);
-                    let inner = ctx.in_loop(branch, exit);
+                    let inner = ctx.in_loop(header, exit);
                     self.emit_flow(function, body, &body_stop, inner);
                     self.push("    }");
                 }
             }
             LoopKind::DoWhile => {
                 self.emit_line_directive(span);
-                let inner = ctx.in_loop(branch, exit);
+                let inner = ctx.in_loop(header, exit);
                 let mut inner_stop = body_stop.clone();
-                // A `do` body falls into its test at `branch`; the continue
+                // A `do` body falls into its test at `header`; the continue
                 // edge reaches the same block, so both are handled by the loop
                 // context and the block is never printed on its own.
+                inner_stop.insert(header);
                 inner_stop.insert(branch);
                 let head_statements = !function.blocks[branch].statements.is_empty();
-                if ir::value_needs_guards(condition) || head_statements {
+                let multi_block = header != branch;
+                if ir::value_needs_guards(condition) || head_statements || multi_block {
                     // The guards and check-test statements must run before every
                     // test. A `do`/`while` test would sit after a `continue`
                     // and read stale temporaries, so the loop is flag-first:
@@ -576,7 +587,12 @@ impl<'a> Emitter<'a> {
                     self.push(&format!("        i32 {first} = 0;"));
                     self.push("        for (;;) {");
                     self.push(&format!("            if ({first}) {{"));
-                    if head_statements {
+                    if multi_block {
+                        let mut cond_stop = BTreeSet::new();
+                        cond_stop.insert(branch);
+                        self.emit_flow(function, header, &cond_stop, inner);
+                    }
+                    if head_statements || multi_block {
                         let _ = self.emit_block_body(function, branch, false, ctx);
                     }
                     self.emit_guards(condition);
@@ -602,12 +618,20 @@ impl<'a> Emitter<'a> {
                     None => String::new(),
                 };
                 let head_statements = !function.blocks[branch].statements.is_empty();
-                if ir::value_needs_guards(condition) || head_statements {
+                let multi_block = header != branch;
+                let continue_target = step.unwrap_or(header);
+                let inner = ctx.in_loop(continue_target, exit);
+                if ir::value_needs_guards(condition) || head_statements || multi_block {
                     // As with `while`, a guarded or check-test condition moves
                     // into the body; the step still runs before each test in
                     // the C `for` header.
                     self.push(&format!("    for (; ; {step_c}) {{"));
-                    if head_statements {
+                    if multi_block {
+                        let mut cond_stop = BTreeSet::new();
+                        cond_stop.insert(branch);
+                        self.emit_flow(function, header, &cond_stop, inner);
+                    }
+                    if head_statements || multi_block {
                         let _ = self.emit_block_body(function, branch, false, ctx);
                     }
                     self.emit_guards(condition);
@@ -618,8 +642,6 @@ impl<'a> Emitter<'a> {
                     let condition_c = self.value(condition);
                     self.push(&format!("    for (; {condition_c}; {step_c}) {{"));
                 }
-                let continue_target = step.unwrap_or(branch);
-                let inner = ctx.in_loop(continue_target, exit);
                 self.emit_flow(function, body, &body_stop, inner);
                 self.push("    }");
                 if let Some(step) = step {

@@ -266,6 +266,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         } else {
             BranchShape::Loop {
                 kind: LoopKind::For,
+                header: head,
                 body: body_block,
                 exit,
                 step: Some(step_block),

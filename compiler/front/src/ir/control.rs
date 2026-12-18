@@ -27,6 +27,12 @@ pub enum BranchShape {
     Loop {
         /// Which loop form to print.
         kind: LoopKind,
+        /// The block where each iteration starts evaluating the loop test.
+        ///
+        /// Usually this is the shaped branch block itself; a condition lowered
+        /// into explicit check blocks starts at its own header and reaches this
+        /// branch at the join.
+        header: BlockId,
         /// The first block of the loop body.
         body: BlockId,
         /// The block reached when the loop ends.

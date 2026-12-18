@@ -50,14 +50,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         body: BlockId,
         exit: BlockId,
         header: BlockId,
-        test: BlockId,
+        _test: BlockId,
         check_test_statements: bool,
     ) -> BranchShape {
-        if test == header {
-            self.loop_shape(kind, body, exit, header, check_test_statements)
-        } else {
-            BranchShape::Plain
-        }
+        self.loop_shape(kind, body, exit, header, check_test_statements)
     }
 
     /// The structured shape of a loop, or `Plain` when C cannot print it.
@@ -79,6 +75,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         } else {
             BranchShape::Loop {
                 kind,
+                header,
                 body,
                 exit,
                 step: None,
