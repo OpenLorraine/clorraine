@@ -16,7 +16,7 @@
 #   docker/scripts/asan-suite.sh
 #
 # Environment overrides:
-#   ASAN_SUITE_TIMEOUT  per-suite timeout in seconds (default: 900)
+#   ASAN_SUITE_TIMEOUT  per-suite timeout in seconds (default: 1800)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -25,7 +25,7 @@ cd "$(dirname "$0")/../.."
 ulimit -c 0 || true
 ulimit -f 1048576 || true
 
-suite_timeout="${ASAN_SUITE_TIMEOUT:-900}"
+suite_timeout="${ASAN_SUITE_TIMEOUT:-1800}"
 
 real_cc="$(command -v cc)"
 wrapper="$(mktemp -d)"

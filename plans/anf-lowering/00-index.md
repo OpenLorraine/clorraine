@@ -24,8 +24,8 @@ The emitter only spells the plan.
 
 The plan also snapshots and disposes of the G3 issue batch (the 21 G3-table issues from
 `plans/single-drop-authority/05-findings.md` plus #128/#132/#133 from RD-03, 24 total) and closes
-the move half of #46 through #337. #110 is re-batched with a recorded reason because its
-immutable spec test pins the known leak.
+the move half of #46 through #337. #110 was re-batched because its immutable spec test
+pinned the known leak; the owner ruled on 2026-12-18 to fix it and update that test.
 
 ## Minimum-Sufficient Baseline
 
@@ -102,9 +102,9 @@ names[j];                            // a discarded index still checks bounds (E
 | Runtime checks | Shared descriptors + concrete planner formulas including slice bounds and constant-zero placeholders; backend prints only planned conditions; structured loops carry check blocks without new `goto` |
 | Move authority (#337) | Canonical per-instance `MovePlan`/`InitMove`/`DiscardForm` facts in `BodyPlan`/`InitializerPlan`, exposed through `PlanView`; #323 planner concrete type fix; full backend predicate inventory |
 | High-level lowering | Concrete-instance templates (`TemplateBuild`), closures/hook plan facts, explicit IR/shims for every intrinsic, module initializers lowered into existing IR `Function`/`Builder` bodies |
-| Output rule | Goldens/spec-derived outputs unchanged; observable behavior/order changes only for listed spec-breaking issues (#128, #129, #130, #132, #133, #134, #331 and observable batch corrections with tests); #110 re-batched, spec tests preserved |
+| Output rule | Goldens/spec-derived outputs unchanged; observable behavior/order changes only for listed spec-breaking issues (#128, #129, #130, #132, #133, #134, #331 and observable batch corrections with tests); #110 fixed with the owner's spec-test update; other spec tests preserved |
 | Size budget | AR-23 spike +0.08% m68k GCC / +0.22% vbcc total (lower bound); `make bench-base COMMIT=<plan baseline>` + `make bench` + `make bench-compare` per-benchmark 1% guard; totals advisory; early Phase 3 size signal |
-| Issue batch | 21 G3-table + #128/#132/#133 = 24 snapshot; Phase 3 owns 16, Phase 4 owns 7, #110 re-batched with reason; every disposition recorded in findings |
+| Issue batch | 21 G3-table + #128/#132/#133 = 24 snapshot; Phase 3 owns 16, Phase 4 owns 7, #110 fixed by owner ruling; every disposition recorded in findings |
 
 ## Specialist Agents
 

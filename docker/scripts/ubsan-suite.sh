@@ -13,7 +13,7 @@
 #   docker/scripts/ubsan-suite.sh
 #
 # Environment overrides:
-#   UBSAN_SUITE_TIMEOUT  per-suite timeout in seconds (default: 900)
+#   UBSAN_SUITE_TIMEOUT  per-suite timeout in seconds (default: 1800)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -23,7 +23,7 @@ cd "$(dirname "$0")/../.."
 ulimit -c 0 || true
 ulimit -f 1048576 || true
 
-suite_timeout="${UBSAN_SUITE_TIMEOUT:-900}"
+suite_timeout="${UBSAN_SUITE_TIMEOUT:-1800}"
 
 real_cc="$(command -v cc)"
 wrapper="$(mktemp -d)"

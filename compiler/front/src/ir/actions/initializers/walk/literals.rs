@@ -60,18 +60,18 @@ impl Walker<'_> {
         let K::Lit { fields, .. } = &value.kind else {
             return value.clone();
         };
-        let skip = self.skip;
+        let moved = value.moved;
         self.locals.push(Local {
             slot: None,
             registered: false,
             call: false,
-            literal: !skip,
+            literal: !moved,
             ty: value.ty.clone(),
             at: value.at,
         });
         let local = self.locals.len() - 1;
         // A stored literal is a fresh owned value of its own.
-        if self.owns(&value.ty) && !skip {
+        if self.owns(&value.ty) && !moved {
             let slot = self.push_slot(value.at, &value.ty, SlotOrigin::Binding, SlotKind::Retained);
             self.locals[local].slot = Some(slot);
         }
@@ -86,11 +86,12 @@ impl Walker<'_> {
         for (local, path) in guarded_move_outs {
             self.clear(local, path);
         }
-        if !self.retain && !self.skip && self.owns(&value.ty) {
+        if !self.retain && !moved && self.owns(&value.ty) {
             self.register(local, SlotOrigin::Binding);
         }
         let mut read = self.node(K::Local(local), value.ty.clone(), None);
         read.at = value.at;
+        read.moved = moved;
         read
     }
 

@@ -94,7 +94,7 @@ impl Walker<'_> {
             K::Call { callable, args, .. } => {
                 let operands: Vec<&V> = callable.as_deref().into_iter().chain(args).collect();
                 value.ty.is_fixed_array()
-                    || self.result_binds(&value.ty)
+                    || self.result_binds(value)
                     || callable.as_deref().is_some_and(|callable| self.needs_materialization(callable))
                     || args.iter().any(|arg| self.needs_materialization(arg))
                     || self.operands_need_pins(&operands)
@@ -136,7 +136,7 @@ impl Walker<'_> {
                 elements.iter().chain(fill.as_deref()).any(|element| self.needs_materialization(element)) || self.fixed_needs_pins(value)
             }
             K::Template(pieces) => {
-                (!self.retain && !self.skip && self.owns(&value.ty))
+                (!self.retain && !value.moved && self.owns(&value.ty))
                     || pieces.iter().flatten().any(|inner| self.needs_materialization(inner))
             }
             _ => false,

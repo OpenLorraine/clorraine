@@ -296,12 +296,6 @@ pub(super) struct Emitter<'a> {
     /// its sibling fill rows release; the selection travels with the
     /// initializer walk so only unselected backing is registered for release.
     pub(in crate::codegen) init_select: program::ViewSelect,
-    /// True while an argument a `take` parameter consumes is prepared.
-    ///
-    /// The callee frees a consumed value, so nothing in the argument's own
-    /// subtree records an owner; the values flow into the callee unreleased
-    /// here, exactly as the base behaved before the release pass existed.
-    pub(super) init_skip_owner_binding: bool,
     /// True while a module initializer's walked literal fields are stored.
     ///
     /// The initializer walk already emitted each operand's runtime guards at

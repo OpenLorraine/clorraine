@@ -16,7 +16,7 @@ impl Walker<'_> {
     /// emptied after the store. A conditional binds each arm's root under the
     /// arm. Returns the value and the emptyings to record after the store.
     pub(super) fn retain_view_member_root(&mut self, value: &V, move_out: bool, guarded: bool) -> (V, Vec<(usize, String)>) {
-        if !self.retain || self.skip {
+        if !self.retain || value.moved {
             return (value.clone(), Vec::new());
         }
         if let K::Cond { then_value, else_value, .. } = &value.kind {
@@ -141,7 +141,7 @@ impl Walker<'_> {
 
     /// Binds the fresh roots a view array field's elements read.
     pub(super) fn retain_view_array_field_elements(&mut self, field: &V, field_ty: &Ty, select: Select, guarded: bool) -> (V, Vec<(usize, String)>) {
-        if !self.retain || self.skip {
+        if !self.retain || field.moved {
             return (field.clone(), Vec::new());
         }
         let TyKind::Array { element, extents } = &field_ty.kind else {
@@ -267,7 +267,7 @@ impl Walker<'_> {
 
     /// Binds every fresh member root a view array's elements read.
     pub(super) fn retain_view_array_roots(&mut self, value: &V) -> Vec<(usize, String)> {
-        if !self.retain || self.skip {
+        if !self.retain || value.moved {
             return Vec::new();
         }
         match &value.kind {

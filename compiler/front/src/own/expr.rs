@@ -2087,6 +2087,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.check_value_into(value, &target_ty, value.span);
                     return;
                 }
+                let frame_root = self.frame_local_root(self.place_target(pointer_expr));
                 let pointer = Value::new(
                     element_ty.clone(),
                     ValueKind::Unary {
@@ -2203,6 +2204,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         {
                             if self.projects_from_place(&lowered) {
                                 lowered
+                            } else if matches!(lowered.kind, ValueKind::TemplateBuild(_)) {
+                                // A template result owns its bytes. A pointer
+                                // rooted in this frame may be read after the
+                                // store's block, so the backing binds to a
+                                // function-scoped owner released on return. A
+                                // pointer from a parameter or call may outlive
+                                // the frame, so no local owner can back it and
+                                // the template stays inline, as the raw-store
+                                // rule records.
+                                if frame_root {
+                                    self.materialize_owned_argument(lowered, false)
+                                } else {
+                                    lowered
+                                }
                             } else {
                                 self.bind_view_projection_root(lowered)
                             }
@@ -2214,7 +2229,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // A struct or array that holds a view in a field or element
                 // stores that view too.
                 if compound.is_none() && self.sema.table.can_hold_view(&element_ty) {
-                    let frame_root = self.frame_local_root(self.place_target(pointer_expr));
                     self.check_raw_store_backing(&stored, &element_ty, frame_root, value.span);
                 }
                 self.emit(Statement::StorePointer {

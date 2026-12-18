@@ -45,7 +45,7 @@ impl<'a> Emitter<'a> {
     /// the plan's.
     pub(super) fn init_pin_applies(&self, value: &Value) -> bool {
         let ty = self.substitute(&value.ty);
-        let unregistered = self.init_retain_owners || self.init_skip_owner_binding;
+        let unregistered = self.init_retain_owners;
         !ty.is_fixed_array()
             && !ty.is_unknown()
             && (unregistered || !self.init_plan.is_some_and(|plan| plan.unpinned().contains(&value.occurrence)))

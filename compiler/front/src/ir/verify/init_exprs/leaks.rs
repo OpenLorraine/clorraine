@@ -1,7 +1,7 @@
-//! The shapes of known leaks the initializer check exempts: a fresh struct
+//! The retained view shapes the initializer check accepts: a fresh struct
 //! one field of which a view binding keeps without the struct being
-//! released (issue #108), and every temporary of a binding whose declared
-//! type stores a view, kept for the program (issue #109).
+//! released, and every temporary of a binding whose declared type stores a
+//! view, kept for the program.
 
 use super::{allow, strip_unsafe, Allow, Binding, Fate};
 use crate::ast::{Expr, ExprKind};
@@ -73,22 +73,6 @@ impl Binding<'_> {
         }
     }
 
-    /// The fresh call at the root of a field chain an owning `take` formal
-    /// consumes, when some link of the chain leaves other owned fields
-    /// behind: the plan pins the taken value (or the conditional of the
-    /// formal it is an arm of) in an adopted slot and leaves the struct
-    /// unreleased, the known leak of issue #110 (`eatS(mkQ2().b, 1)`,
-    /// `eatP(mkQ2().q.p)`).
-    pub(super) fn taken_chain_root<'e>(&self, expr: &'e Expr) -> Option<&'e Expr> {
-        let mut node = strip_unsafe(expr);
-        let mut rest = false;
-        while let ExprKind::Member { base, name } = &node.kind {
-            rest |= self.leaves_rest(base, name);
-            node = strip_unsafe(base);
-        }
-        (rest && self.is_fresh_call(node)).then_some(node)
-    }
-
     /// True when reading field `name` of `base` leaves another field of the
     /// struct that owns, or one whose type is unknown.
     pub(super) fn leaves_rest(&self, base: &Expr, name: &str) -> bool {
@@ -102,23 +86,10 @@ impl Binding<'_> {
             .any(|(field, _)| field != name && self.types.instance_field(&base_ty, field).is_none_or(|ty| self.owning(&ty)))
     }
 
-    /// Visits `expr` with `fate`; inside the `take` argument at `taken`, a
-    /// fresh value it lends is left unreleased with the pinned argument
-    /// (#110).
-    pub(super) fn visit_unreleased(&mut self, expr: &Expr, fate: Fate, taken: Option<u32>) {
-        let outer = self.unreleased_in;
-        self.unreleased_in = taken.or(outer);
-        self.visit(expr, fate);
-        self.unreleased_in = outer;
-    }
-
     /// What may account for a fresh owner of `fate` besides one release:
     /// in a binding whose declared type stores a view, the plan keeps every
-    /// temporary it lends for the program, the known leak of issue #109.
+    /// temporary it lends for the program.
     pub(super) fn allow(&self, fate: Fate) -> Allow {
-        if let (Fate::Lent, Some(at)) = (fate, self.unreleased_in) {
-            return Allow::Unslotted(at);
-        }
         if fate == Fate::Lent && self.keeps_all {
             Allow::Retained
         } else {

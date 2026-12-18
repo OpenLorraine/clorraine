@@ -4,6 +4,21 @@
 
 ### Fixed
 
+- A template bound to a local view (`let v: str = $"t {n}";`) or stored
+  through a frame-local raw view pointer (`unsafe { *pv = $"t{n}"; }`) now
+  releases its backing at the owning scope or function return instead of
+  leaking it (#313, #289). A template stored through a raw pointer that is not
+  rooted in a frame local remains a documented leak.
+- A value-position struct literal read through a field
+  (`P { a: counter, b: next() }.a`) is stored before the field is read, so
+  the strict vbcc build accepts it as the host and m68k GCC builds do (#113).
+- A module-level initializer that passes a value to a `take` parameter no
+  longer leaks temporaries that the consumed value only borrows. Nested call
+  arguments, a field or field chain of a fresh struct, conditional arms and
+  conditions, a field of a conditional of fresh calls, and a fresh struct's
+  field moved into a taken literal or array element are each released once,
+  matching a function body. The consumed value itself is still released by
+  the callee (#110).
 - Assigning an owned struct conditional to a binding whose chosen literal
   arm moves a field of that same binding, directly
   (`p = ok ? Pair { a: p.b, b: … } : …;`, `f = ok ? FA { xs: f.xs, … } : …;`)

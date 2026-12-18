@@ -196,7 +196,7 @@ planned condition and never decides whether a guard exists, where it goes, or wh
   `anf_lowering_spec_test.rs` for bounds/division/float/slice cases, generic instances at
   i32/u32/i8/f64/bool, #133 discarded index, constant-zero/MIN-1 strict C, module-initializer
   faults, lazy paths and multi-line `#line`; `module_initializer_integrity_spec_test.rs` and
-  `initializer_actions_spec_test.rs` remain green (no expectation changes; #110 re-batched).
+  `initializer_actions_spec_test.rs` remain green; #110's expectations were updated under the owner ruling of 2026-12-18.
 - `anf_lowering_impl_test.rs`/`codegen_internals_impl_test.rs`: `Statement::Check`/`PlannedCheck`/
   `IsNaN` rendering, no embedded guard expression, typed zero placeholder, structured loop forms
   (`while (1)`/test blocks, no new `goto`), and source scan for removed guard helpers.

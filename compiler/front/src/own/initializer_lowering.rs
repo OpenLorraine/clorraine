@@ -25,7 +25,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .global(&module.name, &decl.name)
                         .cloned()
                         .unwrap_or_else(Ty::unknown);
-                    if ty.is_unknown() || !self.simple_initializer_for(&decl.value, &ty) {
+                    // A volatile fixed array keeps the legacy direct-leaf fill
+                    // spelling: the function-body fill core would materialize a
+                    // row temporary the volatile shape does not need.
+                    if ty.is_unknown()
+                        || (decl.volatile && ty.is_fixed_array())
+                        || !self.simple_initializer_for(&decl.value, &ty)
+                    {
                         return None;
                     }
                     entries.push((decl.name.clone(), &decl.value, ty));
@@ -851,8 +857,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// True for a flat owned user call: a non-generic function whose
     /// parameters are unmarked and whose arguments are themselves simple
-    /// non-owned values. Used for top-level lend arguments so nested owned
-    /// chains stay on the legacy path and keep #110's recorded leak.
+    /// non-owned values. Used for top-level lend arguments.
     fn simple_owned_call_flat(&self, expr: &Expr, allow_places: bool) -> bool {
         let ExprKind::Call {
             callee,

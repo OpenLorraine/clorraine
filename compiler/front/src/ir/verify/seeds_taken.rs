@@ -1,7 +1,7 @@
-//! The known initializer leak of issue #110 the independent check exempts:
-//! the temporaries an owning `take` argument's subtree leaves unreleased
-//! while the plan pins the argument, each with its pin taken away and with
-//! a lent neighbour that must still release them.
+//! Initializer temporaries inside a `take` argument's subtree: the values a
+//! consumed argument only reads remain owned by the initializer, each with
+//! its slot taken away and with a lent neighbour that must still release
+//! them.
 
 use super::seeds::clean;
 use super::tests::seeded;
@@ -58,22 +58,22 @@ fn taken_caught(global: &'static str, expr: &'static str) -> Invariant {
 }
 
 /// A field of a fresh struct an owning `take` formal consumes through a
-/// conditional's arm, directly or through a nested conditional, verifies
-/// as the known leak of #110 while the plan pins the conditional.
+/// conditional's arm, directly or through a nested conditional, releases the
+/// struct's remaining owned field.
 #[test]
-fn a_field_taken_through_a_conditional_arm_verifies_as_the_known_leak() {
+fn a_field_taken_through_a_conditional_arm_verifies_clean() {
     clean(TAKEN);
 }
 
-/// Without the pinned conditional the shape no longer holds and the fresh
-/// struct is reported.
+/// The fresh struct whose field is taken through a conditional arm has an
+/// owned residual slot whose removal is reported.
 #[test]
-fn a_field_taken_through_a_conditional_arm_without_its_pin_is_reported() {
-    assert_eq!(taken_caught("gT", r#"okG ? mkQ().p : P { a: note("E") }"#), Invariant::MissingDrop);
+fn a_field_taken_through_a_conditional_arm_without_its_residual_owner_is_reported() {
+    assert_eq!(taken_caught("gT", "mkQ()"), Invariant::MissingDrop);
 }
 
-/// The neighbour that is not #110: the same conditional lent to a call
-/// releases the fresh struct, and without its slot it is reported.
+/// The same conditional lent to a call releases the fresh struct, and
+/// without its slot it is reported.
 #[test]
 fn a_field_lent_through_a_conditional_arm_without_its_slot_is_reported() {
     assert_eq!(taken_caught("gL", "mkQ()"), Invariant::MissingDrop);
@@ -81,24 +81,24 @@ fn a_field_lent_through_a_conditional_arm_without_its_slot_is_reported() {
 
 /// A field chain of a fresh struct an owning `take` formal consumes,
 /// directly, through a conditional's arm, or mixed with a single field in
-/// the other arm, is the same known leak of #110 and verifies clean while
-/// the plan pins what the formal takes.
+/// the other arm, releases the struct's remaining owned fields.
 #[test]
-fn a_field_chain_taken_verifies_as_the_known_leak() {
+fn a_field_chain_taken_verifies_clean() {
     clean(TAKEN);
 }
 
-/// Without the pin the chain's fresh struct is reported, plain and in an
-/// arm.
+/// Removing the residual owner of the fresh struct whose field chain is
+/// taken is reported, plain and in an arm.
 #[test]
-fn a_field_chain_taken_without_its_pin_is_reported() {
-    assert_eq!(taken_caught("gC", "mkQ2().q.p"), Invariant::MissingDrop);
-    assert_eq!(taken_caught("gA", r#"okG ? mkQ2().q.p : P { a: note("E") }"#), Invariant::MissingDrop);
-    assert_eq!(taken_caught("gM", "okG ? mkQ().p : mkQ2().q.p"), Invariant::MissingDrop);
+fn a_field_chain_taken_without_its_residual_owner_is_reported() {
+    assert_eq!(taken_caught("gC", "mkQ2()"), Invariant::MissingDrop);
+    assert_eq!(taken_caught("gA", "mkQ2()"), Invariant::MissingDrop);
+    assert_eq!(taken_caught("gM", "mkQ()"), Invariant::MissingDrop);
+    assert_eq!(taken_caught("gM", "mkQ2()"), Invariant::MissingDrop);
 }
 
-/// The neighbour that is not #110: the same chain lent to a call releases
-/// the fresh struct, and without its slot it is reported.
+/// The same chain lent to a call releases the fresh struct, and without its
+/// slot it is reported.
 #[test]
 fn a_field_chain_lent_without_its_slot_is_reported() {
     assert_eq!(taken_caught("gCL", "mkQ2()"), Invariant::MissingDrop);
@@ -167,34 +167,33 @@ fn subtree_caught(global: &'static str, expr: &'static str, first: bool) -> Inva
 /// arm), in the condition of a taken conditional (also one moved into a
 /// taken literal), a field of a conditional of fresh calls taken, and a
 /// fresh struct's field moved into a taken literal (also through a `?:` in
-/// that field) verify as the known leak of #110 while the plan pins the
-/// `take` argument.
+/// that field) are owned and released by the initializer.
 #[test]
-fn the_temporaries_of_a_taken_subtree_verify_as_the_known_leak() {
+fn the_temporaries_of_a_taken_subtree_verify_clean() {
     clean(SUBTREE);
 }
 
-/// Without the pinned argument each shape is reported.
+/// Removing an owned temporary's slot inside a taken subtree reports every
+/// shape.
 #[test]
-fn the_temporaries_of_a_taken_subtree_without_the_pin_are_reported() {
+fn the_temporaries_of_a_taken_subtree_without_their_slots_are_reported() {
     clean(SUBTREE);
     for (global, expr) in [
-        ("gA", r#"K { p: mkP("a"), n: cntP(mkP("b")) }"#),
-        ("gA2", r#"okG ? K { p: mkP("a"), n: cntP(mkP("b")) } : K { p: mkP("c"), n: 1 }"#),
-        ("gB", r#"cntP(mkP("b")) > 0 ? mkP("a") : mkP("c")"#),
-        ("gC", "(okG ? mkQ() : mkQ()).p"),
-        ("gD", "K { p: mkQ().p, n: 1 }"),
-        ("gD2", r#"okG ? Q { p: mkQ().p, s: note("s") } : mkQ()"#),
-        ("gE", r#"K { p: cntP(mkP("b")) > 0 ? mkP("a") : mkP("c"), n: 1 }"#),
-        ("gF", r#"K { p: okG ? mkQ().p : mkP("x"), n: 1 }"#),
+        ("gA", r#"mkP("b")"#),
+        ("gA2", r#"mkP("b")"#),
+        ("gB", r#"mkP("b")"#),
+        ("gC", "mkQ()"),
+        ("gD", "mkQ()"),
+        ("gD2", "mkQ()"),
+        ("gE", r#"mkP("b")"#),
+        ("gF", "mkQ()"),
     ] {
         assert_eq!(subtree_caught(global, expr, false), Invariant::MissingDrop, "{global}");
     }
 }
 
-/// The neighbours that are not #110: the same values lent to a call
-/// release their temporaries, and without a temporary's slot each is
-/// reported.
+/// The same values lent to a call release their temporaries, and without a
+/// temporary's slot each is reported.
 #[test]
 fn the_temporaries_of_a_lent_subtree_without_their_slots_are_reported() {
     clean(SUBTREE);
@@ -252,31 +251,32 @@ fn nested_caught(global: &'static str, expr: &'static str) -> Invariant {
 /// A temporary lent to a call in an owned field of a taken literal, lent
 /// inside an argument of the call whose result is taken, a fresh struct's
 /// field moved into an array element of a taken literal, and a temporary
-/// in a condition inside such an element verify as the known leak of #110
-/// while the plan pins the `take` argument.
+/// in a condition inside such an element are owned and released by the
+/// initializer.
 #[test]
-fn the_nested_temporaries_of_a_taken_subtree_verify_as_the_known_leak() {
+fn the_nested_temporaries_of_a_taken_subtree_verify_clean() {
     clean(NESTED);
 }
 
-/// Without the pinned argument each shape is reported.
+/// Removing an owned temporary's slot inside a nested taken subtree reports
+/// each shape.
 #[test]
-fn the_nested_temporaries_of_a_taken_subtree_without_the_pin_are_reported() {
+fn the_nested_temporaries_of_a_taken_subtree_without_their_slots_are_reported() {
     clean(NESTED);
     for (global, expr) in [
-        ("gG", r#"K { p: pickP(mkP("a"), cntP(mkP("b"))), n: 1 }"#),
-        ("gH", r#"pickP(mkP("a"), cntP(mkP("b")))"#),
-        ("gI", r#"A { xs: [mkQ().s, note("x")], s: note("s") }"#),
-        ("gJ", r#"A { xs: [cntP(mkP("b")) > 0 ? note("x") : note("z"), note("y")], s: note("s") }"#),
+        ("gG", r#"mkP("b")"#),
+        ("gH", r#"mkP("b")"#),
+        ("gI", "mkQ()"),
+        ("gJ", r#"mkP("b")"#),
     ] {
         assert_eq!(nested_caught(global, expr), Invariant::MissingDrop, "{global}");
     }
 }
 
-/// The neighbours that are not #110: the same temporaries lent outside a
-/// `take` argument are released, and without their slots each is reported
-/// (the struct whose field moves out also has that field's emptying
-/// recorded at the slot, which the plan's own records then lack).
+/// The same temporaries lent outside a `take` argument are released, and
+/// without their slots each is reported (the struct whose field moves out
+/// also has that field's emptying recorded at the slot, which the plan's own
+/// records then lack).
 #[test]
 fn the_nested_temporaries_of_a_lent_value_without_their_slots_are_reported() {
     clean(NESTED);

@@ -21,29 +21,6 @@
 //!   last needs either its slot released once or a retained slot;
 //! - a field moved out of a fresh struct whose other fields own nothing
 //!   leaves nothing to release;
-//! - a fresh value lent (with no mode or `const`) to a call whose result is
-//!   itself passed to an owning `take` formal is never released by the
-//!   initializer: the plan pins that `take` argument in an adopted slot and
-//!   gives the lent value no slot at all. This mirrors the known leak of
-//!   issue #110 (a function body releases it); the exemption holds only
-//!   while the plan has exactly that shape, so a value the plan does slot
-//!   must still be released once, and one whose `take` argument is not
-//!   pinned is reported. The same holds for a fresh struct one of whose
-//!   fields an owning `take` formal consumes while its other owned fields
-//!   remain (`eatS(mkQ2().b, 1)`): the taken field is pinned and the struct
-//!   has no slot. The same holds for a field chain of a fresh struct
-//!   (`eatP(mkQ2().q.p)`), and reached through the arms of a conditional
-//!   the formal consumes (`eatP(ok ? mkQ().p : mkQ2().q.p)`) the
-//!   conditional is pinned instead. Inside a pinned `take` argument
-//!   (through conditional arms and the owned fields and elements of
-//!   literals), the plan also leaves unreleased what a non-owning field of
-//!   a literal, the condition of a conditional, or a call the argument is or
-//!   moves into lends (`eatK(K { p: …, n: cntP(mkP("b")) })`,
-//!   `eatP(cntP(mkP("b")) > 0 ? … : …)`, `eatP(pickP(mkP("a"),
-//!   cntP(mkP("b"))))`), a fresh struct one field of which moves into a
-//!   literal or array element (`eatK(K { p: mkQ().p, n: 1 })`), and the
-//!   chosen struct of a conditional of fresh calls one field of which is
-//!   taken or moved (`eatP((ok ? mkQ() : mkQ()).p)`).
 //! - a fresh struct one field of which a view binding keeps without the
 //!   struct being released, the known leak of issue #108, is retained: the
 //!   field read in a call argument whose result the binding keeps, in an
@@ -52,9 +29,9 @@
 //!   arms may be field chains or nested conditionals of fresh calls
 //!   (`(ok ? mkQ() : mkQ()).p.a`, `(ok ? mkQ().p : mkQ().p).a`). The plan
 //!   keeps each such struct in a retained slot and never releases its
-//!   other fields; like the #110 exemption it holds only while the plan has
-//!   that slot, and the same read at the top of the binding without a
-//!   conditional (`mkS(1).a`) must still release the struct.
+//!   other fields; the hold applies only while the plan has that slot, and
+//!   the same read at the top of the binding without a conditional
+//!   (`mkS(1).a`) must still release the struct.
 //! - in a binding whose declared type stores a view, every temporary the
 //!   initializer lends may be kept for the program in a retained slot
 //!   instead of being released, the known leak of issue #109
@@ -116,11 +93,6 @@ enum Fate {
     /// Read by a projection the binding keeps: released, or retained where
     /// the binding keeps a view into it.
     Kept,
-    /// Lent with no mode or `const` to the call at this position, whose
-    /// result an owning `take` formal consumes, or a fresh struct whose field
-    /// at this position such a formal consumes (the known leak of issue
-    /// #110).
-    Unreleased(u32),
     /// Lent while the binding is evaluated; the initializer releases it.
     Lent,
     /// Not decided from the expression.
@@ -151,9 +123,6 @@ pub(super) fn check(loaded: &Loaded, sema: &SemaOutput, plan: &ActionPlan) -> Re
                 moving: None,
                 moved: HashMap::new(),
                 arm_of: HashMap::new(),
-                taken_through: None,
-                taken_arg: None,
-                unreleased_in: None,
             }
             .run(name, global, value, plan)?;
             records::check(sema, plan, name, global, value)?;
@@ -180,9 +149,6 @@ enum Allow {
     Release,
     /// A retained slot at its position.
     Retained,
-    /// No slot at all, while the call at this position is pinned in an
-    /// adopted slot (the known leak of issue #110).
-    Unslotted(u32),
 }
 
 /// One binding's walk.
@@ -212,16 +178,6 @@ struct Binding<'s> {
     moved: HashMap<u32, Option<String>>,
     /// The conditional each arm belongs to, by position.
     arm_of: HashMap<u32, u32>,
-    /// Set while the visit is in an arm of a conditional an owning `take`
-    /// formal consumes: the position of the outermost such conditional.
-    taken_through: Option<u32>,
-    /// Set while the visit is in the value an owning `take` formal
-    /// consumes, through conditional arms and the owned fields of
-    /// literals: the position of the argument.
-    taken_arg: Option<u32>,
-    /// Set inside the parts of a `take` argument the plan leaves
-    /// unreleased (#110): the position of the pinned argument.
-    unreleased_in: Option<u32>,
 }
 
 impl Binding<'_> {
@@ -247,8 +203,6 @@ impl Binding<'_> {
                     .map(|slot| init.releases().iter().chain(survivors).filter(|id| **id == slot.id).count())
                     .max(),
                 retained: at().any(|slot| slot.kind == SlotKind::Retained),
-                adopted: at().any(|slot| slot.kind == SlotKind::Adopted),
-                any: at().next().is_some(),
                 cleared: at()
                     .filter(|slot| slot.kind == SlotKind::Owned)
                     .flat_map(|slot| init.clears().iter().filter(move |clear| clear.slot == slot.id))
@@ -277,7 +231,7 @@ impl Binding<'_> {
 
     /// The position of `expr` when it is a lent fresh owner.
     fn owed(&self, expr: &Expr, fate: Fate) -> Option<u32> {
-        if matches!(fate, Fate::Lent | Fate::Kept | Fate::Unreleased(_)) && self.owning(&self.ty(expr)) {
+        if matches!(fate, Fate::Lent | Fate::Kept) && self.owning(&self.ty(expr)) {
             self.numbers.get(&(expr as *const Expr as usize)).copied()
         } else {
             None
@@ -296,20 +250,13 @@ impl Binding<'_> {
 
     /// Visits a literal's parts, each with its fate and whether it moves
     /// into the literal; a lent literal owes itself, or every owned part it
-    /// holds. Inside the `take` argument at `taken`, the owned parts move on
-    /// with the argument and what the others lend is left unreleased with
-    /// it.
-    fn literal_in(&mut self, expr: &Expr, fate: Fate, moving: Option<Option<String>>, parts: Vec<(&Expr, Fate, bool)>, taken: Option<u32>) {
+    /// holds.
+    fn literal_in(&mut self, expr: &Expr, fate: Fate, moving: Option<Option<String>>, parts: Vec<(&Expr, Fate, bool)>) {
         let owed = self.owed(expr, fate);
         let start = self.lent.len();
         for (part, fate, moves) in parts {
             self.moving = moves.then(|| Some(String::new()));
-            if moves {
-                self.taken_arg = taken;
-                self.visit(part, fate);
-            } else {
-                self.visit_unreleased(part, fate, taken);
-            }
+            self.visit(part, fate);
         }
         if let Some(at) = owed {
             let parts = self.lent.split_off(start);
@@ -328,10 +275,10 @@ impl Binding<'_> {
             (true, Fate::Bound) => Fate::Bound,
             (true, Fate::Moved | Fate::Taken) => Fate::Moved,
             // The parts of a lent literal are released with it.
-            (true, Fate::Lent | Fate::Unreleased(_)) => Fate::Lent,
+            (true, Fate::Lent) => Fate::Lent,
             (true, Fate::Kept) => Fate::Kept,
             (false, Fate::Bound | Fate::Kept) => Fate::Retained,
-            (false, Fate::Lent | Fate::Moved | Fate::Taken | Fate::Unreleased(_)) => Fate::Lent,
+            (false, Fate::Lent | Fate::Moved | Fate::Taken) => Fate::Lent,
             (_, other) => other,
         }
     }
@@ -346,12 +293,8 @@ impl Binding<'_> {
         // Only the value itself, through conditionals, conversions and
         // projections, moves on; its other parts do not.
         let moving = self.moving.take();
-        let taken_through = self.taken_through.take();
-        let taken_arg = self.taken_arg.take();
         match &expr.kind {
             ExprKind::Conditional { condition, then_value, else_value } => {
-                let position = self.numbers.get(&(expr as *const Expr as usize)).copied();
-                let through = if fate == Fate::Taken { taken_through.or(position) } else { None };
                 if let Some(&at) = self.numbers.get(&(expr as *const Expr as usize)) {
                     for arm in [then_value, else_value] {
                         if let Some(&arm) = self.numbers.get(&(strip_unsafe(arm) as *const Expr as usize)) {
@@ -359,19 +302,11 @@ impl Binding<'_> {
                         }
                     }
                 }
-                // The condition of a conditional a `take` argument consumes,
-                // or one moved into a literal it consumes, is left
-                // unreleased with the argument (#110).
-                let in_taken = taken_arg.filter(|_| matches!(fate, Fate::Taken | Fate::Moved));
-                self.visit_unreleased(condition, Fate::Lent, in_taken);
+                self.visit(condition, Fate::Lent);
                 let rows = std::mem::replace(&mut self.in_rows, true);
                 self.moving = moving.clone();
-                self.taken_through = through;
-                self.taken_arg = in_taken;
                 self.visit(then_value, fate);
                 self.moving = moving;
-                self.taken_through = through;
-                self.taken_arg = in_taken;
                 self.visit(else_value, fate);
                 self.in_rows = rows;
             }
@@ -411,40 +346,15 @@ impl Binding<'_> {
                         fates = vec![Fate::Unknown; args.len()];
                     }
                 }
-                // What this call is lent with no mode or `const`, when an
-                // owning `take` formal consumes its result, is the known
-                // leak of issue #110.
-                if fate == Fate::Taken {
-                    if let Some(at) = self.numbers.get(&(expr as *const Expr as usize)).copied() {
-                        let plain = self.plain_lends(callee);
-                        for (formal, plain) in fates.iter_mut().zip(plain) {
-                            if *formal == Fate::Lent && plain {
-                                *formal = Fate::Unreleased(at);
-                            }
-                        }
-                    }
-                }
                 if let ExprKind::Member { base, .. } = &strip_unsafe(callee).kind {
                     let receiver = if fates.len() == args.len() + 1 { fates[0] } else { Fate::Unknown };
                     self.visit(base, receiver);
                 }
-                // A call a `take` argument is, one moving into a literal it
-                // consumes, or one lent to the call whose result it takes,
-                // leaves what it lends unreleased with the argument (#110).
-                let lends_in = match fate {
-                    Fate::Taken | Fate::Moved => taken_arg,
-                    Fate::Unreleased(at) => Some(at),
-                    _ => None,
-                };
                 let offset = fates.len().saturating_sub(args.len());
                 for (index, arg) in args.iter().enumerate() {
                     let fate = fates.get(offset + index).copied().unwrap_or(Fate::Unknown);
-                    if fate == Fate::Taken {
-                        self.taken_arg = self.numbers.get(&(strip_unsafe(&arg.value) as *const Expr as usize)).copied();
-                    }
                     match self.unreleased_root(&arg.value, fate) {
                         Some(root) => self.visit(root, Fate::Kept),
-                        None if fate == Fate::Lent => self.visit_unreleased(&arg.value, fate, lends_in),
                         None => self.visit(&arg.value, fate),
                     }
                 }
@@ -471,11 +381,7 @@ impl Binding<'_> {
                         (&field.value, self.part(slot.clone(), fate), self.slot_owns(&slot))
                     })
                     .collect();
-                // A literal a `take` argument consumes moves its owned fields
-                // on with the argument; what its other fields evaluate is
-                // left unreleased with it (#110).
-                let taken = taken_arg.filter(|_| matches!(fate, Fate::Taken | Fate::Moved));
-                self.literal_in(expr, fate, moving, parts, taken);
+                self.literal_in(expr, fate, moving, parts);
             }
             ExprKind::ArrayLiteral { elements, fill } => {
                 let element = match self.ty(expr).kind {
@@ -496,10 +402,7 @@ impl Binding<'_> {
                     })
                     .collect();
                 let rows = std::mem::replace(&mut self.in_rows, true);
-                // The elements of an array a `take` argument consumes move
-                // on with the argument, as a struct literal's fields do.
-                let taken = taken_arg.filter(|_| matches!(fate, Fate::Taken | Fate::Moved));
-                self.literal_in(expr, fate, moving, parts, taken);
+                self.literal_in(expr, fate, moving, parts);
                 self.in_rows = rows;
             }
             // A field read through a struct conditional of fresh calls that
@@ -516,38 +419,6 @@ impl Binding<'_> {
             }
             // A projection reads part of its base; the rest is released.
             ExprKind::Member { base, name } => {
-                // A field or field chain of a fresh struct taken by an owning
-                // `take` formal while other owned fields remain (#110).
-                if fate == Fate::Taken {
-                    if let Some(root) = self.taken_chain_root(expr) {
-                        if let Some(at) = taken_through.or_else(|| self.numbers.get(&(expr as *const Expr as usize)).copied()) {
-                            self.visit(root, Fate::Unreleased(at));
-                            return;
-                        }
-                    }
-                }
-                // The same field moved into a literal a `take` argument
-                // consumes, and a field of a conditional of fresh calls the
-                // argument is or moves into such a literal, leave their
-                // structs unreleased with the argument (#110).
-                if let Some(at) = taken_arg {
-                    if fate == Fate::Moved {
-                        if let Some(root) = self.taken_chain_root(expr) {
-                            self.visit(root, Fate::Unreleased(at));
-                            return;
-                        }
-                    }
-                    if matches!(fate, Fate::Taken | Fate::Moved) && self.leaves_rest(base, name) {
-                        if let ExprKind::Conditional { condition, then_value, else_value } = &strip_unsafe(base).kind {
-                            if self.is_fresh_call(then_value) && self.is_fresh_call(else_value) {
-                                self.visit(condition, Fate::Lent);
-                                self.visit(then_value, Fate::Unreleased(at));
-                                self.visit(else_value, Fate::Unreleased(at));
-                                return;
-                            }
-                        }
-                    }
-                }
                 let projected = self.projected(expr, fate, || self.leaves_rest(base, name));
                 self.moving = moving.map(|below| below.map(|below| format!(".{name}{below}")));
                 self.visit(base, projected);
@@ -651,14 +522,6 @@ impl Binding<'_> {
             .collect()
     }
 
-    /// For each formal of a call, receiver first, whether it is declared
-    /// with no mode or `const`.
-    fn plain_lends(&self, callee: &Expr) -> Vec<bool> {
-        self.signature(callee)
-            .map(|signature| signature.modes.iter().map(|mode| matches!(mode, Mode::None | Mode::Const)).collect())
-            .unwrap_or_default()
-    }
-
     /// The signature of a call's callee: a function of this module, an
     /// imported one, a qualified one, or the function a dot call names.
     fn signature(&self, callee: &Expr) -> Option<&crate::types::FuncSig> {
@@ -693,7 +556,6 @@ impl Binding<'_> {
 fn allow(fate: Fate) -> Allow {
     match fate {
         Fate::Kept => Allow::Retained,
-        Fate::Unreleased(call) => Allow::Unslotted(call),
         _ => Allow::Release,
     }
 }
@@ -705,10 +567,6 @@ struct Slots {
     released: Option<usize>,
     /// A retained slot is there.
     retained: bool,
-    /// An adopted slot is there.
-    adopted: bool,
-    /// Any slot is there.
-    any: bool,
     /// The positions below an owned slot there that are emptied, `""` for
     /// the whole value: what moved on.
     cleared: Vec<String>,

@@ -558,10 +558,10 @@ func main(): i32 {
     assert_eq!(discards[2], vec![actions::Operation::NoWork], "an owning place arm stays a read");
 }
 
-/// A discarded conditional that owns nothing still says where its value goes:
-/// each fresh arm of a fixed-array conditional is copied into the
-/// statement-local destination without a transfer, and a struct conditional
-/// whose arms can both be stored is copied there.
+/// A discarded fixed-array conditional that owns nothing still says where its
+/// value goes: each fresh arm is copied into the statement-local destination
+/// without a transfer. A discarded scalar or struct conditional whose arms call
+/// lowers to explicit branch blocks instead of a discard statement.
 #[test]
 fn should_plan_the_copy_of_a_discarded_conditional_that_owns_nothing() {
     let bodies = plan_mutated(
@@ -596,7 +596,11 @@ func main(): i32 {
             }
         }
     }
-    assert_eq!(discards.len(), 2, "two discarded conditionals");
+    assert_eq!(
+        discards.len(),
+        1,
+        "only the fixed-array conditional keeps a discard; the effectful struct conditional lowers to branch blocks"
+    );
     let arrays = main.plan.conditional(&below(&discards[0], &[0])).expect("the fixed-array discard plans its arms");
     assert_eq!(arrays.arms.len(), 2, "both leaf arms: {arrays:?}");
     for arm in &arrays.arms {
@@ -608,14 +612,6 @@ func main(): i32 {
         assert_eq!(main.plan.arm(&arm.arm), Some(arm), "the arm is found by its own site");
     }
     assert_eq!(main.plan.operations(&discards[0]), Some(&[actions::Operation::NoWork][..]), "nothing is released");
-    assert!(
-        matches!(
-            main.plan.operations(&discards[1]),
-            Some([actions::Operation::Store { target: actions::Target::Pointee(_), transfer: false }])
-        ),
-        "the struct conditional is copied into its destination: {:?}",
-        main.plan.operations(&discards[1])
-    );
 }
 
 /// A literal stored field by field and an array literal stored element by

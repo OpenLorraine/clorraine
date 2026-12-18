@@ -114,10 +114,9 @@
 //! exactly once, after its own store or at the module's end, by a recipe of
 //! its own type; a `Retained` or `Adopted` slot is never released.
 //!
-//! A borrowed temporary nested inside a consumed argument with no owner
-//! binding of its own (issue #110) is a known lowering limitation: it is
-//! never released. The tests that touch it record that behavior as it is and
-//! require the plan not to invent a transfer or a release for it.
+//! A borrowed temporary nested inside a consumed argument is owned and
+//! released by the initializer after the call, while the consumed value
+//! itself belongs to the callee.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -760,32 +759,86 @@ fn forced_and_ordinary_nested_initializer_drops_release_in_the_same_order() {
     assert_ne!(runs[0].c, runs[1].c, "the forced mode releases the initializer's aggregates through helpers");
 }
 
-/// Issue #110, recorded as it is: a temporary lent to `copyTok` inside a
-/// consumed argument has no owner binding in an initializer and is never
-/// released (one 4-byte leak from the initializer), while the copy passed to
-/// `take` is released once by the callee. The same statement in a function
-/// body releases both. Neither helper mode changes this.
+/// A temporary lent to `copyTok` inside a consumed argument is released by
+/// the initializer right after the store, while the copy passed to `take` is
+/// released once by the callee; the same statement in a function body
+/// releases both. Neither helper mode changes this.
 #[test]
-fn an_unbound_borrow_inside_a_consumed_initializer_argument_keeps_its_known_leak() {
+fn a_borrowed_temporary_inside_a_consumed_initializer_argument_is_released() {
     let source = unbound_borrow_program();
     for forced in [false, true] {
         let mode = if forced { "forced helpers" } else { "ordinary" };
         let quiet = run_case(&format!("unbound-quiet-{forced}"), &source, forced, false);
         assert_eq!(
-            quiet.stdout, "start\nfree 101\nafter n0\nfree 102\nfree 2\nmain 101 102\n",
-            "unbound ({mode}): without leak detection, only the copy is released in the initializer\nstderr:\n{}",
+            quiet.stdout, "start\nfree 101\nfree 1\nafter n0\nfree 102\nfree 2\nmain 101 102\n",
+            "unbound ({mode}): the inner temporary and the copy are each released once\nstderr:\n{}",
             quiet.stderr
         );
         assert_eq!(quiet.status, Some(0), "unbound ({mode}): exit status\nstderr:\n{}", quiet.stderr);
-        let leaked = run_case(&format!("unbound-leaks-{forced}"), &source, forced, true);
-        assert!(
-            leaked.stderr.contains("LeakSanitizer") && leaked.stderr.contains("4 byte(s) leaked in 1 allocation(s)"),
-            "unbound ({mode}): exactly the inner temporary leaks:\n{}",
-            leaked.stderr
+        let checked = run_case(&format!("unbound-leaks-{forced}"), &source, forced, true);
+        assert_eq!(
+            checked.stdout, quiet.stdout,
+            "unbound ({mode}): leak detection must not change the output\nstderr:\n{}",
+            checked.stderr
         );
-        assert!(leaked.stderr.contains("cl_init_"), "unbound ({mode}): the leak is the initializer's:\n{}", leaked.stderr);
-        assert!(!leaked.stderr.contains("use-after-free") && !leaked.stderr.contains("double-free"), "{}", leaked.stderr);
+        assert_eq!(checked.status, Some(0), "unbound ({mode}): exit status\nstderr:\n{}", checked.stderr);
+        assert!(
+            !checked.stderr.contains("Sanitizer") && !checked.stderr.contains("runtime error"),
+            "unbound ({mode}): the initializer must not leak or report a sanitizer error:\n{}",
+            checked.stderr
+        );
     }
+}
+
+/// A temporary a consumed argument only borrows is released in every shape:
+/// nested call arguments, a field or field chain of a fresh struct, a
+/// conditional's arm or condition, a field of a conditional of fresh calls,
+/// a lent field or condition inside a taken literal or conditional, and a
+/// fresh struct's field moved into a taken literal or array element.
+#[test]
+fn a_consumed_argument_releases_the_temporaries_it_borrows() {
+    let source = program(
+        "spec.initactions.consumed",
+        "import { String, stringOf } from std.text;\n",
+        r#"
+struct P { a: String; }
+struct Q { p: P; s: String; }
+struct Q2 { q: Q; t: String; }
+struct K { p: P; n: i32; }
+struct A { xs: String[2]; s: String; }
+
+func copyS(s: String): String { return stringOf("copy"); }
+func note(t: str): String { return stringOf(t); }
+func mkP(t: str): P { return P { a: stringOf(t) }; }
+func mkQ(): Q { return Q { p: P { a: stringOf("qa") }, s: stringOf("qs") }; }
+func mkQ2(): Q2 { return Q2 { q: mkQ(), t: stringOf("qt") }; }
+func cntP(p: P): i32 { return i32(len(p.a)); }
+func pickP(take p: P, n: i32): P { return p; }
+func eatP(take p: P): i32 { return i32(len(p.a)); }
+func eatS(take s: String, n: i32): i32 { return i32(len(s)) + n; }
+func eatK(take k: K): i32 { return i32(len(k.p.a)) + k.n; }
+func eatA(take a: A): i32 { return i32(len(a.xs[0])) + i32(len(a.s)); }
+
+let okG: bool = true;
+let n0: i32 = eatS(copyS(stringOf("init")), 1);
+let n1: i32 = eatS(mkQ2().q.s, 1);
+let n2: i32 = eatP(mkQ2().q.p);
+let n3: i32 = eatP(okG ? mkQ().p : P { a: note("E") });
+let n4: i32 = eatP(okG ? mkQ().p : mkQ2().q.p);
+let n5: i32 = eatP((okG ? mkQ() : mkQ()).p);
+let n6: i32 = eatK(K { p: mkP("a"), n: cntP(mkP("b")) });
+let n7: i32 = eatK(K { p: mkQ().p, n: 1 });
+let n8: i32 = eatP(cntP(mkP("b")) > 0 ? mkP("a") : mkP("c"));
+let n9: i32 = eatP(pickP(mkP("a"), cntP(mkP("b"))));
+let n10: i32 = eatA(A { xs: [mkQ().s, note("x")], s: note("s") });
+let n11: i32 = eatA(A { xs: [cntP(mkP("b")) > 0 ? note("x") : note("z"), note("y")], s: note("s") });
+
+func main(): i32 {
+    return 0;
+}
+"#,
+    );
+    assert_case("consumed", &source, "");
 }
 
 // ---------------------------------------------------------------------------
@@ -1419,22 +1472,18 @@ fn should_plan_nested_initializer_recipes_identically_in_both_helper_modes() {
 // Plan: the unbound nested borrow.
 // ---------------------------------------------------------------------------
 
-/// Issue #110, recorded as it is: the copy passed to `take` is adopted, and
-/// the temporary lent to `copyTok` inside it, which has no owner binding, is
-/// neither adopted nor released by the plan, so its lifetime is not changed
-/// and no transfer of the borrowed value is invented.
+/// The copy passed to `take` is adopted by the callee, and the temporary
+/// lent to `copyTok` inside it is owned and released once by the initializer;
+/// the borrowed value is not adopted and no transfer is invented.
 #[test]
-fn should_neither_adopt_nor_release_an_unbound_borrow_inside_a_consumed_argument() {
+fn should_own_and_release_a_borrowed_temporary_inside_a_consumed_argument() {
     let tag = "plan-unbound";
     let view = plan_module(tag, "spec.initactions.unbound", &unbound_borrow_program(), false);
     let init = view.init("n0");
     let copy = init.slot("copyTok(tok(1))");
     assert_eq!(copy.kind, SlotKind::Adopted, "{tag}: the copy is adopted by `consume`: {copy:?}");
-    let inner = init.slots_of("tok(1)");
-    assert!(
-        inner.iter().all(|slot| slot.kind != SlotKind::Adopted && slot.kind != SlotKind::Owned),
-        "{tag}: the unbound borrow is not adopted and not given an owner: {inner:?}"
-    );
-    assert!(never_released(&view, "n0", "tok(1)"), "{tag}: the unbound borrow is not released");
-    assert!(init.releases.is_empty(), "{tag}: the initializer releases nothing: {:?}", init.releases);
+    let inner = init.slot("tok(1)");
+    assert_eq!(inner.kind, SlotKind::Owned, "{tag}: the borrowed temporary is owned by the initializer: {inner:?}");
+    assert!(!never_released(&view, "n0", "tok(1)"), "{tag}: the borrowed temporary is released");
+    assert_eq!(init.releases, vec![inner.id.clone()], "{tag}: the initializer releases only the borrowed temporary");
 }

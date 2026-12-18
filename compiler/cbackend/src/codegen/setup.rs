@@ -112,7 +112,6 @@ impl<'a> Emitter<'a> {
             init_retain_owners: false,
             init_call_locals: BTreeSet::new(),
             init_select: program::ViewSelect::Whole,
-            init_skip_owner_binding: false,
             init_walked_guards: false,
             init_fill_guards_emitted: false,
             init_fill_rows: BTreeSet::new(),

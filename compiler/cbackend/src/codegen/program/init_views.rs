@@ -238,10 +238,9 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        if !self.init_retain_owners && !self.init_skip_owner_binding && self.init_takes_over(value) {
+        if !self.init_retain_owners && self.init_takes_over(value) {
             // The local holds an owned value, so the release pass frees it at
             // the init function's end; a view destination retains it, and a
-            // consumed argument's subtree records nothing.
             self.register_init_owner(name.clone(), value.ty.clone());
         }
         // The local holds the value of the expression it was bound from.
@@ -275,7 +274,7 @@ impl<'a> Emitter<'a> {
             self.emit_init_moved_arm(&name, &value.ty, value);
         }
         self.push("    }");
-        if !self.init_retain_owners && !self.init_skip_owner_binding {
+        if !self.init_retain_owners && self.init_takes_over(value) {
             self.register_init_owner(name.clone(), value.ty.clone());
         }
         rebuilt(
@@ -379,10 +378,8 @@ impl<'a> Emitter<'a> {
         };
         let name = self.next_init_local();
         self.init_local_occurrences.insert(name.clone(), value.occurrence);
-        if !self.init_skip_owner_binding {
-            self.init_literal_locals.insert(name.clone());
-            self.init_global_literals.push((name.clone(), ty.clone()));
-        }
+        self.init_literal_locals.insert(name.clone());
+        self.init_global_literals.push((name.clone(), ty.clone()));
         let empty = self.empty_state(&ty);
         self.push(&format!(
             "    {} = {empty};",
@@ -440,7 +437,7 @@ impl<'a> Emitter<'a> {
         }
         self.init_walked_guards = saved_walked_guards;
         self.init_fill_guards_emitted = saved_fill_guards;
-        if !self.init_retain_owners && !self.init_skip_owner_binding && self.init_takes_over(value) {
+        if !self.init_retain_owners && self.init_takes_over(value) {
             // The literal owns fields, so the release pass frees them at the
             // init function's end; a view destination registers the local
             // only when it moves the read member out.
@@ -535,7 +532,7 @@ impl<'a> Emitter<'a> {
         select: ViewSelect,
         guard: Option<&str>,
     ) -> (Value, Vec<String>) {
-        if !self.init_retain_owners || self.init_skip_owner_binding {
+        if !self.init_retain_owners {
             return (field.clone(), Vec::new());
         }
         let TyKind::Array { element, extents } = &field_ty.kind else {

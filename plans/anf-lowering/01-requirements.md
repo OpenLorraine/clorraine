@@ -24,7 +24,7 @@
   observable batch corrections) each tested; emitted C may change where sequenced with the 1%
   per-benchmark guard; stable temporary numbering/spans/determinism; facade loses all
   `order`-tagged accessors with new IR rows counted; G3-batch triage (21 G3-table + #128/#132/#133
-  = 24; #110 re-batched with reason); AR-23 size spike (completed, `05-findings.md`).
+  = 24; #110 fixed by the owner ruling of 2026-12-18); AR-23 size spike (completed, `05-findings.md`).
 - **#337** move authority: every backend move decision in its six areas becomes a concrete
   per-instance plan fact (canonical `MovePlan`/`MoveSource`/`AliasCapture`/`MoveStrategy`/
   `ConditionalForm`/`DiscardForm`/`InitMove`, lookups on `BodyPlan`/`InitializerPlan`/`PlanView`);
@@ -35,7 +35,7 @@
 - **G3-batch issues** snapshotted at baseline in `02-current-state.md`: #108, #110, #115, #117,
   #128, #129, #130, #132, #133, #134, #136, #139, #157, #202, #289, #306, #323, #325, #326, #327,
   #328, #329, #331, #334. Each is fixed with a test or re-batched with a reason in
-  `05-findings.md`; #110 is re-batched (its immutable spec test pins the known leak).
+  `05-findings.md`; #110 was re-batched until the owner ruled on 2026-12-18 to fix it and update its spec test.
 
 ### Deferred / out of this plan
 
@@ -44,7 +44,7 @@
   `spec/17-codegen.md` §2/§11 wording (AR-03). No new IR statement beyond `check`; no spec §2/§8
   change.
 - View-lifetime/loan issues re-batched to Later (#119, #120–#122, #124, #131, #135, #149, #283)
-  and the compiler cost follow-up #340. #110 is re-batched to post-G3/spec ruling.
+  and the compiler cost follow-up #340. #110 is fixed under the owner ruling of 2026-12-18.
 - Split of legacy files not covered by #336 (`own/expr.rs`, `own/place.rs`, `own/call.rs`,
   `own/statements.rs`, `own/call_check.rs`) — deferred after G3 (AR-11).
 
@@ -57,7 +57,7 @@
 | Move authority | Canonical `MovePlan`/`InitMove`/`DiscardForm` in `BodyPlan`/`InitializerPlan`/`PlanView`; #323 concrete discard fix; all backend predicates inventoried; verifier seeds (AR-06) | `03-03`, ST-11–ST-15, ST-17 |
 | High-level lowering | Concrete-instance `ir/actions` lowering for checks/effects; templates to `TemplateBuild` shim part calls; closures/hooks to IR callable/hook plan facts; each intrinsic explicitly lowered (incl. `slice`/view builders/volatile/`sizeof`/`offsetof`/`assert`/`panic`/`len`/`$text`); module initializers to IR bodies; backend removal (AR-07) | `03-04`, ST-08–ST-10, ST-14–ST-15 |
 | Compatibility | Remove every `order`-tagged facade item (incl. `ClosureSite`/`CaptureInfo`), add IR rows/counts, no new non-IR item; no new dependency/build script/unsafe; Windows/freestanding green (AR-13) | `03-04`, ST-15, ST-17 |
-| Output / spec tests | Preserve spec-derived outputs/expectations and C fragments; list spec-breaking observable corrections with tests; #110 re-batched; #331 known-deviation marker untouched; inventory/rewrite implementation C pins only in the phase that changes C (AR-02, AR-12) | `07`, ST-16–ST-18 |
+| Output / spec tests | Preserve spec-derived outputs/expectations and C fragments; list spec-breaking observable corrections with tests; #110 fixed under the owner ruling that updated its spec test; #331 known-deviation marker untouched; inventory/rewrite implementation C pins only in the phase that changes C (AR-02, AR-12) | `07`, ST-16–ST-18 |
 | Verification | Existing suites extended; new ANF/move/initializer/generic cases; Phase 3 categorized emission diff; Phase 4/5 byte-identical against Phase-3 baseline; `make bench-base COMMIT=<baseline>`, `make bench`, `make bench-compare`; final `make verify` (AR-09) | `07`, `99` |
 
 ## Acceptance criteria
@@ -74,5 +74,5 @@ written (all nine), plus #337:
 3. The verifier gains seeds that remove/corrupt each new move fact and are reported (`invalid
    move`), plus `nested effect` seeds on surviving forms and pure check operands/planned decisions.
 4. Output and diagnostics follow AR-18: spec-derived expectations/goldens unchanged; the
-   observable corrections of spec-breaking batch issues are listed with tests; #110 remains
+   observable corrections of spec-breaking batch issues are listed with tests; #110 is fixed and
    re-batched/preserved until owner ruling; no spec-test expectation changes.

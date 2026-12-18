@@ -170,7 +170,7 @@ impl<'a> Emitter<'a> {
         move_out: bool,
         guard: Option<&str>,
     ) -> (Value, Vec<String>) {
-        if !self.init_retain_owners || self.init_skip_owner_binding {
+        if !self.init_retain_owners {
             return (value.clone(), Vec::new());
         }
         if matches!(value.kind, ValueKind::Conditional { .. }) {
@@ -326,6 +326,89 @@ impl<'a> Emitter<'a> {
                 ProjectionAccessor::Index(index) => format!("[{}]", self.value(index)),
             })
             .collect()
+    }
+
+    /// Schedules the move-outs of a value consumed by a `take` argument.
+    ///
+    /// The consumed value itself belongs to the callee, but a projection of a
+    /// fresh root leaves the root's remaining fields with the initializer, and
+    /// a conditional arm's root runs only on its path. The emptyings run after
+    /// the binding's store, under the arm guards, before the initializer's
+    /// release pass.
+    pub(super) fn schedule_init_take_move_outs(&mut self, value: &Value, guard: Option<&str>) {
+        match &value.kind {
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                let condition_c = self.value(condition);
+                let (then_guard, else_guard) = match guard {
+                    Some(enclosing) => (
+                        format!("{enclosing} && ({condition_c})"),
+                        format!("{enclosing} && !({condition_c})"),
+                    ),
+                    None => (format!("({condition_c})"), format!("!({condition_c})")),
+                };
+                self.schedule_init_take_move_outs(then_value, Some(&then_guard));
+                self.schedule_init_take_move_outs(else_value, Some(&else_guard));
+            }
+            ValueKind::StructLit { fields, .. } => {
+                for (_, field) in fields {
+                    if self.init_carries_owner(field) {
+                        self.schedule_init_take_move_outs(field, guard);
+                    }
+                }
+            }
+            ValueKind::ArrayLit { elements, fill } => {
+                for element in elements.iter().chain(fill.as_deref()) {
+                    if self.init_carries_owner(element) {
+                        self.schedule_init_take_move_outs(element, guard);
+                    }
+                }
+            }
+            ValueKind::Member { .. } => {
+                if let Some(pushed) = super::init_helpers::projected_init_conditional(value) {
+                    self.schedule_init_take_move_outs(&pushed, guard);
+                    return;
+                }
+                self.schedule_init_projection_move_out(value, guard);
+            }
+            ValueKind::Index { .. } => {
+                self.schedule_init_projection_move_out(value, guard);
+            }
+            _ => {}
+        }
+    }
+
+    /// Schedules the emptying of one projection's read position after the
+    /// binding's store, when its fresh root is an init local.
+    fn schedule_init_projection_move_out(&mut self, value: &Value, guard: Option<&str>) {
+        let Some((root, accessors)) = self.fresh_projection_chain(value) else {
+            return;
+        };
+        let local = match &root.kind {
+            ValueKind::Place(Place {
+                base: PlaceBase::Local(name),
+                ..
+            }) if self.init_literal_locals.contains(name) || self.init_call_locals.contains(name) => {
+                name.clone()
+            }
+            _ => return,
+        };
+        let target = format!("{local}{}", self.accessors_text(&accessors));
+        let clear = match &value.ty.kind {
+            TyKind::Handle(_) | TyKind::Raw(_) | TyKind::CString => {
+                format!("{target} = {}", self.null_literal())
+            }
+            _ => format!("cl_zero(&{target})"),
+        };
+        let statement = match guard {
+            Some(enclosing) => format!("if ({enclosing}) {{ {clear}; }}"),
+            None => clear,
+        };
+        self.note_init_move_out(&statement, &local, Self::accessors_spelling(&accessors));
+        self.init_pending_move_outs.push(statement);
     }
 
     /// Binds a fresh owning root under a projection chain and empties the read
@@ -533,7 +616,7 @@ impl<'a> Emitter<'a> {
     /// initializer's end. Returns the rewritten array and the move-out
     /// statements to emit after the element stores.
     pub(super) fn retain_view_array_roots(&mut self, value: &Value) -> (Value, Vec<String>) {
-        if !self.init_retain_owners || self.init_skip_owner_binding {
+        if !self.init_retain_owners {
             return (value.clone(), Vec::new());
         }
         match &value.kind {

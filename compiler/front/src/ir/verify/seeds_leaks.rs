@@ -1,8 +1,8 @@
 //! The known initializer leaks the independent check exempts, each with its
 //! slot taken away and with a neighbour that is not the leak: issue #109
 //! (every temporary of a binding that stores a view is kept) and the
-//! struct-conditional shapes of issue #108. Issue #110 is in
-//! `seeds_taken`.
+//! struct-conditional shapes of issue #108. The consumed-argument shapes are
+//! in `seeds_taken`.
 
 use super::seeds::clean;
 use super::tests::seeded;

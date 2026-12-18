@@ -51,14 +51,12 @@ impl<'a> Emitter<'a> {
                 receiver,
             } => {
                 // The parameter modes decide which arguments move into the
-                // callee before the arguments are prepared: nothing in a
-                // consumed argument's subtree records an owner, because the
-                // callee frees the value. The parameter types let an owned
-                // argument at a view parameter bind first: its widening tests
-                // the value, so the guard has to read a place.
-                // The plan records each formal's mode; an argument a `take`
-                // formal consumes is the callee's, so its subtree registers
-                // no owner.
+                // callee before the arguments are prepared. The plan records
+                // each formal's mode: the consumed value itself is adopted,
+                // while temporaries it only borrows stay owned by the
+                // initializer. The parameter types let an owned argument at a
+                // view parameter bind first: its widening tests the value, so
+                // the guard has to read a place.
                 let modes = self.init_call_modes(&value);
                 let expected = self.call_expected_types(callee, receiver.as_deref());
                 // A declared callee's formals under the call's own type
@@ -90,11 +88,10 @@ impl<'a> Emitter<'a> {
                     let consumed = !widened
                         && modes.as_ref().and_then(|modes| modes.get(index))
                             == Some(&clc_front::backend::ast::Mode::Take);
-                    let restore = self.init_skip_owner_binding;
-                    if consumed {
-                        self.init_skip_owner_binding = true;
-                    }
                     let walked = self.materialize_init_value(arg, guard);
+                    if consumed {
+                        self.schedule_init_take_move_outs(&walked, guard);
+                    }
                     let walked = if self.init_retain_owners && !consumed {
                         let (retained, moves) = self.retain_view_member_root(&walked, true, guard);
                         self.init_pending_move_outs.extend(moves);
@@ -112,7 +109,6 @@ impl<'a> Emitter<'a> {
                     };
                     let later = &classes[first_arg + index + 1..];
                     written.push(self.pin_init_operand(prepared, later, guard));
-                    self.init_skip_owner_binding = restore;
                 }
                 let args = written;
                 let rewritten = rebuilt(
@@ -167,10 +163,9 @@ impl<'a> Emitter<'a> {
             }
             ValueKind::ClosureCall { callable, args } => {
                 // A closure value carries its own parameter modes, exactly as
-                // a func-typed global or field does.
-                // The plan records each formal's mode; an argument a `take`
-                // formal consumes is the callee's, so its subtree registers
-                // no owner.
+                // a func-typed global or field does. The plan records each
+                // formal's mode: the consumed value is adopted, while
+                // temporaries it only borrows stay owned by the initializer.
                 let modes = self.init_call_modes(&value);
                 let operands: Vec<&Value> = std::iter::once(&**callable).chain(args).collect();
                 let classes = self.init_operand_classes(&operands);
@@ -180,11 +175,10 @@ impl<'a> Emitter<'a> {
                 for (index, arg) in args.iter().enumerate() {
                     let consumed = modes.as_ref().and_then(|modes| modes.get(index))
                         == Some(&clc_front::backend::ast::Mode::Take);
-                    let restore = self.init_skip_owner_binding;
-                    if consumed {
-                        self.init_skip_owner_binding = true;
-                    }
                     let walked = self.materialize_init_value(arg, guard);
+                    if consumed {
+                        self.schedule_init_take_move_outs(&walked, guard);
+                    }
                     let walked = if self.init_retain_owners && !consumed {
                         let (retained, moves) = self.retain_view_member_root(&walked, true, guard);
                         self.init_pending_move_outs.extend(moves);
@@ -193,7 +187,6 @@ impl<'a> Emitter<'a> {
                         walked
                     };
                     written.push(self.pin_init_operand(walked, &classes[index + 2..], guard));
-                    self.init_skip_owner_binding = restore;
                 }
                 let rewritten = rebuilt(
                     value,

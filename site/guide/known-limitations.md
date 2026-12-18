@@ -217,10 +217,10 @@ Examples include:
   pointer (`*pv = stringOf("t")`), also inside a stored struct or array
   literal, reports `E10030`, even when every read
   happens while the owner is still alive (in the same `unsafe` block, or
-  before the function returns). A call argument's owner stored through a
-  local raw pointer that names storage outside the function is still
-  accepted and dangles after the function returns (also through a `const`
-  raw local), and a named local, a call
+  before the function returns). A call argument's or template's owner stored
+  through a local raw pointer that names storage outside the function is
+  still accepted and dangles after the function returns (also through a
+  `const` raw local), and a named local, a call
   result, or a conditional of owning struct literals holding such a view is
   not traced. Store a view of a named `String`
   instead (issue #283).
@@ -230,8 +230,10 @@ Examples include:
 - In a loop condition, a conditional argument followed by an update of what
   its condition reads (`vs(k == 0 ? a : b, k++)`) is evaluated after the
   update; bind the conditional to a local first (issue #315).
-- A local view bound to a template (`let v: str = $"t {n}";`) leaks the
-  template's text; bind it to a `String` local first (issue #313).
+- A template stored through a raw pointer that is not a frame local of the
+  storing function (`put(p: raw str)` storing `*p = $"t{n}"`, a global raw
+  pointer, or a call-result pointer) leaks its text; build it in a named
+  `String` first (issue #289).
 - In a generic body, a lent `T` conditional with an indexed, dereferenced or
   nested arm, passed on a guarded path (`&&`, `||`, `?:`) or in a loop
   condition before an update (`view<T>(run ? xs[k] : b, k++)`), takes the

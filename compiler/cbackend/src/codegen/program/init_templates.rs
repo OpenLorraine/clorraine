@@ -264,7 +264,7 @@ impl<'a> Emitter<'a> {
     /// callee; a lazily evaluated position prepares the same way, so this
     /// predicate gates the structured conditional and logical paths too.
     pub(super) fn init_result_needs_binding(&self, value: &Value) -> bool {
-        !self.init_retain_owners && !self.init_skip_owner_binding && self.init_takes_over(value)
+        !self.init_retain_owners && self.init_takes_over(value)
     }
 
     /// The C name of the next init-function local.

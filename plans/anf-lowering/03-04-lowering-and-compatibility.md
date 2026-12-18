@@ -135,7 +135,7 @@ rules for phase gates.
   `function/entry.rs`/`program/declarations.rs`/`program/bodies.rs` order-facade uses. Front-end
   matches/seeds on retired `ValueKind`/`Statement` variants are cleaned in the same phases.
 - **Spec tests preserved:** spec-derived outputs/expectations and C fragments do not change;
-  the existing `KNOWN_DEVIATIONS` and #110 spec-test expectations stay (AR-12; #110 re-batched).
+  the existing `KNOWN_DEVIATIONS` stays; #110's spec-test expectations were updated under the owner ruling of 2026-12-18 (AR-12).
 
 ## 2. Entity and facade shrink
 
@@ -177,10 +177,9 @@ One owner phase per issue (or explicit sub-shape split with a test):
 - **Move authority (Phase 4):** #306, #323, #325, #326, #327, #329, #334. #306/#325 combine ANF
   sequencing with the concrete move plan; tests live in `move_authority_spec_test.rs` and ST-11/
   ST-12.
-- **Re-batched (recorded reason):** #110 — `initializer_actions_spec_test` pins the known leak in
-  its spec tests; fixing it requires an owner AR-12/AR-16 ruling to change an immutable spec test,
-  so G3 preserves the existing behavior and leaves the test/known limitation in place; reopen
-  when the owner rules.
+- **Fixed by owner ruling (2026-12-18):** #110 — `initializer_actions_spec_test` pinned the
+  known leak; the owner ruled to fix it and update the immutable spec-test expectations. Borrowed
+  temporaries inside `take` arguments are owned and released, matching a function body.
 - **Triage (Phase 6):** Phase 6 records fix/re-batch dispositions in `05-findings.md`; #337
   closes when its acceptance criteria and emission proof pass; #46 closes when #337 passes
   (requirements AR-15); #147 stays open for G4.
@@ -190,7 +189,7 @@ Every fix adds or keeps a focused regression in `anf_lowering_spec_test.rs`,
 runtime/initializer suite. Goldens and spec-derived expected outputs are unchanged; the programs
 whose observable behavior/order improves are explicitly listed with tests (spec 04 §3/§9
 violations today: #128, #129, #130, #132, #133, #134, #331 and the observable correction shapes of
-#306/#325–#329/#334); #110 remains the recorded known-leak behavior until the owner rules.
+#306/#325–#329/#334); #110 is fixed under the owner ruling of 2026-12-18.
 
 ## 4. Module initializer lowering
 
@@ -215,9 +214,9 @@ backend template/closure/intrinsic/guard/move lowerers without dropping initiali
   `operand_classes.rs`). `init_views`/`init_helpers` may remain only as plan-driven C spelling
   helpers for IR values/releases (never AST lowering or guard/template/move decisions); the
   earlier "keep `init_views`/`init_materialize`" wording is withdrawn.
-- Preserve #110's known behavior: if initializer IR lowering would give the unbound borrow an
-  owner/release and fail `initializer_actions_spec_test`, stop that change and record it for the
-  owner ruling; do not edit the spec test.
+- Keep the consumed argument's value with the callee while the temporaries it only borrows stay
+  owned and released by the initializer (the 2026-12-18 owner ruling fixed #110 and authorized the
+  matching `initializer_actions_spec_test` update).
 - Add/extend ST cases for module initializer bounds/division/float/slice faults, templates,
   closures, hooks, intrinsics, conditional/short-circuit laziness, ownership/moves and release
   placement; include `initializer_actions_spec_test.rs`, `module_initializer_integrity_spec_test.rs`
@@ -238,7 +237,7 @@ backend template/closure/intrinsic/guard/move lowerers without dropping initiali
   benchmark approaches 1% before Phase 5.
 - **Docs/limitations:** re-evaluate `docs/known-limitations.md` and
   `site/guide/known-limitations.md` at every task, remove/narrow rows fixed by G3 (all fixed
-  snapshot issues and #337), leave #110's row (re-batched), add rows for any remaining limitation
+  snapshot issues and #337), remove #110's row (fixed), add rows for any remaining limitation
   or deferral, update `CHANGELOG.md`, `plans/00-roadmap.md`, `plans/v1.5.0-release/00-index.md`,
   and `requirements/RD-03` status only if required on close.
 - **Spec tests and pins:** preserve spec-test expectations/C fragments and existing known-
@@ -261,8 +260,8 @@ backend template/closure/intrinsic/guard/move lowerers without dropping initiali
 | Backend still sees a retired value form or intrinsic/template/closure/guard decision | Front-end compile error/verifier nested-effect/absence scan; remove lowering path before deleting the variant | AR-04/AR-07 |
 | Emitter calls a removed facade order item | Boundary/ALLOWLIST test fails; remove the call and record the count update | AR-13 |
 | Concrete-instance fact missing for a generic/initializer site | Planning/verifier error before C; no silent backend fallback | AR-04/AR-06 |
-| Spec-test C fragment or expectation changes | Stop; record the case for owner ruling (AR-12/AR-16); #110 preserved/re-batched | AR-12 |
-| #110 behavior would change under initializer lowering | Stop and record for owner ruling; keep spec test green | AR-12 |
+| Spec-test C fragment or expectation changes | Stop; record the case for owner ruling (AR-12/AR-16); #110 updated under the 2026-12-18 ruling | AR-12 |
+| #110 behavior changes under initializer lowering | Fixed by owner ruling: borrowed temporaries are released and the spec test records that behavior | AR-12 |
 | Issue batch item not fixed | Re-batch with a one-line reason in `05-findings.md`; never silently drop | AR-08 |
 | Closure/hook ABI or new facade non-IR item would be needed | Stop for owner ruling/escalation; preserve spec §8 C ABI | AR-13/AR-14 |
 
@@ -275,7 +274,7 @@ backend template/closure/intrinsic/guard/move lowerers without dropping initiali
 - `anf_lowering_spec_test.rs` (template/closure/hook/intrinsic behavior, order/lowering issues and
   #128/#132/#133/#331), `move_authority_spec_test.rs` (#306/#323/#325–#329/#334),
   `initializer_actions_spec_test.rs`/`module_initializer_integrity_spec_test.rs` (initializer
-  effects/checks/moves, preserving #110), `backend_boundary_spec_test`, `drop_boundary_spec_test`,
+  effects/checks/moves, releasing #110's borrowed temporaries), `backend_boundary_spec_test`, `drop_boundary_spec_test`,
   `determinism_spec_test`, `template_*`/`runtime_value_integrity_*`/`candidate_diagnostics_*`
   as affected, `make emission-diff`, and strict C/SDK gates. Implementation C pin updates are
   inventoried and reason-recorded.

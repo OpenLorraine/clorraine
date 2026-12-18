@@ -71,7 +71,6 @@ pub(super) fn walk(
         locals: Vec::new(),
         next_id: 0,
         retain: sema.table.stores_view_storage(declared),
-        skip: false,
         select: Select::Whole,
         fill_rows: BTreeSet::new(),
     };
@@ -118,8 +117,6 @@ struct Walker<'w> {
     next_id: usize,
     /// The destination keeps the storage its value points into.
     retain: bool,
-    /// The walk is inside an argument the callee takes.
-    skip: bool,
     /// The part of the destination's literal the binding stores.
     select: Select,
     /// The array literals an array fill stores element by element.
@@ -148,7 +145,7 @@ impl Walker<'_> {
             at: value.at,
         });
         let local = self.locals.len() - 1;
-        if !self.retain && !self.skip && self.owns(&value.ty) {
+        if !self.retain && !value.moved && self.owns(&value.ty) {
             self.register(local, origin);
         }
         // A fixed array has no C assignment: an owned one read from a slot
@@ -160,6 +157,7 @@ impl Walker<'_> {
         }
         let mut read = self.node(K::Local(local), value.ty.clone(), None);
         read.at = value.at;
+        read.moved = value.moved;
         read
     }
 
@@ -343,10 +341,8 @@ impl Walker<'_> {
                         .and_then(|formals| formals.get(index))
                         .is_some_and(|formal| self.widens_owned_text(&arg.ty, formal));
                     let consumed = !widened && modes.as_ref().and_then(|modes| modes.get(index)) == Some(&Mode::Take);
-                    let restore = self.skip;
-                    self.skip |= consumed;
                     let walked = self.materialize(arg, guarded);
-                    let walked = if self.retain && !self.skip {
+                    let walked = if self.retain && !walked.moved {
                         let (retained, moves) = self.retain_view_member_root(&walked, true, guarded);
                         for (local, path) in moves {
                             self.clear(local, path);
@@ -355,8 +351,10 @@ impl Walker<'_> {
                     } else {
                         walked
                     };
+                    if consumed {
+                        self.consume_sources(&walked, &[]);
+                    }
                     written.push(self.pin(walked, &classes[first + index + 1..]));
-                    self.skip = restore;
                 }
                 let rewritten = V {
                     kind: K::Call {
@@ -367,7 +365,7 @@ impl Walker<'_> {
                     },
                     ..value.clone()
                 };
-                if value.ty.is_fixed_array() || self.result_binds(&value.ty) {
+                if value.ty.is_fixed_array() || self.result_binds(&value) {
                     return self.bind(&rewritten, SlotOrigin::Binding);
                 }
                 rewritten
@@ -377,7 +375,7 @@ impl Walker<'_> {
                 let mut walked_args = Vec::new();
                 for (index, arg) in args.iter().enumerate() {
                     let walked = self.materialize(arg, guarded);
-                    let walked = if self.retain && !self.skip {
+                    let walked = if self.retain && !walked.moved {
                         let (retained, moves) = self.retain_view_member_root(&walked, true, guarded);
                         for (local, path) in moves {
                             self.clear(local, path);
@@ -545,7 +543,7 @@ impl Walker<'_> {
                             self.retain = saved;
                             stored
                         };
-                        if !self.skip {
+                        if !value.moved {
                             self.push_slot(inner.at, &Ty::handle("String"), SlotOrigin::Binding, SlotKind::Adopted);
                         }
                         walked_pieces.push(Some(source));
@@ -559,7 +557,7 @@ impl Walker<'_> {
                     kind: K::Template(walked_pieces),
                     ..value.clone()
                 };
-                if !self.retain && self.owns(&value.ty) {
+                if !self.retain && !value.moved && self.owns(&value.ty) {
                     return self.bind(&walked, SlotOrigin::Binding);
                 }
                 walked
@@ -570,8 +568,8 @@ impl Walker<'_> {
 
     /// True when an owned result used by a larger expression binds so the
     /// initializer releases it.
-    fn result_binds(&self, ty: &Ty) -> bool {
-        !self.retain && !self.skip && self.owns(ty)
+    fn result_binds(&self, value: &V) -> bool {
+        !self.retain && !value.moved && self.owns(&value.ty)
     }
 
     /// Stores an operand with effects once.
@@ -595,7 +593,7 @@ impl Walker<'_> {
         if !self.pin_copies(&value) {
             return self.pin_reads(value, later);
         }
-        let unregistered = self.retain || self.skip;
+        let unregistered = self.retain || value.moved;
         let read = self.bind(&value, SlotOrigin::Pin);
         let slot = match read.kind {
             K::Local(local) if self.locals[local].registered => self.locals[local].slot.map(|slot| self.slots[slot].id.clone()),
@@ -695,7 +693,7 @@ impl Walker<'_> {
     /// that owns nothing or that the initializer does not take over, or one
     /// whose copy can take over everything it holds.
     fn pin_copies(&self, value: &V) -> bool {
-        !self.owns(&value.ty) || self.retain || self.skip || self.pin_takes_over(value)
+        !self.owns(&value.ty) || self.retain || value.moved || self.pin_takes_over(value)
     }
 
     /// True when the field and element chain of a value, or of an arm of a
@@ -786,6 +784,55 @@ impl Walker<'_> {
                     if self.owns(&field.ty) {
                         self.source_moves(field);
                     }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Records the storage a consumed value moves out of its sources.
+    /// Conditional arms run on their own paths; owned literal fields and array
+    /// elements move into the aggregate; a projection moves its field out of
+    /// the fresh root the initializer keeps.
+    fn consume_sources(&mut self, value: &V, guard: &[u32]) {
+        match &value.kind {
+            K::Cond {
+                then_value,
+                else_value,
+                ..
+            } => {
+                for (step, arm) in [(1, then_value), (2, else_value)] {
+                    let mut inner = guard.to_vec();
+                    inner.push(step);
+                    self.consume_sources(arm, &inner);
+                }
+            }
+            K::Lit { fields, .. } => {
+                for (_, field) in fields {
+                    if self.owns(&field.ty) {
+                        self.consume_sources(field, guard);
+                    }
+                }
+            }
+            K::Arr { elements, fill } => {
+                for element in elements.iter().chain(fill.as_deref()) {
+                    if self.owns(&element.ty) {
+                        self.consume_sources(element, guard);
+                    }
+                }
+            }
+            K::Member { .. } => {
+                if let Some(pushed) = self.projected_conditional(value) {
+                    self.consume_sources(&pushed, guard);
+                    return;
+                }
+                if let Some((local, path)) = self.local_path(value) {
+                    self.moved_out_of(local, path, guard.to_vec());
+                }
+            }
+            K::Local(_) | K::Index { .. } => {
+                if let Some((local, path)) = self.local_path(value) {
+                    self.moved_out_of(local, path, guard.to_vec());
                 }
             }
             _ => {}

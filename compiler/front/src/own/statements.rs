@@ -447,6 +447,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let ty = message.ty.clone();
         let message = self.bind_panic_value(message);
         let raw_u8 = Ty::raw(Ty::scalar(ScalarType::U8));
+        if ty.is_unknown() || crate::types::contains_param(&ty) {
+            // A generic message's concrete text form is chosen per instance
+            // when the body is rendered.
+            self.emit(Statement::Call {
+                callee: "panic".to_owned(),
+                type_args: Vec::new(),
+                args: vec![message],
+                receiver: None,
+                result: None,
+            });
+            return;
+        }
         let (pointer, length) = match &ty.kind {
             TyKind::Handle(name) if name == "String" => {
                 let pointer = self.bind_panic_value(Value::new(

@@ -270,11 +270,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// fill is deferred to the path that evaluates the operand, so a skipped
     /// guard never runs the field's call.
     pub(super) fn materialize_literal_read_base(&mut self, value: Value) -> Value {
-        if !matches!(
-            value.kind,
-            ValueKind::StructLit { .. } | ValueKind::Conditional { .. }
-        ) || !self.literal_read_needs_stores(&value)
-        {
+        // A compound literal member read is accepted by GCC but rejected by
+        // vbcc even when its fields have an initializer form, so a direct
+        // struct literal read is always stored first. A conditional keeps the
+        // narrower store-form predicate: its arms may name caller storage that
+        // must stay in place.
+        let literal = matches!(value.kind, ValueKind::StructLit { .. })
+            && (self.literal_read_needs_stores(&value)
+                || (self.sema.table.duplicable(&value.ty)
+                    && !self.sema.table.can_hold_view(&value.ty)));
+        let conditional = matches!(value.kind, ValueKind::Conditional { .. });
+        if !literal && !(conditional && self.literal_read_needs_stores(&value)) {
             return value;
         }
         // A projection of a conditional is a read. Materializing an owning

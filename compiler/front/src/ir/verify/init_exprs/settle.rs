@@ -34,7 +34,6 @@ pub(super) fn settle(owed: &Owed, slots: &dyn Fn(u32) -> Slots, facts: &Facts) -
         (Some(1), _, _) => Ok(()),
         (Some(count), _, _) if count > 1 => Err((Invariant::DoubleRelease, at)),
         (None, Allow::Retained, _) if here.retained => Ok(()),
-        (None, Allow::Unslotted(call), _) if !here.any && slots(call).adopted => Ok(()),
         // A literal arm of a conditional stored in a slot of its own
         // moved on into that slot, which releases what moved into
         // the literal.

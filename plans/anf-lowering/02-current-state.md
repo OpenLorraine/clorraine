@@ -94,7 +94,7 @@ re-batched with a recorded reason in `05-findings.md`. One owner phase per issue
 | Issue | Title (short) | Cause class | Planned phase / disposition |
 |---|---|---|---|
 | #108 | initializer view keeps a temporary's other fields | missing initializer/ANF owners | Phase 3; test |
-| #110 | initializer temporary in `take` argument has no owner | ANF statement temp owner | **Re-batched**: `initializer_actions_spec_test` pins the known leak; fixing needs an owner AR-12/AR-16 ruling to change an immutable spec test; preserve behavior and keep test green, reopen on owner ruling |
+| #110 | initializer temporary in `take` argument has no owner | ANF statement temp owner | **Fixed by owner ruling (2026-12-18)**: borrowed temporaries inside consume arguments are owned and released; `initializer_actions_spec_test` expectations updated by owner ruling |
 | #115 | fresh struct read on short-circuit right has no owner | conditional-path sequencing | Phase 3; test |
 | #117 | fresh struct projected in conditional argument has no owner | conditional sequencing | Phase 3; test |
 | #128 | struct literal fixed-array/effectful fields out of order | ANF literal sequencing | Phase 3; ST-01 |
@@ -205,10 +205,10 @@ ordinary statements/values/plans.
 |---|---|---|---|
 | Full sequencing changes timings/order in subtle paths | Medium | High | source-order snapshot law tests, existing evaluation-order suite, ASan/UBSan, fuzzer smoke, differential |
 | Generic per-instance check/effect lowering misses a concrete type fact | Medium | High | ST-04/ST-05/ST-10/ST-11 instances at i32/u32/i8/f64/bool/String/str/fixed array; verifier direct tests |
-| Initializer IR lowering changes moves/guards or #110 behavior | Medium | High | initializer spec/impl suites, ST-14; stop for owner ruling if #110 spec test changes |
+| Initializer IR lowering changes moves/guards or #110 behavior | Medium | High | initializer spec/impl suites, ST-14; #110 spec test updated under the 2026-12-18 owner ruling |
 | Check placement on short-circuit/conditional/loop paths or non-structured `goto` | Medium | High | path-specific ST cases, fault tests, structured loop emission tests, `control.rs`/loop tests |
 | Move-fact migration changes emitted C unexpectedly | Medium | High | `make emission-diff BASE=<Phase 3 baseline>`; approved corrections only; verifier cross-check |
-| Spec-test expectation conflict (#110/#331) | Medium | High | #110 re-batched and preserved; spec expectations/markers untouched; stop for owner ruling on any unexpected failure |
+| Spec-test expectation conflict (#110/#331) | Medium | High | #110 fixed and its spec expectation updated by owner ruling; #331 marker untouched; stop for owner ruling on any unexpected failure |
 | Code size grows beyond 1% on a benchmark | Medium | Medium | AR-23 spike as lower bound; early Phase 3 size signal/bench-shape check; `make bench-compare` per benchmark; contingency to cut temps/blocks/helpers |
 | Legacy huge files slow review | Medium | Medium | isolated hook edits, #336 child modules, AR-11 deferral table |
 | Closure/hook metadata/facade migration breaks FFI callbacks | Low | High | IR hook plan facts + spec §8 ABI tests, ST-09/ST-15, `amiga_fault_cleanup`/callback tests |

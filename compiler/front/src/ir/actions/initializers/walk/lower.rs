@@ -30,7 +30,7 @@ impl Walker<'_> {
                 .map(|occurrence| At { occurrence: *occurrence, span: expr.span })
         });
         self.next_id += 1;
-        V { kind, ty, at, slot: None, id: self.next_id }
+        V { kind, ty, at, slot: None, moved: false, id: self.next_id }
     }
 
     /// Lowers an initializer expression to the value the init function
@@ -78,11 +78,29 @@ impl Walker<'_> {
             },
             ExprKind::StructLiteral { name, fields, .. } => K::Lit {
                 name: name.segments.last().cloned().unwrap_or_default(),
-                fields: fields.iter().map(|field| (field.name.clone(), self.lower(&field.value, Role::Field))).collect(),
+                fields: fields
+                    .iter()
+                    .map(|field| {
+                        let owned = self.owns(&self.ty_of(&field.value));
+                        let role = role.part(owned);
+                        (field.name.clone(), self.lower(&field.value, role))
+                    })
+                    .collect(),
             },
             ExprKind::ArrayLiteral { elements, fill } => K::Arr {
-                elements: elements.iter().map(|element| self.lower(element, Role::Field)).collect(),
-                fill: fill.as_ref().map(|fill| Box::new(self.lower(fill, Role::Field))),
+                elements: elements
+                    .iter()
+                    .map(|element| {
+                        let owned = self.owns(&self.ty_of(element));
+                        let role = role.part(owned);
+                        self.lower(element, role)
+                    })
+                    .collect(),
+                fill: fill.as_ref().map(|fill| {
+                    let owned = self.owns(&self.ty_of(fill));
+                    let role = role.part(owned);
+                    Box::new(self.lower(fill, role))
+                }),
             },
             ExprKind::IntrinsicCall { name, args } => K::Intrinsic {
                 name: name.clone(),
@@ -110,6 +128,7 @@ impl Walker<'_> {
             _ => K::Aggregate,
         };
         let mut lowered = self.node(kind, ty.clone(), Some(expr));
+        lowered.moved = role.is_moved();
         if matches!(lowered.kind, K::Template(_)) {
             self.fresh(&mut lowered, role);
         }
@@ -154,7 +173,9 @@ impl Walker<'_> {
         let ty = self.ty_of(expr);
         if self.sema.type_casts.contains(&(expr as *const Expr as usize)) && args.len() == 1 && !ty.is_unknown() {
             let inner = self.lower(&args[0].value, Role::Value);
-            return self.node(K::Cast { inner: Box::new(inner) }, ty, Some(expr));
+            let mut lowered = self.node(K::Cast { inner: Box::new(inner) }, ty, Some(expr));
+            lowered.moved = role.is_moved();
+            return lowered;
         }
         let target = super::super::resolve_call(self.loaded, self.sema, self.module, callee, type_args);
         if target.is_none() {
@@ -216,13 +237,10 @@ impl Walker<'_> {
             let formal = formals.as_ref().and_then(|formals| formals.get(index));
             let widened = formal.is_some_and(|formal| self.widens_owned_text(&self.ty_of(operand), formal));
             let taken = !widened && modes.as_ref().and_then(|modes| modes.get(index)) == Some(&Mode::Take);
-            let restore = self.skip;
-            self.skip |= taken;
             let mut lowered = self.lower(operand, Role::Pin { taken });
             if taken && self.owns(&lowered.ty) && lowered.slot.is_none() && !self.has_slot(lowered.at) {
                 self.adopt(&mut lowered, SlotOrigin::Pin);
             }
-            self.skip = restore;
             lowered_args.push(lowered);
         }
         let mut lowered = self.node(
@@ -236,6 +254,7 @@ impl Walker<'_> {
             Some(expr),
         );
         self.fresh(&mut lowered, role);
+        lowered.moved = role.is_moved();
         lowered
     }
 
@@ -281,12 +300,10 @@ impl Walker<'_> {
         if !self.owns(&value.ty) {
             return;
         }
-        let kind = match role {
-            Role::Pin { taken: true } => SlotKind::Adopted,
-            Role::Field if self.skip => SlotKind::Adopted,
-            // A temporary lent inside a taken argument has no owner.
-            _ if self.skip => return,
-            _ => SlotKind::Retained,
+        let kind = if role.is_moved() {
+            SlotKind::Adopted
+        } else {
+            SlotKind::Retained
         };
         value.slot = Some(self.push_slot(value.at, &value.ty, role.origin(), kind));
     }

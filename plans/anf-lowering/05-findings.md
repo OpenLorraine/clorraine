@@ -3,6 +3,66 @@
 > **Parent**: [Index](00-index.md)
 > **CodeOps Artifact Schema**: 1
 
+## Owner ruling: #110 fixed (2026-12-18)
+
+**Ruling.** The owner directed that #110 be fixed rather than preserved, authorizing the matching
+update of the `initializer_actions_spec_test` expectations that previously pinned the leak.
+
+**Implementation.** The initializer walk now marks a value's owner as moved only where the value
+itself moves into a consuming context (a `take` argument, a field or element of a consumed
+aggregate, or the chosen arm of a consumed conditional). Temporaries merely borrowed inside that
+value stay owned by the initializer and are released once after the store. The legacy initializer
+emitter's subtree-wide `init_skip_owner_binding` suppression is removed; the plan-driven release
+pass now covers nested call arguments, fresh struct residual roots and field chains, conditional
+arms and conditions, fresh fields moved into taken literals or array elements, including
+projection chains over conditionals. The independent initializer verifier's #110 leak exemption is
+removed; the seeds now require the owned slots and report a missing drop when any is removed.
+
+**Tests.** `initializer_actions_spec_test` records the fixed cleanup (`free 1` after `free 101`,
+before the next initializer) and the plan has the borrowed `tok(1)` as an `Owned` pin released
+once while the copy remains `Adopted`; a new runtime case covers every documented #110 shape under
+strict C99 + ASan/LSan in both helper modes. Verified `initializer_actions_spec_test` 16/16,
+`module_initializer_integrity_{impl,spec}_test` 43/66, `anf_lowering_{impl,spec}_test` 70/9,
+`ir_verifier_{impl,spec}_test` 8/34, `cleanup_shapes_runtime_spec_test` embedded 54/54 (with the
+prior-slice emission pins updated separately), and the pre-existing `store_emission_integrity_impl_test`
+pins updated for the IR initializer branch shapes.
+
+**Docs.** Removed the #110 row from `docs/known-limitations.md`; re-read
+`site/guide/known-limitations.md` and left it unchanged because it never listed this shape. Added
+the Unreleased CHANGELOG entry.
+
+**Pre-existing gate repairs found while verifying (2026-12-18).** Generic `panic` messages lowered
+with a type parameter had emitted `cl_panic(0, 0)`; the concrete instance now renders the pointer
+and length for `str`, `String`, `cstring` and raw messages, fixing the candidate diagnostics,
+read-checks and g0-leftovers panic tests. A volatile fixed-array module initializer keeps the
+legacy direct-leaf fill spelling so the existing nested-fill full-prefix shape pin stays intact.
+Two prior-slice implementation pins were updated for the already-intended branch-CFG and IR
+initializer shapes (`concrete_actions_impl_test`, `store_emission_integrity_impl_test`). The
+`make gate` container run also exposed a vbcc-only failure in the Phase-1
+`evaluation_order_and_temporaries_spec_test` literal-field case: a duplicable value-position
+struct literal was read directly from the C compound literal, which vbcc rejects (#113). The
+front end now stores a direct view-free duplicable struct-literal read base before projecting it;
+the spec case passes under all five legs, the view-containing rejection case is unchanged, and
+the #113 known-limitations row was removed. The
+`editor_sources_spec_test` host failures are only the absent `vamos` tool and pass in the SDK
+container. The container's sanitizer per-suite default timeout was raised from 900 s to 1800 s
+because the 117-case `evaluation_order_and_temporaries_spec_test` now runs close to the old cap
+under UBSan; this only lets the existing suite finish and changes no test or assertion.
+
+The sanitizer gate also exposed the template ownership gap behind #289 and #313 after the
+`TemplateBuild` representation split: `ValueKind::TemplateBuild` was missing from the view-root
+binders, so `$"t{n}"` bound to a local `str` or stored through a frame-local raw `str` pointer had
+no owner to release. The root binders now treat a template build like the other allocating call
+forms, and a raw view store through a frame-local pointer binds the template to a function-scoped
+owner released on return. Raw pointers that are not frame locals stay inline (accepted with the
+documented leak), preserving the existing raw-store matrix spec tests. Verified the ASan
+`eval_emission_integrity_spec_test` raw-view case and `candidate_followups_spec_test` 58/58.
+The full `make gate` then passed all five selected legs (`check`, `ubsan`, `asan`, `corpus-amiga`,
+`differential`) after this fix. Known-limitations updates: removed the #313 local-view-template
+row from `docs/known-limitations.md` and the site bullet; added a narrowed #289 row and site
+bullet for raw pointers not rooted in a frame local, and noted the template-backs-local-pointer
+case in the #283 UAF row. `CHANGELOG.md` records both fixed shapes.
+
 ## AR-23 full-sequencing size spike (2026-12-17)
 
 **Question.** How much m68k GCC and vbcc `.text` does full sequencing add to the eight scored benchmarks?
@@ -56,20 +116,18 @@ this table are recorded as advisory.
 
 ## Preflight disposition notes (2026-12-17)
 
-- **#110 re-batched:** `initializer_actions_spec_test` pins the known initializer leak
-  (`an_unbound_borrow_inside_a_consumed_initializer_argument_keeps_its_known_leak` and
-  `should_neither_adopt_nor_release_an_unbound_borrow_inside_a_consumed_argument`). Fixing it
-  would require changing an immutable spec test under AR-12/AR-16, so G3 preserves the existing
-  behavior and test; reopen when the owner rules. If module-initializer IR lowering would change
-  this behavior, stop that change and record it for the owner.
+- **#110 was re-batched at preflight, then fixed by owner ruling (2026-12-18):**
+  `initializer_actions_spec_test` previously pinned the known initializer leak; the owner ruled
+  to fix #110 and update those expectations. The implementation and evidence are recorded in the
+  owner-ruling section above.
 - **#331:** the spec-derived expected output is already stored in `cleanup_shapes_runtime_spec_test.rs`;
   the fixed order is verified by the new ST-01 test. The existing `KNOWN_DEVIATIONS` marker and
   `initializer_actions_spec_test` are left untouched (removing the marker needs an owner ruling;
   no oracle expectation changes).
 - **Output/behavior exceptions:** the listed spec-breaking programs with observable behavior/order
   corrections are #128, #129, #130, #132, #133, #134, #331 and the observable correction shapes of
-  #306/#325–#329/#334, each with a test; #110 stays re-batched/preserved. All other goldens and
-  spec-derived expectations are unchanged.
+  #306/#325–#329/#334, each with a test; #110 is fixed under the owner ruling above. All other
+  goldens and spec-derived expectations are unchanged.
 - **Issue snapshot count:** the 21 G3-table rows of
   `plans/single-drop-authority/05-findings.md` plus #128/#132/#133 from RD-03/known limitations =
   24 issues (plus #337); see `02-current-state.md` for the one-owner-phase disposition table.
@@ -79,7 +137,7 @@ this table are recorded as advisory.
 - **Plan baseline commit:** `5061c447bb643a17543190554a93dbbb32bab568` on `develop` (recorded 2026-12-17).
 - **Phase 1 baseline tree:** `7c3d6dbf03a51575e031aba81a4b7f2900d1a53e` (recorded 2026-12-17 at phase start, strict scope).
 - **Discovery baseline:** `9fcd32eb` (post-G2, #336 split, AR-04 ruling).
-- **Issue snapshot verified:** 21 G3 rows in `plans/single-drop-authority/05-findings.md` plus #128/#132/#133 named by RD-03/known limitations = 24 issues (plus #337, #46, #147); all open at baseline; #110 is re-batched and preserved.
+- **Issue snapshot verified:** 21 G3 rows in `plans/single-drop-authority/05-findings.md` plus #128/#132/#133 named by RD-03/known limitations = 24 issues (plus #337, #46, #147); all open at baseline; #110 was re-batched at baseline and later fixed by the 2026-12-18 owner ruling.
 - **Benchmark/emission commands:** plan baseline commit above; `make bench-base COMMIT=5061c447bb643a17543190554a93dbbb32bab568`, `make bench`, `make bench-compare` (per-benchmark 1% guard; totals advisory).
 
 ### Phase 1 task 1.1.1/1.1.2 — behavior oracle written and red result
@@ -110,7 +168,7 @@ explicitly assigned to Phase-3 task 3.1.1; no spec expectation changed.
 - **Emission baseline:** `make emission-diff BASE=5061c447bb643a17543190554a93dbbb32bab568` compared base/head compilers over 2,133 jobs (default 948, drop-helpers 948, json 237): 2,133 identical, 0 differing, 0 panics, 0 timeouts.
 - **Future compare commands:** `make bench-base COMMIT=5061c447bb643a17543190554a93dbbb32bab568` (already written), `make bench` (head.json with trace), `make bench-compare` (reads `build/perf/base.json` and `build/perf/head.json`; per-benchmark 1% guard, totals advisory). Phase 4/5 emission proof uses `make emission-diff BASE=<Phase 3 baseline>`.
 - **File-size:** `codeops_file_size.py changed --baseline 7c3d6dbf…` reported the new `compiler/tests/anf_lowering_spec_test.rs` and the two extended spec-test files as `assess`; after review all three are recorded `keep-whole` in `codeops/file-size-decisions.md` (single-concern complementary suite; pre-existing immutable spec oracles with shared harnesses and no safe split during the plan). Existing touched production-file verdicts are unchanged.
-- **Issue snapshot:** verified 21 G3-table rows plus #128/#132/#133 = 24 issues, all open at baseline; #110 re-batched/preserved.
+- **Issue snapshot:** verified 21 G3-table rows plus #128/#132/#133 = 24 issues, all open at baseline; #110 was re-batched at baseline and later fixed by the 2026-12-18 owner ruling.
 
 
 ### Runtime note: Phase-1 red holds (AR-15)

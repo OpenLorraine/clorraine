@@ -24,7 +24,7 @@ const FILL_LOOP_THRESHOLD: usize = 64;
 use clc_front::backend::ir::{self, Operation, Place, Target, Statement, Value, ValueKind};
 use clc_front::backend::ast::UnaryOp;
 
-use clc_front::backend::types::Ty;
+use clc_front::backend::types::{Ty, TyKind};
 
 use super::types::declarator;
 use super::Emitter;
@@ -282,6 +282,29 @@ Statement::StorePointer { pointer, value } => {
         }
         for arg in args {
             self.emit_guards(arg);
+        }
+        // A generic panic message keeps one operand until the concrete
+        // instance chooses the text representation.
+        if callee == "panic" && receiver.is_none() && args.len() == 1 {
+            let message = &args[0];
+            let ty = self.resolved_value_ty(message);
+            let value = self.value(message);
+            let (pointer, length) = match &ty.kind {
+                TyKind::Handle(name) if name == "String" => (
+                    format!("cl_string_ptr({value})"),
+                    format!("cl_string_len({value})"),
+                ),
+                TyKind::Str | TyKind::StaticStr => {
+                    (format!("({value}).ptr"), format!("({value}).len"))
+                }
+                TyKind::CString | TyKind::Raw(_) => (
+                    format!("(u8 *)({value})"),
+                    format!("cl_cstring_len((char *)({value}))"),
+                ),
+                _ => ("0".to_owned(), "0u".to_owned()),
+            };
+            self.push(&format!("    cl_panic({pointer}, {length});"));
+            return;
         }
         // A by-value fixed-array result is C's hidden out-parameter:
         // the call writes through the caller's destination instead of

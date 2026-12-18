@@ -24,6 +24,10 @@ pub(super) struct V {
     pub(super) at: Option<At>,
     /// The slot of the fresh value this node makes, when it has one.
     pub(super) slot: Option<usize>,
+    /// True when this value's owner moves into a consuming context: a
+    /// `take` argument, a field or element of a consumed aggregate, or the
+    /// chosen arm of a consumed conditional.
+    pub(super) moved: bool,
     /// The node's identity, shared by its walked copies.
     pub(super) id: usize,
 }
@@ -176,8 +180,10 @@ pub(super) enum Role {
     Pin { taken: bool },
     /// The base of a member or element read.
     Residual,
-    /// A field or element moved into an aggregate.
+    /// A field or element moved into an aggregate the initializer keeps.
     Field,
+    /// A field or element moved into an aggregate that is itself consumed.
+    MovedField,
     /// A template placeholder.
     Placeholder,
 }
@@ -188,6 +194,24 @@ impl Role {
             Role::Pin { .. } => SlotOrigin::Pin,
             Role::Residual => SlotOrigin::Residual,
             _ => SlotOrigin::Binding,
+        }
+    }
+
+    /// True when the value itself moves into a consuming context.
+    pub(super) fn is_moved(self) -> bool {
+        match self {
+            Role::Pin { taken } => taken,
+            Role::MovedField => true,
+            _ => false,
+        }
+    }
+
+    /// The role of an owned part of a value with this role.
+    pub(super) fn part(self, owned: bool) -> Role {
+        if self.is_moved() && owned {
+            Role::MovedField
+        } else {
+            Role::Field
         }
     }
 }

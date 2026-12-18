@@ -909,15 +909,18 @@ fn should_store_a_module_condition_once() {
         1,
         "init-condition-once: the condition does not run exactly once"
     );
-    let store = position_of(
+    let branch = position_of(&unit, "if (cl_spec_sei_impl_initconditional_pick()) {");
+    let first = position_of(
         &unit,
-        "bool __cl_itmp0 = cl_spec_sei_impl_initconditional_pick();",
+        "memcpy(&(cl_spec_sei_impl_initconditional_a), &(cl_spec_sei_impl_initconditional_x), sizeof(cl_spec_sei_impl_initconditional_a));",
     );
-    let first = position_of(&unit, "cl_spec_sei_impl_initconditional_a[0] = (__cl_itmp0 ? ");
-    let second = position_of(&unit, "cl_spec_sei_impl_initconditional_a[1] = (__cl_itmp0 ? ");
+    let second = position_of(
+        &unit,
+        "memcpy(&(cl_spec_sei_impl_initconditional_a), &(cl_spec_sei_impl_initconditional_y), sizeof(cl_spec_sei_impl_initconditional_a));",
+    );
     assert!(
-        store < first && first < second,
-        "init-condition-once: the element stores do not follow the stored condition in order"
+        branch < first && first < second,
+        "init-condition-once: the conditional arms do not copy after the condition in order"
     );
 }
 
@@ -1014,13 +1017,13 @@ func main(): i32 {
 "#;
     let (unit, _) = emit_twice("init-guarded-condition", guarded);
     let guard = position_of(&unit, "cl_trap(\"E11211\", \"index out of range\")");
-    let store = position_of(
+    let branch = position_of(
         &unit,
-        "bool __cl_itmp0 = (cl_spec_sei_impl_guardedinit_backing",
+        "if ((cl_spec_sei_impl_guardedinit_backing[cl_spec_sei_impl_guardedinit_idx] > 0)) {",
     );
     assert!(
-        guard < store,
-        "init-guarded-condition: the condition store precedes its bounds guard"
+        guard < branch,
+        "init-guarded-condition: the bounds guard precedes the conditional branch"
     );
 
     let decay = r#"module spec.sei.impl.sliceconditional;
@@ -1086,12 +1089,13 @@ func main(): i32 {
     );
     let store = position_of(
         &unit,
-        "usize __cl_itmp0 = cl_spec_sei_impl_impureindex_idx();",
+        "usize __cl_tmp0 = 0;",
     );
-    let guard = position_of(&unit, "(usize)(__cl_itmp0) >= (usize)(3)");
-    let read = position_of(&unit, "cl_spec_sei_impl_impureindex_backing[__cl_itmp0]");
+    let call = position_of(&unit, "__cl_tmp0 = cl_spec_sei_impl_impureindex_idx();");
+    let guard = position_of(&unit, "(usize)(__cl_tmp0) >= (usize)(3)");
+    let read = position_of(&unit, "cl_spec_sei_impl_impureindex_backing[__cl_tmp0]");
     assert!(
-        store < guard && guard < read,
+        store < call && call < guard && guard < read,
         "init-impure-index: the guard and the read do not share the stored index"
     );
 }
