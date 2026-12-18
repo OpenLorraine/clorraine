@@ -121,29 +121,24 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             };
             values.push(value);
         }
+        if !crate::ffi::is_volatile_intrinsic(&name) {
+            return None;
+        }
         let ty = self.ty(call);
-        let kind = if crate::ffi::is_volatile_intrinsic(&name) {
-            let callee = match name.as_str() {
-                "readVolatile8" => "cl_volatile_read8",
-                "readVolatile16" => "cl_volatile_read16",
-                "readVolatile32" => "cl_volatile_read32",
-                "writeVolatile8" => "cl_volatile_write8",
-                "writeVolatile16" => "cl_volatile_write16",
-                "writeVolatile32" => "cl_volatile_write32",
-                _ => name.as_str(),
-            };
-            ValueKind::Call {
-                callee: callee.to_owned(),
-                type_args: Vec::new(),
-                args: values,
-                receiver: None,
-            }
-        } else {
-            ValueKind::Intrinsic {
-                name,
-                args: values,
-                type_arg: None,
-            }
+        let callee = match name.as_str() {
+            "readVolatile8" => "cl_volatile_read8",
+            "readVolatile16" => "cl_volatile_read16",
+            "readVolatile32" => "cl_volatile_read32",
+            "writeVolatile8" => "cl_volatile_write8",
+            "writeVolatile16" => "cl_volatile_write16",
+            "writeVolatile32" => "cl_volatile_write32",
+            _ => name.as_str(),
+        };
+        let kind = ValueKind::Call {
+            callee: callee.to_owned(),
+            type_args: Vec::new(),
+            args: values,
+            receiver: None,
         };
         Some((ty, kind))
     }
@@ -1739,14 +1734,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 },
             ));
         }
-        Some((
-            result,
-            ValueKind::Intrinsic {
-                name,
-                args: lowered,
-                type_arg,
-            },
-        ))
+        // Every accepted view-builder spelling returned above; a rejected
+        // spelling is left on the ordinary-call path.
+        let _ = (result, name, lowered, type_arg);
+        None
     }
 
     /// The declaration a written callee name resolves to, by scope.

@@ -1117,11 +1117,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         receiver: None,
                     }
                 } else {
-                    ValueKind::Intrinsic {
-                        name: name.clone(),
-                        args: values,
-                        type_arg,
-                    }
+                    // Every accepted intrinsic has an explicit lowering above;
+                    // a rejected or staged spelling keeps the total fallback.
+                    let _ = (name, values, type_arg);
+                    ValueKind::Aggregate
                 };
                 kind
             }
