@@ -939,9 +939,14 @@ fn should_evaluate_fixed_array_literal_leaves_in_order_when_an_element_emits_sta
         let body = function_body(tag, &emitted, &format!("cl_spec_eotimpl_leaves_{name}(void)\n{{"));
         assert_contains(tag, body, "__cl_tmp0 = cl_spec_eotimpl_leaves_s(1);");
     }
-    // A row of plain calls is stored element by element and needs no pin.
+    // A row of plain calls is stored element by element and needs no pin;
+    // only the two returned element reads settle into scalar temporaries.
     let rows = function_body(tag, &emitted, "cl_spec_eotimpl_leaves_rows(void)\n{");
-    assert_absent(tag, rows, "__cl_tmp");
+    assert_contains(tag, rows, "g[0][0] = cl_spec_eotimpl_leaves_s(1);");
+    assert_contains(tag, rows, "g[1][1] = cl_spec_eotimpl_leaves_s(4);");
+    assert_contains(tag, rows, "__cl_tmp0 = g[0][0];");
+    assert_contains(tag, rows, "__cl_tmp1 = g[1][1];");
+    assert_absent(tag, rows, "__cl_tmp2");
 }
 
 /// A compound element assignment whose right side could change the element,

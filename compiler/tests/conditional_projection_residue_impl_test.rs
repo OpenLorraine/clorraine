@@ -3121,7 +3121,10 @@ fn should_copy_a_conditional_fixed_array_root_per_arm() {
     assert_contains(tag, body, "memcpy(&(a), &(b1.xs), sizeof(a));");
     assert_contains(tag, body, "memcpy(&(a), &(b2.xs), sizeof(a));");
     assert_absent(tag, body, "(c ? b1 : b2)");
-    assert_absent(tag, body, "__cl_tmp");
+    // The returned element reads settle into scalar temporaries; the
+    // conditional root itself is never copied into a temporary.
+    assert_contains(tag, body, "__cl_tmp0 = a[0];");
+    assert_absent(tag, body, "ClBox __cl_tmp");
 }
 
 /// A fixed-array projection of a conditional root returns per arm.
@@ -7909,7 +7912,9 @@ fn should_pin_the_element_read_store_loan() {
         "cl_spec_cprimpl_elemreadinscope_outer(void)\n{",
     );
     assert_contains(tag, body, "s = xs[0];");
-    assert_contains(tag, body, "((s).ptr[0])");
+    // The returned element read settles into a temporary before the terminator.
+    assert_contains(tag, body, "__cl_tmp0 = (s).ptr[0];");
+    assert_contains(tag, body, "__cl_ret = (i32)((u32)(i32)(__cl_tmp0) - (u32)97);");
 }
 
 /// The conditional array copy carries the selected arm's element loans.
@@ -11581,8 +11586,9 @@ fn should_keep_the_in_scope_self_assignment_emission() {
     assert_contains(tag, body, "s = s;");
     assert_contains(tag, body, "memcpy(&(ys), &(xs), sizeof(ys));");
     assert_absent(tag, body, "memcpy(&(ys), &(ys)");
-    assert_contains(tag, body, "((s).ptr[0])");
-    assert_contains(tag, body, "((ys[0]).ptr[0])");
+    // Both returned element reads settle into temporaries before the terminator.
+    assert_contains(tag, body, "__cl_tmp0 = (s).ptr[0];");
+    assert_contains(tag, body, "__cl_tmp1 = (ys[0]).ptr[0];");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the reads must run");
 }
 

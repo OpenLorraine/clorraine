@@ -3375,7 +3375,10 @@ fn should_keep_the_matching_element_control_instances() {
     assert_contains("convcond", &emitted, "__cl_tmp0 = c;");
     assert_contains("convcond", &emitted, "if (__cl_tmp0) {");
     assert_contains("convcond", &emitted, "__cl_tmp2 = xs[i];");
-    assert_contains("convcond", &emitted, "return cl_id__S(__cl_tmp1).y;");
+    // The returned member settles its generic-call base into a temporary, so
+    // the terminator reads only the temp's field.
+    assert_contains("convcond", &emitted, "__cl_tmp4 = cl_id__S(__cl_tmp1);");
+    assert_contains("convcond", &emitted, "return __cl_tmp4.y;");
 
     let emitted = emit_host("convcondarg", CONDITIONAL_ARGUMENT_CONTROL_SOURCE);
     assert_keyed_instance(

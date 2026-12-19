@@ -4428,3 +4428,112 @@ func main(): i32 {
         "the returned literal reads stored fields: {body}"
     );
 }
+
+/// Returned scalar traps and member bases settle into temporaries, and a
+/// returned address-of value stores the whole address expression, not a copy
+/// of its target.
+#[test]
+fn should_purify_returned_scalar_operands_and_member_bases() {
+    let source = r#"module impl.anfreturnscalar;
+struct S { y: i32; }
+func id(s: S): S { return s; }
+func pick(xs: i32[4], i: usize): i32 {
+    return xs[i] + xs[0] / 2;
+}
+func field(): i32 {
+    return id(S { y: 3 }).y;
+}
+func narrow(x: f64): i32 {
+    return i32(x);
+}
+func main(): i32 {
+    return pick([4, 2, 6, 8], 1) + field() + narrow(1.0) - 8;
+}
+"#;
+    let scratch = ScratchDir::new("returnscalar");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .env("CLORRAINE_FORCE_ANF_VERIFIER", "1")
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let pick = function_body(
+        &c,
+        "static i32 cl_impl_anfreturnscalar_pick(i32 xs[4], usize i)",
+    );
+    assert!(pick.contains("__cl_tmp0 = xs[0];"), "the returned index stores: {pick}");
+    assert!(pick.contains("__cl_tmp1 = xs[i];"), "the returned index stores: {pick}");
+    assert!(
+        pick.contains("__cl_tmp2 = (__cl_tmp0 / 2);"),
+        "the returned division stores: {pick}"
+    );
+    assert!(
+        pick.contains("return (i32)((u32)__cl_tmp1 + (u32)__cl_tmp2);"),
+        "the return reads stored operands: {pick}"
+    );
+    let field = function_body(&c, "static i32 cl_impl_anfreturnscalar_field(void)");
+    assert!(
+        field.contains("__cl_tmp0 = cl_impl_anfreturnscalar_id((ClS){ 3 });"),
+        "the member base call stores: {field}"
+    );
+    assert!(
+        field.contains("return __cl_tmp0.y;"),
+        "the return reads the stored base's field: {field}"
+    );
+    let narrow = function_body(&c, "static i32 cl_impl_anfreturnscalar_narrow(double x)");
+    assert!(
+        narrow.contains("__cl_tmp0 = (i32)(x);") && narrow.contains("return __cl_tmp0;"),
+        "the returned float-to-integer cast stores: {narrow}"
+    );
+
+    let address = r#"module impl.anfreturnaddr;
+let cell: i32[1] = [0];
+func spot(): raw i32 {
+    return unsafe raw i32(&cell[0]);
+}
+func main(): i32 { return 0; }
+"#;
+    let address_path = scratch.path().join("address.clo");
+    std::fs::write(&address_path, address).expect("write the address program");
+    let address_c = scratch.path().join("address.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .env("CLORRAINE_FORCE_ANF_VERIFIER", "1")
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &address_c.display().to_string(),
+            &address_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "address clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&address_c).expect("read emitted address C");
+    let spot = function_body(&c, "static i32 * cl_impl_anfreturnaddr_spot(void)");
+    assert!(
+        spot.contains("__cl_tmp0 = &(cl_impl_anfreturnaddr_cell[0]);"),
+        "the whole address expression stores: {spot}"
+    );
+    assert!(
+        spot.contains("return (i32 *)(__cl_tmp0);"),
+        "the return reads the stored pointer: {spot}"
+    );
+}

@@ -81,7 +81,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// the frame, exactly as a direct return of the call does.
     pub(in crate::own) fn materialize_return_effect(&mut self, value: Value) -> Value {
         let value = self.settle_return_literal(value);
-        if !matches!(
+        if matches!(
             value.kind,
             ValueKind::Call { .. }
                 | ValueKind::ClosureCall { .. }
@@ -91,8 +91,23 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 | ValueKind::Materialize { .. }
                 | ValueKind::DiscardThen { .. }
         ) {
-            return value;
+            return self.store_return_temp(value);
         }
+        self.purify_return_value(value)
+    }
+
+    /// True when a returned value may be stored in a plain statement temporary
+    /// without transferring ownership or a view backing.
+    fn can_temp_return(&self, ty: &Ty) -> bool {
+        !ty.is_fixed_array()
+            && !ty.is_unknown()
+            && !self.owns_drop(ty)
+            && !self.maybe_owns(ty)
+            && !self.sema.table.can_hold_view(ty)
+    }
+
+    /// Stores a returned value in a non-releasing temporary.
+    fn store_return_temp(&mut self, value: Value) -> Value {
         let ty = self.materialized_ty(&value);
         let temp = self.new_temp(ty.clone());
         let place = Place {
@@ -105,6 +120,136 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             value,
         });
         Value::new(ty, ValueKind::Temp(temp))
+    }
+
+    /// Replaces trapping operations a returned value still carries with
+    /// temporaries, keeping pure operators and lazy branches in place.
+    fn purify_return_value(&mut self, value: Value) -> Value {
+        if Self::is_settled_pure(&value) {
+            return value;
+        }
+        let ty = value.ty.clone();
+        if matches!(
+            value.kind,
+            ValueKind::Call { .. }
+                | ValueKind::ClosureCall { .. }
+                | ValueKind::Text { .. }
+                | ValueKind::Closure { .. }
+                | ValueKind::Intrinsic { .. }
+                | ValueKind::Materialize { .. }
+                | ValueKind::DiscardThen { .. }
+        ) {
+            if self.can_temp_return(&ty) {
+                return self.store_return_temp(value);
+            }
+            return value;
+        }
+        match value.kind {
+            ValueKind::StructLit { name, fields } => {
+                let fields = fields
+                    .into_iter()
+                    .map(|(field, field_value)| {
+                        (field, self.purify_return_value(field_value))
+                    })
+                    .collect();
+                Value::new(ty, ValueKind::StructLit { name, fields })
+            }
+            ValueKind::ArrayLit { elements, fill } => {
+                let elements = elements
+                    .into_iter()
+                    .map(|element| self.purify_return_value(element))
+                    .collect();
+                let fill = fill.map(|fill| Box::new(self.purify_return_value(*fill)));
+                Value::new(ty, ValueKind::ArrayLit { elements, fill })
+            }
+            ValueKind::Binary {
+                op: BinaryOp::Div | BinaryOp::Rem,
+                ..
+            }
+            | ValueKind::Index { .. }
+                if self.can_temp_return(&ty) =>
+            {
+                self.store_return_temp(Value::new(ty, value.kind))
+            }
+            ValueKind::Binary { op, left, right } => {
+                let left = self.purify_return_value(*left);
+                let right = self.purify_return_value(*right);
+                Value::new(
+                    ty,
+                    ValueKind::Binary {
+                        op,
+                        left: Box::new(left),
+                        right: Box::new(right),
+                    },
+                )
+            }
+            ValueKind::Unary {
+                op: UnaryOp::AddressOf,
+                ..
+            } if self.can_temp_return(&ty) => {
+                self.store_return_temp(Value::new(ty, value.kind))
+            }
+            ValueKind::Unary { op, operand } if !op.is_update() => {
+                let operand = self.purify_return_value(*operand);
+                Value::new(
+                    ty,
+                    ValueKind::Unary {
+                        op,
+                        operand: Box::new(operand),
+                    },
+                )
+            }
+            ValueKind::Cast { to, value: inner } => {
+                let float_to_int = ty.is_integer()
+                    && inner.ty.is_numeric()
+                    && !inner.ty.is_integer();
+                let inner = self.purify_return_value(*inner);
+                if float_to_int && self.can_temp_return(&ty) {
+                    return self.store_return_temp(Value::new(
+                        ty,
+                        ValueKind::Cast { to, value: Box::new(inner) },
+                    ));
+                }
+                Value::new(
+                    ty,
+                    ValueKind::Cast {
+                        to,
+                        value: Box::new(inner),
+                    },
+                )
+            }
+            ValueKind::Member { base, name } => {
+                let base = self.purify_return_value(*base);
+                Value::new(
+                    ty,
+                    ValueKind::Member {
+                        base: Box::new(base),
+                        name,
+                    },
+                )
+            }
+            ValueKind::IsNaN(inner) => {
+                let inner = self.purify_return_value(*inner);
+                Value::new(ty, ValueKind::IsNaN(Box::new(inner)))
+            }
+            ValueKind::Len { value: inner, form } => {
+                // A folded extent or zero form renders a constant and never
+                // reads its operand, so settling the operand would add an
+                // evaluation the source does not have.
+                let inner = match form {
+                    ir::LenForm::Extent(_) | ir::LenForm::Zero | ir::LenForm::Unresolved => inner,
+                    _ => Box::new(self.purify_return_value(*inner)),
+                };
+                Value::new(
+                    ty,
+                    ValueKind::Len {
+                        value: inner,
+                        form,
+                    },
+                )
+            }
+            other => Value::new(ty, other),
+        }
     }
 
     /// True when a division operand contains an operation that cannot stay
