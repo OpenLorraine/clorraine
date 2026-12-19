@@ -819,7 +819,7 @@ fn should_fill_and_empty_the_guarded_take_carrier() {
         let (_scratch, emitted) = emit_host(tag, source);
         let signature = format!("cl_spec_cpr_{tag}_use(bool c, ClBox a, bool g)\n{{");
         let body = function_body(tag, &emitted, &signature);
-        assert_contains(tag, body, "ClString __cl_tmp1 = NULL;");
+        assert_contains(tag, body, "ClString __cl_tmp1 = 0;");
         assert_on_line_of(tag, body, "if ((g && ((", "(__cl_tmp1 = a.v, (a.v = NULL))");
         let fresh_fill = format!(
             "(__cl_tmp0 = cl_spec_cpr_{tag}_mkBox())), __cl_tmp0.v), (__cl_tmp0.v = NULL))"
@@ -1007,7 +1007,7 @@ fn should_move_a_generic_take_projection_per_instance() {
         &emitted,
         "cl_eager__String(bool c, ClPair__String a, ClString x, ClString y)\n{",
     );
-    assert_contains(tag, body, "ClString __cl_tmp1 = NULL;");
+    assert_contains(tag, body, "ClString __cl_tmp1 = 0;");
     assert_follows(tag, body, "__cl_tmp1 = a.v;", "a.v = NULL;");
     assert_follows(tag, body, "__cl_tmp1 = __cl_tmp0.v;", "__cl_tmp0.v = NULL;");
     assert_follows(tag, body, "cl_hold__String(__cl_tmp1);", "__cl_tmp1 = NULL;");
@@ -1061,7 +1061,7 @@ fn should_move_a_generic_return_projection_per_instance() {
         &emitted,
         "cl_pick__String(bool c, ClPair__String a, ClString x, ClString y)\n{",
     );
-    assert_contains(tag, body, "ClString __cl_tmp2 = NULL;");
+    assert_contains(tag, body, "ClString __cl_tmp2 = 0;");
     assert_follows(tag, body, "__cl_tmp2 = a.v;", "a.v = NULL;");
     assert_follows(tag, body, "__cl_tmp3 = __cl_tmp0.v;", "__cl_tmp0.v = NULL;");
 
@@ -1818,7 +1818,7 @@ fn should_adopt_the_backing_of_a_view_element_array_in_argument_and_field_positi
         "__cl_owned1[0] = cl_string_view(__cl_owned0.v);",
         "if (__cl_owned0.w) { FreeString(__cl_owned0.w); }",
     );
-    assert_absent(tag, body, "ClString __cl_tmp1 = NULL;");
+    assert_absent(tag, body, "ClString __cl_tmp1 = 0;");
 
     let tag = "elemfield";
     let (_scratch, emitted) = emit_host(tag, ELEM_FIELD_SOURCE);
@@ -1832,7 +1832,7 @@ fn should_adopt_the_backing_of_a_view_element_array_in_argument_and_field_positi
         "h.names[0] = cl_string_view(__cl_owned0.v);",
         "if (__cl_owned0.w) { FreeString(__cl_owned0.w); }",
     );
-    assert_absent(tag, body, "ClString __cl_tmp1 = NULL;");
+    assert_absent(tag, body, "ClString __cl_tmp1 = 0;");
 }
 
 /// A `str[1]` return matches its single-view twin: the accepted parameter
@@ -6046,7 +6046,7 @@ fn normalized_body(tag: &str, emitted: &str, signature: &str, callee: &str) -> V
 fn should_move_the_conditional_take_member_into_the_carrier_per_arm() {
     let tag = "condtakearms";
     let (_scratch, emitted) = emit_host(tag, CONDITIONAL_TAKE_SOURCE);
-    assert_contains(tag, &emitted, "ClString __cl_tmp0 = NULL;");
+    assert_contains(tag, &emitted, "ClString __cl_tmp0 = 0;");
     assert_follows(tag, &emitted, "if (c) {", "__cl_tmp0 = a.name;");
     assert_follows(tag, &emitted, "__cl_tmp0 = a.name;", "a.name = NULL;");
     assert_follows(tag, &emitted, "} else {", "__cl_tmp0 = b.name;");
@@ -6370,7 +6370,12 @@ fn should_keep_the_conditional_base_controls_accepted() {
     assert_contains(
         "implcondstoreplace",
         &emitted,
-        "b1.ys[0] = (i32)((u32)cl_spec_cpr_implcondstoreplace_bump() + (u32)1);",
+        "    __cl_tmp1 = cl_spec_cpr_implcondstoreplace_bump();",
+    );
+    assert_contains(
+        "implcondstoreplace",
+        &emitted,
+        "    b1.ys[0] = (i32)((u32)__cl_tmp1 + (u32)1);",
     );
 
     let (_scratch, emitted) = emit_host("implcondstoreproj", CONDITIONAL_BASE_PROJECTION_SOURCE);
@@ -9751,13 +9756,19 @@ fn should_pin_the_literal_sibling_order_before_a_deref_fill() {
     assert_occurs_before(
         field,
         body,
-        "__cl_lit_1.a = __cl_tmp0;",
+        "__cl_tmp0 = cl_spec_cprimpl_dereforderfield_counter;",
         "__cl_tmp1 = cl_bump__String(rp, rq);",
     );
     assert_occurs_before(
         field,
         body,
         "__cl_tmp1 = cl_bump__String(rp, rq);",
+        "__cl_lit_1.a = __cl_tmp0;",
+    );
+    assert_occurs_before(
+        field,
+        body,
+        "__cl_lit_1.a = __cl_tmp0;",
         "__cl_lit_1.b = *(__cl_tmp1);",
     );
     assert_occurs_before(field, body, "v.b = NULL;", "v = __cl_lit_1;");
@@ -9772,14 +9783,14 @@ fn should_pin_the_literal_sibling_order_before_a_deref_fill() {
     assert_occurs_before(
         element,
         body,
-        "__cl_rhs_1[0].a = cl_spec_cprimpl_dereforderarray_counter;",
-        "__cl_tmp1 = cl_bump__String(rp, rq);",
+        "__cl_tmp1.a = cl_spec_cprimpl_dereforderarray_counter;",
+        "__cl_tmp2 = cl_bump__String(rp, rq);",
     );
     assert_occurs_before(
         element,
         body,
-        "__cl_tmp1 = cl_bump__String(rp, rq);",
-        "__cl_rhs_1[1].b = *(__cl_tmp1);",
+        "__cl_tmp2 = cl_bump__String(rp, rq);",
+        "__cl_rhs_1[1].b = *(__cl_tmp2);",
     );
 }
 
@@ -12989,7 +13000,12 @@ func main(): i32 {
     assert_contains(
         tag,
         body,
-        "n = cl_spec_cprimpl_p440borrow_read((*(cl_spec_cprimpl_p440borrow_alt(p, q))).s);",
+        "    __cl_tmp0 = cl_spec_cprimpl_p440borrow_alt(p, q);",
+    );
+    assert_contains(
+        tag,
+        body,
+        "    n = cl_spec_cprimpl_p440borrow_read((*(__cl_tmp0)).s);",
     );
     assert_absent(tag, body, "__cl_owned");
     assert_absent(tag, body, "FreeString(__cl_tmp");
@@ -14395,7 +14411,7 @@ func main(): i32 {
     // The declaration must sit at the function body's own scope, not in a
     // nested block: a view derived from the literal outlives the read.
     assert!(
-        body.trim_start().starts_with("ClString __cl_tmp0 = NULL;"),
+        body.trim_start().starts_with("ClString __cl_tmp0 = 0;"),
         "{tag}: the literal must bind at body scope; body:\n{body}"
     );
     // The first field's call is stored before the second field's call runs,
@@ -14464,7 +14480,7 @@ func main(): i32 {
         &emitted,
         "cl_spec_cprimpl_pureptrimpl_main(void)\n{",
     );
-    assert_contains(tag, body, "ClString *__cl_tmp0 = NULL;");
+    assert_contains(tag, body, "ClString *__cl_tmp0 = 0;");
     assert_contains(
         tag,
         &emitted,

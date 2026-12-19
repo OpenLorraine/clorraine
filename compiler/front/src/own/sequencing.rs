@@ -534,6 +534,31 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// whose operands the order rule pins, or a call argument that is an owned
     /// call result or that has no C value form (both are bound by a statement).
     /// A lambda body is not examined.
+    /// True when lowering `expr` as a scalar child emits a statement for a
+    /// nested effect form (its materialization into a temporary).
+    fn settle_would_emit(&self, expr: &Expr) -> bool {
+        if !self.can_split_type(&self.ty(expr)) {
+            return false;
+        }
+        match &expr.kind {
+            ExprKind::Call { .. } => true,
+            ExprKind::Unary { op, operand } if !op.is_update() => self.settle_would_emit(operand),
+            ExprKind::Binary { op, left, right }
+                if !matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr) =>
+            {
+                self.settle_would_emit(left) || self.settle_would_emit(right)
+            }
+            ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => {
+                self.settle_would_emit(value)
+            }
+            ExprKind::Index { base, index } => {
+                self.settle_would_emit(base) || self.settle_would_emit(index)
+            }
+            ExprKind::Conditional { condition, .. } => self.settle_would_emit(condition),
+            _ => false,
+        }
+    }
+
     pub(super) fn may_emit_statements(&self, expr: &Expr) -> bool {
         let operands = |exprs: Vec<&Expr>| -> bool {
             let pairs: Vec<(&Expr, Option<Mode>)> = exprs.into_iter().map(|expr| (expr, None)).collect();
@@ -547,6 +572,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         };
         let local = match &expr.kind {
             ExprKind::Unary { op, .. } if op.is_update() => true,
+            ExprKind::Unary { op, operand } if !op.is_update() => self.settle_would_emit(operand),
+            ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => {
+                self.settle_would_emit(value)
+            }
             ExprKind::Template(pieces) => pieces.iter().any(|piece| match piece {
                 TemplatePiece::Placeholder(inner) => {
                     self.classify_operand(inner, &ConstructWrites::of(&[])) == OperandClass::Effect
@@ -568,7 +597,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.call_operand_pins(callee, args, has_callable, None);
                 receiver_binds
                     || args.iter().any(|arg| {
-                        owned_call(&arg.value) || self.argument_needs_statement_position(&arg.value)
+                        owned_call(&arg.value)
+                            || self.argument_needs_statement_position(&arg.value)
+                            || self.settle_would_emit(&arg.value)
                     })
                     || receiver_pin
                     || argument_pins.into_iter().any(|pin| pin)
@@ -590,6 +621,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 if !matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr) =>
             {
                 operands(vec![left, right])
+                    || self.settle_would_emit(left)
+                    || self.settle_would_emit(right)
             }
             // An element of a fixed-array literal reads a temporary the
             // literal's element stores fill first.
@@ -598,7 +631,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             {
                 true
             }
-            ExprKind::Index { base, index } => operands(vec![base, index]),
+            ExprKind::Index { base, index } => {
+                operands(vec![base, index])
+                    || self.settle_would_emit(base)
+                    || self.settle_would_emit(index)
+            }
             // A field holding a fixed array is never pinned (it keeps its
             // element-wise store), so only the other fields' pins count.
             ExprKind::StructLiteral { fields, .. } => {

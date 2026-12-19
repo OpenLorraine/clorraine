@@ -314,7 +314,8 @@ func main(): i32 {
         "pin-cond",
         &emitted,
         &[
-            "if (cl_spec_eei_initcond_pick()) {",
+            "__cl_tmp0 = cl_spec_eei_initcond_pick();",
+            "if (__cl_tmp0) {",
             "cl_spec_eei_initcond_mk(__cl_arm);",
             "memcpy(&(cl_spec_eei_initcond_g), &(__cl_arm), sizeof(cl_spec_eei_initcond_g));",
             "cl_zero(&__cl_arm);",

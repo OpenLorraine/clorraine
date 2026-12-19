@@ -909,7 +909,12 @@ fn should_store_a_module_condition_once() {
         1,
         "init-condition-once: the condition does not run exactly once"
     );
-    let branch = position_of(&unit, "if (cl_spec_sei_impl_initconditional_pick()) {");
+    let stored = position_of(&unit, "__cl_tmp0 = cl_spec_sei_impl_initconditional_pick();");
+    let branch = position_of(&unit, "if (__cl_tmp0) {");
+    assert!(
+        stored < branch,
+        "init-condition-once: the stored condition chooses the branch"
+    );
     let first = position_of(
         &unit,
         "memcpy(&(cl_spec_sei_impl_initconditional_a), &(cl_spec_sei_impl_initconditional_x), sizeof(cl_spec_sei_impl_initconditional_a));",
@@ -1051,9 +1056,11 @@ func main(): i32 {
     );
     assert!(
         unit.contains(
-            "(cl_spec_sei_impl_sliceconditional_pick() ? cl_spec_sei_impl_sliceconditional_a : cl_spec_sei_impl_sliceconditional_b)"
+            "= cl_spec_sei_impl_sliceconditional_pick();"
+        ) && unit.contains(
+            "(__cl_tmp0 ? cl_spec_sei_impl_sliceconditional_a : cl_spec_sei_impl_sliceconditional_b)"
         ),
-        "init-slice-conditional: the array operand does not keep its ternary form"
+        "init-slice-conditional: the condition is stored once and the array operand keeps its ternary form"
     );
     assert!(
         !unit.contains("__cl_itmp0[2]"),

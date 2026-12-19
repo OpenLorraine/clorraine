@@ -35,6 +35,153 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.emit_update_statements(op, place, ty)
     }
 
+
+    /// Settles an owner-free scalar operand at its own source position.
+    ///
+    /// A nested call or other effect form inside the operand cannot stay
+    /// nested in an A-normal-form value, so its evaluation is emitted as a
+    /// statement temporary before the enclosing construct reads it. The helper
+    /// is a no-op in deferred paths (short-circuit right sides, conditional
+    /// arms and loop conditions), whose control flow owns how the operand runs.
+    pub(in crate::own) fn settle_scalar_child(&mut self, value: Value) -> Value {
+        if self.defer_move_outs > 0
+            || self.in_loop_condition
+            || self.speculative_lowering
+            || self.suppress_scalar_settlement > 0
+        {
+            return value;
+        }
+        self.settle_scalar_effects(value)
+    }
+
+    /// Materializes effect forms nested in an owner-free scalar value into
+    /// statement temporaries in evaluation order.
+    pub(in crate::own) fn settle_scalar_effects(&mut self, value: Value) -> Value {
+        if !self.can_split_type(&value.ty) {
+            return value;
+        }
+        let ty = value.ty.clone();
+        match value.kind {
+            ValueKind::Call {
+                callee,
+                type_args,
+                args,
+                receiver,
+            } => {
+                let receiver = receiver.map(|receiver| {
+                    Box::new(self.settle_scalar_effects(*receiver))
+                });
+                let args = args
+                    .into_iter()
+                    .map(|arg| self.settle_scalar_effects(arg))
+                    .collect();
+                let call = Value::new(
+                    ty,
+                    ValueKind::Call {
+                        callee,
+                        type_args,
+                        args,
+                        receiver,
+                    },
+                );
+                self.materialize_check_result(call)
+            }
+            ValueKind::ClosureCall { callable, args } => {
+                let callable = self.settle_scalar_effects(*callable);
+                let args = args
+                    .into_iter()
+                    .map(|arg| self.settle_scalar_effects(arg))
+                    .collect();
+                let call = Value::new(
+                    ty,
+                    ValueKind::ClosureCall {
+                        callable: Box::new(callable),
+                        args,
+                    },
+                );
+                self.materialize_check_result(call)
+            }
+            ValueKind::Text { value: inner, form } => {
+                let inner = self.settle_scalar_effects(*inner);
+                let text = Value::new(
+                    ty,
+                    ValueKind::Text {
+                        value: Box::new(inner),
+                        form,
+                    },
+                );
+                self.materialize_check_result(text)
+            }
+            ValueKind::Binary {
+                op: op @ (BinaryOp::LogicalAnd | BinaryOp::LogicalOr),
+                left,
+                right,
+            } => Value::new(
+                ty,
+                ValueKind::Binary { op, left, right },
+            ),
+            ValueKind::Binary { op, left, right } => {
+                let left = self.settle_scalar_effects(*left);
+                let right = self.settle_scalar_effects(*right);
+                Value::new(
+                    ty,
+                    ValueKind::Binary {
+                        op,
+                        left: Box::new(left),
+                        right: Box::new(right),
+                    },
+                )
+            }
+            ValueKind::Unary { op, operand } => {
+                let operand = self.settle_scalar_effects(*operand);
+                Value::new(
+                    ty,
+                    ValueKind::Unary {
+                        op,
+                        operand: Box::new(operand),
+                    },
+                )
+            }
+            ValueKind::Cast { to, value: inner } => {
+                let inner = self.settle_scalar_effects(*inner);
+                Value::new(
+                    ty,
+                    ValueKind::Cast {
+                        to,
+                        value: Box::new(inner),
+                    },
+                )
+            }
+            ValueKind::Index { base, index } => {
+                let base = self.settle_scalar_effects(*base);
+                let index = self.settle_scalar_effects(*index);
+                Value::new(
+                    ty,
+                    ValueKind::Index {
+                        base: Box::new(base),
+                        index: Box::new(index),
+                    },
+                )
+            }
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                let condition = self.settle_scalar_effects(*condition);
+                Value::new(
+                    ty,
+                    ValueKind::Conditional {
+                        condition: Box::new(condition),
+                        then_value,
+                        else_value,
+                    },
+                )
+            }
+            other => Value::new(ty, other),
+        }
+    }
+
     /// Settles an update target in a deferred branch or loop path.
     ///
     /// The lvalue shape is preserved while its base and index expressions are

@@ -395,10 +395,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             {
                 return self.lower_update_value(*op, operand, ty);
             }
-            ExprKind::Unary { op, operand } => ValueKind::Unary {
-                op: *op,
-                operand: Box::new(self.lower_value(operand)),
-            },
+            ExprKind::Unary { op, operand } => {
+                let operand = self.lower_value(operand);
+                let operand = self.settle_scalar_child(operand);
+                ValueKind::Unary {
+                    op: *op,
+                    operand: Box::new(operand),
+                }
+            }
             ExprKind::Binary { op, left, right } => {
                 // An update inside either operand runs at its own position:
                 // evaluation is strictly left-to-right, and C leaves the order
@@ -427,6 +431,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // side-effecting one is stored once and the guard and the
                 // operation share it.
                 let left = self.lower_value(left);
+                let left = if matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr) {
+                    left
+                } else {
+                    self.settle_scalar_child(left)
+                };
                 let left = self.own_conditional_operand_root(left);
                 let left = if !self.in_loop_condition
                     && null_right
@@ -461,6 +470,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     right
                 } else {
                     self.lower_value(right)
+                };
+                let right = if matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr) {
+                    right
+                } else {
+                    self.settle_scalar_child(right)
                 };
                 let right = self.own_conditional_operand_root(right);
                 let right = if !self.in_loop_condition
@@ -515,6 +529,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // A float-to-integer cast guard re-reads its operand, so a
                 // side-effecting one is stored once.
                 let inner = self.lower_value(value);
+                let inner = self.settle_scalar_child(inner);
                 let inner = self.bind_member_receiver(inner);
                 let inner_ty = self.ty(value);
                 let inner = if ty.is_integer() && inner_ty.is_numeric() && !inner_ty.is_integer() {
@@ -550,6 +565,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 else_value,
             } => {
                 let condition = self.lower_value(condition);
+                let condition = self.settle_scalar_child(condition);
                 // Each arm runs only when the condition selects it, so a
                 // `take` move-out inside an arm must wait for that path. An
                 // arm reached from an eager context keeps that context: the
@@ -1065,7 +1081,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             // A fixed array's `len` is structural: the length
                             // needs no storage, so the argument keeps its form
                             // and nothing runs for it.
+                            let suppress = name == "len"
+                                && crate::ir::LenForm::for_type(&self.ty(inner))
+                                    == crate::ir::LenForm::Unresolved;
+                            if suppress {
+                                self.suppress_scalar_settlement += 1;
+                            }
                             let value = self.lower_value(inner);
+                            if suppress {
+                                self.suppress_scalar_settlement -= 1;
+                            }
                             let value = self.bind_member_receiver(value);
                             let value = if name == "len" && value.ty.is_fixed_array() {
                                 value

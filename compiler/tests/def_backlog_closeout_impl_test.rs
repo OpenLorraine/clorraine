@@ -1521,7 +1521,12 @@ func main(): i32 {
     assert_contains(
         "capture-env",
         &emitted,
-        "return (i32)((u32)cl_impl_closeout_captureenv_addTwo(40) + (u32)v);",
+        "    __cl_tmp0 = cl_impl_closeout_captureenv_addTwo(40);",
+    );
+    assert_contains(
+        "capture-env",
+        &emitted,
+        "    return (i32)((u32)__cl_tmp0 + (u32)v);",
     );
     let output = run_host("capture-env-run", source);
     assert_eq!(

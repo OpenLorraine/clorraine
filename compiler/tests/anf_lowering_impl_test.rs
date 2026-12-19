@@ -3292,9 +3292,14 @@ func main(): i32 { return g[0] + row[0][0] - 7; }
     let c = std::fs::read_to_string(&c_path).expect("read emitted C");
     let init = function_body(&c, "static void cl_init_impl_anfinitarrcond(void)");
     assert_eq!(
-        init.matches("if (cl_impl_anfinitarrcond_pick()) {").count(),
+        init.matches("= cl_impl_anfinitarrcond_pick();").count(),
         2,
-        "{init}"
+        "each conditional evaluates its condition call once in a statement: {init}"
+    );
+    assert_eq!(
+        init.matches("if (__cl_tmp").count(),
+        2,
+        "each conditional branches on its stored condition: {init}"
     );
     assert!(init.contains("memcpy(&(cl_impl_anfinitarrcond_g), &(__cl_arm), sizeof(cl_impl_anfinitarrcond_g));"), "{init}");
     assert!(init.contains("cl_impl_anfinitarrcond_row[0][0] = 1;"), "{init}");
@@ -4101,4 +4106,79 @@ func main(): i32 { return bump() + guarded(true) + looped(); }
             "a loop condition settles its read-modify-write into head statements"
         );
     });
+}
+
+/// Nested scalar calls settle into statement temporaries in source order, and
+/// a scalar call in a loop condition runs in the structured loop head.
+#[test]
+fn should_extract_nested_scalar_calls_into_statements() {
+    let source = r#"module impl.anfscalar;
+func g(n: i32): i32 { return n; }
+func f(a: i32, b: i32): i32 { return a + b; }
+func main(): i32 {
+    let x: i32 = f(g(1) + g(2), g(3));
+    let n: i32 = 0;
+    while (g(n) < 2) {
+        n = n + 1;
+    }
+    return x + n;
+}
+"#;
+    let scratch = ScratchDir::new("scalareffects");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .env("CLORRAINE_FORCE_ANF_VERIFIER", "1")
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let main = function_body(&c, "static i32 cl_impl_anfscalar_main(void)");
+    let lines: Vec<&str> = main
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("#line"))
+        .collect();
+    let g_calls: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.contains("_g("))
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(g_calls.len(), 4, "every g call runs once: {main}");
+    for pair in g_calls.windows(2) {
+        assert!(pair[0] < pair[1], "g calls keep source order: {main}");
+    }
+    assert!(
+        lines.iter().all(|line| !line.contains("_f(__cl_tmp0,") || line.contains("__cl_tmp")),
+        "the call arguments are stored temporaries: {main}"
+    );
+    let loop_head = lines
+        .iter()
+        .position(|line| line.trim() == "while (1) {")
+        .expect("the loop keeps its structured form");
+    assert!(
+        lines[loop_head + 1].contains("=") && lines[loop_head + 1].contains("_g("),
+        "the loop condition call stores in the loop head: {main}"
+    );
+    assert!(
+        lines
+            .iter()
+            .skip(loop_head + 1)
+            .take(2)
+            .any(|line| line.contains("if (!(")),
+        "the loop tests the stored condition: {main}"
+    );
 }

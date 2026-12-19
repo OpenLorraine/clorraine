@@ -362,10 +362,10 @@ func main(): i32 {
     let stored = after(
         "rviimpl-paths",
         &emitted,
-        "__cl_tmp1 = (cl_impl_rvi_paths_vlen(cl_string_view(__cl_tmp0[0])) == 99);",
+        "__cl_tmp2 = (__cl_tmp1 == 99);",
     );
     let branch_at = stored
-        .find("if (__cl_tmp1) {")
+        .find("if (__cl_tmp2) {")
         .unwrap_or_else(|| panic!("rviimpl-paths: the stored condition does not choose the branch"));
     let release = &stored[..branch_at];
     assert_contains(

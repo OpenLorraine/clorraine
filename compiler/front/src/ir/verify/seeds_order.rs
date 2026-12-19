@@ -115,9 +115,8 @@ func f(): i32 { return two(setk() ? three()[k] : stringOf("x"), next()); }
 func main(): i32 { return f() - 31; }
 "#;
 
-/// Replaces, in the returned value of `f`, every read of the temporary
-/// that holds a stored module binding with the binding read itself.
-fn unpin(value: &mut crate::ir::Value, temp: crate::ir::TempId, read: &crate::ir::Value) -> usize {
+/// Replaces every read of `temp` with `replacement` in one value tree.
+fn replace_temp(value: &mut crate::ir::Value, temp: crate::ir::TempId, replacement: &crate::ir::Value) -> usize {
     use crate::ir::{PlaceBase, ValueKind};
     let reads_temp = match &value.kind {
         ValueKind::Temp(found) => *found == temp,
@@ -125,18 +124,85 @@ fn unpin(value: &mut crate::ir::Value, temp: crate::ir::TempId, read: &crate::ir
         _ => false,
     };
     if reads_temp {
-        *value = read.clone();
+        *value = replacement.clone();
         return 1;
     }
     let mut found = 0;
     match &mut value.kind {
-        ValueKind::Call { args, .. } => args.iter_mut().for_each(|arg| found += unpin(arg, temp, read)),
-        ValueKind::Index { base, index } => found += unpin(base, temp, read) + unpin(index, temp, read),
-        ValueKind::Member { base, .. } => found += unpin(base, temp, read),
-        ValueKind::Conditional { condition, then_value, else_value } => {
-            found += unpin(condition, temp, read) + unpin(then_value, temp, read) + unpin(else_value, temp, read)
+        ValueKind::Call { args, receiver, .. } => {
+            if let Some(receiver) = receiver {
+                found += replace_temp(receiver, temp, replacement);
+            }
+            for arg in args {
+                found += replace_temp(arg, temp, replacement);
+            }
         }
-        ValueKind::Materialize { value: inner, .. } => found += unpin(inner, temp, read),
+        ValueKind::ClosureCall { callable, args } => {
+            found += replace_temp(callable, temp, replacement);
+            for arg in args {
+                found += replace_temp(arg, temp, replacement);
+            }
+        }
+        ValueKind::Index { base, index } => {
+            found += replace_temp(base, temp, replacement)
+                + replace_temp(index, temp, replacement);
+        }
+        ValueKind::Member { base, .. } => found += replace_temp(base, temp, replacement),
+        ValueKind::Unary { operand, .. } => found += replace_temp(operand, temp, replacement),
+        ValueKind::Binary { left, right, .. } => {
+            found += replace_temp(left, temp, replacement)
+                + replace_temp(right, temp, replacement);
+        }
+        ValueKind::Cast { value: inner, .. } => found += replace_temp(inner, temp, replacement),
+        ValueKind::Conditional { condition, then_value, else_value } => {
+            found += replace_temp(condition, temp, replacement)
+                + replace_temp(then_value, temp, replacement)
+                + replace_temp(else_value, temp, replacement);
+        }
+        ValueKind::StructLit { fields, .. } => {
+            for (_, field) in fields {
+                found += replace_temp(field, temp, replacement);
+            }
+        }
+        ValueKind::ArrayLit { elements, fill } => {
+            for element in elements {
+                found += replace_temp(element, temp, replacement);
+            }
+            if let Some(fill) = fill {
+                found += replace_temp(fill, temp, replacement);
+            }
+        }
+        ValueKind::TemplateBuild(pieces) => {
+            for piece in pieces {
+                if let crate::ir::TemplatePart::Placeholder { value: inner, .. } = piece {
+                    found += replace_temp(inner, temp, replacement);
+                }
+            }
+        }
+        ValueKind::Intrinsic { args, .. } => {
+            for arg in args {
+                found += replace_temp(arg, temp, replacement);
+            }
+        }
+        ValueKind::Len { value: inner, .. }
+        | ValueKind::Text { value: inner, .. }
+        | ValueKind::IsNaN(inner) => found += replace_temp(inner, temp, replacement),
+        ValueKind::RawView { pointer, length, .. } => {
+            found += replace_temp(pointer, temp, replacement)
+                + replace_temp(length, temp, replacement);
+        }
+        ValueKind::SliceView { source, lo, hi, .. } => {
+            found += replace_temp(source, temp, replacement)
+                + replace_temp(lo, temp, replacement)
+                + replace_temp(hi, temp, replacement);
+        }
+        ValueKind::DiscardThen { effects, value: inner } => {
+            found += replace_temp(effects, temp, replacement)
+                + replace_temp(inner, temp, replacement);
+        }
+        ValueKind::Materialize { value: inner, .. } => {
+            found += replace_temp(inner, temp, replacement);
+        }
         _ => {}
     }
     found
@@ -170,18 +236,40 @@ fn a_body_argument_reading_a_module_binding_before_a_writing_argument_is_reporte
                     _ => None,
                 })
                 .expect("the stored index");
+            // The later call was extracted into its own temporary statement.
+            // Moving it back inline as a later call argument recreates the
+            // C argument-order hazard the verifier checks.
+            let (next_temp, next_call) = graph
+                .blocks
+                .iter()
+                .flat_map(|block| &block.statements)
+                .find_map(|instr| match &instr.statement {
+                    crate::ir::Statement::Assign { target, value }
+                        if target.projections.is_empty()
+                            && matches!(&value.kind, ValueKind::Call { callee, .. } if callee.contains("next")) =>
+                    {
+                        match target.base {
+                            PlaceBase::Temp(temp) => Some((temp, value.clone())),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                })
+                .expect("the stored later call");
             let mut replaced = 0;
             for block in &mut graph.blocks {
                 for instr in &mut block.statements {
                     if let crate::ir::Statement::Assign { value, .. } = &mut instr.statement {
-                        replaced += unpin(value, temp, &read);
+                        replaced += replace_temp(value, next_temp, &next_call);
+                        replaced += replace_temp(value, temp, &read);
                     }
                 }
                 if let crate::ir::Terminator::Return { value: Some(value), .. } = &mut block.terminator {
-                    replaced += unpin(value, temp, &read);
+                    replaced += replace_temp(value, next_temp, &next_call);
+                    replaced += replace_temp(value, temp, &read);
                 }
             }
-            assert!(replaced > 0, "the arm reads the stored index");
+            assert!(replaced > 0, "the arm reads the stored index and later call");
         },
         |_, _| {},
     );

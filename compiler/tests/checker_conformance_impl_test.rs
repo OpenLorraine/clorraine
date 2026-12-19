@@ -708,7 +708,7 @@ func main(): i32 {
         &emitted,
         "static i32 cl_eachB__arr4_i32(i32 xs[4])",
     );
-    assert_contains("iterborrow", &emitted, "i32 *__cl_tmp1 = NULL;");
+    assert_contains("iterborrow", &emitted, "i32 *__cl_tmp1 = 0;");
     assert_contains("iterborrow", &emitted, "__cl_tmp1 = &(xs[__cl_tmp0]);");
 }
 
@@ -742,7 +742,7 @@ func main(): i32 {
     let emitted = emit_host("iterstructpin", source);
     assert_contains("iterstructpin", &emitted, "static i32 cl_each__arr2_S(ClS xs[2])");
     assert_contains("iterstructpin", &emitted, "ClS v = {0};");
-    assert_contains("iterstructpin", &emitted, "ClS *__cl_tmp1 = NULL;");
+    assert_contains("iterstructpin", &emitted, "ClS *__cl_tmp1 = 0;");
 }
 
 /// A float-element instance binds the float element type.
@@ -1844,15 +1844,18 @@ func main(): i32 {
     // Each call is an effect, so every earlier operand is stored before the
     // next call runs; each partial sum still emits the explicit 32-bit wrap.
     assert_contains("ffiresultsum", &emitted, "__cl_tmp0 = Count();");
+    assert_contains("ffiresultsum", &emitted, "    __cl_tmp0 = Count();");
+    assert_contains("ffiresultsum", &emitted, "    __cl_tmp1 = Other();");
     assert_contains(
         "ffiresultsum",
         &emitted,
-        "__cl_tmp1 = (i32)((u32)__cl_tmp0 + (u32)Other());",
+        "    __cl_tmp2 = (i32)((u32)__cl_tmp0 + (u32)__cl_tmp1);",
     );
+    assert_contains("ffiresultsum", &emitted, "    __cl_tmp3 = More();");
     assert_contains(
         "ffiresultsum",
         &emitted,
-        "n = (i32)((u32)__cl_tmp1 + (u32)More());",
+        "    n = (i32)((u32)__cl_tmp2 + (u32)__cl_tmp3);",
     );
 }
 

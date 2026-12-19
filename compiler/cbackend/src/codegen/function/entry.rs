@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use clc_front::backend::ir::{self, BodyPlan, ConcreteBody, ParameterForm};
-use clc_front::backend::types::Ty;
+use clc_front::backend::types::{Ty, TyKind};
 
 use super::super::types::{declarator, function_declarator};
 use super::super::{sanitize_identifier, Emitter, FuncInfo};
@@ -321,7 +321,21 @@ impl<'a> Emitter<'a> {
             }
         }
         for (index, ty) in body.temp_types().iter().enumerate() {
-            let empty = self.empty_state(ty);
+            // A pointer-like temporary starts at the null pointer constant
+            // `0`, so every temporary declaration is one uniform `= 0;` shape;
+            // the value is the same null state as `NULL`.
+            let pointer_like = matches!(
+                ty.kind,
+                TyKind::Handle(_)
+                    | TyKind::Raw(_)
+                    | TyKind::CString
+                    | TyKind::Func(_)
+            );
+            let empty = if pointer_like {
+                "0".to_owned()
+            } else {
+                self.empty_state(ty)
+            };
             self.push(&format!(
                 "    {} = {};",
                 declarator(ty, &format!("__cl_tmp{index}"), self.types),

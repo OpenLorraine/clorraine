@@ -468,6 +468,10 @@ struct FunctionChecker<'a, 'd> {
     /// A `defer` registration lowering also reports no diagnostics, but its IR
     /// is emitted, so its records must survive.
     speculative_lowering: bool,
+    /// Depth of a structural `len` operand whose concrete form may still fold
+    /// to a constant extent, so its inner expression must stay inline and
+    /// unevaluated.
+    suppress_scalar_settlement: usize,
     report_diagnostics: bool,
     /// True while lowering a `defer` body.
     ///

@@ -726,21 +726,22 @@ fn should_pin_only_the_call_arguments_a_later_effect_could_reorder() {
     let tag = "orderargs";
     let emitted = without_line_directives(&emit(tag, "host", ORDER_SOURCE));
     let effects = order_body(&emitted, "effects");
-    assert_contains(tag, &effects, "    __cl_tmp0 = cl_spec_eotimpl_order_next();\n    return cl_spec_eotimpl_order_pair(__cl_tmp0, cl_spec_eotimpl_order_next());");
-    // A scalar parameter nothing else writes is stable: no copy.
+    assert_contains(tag, &effects, "    __cl_tmp0 = cl_spec_eotimpl_order_next();\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    return cl_spec_eotimpl_order_pair(__cl_tmp0, __cl_tmp1);");
+    // A scalar parameter nothing else writes is stable: its own copy is skipped,
+    // while the later call still settles into its own temporary.
     let stable = order_body(&emitted, "stableLocal");
-    assert_absent(tag, &stable, "__cl_tmp");
-    assert_contains(tag, &stable, "pair(x, cl_spec_eotimpl_order_next())");
+    assert_contains(tag, &stable, "    __cl_tmp0 = cl_spec_eotimpl_order_next();\n    return cl_spec_eotimpl_order_pair(x, __cl_tmp0);");
+    assert_absent(tag, &stable, "= x;");
     let global = order_body(&emitted, "globalRead");
-    assert_contains(tag, &global, "__cl_tmp0 = (i32)((u32)cl_spec_eotimpl_order_counter + (u32)0);");
+    assert_contains(tag, &global, "    __cl_tmp0 = (i32)((u32)cl_spec_eotimpl_order_counter + (u32)0);\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    return cl_spec_eotimpl_order_pair(__cl_tmp0, __cl_tmp1);");
     // A member read of an aggregate is never stable.
     let member = order_body(&emitted, "memberRead");
-    assert_contains(tag, &member, "    __cl_tmp0 = s.a;\n    return cl_spec_eotimpl_order_pair(__cl_tmp0, cl_spec_eotimpl_order_next());");
+    assert_contains(tag, &member, "    __cl_tmp0 = s.a;\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    return cl_spec_eotimpl_order_pair(__cl_tmp0, __cl_tmp1);");
     // A call that names a type is a conversion, not an effect.
     let cast = order_body(&emitted, "castIsNotCall");
     assert_absent(tag, &cast, "__cl_tmp");
     let nested = order_body(&emitted, "callIsEffect");
-    assert_contains(tag, &nested, "__cl_tmp0 = cl_spec_eotimpl_order_one(n);");
+    assert_contains(tag, &nested, "    __cl_tmp0 = cl_spec_eotimpl_order_one(n);\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    return cl_spec_eotimpl_order_pair(__cl_tmp0, __cl_tmp1);");
     // A trapping index is checked and read before the later call.
     let index = order_body(&emitted, "indexTrap");
     let check = index.find("cl_trap(\"E11211\"").expect("the bounds check");
@@ -756,15 +757,15 @@ fn should_evaluate_each_construct_left_to_right_when_a_later_operand_has_an_effe
     let tag = "orderconstructs";
     let emitted = without_line_directives(&emit(tag, "host", ORDER_SOURCE));
     let binary = order_body(&emitted, "binaryRead");
-    assert_contains(tag, &binary, "    __cl_tmp0 = cl_spec_eotimpl_order_counter;\n    return (i32)((u32)__cl_tmp0 + (u32)cl_spec_eotimpl_order_next());");
+    assert_contains(tag, &binary, "    __cl_tmp0 = cl_spec_eotimpl_order_counter;\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    return (i32)((u32)__cl_tmp0 + (u32)__cl_tmp1);");
     // A C compound literal leaves its initializers' order unspecified.
     let literal = order_body(&emitted, "literalFields");
     assert_contains(tag, &literal, "    __cl_tmp0 = cl_spec_eotimpl_order_next();\n    return (ClS){ __cl_tmp0, cl_spec_eotimpl_order_next() };");
     let receiver = order_body(&emitted, "receiverFirst");
-    assert_contains(tag, &receiver, "    __cl_tmp0 = cl_spec_eotimpl_order_next();\n    return cl_spec_eotimpl_order_plus(__cl_tmp0, cl_spec_eotimpl_order_next());");
+    assert_contains(tag, &receiver, "    __cl_tmp0 = cl_spec_eotimpl_order_next();\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    return cl_spec_eotimpl_order_plus(__cl_tmp0, __cl_tmp1);");
     // The callee value is evaluated before the arguments.
     let callee = order_body(&emitted, "calleeFirst");
-    assert_contains(tag, &callee, "    __cl_tmp0 = cl_spec_eotimpl_order_pick(1);\n    return (__cl_tmp0)(cl_spec_eotimpl_order_next());");
+    assert_contains(tag, &callee, "    __cl_tmp0 = cl_spec_eotimpl_order_pick(1);\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    return (__cl_tmp0)(__cl_tmp1);");
     // A volatile global read is an access of its own, done in order.
     let volatile = order_body(&emitted, "volatileRead");
     assert_contains(tag, &volatile, "__cl_tmp0 = (i32)((u32)cl_spec_eotimpl_order_vol + (u32)0);");
@@ -1012,12 +1013,12 @@ fn should_read_overlay_fields_in_order_when_the_path_starts_at_a_const_register_
     assert_contains(
         tag,
         body,
-        "    __cl_tmp0 = cl_spec_eotimpl_review_CUSTOM->a;\n    z = cl_spec_eotimpl_review_two(__cl_tmp0, cl_spec_eotimpl_review_poke());",
+        "    __cl_tmp0 = cl_spec_eotimpl_review_CUSTOM->a;\n    __cl_tmp1 = cl_spec_eotimpl_review_poke();\n    z = cl_spec_eotimpl_review_two(__cl_tmp0, __cl_tmp1);",
     );
     assert_contains(
         tag,
         body,
-        "    __cl_tmp1 = cl_spec_eotimpl_review_CUSTOM->a;\n    z = cl_spec_eotimpl_review_two(__cl_tmp1, cl_spec_eotimpl_review_CUSTOM->b);",
+        "    __cl_tmp2 = cl_spec_eotimpl_review_CUSTOM->a;\n    z = cl_spec_eotimpl_review_two(__cl_tmp2, cl_spec_eotimpl_review_CUSTOM->b);",
     );
 }
 
@@ -1492,19 +1493,19 @@ fn should_read_each_initializer_operand_at_its_position_when_a_later_operand_has
     assert_contains(
         tag,
         &body,
-        "    __cl_tmp0 = cl_spec_eotimpl_init_next();\n    cl_spec_eotimpl_init_g = cl_spec_eotimpl_init_three(__cl_tmp0, cl_spec_eotimpl_init_next(), 0);",
+        "    __cl_tmp0 = cl_spec_eotimpl_init_next();\n    __cl_tmp1 = cl_spec_eotimpl_init_next();\n    cl_spec_eotimpl_init_g = cl_spec_eotimpl_init_three(__cl_tmp0, __cl_tmp1, 0);",
     );
     assert_contains(
         tag,
         &body,
-        "    __cl_tmp1 = (i32)((u32)cl_spec_eotimpl_init_counter + (u32)0);\n    cl_spec_eotimpl_init_h = cl_spec_eotimpl_init_three(__cl_tmp1, cl_spec_eotimpl_init_next(), 0);",
+        "    __cl_tmp2 = (i32)((u32)cl_spec_eotimpl_init_counter + (u32)0);\n    __cl_tmp3 = cl_spec_eotimpl_init_next();\n    cl_spec_eotimpl_init_h = cl_spec_eotimpl_init_three(__cl_tmp2, __cl_tmp3, 0);",
     );
     // Under a conditional the pin and call run only on the chosen arm's path,
     // in explicit branch blocks.
     assert_contains(
         tag,
         &body,
-        "    __cl_tmp3 = cl_spec_eotimpl_init_flag;\n    if (__cl_tmp3) {\n    __cl_tmp2 = cl_spec_eotimpl_init_next();\n    __cl_tmp4 = cl_spec_eotimpl_init_three(__cl_tmp2, cl_spec_eotimpl_init_next(), 0);\n    } else {\n    __cl_tmp4 = 0;\n    }\n    cl_spec_eotimpl_init_q = __cl_tmp4;",
+        "    __cl_tmp5 = cl_spec_eotimpl_init_flag;\n    if (__cl_tmp5) {\n    __cl_tmp4 = cl_spec_eotimpl_init_next();\n    __cl_tmp7 = cl_spec_eotimpl_init_next();\n    __cl_tmp6 = cl_spec_eotimpl_init_three(__cl_tmp4, __cl_tmp7, 0);\n    } else {\n    __cl_tmp6 = 0;\n    }\n    cl_spec_eotimpl_init_q = __cl_tmp6;",
     );
 }
 
@@ -1796,7 +1797,7 @@ fn should_pin_initializer_reads_through_pointers_and_owning_literals_at_their_po
     assert_contains(
         tag,
         &body,
-        "    cl_spec_eotimpl_initreview_u = cl_spec_eotimpl_initreview_score(__cl_owned0, cl_spec_eotimpl_initreview_next());\n    if (__cl_owned0.s) { FreeString(__cl_owned0.s); }",
+        "    __cl_tmp1 = cl_spec_eotimpl_initreview_next();\n    cl_spec_eotimpl_initreview_u = cl_spec_eotimpl_initreview_score(__cl_owned0, __cl_tmp1);\n    if (__cl_owned0.s) { FreeString(__cl_owned0.s); }",
     );
     assert_eq!(body.matches("FreeString(").count(), 2, "{tag}: release count:\n{body}");
     assert_eq!(body.matches("FreeString(__cl_owned0.s)").count(), 1, "{tag}: chosen release count:\n{body}");
@@ -1804,7 +1805,7 @@ fn should_pin_initializer_reads_through_pointers_and_owning_literals_at_their_po
     assert_contains(
         tag,
         &body,
-        "    __cl_tmp1 = cl_spec_eotimpl_initreview_getp();\n    __cl_tmp2 = (*(__cl_tmp1)).a;\n    *(&((*(__cl_tmp1)).a)) = (i32)((u32)__cl_tmp2 + (u32)1);\n    cl_spec_eotimpl_initreview_w = __cl_tmp2;",
+        "    __cl_tmp2 = cl_spec_eotimpl_initreview_getp();\n    __cl_tmp3 = (*(__cl_tmp2)).a;\n    *(&((*(__cl_tmp2)).a)) = (i32)((u32)__cl_tmp3 + (u32)1);\n    cl_spec_eotimpl_initreview_w = __cl_tmp3;",
     );
     assert_eq!(body.matches("cl_spec_eotimpl_initreview_getp()").count(), 2, "{tag}: call count:\n{body}");
 }
@@ -2053,7 +2054,7 @@ fn should_make_an_early_read_owning_literal_the_owner_of_its_fields() {
     assert_contains(
         tag,
         &body,
-        "    cl_spec_eotimpl_inittake_y = cl_spec_eotimpl_inittake_psLen(__cl_owned1, cl_spec_eotimpl_inittake_next());\n    if (__cl_owned1.s) { FreeString(__cl_owned1.s); }",
+        "    __cl_tmp3 = cl_spec_eotimpl_inittake_next();\n    cl_spec_eotimpl_inittake_y = cl_spec_eotimpl_inittake_psLen(__cl_owned1, __cl_tmp3);\n    if (__cl_owned1.s) { FreeString(__cl_owned1.s); }",
     );
     // Every owner keeps its one null-guarded release; the moved copies are
     // zeroed instead.

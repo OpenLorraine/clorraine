@@ -537,7 +537,7 @@ func main(): i32 {
 
 /// A condition call that owns nothing keeps the inline header spelling.
 #[test]
-fn should_keep_the_inline_spelling_when_a_condition_call_owns_nothing() {
+fn should_settle_a_condition_call_into_loop_head_statements() {
     let source = r#"module impl.rdh.p3nonown;
 
 func count(): i32 {
@@ -553,12 +553,22 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("rdhimpl-p3nonown", source);
+    assert_contains("rdhimpl-p3nonown", &emitted, "    while (1) {");
     assert_contains(
         "rdhimpl-p3nonown",
         &emitted,
-        "while (((cl_impl_rdh_p3nonown_count() > 0) && (i < 3))) {",
+        "    __cl_tmp0 = cl_impl_rdh_p3nonown_count();",
     );
-    assert_absent("rdhimpl-p3nonown", &emitted, "__cl_tmp");
+    assert_contains(
+        "rdhimpl-p3nonown",
+        &emitted,
+        "    if (!(((__cl_tmp0 > 0) && (i < 3)))) break;",
+    );
+    assert_absent(
+        "rdhimpl-p3nonown",
+        &emitted,
+        "while (((cl_impl_rdh_p3nonown_count() > 0)",
+    );
 }
 
 /// An owned fixed-array condition materializes one temp and releases it once.

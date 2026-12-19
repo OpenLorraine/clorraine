@@ -533,7 +533,7 @@ func main(): i32 {
         "ai11: the row address temporary should be a pointer to the row type"
     );
     assert!(
-        emitted.contains(")[3] = NULL;"),
+        emitted.contains(")[3] = 0;"),
         "ai11: the pointer-to-array declaration should carry the row extent"
     );
     assert!(

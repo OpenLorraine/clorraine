@@ -778,10 +778,11 @@ func main(): i32 {
         &emitted,
         "__cl_owned0 = cl_std_text_stringOf(cl_str(\"x\"));",
     );
+    assert_contains("defercall", &emitted, "    __cl_tmp1 = f(__cl_owned0);");
     assert_contains(
         "defercall",
         &emitted,
-        "cl_spec_cri_impl_defercall_total = (i32)((u32)__cl_tmp0 + (u32)f(__cl_owned0));",
+        "    cl_spec_cri_impl_defercall_total = (i32)((u32)__cl_tmp0 + (u32)__cl_tmp1);",
     );
     assert_contains(
         "defercall",

@@ -112,6 +112,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             pin_lends: false,
             materialize_owned_temporaries: true,
             speculative_lowering: false,
+            suppress_scalar_settlement: 0,
             report_diagnostics: true,
             defer_body: false,
             duplicable_requirements: Vec::new(),

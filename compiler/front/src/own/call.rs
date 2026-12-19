@@ -720,6 +720,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 .any(|needs| *needs);
             let pin_argument = pin_updates || pin_store || argument_pins[position];
             let value = self.lower_value(&arg.value);
+            let value = self.settle_scalar_child(value);
             // An accepted capturing callback is a two-word value that cannot
             // reach the C function pointer directly. Materialize it into a
             // statement temporary here, at its own argument position, and
@@ -1486,10 +1487,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         return Some((Ty::usize_ty(), ValueKind::Int(extent as i128)));
                     }
                 }
+                let unresolved = args.first().is_some_and(|arg| {
+                    crate::ir::LenForm::for_type(&self.ty(&arg.value))
+                        == crate::ir::LenForm::Unresolved
+                });
+                if unresolved {
+                    self.suppress_scalar_settlement += 1;
+                }
                 let value = match args.first() {
                     Some(arg) => self.lower_value(&arg.value),
                     None => Value::new(Ty::unknown(), ValueKind::Aggregate),
                 };
+                if unresolved {
+                    self.suppress_scalar_settlement -= 1;
+                }
                 let value_ty = value.ty.clone();
                 if let Some(arg) = args.first() {
                     if value_ty.nullable || matches!(value_ty.kind, TyKind::CString) {

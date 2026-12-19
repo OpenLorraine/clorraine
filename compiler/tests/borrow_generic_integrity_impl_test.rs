@@ -956,7 +956,7 @@ func main(): i32 {
     assert_contains(
         "pqtake",
         &first,
-        "ClString __cl_tmp0 = NULL;",
+        "ClString __cl_tmp0 = 0;",
     );
     assert!(
         count_occurrences(&first, "h.name = NULL;") >= 3,
@@ -987,7 +987,7 @@ func main(): i32 {
         first, second,
         "pqtakeunsafe: the two emissions differ; first:\n{first}\nsecond:\n{second}"
     );
-    assert_contains("pqtakeunsafe", &first, "ClString __cl_tmp0 = NULL;");
+    assert_contains("pqtakeunsafe", &first, "ClString __cl_tmp0 = 0;");
     assert!(
         count_occurrences(&first, "h.name = NULL;") >= 3,
         "pqtakeunsafe: expected the two arm move-outs and the cleanup; unit:\n{first}"
@@ -1245,7 +1245,7 @@ func main(): i32 {
         first, second,
         "pqtakefirstnull: the two emissions differ; first:\n{first}\nsecond:\n{second}"
     );
-    assert_contains("pqtakefirstnull", &first, "ClString __cl_tmp0 = NULL;");
+    assert_contains("pqtakefirstnull", &first, "ClString __cl_tmp0 = 0;");
     assert_contains("pqtakefirstnull", &first, "__cl_tmp0 = h.name;");
 
     let nested = r#"module impl.bgi.pqtakenested;
@@ -1270,7 +1270,7 @@ func main(): i32 {
         first, second,
         "pqtakenested: the two emissions differ; first:\n{first}\nsecond:\n{second}"
     );
-    assert_contains("pqtakenested", &first, "ClString __cl_tmp0 = NULL;");
+    assert_contains("pqtakenested", &first, "ClString __cl_tmp0 = 0;");
     assert!(
         count_occurrences(&first, "h.name = NULL;") >= 4,
         "pqtakenested: expected both nested arms and the cleanups; unit:\n{first}"
@@ -1301,7 +1301,7 @@ func main(): i32 {
         first, second,
         "pqtakemixed: the two emissions differ; first:\n{first}\nsecond:\n{second}"
     );
-    assert_contains("pqtakemixed", &first, "ClString __cl_tmp0 = NULL;");
+    assert_contains("pqtakemixed", &first, "ClString __cl_tmp0 = 0;");
     assert!(
         count_occurrences(&first, "h.name = NULL;") >= 2,
         "pqtakemixed: expected the h arm and the cleanup; unit:\n{first}"
