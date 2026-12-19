@@ -175,7 +175,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             .get(floor.releases..)
             .is_some_and(|pending| pending.iter().any(|release| self.release_frees(release)));
         if view_carrying || !frees || self.is_terminated() {
-            return value;
+            return self.purify_condition_division(value);
         }
         let ty = value.ty.clone();
         let temp = self.new_temp(ty.clone());

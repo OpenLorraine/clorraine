@@ -311,10 +311,29 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     (_, Some(place)) => place,
                     (None, None) => unreachable!("a materialization names a temporary or a destination"),
                 };
-                let result = match (&target.base, target.projections.is_empty()) {
-                    (ir::PlaceBase::Temp(temp), true) => Value::new(ty, ValueKind::Temp(*temp)),
+                let target_temp = match (&target.base, target.projections.is_empty()) {
+                    (ir::PlaceBase::Temp(temp), true) => Some(*temp),
+                    _ => None,
+                };
+                let inner_loan_temps = if target_temp.is_some() {
+                    self.lowered_temp_owners(&inner)
+                } else {
+                    Default::default()
+                };
+                let result = match &target.base {
+                    ir::PlaceBase::Temp(temp) if target.projections.is_empty() => {
+                        Value::new(ty, ValueKind::Temp(*temp))
+                    }
                     _ => Value::new(ty, ValueKind::Place(target.clone())),
                 };
+                if let Some(temp) = target_temp {
+                    if !inner_loan_temps.is_empty() {
+                        self.temp_loan_owners
+                            .entry(temp)
+                            .or_default()
+                            .extend(inner_loan_temps);
+                    }
+                }
                 if adopting {
                     self.emit(Statement::Adopt {
                         target,
@@ -563,7 +582,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// True when a settled value may appear in a terminator condition, check
     /// operand or planned condition without another statement.
-    fn is_settled_pure(value: &Value) -> bool {
+    pub(super) fn is_settled_pure(value: &Value) -> bool {
         match &value.kind {
             ValueKind::SizeOf(_)
             | ValueKind::OffsetOf { .. }

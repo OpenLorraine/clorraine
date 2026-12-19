@@ -1664,6 +1664,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             && self.defer_move_outs == 0
             && !self.in_loop_condition
         {
+            for value in lowered.iter_mut().take(3) {
+                let pending =
+                    std::mem::replace(value, Value::new(Ty::unknown(), ValueKind::Aggregate));
+                *value = self.purify_division_operand(pending);
+            }
             self.emit(Statement::Check {
                 code: crate::ir::CheckCode::Bounds,
                 operands: crate::ir::CheckOperands::SliceRange {

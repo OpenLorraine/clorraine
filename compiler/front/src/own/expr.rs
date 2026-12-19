@@ -5365,6 +5365,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         {
             let left = self.settle_projection_base(left);
             let right = self.settle_projection_base(right);
+            let left = self.purify_division_operand(left);
+            let right = self.purify_division_operand(right);
             self.emit(Statement::Check {
                 code: crate::ir::CheckCode::Division,
                 operands: crate::ir::CheckOperands::Division {

@@ -4329,3 +4329,51 @@ func main(): i32 {
         );
     }
 }
+
+/// Division, condition and slice check operands settle their trap and view
+/// operands into pure temporaries, so the forced ANF verifier accepts them.
+#[test]
+fn should_purify_division_condition_and_slice_check_operands() {
+    let sources = [
+        r#"module impl.anfdivoperand;
+func arr(): i32[2] { return [4, 5]; }
+func main(): i32 {
+    let xs: i32[2] = arr();
+    let q: i32 = xs[0] / 2;
+    if (xs[0] % 2 == 0) { return q; }
+    return q;
+}
+"#,
+        r#"module impl.anfsliceoperand;
+import { String, stringOf, bytes } from std.text;
+import { slice } from std.mem;
+func takeView(v: u8[]): i32 { return i32(len(v)); }
+func main(): i32 {
+    let x: String = stringOf("ab");
+    return takeView(slice(bytes(x), 0, 1));
+}
+"#,
+    ];
+    for (index, source) in sources.iter().enumerate() {
+        let scratch = ScratchDir::new(&format!("checkoperands{index}"));
+        let source_path = scratch.path().join("main.clo");
+        std::fs::write(&source_path, source).expect("write the program");
+        let c_path = scratch.path().join("out.c");
+        let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+            .env("CLORRAINE_FORCE_ANF_VERIFIER", "1")
+            .args([
+                "--profile",
+                "host",
+                "-o",
+                &c_path.display().to_string(),
+                &source_path.display().to_string(),
+            ])
+            .output()
+            .expect("spawn clc");
+        assert!(
+            output.status.success(),
+            "case {index}: clc failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}

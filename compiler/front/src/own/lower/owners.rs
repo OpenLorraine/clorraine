@@ -39,6 +39,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         owners
     }
 
+    /// Adds the inner temporary owners recorded for a settled view temporary.
+    fn collect_temp_loan_owners(&self, temp: ir::TempId, owners: &mut BTreeSet<ir::TempId>) {
+        let Some(inner) = self.temp_loan_owners.get(&temp) else {
+            return;
+        };
+        for owner in inner {
+            if owners.insert(*owner) {
+                self.collect_temp_loan_owners(*owner, owners);
+            }
+        }
+    }
+
     /// Collects the statement temporaries a lowered value reads through.
     pub(super) fn collect_lowered_temp_owners(&self, value: &Value, owners: &mut BTreeSet<ir::TempId>) {
         match &value.kind {
@@ -72,6 +84,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 if self.is_destination_temp(*temp) {
                     owners.insert(*temp);
                 }
+                self.collect_temp_loan_owners(*temp, owners);
             }
             ValueKind::Index { base, .. } | ValueKind::Member { base, .. } => {
                 self.collect_lowered_temp_owners(base, owners);

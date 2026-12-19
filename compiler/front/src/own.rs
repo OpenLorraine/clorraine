@@ -472,6 +472,10 @@ struct FunctionChecker<'a, 'd> {
     /// to a constant extent, so its inner expression must stay inline and
     /// unevaluated.
     suppress_scalar_settlement: usize,
+    /// The inner temporary owners a view temporary's assigned value read
+    /// through, retained when a deferred materialization is settled into a
+    /// plain statement temporary.
+    temp_loan_owners: std::collections::BTreeMap<ir::TempId, std::collections::BTreeSet<ir::TempId>>,
     report_diagnostics: bool,
     /// True while lowering a `defer` body.
     ///

@@ -296,6 +296,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let saved_temps = std::mem::take(&mut self.temps);
         let saved_destinations = std::mem::take(&mut self.destination_temps);
         let saved_snapshots = std::mem::take(&mut self.lent_snapshot_temps);
+        let saved_temp_loan_owners = std::mem::take(&mut self.temp_loan_owners);
         let saved_releases = std::mem::take(&mut self.pending_releases);
         let saved_created_owners = std::mem::take(&mut self.created_owners);
         let saved_exits = std::mem::take(&mut self.exits);
@@ -487,6 +488,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.temps = saved_temps;
         self.destination_temps = saved_destinations;
         self.lent_snapshot_temps = saved_snapshots;
+        self.temp_loan_owners = saved_temp_loan_owners;
         self.pending_releases = saved_releases;
         self.created_owners = saved_created_owners;
         self.exits = saved_exits;

@@ -507,10 +507,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 } else {
                     (left, right)
                 };
-                if matches!(op, BinaryOp::Div | BinaryOp::Rem)
+                let (left, right) = if matches!(op, BinaryOp::Div | BinaryOp::Rem)
                     && self.defer_move_outs == 0
                     && !self.in_loop_condition
                 {
+                    let left = self.purify_division_operand(left);
+                    let right = self.purify_division_operand(right);
                     self.emit(Statement::Check {
                         code: crate::ir::CheckCode::Division,
                         operands: crate::ir::CheckOperands::Division {
@@ -518,7 +520,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             divisor: right.clone(),
                         },
                     });
-                }
+                    (left, right)
+                } else {
+                    (left, right)
+                };
                 ValueKind::Binary {
                     op: *op,
                     left: Box::new(left),
@@ -542,10 +547,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 } else {
                     inner
                 };
-                if matches!(expr.kind, ExprKind::Cast { .. })
+                let inner = if matches!(expr.kind, ExprKind::Cast { .. })
+                    && ty.is_integer()
+                    && inner.ty.is_numeric()
+                    && !inner.ty.is_integer()
                     && self.defer_move_outs == 0
                     && !self.in_loop_condition
                 {
+                    let inner = self.purify_division_operand(inner);
                     self.emit(Statement::Check {
                         code: crate::ir::CheckCode::FloatRange,
                         operands: crate::ir::CheckOperands::FloatRange {
@@ -553,7 +562,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             target: ty.clone(),
                         },
                     });
-                }
+                    inner
+                } else {
+                    inner
+                };
                 ValueKind::Cast {
                     to: ty.display(),
                     value: Box::new(inner),

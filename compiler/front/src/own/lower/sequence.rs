@@ -106,6 +106,157 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         Value::new(ty, ValueKind::Temp(temp))
     }
 
+    /// True when a division operand contains an operation that cannot stay
+    /// nested in a check operand, such as an index read or nested division.
+    fn division_operand_needs_temp(value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Index { .. }
+            | ValueKind::Call { .. }
+            | ValueKind::ClosureCall { .. }
+            | ValueKind::Text { .. }
+            | ValueKind::TemplateBuild(_)
+            | ValueKind::Closure { .. }
+            | ValueKind::Intrinsic { .. }
+            | ValueKind::Materialize { .. }
+            | ValueKind::DiscardThen { .. } => true,
+            ValueKind::Binary { op, left, right } => {
+                matches!(op, BinaryOp::Div | BinaryOp::Rem)
+                    || Self::division_operand_needs_temp(left)
+                    || Self::division_operand_needs_temp(right)
+            }
+            ValueKind::Unary { op, operand } => {
+                op.is_update() || Self::division_operand_needs_temp(operand)
+            }
+            ValueKind::Cast { value: inner, .. }
+            | ValueKind::Member { base: inner, .. }
+            | ValueKind::Len { value: inner, .. }
+            | ValueKind::IsNaN(inner) => Self::division_operand_needs_temp(inner),
+            ValueKind::RawView { pointer, length, .. } => {
+                Self::division_operand_needs_temp(pointer)
+                    || Self::division_operand_needs_temp(length)
+            }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                Self::division_operand_needs_temp(source)
+                    || Self::division_operand_needs_temp(lo)
+                    || Self::division_operand_needs_temp(hi)
+            }
+            ValueKind::Conditional { condition, then_value, else_value } => {
+                Self::division_operand_needs_temp(condition)
+                    || Self::division_operand_needs_temp(then_value)
+                    || Self::division_operand_needs_temp(else_value)
+            }
+            ValueKind::StructLit { fields, .. } => fields
+                .iter()
+                .any(|(_, field)| Self::division_operand_needs_temp(field)),
+            ValueKind::ArrayLit { elements, fill } => {
+                elements.iter().any(Self::division_operand_needs_temp)
+                    || fill
+                        .as_deref()
+                        .is_some_and(Self::division_operand_needs_temp)
+            }
+            _ => false,
+        }
+    }
+
+    /// Materializes a non-pure but effect-free operand into a temporary
+    /// without taking ownership of storage a read-only projection names.
+    fn materialize_pure_operand(&mut self, value: Value) -> Value {
+        if self.owns_drop(&value.ty)
+            && matches!(
+                value.kind,
+                ValueKind::Place(_)
+                    | ValueKind::Member { .. }
+                    | ValueKind::Index { .. }
+                    | ValueKind::Unary {
+                        op: UnaryOp::Deref,
+                        ..
+                    }
+            )
+        {
+            let ty = value.ty.clone();
+            let temp = self.new_temp(ty.clone());
+            self.mark_lent_snapshot_temp(temp);
+            let target = Place {
+                base: ir::PlaceBase::Temp(temp),
+                projections: Vec::new(),
+                ty: ty.clone(),
+            };
+            self.emit(Statement::Adopt { target, value });
+            return Value::new(ty, ValueKind::Temp(temp));
+        }
+        self.materialize_check_result(value)
+    }
+
+    /// Materializes division results nested in a branch or loop condition,
+    /// since those results cannot stay nested in a pure condition value.
+    pub(in crate::own) fn purify_condition_division(&mut self, value: Value) -> Value {
+        let ty = value.ty.clone();
+        match value.kind {
+            ValueKind::Binary {
+                op: BinaryOp::Div | BinaryOp::Rem,
+                ..
+            } => self.materialize_pure_operand(Value::new(ty, value.kind)),
+            ValueKind::Binary { op, left, right } => {
+                let left = self.purify_condition_division(*left);
+                let right = self.purify_condition_division(*right);
+                Value::new(
+                    ty,
+                    ValueKind::Binary {
+                        op,
+                        left: Box::new(left),
+                        right: Box::new(right),
+                    },
+                )
+            }
+            ValueKind::Unary { op, operand } => {
+                let operand = self.purify_condition_division(*operand);
+                Value::new(
+                    ty,
+                    ValueKind::Unary {
+                        op,
+                        operand: Box::new(operand),
+                    },
+                )
+            }
+            ValueKind::Conditional { condition, then_value, else_value } => {
+                let condition = self.purify_condition_division(*condition);
+                let then_value = self.purify_condition_division(*then_value);
+                let else_value = self.purify_condition_division(*else_value);
+                Value::new(
+                    ty,
+                    ValueKind::Conditional {
+                        condition: Box::new(condition),
+                        then_value: Box::new(then_value),
+                        else_value: Box::new(else_value),
+                    },
+                )
+            }
+            other => Value::new(ty, other),
+        }
+    }
+
+    /// Materializes a non-pure operand of a division check into a temporary.
+    ///
+    /// The check operands must be pure values; a trapping index or nested
+    /// operation in one is stored in a temporary after its own checks ran.
+    pub(in crate::own) fn purify_division_operand(&mut self, value: Value) -> Value {
+        if Self::is_settled_pure(&value) || !Self::division_operand_needs_temp(&value) {
+            return value;
+        }
+        let ty = value.ty.clone();
+        if matches!(
+            value.kind,
+            ValueKind::Materialize { .. } | ValueKind::DiscardThen { .. }
+        ) {
+            let settled = self.settle_deferred_value(Value::new(ty, value.kind));
+            if Self::is_settled_pure(&settled) {
+                return settled;
+            }
+            return self.materialize_pure_operand(settled);
+        }
+        self.materialize_pure_operand(value)
+    }
+
     /// Settles an owner-free scalar operand at its own source position.
     ///
     /// A nested call or other effect form inside the operand cannot stay

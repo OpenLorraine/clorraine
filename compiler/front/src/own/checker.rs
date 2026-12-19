@@ -113,6 +113,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             materialize_owned_temporaries: true,
             speculative_lowering: false,
             suppress_scalar_settlement: 0,
+            temp_loan_owners: BTreeMap::new(),
             report_diagnostics: true,
             defer_body: false,
             duplicable_requirements: Vec::new(),
