@@ -36,6 +36,31 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     }
 
 
+    /// Settles a non-owning effect-form argument value at its own position.
+    ///
+    /// A call argument must be pure in the final graph. Scalar and view
+    /// results are stored in a statement temporary at the argument's source
+    /// position; owning calls keep the existing argument-owner binding.
+    pub(in crate::own) fn settle_argument_effect(&mut self, value: Value) -> Value {
+        if value.ty.is_fixed_array() || matches!(value.kind, ValueKind::Closure { .. }) {
+            return value;
+        }
+        if !matches!(
+            value.kind,
+            ValueKind::Call { .. }
+                | ValueKind::ClosureCall { .. }
+                | ValueKind::Text { .. }
+                | ValueKind::TemplateBuild(_)
+                | ValueKind::Intrinsic { .. }
+        ) {
+            return value;
+        }
+        if self.owns_drop(&value.ty) || self.maybe_owns(&value.ty) {
+            return value;
+        }
+        self.materialize_check_result(value)
+    }
+
     /// Settles an owner-free scalar operand at its own source position.
     ///
     /// A nested call or other effect form inside the operand cannot stay

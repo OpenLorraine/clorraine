@@ -322,8 +322,32 @@ func main(): i32 {
 "#;
 
 #[test]
-fn a_retired_template_value_is_nested() {
-    assert!(!expect_nested(seeded_anf(TEMPLATE, |_| {}, |_, _| {}), "t::main").is_empty());
+fn a_template_build_with_pure_parts_verifies_clean() {
+    assert_eq!(seeded_anf(TEMPLATE, |_| {}, |_, _| {}), Ok(()));
+}
+
+#[test]
+fn a_template_build_with_an_impure_placeholder_is_nested() {
+    let result = seeded_anf(
+        TEMPLATE,
+        |ownership| {
+            let graph = named_function_mut(ownership, "main");
+            let value = named_assign_value_mut(graph, "s");
+            let planted = value.kind.clone();
+            let ty = value.ty.clone();
+            *value = Value::new(
+                ty,
+                ValueKind::TemplateBuild(vec![crate::ir::TemplatePart::Placeholder {
+                    value: nested_call(Ty::i32_ty()),
+                    owned: false,
+                    form: crate::ir::TextForm::I32,
+                }]),
+            );
+            let _ = planted;
+        },
+        |_, _| {},
+    );
+    assert!(!expect_nested(result, "t::main").is_empty());
 }
 
 #[test]

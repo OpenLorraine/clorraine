@@ -4129,7 +4129,6 @@ func main(): i32 {
     std::fs::write(&source_path, source).expect("write the program");
     let c_path = scratch.path().join("out.c");
     let output = Command::new(env!("CARGO_BIN_EXE_clc"))
-        .env("CLORRAINE_FORCE_ANF_VERIFIER", "1")
         .args([
             "--profile",
             "host",
@@ -4180,5 +4179,52 @@ func main(): i32 {
             .take(2)
             .any(|line| line.contains("if (!(")),
         "the loop tests the stored condition: {main}"
+    );
+}
+
+/// A non-owning view call passed as an argument settles into a statement
+/// temporary instead of nesting in the call's argument list.
+#[test]
+fn should_extract_view_call_arguments_into_statements() {
+    let source = r#"module impl.anfviewarg;
+import { String, stringOf } from std.text;
+func idView(s: String): str { return s; }
+func size(v: str): i32 { return i32(len(v)); }
+func main(): i32 {
+    return size(idView(stringOf("abc"))) - 3;
+}
+"#;
+    let scratch = ScratchDir::new("viewarg");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let main = function_body(&c, "static i32 cl_impl_anfviewarg_main(void)");
+    assert!(
+        main.contains("= cl_impl_anfviewarg_idView("),
+        "the view call stores its result in a statement temporary: {main}"
+    );
+    assert!(
+        main.contains("cl_impl_anfviewarg_size(__cl_tmp"),
+        "the enclosing call reads the stored view: {main}"
+    );
+    assert!(
+        !main.contains("_size(cl_impl_anfviewarg_idView("),
+        "the view call is not nested in the argument list: {main}"
     );
 }

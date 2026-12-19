@@ -1298,7 +1298,12 @@ fn should_keep_the_title_owner_on_the_ladder_when_a_statement_stores_a_screen() 
     assert_contains(
         tag,
         body,
-        "s = cl_std_amiga_intuition_openScreen(320, 200, 2u, cl_std_text_toCString(cl_string_view(__cl_owned0)));\n    cl_std_io_println(cl_str(\"opened\"));",
+        "    __cl_tmp0 = cl_std_text_toCString(cl_string_view(__cl_owned0));",
+    );
+    assert_contains(
+        tag,
+        body,
+        "s = cl_std_amiga_intuition_openScreen(320, 200, 2u, __cl_tmp0);\n    cl_std_io_println(cl_str(\"opened\"));",
     );
     // The screen is closed first; its title is released after it.
     let close = body.find("cl_close_screen(s);").unwrap_or_else(|| panic!("{tag}: no close:\n{body}"));
@@ -1856,7 +1861,7 @@ fn should_keep_every_initializer_owner_to_the_end_when_the_program_keeps_view_po
     assert_contains(
         tag,
         &body,
-        "    cl_spec_eotimpl_initkept_n = cl_spec_eotimpl_initkept_stash(cl_spec_eotimpl_initkept_view(__cl_owned0));",
+        "    __cl_tmp0 = cl_spec_eotimpl_initkept_view(__cl_owned0);\n    cl_spec_eotimpl_initkept_n = cl_spec_eotimpl_initkept_stash(__cl_tmp0);",
     );
     assert_contains(
         tag,

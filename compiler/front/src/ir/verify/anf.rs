@@ -108,7 +108,6 @@ fn effect_form(kind: &ValueKind) -> bool {
     matches!(
         kind,
         ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
-            | ValueKind::TemplateBuild(_)
             | ValueKind::Closure { .. }
             | ValueKind::Intrinsic { .. }
             | ValueKind::Materialize { .. }
@@ -220,9 +219,16 @@ fn check_pure(function: &str, at: &dyn Fn() -> String, value: &Value) -> Result<
             }
             Ok(())
         }
+        ValueKind::TemplateBuild(pieces) => {
+            for piece in pieces {
+                if let crate::ir::TemplatePart::Placeholder { value, .. } = piece {
+                    check_pure(function, at, value)?;
+                }
+            }
+            Ok(())
+        }
         ValueKind::Index { .. }
         | ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
-        | ValueKind::TemplateBuild(_)
         | ValueKind::Closure { .. }
         | ValueKind::Intrinsic { .. }
         | ValueKind::Materialize { .. }

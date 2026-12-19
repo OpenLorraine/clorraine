@@ -854,6 +854,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             } else {
                 value
             };
+            let value = if self.defer_move_outs == 0
+                && (!self.in_loop_condition || self.loop_condition_statements)
+            {
+                self.settle_argument_effect(value)
+            } else {
+                value
+            };
             arg_types.push(value.ty.clone());
             values.push(value);
         }
