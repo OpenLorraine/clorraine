@@ -516,7 +516,7 @@ func main(): i32 {
         .find("if ((i < 0) || ((usize)(i) >= (usize)(2))) cl_trap(\"E11211\", \"index out of range\");")
         .unwrap_or_else(|| panic!("rviimpl-recvreturn: no receiver bounds trap"));
     let call = emitted
-        .find("(ms[i].make)(3, __cl_ret);")
+        .find("(ms[i].make)(3, __cl_call_1);")
         .unwrap_or_else(|| panic!("rviimpl-recvreturn: no returned field call with a destination"));
     assert!(
         trap < call,

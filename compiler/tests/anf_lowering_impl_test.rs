@@ -4282,9 +4282,11 @@ fn should_materialize_returned_calls_into_statements() {
     let source = r#"module impl.anfreturncall;
 func one(): i32 { return 1; }
 func invoke(): i32 { return one(); }
+func makePair(): i32[2] { return [7, 9]; }
+func copyPair(): i32[2] { return makePair(); }
 func main(): i32 {
     let f: func(): i32 = () => one();
-    return f() + invoke() - 2;
+    return f() + invoke() + copyPair()[0] - 9;
 }
 "#;
     let scratch = ScratchDir::new("returncall");
@@ -4307,6 +4309,11 @@ func main(): i32 {
         String::from_utf8_lossy(&output.stderr)
     );
     let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let fixed = function_body(&c, "static void cl_impl_anfreturncall_copyPair(i32 __cl_ret[2])");
+    assert!(
+        fixed.contains("__cl_tmp0[2] = {0};") && fixed.contains("memcpy(__cl_ret, &(__cl_tmp0)"),
+        "the returned fixed-array call stores through a temporary: {fixed}"
+    );
     for signature in [
         "static i32 cl_impl_anfreturncall_invoke(void)",
         "static i32 cl_lambda_0(void)",

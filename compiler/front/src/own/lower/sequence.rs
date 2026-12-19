@@ -80,9 +80,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// registered for release: the returned value transfers ownership out of
     /// the frame, exactly as a direct return of the call does.
     pub(in crate::own) fn materialize_return_effect(&mut self, value: Value) -> Value {
-        if value.ty.is_fixed_array() {
-            return value;
-        }
         if !matches!(
             value.kind,
             ValueKind::Call { .. }
