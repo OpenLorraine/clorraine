@@ -61,6 +61,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.materialize_check_result(value)
     }
 
+    /// Settles the operands of a raw or slice view returned from a function.
+    ///
+    /// A return value must be pure in the final graph, so a call or check
+    /// nested in the view's pointer, length or offsets becomes a statement
+    /// temporary before the return.
+    pub(in crate::own) fn settle_return_view(&mut self, value: Value) -> Value {
+        if matches!(value.kind, ValueKind::RawView { .. } | ValueKind::SliceView { .. }) {
+            return self.settle_deferred_value(value);
+        }
+        value
+    }
+
     /// Settles an owner-free scalar operand at its own source position.
     ///
     /// A nested call or other effect form inside the operand cannot stay

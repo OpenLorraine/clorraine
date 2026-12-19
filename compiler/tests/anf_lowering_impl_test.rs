@@ -4228,3 +4228,49 @@ func main(): i32 {
         "the view call is not nested in the argument list: {main}"
     );
 }
+
+/// A returned raw view settles its call operands into statement temporaries
+/// before the return.
+#[test]
+fn should_settle_raw_view_return_operands_into_statements() {
+    let source = r#"module impl.anfviewreturn;
+import { String, stringOf, bytes } from std.text;
+func main(): i32 {
+    let s: String = stringOf("ab");
+    return i32(len(bytes(s)));
+}
+"#;
+    let scratch = ScratchDir::new("viewreturn");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let bytes = function_body(&c, "ClSlice_u8 cl_std_text_bytes(ClString s)");
+    assert!(
+        bytes.contains("= cl_string_ptr(s);"),
+        "the pointer call stores before the return: {bytes}"
+    );
+    assert!(
+        bytes.contains("= cl_string_len(s);"),
+        "the length call stores before the return: {bytes}"
+    );
+    assert!(
+        bytes.contains("return ((ClSlice_u8){ __cl_tmp0, (usize)(__cl_tmp1) });"),
+        "the raw view reads the stored operands: {bytes}"
+    );
+}
