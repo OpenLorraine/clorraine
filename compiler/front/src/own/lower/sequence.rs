@@ -333,9 +333,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.materialize_check_result(value)
     }
 
-    /// Materializes division results nested in a branch or loop condition,
-    /// since those results cannot stay nested in a pure condition value.
+    /// Materializes non-pure operations in a branch or loop condition into
+    /// statement temporaries, since the condition value must be pure.
+    ///
+    /// Trapping reads and divisions, effect forms and float-to-integer casts
+    /// run in source order before the branch. Lazy short-circuit and
+    /// conditional values stay compact here; their branches are lowered by the
+    /// explicit branch paths when they carry work.
     pub(in crate::own) fn purify_condition_division(&mut self, value: Value) -> Value {
+        if Self::is_settled_pure(&value) {
+            return value;
+        }
         let ty = value.ty.clone();
         match value.kind {
             ValueKind::Binary {
@@ -344,6 +352,25 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             | ValueKind::Index { .. } => {
                 self.materialize_pure_operand(Value::new(ty, value.kind))
+            }
+            ValueKind::Call { .. }
+            | ValueKind::ClosureCall { .. }
+            | ValueKind::Text { .. } => {
+                if self.can_split_type(&ty) {
+                    self.materialize_pure_operand(Value::new(ty, value.kind))
+                } else {
+                    Value::new(ty, value.kind)
+                }
+            }
+            ValueKind::Materialize { .. } | ValueKind::DiscardThen { .. } => {
+                let settled = self.settle_deferred_value(Value::new(ty, value.kind));
+                if Self::is_settled_pure(&settled) {
+                    settled
+                } else if self.can_split_type(&settled.ty) {
+                    self.materialize_pure_operand(settled)
+                } else {
+                    settled
+                }
             }
             ValueKind::Binary {
                 op: op @ (BinaryOp::LogicalAnd | BinaryOp::LogicalOr),
@@ -372,6 +399,55 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     ValueKind::Unary {
                         op,
                         operand: Box::new(operand),
+                    },
+                )
+            }
+            ValueKind::Cast { to, value: inner } => {
+                let float_to_int = ty.is_integer()
+                    && inner.ty.is_numeric()
+                    && !inner.ty.is_integer();
+                let inner = self.purify_condition_division(*inner);
+                let cast = Value::new(
+                    ty,
+                    ValueKind::Cast {
+                        to,
+                        value: Box::new(inner),
+                    },
+                );
+                if float_to_int || !Self::is_settled_pure(&cast) {
+                    if self.can_split_type(&cast.ty) {
+                        self.materialize_pure_operand(cast)
+                    } else {
+                        cast
+                    }
+                } else {
+                    cast
+                }
+            }
+            ValueKind::Member { base, name } => {
+                let base = self.purify_condition_division(*base);
+                Value::new(
+                    ty,
+                    ValueKind::Member {
+                        base: Box::new(base),
+                        name,
+                    },
+                )
+            }
+            ValueKind::IsNaN(inner) => {
+                let inner = self.purify_condition_division(*inner);
+                Value::new(ty, ValueKind::IsNaN(Box::new(inner)))
+            }
+            ValueKind::Len { value: inner, form } => {
+                let inner = match form {
+                    ir::LenForm::Extent(_) | ir::LenForm::Zero | ir::LenForm::Unresolved => inner,
+                    _ => Box::new(self.purify_condition_division(*inner)),
+                };
+                Value::new(
+                    ty,
+                    ValueKind::Len {
+                        value: inner,
+                        form,
                     },
                 )
             }

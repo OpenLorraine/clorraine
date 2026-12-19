@@ -4537,3 +4537,61 @@ func main(): i32 { return 0; }
         "the return reads the stored pointer: {spot}"
     );
 }
+
+/// Top-level effect and float-cast conditions settle into temporaries before
+/// the branch or switch decides on them.
+#[test]
+fn should_purify_branch_condition_calls_and_casts() {
+    let source = r#"module impl.anfcondcall;
+func flag(): bool { return true; }
+func pick(): i32 { return 2; }
+func main(): i32 {
+    let x: f64 = 1.0;
+    if (flag()) { return 1; }
+    if (i32(x) != 0) {
+        switch (pick()) {
+            case 2: return 2;
+            default: return 0;
+        }
+    }
+    return 0;
+}
+"#;
+    let scratch = ScratchDir::new("condcall");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .env("CLORRAINE_FORCE_ANF_VERIFIER", "1")
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let main = function_body(&c, "static i32 cl_impl_anfcondcall_main(void)");
+    assert!(
+        main.contains("__cl_tmp0 = cl_impl_anfcondcall_flag();")
+            && main.contains("if (__cl_tmp0) {"),
+        "the call condition stores before the branch: {main}"
+    );
+    assert!(
+        main.contains("__cl_tmp1 = (i32)(x);")
+            && main.contains("if ((__cl_tmp1 != 0)) {"),
+        "the cast condition stores before the branch: {main}"
+    );
+    assert!(
+        main.contains("__cl_tmp2 = cl_impl_anfcondcall_pick();")
+            && main.contains("switch (__cl_tmp2)"),
+        "the switch scrutinee stores before the switch: {main}"
+    );
+}
