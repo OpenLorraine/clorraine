@@ -196,7 +196,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Binary {
                 op: BinaryOp::Div | BinaryOp::Rem,
                 ..
-            } => self.materialize_pure_operand(Value::new(ty, value.kind)),
+            }
+            | ValueKind::Index { .. } => {
+                self.materialize_pure_operand(Value::new(ty, value.kind))
+            }
+            ValueKind::Binary {
+                op: op @ (BinaryOp::LogicalAnd | BinaryOp::LogicalOr),
+                left,
+                right,
+            } => Value::new(
+                ty,
+                ValueKind::Binary { op, left, right },
+            ),
             ValueKind::Binary { op, left, right } => {
                 let left = self.purify_condition_division(*left);
                 let right = self.purify_condition_division(*right);
@@ -219,19 +230,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     },
                 )
             }
-            ValueKind::Conditional { condition, then_value, else_value } => {
-                let condition = self.purify_condition_division(*condition);
-                let then_value = self.purify_condition_division(*then_value);
-                let else_value = self.purify_condition_division(*else_value);
-                Value::new(
-                    ty,
-                    ValueKind::Conditional {
-                        condition: Box::new(condition),
-                        then_value: Box::new(then_value),
-                        else_value: Box::new(else_value),
-                    },
-                )
-            }
+            ValueKind::Conditional { .. } => Value::new(ty, value.kind),
             other => Value::new(ty, other),
         }
     }

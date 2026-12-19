@@ -4353,6 +4353,13 @@ func main(): i32 {
     return takeView(slice(bytes(x), 0, 1));
 }
 "#,
+        r#"module impl.anfconditionindex;
+func main(): i32 {
+    let xs: i32[2] = [1, 2];
+    if (xs[0] != 0) { return 1; }
+    return 0;
+}
+"#,
     ];
     for (index, source) in sources.iter().enumerate() {
         let scratch = ScratchDir::new(&format!("checkoperands{index}"));

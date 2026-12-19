@@ -833,7 +833,8 @@ fn should_release_the_old_value_after_a_right_side_that_reaches_it() {
 }
 
 /// The benchmark loops that the order rule must leave alone: the sieve keeps
-/// its one existing index pin and the local table gains none.
+/// its loop-body index pin plus the condition index read stored as a pure
+/// temporary, and the local table gains none.
 #[test]
 fn should_add_no_pin_to_the_benchmark_hot_loops() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -845,7 +846,15 @@ fn should_add_no_pin_to_the_benchmark_hot_loops() {
         .map(str::trim)
         .filter(|line| line.starts_with("__cl_tmp") && line.contains(" = ") && !line.ends_with(" = 0;"))
         .collect();
-    assert_eq!(stores, vec!["__cl_tmp0 = j;"], "sieve: only the existing pin:\n{body}");
+    assert_eq!(
+        stores,
+        vec![
+            "__cl_tmp0 = flags[i];",
+            "__cl_tmp1 = j;",
+            "__cl_tmp2 = flags[k];",
+        ],
+        "sieve: the condition index read and the existing loop-body pin:\n{body}"
+    );
     let table = std::fs::read_to_string(root.join("benchmarks/local-table/program.clo")).expect("read the table");
     let emitted = without_line_directives(&emit("localtable", "host", &table));
     let total = function_body("localtable", &emitted, "cl_bench_LocalTable_tableTotal(void)\n{");
