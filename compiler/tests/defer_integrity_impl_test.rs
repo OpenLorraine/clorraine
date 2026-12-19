@@ -698,7 +698,12 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("defer-impl13", source);
-    let release = "    if (__cl_ret) { FreeString(__cl_ret); }\n    __cl_ret = NULL;\n    __cl_ret = cl_std_text_stringOf(cl_str(\"x\"));";
+    assert_contains(
+        "defer-impl13",
+        &emitted,
+        "    __cl_tmp0 = cl_std_text_stringOf(cl_str(\"x\"));",
+    );
+    let release = "    if (__cl_ret) { FreeString(__cl_ret); }\n    __cl_ret = NULL;\n    __cl_ret = __cl_tmp0;\n    __cl_tmp0 = NULL;";
     assert_contains("defer-impl13", &emitted, release);
     let output = run_host("defer-impl13-run", source);
     assert_exit("defer-impl13-run", &output, 1);
@@ -736,7 +741,12 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("defer-impl14", source);
-    let release = "    if (__cl_ret) { FreeString(__cl_ret); }\n    __cl_ret = NULL;\n    __cl_ret = cl_std_text_stringOf(cl_str(\"f\"));";
+    assert_contains(
+        "defer-impl14",
+        &emitted,
+        "    __cl_tmp1 = cl_std_text_stringOf(cl_str(\"f\"));",
+    );
+    let release = "    if (__cl_ret) { FreeString(__cl_ret); }\n    __cl_ret = NULL;\n    __cl_ret = __cl_tmp1;\n    __cl_tmp1 = NULL;";
     assert_contains("defer-impl14", &emitted, release);
     let output = run_host("defer-impl14-run", source);
     assert_exit("defer-impl14-run", &output, 1);

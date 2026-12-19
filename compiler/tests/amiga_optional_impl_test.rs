@@ -210,7 +210,7 @@ func main(): i32 { return open(); }
 ",
     );
     assert_contains("ns-socket", &socket, "static i32 cl_socket_open__user(void)");
-    assert_contains("ns-socket", &socket, "return cl_socket_open__user();");
+    assert_contains("ns-socket", &socket, "= cl_socket_open__user();");
 
     let zero = emit(
         "ns-zero",
@@ -270,7 +270,7 @@ func main(): i32 { return foo(); }
     );
     let init = std::fs::read_to_string(&init_path).expect("read the emitted C");
     assert_contains("ns-init", &init, "static i32 cl_init_foo__user(void)");
-    assert_contains("ns-init", &init, "return cl_init_foo__user();");
+    assert_contains("ns-init", &init, "= cl_init_foo__user();");
     assert_contains("ns-init", &init, "static void cl_init_foo(void)");
 }
 

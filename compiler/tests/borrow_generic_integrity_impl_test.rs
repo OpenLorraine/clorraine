@@ -480,7 +480,7 @@ func main(): i32 {
     assert_contains(
         "p4-mask-sibling",
         &emitted,
-        "return cl_spec_bgi_impl_p4masksibling_give(41);",
+        "= cl_spec_bgi_impl_p4masksibling_give(41);",
     );
 }
 

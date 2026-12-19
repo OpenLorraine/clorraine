@@ -139,10 +139,10 @@ func main(): i32 {
 fn the_window_event_wrappers_lower_to_the_shim() {
     let c = emit("routing", "hosted-amiga", WINDOW_SOURCE);
     for symbol in [
-        "return cl_open_window(screen, x, y, width, height, title);",
+        "= cl_open_window(screen, x, y, width, height, title);",
         "cl_close_window(window);",
-        "return cl_window_width(window);",
-        "return cl_window_height(window);",
+        "= cl_window_width(window);",
+        "= cl_window_height(window);",
         "cl_window_next_event(window, 1)",
         "cl_window_next_event(window, 0)",
         "cl_window_event_kind(window)",
@@ -363,11 +363,11 @@ func main(): i32 {
 fn the_gadget_and_menu_wrappers_lower_to_the_shim() {
     let c = emit("gadget-routing", "hosted-amiga", GADGET_SOURCE);
     for needle in [
-        "return cl_window_add_button(window, x, y, width, height, label, id);",
-        "return cl_window_add_string(window, x, y, width, height, label, initial, maxChars, id);",
-        "return cl_window_string(window, id, (u8 *)(buf.ptr), (u32)((buf).len));",
-        "return cl_window_add_menu(window, title);",
-        "return cl_window_add_menu_item(window, menu, label, id);",
+        "= cl_window_add_button(window, x, y, width, height, label, id);",
+        "= cl_window_add_string(window, x, y, width, height, label, initial, maxChars, id);",
+        "= cl_window_string(window, id, (u8 *)(buf.ptr), (u32)((buf).len));",
+        "= cl_window_add_menu(window, title);",
+        "= cl_window_add_menu_item(window, menu, label, id);",
     ] {
         assert_contains("gadget-routing", &c, needle);
     }
@@ -557,7 +557,7 @@ func main(): i32 {
 fn the_requester_and_pointer_wrappers_lower_to_the_shim() {
     let c = emit("requester-routing", "hosted-amiga", REQUESTER_SOURCE);
     for needle in [
-        "return cl_window_ask_yes_no(window, body);",
+        "= cl_window_ask_yes_no(window, body);",
         "cl_show_alert(body);",
         "cl_window_set_pointer(window, show);",
     ] {

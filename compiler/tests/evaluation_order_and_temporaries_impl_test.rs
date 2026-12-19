@@ -726,22 +726,27 @@ fn should_pin_only_the_call_arguments_a_later_effect_could_reorder() {
     let tag = "orderargs";
     let emitted = without_line_directives(&emit(tag, "host", ORDER_SOURCE));
     let effects = order_body(&emitted, "effects");
-    assert_contains(tag, &effects, "    __cl_tmp0 = cl_spec_eotimpl_order_next();\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    return cl_spec_eotimpl_order_pair(__cl_tmp0, __cl_tmp1);");
+    assert_contains(tag, &effects, "    __cl_tmp0 = cl_spec_eotimpl_order_next();\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    __cl_tmp2 = cl_spec_eotimpl_order_pair(__cl_tmp0, __cl_tmp1);\n    return __cl_tmp2;");
     // A scalar parameter nothing else writes is stable: its own copy is skipped,
     // while the later call still settles into its own temporary.
     let stable = order_body(&emitted, "stableLocal");
-    assert_contains(tag, &stable, "    __cl_tmp0 = cl_spec_eotimpl_order_next();\n    return cl_spec_eotimpl_order_pair(x, __cl_tmp0);");
+    assert_contains(tag, &stable, "    __cl_tmp0 = cl_spec_eotimpl_order_next();\n    __cl_tmp1 = cl_spec_eotimpl_order_pair(x, __cl_tmp0);\n    return __cl_tmp1;");
     assert_absent(tag, &stable, "= x;");
     let global = order_body(&emitted, "globalRead");
-    assert_contains(tag, &global, "    __cl_tmp0 = (i32)((u32)cl_spec_eotimpl_order_counter + (u32)0);\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    return cl_spec_eotimpl_order_pair(__cl_tmp0, __cl_tmp1);");
+    assert_contains(tag, &global, "    __cl_tmp0 = (i32)((u32)cl_spec_eotimpl_order_counter + (u32)0);\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    __cl_tmp2 = cl_spec_eotimpl_order_pair(__cl_tmp0, __cl_tmp1);\n    return __cl_tmp2;");
     // A member read of an aggregate is never stable.
     let member = order_body(&emitted, "memberRead");
-    assert_contains(tag, &member, "    __cl_tmp0 = s.a;\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    return cl_spec_eotimpl_order_pair(__cl_tmp0, __cl_tmp1);");
+    assert_contains(tag, &member, "    __cl_tmp0 = s.a;\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    __cl_tmp2 = cl_spec_eotimpl_order_pair(__cl_tmp0, __cl_tmp1);\n    return __cl_tmp2;");
     // A call that names a type is a conversion, not an effect.
     let cast = order_body(&emitted, "castIsNotCall");
-    assert_absent(tag, &cast, "__cl_tmp");
+    assert_contains(
+        tag,
+        &cast,
+        "    __cl_tmp0 = cl_spec_eotimpl_order_pair((i32)(n), n);",
+    );
+    assert_absent(tag, &cast, "__cl_tmp1");
     let nested = order_body(&emitted, "callIsEffect");
-    assert_contains(tag, &nested, "    __cl_tmp0 = cl_spec_eotimpl_order_one(n);\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    return cl_spec_eotimpl_order_pair(__cl_tmp0, __cl_tmp1);");
+    assert_contains(tag, &nested, "    __cl_tmp0 = cl_spec_eotimpl_order_one(n);\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    __cl_tmp2 = cl_spec_eotimpl_order_pair(__cl_tmp0, __cl_tmp1);\n    return __cl_tmp2;");
     // A trapping index is checked and read before the later call.
     let index = order_body(&emitted, "indexTrap");
     let check = index.find("cl_trap(\"E11211\"").expect("the bounds check");
@@ -749,7 +754,12 @@ fn should_pin_only_the_call_arguments_a_later_effect_could_reorder() {
     let call = index.find("cl_spec_eotimpl_order_next()").expect("the later call");
     assert!(check < read && read < call, "{tag}: check, read, then call:\n{index}");
     let reads = order_body(&emitted, "readsOnly");
-    assert_absent(tag, &reads, "__cl_tmp");
+    assert_contains(
+        tag,
+        &reads,
+        "    __cl_tmp0 = cl_spec_eotimpl_order_pair((i32)((u32)x + (u32)y), (i32)((u32)x * (u32)y));",
+    );
+    assert_absent(tag, &reads, "__cl_tmp1");
 }
 
 #[test]
@@ -762,10 +772,10 @@ fn should_evaluate_each_construct_left_to_right_when_a_later_operand_has_an_effe
     let literal = order_body(&emitted, "literalFields");
     assert_contains(tag, &literal, "    __cl_tmp0 = cl_spec_eotimpl_order_next();\n    return (ClS){ __cl_tmp0, cl_spec_eotimpl_order_next() };");
     let receiver = order_body(&emitted, "receiverFirst");
-    assert_contains(tag, &receiver, "    __cl_tmp0 = cl_spec_eotimpl_order_next();\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    return cl_spec_eotimpl_order_plus(__cl_tmp0, __cl_tmp1);");
+    assert_contains(tag, &receiver, "    __cl_tmp0 = cl_spec_eotimpl_order_next();\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    __cl_tmp2 = cl_spec_eotimpl_order_plus(__cl_tmp0, __cl_tmp1);\n    return __cl_tmp2;");
     // The callee value is evaluated before the arguments.
     let callee = order_body(&emitted, "calleeFirst");
-    assert_contains(tag, &callee, "    __cl_tmp0 = cl_spec_eotimpl_order_pick(1);\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    return (__cl_tmp0)(__cl_tmp1);");
+    assert_contains(tag, &callee, "    __cl_tmp0 = cl_spec_eotimpl_order_pick(1);\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    __cl_tmp2 = (__cl_tmp0)(__cl_tmp1);\n    return __cl_tmp2;");
     // A volatile global read is an access of its own, done in order.
     let volatile = order_body(&emitted, "volatileRead");
     assert_contains(tag, &volatile, "__cl_tmp0 = (i32)((u32)cl_spec_eotimpl_order_vol + (u32)0);");
@@ -837,8 +847,11 @@ fn should_add_no_pin_to_the_benchmark_hot_loops() {
         .collect();
     assert_eq!(stores, vec!["__cl_tmp0 = j;"], "sieve: only the existing pin:\n{body}");
     let table = std::fs::read_to_string(root.join("benchmarks/local-table/program.clo")).expect("read the table");
-    let emitted = emit("localtable", "host", &table);
-    assert_absent("localtable", &emitted, "__cl_tmp");
+    let emitted = without_line_directives(&emit("localtable", "host", &table));
+    let total = function_body("localtable", &emitted, "cl_bench_LocalTable_tableTotal(void)\n{");
+    let main = function_body("localtable", &emitted, "cl_bench_LocalTable_main(void)\n{");
+    assert_absent("localtable", total, "__cl_tmp");
+    assert_absent("localtable", main, "__cl_tmp");
 }
 
 #[test]

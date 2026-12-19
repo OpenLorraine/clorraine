@@ -73,6 +73,42 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         value
     }
 
+    /// Materializes an effect-form return value into a temporary statement.
+    ///
+    /// A return value must be pure in the final graph, so a call or other
+    /// effect form cannot stay in the terminator. The temporary is not
+    /// registered for release: the returned value transfers ownership out of
+    /// the frame, exactly as a direct return of the call does.
+    pub(in crate::own) fn materialize_return_effect(&mut self, value: Value) -> Value {
+        if value.ty.is_fixed_array() {
+            return value;
+        }
+        if !matches!(
+            value.kind,
+            ValueKind::Call { .. }
+                | ValueKind::ClosureCall { .. }
+                | ValueKind::Text { .. }
+                | ValueKind::Closure { .. }
+                | ValueKind::Intrinsic { .. }
+                | ValueKind::Materialize { .. }
+                | ValueKind::DiscardThen { .. }
+        ) {
+            return value;
+        }
+        let ty = self.materialized_ty(&value);
+        let temp = self.new_temp(ty.clone());
+        let place = Place {
+            base: ir::PlaceBase::Temp(temp),
+            projections: Vec::new(),
+            ty: ty.clone(),
+        };
+        self.emit(Statement::Assign {
+            target: place,
+            value,
+        });
+        Value::new(ty, ValueKind::Temp(temp))
+    }
+
     /// Settles an owner-free scalar operand at its own source position.
     ///
     /// A nested call or other effect form inside the operand cannot stay

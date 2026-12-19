@@ -547,7 +547,7 @@ func main(): i32 {
         ],
         "main.clo",
     );
-    assert_contains("enum-ffi-shadow-pin", &emitted, "return E(2);");
+    assert_contains("enum-ffi-shadow-pin", &emitted, "= E(2);");
     assert_absent("enum-ffi-shadow-pin", &emitted, "(ClE)(2)");
 }
 

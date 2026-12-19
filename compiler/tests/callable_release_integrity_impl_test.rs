@@ -610,7 +610,7 @@ func main(): i32 {
         &emitted,
         "static i32 cl_wrap__fn_String__i32(i32 (*f)(ClString))",
     );
-    let call = "__cl_ret = f(__cl_owned0);";
+    let call = "__cl_tmp0 = f(__cl_owned0);";
     assert_contains("paramleak", &emitted, call);
     let rest = &emitted[emitted.find(call).unwrap() + call.len()..];
     let ladder = &rest[..rest.find("return __cl_ret;").unwrap_or_else(|| {

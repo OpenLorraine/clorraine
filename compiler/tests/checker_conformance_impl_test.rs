@@ -834,7 +834,7 @@ func main(): i32 {
     assert_contains(
         "arityokpin",
         &emitted,
-        "return cl_spec_cc_impl_arityokpin_addTwo(y, 5);",
+        "= cl_spec_cc_impl_arityokpin_addTwo(y, 5);",
     );
 }
 
@@ -857,7 +857,7 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("memberfieldpin", source);
-    assert_contains("memberfieldpin", &emitted, "return (s.foo)(1);");
+    assert_contains("memberfieldpin", &emitted, "= (s.foo)(1);");
 }
 
 /// The widened `toCString` returns the view's pointer and widens an owned
@@ -1777,7 +1777,7 @@ fn should_keep_the_legal_conversion_instances_emitting_their_calls() {
     let emitted = emit_host("deferredokffi", DEFERRED_FFI_OK_SOURCE);
     assert_contains("deferredokffi", &emitted, "APTR Open(char *, LONG);");
     assert_contains("deferredokffi", &emitted, "static u8 * cl_convert__cstring(char *x)");
-    assert_contains("deferredokffi", &emitted, "return Open(x, 0);");
+    assert_contains("deferredokffi", &emitted, "= Open(x, 0);");
 
     let emitted = emit_host("deferredokview", DEFERRED_VIEW_SOURCE);
     assert_contains(
@@ -1788,14 +1788,14 @@ fn should_keep_the_legal_conversion_instances_emitting_their_calls() {
     assert_contains(
         "deferredokview",
         &emitted,
-        "return cl_spec_cc_impl_deferredokview_span(x);",
+        "= cl_spec_cc_impl_deferredokview_span(x);",
     );
 
     let emitted = emit_host("deferredokowned", DEFERRED_OWNED_SOURCE);
     assert_contains(
         "deferredokowned",
         &emitted,
-        "return cl_spec_cc_impl_deferredokowned_span(cl_string_view(x));",
+        "= cl_spec_cc_impl_deferredokowned_span(cl_string_view(x));",
     );
 }
 
@@ -1974,7 +1974,7 @@ func main(): i32 {
     assert_contains(
         "receiverlegal",
         &emitted,
-        "return cl_spec_cc_impl_receiverlegal_sink(x);",
+        "= cl_spec_cc_impl_receiverlegal_sink(x);",
     );
 }
 
@@ -2094,7 +2094,7 @@ func main(): i32 {
     assert_contains(
         "nullviewarg",
         &emitted,
-        "return cl_spec_cc_impl_nullviewarg_show(cl_zero_ClStr());",
+        "= cl_spec_cc_impl_nullviewarg_show(cl_zero_ClStr());",
     );
 
     // The conditional keeps its per-arm rendering: the null-shaped shortcut

@@ -1972,9 +1972,10 @@ func main(): i32 {
         "pin-preempt",
         &first,
         &[
+            "__cl_tmp1 = cl_std_text_stringOf(cl_str(\"cd\"));",
             "if (__cl_ret) { FreeString(__cl_ret); }",
             "__cl_ret = NULL;",
-            "__cl_ret = cl_std_text_stringOf(cl_str(\"cd\"));",
+            "__cl_ret = __cl_tmp1;",
         ],
     );
     assert_run_exit("pin-preempt-run", source, 2);
@@ -2247,7 +2248,9 @@ func main(): i32 {
     );
     assert!(
         first.contains(
-            "if (__cl_ret) { FreeString(__cl_ret); }\n    __cl_ret = NULL;\n    __cl_ret = cl_std_text_stringOf(cl_str(\"aa\"));"
+            "__cl_tmp0 = cl_std_text_stringOf(cl_str(\"aa\"));"
+        ) && first.contains(
+            "if (__cl_ret) { FreeString(__cl_ret); }\n    __cl_ret = NULL;\n    __cl_ret = __cl_tmp0;\n    __cl_tmp0 = NULL;"
         ),
         "pin-back-edge: the back-edge store does not release the abandoned result"
     );

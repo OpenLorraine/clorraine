@@ -390,6 +390,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.literal_views = saved_literal_views;
                 self.judge_return_moves(value, value.span);
                 let returned = self.lower_value(value);
+                let returned = self.settle_return_view(returned);
+                let returned = self.materialize_return_effect(returned);
                 if !self.is_terminated() {
                     // Mirror `Stmt::Return`: the scope cleanup becomes a
                     // cleanup ladder the emitter runs after the returned value

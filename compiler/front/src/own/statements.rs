@@ -2765,6 +2765,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 );
             }
             let lowered = self.settle_return_view(lowered);
+            let lowered = self.materialize_return_effect(lowered);
             let carries = self.return_carries_view(value);
             self.settle_full_expression(owner_floor, carries);
             self.emit_return_cleanup();

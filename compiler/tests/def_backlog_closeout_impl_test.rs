@@ -1477,12 +1477,12 @@ func main(): i32 {
     assert_contains(
         "capture-nest",
         &emitted,
-        "return cl_lambda_0(&(((struct ClEnv_0){ n })));",
+        "= cl_lambda_0(&(((struct ClEnv_0){ n })));",
     );
     assert_contains(
         "capture-nest",
         &emitted,
-        "return cl_lambda_1(&(((struct ClEnv_1){ (__env->n) })));",
+        "= cl_lambda_1(&(((struct ClEnv_1){ (__env->n) })));",
     );
     assert_contains("capture-nest", &emitted, "return (__env->n);");
     let output = run_host("capture-nest-run", source);

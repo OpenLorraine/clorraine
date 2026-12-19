@@ -4274,3 +4274,51 @@ func main(): i32 {
         "the raw view reads the stored operands: {bytes}"
     );
 }
+
+/// Returned calls materialize into statement temporaries in both ordinary
+/// functions and lifted lambda expression bodies.
+#[test]
+fn should_materialize_returned_calls_into_statements() {
+    let source = r#"module impl.anfreturncall;
+func one(): i32 { return 1; }
+func invoke(): i32 { return one(); }
+func main(): i32 {
+    let f: func(): i32 = () => one();
+    return f() + invoke() - 2;
+}
+"#;
+    let scratch = ScratchDir::new("returncall");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    for signature in [
+        "static i32 cl_impl_anfreturncall_invoke(void)",
+        "static i32 cl_lambda_0(void)",
+    ] {
+        let body = function_body(&c, signature);
+        assert!(
+            body.contains("__cl_tmp0 = cl_impl_anfreturncall_one();"),
+            "{signature}: the returned call stores in a temporary: {body}"
+        );
+        assert!(
+            body.contains("return __cl_tmp0;"),
+            "{signature}: the return reads the stored call result: {body}"
+        );
+    }
+}

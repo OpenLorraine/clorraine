@@ -148,7 +148,7 @@ fn the_task_wrappers_lower_to_the_shim() {
         "task-routing",
         &c,
         "ClTask cl_std_amiga_exec_createTask(void (*entry)(void), u32 stackBytes)",
-        "return cl_create_task(entry, stackBytes);",
+        "= cl_create_task(entry, stackBytes);",
     );
     assert_contains("task-routing", &c, "cl_task_result(value);");
     assert_contains("task-routing", &c, "cl_join_task(task);");
@@ -330,7 +330,7 @@ fn the_library_wrappers_lower_to_the_contract_type() {
         "library-routing",
         &c,
         "struct Library * cl_std_amiga_exec_openLibrary(char *name, u16 version)",
-        "return cl_open_library(name, version);",
+        "= cl_open_library(name, version);",
     );
     assert_contains("library-routing", &c, "cl_close_library(library);");
     assert_contains("library-routing", &c, "cl_library_version(library);");
@@ -371,7 +371,7 @@ fn the_device_wrappers_lower_to_the_shim() {
     assert_contains(
         "device-routing",
         &c,
-        "return cl_device_set_buffer(device, length);",
+        "= cl_device_set_buffer(device, length);",
     );
     assert_contains("device-routing", &c, "cl_device_write_buffer(device,");
     assert_contains("device-routing", &c, "cl_device_do_io(device,");
