@@ -770,7 +770,7 @@ fn should_evaluate_each_construct_left_to_right_when_a_later_operand_has_an_effe
     assert_contains(tag, &binary, "    __cl_tmp0 = cl_spec_eotimpl_order_counter;\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    return (i32)((u32)__cl_tmp0 + (u32)__cl_tmp1);");
     // A C compound literal leaves its initializers' order unspecified.
     let literal = order_body(&emitted, "literalFields");
-    assert_contains(tag, &literal, "    __cl_tmp0 = cl_spec_eotimpl_order_next();\n    return (ClS){ __cl_tmp0, cl_spec_eotimpl_order_next() };");
+    assert_contains(tag, &literal, "    __cl_tmp0 = cl_spec_eotimpl_order_next();\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    return (ClS){ __cl_tmp0, __cl_tmp1 };");
     let receiver = order_body(&emitted, "receiverFirst");
     assert_contains(tag, &receiver, "    __cl_tmp0 = cl_spec_eotimpl_order_next();\n    __cl_tmp1 = cl_spec_eotimpl_order_next();\n    __cl_tmp2 = cl_spec_eotimpl_order_plus(__cl_tmp0, __cl_tmp1);\n    return __cl_tmp2;");
     // The callee value is evaluated before the arguments.

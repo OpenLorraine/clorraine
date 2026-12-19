@@ -477,11 +477,8 @@ fn the_interrupt_wrappers_and_server_slots_are_pinned() {
     for call in ["cl_add_handler", "cl_add_port_handler", "cl_remove_handler"] {
         assert_contains("interrupt-routing", &c, call);
     }
-    assert_contains(
-        "interrupt-routing",
-        &c,
-        "return (ClHandlerToken){ cl_add_port_handler(hook) };",
-    );
+    assert_contains("interrupt-routing", &c, "    __cl_tmp0 = cl_add_port_handler(hook);");
+    assert_contains("interrupt-routing", &c, "return (ClHandlerToken){ __cl_tmp0 };");
 
     let shim = shim();
     for needle in [

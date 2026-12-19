@@ -422,10 +422,11 @@ func main(): i32 {
         &emitted,
         "__cl_tmp2 = __cl_tmp0[__cl_tmp1];\n    __cl_tmp0[__cl_tmp1] = NULL;",
     );
+    assert_contains("sti-impl5", &emitted, "__cl_tmp3 = __cl_tmp2;");
     assert_contains(
         "sti-impl5",
         &emitted,
-        "__cl_return_1.v = __cl_tmp2;\n    __cl_tmp2 = NULL;",
+        "ClBox__String __cl_return_1 = (ClBox__String){ __cl_tmp3 };",
     );
     let output = run_host("sti-impl5-run", source);
     assert_exit("sti-impl5-run", &output, 3);
@@ -575,7 +576,11 @@ func main(): i32 {
     // still runs before `make()`.
     assert_contains("sti-impl8", &emitted, "__cl_tmp0 = first();");
     assert_before("sti-impl8", &emitted, "__cl_tmp0 = first();", "make(__cl_tmp1);");
-    assert_contains("sti-impl8", &emitted, "__cl_return_1.w = __cl_tmp0;");
+    assert_contains(
+        "sti-impl8",
+        &emitted,
+        "ClBox__i32 __cl_return_1 = (ClBox__i32){ __cl_tmp0, __cl_tmp4 };",
+    );
     assert_contains("sti-impl8", &emitted, "__cl_tmp3 = __cl_tmp1[__cl_tmp2];");
     // A duplicable element copies: the source slot keeps its value.
     assert_absent("sti-impl8", &emitted, "cl_zero(&__cl_tmp1[__cl_tmp2]);");

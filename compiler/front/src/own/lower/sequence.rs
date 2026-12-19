@@ -80,6 +80,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// registered for release: the returned value transfers ownership out of
     /// the frame, exactly as a direct return of the call does.
     pub(in crate::own) fn materialize_return_effect(&mut self, value: Value) -> Value {
+        let value = self.settle_return_literal(value);
         if !matches!(
             value.kind,
             ValueKind::Call { .. }
@@ -255,6 +256,61 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return self.materialize_pure_operand(settled);
         }
         self.materialize_pure_operand(value)
+    }
+
+    /// Settles effect-form fields and elements of a returned struct or array
+    /// literal so the returned literal carries only pure values.
+    fn settle_return_literal(&mut self, value: Value) -> Value {
+        let ty = value.ty.clone();
+        match value.kind {
+            ValueKind::StructLit { name, fields } => {
+                let fields = fields
+                    .into_iter()
+                    .map(|(field, value)| (field, self.settle_return_literal_field(value)))
+                    .collect();
+                Value::new(ty, ValueKind::StructLit { name, fields })
+            }
+            ValueKind::ArrayLit { elements, fill } => {
+                let elements = elements
+                    .into_iter()
+                    .map(|element| self.settle_return_literal_field(element))
+                    .collect();
+                let fill = fill.map(|fill| Box::new(self.settle_return_literal_field(*fill)));
+                Value::new(ty, ValueKind::ArrayLit { elements, fill })
+            }
+            other => Value::new(ty, other),
+        }
+    }
+
+    /// Settles one returned literal field or element value.
+    fn settle_return_literal_field(&mut self, value: Value) -> Value {
+        if matches!(value.kind, ValueKind::StructLit { .. } | ValueKind::ArrayLit { .. }) {
+            return self.settle_return_literal(value);
+        }
+        if value.ty.is_fixed_array() {
+            return value;
+        }
+        if !matches!(
+            value.kind,
+            ValueKind::Call { .. }
+                | ValueKind::ClosureCall { .. }
+                | ValueKind::Text { .. }
+                | ValueKind::Closure { .. }
+                | ValueKind::Intrinsic { .. }
+                | ValueKind::Materialize { .. }
+                | ValueKind::DiscardThen { .. }
+        ) {
+            return value;
+        }
+        if self.owns_drop(&value.ty) || self.maybe_owns(&value.ty) {
+            return self.materialize_adopted_operand(value);
+        }
+        match value.kind {
+            ValueKind::Materialize { .. } | ValueKind::DiscardThen { .. } => {
+                self.settle_deferred_value(value)
+            }
+            _ => self.materialize_check_result(value),
+        }
     }
 
     /// Settles an owner-free scalar operand at its own source position.

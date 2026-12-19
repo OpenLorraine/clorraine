@@ -4377,3 +4377,47 @@ func main(): i32 {
         );
     }
 }
+
+/// Returned struct-literal fields settle effect calls into temporaries.
+#[test]
+fn should_settle_returned_literal_fields_into_temporaries() {
+    let source = r#"module impl.anfreturnlit;
+struct P { a: i32; b: i32; }
+func f(): i32 { return 1; }
+func mk(): P { return P { a: f(), b: 2 }; }
+func main(): i32 {
+    let p: P = mk();
+    return p.a - 1;
+}
+"#;
+    let scratch = ScratchDir::new("returnlit");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .env("CLORRAINE_FORCE_ANF_VERIFIER", "1")
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let body = function_body(&c, "static ClP cl_impl_anfreturnlit_mk(void)");
+    assert!(
+        body.contains("= cl_impl_anfreturnlit_f();"),
+        "the field call stores in a temporary: {body}"
+    );
+    assert!(
+        body.contains("return (ClP){ __cl_tmp0, 2 };"),
+        "the returned literal reads stored fields: {body}"
+    );
+}
