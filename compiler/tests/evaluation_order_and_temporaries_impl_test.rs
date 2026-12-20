@@ -933,20 +933,39 @@ fn should_evaluate_fixed_array_literal_leaves_in_order_when_an_element_emits_sta
             "{tag}: {name} must evaluate s(1) to s(4) in source order:\n{body}"
         );
     }
-    // The first leaf is pinned because a later leaf emits statements of its
-    // own while it is lowered.
-    for name in ["structs", "calls"] {
-        let body = function_body(tag, &emitted, &format!("cl_spec_eotimpl_leaves_{name}(void)\n{{"));
-        assert_contains(tag, body, "__cl_tmp0 = cl_spec_eotimpl_leaves_s(1);");
-    }
-    // A row of plain calls is stored element by element and needs no pin;
-    // only the two returned element reads settle into scalar temporaries.
+    // The first call leaf settles into a scalar temporary before its literal
+    // sibling reads it.
+    let structs = function_body(tag, &emitted, "cl_spec_eotimpl_leaves_structs(void)\n{");
+    assert_contains(tag, structs, "__cl_tmp0 = cl_spec_eotimpl_leaves_s(1);");
+    assert_contains(
+        tag,
+        structs,
+        "__cl_tmp1 = (ClP){ __cl_tmp0, cl_spec_eotimpl_leaves_s(2) };",
+    );
+    // Every scalar call element of the call array settles in source order
+    // before the element stores.
+    let calls = function_body(tag, &emitted, "cl_spec_eotimpl_leaves_calls(void)\n{");
+    assert_contains(
+        tag,
+        calls,
+        "    __cl_tmp0 = cl_spec_eotimpl_leaves_s(1);\n    __cl_tmp1 = cl_spec_eotimpl_leaves_s(2);\n    __cl_tmp2 = cl_spec_eotimpl_leaves_f(__cl_tmp0, __cl_tmp1);",
+    );
+    assert_contains(
+        tag,
+        calls,
+        "    ys[0] = __cl_tmp2;\n    ys[1] = __cl_tmp5;",
+    );
+    // Each scalar call row element settles before the row element stores, and
+    // the two returned element reads settle into scalar temporaries.
     let rows = function_body(tag, &emitted, "cl_spec_eotimpl_leaves_rows(void)\n{");
-    assert_contains(tag, rows, "g[0][0] = cl_spec_eotimpl_leaves_s(1);");
-    assert_contains(tag, rows, "g[1][1] = cl_spec_eotimpl_leaves_s(4);");
-    assert_contains(tag, rows, "__cl_tmp0 = g[0][0];");
-    assert_contains(tag, rows, "__cl_tmp1 = g[1][1];");
-    assert_absent(tag, rows, "__cl_tmp2");
+    assert_contains(
+        tag,
+        rows,
+        "    __cl_tmp0 = cl_spec_eotimpl_leaves_s(1);\n    __cl_tmp1 = cl_spec_eotimpl_leaves_s(2);\n    __cl_tmp2 = cl_spec_eotimpl_leaves_s(3);\n    __cl_tmp3 = cl_spec_eotimpl_leaves_s(4);\n    g[0][0] = __cl_tmp0;\n    g[0][1] = __cl_tmp1;\n    g[1][0] = __cl_tmp2;\n    g[1][1] = __cl_tmp3;",
+    );
+    assert_contains(tag, rows, "__cl_tmp4 = g[0][0];");
+    assert_contains(tag, rows, "__cl_tmp5 = g[1][1];");
+    assert_absent(tag, rows, "__cl_tmp6");
 }
 
 /// A compound element assignment whose right side could change the element,
@@ -1651,21 +1670,21 @@ fn should_add_no_pin_when_an_initializer_literal_is_stored_element_by_element() 
     assert_contains(
         tag,
         &body,
-        "    i32 __cl_tmp0 = 0;\n    if (sizeof(__cl_tmp0)) { }\n    i32 __cl_tmp1 = 0;\n    if (sizeof(__cl_tmp1)) { }",
+        "    i32 __cl_tmp0 = 0;\n    if (sizeof(__cl_tmp0)) { }\n    i32 __cl_tmp1 = 0;\n    if (sizeof(__cl_tmp1)) { }\n    i32 __cl_tmp2 = 0;\n    if (sizeof(__cl_tmp2)) { }\n    i32 __cl_tmp3 = 0;\n    if (sizeof(__cl_tmp3)) { }",
     );
     assert_contains(
         tag,
         &body,
-        "    cl_spec_eotimpl_initliterals_arr[0] = cl_spec_eotimpl_initliterals_next();\n    cl_spec_eotimpl_initliterals_arr[1] = cl_spec_eotimpl_initliterals_next();\n    cl_spec_eotimpl_initliterals_arr[2] = 3;",
+        "    __cl_tmp0 = cl_spec_eotimpl_initliterals_next();\n    __cl_tmp1 = cl_spec_eotimpl_initliterals_next();\n    cl_spec_eotimpl_initliterals_arr[0] = __cl_tmp0;\n    cl_spec_eotimpl_initliterals_arr[1] = __cl_tmp1;\n    cl_spec_eotimpl_initliterals_arr[2] = 3;",
     );
     assert_contains(
         tag,
         &body,
-        "    __cl_tmp0 = cl_spec_eotimpl_initliterals_next();\n    cl_spec_eotimpl_initliterals_lit.xs[0] = __cl_tmp0;\n    cl_spec_eotimpl_initliterals_lit.xs[1] = 2;",
+        "    __cl_tmp2 = cl_spec_eotimpl_initliterals_next();\n    cl_spec_eotimpl_initliterals_lit.xs[0] = __cl_tmp2;\n    cl_spec_eotimpl_initliterals_lit.xs[1] = 2;",
     );
     assert_contains(tag, &body, "    cl_spec_eotimpl_initliterals_lit.k = cl_spec_eotimpl_initliterals_next();");
-    assert_contains(tag, &body, "    __cl_tmp1 = cl_spec_eotimpl_initliterals_next();\n    if (__cl_tmp1 == 0 || (100 == -2147483648 && __cl_tmp1 == -1)) cl_trap(\"E11210\", \"integer division by zero\");");
-    assert_contains(tag, &body, "    cl_spec_eotimpl_initliterals_d = (100 / __cl_tmp1);");
+    assert_contains(tag, &body, "    __cl_tmp3 = cl_spec_eotimpl_initliterals_next();\n    if (__cl_tmp3 == 0 || (100 == -2147483648 && __cl_tmp3 == -1)) cl_trap(\"E11210\", \"integer division by zero\");");
+    assert_contains(tag, &body, "    cl_spec_eotimpl_initliterals_d = (100 / __cl_tmp3);");
     assert_absent(tag, &body, "__cl_itmp");
 }
 
@@ -1723,19 +1742,19 @@ fn should_store_an_earlier_array_element_before_a_later_element_is_bound() {
     assert_contains(
         tag,
         &body,
-        "    cl_spec_eotimpl_initfill_g[0] = cl_spec_eotimpl_initfill_next();\n    cl_spec_eotimpl_initfill_g[1] = cl_spec_eotimpl_initfill_counter;\n    cl_spec_eotimpl_initfill_g[2] = cl_spec_eotimpl_initfill_next();",
+        "    __cl_tmp0 = cl_spec_eotimpl_initfill_next();\n    __cl_tmp1 = cl_spec_eotimpl_initfill_counter;\n    __cl_tmp2 = cl_spec_eotimpl_initfill_next();\n    cl_spec_eotimpl_initfill_g[0] = __cl_tmp0;\n    cl_spec_eotimpl_initfill_g[1] = __cl_tmp1;\n    cl_spec_eotimpl_initfill_g[2] = __cl_tmp2;",
     );
     // A struct element whose fields are pinned stores before the next
     // element's pin; the last element stays in its store.
     assert_contains(
         tag,
         &body,
-        "    i32 __cl_tmp0 = 0;\n    if (sizeof(__cl_tmp0)) { }\n    ClP __cl_tmp1 = {0};\n    if (sizeof(__cl_tmp1)) { }\n    i32 __cl_tmp2 = 0;\n    if (sizeof(__cl_tmp2)) { }",
+        "    i32 __cl_tmp0 = 0;\n    if (sizeof(__cl_tmp0)) { }\n    i32 __cl_tmp1 = 0;\n    if (sizeof(__cl_tmp1)) { }\n    i32 __cl_tmp2 = 0;\n    if (sizeof(__cl_tmp2)) { }\n    i32 __cl_tmp3 = 0;\n    if (sizeof(__cl_tmp3)) { }\n    ClP __cl_tmp4 = {0};\n    if (sizeof(__cl_tmp4)) { }\n    i32 __cl_tmp5 = 0;\n    if (sizeof(__cl_tmp5)) { }",
     );
     assert_contains(
         tag,
         &body,
-        "    __cl_tmp0 = cl_spec_eotimpl_initfill_next();\n    __cl_tmp1 = (ClP){ __cl_tmp0, cl_spec_eotimpl_initfill_counter };\n    __cl_tmp2 = cl_spec_eotimpl_initfill_next();\n    cl_spec_eotimpl_initfill_ps[0] = __cl_tmp1;\n    cl_spec_eotimpl_initfill_ps[1] = (ClP){ __cl_tmp2, cl_spec_eotimpl_initfill_counter };",
+        "    __cl_tmp3 = cl_spec_eotimpl_initfill_next();\n    __cl_tmp4 = (ClP){ __cl_tmp3, cl_spec_eotimpl_initfill_counter };\n    __cl_tmp5 = cl_spec_eotimpl_initfill_next();\n    cl_spec_eotimpl_initfill_ps[0] = __cl_tmp4;\n    cl_spec_eotimpl_initfill_ps[1] = (ClP){ __cl_tmp5, cl_spec_eotimpl_initfill_counter };",
     );
 }
 
@@ -1801,13 +1820,13 @@ fn should_pin_initializer_reads_through_pointers_and_owning_literals_at_their_po
     assert_contains(
         tag,
         &body,
-        "    cl_spec_eotimpl_initreview_r[0] = cl_spec_eotimpl_initreview_getp()->a;\n    cl_spec_eotimpl_initreview_r[1] = cl_spec_eotimpl_initreview_next();",
+        "    __cl_tmp0 = cl_spec_eotimpl_initreview_getp()->a;\n    __cl_tmp1 = cl_spec_eotimpl_initreview_next();\n    cl_spec_eotimpl_initreview_r[0] = __cl_tmp0;\n    cl_spec_eotimpl_initreview_r[1] = __cl_tmp1;",
     );
     // The call element runs before the later element's bounds check.
     assert_contains(
         tag,
         &body,
-        "    __cl_tmp0 = cl_spec_eotimpl_initreview_next();\n    if ((cl_spec_eotimpl_initreview_kk < 0)",
+        "    __cl_tmp2 = cl_spec_eotimpl_initreview_next();\n    if ((cl_spec_eotimpl_initreview_kk < 0)",
     );
     // The conditional between owning literals fills its owned carrier from
     // the chosen arm and releases the chosen string after the call.
@@ -1829,7 +1848,7 @@ fn should_pin_initializer_reads_through_pointers_and_owning_literals_at_their_po
     assert_contains(
         tag,
         &body,
-        "    __cl_tmp1 = cl_spec_eotimpl_initreview_next();\n    cl_spec_eotimpl_initreview_u = cl_spec_eotimpl_initreview_score(__cl_owned0, __cl_tmp1);\n    if (__cl_owned0.s) { FreeString(__cl_owned0.s); }",
+        "    __cl_tmp3 = cl_spec_eotimpl_initreview_next();\n    cl_spec_eotimpl_initreview_u = cl_spec_eotimpl_initreview_score(__cl_owned0, __cl_tmp3);\n    if (__cl_owned0.s) { FreeString(__cl_owned0.s); }",
     );
     assert_eq!(body.matches("FreeString(").count(), 2, "{tag}: release count:\n{body}");
     assert_eq!(body.matches("FreeString(__cl_owned0.s)").count(), 1, "{tag}: chosen release count:\n{body}");
@@ -1837,7 +1856,7 @@ fn should_pin_initializer_reads_through_pointers_and_owning_literals_at_their_po
     assert_contains(
         tag,
         &body,
-        "    __cl_tmp2 = cl_spec_eotimpl_initreview_getp();\n    __cl_tmp3 = (*(__cl_tmp2)).a;\n    *(&((*(__cl_tmp2)).a)) = (i32)((u32)__cl_tmp3 + (u32)1);\n    cl_spec_eotimpl_initreview_w = __cl_tmp3;",
+        "    __cl_tmp4 = cl_spec_eotimpl_initreview_getp();\n    __cl_tmp5 = (*(__cl_tmp4)).a;\n    *(&((*(__cl_tmp4)).a)) = (i32)((u32)__cl_tmp5 + (u32)1);\n    cl_spec_eotimpl_initreview_w = __cl_tmp5;",
     );
     assert_eq!(body.matches("cl_spec_eotimpl_initreview_getp()").count(), 2, "{tag}: call count:\n{body}");
 }

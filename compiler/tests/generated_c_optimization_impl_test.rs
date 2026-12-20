@@ -568,7 +568,7 @@ func main(): i32 {
         1,
         "fill-intrinsic: the volatile read happens once before the stores"
     );
-    assert_contains("fill-intrinsic", &emitted, "a[4095] = __cl_fill_1;");
+    assert_contains("fill-intrinsic", &emitted, "a[__cl_fill_1] = __cl_tmp0;");
 }
 
 #[test]

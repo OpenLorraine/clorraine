@@ -959,7 +959,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             {
                                 value = self.pin_update_value(value);
                             }
-                            value
+                            self.settle_eager_literal_operand(value)
                         })
                         .collect(),
                     fill: fill.as_ref().map(|fill| {
@@ -986,11 +986,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         let needs_pin = contains_update(fill)
                             || (is_view_like(&ty) && self.view_element_needs_binding(&lowered))
                             || (leaf_pin && self.literal_operand_pinnable(&lowered));
-                        if needs_pin {
-                            Box::new(self.pin_update_value(lowered))
+                        let lowered = if needs_pin {
+                            self.pin_update_value(lowered)
                         } else {
-                            Box::new(lowered)
-                        }
+                            lowered
+                        };
+                        Box::new(self.settle_eager_literal_operand(lowered))
                     }),
                 };
                 if !row_context {

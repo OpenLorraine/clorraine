@@ -4663,3 +4663,56 @@ func main(): i32 {
         "the while condition keeps a structured loop around its split condition: {main}"
     );
 }
+
+/// Scalar call elements of eager fixed-array literals settle into statement
+/// temporaries in source order before the element stores.
+#[test]
+fn should_settle_scalar_array_literal_call_elements() {
+    let source = r#"module impl.anflitcall;
+func f(n: i32): i32 { return n; }
+func main(): i32 {
+    let xs: i32[2] = [f(1), f(2)];
+    let rows: i32[2][2] = [[f(3), f(4)], [f(5), f(6)]];
+    return xs[0] - 1;
+}
+"#;
+    let scratch = ScratchDir::new("litcall");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .env("CLORRAINE_FORCE_ANF_VERIFIER", "1")
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let main = function_body(&c, "static i32 cl_impl_anflitcall_main(void)");
+    let ordered = [
+        "__cl_tmp0 = cl_impl_anflitcall_f(1);",
+        "__cl_tmp1 = cl_impl_anflitcall_f(2);",
+        "xs[0] = __cl_tmp0;",
+        "xs[1] = __cl_tmp1;",
+        "__cl_tmp2 = cl_impl_anflitcall_f(3);",
+        "__cl_tmp5 = cl_impl_anflitcall_f(6);",
+        "rows[0][0] = __cl_tmp2;",
+        "rows[1][1] = __cl_tmp5;",
+    ];
+    let mut at = 0usize;
+    for needle in ordered {
+        let found = main[at..]
+            .find(needle)
+            .unwrap_or_else(|| panic!("missing {needle:?} in order: {main}"));
+        at += found + needle.len();
+    }
+}

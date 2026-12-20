@@ -589,6 +589,30 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
+    /// Settles a direct effect form in an eager array-literal element at
+    /// its own source position.
+    ///
+    /// Only owner-free scalar results are stored here: ownership and view
+    /// lowering keeps its existing literal paths, while these scalar calls
+    /// become statement temporaries so the literal carries no nested effect.
+    pub(in crate::own) fn settle_eager_literal_operand(&mut self, value: Value) -> Value {
+        if self.defer_move_outs > 0
+            || self.in_loop_condition
+            || self.speculative_lowering
+            || value.ty.is_unknown()
+            || !self.can_split_type(&value.ty)
+        {
+            return value;
+        }
+        if matches!(
+            value.kind,
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
+        ) {
+            return self.materialize_value(value);
+        }
+        value
+    }
+
     /// Settles an owner-free scalar operand at its own source position.
     ///
     /// A nested call or other effect form inside the operand cannot stay

@@ -518,7 +518,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// leaf may emit statements.
     pub(super) fn literal_leaf_pins(&self, leaves: &[&Expr]) -> Vec<bool> {
         let writes = ConstructWrites::of(leaves);
-        let hoists: Vec<bool> = leaves.iter().map(|leaf| self.may_emit_statements(leaf)).collect();
+        let hoists: Vec<bool> = leaves
+            .iter()
+            .map(|leaf| self.may_emit_statements(leaf) || self.literal_effect_operand(leaf))
+            .collect();
         leaves
             .iter()
             .enumerate()
@@ -527,6 +530,22 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     && hoists[position + 1..].iter().any(|hoists| *hoists)
             })
             .collect()
+    }
+
+    /// True when lowering this literal operand ends in a direct owner-free
+    /// scalar effect form that the eager literal store materializes.
+    fn literal_effect_operand(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Call { args, .. } => {
+                let site = expr as *const Expr as usize;
+                let ty = self.ty(expr);
+                !(self.sema.type_casts.contains(&site) && args.len() == 1)
+                    && !ty.is_unknown()
+                    && self.can_split_type(&ty)
+            }
+            ExprKind::Unsafe(inner) => self.literal_effect_operand(inner),
+            _ => false,
+        }
     }
 
     /// True when lowering `expr` in an eager context may emit statements of
