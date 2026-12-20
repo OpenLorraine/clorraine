@@ -657,6 +657,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let field_operands: Vec<(&Expr, Option<Mode>)> =
                     fields.iter().map(|field| (&field.value, None)).collect();
                 let field_pins = self.operand_pins(&field_operands);
+                let saved_settle_scope = self.literal_settle_scope;
+                self.literal_settle_scope = saved_settle_scope
+                    && !deferred
+                    && !self.in_loop_condition
+                    && !self.speculative_lowering
+                    && fields
+                        .iter()
+                        .all(|field| self.literal_effects_settleable(&field.value));
                 let mut lowered = Vec::with_capacity(fields.len());
                 for (position, field) in fields.iter().enumerate() {
                     let value = self.lower_value(&field.value);
@@ -791,8 +799,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     {
                         value = self.pin_update_value(value);
                     }
+                    let value = self.settle_eager_literal_operand(value);
                     lowered.push((field.name.clone(), value));
                 }
+                self.literal_settle_scope = saved_settle_scope;
                 let literal = Value::new(
                     ty.clone(),
                     ValueKind::StructLit {
@@ -838,6 +848,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .collect();
                     self.operand_pins(&element_operands)
                 };
+                let saved_settle_scope = self.literal_settle_scope;
+                self.literal_settle_scope = saved_settle_scope
+                    && self.defer_move_outs == 0
+                    && !self.in_loop_condition
+                    && !self.speculative_lowering
+                    && elements
+                        .iter()
+                        .all(|element| self.literal_effects_settleable(element))
+                    && fill
+                        .as_deref()
+                        .is_none_or(|fill| self.literal_effects_settleable(fill));
                 // A nested row keeps consuming its outer literal's queue; any
                 // other literal installs its own (or none) and restores the
                 // enclosing state once it is built.
@@ -997,6 +1018,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 if !row_context {
                     self.literal_leaf_pins = saved_leaf_pins;
                 }
+                self.literal_settle_scope = saved_settle_scope;
                 kind
             }
             ExprKind::Unsafe(inner) => return self.lower_value(inner),
@@ -1245,6 +1267,61 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             };
         }
         value
+    }
+
+    /// True when lowering this literal operand runs every effect it carries
+    /// as a source-order statement, so eager literal settlement preserves
+    /// sibling evaluation order.
+    fn literal_effects_settleable(&self, expr: &Expr) -> bool {
+        if !crate::own::initializer_lowering::expr_may_have_effect(expr) {
+            return true;
+        }
+        match &expr.kind {
+            ExprKind::Call { args, .. } => {
+                let site = expr as *const Expr as usize;
+                if self.sema.type_casts.contains(&site) && args.len() == 1 {
+                    return self.literal_effects_settleable(&args[0].value);
+                }
+                let ty = self.ty(expr);
+                !ty.is_unknown()
+                    && self.can_split_type(&ty)
+                    && args
+                        .iter()
+                        .all(|arg| self.literal_effects_settleable(&arg.value))
+            }
+            ExprKind::IntrinsicCall { name, args } => {
+                let volatile = matches!(
+                    name.as_str(),
+                    "readVolatile8"
+                        | "readVolatile16"
+                        | "readVolatile32"
+                        | "writeVolatile8"
+                        | "writeVolatile16"
+                        | "writeVolatile32"
+                );
+                let ty = self.ty(expr);
+                volatile
+                    && !ty.is_unknown()
+                    && self.can_split_type(&ty)
+                    && args.iter().all(|arg| match arg {
+                        IntrinsicArg::Expr(inner) => self.literal_effects_settleable(inner),
+                        IntrinsicArg::Type(_) => true,
+                    })
+            }
+            ExprKind::Unsafe(inner) => self.literal_effects_settleable(inner),
+            ExprKind::StructLiteral { fields, .. } => fields
+                .iter()
+                .all(|field| self.literal_effects_settleable(&field.value)),
+            ExprKind::ArrayLiteral { elements, fill } => {
+                elements
+                    .iter()
+                    .all(|element| self.literal_effects_settleable(element))
+                    && fill
+                        .as_deref()
+                        .is_none_or(|fill| self.literal_effects_settleable(fill))
+            }
+            _ => false,
+        }
     }
 
     /// Folds a read of a module-level scalar `const` to a typed literal.

@@ -104,6 +104,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             loop_condition_statements: false,
             loop_check_test_statements: false,
             literal_leaf_pins: None,
+            literal_settle_scope: true,
             in_loop_condition: false,
             in_loop_condition_check: false,
             eager_conditional_arm: false,

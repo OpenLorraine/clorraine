@@ -419,6 +419,9 @@ struct FunctionChecker<'a, 'd> {
     /// therefore decides the pins over all its leaves (nested rows flattened)
     /// at once, and each leaf takes its flag in turn.
     literal_leaf_pins: Option<std::collections::VecDeque<bool>>,
+    /// True while lowering an eager literal whose effect operands all settle
+    /// into statements at their source positions.
+    literal_settle_scope: bool,
     /// True while a loop condition is being lowered.
     ///
     /// A loop condition has its own owned-call materialization and release

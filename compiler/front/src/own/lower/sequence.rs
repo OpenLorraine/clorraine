@@ -596,7 +596,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// lowering keeps its existing literal paths, while these scalar calls
     /// become statement temporaries so the literal carries no nested effect.
     pub(in crate::own) fn settle_eager_literal_operand(&mut self, value: Value) -> Value {
-        if self.defer_move_outs > 0
+        if !self.literal_settle_scope
+            || self.defer_move_outs > 0
             || self.in_loop_condition
             || self.speculative_lowering
             || value.ty.is_unknown()

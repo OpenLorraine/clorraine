@@ -311,6 +311,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let saved_move_outs = self.defer_move_outs;
         let saved_loop_condition = self.in_loop_condition;
         let saved_loop_condition_statements = self.loop_condition_statements;
+        let saved_literal_settle_scope = self.literal_settle_scope;
+        self.literal_settle_scope = true;
         let saved_registration = self.next_registration;
         let saved_owned_temp = self.next_owned_temp;
         let saved_parked = std::mem::take(&mut self.rolled_back_generated);
@@ -503,6 +505,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.defer_move_outs = saved_move_outs;
         self.in_loop_condition = saved_loop_condition;
         self.loop_condition_statements = saved_loop_condition_statements;
+        self.literal_settle_scope = saved_literal_settle_scope;
         self.next_registration = saved_registration;
         self.next_owned_temp = saved_owned_temp;
         self.rolled_back_generated = saved_parked;

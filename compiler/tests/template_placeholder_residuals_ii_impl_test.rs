@@ -363,7 +363,8 @@ func main(): i32 {
         "the same-order aggregate did not store its first field first:\n{c}"
     );
     assert!(
-        c.contains("p = (ClP){ __cl_tmp0, cl_spec_tprii_it10a_mark(2) }"),
+        c.contains("__cl_tmp1 = cl_spec_tprii_it10a_mark(2);")
+            && c.contains("p = (ClP){ __cl_tmp0, __cl_tmp1 };"),
         "the same-order aggregate lost its initializer:\n{c}"
     );
 
@@ -385,11 +386,15 @@ func main(): i32 {
         c.contains("__cl_tmp0 = cl_spec_tprii_it10b_mark(2);"),
         "the reversed aggregate did not store b's call first:\n{c}"
     );
+    assert!(
+        c.contains("__cl_tmp1 = cl_spec_tprii_it10b_mark(1);"),
+        "the reversed aggregate did not store a's call second:\n{c}"
+    );
     let second = c
         .find("p.b = __cl_tmp0;")
         .expect("the reversed aggregate did not store b first");
     let first = c
-        .find("p.a = cl_spec_tprii_it10b_mark(1);")
+        .find("p.a = __cl_tmp1;")
         .expect("the reversed aggregate did not store a second");
     assert!(second < first, "the fieldwise store order is wrong:\n{c}");
 }

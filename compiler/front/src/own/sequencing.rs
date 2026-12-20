@@ -535,6 +535,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// True when lowering this literal operand ends in a direct owner-free
     /// scalar effect form that the eager literal store materializes.
     fn literal_effect_operand(&self, expr: &Expr) -> bool {
+        if !self.literal_settle_scope {
+            return false;
+        }
         match &expr.kind {
             ExprKind::Call { args, .. } => {
                 let site = expr as *const Expr as usize;

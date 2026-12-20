@@ -4716,3 +4716,56 @@ func main(): i32 {
         at += found + needle.len();
     }
 }
+
+/// Owner-free scalar call fields of an eager struct literal settle into
+/// source-order temporaries before the literal store.
+#[test]
+fn should_settle_scalar_struct_literal_call_fields() {
+    let source = r#"module impl.anflitstruct;
+struct P { a: i32; b: i32; }
+func f(n: i32): i32 { return n; }
+func main(): i32 {
+    let p: P = P { a: f(1), b: f(2) };
+    let q: P = P { b: f(3), a: f(4) };
+    return p.a + q.b - 4;
+}
+"#;
+    let scratch = ScratchDir::new("litstruct");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .env("CLORRAINE_FORCE_ANF_VERIFIER", "1")
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let main = function_body(&c, "static i32 cl_impl_anflitstruct_main(void)");
+    let ordered = [
+        "__cl_tmp0 = cl_impl_anflitstruct_f(1);",
+        "__cl_tmp1 = cl_impl_anflitstruct_f(2);",
+        "p = (ClP){ __cl_tmp0, __cl_tmp1 };",
+        "__cl_tmp2 = cl_impl_anflitstruct_f(3);",
+        "__cl_tmp3 = cl_impl_anflitstruct_f(4);",
+        "q.b = __cl_tmp2;",
+        "q.a = __cl_tmp3;",
+    ];
+    let mut at = 0usize;
+    for needle in ordered {
+        let found = main[at..]
+            .find(needle)
+            .unwrap_or_else(|| panic!("missing {needle:?} in order: {main}"));
+        at += found + needle.len();
+    }
+}
