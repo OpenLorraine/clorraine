@@ -1001,7 +1001,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     fn split_safe_branch_work(&self, value: &Value) -> bool {
         self.split_safe_check_work(value)
             || (self.can_split_type(&value.ty)
-                && self.effect_without_owners(value)
+                && self.branch_work_owner_free(value)
                 && self.has_effect_value(value))
     }
 
@@ -1019,13 +1019,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             && self.branch_work_owner_free(value)
     }
 
-    /// True when `value` carries only owner-free reads, traps and scalar
-    /// effects, so it can move into a branch-local assignment.
+    /// True when `value` carries only reads, traps and scalar effects whose
+    /// result owns nothing, so it can move into a branch-local assignment.
     fn branch_work_owner_free(&self, value: &Value) -> bool {
-        if self.owns_drop(&value.ty)
-            || self.maybe_owns(&value.ty)
-            || self.sema.table.can_hold_view(&value.ty)
-            || value.ty.is_unknown()
+        if !matches!(value.kind, ValueKind::Place(_) | ValueKind::Temp(_))
+            && (self.owns_drop(&value.ty)
+                || self.maybe_owns(&value.ty)
+                || value.ty.is_unknown()
+                || value.ty.is_fixed_array())
         {
             return false;
         }
@@ -1065,11 +1066,63 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     && self.branch_work_owner_free(then_value)
                     && self.branch_work_owner_free(else_value)
             }
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {
-                self.effect_without_owners(value)
+            ValueKind::Call { args, receiver, .. } => {
+                receiver
+                    .as_deref()
+                    .is_none_or(|receiver| self.branch_work_owner_free(receiver))
+                    && args
+                        .iter()
+                        .all(|arg| self.branch_work_owner_free(arg))
+            }
+            ValueKind::ClosureCall { callable, args } => {
+                self.branch_work_owner_free(callable)
+                    && args.iter().all(|arg| self.branch_work_owner_free(arg))
+            }
+            ValueKind::Text { value: inner, .. } => self.branch_work_owner_free(inner),
+            ValueKind::RawView { pointer, length, .. } => {
+                self.owner_free_result(&value.ty)
+                    && self.branch_work_owner_free(pointer)
+                    && self.branch_work_owner_free(length)
+            }
+            ValueKind::StructLit { fields, .. } => fields
+                .iter()
+                .all(|(_, field)| self.branch_work_owner_free(field)),
+            ValueKind::ArrayLit { elements, fill } => {
+                elements
+                    .iter()
+                    .all(|element| self.branch_work_owner_free(element))
+                    && fill
+                        .as_deref()
+                        .is_none_or(|fill| self.branch_work_owner_free(fill))
+            }
+            ValueKind::TemplateBuild(pieces) => pieces.iter().all(|piece| match piece {
+                TemplatePart::Literal(_) => true,
+                TemplatePart::Placeholder { value: inner, .. } => {
+                    self.branch_work_owner_free(inner)
+                }
+            }),
+            ValueKind::Materialize {
+                value: inner,
+                move_outs,
+                value_move_outs,
+                adopting: false,
+                ..
+            } => {
+                move_outs.is_empty()
+                    && value_move_outs.is_empty()
+                    && self.branch_work_owner_free(inner)
             }
             _ => false,
         }
+    }
+
+    /// True when a branch result of `ty` owns no storage or view backing.
+    fn owner_free_result(&self, ty: &Ty) -> bool {
+        !ty.is_fixed_array()
+            && !ty.is_unknown()
+            && !self.owns_drop(ty)
+            && !self.maybe_owns(ty)
+            && !self.sema.table.can_hold_view(ty)
     }
 
     /// True when moving `value` into a branch assignment cannot disturb an

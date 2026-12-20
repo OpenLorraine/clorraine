@@ -211,11 +211,38 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.settle_projection_base(base)
                 };
                 let index = self.settle_projection_base(index);
+                let index = if self.defer_move_outs == 0 && !self.in_loop_condition {
+                    self.purify_check_operand(index)
+                } else {
+                    index
+                };
                 if self.defer_move_outs == 0 && !self.in_loop_condition {
+                    // A fixed-array row base contributes only its type to the
+                    // bounds condition; a nested index base is represented by
+                    // a pure place-shaped placeholder while the actual index
+                    // value keeps the real base expression.
+                    let check_base = if fixed_array_base
+                        && !matches!(
+                            base.kind,
+                            ValueKind::Place(_)
+                                | ValueKind::Temp(_)
+                                | ValueKind::Int(_)
+                                | ValueKind::Float(_)
+                                | ValueKind::Char(_)
+                                | ValueKind::Bool(_)
+                                | ValueKind::Null
+                                | ValueKind::Str(_)
+                                | ValueKind::Path(_)
+                        )
+                    {
+                        Value::new(base.ty.clone(), ValueKind::Aggregate)
+                    } else {
+                        base.clone()
+                    };
                     self.emit(Statement::Check {
                         code: crate::ir::CheckCode::Bounds,
                         operands: crate::ir::CheckOperands::Bounds {
-                            base: base.clone(),
+                            base: check_base,
                             index: index.clone(),
                         },
                     });

@@ -7115,11 +7115,8 @@ func main(): i32 {
     assert_contains(
         "qcondimpl",
         &emitted,
-        "cl_spec_cc_impl_qcondimpl_mk(__cl_tmp0)",
+        "cl_spec_cc_impl_qcondimpl_mk(__cl_call_1);",
     );
-    assert_contains(
-        "qcondimpl",
-        &emitted,
-        "? ((cl_spec_cc_impl_qcondimpl_mk(__cl_tmp0)), 2)",
-    );
+    assert_contains("qcondimpl", &emitted, "__cl_tmp2 = 2;");
+    assert_contains("qcondimpl", &emitted, "if (__cl_tmp1) {");
 }

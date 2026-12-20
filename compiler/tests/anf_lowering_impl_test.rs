@@ -4769,3 +4769,79 @@ func main(): i32 {
         at += found + needle.len();
     }
 }
+
+/// Lazy condition calls whose arguments are owned places, structural `len`
+/// operands that call a view-returning function, nested fixed-array index
+/// checks and trap-bearing index expressions all lower to pure operands and
+/// explicit branch CFG.
+#[test]
+fn should_purify_condition_lazy_calls_nested_rows_and_len_operands() {
+    let source = r#"module impl.anfexampleshapes;
+import { String, stringOf, bytes } from std.text;
+struct Row { xs: i32[2]; }
+let calls: i32 = 0;
+func flag(x: i32): bool { calls = calls + 1; return x > 0; }
+func textLen(): usize { let s: String = stringOf("abc"); return len(bytes(s)); }
+func cond(r: Row, c: bool): bool { return c && flag(r.xs[0]) || flag(r.xs[1]); }
+func nested(): i32 { let rows: i32[2][2] = [[1, 2], [3, 4]]; return rows[0][0]; }
+func indexed(xs: i32[8], angle: i32): i32 { return xs[usize((angle + 4) % 8)]; }
+func main(): i32 {
+    let r: Row = Row { xs: [1, 2] };
+    let xs: i32[8] = [1, 2, 3, 4, 5, 6, 7, 8];
+    return (cond(r, true) ? 1 : 0) + nested() + indexed(xs, 1) + i32(textLen()) - 10;
+}
+"#;
+    let scratch = ScratchDir::new("exampleshapes");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .env("CLORRAINE_FORCE_ANF_VERIFIER", "1")
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let cond = function_body(
+        &c,
+        "static bool cl_impl_anfexampleshapes_cond(ClRow r, bool c)",
+    );
+    assert!(
+        cond.contains("__cl_tmp2 = r.xs[0];")
+            && cond.contains("__cl_tmp1 = cl_impl_anfexampleshapes_flag(__cl_tmp2);")
+            && cond.contains("__cl_tmp4 = r.xs[1];")
+            && cond.contains("__cl_tmp3 = cl_impl_anfexampleshapes_flag(__cl_tmp4);"),
+        "the lazy condition calls split into ordered branches: {cond}"
+    );
+    let text_len = function_body(&c, "static usize cl_impl_anfexampleshapes_textLen(void)");
+    assert!(
+        text_len.contains("__cl_tmp0 = cl_std_text_bytes(s);")
+            && text_len.contains("__cl_ret = (__cl_tmp0).len;"),
+        "the len view call settles in a temporary: {text_len}"
+    );
+    let nested = function_body(&c, "static i32 cl_impl_anfexampleshapes_nested(void)");
+    assert!(
+        nested.contains("__cl_tmp0 = rows[0][0];"),
+        "the nested fixed-array read settles into a temporary: {nested}"
+    );
+    let indexed = function_body(
+        &c,
+        "static i32 cl_impl_anfexampleshapes_indexed(i32 xs[8], i32 angle)",
+    );
+    assert!(
+        indexed.contains("__cl_tmp0 = (usize)(((i32)((u32)angle + (u32)4) % 8));")
+            && indexed.contains("if (((usize)(__cl_tmp0) >= (usize)(8))) cl_trap(\"E11211\", \"index out of range\");")
+            && indexed.contains("__cl_tmp1 = xs[__cl_tmp0];"),
+        "the trap-bearing index settles before its bounds check: {indexed}"
+    );
+}

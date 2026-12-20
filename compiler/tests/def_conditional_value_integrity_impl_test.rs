@@ -576,7 +576,25 @@ func main(): i32 {
 "#,
     );
     let body = function_body(tag, &emitted, "cl_spec_condval_deferred478_main(void)\n{");
-    assert_on_line_of(tag, body, "r = (g ?", "consumeT((ok ?");
+    // The guarded conditional splits into an explicit branch; the selected
+    // arm's carrier and call stay inside the branch.
+    assert_contains(tag, body, "__cl_tmp0 = g;");
+    let arm_start = body
+        .find("if (__cl_tmp0) {")
+        .unwrap_or_else(|| panic!("{tag}: missing branch:\n{body}"));
+    let arm_end = body[arm_start..]
+        .find("} else {")
+        .unwrap_or_else(|| panic!("{tag}: missing else branch:\n{body}"));
+    let arm = &body[arm_start..arm_start + arm_end];
+    assert!(
+        arm.contains("cl_spec_condval_deferred478_consumeT(__cl_tmp2)"),
+        "{tag}: the take call must stay in the selected arm:\n{body}"
+    );
+    assert!(
+        arm.contains("cl_spec_condval_deferred478_n1()")
+            && arm.contains("cl_spec_condval_deferred478_n2()"),
+        "{tag}: the nested conditional stays in the selected arm:\n{body}"
+    );
     assert_eq!(run_host_c(tag, &scratch, &emitted), 2);
 
     let skipped = r#"module spec.condval.deferred478skip;

@@ -266,7 +266,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // evaluation the source does not have.
                 let inner = match form {
                     ir::LenForm::Extent(_) | ir::LenForm::Zero | ir::LenForm::Unresolved => inner,
-                    _ => Box::new(self.purify_return_value(*inner)),
+                    _ => Box::new(self.purify_len_value(*inner)),
                 };
                 Value::new(
                     ty,
@@ -534,6 +534,131 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.materialize_pure_operand(value)
     }
 
+    /// True when `value` satisfies the verifier's pure-value grammar.
+    fn is_check_pure_value(value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::SizeOf(_)
+            | ValueKind::OffsetOf { .. }
+            | ValueKind::Place(_)
+            | ValueKind::Int(_)
+            | ValueKind::Float(_)
+            | ValueKind::Char(_)
+            | ValueKind::Bool(_)
+            | ValueKind::Null
+            | ValueKind::Str(_)
+            | ValueKind::Path(_)
+            | ValueKind::Aggregate
+            | ValueKind::Temp(_) => true,
+            ValueKind::Member { base, .. } => Self::is_check_pure_value(base),
+            ValueKind::Len { value, .. } => Self::is_check_pure_value(value),
+            ValueKind::RawView { pointer, length, .. } => {
+                Self::is_check_pure_value(pointer) && Self::is_check_pure_value(length)
+            }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                Self::is_check_pure_value(source)
+                    && Self::is_check_pure_value(lo)
+                    && Self::is_check_pure_value(hi)
+            }
+            ValueKind::IsNaN(inner) => Self::is_check_pure_value(inner),
+            ValueKind::Unary { op, operand } => {
+                !op.is_update() && Self::is_check_pure_value(operand)
+            }
+            ValueKind::Binary { op, left, right } => {
+                !matches!(op, BinaryOp::Div | BinaryOp::Rem)
+                    && Self::is_check_pure_value(left)
+                    && Self::is_check_pure_value(right)
+            }
+            ValueKind::Cast { value: inner, .. } => {
+                let float_to_int = value.ty.is_integer()
+                    && inner.ty.is_numeric()
+                    && !inner.ty.is_integer();
+                !float_to_int && Self::is_check_pure_value(inner)
+            }
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                Self::is_check_pure_value(condition)
+                    && Self::is_check_pure_value(then_value)
+                    && Self::is_check_pure_value(else_value)
+            }
+            ValueKind::StructLit { fields, .. } => fields
+                .iter()
+                .all(|(_, field)| Self::is_check_pure_value(field)),
+            ValueKind::ArrayLit { elements, fill } => {
+                elements.iter().all(Self::is_check_pure_value)
+                    && fill
+                        .as_deref()
+                        .is_none_or(Self::is_check_pure_value)
+            }
+            ValueKind::TemplateBuild(pieces) => pieces.iter().all(|piece| match piece {
+                TemplatePart::Literal(_) => true,
+                TemplatePart::Placeholder { value, .. } => Self::is_check_pure_value(value),
+            }),
+            ValueKind::Index { .. }
+            | ValueKind::Call { .. }
+            | ValueKind::ClosureCall { .. }
+            | ValueKind::Text { .. }
+            | ValueKind::Closure { .. }
+            | ValueKind::Intrinsic { .. }
+            | ValueKind::Materialize { .. }
+            | ValueKind::DiscardThen { .. } => false,
+        }
+    }
+
+    /// Settles a non-pure operands of an eager bounds check into a temporary.
+    pub(in crate::own) fn purify_check_operand(&mut self, value: Value) -> Value {
+        if Self::is_check_pure_value(&value) {
+            return value;
+        }
+        if matches!(
+            value.kind,
+            ValueKind::Materialize { .. } | ValueKind::DiscardThen { .. }
+        ) {
+            let settled = self.settle_deferred_value(value);
+            if Self::is_check_pure_value(&settled) {
+                return settled;
+            }
+            return self.materialize_pure_operand(settled);
+        }
+        self.materialize_pure_operand(value)
+    }
+
+    /// Stores a direct effect operand of a structural `len` in a temporary.
+    ///
+    /// The temporary owns an owned call result for the statement's release,
+    /// while a view or scalar operand becomes a plain temporary.
+    fn settle_len_effect(&mut self, value: Value) -> Value {
+        if matches!(
+            value.kind,
+            ValueKind::Materialize { .. } | ValueKind::DiscardThen { .. }
+        ) {
+            let settled = self.settle_deferred_value(value);
+            if Self::is_check_pure_value(&settled) {
+                return settled;
+            }
+            return self.materialize_check_result(settled);
+        }
+        self.materialize_check_result(value)
+    }
+
+    /// Purifies the operand of a returned structural `len`.
+    fn purify_len_value(&mut self, value: Value) -> Value {
+        if matches!(
+            value.kind,
+            ValueKind::Call { .. }
+                | ValueKind::ClosureCall { .. }
+                | ValueKind::Text { .. }
+                | ValueKind::Intrinsic { .. }
+                | ValueKind::Materialize { .. }
+                | ValueKind::DiscardThen { .. }
+        ) {
+            return self.settle_len_effect(value);
+        }
+        self.purify_return_value(value)
+    }
+
     /// Settles effect-form fields and elements of a returned struct or array
     /// literal so the returned literal carries only pure values.
     fn settle_return_literal(&mut self, value: Value) -> Value {
@@ -578,15 +703,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         ) {
             return value;
         }
+        if matches!(
+            value.kind,
+            ValueKind::Materialize { .. } | ValueKind::DiscardThen { .. }
+        ) && !mentions_type_param(&value.ty)
+        {
+            return self.settle_deferred_value(value);
+        }
         if self.owns_drop(&value.ty) || self.maybe_owns(&value.ty) {
             return self.materialize_adopted_operand(value);
         }
-        match value.kind {
-            ValueKind::Materialize { .. } | ValueKind::DiscardThen { .. } => {
-                self.settle_deferred_value(value)
-            }
-            _ => self.materialize_check_result(value),
-        }
+        self.materialize_check_result(value)
     }
 
     /// Settles a direct effect form in an eager array-literal element at
@@ -749,6 +876,36 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     ValueKind::Index {
                         base: Box::new(base),
                         index: Box::new(index),
+                    },
+                )
+            }
+            ValueKind::Len { value: inner, form } => {
+                let inner = match form {
+                    ir::LenForm::Extent(_)
+                    | ir::LenForm::Zero
+                    | ir::LenForm::Unresolved => inner,
+                    _ => {
+                        let inner = if matches!(
+                            inner.kind,
+                            ValueKind::Call { .. }
+                                | ValueKind::ClosureCall { .. }
+                                | ValueKind::Text { .. }
+                                | ValueKind::Intrinsic { .. }
+                                | ValueKind::Materialize { .. }
+                                | ValueKind::DiscardThen { .. }
+                        ) {
+                            self.settle_len_effect(*inner)
+                        } else {
+                            self.settle_scalar_effects(*inner)
+                        };
+                        Box::new(inner)
+                    }
+                };
+                Value::new(
+                    ty,
+                    ValueKind::Len {
+                        value: inner,
+                        form,
                     },
                 )
             }
