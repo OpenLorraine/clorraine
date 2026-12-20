@@ -4595,3 +4595,71 @@ func main(): i32 {
         "the switch scrutinee stores before the switch: {main}"
     );
 }
+
+/// Lazy conditional and short-circuit values in pure-required positions split
+/// their owner-free trapping arms into explicit branch blocks while keeping
+/// lazy evaluation and structured loops.
+#[test]
+fn should_split_lazy_trapping_return_and_condition_branches() {
+    let source = r#"module impl.anflazybranch;
+let xs: i32[2] = [1, 2];
+func pick(c: bool): i32 { return c ? xs[0] : 0; }
+func both(c: bool): bool { return c && xs[0] == 1; }
+func main(): i32 {
+    let c: bool = true;
+    let i: i32 = 0;
+    if (c && xs[1] == 2) { i = i + 1; }
+    while (c && xs[0] == 1) {
+        i = i + 10;
+        break;
+    }
+    return pick(true) + i + (both(true) ? 1 : 0) - 12;
+}
+"#;
+    let scratch = ScratchDir::new("lazybranch");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .env("CLORRAINE_FORCE_ANF_VERIFIER", "1")
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let pick = function_body(&c, "static i32 cl_impl_anflazybranch_pick(bool c)");
+    assert!(
+        pick.contains("__cl_tmp2 = cl_impl_anflazybranch_xs[0];")
+            && pick.contains("if (__cl_tmp0) {")
+            && pick.contains("} else {"),
+        "the returned conditional splits per arm: {pick}"
+    );
+    let both = function_body(&c, "static bool cl_impl_anflazybranch_both(bool c)");
+    assert!(
+        both.contains("__cl_tmp2 = cl_impl_anflazybranch_xs[0];")
+            && both.contains("__cl_tmp1 = (__cl_tmp2 == 1);"),
+        "the returned short-circuit splits its right operand: {both}"
+    );
+    let main = function_body(&c, "static i32 cl_impl_anflazybranch_main(void)");
+    assert!(
+        main.contains("__cl_tmp2 = cl_impl_anflazybranch_xs[1];")
+            && main.contains("__cl_tmp1 = (__cl_tmp2 == 2);"),
+        "the if condition splits its lazy right operand: {main}"
+    );
+    assert!(
+        main.contains("while (1) {")
+            && main.contains("__cl_tmp5 = cl_impl_anflazybranch_xs[0];")
+            && main.contains("if (!(__cl_tmp4)) break;"),
+        "the while condition keeps a structured loop around its split condition: {main}"
+    );
+}

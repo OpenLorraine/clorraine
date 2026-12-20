@@ -163,6 +163,34 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 Value::new(ty, ValueKind::ArrayLit { elements, fill })
             }
             ValueKind::Binary {
+                op: op @ (BinaryOp::LogicalAnd | BinaryOp::LogicalOr),
+                left,
+                right,
+            } if self.can_split_type(&ty)
+                && (self.split_pure_branch_work(&left)
+                    || self.split_pure_branch_work(&right)) =>
+            {
+                let left = self.purify_condition_division(*left);
+                self.build_logical_check_cfg(ty, op, left, *right, true)
+            }
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } if self.can_split_type(&ty)
+                && (self.split_pure_branch_work(&then_value)
+                    || self.split_pure_branch_work(&else_value)) =>
+            {
+                let condition = self.purify_condition_division(*condition);
+                self.build_conditional_check_cfg(
+                    ty,
+                    condition,
+                    *then_value,
+                    *else_value,
+                    true,
+                )
+            }
+            ValueKind::Binary {
                 op: BinaryOp::Div | BinaryOp::Rem,
                 ..
             }
@@ -376,6 +404,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 op: op @ (BinaryOp::LogicalAnd | BinaryOp::LogicalOr),
                 left,
                 right,
+            } if self.can_split_type(&ty)
+                && (self.split_pure_branch_work(&left)
+                    || self.split_pure_branch_work(&right)) =>
+            {
+                let left = self.purify_condition_division(*left);
+                self.build_logical_check_cfg(ty, op, left, *right, true)
+            }
+            ValueKind::Binary {
+                op: op @ (BinaryOp::LogicalAnd | BinaryOp::LogicalOr),
+                left,
+                right,
             } => Value::new(
                 ty,
                 ValueKind::Binary { op, left, right },
@@ -449,6 +488,23 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         value: inner,
                         form,
                     },
+                )
+            }
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } if self.can_split_type(&ty)
+                && (self.split_pure_branch_work(&then_value)
+                    || self.split_pure_branch_work(&else_value)) =>
+            {
+                let condition = self.purify_condition_division(*condition);
+                self.build_conditional_check_cfg(
+                    ty,
+                    condition,
+                    *then_value,
+                    *else_value,
+                    true,
                 )
             }
             ValueKind::Conditional { .. } => Value::new(ty, value.kind),
@@ -608,6 +664,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     },
                 );
                 self.materialize_check_result(text)
+            }
+            ValueKind::Binary {
+                op: op @ (BinaryOp::LogicalAnd | BinaryOp::LogicalOr),
+                left,
+                right,
+            } if self.can_split_type(&ty)
+                && (self.split_pure_branch_work(&left)
+                    || self.split_pure_branch_work(&right)) =>
+            {
+                let left = self.purify_condition_division(*left);
+                self.build_logical_check_cfg(ty, op, left, *right, true)
             }
             ValueKind::Binary {
                 op: op @ (BinaryOp::LogicalAnd | BinaryOp::LogicalOr),

@@ -148,7 +148,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 else_value,
             } => {
                 let condition = self.settle_operand_effect(*condition);
-                if self.split_safe_branch_work(&then_value) || self.split_safe_branch_work(&else_value) {
+                if self.split_safe_branch_work(&then_value)
+                    || self.split_safe_branch_work(&else_value)
+                    || self.split_pure_branch_work(&then_value)
+                    || self.split_pure_branch_work(&else_value)
+                {
                     return self.build_conditional_check_cfg(
                         ty,
                         condition,
@@ -172,7 +176,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 right,
             } => {
                 let left = self.settle_operand_effect(*left);
-                if self.split_safe_branch_work(&right) {
+                if self.split_safe_branch_work(&right) || self.split_pure_branch_work(&right) {
                     return self.build_logical_check_cfg(ty, op, left, *right, true);
                 }
                 Value::new(
@@ -704,7 +708,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     }
 
     /// Lowers a check-bearing conditional into explicit branch blocks.
-    fn build_conditional_check_cfg(
+    pub(in crate::own) fn build_conditional_check_cfg(
         &mut self,
         ty: Ty,
         condition: Value,
@@ -763,7 +767,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     }
 
     /// Lowers a check-bearing short-circuit operator into explicit blocks.
-    fn build_logical_check_cfg(
+    pub(in crate::own) fn build_logical_check_cfg(
         &mut self,
         ty: Ty,
         op: BinaryOp,
@@ -838,6 +842,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if !self.split_safe_check_work(value)
             && !Self::value_contains_update(value)
             && !scalar_effect
+            && !self.split_pure_branch_work(value)
         {
             return false;
         }
@@ -998,6 +1003,73 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             || (self.can_split_type(&value.ty)
                 && self.effect_without_owners(value)
                 && self.has_effect_value(value))
+    }
+
+    /// True when a value in a pure-required position may be lowered into an
+    /// explicit branch assignment without disturbing ownership or views.
+    ///
+    /// A trapping operation with no runtime check (an in-bounds constant
+    /// index, a non-zero constant divisor) still cannot stand in a return or
+    /// branch condition, but its branch may be split when every subvalue is
+    /// owner-free and scalar. Owning branch carriers stay in their existing
+    /// form until their move lowering is explicit.
+    pub(in crate::own) fn split_pure_branch_work(&self, value: &Value) -> bool {
+        self.can_split_type(&value.ty)
+            && !Self::is_settled_pure(value)
+            && self.branch_work_owner_free(value)
+    }
+
+    /// True when `value` carries only owner-free reads, traps and scalar
+    /// effects, so it can move into a branch-local assignment.
+    fn branch_work_owner_free(&self, value: &Value) -> bool {
+        if self.owns_drop(&value.ty)
+            || self.maybe_owns(&value.ty)
+            || self.sema.table.can_hold_view(&value.ty)
+            || value.ty.is_unknown()
+        {
+            return false;
+        }
+        match &value.kind {
+            ValueKind::Place(_)
+            | ValueKind::Temp(_)
+            | ValueKind::Int(_)
+            | ValueKind::Float(_)
+            | ValueKind::Char(_)
+            | ValueKind::Bool(_)
+            | ValueKind::Null
+            | ValueKind::Str(_)
+            | ValueKind::Path(_)
+            | ValueKind::SizeOf(_)
+            | ValueKind::OffsetOf { .. }
+            | ValueKind::Aggregate => true,
+            ValueKind::Index { base, index } => {
+                self.branch_work_owner_free(base) && self.branch_work_owner_free(index)
+            }
+            ValueKind::Binary { left, right, .. } => {
+                self.branch_work_owner_free(left) && self.branch_work_owner_free(right)
+            }
+            ValueKind::Unary { operand, .. } => self.branch_work_owner_free(operand),
+            ValueKind::Cast { value: inner, .. }
+            | ValueKind::Member { base: inner, .. }
+            | ValueKind::IsNaN(inner) => self.branch_work_owner_free(inner),
+            ValueKind::Len { value: inner, form } => match form {
+                ir::LenForm::Extent(_) | ir::LenForm::Zero => true,
+                _ => self.branch_work_owner_free(inner),
+            },
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                self.branch_work_owner_free(condition)
+                    && self.branch_work_owner_free(then_value)
+                    && self.branch_work_owner_free(else_value)
+            }
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } => {
+                self.effect_without_owners(value)
+            }
+            _ => false,
+        }
     }
 
     /// True when moving `value` into a branch assignment cannot disturb an
