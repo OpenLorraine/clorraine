@@ -5495,14 +5495,14 @@ fn should_keep_the_whole_array_conditional_iterable_in_place() {
     assert_contains(
         owned,
         body,
-        "for (; (__cl_tmp0 < 2); __cl_tmp0 = (__cl_tmp0 + 1u)) {",
+        "for (; (__cl_tmp4 < 2); __cl_tmp4 = (__cl_tmp4 + 1u)) {",
     );
     assert_contains(
         owned,
         body,
-        "__cl_tmp1 = &((__cl_tmp2 ? b1 : b2)[__cl_tmp0]);",
+        "__cl_tmp5 = &((__cl_tmp6 ? b1 : b2)[__cl_tmp4]);",
     );
-    assert_contains(owned, body, "cl_string_view((*__cl_tmp1))");
+    assert_contains(owned, body, "cl_string_view((*__cl_tmp5))");
     let duplicable = "impliterableu8";
     let (_scratch, emitted) = emit_host(duplicable, ITERABLE_U8_SOURCE);
     let body = function_body(
@@ -5548,7 +5548,7 @@ fn should_re_emit_the_conditional_iterable_programs_byte_identically() {
         (
             "impliterable",
             ITERABLE_SOURCE,
-            "__cl_tmp1 = &((__cl_tmp2 ? b1 : b2)[__cl_tmp0]);",
+            "__cl_tmp5 = &((__cl_tmp6 ? b1 : b2)[__cl_tmp4]);",
         ),
         (
             "impliterableu8",
@@ -7205,45 +7205,23 @@ func main(): i32 {
         &emitted,
         "cl_spec_cprimpl_implsavefixed_main(void)\n{",
     );
-    assert_contains(
+    assert_follows(
         tag,
         body,
-        "memcpy(&(__cl_save_1), &(a[__cl_tmp0].names), sizeof(a[__cl_tmp0].names));",
-    );
-    assert_contains(
-        tag,
-        body,
-        "memset(&(a[__cl_tmp0].names), 0, sizeof(a[__cl_tmp0].names));",
+        "__cl_tmp1 = cl_std_text_stringOf(v);",
+        "__cl_tmp2 = cl_std_text_stringOf(cl_str(\"xx\"));",
     );
     assert_follows(
         tag,
         body,
-        "__cl_rhs_1[0] = cl_std_text_stringOf(v);",
-        "__cl_rhs_1[1] = cl_std_text_stringOf(cl_str(\"xx\"));",
+        "__cl_tmp2 = cl_std_text_stringOf(cl_str(\"xx\"));",
+        "if (a[__cl_tmp0].names[0]) { FreeString(a[__cl_tmp0].names[0]); }",
     );
     assert_follows(
         tag,
         body,
-        "__cl_rhs_1[1] = cl_std_text_stringOf(cl_str(\"xx\"));",
-        "ClString __cl_save_1[2] = {0};",
-    );
-    assert_follows(
-        tag,
-        body,
-        "memset(&(a[__cl_tmp0].names), 0, sizeof(a[__cl_tmp0].names));",
-        "memcpy(&(a[__cl_tmp0].names), &(__cl_rhs_1), sizeof(a[__cl_tmp0].names));",
-    );
-    assert_follows(
-        tag,
-        body,
-        "memcpy(&(a[__cl_tmp0].names), &(__cl_rhs_1), sizeof(a[__cl_tmp0].names));",
-        "memset(&(__cl_rhs_1), 0, sizeof(a[__cl_tmp0].names));",
-    );
-    assert_follows(
-        tag,
-        body,
-        "memset(&(__cl_rhs_1), 0, sizeof(a[__cl_tmp0].names));",
-        "if (__cl_save_1[0]) { FreeString(__cl_save_1[0]); }",
+        "a[__cl_tmp0].names[0] = __cl_tmp1;\n    __cl_tmp1 = NULL;",
+        "a[__cl_tmp0].names[1] = __cl_tmp2;",
     );
 }
 
@@ -7658,7 +7636,7 @@ func main(): i32 {
     assert_follows(
         tag,
         body,
-        "memcpy(&((*(&(a[__cl_tmp0])))), &(z), sizeof((*(&(a[__cl_tmp0])))));",
+        "memcpy(&((*(&(a[__cl_tmp2])))), &(z), sizeof((*(&(a[__cl_tmp2])))));",
         "cl_zero(&z);",
     );
     // A separate root cannot alias the target, so this whole-array arm keeps
@@ -13575,13 +13553,21 @@ func main(): i32 {
 "#,
     );
     let body = function_body(tag, &emitted, "cl_spec_cprimpl_p424selfread_main(void)\n{");
-    assert_contains(tag, body, "ClString __cl_rhs_1[2] = {0};");
-    assert_contains(tag, body, "__cl_rhs_1[0] = cl_std_text_stringOf(cl_string_view(a[i].names[0]));");
-    let save = body.find("ClString __cl_save_1[2] = {0};").unwrap();
-    let fill = body.find("__cl_rhs_1[1] = cl_std_text_stringOf(cl_str(\"xx\"));").unwrap();
+    assert_contains(
+        tag,
+        body,
+        "__cl_tmp1 = cl_std_text_stringOf(cl_string_view(a[i].names[0]));",
+    );
+    assert_contains(tag, body, "__cl_tmp2 = cl_std_text_stringOf(cl_str(\"xx\"));");
+    let fill = body
+        .find("__cl_tmp1 = cl_std_text_stringOf(cl_string_view(a[i].names[0]));")
+        .unwrap();
+    let release = body
+        .find("if (a[__cl_tmp0].names[0]) { FreeString(a[__cl_tmp0].names[0]); }")
+        .unwrap();
     assert!(
-        fill < save,
-        "{tag}: the literal must fill before the save and clear; body:\n{body}"
+        fill < release,
+        "{tag}: the literal must fill before the old row releases; body:\n{body}"
     );
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the store must run");
 }
@@ -13622,10 +13608,10 @@ func main(): i32 {
 "#;
     let (scratch, emitted) = emit_host(tag, source);
     let body = function_body(tag, &emitted, "cl_spec_cprimpl_p436element_main(void)\n{");
-    assert_contains(tag, body, "__cl_tmp0 = i;");
-    assert_contains(tag, body, "__cl_tmp1 = cl_alt__String(p, q);");
-    assert_contains(tag, body, "*(&(xs[__cl_tmp0])) = *(__cl_tmp1);");
-    assert_contains(tag, body, "*(__cl_tmp1) = NULL;");
+    assert_contains(tag, body, "__cl_tmp2 = i;");
+    assert_contains(tag, body, "__cl_tmp3 = cl_alt__String(p, q);");
+    assert_contains(tag, body, "*(&(xs[__cl_tmp2])) = *(__cl_tmp3);");
+    assert_contains(tag, body, "*(__cl_tmp3) = NULL;");
     assert_eq!(
         body.matches("cl_alt__String(").count(),
         1,
@@ -14486,13 +14472,13 @@ func main(): i32 {
         &emitted,
         "cl_spec_cprimpl_pureptrimpl_main(void)\n{",
     );
-    assert_contains(tag, body, "ClString *__cl_tmp0 = 0;");
+    assert_contains(tag, body, "ClString *__cl_tmp2 = 0;");
     assert_contains(
         tag,
         &emitted,
-        "__cl_tmp0 = ps[cl_spec_cprimpl_pureptrimpl_idx])",
+        "__cl_tmp2 = ps[cl_spec_cprimpl_pureptrimpl_idx])",
     );
-    assert_contains(tag, &emitted, "cl_spec_cprimpl_pureptrimpl_eat(*(__cl_tmp0))");
-    assert_contains(tag, &emitted, "*(__cl_tmp0) = NULL");
+    assert_contains(tag, &emitted, "cl_spec_cprimpl_pureptrimpl_eat(*(__cl_tmp2))");
+    assert_contains(tag, &emitted, "*(__cl_tmp2) = NULL");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the call must run");
 }

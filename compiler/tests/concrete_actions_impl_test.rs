@@ -947,19 +947,23 @@ fn should_save_owned_fixed_array_conditionals_and_compare_self_reads() {
         assigns(statement, "a") && matches!(statement, Statement::Assign { value, .. } if matches!(value.kind, clc::ir::ValueKind::ArrayLit { .. }))
     });
     let ops = swapped.plan.operations(&site).expect("the store decides");
-    // The staged elements store and move their sources right after the stage.
-    assert!(matches!(ops.first(), Some(actions::Operation::Stage { slot: 0 })), "{ops:?}");
+    // The literal's calls evaluate into adopted temporaries first, so the old
+    // array is released before its element stores and the temporaries clear.
+    assert!(
+        matches!(ops.first(), Some(actions::Operation::Release { .. })),
+        "the old array releases before the literal stores: {ops:?}"
+    );
     assert!(
         matches!(
             &ops[ops.len().saturating_sub(4)..],
             [
-                actions::Operation::SaveOld { slot: 1, .. },
                 actions::Operation::Store { .. },
-                actions::Operation::Clear { target: actions::Target::Saved(0) },
-                actions::Operation::ReleaseSaved { slot: 1, .. }
+                actions::Operation::Clear { target: actions::Target::Temp(0) },
+                actions::Operation::Store { .. },
+                actions::Operation::Clear { target: actions::Target::Temp(1) }
             ]
         ),
-        "a literal reading the destination is staged, then the old array saved: {ops:?}"
+        "the element stores clear their adopted temporaries: {ops:?}"
     );
     let storages = body("storages");
     let site = statement_site(storages, |statement| {

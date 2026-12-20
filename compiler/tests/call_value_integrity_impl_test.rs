@@ -940,7 +940,7 @@ func main(): i32 {
     assert_contains(
         "cviimpl-rowmov",
         &emitted,
-        "memcpy(&((*(&(rows[__cl_tmp0])))), &(__cl_tmp1), sizeof((*(&(rows[__cl_tmp0])))));",
+        "memcpy(&((*(&(rows[__cl_tmp2])))), &(__cl_tmp3), sizeof((*(&(rows[__cl_tmp2])))));",
     );
 }
 
@@ -967,13 +967,13 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("cviimpl-scalarmov", source);
-    let moved = after("cviimpl-scalarmov", &emitted, "__cl_tmp1 = s;");
+    let moved = after("cviimpl-scalarmov", &emitted, "__cl_tmp3 = s;");
     assert_contains("cviimpl-scalarmov", moved, "s = NULL;");
     let saved = emitted
-        .find("= *(&(rows[__cl_tmp0]));")
+        .find("= *(&(rows[__cl_tmp2]));")
         .unwrap_or_else(|| panic!("cviimpl-scalarmov: the replaced element is not saved"));
     let assigned = emitted
-        .find("*(&(rows[__cl_tmp0])) = __cl_tmp1;")
+        .find("*(&(rows[__cl_tmp2])) = __cl_tmp3;")
         .unwrap_or_else(|| panic!("cviimpl-scalarmov: the element is not assigned"));
     assert!(
         saved < assigned,

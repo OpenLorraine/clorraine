@@ -880,12 +880,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     && self.defer_move_outs == 0
                     && !self.in_loop_condition
                     && !self.speculative_lowering
-                    && elements
-                        .iter()
-                        .all(|element| self.literal_effects_settleable(element))
-                    && fill
-                        .as_deref()
-                        .is_none_or(|fill| self.literal_effects_settleable(fill));
+                    && self.array_literal_effects_settleable(
+                        elements,
+                        fill.as_deref(),
+                        !is_view_like(&ty),
+                    );
                 // A nested row keeps consuming its outer literal's queue; any
                 // other literal installs its own (or none) and restores the
                 // enclosing state once it is built.
@@ -1294,6 +1293,95 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             };
         }
         value
+    }
+
+    /// True when an eager array literal's effect operands all settle in
+    /// source order, including direct owning calls under the flat rule.
+    fn array_literal_effects_settleable(
+        &self,
+        elements: &[Expr],
+        fill: Option<&Expr>,
+        allow_owning: bool,
+    ) -> bool {
+        let has_owning = allow_owning
+            && elements
+                .iter()
+                .chain(fill)
+                .any(|element| self.array_element_needs_owning_settlement(element));
+        if has_owning {
+            return elements
+                .iter()
+                .chain(fill)
+                .all(|element| self.array_element_direct_effect_settleable(element));
+        }
+        elements
+            .iter()
+            .chain(fill)
+            .all(|element| self.literal_effects_settleable(element))
+    }
+
+    /// True when an array element is a direct owning call that needs an
+    /// adopted temporary.
+    fn array_element_needs_owning_settlement(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Unsafe(inner) => self.array_element_needs_owning_settlement(inner),
+            ExprKind::Call { args, .. } => {
+                let site = expr as *const Expr as usize;
+                if self.sema.type_casts.contains(&site) && args.len() == 1 {
+                    return false;
+                }
+                let ty = self.ty(expr);
+                self.owns_drop(&ty) || self.maybe_owns(&ty)
+            }
+            _ => false,
+        }
+    }
+
+    /// True when a flat owning array element is pure or a direct effect call
+    /// whose arguments are settleable.
+    fn array_element_direct_effect_settleable(&self, expr: &Expr) -> bool {
+        if !crate::own::initializer_lowering::expr_may_have_effect(expr) {
+            return true;
+        }
+        match &expr.kind {
+            ExprKind::Unsafe(inner) => self.array_element_direct_effect_settleable(inner),
+            ExprKind::Call { args, .. } => {
+                let site = expr as *const Expr as usize;
+                if self.sema.type_casts.contains(&site) && args.len() == 1 {
+                    return self.literal_effects_settleable(&args[0].value);
+                }
+                let ty = self.ty(expr);
+                !ty.is_unknown()
+                    && !ty.is_fixed_array()
+                    && !is_view_like(&ty)
+                    && (self.can_split_type(&ty)
+                        || self.owns_drop(&ty)
+                        || self.maybe_owns(&ty))
+                    && args
+                        .iter()
+                        .all(|arg| self.literal_effects_settleable(&arg.value))
+            }
+            ExprKind::IntrinsicCall { name, args } => {
+                let volatile = matches!(
+                    name.as_str(),
+                    "readVolatile8"
+                        | "readVolatile16"
+                        | "readVolatile32"
+                        | "writeVolatile8"
+                        | "writeVolatile16"
+                        | "writeVolatile32"
+                );
+                let ty = self.ty(expr);
+                volatile
+                    && !ty.is_unknown()
+                    && self.can_split_type(&ty)
+                    && args.iter().all(|arg| match arg {
+                        IntrinsicArg::Expr(inner) => self.literal_effects_settleable(inner),
+                        IntrinsicArg::Type(_) => true,
+                    })
+            }
+            _ => false,
+        }
     }
 
     /// True when lowering this literal operand runs every effect it carries

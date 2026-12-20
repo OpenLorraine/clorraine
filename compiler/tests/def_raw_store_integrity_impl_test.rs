@@ -635,9 +635,9 @@ func main(): i32 {
     assert_contains(
         tag,
         body,
-        "if (((void *)(__cl_tmp0)) == ((void *)(&(xs[0])))) {",
+        "if (((void *)(__cl_tmp4)) == ((void *)(&(xs[0])))) {",
     );
-    assert_contains(tag, body, "*(__cl_tmp0) = NULL;");
+    assert_contains(tag, body, "*(__cl_tmp4) = NULL;");
     assert_contains(tag, body, "if (__cl_save_1) { FreeString(__cl_save_1); }");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the program must run");
 }

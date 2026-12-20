@@ -4845,3 +4845,54 @@ func main(): i32 {
         "the trap-bearing index settles before its bounds check: {indexed}"
     );
 }
+
+/// Owned call elements of an eager owning array literal settle into adopted
+/// temporaries before the element stores; view-array literals keep their
+/// existing rejection and conversion paths.
+#[test]
+fn should_settle_owning_array_literal_calls_into_adopted_temporaries() {
+    let source = r#"module impl.anfownedarr;
+import { String, stringOf } from std.text;
+func main(): i32 {
+    let xs: String[2] = [stringOf("a"), stringOf("bb")];
+    return i32(len(xs[1])) - 2;
+}
+"#;
+    let scratch = ScratchDir::new("ownedarr");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .env("CLORRAINE_FORCE_ANF_VERIFIER", "1")
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let main = function_body(&c, "static i32 cl_impl_anfownedarr_main(void)");
+    let ordered = [
+        "__cl_tmp0 = cl_std_text_stringOf(cl_str(\"a\"));",
+        "__cl_tmp1 = cl_std_text_stringOf(cl_str(\"bb\"));",
+        "xs[0] = __cl_tmp0;",
+        "__cl_tmp0 = NULL;",
+        "xs[1] = __cl_tmp1;",
+        "__cl_tmp1 = NULL;",
+    ];
+    let mut at = 0usize;
+    for needle in ordered {
+        let found = main[at..]
+            .find(needle)
+            .unwrap_or_else(|| panic!("missing {needle:?} in order: {main}"));
+        at += found + needle.len();
+    }
+}

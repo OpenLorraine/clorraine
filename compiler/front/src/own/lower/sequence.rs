@@ -645,7 +645,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// Purifies the operand of a returned structural `len`.
     fn purify_len_value(&mut self, value: Value) -> Value {
-        if matches!(
+        let purified = if matches!(
             value.kind,
             ValueKind::Call { .. }
                 | ValueKind::ClosureCall { .. }
@@ -654,9 +654,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 | ValueKind::Materialize { .. }
                 | ValueKind::DiscardThen { .. }
         ) {
-            return self.settle_len_effect(value);
+            self.settle_len_effect(value)
+        } else {
+            self.purify_return_value(value)
+        };
+        if Self::is_check_pure_value(&purified) {
+            purified
+        } else {
+            self.materialize_pure_operand(purified)
         }
-        self.purify_return_value(value)
     }
 
     /// Settles effect-form fields and elements of a returned struct or array
@@ -728,14 +734,23 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             || self.in_loop_condition
             || self.speculative_lowering
             || value.ty.is_unknown()
-            || !self.can_split_type(&value.ty)
+            || value.ty.is_fixed_array()
+            || is_view_like(&value.ty)
         {
+            return value;
+        }
+        let scalar = self.can_split_type(&value.ty);
+        let owning = self.owns_drop(&value.ty) || self.maybe_owns(&value.ty);
+        if !scalar && !owning {
             return value;
         }
         if matches!(
             value.kind,
             ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
         ) {
+            if owning {
+                return self.materialize_adopted_operand(value);
+            }
             return self.materialize_value(value);
         }
         value

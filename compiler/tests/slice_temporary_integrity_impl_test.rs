@@ -518,18 +518,18 @@ func main(): i32 {
     assert_before(
         "sti-impl7",
         &emitted,
-        "_mkArray(__cl_tmp1);",
-        "__cl_tmp3 = __cl_tmp1[__cl_tmp2];",
+        "_mkArray(__cl_tmp5);",
+        "__cl_tmp7 = __cl_tmp5[__cl_tmp6];",
     );
     assert_contains(
         "sti-impl7",
         &emitted,
-        "__cl_tmp3 = __cl_tmp1[__cl_tmp2];\n    __cl_tmp1[__cl_tmp2] = NULL;",
+        "__cl_tmp7 = __cl_tmp5[__cl_tmp6];\n    __cl_tmp5[__cl_tmp6] = NULL;",
     );
     assert_contains(
         "sti-impl7",
         &emitted,
-        "*(&(out[__cl_tmp0])) = __cl_tmp3;\n    __cl_tmp3 = NULL;",
+        "*(&(out[__cl_tmp4])) = __cl_tmp7;\n    __cl_tmp7 = NULL;",
     );
     let output = run_host("sti-impl7-run", source);
     assert_exit("sti-impl7-run", &output, 3);
@@ -960,9 +960,9 @@ func main(): i32 {
     assert_contains(
         "sti-impl18",
         &emitted,
-        "if (*(&(out[__cl_tmp0]))) { FreeString(*(&(out[__cl_tmp0]))); }",
+        "if (*(&(out[__cl_tmp4]))) { FreeString(*(&(out[__cl_tmp4]))); }",
     );
-    assert_absent("sti-impl18", &emitted, "(*(&(out[__cl_tmp0]))).");
+    assert_absent("sti-impl18", &emitted, "(*(&(out[__cl_tmp4]))).");
     let output = run_host("sti-impl18-run", source);
     assert_exit("sti-impl18-run", &output, 3);
 }

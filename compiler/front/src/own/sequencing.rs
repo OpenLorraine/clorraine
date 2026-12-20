@@ -544,7 +544,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let ty = self.ty(expr);
                 !(self.sema.type_casts.contains(&site) && args.len() == 1)
                     && !ty.is_unknown()
-                    && self.can_split_type(&ty)
+                    && !ty.is_fixed_array()
+                    && !is_view_like(&ty)
+                    && (self.can_split_type(&ty)
+                        || self.owns_drop(&ty)
+                        || self.maybe_owns(&ty))
             }
             ExprKind::Unsafe(inner) => self.literal_effect_operand(inner),
             _ => false,
