@@ -15,6 +15,8 @@
 
 ### Fixed
 
+- A fresh owning struct read on the right side of a short-circuit condition
+  is released once on the evaluating path (#115).
 - A template bound to a local view (`let v: str = $"t {n}";`) or stored
   through a frame-local raw view pointer (`unsafe { *pv = $"t{n}"; }`) now
   releases its backing at the owning scope or function return instead of

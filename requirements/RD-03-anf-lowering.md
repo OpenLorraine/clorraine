@@ -1,7 +1,7 @@
 # RD-03: A-normal-form lowering and runtime checks in the IR (G3)
 
 > **Document**: RD-03-anf-lowering.md
-> **Status**: Draft (revised after preflight iterations 1–3) — AR-04 ruled by the owner 2026-12-17; the AR-23 size spike remains before this RD's plan
+> **Status**: Executing — plan `plans/anf-lowering` (35/38 tasks; Phase 5 commit `7174df8f`; residual #345 open; `make verify` passed)
 > **Created**: 2026-12-12
 > **Project**: Clorraine — IR as the backend contract (#147)
 > **Depends On**: RD-02

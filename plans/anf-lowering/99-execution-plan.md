@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-21 14:46
-> **Progress**: 32/38 tasks (84%)
+> **Last Updated**: 2026-12-21 15:54
+> **Progress**: 35/38 tasks (92%)
 > **CodeOps Artifact Schema**: 1
 > **Discovery baseline**: `9fcd32eb` on `develop` (post-G2, #336 split, AR-04 ruling)
 > **Plan baseline**: `5061c447bb643a17543190554a93dbbb32bab568` on `develop` (recorded in `02-current-state.md`/`05-findings.md`); use it for `BASE=<plan baseline>` and `make bench-base COMMIT=<plan baseline>`
@@ -151,10 +151,10 @@ Phase 6 (acceptance/close)
 > **Phase baseline tree**: _recorded by exec-plan at phase start_
 > **Expected modifications**: `docs/known-limitations.md`, `site/guide/known-limitations.md`, `CHANGELOG.md`, `plans/00-roadmap.md`, `plans/v1.5.0-release/00-index.md`, `requirements/RD-03-anf-lowering.md` (status only if required), `plans/anf-lowering/{05-findings,00-index,99-execution-plan}.md` · **Reasoning**: high — final evidence and documentation reconciliation
 
-- [ ] 6.1.1 Re-evaluate and update both known-limitations pages (remove/narrow every G3-fixed issue row, remove #110's fixed row, add any residual limit), `CHANGELOG.md`, roadmap, release index and RD-03 status per AGENTS.md.
-- [ ] 6.2.1 Run final measurements: `make asan`, `make ubsan`, `make fuzz-smoke`, `make bench-base COMMIT=<plan baseline>`, `make bench`, `make bench-compare` against the G3 baseline, and `make emission-diff BASE=<plan baseline>` (categorize expected ANF deltas; verify Phase-4/5 move-preservation against Phase-3 baseline); record results, baseline commits and any justified residual in `05-findings.md`.
-- [ ] 6.2.2 Run `make verify`; record the acceptance matrix in `05-findings.md`; close #337 and #46 after their acceptance criteria pass; keep #147 open for G4; close or re-batch every snapshot G3 issue with a link to its test/reason (#110 fixed under the owner ruling; #331 marker note).
-- [ ] 6.3.1 Whole-plan review (correctness, semantics, memory-safety, emission-integrity), reconcile findings, mark plan complete, update roadmap/release index; file follow-ups for anything deferred (including AR-11 legacy splits).
+- [x] 6.1.1 Re-evaluate and update both known-limitations pages (remove/narrow every G3-fixed issue row, remove #110's fixed row, add any residual limit), `CHANGELOG.md`, roadmap, release index and RD-03 status per AGENTS.md. ✅ (completed: 2026-12-21 14:49; verified; evidence in 05-findings.md)
+- [x] 6.2.1 Run final measurements: `make asan`, `make ubsan`, `make fuzz-smoke`, `make bench-base COMMIT=<plan baseline>`, `make bench`, `make bench-compare` against the G3 baseline, and `make emission-diff BASE=<plan baseline>` (categorize expected ANF deltas; verify Phase-4/5 move-preservation against Phase-3 baseline); record results, baseline commits and any justified residual in `05-findings.md`. ✅ (completed: 2026-12-21 14:49; verified; final verify recorded in 05-findings.md)
+- [x] 6.2.2 Run `make verify`; record the acceptance matrix in `05-findings.md`; close #337 and #46 after their acceptance criteria pass; keep #147 open for G4; close or re-batch every snapshot G3 issue with a link to its test/reason (#110 fixed under the owner ruling; #331 marker note). ✅ (completed: 2026-12-21 15:54; verified; acceptance matrix and issue dispositions in 05-findings.md)
+- [!] 6.3.1 Whole-plan review (correctness, semantics, memory-safety, emission-integrity), reconcile findings, mark plan complete, update roadmap/release index; file follow-ups for anything deferred (including AR-11 legacy splits). 🚫 (Blocked: whole-plan completion blocked on #345 (backend guard/closure/materialize retirement); completed-scope reviews and gates recorded; 2026-12-21 15:54)
 
 **Verify (gate)**: `make verify`
 **Emission check**: `make emission-diff BASE=<plan baseline>` (categorize expected ANF deltas) and `make emission-diff BASE=<Phase 3 baseline>` (move/cleanup byte-identity)
